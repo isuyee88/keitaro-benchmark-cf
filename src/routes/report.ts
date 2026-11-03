@@ -14,6 +14,37 @@ function sinceFromQuery(q: string | undefined, defH = 24): string {
   return new Date(Date.now() - defH * 3600_000).toISOString();
 }
 
+// M3.5：把一次聚合结果缓存进 ae-stats-cache。键含 dim+since（不同时间窗各自缓存）。
+// 读密集、容忍陈旧款（90-PLAN §4.1 红线：不缓存点击 302/postback/鉴权——聚合缓存不在其列）。
+function statsCacheKey(dim: string, since: string): string {
+  return `stats:dim:${dim}:${since}`;
+}
+const STATS_TTL = 120; // 秒；报表聚合陈旧容忍 ≤120s
+
+async function cachedDimension(
+  kv: KVNamespace,
+  dim: string,
+  since: string,
+  compute: () => Promise<ReportRow[]>
+): Promise<ReportRow[]> {
+  const key = statsCacheKey(dim, since);
+  // 1) 缓存命中 → 直接回（陈旧 ≤ TTL）
+  try {
+    const hit = await kv.get(key, "json");
+    if (hit) return hit as ReportRow[];
+  } catch {
+    /* 缓存读失败→回源，不阻报表 */
+  }
+  // 2) miss → 实时查 AE（读合并刷新：同一 since 的重叠请求合并到一次回源）
+  const rows = await compute();
+  try {
+    await kv.put(key, JSON.stringify(rows), { expirationTtl: STATS_TTL });
+  } catch {
+    /* 缓存写失败不阻报表返回 */
+  }
+  return rows;
+}
+
 report.get("/", async (c) => {
   const campaign = c.req.query("campaign");
   if (!campaign) return c.json({ ok: false, error: "need ?campaign=" }, 400);
@@ -30,8 +61,11 @@ report.get("/over", async (c) => {
   const dim = c.req.query("dim") as Dim | undefined;
   if (!dim || !DIMS.includes(dim)) return c.json({ ok: false, error: `need ?dim= one of ${DIMS.join(",")}` }, 400);
   const since = sinceFromQuery(c.req.query("since_iso"));
+  // 报表维度聚合：ae-stats-cache 缓存（命中回陈旧，miss 合并刷新一次）。ANALYTICS_SQL 或 KV 异常→502。
   try {
-    const rows = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionReportQuery(dim, since));
+    const rows = await cachedDimension(c.env.AE_STATS_CACHE, dim, since, () =>
+      queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionReportQuery(dim, since))
+    );
     return c.json({ ok: true, dim, since, rows: mapRows(rows) });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);

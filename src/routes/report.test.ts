@@ -5,6 +5,7 @@ import { campaignReportQuery, dimensionReportQuery, mapRows, DIMS } from "../lib
 
 const ENV = {
   ANALYTICS_SQL: {},
+  AE_STATS_CACHE: {},
 };
 
 // —— SQL 模板断言 ——
@@ -66,18 +67,32 @@ describe("GET /api/report 路由", () => {
     expect(r.status).toBe(400);
   });
 
-  it("/over 合法 dim → 200", async () => {
+  it("/over 合法 dim → 200（miss 实时查并回填缓存）", async () => {
     const mockQuery = vi.fn().mockResolvedValue({
       data: [{ offerId: "offer-1", clicks: "5", uniques: "2" }],
     });
-    const env = { ANALYTICS_SQL: { query: mockQuery } };
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
     const r = await app.request("/api/report/over?dim=offerId", {}, env);
     expect(r.status).toBe(200);
     expect(mockQuery).toHaveBeenCalled();
+    expect(kv.put).toHaveBeenCalled(); // miss → 回填 ae-stats-cache
+  });
+
+  it("/over 缓存命中 → 不查 AE，走陈旧缓存", async () => {
+    const mockQuery = vi.fn();
+    const cachedRows = [{ offerId: "offer-1", clicks: 5, uniques: 2 }];
+    const kv = { get: vi.fn().mockResolvedValue(cachedRows), put: vi.fn() };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
+    const r = await app.request("/api/report/over?dim=offerId", {}, env);
+    expect(r.status).toBe(200);
+    expect(mockQuery).not.toHaveBeenCalled(); // 命中即回，不查 AE
+    const body: { rows: Array<{ offerId: string }> } = await r.json();
+    expect(body.rows[0].offerId).toBe("offer-1");
   });
 
   it("后端查询抛错 → 502", async () => {
-    const env = { ANALYTICS_SQL: { query: vi.fn().mockRejectedValue(new Error("ae down")) } };
+    const env = { ANALYTICS_SQL: { query: vi.fn().mockRejectedValue(new Error("ae down")) }, AE_STATS_CACHE: {} };
     const r = await app.request("/api/report?campaign=camp-1", {}, env);
     expect(r.status).toBe(502);
   });

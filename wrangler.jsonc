@@ -33,7 +33,8 @@
   ],
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
-    { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" }
+    { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
+    { "binding": "AE_STATS_CACHE", "id": "159092ab1d164db2862f776ddf1ee2ab" }
   ],
   "vars": {
     "ENVIRONMENT": "local-dev"
