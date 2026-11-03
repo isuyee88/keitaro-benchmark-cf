@@ -1,0 +1,103 @@
+// report.ts —— M3.3 AE 报表读引擎：单条 campaign 加权 SQL 模板。
+// 数据源：Workers Analytics Engine `events.analyticsEngine."keitaro_click_events"`。
+// 关键口径（实测 + docs/m3-plan.md）：刻意用 **Analytics SQL API 方言**（Workers binding
+// 所用），而非 CE/原生 AE SQL API 方言。两者差异是本次修复根因：
+//   - Analytics SQL API 对 COUNT/SUM/AVG 自动套采样权重，**无 `_sample_interval` 列**
+//     （原生 AE SQL API 才有，用于手写加权）。
+//   - 本方言 `COUNT()` 为 **0 参**（`COUNT(*)` 报 "COUNT() function must have 0
+//     arguments: 1"），行数用 `COUNT()` 即自动加权。
+//   - 唯一访客用 double1=isUnique，`SUM(double1)`（自动加权）。
+// Workers binding 自动带账户 scope，故 SQL **不得含 accountTag**（否则 422）。
+// index1=campaignId，blob2=offerId，blob3=flowId，blob4=landingId，blob5=sourceId，
+// blob6=country，blob7=device，blob8=os，blob9=browser，blob10=is_bot。
+// AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从 ./types 引入。
+
+export interface ReportRow {
+  campaignId: string;
+  offerId: string;
+  flowId: string | null;
+  landingId: string | null;
+  sourceId: string | null;
+  country: string | null;
+  device: string | null;
+  os: string | null;
+  browser: string | null;
+  clicks: number; // 加权点击数（SUM _sample_interval）
+  uniques: number; // 加权唯一访客（SUM _sample_interval * double1）
+}
+
+export interface ReportQuery {
+  sql: string;
+  params: Record<string, string>;
+}
+
+// M3.3 单条 campaign 报表：按 offer 聚合 + 去重唯一（Analytics SQL 自动加权）。
+export function campaignReportQuery(campaignId: string, sinceISO: string): ReportQuery {
+  const sql = `
+SELECT
+  index1 AS campaignId,
+  blob2 AS offerId,
+  COUNT()               AS clicks,
+  SUM(double1)          AS uniques
+FROM events.analyticsEngine."keitaro_click_events"
+WHERE index1 = $campaign
+  AND timestamp >= $since
+GROUP BY index1, blob2
+ORDER BY clicks DESC
+LIMIT 100`;
+  return { sql, params: { campaign: campaignId, since: sinceISO } };
+}
+
+// M3.5 报表维度定价：按任意单值维度聚合（offer/campaign/flow/landing/source/country/device/os/browser）。
+export function dimensionReportQuery(dimension: Dim, sinceISO: string): ReportQuery {
+  const col = DIM_COL[dimension]; // 列名已在枚举白名单内，防注入
+  const sql = `
+SELECT
+  ${col}                 AS ${dimension},
+  COUNT()               AS clicks,
+  SUM(double1)          AS uniques
+FROM events.analyticsEngine."keitaro_click_events"
+WHERE timestamp >= $since
+GROUP BY ${col}
+ORDER BY clicks DESC
+LIMIT 200`;
+  return { sql, params: { since: sinceISO } };
+}
+
+export type Dim = "campaignId" | "offerId" | "flowId" | "landingId" | "sourceId" | "country" | "device" | "os" | "browser";
+export const DIMS: Dim[] = ["campaignId", "offerId", "flowId", "landingId", "sourceId", "country", "device", "os", "browser"];
+// 维度 → AE blob 列白名单（禁拼接用户输入；只允许已知映射）
+const DIM_COL: Record<Dim, string> = {
+  campaignId: "index1",
+  offerId: "blob2",
+  flowId: "blob3",
+  landingId: "blob4",
+  sourceId: "blob5",
+  country: "blob6",
+  device: "blob7",
+  os: "blob8",
+  browser: "blob9",
+};
+
+// 统一执行（Analytics SQL binding）。返回行数组即 result.data。
+export async function queryReport<T = ReportRow>(ai: AnalyticsSQLBinding, q: ReportQuery): Promise<T[]> {
+  const r = await ai.query<T & Record<string, unknown>>({ query: q.sql, params: q.params });
+  return r?.data ?? [];
+}
+
+// 归一化返回行（AI 返回字段名 = SELECT 别名；数值转 number）。
+export function mapRows(rows: unknown[]): ReportRow[] {
+  return rows.map((r: any) => ({
+    campaignId: r.campaignId,
+    offerId: r.offerId,
+    flowId: r.flowId ?? null,
+    landingId: r.landingId ?? null,
+    sourceId: r.sourceId ?? null,
+    country: r.country ?? null,
+    device: r.device ?? null,
+    os: r.os ?? null,
+    browser: r.browser ?? null,
+    clicks: +r.clicks || 0,
+    uniques: +r.uniques || 0,
+  }));
+}
