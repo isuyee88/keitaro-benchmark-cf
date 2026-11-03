@@ -1,0 +1,106 @@
+# M3：云资源 + 部署实测 + 归因/报表并行
+
+> 状态：**规划中（2026-11-04）**。前置 M2 = commit 78c86af（on main，已 push）。
+> 用户拍板：① 现在建 staging/prod 云资源 + 部署 + 真实测量；② 归因落库与报表**并行拆儿子里程碑**。
+> M2 红线延续：不建 conversions 真表（延 M4）、不裸 `wrangler deploy` 直发生产、token 只带引用 id、D1 写/rm/`git push` 先问询、不手改 @generated。
+
+---
+
+## 1. 需求澄清（结合子）
+
+- **为什么现在**：M1/M2 全在 `--local` 验证，clickId/offer/KV 均为本地占位；90-PLAN §7 三条 Open（生产域名、staging/prod 资源 ID、Cloudflare API 401）当前只剩前两条未闭环。用户要的是"真值=云端实测"，本地 T02 的 p100 判据因单进程并发失真，**归云端复用**（memory: m2-delivered-and-cloud-decision）。
+- **最终目的**：把部署/测量这条埋在最深的链路先打通——云资源齐全 + 能 deploy + TTFB 真值 <300ms；归因与报表在其上并行推进，互不阻塞。
+- **命中职能面**：技术轴=平台基建（deploy/资源/binding）+ 后端（AE 查询/落库/报表）；业务轴=投流归因（click↔conversion）+ 内容/LP（落地页对应报表维度）。两轴都要落具体子任务（见 §6）。
+
+## 2. 已建 / 将建云资源（状态表）
+
+| 资源 | 状态 | 标识 | 来源 |
+|---|---|---|---|
+| D1 `keitaro-benchmark-db` | ✅ 已建 | uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM，0 表） | CF API 实测 |
+| KV `keitaro-benchmark-domain-config` | ✅ 已建 | id `4dd7c7a4-a2aa-47a7-856c-d2b2d64dae80` | CF API 实测 |
+| KV `keitaro-benchmark-landing-page-cache` | ✅ 已建 | id `a9ea09eb-b81d-47b6-a318-3f52768c7a01` | CF API 实测 |
+| Worker `keitaro-benchmark-cf` | 待部署 | 名无冲突（contrast 37 个既有 script） | CF API 实测 |
+| DNS `p.isuyee.com` | **空位，待绑** | zone `12a2e6ec-88c6-1557-2013-7cc99f9565`；无该 CNAME/A 记录、无 route 占用 | CF API 实测 |
+| AE dataset `keitaro_click_events` | 自动建 | 首次 writeDataPoint 自动建表（官方文档确认，需时间下界） | CF docs SQL API |
+| Analytics SQL binding `analytics` | 待加 | Wrangler ≥4.145（本仓 4.157 ✓）；Worker 内免 token 带账户 scope | CF docs Analytics SQL binding |
+
+**账户/zone 证据**：`wrangler whoami` 账户 `d1215a30-b84b-673e-f036-7010b0e78c10`；zone 列表截图见本目录（isuyee.com / suyee.org active）。
+
+## 3. 部署链路设计（staging 先行，prod promote）
+
+本仓无 `.claude/hooks`/AGENTS/runbook，`npm run deploy`=裸 wrangler deploy 在本仓不拦。但 CLAUDE.md 全局要求"生产部署走各仓 ops/runbook 入口"→ **先立本仓部署入口**（ops/runbook），再走入口 deploy，禁裸跑。
+
+**单 worker + ENVIRONMENT var 切环境**（不拆两个 worker，避免资源 ID 翻倍与 metric 分裂）：
+
+- `wrangler.jsonc` 填入三处真实资源 id（`database_id`、两个 `kv_namespaces.id`），移除 PLACEHOLDER。
+- `ENVIRONMENT` var：staging=`"staging"` / prod=`"prod"`，由部署命令显式覆盖（`--var`）。
+- **staging 不给自定义域**，用 workers.dev 子域 `keitaro-benchmark-cf.staging.<subdomain>.workers.dev` 证明链路 + AE 入账 + TTFB；**prod 才绑 `p.isuyee.com/*`**。
+- 破坏性判据：
+  - `wrangler deploy` 到 staging（workers.dev）＝中风险，走 runbook + 权限 ask。
+  - `wrangler secret put`（生产密钥）＝**提交前问询**（M2 红线）。
+  - 绑 `p.isuyee.com` 自定义域＝高风险，**先 staging 全绿再 approve**。
+  - D1 `migrations apply --remote`、KV 写、`git push`＝各自先问询。
+
+```
+staging:   wrangler deploy --var ENVIRONMENT:staging        → workers.dev 验证
+promote:   wrangler deploy --var ENVIRONMENT:prod + custom domain p.isuyee.com/* → p.isuyee.com 验证
+```
+
+## 4. AE 查询链路（报表引擎核心）
+
+- **入口**：Analytics SQL binding（`wrangler.jsonc` 加 `"analytics": { "binding": "ANALYTICS_SQL" }`）——Worker 内直接 `env.ANALYTICS_SQL.query()`，免账户 token，binding 自动带账户 scope（官方文档 Analytics SQL binding）。备选 = `POST analytics_engine/sql`（需 Account Analytics Read token，仅退化路径）。
+- **查询姿势（AE 自适应采样，必须加权）**：
+  ```sql
+  SELECT index1 AS campaign,
+         blob2 AS offerId,
+         SUM(_sample_interval * double1) AS uniques  -- double1=isUnique（d1）
+  FROM events.analyticsEngine."keitaro_click_events"
+  WHERE timestamp >= $start            -- 必须时间下界（SQL API 强约束）
+  GROUP BY index1, blob2
+  ```
+  成本/单值加权用 `SUM(_sample_interval*double)`；去重不能靠 `COUNT(DISTINCT blob1)`（自适应采样下 rejected/distinct 受限），唯一性靠 `SUM(_sample_interval*double1)`（d1=isUnique）。
+  点击↔转化关联：`WHERE blob1 = 'clickId'`（b1=clickId）回查单条；转化计数靠 M4 conversions 表 `ON CONFLICT`。
+- **已知约束**：单数据集查询；AE 保留期 3 个月（90-PLAN §6 记，精确号 `[未验证]`），rollup 永久。
+
+## 5. 归因落库方案（提前落地，不属于 M4）
+
+M4 才建 conversions 真表 + postback 幂等真写。但**click↔conversion 的归因查询链路在 M3 可落地**：AE 已是点击唯一真源，clickId 作关联键即可回查。M3 归因子线 = AE 查询 + D1 转化映射表的**查询封装**（读模型），写入仍延 M4。避免重复造轮子：M3 不建写表，只建读链路 + 幂等 URL 语义（沿用 postback 现状占位）。
+
+## 6. 里程碑拆解（两条并行子线）
+
+**技术轴 — 平台基建 + 后端**：
+| 子里程碑 | 可验证交付物 | 继续/调整/终止判据 |
+|---|---|---|
+| M3.1 部署通道 | `.dev.vars` 密钥就位 + wrangler.jsonc 真 id + ops/runbook/deploy.md + staging deploy 后 workers.dev `/api/health` 200、`/c` 302 | staging 全绿→进 prod promote；AE 0 入账→停查链路 |
+| M3.2 云端实测 | `ops/scripts/dev/hit-click.mjs` 打 **workers.dev → p.isuyee.com**，报 p50/p95/p99/p100，断言 p100<300ms | 云 p100<300ms→T02 闭环；≥300ms→回 M2 判据重审（90-PLAN §5） |
+| M3.3 AE 报表读引擎 | ANALYTICS_SQL binding + `src/lib/report.ts` 单条 campaign 加权 SQL；脚本出按 offer/country/device 维度 | 能跑出真实入库行数>0；采样加权口径对→续；查不出→停 |
+
+**业务轴 — 归因 + 内容/落地页**：
+| 子里程碑 | 可验证交付物 | 继续/调整/终止判据 |
+|---|---|---|
+| M3.4 归因读模型 | clickId 回查 AE 单条 + D1 转化映射读封装（无写）；postback 维持占位 | 能回查每 clickId 的 offer/landing 归属；不能→停 |
+| M3.5 报表维度定价 | 按 offer/campaign/flow/landing/source 五维 SQL 模板，合并刷新缓存（ae-stats-cache 沿 90-PLAN §6） | 各维 SUM 加权正确；维度缺失→补槽或文档豁免，不造假 |
+
+## 7. 验收与度量（测试脚本一一对应）
+
+- 每子里程碑一枚 ak builtin script（复用 `ops/scripts/dev/*` 风格）：
+  - M3.1→ `ops/scripts/dev/cloud-health.mjs`（curl workers.dev /api/health + /c 302）
+  - M3.2→ 复用 `hit-click.mjs`（env `CLICK_BASE=<workers.dev|p.isuyee.com>`），断言退出码 0
+  - M3.3→ `ops/scripts/dev/ae-report.mjs`（ANALYTICS_SQL 跑一条真实 campaign 加权 SQL，断言 SUM>0）
+  - M3.4→ `ops/scripts/dev/ae-match-click.mjs`（WHERE blob1=clickId 回查）
+- 门禁：vitest 全绿 + tsc 0 + husky 过 + 上列脚本实跑留痕（命令+输出+退出码）。
+- KPI 基线：云端 TTFB p100<300ms（用户定锚，90-PLAN §5）；后端/API 报 p95+错误率（无柱线先测，不硬阻断）。
+
+## 8. 范围红线（违反即停）
+
+1. 不裸 `wrangler deploy` 直发生产——一律走本仓 ops/runbook + staging 先行。
+2. M3 不建 conversions 真表、不改 postback 真写（延 M4）。
+3. `wrangler secret put`（生产密钥）/ D1 `migrations apply --remote` / KV 写 / `git push` / 绑 p.isuyee.com 自定义域——先问询。
+4. 不手改 @generated（worker-configuration.d.ts）。
+5. token 只携带引用 id，不携带 destination（防 open-redirect）。
+6. 不写本地绝对路径 / secret / 真 token 入库。
+
+## 9. 关联
+
+- 本计划输入：docs/90-PLAN.md（§4.2/4.3/6）、docs/m2-plan.md（红线）、ops/scripts/dev/*、wrangler.jsonc、src/*。
+- Cloudflare 官方出处：Analytics SQL binding、SQL API（workers/analytics-engine/sql-api）、wrangler configuration（analytics_engine_datasets / analytics）。
