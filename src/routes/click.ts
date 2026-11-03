@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
+// Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
 
@@ -41,6 +42,9 @@ export const click = new Hono<{ Bindings: Env }>();
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
+  // 源站侧热路径计时：Server-Timing header 回报 worker 自身处理耗时（隔离代理/边缘往返）。
+  // M3.2 云端实测判据 p100<300ms 以此为口径（回源测）。见 ops/scripts/dev/hit-click-cloud.mjs。
+  const t0 = performance.now();
 
   // 1) 验签（失败统一 422，不回显原因）
   const payload: Ct3TokenPayload | null = await ct3.verify(token, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS);
@@ -89,5 +93,7 @@ click.get("/:token", async (c) => {
   c.header("Set-Cookie", cookieVal);
 
   // 6) 302 到目标（仅来自 offers 表映射，绝不由 client 提供 URL）
+  const workerMs = performance.now() - t0;
+  c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
   return c.redirect(offer.url, 302);
 });
