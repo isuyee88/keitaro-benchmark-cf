@@ -1,0 +1,93 @@
+// 点击热路径：GET /c/:token —— 验签 → 去重(DO) → 写 AE → 302 到 offer URL。
+// token 只携 offerId 引用；目标 URL 仅从 offers 表（KV 缓存）alias→URL 映射解析。
+import { Hono } from "hono";
+import type { Env, Ct3TokenPayload } from "../types";
+import { createCt3 } from "../lib/ct3";
+import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
+
+const ct3 = createCt3();
+
+interface OfferRecord {
+  offerId: string;
+  alias: string;
+  url: string;
+  campaignId: string;
+}
+
+// KV 缓存键：全量 offer 配置（alias→{url, offerId, campaignId}）。M2 由 seed 脚本预置。
+function cacheKeyForOffer(offerId: string): string {
+  return `offer:${offerId}`;
+}
+
+async function loadOffer(env: Env, offerId: string): Promise<OfferRecord | null> {
+  const raw = await env.DOMAIN_CONFIG_CACHE.get(cacheKeyForOffer(offerId));
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as OfferRecord;
+  } catch {
+    return null;
+  }
+}
+
+// 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
+function isLikelyBot(ua: string): string {
+  const u = ua.toLowerCase();
+  if (/bot|spider|crawl|curl|headless|python|wget|slurp|bingpreview|facebookexternalhit/i.test(u)) return "1";
+  return "0";
+}
+
+export const click = new Hono<{ Bindings: Env }>();
+
+click.get("/:token", async (c) => {
+  const token = c.req.param("token");
+  const env = c.env;
+
+  // 1) 验签（失败统一 422，不回显原因）
+  const payload: Ct3TokenPayload | null = await ct3.verify(token, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS);
+  if (!payload) {
+    // 签名错/过期/格式错一律 422
+    return c.json({ ok: false, status: 422 }, 422);
+  }
+
+  // 2) 解析 offer（KV 缓存配置）。alias 无映射/查不到 → 404/422 明确失败（防空跳）
+  const offer = await loadOffer(env, payload.offerId);
+  if (!offer || !offer.url) {
+    return c.json({ ok: false, status: 404 }, 404);
+  }
+
+  // 3) 去重判定（DO，campaignId 分片；单写者串行化并发双击）
+  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "0.0.0.0";
+  const ua = c.req.header("user-agent") || "";
+  const id = env.UNIQUE_DO.idFromName(payload.campaignId);
+  const stub = env.UNIQUE_DO.get(id) as unknown as { isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }> };
+  const { isUnique, dupe } = await stub.isUnique(ip, ua);
+
+  // 4) 写 AE（非阻塞，不 await）
+  const row: ClickAnalyticsRow = {
+    campaignId: payload.campaignId,
+    clickId: payload.clickId, // 每击动态生成，勿复用
+    offerId: payload.offerId,
+    flowId: payload.flowId,
+    landingId: payload.landingId,
+    sourceId: "",
+    country: "",
+    device: "",
+    os: "",
+    browser: "",
+    isBot: isLikelyBot(ua),
+    referrer: "",
+    ts: new Date().toISOString(),
+    isUnique: isUnique ? 1 : 0,
+    cost: 0,
+    revenue: 0,
+  };
+  writeClickDataPoint(env.CLICK_AE, row);
+
+  // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
+  // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
+  const cookieVal = `ct=${payload.clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
+  c.header("Set-Cookie", cookieVal);
+
+  // 6) 302 到目标（仅来自 offers 表映射，绝不由 client 提供 URL）
+  return c.redirect(offer.url, 302);
+});

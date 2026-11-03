@@ -13,12 +13,18 @@ export interface Ct3TokenPayload {
 
 // Env 冻结：M1 骨架期先预留 KV binding 名（本地 mock 空实现即可）。
 // 真正的 D1/AE/DO/KV binding 在 M2-M4 逐步挂上。
+// M2 起：AE/DO/KV/secrets 由 wrangler.jsonc 声明，`wrangler types` 再生 __BaseEnv_Env。
+// 手写类型只在这里（@generated worker-configuration.d.ts 禁手改）。
 export interface Env {
-  // Cloudflare bindings（wrangler.jsonc 声明）
+  // Cloudflare bindings（wrangler.jsonc 声明；运行时由 __BaseEnv_Env 提供）
   DB: D1Database;
-  // 预留 KV binding 名（业务侧要求，M2 起挂）：
   DOMAIN_CONFIG_CACHE: KVNamespace;
   LANDING_PAGE_CACHE: KVNamespace;
-  // 普通 vars
+  CLICK_AE: AnalyticsEngineDataset;
+  UNIQUE_DO: DurableObjectNamespace;
+  // 普通 vars + secrets（.dev.vars 本地 / wrangler secret M4 生产）
   ENVIRONMENT: string;
+  CLICK_TOKEN_SECRET: string;
+  CLICK_TOKEN_SECRET_PREVIOUS: string;
+  POSTBACK_KEY: string;
 }

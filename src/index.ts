@@ -3,10 +3,14 @@ import { showRoutes } from "hono/dev";
 // src/index.ts：Worker 装配入口（把路由 app 导出为 CF Worker 默认 fetch 处理器）。
 // 保持极薄：只做装配，不放业务逻辑。
 import { app } from "./app";
+import { UniqueShard } from "./durable/UniqueShard";
 
 export default {
   fetch: app.fetch,
 };
+
+// DO 类必须在入口导出（wrangler 要求），供 UNIQUE_DO binding 实例化。
+export { UniqueShard };
 
 // dev 辅助：wrangler dev 下打印注册路由（仅本地开发可见）。
 // import.meta.env 在纯 CF Worker 下不存在，运行时用 typeof 守卫避免类型错误。

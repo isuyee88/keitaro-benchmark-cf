@@ -5,7 +5,8 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
-    "directory": "./assets"
+    "directory": "./assets",
+    "run_worker_first": ["/c/*", "/api/*"]
   },
   "d1_databases": [
     {
@@ -14,6 +15,22 @@
       "database_id": "LOCAL_DATABASE_ID_PLACEHOLDER",
       "migrations_dir": "migrations"
     }
+  ],
+  "analytics_engine_datasets": [
+    {
+      "binding": "CLICK_AE",
+      "dataset": "keitaro_click_events"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }]
+  },
+  "migrations": [
+    { "tag": "v2-do", "new_sqlite_classes": ["UniqueShard"] }
+  ],
+  "kv_namespaces": [
+    { "binding": "DOMAIN_CONFIG_CACHE", "id": "KV_LOCAL_DOMAIN_CONFIG_ID_PLACEHOLDER" },
+    { "binding": "LANDING_PAGE_CACHE", "id": "KV_LOCAL_LANDING_PAGE_ID_PLACEHOLDER" }
   ],
   "vars": {
     "ENVIRONMENT": "local-dev"

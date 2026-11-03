@@ -1,0 +1,131 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { app } from "../app";
+import { createCt3 } from "../lib/ct3";
+import type { Ct3TokenPayload } from "../types";
+
+// 点击热路径单元测试：全 mock binding（无网络/无真实资源）。
+// - AE 本地丢弃 datapoint → 用 vi.fn 捕获 writeDataPoint 槽位，断言 §2 AE 契约严格一致。
+// - KV DOMAIN_CONFIG_CACHE.get 返回预埋 offer JSON，断言只读 1 次即可 302。
+// - DO UNIQUE_DO stub 返回判别结果；断言 cookie 佐证 Set-Cookie 头。
+
+const SECRET = "secret-test-A";
+const PREV = "secret-test-B";
+const ct3 = createCt3();
+
+function makePayload(over: Partial<Ct3TokenPayload> = {}): Ct3TokenPayload {
+  return {
+    clickId: `click-${Math.random().toString(36).slice(2)}`,
+    campaignId: "camp-1",
+    offerId: "offer-1",
+    flowId: "flow-1",
+    landingId: "landing-1",
+    variant: "v1",
+    issuedAt: new Date().toISOString(),
+    ...over,
+  };
+}
+
+let writeDataPoint: ReturnType<typeof vi.fn>;
+let kvGet: ReturnType<typeof vi.fn>;
+let uniqueStub: { isUnique: ReturnType<typeof vi.fn> };
+
+interface EnvHandles {
+  env: Record<string, unknown>;
+  writeDataPoint: ReturnType<typeof vi.fn>;
+  kvGet: ReturnType<typeof vi.fn>;
+  uniqueStub: { isUnique: ReturnType<typeof vi.fn> };
+}
+
+function makeEnv(over: Record<string, unknown> = {}, offerJson: string | null | undefined = undefined): EnvHandles {
+  writeDataPoint = vi.fn();
+  kvGet = vi.fn().mockResolvedValue(offerJson === undefined ? undefined : offerJson);
+  uniqueStub = { isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }) };
+  const env: Record<string, unknown> = {
+    ENVIRONMENT: "test",
+    CLICK_TOKEN_SECRET: SECRET,
+    CLICK_TOKEN_SECRET_PREVIOUS: PREV,
+    POSTBACK_KEY: "postback-test",
+    CLICK_AE: { writeDataPoint } as unknown as AnalyticsEngineDataset,
+    DOMAIN_CONFIG_CACHE: { get: kvGet } as unknown as KVNamespace,
+    LANDING_PAGE_CACHE: { get: vi.fn() } as unknown as KVNamespace,
+    UNIQUE_DO: {
+      idFromName: vi.fn(() => ({}) as never),
+      get: vi.fn(() => uniqueStub),
+    } as unknown as DurableObjectNamespace,
+    DB: null as never,
+    ...over,
+  };
+  return { env, writeDataPoint, kvGet, uniqueStub };
+}
+
+const OFFER_JSON = JSON.stringify({ offerId: "offer-1", alias: "o1", url: "https://offer.example/landing", campaignId: "camp-1" });
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("GET /c/:token 点击热路径", () => {
+  it("valid token → KV read once → 302 + AE datapoint slots match contract", async () => {
+    const payload = makePayload();
+    const token = await ct3.sign(payload, SECRET);
+    const { env, writeDataPoint, kvGet } = makeEnv({}, OFFER_JSON);
+
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } }, env);
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://offer.example/landing");
+    // KV 只读一次即可 302
+    expect(kvGet).toHaveBeenCalledTimes(1);
+
+    // AE datapoint 槽位契约断言（§2）
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.indexes).toEqual(["camp-1"]);
+    expect(dp.doubles).toEqual([1, 0, 0, 1]); // d1 isUnique=1, d2 cost=0, d3 revenue=0, d4 _sample_interval=1
+    expect(dp.blobs[0]).toBe(payload.clickId); // b1
+    expect(dp.blobs[1]).toBe("offer-1"); // b2
+    expect(dp.blobs[2]).toBe("flow-1"); // b3
+    expect(dp.blobs[3]).toBe("landing-1"); // b4
+    expect(dp.blobs[4]).toBe(""); // b5 渠道空串
+    expect(dp.blobs[11]).toBeTruthy(); // b12 ts
+    expect(dp.blobs.length).toBe(12); // b13+ 预留不写
+  });
+
+  it("invalid/tampered token → 422, no AE write, no KV read, no redirect", async () => {
+    const { env, kvGet, writeDataPoint } = makeEnv();
+    const res = await app.request(`/c/bad-token`, {}, env);
+    expect(res.status).toBe(422);
+    expect(kvGet).not.toHaveBeenCalled();
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("valid token but offer not in KV → 404 (no silent redirect)", async () => {
+    const payload = makePayload();
+    const token = await ct3.sign(payload, SECRET);
+    const { env } = makeEnv({}, null); // offer 查不到
+    const res = await app.request(`/c/${token}`, {}, env);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("repeat click (DO returns isUnique=false) → AE datapoint d1=0", async () => {
+    const payload = makePayload();
+    const token = await ct3.sign(payload, SECRET);
+    const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON);
+    uniqueStub.isUnique.mockResolvedValueOnce({ isUnique: false, dupe: "ip_ua" });
+
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } }, env);
+    expect(res.status).toBe(302);
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.doubles[0]).toBe(0); // d1 isUnique=0
+  });
+
+  it("sets cookie 佐证 header", async () => {
+    const payload = makePayload();
+    const token = await ct3.sign(payload, SECRET);
+    const { env } = makeEnv({}, OFFER_JSON);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M", "cf-connecting-ip": "1.2.3.4" } }, env);
+    const setCookie = res.headers.get("set-cookie");
+    expect(setCookie).toBeTruthy();
+  });
+});
