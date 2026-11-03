@@ -7,9 +7,10 @@ import { health } from "./routes/health";
 import { click } from "./routes/click";
 import { postback } from "./routes/postback";
 import { report } from "./routes/report";
+import { attribution } from "./routes/attribution";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
-// M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)。
+// M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
 export const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", logger());
@@ -19,6 +20,7 @@ app.route("/api/health", health);
 app.route("/c", click);
 app.route("/api/postback", postback);
 app.route("/api/report", report);
+app.route("/api/attribution", attribution);
 
 // 兜底 404（落在 assets 之外的非静态路径）——@generated 之外的普通文案。
 app.notFound((c) => c.json({ ok: false, status: 404 }, 404));
