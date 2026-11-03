@@ -8,6 +8,8 @@
 
 - `docs/cloudflare-architecture-research.md` —— Cloudflare 架构研究报告（AE 点击热路径 / D1 转化物化 / 双查询面 / DO 去重 / 单 Worker 托管）
 - `docs/keitaro-recon-settings.md` —— Keitaro Demo 后台逐页走查记录（页面/TAB/弹窗布局与功能）
+- `docs/industry-benchmark.md` —— 行业核心指标对标（流量跟踪平台现状 / Web Vitals / CF 全球网络延迟 / 平台预期）
+- `ops/scripts/dev/setup-mcp.mjs` —— 烘焙 CF MCP 字面 token（规避 GUI env 展开失效 → 401）
 - `keitaro-shots/` —— recon 截图（gitignored）
 
 ## 分级状态
