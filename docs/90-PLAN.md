@@ -10,14 +10,15 @@
 
 | 项 | 状态 | 值 |
 |---|---|---|
-| 平台计划 | ✅ 已确 | **Workers Paid $5/月**（免费档 DO/D1/KV 日限在 1k 点击/天以上即触顶，无免费路径） |
+| 平台计划 | ✅ 已确 | **Workers Paid $5/月**（免费档 DO/D1/KV 日限在 1k 点击/天以上即触顶，无免费路径）——2026-11-03 已购置 |
 | 技术栈 | ✅ 已确 | 单 modular Worker (Hono) + `[assets]` 托管 SPA；D1 + migrations；AE；DO(SQLite)；KV；Queues(转化后处理)；cron |
 | 数据流 | ✅ 已确 | 点击→AE；转化→D1 物化；报表=AE(SQL)+D1 rollup 双查询面；ct3 签名 token 无状态归属 |
+| 生产域名 | ✅ 已确 2026-11-03 | **`p.isuyee.com`**（staging/prod 资源 ID 仍待定） |
 | SPA 托管 | ✅ 已确 | Workers Static Assets（非 Pages） |
 | 仓库 | ✅ 已确 | `isuyee88/keitaro-benchmark-cf`（私有），本地 `D:\suyee\affiliate\track` |
 | 相对 cftracking | ✅ 已确 | **彻底独立**，不继承其代码/债务；其 PRAGMA 仅作官方依据印证 |
-| 域名 | ⚠️ 待确 | 生产域名未定；staging/prod env 资源 ID 未定 |
-| Cloudflare API MCP | ❌ 连接失败 | 401 auth 被拒——集群/账号 token 复用问题，建仓前先修复 |
+| 域名 | ⚠️ → 已确 | **生产域名 `p.isuyee.com`**（2026-11-03 定）；staging/prod env 资源 ID 仍未定 |
+| MCP 登录 | ✅ 已修 | 烘焙字面 token 修好 cloudflare-api(401→ok) + cloudflare-docs；`whoami`=suyee88@163.com |
 
 ---
 
