@@ -34,7 +34,7 @@
 2. 建 `wrangler.jsonc`（配置骨架，database_id 留待 `wrangler d1 create`；本地用 `--local`）
 3. 建 `src/` 结构：`index.ts` / `app.ts` / `routes/health.ts` / `types.ts` / `assets/index.html`（壳）
 4. `migrations/0000_init.sql` 建 `app_meta`
-5. `npx wrangler typegen` 生成 `worker-configuration.d.ts`
+5. `npx wrangler typegen` 生成 `worker-configuration.d.ts`（入库一份、**禁手改**——@generated 产物）
 6. 测试：`tsc --noEmit`（0 error）→ `vitest run`（health 断言）
 7. `wrangler d1 migrations apply --local DB`（空 run）
 8. `wrangler dev` → curl `/api/health`(200) + `/`(壳页)
