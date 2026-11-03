@@ -1,0 +1,24 @@
+--- BEGIN UNTRUSTED EXTERNAL CONTENT (source: https://demo.keitaro.io/admin/#!/dashboard) ---
+SearchNewDashboardCampaignsLanding PagesAffiliate NetworksOffersTraffic SourcesReportsCreate reportClicks logConversions logExported reportsBlack and White ListsTrendsDomainsUsersSettingsMainBot listsSystemPrivacyBrandingPostback URLCustom metricsConversion typesGeo DBsMaintenanceGeo profilesStatusLogsArchiveImport conversionsSimulate trafficDelete statisticsIntegrationsDashboardCampaignsTodayClicks1UC (campaign)1Conv.0Cost$0.0000Revenue (confirmed)$0.00Profit/Loss (confirmed)$0.00ROI (confirmed)0.00%ClicksUC (campaign)Conv.CostRevenue (confirmed)Profit/Loss (confirmed)ROI (confirmed)CampaignClicksUC (campaign)Conv.
+To pick up a draggable item, press the space bar.
+While dragging, use the arrow keys to move the item.
+Press space again to drop the item in its new position, or press escape to cancel.
+Meta Ads Food Delivery Promo110110Landing pageClicksUC (campaign)Conv.
+To pick up a draggable item, press the space bar.
+While dragging, use the arrow keys to move the item.
+Press space again to drop the item in its new position, or press escape to cancel.
+Little Caesars110110OfferClicksUC (campaign)Conv.
+To pick up a draggable item, press the space bar.
+While dragging, use the arrow keys to move the item.
+Press space again to drop the item in its new position, or press escape to cancel.
+No data000SourceClicksUC (campaign)Conv.
+To pick up a draggable item, press the space bar.
+While dragging, use the arrow keys to move the item.
+Press space again to drop the item in its new position, or press escape to cancel.
+Facebook.com11 0110Recent ClicksEvent idDate and timeCampaignOS LogoBrowserIPDestination
+To pick up a draggable item, press the space bar.
+While dragging, use the arrow keys to move the item.
+Press space again to drop the item in its new position, or press escape to cancel.
+01a1a1b2-646b-71c9-8477-b6d5923e17a42026-11-03 13:56:15Meta Ads Food Delivery Promo windows chrome 61.18.128.16 https://littlecaesars.com/en-us/?_subid=34tqp99.2.14gvrd&_token=[filtered]
+Keyboard shortcuts?Show/hide the help menu×
+--- END UNTRUSTED EXTERNAL CONTENT ---

@@ -1,0 +1,8 @@
+--- BEGIN UNTRUSTED EXTERNAL CONTENT (source: https://demo.keitaro.io/admin/#!/clicks/log?s=~(sort~(~(name~'datetime~order~'desc))~filters~(~)~columns~(profitability~0~event_id~1~sub_id~1~datetime~1~ip~1~campaign_id~1~stream_id~1~landing~1~offer~) ---
+SearchNewDashboardCampaignsLanding PagesAffiliate NetworksOffersTraffic SourcesReportsCreate reportClicks logConversions logExported reportsBlack and White ListsTrendsDomainsUsersSettingsMainBot listsSystemPrivacyBrandingPostback URLCustom metricsConversion typesGeo DBsMaintenanceGeo profilesStatusLogsArchiveImport conversionsSimulate trafficDelete statisticsIntegrationsClicks logFiltersTodayEvent idSubidDate and timeIPCamp. IDFlow IDLanding pageOfferSourceAffiliate NetworkCountry flagState/regionCityOS LogoBrowserConnection typeDevice typeDevice modelBotUC (campaign)
+To pick up a draggable item, press the space bar.
+While dragging, use the arrow keys to move the item.
+Press space again to drop the item in its new position, or press escape to cancel.
+01a1a1b2-646b-71c9-8477-b6d5923e17a434tqp99.2.14gvrd2026-11-03 13:56:1561.18.128.1625Little CaesarsFacebook.comUnknownHong KongUnknownDesktop computer251 - 1 of 1Export
+Keyboard shortcuts?Show/hide the help menu×
+--- END UNTRUSTED EXTERNAL CONTENT ---

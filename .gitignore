@@ -1,0 +1,15 @@
+# 运行时/本地工具产物（非仓库内容）
+.ccgui/
+.gstack/
+shots/
+*.log
+*.jsonl
+
+# recon 截图（二进制、易膨胀；如需入库改 docs 引用路径）
+# keitaro-shots/ 内大 png 默认忽略，若需追踪个别文件用 !keitaro-shots/xxx.png
+keitaro-shots/*.png
+
+# OS / 编辑器
+Thumbs.db
+.DS_Store
+node_modules/
