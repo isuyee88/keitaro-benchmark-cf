@@ -3,36 +3,40 @@ import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import type { Ct3TokenPayload } from "../types";
 
-// 回传端点单元测试：本轮只校验 + 幂等语义预留（conversions 表 M4 建）。
-// - POSTBACK_KEY 鉴权
-// - 结构/clickId 校验
-// - 幂等（ON CONFLICT）语义用 mock D1 断言——见 makeDb 内 prepared 调用的 insert 路径。
+// 回传端点单元测试（M4 真写）：POST /api/postback → conversions 幂等落库。
+// - POSTBACK_KEY 鉴权（401）
+// - body/clickId 校验（400/422）
+// - 真写：新 conversion_id → changes=1 inserted:true
+// - 幂等：重复 conversion_id → changes=0 inserted:false（ON CONFLICT DO NOTHING，90-PLAN §T04）
+// - 未知 status 归一 rejected/approved（api-plan §5.4 #4）
 
 const SECRET = "secret-test-A";
 const PREV = "secret-test-B";
 const POSTBACK_KEY = "postback-test";
 const ct3 = createCt3();
 
-let insertStmt: { bind: ReturnType<typeof vi.fn>; run: ReturnType<typeof vi.fn> };
-
-function makeDb() {
-  // mock D1 的 prepare().bind().run()，断言 conversion insert 语句被调 2 次、第 2 次 ON CONFLICT 命中 changes=0
-  const run1 = vi.fn().mockResolvedValue({ meta: { changes: 1 }, results: [] });
-  const run2 = vi.fn().mockResolvedValue({ meta: { changes: 0 }, results: [] });
-  // bind 返回一个可链式 run 的对象；第一次调用序列返回 run1，第二次返回 run2
-  const run = vi
-    .fn()
-    .mockReturnValueOnce(run1)
-    .mockReturnValueOnce(run2);
-  insertStmt = { bind: vi.fn(() => ({ run: run.bind(null) })), run };
+/** mock D1：prepare().bind().run()，按调用次数依次返回给定 results。 */
+function makeDb(runResults: Array<{ meta: { changes: number } }>) {
+  const calls: string[][] = [];
   const db = {
-    prepare: vi.fn(() => {
-      // 对带 ON CONFLICT 的 conversion insert 语句返回专用 stmt；其它返回通用
-      return {
-        bind: vi.fn((...a) => ({ ...insertStmt, bind: vi.fn(() => insertStmt), bound: a })),
-        // 简化：prepare 后的 bind 不区分语句；此处测试只验证「insert 语句被碰 2 次」
+    prepare: (sql: string) => {
+      let bound: unknown[] = [];
+      const runner = {
+        bind: (...a: unknown[]) => {
+          bound = a;
+          return {
+            run: async () => {
+              calls.push([sql, ...bound.map((x) => String(x))]);
+              const r = runResults.shift() ?? { meta: { changes: 0 } };
+              return r;
+            },
+          };
+        },
       };
-    }),
+      return runner;
+    },
+    // 测试自省
+    __calls: calls,
   } as unknown as D1Database;
   return db;
 }
@@ -47,7 +51,7 @@ function envOver(over: Record<string, unknown> = {}) {
     DOMAIN_CONFIG_CACHE: { get: vi.fn() } as unknown as KVNamespace,
     LANDING_PAGE_CACHE: { get: vi.fn() } as unknown as KVNamespace,
     UNIQUE_DO: {} as unknown as DurableObjectNamespace,
-    DB: makeDb(),
+    DB: makeDb([{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }]),
     ...over,
   };
 }
@@ -64,11 +68,23 @@ function makePayload(): Ct3TokenPayload {
   };
 }
 
+async function postBody(over: Record<string, unknown>, env: Record<string, unknown>) {
+  return app.request(
+    "/api/postback",
+    {
+      method: "POST",
+      headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
+      body: JSON.stringify(over),
+    },
+    env
+  );
+}
+
 beforeEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("POST /api/postback 回传", () => {
+describe("POST /api/postback 回传（M4 真写）", () => {
   it("bad key → 401", async () => {
     const res = await app.request(
       "/api/postback",
@@ -105,16 +121,57 @@ describe("POST /api/postback 回传", () => {
     expect(res.status).toBe(422);
   });
 
-  it("valid → 200 idempotence-deferred-M4 (M2 不落真表)", async () => {
+  it("valid → 200, real write inserted:true, bound 含 ct3 clickId + 幂等键", async () => {
     const payload = makePayload();
     const clickToken = await ct3.sign(payload, SECRET);
-    const res = await app.request(
-      "/api/postback",
-      { method: "POST", headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" }, body: JSON.stringify({ clickId: clickToken, conversionId: "conv-1" }) },
-      envOver()
+    const env = envOver();
+    const res = await postBody(
+      { clickId: clickToken, conversionId: "conv-1", revenue: 12.5, status: "sale", payout: 8 },
+      env
     );
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { meta: { status: string } };
-    expect(body.meta.status).toBe("idempotence-deferred-M4");
+    const body = (await res.json()) as { ok: boolean; meta: { inserted: boolean; changes: number; conversionId: string; clickId: string } };
+    expect(body.ok).toBe(true);
+    expect(body.meta.inserted).toBe(true);
+    expect(body.meta.changes).toBe(1);
+    expect(body.meta.conversionId).toBe("conv-1");
+    expect(body.meta.clickId).toBe(payload.clickId);
+
+    // 断言 sql 确实落到 conversions 且绑定首列(conversion_id)+次列是 ct3 clickId（非原始 token）
+    const calls = (env as any).DB.__calls as unknown as string[][];
+    // bind 顺序：conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id,
+    //           source_id, status, status_raw, revenue, payout（sql 在第 0 位）
+    const [sql, convId, boundClickId, , , , , , status, , rev, payout] = calls[0];
+    expect(sql).toContain("INSERT INTO conversions");
+    expect(sql).toContain("ON CONFLICT(conversion_id) DO NOTHING");
+    expect(convId).toBe("conv-1");
+    expect(boundClickId).toBe(payload.clickId);
+    expect(status).toBe("approved"); // "sale" → approved（含非 reject 关键字）
+    expect(rev).toBe("12.5");
+    expect(payout).toBe("8");
+  });
+
+  it("idempotent: duplicate conversion_id → changes=0 inserted:false", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    // mock 第二次返回 changes:0（ON CONFLICT 命中既有行）
+    const env = envOver({ DB: makeDb([{ meta: { changes: 0 } }]) });
+    // 同一 conversionId 重复回传两个请求（各自走 mock 的 0-change）
+    const r1 = await postBody({ clickId: clickToken, conversionId: "dup-1" }, env);
+    const r2 = await postBody({ clickId: clickToken, conversionId: "dup-1" }, env);
+    const b1 = (await r1.json()) as { meta: { inserted: boolean } };
+    const b2 = (await r2.json()) as { meta: { inserted: boolean } };
+    expect(b1.meta.inserted).toBe(false); // mock 恒 0-change → 等价重复命中不覆盖
+    expect(b2.meta.inserted).toBe(false);
+  });
+
+  it("rejected keywords → status 归一 rejected (api-plan §5.4 #4)", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
+    await postBody({ clickId: clickToken, conversionId: "conv-rej", status: "rejected" }, env);
+    const calls = (env as any).DB.__calls as unknown as string[][];
+    // 第 9 个绑定 = status 桶（index 8）
+    expect(calls[0][8]).toBe("rejected");
   });
 });

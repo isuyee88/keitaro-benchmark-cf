@@ -1,21 +1,29 @@
-// Postback（转化回传）端点：POST /api/postback —— 本轮只做校验 + 幂等语义预留。
-// 真实 conversions 表 M4 建；本轮不落真表（红线 7），`meta.changes` 的 ON CONFLICT 幂等
-// 由 vitest mock-D1 层实证（见 m2-plan §5 修订 4 / §6 步骤 6 集成只跑校验失败路径）。
+// Postback（转化回传）端点：POST /api/postback —— M4 落真表。
+// 鉴权：POSTBACK_KEY 共享密钥（header `x-postback-key`|`authorization`，用户拍板方案 A）。
+// 幂等：conversions.conversion_id 唯一键，`INSERT ... ON CONFLICT(conversion_id) DO NOTHING`
+//       （重复 postback → changes=0 → inserted:false，90-PLAN §T04）。
+// 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
+import { insertConversion, type ConversionRecord } from "../lib/conversions";
 
 const ct3 = createCt3();
 
-// 允许的回传来源（POSTBACK_KEY 共享密钥，token 鉴权；M2 简化= header 携带）。生产 M4 强化。
 export const postback = new Hono<{ Bindings: Env }>();
 
-// 回传规范载荷（M2 只校验结构 + conversionId 幂等语义，字段在 M4 与 conversions 表对齐）
+// 回传规范载荷（与 conversions 表对齐；conversionId = 幂等事务键）
 interface PostbackBody {
   clickId: string;
-  conversionId: string; // 网络侧唯一事务 id（幂等键）
+  conversionId: string;
   revenue?: number;
   status?: string;
+  payout?: number;
+  offerId?: string;
+  flowId?: string;
+  landingId?: string;
+  sourceId?: string;
+  campaignId?: string;
 }
 
 postback.post("/", async (c) => {
@@ -37,24 +45,41 @@ postback.post("/", async (c) => {
     return c.json({ ok: false, status: 400 }, 400);
   }
 
-  // 3) clickId 有效性：验签（若按 token 回传）或拒——本轮要求 clickId 可解析为 ct3 token
-  //    以 clickId 作为回查键，先验签确保不是伪造点击 id。
+  // 3) clickId 有效性：验签（clickId 必须是可解析的 ct3 token，防伪造点击 id）
   const clickPayload = await ct3.verify(body.clickId, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS);
   if (!clickPayload) {
     return c.json({ ok: false, status: 422 }, 422);
   }
 
-  // 4) 幂等预留：M4 才落 conversions 表 INSERT ... ON CONFLICT(conversion_id) DO NOTHING。
-  //    本轮不写 DB——只返回占位语义，防「空操作假通过」由 mock 层验证真幂等。
-  //    返回 ok:true 但带 friendly 标记，表明幂等落库由 M4 承接。
-  return c.json({
-    ok: true,
-    status: 200,
-    meta: {
-      conversionId: body.conversionId,
-      clickId: clickPayload.clickId,
-      campaignId: clickPayload.campaignId,
-      status: "idempotence-deferred-M4",
-    },
-  });
+  // 4) 幂等真写：conversions 表，conversion_id 唯一，ON CONFLICT DO NOTHING。
+  //    冗余快照优先用 postback body 显式字段，缺失回落 ct3 token 的引用位（无需回查 AE）。
+  const rec: ConversionRecord = {
+    conversionId: body.conversionId,
+    clickId: clickPayload.clickId,
+    campaignId: body.campaignId ?? clickPayload.campaignId,
+    offerId: body.offerId ?? clickPayload.offerId,
+    flowId: body.flowId ?? clickPayload.flowId,
+    landingId: body.landingId ?? clickPayload.landingId,
+    sourceId: body.sourceId,
+    revenue: body.revenue,
+    payout: body.payout,
+    status: body.status,
+  };
+  try {
+    const { inserted, changes } = await insertConversion(env.DB, rec);
+    return c.json({
+      ok: true,
+      status: 200,
+      meta: {
+        conversionId: body.conversionId,
+        clickId: clickPayload.clickId,
+        campaignId: rec.campaignId,
+        inserted,
+        changes, // 1=新落库；0=幂等命中
+      },
+    });
+  } catch (e: any) {
+    // D1 写失败 → 502（5xx 语义，可重试）；不把写入异常伪装成 2xx
+    return c.json({ ok: false, status: 502, error: e?.message || "d1 write failed" }, 502);
+  }
 });
