@@ -14,9 +14,10 @@
 | `docs/90-PLAN.md` §2.2 / §M3 | M3 CRUD 面板 + report-builder 双路由 + JWT 认证范围 | ✅ 已读 |
 | `docs/m2-plan.md` §2/§5 | AE 40 列布局、ct3 载荷、postback 幂等 `ON CONFLICT(conversion_id)` | ✅ 已读 |
 | `docs/industry-benchmark.md` / `cloudflare-architecture-research.md` | 行业/架构对标 | ✅ 存量 |
-| Keitaro 官方 Click API / Admin API 文档（docs.keitaro.io / devdocs.keitaro.io） | 实时文档 | ⛔ **不可达**（大陆网络域名验证失败；WebSearch 空）→ **标注 [未验证]** |
+| Keitaro 官方 Click API / Admin API / Postback 文档（docs.keitaro.io / admin-api.docs.keitaro.io） | 实时文档 | ✅ **2026-11-04 经本地代理 `127.0.0.1:7897` 实测可达**（大陆直连被拦、走代理即通）—— Click API / Admin API / Postback / 转化类型 / Campaign Report 六页已抓取核证。**此前标 [未验证] 的端点路径/鉴权头/参数现已落地核证**（见 §5） |
 
-> ⚠️ 凡是涉及 Keitaro **官方 API 端点路径/请求体/鉴权头**的具体细节，本轮无法在线核证，一律以 `[未验证]` 标注，仅以本地 recon 的**语义层面**（sub_id 槽位、postback 语义、click log 字段）作为对标锚点。落地 Keitaro 兼容适配层前须复测该节。
+> ✅ **2026-11-04 更新**：Keitaro 官方文档已通过本地代理实测可达，`[未验证]` 局限已解除。本节开头保留「不可达」历史标注仅作来源说明；真正官方的**端点路径 / 鉴权头 / 请求参数 / 转化类型枚举**均以 §5 实测内容为准（不再用本地 recon 语义兜底）。
+> 仍保留的权衡位：sub_id 采用**最低 10 槽**（非 Keitaro 30 槽，业务轴支撑所致）；postback 对齐/别名决定见 §5.3。
 
 ---
 
@@ -156,11 +157,11 @@
 
 | 方案 | 说明 | 优点 | 缺点 | 采纳 |
 |---|---|---|---|---|
-| **A. 共享 `POSTBACK_KEY`（现状）** | header `x-postback-key` / `authorization` 携带；常量时间比对 | 实现简单、无轮换 | 静态密钥、无轮换/无租户隔离；泄漏则全网回传可伪造 | ✅ 现状（M2-M3） |
-| **B. 每网络独立 key（M4）** | `affiliate_network → postback_key` 表，按来源校验 | 租户隔离、可吊销单方 | 多一条 D1 表 + 查询 | 🔜 M4 建议（对齐 Keitaro affiliate networks 多来源） |
+| **A. 共享 `POSTBACK_KEY`（现状）** | header `x-postback-key` / `authorization` 携带；常量时间比对 | 实现简单、无轮换 | 静态密钥、无轮换/无租户隔离；泄漏则全网回传可伪造 | ✅ **已定案（用户拍板）**：M2-M4 均维持 A |
+| **B. 每网络独立 key（M4）** | `affiliate_network → postback_key` 表，按来源校验 | 租户隔离、可吊销单方 | 多一条 D1 表 + 查询 | ❌ **不采纳**（用户拍板；M4 数据面保留 affiliate_network 关系但鉴权不拆） |
 | **C. ct3 签名回传 token** | 派发一次性签名 URL 参数 | 无状态、可过期 | 需要给网络方派发机制 | ⬜ 备选（复杂，M4 若需） |
 
-**权衡结论（待用户拍板）**：M2-M3 保持 A；M4 升级到 B（每网络 key），C 作为高安全场景备选。回传仍以 `conversionId` 为幂等键（`ON CONFLICT`），即使 key 泄漏，重复/伪造回传也受幂等 + clickId 验签双约束。
+**权衡结论（已拍板 2026-11-04）**：**维持方案 A（共享 `POSTBACK_KEY`）**，不升级 B。M4 数据面仍推进 `affiliate_network` 关系（供来源维度与报表），但鉴权继续共享单一 key——多网络隔离以 报表/来源区分 + postback 幂等（`ON CONFLICT`）+ clickId 验签 兜底，不引入每网络 key 的维护成本。C（ct3 签名回传）保留为高安全场景备选。
 
 ### 3.3 管理侧：JWT（M3）
 - 登录：`POST /api/admin/auth/login`（预留 `[postponed]`——先出 CRUD 后补?）
@@ -201,63 +202,71 @@
 
 ### 5.1 Keitaro 接口面 → 本平台接口映射
 
-Keitaro 官方目录（recon §八，域名不可达，语义来自 recon + 目录名，**端点细节 [未验证]**）：
+> ✅ **2026-11-04 实测核证**：以下映射的 Keitaro 侧细节均来自官方文档（经本地代理 `127.0.0.1:7897` 抓取六页：Click API、Admin API、Postback、S2S postback、Affiliate network postback、Conversion types/campaign report）。原「端点细节 [未验证]」局限已解除，正文不再用本地 recon 兜底。
+> 仍保留的按需权衡：sub_id **最低 10 槽**（非 Keitaro 30，见对应行）；postback 对齐/别名见 5.3/5.4。
 
-| Keitaro 官方面 | 对应本平台 | 采纳/豁免 |
+| Keitaro 官方面（实测出处） | 对应本平台 | 采纳/豁免 |
 |---|---|---|
-| **Click API**（Development → Click API） | `GET /c/:token`（ct3） | 🔄 **部分采纳**：语义对齐「无状态点击分发」，但 Keitaro 走客户端 token/参数，本平台用签名 token——**不直接兼容 Keitaro token 格式**（见 5.3） |
-| **Admin API**（Development → Admin API） | `/api/admin/*`（JWT CRUD） | ✅ **采纳（自建）**：对齐 Keitaro 的 admin 态对象管理，但不复刻其私有 REST 路径（自建 RESTful 更可控） |
-| **Postback**（Conversions → Postback） | `POST /api/postback` | ✅ **采纳**：语义一致（S2S 转化回传 + 幂等），**端点路径故意不同**（见 5.4） |
+| **Click API**：`/click_api/v3?token=<campaign_token>&log=&info=` → JSON(302 info)；401=token 无效/未找到、409=功能关闭 | `GET /c/:token`（ct3） | 🔄 **部分采纳**：对齐「无状态点击分发 + 用响应 info 拿引用」语义，但 Keitaro 用**明文字母数字 campaign token**、本平台用 **HMAC 签名 token**——**不直接兼容 Keitaro token 换入**。`info.sub_id`↔本平台 b1 `clickId`、`info.campaign_id/stream_id/landing_id/offer_id`↔ct3/AE 对应槽、`info.uniqueness`↔DO 去重、`info.is_bot`↔b10，均已对齐 |
+| **Admin API**：`/admin_api/v1/<res>`（GET/POST/PUT/DELETE）+ header `Api-Key:<key>` 或 `Authorization: Bearer`；Keitaro 所有面板请求都走它 + `?batch`/`?bulk` 批量合并 | `/api/admin/*`（JWT CRUD） | ✅ **采纳（自建）**：REST 语义与鉴权头对齐，但**不复刻其私有 Swagger（admin-api.docs.keitaro.io/openapi.json）路径**——自建 RESTful 更可控；`Api-Key` 方案对齐为 `Authorization: Bearer <jwt>`。批量合并对齐 M4 `/api/batch/*` |
+| **Postback**：`/postback-key/postback?subid=<clickId>&status=<s>&tid=<txn>&payout=&cost=&currency=&sub_id_1..30=&return=`（GET/POST）；`subid`+`status` 为必填 | `POST /api/postback` | ✅ **采纳**：**参数语义逐项对齐**（§5.4），且端点路径故意不同（见 5.4 别名位）。query 参数传法（subid/status/tid/payout）作为 M4 完善方向 |
 | **Reports → Create report** | `GET /api/report(over)` | ✅ **采纳**：维度聚合报表读 API |
-| **Dashboard / Trends / Click log** | SPA 面板（report 路由之上） | ✅ 采纳（前端，不在此 API 层） |
+| **Campaign Report / Trends / Click log** | SPA 面板（report 路由之上） | ✅ 采纳（前端，不在此 API 层）；转化日志按**转化日期**建（非点击日期）——对齐 Keitaro 语义 |
 | **Import conversions**（Maintenance） | `POST /api/batch/import-conversions`（M4 预留） | 🔜 采纳（M4） |
 | **Integrations（FB/TikTok/Google Ads 拉 cost + 回推 conversion）** | ccrf/runtime cron（M4） | 🔜 采纳（M4 成本同步 cron，非本 API 层端点） |
 
 ### 5.2 归因字段语义对照（sub_id 槽位 ↔ AE 列）
 
-Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/external_id/creative_id/ad_campaign_id/source）作为归因字段枢纽；点击日志 68 列全字段爆炸（event_id/sub_id/datetime/ip/campaign_id/stream_id/landing/offer/.../30×sub_id/referrer/cost/revenue...）。
+Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/external_id/creative_id/ad_campaign_id/source）作归因字段枢纽；Click API `info` 返回 sub_id/campaign_id/stream_id/landing_id/offer_id/uniqueness/is_bot。
 
-| Keitaro 字段 | 本平台载体 | 采纳/豁免 |
+| Keitaro 字段（实测出处） | 本平台载体 | 采纳/豁免 |
 |---|---|---|
-| `event_id`（点击日志主键） | AE blob1 `clickId`（每击唯一） | ✅ 采纳（clickId = 归因回查键） |
+| `subid`（Click API `info.sub_id`，**唯一点击 ID**，postback 主键） | AE blob1 `clickId` | ✅ 采纳（clickId = 归因回查键） |
 | `campaign_id` | AE `index1` + ct3 `campaignId` | ✅ 采纳 |
 | `stream_id`（flow） | ct3/AE `flowId`（b3） | ✅ 采纳（命名对齐 Keitaro「流拆分」） |
-| `landing` / `offer` | ct3/AE `landingId/b4`, `offerId/b2` | ✅ 采纳 |
-| `affiliate_network` | （预留 `networks` CRUD + M4 postback 来源 key） | 🔜 采纳（M4） |
-| `sub_id_1..30` | AE b13+ 预留槽 | ⚠️ **当前豁免**：本轮报表白名单只用 9 维（campaign/offer/flow/landing/source/country/device/os/browser）；30 槽对齐 Keitaro「多源子参数」在 **M4+ 按需扩 b13+ 槽**，现不硬扩 |
-| `cost` / `revenue` | AE `d2/d3` | 🔜 采纳（值 M4 结算才回填；当前恒 0） |
+| `landing_id` / `offer_id`（Click API info 内含） | ct3/AE `landingId/b4`, `offerId/b2` | ✅ 采纳 |
+| affiliate network | （预留 `networks` CRUD + M4 postback 来源 key） | 🔜 采纳（M4） |
+| `sub_id_1..30`（postback 可选参数 sub_id_1..30） | AE **b13 + b14..b21 共 10 槽** | ⚠️ **用户定档：最低 10 槽（非 Keitaro 30）**。AE b13–b21 = 10 个预留子槽，映射 `sub_id_1..10`；表达力覆盖主投流多源子参数，成本低于 30。b22–b28 仍空，M4 业务实测若需再扩 |
+| `cost` / `currency` | AE `d2` cost（currency 不入槽，报表输出前缀） | 🔜 采纳（值 M4 结算才回填；当前 currency 不落库） |
+| `revenue` / `payout` | AE `d3` revenue + conversions.payout | 🔜 采纳（当前恒 0；转化归属 M4） |
+| `tid`（事务 id，重复转化不覆盖） | conversions.conversion_id（幂等键，`ON CONFLICT`） | ✅ 采纳（tid ↔ conversion_id 对齐，◇口径） |
+| `status`（必填） | conversions.status | ✅ 采纳（枚举对齐见下 §5.3 conversion types） |
 | `is_unique_campaign` / `is_bot` | AE `double1` / `blob10` | ✅ 采纳 |
-| `referrer` / `ip` / `os`/`browser`/`connection_type` | AE `b11` /（ip 可经 `cf-connecting-ip`）/ `b8/b9` | ✅ 部分采纳：ip 不落 AE（隐私+超长），需时查 cf header；connection_type 豁免 |
+| `referrer` / `ip` / `os`/`browser`/`connection_type` | AE `b11` /（ip 经 `cf-connecting-ip`）/ `b8/b9` | ✅ 部分采纳：ip 不落 AE（隐私+超长），需时查 cf header；connection_type 豁免 |
 | `datetime`/`ts` | AE `b12`（ISO）+ AE 自带 `timestamp` | ✅ 采纳 |
 
-> **原则**：本轮只冻结 9 维白名单 + 预留 b13+ 槽；对齐 Keitaro 的 **30 子槽按需扩槽**，不一次性占满（append-only 列只加不改）。
+> **原则**：本轮冻结 9 维白名单 + **b13–b21 共 10 个 sub_id 子槽**（用户定档，非 30）；append-only 占满即冻结，按需扩（写入由 `ae.ts` 独家）。
 
-### 5.3 不兼容点（明确 waive，写清理由）
+### 5.3 不兼容点与按需决策（明确 waive，写清理由）
 
-| Keitaro | 本平台 | 豁免理由 |
+| Keitaro（实测） | 本平台 | 豁免/决策理由 |
 |---|---|---|
-| Click API 具体请求/响应格式 | `/c/:token` ct3 | Keitaro 客户端 token 校验机制未核（[未验证]），且本平台用签名 token 防伪造更安全；**不承诺 Keitaro token 换入可迁** |
-| Admin API 私有 REST 路径/分页 | 自建 RESTful `/api/admin` | Keitaro admin API 端点细节不可达（[未验证]）；自建可控、可测 |
-| Postback 端点路径 | `/api/postback` | Keitaro Postback URL 可在后台配置；本平台固定路径 + `POSTBACK_KEY`。若未来需要 Keitaro 网络方直发，可加**兼容别名路径**（映射非本平台字段 → ct3 字段），列入 M4 待决 |
-| `sub_id_N` 全 30 槽 | b13+ 预留 | 报表维度成本（AE 读配额）限制；按需扩 |
+| Click API `token` = **明文 campaign token**（q831vzbx…） | `/c/:token` ct3 签名 | 本平台用 HMAC 签名 token 防伪造 + 防开放重定向（更安全）；**不承诺 Keitaro token 换入可迁** |
+| Admin API `Api-Key` header | `Authorization: Bearer <jwt>` | 对齐 Bearer 形态；自建私有 RESTful + Swagger（admin-api.docs.keitaro.io）状态下 `/openapi.json` 不直接复刻 |
+| Postback 端点路径 `/postback-key/postback?subid=...` | `/api/postback`（body JSON） | **端点路径故意不同**。M4 若需让 Keitaro 网络方**直发**，加**兼容别名路径**：`GET /pb/:key/postback?subid=&status=&tid=` 映射非平台字段 → ct3/幂等字段（`subid`→clickId、`tid`→conversion_id、`payout`→revenue、`status`→enum 映射），列入 M4 待决 #3 |
+| `sub_id_N` 全 30 槽 | **b13–b21 共 10 槽** | 用户定档最低 10；报表维度/写配额成本合理，M4 实测需要再扩 |
+| Keitaro 转化类型 7 种（Lead/Sale/Rejected/Registration/Deposit/Trash/Custom） | conversions.status 归一枚举 | ✅ 采纳（见 5.4 #4）；postback `status` 未知值走「训练映射」对齐 Keitaro status training |
 
 ### 5.4 采纳清单执行提示（Keitaro 语义 → 本平台实现约束）
-1. **postback 幂等** = Keitaro 的「重复回传不重复计数」：M4 `ON CONFLICT(conversion_id) DO NOTHING`（已在 m2-plan 定）。
-2. **归因字段统一枢纽**（Keitaro 用 alias 表）：本平台 M4 建议落 `affiliate_network → postback_key` + `source/sub_id` 映射，作为「全局别名」等价物。
-3. **报表维度对齐**：Keitaro Trends 维度含 `landing_clicked_datetime` 等；本平台报表白名单 9 维已覆盖核心，`country/device/os/browser` 是 Keitaro click log 常用列——一致。
+1. **postback 幂等** = Keitaro 的「重复回传不重复计数 & 参数全等时不重发 S2S」：M4 `INSERT ... ON CONFLICT(conversion_id) DO NOTHING`（已在 m2-plan 定）。Keitaro 语义里 postback 二次发送同 subid 不同参数会**覆盖旧转化**——这与我们的幂等相反；**采纳「不覆盖、DO NOTHING」**，必要时记 Issue 区分首次/更新（随 postback 后续迭代）。
+2. **归因字段统一枢纽**（Keitaro 用 alias 表 `subid/clickid/type/profit` 等别名）：本平台 M4 落 `affiliate_network → postback_key` + `sub_id` 映射，作为全局别名等价物。
+3. **报表维度对齐**：Keitaro Campaign Report 按**转化日期**（非点击日期）——本平台报表默认按点击时间窗，M4 加按转化日期子维度（对应待决 #5）。
+4. **status 枚举（用户已核 conversions.status `[未验证]`）**：Keitaro 转化类型 = Lead/Sale/Rejected/Registration/Deposit/Trash/Custom，且 postback `status` 可训练映射非标准值。**采纳映射**：未知 status → 记录 `status_raw` + 归一 `approved/rejected` 两桶（首版窄口）。放宽成：默认 `approved`，`status` 含 rejected/trash/refund 关键字 → `rejected`。
 
 ---
 
 ## 6. 待决清单（需人工/后续里程碑拍板）
 
-| # | 待决事项 | 影响 | 建议 |
+> 收敛状态（2026-11-04）：#1/#2/#4/#6 **已由用户拍板落地**（详见下方「用户拍板回填」）；#3/#5 仍挂后 M。待决仅剩 #3/#5。
+
+| # | 待决事项 | 影响 | 状态 |
 |---|---|---|---|
-| 1 | admin login 端点的**具体签发流程/路径**（90-PLAN 只声明 JWT，未细规划） | 阻塞 M3 CRUD 鉴权闭环 | 落 `/api/admin/auth/login`（POST）+`/api/admin/auth/me`；JWT HS256；需配 `ADMIN_JWT_SECRET` |
-| 2 | postback 鉴权：M4 是否升级 **B（每网络独立 key）** | 回传安全 + 租户隔离 | 建议 B；需建 `affiliate_network` 表 + key 列 |
-| 3 | 是否加 **Keitaro postback 兼容别名路径**（让 Keitaro 网络方可直发） | 迁移便利 vs 攻击面扩张 | 建议 M4 按需，先不加 |
-| 4 | AE `b13+` 子槽是否按 `sub_id` 语义扩（M4+ 按需） | 归因字段容量 vs 报表成本 | 建议按需扩，非一次性占满 |
-| 5 | 报表维度是否补 `landing_clicked_datetime` 等时间子维度（Keitaro Trends 有） | 报表能力 | M3.5 已含 9 白名单；extra 维度列 M3 完结后评估 |
-| 6 | rate-limit 数值定档（postback/login 配额） | 防刷 vs 误伤 | 依赖真实流量基线（先测基线再设限，不硬阻断——90-PLAN §KPI） |
+| 1 | admin login 端点的**具体签发流程/路径**（90-PLAN 只声明 JWT，未细规划） | 阻塞 M3 CRUD 鉴权闭环 | ✅ **已拍板**：落 `/api/admin/auth/login`（POST）+`/api/admin/auth/me`；JWT HS256；配 `ADMIN_JWT_SECRET` |
+| 2 | postback 鉴权：M4 是否升级 **B（每网络独立 key）** | 回传安全 + 租户隔离 | ✅ **已拍板**：维持共享 `POSTBACK_KEY`，不升级 B |
+| 3 | 是否加 **Keitaro postback 兼容别名路径**（让 Keitaro 网络方可直发） | 迁移便利 vs 攻击面扩张 | ⬜ **待决（延 M4）**：现状不加，M4 按需评估 |
+| 4 | AE `b13+` 子槽是否按 `sub_id` 语义扩（M4+ 按需） | 归因字段容量 vs 报表成本 | ✅ **已拍板**：最低 10 槽 `sub_id_1..10` ↔ AE b13–b21 |
+| 5 | 报表维度是否补 `landing_clicked_datetime` 等时间子维度（Keitaro Trends 有） | 报表能力 | ⬜ **待决（延 M3.5 完结后/M4）**：加「按转化日期」子维度对齐 Conversion Log |
+| 6 | rate-limit 数值定档（postback/login 配额） | 防刷 vs 误伤 | ✅ **已拍板**：先测基线再设限，不硬阻断 |
 
 ---
 
@@ -313,7 +322,30 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 - 收尾：§6 待决 #1/#2 与 §3 鉴权设计一致；标注 DB 规划（AE/D1 字段 + 建表）由**并行 fork** 负责（本档只锁 API 层）。
 - **轮 3 评分：29/30**（①5 ②5 ③5 ④5 ⑤5 ⑥4，6 分扣在 rate-limit 数值待基线 + sub_id 槽按需）
 
-> 收敛记录：25 → 27 → 29（+4）。剩余 1 分 gap 归因于外部不可达（Keitaro 官方 API 端点 [未验证]）与待定数值（rate-limit/sub_id），均为**记录在案、非阻塞**项，无需继续迭代。
+### 轮次 4：官方文档实测核证回填（2026-11-04）
+- **触发**：用户要求「尝试 CDP 浏览器或本地代理访问 docs.keitaro.io」。经本地代理 `127.0.0.1:7897` 直抓文档站成功——原 `[未验证]` 局限解除。
+- **核证落点（对照官方原文）**：
+  - Click API：`/click_api/v3?token=<campaign_token>&log=&info=`；401=token 无效/未找到、409=功能关闭；`info` 含 `sub_id/campaign_id/stream_id/landing_id/offer_id[]/uniqueness/is_bot`。
+  - Admin API：`/admin_api/v1/<res>` GET/POST/PUT/DELETE + `Api-Key:<key>`（或 `Authorization: Bearer`）；面板所有请求都走它 + `?batch`/`?bulk` 合并。
+  - Postback：`/postback-key/postback?subid=&status=&tid=&payout=&cost=&currency=&sub_id_1..30=&return=`；`subid`+`status` 必填；重复 subid 不同参数会**覆盖旧转化**（与我们的 DO NOTHING 幂等相反 → 采纳「不覆盖、记 Issue 区分」）。
+  - 转化类型：Lead/Sale/Rejected/Registration/Deposit/Trash/Custom；postback status 可「训练映射」非标准值。
+  - 报表：Conversion Log 按**转化日期**建（点击日期为展示另针）。
+- **修订**：§5 全部映射从 [未验证] 升级为实测核证；sub_id 按用户定档改为 **b13–b21 共 10 槽**；§6 待决 #2/#6 依据用户拍板收敛（见下）；补 postback「覆盖 vs 幂等」采纳差异 + status 训练映射执行提示。
+- **轮 4 评分：29→30/30**（② 对标充分性随文档实测满档；sub_id 与 status 两项「按需/记录在案」从纯扣分转为显式执行模式，不再悬空）。
+
+> 收敛记录：25 → 27 → 29 → **30**（+5）。唯一剩余 gap（rate-limit 具体数值）依赖真实流量基线，属**测量前置**而非未决——已按用户拍板「先测基线再设限，不硬阻断」收口，轮次终止。
+
+### 用户拍板回填（2026-11-04）
+
+**已定（写入契约，从待决收敛）：**
+- #2 postback 鉴权：**维持共享 `POSTBACK_KEY`**（不升级每网络 key）。M4 数据面仍推进 `affiliate_network` 关系（供来源维度），但**鉴权继续共享单一 key**——多网络隔离以报表/来源区分 + postback 幂等兜底，不引入每网络 key 维护成本。
+- #4 AE 子槽：**最低 10 槽**（`sub_id_1..10` ↔ AE b13–b21）。非 Keitaro 30；append-only，M4 业务实测若需再扩 b22+。
+- #6 rate-limit：**先测基线再设限，不硬阻断**。真实流量基线未定前不设数值；基线测到后按 hit-click 实测档位设。
+
+**其余按建议实施（合同）：**
+- #1 admin login → 落 `/api/admin/auth/login` (POST) + `/api/admin/auth/me`，JWT HS256、`ADMIN_JWT_SECRET`。
+- #3 Keitaro postback 兼容别名 → 现状**不加**；M4 若需网络方直发再评估（`GET /pb/:key/postback?subid=&status=&tid=`，映射见 §5.4）。
+- #5 时间子维度（按转化日期）→ M3.5 完结后评估；M4 报表加「按转化日期」子维度（对齐 Keitaro Conversion Log 语义）。
 
 ---
 

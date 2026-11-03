@@ -45,14 +45,16 @@ AE 数据集 `keitaro_click_events`，单 index + 20 doubles + 20 blobs 布局�
 
 ### 2.2 预留位规划（M4 投流结算/子渠道，追加不重排）
 
+> **用户定档（2026-11-04）**：AE 子槽最低 **10 槽**（非 Keitaro 30），即 `sub_id_1..10` ↔ AE **b13–b21** 共 10 个 blob；b22+ 保留作 M4 后续按需扩展（如每网络细分子槽），append-only、不预占满。
+
 | 预留槽 | 拟承载 | 触发里程碑 |
 |---|---|---|
-| b13 | `subSourceId`（子渠道，Keitaro 30×sub_id 的收敛化） | M4 集成 |
-| b14 | `subId`（Keitaro sub_id_1 主槽） | M4 集成 |
+| b13 | `sub_id_1`（Keitaro 主子渠道槽） | M4 集成 |
+| b14–b21 | `sub_id_2..sub_id_10`（Keitaro 30×sub_id 收敛为 10 槽） | M4 集成 |
 | d5 | `cost_adjusted`（广告平台回拉成本） | M4 成本同步 cron |
 | d6 | `revenue_attributed`（转化归属金额，经 D1 conversion 回填） | M4 转化后处理 |
 | d7 | `conversionCount`（该 clickId 累计转化数） | M4 后处理 |
-| b15–b20 / d8–d20 | 仍空闲，**禁止提前挪用**（占位即冻结，改布局=迁移） | — |
+| b22+ / d8–d20 | 仍空闲，**禁止提前挪用**（占位即冻结，改布局=迁移）；M4 业务实测若需再扩 b22+ | — |
 
 > **契约硬化**：表格写入由 `src/lib/ae.ts` 独家写（单写者，QA 红线）；任何新增/重排槽位**必须先改本表**再动代码，且走 `docs/90-PLAN.md §4.3` 迁移评审。
 
@@ -229,7 +231,7 @@ M4 落库迁移（一次性，dry-run 预演通过后才 apply）：
 
 ## 5. Keitaro 字段/表对标映射（`[未验证]` 标注）
 
-依据 `docs/keitaro-recon-settings.md`（demo 实测）。外部 keitaro.io 域名抓取失败（`[未验证]` 二度确认），以下映射基于 demo 实测 outcome。
+依据 `docs/keitaro-recon-settings.md`（demo 实测）+ docs.keitaro.io 官方文档（2026-11-04 经本地代理 `127.0.0.1:7897` 实测可达，字段语义已核证，详见 api-plan §5）。以下映射基于 demo 实测 + 官方文档核证 outcome。
 
 | 本仓 | Keitaro（recon outcome） | 映射说明 |
 |---|---|---|
@@ -247,12 +249,12 @@ M4 落库迁移（一次性，dry-run 预演通过后才 apply）：
 | AE d2 cost | `cost` | 成本维一致（本仓 M4 回拉） |
 | AE d3 revenue | `revenue` / `lead_revenue` / `sale_revenue` | 归属金额（本仓归一单桶） |
 | conversions.conversion_id | 网络侧 conversion id（Keitaro Conversion 对象） | 幂等事务键 |
-| conversions.status | `event_type`（lead/sale/rejected…） | 归一为 approved/rejected 分桶 `[未验证]` |
+| conversions.status | `event_type`（lead/sale/rejected…） | 归一为 approved/rejected 分桶（官方枚举 Lead/Sale/Rejected/Registration/Deposit/Trash/Custom，见 api-plan §5.4） |
 | conversions.is_unique | `is_unique_campaign` | 唯一转化标记 |
 | flows.name / campaigns.state | campaign `state` | 状态枚举一致 |
 | sources.type cost_pull | Integrations（Facebook/TikTok/Google Ads 拉成本） | 集成态一致 |
 
-> **对标缺口（记 Issue）**：Keitaro 30×sub_id 我仓收敛为 b13/b14 两槽 + conversions 关联，未逐位复刻 —— 有意简化（业务轴不足够支撑 30 维），`[未验证]` 待 M4 实测成本收益再定。
+> **对标缺口（记 Issue）**：Keitaro 30×sub_id 我仓按用户定档**收敛为 b13–b21 共 10 槽**（`sub_id_1..10`）+ conversions 关联，未逐位复刻 30 维 —— 有意简化（业务轴不足够支撑 30 维）；M4 业务实测若需再扩 b22+（append-only）。
 
 ---
 
@@ -273,8 +275,8 @@ M4 落库迁移（一次性，dry-run 预演通过后才 apply）：
 
 ## 7. 遗留与待决清单
 
-- [ ] **Open（反对标缺口）**：Keitaro 30×sub_id 收敛为 b13/b14 —— 是否足够投流子渠道级归因？待 M4 业务实测。
-- [ ] **Open**：conversions.status 分桶（lead/sale/rejected）枚举值 —— 以 `[未验证]` 记录，M4 与真实网络 postback 对齐。
+- [x] **已闭（用户定档 2026-11-04）**：Keitaro 30×sub_id 收敛为 **b13–b21 共 10 槽**（`sub_id_1..10`）——够投流子渠道级归因；M4 业务实测若需再扩 b22+（append-only）。
+- [x] **已闭（官方文档核证 2026-11-04）**：conversions.status 分桶枚举对齐 Keitaro 官方转化类型 **Lead/Sale/Rejected/Registration/Deposit/Trash/Custom**——归一为 2 桶 approved/rejected；未知 status → `status_raw` + approved 默认，reject/trash/refund 关键词 → rejected（映射执行见 api-plan §5.4）。
 - [ ] **Debt**：AE 3 月保留期 → R2 归档判据未触发不开（沿用 90-PLAN §7）。
 - [ ] **Debt**：D1 硬失败（write满）降级路径 —— 现由「点击不进 D1」规避，转化后处理 Queues 死信兜底待 M4 实测。
 - [ ] **已闭**：attribution 读封装字段（click_id/campaign_id/...）与 §3.8 CREATE TABLE 对齐一致（same-source 核对，无漂移）。
@@ -290,6 +292,14 @@ M4 落库迁移（一次性，dry-run 预演通过后才 apply）：
 | 3（final） | 补 api_config 引用 id 不存 secret、§4 成本护栏具体数字（免费1k/天→Paid、D1$1/百万行）、§7 对标本仓与 Keitaro 缺口立 Issue | 六项 rubric 全达标，量化对齐 90-PLAN | 5/5 | 定稿；仅剩 §7 待决清单留 M4 实测决策 |
 
 > rubric 六项：①完整覆盖 ②Keitaro 对标显式标注（含 [未验证]）③与代码/90-PLAN 冻结契约一致 ④可落地（每表 CREATE + 存取）⑤可测（每部分验收命令）⑥安全（secret/成本护栏/红线）—— 三轮内从 3/5 → 5/5。
+
+### 轮次 4：用户拍板 + 官方文档核证对齐（2026-11-04）
+- **触发**：用户拍板 sub_id 槽「最低 10 个即可」+ Keitaro 官方文档经本地代理实测可达。
+- **修订**：
+  - §2.2 子槽从「b13/b14 两槽」改为 **b13–b21 共 10 槽**（`sub_id_1..10`）对齐用户定档；b22+ 留作 M4 按需扩展。
+  - §5 对标依据补官方文档核证（不再 [未验证]）；conversions.status 分桶枚举对齐官方类型 Lead/Sale/Rejected/…
+  - §7 两条 Open 收敛为已闭（10 槽定档 + status 分桶核证）。
+- **评分保持 5/5**（本轮不改变 rubric 总分，仅对齐外部决定/证据）。
 
 ---
 
