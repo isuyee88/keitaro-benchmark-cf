@@ -1,0 +1,23 @@
+{
+  "name": "keitaro-benchmark-cf",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "deploy": "wrangler deploy",
+    "prepare": "husky"
+  },
+  "dependencies": {
+    "@cloudflare/workers-types": "^5.20261103.1",
+    "hono": "^4.13.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0",
+    "wrangler": "^4.157.0"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7"
+  }
+}

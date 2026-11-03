@@ -4,6 +4,7 @@
 shots/
 *.log
 *.jsonl
+.wrangler/
 
 # recon 截图（二进制、易膨胀；如需入库改 docs 引用路径）
 # keitaro-shots/ 内大 png 默认忽略，若需追踪个别文件用 !keitaro-shots/xxx.png

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>keitaro-benchmark-cf · M1</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font-family: system-ui, -apple-system, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.6; }
+      code { background: oklch(0.92 0 0); padding: 0.15rem 0.4rem; border-radius: 4px; }
+      .box { border: 1px solid oklch(0.85 0 0); border-radius: 10px; padding: 1rem 1.25rem; margin-top: 1.5rem; }
+    </style>
+  </head>
+  <body>
+    <h1>keitaro-benchmark-cf</h1>
+    <p>对表 Keitaro，部署在 Cloudflare 的流量跟踪平台。</p>
+    <p>当前是 <strong>M1 骨架</strong>阶段：Hono + Workers Static Assets + D1(migrations) 空库，本地可跑。</p>
+    <div class="box">
+      <p><strong>健康检查</strong>：<code><a href="/api/health">/api/health</a></code></p>
+      <p id="health">加载中…</p>
+    </div>
+    <script>
+      // M1 冒烟：拉 /api/health 显示 DB 探测结果（纯只读，无业务副作用）。
+      fetch("/api/health")
+        .then((r) => r.json())
+        .then((j) => {
+          document.getElementById("health").textContent =
+            "status=" + j.status + " · version=" + j.version + " · db=" + j.db;
+        })
+        .catch((e) => {
+          document.getElementById("health").textContent = "health 拉取失败: " + e;
+        });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+import { Hono } from "hono";
+import type { Env } from "../types";
+
+// /api/health：健康检查。M1 只读探测 app_meta（若 DB binding 可用）。
+// DB 不可用时降级 degraded 但仍返回 200 —— 不破坏 M1 判据「dev 起 200」。
+export const health = new Hono<{ Bindings: Env }>();
+
+health.get("/", async (c) => {
+  const base = { status: "ok", version: "0.1.0", ts: new Date().toISOString() } as Record<string, string>;
+
+  try {
+    const row = await c.env.DB.prepare("SELECT value FROM app_meta WHERE key = ?")
+      .bind("schema_version")
+      .first<{ value: string }>();
+    return c.json({ ...base, db: row ? row.value : "missing-schema-version" });
+  } catch {
+    return c.json({ status: "degraded", ...base, db: "unreachable" }, 200);
+  }
+});

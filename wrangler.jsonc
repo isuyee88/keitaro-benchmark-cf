@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "keitaro-benchmark-cf",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./assets"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "keitaro-benchmark-db",
+      "database_id": "LOCAL_DATABASE_ID_PLACEHOLDER",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "local-dev"
+  }
+}
