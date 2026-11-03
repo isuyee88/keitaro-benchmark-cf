@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "keitaro-benchmark-db",
-      "database_id": "LOCAL_DATABASE_ID_PLACEHOLDER",
+      "database_id": "3f392432-adad-40b5-8203-d2ee2c8e7c0b",
       "migrations_dir": "migrations"
     }
   ],
@@ -22,6 +22,9 @@
       "dataset": "keitaro_click_events"
     }
   ],
+  "analytics": {
+    "binding": "ANALYTICS_SQL"
+  },
   "durable_objects": {
     "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }]
   },
@@ -29,8 +32,8 @@
     { "tag": "v2-do", "new_sqlite_classes": ["UniqueShard"] }
   ],
   "kv_namespaces": [
-    { "binding": "DOMAIN_CONFIG_CACHE", "id": "KV_LOCAL_DOMAIN_CONFIG_ID_PLACEHOLDER" },
-    { "binding": "LANDING_PAGE_CACHE", "id": "KV_LOCAL_LANDING_PAGE_ID_PLACEHOLDER" }
+    { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
+    { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" }
   ],
   "vars": {
     "ENVIRONMENT": "local-dev"

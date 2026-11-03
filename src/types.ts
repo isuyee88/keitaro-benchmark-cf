@@ -21,6 +21,7 @@ export interface Env {
   DOMAIN_CONFIG_CACHE: KVNamespace;
   LANDING_PAGE_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;
+  ANALYTICS_SQL: AnalyticsSQLBinding;
   UNIQUE_DO: DurableObjectNamespace;
   // 普通 vars + secrets（.dev.vars 本地 / wrangler secret M4 生产）
   ENVIRONMENT: string;
