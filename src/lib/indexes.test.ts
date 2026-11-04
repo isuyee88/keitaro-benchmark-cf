@@ -65,8 +65,13 @@ describe("7 对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("0007 升级到 1.5.0（M6.4 设置表）", () => {
+  it("0008 升级到 1.6.0（转化币种/成本）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.5.0");
+    expect(row.value).toBe("1.6.0");
+  });
+
+  it("conversions 具备 currency/cost/is_unique 列", () => {
+    const cols = (db.raw.prepare("PRAGMA table_info(conversions)").all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toEqual(expect.arrayContaining(["currency", "cost", "is_unique"]));
   });
 });

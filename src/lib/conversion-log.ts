@@ -35,6 +35,9 @@ export interface ConversionLogRow {
   statusRaw: string;
   revenue: number;
   payout: number;
+  cost: number;
+  currency: string;
+  isUnique: boolean;
   createdAt: string;
   attributed: boolean;
 }
@@ -84,6 +87,9 @@ SELECT
   c.status_raw    AS statusRaw,
   c.revenue       AS revenue,
   c.payout        AS payout,
+  c.cost          AS cost,
+  c.currency      AS currency,
+  c.is_unique     AS isUnique,
   c.created_at    AS createdAt,
   CASE WHEN a.click_id IS NULL THEN 0 ELSE 1 END AS attributed
 FROM conversions c
@@ -109,6 +115,9 @@ export function mapConversionRows(rows: Array<Record<string, unknown>>): Convers
     statusRaw: String(r.statusRaw ?? ""),
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,
+    cost: Number(r.cost) || 0,
+    currency: String(r.currency ?? "USD"),
+    isUnique: Number(r.isUnique) === 1,
     createdAt: String(r.createdAt ?? ""),
     attributed: Number(r.attributed) === 1,
   }));

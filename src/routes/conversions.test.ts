@@ -31,6 +31,9 @@ async function seed() {
     landingId: "landing-1",
     revenue: 10,
     payout: 4,
+    cost: 1.5,
+    currency: "EUR",
+    isUnique: true,
     status: "sale",
   });
   await insertConversion(db, {
@@ -108,7 +111,7 @@ describe("conversionLogQuery", () => {
         attributed: "1",
       },
     ]);
-    expect(row).toMatchObject({ id: 3, campaignId: null, revenue: 12.5, attributed: true });
+    expect(row).toMatchObject({ id: 3, campaignId: null, revenue: 12.5, attributed: true, currency: "USD", cost: 0, isUnique: false });
   });
 });
 
@@ -180,6 +183,8 @@ describe("GET /api/admin/conversions", () => {
     expect(b1.rows.map((r: any) => r.conversionId)).toEqual(["conv-b", "conv-a"]);
     expect(b1.rows[0].attributed).toBe(false); // conv-b 走 insertConversion，无归因
     expect(b1.rows[1].attributed).toBe(true); // conv-a 走 writeConversion，有归因
+    expect(b1.rows[1]).toMatchObject({ currency: "EUR", cost: 1.5, isUnique: true }); // F5
+    expect(b1.rows[0]).toMatchObject({ currency: "USD", cost: 0, isUnique: false });
     expect(b1.next_before).toBe("2026-11-03T10:00:00.000Z");
     expect(b1.next_before_id).toBe(b1.rows[1].id);
 

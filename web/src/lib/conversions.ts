@@ -1,6 +1,6 @@
 import { apiFetch } from "./api";
 import { csvCell } from "./csv";
-import { fmtDateTime } from "./report";
+import { fmtDateTime, fmtMoney } from "./report";
 
 // M4.1 转化明细契约（src/routes/conversions.ts）：复合游标 (before, before_id)。
 export interface ConversionRow {
@@ -16,6 +16,9 @@ export interface ConversionRow {
   statusRaw: string;
   revenue: number;
   payout: number;
+  cost: number;
+  currency: string;
+  isUnique: boolean;
   createdAt: string;
   attributed: boolean;
 }
@@ -76,6 +79,10 @@ export type ConversionColumnKey =
   | "sourceId"
   | "createdAt"
   | "revenue"
+  | "payout"
+  | "cost"
+  | "currency"
+  | "unique"
   | "status"
   | "clickId"
   | "flowId"
@@ -107,11 +114,14 @@ export const CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "offerId", label: "Offer", value: (r) => r.offerId ?? "" },
   { key: "sourceId", label: "Source", value: (r) => r.sourceId ?? "" },
   { key: "createdAt", label: "Date and time", value: (r) => fmtDateTime(r.createdAt) },
-  { key: "revenue", label: "Revenue", value: (r) => r.revenue.toFixed(2) },
+  { key: "revenue", label: "Revenue", value: (r) => fmtMoney(r.revenue, 2, r.currency) },
   { key: "status", label: "Conversion type", value: (r) => statusLabel(r.status) },
   { key: "clickId", label: "Click ID", value: (r) => r.clickId },
   { key: "flowId", label: "Flow", value: (r) => r.flowId ?? "" },
-  { key: "payout", label: "Payout", value: (r) => r.payout.toFixed(2) },
+  { key: "payout", label: "Payout", value: (r) => fmtMoney(r.payout, 2, r.currency) },
+  { key: "cost", label: "Cost", value: (r) => fmtMoney(r.cost, 2, r.currency) },
+  { key: "currency", label: "Currency", value: (r) => r.currency ?? "USD" },
+  { key: "unique", label: "Unique", value: (r) => (r.isUnique ? "Yes" : "No") },
   { key: "statusRaw", label: "Status raw", value: (r) => r.statusRaw },
   { key: "attributed", label: "Attributed", value: (r) => (r.attributed ? "Yes" : "No") },
 ];

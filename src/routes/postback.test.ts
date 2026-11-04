@@ -143,8 +143,8 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     // 断言 sql 确实落到 conversions 且绑定首列(conversion_id)+次列是 ct3 clickId（非原始 token）
     const calls = (env as any).DB.__calls as unknown as string[][];
     // bind 顺序：conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id,
-    //           source_id, status, status_raw, revenue, payout（sql 在第 0 位）
-    const [sql, convId, boundClickId, , , , , , status, , rev, payout] = calls[0];
+    //           source_id, status, status_raw, revenue, payout, cost, currency, is_unique（sql 在第 0 位）
+    const [sql, convId, boundClickId, , , , , , status, , rev, payout, cost, currency, isUnique] = calls[0];
     expect(sql).toContain("INSERT INTO conversions");
     expect(sql).toContain("ON CONFLICT(conversion_id) DO NOTHING");
     expect(convId).toBe("conv-1");
@@ -152,6 +152,9 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(status).toBe("approved"); // "sale" → approved（含非 reject 关键字）
     expect(rev).toBe("12.5");
     expect(payout).toBe("8");
+    expect(cost).toBe("0");
+    expect(currency).toBe("USD");
+    expect(isUnique).toBe("0");
 
     // M4.1：同一次回传 upsert 归因（click_id 主键），不额外回查 AE。
     const [attrSql, attrClickId, attrCampaign, attrOffer] = calls[1];
@@ -203,6 +206,32 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const b2 = (await r2.json()) as { meta: { inserted: boolean } };
     expect(b1.meta.inserted).toBe(false); // mock 恒 0-change → 等价重复命中不覆盖
     expect(b2.meta.inserted).toBe(false);
+  });
+
+  it("currency/cost/isUnique 归一后落库（F5）", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
+    const res = await postBody(
+      { clickId: clickToken, conversionId: "conv-f5", revenue: "9.5", cost: 2.5, currency: "eur", isUnique: true },
+      env
+    );
+    expect(res.status).toBe(200);
+    const [sql, , , , , , , , , , rev, , cost, currency, isUnique] = ((env as any).DB.__calls as string[][])[0];
+    expect(sql).toContain("currency");
+    expect(rev).toBe("9.5");
+    expect(cost).toBe("2.5");
+    expect(currency).toBe("EUR");
+    expect(isUnique).toBe("1");
+  });
+
+  it("非法 currency/cost/isUnique → 400，不落库", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    for (const bad of [{ currency: "EURO" }, { currency: "E1R" }, { cost: -1 }, { cost: "abc" }, { isUnique: "yes" }]) {
+      const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
+      const res = await postBody({ clickId: clickToken, conversionId: "conv-bad", ...bad }, env);
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+      expect((env as any).DB.__calls.length).toBe(0);
+    }
   });
 
   it("rejected keywords → status 归一 rejected (api-plan §5.4 #4)", async () => {

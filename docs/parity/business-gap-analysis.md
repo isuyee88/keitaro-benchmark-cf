@@ -59,7 +59,7 @@
 |---|---|---|---|
 | F3 | Flow/Landing 不参与点击决策；无过滤器/轮换/权重/LP 路由 | `click.ts:52-55,100`；`flows` 表不读；`LANDING_PAGE_CACHE` 未用 | P0（Issue #11） |
 | F4 | 维度报表无 conversions/revenue/cost；转化/收入仅全局 | `src/lib/report.ts:54-67,102-110,114-126` | P0（M6.2 已补维度指标；残余 cost=0 归 #8/F5） |
-| F5 | 转化两状态桶、无 currency/cost、`is_unique` 不写、`$` 硬编码 | `src/lib/conversion.ts:5-12`；`migrations/0002_conversions.sql`；`Dashboard.tsx:60` | P0（Issue #12） |
+| F5 | 转化两状态桶、无 currency/cost、`is_unique` 不写、`$` 硬编码 | `src/lib/conversion.ts:5-12`；`migrations/0002_conversions.sql`；`Dashboard.tsx:60` | P0（Issue #12；币种/cost/isUnique 已补，见 §7） |
 | F6 | 单管理员、无 users/角色/Campaign ACL/API key | `src/routes/auth.ts`；`src/lib/auth.ts` | P0 |
 | F7 | Click log 字段/过滤/排序不足；Settings/Maintenance/Integrations 无业务页 | `src/lib/clicks.ts:63-83`；`ClickLog.tsx`；`Settings.tsx` | P1 |
 | — | 列表无分页/筛选/批量/列配置，固定 100 条 | `EntityList.tsx:8-66` | P1 |
@@ -76,7 +76,7 @@
 |---|---|---|
 | 归因窗口 | S2S timeout 5s（recon:35）；窗口本身 `[未验证]` | token 7 天 TTL |
 | unique | UC (campaign)/UC (global)；判据 `[未验证]` | DO 按 campaign，ip+ua；内存 TTL 30 分钟但 storage 记录不过期 |
-| revenue/payout/currency | Cost/Revenue/Profit/ROI；Offer currency | 无 currency 入库；`$` 硬编码；cost 恒 0 |
+| revenue/payout/currency | Cost/Revenue/Profit/ROI；Offer currency | 币种按转化行入库（0008）；跨币种汇总/换汇未做 |
 | 转化状态 | Lead/Sale/Rejected/Registration/Deposit/Trash/Custom | approved/rejected 两桶 |
 | 时区 | Dashboard URL 含 timezone；System 有转化日期口径 | 固定 Asia/Shanghai 日界 |
 | 成本 | FB/TikTok/Google Ads 拉取 | 无 |
@@ -114,7 +114,7 @@
 | F2 sourceId 解析 | **部分修复**（`37fbf99` + `69783bf`） | `src/lib/dimensions.ts:72` 解析 `source_id` > `source` > `utm_source`；`tracking-links.ts` 签发时可绑定 `sourceId`；`click.ts:82` 查询参数 > token 值 > 空；`dimensions.test.ts:41`、`click.test.ts`、`tracking-links.test.ts` 覆盖 | Campaign 默认 Source（需 `campaigns` 新列 + KV 种子）与非法值拒绝策略未实现；issue #2 未关闭 |
 | F3 Flow/Landing 点击决策 | 开放 | `click.ts` 仍直接 302 到 offer；`flows`/`landings` 不参与选择 | 过滤器/轮换/权重/LP 路由；M6.5 之后 |
 | F4 维度级转化/收入/成本 | **已实现**（M6.2 `5b60749`） | `src/lib/report.ts:28-35` 返回 cost/conversions/revenue/profit/cr/epc/roi；`src/routes/stats.ts` 汇总 7 KPI | 无（成本依赖 F7 集成同步，当前 AE cost 恒 0） |
-| F5 转化模型 | 开放 | `migrations/0002_conversions.sql` 已有 `payout`/`is_unique`，但 postback 不接收 `currency`/`isUnique`，`is_unique` 恒 0；前端 `fmtMoney` 硬编码 `$`（`web/src/lib/report.ts:250`） | 币种入库、is_unique 写入、按 Settings `main.currency` 展示；P0 |
+| F5 转化模型 | **部分修复**（2026-11-04，migration 0008） | `conversions.currency/cost` 新列 + schema 1.6.0；postback 接收并校验 `currency`/`cost`/`isUnique`（非法 400）；`conversion-log` 返回三字段；前端金额按行币种格式化，新增 Currency/Unique 列 | 转化类型多桶（lead/sale/registration/deposit/trash/custom 仍归 approved/rejected）；跨币种汇总/ROI 换汇；成本来源（#8 集成同步）；issue #12 未关闭 |
 | F6 多用户/ACL | 开放（用户指示鉴权最后做） | `src/routes/auth.ts` 单管理员 JWT；Users 页只读 | issue #5 |
 | F7 集成/归档/黑白名单/批量导入/日志字段 | 部分 | M6.4 已建 Settings/Maintenance/Users/Integrations UI 与 F7 边界；issue #6–#10 | 运行时消费与第三方连接未实现 |
 

@@ -17,6 +17,9 @@ export interface ConversionRecord {
   sourceId?: string;
   revenue?: number; // undefined → 存 0
   payout?: number;
+  cost?: number; // 投流成本（F5；来源见 issue #8）
+  currency?: string; // ISO-4217 三字母；undefined → 'USD'
+  isUnique?: boolean; // 转化唯一标记（F5；由回传显式声明，默认 false）
   status?: string; // 原始 status，入库前归一
 }
 
@@ -29,13 +32,14 @@ export interface WriteResult {
 /** conversions 幂等插入语句（供 insertConversion / 后续 Queues consumer 复用）。 */
 export function conversionInsertStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
   const { status, status_raw } = normalizeStatus(rec.status);
+  const currency = (rec.currency ?? "USD").toUpperCase();
   // created_at 由表 DEFAULT 生成，不用客户端时间（避免多实例漂移）
   return db
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         status, status_raw, revenue, payout, cost, currency, is_unique)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(conversion_id) DO NOTHING`
     )
     .bind(
@@ -49,7 +53,10 @@ export function conversionInsertStatement(db: D1Database, rec: ConversionRecord)
       status,
       status_raw,
       rec.revenue ?? 0,
-      rec.payout ?? 0
+      rec.payout ?? 0,
+      rec.cost ?? 0,
+      currency,
+      rec.isUnique ? 1 : 0
     );
 }
 

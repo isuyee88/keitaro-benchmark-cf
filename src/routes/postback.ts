@@ -16,14 +16,24 @@ export const postback = new Hono<{ Bindings: Env }>();
 interface PostbackBody {
   clickId: string;
   conversionId: string;
-  revenue?: number;
+  revenue?: number | string;
+  payout?: number | string;
+  cost?: number | string;
+  currency?: string;
+  isUnique?: boolean;
   status?: string;
-  payout?: number;
   offerId?: string;
   flowId?: string;
   landingId?: string;
   sourceId?: string;
   campaignId?: string;
+}
+
+/** 金额字段容错：数字或数字字符串；负数/NaN/Infinity 视为非法（返回 null）。 */
+function parseMoney(v: unknown): number | null {
+  if (v === undefined || v === null || v === "") return 0;
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 postback.post("/", async (c) => {
@@ -52,6 +62,20 @@ postback.post("/", async (c) => {
   if (!body.clickId || !body.conversionId) {
     return c.json({ ok: false, status: 400 }, 400);
   }
+  // F5：金额/币种/唯一标记严格校验；非法值明确 400，不静默落 0。
+  const revenue = parseMoney(body.revenue);
+  const payout = parseMoney(body.payout);
+  const cost = parseMoney(body.cost);
+  if (revenue === null || payout === null || cost === null) {
+    return c.json({ ok: false, status: 400, error: "revenue/payout/cost must be non-negative numbers" }, 400);
+  }
+  const currency = body.currency == null || body.currency === "" ? "USD" : String(body.currency).trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    return c.json({ ok: false, status: 400, error: "currency must be ISO-4217 (3 letters)" }, 400);
+  }
+  if (body.isUnique !== undefined && typeof body.isUnique !== "boolean") {
+    return c.json({ ok: false, status: 400, error: "isUnique must be boolean" }, 400);
+  }
 
   // 3) clickId 有效性：验签（clickId 必须是可解析的 ct3 token，防伪造点击 id）
   const clickPayload = await ct3.verify(body.clickId, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS);
@@ -70,8 +94,11 @@ postback.post("/", async (c) => {
     flowId: body.flowId ?? clickPayload.flowId,
     landingId: body.landingId ?? clickPayload.landingId,
     sourceId: body.sourceId,
-    revenue: body.revenue,
-    payout: body.payout,
+    revenue,
+    payout,
+    cost,
+    currency,
+    isUnique: body.isUnique === true,
     status: body.status,
   };
   try {

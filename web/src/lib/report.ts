@@ -247,8 +247,22 @@ export function bucketLabel(bucket: string, kind: Bucket): string {
   return bucket.slice(0, 10);
 }
 
-export function fmtMoney(v: number, digits = 2): string {
-  return `$${(v || 0).toFixed(digits)}`;
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  JPY: "¥",
+  CNY: "¥",
+  CAD: "C$",
+  AUD: "A$",
+};
+
+/** 金额格式：符号由 ISO-4217 币种决定；未知币种显示代码前缀，不默认成 $。 */
+export function fmtMoney(v: number, digits = 2, currency = "USD"): string {
+  const code = (currency || "USD").toUpperCase();
+  const symbol = CURRENCY_SYMBOLS[code];
+  const amount = (v || 0).toFixed(digits);
+  return symbol ? `${symbol}${amount}` : `${code} ${amount}`;
 }
 
 export function fmtPct(v: number): string {
