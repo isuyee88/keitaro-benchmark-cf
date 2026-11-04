@@ -1,6 +1,6 @@
 # M5：点击多维汇总（AE → D1 永久化）与分层读
 
-> 状态：**本地已实现，待云端迁移/部署/回填验证（2026-11-04）**。前置 = prod 绑定 commit `bac6ba4`。
+> 状态：**prod 已交付并实测通过（2026-11-04）**。migration 0005/0006 已 apply，Worker 版本 `3a1a5b7f-3ea4-448e-9956-774f1bec8a36`，cron `7 * * * *` 已注册；云端回填 + 历史读 + 对账均 PASS（见 §9）。本地单测 151 / E2E 52 全绿。
 > 用户决策（2026-11-04）：点击写 AE（90 天）、汇总写 D1（永久）、转化回写 D1；AE 读取 5 分钟缓存；每小时多维汇总；历史用缓存/D1、今天用 AE 实时。
 
 ---
@@ -180,3 +180,21 @@ GET  /api/admin/rollup/status                       （admin JWT）
 - 采样：counts 为 Analytics SQL 加权值，可能与「逐条明细数」有少量偏差；以加权口径为准（与现有报表一致）。
 - AE 迟到：重算 3 小时覆盖大部分；极端迟到（>3h）需手工回填该小时。
 - 汇总行被删除的维度组合：UPSERT 不会删除旧行；若 AE 因采样修正使某组合消失，D1 会保留旧计数（低概率，后续可改为「先删该小时再插」）。
+
+---
+
+## 9. 云端实测证据（2026-11-04）
+
+| # | 动作 | 真实结果 |
+|---|---|---|
+| 1 | `npm run typecheck` / `npm test` / `npm run build` / `npm run e2e` | 依次 exit 0；151 tests passed；build exit 0；entry gzip 门槛 PASS；E2E 52 passed |
+| 2 | `npx wrangler d1 migrations apply --remote` | 0005、0006 apply ✅；`/api/health` db=`1.4.0` |
+| 3 | `printf 'prod-ok\n' \| node ops/run.mjs deploy prod` | exit 0；Version `3a1a5b7f-3ea4-448e-9956-774f1bec8a36`；cron `schedule: 7 * * * *` 已注册 |
+| 4 | `node ops/scripts/dev/rollup-verify.mjs` | **PASS 4/4**：backfill-yesterday rows=0；rollup-6h rows=1；status runs=30 ok=30；range-d1-yesterday `source=d1` `coverage={hours:24,rolled:24,complete:true}` |
+| 5 | D1 抽查 `click_stats_hourly` | `2026-11-04T04:00:00.000Z` → 1 个维度组合，clicks=205、uniques=1 |
+| 6 | M5-9 对账：同一完整小时 AE vs D1 | `/api/report/over?dim=country\|device\|subId&since=04:00Z&until=05:00Z` 均 clicks=205、uniques=1 → 与 D1 完全一致，误差 0 |
+
+**云端踩坑与修正**
+- Analytics SQL 方言**不支持 `COALESCE`**：首版汇总 SQL 用了 `COALESCE(blob2,'')`，云端全部小时失败，报 `Input was invalid: function coalesce is not supported`。修正为 SQL 不做空值处理、在 `mapRollupRows` 归一 `null → ''`；`rollup.test.ts` 增加 `not.toContain("COALESCE")` 断言防回归。
+- **陈旧 KV 缓存会掩盖 D1 回填**：失败那次验收已把 `stats:range:country:<昨天>` 以 `source=d1, rolled=0` 写入 KV（历史 TTL 3600s）；修正 SQL 并回填后，读接口仍返回旧缓存，导致 coverage 假阴性。处理：`wrangler kv key delete --namespace-id 159092ab1d164db2862f776ddf1ee2ab --remote "stats:range:..."` 后重跑即 PASS。运维含义：**回填完成后如需立即生效，要按 `stats:range:*` 前缀清缓存**（或等 TTL 自然过期）；不能只看一次读结果判断回填是否成功，应同时查 `rollup_runs`。
+

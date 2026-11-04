@@ -16,10 +16,10 @@
 
 | 资源 | 状态 | 标识 | 来源 |
 |---|---|---|---|
-| D1 `keitaro-benchmark-db` | ✅ 已迁移 | uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM）；远程 0000–0004 已 apply，schema `1.3.0` | `wrangler d1 migrations list/apply --remote` 实测 |
+| D1 `keitaro-benchmark-db` | ✅ 已迁移 | uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM）；远程 0000–0006 已 apply，schema `1.4.0`（M5 增 `click_stats_hourly` / `rollup_runs`） | `wrangler d1 migrations list/apply --remote` 实测 |
 | KV `keitaro-benchmark-domain-config` | ✅ 已建/已 seed | id `4dd7c7a4-a2aa-47a7-856c-d2b2d64dae80`；`offer:offer-1` 云端已写（仅冒烟用） | CF API 实测 |
 | KV `keitaro-benchmark-landing-page-cache` | ✅ 已建 | id `a9ea09eb-b81d-47b6-a318-3f52768c7a01` | CF API 实测 |
-| Worker `keitaro-benchmark-cf` | ✅ 已部署 prod | `https://keitaro-benchmark-cf.suyee88.workers.dev` + `https://p.isuyee.com`；2026-11-04 版本 `5362b18e-c7a8-4f38-930f-35745c0a37cc` | `ops/run.mjs deploy prod` 实测 |
+| Worker `keitaro-benchmark-cf` | ✅ 已部署 prod | `https://keitaro-benchmark-cf.suyee88.workers.dev` + `https://p.isuyee.com`；2026-11-04 版本 `3a1a5b7f-3ea4-448e-9956-774f1bec8a36`（M5 Cron 汇总版） | `ops/run.mjs deploy prod` 实测 |
 | DNS `p.isuyee.com` | ✅ 已绑定 | Workers 自定义域（`wrangler.jsonc` → `routes: [{pattern:"p.isuyee.com", custom_domain:true}]`，deploy 自动建 DNS） | 部署日志 + CF API 路由实测 |
 | AE dataset `keitaro_click_events` | ✅ 已入账 | 云端 click 写入后 `/api/report` 返回真实 clicks>0 | `ae-report.mjs` 实测 |
 | Analytics SQL binding `analytics` | ✅ 已生效 | Worker 内免 token 查 AE；五维/时间桶查询均 200 | `ae-dim-report.mjs` / `ae-timeseries.mjs` 实测 |
@@ -46,7 +46,7 @@
 
 ### 2.2 prod 绑定与实测证据（2026-11-04）
 
-- 部署：`node ops/run.mjs deploy prod`（输入 `prod-ok`），版本 `5362b18e-c7a8-4f38-930f-35745c0a37cc`；`p.isuyee.com` 自定义域由 `wrangler.jsonc` 的 `routes` 自动绑定。
+- 部署：`node ops/run.mjs deploy prod`（输入 `prod-ok`），当前版本 `3a1a5b7f-3ea4-448e-9956-774f1bec8a36`（M5 汇总版，cron `7 * * * *`）；`p.isuyee.com` 自定义域由 `wrangler.jsonc` 的 `routes` 自动绑定。
 - **单 worker 事实**：staging 与 prod 是同一个 Worker（仅 `ENVIRONMENT` var 不同）、同一个 D1 库。prod 部署后 workers.dev 也返回 `environment:"prod"`；再执行 `deploy staging` 会把两个入口都改回 staging 标签。staging 只验证链路，**prod 绑定后不应再用 staging 入口覆盖**。
 - 边缘拦截：`p.isuyee.com` 初始被 zone 托管规则集（Cloudflare Managed Ruleset 的 managed_challenge，分数阈值 25）拦截 `/api/*`、SPA HTML 与静态资源（`cf-mitigated: challenge`，403 "Just a moment..."）。已把 zone 自定义规则（`http_request_firewall_custom`，rule id `62073e44…`）的 skip（`http_request_firewall_managed` + `http_request_sbfm`）扩展到 `http.host eq "p.isuyee.com"`，规则集版本 v51。该规则为**仅新增 OR 条件**，未删除/未收紧既有规则。
 

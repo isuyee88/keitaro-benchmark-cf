@@ -72,9 +72,10 @@ D1 数据库 `keitaro-benchmark-db`（uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b
 | `0002_conversions.sql` | `conversions` + `conversion_attribution` | ✅ applied |
 | `0003_objects.sql` | `offers/campaigns/flows/landings/sources/networks/domains`（7 表）+ schema `1.2.0` | ✅ applied（16 commands） |
 | `0004_indexes.sql` | 报表覆盖索引 + campaign 复合索引 + 7 实体列表索引；删除被前缀覆盖的 `idx_conversions_campaign`；schema `1.3.0` | ✅ applied |
-| `0005_click_stats.sql` | `click_stats_hourly`（10 维小时汇总，永久）+ `rollup_runs`（Cron 观测） | 本地已建，**远程待 apply** |
+| `0005_click_stats.sql` | `click_stats_hourly`（10 维小时汇总，永久）+ `rollup_runs`（Cron 观测） | ✅ applied（远程 2026-11-04） |
+| `0006_schema_version.sql` | schema `1.3.0→1.4.0` | ✅ applied（远程 2026-11-04） |
 
-> 远程 D1 已 apply 0000–0004（schema `1.3.0`）；0005 随 M5 云端部署 apply（先 `--dry-run` 预演 + 人工确认）。字段变更一律新增 migration，不改历史文件。
+> 远程 D1 已 apply 0000–0006（schema `1.4.0`）；经 `--dry-run` 预演 + 人工确认后执行。字段变更一律新增 migration，不改历史文件。
 
 > **命名约定**：字段 snake_case（与 SQLite/D1 生态一致）；合成主键自增 `id`；业务唯一键/Natural key 用 UNIQUE 索引硬化；时间统一 TEXT ISO8601 UTC（与 AE `blob12` 对齐）。
 

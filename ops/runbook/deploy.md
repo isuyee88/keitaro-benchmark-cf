@@ -20,11 +20,11 @@
 
 | 资源 | 标识 |
 |---|---|
-| D1 `keitaro-benchmark-db` | `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM；远程 0000–0004 已 apply，schema 1.3.0） |
+| D1 `keitaro-benchmark-db` | `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM；远程 0000–0006 已 apply，schema 1.4.0） |
 | KV `keitaro-benchmark-domain-config` | `4dd7c7a4a2aa47a7856cd2b2d64dae80` |
 | KV `keitaro-benchmark-landing-page-cache` | `a9ea09ebb81d47b6a3183f52768c7a01` |
 | KV `keitaro-benchmark-ae-stats-cache` | `159092ab1d164db2862f776ddf1ee2ab` |
-| Worker `keitaro-benchmark-cf` | 已部署；prod 版本 `5362b18e-c7a8-4f38-930f-35745c0a37cc` |
+| Worker `keitaro-benchmark-cf` | 已部署；prod 版本 `3a1a5b7f-3ea4-448e-9956-774f1bec8a36`（M5 汇总版，cron `7 * * * *`） |
 | AE dataset `keitaro_click_events` | 已入账 |
 | Analytics SQL binding | `analytics: { binding: "ANALYTICS_SQL" }`（Wrangler ≥4.145 ✓） |
 
