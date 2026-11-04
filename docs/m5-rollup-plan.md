@@ -65,7 +65,7 @@ CREATE TABLE click_stats_hourly (
 ) WITHOUT ROWID;
 ```
 
-- 维度顺序固定，空值统一 `''`（AE 侧 `COALESCE`），避免 SQLite `NULL` 破坏主键唯一性。
+- 维度顺序固定，空值在 Worker 侧归一为 `''`（Analytics SQL 方言**不支持 COALESCE**，云端实测报 `function coalesce is not supported`）。
 - 另有 `rollup_runs(hour_utc, rows, ok, error, updated_at)`：每小时 1 行，供 Cron 观测与覆盖率查询。
 - 不加二级索引：所有读都是 `hour_utc` 前缀范围 + 单维 GROUP BY，主键前缀已覆盖。
 

@@ -33,8 +33,9 @@ describe("rollup SQL 契约", () => {
   it("10 维白名单 + 全小时窗口 + Analytics SQL 加权口径", () => {
     const { sql, params } = rollupQuery(HOUR, "2026-11-04T06:00:00.000Z");
     expect(params).toEqual({ from: HOUR, until: "2026-11-04T06:00:00.000Z" });
-    expect(sql).toContain("COALESCE(index1, '') AS campaignId");
-    expect(sql).toContain("COALESCE(blob13, '') AS subId");
+    expect(sql).toContain("index1 AS campaignId");
+    expect(sql).toContain("blob13 AS subId");
+    expect(sql).not.toContain("COALESCE"); // Analytics SQL 方言不支持 coalesce（云端实测）
     expect(sql).toContain("GROUP BY index1, blob2, blob3, blob4, blob5, blob13, blob6, blob7, blob8, blob9");
     expect(sql).toContain("COUNT()");
     expect(sql).toContain("SUM(double1)");

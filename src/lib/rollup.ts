@@ -61,9 +61,10 @@ export interface RollupResult {
   error?: string;
 }
 
-/** AE 单小时聚合 SQL：只查 [from, until)，按 10 维 GROUP BY，Analytics SQL 自动采样加权。 */
+/** AE 单小时聚合 SQL：只查 [from, until)，按 10 维 GROUP BY，Analytics SQL 自动采样加权。
+ *  注意：Analytics SQL 方言不支持 COALESCE；空维度在 mapRollupRows 归一为 ''。 */
 export function rollupQuery(fromISO: string, toISO: string): { sql: string; params: Record<string, string> } {
-  const select = ROLLUP_DIMS.map((d) => `  COALESCE(${AE_COL[d]}, '') AS ${d}`).join(",\n");
+  const select = ROLLUP_DIMS.map((d) => `  ${AE_COL[d]} AS ${d}`).join(",\n");
   const groupBy = ROLLUP_DIMS.map((d) => AE_COL[d]).join(", ");
   const sql = `
 SELECT
