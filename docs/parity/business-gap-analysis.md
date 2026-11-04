@@ -111,11 +111,11 @@
 | 项 | 状态 | 证据 | 未完成部分 / 归属 |
 |---|---|---|---|
 | F1 clickId 每击新建 | **代码已修复**（`37fbf99`） | `src/routes/click.ts:67` 每击 `crypto.randomUUID()` 并重签 token；`src/routes/click.test.ts:142` 断言两次点击 clickId 不同；签发入口 `POST /api/admin/tracking-links` + Campaign 编辑器按钮 | 云端冒烟（同一 token 两次点击 → AE b1 不同）待 M6.5 部署后执行 `[未验证]`；issue #1 未关闭 |
-| F2 sourceId 解析 | **部分修复**（`37fbf99`） | `src/lib/dimensions.ts:72` 解析 `source_id` > `source` > `utm_source`；`dimensions.test.ts:41` 覆盖 | 仅查询参数；issue #2 要求的「token 载荷 > Campaign 默认 Source」未实现；未知值静默空串，无拒绝策略；issue #2 未关闭 |
+| F2 sourceId 解析 | **部分修复**（`37fbf99` + `69783bf`） | `src/lib/dimensions.ts:72` 解析 `source_id` > `source` > `utm_source`；`tracking-links.ts` 签发时可绑定 `sourceId`；`click.ts:82` 查询参数 > token 值 > 空；`dimensions.test.ts:41`、`click.test.ts`、`tracking-links.test.ts` 覆盖 | Campaign 默认 Source（需 `campaigns` 新列 + KV 种子）与非法值拒绝策略未实现；issue #2 未关闭 |
 | F3 Flow/Landing 点击决策 | 开放 | `click.ts` 仍直接 302 到 offer；`flows`/`landings` 不参与选择 | 过滤器/轮换/权重/LP 路由；M6.5 之后 |
 | F4 维度级转化/收入/成本 | **已实现**（M6.2 `5b60749`） | `src/lib/report.ts:28-35` 返回 cost/conversions/revenue/profit/cr/epc/roi；`src/routes/stats.ts` 汇总 7 KPI | 无（成本依赖 F7 集成同步，当前 AE cost 恒 0） |
 | F5 转化模型 | 开放 | `migrations/0002_conversions.sql` 已有 `payout`/`is_unique`，但 postback 不接收 `currency`/`isUnique`，`is_unique` 恒 0；前端 `fmtMoney` 硬编码 `$`（`web/src/lib/report.ts:250`） | 币种入库、is_unique 写入、按 Settings `main.currency` 展示；P0 |
 | F6 多用户/ACL | 开放（用户指示鉴权最后做） | `src/routes/auth.ts` 单管理员 JWT；Users 页只读 | issue #5 |
 | F7 集成/归档/黑白名单/批量导入/日志字段 | 部分 | M6.4 已建 Settings/Maintenance/Users/Integrations UI 与 F7 边界；issue #6–#10 | 运行时消费与第三方连接未实现 |
 
-**建议顺序（与 §6 一致）**：F2 补全（token/默认 source + 非法值策略）→ F3 点击决策 → F5 转化模型 → F7 逐项 → F6（鉴权最后）。
+**建议顺序（与 §6 一致）**：F2 补全（Campaign 默认 source + 非法值策略）→ F3 点击决策 → F5 转化模型 → F7 逐项 → F6（鉴权最后）。

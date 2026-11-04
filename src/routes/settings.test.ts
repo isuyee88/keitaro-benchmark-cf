@@ -77,6 +77,7 @@ describe("PUT /api/admin/settings/:key", () => {
       aliases: { keyword: "kw", sub_id_1: "s1" },
     });
     expect(save.status).toBe(200);
+    expect(save.headers.get("cache-control")).toBe("no-store");
     const saved = ((await save.json()) as any).value;
     expect(saved.currency).toBe("EUR");
     expect(saved.aliases.sub_id_1).toBe("s1");
