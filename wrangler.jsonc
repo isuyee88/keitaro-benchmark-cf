@@ -4,6 +4,13 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  // 生产入口：p.isuyee.com 为 Workers 自定义域（deploy 时自动建 DNS 记录）。
+  // 注意：staging 与 prod 是同一 Worker（单 worker + ENVIRONMENT var），
+  // 任何一次 deploy 都会同时影响 workers.dev 与 p.isuyee.com——发布时务必用 prod 入口。
+  "routes": [{ "pattern": "p.isuyee.com", "custom_domain": true }],
+  // 保留 workers.dev 入口用于 staging 冒烟/回滚对照；绑定自定义域后 wrangler 默认会关掉它。
+  "workers_dev": true,
+  "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
   // not_found_handling=SPA：非静态、非 /c|/api 的深链返回 index.html，供 React Router 接管。
   // run_worker_first：/c/* 点击与 /api/* 接口始终先走 Worker，不被静态 fallback 吞掉。

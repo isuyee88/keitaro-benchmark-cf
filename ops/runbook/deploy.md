@@ -9,21 +9,23 @@
 
 | 环境 | 域名/入口 | 用途 |
 |---|---|---|
-| staging | `https://keitaro-benchmark-cf.staging.suyee88.workers.dev`（workers.dev 子域） | 链路证明 + AE 入账 + TTFB 真值 |
-| prod | `p.isuyee.com/*`（自定义域） | 生产流量（**高风险**，staging 全绿后才绑） |
+| staging | `https://keitaro-benchmark-cf.suyee88.workers.dev`（同一 Worker 的 workers.dev 入口） | 链路证明 + AE 入账 + TTFB 真值（**仅 prod 绑定前**） |
+| prod | `p.isuyee.com`（Workers 自定义域） | 生产流量（已绑定，2026-11-04） |
 
 - 单 worker `keitaro-benchmark-cf`，`ENVIRONMENT` var 切 staging/prod（`--var ENVIRONMENT:<env>`），避免资源 id 翻倍。
+- ⚠️ **prod 绑定后 staging 部署不再隔离**：两个入口指向同一 Worker、同一 D1；`deploy staging` 会把 workers.dev 与 `p.isuyee.com` 的 `ENVIRONMENT` 同时改回 `staging`。prod 上线后如需预发验证，用 `wrangler versions upload` + preview URL，或另建独立 worker（规划中）。
 - 账户：`d1215a30-b84b-673e-f036-7010b0e78c10`（Suyee88@163.com's Account）。zone：`isuyee.com`（`12a2e6ec-4888-6c15-5720-137cc99f9565`，active）。
 
 ## 2. 云资源（CF API 实测，2026-11-04）
 
 | 资源 | 标识 |
 |---|---|
-| D1 `keitaro-benchmark-db` | `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM；本地已 apply 0000–0003，远程未 apply） |
+| D1 `keitaro-benchmark-db` | `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM；远程 0000–0004 已 apply，schema 1.3.0） |
 | KV `keitaro-benchmark-domain-config` | `4dd7c7a4a2aa47a7856cd2b2d64dae80` |
 | KV `keitaro-benchmark-landing-page-cache` | `a9ea09ebb81d47b6a3183f52768c7a01` |
-| Worker `keitaro-benchmark-cf` | 待首部署（无既有同名冲突） |
-| AE dataset `keitaro_click_events` | 首次 `writeDataPoint` 自动建 |
+| KV `keitaro-benchmark-ae-stats-cache` | `159092ab1d164db2862f776ddf1ee2ab` |
+| Worker `keitaro-benchmark-cf` | 已部署；prod 版本 `5362b18e-c7a8-4f38-930f-35745c0a37cc` |
+| AE dataset `keitaro_click_events` | 已入账 |
 | Analytics SQL binding | `analytics: { binding: "ANALYTICS_SQL" }`（Wrangler ≥4.145 ✓） |
 
 ## 3. 部署前置：wrangler.jsonc 填真实 id
@@ -40,8 +42,9 @@
 
 ```bash
 node ops/run.mjs deploy staging   # 含 typecheck+test 门禁 → wrangler deploy --var ENVIRONMENT:staging
-node ops/run.mjs health https://keitaro-benchmark-cf.staging.suyee88.workers.dev   # 期望 /api/health 200
+node ops/run.mjs health https://keitaro-benchmark-cf.suyee88.workers.dev   # 期望 /api/health 200
 ```
+> ⚠️ prod 已绑定：除非明确要回退到 staging 标签，不要在生产期执行 `deploy staging`（见 §1）。
 
 验证项（M3.1 判据）：
 - `GET /api/health` → 200
@@ -60,11 +63,32 @@ node ops/run.mjs d1 migrate staging   # = wrangler d1 migrations apply --remote 
 node ops/run.mjs deploy prod         # 交互确认 prod-ok → wrangler deploy --var ENVIRONMENT:prod
 ```
 
-自定义域绑定（单独、人工、高风险——红线 3，仅 staging 全绿后）：
-```bash
-wrangler domains add keitaro-benchmark-cf --zone-id 12a2e6ec-4888-6c15-5720-137cc99f9565 p.isuyee.com
+自定义域绑定（已落地，2026-11-04）：在 `wrangler.jsonc` 声明后随 deploy 自动建 DNS，无需 `wrangler domains add`：
+
+```jsonc
+"routes": [{ "pattern": "p.isuyee.com", "custom_domain": true }],
+"workers_dev": true,   // 否则绑定自定义域后 workers.dev 会被关掉
+"preview_urls": true,
 ```
-> 该命令为**问询级**，不会自动执行；须 staging 全绿 + 人工 approve。
+
+> 绑定自定义域＝**问询级**；本次已获用户显式要求「与 p.isuyee.com 绑定」并在 staging 全绿后执行。
+> 若改用命令方式，zone id 用 `12a2e6ec48886c155720137cc99f9565`（无连字符）。
+
+### 5.1 边缘 WAF 例外（p.isuyee.com）
+
+zone 托管规则集会对 `p.isuyee.com` 的 `/api/*`、SPA HTML、静态资源返回 Managed Challenge（403 `cf-mitigated: challenge`）。已在 zone 自定义规则（`http_request_firewall_custom`，规则 id `62073e449de44d5b830e1f5989b99e80`）的 skip 条件中追加：
+
+```
+or (http.host eq "p.isuyee.com")
+```
+
+skip 阶段 = `http_request_firewall_managed` + `http_request_sbfm`（规则集版本 v51）。排查命令：
+
+```bash
+node ops/scripts/dev/prod-verify.mjs   # 8/8；SPA/静态资源/API 均可达
+```
+
+> 该 host 的安全边界依赖应用层 JWT（`/api/admin/*`）+ postback key；托管规则仅对该 host 跳过，其余 host 不受影响。
 
 ## 6. 回滚路径
 

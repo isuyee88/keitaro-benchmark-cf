@@ -123,7 +123,7 @@ attribution-e2e-cloud   → /c 302 → postback attribution:updated → /api/att
 
 - 云端端到端暴露并修掉一个既有读路径缺陷：`readConversionAttribution` 的 `sqlite_master` 探测用 `SELECT 1` 却读 `{c}`，且查询漏 `.bind(clickId)` → `/api/attribution` 的 `conversion` 永远 `null`。已改为 `SELECT COUNT(*) AS c` + `.bind(clickId)`，并新增真实 SQLite 用例（mock 的 `{c:1}` 曾掩盖此问题）。
 - 新增 `ops/scripts/dev/attribution-e2e-cloud.mjs` 作为可重复验收脚本（E1 302 / E2 背填 / E3 回查）。
-- 未做：`p.isuyee.com` 自定义域与 prod promote（高风险，留人工）。
+- prod（`p.isuyee.com`，版本 `5362b18e`）复跑同一脚本 PASS；生产只读验收 `prod-verify.mjs` 8/8、点击 p100=107 ms，详见 `docs/m3-plan.md` §2.2。e2e 测试行已从远程 D1 清理（计数归 0）。
 
 ---
 

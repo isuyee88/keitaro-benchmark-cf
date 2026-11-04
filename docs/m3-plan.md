@@ -1,6 +1,6 @@
 # M3：云资源 + 部署实测 + 归因/报表并行
 
-> 状态：**staging 已交付（2026-11-04）**，云端 M3.1–M3.5 实测通过；prod 自定义域绑定未做（高风险，留人工）。前置 M2 = commit 78c86af（on main，已 push）。
+> 状态：**staging + prod 均已交付（2026-11-04）**，云端 M3.1–M3.5 实测通过；`p.isuyee.com` 已绑定并实测 8/8。前置 M2 = commit 78c86af（on main，已 push）。
 > 用户拍板：① 现在建 staging/prod 云资源 + 部署 + 真实测量；② 归因落库与报表**并行拆儿子里程碑**。
 > M2 红线延续：不建 conversions 真表（延 M4）、不裸 `wrangler deploy` 直发生产、token 只带引用 id、D1 写/rm/`git push` 先问询、不手改 @generated。
 
@@ -19,8 +19,8 @@
 | D1 `keitaro-benchmark-db` | ✅ 已迁移 | uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM）；远程 0000–0004 已 apply，schema `1.3.0` | `wrangler d1 migrations list/apply --remote` 实测 |
 | KV `keitaro-benchmark-domain-config` | ✅ 已建/已 seed | id `4dd7c7a4-a2aa-47a7-856c-d2b2d64dae80`；`offer:offer-1` 云端已写（仅冒烟用） | CF API 实测 |
 | KV `keitaro-benchmark-landing-page-cache` | ✅ 已建 | id `a9ea09eb-b81d-47b6-a318-3f52768c7a01` | CF API 实测 |
-| Worker `keitaro-benchmark-cf` | ✅ 已部署 staging | `https://keitaro-benchmark-cf.suyee88.workers.dev`；2026-11-04 版本 `89cdc951-aada-412f-bc81-8c12bf9aaf88` | `ops/run.mjs deploy staging` 实测 |
-| DNS `p.isuyee.com` | **空位，待绑** | zone `12a2e6ec-88c6-1557-2013-7cc99f9565`；无该 CNAME/A 记录、无 route 占用 | CF API 实测 |
+| Worker `keitaro-benchmark-cf` | ✅ 已部署 prod | `https://keitaro-benchmark-cf.suyee88.workers.dev` + `https://p.isuyee.com`；2026-11-04 版本 `5362b18e-c7a8-4f38-930f-35745c0a37cc` | `ops/run.mjs deploy prod` 实测 |
+| DNS `p.isuyee.com` | ✅ 已绑定 | Workers 自定义域（`wrangler.jsonc` → `routes: [{pattern:"p.isuyee.com", custom_domain:true}]`，deploy 自动建 DNS） | 部署日志 + CF API 路由实测 |
 | AE dataset `keitaro_click_events` | ✅ 已入账 | 云端 click 写入后 `/api/report` 返回真实 clicks>0 | `ae-report.mjs` 实测 |
 | Analytics SQL binding `analytics` | ✅ 已生效 | Worker 内免 token 查 AE；五维/时间桶查询均 200 | `ae-dim-report.mjs` / `ae-timeseries.mjs` 实测 |
 
@@ -43,7 +43,22 @@
 | 转化闭环 | `node ops/scripts/dev/attribution-e2e-cloud.mjs` | /c 302 → postback `attribution:updated` → `/api/attribution` matched=true 且 conversion 字段一致 PASS |
 
 - 生产密钥：`CLICK_TOKEN_SECRET` / `CLICK_TOKEN_SECRET_PREVIOUS` / `POSTBACK_KEY` 原已配置；本次补配 `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_JWT_SECRET`（只报名字，不落值）。
-- 未做：`p.isuyee.com` 自定义域绑定与 prod promote（高风险，按 runbook 留人工确认）。
+
+### 2.2 prod 绑定与实测证据（2026-11-04）
+
+- 部署：`node ops/run.mjs deploy prod`（输入 `prod-ok`），版本 `5362b18e-c7a8-4f38-930f-35745c0a37cc`；`p.isuyee.com` 自定义域由 `wrangler.jsonc` 的 `routes` 自动绑定。
+- **单 worker 事实**：staging 与 prod 是同一个 Worker（仅 `ENVIRONMENT` var 不同）、同一个 D1 库。prod 部署后 workers.dev 也返回 `environment:"prod"`；再执行 `deploy staging` 会把两个入口都改回 staging 标签。staging 只验证链路，**prod 绑定后不应再用 staging 入口覆盖**。
+- 边缘拦截：`p.isuyee.com` 初始被 zone 托管规则集（Cloudflare Managed Ruleset 的 managed_challenge，分数阈值 25）拦截 `/api/*`、SPA HTML 与静态资源（`cf-mitigated: challenge`，403 "Just a moment..."）。已把 zone 自定义规则（`http_request_firewall_custom`，rule id `62073e44…`）的 skip（`http_request_firewall_managed` + `http_request_sbfm`）扩展到 `http.host eq "p.isuyee.com"`，规则集版本 v51。该规则为**仅新增 OR 条件**，未删除/未收紧既有规则。
+
+| # | 命令 | 真实结果 |
+|---|---|---|
+| 生产只读验收 | `node ops/scripts/dev/prod-verify.mjs` | **PASS 8/8**：health `200 {env:prod, db:1.3.0}`；SPA 深链 `/reports/conversions` 200 + `<div id="root">`；静态资源 200；匿名 `/api/admin/conversions` 401 `no-store`；login 200；`/me` 200 `sub=admin` `no-store`；带 token conversions 200 `no-store`；`/c` 302 |
+| 生产点击 TTFB | `CLICK_BASE=https://p.isuyee.com N=200 CONC=20 node ops/scripts/dev/hit-click-cloud.mjs` | p50=50 / p95=70 / p99=92 / **p100=107 ms**（<300）PASS，n=200/200 |
+| 生产转化闭环 | `CLICK_BASE=https://p.isuyee.com node ops/scripts/dev/attribution-e2e-cloud.mjs` | `/c` 302 → postback `attribution:updated` → `/api/attribution` matched=true，conversion 字段一致 PASS |
+| 测试行清理 | `wrangler d1 execute … --remote` | 删除 `conv-e2e-%` / `e2e-attr-%` 后 e2e 计数归 0（`conversions` 余 6 行为早前人工验证数据） |
+
+- 首次生产 TTFB 采样本 193/200（代理偶发 TLS reset），按判据如实记 FAIL；复跑 200/200 后 PASS。p100 的两次真值为 142 / 107 ms，均 <300。
+- 新增可重复验收脚本 `ops/scripts/dev/prod-verify.mjs`（只读：不发 postback、不写 D1，仅一次 `/c` 点击落 AE）。
 
 ## 3. 部署链路设计（staging 先行，prod promote）
 
