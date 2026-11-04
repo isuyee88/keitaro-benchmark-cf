@@ -20,6 +20,7 @@ const MIGRATIONS = [
   "0008_conversion_currency.sql",
   "0009_campaign_default_source.sql",
   "0010_flow_state.sql",
+  "0011_flow_filters.sql",
 ];
 
 interface SqliteStatement {

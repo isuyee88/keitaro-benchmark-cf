@@ -67,6 +67,63 @@ async function loadLandingHtml(env: Env, landingId: string): Promise<string | nu
   return await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId));
 }
 
+interface FlowFilters {
+  country?: string[];
+  device?: string[];
+  sourceId?: string[];
+  subId?: string[];
+}
+
+/** filters 为 JSON 文本；空/损坏一律视为「不过滤」（fail-open，避免配置笔误掐死流量）。 */
+function parseFlowFilters(raw: string | null | undefined): FlowFilters | null {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw);
+    return o && typeof o === "object" && !Array.isArray(o) ? (o as FlowFilters) : null;
+  } catch {
+    return null;
+  }
+}
+
+function flowMatches(
+  flow: FlowConfig,
+  dims: { country: string; device: string; subId: string },
+  sourceId: string
+): boolean {
+  const f = parseFlowFilters(flow.filters);
+  if (!f) return true;
+  if (f.country?.length && !f.country.map((x) => x.toUpperCase()).includes(dims.country)) return false;
+  if (f.device?.length && !f.device.includes(dims.device)) return false;
+  if (f.sourceId?.length && !f.sourceId.includes(sourceId)) return false;
+  if (f.subId?.length && !f.subId.includes(dims.subId)) return false;
+  return true;
+}
+
+/** FNV-1a 32 位：用 clickId 作稳定种子做加权抽签（无状态、可复现、无需 DO）。 */
+function hash32(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** 加权轮换：position 升序稳定排序后按权重抽签；total=0（全 0 权重）时返回 null。 */
+function pickWeighted(flows: FlowConfig[], seed: string): FlowConfig | null {
+  const candidates = flows
+    .filter((f) => f.state === "active" && f.weight > 0)
+    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
+  if (candidates.length === 0) return null;
+  const total = candidates.reduce((sum, f) => sum + f.weight, 0);
+  let r = hash32(seed) % total;
+  for (const f of candidates) {
+    if (r < f.weight) return f;
+    r -= f.weight;
+  }
+  return candidates[candidates.length - 1];
+}
+
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
 export const click = new Hono<{ Bindings: Env }>();
 
@@ -84,6 +141,17 @@ click.get("/:token", async (c) => {
     return c.json({ ok: false, status: 422 }, 422);
   }
 
+  // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
+  const ua = c.req.header("user-agent") || "";
+  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "0.0.0.0";
+  const clickId = crypto.randomUUID();
+  const dims = extractDimensions(
+    ua,
+    (c.req.raw as Request & { cf?: { country?: string } }).cf?.country,
+    new URL(c.req.url),
+    c.req.header("referer") || ""
+  );
+
   // 2) 并行读取 campaign 配置、flow 快照与 token 绑定的 offer（各 1 次 KV get）。
   //    campaign 配置缺失视为历史数据（fail-open）；配置存在且非 active → 404，不跳转。
   const [tokenOffer, campaignCfg, flows] = await Promise.all([
@@ -96,10 +164,14 @@ click.get("/:token", async (c) => {
     return c.json({ ok: false, status: 404 }, 404);
   }
 
-  // 2.1 Flow 决策：token 绑定 flow 优先；未绑定取 campaign 默认 flow；inactive 不参与。
+  // 2.1 Flow 决策：token 显式绑定优先；否则在 active 且过滤器命中的 flow 中按权重抽签；
+  //     全部权重为 0 时退回默认 flow。种子=clickId，分布可复现（无需额外状态）。
+  const sourceId = dims.sourceId || normalizeSourceId(payload.sourceId) || normalizeSourceId(campaignCfg?.defaultSourceId) || "";
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+  const defaultFlow = flows.find((f) => f.isDefault && f.state === "active");
+  const matching = flows.filter((f) => f.state === "active" && flowMatches(f, dims, sourceId));
   const selectedFlow =
-    boundFlow?.state === "active" ? boundFlow : boundFlow ? undefined : flows.find((f) => f.isDefault && f.state === "active");
+    boundFlow?.state === "active" ? boundFlow : (pickWeighted(matching, clickId) ?? defaultFlow);
 
   // 2.2 Offer 决策：flow 绑定 offer 优先，否则用 token 绑定 offer（签发时已含 campaign 默认 offer）。
   const offerId = selectedFlow?.offerId || payload.offerId;
@@ -121,25 +193,15 @@ click.get("/:token", async (c) => {
       : payload.landingId;
 
   // 3) 去重判定（DO，campaignId 分片；单写者串行化并发双击）
-  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "0.0.0.0";
-  const ua = c.req.header("user-agent") || "";
   const id = env.UNIQUE_DO.idFromName(payload.campaignId);
   const stub = env.UNIQUE_DO.get(id) as unknown as { isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }> };
-  const { isUnique, dupe } = await stub.isUnique(ip, ua);
+  const { isUnique } = await stub.isUnique(ip, ua);
 
-  // 4) 写 AE（非阻塞，不 await）。维度从边缘请求补全（country/device/os/browser/sub_id）。
-  //    clickId 必须每击新建：入站 token 的 clickId 只是签发占位，复用会让明细/归因串号。
-  const clickId = crypto.randomUUID();
+  // 4) 写 AE（非阻塞，不 await）。
   const ts = new Date().toISOString();
   const clickToken = await ct3.sign(
     { ...payload, clickId, offerId, flowId: resolvedFlowId, landingId: resolvedLandingId, issuedAt: ts },
     env.CLICK_TOKEN_SECRET
-  );
-  const dims = extractDimensions(
-    ua,
-    (c.req.raw as Request & { cf?: { country?: string } }).cf?.country,
-    new URL(c.req.url),
-    c.req.header("referer") || ""
   );
   const row: ClickAnalyticsRow = {
     campaignId: payload.campaignId,
@@ -147,10 +209,7 @@ click.get("/:token", async (c) => {
     offerId: offerId,
     flowId: resolvedFlowId,
     landingId: resolvedLandingId,
-    // F2 优先级：查询参数 > token 绑定 > campaign 默认 source > 空串。
-    // 非法值策略：控制字符剥离、trim、截断 128；不做存在性校验（热路径不读 D1），
-    // 未知 ID 原样入 AE b5，由报表/对账暴露，而不是静默丢弃。
-    sourceId: dims.sourceId || normalizeSourceId(payload.sourceId) || normalizeSourceId(campaignCfg?.defaultSourceId) || "",
+    sourceId,
     subId: dims.subId,
     country: dims.country,
     device: dims.device,

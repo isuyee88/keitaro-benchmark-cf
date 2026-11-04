@@ -142,13 +142,29 @@ describe("offers CRUD 闭环", () => {
   });
 
   it("flows 按 campaign 重建快照；删除后移除（F3）", async () => {
-    const f = await call("POST", "/api/admin/flows", { name: "F1", campaign_id: "camp-x", offer_id: "o1", state: "active" });
+    const f = await call("POST", "/api/admin/flows", {
+      name: "F1",
+      campaign_id: "camp-x",
+      offer_id: "o1",
+      state: "active",
+      weight: 30,
+      filters: '{"country":["US"]}',
+    });
     expect(f.status).toBe(201);
     const flow = ((await f.json()) as any).row;
     expect(flow.state).toBe("active");
+    expect(flow.weight).toBe(30);
     const snapshot = JSON.parse(KV.__store.get("flows:camp-x"));
     expect(snapshot).toHaveLength(1);
-    expect(snapshot[0]).toMatchObject({ flowId: flow.id, campaignId: "camp-x", offerId: "o1", isDefault: false, state: "active" });
+    expect(snapshot[0]).toMatchObject({
+      flowId: flow.id,
+      campaignId: "camp-x",
+      offerId: "o1",
+      isDefault: false,
+      state: "active",
+      weight: 30,
+      filters: '{"country":["US"]}',
+    });
 
     await call("PUT", `/api/admin/flows/${flow.id}`, { name: "F1", campaign_id: "camp-x", offer_id: "o2", state: "inactive" });
     expect(JSON.parse(KV.__store.get("flows:camp-x"))[0]).toMatchObject({ offerId: "o2", state: "inactive" });

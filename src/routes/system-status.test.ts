@@ -53,7 +53,7 @@ describe("GET /api/admin/system/status", () => {
     const body = (await res.json()) as any;
 
     expect(body.ok).toBe(true);
-    expect(body.runtime).toMatchObject({ environment: "test", version: "0.1.0", schema: "1.8.0" });
+    expect(body.runtime).toMatchObject({ environment: "test", version: "0.1.0", schema: "1.9.0" });
     expect(body.counters).toMatchObject({
       clicksRolled: 120,
       uniquesRolled: 100,

@@ -1,7 +1,7 @@
 # 数据库规划：AE 字段契约 + D1 全量建表（对表 Keitaro）
 
 > 状态：**契约冻结 + 本地已落库（2026-11-04）**。交付物 = 本文件（契约）+ `migrations/*.sql`（真表）。
-> 实况：`0000_init` → `0001_meta_evolve`（1.1.0）→ `0002_conversions` → `0003_objects`（1.2.0）→ `0004_indexes`（1.3.0）→ `0005_click_stats` → `0006_schema_version`（1.4.0）→ `0007_settings`（1.5.0）→ `0008_conversion_currency`（1.6.0）→ `0009_campaign_default_source`（1.7.0）→ `0010_flow_state`（**1.8.0**）已在**本地测试 SQLite 顺序 apply 成功**；远程 D1 已 apply 0000–0006，0007–0010 待部署时 apply。
+> 实况：`0000_init` → `0001_meta_evolve`（1.1.0）→ `0002_conversions` → `0003_objects`（1.2.0）→ `0004_indexes`（1.3.0）→ `0005_click_stats` → `0006_schema_version`（1.4.0）→ `0007_settings`（1.5.0）→ `0008_conversion_currency`（1.6.0）→ `0009_campaign_default_source`（1.7.0）→ `0010_flow_state`（1.8.0）→ `0011_flow_filters`（**1.9.0**）已在**本地测试 SQLite 顺序 apply 成功**；远程 D1 已 apply 0000–0006，0007–0011 待部署时 apply。
 > 前置：M1 `0000_init.sql`；M3.3/3.4/3.5（AE 报表引擎 / 归因读模型 / 报表维度定价）；FE4（JWT + 7 对象 CRUD + `0003_objects.sql`）。
 > 本文件回答：①AE 40 槽现状+预留；②D1 全量表 + CREATE TABLE；③两库职责边界；④Keitaro 字段对标；⑤验收脚本；⑥迭代日志。
 > 边界红线：M3 不建 conversions 真表（已由 0002 在本地先行，远程未 apply）；本文件不指导任何远程 apply——远程落库属 M4 门禁。
@@ -78,8 +78,9 @@ D1 数据库 `keitaro-benchmark-db`（uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b
 | `0008_conversion_currency.sql` | `conversions` 增 `currency`/`cost` + schema `1.5.0→1.6.0` | ✅ 本地测试 SQLite；远程待部署时 apply |
 | `0009_campaign_default_source.sql` | `campaigns` 增 `default_source_id` + schema `1.6.0→1.7.0` | ✅ 本地测试 SQLite；远程待部署时 apply |
 | `0010_flow_state.sql` | `flows` 增 `state` + schema `1.7.0→1.8.0` | ✅ 本地测试 SQLite；远程待部署时 apply |
+| `0011_flow_filters.sql` | `flows` 增 `filters`/`weight`/`position` + schema `1.8.0→1.9.0` | ✅ 本地测试 SQLite；远程待部署时 apply |
 
-> 远程 D1 已 apply 0000–0006（schema `1.4.0`）；0007–0010 随部署时按序 apply（需先 `--dry-run` + 人工确认）。字段变更一律新增 migration，不改历史文件。
+> 远程 D1 已 apply 0000–0006（schema `1.4.0`）；0007–0011 随部署时按序 apply（需先 `--dry-run` + 人工确认）。字段变更一律新增 migration，不改历史文件。
 
 > **命名约定**：字段 snake_case（与 SQLite/D1 生态一致）；合成主键自增 `id`；业务唯一键/Natural key 用 UNIQUE 索引硬化；时间统一 TEXT ISO8601 UTC（与 AE `blob12` 对齐）。
 
@@ -183,7 +184,19 @@ ALTER TABLE flows ADD COLUMN state TEXT NOT NULL DEFAULT 'active';  -- active | 
 - flow 选择解析出的 offer/landing 覆盖 token 名义值，并写入 AE、出站 clickToken（记录实际决策）。
 - flow CRUD 后按 campaign 重建 KV 快照 `flows:<campaignId>`（数组，TTL 1h）；删除/改挂 campaign 会重建旧快照。
 - landing HTML 写穿 `LANDING_PAGE_CACHE`（键 `landing:<id>`，TTL 10min）；点击命中返回 200 HTML，缺失回退 offer 302。
-- campaign 配置缺失视为历史数据 fail-open；offer 旧缓存无 `status` 字段按 active 处理。过滤器/轮换/权重未实现（F3 二期）。
+- campaign 配置缺失视为历史数据 fail-open；offer 旧缓存无 `status` 字段按 active 处理。
+
+F3 二期增量（`0011_flow_filters.sql`）：
+
+```sql
+ALTER TABLE flows ADD COLUMN filters  TEXT;                       -- JSON {country?,device?,sourceId?,subId?: string[]}
+ALTER TABLE flows ADD COLUMN weight   INTEGER NOT NULL DEFAULT 100; -- 相对权重；0 = 不参与轮换
+ALTER TABLE flows ADD COLUMN position INTEGER NOT NULL DEFAULT 0;   -- 稳定排序位
+```
+
+- 过滤器：四类条件 AND、同类取值 OR；空/NULL/JSON 损坏 → 不过滤（fail-open）；token 显式绑定的 flow 跳过过滤。
+- 轮换：候选 = active + 过滤器命中 + weight>0；按 position→flowId 稳定排序，用 clickId 的 FNV-1a 哈希做无状态加权抽签（分布可复现，无需 DO 计数）；全 0 权重退回默认 flow。
+- 分配比例验收：1000 次点击、25/75 权重，实测份额偏差 ≤6%（`click.test.ts`）。
 
 ### 3.5 `landings`（落地页，Keitaro landing）
 
@@ -305,6 +318,7 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
   migrations/0008_conversion_currency.sql（conversions.currency/cost；schema_version → 1.6.0）
   migrations/0009_campaign_default_source.sql（campaigns.default_source_id；schema_version → 1.7.0）
   migrations/0010_flow_state.sql     （flows.state；schema_version → 1.8.0）
+  migrations/0011_flow_filters.sql   （flows.filters/weight/position；schema_version → 1.9.0）
 ```
 
 > 历史文档曾规划 `0002_objects` / `0003_conversions` 的命名；实际落库按 M4a 先转化、FE4 后对象，**编号与文件名以此表为准**（避免 migration 已 apply 后再改名）。

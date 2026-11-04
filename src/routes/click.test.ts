@@ -299,4 +299,46 @@ describe("GET /c/:token 点击热路径", () => {
     expect(dp.blobs[1]).toBe("offer-2");
     expect(dp.blobs[2]).toBe("f-default");
   });
+
+  it("flow 过滤器按国家命中/不命中（F3）", async () => {
+    const flows = JSON.stringify([
+      { flowId: "us-flow", campaignId: "camp-1", offerId: "offer-us", landingId: null, isDefault: false, state: "active", filters: '{"country":["US"]}', weight: 100, position: 0 },
+      { flowId: "cn-flow", campaignId: "camp-1", offerId: "offer-cn", landingId: null, isDefault: true, state: "active", filters: '{"country":["CN"]}', weight: 100, position: 1 },
+    ]);
+    const offers = {
+      "offer:offer-us": JSON.stringify({ offerId: "offer-us", url: "https://offer.example/us", status: "active" }),
+      "offer:offer-cn": JSON.stringify({ offerId: "offer-cn", url: "https://offer.example/cn", status: "active" }),
+    };
+    const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+    for (const [country, expected, flow] of [["US", "/us", "us-flow"], ["CN", "/cn", "cn-flow"]] as const) {
+      const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, offers);
+      const req = new Request(`http://localhost/c/${token}`, { headers: { "user-agent": "M" } });
+      (req as Request & { cf?: { country?: string } }).cf = { country };
+      const res = await app.request(req, undefined, env);
+      expect(res.status).toBe(302);
+      expect(new URL(res.headers.get("location")!).pathname).toBe(expected);
+      expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe(flow);
+    }
+  });
+
+  it("加权轮换：25/75 权重下 1000 次点击分配比例在 ±6% 内（F3）", async () => {
+    const flows = JSON.stringify([
+      { flowId: "f-25", campaignId: "camp-1", offerId: "offer-25", landingId: null, isDefault: false, state: "active", filters: null, weight: 25, position: 0 },
+      { flowId: "f-75", campaignId: "camp-1", offerId: "offer-75", landingId: null, isDefault: false, state: "active", filters: null, weight: 75, position: 1 },
+    ]);
+    const offers = {
+      "offer:offer-25": JSON.stringify({ offerId: "offer-25", url: "https://offer.example/25", status: "active" }),
+      "offer:offer-75": JSON.stringify({ offerId: "offer-75", url: "https://offer.example/75", status: "active" }),
+    };
+    const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, offers);
+    const N = 1000;
+    for (let i = 0; i < N; i++) {
+      const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+      expect(res.status).toBe(302);
+    }
+    const ids = writeDataPoint.mock.calls.map(([dp]) => dp.blobs[2]);
+    const share75 = ids.filter((id) => id === "f-75").length / N;
+    expect(Math.abs(share75 - 0.75)).toBeLessThanOrEqual(0.06);
+  });
 });

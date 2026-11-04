@@ -102,6 +102,9 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         ],
         defaultValue: "active",
       },
+      { key: "weight", label: "Weight", type: "number", defaultValue: 100 },
+      { key: "position", label: "Position", type: "number", defaultValue: 0 },
+      { key: "filters", label: "Filters (JSON)", type: "textarea" },
     ],
   },
   landings: {

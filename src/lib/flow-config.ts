@@ -10,6 +10,9 @@ export interface FlowConfig {
   landingId: string | null;
   isDefault: boolean;
   state: string; // active | inactive
+  filters: string | null; // JSON 文本；null/空 = 不过滤
+  weight: number; // 相对权重；0 = 不参与轮换
+  position: number; // 稳定排序位
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -24,6 +27,9 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     landingId: (row.landing_id as string | null) ?? null,
     isDefault: Number(row.is_default) === 1,
     state: String(row.state ?? "active"),
+    filters: (row.filters as string | null) ?? null,
+    weight: Number(row.weight ?? 100),
+    position: Number(row.position ?? 0),
   };
 }
 

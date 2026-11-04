@@ -32,6 +32,28 @@ export const campaignSchema = z.object({
   notes,
 });
 
+const flowFilters = z
+  .string()
+  .trim()
+  .max(4000)
+  .nullable()
+  .default(null)
+  .refine((v) => {
+    if (v == null || v === "") return true;
+    try {
+      const o = JSON.parse(v);
+      if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+      return Object.entries(o).every(
+        ([k, val]) =>
+          ["country", "device", "sourceId", "subId"].includes(k) &&
+          Array.isArray(val) &&
+          val.every((x) => typeof x === "string" && x.length <= 128)
+      );
+    } catch {
+      return false;
+    }
+  }, "filters must be JSON {country?,device?,sourceId?,subId?: string[]}");
+
 export const flowSchema = z.object({
   campaign_id: idRef,
   name,
@@ -39,6 +61,9 @@ export const flowSchema = z.object({
   landing_id: idRef,
   is_default: bool01,
   state: z.enum(["active", "inactive"]).default("active"), // F3：inactive 不参与点击决策
+  filters: flowFilters, // F3 二期：过滤条件（JSON 文本）
+  weight: z.number().int().min(0).max(10_000).default(100), // 相对权重，0 = 不参与轮换
+  position: z.number().int().min(0).max(10_000).default(0),
 });
 
 export const landingSchema = z.object({
@@ -88,7 +113,11 @@ export const ENTITIES = {
     schema: campaignSchema,
     fields: ["name", "default_offer_id", "default_source_id", "state", "notes"],
   },
-  flows: { table: "flows", schema: flowSchema, fields: ["campaign_id", "name", "offer_id", "landing_id", "is_default", "state"] },
+  flows: {
+    table: "flows",
+    schema: flowSchema,
+    fields: ["campaign_id", "name", "offer_id", "landing_id", "is_default", "state", "filters", "weight", "position"],
+  },
   landings: { table: "landings", schema: landingSchema, fields: ["campaign_id", "name", "html", "type"] },
   sources: { table: "sources", schema: sourceSchema, fields: ["name", "type", "api_config"] },
   networks: { table: "networks", schema: networkSchema, fields: ["name", "status", "notes"] },
