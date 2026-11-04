@@ -68,7 +68,8 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
 
   await page.goto("/offers");
   await expect(page.getByTestId("object-list-offers")).toBeVisible();
-  await expect(page.locator("[data-testid=entity-table] tbody tr")).toHaveCount(0);
+  // M6.5：空列表用一行可见空态占位，不再是 0 行。
+  await expect(page.getByTestId("entity-empty")).toBeVisible();
 
   await page.getByTestId("object-create").click();
   await expect(page).toHaveURL(/\/offers\/new$/);
@@ -94,7 +95,7 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
   await page.getByRole("button", { name: "Delete", exact: true }).click();
 
   await expect(page).toHaveURL(/\/offers$/);
-  await expect(page.locator("[data-testid=entity-table] tbody tr")).toHaveCount(0);
+  await expect(page.getByTestId("entity-empty")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

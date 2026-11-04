@@ -1,0 +1,323 @@
+import { test, expect, type Page, type Route } from "@playwright/test";
+
+import { mockParityApi, stabilize } from "./fixtures";
+
+// M6.5 PA-10：10 条标准用户任务（脚本化复跑）。
+// 每条任务只走 UI 主路径 + 一个关键确认点；接口用内存桩，任务之间互相独立。
+// 阻断判定：控制台 error、被踢回登录页、任务断言失败，任一出现即该任务失败。
+
+interface Row {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  [key: string]: unknown;
+}
+
+const NOW = "2026-11-04T12:00:00.000Z";
+
+function row(id: string, patch: Record<string, unknown> = {}): Row {
+  return { id, name: "", created_at: NOW, updated_at: NOW, ...patch };
+}
+
+/** 有状态的 collection/item 桩：覆盖 mockParityApi 的固定实体列表。 */
+async function statefulEntity(
+  page: Page,
+  name: string,
+  initial: Row[],
+  extra: (body: Record<string, unknown>) => Record<string, unknown> = () => ({})
+): Promise<Row[]> {
+  const store = [...initial];
+  let seq = initial.length;
+  const fulfill = (r: Route, status: number, body: unknown) =>
+    r.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+  await page.route(new RegExp(`/api/admin/${name}/([^/?]+)(\\?.*)?$`), async (r) => {
+    const id = decodeURIComponent(new URL(r.request().url()).pathname.split("/").pop()!);
+    const idx = store.findIndex((x) => x.id === id);
+    if (idx === -1) return fulfill(r, 404, { ok: false, status: 404, error: "not found" });
+    const method = r.request().method();
+    if (method === "DELETE") {
+      store.splice(idx, 1);
+      return fulfill(r, 200, { ok: true, archived: true });
+    }
+    if (method === "PUT") {
+      const body = (await r.request().postDataJSON()) as Record<string, unknown>;
+      store[idx] = { ...store[idx], ...body } as Row;
+      return fulfill(r, 200, { ok: true, row: store[idx] });
+    }
+    return fulfill(r, 200, { ok: true, row: store[idx] });
+  });
+
+  await page.route(new RegExp(`/api/admin/${name}(\\?.*)?$`), async (r) => {
+    if (r.request().method() === "POST") {
+      const body = (await r.request().postDataJSON()) as Record<string, unknown>;
+      const created = row(`${name.slice(0, -1)}-${++seq}`, { ...extra(body), ...body });
+      store.push(created);
+      return fulfill(r, 201, { ok: true, row: created });
+    }
+    return fulfill(r, 200, { ok: true, rows: store, limit: 200, offset: 0 });
+  });
+
+  return store;
+}
+
+function watchConsole(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  // 未捕获异常可能不产生 console error，单独收集。
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  return errors;
+}
+
+test.describe("M6.5 PA-10 用户任务", () => {
+  test("任务 01 · 登录并进入 Dashboard", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await page.route("**/api/admin/auth/login", (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, token: "task-token", token_type: "Bearer", expires_in: 43200 }),
+      })
+    );
+    await stabilize(page);
+    await test.step("打开登录页", async () => {
+      await page.goto("/login");
+      await expect(page.getByRole("heading", { name: "管理员登录", exact: true })).toBeVisible();
+    });
+    await test.step("输入凭据并登录", async () => {
+      await page.getByLabel("用户名").fill("admin");
+      await page.getByLabel("密码").fill("unused-in-stub");
+      await page.getByRole("button", { name: "登录", exact: true }).click();
+    });
+    await test.step("落到 Dashboard", async () => {
+      // /\/$/ 也会匹配 /login/，改为断言 pathname 精确为根路径。
+      await expect.poll(() => new URL(page.url()).pathname).toBe("/");
+      await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+      await expect(page.getByTestId("panel-campaignId")).toBeVisible();
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 02 · 新建 Offer 并出现在列表", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await statefulEntity(page, "offers", [], (b) => ({ url: b.url ?? "", currency: b.currency ?? "USD", status: "active" }));
+    await stabilize(page);
+    await test.step("进入 Offers 并新建", async () => {
+      await page.goto("/offers");
+      await page.getByTestId("object-create").click();
+      await expect(page.getByRole("heading", { name: "Create Offer", exact: true })).toBeVisible();
+    });
+    await test.step("填写名称与 URL", async () => {
+      await page.getByLabel("Offer name").fill("Task Offer");
+      await page.getByLabel("URL").fill("https://example.com/task");
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+    });
+    await test.step("回列表可见", async () => {
+      await expect(page).toHaveURL(/\/offers$/);
+      await expect(page.getByRole("link", { name: "Task Offer" })).toBeVisible();
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 03 · 编辑 Offer 名称并保存", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await statefulEntity(page, "offers", [row("offer-task-1", { name: "Old Name", url: "https://example.com/old" })]);
+    page.on("dialog", (d) => void d.accept());
+    await stabilize(page);
+    await test.step("打开 Offer 详情", async () => {
+      await page.goto("/offers/offer-task-1");
+      await expect(page.getByRole("heading", { name: "Offer #offer-task-1", exact: true })).toBeVisible();
+    });
+    await test.step("改名并保存", async () => {
+      await page.getByLabel("Offer name").fill("New Name");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+    });
+    await test.step("列表显示新名称", async () => {
+      await expect(page).toHaveURL(/\/offers$/);
+      await expect(page.getByRole("link", { name: "New Name" })).toBeVisible();
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 04 · 删除 Offer 后从列表消失", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await statefulEntity(page, "offers", [row("offer-task-2", { name: "Doomed Offer", url: "https://example.com/doomed" })]);
+    page.on("dialog", (d) => void d.accept());
+    await stabilize(page);
+    await test.step("打开 Offer 详情", async () => {
+      await page.goto("/offers/offer-task-2");
+      await expect(page.getByRole("heading", { name: "Offer #offer-task-2", exact: true })).toBeVisible();
+    });
+    await test.step("确认删除（归档语义）", async () => {
+      await page.getByRole("button", { name: "Delete", exact: true }).click();
+    });
+    await test.step("列表不再出现", async () => {
+      await expect(page).toHaveURL(/\/offers$/);
+      await expect(page.getByRole("link", { name: "Doomed Offer" })).toHaveCount(0);
+      // 空列表保留一行可见空态（M6.5 M-3），因此断言空态行而不是“tbody 无行”。
+      await expect(page.getByTestId("entity-empty")).toBeVisible();
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 05 · 在 Campaign 列表按名称搜索", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await stabilize(page);
+    await test.step("打开 Campaigns", async () => {
+      await page.goto("/campaigns");
+      await expect(page.getByRole("link", { name: "Demo Campaign One" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Demo Campaign Two" })).toBeVisible();
+    });
+    await test.step("输入搜索词", async () => {
+      await page.getByTestId("object-list-campaigns").getByLabel("搜索").fill("Two");
+    });
+    await test.step("只剩匹配行", async () => {
+      await expect(page.getByRole("link", { name: "Demo Campaign Two" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Demo Campaign One" })).toHaveCount(0);
+      await expect(page.locator("[data-testid=entity-table] tbody tr")).toHaveCount(1);
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 06 · 新建 Campaign 并设置默认 Offer", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await statefulEntity(page, "campaigns", [], () => ({ state: "active", list_mode: "blacklist" }));
+    await stabilize(page);
+    await test.step("进入 Campaigns 并新建", async () => {
+      await page.goto("/campaigns");
+      await page.getByTestId("object-create").click();
+      await expect(page.getByTestId("campaign-editor")).toBeVisible();
+      await expect(page.getByLabel("Campaign name")).toBeVisible();
+    });
+    await test.step("填写名称与默认 Offer", async () => {
+      await page.getByLabel("Campaign name").fill("Task Campaign");
+      await page.getByRole("button", { name: "Tracking", exact: true }).click();
+      await page.getByLabel("Default offer ID").fill("offer-demo-1");
+      await page.getByTestId("entity-form-submit").click();
+    });
+    await test.step("列表可见并回读默认 Offer", async () => {
+      await expect(page).toHaveURL(/\/campaigns$/);
+      await expect(page.getByRole("link", { name: "Task Campaign" })).toBeVisible();
+      await page.getByRole("link", { name: "Task Campaign" }).click();
+      await page.getByRole("button", { name: "Tracking", exact: true }).click();
+      await expect(page.getByLabel("Default offer ID")).toHaveValue("offer-demo-1");
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 07 · 新建 Flow 并关联 Campaign", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await statefulEntity(page, "flows", [], () => ({ state: "active", weight: 100, position: 0 }));
+    await stabilize(page);
+    await test.step("进入 Flows 并新建", async () => {
+      await page.goto("/flows");
+      await page.getByTestId("object-create").click();
+      await expect(page.getByRole("heading", { name: "Create Flow", exact: true })).toBeVisible();
+    });
+    await test.step("填写名称与 Campaign ID", async () => {
+      await page.getByLabel("Flow name").fill("Task Flow");
+      await page.getByLabel("Campaign ID").fill("camp-demo-1");
+      await page.getByRole("button", { name: "Apply", exact: true }).click();
+    });
+    await test.step("列表可见新 Flow", async () => {
+      await expect(page).toHaveURL(/\/flows$/);
+      await expect(page.getByRole("link", { name: "Task Flow" })).toBeVisible();
+      await expect(page.locator("[data-testid=entity-table]")).toContainText("camp-demo-1");
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 08 · 创建报表并导出 CSV", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await stabilize(page);
+    await test.step("选择分组维度", async () => {
+      await page.goto("/reports/create");
+      await page.getByLabel("Grouping 1").selectOption("campaignId");
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+    });
+    await test.step("报表出现数据", async () => {
+      await expect(page.getByTestId("report-table")).toContainText("camp-demo-1");
+    });
+    await test.step("导出 CSV", async () => {
+      const download = page.waitForEvent("download");
+      await page.getByTestId("export").click();
+      const file = await download;
+      expect(file.suggestedFilename()).toMatch(/^report-campaignId.*\.csv$/);
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 09 · 修改 Main Settings 并保存", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    await stabilize(page);
+    await test.step("打开 Main settings", async () => {
+      await page.goto("/settings/main");
+      await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
+    });
+    await test.step("修改落地页路径并保存", async () => {
+      await page.locator("#settings-landing-path").fill("task-lander");
+      await page.getByTestId("settings-save").click();
+    });
+    await test.step("显示已保存", async () => {
+      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("任务 10 · 从 Archive 恢复已删除对象", async ({ page }) => {
+    const errors = watchConsole(page);
+    await mockParityApi(page);
+    // 覆盖 fixture 的静态 archive 桩：Offers 有 1 行，Restore 后移除。
+    let offers = [row("offer-arch-1", { name: "Archived Offer", archived_at: NOW })];
+    const counts = { offers: 1, campaigns: 0, flows: 0, landings: 0, sources: 0, networks: 0, domains: 0 };
+    await page.route("**/api/admin/archive**", async (r) => {
+      const url = new URL(r.request().url());
+      const entity = url.searchParams.get("entity") ?? "campaigns";
+      const method = r.request().method();
+      if (method === "POST") {
+        const id = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");
+        offers = offers.filter((x) => x.id !== id);
+        counts.offers = offers.length;
+        return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, row: row(id) }) });
+      }
+      return r.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          entity,
+          retentionDays: 60,
+          purged: 0,
+          counts,
+          rows: entity === "offers" ? offers : [],
+        }),
+      });
+    });
+    await stabilize(page);
+    await test.step("打开 Archive 的 Offers 页签", async () => {
+      await page.goto("/maintenance/archive");
+      await page.getByTestId("archive-tab-offers").click();
+      await expect(page.getByTestId("archive-row-offer-arch-1")).toBeVisible();
+    });
+    await test.step("恢复该对象", async () => {
+      await page.getByTestId("archive-restore-offer-arch-1").click();
+      await expect(page.getByTestId("archive-row-offer-arch-1")).toHaveCount(0);
+    });
+    await test.step("空态提示出现", async () => {
+      await expect(page.getByTestId("archive-empty")).toBeVisible();
+    });
+    expect(errors).toEqual([]);
+  });
+});

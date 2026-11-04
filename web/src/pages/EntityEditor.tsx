@@ -448,7 +448,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   </section>
                 )}
                 <div className="mt-5 flex items-center gap-2">
-                  <button type="submit" className="tc-btn tc-btn-primary" disabled={save.isPending || listsInvalid}>
+                  <button type="submit" className="tc-btn tc-btn-primary" data-testid="entity-form-submit" disabled={save.isPending || listsInvalid}>
                     {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
                   </button>
                   <button type="button" className="tc-btn" onClick={close}>

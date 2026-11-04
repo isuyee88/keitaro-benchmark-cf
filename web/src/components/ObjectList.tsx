@@ -356,9 +356,19 @@ export default function ObjectList({ name }: { name: EntityName }) {
                   ))}
                 </tr>
               ))}
+              {!q.isLoading && rows.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={visibleColumns.length + 1}
+                    className="py-8 text-center text-sm text-[#9E9E9E]"
+                    data-testid="entity-empty"
+                  >
+                    No data
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
-          {!q.isLoading && rows.length === 0 && <span className="sr-only">暂无数据</span>}
         </div>
       )}
 
