@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
@@ -7,8 +7,10 @@ import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
 import { Icon, type IconName } from "./icons";
 import Modal from "./Modal";
-import PostbackModal from "./PostbackModal";
-import StatusModal from "./StatusModal";
+
+// 弹层按需加载：入口 chunk 已贴近 120 kB 硬门限，弹层只在点击 Maintenance/Reports 动作时打开。
+const PostbackModal = lazy(() => import("./PostbackModal"));
+const StatusModal = lazy(() => import("./StatusModal"));
 
 type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
 
@@ -175,6 +177,7 @@ export default function AppShell() {
   const branding = useBranding();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  // 报表金额币种来自 Settings → Main；由报表/列表页的 useDisplayCurrency() 懒加载，entry 不引入。
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window === "undefined" ? true : window.innerWidth >= 768
   );
@@ -441,8 +444,10 @@ export default function AppShell() {
         <Outlet />
       </main>
 
-      {action === "postback" && <PostbackModal onClose={() => setAction(null)} />}
-      {action === "status" && <StatusModal onClose={() => setAction(null)} />}
+      <Suspense fallback={null}>
+        {action === "postback" && <PostbackModal onClose={() => setAction(null)} />}
+        {action === "status" && <StatusModal onClose={() => setAction(null)} />}
+      </Suspense>
       {action && action !== "postback" && action !== "status" && (
         <Modal title={ACTION_META[action].title} onClose={() => setAction(null)}>
           <p className="text-sm text-[#6D7174]">{ACTION_META[action].description}</p>

@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import { getDisplayCurrency } from "./display-currency";
 
 // 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
 export type Dim =
@@ -258,7 +259,7 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
 };
 
 /** 金额格式：符号由 ISO-4217 币种决定；未知币种显示代码前缀，不默认成 $。 */
-export function fmtMoney(v: number, digits = 2, currency = "USD"): string {
+export function fmtMoney(v: number, digits = 2, currency = getDisplayCurrency()): string {
   const code = (currency || "USD").toUpperCase();
   const symbol = CURRENCY_SYMBOLS[code];
   const amount = (v || 0).toFixed(digits);

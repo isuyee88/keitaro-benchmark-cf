@@ -18,6 +18,7 @@ import { entityRoutes } from "./routes/admin";
 import { settings } from "./routes/settings";
 import { systemStatus } from "./routes/system-status";
 import { adminBranding, branding } from "./routes/branding";
+import { runtime } from "./routes/runtime";
 import { archive } from "./routes/archive";
 import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
@@ -49,6 +50,7 @@ app.route("/api/report", report);
 app.route("/api/attribution", attribution);
 app.route("/api/stats", stats);
 app.route("/api/branding", branding);
+app.route("/api/runtime", runtime);
 
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
 app.use("/api/admin/*", requireAdmin);

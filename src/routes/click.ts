@@ -10,6 +10,12 @@ import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../li
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { landingConfigKey } from "../lib/landing-config";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
+import {
+  isConfiguredBot,
+  loadRuntimeSettings,
+  resolveSourceId,
+  resolveSubId,
+} from "../lib/runtime-settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
@@ -146,19 +152,22 @@ click.get("/:token", async (c) => {
   const ua = c.req.header("user-agent") || "";
   const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "0.0.0.0";
   const clickId = crypto.randomUUID();
+  const requestUrl = new URL(c.req.url);
   const dims = extractDimensions(
     ua,
     (c.req.raw as Request & { cf?: { country?: string } }).cf?.country,
-    new URL(c.req.url),
+    requestUrl,
     c.req.header("referer") || ""
   );
 
-  // 2) 并行读取 campaign 配置、flow 快照与 token 绑定的 offer（各 1 次 KV get）。
+  // 2) 并行读取 campaign 配置、flow 快照、token 绑定的 offer 与运行时设置（各 1 次 KV get）。
   //    campaign 配置缺失视为历史数据（fail-open）；配置存在且非 active → 404，不跳转。
-  const [tokenOffer, campaignCfg, flows] = await Promise.all([
+  //    运行时设置缺失/损坏时回落代码默认值（loadRuntimeSettings 内部告警，不阻断点击）。
+  const [tokenOffer, campaignCfg, flows, runtime] = await Promise.all([
     loadOffer(env, payload.offerId),
     loadCampaignConfig(env, payload.campaignId),
     loadCampaignFlows(env, payload.campaignId),
+    loadRuntimeSettings(env),
   ]);
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
   if (campaignCfg?.state && campaignCfg.state !== "active") {
@@ -187,10 +196,18 @@ click.get("/:token", async (c) => {
 
   // 2.1 Flow 决策：token 显式绑定优先；否则在 active 且过滤器命中的 flow 中按权重抽签；
   //     全部权重为 0 时退回默认 flow。种子=clickId，分布可复现（无需额外状态）。
-  const sourceId = dims.sourceId || normalizeSourceId(payload.sourceId) || normalizeSourceId(campaignCfg?.defaultSourceId) || "";
+  //     source/sub_id 先按 Global aliases 解析（设置运行时接线），再回落 token/campaign 默认值。
+  const sourceId =
+    resolveSourceId(requestUrl, runtime) ||
+    normalizeSourceId(payload.sourceId) ||
+    normalizeSourceId(campaignCfg?.defaultSourceId) ||
+    "";
+  const subId = resolveSubId(requestUrl, runtime) || dims.subId;
+  const isBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
+  const matchDims = { country: dims.country, device: isBot ? "bot" : dims.device, subId };
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
   const defaultFlow = flows.find((f) => f.isDefault && f.state === "active");
-  const matching = flows.filter((f) => f.state === "active" && flowMatches(f, dims, sourceId));
+  const matching = flows.filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId));
   const selectedFlow =
     boundFlow?.state === "active" ? boundFlow : (pickWeighted(matching, clickId) ?? defaultFlow);
 
@@ -214,36 +231,39 @@ click.get("/:token", async (c) => {
       : payload.landingId;
 
   // 3) 去重判定（DO，campaignId 分片；单写者串行化并发双击）
-  const id = env.UNIQUE_DO.idFromName(payload.campaignId);
-  const stub = env.UNIQUE_DO.get(id) as unknown as { isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }> };
-  const { isUnique } = await stub.isUnique(ip, ua);
-
-  // 4) 写 AE（非阻塞，不 await）。
+  //    privacy.allowCollectingData=false → 不产生点击统计（不写 DO 指纹、不写 AE），仅做跳转。
   const ts = new Date().toISOString();
   const clickToken = await ct3.sign(
     { ...payload, clickId, offerId, flowId: resolvedFlowId, landingId: resolvedLandingId, issuedAt: ts },
     env.CLICK_TOKEN_SECRET
   );
-  const row: ClickAnalyticsRow = {
-    campaignId: payload.campaignId,
-    clickId,
-    offerId: offerId,
-    flowId: resolvedFlowId,
-    landingId: resolvedLandingId,
-    sourceId,
-    subId: dims.subId,
-    country: dims.country,
-    device: dims.device,
-    os: dims.os,
-    browser: dims.browser,
-    isBot: isLikelyBot(ua) ? "1" : "0",
-    referrer: dims.referrer,
-    ts,
-    isUnique: isUnique ? 1 : 0,
-    cost: 0,
-    revenue: 0,
-  };
-  writeClickDataPoint(env.CLICK_AE, row);
+  if (runtime.privacy.allowCollectingData) {
+    const id = env.UNIQUE_DO.idFromName(payload.campaignId);
+    const stub = env.UNIQUE_DO.get(id) as unknown as { isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }> };
+    const { isUnique } = await stub.isUnique(ip, ua);
+
+    // 4) 写 AE（非阻塞，不 await）。
+    const row: ClickAnalyticsRow = {
+      campaignId: payload.campaignId,
+      clickId,
+      offerId: offerId,
+      flowId: resolvedFlowId,
+      landingId: resolvedLandingId,
+      sourceId,
+      subId,
+      country: dims.country,
+      device: isBot ? "bot" : dims.device,
+      os: dims.os,
+      browser: dims.browser,
+      isBot: isBot ? "1" : "0",
+      referrer: dims.referrer,
+      ts,
+      isUnique: isUnique ? 1 : 0,
+      cost: 0,
+      revenue: 0,
+    };
+    writeClickDataPoint(env.CLICK_AE, row);
+  }
 
   // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
   // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。

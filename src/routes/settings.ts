@@ -12,6 +12,7 @@ import {
   parseSettingsValue,
   type SettingsKey,
 } from "../lib/settings";
+import { buildRuntimeSettings, putRuntimeSettings, refreshRuntimeSettings } from "../lib/runtime-settings";
 
 export const settings = new Hono<{ Bindings: Env }>();
 
@@ -25,6 +26,8 @@ settings.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   try {
     const rows = await readRows(c.env);
+    // 顺带回填运行时快照（点击热路径只读 KV，不查 D1）。
+    await putRuntimeSettings(c.env, buildRuntimeSettings(rows));
     return c.json({
       ok: true,
       keys: SETTINGS_KEYS,
@@ -74,6 +77,8 @@ settings.put("/:key", async (c) => {
     )
       .bind(key, JSON.stringify(value))
       .run();
+    // 写穿运行时快照：下次点击立即读到新值；缓存写失败不阻断保存（loadRuntimeSettings 会降级默认值）。
+    await refreshRuntimeSettings(c.env);
     return c.json({ ok: true, key, value });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "settings write failed" }, 502);

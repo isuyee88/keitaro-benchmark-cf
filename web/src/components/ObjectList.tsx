@@ -22,6 +22,7 @@ import {
   sinceFromHours,
   type ReportRow,
 } from "../lib/report";
+import { useDisplayCurrency } from "../lib/display-currency";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 100, 250];
@@ -78,6 +79,7 @@ function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined)
 }
 
 export default function ObjectList({ name }: { name: EntityName }) {
+  useDisplayCurrency();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
   const qc = useQueryClient();

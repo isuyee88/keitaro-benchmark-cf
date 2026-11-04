@@ -4,6 +4,7 @@ import { Navigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/settings";
+import { setDisplayCurrency } from "../../lib/display-currency";
 import BotSettings from "./BotSettings";
 import BrandingSettings from "./BrandingSettings";
 import ConversionTypes from "./ConversionTypes";
@@ -31,6 +32,7 @@ export default function SettingsPage() {
     setError(null);
     try {
       await saveSettings(key, value);
+      if (key === "main") setDisplayCurrency((value as { currency?: string }).currency);
       await qc.invalidateQueries({ queryKey: ["settings"] });
       setSavedKey(key);
     } catch (e) {

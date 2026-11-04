@@ -1,4 +1,5 @@
 import { fmtInt, fmtMoney, fmtPct } from "../lib/report";
+import { useDisplayCurrency } from "../lib/display-currency";
 import type { Summary } from "../lib/stats";
 
 export interface KpiDef {
@@ -31,6 +32,7 @@ export default function KpiCards({
   summary?: Summary;
   hidden?: string[];
 }) {
+  useDisplayCurrency();
   const s: Summary =
     summary ??
     ({

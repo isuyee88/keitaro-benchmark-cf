@@ -141,8 +141,8 @@ export default function MainSettings({
       </div>
 
       <p className="mt-2 text-xs text-[#9E9E9E]" data-testid="settings-runtime-note">
-        Persisted only in this milestone: currency, landing path, S2S timeout, the five switches and global aliases are
-        not yet consumed by the click/report runtime (F7, issue #30).
+        Consumed at runtime: currency (report amounts) and Global aliases (click source/sub_id parsing). Still
+        persisted-only: landing path, S2S timeout and the five switches (F7, issue #30).
       </p>
     </SettingsShell>
   );

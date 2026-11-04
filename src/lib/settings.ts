@@ -1,7 +1,7 @@
 // settings.ts —— M6.4 管理后台设置（单一真源）。
 // 存储：D1 app_settings(key, value JSON)，一页一个 key；缺省值在代码里，缺行即默认。
-// 语义边界：本轮只负责「保存/读取」，运行期接线（币种显示、统计开关、转化类型归一）
-// 尚未全部消费这些值，见 docs/parity/cards/m6.4-settings-users.md §12。
+// 说明：D1 保存/读取是单一真源；点击/报表的运行时消费走 runtime-settings.ts 的 KV 写穿快照。
+// 尚未接线的项见 docs/parity/cards/m6.4-settings-users.md §12 与 issue #30。
 import { z } from "zod";
 
 const bool = z.boolean();

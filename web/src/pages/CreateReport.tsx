@@ -21,6 +21,7 @@ import {
   type GroupedRow,
   type ReportFilters,
 } from "../lib/report";
+import { useDisplayCurrency } from "../lib/display-currency";
 
 const METRICS = [
   { key: "clicks", label: "Clicks", render: (r: GroupedRow) => fmtInt(r.clicks) },
@@ -71,6 +72,7 @@ function toCsv(
 }
 
 export default function CreateReport() {
+  useDisplayCurrency();
   const [groups, setGroups] = useState<Array<Dim | "">>(["", "", "", "", ""]);
   const [filters, setFilters] = useState<ReportFilters>({});
   const [range, setRange] = useState("");

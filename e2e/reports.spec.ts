@@ -160,8 +160,18 @@ test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Click
   expect(errors).toEqual([]);
 });
 
-test("Create report: grouping select, Create and grouped table", async ({ page }) => {
-  const errors = collectErrors(page);
+test("#30 Settings currency drives report money formatting", async ({ page }) => {
+  await mockReport(page);
+  await page.route("**/api/runtime/currency**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, currency: "EUR" }) })
+  );
+
+  await page.goto("/");
+  await expect(page.getByTestId("kpi-revenue")).toContainText("€12.50");
+  await expect(page.getByTestId("kpi-cost")).toContainText("€0.4230");
+});
+
+test("Create report: grouping select, Create and grouped table", async ({ page }) => {  const errors = collectErrors(page);
   const requests: URL[] = [];
   await mockReport(page);
   await page.route("**/api/report/group**", (route) => {

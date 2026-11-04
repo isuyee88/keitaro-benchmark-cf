@@ -91,9 +91,15 @@ describe("GET /c/:token 点击热路径", () => {
     expect(outboundToken).toBeTruthy();
     // 点击 302 是实时路径：任何层都不得缓存
     expect(res.headers.get("cache-control")).toBe("no-store");
-    // KV 读四次：offer + campaign + flows + landing（token 带 landingId 时检查 LP 缓存）
-    expect(kvGet).toHaveBeenCalledTimes(4);
-    expect(kvGet.mock.calls.map(([k]) => k)).toEqual(["offer:offer-1", "campaign:camp-1", "flows:camp-1", "landing:landing-1"]);
+    // KV 读五次：offer + campaign + flows + settings snapshot + landing（token 带 landingId 时检查 LP 缓存）
+    expect(kvGet).toHaveBeenCalledTimes(5);
+    expect(kvGet.mock.calls.map(([k]) => k)).toEqual([
+      "offer:offer-1",
+      "campaign:camp-1",
+      "flows:camp-1",
+      "settings:runtime:v1:test",
+      "landing:landing-1",
+    ]);
 
     // AE datapoint 槽位契约断言（§2）
     expect(writeDataPoint).toHaveBeenCalledTimes(1);
@@ -446,4 +452,87 @@ describe("GET /c/:token 点击热路径", () => {
     const share75 = ids.filter((id) => id === "f-75").length / N;
     expect(Math.abs(share75 - 0.75)).toBeLessThanOrEqual(0.06);
   }, 20000);
+
+  // ---------- #30 设置运行时接线 ----------
+
+  const SETTINGS_KEY = "settings:runtime:v1:test";
+  function runtimeJson(over: Record<string, any> = {}): string {
+    return JSON.stringify({ version: 1, ...over });
+  }
+
+  it("#30 自定义 source 别名 src → AE b5", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, null, {
+      [SETTINGS_KEY]: runtimeJson({ main: { aliases: { source: "source, utm_source, src" } } }),
+    });
+    const res = await app.request(`/c/${token}?src=fb`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("fb");
+  });
+
+  it("#30 sub_id 别名字段写入 AE b13", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, null, {
+      [SETTINGS_KEY]: runtimeJson({ main: { aliases: { sub_id_1: "aff_sub" } } }),
+    });
+    const res = await app.request(`/c/${token}?aff_sub=aff-42`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[12]).toBe("aff-42");
+  });
+
+  it("#30 Bot UA 签名命中 → isBot=1 / device=bot", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, null, {
+      [SETTINGS_KEY]: runtimeJson({
+        bots: { enableUserAgentList: true, extraSignatures: "MyCrawler\nEvilBot" },
+      }),
+    });
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "Mozilla/5.0 MyCrawler/1.0" } }, env);
+    expect(res.status).toBe(302);
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.blobs[9]).toBe("1");
+    expect(dp.blobs[6]).toBe("bot");
+  });
+
+  it("#30 Bot IP CIDR 命中 → isBot=1", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, null, {
+      [SETTINGS_KEY]: runtimeJson({ bots: { enableIpList: true, extraIpList: "10.0.0.0/8" } }),
+    });
+    const res = await app.request(`/c/${token}`, {
+      headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "10.9.8.7" },
+    }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[9]).toBe("1");
+  });
+
+  it("#30 空 UA 按设置判 bot", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, null, {
+      [SETTINGS_KEY]: runtimeJson({ bots: { emptyUaAsBot: true } }),
+    });
+    const res = await app.request(`/c/${token}`, {}, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[9]).toBe("1");
+  });
+
+  it("#30 privacy.allowCollectingData=false → 不写 AE、不查 DO，但仍跳转", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, null, null, {
+      [SETTINGS_KEY]: runtimeJson({ privacy: { allowCollectingData: false } }),
+    });
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(uniqueStub.isUnique).not.toHaveBeenCalled();
+  });
+
+  it("#30 运行时设置缺失 → 默认值放行（采集开启、非 bot）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "Mozilla/5.0" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(writeDataPoint.mock.calls[0][0].blobs[9]).toBe("0");
+  });
 });

@@ -17,6 +17,7 @@ import {
   type Bucket,
   type TimeSeriesPoint,
 } from "../lib/report";
+import { useDisplayCurrency } from "../lib/display-currency";
 
 type Segment = "Months" | "Weekdays" | "Days" | "Hours";
 
@@ -42,6 +43,7 @@ const METRICS = [
 type MetricKey = (typeof METRICS)[number]["key"];
 
 export default function Trends() {
+  useDisplayCurrency();
   const [segment, setSegment] = useState<Segment>("Days");
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);

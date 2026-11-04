@@ -84,8 +84,8 @@ export default function BotSettings({
       />
       <p className="text-xs text-[#9E9E9E]">Bot signature is a part of the User-Agent string. One per line.</p>
       <p className="mt-2 text-xs text-[#9E9E9E]" data-testid="settings-runtime-note">
-        Persisted only in this milestone: these bot lists and switches are not yet consumed by the click hot path (F7,
-        issue #30).
+        Consumed by the click hot path: empty-UA rule, UA signatures and the IP/CIDR list. Spambot list has no data
+        source yet; bulk Add/Remove is still manual (F7, issue #14).
       </p>
     </SettingsShell>
   );

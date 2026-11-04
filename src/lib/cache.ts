@@ -29,6 +29,8 @@ export const CACHE_TTL = {
   campaignConfigKv: 3600,
   /** 落地页 HTML：低频变更，10min（当前无读取路由，预留）。 */
   landingKv: 600,
+  /** 运行时设置快照：设置 GET/PUT 写穿，点击热路径只读；5min 后未刷新则回落默认值。 */
+  settingsRuntimeKv: 300,
 } as const;
 
 /** 可公开聚合读：浏览器短缓存 + 边缘短缓存；源站 KV 负责合并回源。 */
