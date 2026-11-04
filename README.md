@@ -15,12 +15,14 @@
 ## 当前状态（2026-11-04）
 
 - **M1–M5 已交付**：骨架、点击热路径、`p.isuyee.com` 生产部署、转化闭环、AE→D1 小时汇总。
-- **M6.0–M6.4 已交付（部分对齐）**：参考基线、全局壳、报表线、对象线、设置/维护/用户/集成。
-- **M6.5 进行中**：按 `docs/m6-ui-parity-brief.md` §11 的 PA-1~PA-11 清零并验收。
+- **M6.0 参考冻结完成**（§2.3 六态/存量编辑态证据延至 M6.5）；**M6.1–M6.4 已交付（各线部分对齐）**：全局壳、报表线、对象线、设置/维护/用户/集成。
+- **M6.0b 业务闭环未交付**：29 个 open Issue（其中 6 个 P0）跟踪 F1–F7 残余；F3/F5 代码已落地、云端冒烟待部署（#11/#12），状态截至 main `9c8b76c`，见 Milestone `M6.0b 业务闭环`。
+- **M6.5 已立项（#13），验收产物未开始**：按 `docs/m6-ui-parity-brief.md` §11 的 PA-1~PA-11 清零并验收。
 
-工作项以 GitHub **Issues + Milestones** 为唯一事实源：
+工作项以 GitHub **Issues + Milestones** 为唯一事实源，Project 只做视图：
 
 - Milestones：`M6.0b 业务闭环`、`M6.5 清零与验收`、`Backlog`
+- Project：`keitaro-benchmark-cf Delivery` — https://github.com/users/isuyee88/projects/4
 - Issue 约定与模板：见 `docs/github-workflow.md`
 - 差距底稿：`docs/parity/business-gap-analysis.md`、`docs/parity/ui-gap-analysis.md`、`docs/parity/cards/`
 

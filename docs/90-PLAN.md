@@ -19,7 +19,7 @@
 | SPA 托管 | ✅ 已确 | Workers Static Assets（非 Pages） |
 | 仓库 | ✅ 已确 | `isuyee88/keitaro-benchmark-cf`（私有） |
 | 相对 cftracking | ✅ 已确 | **彻底独立**，不继承其代码/债务；其 PRAGMA 仅作官方依据印证 |
-| MCP 登录 | ✅ 已修 | 烘焙字面 token 修好 cloudflare-api(401→ok) + cloudflare-docs；`whoami`=suyee88@163.com |
+| MCP 登录 | ✅ 已修 | 烘焙字面 token 修好 cloudflare-api(401→ok) + cloudflare-docs；`whoami` 返回账户邮箱（已验证） |
 
 ---
 
@@ -107,7 +107,7 @@
 ### 3.3 运维异常
 - cron rollup 停摆（曾发生过）：**scheduled() 唯一可靠触发**，cron 段必须配；断补(backfill)由 pid/cursor 记账
 - race（同 visitor 并发双击）：DO 单写者天然串行，第 2 个仍判重
-- 资源 ID 缺口：staging/prod env ID **未填即禁部署**（失败即孤儿，立案）
+- 部署守卫：staging/prod 共用同一 Worker，以 `ENVIRONMENT` 与路由确认区分；禁裸 `wrangler deploy`，统一走 ops/runbook 入口
 
 ---
 
@@ -142,7 +142,7 @@
 - **Queues 属性**：≥1 投递 /128KB/≤100批/14天 —— postback 幂等兜底
 - **`_sample_interval` 加权**：所有 AE 聚合 `SUM(_sample_interval * double)`，禁裸 SUM
 - **migrations**：DO 类变更走 `[[migrations]]` new/deleted_classes；D1 走 schema/migrations
-- ⚠️ **Cloudflare API MCP 401**：集群 token 复用问题，建集群/查账号前先修（见④）
+- ✅ **Cloudflare API MCP 401**：已修（烘焙字面 token，见 §7 与 `ops/scripts/dev/setup-mcp.mjs`）
 
 ---
 

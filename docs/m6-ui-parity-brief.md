@@ -125,7 +125,7 @@
 
 - 系统：Keitaro demo 后台（`https://demo.keitaro.io/admin/`）。
 - 版本：recon 实测 `11.1-beta.5`，Build `11.2.0-beta.76-2026-03-20-00:41:03`（见 `docs/keitaro-recon-settings.md`）。
-- **M6.0 已完成（2026-11-04）**：`docs/parity/reference-baseline.md`（路由/页面/弹层/缺失证据）+ `docs/parity/ui-tokens.md`（computed 几何/色彩/控件）；原始截图/DOM/HAR 在 `tmp/parity-baseline/`（gitignored）。
+- **M6.0 参考冻结已完成（2026-11-04）**：`docs/parity/reference-baseline.md`（路由/页面/弹层/缺失证据）+ `docs/parity/ui-tokens.md`（computed 几何/色彩/控件）；原始截图/DOM/HAR 在 `tmp/parity-baseline/`（gitignored）。六态/存量编辑态证据延至 M6.5。
 - 现有二手材料：`keitaro-shots/`（2026-11-03 截图）与 `docs/keitaro-recon-settings.md`。
 - **优先级**：实时参考系统 > M6.0 DOM/样式/HAR > 旧截图 > 旧 recon 笔记。旧材料只用于定位，不作为实现依据。
 
@@ -444,15 +444,15 @@
 
 | 里程碑 | 交付物 | 退出判据 | 状态 |
 |---|---|---|---|
-| M6.0 参考冻结 | `reference-baseline.md`、`ui-tokens.md`、截图/DOM/HAR、路由清单 | 参考版本与抓取时间锁定；P0 页面全部有原始证据；§2.3 的无效/缺失截图已补拍 | **已完成 2026-11-04**；六态/存量编辑态列入 M6.5 前置 |
-| M6.0b 业务闭环 | F1–F7 的接口/表/测试/冒烟 | §6.4 全部通过；F1 优先单独修复并回归 | F1/F2 代码+单测完成，云端冒烟待部署（#1/#2）；F3/F5 已立项 #11/#12；F4 维度指标已由 M6.2 补齐；F6/F7 剩余项见各卡 §12 与 GitHub |
-| M6.1 全局壳 | 顶栏/侧栏/搜索/账户/路由/设计 token | 壳的 PA-1/2/3 通过；所有 P0 路由可达 | **已完成 2026-11-04**：PA-1/2 通过（E2E 几何断言），PA-3 像素 diff 待 M6.5；Parity Card `docs/parity/cards/m6.1-shell.md` |
+| M6.0 参考冻结 | `reference-baseline.md`、`ui-tokens.md`、截图/DOM/HAR、路由清单 | 参考版本与抓取时间锁定；P0 页面全部有原始证据；§2.3 的无效/缺失截图已补拍（六态/存量编辑态除外，延至 M6.5） | **部分完成 2026-11-04**（参考冻结完成；§2.3 六态/存量编辑态证据延至 M6.5） |
+| M6.0b 业务闭环 | F1–F7 的接口/表/测试/冒烟 | §6.4 全部通过；F1 优先单独修复并回归 | 状态截至 main `9c8b76c`：F1/F2 代码+单测完成，云端冒烟待部署（#1/#2）；F3 过滤器/加权轮换/LP 路由代码落地，监控与可视化编辑器未做，云端冒烟待部署（#11）；F5 币种/成本/唯一标记/转化类型已落地，换汇、成本同步与云端 migration 待办（#12）；F4 维度指标已由 M6.2 补齐；F6/F7 剩余项见各卡 §12 与 GitHub |
+| M6.1 全局壳 | 顶栏/侧栏/搜索/账户/路由/设计 token | 壳的 PA-1/2/3 通过；所有 P0 路由可达 | **部分对齐 2026-11-04**：PA-1/2 通过（E2E 几何断言），PA-3 像素 diff 待 M6.5；Parity Card `docs/parity/cards/m6.1-shell.md` |
 | M6.2 报表线 | Dashboard、Trends、Create report、Clicks/Conversions log | 对应卡片与 PA-1~PA-7 通过 | **部分对齐 2026-11-04**：五页主路径/布局/导出/分页/六态已实现；typecheck 0、176 单测、build 0、bundle 0、E2E 66 passed/1 skipped；PA-1/2/4/5/7 有脚本证据，PA-3 像素 diff 与 PA-11 评审留 M6.5。Parity Card `docs/parity/cards/m6.2-reports.md`，差距见其 §12 |
 | M6.3 对象线 | Campaigns/Flows/Offers/Landings/Sources/Networks/Domains | 同上；CRUD 与统计闭环 | **部分对齐 2026-11-04**：7 对象列表模板/搜索/状态过滤/分页/列设置/CSV/统计列、800px 编辑弹层、Campaign 整页分栏 + Create Flow、CRUD 闭环已实现；typecheck 0、176 单测、build/bundle 0、E2E 70 passed/2 skipped（`object-line` 4 条）。Groups/模板/高级字段等 F7 差距见 Parity Card `docs/parity/cards/m6.3-objects.md` §12；PA-3/PA-11 留 M6.5 |
-| M6.4 设置/维护/用户 | Settings、Maintenance、Users、Integrations | 同上；危险操作审计 | **部分对齐 2026-11-04**：Settings 9 页（8 键 D1 持久化 + 37 别名）、Postback/Status 800px 弹层、Maintenance 3 页、Users 单管理员、Integrations 6 卡 + 详情已实现；typecheck 0、185 单测、build/bundle 0、E2E 95 passed/3 skipped（`settings` 13 条）。Branding/Archive/账户连接/黑白名单/批量导入等 F7 差距见 Parity Card `docs/parity/cards/m6.4-settings-users.md` §12；PA-3/PA-11 留 M6.5 |
-| M6.5 清零与验收 | 差距清单归零、评审报告、用户任务记录 | PA-11 APPROVED + PA-10 10/10 | 进行中：验收工具链 #13（PA-3/7/10/11） |
+| M6.4 设置/维护/用户 | Settings、Maintenance、Users、Integrations | 同上；危险操作审计 | **部分对齐 2026-11-04**：Settings 9 页（8 键 D1 持久化 + 37 别名）、Postback/Status 800px 弹层、Maintenance 3 页、Users 单管理员、Integrations 6 卡 + 详情已实现；typecheck 0、188 单测（M6.4 收口快照）、build/bundle 0、E2E 97 passed/3 skipped（`settings` 14 条，收口快照）。Branding/Archive/账户连接/黑白名单/批量导入等 F7 差距见 Parity Card `docs/parity/cards/m6.4-settings-users.md` §12；PA-3/PA-11 留 M6.5 |
+| M6.5 清零与验收 | 差距清单归零、评审报告、用户任务记录 | PA-11 APPROVED + PA-10 10/10 | 已立项（#13），验收产物未开始：验收工具链 #13（PA-3/7/10/11） |
 
-> **GitHub 跟踪（2026-11-04）**：`M6.0b 业务闭环` 与 `M6.5 清零与验收` 已建 Milestone；Issue 按 `p0/p1/p2`、`area/*`、`debt/ops`、`status/needs-verification` 归类；父 Issue #3/#4/#8 已拆为 15 个子 Issue。工作项状态以 GitHub 为准，本文只保留里程碑判据与差距证据。
+> **GitHub 跟踪（2026-11-04）**：`M6.0b 业务闭环` 与 `M6.5 清零与验收` 已建 Milestone；Issue 按 `p0/p1/p2`、`area/*`、`debt/ops`、`status/needs-verification`/`status/partial` 归类；父 Issue #3/#4/#8 已拆为 15 个子 Issue。工作项状态以 GitHub 为准，本文只保留里程碑判据与差距证据。
 
 ---
 
