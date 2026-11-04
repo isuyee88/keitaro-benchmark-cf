@@ -29,6 +29,33 @@ export async function mockEntityApi(page: Page): Promise<void> {
 
 export const E2E_TOKEN = "e2e-token";
 
+/** F7 #6：品牌资产空态桩。壳层/登录页会拉公开元数据，Branding 页还会拉 admin 元数据；
+ *  不桩的话 e2e-token 不是合法 JWT，401 会触发 apiFetch 清 token 并跳登录。 */
+export async function mockBrandingApi(page: Page): Promise<void> {
+  await page.route("**/api/admin/branding**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        assets: { logo: null, favicon: null },
+        limits: {
+          maxBytes: 524288,
+          types: { logo: ["image/png", "image/svg+xml"], favicon: ["image/png", "image/svg+xml", "image/x-icon"] },
+          urls: { logo: "/api/branding/logo", favicon: "/api/branding/favicon" },
+        },
+      }),
+    })
+  );
+  await page.route("**/api/branding**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, logo: null, favicon: null }),
+    })
+  );
+}
+
 /** M6.4 设置 API 桩：GET 返回完整 bundle，PUT 更新内存并记录。 */
 export interface SettingsMockState {
   saves: Array<{ key: string; value: unknown }>;

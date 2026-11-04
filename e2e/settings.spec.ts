@@ -247,8 +247,120 @@ test("Archive：如实说明未实现，tab 切换保留 IA", async ({ page }) =
   await expect(page.getByRole("button", { name: "Delete all archive" })).toBeDisabled();
 });
 
+test("Branding：接口失败回退默认品牌，不阻断壳层（F7 #6）", async ({ page }) => {
+  await page.route("**/api/admin/branding", (r) =>
+    r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) })
+  );
+  await page.route("**/api/branding", (r) =>
+    r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) })
+  );
+  await open(page, "/settings/branding");
+  // 公开元数据失败 → 壳层仍用默认文本品牌；admin 失败 → 页面给错误而不是白屏。
+  await expect(page.getByRole("link", { name: "Traffic Console" }).first()).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("boom");
+});
+
 test("未知 settings 段回落到 Main", async ({ page }) => {
   await open(page, "/settings/nope");
   await expect(page).toHaveURL(/\/settings\/main$/);
   await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
+});
+
+test("Branding：上传即时预览、非法文件提示、清除后回退（F7 #6）", async ({ page }) => {
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    })
+  );
+
+  const assets: Record<string, any> = { logo: null, favicon: null };
+  const limits = {
+    maxBytes: 524288,
+    types: { logo: ["image/png", "image/svg+xml"], favicon: ["image/png", "image/svg+xml", "image/x-icon"] },
+    urls: { logo: "/api/branding/logo", favicon: "/api/branding/favicon" },
+  };
+  // Playwright 运行在 Node；仓库未装 @types/node，经 globalThis 取 Buffer 避免类型引用。
+  const BufferCtor = (globalThis as any).Buffer;
+  const png = BufferCtor.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64"
+  );
+
+  await page.route("**/api/admin/branding", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, assets, limits }),
+    })
+  );
+  await page.route("**/api/admin/branding/*", async (route) => {
+    const kind = new URL(route.request().url()).pathname.split("/").pop()!;
+    if (route.request().method() === "DELETE") {
+      assets[kind] = null;
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, deleted: true }) });
+    }
+    const body = route.request().postDataBuffer() ?? BufferCtor.alloc(0);
+    assets[kind] = {
+      kind,
+      url: `/api/branding/${kind}`,
+      mime: "image/png",
+      size: body.length,
+      etag: '"etag-1"',
+      updatedAt: "2026-11-04T00:00:00.000Z",
+    };
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, asset: assets[kind] }),
+    });
+  });
+  await page.route("**/api/branding", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, logo: assets.logo, favicon: assets.favicon }),
+    })
+  );
+  await page.route("**/api/branding/logo*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+  await page.route("**/api/branding/favicon*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+
+  page.on("dialog", (d) => d.accept());
+  // 走公共 open()：它同时桩掉 AppShell 会拉的 /api/admin/system/status；
+  // 否则真实接口 401 会触发 apiFetch 清 token 并跳登录（本 spec 截图里就是登录页）。
+  await open(page, "/settings/branding");
+  await expect(page.getByTestId("branding-logo-empty")).toBeVisible();
+  await expect(page.getByTestId("branding-favicon-empty")).toBeVisible();
+
+  // 上传 PNG → 服务端返回元数据 → 即时预览
+  await page.getByTestId("branding-logo-input").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByTestId("branding-logo-preview")).toBeVisible();
+  await expect(page.getByTestId("branding-logo-preview")).toHaveAttribute("src", /etag-1/);
+  await expect(page.getByTestId("branding-logo-empty")).toHaveCount(0);
+  // 壳层即时换标（不是只刷新设置页预览）。
+  await expect(page.getByTestId("brand-logo")).toBeVisible();
+  await expect(page.getByTestId("brand-logo")).toHaveAttribute("src", /etag-1/);
+
+  // favicon 上传后注入 <link rel=icon>；非法文件保留现有资产。
+  await page.getByTestId("branding-favicon-input").setInputFiles({ name: "fav.png", mimeType: "image/png", buffer: png });
+  const faviconLink = page.locator('link[data-branding-favicon="1"]');
+  await expect(faviconLink).toHaveCount(1);
+  await expect(faviconLink).toHaveAttribute("href", /etag-1/);
+
+  // 非法扩展名：客户端直接提示，不发请求
+  await page.getByTestId("branding-favicon-input").setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: BufferCtor.from("x") });
+  await expect(page.getByTestId("branding-favicon-error")).toContainText(".ico");
+  await expect(page.getByTestId("branding-favicon-empty")).toHaveCount(0);
+
+  // 清除 favicon → <link> 移除、回空态。
+  await page.getByTestId("branding-favicon-remove").click();
+  await expect(faviconLink).toHaveCount(0);
+  await expect(page.getByTestId("branding-favicon-empty")).toBeVisible();
+
+  // 清除 logo 后回到空态，壳层回退默认文本品牌。
+  await page.getByTestId("branding-logo-remove").click();
+  await expect(page.getByTestId("branding-logo-empty")).toBeVisible();
+  await expect(page.getByTestId("branding-logo-preview")).toHaveCount(0);
+  await expect(page.getByTestId("brand-logo")).toHaveCount(0);
 });

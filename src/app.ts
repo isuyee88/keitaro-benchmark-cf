@@ -17,6 +17,7 @@ import { auth } from "./routes/auth";
 import { entityRoutes } from "./routes/admin";
 import { settings } from "./routes/settings";
 import { systemStatus } from "./routes/system-status";
+import { adminBranding, branding } from "./routes/branding";
 import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
@@ -46,6 +47,7 @@ app.route("/api/postback", postback);
 app.route("/api/report", report);
 app.route("/api/attribution", attribution);
 app.route("/api/stats", stats);
+app.route("/api/branding", branding);
 
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
 app.use("/api/admin/*", requireAdmin);
@@ -55,6 +57,7 @@ app.route("/api/admin/conversions", conversions);
 app.route("/api/admin/rollup", adminRollup);
 app.route("/api/admin/tracking-links", trackingLinks);
 app.route("/api/admin/settings", settings);
+app.route("/api/admin/branding", adminBranding);
 app.route("/api/admin/system/status", systemStatus);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 

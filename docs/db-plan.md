@@ -175,6 +175,12 @@ UPDATE app_meta SET value = '1.11.0' WHERE key = 'schema_version';
 - 执行位置（`src/routes/click.ts`）：campaign state 门禁之后、flow 决策/DO 判重/AE 写入之前——被拦点击**不计数**；命中 `block_redirect` 302，否则 404。
 - 快照与降级：`campaign:<id>` 带名单字段；旧缓存缺字段或 JSON 损坏 → 空规则 fail-open，不阻断存量点击。
 
+F7 #6 品牌资产（无 D1 迁移，KV 存储）：
+
+- 键 `branding:logo` / `branding:favicon`，值为 JSON 信封 `{kind,mime,data(base64),size,etag,updatedAt}`；不建表（非关系数据、读多写少）。
+- ETag 为 SHA-256 前 16 字节（hex，带引号）；公开读取 `GET /api/branding/:kind` 支持 `If-None-Match` → 304。
+- 上限 512 KB、仅 PNG/ICO/SVG（按魔数判定，扩展名与声明 MIME 不单独可信）；删除即删 KV 键，幂等。
+
 ### 3.4 `flows`（流，Keitaro stream_id）
 
 ```sql

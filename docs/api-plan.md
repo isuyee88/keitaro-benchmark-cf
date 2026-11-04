@@ -33,7 +33,8 @@
 | `/api/report` | 报表读查询（外部只读） | 预留 admin | **聚合缓存可缓存**（KV 120s；浏览器 30s/边缘 60s） | ✅ M3.3/3.5 |
 | `/api/attribution` | 归因读回查（外部只读） | 预留 admin | 不缓存 | ✅ M3.4 |
 | `/api/stats/summary` | 点击+转化/收入汇总（只读） | 预留 admin | **短缓存**（KV 60s；浏览器 15s/边缘 30s） | ✅ G7 |
-| `/api/admin/*` | 管理侧登录 + CRUD + 点击明细 | JWT（FE4 已挂载） | 不缓存（CRUD/明细） | ✅ FE4 |
+| `/api/admin/*` | 管理侧登录 + CRUD + 点击明细 + 品牌资产写 | JWT（FE4 已挂载） | 不缓存（CRUD/明细） | ✅ FE4 |
+| `/api/branding` | 品牌资产公开读取（Logo/Favicon，F7 #6） | 无（只读） | 元数据不缓存；二进制 `max-age=300` + ETag | ✅ F7 |
 | `/api/batch/*` | 批量/导入（M4 预留） | JWT | — | ⬜ M4 |
 
 **统一约定**：
@@ -133,6 +134,21 @@
 
 > 批量导入必须**整体幂等可重放**：任一条失败记 `errors[]` 且不中断；转化导入逐行校验（必填/长度/金额/币种/布尔），`dryRun` 只校验不写，文件内重复在预检报错、导入时计 skipped。
 > 早期规划的 `/api/batch/import-conversions` 未采用：实际路径挂在 admin 鉴权下，避免新增共享密钥面。
+
+### 1.5 品牌资产端点（F7 #6，✅ 已实现）
+
+| 方法+路径 | 鉴权 | 语义 |
+|---|---|---|
+| `GET /api/branding` | 无 | 返回 `{ok, logo, favicon}` 元数据；未配置为 `null`；`Cache-Control: no-store` |
+| `GET /api/branding/:kind` | 无 | `kind ∈ {logo,favicon}`；返回原始字节（`Content-Type`/`Content-Length`/`ETag`/`Cache-Control: public, max-age=300`），`If-None-Match` 命中回 304；未配置或未知 kind 回 404 |
+| `GET /api/admin/branding` | JWT | 返回 `{assets, limits:{maxBytes,types,urls}}`，供设置页渲染 |
+| `PUT /api/admin/branding/:kind` | JWT | body 为文件字节；服务端按魔数判定 PNG/ICO/SVG，忽略扩展名与声明的 `Content-Type`；空文件 400、超 512 KB 413、类型不符 415；成功返回 `{ok, asset}`（含 ETag） |
+| `DELETE /api/admin/branding/:kind` | JWT | 幂等删除，重复删除仍 200 |
+
+- 存储：KV（`LANDING_PAGE_CACHE`）键 `branding:logo` / `branding:favicon`，值为 base64 信封 `{kind,mime,data,size,etag,updatedAt}`；不建 D1 表（资产非关系数据、读多写少）。
+- 安全：`X-Content-Type-Options: nosniff`；SVG 响应带 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`；服务端不信任扩展名，HTML/脚本伪装回 415。
+- 客户端契约：`?v=<etag>` 作为缓存串；壳层与登录页读取公开元数据，favicon 以 `<link rel=icon data-branding-favicon>` 注入；接口失败回退默认文本品牌（不阻断页面）。
+- 验收：`src/lib/branding.test.ts`（7）+ `src/routes/branding.test.ts`（10）+ `web/src/lib/branding.test.ts`（3）；E2E `e2e/settings.spec.ts` Branding 用例覆盖空态/上传预览/壳层换标/favicon 注入/非法扩展名/清除/接口失败降级。
 
 ---
 

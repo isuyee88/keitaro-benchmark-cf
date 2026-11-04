@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
+import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
 import { Icon, type IconName } from "./icons";
@@ -171,6 +172,7 @@ function HealthBadge() {
 }
 
 export default function AppShell() {
+  const branding = useBranding();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(() =>
@@ -229,8 +231,17 @@ export default function AppShell() {
         >
           <Icon name="menu" />
         </button>
-        <NavLink to="/" className="ml-3 shrink-0 text-[22px] font-semibold tracking-tight text-white">
-          Traffic Console
+        <NavLink to="/" className="ml-3 flex shrink-0 items-center text-[22px] font-semibold tracking-tight text-white">
+          {branding.logo ? (
+            <img
+              src={assetSrc(branding.logo)}
+              alt="Traffic Console"
+              data-testid="brand-logo"
+              className="max-h-8 max-w-[200px] object-contain"
+            />
+          ) : (
+            "Traffic Console"
+          )}
         </NavLink>
 
         <div ref={searchRef} className="absolute hidden w-[384px] md:block" style={{ left: "calc(50% - 176.5px)" }}>

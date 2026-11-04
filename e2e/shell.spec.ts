@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-import { mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockEntityApi, mockSettingsApi } from "./helpers";
 
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
@@ -81,6 +81,7 @@ async function mockShell(page: import("@playwright/test").Page) {
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }) })
   );
   await mockSettingsApi(page);
+  await mockBrandingApi(page);
   await mockEntityApi(page);
 }
 
