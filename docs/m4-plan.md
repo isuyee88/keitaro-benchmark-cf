@@ -1,6 +1,6 @@
 # M4.1：转化闭环（归因背填 + Conversion Log + 会话自检）
 
-> 状态：**已交付（2026-11-04）**，全量回归通过（见 §5）。前置 = PERF1 commit `fb93434`（on main）。
+> 状态：**已交付（2026-11-04）**，本地全量回归 + staging 云端闭环均通过（见 §3.1 / §3.2）。前置 = PERF1 commit `fb93434`（on main）。
 > 用户指令（2026-11-04）：继续自我迭代，完成一个里程碑并回归验证；**SSR 与进一步缓存实施延后到后端+前端+鉴权全部完成并通过验证之后**。
 > 本里程碑只做「转化数据面读侧闭环 + 会话自检」，不碰 SSR / Tiered Cache / Workers Caching。
 
@@ -101,12 +101,29 @@ A：归因写失败只记 `attribution:"failed"`，不回滚 conversions；Conve
 
 ```text
 npm run typecheck        → exit 0
-npm test                 → 16 files / 124 tests passed（exit 0）
+npm test                 → 16 files / 125 tests passed（exit 0）
 npm run build            → exit 0（ConversionLog chunk 8.07 kB / gzip 2.82 kB）
 npm run check:bundle     → exit 0，PASS（entry gzip 113.44 kB / limit 120 kB；门禁口径）
 npx playwright test e2e/conversion-log.spec.ts → 3 passed
 npm run test:e2e         → 52 passed（exit 0）
 ```
+
+### 3.2 staging 云端实测（2026-11-04）
+
+远程 D1 已 apply 0000–0004（schema `1.3.0`），`node ops/run.mjs deploy staging` exit 0（Version `89cdc951-aada-412f-bc81-8c12bf9aaf88`）。
+
+```text
+/ api/health            → 200 {environment:"staging", db:"1.3.0"}
+/admin/auth/login       → 200；坏口令/anon/forged → 401；带 token → 200
+/api/admin/auth/me      → 200 {sub:"admin", iat, exp}，cache-control: no-store
+/api/admin/conversions  → 匿名 401；带 token 200、no-store、真实 rows=5（新行 attributed=true）
+pb-real-write.mjs       → 有效 200 inserted=true；重复 inserted=false changes=0；rejected 归一
+attribution-e2e-cloud   → /c 302 → postback attribution:updated → /api/attribution matched=true，conversion 字段与 token 一致
+```
+
+- 云端端到端暴露并修掉一个既有读路径缺陷：`readConversionAttribution` 的 `sqlite_master` 探测用 `SELECT 1` 却读 `{c}`，且查询漏 `.bind(clickId)` → `/api/attribution` 的 `conversion` 永远 `null`。已改为 `SELECT COUNT(*) AS c` + `.bind(clickId)`，并新增真实 SQLite 用例（mock 的 `{c:1}` 曾掩盖此问题）。
+- 新增 `ops/scripts/dev/attribution-e2e-cloud.mjs` 作为可重复验收脚本（E1 302 / E2 背填 / E3 回查）。
+- 未做：`p.isuyee.com` 自定义域与 prod promote（高风险，留人工）。
 
 ---
 
@@ -150,3 +167,8 @@ npm run test:e2e         → 52 passed（exit 0）
   - 新增用例「归因写失败后重复回传可重建归因」，为文档声明补直接证据。
   - gzip 数统一引用门禁口径（113.44 kB，KiB），不再混用 Vite 十进制 kB（116.35）。
 - 最终回归：`npm test` 16 files / **124 tests passed**；`npm run typecheck` exit 0；`npm run build` exit 0；`check:bundle` PASS；`npm run test:e2e` 52 passed。
+
+### 轮次 4：云端闭环（M4.2）
+- 远程 D1 apply 0003/0004；补配 `ADMIN_*` 三个 secret（仅 staging）；`ops/run.mjs deploy staging` 两轮部署，末版 `89cdc951`。
+- 云端验证：health `/env=staging/db=1.3.0`、admin auth 全分支、`/me`、`/conversions`（匿名 401 + 带 token 200 `no-store`）、postback 幂等、点击 302。
+- 发现并修复 `readConversionAttribution` 双缺陷（探测列名错 + 漏 bind）——本地 mock 测试掩盖，云端 `attribution-e2e-cloud.mjs` 才暴露；补真实 SQLite 回归用例后 `npm test` 16 files / **125 tests passed**，重新部署并复跑通过。

@@ -34,11 +34,11 @@ attribution.get("/", async (c) => {
   }
   ae = mapClickRows(ae);
 
-  // 附路：D1 转化归因读封装（M4-gate：表不存在返回 null，不报错、不写）。
-  // 失败/不存在统一置 null，作为 read 可用性附注；不影响 AE 主路结果。
+  // 附路：D1 转化归因读封装（表不存在返回 null，不报错、不写）。
   let conversion = null;
   try {
-    conversion = await readConversionAttribution(c.env.DB, clickId);
+    const rows = await readConversionAttribution(c.env.DB, clickId);
+    conversion = rows && rows.length > 0 ? rows : null;
   } catch {
     conversion = null;
   }

@@ -69,8 +69,8 @@ export function mapClickRows(rows: unknown[]): AttributionRow[] {
 export async function readConversionAttribution(db: D1Database, clickId: string): Promise<AttributionRow[] | null> {
   // 探测表是否存在（只读 PRAGMA）。表不存在（M4 前）→ 返 null。
   try {
-    const probe = await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversion_attribution'").first<{ c: number }>();
-    if (probe?.c !== 1) return null;
+    const probe = await db.prepare("SELECT COUNT(*) AS c FROM sqlite_master WHERE type='table' AND name='conversion_attribution'").first<{ c: number }>();
+    if (Number(probe?.c) !== 1) return null;
   } catch {
     return null; // D1 查询异常按「归因不可用」处理，不抛断链路
   }
@@ -81,6 +81,7 @@ export async function readConversionAttribution(db: D1Database, clickId: string)
               flow_id AS flowId, landing_id AS landingId, source_id AS sourceId
        FROM conversion_attribution WHERE click_id = ? LIMIT 1`
     )
+    .bind(clickId)
     .all<AttributionRow>();
   return (rows.results ?? []).map((r) => ({ ...r, isUnique: 0, ts: null }));
 }

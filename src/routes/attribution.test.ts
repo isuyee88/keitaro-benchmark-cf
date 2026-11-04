@@ -2,6 +2,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { app } from "../app";
 import { clickMatchQuery, mapClickRows, readConversionAttribution } from "../lib/attribution";
+import { writeConversion } from "../lib/conversions";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 // —— SQL 模板断言 ——
 describe("attribution.ts SQL 模板（blob1=clickId 回查）", () => {
@@ -44,6 +46,7 @@ describe("readConversionAttribution（M4-gate，无写）", () => {
   it("表已存在（M4 后）→ 读回已入库归因", async () => {
     const db = {
       prepare: vi.fn().mockReturnThis(),
+      bind: vi.fn().mockReturnThis(),
       first: vi.fn().mockResolvedValue({ c: 1 }),
       all: vi.fn().mockResolvedValue({
         results: [
@@ -59,6 +62,27 @@ describe("readConversionAttribution（M4-gate，无写）", () => {
     const preparedSql = (db.prepare as any).mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
     expect(preparedSql).toContain("WHERE click_id = ?");
     expect(preparedSql).not.toContain("INSERT");
+  });
+
+  it("真实 SQLite：writeConversion 背书后能读回（sqlite_master 探测列名不能靠 mock 蒙混）", async () => {
+    const db = await createTestD1();
+    await writeConversion(db, {
+      conversionId: "conv-attr-read",
+      clickId: "click-attr-read",
+      campaignId: "camp-1",
+      offerId: "offer-a",
+      flowId: "flow-1",
+      revenue: 4,
+      status: "sale",
+    });
+    const rows = await readConversionAttribution(db, "click-attr-read");
+    expect(rows).toHaveLength(1);
+    expect(rows![0]).toMatchObject({
+      clickId: "click-attr-read",
+      campaignId: "camp-1",
+      offerId: "offer-a",
+      flowId: "flow-1",
+    });
   });
 });
 

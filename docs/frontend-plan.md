@@ -313,7 +313,7 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 - `/reports/conversions`：`web/src/pages/ConversionLog.tsx` + `web/src/lib/conversions.ts`；12 列（可显隐并持久化到 `conversionlog.columns.v1`）、时间范围、campaign/offer/status/conversionId 筛选、`useInfiniteQuery` 复合游标加载更多、CSV（RFC 4180 + 公式注入防护，复用 `web/src/lib/csv.ts`）。
 - `/settings`：`web/src/pages/Settings.tsx` + `web/src/lib/session.ts`；展示健康/环境/schema/会话 sub·exp，并明确标注「边缘缓存/SSR 未启用」。
 - 路由：`/reports/conversions` 与 `/settings` 均为路由级 lazy；导航「报表」组加入 Conversion log。
-**实测**：`npm run typecheck` exit 0；`npm test` 16 files / 124 tests；`npm run build` exit 0；`check:bundle` PASS（entry gzip **113.44 kB** / 120 kB，门禁口径）；`npm run test:e2e` **52 passed**（含 conversion-log 3 例、a11y 8 页）。
+**实测**：`npm run typecheck` exit 0；`npm test` 16 files / 125 tests；`npm run build` exit 0；`check:bundle` PASS（entry gzip **113.44 kB** / 120 kB，门禁口径）；`npm run test:e2e` **52 passed**（含 conversion-log 3 例、a11y 8 页）。
 **已知项**：E2E fixture 必须逐字段匹配 API 行契约；首轮缺 `payout` 导致整页错误边界，已修正 fixture（不是产品代码问题）。
 
 ---

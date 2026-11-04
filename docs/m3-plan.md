@@ -1,6 +1,6 @@
 # M3：云资源 + 部署实测 + 归因/报表并行
 
-> 状态：**规划中（2026-11-04）**。前置 M2 = commit 78c86af（on main，已 push）。
+> 状态：**staging 已交付（2026-11-04）**，云端 M3.1–M3.5 实测通过；prod 自定义域绑定未做（高风险，留人工）。前置 M2 = commit 78c86af（on main，已 push）。
 > 用户拍板：① 现在建 staging/prod 云资源 + 部署 + 真实测量；② 归因落库与报表**并行拆儿子里程碑**。
 > M2 红线延续：不建 conversions 真表（延 M4）、不裸 `wrangler deploy` 直发生产、token 只带引用 id、D1 写/rm/`git push` 先问询、不手改 @generated。
 
@@ -16,19 +16,38 @@
 
 | 资源 | 状态 | 标识 | 来源 |
 |---|---|---|---|
-| D1 `keitaro-benchmark-db` | ✅ 已建 | uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM，0 表） | CF API 实测 |
-| KV `keitaro-benchmark-domain-config` | ✅ 已建 | id `4dd7c7a4-a2aa-47a7-856c-d2b2d64dae80` | CF API 实测 |
+| D1 `keitaro-benchmark-db` | ✅ 已迁移 | uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM）；远程 0000–0004 已 apply，schema `1.3.0` | `wrangler d1 migrations list/apply --remote` 实测 |
+| KV `keitaro-benchmark-domain-config` | ✅ 已建/已 seed | id `4dd7c7a4-a2aa-47a7-856c-d2b2d64dae80`；`offer:offer-1` 云端已写（仅冒烟用） | CF API 实测 |
 | KV `keitaro-benchmark-landing-page-cache` | ✅ 已建 | id `a9ea09eb-b81d-47b6-a318-3f52768c7a01` | CF API 实测 |
-| Worker `keitaro-benchmark-cf` | 待部署 | 名无冲突（contrast 37 个既有 script） | CF API 实测 |
+| Worker `keitaro-benchmark-cf` | ✅ 已部署 staging | `https://keitaro-benchmark-cf.suyee88.workers.dev`；2026-11-04 版本 `89cdc951-aada-412f-bc81-8c12bf9aaf88` | `ops/run.mjs deploy staging` 实测 |
 | DNS `p.isuyee.com` | **空位，待绑** | zone `12a2e6ec-88c6-1557-2013-7cc99f9565`；无该 CNAME/A 记录、无 route 占用 | CF API 实测 |
-| AE dataset `keitaro_click_events` | 自动建 | 首次 writeDataPoint 自动建表（官方文档确认，需时间下界） | CF docs SQL API |
-| Analytics SQL binding `analytics` | 待加 | Wrangler ≥4.145（本仓 4.157 ✓）；Worker 内免 token 带账户 scope | CF docs Analytics SQL binding |
+| AE dataset `keitaro_click_events` | ✅ 已入账 | 云端 click 写入后 `/api/report` 返回真实 clicks>0 | `ae-report.mjs` 实测 |
+| Analytics SQL binding `analytics` | ✅ 已生效 | Worker 内免 token 查 AE；五维/时间桶查询均 200 | `ae-dim-report.mjs` / `ae-timeseries.mjs` 实测 |
 
 **账户/zone 证据**：`wrangler whoami` 账户 `d1215a30-b84b-673e-f036-7010b0e78c10`；zone 列表截图见本目录（isuyee.com / suyee.org active）。
 
+### 2.1 staging 实测证据（2026-11-04）
+
+| # | 命令 | 真实结果 |
+|---|---|---|
+| D1 远程迁移 | `node ops/run.mjs d1 migrate staging` | 0003/0004 apply ✅；`/api/health` db=`1.3.0` |
+| 部署 | `node ops/run.mjs deploy staging` | exit 0；Worker Startup 26 ms；Version `89cdc951-aada-412f-bc81-8c12bf9aaf88`；bundle PASS 113.44 kB/120 |
+| M3.1 健康 | `node ops/scripts/dev/cloud-health.mjs` | `/api/health` 200 `{status:ok,environment:staging,db:1.3.0}` PASS |
+| M3.2 点击 TTFB | `N=200 CONC=20 node ops/scripts/dev/hit-click-cloud.mjs` | `/c` 302；p50=48 / p95=58 / p99=69 / **p100=93 ms**（<300）PASS |
+| M3.3 AE 报表 | `node ops/scripts/dev/ae-report.mjs` | `/api/report?campaign=camp-1` 200，clicks=797、uniques=7 PASS |
+| M3.5 五维 | `node ops/scripts/dev/ae-dim-report.mjs` | offer/campaign/flow/landing/source 全 200 且 clicks>0 PASS |
+| 时间桶 | `node ops/scripts/dev/ae-timeseries.mjs` | hour/day 均 200、bucket 形状正确 PASS |
+| M3.4 归因读 | `node ops/scripts/dev/ae-match-click.mjs` | matched=true，offer/landing 回查一致 PASS |
+| 鉴权 | `node ops/scripts/dev/admin-auth.mjs` | login 200 / 坏口令 401 / anon 401 / forged 401 / authed 200 PASS |
+| 转化真写 | `node ops/scripts/dev/pb-real-write.mjs` | 坏 key 401；有效 200 inserted=true；重复 200 inserted=false changes=0；rejected 归一 PASS |
+| 转化闭环 | `node ops/scripts/dev/attribution-e2e-cloud.mjs` | /c 302 → postback `attribution:updated` → `/api/attribution` matched=true 且 conversion 字段一致 PASS |
+
+- 生产密钥：`CLICK_TOKEN_SECRET` / `CLICK_TOKEN_SECRET_PREVIOUS` / `POSTBACK_KEY` 原已配置；本次补配 `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_JWT_SECRET`（只报名字，不落值）。
+- 未做：`p.isuyee.com` 自定义域绑定与 prod promote（高风险，按 runbook 留人工确认）。
+
 ## 3. 部署链路设计（staging 先行，prod promote）
 
-本仓无 `.claude/hooks`/AGENTS/runbook，`npm run deploy`=裸 wrangler deploy 在本仓不拦。但 CLAUDE.md 全局要求"生产部署走各仓 ops/runbook 入口"→ **先立本仓部署入口**（ops/runbook），再走入口 deploy，禁裸跑。
+部署入口已落地：`ops/run.mjs` + `ops/runbook/deploy.md`（禁裸 `wrangler deploy`）；CLAUDE.md 全局要求「生产部署走各仓 ops/runbook 入口」。
 
 **单 worker + ENVIRONMENT var 切环境**（不拆两个 worker，避免资源 ID 翻倍与 metric 分裂）：
 
