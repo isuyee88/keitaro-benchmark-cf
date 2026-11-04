@@ -147,7 +147,7 @@ track/
 | G4 | `networks` / `domains` 表 | db-plan 只列 5 对象表 | 两个 CRUD 页面无后端 | 后端（补 db-plan） |
 | G5 | `/api/admin/*` CRUD | 规划未实现 | 7 个实体页无接口 | 后端（与鉴权同批） |
 | G6 | `/api/admin/clicks` 明细查询 | 无 | Click log 无数据源 | 后端（AE 明细 + 分页 + 时间下界） |
-| G7 | `/api/stats/summary` | 无 | Dashboard KPI 需拼多个请求 | 后端（可先前端组合，后收敛） |
+| G7 | `/api/stats/summary` | ✅ 2026-11-04 已实现（AE 点击 + D1 转化/收入） | Dashboard 转化/收入 KPI 已接入 | 已闭环 |
 | G7b | `/api/report/over?bucket=hour\|day` | ✅ 2026-11-04 已实现（线上 SQL 实测） | Trends 原无时间序列 | 已闭环 |
 | G8 | `/api/admin/auth/login` + JWT | 用户拍板延后 | 管理页不可用 | 后端（最后） |
 
@@ -242,6 +242,18 @@ npm run test:e2e  → 27 passed
 ```
 **依据**：官方 SQL 函数参考 `toStartOfInterval(timestamp, interval[, timezone])`（developers.cloudflare.com/analytics/sql-api/sql-reference/functions）。
 
+### FE2c · G7 汇总（点击 + 转化/收入）— ✅ 已完成 2026-11-04
+**后端**：`/api/stats/summary[?since_iso=]`（`src/routes/stats.ts`）：AE 加权点击 + D1 `conversions` 的 approved 转化/收入，返回 `clicks/uniques/conversions/rejected/revenue/payout/conversionRate`；任一后端失败 502。
+**前端**：Dashboard 新增 Conversions / Revenue 两张 KPI 卡（6 卡网格），汇总失败单独降级提示，不影响维度报表。
+**实测**
+```text
+npm run typecheck → exit 0
+npm test          → 46 passed（新增 stats.test.ts 4 条：合并口径/除零/两种 502）
+npm run build     → exit 0；check:bundle PASS（entry gzip 113.83 kB）
+npm run test:e2e  → 33 passed（Dashboard 断言 kpi-conversions=5、kpi-revenue=$12.50）
+```
+**口径**：收入只计 `status='approved'`；`rejected` 单列不计收入。转化/收入来自 D1（点击只进 AE，职责不变）。
+
 ### FE3 · Click log 明细（P1，需 G6）
 **任务**：后端 `/api/admin/clicks`（AE 明细、时间下界、分页、字段白名单）；前端明细网格 + 列显隐/排序/过滤 + 导出 CSV（前端生成）。
 **验收**：`click-log.spec.ts`：分页前后不重不漏、过滤生效、列开关持久化（localStorage）、导出列与表头一致。
@@ -314,10 +326,10 @@ npm run test:e2e    → 33 passed (17.2s)
 **FE3 · Click log 明细（P1）** —— 先决是后端 G6：
 - 后端：`/api/admin/clicks`（AE 明细查询、时间下界、游标/分页、字段白名单、上限保护）。
 - 前端：明细网格（列显隐/排序/过滤，localStorage 持久化）、CSV 导出、`e2e/click-log.spec.ts`。
-- 若 G6 未就绪，先做 **G7 `/api/stats/summary`**（转化/收入汇总）补报表口径缺口（G7b 时间桶已完成）。
+- 若 G6 未就绪，则转 M4 后端项（Queues 后处理 / rollup / 成本同步，均需迁移或外部凭据，先出计划确认）。
 - 验证：`npm run typecheck` + `npm test` + `npm run build` + `npm run test:e2e` 全绿。
 
-**可并行（后端）**：G6 `/api/admin/clicks`、G7 `/api/stats/summary`——FE3 与转化/收入口径的数据源（G7b 已完成）。
+**可并行（后端）**：G6 `/api/admin/clicks`——FE3 的数据源（G7b/G7 已完成）。
 
 **FE4 保持鉴权最后**：JWT + 7 实体 CRUD + `0002_objects.sql` 同批交付（T08 闭环）。
 FE0–FE2 已完成（见 §7）；首屏 JS gzip 116.35 kB，图表为懒加载 chunk（113.91 kB），预算余量 3.65 kB —— FE3 新增表格/明细组件时需复查，优先懒加载而非抬阈值。

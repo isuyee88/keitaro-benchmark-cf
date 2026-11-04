@@ -32,6 +32,7 @@
 | `/api/health` | 健康探针（公网只读） | 无 | 可缓存（短 TTL） | ✅ M1 |
 | `/api/report` | 报表读查询（外部只读） | 预留 admin | **聚合缓存可缓存** | ✅ M3.3/3.5 |
 | `/api/attribution` | 归因读回查（外部只读） | 预留 admin | 不缓存 | ✅ M3.4 |
+| `/api/stats/summary` | 点击+转化/收入汇总（只读） | 预留 admin | 不缓存（D1 读 + AE 单查询） | ✅ G7 |
 | `/api/admin/*` | 管理侧 CRUD（预留） | JWT（M3）+ 权限 | 列表可短读缓存 | ⬜ M3 |
 | `/api/batch/*` | 批量/导入（M4 预留） | JWT | — | ⬜ M4 |
 
@@ -79,6 +80,10 @@
 
 #### GET /api/attribution?clickId=<clickId>[&since_iso=]
 单点击归因回查（AE 主路 + D1 `conversion_attribution` 读封装，M4-gate 表未建返回 `null` 不报错）。缺 `clickId` → 400；AE 失败 → 502。只读，无写。
+
+#### GET /api/stats/summary[?since_iso=]
+点击 + 转化/收入汇总（只读）。点击侧 AE 加权 `COUNT()`/`SUM(double1)`；转化侧 D1 `conversions`（仅 `status='approved'` 计入 conversions/revenue/payout，`rejected` 单列）。返回 `{clicks, uniques, conversions, rejected, revenue, payout, conversionRate}`；`conversionRate = conversions/clicks`（clicks=0 时为 0）。任一后端失败 → 502。`since_iso` 缺省近 24h。
+
 
 ### 1.3 管理侧 CRUD 预留端点（M3，⬜ 未实现）
 
@@ -283,6 +288,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 | GET /api/report | `ops/scripts/dev/ae-report.mjs`（已有） | 200 + rows>0 + 加权口径 SQL（`COUNT()`/`SUM(double1)`） |
 | GET /api/report/over | `ops/scripts/dev/ae-dim-report.mjs`（已有） | 5 维全 200 + rows>0；缓存命中/miss 断言见 report.test.ts |
 | GET /api/report/over?bucket= | `ops/scripts/dev/ae-timeseries.mjs`（G7b） | hour/day 各 200 + rows>0 + 行含 bucket |
+| GET /api/stats/summary | `ops/scripts/dev/stats-summary.mjs`（G7） | 200 + 7 个数值字段齐全 |
 | GET /api/attribution | `ops/scripts/dev/ae-match-click.mjs`（已有） | 200 + matched + conversion null/映射 |
 | /api/admin/* CRUD | **新增** `ops/scripts/dev/admin-crud.mjs`（M3） | 每资源 create→read→update→delete 闭环，随 T08 CRUD 冒烟矩阵 |
 | /api/admin/auth | **新增** `ops/scripts/dev/admin-auth.mjs`（M3） | login→Bearer→受保护 GET 200；坏 token→401 |

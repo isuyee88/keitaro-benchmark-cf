@@ -69,6 +69,28 @@ export type Bucket = "hour" | "day";
 export const BUCKETS: Bucket[] = ["hour", "day"];
 const BUCKET_INTERVAL: Record<Bucket, string> = { hour: "HOUR", day: "DAY" };
 
+// G7 汇总：点击侧走 AE 加权口径（与维度报表一致）；转化侧走 D1 conversions（转化只进 D1）。
+export function summaryClicksQuery(sinceISO: string): ReportQuery {
+  const sql = `
+SELECT
+  COUNT()               AS clicks,
+  SUM(double1)          AS uniques
+FROM events.analyticsEngine."keitaro_click_events"
+WHERE timestamp >= $since`;
+  return { sql, params: { since: sinceISO } };
+}
+
+// D1 位置参数（?），与 AE 的命名参数分开维护。
+export const SUMMARY_CONVERSIONS_SQL = `
+SELECT
+  COUNT(*)                                                        AS total,
+  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END)            AS conversions,
+  SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END)            AS rejected,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN payout  ELSE 0 END), 0) AS payout
+FROM conversions
+WHERE created_at >= ?`;
+
 // G7b 全局时间序列：按时间桶聚合 clicks/uniques（不按维度拆分，避免高基数行被 LIMIT 截断）。
 // toStartOfInterval 为 Analytics SQL API 官方时间桶函数；interval 只来自白名单映射。
 export function timeSeriesReportQuery(sinceISO: string, bucket: Bucket): ReportQuery {

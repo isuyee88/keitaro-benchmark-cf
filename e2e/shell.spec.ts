@@ -27,9 +27,16 @@ const ROUTES: Array<{ path: string; heading: string }> = [
 
 for (const route of ROUTES) {
   test(`route ${route.path} renders "${route.heading}" without console errors`, async ({ page }) => {
-    // 报表路由会请求 /api/report/over；用空 fixture 保证路由矩阵确定性（报表契约见 reports.spec）。
+    // 报表路由会请求 /api/report/over 与 /api/stats/summary；空 fixture 保证路由矩阵确定性。
     await page.route("**/api/report/over**", (r) =>
       r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+    );
+    await page.route("**/api/stats/summary**", (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+      })
     );
     const errors: string[] = [];
     page.on("console", (msg) => {
@@ -46,6 +53,13 @@ for (const route of ROUTES) {
 test("sidebar navigates between sections", async ({ page }) => {
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+  );
+  await page.route("**/api/stats/summary**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+    })
   );
   await page.goto("/");
   await page.getByRole("link", { name: "Offers", exact: true }).click();

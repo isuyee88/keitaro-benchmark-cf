@@ -21,6 +21,13 @@ for (const p of PAGES) {
         body: JSON.stringify({ ok: true, dim: "campaignId", since: "", rows: [] }),
       })
     );
+    await page.route("**/api/stats/summary**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+      })
+    );
 
     await page.goto(p.path);
     await expect(page.getByRole("heading", { name: p.heading, exact: true })).toBeVisible();

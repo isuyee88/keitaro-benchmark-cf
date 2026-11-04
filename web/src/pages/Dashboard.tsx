@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import LazyDimensionChart from "../components/LazyDimensionChart";
 import DimensionTable from "../components/DimensionTable";
 import { DIM_LABEL, RANGES, fetchDimensionReport, rangeHours, sinceFromHours } from "../lib/report";
+import { fetchSummary } from "../lib/stats";
 
 export default function Dashboard() {
   const [range, setRange] = useState("24h");
@@ -12,6 +13,11 @@ export default function Dashboard() {
   const { data = [], error, isLoading } = useQuery({
     queryKey: ["report", "campaignId", since],
     queryFn: () => fetchDimensionReport("campaignId", since),
+  });
+
+  const { data: summary, error: summaryError } = useQuery({
+    queryKey: ["summary", since],
+    queryFn: () => fetchSummary(since),
   });
 
   const totals = useMemo(
@@ -46,10 +52,12 @@ export default function Dashboard() {
         </label>
       </header>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {[
           { label: "Clicks", value: totals.clicks },
           { label: "Uniques", value: totals.uniques },
+          { label: "Conversions", value: summary?.conversions ?? 0 },
+          { label: "Revenue", value: `$${(summary?.revenue ?? 0).toFixed(2)}` },
           { label: "Campaigns", value: data.length },
           { label: "Top campaign", value: top[0]?.name ?? "—", text: true },
         ].map((card) => (
@@ -69,6 +77,10 @@ export default function Dashboard() {
           </article>
         ))}
       </div>
+
+      {summaryError && (
+        <p className="text-xs text-amber-700 dark:text-amber-400">汇总加载失败：{summaryError.message}</p>
+      )}
 
       {isLoading && <p className="text-sm text-slate-500">正在加载报表…</p>}
       {error && (

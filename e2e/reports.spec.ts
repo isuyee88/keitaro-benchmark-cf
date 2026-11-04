@@ -24,6 +24,23 @@ const TIME_SERIES = [
 ];
 
 async function mockReport(page: Page) {
+  await page.route("**/api/stats/summary**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        since: "",
+        clicks: 160,
+        uniques: 110,
+        conversions: 5,
+        rejected: 1,
+        revenue: 12.5,
+        payout: 3,
+        conversionRate: 0.0313,
+      }),
+    });
+  });
   await page.route("**/api/report/over**", async (route) => {
     const url = new URL(route.request().url());
     const bucket = url.searchParams.get("bucket");
@@ -65,6 +82,8 @@ test("Dashboard renders KPIs, chart and table from report API", async ({ page })
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
   await expect(page.getByTestId("kpi-clicks")).toHaveText("160");
   await expect(page.getByTestId("kpi-uniques")).toHaveText("110");
+  await expect(page.getByTestId("kpi-conversions")).toHaveText("5");
+  await expect(page.getByTestId("kpi-revenue")).toHaveText("$12.50");
   await expect(page.getByTestId("kpi-top-campaign")).toHaveText("camp-a");
   await expect(page.getByTestId("dimension-chart").getByRole("application")).toBeVisible();
   await expect(page.getByRole("cell", { name: "camp-a" })).toBeVisible();
@@ -103,6 +122,13 @@ test("Trends renders time series from bucket API", async ({ page }) => {
 
 test("report API failure shows error state without console errors", async ({ page }) => {
   const errors = collectErrors(page);
+  await page.route("**/api/stats/summary**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, since: "", clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+    })
+  );
   await page.route("**/api/report/over**", (route) =>
     route.fulfill({
       status: 502,
