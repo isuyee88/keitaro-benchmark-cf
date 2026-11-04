@@ -8,9 +8,9 @@ import { mockEntityApi } from "./helpers";
 const PAGES: Array<{ path: string; heading: string }> = [
   { path: "/", heading: "Dashboard" },
   { path: "/reports/trends", heading: "Trends" },
-  { path: "/reports/create", heading: "Create report" },
-  { path: "/reports/clicks", heading: "Click log" },
-  { path: "/reports/conversions", heading: "Conversion log" },
+  { path: "/reports/create", heading: "Report" },
+  { path: "/reports/clicks", heading: "Clicks log" },
+  { path: "/reports/conversions", heading: "Conversions log" },
   { path: "/offers", heading: "Offers" },
   { path: "/settings", heading: "Settings" },
   { path: "/settings/main", heading: "Main settings" },
@@ -31,7 +31,19 @@ for (const p of PAGES) {
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+        body: JSON.stringify({
+          ok: true,
+          clicks: 0,
+          uniques: 0,
+          conversions: 0,
+          rejected: 0,
+          cost: 0,
+          revenue: 0,
+          payout: 0,
+          profit: 0,
+          roi: 0,
+          conversionRate: 0,
+        }),
       })
     );
     await page.route("**/api/admin/clicks**", (route) =>

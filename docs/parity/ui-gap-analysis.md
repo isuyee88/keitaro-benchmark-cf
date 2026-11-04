@@ -3,6 +3,7 @@
 > 日期：2026-11-04 · 来源：M6 UI 对标子代理（只读）+ 人工核对
 > 依据：`keitaro-shots/*.png|txt`、`docs/keitaro-recon-settings.md`、`web/src/**`、`e2e/**`
 > **M6.0 复核（2026-11-04）**：已补拍 live demo 的 25 条路由、对象创建弹层、登录页、Status/Filters/Postback/黑白名单；几何与 computed styles 见 `docs/parity/reference-baseline.md`、`docs/parity/ui-tokens.md`。本文件仍保留“旧截图底稿”的原始判断，**冲突处以后两份 M6.0 文档为准**。
+> **M6.2 交付（2026-11-04）**：报表线 5 页已实现并回归，§3 对应行的“我们现状”与剩余等级已更新；完整契约、验收证据与差距见 `docs/parity/cards/m6.2-reports.md`。
 
 ---
 
@@ -56,7 +57,7 @@
 
 | 页面 | Keitaro 结构 | 我们现状 | 等级 |
 |---|---|---|---|
-| Dashboard | 7 KPI + 24h 双轴图 + Campaign/Landing/Offer/Source 面板 + Recent Clicks + 拖拽/列配置 | 6 白卡 + 单柱图 + 4 列表；无 Cost/Profit/ROI/时序/Recent | P0 |
+| Dashboard | 7 KPI + 24h 双轴图 + Campaign/Landing/Offer/Source 面板 + Recent Clicks + 拖拽/列配置 | **已实现** 7 KPI（含 Cost/Profit/ROI）+ 7 序列双轴图 + 四面板 + Recent Clicks；拖拽/列配置与图归一化待补 | P1（剩余） |
 | Campaigns 列表 | Create/Groups/All Sources/All Groups/All States/时间/Refresh/Metrics/Actions/统计表 | 标题 + 新建 + 3 列表格；无统计/筛选/批量/分页 | P0 |
 | Campaign 编辑器 | 名称 + 保存状态 + **5 tabs**（General/Tracking/Parameters/S2S postbacks/Notes）+ 左 400/右 640 双栏 + Flow 行（Filters/Timetable/权重）；对象编辑器为弹层 | 4 字段扁平表单，`max-w-2xl` | P0 |
 | Flows | 不是一级导航；在 Campaign 右栏管理，Create Flow 为弹层（Main/Schema/Filters/Monitoring/Notes） | 一级 `/flows`；5 字段通用表单 | P0（IA 不同） |
@@ -65,10 +66,10 @@
 | Sources | Create/搜索/状态/时间/统计列/合计/分页/Export；Create 为弹层（模板/Name/Traffic loss/S2S/Parameters） | 2 列 + 3 字段 | P0 |
 | Networks | 同一列表模板 + 统计/CR/Export；Create 为弹层（Template/Name/Offer parameters/Postback URL） | 2 列 + 3 字段 | P0 |
 | Domains | Add/Groups/Search + 状态/DNS/Features/HTTPS/Index page；Add 为弹层 | 3 列 + 3 字段 | P0 |
-| Create report | 默认页已补拍；维度/度量选择器展开态仍缺 `[未验证]` | 单维度 + 时间 + CSV | 待基线 |
-| Click log | Filters/Today/刷新/齿轮 + 68 列（默认 20）+ 服务端排序 + 25/100 分页 + Export | 13 列、3 过滤、本地排序、加载更多、顶部导出 | P0 |
-| Conversion log | 已补拍默认页；列清单需转 Parity Card；排序/导出未录 | 12 列、无排序、加载更多 | 待基线 |
-| Trends | Months/Weekdays/Days/Hours + 双轴图 + 9 度量表 + 分页/Export | 范围/桶下拉 + 单折线 | P0 |
+| Create report | 默认页已补拍；维度/度量选择器展开态仍缺 `[未验证]` | **已实现** 5 个 Grouping + 9 度量 + 过滤 chip + 分页/Export；保存报表/IP/Connection/Params 禁用 | P1（剩余） |
+| Click log | Filters/Today/刷新/齿轮 + 68 列（默认 20）+ 服务端排序 + 25/100 分页 + Export | **已实现** 20 列 + Filters（含 sub_id）+ 复合游标分页 + 列设置/CSV；服务端排序、总数、5 个未采集列待补 | P1（剩余） |
+| Conversion log | 已补拍默认页；列清单需转 Parity Card；排序/导出未录 | **已实现** 9 默认 + 14 可选列 + Filters + 游标分页 + CSV；Subid/服务端排序待补 | P1（剩余） |
+| Trends | Months/Weekdays/Days/Hours + 双轴图 + 9 度量表 + 分页/Export | **已实现** 四段切换 + 双轴图 + 10 列表 + 分页/CSV；Filters 禁用待补 | P1（剩余） |
 | Settings | 9 个二级页 + 左标签右输入 + 右上 Save + 38 槽位别名 | 只读诊断卡 | P0 |
 | Maintenance | 7 入口；**Status 已确认是 800px 弹层** | 无路由 | P0 |
 | Users | 列表 + 角色 + 语言/时区 + API keys；Create 为弹层（Account/Access） | 无 | P0 |

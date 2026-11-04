@@ -1,5 +1,5 @@
 // routes/clicks.ts —— G6 点击明细 HTTP 端点（只读）。
-// GET /api/admin/clicks?since_iso=&limit=&before=&before_id=&campaign_id=&offer_id=&country=
+// GET /api/admin/clicks?since_iso=&limit=&before=&before_id=&campaign_id=&offer_id=&country=&sub_id=
 // 分页游标 = (before, before_id)：同一秒多行时用 before_id 兜底，保证不重不漏。
 // 注：路径沿用 /api/admin 前缀；FE4 起由 app 层 /api/admin/* 的 requireAdmin 统一守卫。
 import { Hono } from "hono";
@@ -33,7 +33,8 @@ clicks.get("/", async (c) => {
   const campaignId = c.req.query("campaign_id") || undefined;
   const offerId = c.req.query("offer_id") || undefined;
   const country = c.req.query("country") || undefined;
-  for (const v of [campaignId, offerId, country]) {
+  const subId = c.req.query("sub_id") || undefined;
+  for (const v of [campaignId, offerId, country, subId]) {
     if (v && v.length > 128) return c.json({ ok: false, error: "filter too long" }, 400);
   }
 
@@ -41,7 +42,7 @@ clicks.get("/", async (c) => {
   try {
     const rows = await queryReport<Record<string, unknown>>(
       c.env.ANALYTICS_SQL,
-      clickDetailQuery({ sinceISO: since, beforeISO: before, beforeId, campaignId, offerId, country, limit })
+      clickDetailQuery({ sinceISO: since, beforeISO: before, beforeId, campaignId, offerId, country, subId, limit })
     );
     const hasMore = rows.length > limit;
     const page = mapClickRows(hasMore ? rows.slice(0, limit) : rows);

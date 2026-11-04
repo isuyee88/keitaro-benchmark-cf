@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// M4.1 Conversion log：D1 转化明细 UI 契约——复合游标分页、筛选透传、CSV 与表头一致。
+// M6.2 Conversion log：参考 Keitaro 的转化明细列、Filters 弹层、底部游标分页与 CSV。
 // 后端 SQL/游标语义由 src/routes/conversions.test.ts（真实 SQLite）覆盖；此处用路由拦截喂 fixture。
 
 // fixture 必须逐字段匹配 GET /api/admin/conversions 的真实行契约（src/routes/conversions.ts）：
@@ -63,16 +63,35 @@ const ROWS: FixtureRow[] = [
 
 interface MockOpts {
   pageSize?: number;
+  /** 数据集；默认 5 行业务 fixture。 */
+  rows?: FixtureRow[];
   requests?: URL[];
 }
+
+/** 120 行分页数据集：相邻两行同毫秒，翻页必须靠 id 兜底。 */
+const PAGED_ROWS: FixtureRow[] = Array.from({ length: 120 }, (_, i) =>
+  row(
+    120 - i,
+    `cv${String(120 - i).padStart(3, "0")}`,
+    `clk${120 - i}`,
+    i % 2 === 0 ? "camp-1" : "camp-2",
+    i % 2 === 0 ? "offer-a" : "offer-b",
+    new Date(Date.UTC(2026, 10, 3, 12, 0, 0) - Math.floor(i / 2) * 60_000).toISOString(),
+    i % 2 === 0 ? "approved" : "rejected",
+    i % 2 === 0 ? 10 : 0,
+    i % 2 === 0 ? 2.5 : 0,
+    i % 2 === 0
+  )
+);
 
 /** 与后端 (created_at DESC, id DESC) + 复合游标语义一致。 */
 async function mockConversions(page: Page, opts: MockOpts = {}) {
   const pageSize = opts.pageSize ?? 50;
+  const data = opts.rows ?? ROWS;
   await page.route("**/api/admin/conversions**", async (route) => {
     const url = new URL(route.request().url());
     opts.requests?.push(url);
-    let rows = [...ROWS];
+    let rows = [...data];
     const campaign = url.searchParams.get("campaign_id");
     const offer = url.searchParams.get("offer_id");
     const status = url.searchParams.get("status");
@@ -112,52 +131,89 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
-test("cursor pagination loads every conversion exactly once and stops at the end", async ({ page }) => {
+const headerLabels = async (page: Page) =>
+  (await page.getByTestId("conversion-table").locator("thead th").allInnerTexts()).map((h) =>
+    h.replace("⠿", "").trim()
+  );
+
+test("renders the 9 default reference columns", async ({ page }) => {
   const errors = collectErrors(page);
-  const requests: URL[] = [];
-  await mockConversions(page, { pageSize: 2, requests });
+  await mockConversions(page);
 
   await page.goto("/reports/conversions");
-  await expect(page.getByRole("heading", { name: "Conversion log", exact: true })).toBeVisible();
-  await expect(page.getByText("已加载 2 条")).toBeVisible();
-
-  await page.getByRole("button", { name: "加载更多" }).click();
-  await expect(page.getByText("已加载 4 条")).toBeVisible();
-  // 第二页请求带复合游标：cv4/cv5 同毫秒，必须靠 id 才能不漏 cv4。
-  expect(requests[1].searchParams.get("before")).toBe("2026-11-03T10:00:00.000Z");
-  expect(requests[1].searchParams.get("before_id")).toBe("4");
-  await expect(page.getByRole("cell", { name: "cv4", exact: true })).toBeVisible();
-
-  await page.getByRole("button", { name: "加载更多" }).click();
-  await expect(page.getByText("已加载 5 条")).toBeVisible();
-  await expect(page.getByRole("button", { name: "没有更多" })).toBeDisabled();
-
-  const bodyText = await page.getByTestId("conversion-table").locator("tbody").innerText();
-  for (const r of ROWS) expect(bodyText.split(r.conversionId).length - 1).toBe(1);
+  await expect(page.getByRole("heading", { name: "Conversions log", exact: true })).toBeVisible();
+  expect(await headerLabels(page)).toEqual([
+    "Event id",
+    "Subid",
+    "Campaign",
+    "Landing page",
+    "Offer",
+    "Source",
+    "Date and time",
+    "Revenue",
+    "Conversion type",
+  ]);
+  // Subid 当前无字段：显示 —，不伪造值。
+  const first = page.getByTestId("conversion-table").locator("tbody tr").first();
+  await expect(first.locator("td").nth(1)).toHaveText("—");
+  await expect(page.getByRole("cell", { name: "cv5", exact: true })).toBeVisible();
 
   expect(errors).toEqual([]);
 });
 
-test("filters travel to the API and narrow the table", async ({ page }) => {
+test("cursor pagination moves back and forward without dropping rows", async ({ page }) => {
+  const errors = collectErrors(page);
+  const requests: URL[] = [];
+  await mockConversions(page, { pageSize: 50, rows: PAGED_ROWS, requests });
+
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("page-range")).toHaveText("1–50");
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("51–100");
+  // 第二页请求带复合游标：第 50/51 行同毫秒，必须靠 id 才能不漏掉后者。
+  const second = requests[1];
+  expect(second.searchParams.get("before")).toBe(PAGED_ROWS[49].createdAt);
+  expect(second.searchParams.get("before_id")).toBe(String(PAGED_ROWS[49].id));
+  await expect(page.getByRole("cell", { name: PAGED_ROWS[50].conversionId, exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("101–120");
+  await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "上一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("51–100");
+
+  expect(errors).toEqual([]);
+});
+
+test("Filters modal sends status and campaign to the API", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];
   await mockConversions(page, { requests });
 
   await page.goto("/reports/conversions");
-  await expect(page.getByText("已加载 5 条")).toBeVisible();
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
 
-  await page.getByLabel("状态筛选").selectOption("rejected");
-  await page.getByLabel("Campaign 筛选").fill("camp-1");
-  await page.getByRole("button", { name: "应用筛选" }).click();
+  await page.getByTestId("filters").click();
+  const dialog = page.getByRole("dialog", { name: "Filters" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Status").selectOption("rejected");
+  await dialog.getByLabel("Campaign ID").fill("camp-1");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
 
-  await expect(page.getByText("已加载 2 条")).toBeVisible();
+  await expect(page.getByTestId("page-range")).toHaveText("1–2");
   await expect(page.getByRole("cell", { name: "cv5", exact: true })).toHaveCount(0);
   const last = requests[requests.length - 1];
   expect(last.searchParams.get("status")).toBe("rejected");
   expect(last.searchParams.get("campaign_id")).toBe("camp-1");
 
-  await page.getByRole("button", { name: "重置" }).click();
-  await expect(page.getByText("已加载 5 条")).toBeVisible();
+  // Reset 只清草稿，Apply 后才生效。
+  await page.getByTestId("filters").click();
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: "Reset filters" }).click();
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+
   expect(errors).toEqual([]);
 });
 
@@ -178,18 +234,18 @@ test("CSV header matches visible columns and row count", async ({ page }) => {
 
   await page.goto("/reports/conversions");
   await expect(page.getByTestId("conversion-table").locator("thead th").first()).toBeVisible();
-  const headers = await page.getByTestId("conversion-table").locator("thead th").allInnerTexts();
+  const headers = await headerLabels(page);
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "导出 CSV" }).click(),
+    page.getByTestId("export").click(),
   ]);
-  expect(download.suggestedFilename()).toBe("conversions-7d.csv");
+  expect(download.suggestedFilename()).toBe("conversions-log-7d.csv");
 
   await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);
   const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
   const csvHeader = (csv ?? "").split("\n")[0].split(",");
-  expect(csvHeader).toEqual(headers.map((h) => h.trim()));
+  expect(csvHeader).toEqual(headers);
   expect((csv ?? "").split("\n")).toHaveLength(ROWS.length + 1);
   expect(errors).toEqual([]);
 });

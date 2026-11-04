@@ -1,17 +1,21 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// FE2 报表 UI：用路由拦截喂固定 fixture，断言确定性渲染、URL 状态、图表与空/错三态。
-// 后端 AE 加权口径由 src/lib/report.ts 单测/SQL 覆盖，此处只验 UI 契约。
+import { mockEntityApi } from "./helpers";
+
+// M6.2 报表线 UI：参考 Keitaro 的 Dashboard / Trends / Create report 布局与指标口径。
+// 用路由拦截喂固定 fixture，断言确定性渲染与空/错三态；后端加权口径由单测覆盖。
 
 const FIXTURES: Record<string, Array<Record<string, unknown>>> = {
   campaignId: [
-    { campaignId: "camp-a", clicks: 120, uniques: 80 },
-    { campaignId: "camp-b", clicks: 40, uniques: 30 },
+    { campaignId: "camp-a", clicks: 120, uniques: 80, conversions: 4, cost: 0.3, revenue: 10, profit: 9.7, roi: 32.33 },
+    { campaignId: "camp-b", clicks: 40, uniques: 30, conversions: 1, cost: 0.123, revenue: 2.5, profit: 2.377, roi: 19.33 },
   ],
+  landingId: [{ landingId: "lp-a", clicks: 90, uniques: 60, conversions: 3 }],
   offerId: [
-    { offerId: "offer-x", clicks: 50, uniques: 20 },
-    { offerId: "offer-y", clicks: 10, uniques: 8 },
+    { offerId: "offer-x", clicks: 50, uniques: 20, conversions: 2, revenue: 8 },
+    { offerId: "offer-y", clicks: 10, uniques: 8, conversions: 0 },
   ],
+  sourceId: [{ sourceId: "src-a", clicks: 70, uniques: 50, conversions: 3 }],
   country: [
     { country: "US", clicks: 70, uniques: 40 },
     { country: "JP", clicks: 30, uniques: 20 },
@@ -19,41 +23,73 @@ const FIXTURES: Record<string, Array<Record<string, unknown>>> = {
 };
 
 const TIME_SERIES = [
-  { bucket: "2026-11-01 00:00:00", clicks: 60, uniques: 40 },
-  { bucket: "2026-11-02 00:00:00", clicks: 100, uniques: 70 },
+  { bucket: "2026-11-01 00:00:00", clicks: 60, uniques: 40, conversions: 1, revenue: 2, cost: 0.1, profit: 1.9, roi: 19 },
+  { bucket: "2026-11-02 00:00:00", clicks: 100, uniques: 70, conversions: 4, revenue: 10.5, cost: 0.323, profit: 10.177, roi: 31.5 },
 ];
 
+const GROUPED = [
+  { values: ["offer-x"], clicks: 50, uniques: 20, conversions: 2, cost: 0.2, revenue: 8, payout: 2, profit: 7.8, cr: 0.04, epc: 0.16, roi: 39 },
+  { values: ["offer-y"], clicks: 10, uniques: 8, conversions: 0, cost: 0, revenue: 0, payout: 0, profit: 0, cr: 0, epc: 0, roi: 0 },
+];
+
+const SUMMARY = {
+  ok: true,
+  since: "",
+  clicks: 160,
+  uniques: 110,
+  conversions: 5,
+  rejected: 1,
+  cost: 0.423,
+  revenue: 12.5,
+  payout: 3,
+  profit: 12.077,
+  roi: 0.2855,
+  conversionRate: 0.0313,
+};
+
 async function mockReport(page: Page) {
-  await page.route("**/api/stats/summary**", async (route) => {
-    await route.fulfill({
+  await mockEntityApi(page);
+  await page.route("**/api/stats/summary**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) })
+  );
+  await page.route("**/api/admin/clicks**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
+    })
+  );
+  await page.route("**/api/report/group**", (route) =>
+    route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         ok: true,
+        dims: ["offerId"],
         since: "",
-        clicks: 160,
-        uniques: 110,
-        conversions: 5,
-        rejected: 1,
-        revenue: 12.5,
-        payout: 3,
-        conversionRate: 0.0313,
+        metrics: true,
+        filters: {},
+        rows: GROUPED,
       }),
-    });
-  });
-  await page.route("**/api/report/over**", async (route) => {
+    })
+  );
+  await page.route("**/api/report/over**", (route) => {
     const url = new URL(route.request().url());
     const bucket = url.searchParams.get("bucket");
     if (bucket) {
-      await route.fulfill({
+      return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ ok: true, bucket, since: url.searchParams.get("since_iso") ?? "", rows: TIME_SERIES }),
+        body: JSON.stringify({
+          ok: true,
+          bucket,
+          since: url.searchParams.get("since_iso") ?? "",
+          rows: TIME_SERIES,
+        }),
       });
-      return;
     }
     const dim = url.searchParams.get("dim") ?? "campaignId";
-    await route.fulfill({
+    return route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
@@ -74,59 +110,164 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
-test("Dashboard renders KPIs, chart and table from report API", async ({ page }) => {
+test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Clicks", async ({ page }) => {
   const errors = collectErrors(page);
   await mockReport(page);
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
-  await expect(page.getByTestId("kpi-clicks")).toHaveText("160");
-  await expect(page.getByTestId("kpi-uniques")).toHaveText("110");
-  await expect(page.getByTestId("kpi-conversions")).toHaveText("5");
-  await expect(page.getByTestId("kpi-revenue")).toHaveText("$12.50");
-  await expect(page.getByTestId("kpi-top-campaign")).toHaveText("camp-a");
-  await expect(page.getByTestId("dimension-chart").getByRole("application")).toBeVisible();
-  await expect(page.getByRole("cell", { name: "camp-a" })).toBeVisible();
+
+  // 7 个纯色 KPI 块：标签/颜色/顺序对齐参考基线。
+  await expect(page.getByTestId("dashboard-kpis").locator("article")).toHaveCount(7);
+  await expect(page.getByTestId("kpi-clicks")).toContainText("160");
+  await expect(page.getByTestId("kpi-uniques")).toContainText("110");
+  await expect(page.getByTestId("kpi-conversions")).toContainText("5");
+  await expect(page.getByTestId("kpi-cost")).toContainText("$0.4230");
+  await expect(page.getByTestId("kpi-revenue")).toContainText("$12.50");
+  await expect(page.getByTestId("kpi-profit")).toContainText("$12.08");
+  await expect(page.getByTestId("kpi-roi")).toContainText("28.55%");
+
+  const colors = await page
+    .getByTestId("dashboard-kpis")
+    .locator("article")
+    .evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
+  expect(colors).toEqual([
+    "rgb(65, 125, 220)",
+    "rgb(139, 83, 229)",
+    "rgb(226, 75, 113)",
+    "rgb(229, 190, 0)",
+    "rgb(222, 97, 0)",
+    "rgb(14, 176, 168)",
+    "rgb(34, 164, 212)",
+  ]);
+
+  // 7 序列图 + 4 个维度面板（Campaign / Landing page / Offer / Source）。
+  await expect(page.getByTestId("dashboard-chart")).toBeVisible();
+  await expect(page.getByTestId("dashboard-chart")).toContainText("Profit/Loss (confirmed)");
+  for (const [dim, title] of [
+    ["campaignId", "Campaign"],
+    ["landingId", "Landing page"],
+    ["offerId", "Offer"],
+    ["sourceId", "Source"],
+  ] as const) {
+    await expect(
+      page.getByTestId(`panel-${dim}`).getByRole("columnheader", { name: title, exact: true })
+    ).toBeVisible();
+  }
+  await expect(page.getByRole("cell", { name: "camp-a", exact: true })).toBeVisible();
+  await expect(page.getByTestId("recent-clicks")).toBeVisible();
 
   expect(errors).toEqual([]);
 });
 
-test("Create report keeps state in URL and refetches on dimension switch", async ({ page }) => {
+test("Create report: grouping select, Create and grouped table", async ({ page }) => {
   const errors = collectErrors(page);
+  const requests: URL[] = [];
   await mockReport(page);
+  await page.route("**/api/report/group**", (route) => {
+    requests.push(new URL(route.request().url()));
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, dims: ["offerId"], since: "", metrics: true, rows: GROUPED }),
+    });
+  });
 
-  await page.goto("/reports/create?dim=offerId&range=7d");
-  await expect(page.getByRole("heading", { name: "Create report", exact: true })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "offer-x" })).toBeVisible();
-  await expect(page.getByLabel("维度")).toHaveValue("offerId");
+  await page.goto("/reports/create");
+  await expect(page.getByRole("heading", { name: "Report", exact: true })).toBeVisible();
+  await expect(page.getByText("Select grouping and press Create")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
 
-  await page.getByLabel("维度").selectOption("country");
-  await expect(page).toHaveURL(/dim=country/);
-  await expect(page.getByRole("cell", { name: "US" })).toBeVisible();
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+
+  await expect(page.getByRole("cell", { name: "offer-x", exact: true })).toBeVisible();
+  // 参考默认可见度量 4 列；其余经列设置开启。
+  for (const label of ["Offer", "Clicks", "UC (campaign)", "Conv.", "ROI (confirmed)"]) {
+    await expect(page.getByTestId("report-table").getByRole("columnheader", { name: label })).toBeVisible();
+  }
+  await expect(page.getByTestId("report-table").getByRole("columnheader", { name: "Revenue (confirmed)" })).toHaveCount(0);
+
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("checkbox", { name: "Revenue (confirmed)", exact: true }).check();
+  await expect(page.getByTestId("report-table").getByRole("columnheader", { name: "Revenue (confirmed)" })).toBeVisible();
+
+  const last = requests[requests.length - 1];
+  expect(last.searchParams.get("dims")).toBe("offerId");
+  expect(last.searchParams.get("metrics")).toBe("1");
 
   expect(errors).toEqual([]);
 });
 
-test("Trends renders time series from bucket API", async ({ page }) => {
+test("Create report: filter chips travel to the grouped API", async ({ page }) => {
   const errors = collectErrors(page);
+  const requests: URL[] = [];
   await mockReport(page);
+  await page.route("**/api/report/group**", (route) => {
+    requests.push(new URL(route.request().url()));
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, dims: ["offerId"], since: "", metrics: true, rows: GROUPED }),
+    });
+  });
+
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Source", { exact: true }).fill("src-a");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+
+  await expect(page.getByText("Filters: Source=src-a")).toBeVisible();
+  const last = requests[requests.length - 1];
+  expect(last.searchParams.get("filter_sourceId")).toBe("src-a");
+
+  expect(errors).toEqual([]);
+});
+
+test("Trends renders segmented time series and day table", async ({ page }) => {
+  const errors = collectErrors(page);
+  const requests: URL[] = [];
+  await mockReport(page);
+  await page.route("**/api/report/over**", (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    const bucket = url.searchParams.get("bucket") ?? "day";
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, bucket, since: "", rows: TIME_SERIES }),
+    });
+  });
 
   await page.goto("/reports/trends");
   await expect(page.getByRole("heading", { name: "Trends", exact: true })).toBeVisible();
-  await expect(page.getByTestId("time-series-chart").getByRole("application")).toBeVisible();
-  await expect(page.getByLabel("时间桶")).toHaveValue("day"); // 7d 默认按天
-  await expect(page.getByText("时间序列（2 个桶）")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Days", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("dashboard-chart")).toBeVisible();
+
+  // 表格：Day + 9 个指标列。
+  await expect(page.getByTestId("trends-table").getByRole("columnheader")).toHaveCount(10);
+  await expect(page.getByRole("cell", { name: "2026-11-01", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Hours", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Hours", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => requests[requests.length - 1]?.searchParams.get("bucket")).toBe("hour");
 
   expect(errors).toEqual([]);
 });
 
-test("report API failure shows error state without console errors", async ({ page }) => {
+test("report API failure shows error state without React errors", async ({ page }) => {
   const errors = collectErrors(page);
+  await mockEntityApi(page);
   await page.route("**/api/stats/summary**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) })
+  );
+  await page.route("**/api/admin/clicks**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, since: "", clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+      body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
     })
   );
   await page.route("**/api/report/over**", (route) =>
@@ -138,7 +279,7 @@ test("report API failure shows error state without console errors", async ({ pag
   );
 
   await page.goto("/");
-  await expect(page.getByText("报表加载失败：ae down")).toBeVisible();
+  await expect(page.getByText("Chart failed: ae down")).toBeVisible();
 
   // 故意触发 502：浏览器会把失败请求记为 console error（"Failed to load resource"）。
   // 这里只断言没有 React/JS 运行时错误；网络失败由 UI 错误态承载。

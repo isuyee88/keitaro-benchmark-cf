@@ -11,7 +11,19 @@ function mockStats(page: import("@playwright/test").Page) {
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+      body: JSON.stringify({
+        ok: true,
+        clicks: 0,
+        uniques: 0,
+        conversions: 0,
+        rejected: 0,
+        cost: 0,
+        revenue: 0,
+        payout: 0,
+        profit: 0,
+        roi: 0,
+        conversionRate: 0,
+      }),
     })
   );
 }
@@ -67,6 +79,16 @@ test("退出登录 → 清 token 并回 /login", async ({ page }) => {
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
   );
+  // Dashboard 首屏还会拉 campaigns 与 recent clicks；不桩掉会 401 清 token 并跳登录，
+  // 与“点击账户菜单”竞争导航，导致点击超时。
+  await page.route("**/api/admin/clicks**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
+    })
+  );
+  await mockEntityApi(page);
   await mockStats(page);
 
   await page.goto("/");

@@ -1,103 +1,215 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import LazyDimensionChart from "../components/LazyDimensionChart";
-import DimensionTable from "../components/DimensionTable";
-import { DIM_LABEL, RANGES, fetchDimensionReport, rangeHours, sinceFromHours } from "../lib/report";
+import DashboardChart from "../components/DashboardChart";
+import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
+import ReportGrid from "../components/ReportGrid";
+import { Icon } from "../components/icons";
+import { fetchClicks } from "../lib/clicks";
+import { listEntities } from "../lib/entities";
+import {
+  DIM_LABEL,
+  RANGES,
+  bucketLabel,
+  fetchDimensionReport,
+  fetchTimeSeriesReport,
+  fmtInt,
+  fmtDateTime,
+  rangeHours,
+  sinceFromHours,
+  type Bucket,
+  type ReportRow,
+  type TimeSeriesPoint,
+} from "../lib/report";
 import { fetchSummary } from "../lib/stats";
 
-export default function Dashboard() {
-  const [range, setRange] = useState("24h");
-  const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
+const PANELS = [
+  { dim: "campaignId", title: "Campaign" },
+  { dim: "landingId", title: "Landing page" },
+  { dim: "offerId", title: "Offer" },
+  { dim: "sourceId", title: "Source" },
+] as const;
 
-  const { data = [], error, isLoading } = useQuery({
-    queryKey: ["report", "campaignId", since],
-    queryFn: () => fetchDimensionReport("campaignId", since),
-  });
-
-  const { data: summary, error: summaryError } = useQuery({
-    queryKey: ["summary", since],
-    queryFn: () => fetchSummary(since),
-  });
-
-  const totals = useMemo(
-    () => data.reduce((acc, r) => ({ clicks: acc.clicks + r.clicks, uniques: acc.uniques + r.uniques }), { clicks: 0, uniques: 0 }),
-    [data]
+function PanelTable({ title, rows }: { title: string; rows: ReportRow[] }) {
+  return (
+    <ReportGrid
+      rows={rows.slice(0, 8)}
+      getKey={(r) => r.name}
+      columns={[
+        { key: "name", label: title, render: (r) => <span className="block max-w-[240px] truncate">{r.name}</span> },
+        { key: "clicks", label: "Clicks", align: "right", render: (r) => fmtInt(r.clicks) },
+        { key: "uniques", label: "UC (campaign)", align: "right", render: (r) => fmtInt(r.uniques) },
+        { key: "conv", label: "Conv.", align: "right", render: (r) => fmtInt(r.conversions) },
+      ]}
+    />
   );
-  const top = data.slice(0, 10);
+}
+
+function DashboardPanel({
+  dim,
+  title,
+  since,
+  campaignId,
+}: {
+  dim: (typeof PANELS)[number]["dim"];
+  title: string;
+  since: string;
+  campaignId: string;
+}) {
+  const q = useQuery({
+    queryKey: ["dash", "panel", dim, since, campaignId],
+    queryFn: () => fetchDimensionReport(dim, since, { metrics: true, campaignId: campaignId || undefined }),
+    retry: false,
+  });
+  return (
+    <section className="tc-panel" data-testid={`panel-${dim}`}>
+      <PanelTable title={title} rows={q.data ?? []} />
+    </section>
+  );
+}
+
+export default function Dashboard() {
+  const qc = useQueryClient();
+  const [range, setRange] = useState("24h");
+  const [campaignId, setCampaignId] = useState("");
+  const [hiddenKpis, setHiddenKpis] = useState<string[]>([]);
+  const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
+  const bucket: Bucket = range === "24h" ? "hour" : "day";
+
+  const campaignsQuery = useQuery({
+    queryKey: ["dash", "campaigns"],
+    queryFn: () => listEntities("campaigns", 200, 0),
+    retry: false,
+  });
+
+  const summaryQuery = useQuery({
+    queryKey: ["dash", "summary", since],
+    queryFn: () => fetchSummary(since),
+    retry: false,
+  });
+
+  const seriesQuery = useQuery({
+    queryKey: ["dash", "series", bucket, since, campaignId],
+    queryFn: () => fetchTimeSeriesReport(bucket, since, { metrics: true, campaignId: campaignId || undefined }),
+    retry: false,
+  });
+
+  const recentQuery = useQuery({
+    queryKey: ["dash", "recent", since, campaignId],
+    queryFn: () => fetchClicks({ sinceIso: since, limit: 10, campaignId: campaignId || undefined }),
+    retry: false,
+  });
+
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["dash"] });
+  };
+
+  const points: TimeSeriesPoint[] = seriesQuery.data ?? [];
 
   return (
-    <section className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="page-title">Dashboard</h1>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            按 Campaign 聚合的点击概览（数据源 /api/report/over，AE 加权口径）。
-          </p>
-        </div>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500 dark:text-slate-400">时间范围</span>
+    <section>
+      <header className="relative mb-[24px] h-[30.8px]">
+        <h1 className="page-title" style={{ marginBottom: 0 }}>
+          Dashboard
+        </h1>
+        <div className="absolute right-0 top-[8px] flex items-center gap-2">
           <select
-            aria-label="时间范围"
-            className="rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
-            value={range}
-            onChange={(e) => setRange(e.target.value)}
+            aria-label="Campaigns"
+            className="tc-select w-[276px]"
+            value={campaignId}
+            onChange={(e) => setCampaignId(e.target.value)}
           >
+            <option value="">Campaigns</option>
+            {(campaignsQuery.data ?? []).map((c) => (
+              <option key={String(c.id)} value={String(c.id)}>
+                {String(c.name ?? c.id)}
+              </option>
+            ))}
+          </select>
+          <select aria-label="时间范围" className="tc-select w-[170px]" value={range} onChange={(e) => setRange(e.target.value)}>
             {RANGES.map((r) => (
               <option key={r.key} value={r.key}>
                 {r.label}
               </option>
             ))}
           </select>
-        </label>
+          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
+            <Icon name="refresh" width={18} height={18} className="text-[#9E9E9E]" />
+          </button>
+          <details className="relative">
+            <summary
+              aria-label="仪表盘设置"
+              className="tc-btn tc-icon-btn block cursor-pointer list-none [&::-webkit-details-marker]:hidden"
+            >
+              <Icon name="gear" width={18} height={18} className="mx-auto text-[#9E9E9E]" />
+            </summary>
+            <div className="absolute right-0 top-10 z-30 w-56 rounded-md border border-[#E0E0E0] bg-white p-3 shadow-lg">
+              <p className="mb-2 text-sm font-medium">KPI blocks</p>
+              <div className="space-y-1">
+                {DASHBOARD_KPIS.map((k) => (
+                  <label key={k.key} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={!hiddenKpis.includes(k.key)}
+                      onChange={() =>
+                        setHiddenKpis((cur) =>
+                          cur.includes(k.key) ? cur.filter((x) => x !== k.key) : [...cur, k.key]
+                        )
+                      }
+                    />
+                    {k.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </details>
+        </div>
       </header>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {[
-          { label: "Clicks", value: totals.clicks },
-          { label: "Uniques", value: totals.uniques },
-          { label: "Conversions", value: summary?.conversions ?? 0 },
-          { label: "Revenue", value: `$${(summary?.revenue ?? 0).toFixed(2)}` },
-          { label: "Campaigns", value: data.length },
-          { label: "Top campaign", value: top[0]?.name ?? "—", text: true },
-        ].map((card) => (
-          <article
-            key={card.label}
-            className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
-          >
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              {card.label}
-            </p>
-            <p
-              data-testid={`kpi-${card.label.toLowerCase().replace(/\s+/g, "-")}`}
-              className={`mt-2 font-semibold tabular-nums ${card.text ? "truncate text-base" : "text-2xl"}`}
-            >
-              {typeof card.value === "number" ? card.value.toLocaleString() : card.value}
-            </p>
-          </article>
+      <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} />
+
+      {summaryQuery.error && (
+        <p className="mt-2 text-xs text-amber-700">Summary failed: {(summaryQuery.error as Error).message}</p>
+      )}
+
+      <div className="mt-[40px]">
+        <DashboardChart points={points} bucket={bucket} />
+        {seriesQuery.error && (
+          <p className="mt-1 text-xs text-red-600">Chart failed: {(seriesQuery.error as Error).message}</p>
+        )}
+      </div>
+
+      <div className="mt-[14px] grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {PANELS.map((p) => (
+          <DashboardPanel
+            key={p.dim}
+            dim={p.dim}
+            title={p.title}
+            since={since}
+            campaignId={campaignId}
+          />
         ))}
       </div>
 
-      {summaryError && (
-        <p className="text-xs text-amber-700 dark:text-amber-400">汇总加载失败：{summaryError.message}</p>
-      )}
-
-      {isLoading && <p className="text-sm text-slate-500">正在加载报表…</p>}
-      {error && (
-        <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-          报表加载失败：{error.message}
-        </p>
-      )}
-
-      {!error && (
-        <>
-          <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="mb-3 text-sm font-semibold">Top campaigns（{DIM_LABEL.campaignId}）</h2>
-            <LazyDimensionChart rows={top} />
-          </section>
-          <DimensionTable rows={top} dimensionLabel={DIM_LABEL.campaignId} />
-        </>
-      )}
+      <section className="tc-panel mt-4">
+        <h2 className="flex h-[36.7px] items-center border-b border-[#E0E0E0] bg-[#FAFAFA] px-3 text-[13px] text-[#6D7174]">
+          Recent Clicks
+        </h2>
+        <ReportGrid
+          rows={recentQuery.data?.rows ?? []}
+          getKey={(r) => r.clickId}
+          testId="recent-clicks"
+          columns={[
+            { key: "id", label: "Event id", render: (r) => <span className="font-mono text-xs">{r.clickId}</span> },
+            { key: "ts", label: "Date and time", render: (r) => fmtDateTime(r.ts) },
+            { key: "campaign", label: "Campaign", render: (r) => r.campaignId },
+            { key: "os", label: "OS Logo", render: (r) => r.os ?? "—" },
+            { key: "browser", label: "Browser", render: (r) => r.browser ?? "—" },
+            { key: "ip", label: "IP", render: () => <span title="Not captured yet (F7)">—</span> },
+            { key: "dest", label: "Destination", render: (r) => r.offerId ?? "—" },
+          ]}
+        />
+      </section>
     </section>
   );
 }

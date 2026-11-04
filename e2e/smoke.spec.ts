@@ -1,12 +1,26 @@
 import { test, expect } from "@playwright/test";
 
+import { mockEntityApi } from "./helpers";
+
 // FE0/FE1 冒烟：壳渲染 + 同源健康探针 + SPA 深链 fallback + 控制台 error=0。
 function mockStats(page: import("@playwright/test").Page) {
   return page.route("**/api/stats/summary**", (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+      body: JSON.stringify({
+        ok: true,
+        clicks: 0,
+        uniques: 0,
+        conversions: 0,
+        rejected: 0,
+        cost: 0,
+        revenue: 0,
+        payout: 0,
+        profit: 0,
+        roi: 0,
+        conversionRate: 0,
+      }),
     })
   );
 }
@@ -15,6 +29,14 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
   );
+  await page.route("**/api/admin/clicks**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
+    })
+  );
+  await mockEntityApi(page);
   await page.route("**/api/admin/auth/me**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }) })
   );

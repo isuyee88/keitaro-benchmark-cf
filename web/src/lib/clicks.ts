@@ -1,5 +1,6 @@
 import { apiFetch } from "./api";
 import { csvCell } from "./csv";
+import { fmtDateTime } from "./report";
 
 // G6 点击明细契约（src/routes/clicks.ts）：复合游标 (before, beforeId) → 同秒并列不漏行。
 export interface ClickRow {
@@ -10,6 +11,7 @@ export interface ClickRow {
   flowId: string | null;
   landingId: string | null;
   sourceId: string | null;
+  subId: string | null;
   country: string | null;
   device: string | null;
   os: string | null;
@@ -35,6 +37,7 @@ export interface ClickQueryArgs {
   campaignId?: string;
   offerId?: string;
   country?: string;
+  subId?: string;
   limit?: number;
 }
 
@@ -54,6 +57,7 @@ export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
   if (args.campaignId) qs.set("campaign_id", args.campaignId);
   if (args.offerId) qs.set("offer_id", args.offerId);
   if (args.country) qs.set("country", args.country);
+  if (args.subId) qs.set("sub_id", args.subId);
   if (args.limit) qs.set("limit", String(args.limit));
   const data = await apiFetch<RawClickPage>(`/api/admin/clicks?${qs.toString()}`);
   return {
@@ -63,57 +67,77 @@ export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
   };
 }
 
+/** 参考 Click log 默认 20 列；AE 未采集的列显式标记 missing，不伪造值。 */
 export type ClickColumnKey =
-  | "ts"
   | "clickId"
+  | "subId"
+  | "ts"
+  | "ip"
   | "campaignId"
-  | "offerId"
   | "flowId"
   | "landingId"
+  | "offerId"
   | "sourceId"
+  | "networkId"
   | "country"
-  | "device"
+  | "state"
+  | "city"
   | "os"
   | "browser"
+  | "connection"
+  | "device"
+  | "deviceModel"
   | "isBot"
   | "isUnique";
 
 export interface ClickColumn {
   key: ClickColumnKey;
   label: string;
+  /** true = 当前 AE schema 未采集，UI 显示 —（F7 补齐）。 */
+  missing?: boolean;
   value: (r: ClickRow) => string | number;
 }
 
+const DASH = "—";
+
 export const CLICK_COLUMNS: ClickColumn[] = [
-  { key: "ts", label: "时间", value: (r) => r.ts },
-  { key: "clickId", label: "Click ID", value: (r) => r.clickId },
-  { key: "campaignId", label: "Campaign", value: (r) => r.campaignId },
-  { key: "offerId", label: "Offer", value: (r) => r.offerId },
-  { key: "flowId", label: "Flow", value: (r) => r.flowId ?? "" },
-  { key: "landingId", label: "Landing", value: (r) => r.landingId ?? "" },
+  { key: "clickId", label: "Event id", value: (r) => r.clickId },
+  { key: "subId", label: "Subid", value: (r) => r.subId ?? "" },
+  { key: "ts", label: "Date and time", value: (r) => fmtDateTime(r.ts) },
+  { key: "ip", label: "IP", missing: true, value: () => DASH },
+  { key: "campaignId", label: "Camp. ID", value: (r) => r.campaignId },
+  { key: "flowId", label: "Flow ID", value: (r) => r.flowId ?? "" },
+  { key: "landingId", label: "Landing page", value: (r) => r.landingId ?? "" },
+  { key: "offerId", label: "Offer", value: (r) => r.offerId ?? "" },
   { key: "sourceId", label: "Source", value: (r) => r.sourceId ?? "" },
-  { key: "country", label: "国家", value: (r) => r.country ?? "" },
-  { key: "device", label: "设备", value: (r) => r.device ?? "" },
-  { key: "os", label: "OS", value: (r) => r.os ?? "" },
-  { key: "browser", label: "浏览器", value: (r) => r.browser ?? "" },
-  { key: "isBot", label: "Bot", value: (r) => (r.isBot ? "是" : "否") },
-  { key: "isUnique", label: "唯一", value: (r) => (r.isUnique ? "是" : "否") },
+  { key: "networkId", label: "Affiliate Network", missing: true, value: () => DASH },
+  { key: "country", label: "Country flag", value: (r) => r.country ?? "" },
+  { key: "state", label: "State/region", missing: true, value: () => DASH },
+  { key: "city", label: "City", missing: true, value: () => DASH },
+  { key: "os", label: "OS Logo", value: (r) => r.os ?? "" },
+  { key: "browser", label: "Browser", value: (r) => r.browser ?? "" },
+  { key: "connection", label: "Connection type", missing: true, value: () => DASH },
+  { key: "device", label: "Device type", value: (r) => r.device ?? "" },
+  { key: "deviceModel", label: "Device model", missing: true, value: () => DASH },
+  { key: "isBot", label: "Bot", value: (r) => (r.isBot ? "Yes" : "No") },
+  { key: "isUnique", label: "UC (campaign)", value: (r) => (r.isUnique ? "1" : "0") },
 ];
 
-export const ALL_COLUMN_KEYS = CLICK_COLUMNS.map((c) => c.key);
+export const DEFAULT_CLICK_COLUMNS: ClickColumnKey[] = CLICK_COLUMNS.map((c) => c.key);
+export const ALL_COLUMN_KEYS = DEFAULT_CLICK_COLUMNS;
 
-export const COLUMNS_STORAGE_KEY = "clicklog.columns.v1";
+export const COLUMNS_STORAGE_KEY = "clicklog.columns.v2";
 
 export function loadVisibleColumns(): ClickColumnKey[] {
   try {
     const raw = localStorage.getItem(COLUMNS_STORAGE_KEY);
-    if (!raw) return ALL_COLUMN_KEYS;
+    if (!raw) return DEFAULT_CLICK_COLUMNS;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return ALL_COLUMN_KEYS;
+    if (!Array.isArray(parsed)) return DEFAULT_CLICK_COLUMNS;
     const valid = parsed.filter((k): k is ClickColumnKey => ALL_COLUMN_KEYS.includes(k));
-    return valid.length > 0 ? valid : ALL_COLUMN_KEYS;
+    return valid.length > 0 ? valid : DEFAULT_CLICK_COLUMNS;
   } catch {
-    return ALL_COLUMN_KEYS;
+    return DEFAULT_CLICK_COLUMNS;
   }
 }
 

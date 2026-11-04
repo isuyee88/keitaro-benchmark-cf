@@ -1,6 +1,7 @@
 // routes/stats.ts —— G7 汇总读端点（只读）：AE 点击 + D1 转化/收入。
-// GET /api/stats/summary?since_iso= → {clicks, uniques, conversions, rejected, revenue, payout, conversionRate}
-// 口径：点击走 AE 采样加权（COUNT()/SUM(double1)）；转化/收入走 D1 conversions（只统计 approved）。
+// GET /api/stats/summary?since_iso= → {clicks, uniques, conversions, rejected, cost, revenue, payout, profit, roi, conversionRate}
+// 口径：点击/成本走 AE 采样加权（COUNT()/SUM(double1)/SUM(double2)）；转化/收入走 D1 conversions（只统计 approved）。
+// F4：profit = revenue - cost；roi = profit / cost（cost=0 时为 0，不除零）。
 import { Hono } from "hono";
 
 import type { Env } from "../types";
@@ -13,6 +14,7 @@ export const stats = new Hono<{ Bindings: Env }>();
 interface ClickRow {
   clicks: number | string;
   uniques: number | string;
+  cost?: number | string;
 }
 
 interface ConversionRow {
@@ -51,10 +53,12 @@ stats.get("/summary", async (c) => {
     const click = clickRows[0];
     const clicks = Number(click?.clicks) || 0;
     const uniques = Number(click?.uniques) || 0;
+    const cost = Number(click?.cost) || 0;
     const conversions = Number(conv?.conversions) || 0;
     const rejected = Number(conv?.rejected) || 0;
     const revenue = Number(conv?.revenue) || 0;
     const payout = Number(conv?.payout) || 0;
+    const profit = revenue - cost;
     const body = {
       ok: true,
       since,
@@ -62,8 +66,11 @@ stats.get("/summary", async (c) => {
       uniques,
       conversions,
       rejected,
+      cost,
       revenue,
       payout,
+      profit,
+      roi: cost > 0 ? Math.round((profit / cost) * 10000) / 10000 : 0,
       conversionRate: clicks > 0 ? Math.round((conversions / clicks) * 10000) / 10000 : 0,
     };
     if (kv) {

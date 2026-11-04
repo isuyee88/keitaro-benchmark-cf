@@ -1,0 +1,120 @@
+// report-metrics.test.ts —— F4 转化/收入合并：SQL 口径 + 派生指标 + 维度/桶对齐。
+import { describe, it, expect } from "vitest";
+
+import type { ReportRow } from "./report";
+import {
+  CONVERSION_DIM_COL,
+  conversionBucketQuery,
+  conversionDimensionQuery,
+  mergeBucketMetrics,
+  mergeDimensionMetrics,
+  withDerivedMetrics,
+} from "./report-metrics";
+
+const baseRow = (over: Partial<ReportRow>): ReportRow => ({
+  campaignId: "c1",
+  offerId: "o1",
+  flowId: null,
+  landingId: null,
+  sourceId: null,
+  subId: null,
+  country: null,
+  device: null,
+  os: null,
+  browser: null,
+  clicks: 0,
+  uniques: 0,
+  ...over,
+});
+
+describe("conversionDimensionQuery", () => {
+  it("只映射 D1 拥有的归因列；其他维度返回 null（不伪造数据）", () => {
+    expect(Object.keys(CONVERSION_DIM_COL).sort()).toEqual([
+      "campaignId",
+      "flowId",
+      "landingId",
+      "offerId",
+      "sourceId",
+    ]);
+    expect(conversionDimensionQuery("country", "2026-11-01T00:00:00Z")).toBeNull();
+    expect(conversionDimensionQuery("subId", "2026-11-01T00:00:00Z")).toBeNull();
+  });
+
+  it("approved 过滤 + since 下界 + 可选 until 上界（左闭右开）", () => {
+    const q = conversionDimensionQuery("offerId", "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z")!;
+    expect(q.sql).toContain("status = 'approved'");
+    expect(q.sql).toContain("created_at >= ?");
+    expect(q.sql).toContain("created_at < ?");
+    expect(q.sql).toContain("GROUP BY offer_id");
+    expect(q.params).toEqual(["2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z"]);
+  });
+
+  it("列名来自白名单，不含用户输入", () => {
+    for (const dim of Object.keys(CONVERSION_DIM_COL) as Array<keyof typeof CONVERSION_DIM_COL>) {
+      const q = conversionDimensionQuery(dim, "2026-11-01T00:00:00Z")!;
+      expect(q.sql).toContain(`GROUP BY ${CONVERSION_DIM_COL[dim]}`);
+    }
+  });
+});
+
+describe("conversionBucketQuery", () => {
+  it("hour/day/month 用 strftime 桶，weekday 归一到 1=Mon..7=Sun", () => {
+    expect(conversionBucketQuery("hour", "x").sql).toContain("strftime('%Y-%m-%d %H:00:00', created_at)");
+    expect(conversionBucketQuery("day", "x").sql).toContain("strftime('%Y-%m-%d 00:00:00', created_at)");
+    expect(conversionBucketQuery("month", "x").sql).toContain("strftime('%Y-%m-01 00:00:00', created_at)");
+    const wd = conversionBucketQuery("weekday", "x").sql;
+    expect(wd).toContain("WHEN '0' THEN 7");
+    expect(wd).toContain("ORDER BY bucket ASC");
+  });
+});
+
+describe("withDerivedMetrics / merge", () => {
+  it("profit = revenue - cost；cr/epc 按 clicks；roi 在 cost=0 时为 0", () => {
+    const out = withDerivedMetrics(
+      baseRow({ clicks: 200, cost: 10, conversions: 4, revenue: 30, payout: 8 })
+    );
+    expect(out.profit).toBe(20);
+    expect(out.cr).toBeCloseTo(0.02);
+    expect(out.epc).toBeCloseTo(0.15);
+    expect(out.roi).toBeCloseTo(2);
+    expect(withDerivedMetrics(baseRow({ clicks: 0, cost: 0 })).roi).toBe(0);
+    expect(withDerivedMetrics(baseRow({ clicks: 0 })).cr).toBe(0);
+  });
+
+  it("mergeDimensionMetrics 按维度值对齐；未命中补 0", () => {
+    const rows = [baseRow({ offerId: "o1", clicks: 10 }), baseRow({ offerId: "o2", clicks: 5 })];
+    const out = mergeDimensionMetrics(
+      rows,
+      [{ value: "o1", conversions: 2, revenue: 9, payout: 3 }],
+      "offerId"
+    );
+    expect(out[0].conversions).toBe(2);
+    expect(out[0].revenue).toBe(9);
+    expect(out[0].profit).toBe(9);
+    expect(out[0].cr).toBeCloseTo(0.2);
+    expect(out[1].conversions).toBe(0);
+    expect(out[1].profit).toBe(0);
+  });
+
+  it("mergeDimensionMetrics 用空的维度值匹配 ''（NULL 归并）", () => {
+    const rows = [baseRow({ sourceId: null, clicks: 2 })];
+    const out = mergeDimensionMetrics(rows, [{ value: "", conversions: 1, revenue: 4, payout: 1 }], "sourceId");
+    expect(out[0].conversions).toBe(1);
+    expect(out[0].epc).toBe(2);
+  });
+
+  it("mergeBucketMetrics 按 bucket 字符串对齐", () => {
+    const rows = [
+      baseRow({ bucket: "2026-11-01 00:00:00", clicks: 10, cost: 2 }),
+      baseRow({ bucket: "2026-11-01 01:00:00", clicks: 3 }),
+    ];
+    const out = mergeBucketMetrics(rows, [
+      { bucket: "2026-11-01 00:00:00", conversions: 1, revenue: 5, payout: 2 },
+    ]);
+    expect(out[0].revenue).toBe(5);
+    expect(out[0].profit).toBe(3);
+    expect(out[0].roi).toBeCloseTo(1.5);
+    expect(out[1].conversions).toBe(0);
+    expect(out[1].profit).toBe(0);
+  });
+});

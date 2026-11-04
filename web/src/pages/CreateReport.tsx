@@ -1,124 +1,348 @@
-import { useMemo } from "react";
-import { useSearchParams } from "react-router";
+import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
-import LazyDimensionChart from "../components/LazyDimensionChart";
-import DimensionTable from "../components/DimensionTable";
+import ColumnPicker from "../components/ColumnPicker";
+import Pagination from "../components/Pagination";
+import ReportGrid from "../components/ReportGrid";
+import { Icon } from "../components/icons";
+import { csvCell } from "../lib/csv";
 import {
-  DIM_LABEL,
   DIMS,
+  DIM_LABEL,
   RANGES,
-  fetchDimensionReport,
-  isDim,
+  fetchGroupedReport,
+  fmtInt,
+  fmtMoney,
+  fmtPct,
   rangeHours,
   sinceFromHours,
+  type Dim,
+  type GroupedRow,
+  type ReportFilters,
 } from "../lib/report";
 
-function toCsv(rows: Array<{ name: string; clicks: number; uniques: number }>): string {
-  const esc = (v: string | number) => {
-    const s = String(v);
-    return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-  };
-  return ["name,clicks,uniques", ...rows.map((r) => [esc(r.name), r.clicks, r.uniques].join(","))].join("\n");
+const METRICS = [
+  { key: "clicks", label: "Clicks", render: (r: GroupedRow) => fmtInt(r.clicks) },
+  { key: "uniques", label: "UC (campaign)", render: (r: GroupedRow) => fmtInt(r.uniques) },
+  { key: "conversions", label: "Conv.", render: (r: GroupedRow) => fmtInt(r.conversions) },
+  { key: "cost", label: "Cost", render: (r: GroupedRow) => fmtMoney(r.cost) },
+  { key: "revenue", label: "Revenue (confirmed)", render: (r: GroupedRow) => fmtMoney(r.revenue) },
+  { key: "profit", label: "Profit/Loss (confirmed)", render: (r: GroupedRow) => fmtMoney(r.profit) },
+  { key: "roi", label: "ROI (confirmed)", render: (r: GroupedRow) => fmtPct(r.roi) },
+  { key: "cr", label: "CR", render: (r: GroupedRow) => fmtPct(r.cr) },
+  { key: "epc", label: "EPC (all)", render: (r: GroupedRow) => fmtMoney(r.epc) },
+] as const;
+
+type MetricKey = (typeof METRICS)[number]["key"];
+
+const CHIPS: Array<{ dim?: Dim; label: string; disabled?: boolean }> = [
+  { dim: "sourceId", label: "Source" },
+  { dim: "flowId", label: "Flow" },
+  { dim: "country", label: "GEO" },
+  { label: "Connection", disabled: true },
+  { dim: "device", label: "Device" },
+  { label: "IP", disabled: true },
+  { dim: "subId", label: "Sub ID" },
+  { label: "Params", disabled: true },
+];
+
+/** 参考 Create report 默认可见度量：Clicks / UC / Conv. / ROI（其余由列设置打开）。 */
+const DEFAULT_VISIBLE: MetricKey[] = ["clicks", "uniques", "conversions", "roi"];
+
+interface Applied {
+  dims: Dim[];
+  range: string;
+  filters: ReportFilters;
+}
+
+function toCsv(
+  rows: GroupedRow[],
+  dims: Dim[],
+  metrics: Array<{ label: string; render: (r: GroupedRow) => string }>
+): string {
+  const head = [...dims.map((d) => DIM_LABEL[d]), ...metrics.map((m) => m.label)].map(csvCell).join(",");
+  const body = rows.map((r) =>
+    [...dims.map((_, i) => r.values[i] ?? ""), ...metrics.map((m) => String(m.render(r)))]
+      .map(csvCell)
+      .join(",")
+  );
+  return [head, ...body].join("\n");
 }
 
 export default function CreateReport() {
-  const [params, setParams] = useSearchParams();
-  const dim = isDim(params.get("dim")) ? (params.get("dim") as (typeof DIMS)[number]) : "offerId";
-  const range = params.get("range") ?? "24h";
-  const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
+  const [groups, setGroups] = useState<Array<Dim | "">>(["", "", "", "", ""]);
+  const [filters, setFilters] = useState<ReportFilters>({});
+  const [range, setRange] = useState("");
+  const [openChip, setOpenChip] = useState<Dim | null>(null);
+  const [chipDraft, setChipDraft] = useState("");
+  const [applied, setApplied] = useState<Applied | null>(null);
+  const [pageSize, setPageSize] = useState(25);
+  const [page, setPage] = useState(0);
+  const [visible, setVisible] = useState<MetricKey[]>(DEFAULT_VISIBLE);
 
-  const { data = [], error, isLoading } = useQuery({
-    queryKey: ["report", dim, since],
-    queryFn: () => fetchDimensionReport(dim, since),
+  const dims = useMemo(() => groups.filter((g): g is Dim => Boolean(g)), [groups]);
+
+  const query = useQuery({
+    queryKey: ["create-report", applied],
+    queryFn: () =>
+      fetchGroupedReport(applied!.dims, sinceFromHours(rangeHours(applied!.range)), {
+        metrics: true,
+        filters: applied!.filters,
+      }),
+    enabled: Boolean(applied && applied.dims.length > 0),
   });
 
-  const update = (key: "dim" | "range", value: string) => {
-    const next = new URLSearchParams(params);
-    next.set(key, value);
-    setParams(next, { replace: true });
+  const rows = query.data ?? [];
+  const pageRows = rows.slice(page * pageSize, (page + 1) * pageSize);
+  const shown = METRICS.filter((m) => visible.includes(m.key));
+
+  const create = () => {
+    if (dims.length === 0) return;
+    setPage(0);
+    setApplied({ dims, range, filters: { ...filters } });
   };
 
-  const download = () => {
-    const blob = new Blob([toCsv(data)], { type: "text/csv;charset=utf-8" });
+  const toggleChip = (dim: Dim) => {
+    if (openChip === dim) {
+      setOpenChip(null);
+      return;
+    }
+    setOpenChip(dim);
+    setChipDraft(filters[dim] ?? "");
+  };
+
+  const commitChip = () => {
+    if (!openChip) return;
+    const dim = openChip;
+    setFilters((cur) => {
+      const next = { ...cur };
+      if (chipDraft.trim()) next[dim] = chipDraft.trim();
+      else delete next[dim];
+      return next;
+    });
+    setOpenChip(null);
+  };
+
+  const exportCsv = () => {
+    const csv = toCsv(rows, applied?.dims ?? [], shown);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `report-${dim}-${range}.csv`;
+    a.download = `report-${(applied?.dims ?? []).join("-") || "none"}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   return (
-    <section className="space-y-6">
-      <header className="space-y-1">
-        <h1 className="page-title">Create report</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-300">
-          维度 × 时间窗聚合；筛选状态写入 URL，可分享/刷新保持。
-        </p>
-      </header>
-
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500 dark:text-slate-400">维度</span>
-          <select
-            aria-label="维度"
-            className="rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
-            value={dim}
-            onChange={(e) => update("dim", e.target.value)}
-          >
-            {DIMS.map((d) => (
-              <option key={d} value={d}>
-                {DIM_LABEL[d]}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500 dark:text-slate-400">时间范围</span>
-          <select
-            aria-label="时间范围"
-            className="rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
-            value={range}
-            onChange={(e) => update("range", e.target.value)}
-          >
-            {RANGES.map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
+    <section>
+      <header className="relative mb-[30px] h-[30.8px]">
+        <h1 className="page-title" style={{ marginBottom: 0 }}>
+          Report
+        </h1>
         <button
           type="button"
-          onClick={download}
-          disabled={data.length === 0}
-          className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+          className="tc-btn tc-btn-primary absolute right-0 top-[8px] w-[72.6px]"
+          onClick={create}
+          disabled={dims.length === 0}
+          title={dims.length === 0 ? "Select at least one grouping" : "Create report"}
         >
-          导出 CSV
+          Create
+        </button>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {CHIPS.map((chip) =>
+          chip.disabled || !chip.dim ? (
+            <button key={chip.label} type="button" className="tc-btn" disabled title={`${chip.label} 未采集（F7）`}>
+              {chip.label}
+            </button>
+          ) : (
+            <div key={chip.dim} className="relative">
+              <button
+                type="button"
+                className="tc-btn"
+                aria-expanded={openChip === chip.dim}
+                onClick={() => toggleChip(chip.dim!)}
+                style={filters[chip.dim] ? { background: "#F5F5F5", borderColor: "#BDBDBD" } : undefined}
+              >
+                {chip.label}
+                <span aria-hidden="true" className="text-[10px] text-[#6D7174]">
+                  ▾
+                </span>
+              </button>
+              {openChip === chip.dim && (
+                <div className="absolute left-0 top-10 z-30 w-64 rounded-md border border-[#E0E0E0] bg-white p-3 shadow-lg">
+                  <label className="block text-xs text-[#6D7174]" htmlFor={`chip-${chip.dim}`}>
+                    {chip.label}
+                  </label>
+                  <input
+                    id={`chip-${chip.dim}`}
+                    className="tc-input mt-1 w-full"
+                    value={chipDraft}
+                    autoFocus
+                    onChange={(e) => setChipDraft(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && commitChip()}
+                  />
+                  <div className="mt-2 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      className="tc-btn"
+                      onClick={() => {
+                        setChipDraft("");
+                        setFilters((cur) => {
+                          const next = { ...cur };
+                          delete next[chip.dim!];
+                          return next;
+                        });
+                        setOpenChip(null);
+                      }}
+                    >
+                      Clear
+                    </button>
+                    <button type="button" className="tc-btn tc-btn-primary" onClick={commitChip}>
+                      Apply
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        )}
+        <select
+          aria-label="Calendar"
+          className="tc-select"
+          value={range}
+          onChange={(e) => setRange(e.target.value)}
+        >
+          <option value="">Calendar</option>
+          {RANGES.map((r) => (
+            <option key={r.key} value={r.key}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="mt-4 flex items-center gap-5">
+        <Link to="/reports/clicks" className="tc-link inline-flex items-center gap-1">
+          <Icon name="external" width={14} height={14} /> Clicks log
+        </Link>
+        <Link to="/reports/conversions" className="tc-link inline-flex items-center gap-1">
+          <Icon name="external" width={14} height={14} /> Conversions log
+        </Link>
+        {Object.keys(filters).length > 0 && (
+          <span className="text-xs text-[#6D7174]">
+            Filters: {Object.entries(filters).map(([k, v]) => `${DIM_LABEL[k as Dim]}=${v}`).join(", ")}
+          </span>
+        )}
+      </div>
+
+      <div className="mt-[14px] flex items-center gap-2">
+        {groups.map((g, i) => {
+          const used = new Set(groups.filter((x): x is Dim => Boolean(x)));
+          return (
+            <div key={i} className="flex items-center gap-2">
+              {i > 0 && <span className="text-[#9E9E9E]">›</span>}
+              <select
+                aria-label={`Grouping ${i + 1}`}
+                className="tc-select w-[160px]"
+                value={g}
+                onChange={(e) => {
+                  const value = e.target.value as Dim | "";
+                  setGroups((cur) => cur.map((x, idx) => (idx === i ? value : x)));
+                  setPage(0);
+                }}
+              >
+                <option value="">Grouping</option>
+                {DIMS.filter((d) => d === g || !used.has(d)).map((d) => (
+                  <option key={d} value={d}>
+                    {DIM_LABEL[d]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          className="tc-btn"
+          disabled={Object.keys(filters).length === 0}
+          onClick={create}
+          title="Apply filters"
+        >
+          Filters
         </button>
       </div>
 
-      {isLoading && <p className="text-sm text-slate-500">正在加载报表…</p>}
-      {error && (
-        <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-          报表加载失败：{error.message}
-        </p>
-      )}
+      <div className="mt-[12px] flex items-center gap-1">
+        <ColumnPicker
+          columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
+          visible={visible}
+          onToggle={(key) =>
+            setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))
+          }
+          onReset={() => setVisible(DEFAULT_VISIBLE)}
+        />
+        <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports (F7)">
+          <Icon name="columns" width={18} height={18} className="mx-auto text-[#9E9E9E]" />
+        </button>
+        <button
+          type="button"
+          aria-label="刷新"
+          className="tc-btn tc-icon-btn"
+          onClick={create}
+          disabled={dims.length === 0}
+        >
+          <Icon name="refresh" width={18} height={18} className="mx-auto text-[#9E9E9E]" />
+        </button>
+      </div>
 
-      {!error && (
-        <>
-          <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="mb-3 text-sm font-semibold">
-              {DIM_LABEL[dim]} 分布（{data.length} 行）
-            </h2>
-            <LazyDimensionChart rows={data} />
-          </section>
-          <DimensionTable rows={data} dimensionLabel={DIM_LABEL[dim]} />
-        </>
-      )}
+      <div className="mt-[16px]">
+        {query.error && (
+          <p className="mb-2 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            Report failed: {(query.error as Error).message}
+          </p>
+        )}
+        <ReportGrid
+          rows={pageRows}
+          getKey={(r) => r.values.join("|")}
+          emptyText={applied ? (query.isLoading ? "Loading…" : "No data") : "Select grouping and press Create"}
+          testId="report-table"
+          handle
+          columns={[
+            ...(applied?.dims ?? []).map((d, i) => ({
+              key: `dim-${d}`,
+              label: DIM_LABEL[d],
+              render: (r: GroupedRow) => <span className="block max-w-[260px] truncate">{r.values[i] || "(unknown)"}</span>,
+            })),
+            ...shown.map((m) => ({
+              key: m.key,
+              label: m.label,
+              align: "right" as const,
+              render: m.render,
+            })),
+          ]}
+        />
+      </div>
+
+      <Pagination
+        pageSize={pageSize}
+        onPageSize={(n) => {
+          setPageSize(n);
+          setPage(0);
+        }}
+        from={rows.length === 0 ? 0 : page * pageSize + 1}
+        to={Math.min(rows.length, (page + 1) * pageSize)}
+        total={rows.length}
+        hasPrev={page > 0}
+        hasNext={(page + 1) * pageSize < rows.length}
+        onPrev={() => setPage((p) => Math.max(0, p - 1))}
+        onNext={() => setPage((p) => p + 1)}
+        onExport={exportCsv}
+        exportDisabled={rows.length === 0}
+      />
     </section>
   );
 }

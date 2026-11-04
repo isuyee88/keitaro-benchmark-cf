@@ -1,0 +1,267 @@
+// report-metrics.ts —— 维度/时间桶的转化与收入合并（F4）。
+// 点击与成本来自 AE；转化/收入/payout 只来自 D1 conversions（approved）。
+// 维度白名单只覆盖 D1 真实拥有的 5 个归因列；其余维度没有转化数据，不伪造 0 之外的映射。
+import type { Bucket, Dim, GroupedRow, ReportFilters, ReportRow } from "./report";
+
+/** 维度 → D1 conversions 列（只有有归因快照的维度可查）。 */
+export const CONVERSION_DIM_COL: Partial<Record<Dim, string>> = {
+  campaignId: "campaign_id",
+  offerId: "offer_id",
+  flowId: "flow_id",
+  landingId: "landing_id",
+  sourceId: "source_id",
+};
+
+export interface ConversionMetricRow {
+  value: string;
+  conversions: number;
+  revenue: number;
+  payout: number;
+}
+
+export interface ConversionBucketRow {
+  bucket: string;
+  conversions: number;
+  revenue: number;
+  payout: number;
+}
+
+export interface MetricQuery {
+  sql: string;
+  params: string[];
+}
+
+export function conversionDimensionQuery(
+  dim: Dim,
+  sinceISO: string,
+  untilISO?: string,
+  campaignId?: string
+): MetricQuery | null {
+  const col = CONVERSION_DIM_COL[dim];
+  if (!col) return null;
+  const where = ["created_at >= ?", "status = 'approved'"];
+  const params = [sinceISO];
+  if (untilISO) {
+    where.push("created_at < ?");
+    params.push(untilISO);
+  }
+  if (campaignId) {
+    where.push("campaign_id = ?");
+    params.push(campaignId);
+  }
+  return {
+    sql: `
+SELECT
+  COALESCE(${col}, '') AS dim_value,
+  COUNT(*)             AS conversions,
+  COALESCE(SUM(revenue), 0) AS revenue,
+  COALESCE(SUM(payout), 0)  AS payout
+FROM conversions
+WHERE ${where.join("\n  AND ")}
+GROUP BY ${col}`,
+    params,
+  };
+}
+
+const BUCKET_EXPR: Record<Bucket, string> = {
+  hour: "strftime('%Y-%m-%d %H:00:00', created_at)",
+  day: "strftime('%Y-%m-%d 00:00:00', created_at)",
+  month: "strftime('%Y-%m-01 00:00:00', created_at)",
+  // D1 %w：0=Sunday..6=Saturday；归一到 1=Monday..7=Sunday，与 AE toDayOfWeek 一致。
+  weekday: "CASE strftime('%w', created_at) WHEN '0' THEN 7 ELSE CAST(strftime('%w', created_at) AS INTEGER) END",
+};
+
+export function conversionBucketQuery(bucket: Bucket, sinceISO: string, untilISO?: string): MetricQuery {
+  const where = ["created_at >= ?", "status = 'approved'"];
+  const params = [sinceISO];
+  if (untilISO) {
+    where.push("created_at < ?");
+    params.push(untilISO);
+  }
+  return {
+    sql: `
+SELECT
+  ${BUCKET_EXPR[bucket]} AS bucket,
+  COUNT(*)             AS conversions,
+  COALESCE(SUM(revenue), 0) AS revenue,
+  COALESCE(SUM(payout), 0)  AS payout
+FROM conversions
+WHERE ${where.join("\n  AND ")}
+GROUP BY bucket
+ORDER BY bucket ASC`,
+    params,
+  };
+}
+
+export async function queryConversionDimension(
+  db: D1Database,
+  dim: Dim,
+  sinceISO: string,
+  untilISO?: string,
+  campaignId?: string
+): Promise<ConversionMetricRow[]> {
+  const q = conversionDimensionQuery(dim, sinceISO, untilISO, campaignId);
+  if (!q) return [];
+  const res = await db.prepare(q.sql).bind(...q.params).all<Record<string, unknown>>();
+  return (res?.results ?? []).map((r) => ({
+    value: r.dim_value == null ? "" : String(r.dim_value),
+    conversions: Number(r.conversions) || 0,
+    revenue: Number(r.revenue) || 0,
+    payout: Number(r.payout) || 0,
+  }));
+}
+
+export async function queryConversionBuckets(
+  db: D1Database,
+  bucket: Bucket,
+  sinceISO: string,
+  untilISO?: string
+): Promise<ConversionBucketRow[]> {
+  const q = conversionBucketQuery(bucket, sinceISO, untilISO);
+  const res = await db.prepare(q.sql).bind(...q.params).all<Record<string, unknown>>();
+  return (res?.results ?? []).map((r) => ({
+    bucket: r.bucket == null ? "" : String(r.bucket),
+    conversions: Number(r.conversions) || 0,
+    revenue: Number(r.revenue) || 0,
+    payout: Number(r.payout) || 0,
+  }));
+}
+
+/** 由点击/成本 + 转化/收入推导 Keitaro 口径的 7 指标（缺失值按 0）。 */
+export function withDerivedMetrics(row: ReportRow): ReportRow {
+  const clicks = row.clicks || 0;
+  const cost = row.cost || 0;
+  const conversions = row.conversions || 0;
+  const revenue = row.revenue || 0;
+  const profit = revenue - cost;
+  return {
+    ...row,
+    cost,
+    conversions,
+    revenue,
+    payout: row.payout || 0,
+    profit,
+    cr: clicks > 0 ? conversions / clicks : 0,
+    epc: clicks > 0 ? revenue / clicks : 0,
+    roi: cost > 0 ? profit / cost : 0,
+  };
+}
+
+export function mergeDimensionMetrics(
+  rows: ReportRow[],
+  metrics: ConversionMetricRow[],
+  dim: Dim
+): ReportRow[] {
+  const byValue = new Map(metrics.map((m) => [m.value, m]));
+  return rows.map((row) => {
+    const value = row[dim] == null ? "" : String(row[dim]);
+    const m = byValue.get(value);
+    return withDerivedMetrics({
+      ...row,
+      conversions: m?.conversions ?? 0,
+      revenue: m?.revenue ?? 0,
+      payout: m?.payout ?? 0,
+    });
+  });
+}
+
+export function mergeBucketMetrics(rows: ReportRow[], metrics: ConversionBucketRow[]): ReportRow[] {
+  const byBucket = new Map(metrics.map((m) => [m.bucket, m]));
+  return rows.map((row) => {
+    const m = byBucket.get(String(row.bucket ?? ""));
+    return withDerivedMetrics({
+      ...row,
+      conversions: m?.conversions ?? 0,
+      revenue: m?.revenue ?? 0,
+      payout: m?.payout ?? 0,
+    });
+  });
+}
+
+/** 多维度分组的 D1 转化查询；任一维度/过滤条件不在 D1 归因列内 → null（不伪造）。 */
+export function groupedConversionQuery(
+  dims: Dim[],
+  sinceISO: string,
+  filters?: ReportFilters
+): MetricQuery | null {
+  const cols = dims.map((d) => CONVERSION_DIM_COL[d]);
+  if (cols.some((c) => !c)) return null;
+  if (filters) {
+    for (const [dim, value] of Object.entries(filters)) {
+      if (value && !CONVERSION_DIM_COL[dim as Dim]) return null;
+    }
+  }
+  const where = ["created_at >= ?", "status = 'approved'"];
+  const params: string[] = [sinceISO];
+  if (filters) {
+    for (const [dim, value] of Object.entries(filters)) {
+      if (!value) continue;
+      const col = CONVERSION_DIM_COL[dim as Dim];
+      if (!col) continue;
+      where.push(`${col} = ?`);
+      params.push(value);
+    }
+  }
+  const select = cols.map((c, i) => `${c} AS d${i}`).join(",\n  ");
+  const groupBy = cols.join(", ");
+  return {
+    sql: `
+SELECT
+  ${select},
+  COUNT(*)                  AS conversions,
+  COALESCE(SUM(revenue), 0) AS revenue,
+  COALESCE(SUM(payout), 0)  AS payout
+FROM conversions
+WHERE ${where.join("\n  AND ")}
+GROUP BY ${groupBy}`,
+    params,
+  };
+}
+
+export interface GroupedConversionRow {
+  values: string[];
+  conversions: number;
+  revenue: number;
+  payout: number;
+}
+
+export async function queryGroupedConversions(
+  db: D1Database,
+  dims: Dim[],
+  sinceISO: string,
+  filters?: ReportFilters
+): Promise<GroupedConversionRow[] | null> {
+  const q = groupedConversionQuery(dims, sinceISO, filters);
+  if (!q) return null;
+  const res = await db.prepare(q.sql).bind(...q.params).all<Record<string, unknown>>();
+  return (res?.results ?? []).map((r) => ({
+    values: dims.map((_, i) => (r[`d${i}`] == null ? "" : String(r[`d${i}`]))),
+    conversions: Number(r.conversions) || 0,
+    revenue: Number(r.revenue) || 0,
+    payout: Number(r.payout) || 0,
+  }));
+}
+
+/** 合并多维度点击数/成本与 D1 approved 转化，并推导 CR/EPC/ROI。 */
+export function mergeGroupedMetrics(rows: GroupedRow[], metrics: GroupedConversionRow[]): GroupedRow[] {
+  const byKey = new Map(metrics.map((m) => [m.values.join("\u0001"), m]));
+  return rows.map((row) => {
+    const m = byKey.get(row.values.join("\u0001"));
+    const clicks = row.clicks || 0;
+    const cost = row.cost || 0;
+    const conversions = m?.conversions ?? 0;
+    const revenue = m?.revenue ?? 0;
+    const payout = m?.payout ?? 0;
+    const profit = revenue - cost;
+    return {
+      ...row,
+      conversions,
+      revenue,
+      payout,
+      profit,
+      cr: clicks > 0 ? conversions / clicks : 0,
+      epc: clicks > 0 ? revenue / clicks : 0,
+      roi: cost > 0 ? profit / cost : 0,
+    };
+  });
+}

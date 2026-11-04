@@ -46,3 +46,114 @@ textarea {
   outline: 2px solid #64b5f6;
   outline-offset: 2px;
 }
+
+/* —— M6.2 报表控件：统一 36.8px 高，与参考基线一致 —— */
+.tc-btn {
+  display: inline-flex;
+  height: 36.8px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--tc-border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--tc-text);
+  font-size: 14px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tc-btn:hover:not(:disabled) {
+  background: #f5f5f5;
+}
+.tc-btn:disabled {
+  color: #bdbdbd;
+  background: #f5f5f5;
+  cursor: not-allowed;
+}
+.tc-btn-primary {
+  border-color: var(--tc-primary);
+  background: var(--tc-primary);
+  color: #fff;
+}
+.tc-btn-primary:hover:not(:disabled) {
+  background: var(--tc-primary);
+  filter: brightness(0.96);
+}
+.tc-icon-btn {
+  width: 36.8px;
+  padding: 0;
+}
+.tc-input,
+.tc-select {
+  height: 36.8px;
+  border: 1px solid var(--tc-border);
+  border-radius: 6px;
+  background: #fff;
+  padding: 0 12px;
+  color: var(--tc-text);
+  font-size: 14px;
+}
+.tc-select {
+  padding-right: 30px;
+}
+.tc-seg {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--tc-border);
+  border-radius: 6px;
+}
+.tc-seg > button {
+  height: 34.8px;
+  padding: 0 16px;
+  border: 0;
+  border-right: 1px solid var(--tc-border);
+  background: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+.tc-seg > button:last-child {
+  border-right: 0;
+}
+.tc-seg > button[aria-pressed="true"] {
+  background: #e0e0e0;
+}
+.tc-link {
+  color: var(--tc-link);
+  font-size: 14px;
+}
+.tc-link:hover {
+  text-decoration: underline;
+}
+
+/* 表格：参考为浅灰表头 + 1px 分隔线，无外圆角卡片。 */
+.tc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.tc-table th {
+  height: 36.7px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--tc-border);
+  background: #fafafa;
+  color: #9e9e9e;
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+.tc-table td {
+  height: 36.7px;
+  padding: 0 12px;
+  border-bottom: 1px solid #f0f0f0;
+  white-space: nowrap;
+}
+.tc-table tbody tr:hover {
+  background: #fafafa;
+}
+.tc-panel {
+  border: 1px solid var(--tc-border);
+  background: #fff;
+}

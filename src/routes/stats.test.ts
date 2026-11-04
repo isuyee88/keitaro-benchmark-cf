@@ -11,9 +11,9 @@ function mockDb(row: unknown) {
 }
 
 describe("GET /api/stats/summary", () => {
-  it("合并 AE 点击与 D1 转化，计算 conversionRate", async () => {
+  it("合并 AE 点击与 D1 转化，计算 conversionRate 与 cost/profit/roi", async () => {
     const db = mockDb({ total: 6, conversions: 5, rejected: 1, revenue: 12.5, payout: 3 });
-    const query = vi.fn().mockResolvedValue({ data: [{ clicks: "100", uniques: "50" }] });
+    const query = vi.fn().mockResolvedValue({ data: [{ clicks: "100", uniques: "50", cost: "5" }] });
     const env = { ANALYTICS_SQL: { query }, DB: db };
 
     const r = await app.request("/api/stats/summary?since_iso=2026-11-01T00:00:00Z", {}, env);
@@ -28,8 +28,11 @@ describe("GET /api/stats/summary", () => {
       uniques: 50,
       conversions: 5,
       rejected: 1,
+      cost: 5,
       revenue: 12.5,
       payout: 3,
+      profit: 7.5,
+      roi: 1.5,
       conversionRate: 0.05,
     });
 
@@ -38,15 +41,23 @@ describe("GET /api/stats/summary", () => {
     expect(db.bind).toHaveBeenCalledWith("2026-11-01T00:00:00Z");
   });
 
-  it("无点击时 conversionRate=0（不除零）", async () => {
+  it("无点击时 conversionRate=0、roi=0（不除零）", async () => {
     const db = mockDb({ conversions: 0, rejected: 0, revenue: 0, payout: 0 });
     const query = vi.fn().mockResolvedValue({ data: [] });
     const env = { ANALYTICS_SQL: { query }, DB: db };
     const r = await app.request("/api/stats/summary", {}, env);
     expect(r.status).toBe(200);
-    const body = (await r.json()) as { clicks: number; conversionRate: number; since: string };
+    const body = (await r.json()) as {
+      clicks: number;
+      conversionRate: number;
+      roi: number;
+      profit: number;
+      since: string;
+    };
     expect(body.clicks).toBe(0);
     expect(body.conversionRate).toBe(0);
+    expect(body.roi).toBe(0);
+    expect(body.profit).toBe(0);
     // 缺省 since_iso → 近 24h（ISO 字符串）
     expect(body.since).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });

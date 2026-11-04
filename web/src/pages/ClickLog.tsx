@@ -1,13 +1,20 @@
 import { useMemo, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
+import ColumnPicker from "../components/ColumnPicker";
+import DragHandle from "../components/DragHandle";
+import Modal from "../components/Modal";
+import Pagination from "../components/Pagination";
+import { Icon } from "../components/icons";
 import {
   ALL_COLUMN_KEYS,
   CLICK_COLUMNS,
+  DEFAULT_CLICK_COLUMNS,
   clicksToCsv,
   fetchClicks,
   loadVisibleColumns,
   saveVisibleColumns,
+  type ClickColumn,
   type ClickColumnKey,
   type ClickCursor,
   type ClickRow,
@@ -15,45 +22,44 @@ import {
 import { RANGES, rangeHours, sinceFromHours } from "../lib/report";
 
 interface Filters {
+  range: string;
   campaignId: string;
   offerId: string;
   country: string;
+  subId: string;
 }
 
-const EMPTY_FILTERS: Filters = { campaignId: "", offerId: "", country: "" };
-const DEFAULT_LIMIT = 50;
+const EMPTY_FILTERS: Filters = { range: "24h", campaignId: "", offerId: "", country: "", subId: "" };
 
 export default function ClickLog() {
-  const [range, setRange] = useState("24h");
-  const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState<ClickColumnKey[]>(() => loadVisibleColumns());
   const [sort, setSort] = useState<{ key: ClickColumnKey; dir: "asc" | "desc" } | null>(null);
+  const [pageSize, setPageSize] = useState(25);
+  const [page, setPage] = useState(0);
+  const [cursors, setCursors] = useState<Array<ClickCursor | undefined>>([undefined]);
 
-  const query = useInfiniteQuery({
-    queryKey: ["clicks", since, filters],
-    queryFn: ({ pageParam }) =>
+  const since = useMemo(() => sinceFromHours(rangeHours(filters.range)), [filters.range]);
+  const cursor = cursors[page];
+
+  const query = useQuery({
+    queryKey: ["clicks", since, filters, pageSize, cursor, page],
+    queryFn: () =>
       fetchClicks({
         sinceIso: since,
-        cursor: pageParam,
+        cursor,
         campaignId: filters.campaignId || undefined,
         offerId: filters.offerId || undefined,
         country: filters.country || undefined,
-        limit: DEFAULT_LIMIT,
+        subId: filters.subId || undefined,
+        limit: pageSize,
       }),
-    initialPageParam: undefined as ClickCursor | undefined,
-    getNextPageParam: (last) =>
-      last.nextBefore ? { before: last.nextBefore, beforeId: last.nextBeforeId ?? undefined } : undefined,
+    retry: false,
   });
 
-  // 游标分页按 clickId 去重：并发写入导致的 timestamp 并列也不会重复展示。
-  const rows = useMemo(() => {
-    const map = new Map<string, ClickRow>();
-    for (const page of query.data?.pages ?? []) for (const r of page.rows) map.set(r.clickId, r);
-    return [...map.values()];
-  }, [query.data]);
-
+  const rows = query.data?.rows ?? [];
   const visibleColumns = useMemo(
     () => CLICK_COLUMNS.filter((c) => visible.includes(c.key)),
     [visible]
@@ -74,7 +80,6 @@ export default function ClickLog() {
 
   const toggleColumn = (key: ClickColumnKey) => {
     const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
-    // 保持表头顺序稳定；至少留一列，避免空表
     const ordered = ALL_COLUMN_KEYS.filter((k) => next.includes(k));
     const finalCols: ClickColumnKey[] = ordered.length > 0 ? ordered : ["ts"];
     setVisible(finalCols);
@@ -91,149 +96,182 @@ export default function ClickLog() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `clicks-${range}.csv`;
+    a.download = `clicks-log-${filters.range}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const applyFilters = () => setFilters({ ...draft });
-  const resetFilters = () => {
-    setDraft(EMPTY_FILTERS);
-    setFilters(EMPTY_FILTERS);
+  const applyFilters = () => {
+    setFilters({ ...draft });
+    setPage(0);
+    setCursors([undefined]);
+    setFiltersOpen(false);
+  };
+  const resetFilters = () => setDraft(EMPTY_FILTERS);
+
+  const next = () => {
+    const d = query.data;
+    if (!d?.nextBefore) return;
+    const nextCursor = { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
+    setCursors((cur) => {
+      const copy = [...cur];
+      copy[page + 1] = nextCursor;
+      return copy;
+    });
+    setPage((p) => p + 1);
   };
 
   return (
-    <section className="space-y-6">
-      <header className="space-y-1">
-        <h1 className="page-title">Click log</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-300">
-          点击明细（AE 白名单字段，游标分页）。当前为公开只读端点，JWT 鉴权在 FE4 同批挂载。
-        </p>
-      </header>
+    <section>
+      <h1 className="page-title">Clicks log</h1>
 
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500 dark:text-slate-400">时间范围</span>
-          <select
-            aria-label="时间范围"
-            className="rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
-            value={range}
-            onChange={(e) => setRange(e.target.value)}
+      <div className="mt-[24px] flex items-center">
+        <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
+          Filters
+        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="刷新"
+            className="tc-btn tc-icon-btn"
+            onClick={() => void query.refetch()}
           >
-            {RANGES.map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {(
-          [
-            ["campaignId", "Campaign 筛选"],
-            ["offerId", "Offer 筛选"],
-            ["country", "国家 筛选"],
-          ] as const
-        ).map(([key, label]) => (
-          <label key={key} className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500 dark:text-slate-400">{label}</span>
-            <input
-              aria-label={label}
-              className="w-36 rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
-              value={draft[key]}
-              onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-            />
-          </label>
-        ))}
-        <button
-          type="button"
-          onClick={applyFilters}
-          className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900"
-        >
-          应用筛选
-        </button>
-        <button
-          type="button"
-          onClick={resetFilters}
-          className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-        >
-          重置
-        </button>
-        <button
-          type="button"
-          onClick={exportCsv}
-          disabled={sortedRows.length === 0}
-          className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
-        >
-          导出 CSV
-        </button>
+            <Icon name="refresh" width={18} height={18} className="text-[#9E9E9E]" />
+          </button>
+          <ColumnPicker
+            columns={CLICK_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
+            visible={visible}
+            onToggle={toggleColumn}
+            onReset={() => {
+              setVisible(DEFAULT_CLICK_COLUMNS);
+              saveVisibleColumns(DEFAULT_CLICK_COLUMNS);
+            }}
+          />
+        </div>
       </div>
 
-      <details className="rounded-lg border border-slate-200 bg-white p-3 text-sm dark:border-slate-800 dark:bg-slate-900">
-        <summary className="cursor-pointer font-medium">显示列（{visible.length}/{CLICK_COLUMNS.length}）</summary>
-        <div className="mt-2 flex flex-wrap gap-3">
-          {CLICK_COLUMNS.map((c) => (
-            <label key={c.key} className="flex items-center gap-1.5">
-              <input type="checkbox" checked={visible.includes(c.key)} onChange={() => toggleColumn(c.key)} />
-              {c.label}
-            </label>
-          ))}
-        </div>
-      </details>
-
-      {query.isLoading && <p className="text-sm text-slate-500">正在加载点击明细…</p>}
       {query.error && (
-        <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-          点击明细加载失败：{(query.error as Error).message}
+        <p className="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          Clicks failed: {(query.error as Error).message}
         </p>
       )}
 
-      {!query.error && (
-        <section className="space-y-3">
-          <p className="text-xs text-slate-500 dark:text-slate-400">已加载 {sortedRows.length} 条</p>
-          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-            <table data-testid="click-table" className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
-              <thead className="bg-slate-50 dark:bg-slate-900">
-                <tr>
-                  {visibleColumns.map((c) => (
-                    <th key={c.key} scope="col" className="whitespace-nowrap px-3 py-2 text-left font-medium">
-                      <button
-                        type="button"
-                        aria-label={`按 ${c.label} 排序`}
-                        className="hover:underline"
-                        onClick={() => toggleSort(c.key)}
-                      >
-                        {c.label}
-                        {sort?.key === c.key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedRows.map((r) => (
-                  <tr key={r.clickId} className="hover:bg-slate-50 dark:hover:bg-slate-900/60">
-                    {visibleColumns.map((c) => (
-                      <td key={c.key} className="whitespace-nowrap px-3 py-2 font-mono text-xs">
-                        {c.value(r)}
-                      </td>
-                    ))}
-                  </tr>
+      <div className="mt-[11px] overflow-x-auto" data-testid="click-table">
+        <table className="tc-table">
+          <thead>
+            <tr>
+              {visibleColumns.map((c) => (
+                <th key={c.key}>
+                  <button
+                    type="button"
+                    aria-label={`按 ${c.label} 排序`}
+                    className="inline-flex items-center gap-1"
+                    onClick={() => toggleSort(c.key)}
+                  >
+                    {c.label}
+                    {sort?.key === c.key ? (
+                      <span className="text-[9px] text-[#6D7174]" aria-hidden="true">
+                        {sort.dir === "asc" ? "▲" : "▼"}
+                      </span>
+                    ) : (
+                      <DragHandle />
+                    )}
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sortedRows.map((r) => (
+              <tr key={r.clickId}>
+                {visibleColumns.map((c) => (
+                  <td key={c.key} className={c.missing ? "text-[#BDBDBD]" : ""}>
+                    {c.missing ? <span title="Not captured yet (F7)">—</span> : String(c.value(r))}
+                  </td>
                 ))}
-              </tbody>
-            </table>
-            {sortedRows.length === 0 && !query.isLoading && (
-              <p className="p-6 text-center text-sm text-slate-400">当前筛选无点击记录</p>
+              </tr>
+            ))}
+            {sortedRows.length === 0 && (
+              <tr>
+                <td colSpan={visibleColumns.length} className="h-[480px] text-center align-middle text-[#9E9E9E]">
+                  {query.isLoading || query.isFetching ? "Loading…" : "No clicks"}
+                </td>
+              </tr>
             )}
+          </tbody>
+        </table>
+      </div>
+
+      <Pagination
+        pageSize={pageSize}
+        onPageSize={(n) => {
+          setPageSize(n);
+          setPage(0);
+          setCursors([undefined]);
+        }}
+        from={rows.length === 0 ? 0 : page * pageSize + 1}
+        to={page * pageSize + rows.length}
+        hasPrev={page > 0}
+        hasNext={Boolean(query.data?.nextBefore)}
+        onPrev={() => setPage((p) => Math.max(0, p - 1))}
+        onNext={next}
+        onExport={exportCsv}
+        exportDisabled={sortedRows.length === 0}
+      />
+
+      {filtersOpen && (
+        <Modal title="Filters" onClose={() => setFiltersOpen(false)}>
+          <div className="grid grid-cols-2 gap-4">
+            {(
+              [
+                ["range", "Date range"],
+                ["campaignId", "Campaign ID"],
+                ["offerId", "Offer ID"],
+                ["country", "Country"],
+                ["subId", "Sub ID"],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="block text-sm">
+                <span className="text-[#6D7174]">{label}</span>
+                {key === "range" ? (
+                  <select
+                    aria-label={label}
+                    className="tc-select mt-1 w-full"
+                    value={draft.range}
+                    onChange={(e) => setDraft((d) => ({ ...d, range: e.target.value }))}
+                  >
+                    {RANGES.map((r) => (
+                      <option key={r.key} value={r.key}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    aria-label={label}
+                    className="tc-input mt-1 w-full"
+                    value={draft[key]}
+                    onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
+                  />
+                )}
+              </label>
+            ))}
           </div>
-          <button
-            type="button"
-            onClick={() => query.fetchNextPage()}
-            disabled={!query.hasNextPage || query.isFetchingNextPage}
-            className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
-          >
-            {query.isFetchingNextPage ? "加载中…" : query.hasNextPage ? "加载更多" : "没有更多"}
-          </button>
-        </section>
+          <p className="mt-3 text-xs text-[#6D7174]">
+            IP / State / City / Connection / Device model 未采集，列设置中显示 —（F7）。
+          </p>
+          <div className="mt-6 flex justify-end gap-2">
+            <button type="button" className="tc-btn" onClick={resetFilters}>
+              Reset filters
+            </button>
+            <button type="button" className="tc-btn" onClick={() => setFiltersOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" className="tc-btn tc-btn-primary" onClick={applyFilters}>
+              Apply
+            </button>
+          </div>
+        </Modal>
       )}
     </section>
   );

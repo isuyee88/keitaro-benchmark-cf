@@ -34,6 +34,7 @@ export interface ClickDetailOptions {
   campaignId?: string;
   offerId?: string;
   country?: string;
+  subId?: string;
   limit: number; // 已校验 1..200
 }
 
@@ -59,6 +60,10 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
   if (o.country) {
     where.push("blob6 = $country");
     params.country = o.country;
+  }
+  if (o.subId) {
+    where.push("blob13 = $subId");
+    params.subId = o.subId;
   }
   const sql = `
 SELECT

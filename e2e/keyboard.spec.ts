@@ -8,11 +8,30 @@ test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) 
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
   );
+  await page.route("**/api/admin/clicks**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
+    })
+  );
   await page.route("**/api/stats/summary**", (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+      body: JSON.stringify({
+        ok: true,
+        clicks: 0,
+        uniques: 0,
+        conversions: 0,
+        rejected: 0,
+        cost: 0,
+        revenue: 0,
+        payout: 0,
+        profit: 0,
+        roi: 0,
+        conversionRate: 0,
+      }),
     })
   );
 

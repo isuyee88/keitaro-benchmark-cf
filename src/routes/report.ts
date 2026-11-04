@@ -7,16 +7,41 @@ import type { Env } from "../types";
 import { CACHE_TTL, publicCache } from "../lib/cache";
 import { isValidSince, sinceFromQuery, startOfReportDay } from "../lib/time";
 import { dimensionRange } from "../lib/stats-range";
-import { campaignReportQuery, dimensionReportQuery, dimensionRangeQuery, timeSeriesReportQuery, queryReport, mapRows, type ReportRow, type Dim, type Bucket, DIMS, BUCKETS } from "../lib/report";
+import {
+  campaignReportQuery,
+  dimensionReportQuery,
+  dimensionRangeQuery,
+  groupedDimensionQuery,
+  timeSeriesReportQuery,
+  queryReport,
+  mapRows,
+  mapGroupRows,
+  type GroupedRow,
+  type ReportFilters,
+  type ReportRow,
+  type Dim,
+  type Bucket,
+  DIMS,
+  BUCKETS,
+} from "../lib/report";
+import {
+  mergeBucketMetrics,
+  mergeDimensionMetrics,
+  mergeGroupedMetrics,
+  queryConversionBuckets,
+  queryConversionDimension,
+  queryGroupedConversions,
+} from "../lib/report-metrics";
 
 export const report = new Hono<{ Bindings: Env }>();
 
 const MAX_CAMPAIGN_ID = 128;
 
 // M3.5：把一次聚合结果缓存进 ae-stats-cache。键含 dim+bucket+since（不同时间窗/桶各自缓存）。
+// F4：metrics=1 的富化结果单独缓存，避免与旧的精简 rows 互撞。
 // 读密集、容忍陈旧款（90-PLAN §4.1 红线：不缓存点击 302/postback/鉴权——聚合缓存不在其列）。
-function statsCacheKey(dim: string, since: string, bucket?: string): string {
-  return `stats:dim:${dim}:${bucket ?? "raw"}:${since}`;
+function statsCacheKey(dim: string, since: string, bucket?: string, metrics = false): string {
+  return `stats:dim:${dim}:${bucket ?? "raw"}:${since}${metrics ? ":m1" : ""}`;
 }
 
 // 分层缓存 L3：KV 命中直接回（容忍陈旧 ≤ttl），miss 回源后回填；KV 故障不阻报表。
@@ -50,9 +75,10 @@ async function cachedDimension(
   dim: string,
   since: string,
   compute: () => Promise<ReportRow[]>,
-  bucket?: string
+  bucket?: string,
+  metrics = false
 ): Promise<ReportRow[]> {
-  return cachedRows(kv, statsCacheKey(dim, since, bucket), CACHE_TTL.reportKv, compute);
+  return cachedRows(kv, statsCacheKey(dim, since, bucket, metrics), CACHE_TTL.reportKv, compute);
 }
 
 report.get("/", async (c) => {
@@ -86,25 +112,37 @@ report.get("/over", async (c) => {
   const rawSince = c.req.query("since_iso");
   if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
   const since = sinceFromQuery(rawSince);
+  const metrics = c.req.query("metrics") === "1";
 
-  // G7b 时间序列模式：?bucket=hour|day，返回全局时间桶序列（dim 不参与分组，可省略）。
+  // G7b 时间序列模式：?bucket=hour|day|month|weekday，返回全局时间桶序列（dim 不参与分组，可省略）。
+  // F4：metrics=1 时并行读 D1 conversions（approved），按桶合并 revenue/conversions。
   if (bucket) {
     try {
       const rows = await cachedDimension(
         c.env.AE_STATS_CACHE,
         "__timeseries__",
         since,
-        () => queryReport<ReportRow>(c.env.ANALYTICS_SQL, timeSeriesReportQuery(since, bucket)),
-        bucket
+        async () => {
+          const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, timeSeriesReportQuery(since, bucket));
+          if (!metrics || !c.env.DB) return ae;
+          const conv = await queryConversionBuckets(c.env.DB, bucket, since);
+          return mergeBucketMetrics(ae, conv);
+        },
+        bucket,
+        metrics
       );
       publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
-      return c.json({ ok: true, bucket, since, rows: mapRows(rows) });
+      return c.json({ ok: true, bucket, since, metrics, rows: mapRows(rows) });
     } catch (e: any) {
       return c.json({ ok: false, error: e?.message || "query failed" }, 502);
     }
   }
   const dim = c.req.query("dim") as Dim | undefined;
   if (!dim || !DIMS.includes(dim)) return c.json({ ok: false, error: `need ?dim= one of ${DIMS.join(",")}` }, 400);
+  const campaignId = c.req.query("campaign_id") || undefined;
+  if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
+    return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);
+  }
   // 可选 until_iso：给「同一窗口 AE vs D1」对账用（只查 AE，不切换数据源）。
   const rawUntil = c.req.query("until_iso");
   if (!isValidSince(rawUntil)) return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
@@ -115,23 +153,95 @@ report.get("/over", async (c) => {
     try {
       const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        `stats:dim:${dim}:range:${since}:${rawUntil}`,
+        `stats:dim:${dim}:range:${since}:${rawUntil}${metrics ? ":m1" : ""}`,
         CACHE_TTL.reportKv,
-        () => queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionRangeQuery(dim, since, rawUntil))
+        async () => {
+          const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionRangeQuery(dim, since, rawUntil));
+          if (!metrics || !c.env.DB) return ae;
+          const conv = await queryConversionDimension(c.env.DB, dim, since, rawUntil);
+          return mergeDimensionMetrics(ae, conv, dim);
+        }
       );
       publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
-      return c.json({ ok: true, dim, since, until: rawUntil, rows: mapRows(rows) });
+      return c.json({ ok: true, dim, since, until: rawUntil, metrics, rows: mapRows(rows) });
     } catch (e: any) {
       return c.json({ ok: false, error: e?.message || "query failed" }, 502);
     }
   }
   // 报表维度聚合：ae-stats-cache 缓存（命中回陈旧，miss 合并刷新一次）。ANALYTICS_SQL 或 KV 异常→502。
   try {
-    const rows = await cachedDimension(c.env.AE_STATS_CACHE, dim, since, () =>
-      queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionReportQuery(dim, since))
+    const rows = await cachedDimension(
+      c.env.AE_STATS_CACHE,
+      campaignId ? `${dim}@${campaignId}` : dim,
+      since,
+      async () => {
+        const ae = await queryReport<ReportRow>(
+          c.env.ANALYTICS_SQL,
+          dimensionReportQuery(dim, since, campaignId)
+        );
+        if (!metrics || !c.env.DB) return ae;
+        const conv = await queryConversionDimension(c.env.DB, dim, since, undefined, campaignId);
+        return mergeDimensionMetrics(ae, conv, dim);
+      },
+      undefined,
+      metrics
     );
     publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
-    return c.json({ ok: true, dim, since, rows: mapRows(rows) });
+    return c.json({ ok: true, dim, since, metrics, rows: mapRows(rows) });
+  } catch (e: any) {
+    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  }
+});
+
+/** 解析 filter_<dim>=value（只接受 DIMS 白名单，长度 ≤128）。 */
+function parseFilters(c: { req: { query: (k: string) => string | undefined } }): ReportFilters | null {
+  const out: ReportFilters = {};
+  for (const dim of DIMS) {
+    const v = c.req.query(`filter_${dim}`);
+    if (!v) continue;
+    if (v.length > 128) return null;
+    out[dim] = v;
+  }
+  return out;
+}
+
+// Create report：多维度分组 + 可选过滤 + F4 指标。
+// GET /api/report/group?dims=offerId,campaignId&since_iso=&metrics=1&filter_country=US
+report.get("/group", async (c) => {
+  const rawDims = c.req.query("dims");
+  const dims = [...new Set((rawDims ?? "").split(",").map((s) => s.trim()).filter(Boolean))];
+  if (dims.length === 0 || dims.length > 5) {
+    return c.json({ ok: false, error: "need ?dims= 1..5 comma-separated dimensions" }, 400);
+  }
+  if (dims.some((d) => !DIMS.includes(d as Dim))) {
+    return c.json({ ok: false, error: `bad ?dims=, one of ${DIMS.join(",")}` }, 400);
+  }
+  const rawSince = c.req.query("since_iso");
+  if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
+  const since = sinceFromQuery(rawSince);
+  const metrics = c.req.query("metrics") === "1";
+  const filters = parseFilters(c);
+  if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
+
+  const sortedFilters = Object.entries(filters)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("&");
+  const key = `stats:group:${dims.join(",")}:${since}:${metrics ? "m1" : "raw"}:${sortedFilters}`;
+
+  try {
+    const rows = await cachedRows<GroupedRow>(c.env.AE_STATS_CACHE, key, CACHE_TTL.reportKv, async () => {
+      const ae = await queryReport<Record<string, unknown>>(
+        c.env.ANALYTICS_SQL,
+        groupedDimensionQuery(dims as Dim[], since, filters)
+      );
+      const base = mapGroupRows(ae, dims as Dim[]);
+      if (!metrics || !c.env.DB) return base;
+      const conv = await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters);
+      return conv ? mergeGroupedMetrics(base, conv) : base;
+    });
+    publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
+    return c.json({ ok: true, dims, since, metrics, filters, rows });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
   }

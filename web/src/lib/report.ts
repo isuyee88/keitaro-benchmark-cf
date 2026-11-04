@@ -7,6 +7,7 @@ export type Dim =
   | "flowId"
   | "landingId"
   | "sourceId"
+  | "subId"
   | "country"
   | "device"
   | "os"
@@ -18,6 +19,7 @@ export const DIMS: Dim[] = [
   "flowId",
   "landingId",
   "sourceId",
+  "subId",
   "country",
   "device",
   "os",
@@ -28,78 +30,184 @@ export const DIM_LABEL: Record<Dim, string> = {
   campaignId: "Campaign",
   offerId: "Offer",
   flowId: "Flow",
-  landingId: "Landing",
+  landingId: "Landing page",
   sourceId: "Source",
-  country: "Country",
+  subId: "Sub ID",
+  country: "GEO",
   device: "Device",
   os: "OS",
   browser: "Browser",
 };
 
-export interface DimensionRow {
+/** 单维度报表行：点击/成本来自 AE，转化/收入来自 D1 approved（metrics=1）。 */
+export interface ReportRow {
   name: string;
   clicks: number;
   uniques: number;
+  cost: number;
+  conversions: number;
+  revenue: number;
+  payout: number;
+  profit: number;
+  cr: number;
+  epc: number;
+  roi: number;
 }
 
-/** G7b：时间桶。后端用 toStartOfInterval 分组，白名单 hour|day。 */
-export type Bucket = "hour" | "day";
+/** 旧图表组件的最小行契约（保留以复用柱状图/表格）。 */
+export type DimensionRow = Pick<ReportRow, "name" | "clicks" | "uniques">;
+
+/** G7b/F4：时间桶。后端白名单 hour|day|month|weekday。 */
+export type Bucket = "hour" | "day" | "month" | "weekday";
 
 export const BUCKETS: Array<{ key: Bucket; label: string }> = [
-  { key: "hour", label: "按小时" },
-  { key: "day", label: "按天" },
+  { key: "hour", label: "Hours" },
+  { key: "day", label: "Days" },
+  { key: "month", label: "Months" },
+  { key: "weekday", label: "Weekdays" },
 ];
 
 export function isBucket(v: string | null | undefined): v is Bucket {
-  return v === "hour" || v === "day";
+  return v === "hour" || v === "day" || v === "month" || v === "weekday";
 }
 
-export interface TimeSeriesPoint {
+export interface ReportQueryOptions {
+  /** 只统计某 campaign（AE index1 过滤）。 */
+  campaignId?: string;
+  /** 合并 D1 approved 转化/收入（F4）。 */
+  metrics?: boolean;
+}
+
+export interface TimeSeriesPoint extends ReportRow {
   bucket: string;
-  clicks: number;
-  uniques: number;
 }
 
-interface RawDimensionReport {
+interface RawReport {
   ok: true;
   dim?: Dim;
   since: string;
   bucket?: Bucket | null;
+  metrics?: boolean;
   rows: Array<Record<string, unknown>>;
 }
 
-/** 调用 /api/report/over 并把「维度值 + clicks/uniques」归一成图表行。 */
-export async function fetchDimensionReport(dim: Dim, sinceIso: string): Promise<DimensionRow[]> {
-  const qs = new URLSearchParams({ dim, since_iso: sinceIso });
-  const data = await apiFetch<RawDimensionReport>(`/api/report/over?${qs.toString()}`);
-  return (data.rows ?? []).map((r) => ({
-    name: String(r[dim] ?? "(unknown)"),
-    clicks: Number(r.clicks) || 0,
-    uniques: Number(r.uniques) || 0,
-  }));
+function num(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** 把后端 rows 归一成带完整指标的 ReportRow（缺失指标按 0，不在前端猜口径）。 */
+export function normalizeReportRow(r: Record<string, unknown>, dim: Dim): ReportRow {
+  return {
+    name: r[dim] == null || r[dim] === "" ? "(unknown)" : String(r[dim]),
+    clicks: num(r.clicks),
+    uniques: num(r.uniques),
+    cost: num(r.cost),
+    conversions: num(r.conversions),
+    revenue: num(r.revenue),
+    payout: num(r.payout),
+    profit: num(r.profit),
+    cr: num(r.cr),
+    epc: num(r.epc),
+    roi: num(r.roi),
+  };
+}
+
+function buildQs(params: Record<string, string | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== "") qs.set(k, v);
+  return qs.toString();
+}
+
+/** 调用 /api/report/over 并把「维度值 + 指标」归一成图表/表格行。 */
+export async function fetchDimensionReport(
+  dim: Dim,
+  sinceIso: string,
+  opts: ReportQueryOptions = {}
+): Promise<ReportRow[]> {
+  const qs = buildQs({
+    dim,
+    since_iso: sinceIso,
+    campaign_id: opts.campaignId,
+    metrics: opts.metrics ? "1" : undefined,
+  });
+  const data = await apiFetch<RawReport>(`/api/report/over?${qs}`);
+  return (data.rows ?? []).map((r) => normalizeReportRow(r, dim));
 }
 
 /**
- * G7b 时间序列：/api/report/over?bucket=hour|day 返回全局时间桶聚合（后端 toStartOfInterval）。
+ * G7b/F4 时间序列：/api/report/over?bucket=... 返回全局时间桶聚合。
  * 只做字段归一，不在前端重算加权口径。
  */
-export async function fetchTimeSeriesReport(bucket: Bucket, sinceIso: string): Promise<TimeSeriesPoint[]> {
-  const qs = new URLSearchParams({ bucket, since_iso: sinceIso });
-  const data = await apiFetch<RawDimensionReport>(`/api/report/over?${qs.toString()}`);
+export async function fetchTimeSeriesReport(
+  bucket: Bucket,
+  sinceIso: string,
+  opts: ReportQueryOptions = {}
+): Promise<TimeSeriesPoint[]> {
+  const qs = buildQs({
+    bucket,
+    since_iso: sinceIso,
+    campaign_id: opts.campaignId,
+    metrics: opts.metrics ? "1" : undefined,
+  });
+  const data = await apiFetch<RawReport>(`/api/report/over?${qs}`);
   return (data.rows ?? [])
     .filter((r) => r.bucket != null)
-    .map((r) => ({
-      bucket: String(r.bucket),
-      clicks: Number(r.clicks) || 0,
-      uniques: Number(r.uniques) || 0,
-    }))
+    .map((r) => ({ ...normalizeReportRow(r, "campaignId"), bucket: String(r.bucket) }))
     .sort((a, b) => a.bucket.localeCompare(b.bucket));
 }
 
+export interface GroupedRow {
+  values: string[];
+  clicks: number;
+  uniques: number;
+  cost: number;
+  conversions: number;
+  revenue: number;
+  payout: number;
+  profit: number;
+  cr: number;
+  epc: number;
+  roi: number;
+}
+
+export type ReportFilters = Partial<Record<Dim, string>>;
+
+/** Create report：多维度分组（最多 5 个维度），返回 values 与 dims 同序。 */
+export async function fetchGroupedReport(
+  dims: Dim[],
+  sinceIso: string,
+  opts: ReportQueryOptions & { filters?: ReportFilters } = {}
+): Promise<GroupedRow[]> {
+  const qs = new URLSearchParams({ dims: dims.join(","), since_iso: sinceIso });
+  if (opts.metrics) qs.set("metrics", "1");
+  for (const [dim, value] of Object.entries(opts.filters ?? {})) {
+    if (value) qs.set(`filter_${dim}`, value);
+  }
+  const data = await apiFetch<{
+    ok: true;
+    dims: Dim[];
+    rows: Array<Record<string, unknown>>;
+  }>(`/api/report/group?${qs.toString()}`);
+  return (data.rows ?? []).map((r) => ({
+    values: (r.values as unknown[])?.map((v) => String(v ?? "")) ?? [],
+    clicks: num(r.clicks),
+    uniques: num(r.uniques),
+    cost: num(r.cost),
+    conversions: num(r.conversions),
+    revenue: num(r.revenue),
+    payout: num(r.payout),
+    profit: num(r.profit),
+    cr: num(r.cr),
+    epc: num(r.epc),
+    roi: num(r.roi),
+  }));
+}
+
 export const RANGES = [
-  { key: "24h", hours: 24, label: "近 24 小时" },
-  { key: "7d", hours: 24 * 7, label: "近 7 天" },
-  { key: "30d", hours: 24 * 30, label: "近 30 天" },
+  { key: "24h", hours: 24, label: "Today" },
+  { key: "7d", hours: 24 * 7, label: "Last 7 days" },
+  { key: "30d", hours: 24 * 30, label: "Last 30 days" },
 ] as const;
 
 export type RangeKey = (typeof RANGES)[number]["key"];
@@ -119,4 +227,41 @@ export function sinceFromHours(hours: number, now = Date.now()): string {
 
 export function isDim(v: string | null | undefined): v is Dim {
   return !!v && (DIMS as string[]).includes(v);
+}
+
+const WEEKDAY_LABEL: Record<string, string> = {
+  "1": "Monday",
+  "2": "Tuesday",
+  "3": "Wednesday",
+  "4": "Thursday",
+  "5": "Friday",
+  "6": "Saturday",
+  "7": "Sunday",
+};
+
+/** 桶标签：month/day 取日期，weekday 取星期名，hour 只显示小时（参考 00:00 形式）。 */
+export function bucketLabel(bucket: string, kind: Bucket): string {
+  if (kind === "weekday") return WEEKDAY_LABEL[bucket] ?? bucket;
+  if (kind === "month") return bucket.slice(0, 7);
+  if (kind === "hour") return bucket.slice(11, 16);
+  return bucket.slice(0, 10);
+}
+
+export function fmtMoney(v: number, digits = 2): string {
+  return `$${(v || 0).toFixed(digits)}`;
+}
+
+export function fmtPct(v: number): string {
+  return `${((v || 0) * 100).toFixed(2)}%`;
+}
+
+export function fmtInt(v: number): string {
+  return Math.round(v || 0).toLocaleString();
+}
+
+/** 参考明细表的时间格式："YYYY-MM-DD HH:mm:ss"（UTC，去掉 ISO 的 T/Z/毫秒）。 */
+export function fmtDateTime(v: string): string {
+  if (!v) return "";
+  const [date, time = ""] = v.split("T");
+  return `${date} ${time.slice(0, 8)}`.trim();
 }

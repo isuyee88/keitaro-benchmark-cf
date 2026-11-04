@@ -40,6 +40,18 @@ describe("report.ts SQL 模板（加权口径）", () => {
     expect(hour.sql).not.toContain("accountTag");
     const day = timeSeriesReportQuery("2026-11-01T00:00:00Z", "day");
     expect(day.sql).toContain("INTERVAL '1' DAY");
+    // Trends：Months / Weekdays
+    expect(timeSeriesReportQuery("2026-11-01T00:00:00Z", "month").sql).toContain("toStartOfMonth(timestamp) AS bucket");
+    expect(timeSeriesReportQuery("2026-11-01T00:00:00Z", "weekday").sql).toContain("toDayOfWeek(timestamp) AS bucket");
+  });
+
+  it("dimensionReportQuery 可选 campaign 过滤（Dashboard 面板按 campaign 下钻）", () => {
+    const noFilter = dimensionReportQuery("offerId", "2026-11-01T00:00:00Z");
+    expect(noFilter.sql).not.toContain("index1 = $campaign");
+    expect(noFilter.params).toEqual({ since: "2026-11-01T00:00:00Z" });
+    const filtered = dimensionReportQuery("offerId", "2026-11-01T00:00:00Z", "camp-1");
+    expect(filtered.sql).toContain("index1 = $campaign");
+    expect(filtered.params).toEqual({ since: "2026-11-01T00:00:00Z", campaign: "camp-1" });
   });
 
   it("mapRows 归一化数值", () => {
@@ -166,6 +178,72 @@ describe("GET /api/report 路由", () => {
     const env = { ANALYTICS_SQL: { query: vi.fn().mockRejectedValue(new Error("ae down")) }, AE_STATS_CACHE: {} };
     const r = await app.request("/api/report?campaign=camp-1", {}, env);
     expect(r.status).toBe(502);
+  });
+
+  it("/over metrics=1 → AE 点击 + D1 approved 转化合并，缓存键带 :m1", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({
+      data: [{ offerId: "offer-1", clicks: "100", uniques: "40", cost: "5" }],
+    });
+    const all = vi.fn().mockResolvedValue({
+      results: [{ dim_value: "offer-1", conversions: 3, revenue: 30, payout: 9 }],
+    });
+    const db = { prepare: vi.fn().mockReturnValue({ bind: vi.fn().mockReturnValue({ all }) }) };
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db, AE_STATS_CACHE: kv };
+    const r = await app.request("/api/report/over?dim=offerId&metrics=1", {}, env);
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body.metrics).toBe(true);
+    expect(body.rows[0]).toMatchObject({
+      offerId: "offer-1",
+      clicks: 100,
+      cost: 5,
+      conversions: 3,
+      revenue: 30,
+      payout: 9,
+      profit: 25,
+      cr: 0.03,
+      epc: 0.3,
+      roi: 5,
+    });
+    expect(kv.put.mock.calls[0][0]).toContain(":m1");
+  });
+
+  it("/over bucket metrics=1 → 时间桶合并 D1 转化", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({
+      data: [{ bucket: "2026-11-01 00:00:00", clicks: "10", uniques: "4", cost: "0" }],
+    });
+    const all = vi.fn().mockResolvedValue({
+      results: [{ bucket: "2026-11-01 00:00:00", conversions: 2, revenue: 12, payout: 4 }],
+    });
+    const db = { prepare: vi.fn().mockReturnValue({ bind: vi.fn().mockReturnValue({ all }) }) };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db };
+    const r = await app.request("/api/report/over?bucket=hour&metrics=1", {}, env);
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body.metrics).toBe(true);
+    expect(body.rows[0]).toMatchObject({ bucket: "2026-11-01 00:00:00", conversions: 2, revenue: 12, profit: 12 });
+  });
+
+  it("/over metrics=1 但维度无 D1 归因列（country）→ 不查 D1，指标为 0", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({
+      data: [{ country: "US", clicks: "3", uniques: "1", cost: "0" }],
+    });
+    const db = { prepare: vi.fn() };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db };
+    const r = await app.request("/api/report/over?dim=country&metrics=1", {}, env);
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body.rows[0]).toMatchObject({ country: "US", conversions: 0, revenue: 0, roi: 0 });
+    expect(db.prepare).not.toHaveBeenCalled();
+  });
+
+  it("/over campaign_id 过滤透传到 AE 查询", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({ data: [] });
+    const env = { ANALYTICS_SQL: { query: mockQuery } };
+    const r = await app.request("/api/report/over?dim=offerId&campaign_id=camp-1", {}, env);
+    expect(r.status).toBe(200);
+    expect(mockQuery.mock.calls[0][0].params.campaign).toBe("camp-1");
   });
 
   it("/over 带 until_iso → 只查 AE 的固定窗口（对账口径）", async () => {

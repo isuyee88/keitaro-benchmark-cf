@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// FE3 Click log：G6 明细端点的 UI 契约——游标分页不重不漏、过滤透传、列开关持久化、CSV 与表头一致。
+// M6.2 Click log：参考 Keitaro 的 20 列明细、Filters 弹层、底部游标分页、列设置持久化与 CSV。
 // 后端 SQL/游标语义由 src/routes/clicks.test.ts 覆盖；此处用路由拦截喂确定性 fixture。
 
 interface FixtureRow {
@@ -11,6 +11,7 @@ interface FixtureRow {
   flowId: string | null;
   landingId: string | null;
   sourceId: string | null;
+  subId: string | null;
   country: string | null;
   device: string | null;
   os: string | null;
@@ -26,7 +27,7 @@ const ROWS: FixtureRow[] = [
   ["2026-11-03T09:00:00Z", "c2", "US", "offer-a", false],
   ["2026-11-03T07:00:00Z", "c4", "US", "offer-b", true],
   ["2026-11-03T06:00:00Z", "c5", "DE", "offer-a", false],
-].map(([ts, clickId, country, offerId, isUnique]) => ({
+].map(([ts, clickId, country, offerId, isUnique], i) => ({
   ts: ts as string,
   clickId: clickId as string,
   campaignId: "camp-1",
@@ -34,6 +35,7 @@ const ROWS: FixtureRow[] = [
   flowId: null,
   landingId: null,
   sourceId: null,
+  subId: `s${i + 1}`,
   country: country as string,
   device: "mobile",
   os: "iOS",
@@ -45,20 +47,48 @@ const ROWS: FixtureRow[] = [
 interface MockOpts {
   /** 模拟服务端单页上限，用于构造多页；默认 50（列表一次返回全部）。 */
   pageSize?: number;
+  /** 数据集；默认 5 行业务 fixture。 */
+  rows?: FixtureRow[];
   requests?: URL[];
 }
 
-/** 按 (before, before_id)/country 过滤并模拟 limit+1 截断，与 G6 端点复合游标语义一致。 */
+/** 60 行分页数据集：相邻两行同秒，翻页必须靠 clickId 兜底。 */
+const PAGED_ROWS: FixtureRow[] = Array.from({ length: 60 }, (_, i) => {
+  const ts = new Date(Date.UTC(2026, 10, 3, 12, 0, 0) - Math.floor(i / 2) * 60_000)
+    .toISOString()
+    .replace(".000Z", "Z");
+  return {
+    ts,
+    clickId: `c${String(60 - i).padStart(2, "0")}`,
+    campaignId: "camp-1",
+    offerId: i % 2 === 0 ? "offer-a" : "offer-b",
+    flowId: null,
+    landingId: null,
+    sourceId: null,
+    subId: `s${i + 1}`,
+    country: i % 3 === 0 ? "US" : "JP",
+    device: "mobile",
+    os: "iOS",
+    browser: "Safari",
+    isBot: false,
+    isUnique: i % 2 === 0,
+  };
+});
+
+/** 按 (before, before_id)/country 过滤并模拟 limit+1 截断，与端点复合游标语义一致。 */
 async function mockClicks(page: Page, opts: MockOpts = {}) {
   const pageSize = opts.pageSize ?? 50;
+  const data = opts.rows ?? ROWS;
   await page.route("**/api/admin/clicks**", async (route) => {
     const url = new URL(route.request().url());
     opts.requests?.push(url);
     const before = url.searchParams.get("before");
     const beforeId = url.searchParams.get("before_id");
     const country = url.searchParams.get("country");
-    let rows = ROWS;
+    const subId = url.searchParams.get("sub_id");
+    let rows = data;
     if (country) rows = rows.filter((r) => r.country === country);
+    if (subId) rows = rows.filter((r) => r.subId === subId);
     if (before) {
       rows = rows.filter((r) => r.ts < before || (r.ts === before && beforeId != null && r.clickId < beforeId));
     }
@@ -88,51 +118,103 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
-test("cursor pagination loads every row exactly once and stops at the end", async ({ page }) => {
+const headerLabels = async (page: Page) =>
+  (await page.getByTestId("click-table").locator("thead th").allInnerTexts()).map((h) =>
+    h.replace("⠿", "").trim()
+  );
+
+test("renders the reference 20 columns", async ({ page }) => {
   const errors = collectErrors(page);
-  const requests: URL[] = [];
-  await mockClicks(page, { pageSize: 2, requests });
+  await mockClicks(page);
 
   await page.goto("/reports/clicks");
-  await expect(page.getByRole("heading", { name: "Click log", exact: true })).toBeVisible();
-  await expect(page.getByText("已加载 2 条")).toBeVisible();
-
-  await page.getByRole("button", { name: "加载更多" }).click();
-  await expect(page.getByText("已加载 4 条")).toBeVisible();
-  // 第二页请求带复合游标：c3 与 c2 同秒，必须靠 clickId 才能不漏掉 c2
-  expect(requests[1].searchParams.get("before")).toBe("2026-11-03T09:00:00Z");
-  expect(requests[1].searchParams.get("before_id")).toBe("c3");
-  await expect(page.getByRole("cell", { name: "c2", exact: true })).toBeVisible();
-
-  await page.getByRole("button", { name: "加载更多" }).click();
-  await expect(page.getByText("已加载 5 条")).toBeVisible();
-  await expect(page.getByRole("button", { name: "没有更多" })).toBeDisabled();
-
-  // 不重不漏：5 个 clickId 各出现一次
-  const bodyText = await page.getByTestId("click-table").locator("tbody").innerText();
-  for (const r of ROWS) expect(bodyText.split(r.clickId).length - 1).toBe(1);
+  await expect(page.getByRole("heading", { name: "Clicks log", exact: true })).toBeVisible();
+  expect(await headerLabels(page)).toEqual([
+    "Event id",
+    "Subid",
+    "Date and time",
+    "IP",
+    "Camp. ID",
+    "Flow ID",
+    "Landing page",
+    "Offer",
+    "Source",
+    "Affiliate Network",
+    "Country flag",
+    "State/region",
+    "City",
+    "OS Logo",
+    "Browser",
+    "Connection type",
+    "Device type",
+    "Device model",
+    "Bot",
+    "UC (campaign)",
+  ]);
+  // 未采集列显式显示 —，不伪造空值。
+  const body = page.getByTestId("click-table").locator("tbody tr").first();
+  await expect(body.locator("td").nth(3)).toHaveText("—");
 
   expect(errors).toEqual([]);
 });
 
-test("filters travel to the API and narrow the table", async ({ page }) => {
+test("cursor pagination moves back and forward without dropping rows", async ({ page }) => {
+  const errors = collectErrors(page);
+  const requests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await expect(page.getByRole("cell", { name: "c60", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  // 第二页请求带复合游标：第 25/26 行同秒，必须靠 clickId 才能不漏掉后者。
+  const second = requests[1];
+  expect(second.searchParams.get("before")).toBe(PAGED_ROWS[24].ts);
+  expect(second.searchParams.get("before_id")).toBe(PAGED_ROWS[24].clickId);
+  await expect(page.getByRole("cell", { name: PAGED_ROWS[25].clickId, exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("51–60");
+  await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "上一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+
+  expect(errors).toEqual([]);
+});
+
+test("Filters modal sends country and sub id to the API", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];
   await mockClicks(page, { requests });
 
   await page.goto("/reports/clicks");
-  await expect(page.getByText("已加载 5 条")).toBeVisible();
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
 
-  await page.getByLabel("国家 筛选").fill("US");
-  await page.getByRole("button", { name: "应用筛选" }).click();
+  await page.getByTestId("filters").click();
+  const dialog = page.getByRole("dialog", { name: "Filters" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Country", { exact: true }).fill("US");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
 
-  await expect(page.getByText("已加载 3 条")).toBeVisible();
+  await expect(page.getByTestId("page-range")).toHaveText("1–3");
   await expect(page.getByRole("cell", { name: "JP", exact: true })).toHaveCount(0);
   const last = requests[requests.length - 1];
   expect(last.searchParams.get("country")).toBe("US");
 
-  await page.getByRole("button", { name: "重置" }).click();
-  await expect(page.getByText("已加载 5 条")).toBeVisible();
+  await page.getByTestId("filters").click();
+  await page.getByRole("dialog", { name: "Filters" }).getByLabel("Sub ID").fill("s1");
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("1–1");
+  expect(requests[requests.length - 1].searchParams.get("sub_id")).toBe("s1");
+
+  // Reset 只清草稿，Apply 后才生效。
+  await page.getByTestId("filters").click();
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: "Reset filters" }).click();
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
 
   expect(errors).toEqual([]);
 });
@@ -142,17 +224,16 @@ test("column toggle persists in localStorage across reloads", async ({ page }) =
   await mockClicks(page);
 
   await page.goto("/reports/clicks");
-  await expect(page.getByRole("button", { name: "按 国家 排序" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toBeVisible();
 
-  await page.getByText("显示列（13/13）").click();
-  await page.getByRole("checkbox", { name: "国家", exact: true }).uncheck();
-  await expect(page.getByRole("button", { name: "按 国家 排序" })).toHaveCount(0);
-  await expect(page.getByText("显示列（12/13）")).toBeVisible();
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("checkbox", { name: "Country flag", exact: true }).uncheck();
+  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toHaveCount(0);
 
   await page.reload();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "按 国家 排序" })).toHaveCount(0);
-  await expect(page.getByText("显示列（12/13）")).toBeVisible();
+  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toHaveCount(0);
+  expect(await headerLabels(page)).toHaveLength(19);
 
   expect(errors).toEqual([]);
 });
@@ -174,20 +255,19 @@ test("CSV header matches the visible table columns", async ({ page }) => {
   });
 
   await page.goto("/reports/clicks");
-  // 路由级 lazy：等表头真正渲染后再采样，避免 chunk 未到时拿到空数组。
   await expect(page.getByTestId("click-table").locator("thead th").first()).toBeVisible();
-  const headers = await page.getByTestId("click-table").locator("thead th").allInnerTexts();
+  const headers = await headerLabels(page);
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "导出 CSV" }).click(),
+    page.getByTestId("export").click(),
   ]);
-  expect(download.suggestedFilename()).toBe("clicks-24h.csv");
+  expect(download.suggestedFilename()).toBe("clicks-log-24h.csv");
 
   await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);
   const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
   const csvHeader = (csv ?? "").split("\n")[0].split(",");
-  expect(csvHeader).toEqual(headers.map((h) => h.trim()));
+  expect(csvHeader).toEqual(headers);
   expect((csv ?? "").split("\n")).toHaveLength(ROWS.length + 1);
 
   expect(errors).toEqual([]);
@@ -198,13 +278,13 @@ test("sorting toggles direction without dropping rows", async ({ page }) => {
   await mockClicks(page);
 
   await page.goto("/reports/clicks");
-  await expect(page.getByText("已加载 5 条")).toBeVisible();
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
 
-  await page.getByRole("button", { name: "按 时间 排序" }).click();
+  await page.getByRole("button", { name: "按 Date and time 排序" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c5");
-  await page.getByRole("button", { name: "按 时间 排序" }).click();
+  await page.getByRole("button", { name: "按 Date and time 排序" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c1");
-  await expect(page.getByText("已加载 5 条")).toBeVisible();
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
 
   expect(errors).toEqual([]);
 });

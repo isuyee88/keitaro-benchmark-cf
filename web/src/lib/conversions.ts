@@ -1,5 +1,6 @@
 import { apiFetch } from "./api";
 import { csvCell } from "./csv";
+import { fmtDateTime } from "./report";
 
 // M4.1 转化明细契约（src/routes/conversions.ts）：复合游标 (before, before_id)。
 export interface ConversionRow {
@@ -67,60 +68,82 @@ export async function fetchConversions(args: ConversionQueryArgs): Promise<Conve
 }
 
 export type ConversionColumnKey =
-  | "createdAt"
   | "conversionId"
-  | "clickId"
+  | "subId"
   | "campaignId"
-  | "offerId"
-  | "flowId"
   | "landingId"
+  | "offerId"
   | "sourceId"
-  | "status"
+  | "createdAt"
   | "revenue"
+  | "status"
+  | "clickId"
+  | "flowId"
   | "payout"
+  | "statusRaw"
   | "attributed";
 
 export interface ConversionColumn {
   key: ConversionColumnKey;
   label: string;
+  /** true = D1 conversions 当前无此字段，UI 显示 —（F5/F7 补齐）。 */
+  missing?: boolean;
   value: (r: ConversionRow) => string | number;
 }
 
 export function statusLabel(status: string): string {
-  if (status === "approved") return "通过";
-  if (status === "rejected") return "拒绝";
+  if (status === "approved") return "Approved";
+  if (status === "rejected") return "Rejected";
   return status || "—";
 }
 
+const DASH = "—";
+
 export const CONVERSION_COLUMNS: ConversionColumn[] = [
-  { key: "createdAt", label: "时间", value: (r) => r.createdAt },
-  { key: "conversionId", label: "Conversion ID", value: (r) => r.conversionId },
-  { key: "clickId", label: "Click ID", value: (r) => r.clickId },
+  { key: "conversionId", label: "Event id", value: (r) => r.conversionId },
+  { key: "subId", label: "Subid", missing: true, value: () => DASH },
   { key: "campaignId", label: "Campaign", value: (r) => r.campaignId ?? "" },
+  { key: "landingId", label: "Landing page", value: (r) => r.landingId ?? "" },
   { key: "offerId", label: "Offer", value: (r) => r.offerId ?? "" },
-  { key: "flowId", label: "Flow", value: (r) => r.flowId ?? "" },
-  { key: "landingId", label: "Landing", value: (r) => r.landingId ?? "" },
   { key: "sourceId", label: "Source", value: (r) => r.sourceId ?? "" },
-  { key: "status", label: "状态", value: (r) => statusLabel(r.status) },
-  { key: "revenue", label: "收入", value: (r) => r.revenue.toFixed(2) },
+  { key: "createdAt", label: "Date and time", value: (r) => fmtDateTime(r.createdAt) },
+  { key: "revenue", label: "Revenue", value: (r) => r.revenue.toFixed(2) },
+  { key: "status", label: "Conversion type", value: (r) => statusLabel(r.status) },
+  { key: "clickId", label: "Click ID", value: (r) => r.clickId },
+  { key: "flowId", label: "Flow", value: (r) => r.flowId ?? "" },
   { key: "payout", label: "Payout", value: (r) => r.payout.toFixed(2) },
-  { key: "attributed", label: "归因", value: (r) => (r.attributed ? "是" : "否") },
+  { key: "statusRaw", label: "Status raw", value: (r) => r.statusRaw },
+  { key: "attributed", label: "Attributed", value: (r) => (r.attributed ? "Yes" : "No") },
+];
+
+export const DEFAULT_CONVERSION_COLUMNS: ConversionColumnKey[] = [
+  "conversionId",
+  "subId",
+  "campaignId",
+  "landingId",
+  "offerId",
+  "sourceId",
+  "createdAt",
+  "revenue",
+  "status",
 ];
 
 export const ALL_CONVERSION_COLUMN_KEYS = CONVERSION_COLUMNS.map((c) => c.key);
 
-export const CONVERSION_COLUMNS_STORAGE_KEY = "conversionlog.columns.v1";
+export const CONVERSION_COLUMNS_STORAGE_KEY = "conversionlog.columns.v2";
 
 export function loadConversionColumns(): ConversionColumnKey[] {
   try {
     const raw = localStorage.getItem(CONVERSION_COLUMNS_STORAGE_KEY);
-    if (!raw) return ALL_CONVERSION_COLUMN_KEYS;
+    if (!raw) return DEFAULT_CONVERSION_COLUMNS;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return ALL_CONVERSION_COLUMN_KEYS;
-    const valid = parsed.filter((k): k is ConversionColumnKey => ALL_CONVERSION_COLUMN_KEYS.includes(k));
-    return valid.length > 0 ? valid : ALL_CONVERSION_COLUMN_KEYS;
+    if (!Array.isArray(parsed)) return DEFAULT_CONVERSION_COLUMNS;
+    const valid = parsed.filter((k): k is ConversionColumnKey =>
+      ALL_CONVERSION_COLUMN_KEYS.includes(k)
+    );
+    return valid.length > 0 ? valid : DEFAULT_CONVERSION_COLUMNS;
   } catch {
-    return ALL_CONVERSION_COLUMN_KEYS;
+    return DEFAULT_CONVERSION_COLUMNS;
   }
 }
 

@@ -25,6 +25,14 @@ export interface ReportRow {
   browser: string | null;
   clicks: number; // 加权点击数（SUM _sample_interval）
   uniques: number; // 加权唯一访客（SUM _sample_interval * double1）
+  cost?: number; // 投流成本（d2，当前写入恒 0；接入成本回拉后生效）
+  conversions?: number; // 已确认转化（D1 approved；metrics=1 时返回）
+  revenue?: number; // 已确认收入（D1 approved）
+  payout?: number; // 已确认 payout（D1 approved）
+  profit?: number; // revenue - cost（已确认）
+  cr?: number; // conversions / clicks
+  epc?: number; // revenue / clicks
+  roi?: number; // profit / cost（cost=0 时为 0）
   bucket?: string; // G7b：时间桶起点（仅 bucket 查询返回）
 }
 
@@ -40,7 +48,8 @@ SELECT
   index1 AS campaignId,
   blob2 AS offerId,
   COUNT()               AS clicks,
-  SUM(double1)          AS uniques
+  SUM(double1)          AS uniques,
+  SUM(double2)          AS cost
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE index1 = $campaign
   AND timestamp >= $since
@@ -51,19 +60,26 @@ LIMIT 100`;
 }
 
 // M3.5 报表维度定价：按任意单值维度聚合（offer/campaign/flow/landing/source/country/device/os/browser）。
-export function dimensionReportQuery(dimension: Dim, sinceISO: string): ReportQuery {
+export function dimensionReportQuery(dimension: Dim, sinceISO: string, campaignId?: string): ReportQuery {
   const col = DIM_COL[dimension]; // 列名已在枚举白名单内，防注入
+  const where = ["timestamp >= $since"];
+  const params: Record<string, string> = { since: sinceISO };
+  if (campaignId) {
+    where.push("index1 = $campaign");
+    params.campaign = campaignId;
+  }
   const sql = `
 SELECT
   ${col}                 AS ${dimension},
   COUNT()               AS clicks,
-  SUM(double1)          AS uniques
+  SUM(double1)          AS uniques,
+  SUM(double2)          AS cost
 FROM events.analyticsEngine."keitaro_click_events"
-WHERE timestamp >= $since
+WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}
 ORDER BY clicks DESC
 LIMIT 200`;
-  return { sql, params: { since: sinceISO } };
+  return { sql, params };
 }
 
 /** M5 范围查询（AE 侧）：[from, until) 的单维度聚合，供「今天」实时段与 D1 历史段拼接。 */
@@ -73,7 +89,8 @@ export function dimensionRangeQuery(dimension: Dim, fromISO: string, toISO: stri
 SELECT
   ${col}                 AS ${dimension},
   COUNT()               AS clicks,
-  SUM(double1)          AS uniques
+  SUM(double1)          AS uniques,
+  SUM(double2)          AS cost
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE timestamp >= $from
   AND timestamp < $until
@@ -83,16 +100,22 @@ LIMIT 200`;
   return { sql, params: { from: fromISO, until: toISO } };
 }
 
-export type Bucket = "hour" | "day";
-export const BUCKETS: Bucket[] = ["hour", "day"];
-const BUCKET_INTERVAL: Record<Bucket, string> = { hour: "HOUR", day: "DAY" };
+export type Bucket = "hour" | "day" | "month" | "weekday";
+export const BUCKETS: Bucket[] = ["hour", "day", "month", "weekday"];
+const BUCKET_EXPR: Record<Bucket, string> = {
+  hour: "toStartOfInterval(timestamp, INTERVAL '1' HOUR)",
+  day: "toStartOfInterval(timestamp, INTERVAL '1' DAY)",
+  month: "toStartOfMonth(timestamp)",
+  weekday: "toDayOfWeek(timestamp)",
+};
 
 // G7 汇总：点击侧走 AE 加权口径（与维度报表一致）；转化侧走 D1 conversions（转化只进 D1）。
 export function summaryClicksQuery(sinceISO: string): ReportQuery {
   const sql = `
 SELECT
   COUNT()               AS clicks,
-  SUM(double1)          AS uniques
+  SUM(double1)          AS uniques,
+  SUM(double2)          AS cost
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE timestamp >= $since`;
   return { sql, params: { since: sinceISO } };
@@ -109,14 +132,15 @@ SELECT
 FROM conversions
 WHERE created_at >= ?`;
 
-// G7b 全局时间序列：按时间桶聚合 clicks/uniques（不按维度拆分，避免高基数行被 LIMIT 截断）。
-// toStartOfInterval 为 Analytics SQL API 官方时间桶函数；interval 只来自白名单映射。
+// G7b 全局时间序列：按时间桶聚合 clicks/uniques/cost（不按维度拆分，避免高基数行被 LIMIT 截断）。
+// 时间函数只来自白名单映射；month/weekday 供 Trends 的 Months/Weekdays 视图。
 export function timeSeriesReportQuery(sinceISO: string, bucket: Bucket): ReportQuery {
   const sql = `
 SELECT
-  toStartOfInterval(timestamp, INTERVAL '1' ${BUCKET_INTERVAL[bucket]}) AS bucket,
+  ${BUCKET_EXPR[bucket]} AS bucket,
   COUNT()               AS clicks,
-  SUM(double1)          AS uniques
+  SUM(double1)          AS uniques,
+  SUM(double2)          AS cost
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE timestamp >= $since
 GROUP BY bucket
@@ -162,6 +186,49 @@ const DIM_COL: Record<Dim, string> = {
   browser: "blob9",
 };
 
+/** Create report 的可选过滤条件（维度 → 精确匹配值）。列名走 DIM_COL 白名单。 */
+export type ReportFilters = Partial<Record<Dim, string>>;
+
+function filterClause(filters: ReportFilters | undefined, params: Record<string, string>): string[] {
+  if (!filters) return [];
+  const where: string[] = [];
+  for (const [dim, value] of Object.entries(filters)) {
+    if (!value) continue;
+    const col = DIM_COL[dim as Dim];
+    if (!col) continue; // 非白名单键直接忽略
+    where.push(`${col} = $f_${dim}`);
+    params[`f_${dim}`] = value;
+  }
+  return where;
+}
+
+/**
+ * 多维度分组查询（Create report）。列别名 d0..dN 与 dims 顺序一一对应；
+ * GROUP BY 使用白名单列名，不接受用户输入拼接。
+ */
+export function groupedDimensionQuery(
+  dims: Dim[],
+  sinceISO: string,
+  filters?: ReportFilters
+): ReportQuery {
+  const params: Record<string, string> = { since: sinceISO };
+  const where = ["timestamp >= $since", ...filterClause(filters, params)];
+  const select = dims.map((d, i) => `${DIM_COL[d]} AS d${i}`).join(",\n  ");
+  const groupBy = dims.map((d) => DIM_COL[d]).join(", ");
+  const sql = `
+SELECT
+  ${select},
+  COUNT()               AS clicks,
+  SUM(double1)          AS uniques,
+  SUM(double2)          AS cost
+FROM events.analyticsEngine."keitaro_click_events"
+WHERE ${where.join("\n  AND ")}
+GROUP BY ${groupBy}
+ORDER BY clicks DESC
+LIMIT 500`;
+  return { sql, params };
+}
+
 /** 维度 → D1 click_stats_hourly 列（与 migration 0005 一致）。 */
 export const DIM_D1_COL: Record<Dim, string> = {
   campaignId: "campaign_id",
@@ -175,6 +242,40 @@ export const DIM_D1_COL: Record<Dim, string> = {
   os: "os",
   browser: "browser",
 };
+
+/** 多维度行：values 与请求 dims 顺序一致；指标与单维度报表同口径。 */
+export interface GroupedRow {
+  values: string[];
+  clicks: number;
+  uniques: number;
+  cost: number;
+  conversions?: number;
+  revenue?: number;
+  payout?: number;
+  profit?: number;
+  cr?: number;
+  epc?: number;
+  roi?: number;
+}
+
+export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: Dim[]): GroupedRow[] {
+  return rows.map((r) => {
+    const values = dims.map((_, i) => (r[`d${i}`] == null ? "" : String(r[`d${i}`])));
+    return {
+      values,
+      clicks: +((r.clicks as number) || 0),
+      uniques: +((r.uniques as number) || 0),
+      cost: +((r.cost as number) || 0),
+      ...(r.conversions == null ? {} : { conversions: +r.conversions || 0 }),
+      ...(r.revenue == null ? {} : { revenue: +r.revenue || 0 }),
+      ...(r.payout == null ? {} : { payout: +r.payout || 0 }),
+      ...(r.profit == null ? {} : { profit: +r.profit || 0 }),
+      ...(r.cr == null ? {} : { cr: +r.cr || 0 }),
+      ...(r.epc == null ? {} : { epc: +r.epc || 0 }),
+      ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
+    };
+  });
+}
 
 // 统一执行（Analytics SQL binding）。返回行数组即 result.data。
 export async function queryReport<T = ReportRow>(ai: AnalyticsSQLBinding, q: ReportQuery): Promise<T[]> {
@@ -197,6 +298,14 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     browser: r.browser ?? null,
     clicks: +r.clicks || 0,
     uniques: +r.uniques || 0,
+    cost: +r.cost || 0,
+    ...(r.conversions == null ? {} : { conversions: +r.conversions || 0 }),
+    ...(r.revenue == null ? {} : { revenue: +r.revenue || 0 }),
+    ...(r.payout == null ? {} : { payout: +r.payout || 0 }),
+    ...(r.profit == null ? {} : { profit: +r.profit || 0 }),
+    ...(r.cr == null ? {} : { cr: +r.cr || 0 }),
+    ...(r.epc == null ? {} : { epc: +r.epc || 0 }),
+    ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
     ...(r.bucket == null ? {} : { bucket: String(r.bucket) }),
   }));
 }

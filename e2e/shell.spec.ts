@@ -8,9 +8,9 @@ const ROUTES: Array<{ path: string; heading: string }> = [
   { path: "/", heading: "Dashboard" },
   { path: "/trends", heading: "Trends" },
   { path: "/reports/trends", heading: "Trends" },
-  { path: "/reports/create", heading: "Create report" },
-  { path: "/reports/clicks", heading: "Click log" },
-  { path: "/reports/conversions", heading: "Conversion log" },
+  { path: "/reports/create", heading: "Report" },
+  { path: "/reports/clicks", heading: "Clicks log" },
+  { path: "/reports/conversions", heading: "Conversions log" },
   { path: "/reports/exported", heading: "Exported reports" },
   { path: "/campaigns", heading: "Campaigns" },
   { path: "/campaigns/demo", heading: "Campaign 编辑器" },
@@ -43,7 +43,19 @@ async function mockShell(page: import("@playwright/test").Page) {
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+      body: JSON.stringify({
+        ok: true,
+        clicks: 0,
+        uniques: 0,
+        conversions: 0,
+        rejected: 0,
+        cost: 0,
+        revenue: 0,
+        payout: 0,
+        profit: 0,
+        roi: 0,
+        conversionRate: 0,
+      }),
     })
   );
   await page.route("**/api/admin/clicks**", (r) =>
@@ -142,7 +154,7 @@ test("侧栏信息架构与二级展开顺序", async ({ page }) => {
   await expect(sidebar.getByRole("link", { name: "Clicks log", exact: true })).toBeVisible();
   await sidebar.getByRole("link", { name: "Clicks log", exact: true }).click();
   await expect(page).toHaveURL(/\/reports\/clicks$/);
-  await expect(page.getByRole("heading", { name: "Click log", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Clicks log", exact: true })).toBeVisible();
 });
 
 test("全局搜索可键盘跳转", async ({ page }) => {

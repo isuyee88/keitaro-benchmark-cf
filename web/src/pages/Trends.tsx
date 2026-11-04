@@ -1,87 +1,166 @@
-import { useMemo } from "react";
-import { useSearchParams } from "react-router";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import LazyTimeSeriesChart from "../components/LazyTimeSeriesChart";
-import { BUCKETS, RANGES, fetchTimeSeriesReport, isBucket, rangeHours, sinceFromHours, type Bucket } from "../lib/report";
+import ColumnPicker from "../components/ColumnPicker";
+import Pagination from "../components/Pagination";
+import ReportGrid from "../components/ReportGrid";
+import DashboardChart from "../components/DashboardChart";
+import { Icon } from "../components/icons";
+import { csvCell } from "../lib/csv";
+import {
+  bucketLabel,
+  fetchTimeSeriesReport,
+  fmtInt,
+  fmtMoney,
+  fmtPct,
+  sinceFromHours,
+  type Bucket,
+  type TimeSeriesPoint,
+} from "../lib/report";
 
-function defaultBucket(range: string): Bucket {
-  return range === "24h" ? "hour" : "day";
-}
+type Segment = "Months" | "Weekdays" | "Days" | "Hours";
 
-// G7b：后端 /api/report/over?bucket=hour|day 用 toStartOfInterval 聚合，这里是真实时间序列。
+const SEGMENTS: Array<{ key: Segment; bucket: Bucket; hours: number }> = [
+  { key: "Months", bucket: "month", hours: 24 * 365 },
+  { key: "Weekdays", bucket: "weekday", hours: 24 * 30 },
+  { key: "Days", bucket: "day", hours: 24 * 30 },
+  { key: "Hours", bucket: "hour", hours: 24 },
+];
+
+const METRICS = [
+  { key: "clicks", label: "Clicks", render: (r: TimeSeriesPoint) => fmtInt(r.clicks) },
+  { key: "uniques", label: "UC (global)", render: (r: TimeSeriesPoint) => fmtInt(r.uniques) },
+  { key: "conversions", label: "Conv.", render: (r: TimeSeriesPoint) => fmtInt(r.conversions) },
+  { key: "revenue", label: "Revenue", render: (r: TimeSeriesPoint) => fmtMoney(r.revenue) },
+  { key: "cost", label: "Cost", render: (r: TimeSeriesPoint) => fmtMoney(r.cost) },
+  { key: "profit", label: "Profit/Loss (all)", render: (r: TimeSeriesPoint) => fmtMoney(r.profit) },
+  { key: "cr", label: "CR", render: (r: TimeSeriesPoint) => fmtPct(r.cr) },
+  { key: "epc", label: "EPC (all)", render: (r: TimeSeriesPoint) => fmtMoney(r.epc) },
+  { key: "roi", label: "ROI (all)", render: (r: TimeSeriesPoint) => fmtPct(r.roi) },
+] as const;
+
+type MetricKey = (typeof METRICS)[number]["key"];
+
 export default function Trends() {
-  const [params, setParams] = useSearchParams();
-  const range = params.get("range") ?? "7d";
-  const bucket = isBucket(params.get("bucket")) ? (params.get("bucket") as Bucket) : defaultBucket(range);
-  const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
+  const [segment, setSegment] = useState<Segment>("Days");
+  const [pageSize, setPageSize] = useState(25);
+  const [page, setPage] = useState(0);
+  const [visible, setVisible] = useState<MetricKey[]>(METRICS.map((m) => m.key));
+  const conf = SEGMENTS.find((s) => s.key === segment)!;
+  const since = useMemo(() => sinceFromHours(conf.hours), [conf.hours]);
 
-  const { data = [], error, isLoading } = useQuery({
-    queryKey: ["timeseries", bucket, since],
-    queryFn: () => fetchTimeSeriesReport(bucket, since),
+  const { data = [], error, isLoading, refetch, isFetching } = useQuery({
+    queryKey: ["trends", conf.bucket, since],
+    queryFn: () => fetchTimeSeriesReport(conf.bucket, since, { metrics: true }),
   });
 
-  const update = (key: "range" | "bucket", value: string) => {
-    const next = new URLSearchParams(params);
-    next.set(key, value);
-    setParams(next, { replace: true });
+  const pageRows = data.slice(page * pageSize, (page + 1) * pageSize);
+  const shown = METRICS.filter((m) => visible.includes(m.key));
+
+  const exportCsv = () => {
+    const head = ["Day", ...shown.map((m) => m.label)].map(csvCell).join(",");
+    const body = data.map((r) =>
+      [bucketLabel(r.bucket, conf.bucket), ...shown.map((m) => String(m.render(r)))].map(csvCell).join(",")
+    );
+    const blob = new Blob([[head, ...body].join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `trends-${segment.toLowerCase()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
-    <section className="space-y-6">
-      <header className="space-y-1">
-        <h1 className="page-title">Trends</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-300">
-          点击/唯一访客的时间序列，后端按 toStartOfInterval 时间桶聚合（G7b）。
-        </p>
-      </header>
-
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500 dark:text-slate-400">时间范围</span>
-          <select
-            aria-label="时间范围"
-            className="rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
-            value={range}
-            onChange={(e) => update("range", e.target.value)}
-          >
-            {RANGES.map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500 dark:text-slate-400">时间桶</span>
-          <select
-            aria-label="时间桶"
-            className="rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
-            value={bucket}
-            onChange={(e) => update("bucket", e.target.value)}
-          >
-            {BUCKETS.map((b) => (
-              <option key={b.key} value={b.key}>
-                {b.label}
-              </option>
-            ))}
-          </select>
-        </label>
+    <section>
+      <h1 className="sr-only">Trends</h1>
+      <div className="flex items-center">
+        <div className="tc-seg" role="group" aria-label="时间粒度">
+          {SEGMENTS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              aria-pressed={segment === s.key}
+              onClick={() => {
+                setSegment(s.key);
+                setPage(0);
+              }}
+            >
+              {s.key}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" className="tc-btn" disabled title="Advanced filters (F7)">
+            Filters
+          </button>
+          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
+            <Icon
+              name="refresh"
+              width={18}
+              height={18}
+              className={isFetching ? "animate-spin text-[#9E9E9E]" : "text-[#9E9E9E]"}
+            />
+          </button>
+          <ColumnPicker
+            columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
+            visible={visible}
+            onToggle={(key) =>
+              setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))
+            }
+            onReset={() => setVisible(METRICS.map((m) => m.key))}
+          />
+        </div>
       </div>
 
-      {isLoading && <p className="text-sm text-slate-500">正在加载报表…</p>}
       {error && (
-        <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-          报表加载失败：{error.message}
+        <p className="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          Trends failed: {(error as Error).message}
         </p>
       )}
 
-      {!error && (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="mb-3 text-sm font-semibold">时间序列（{data.length} 个桶）</h2>
-          <LazyTimeSeriesChart points={data} />
-        </section>
-      )}
+      <div className="mt-[18px]">
+        <DashboardChart points={data} bucket={conf.bucket} height={250} />
+      </div>
+
+      <div className="mt-[25px]">
+        {isLoading ? (
+          <p className="py-6 text-sm text-[#6D7174]">Loading…</p>
+        ) : (
+          <ReportGrid
+            rows={pageRows}
+            getKey={(r) => r.bucket}
+            testId="trends-table"
+            handle
+            columns={[
+              { key: "day", label: "Day", render: (r) => bucketLabel(r.bucket, conf.bucket) },
+              ...shown.map((m) => ({
+                key: m.key,
+                label: m.label,
+                align: "right" as const,
+                render: m.render,
+              })),
+            ]}
+          />
+        )}
+      </div>
+
+      <Pagination
+        pageSize={pageSize}
+        onPageSize={(n) => {
+          setPageSize(n);
+          setPage(0);
+        }}
+        from={data.length === 0 ? 0 : page * pageSize + 1}
+        to={Math.min(data.length, (page + 1) * pageSize)}
+        total={data.length}
+        hasPrev={page > 0}
+        hasNext={(page + 1) * pageSize < data.length}
+        onPrev={() => setPage((p) => Math.max(0, p - 1))}
+        onNext={() => setPage((p) => p + 1)}
+        onExport={exportCsv}
+        exportDisabled={data.length === 0}
+      />
     </section>
   );
 }
