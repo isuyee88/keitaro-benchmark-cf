@@ -86,7 +86,7 @@ const ACTION_META: Record<ActionName, { title: string; description: string }> = 
   blacklist: {
     title: "Black and White Lists",
     description:
-      "Campaign-level black/white lists are not implemented yet (F7, issue #9). The reference keeps this as a campaign-scoped modal; no filter config is stored in this build.",
+      "Campaign lists are edited per campaign: open a Campaign and use the Lists tab. This quick dialog is kept as a pointer to that editor.",
   },
   postback: {
     title: "Postback URL",

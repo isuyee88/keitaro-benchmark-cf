@@ -76,7 +76,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "roi", label: "ROI (confirmed)", metric: "roi", align: "right" },
       { key: "group", label: "Group" },
     ],
-    tabs: ["General", "Tracking", "Parameters", "S2S postbacks", "Notes"],
+    tabs: ["General", "Lists", "Tracking", "Parameters", "S2S postbacks", "Notes"],
     editor: "campaign",
     submitLabel: "Save",
   },

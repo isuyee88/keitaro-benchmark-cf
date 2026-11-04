@@ -141,6 +141,45 @@ describe("offers CRUD 闭环", () => {
     expect(KV.__store.has(`campaign:${row.id}`)).toBe(false);
   });
 
+  it("campaigns 黑白名单校验并入 KV 快照（F7 #9）", async () => {
+    const badIp = await call("POST", "/api/admin/campaigns", {
+      name: "C",
+      blacklist: JSON.stringify([{ type: "ip", value: "1.2.3.0/33" }]),
+    });
+    expect(badIp.status).toBe(400);
+    expect(((await badIp.json()) as any).issues[0].path).toBe("blacklist");
+
+    const badCountry = await call("POST", "/api/admin/campaigns", {
+      name: "C",
+      whitelist: JSON.stringify([{ type: "country", value: "USA" }]),
+    });
+    expect(badCountry.status).toBe(400);
+
+    for (const block_redirect of ["javascript:alert(1)", "https://", "https:// /x"]) {
+      const badRedirect = await call("POST", "/api/admin/campaigns", { name: "C", block_redirect });
+      expect(badRedirect.status, block_redirect).toBe(400);
+    }
+
+    const created = await call("POST", "/api/admin/campaigns", {
+      name: "C",
+      blacklist: JSON.stringify([{ type: "ip", value: "1.2.3.0/24" }, { type: "country", value: "CN" }]),
+      whitelist: JSON.stringify([{ type: "ua", value: "Googlebot" }]),
+      list_mode: "whitelist",
+      block_redirect: "https://blocked.example/x",
+    });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({
+      listMode: "whitelist",
+      blacklist: [
+        { type: "ip", value: "1.2.3.0/24" },
+        { type: "country", value: "CN" },
+      ],
+      whitelist: [{ type: "ua", value: "Googlebot" }],
+      blockRedirect: "https://blocked.example/x",
+    });
+  });
+
   it("flows 按 campaign 重建快照；删除后移除（F3）", async () => {
     const f = await call("POST", "/api/admin/flows", {
       name: "F1",

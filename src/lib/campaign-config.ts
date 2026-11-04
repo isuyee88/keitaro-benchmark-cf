@@ -3,11 +3,17 @@
 // 每次 campaign CRUD 都写键（含 state），点击侧据此拒绝 inactive campaign；
 // 键缺失视为历史数据（fail-open，不阻断点击），避免未回填的存量 campaign 全部 404。
 import { CACHE_TTL } from "./cache";
+import { listModeOf, parseListRules, type ListRule } from "./list-rules";
 
 export interface CampaignConfig {
   campaignId: string;
   state: string; // active | inactive
   defaultSourceId: string;
+  // F7 #9 黑白名单（点击热路径快照；缺失/旧缓存 → 空规则，不过滤）
+  listMode: "blacklist" | "whitelist";
+  blacklist: ListRule[];
+  whitelist: ListRule[];
+  blockRedirect: string;
 }
 
 export function campaignConfigKey(campaignId: string): string {
@@ -28,6 +34,10 @@ export async function syncCampaignConfig(
     campaignId: row.id,
     state: typeof row.state === "string" ? row.state : "active",
     defaultSourceId: normalizeSourceId(row.default_source_id),
+    listMode: listModeOf(row.list_mode),
+    blacklist: parseListRules(typeof row.blacklist === "string" ? row.blacklist : null),
+    whitelist: parseListRules(typeof row.whitelist === "string" ? row.whitelist : null),
+    blockRedirect: typeof row.block_redirect === "string" ? row.block_redirect.trim().slice(0, 2048) : "",
   };
   await kv.put(campaignConfigKey(row.id), JSON.stringify(value), {
     expirationTtl: CACHE_TTL.campaignConfigKv,

@@ -9,6 +9,7 @@ import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { landingConfigKey } from "../lib/landing-config";
+import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
@@ -161,6 +162,26 @@ click.get("/:token", async (c) => {
   ]);
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
   if (campaignCfg?.state && campaignCfg.state !== "active") {
+    return c.json({ ok: false, status: 404 }, 404);
+  }
+  // 2.0 黑白名单（F7 #9）：在去重/写 AE 之前判定，命中不计数（明确不计入报表）。
+  //     旧缓存无名单字段 → 空规则 fail-open；命中可选 302 跳转，否则 404。
+  if (
+    campaignCfg &&
+    isBlocked(
+      {
+        listMode: campaignCfg.listMode ?? "blacklist",
+        blacklist: campaignCfg.blacklist ?? [],
+        whitelist: campaignCfg.whitelist ?? [],
+      },
+      { ip, country: dims.country, ua, referrer: dims.referrer }
+    )
+  ) {
+    const target = safeBlockRedirect(campaignCfg.blockRedirect);
+    if (target) {
+      c.header("Cache-Control", "no-store");
+      return c.redirect(target, 302);
+    }
     return c.json({ ok: false, status: 404 }, 404);
   }
 

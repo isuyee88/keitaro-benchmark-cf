@@ -65,9 +65,9 @@ describe("7 对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("0012 升级到 1.10.0（转化类型）", () => {
+  it("0013 升级到 1.11.0（campaign 黑白名单）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.10.0");
+    expect(row.value).toBe("1.11.0");
   });
 
   it("conversions 具备 currency/cost/is_unique/conversion_type 列", () => {
@@ -75,9 +75,9 @@ describe("schema_version", () => {
     expect(cols).toEqual(expect.arrayContaining(["currency", "cost", "is_unique", "conversion_type"]));
   });
 
-  it("campaigns 具备 default_source_id 列", () => {
+  it("campaigns 具备 default_source_id 与黑名单列", () => {
     const cols = (db.raw.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toContain("default_source_id");
+    expect(cols).toEqual(expect.arrayContaining(["default_source_id", "blacklist", "whitelist", "list_mode", "block_redirect"]));
   });
 
   it("flows 具备 state/filters/weight/position 列", () => {

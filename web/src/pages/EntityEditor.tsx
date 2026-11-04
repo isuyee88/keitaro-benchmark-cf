@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router";
 
+import CampaignLists from "../components/CampaignLists";
+import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
 import {
   createEntity,
@@ -25,6 +27,7 @@ import { ENTITY_UI } from "../lib/entity-ui";
 const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
   campaigns: {
     General: ["state"],
+    Lists: [],
     Tracking: ["default_offer_id", "default_source_id"],
     Notes: ["notes"],
   },
@@ -102,6 +105,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate, config.path]);
+
+  const listsInvalid =
+    name === "campaigns" &&
+    campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
 
   const body = () => {
     const out: Record<string, unknown> = {};
@@ -325,7 +332,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             <button
               type="button"
               className="tc-btn tc-btn-primary"
-              disabled={save.isPending || !String(form.name ?? "").trim()}
+              disabled={save.isPending || listsInvalid || !String(form.name ?? "").trim()}
               onClick={() => save.mutate()}
             >
               {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
@@ -367,7 +374,28 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     </button>
                   ))}
                 </div>
-                <div className="py-5">{formBody(tabKeys)}</div>
+                <div className="py-5">
+                  {listsInvalid && tab !== "Lists" && (
+                    <p role="alert" className="mb-4 text-sm text-[#E53935]">
+                      Fix the invalid entries in the{" "}
+                      <button type="button" className="tc-link" onClick={() => setTab("Lists")}>
+                        Lists
+                      </button>{" "}
+                      tab before saving.
+                    </p>
+                  )}
+                  {tab === "Lists" ? (
+                    <CampaignLists
+                      blacklist={String(form.blacklist ?? "")}
+                      whitelist={String(form.whitelist ?? "")}
+                      listMode={String(form.list_mode ?? "blacklist")}
+                      blockRedirect={String(form.block_redirect ?? "")}
+                      onChange={(key, value) => setForm((s) => ({ ...s, [key]: value }))}
+                    />
+                  ) : (
+                    formBody(tabKeys)
+                  )}
+                </div>
                 {tab === "Tracking" && !isNew && (
                   <section data-testid="tracking-link-panel" className="space-y-2 border-t border-[#E0E0E0] pt-4">
                     <h2 className="text-sm font-medium">Tracking link</h2>
@@ -420,7 +448,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   </section>
                 )}
                 <div className="mt-5 flex items-center gap-2">
-                  <button type="submit" className="tc-btn tc-btn-primary" disabled={save.isPending}>
+                  <button type="submit" className="tc-btn tc-btn-primary" disabled={save.isPending || listsInvalid}>
                     {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
                   </button>
                   <button type="button" className="tc-btn" onClick={close}>

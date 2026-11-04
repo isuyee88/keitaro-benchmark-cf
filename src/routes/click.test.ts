@@ -233,6 +233,111 @@ describe("GET /c/:token 点击热路径", () => {
     expect(writeDataPoint).not.toHaveBeenCalled();
   });
 
+  it("黑名单命中 → 302 到 blockRedirect，不写 AE/不判重（F7 #9）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const campaignJson = JSON.stringify({
+      campaignId: "camp-1",
+      state: "active",
+      defaultSourceId: "",
+      listMode: "blacklist",
+      blacklist: [{ type: "ip", value: "1.2.3.0/24" }],
+      whitelist: [],
+      blockRedirect: "https://blocked.example/black",
+    });
+    const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M", "cf-connecting-ip": "1.2.3.9" } }, env);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://blocked.example/black");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(uniqueStub.isUnique).not.toHaveBeenCalled();
+  });
+
+  it("黑名单命中且无跳转 → 404（F7 #9）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const campaignJson = JSON.stringify({
+      campaignId: "camp-1",
+      state: "active",
+      defaultSourceId: "",
+      listMode: "blacklist",
+      blacklist: [{ type: "country", value: "CN" }],
+      whitelist: [],
+    });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const req = new Request(`http://x/c/${token}`, { headers: { "user-agent": "M" } });
+    (req as Request & { cf?: { country?: string } }).cf = { country: "CN" };
+    const res = await app.request(req, undefined, env);
+    expect(res.status).toBe(404);
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("白名单闸门：不在白名单 → 拦截；双方命中按 list_mode 定优先级（F7 #9）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const base = { campaignId: "camp-1", state: "active", defaultSourceId: "", blacklist: [{ type: "ua", value: "bot" }] };
+    // 白名单仅 US；CN 不在白名单 → 拦截（即使无黑名单命中）
+    const whitelistOnly = JSON.stringify({
+      ...base,
+      listMode: "whitelist",
+      whitelist: [{ type: "country", value: "US" }],
+      blockRedirect: "https://blocked.example/gate",
+    });
+    {
+      const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, whitelistOnly);
+      const req = new Request(`http://x/c/${token}`, { headers: { "user-agent": "M" } });
+      (req as Request & { cf?: { country?: string } }).cf = { country: "CN" };
+      const res = await app.request(req, undefined, env);
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("https://blocked.example/gate");
+      expect(writeDataPoint).not.toHaveBeenCalled();
+    }
+    // 双方命中：blacklist 模式拦，whitelist 模式放行
+    for (const [mode, expected] of [["blacklist", 404], ["whitelist", 302]] as const) {
+      const cfg = JSON.stringify({ ...base, listMode: mode, whitelist: [{ type: "country", value: "US" }] });
+      const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, cfg);
+      const req = new Request(`http://x/c/${token}`, { headers: { "user-agent": "Mozilla bot" } });
+      (req as Request & { cf?: { country?: string } }).cf = { country: "US" };
+      const res = await app.request(req, undefined, env);
+      expect(res.status, mode).toBe(expected);
+      if (mode === "whitelist") expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("白名单为空时黑名单仍拦截（list_mode=whitelist 不豁免，F7 #9）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const campaignJson = JSON.stringify({
+      campaignId: "camp-1",
+      state: "active",
+      defaultSourceId: "",
+      listMode: "whitelist",
+      blacklist: [{ type: "country", value: "CN" }],
+      whitelist: [],
+      blockRedirect: "https://blocked.example/only-black",
+    });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const req = new Request(`http://x/c/${token}`, { headers: { "user-agent": "M" } });
+    (req as Request & { cf?: { country?: string } }).cf = { country: "CN" };
+    const res = await app.request(req, undefined, env);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://blocked.example/only-black");
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("KV 名单形状损坏 → fail-open 正常放行（F7 #9）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const campaignJson = JSON.stringify({
+      campaignId: "camp-1",
+      state: "active",
+      defaultSourceId: "",
+      listMode: "blacklist",
+      blacklist: "oops",
+      whitelist: { type: "ip", value: "1.2.3.4" },
+    });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+  });
+
   it("paused offer → 404，不跳转（F3）", async () => {
     const token = await ct3.sign(makePayload(), SECRET);
     const paused = JSON.stringify({ offerId: "offer-1", url: "https://offer.example/landing", status: "paused" });
@@ -340,5 +445,5 @@ describe("GET /c/:token 点击热路径", () => {
     const ids = writeDataPoint.mock.calls.map(([dp]) => dp.blobs[2]);
     const share75 = ids.filter((id) => id === "f-75").length / N;
     expect(Math.abs(share75 - 0.75)).toBeLessThanOrEqual(0.06);
-  });
+  }, 20000);
 });

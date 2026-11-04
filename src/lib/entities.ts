@@ -3,6 +3,8 @@
 // 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
 import { z } from "zod";
 
+import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
+
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
 const optionalText = z.string().max(20000).nullable().default(null);
@@ -24,11 +26,48 @@ export const offerSchema = z.object({
   notes,
 });
 
+/** F7 #9：黑白名单 JSON 字符串（数组 [{type,value}]），逐条校验类型/IPv4 CIDR/国家码。 */
+const listRulesJson = z
+  .string()
+  .trim()
+  .max(20000)
+  .nullable()
+  .default(null)
+  .refine((v) => {
+    if (v == null || v === "") return true;
+    try {
+      const o = JSON.parse(v);
+      return (
+        Array.isArray(o) &&
+        o.every(
+          (r) =>
+            r &&
+            typeof r === "object" &&
+            LIST_RULE_TYPES.includes(r.type) &&
+            typeof r.value === "string" &&
+            ruleError(r as ListRule) === null
+        )
+      );
+    } catch {
+      return false;
+    }
+  }, "blacklist/whitelist must be JSON array of {type:ip|country|ua|referrer, value}");
+
 export const campaignSchema = z.object({
   name,
   default_offer_id: idRef,
   default_source_id: idRef, // F2：点击时 sourceId 的第三优先级（查询参数 > token > 本值）
   state: z.enum(["active", "inactive"]).default("active"),
+  blacklist: listRulesJson,
+  whitelist: listRulesJson,
+  list_mode: z.enum(["blacklist", "whitelist"]).default("blacklist"),
+  block_redirect: z
+    .string()
+    .trim()
+    .max(2048)
+    .nullable()
+    .default(null)
+    .refine((v) => v == null || v === "" || safeBlockRedirect(v) !== null, "block_redirect must be an http(s) URL"),
   notes,
 });
 
@@ -111,7 +150,7 @@ export const ENTITIES = {
   campaigns: {
     table: "campaigns",
     schema: campaignSchema,
-    fields: ["name", "default_offer_id", "default_source_id", "state", "notes"],
+    fields: ["name", "default_offer_id", "default_source_id", "state", "blacklist", "whitelist", "list_mode", "block_redirect", "notes"],
   },
   flows: {
     table: "flows",

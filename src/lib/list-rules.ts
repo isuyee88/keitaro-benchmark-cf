@@ -1,0 +1,136 @@
+// list-rules.ts —— Campaign 黑白名单规则（F7 #9）。
+// 规则以 JSON 数组存 campaigns.blacklist / campaigns.whitelist；点击热路径读 KV 快照。
+// 匹配语义：whitelist 非空时先过白名单闸门；双方都命中时由 listMode 决定优先级
+// （blacklist=黑名单优先，whitelist=白名单优先）。空/损坏配置一律不过滤（fail-open）。
+// IP 规则支持 IPv4 单址与 CIDR；不做 IPv6（显式拒绝，避免静默放行）。
+
+export type ListRuleType = "ip" | "country" | "ua" | "referrer";
+
+export interface ListRule {
+  type: ListRuleType;
+  value: string;
+}
+
+export const LIST_RULE_TYPES: ListRuleType[] = ["ip", "country", "ua", "referrer"];
+
+export interface ListContext {
+  ip: string;
+  country: string;
+  ua: string;
+  referrer: string;
+}
+
+export interface CampaignLists {
+  listMode: "blacklist" | "whitelist";
+  blacklist: ListRule[];
+  whitelist: ListRule[];
+}
+
+function ipv4ToInt(ip: string): number | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let n = 0;
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const v = Number(p);
+    if (v > 255) return null;
+    n = n * 256 + v;
+  }
+  return n >>> 0;
+}
+
+/** IP 规则合法性：IPv4 单址或 a.b.c.d/0..32。 */
+export function isValidIpPattern(pattern: string): boolean {
+  const [base, bitsRaw, extra] = pattern.split("/");
+  if (extra !== undefined) return false;
+  if (ipv4ToInt(base) === null) return false;
+  if (bitsRaw === undefined) return true;
+  if (!/^\d{1,2}$/.test(bitsRaw)) return false;
+  const bits = Number(bitsRaw);
+  return bits >= 0 && bits <= 32;
+}
+
+export function ipMatches(ip: string, pattern: string): boolean {
+  const target = ipv4ToInt(ip);
+  if (target === null) return false;
+  if (!pattern.includes("/")) return ipv4ToInt(pattern) === target;
+  const [base, bitsRaw] = pattern.split("/");
+  const baseInt = ipv4ToInt(base);
+  const bits = Number(bitsRaw);
+  if (baseInt === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+  if (bits === 0) return true;
+  const mask = (~((1 << (32 - bits)) - 1)) >>> 0;
+  return (target & mask) === (baseInt & mask);
+}
+
+/** 规则值校验；返回错误文案，null 表示合法。 */
+export function ruleError(rule: ListRule): string | null {
+  if (!LIST_RULE_TYPES.includes(rule.type)) return "unknown rule type";
+  const v = rule.value.trim();
+  if (!v) return "value is required";
+  if (v.length > 256) return "value max 256 characters";
+  if (rule.type === "ip" && !isValidIpPattern(v)) return "IP must be IPv4 or IPv4 CIDR";
+  if (rule.type === "country" && !/^[A-Za-z]{2}$/.test(v)) return "country must be ISO-3166 alpha-2";
+  return null;
+}
+
+/** 宽松解析 KV/D1 中的规则 JSON：空/损坏 → []（fail-open）。 */
+export function parseListRules(raw: string | null | undefined): ListRule[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (r): r is ListRule =>
+        r && typeof r === "object" && typeof r.type === "string" && typeof r.value === "string" && ruleError(r as ListRule) === null
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function listModeOf(raw: unknown): "blacklist" | "whitelist" {
+  return raw === "whitelist" ? "whitelist" : "blacklist";
+}
+
+export function matchesRule(rule: ListRule, ctx: ListContext): boolean {
+  if (!rule || typeof rule.value !== "string") return false;
+  const v = rule.value.trim();
+  switch (rule.type) {
+    case "ip":
+      return ipMatches(ctx.ip, v);
+    case "country":
+      return ctx.country.toUpperCase() === v.toUpperCase();
+    case "ua":
+      return ctx.ua.toLowerCase().includes(v.toLowerCase());
+    case "referrer":
+      return ctx.referrer.toLowerCase().includes(v.toLowerCase());
+    default:
+      return false;
+  }
+}
+
+/** 命中判定：返回 true 表示拦截（不写 AE）。 */
+export function isBlocked(lists: CampaignLists, ctx: ListContext): boolean {
+  // KV 旧快照/人工写入可能是非数组：形状不对一律视为空名单（fail-open）。
+  const wl = Array.isArray(lists.whitelist) ? lists.whitelist : [];
+  const bl = Array.isArray(lists.blacklist) ? lists.blacklist : [];
+  if (wl.length === 0 && bl.length === 0) return false;
+  const inWhite = wl.some((r) => matchesRule(r, ctx));
+  const inBlack = bl.some((r) => matchesRule(r, ctx));
+  if (wl.length === 0) return inBlack; // 无白名单：黑名单命中即拦，list_mode 不参与
+  if (!inWhite) return true; // 白名单闸门
+  if (inBlack) return lists.listMode !== "whitelist"; // 双方命中时按优先级
+  return false;
+}
+
+/** 拦截跳转：仅允许 http(s)，非法/空返回 null（调用方回 404）。 */
+export function safeBlockRedirect(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "http:" || u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}

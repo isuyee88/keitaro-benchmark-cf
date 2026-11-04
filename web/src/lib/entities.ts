@@ -77,6 +77,20 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         ],
         defaultValue: "active",
       },
+      // F7 #9：Lists tab 由 CampaignLists 结构化渲染，这里只保证加载/提交闭环。
+      {
+        key: "list_mode",
+        label: "List mode",
+        type: "select",
+        options: [
+          { value: "blacklist", label: "blacklist" },
+          { value: "whitelist", label: "whitelist" },
+        ],
+        defaultValue: "blacklist",
+      },
+      { key: "blacklist", label: "Blacklist (JSON)", type: "textarea" },
+      { key: "whitelist", label: "Whitelist (JSON)", type: "textarea" },
+      { key: "block_redirect", label: "Blocked redirect URL", type: "text" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },

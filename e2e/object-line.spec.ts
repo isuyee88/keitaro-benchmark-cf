@@ -208,3 +208,51 @@ test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤禁用", as
   await expect(page.getByLabel("All states")).toBeDisabled();
   await expect(page.getByTestId("entity-table")).toContainText("Source A");
 });
+
+test("Campaign Lists：结构化编辑黑/白名单、前端校验、保存提交（F7 #9）", async ({ page }) => {
+  const store = await mockObjects(page, {
+    campaigns: [
+      {
+        ...campaign(1),
+        list_mode: "blacklist",
+        blacklist: null,
+        whitelist: null,
+        block_redirect: null,
+      },
+    ],
+    flows: [],
+  });
+  await page.goto("/campaigns/c1");
+  await page.getByRole("button", { name: "Lists", exact: true }).click();
+  await expect(page.getByTestId("campaign-lists")).toBeVisible();
+  await expect(page.getByText("No rules.")).toHaveCount(2);
+
+  // 非法 IP：错误可见且保存被禁用
+  await page.getByTestId("blacklist-add").click();
+  await page.getByLabel("Blacklist rule 1 value").fill("not-an-ip");
+  await expect(page.getByTestId("blacklist-error-0")).toContainText("IPv4");
+  const save = page.getByRole("button", { name: "Save", exact: true }).first();
+  await expect(save).toBeDisabled();
+
+  // 切到其它 tab：非法态仍阻塞保存，并给出回到 Lists 的入口
+  await page.getByRole("button", { name: "General", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Lists");
+  await expect(save).toBeDisabled();
+  await page.getByRole("button", { name: "Lists", exact: true }).first().click();
+
+  // 修正为合法规则；补白名单与跳转
+  await page.getByLabel("Blacklist rule 1 value").fill("CN");
+  await page.getByLabel("Blacklist rule 1 type").selectOption("country");
+  await page.getByTestId("whitelist-add").click();
+  await page.getByLabel("Whitelist rule 1 type").selectOption("ua");
+  await page.getByLabel("Whitelist rule 1 value").fill("Googlebot");
+  await page.getByTestId("list-mode").selectOption("whitelist");
+  await page.getByTestId("list-block-redirect").fill("https://blocked.example/x");
+  await expect(save).toBeEnabled();
+  await save.click();
+
+  await expect.poll(() => store.campaigns[0].block_redirect).toBe("https://blocked.example/x");
+  expect(store.campaigns[0].list_mode).toBe("whitelist");
+  expect(JSON.parse(String(store.campaigns[0].blacklist))).toEqual([{ type: "country", value: "CN" }]);
+  expect(JSON.parse(String(store.campaigns[0].whitelist))).toEqual([{ type: "ua", value: "Googlebot" }]);
+});
