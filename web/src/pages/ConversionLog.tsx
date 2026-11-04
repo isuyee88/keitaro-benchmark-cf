@@ -233,8 +233,14 @@ export default function ConversionLog() {
                 onChange={(e) => setDraft((d) => ({ ...d, status: e.target.value }))}
               >
                 <option value="">All</option>
-                <option value="approved">Approved</option>
-                <option value="rejected">Rejected</option>
+                <option value="approved">Approved (bucket)</option>
+                <option value="rejected">Rejected (bucket)</option>
+                <option value="sale">Sale</option>
+                <option value="lead">Lead</option>
+                <option value="registration">Registration</option>
+                <option value="deposit">Deposit</option>
+                <option value="trash">Trash</option>
+                <option value="custom">Custom</option>
               </select>
             </label>
           </div>

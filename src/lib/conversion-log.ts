@@ -4,7 +4,11 @@
 // 归因标记：LEFT JOIN conversion_attribution，attributed=1 表示该点击已有归因映射。
 // 只读、参数化，不拼接用户输入。
 
+import type { ConversionType } from "./conversion";
+
 export type ConversionStatus = "approved" | "rejected";
+export type { ConversionType };
+export type ConversionStatusFilter = ConversionStatus | ConversionType;
 
 export interface ConversionLogFilters {
   sinceISO: string;
@@ -12,7 +16,7 @@ export interface ConversionLogFilters {
   beforeId?: number;
   campaignId?: string;
   offerId?: string;
-  status?: ConversionStatus;
+  status?: ConversionStatusFilter;
   conversionId?: string;
   limit: number;
 }
@@ -32,6 +36,7 @@ export interface ConversionLogRow {
   landingId: string | null;
   sourceId: string | null;
   status: string;
+  conversionType: string;
   statusRaw: string;
   revenue: number;
   payout: number;
@@ -55,7 +60,12 @@ export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery 
     params.push(f.offerId);
   }
   if (f.status) {
-    where.push("c.status = ?");
+    // 桶值查 status；具体类型查 conversion_type（两者都参数化，不拼接输入）。
+    if (f.status === "approved" || f.status === "rejected") {
+      where.push("c.status = ?");
+    } else {
+      where.push("c.conversion_type = ?");
+    }
     params.push(f.status);
   }
   if (f.conversionId) {
@@ -84,6 +94,7 @@ SELECT
   c.landing_id    AS landingId,
   c.source_id     AS sourceId,
   c.status        AS status,
+  c.conversion_type AS conversionType,
   c.status_raw    AS statusRaw,
   c.revenue       AS revenue,
   c.payout        AS payout,
@@ -112,6 +123,7 @@ export function mapConversionRows(rows: Array<Record<string, unknown>>): Convers
     landingId: r.landingId == null ? null : String(r.landingId),
     sourceId: r.sourceId == null ? null : String(r.sourceId),
     status: String(r.status ?? ""),
+    conversionType: String(r.conversionType ?? r.status ?? ""),
     statusRaw: String(r.statusRaw ?? ""),
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,

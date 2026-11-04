@@ -1,7 +1,7 @@
 # 数据库规划：AE 字段契约 + D1 全量建表（对表 Keitaro）
 
 > 状态：**契约冻结 + 本地已落库（2026-11-04）**。交付物 = 本文件（契约）+ `migrations/*.sql`（真表）。
-> 实况：`0000_init` → `0001_meta_evolve`（1.1.0）→ `0002_conversions` → `0003_objects`（1.2.0）→ `0004_indexes`（1.3.0）→ `0005_click_stats` → `0006_schema_version`（1.4.0）→ `0007_settings`（1.5.0）→ `0008_conversion_currency`（1.6.0）→ `0009_campaign_default_source`（1.7.0）→ `0010_flow_state`（1.8.0）→ `0011_flow_filters`（**1.9.0**）已在**本地测试 SQLite 顺序 apply 成功**；远程 D1 已 apply 0000–0006，0007–0011 待部署时 apply。
+> 实况：`0000_init` → `0001_meta_evolve`（1.1.0）→ `0002_conversions` → `0003_objects`（1.2.0）→ `0004_indexes`（1.3.0）→ `0005_click_stats` → `0006_schema_version`（1.4.0）→ `0007_settings`（1.5.0）→ `0008_conversion_currency`（1.6.0）→ `0009_campaign_default_source`（1.7.0）→ `0010_flow_state`（1.8.0）→ `0011_flow_filters`（1.9.0）→ `0012_conversion_type`（**1.10.0**）已在**本地测试 SQLite 顺序 apply 成功**；远程 D1 已 apply 0000–0006，0007–0012 待部署时 apply。
 > 前置：M1 `0000_init.sql`；M3.3/3.4/3.5（AE 报表引擎 / 归因读模型 / 报表维度定价）；FE4（JWT + 7 对象 CRUD + `0003_objects.sql`）。
 > 本文件回答：①AE 40 槽现状+预留；②D1 全量表 + CREATE TABLE；③两库职责边界；④Keitaro 字段对标；⑤验收脚本；⑥迭代日志。
 > 边界红线：M3 不建 conversions 真表（已由 0002 在本地先行，远程未 apply）；本文件不指导任何远程 apply——远程落库属 M4 门禁。
@@ -79,8 +79,9 @@ D1 数据库 `keitaro-benchmark-db`（uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b
 | `0009_campaign_default_source.sql` | `campaigns` 增 `default_source_id` + schema `1.6.0→1.7.0` | ✅ 本地测试 SQLite；远程待部署时 apply |
 | `0010_flow_state.sql` | `flows` 增 `state` + schema `1.7.0→1.8.0` | ✅ 本地测试 SQLite；远程待部署时 apply |
 | `0011_flow_filters.sql` | `flows` 增 `filters`/`weight`/`position` + schema `1.8.0→1.9.0` | ✅ 本地测试 SQLite；远程待部署时 apply |
+| `0012_conversion_type.sql` | `conversions` 增 `conversion_type`（回填 = status）+ schema `1.9.0→1.10.0` | ✅ 本地测试 SQLite；远程待部署时 apply |
 
-> 远程 D1 已 apply 0000–0006（schema `1.4.0`）；0007–0011 随部署时按序 apply（需先 `--dry-run` + 人工确认）。字段变更一律新增 migration，不改历史文件。
+> 远程 D1 已 apply 0000–0006（schema `1.4.0`）；0007–0012 随部署时按序 apply（需先 `--dry-run` + 人工确认）。字段变更一律新增 migration，不改历史文件。
 
 > **命名约定**：字段 snake_case（与 SQLite/D1 生态一致）；合成主键自增 `id`；业务唯一键/Natural key 用 UNIQUE 索引硬化；时间统一 TEXT ISO8601 UTC（与 AE `blob12` 对齐）。
 
@@ -285,7 +286,19 @@ UPDATE app_meta SET value = '1.6.0' WHERE key = 'schema_version';
 
 - 写入：postback 接收 `currency`（`^[A-Z]{3}$`，小写自动大写，非法 400）、`cost`（number/数字串，负数/NaN/Infinity 400）、`isUnique`（boolean，非布尔 400）；缺省 USD/0/false。
 - 读取：`conversion-log.ts` 返回 `cost/currency/isUnique`；前端金额按行币种格式化（`fmtMoney` 支持 USD/EUR/GBP/JPY/CNY/CAD/AUD，未知码显示 `CODE amount`）。
-- 未做：跨币种汇总/ROI 换汇（需汇率源）、转化类型多桶（lead/sale/registration/deposit/trash/custom 当前仍归 approved/rejected 两桶）。
+- 未做：跨币种汇总/ROI 换汇（需汇率源）。
+
+F5 增量（`0012_conversion_type.sql`，不改历史文件）：
+
+```sql
+ALTER TABLE conversions ADD COLUMN conversion_type TEXT NOT NULL DEFAULT '';  -- sale|lead|registration|deposit|trash|rejected|custom
+UPDATE conversions SET conversion_type = status WHERE conversion_type = '';   -- 回填历史行
+UPDATE app_meta SET value = '1.10.0' WHERE key = 'schema_version';
+```
+
+- 双字段口径：`status` 继续只存 approved/rejected（报表/汇总/ROI 口径不变）；`conversion_type` 存规范类型（筛选/展示）。
+- 归一规则（`src/lib/conversion.ts`）：顺序匹配 trash/spam → rejected/refund/chargeback/declin/void → deposit/topup → regist/signup/subscribe → lead/trial/optin → sale/purchase/order/conversion/paid → custom；trash/rejected 计 rejected 桶，其余 approved；`status_raw` 保留原始值。
+- 查询：`status=approved|rejected` 走 `c.status`，其余合法类型走 `c.conversion_type`；前端 Conversion log 增加桶/类型筛选与 Conversion type 列（缺列时回退 status）。
 
 ### 3.8 `conversion_attribution`（归因映射冗余，M4 建）
 
@@ -319,6 +332,7 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
   migrations/0009_campaign_default_source.sql（campaigns.default_source_id；schema_version → 1.7.0）
   migrations/0010_flow_state.sql     （flows.state；schema_version → 1.8.0）
   migrations/0011_flow_filters.sql   （flows.filters/weight/position；schema_version → 1.9.0）
+  migrations/0012_conversion_type.sql（conversions.conversion_type；schema_version → 1.10.0）
 ```
 
 > 历史文档曾规划 `0002_objects` / `0003_conversions` 的命名；实际落库按 M4a 先转化、FE4 后对象，**编号与文件名以此表为准**（避免 migration 已 apply 后再改名）。

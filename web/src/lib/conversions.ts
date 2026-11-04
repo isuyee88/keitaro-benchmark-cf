@@ -13,6 +13,7 @@ export interface ConversionRow {
   landingId: string | null;
   sourceId: string | null;
   status: "approved" | "rejected" | string;
+  conversionType: string;
   statusRaw: string;
   revenue: number;
   payout: number;
@@ -98,10 +99,19 @@ export interface ConversionColumn {
   value: (r: ConversionRow) => string | number;
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  approved: "Approved",
+  rejected: "Rejected",
+  sale: "Sale",
+  lead: "Lead",
+  registration: "Registration",
+  deposit: "Deposit",
+  trash: "Trash",
+  custom: "Custom",
+};
+
 export function statusLabel(status: string): string {
-  if (status === "approved") return "Approved";
-  if (status === "rejected") return "Rejected";
-  return status || "—";
+  return STATUS_LABELS[status] ?? (status || "—");
 }
 
 const DASH = "—";
@@ -115,7 +125,7 @@ export const CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "sourceId", label: "Source", value: (r) => r.sourceId ?? "" },
   { key: "createdAt", label: "Date and time", value: (r) => fmtDateTime(r.createdAt) },
   { key: "revenue", label: "Revenue", value: (r) => fmtMoney(r.revenue, 2, r.currency) },
-  { key: "status", label: "Conversion type", value: (r) => statusLabel(r.status) },
+  { key: "status", label: "Conversion type", value: (r) => statusLabel(r.conversionType || r.status) },
   { key: "clickId", label: "Click ID", value: (r) => r.clickId },
   { key: "flowId", label: "Flow", value: (r) => r.flowId ?? "" },
   { key: "payout", label: "Payout", value: (r) => fmtMoney(r.payout, 2, r.currency) },

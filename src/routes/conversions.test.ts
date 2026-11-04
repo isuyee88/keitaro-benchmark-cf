@@ -98,6 +98,17 @@ describe("conversionLogQuery", () => {
     ]);
   });
 
+  it("类型过滤走 conversion_type 列（桶值走 status）", () => {
+    const typeQ = conversionLogQuery({ sinceISO: "2026-11-01T00:00:00Z", status: "lead", limit: 10 });
+    expect(typeQ.sql).toContain("c.conversion_type = ?");
+    expect(typeQ.sql).not.toContain("c.status = ?");
+    expect(typeQ.params).toEqual(["2026-11-01T00:00:00Z", "lead", 11]);
+
+    const bucketQ = conversionLogQuery({ sinceISO: "2026-11-01T00:00:00Z", status: "rejected", limit: 10 });
+    expect(bucketQ.sql).toContain("c.status = ?");
+    expect(bucketQ.params).toEqual(["2026-11-01T00:00:00Z", "rejected", 11]);
+  });
+
   it("mapConversionRows 归一数值/布尔/null", () => {
     const [row] = mapConversionRows([
       {
@@ -107,11 +118,15 @@ describe("conversionLogQuery", () => {
         campaignId: null,
         offerId: "o",
         status: "approved",
+        conversionType: "lead",
         revenue: "12.5",
         attributed: "1",
       },
     ]);
-    expect(row).toMatchObject({ id: 3, campaignId: null, revenue: 12.5, attributed: true, currency: "USD", cost: 0, isUnique: false });
+    expect(row).toMatchObject({ id: 3, campaignId: null, revenue: 12.5, attributed: true, currency: "USD", cost: 0, isUnique: false, conversionType: "lead" });
+    // 旧行/缺列回退到 status（migration 前数据兼容）
+    const [legacy] = mapConversionRows([{ status: "approved" }]);
+    expect(legacy.conversionType).toBe("approved");
   });
 });
 
@@ -185,6 +200,8 @@ describe("GET /api/admin/conversions", () => {
     expect(b1.rows[1].attributed).toBe(true); // conv-a 走 writeConversion，有归因
     expect(b1.rows[1]).toMatchObject({ currency: "EUR", cost: 1.5, isUnique: true }); // F5
     expect(b1.rows[0]).toMatchObject({ currency: "USD", cost: 0, isUnique: false });
+    expect(b1.rows[1]).toMatchObject({ conversionType: "sale" }); // F5 转化类型
+    expect(b1.rows[0]).toMatchObject({ conversionType: "rejected" });
     expect(b1.next_before).toBe("2026-11-03T10:00:00.000Z");
     expect(b1.next_before_id).toBe(b1.rows[1].id);
 
@@ -205,6 +222,9 @@ describe("GET /api/admin/conversions", () => {
       ["campaign_id=camp-1", ["conv-b", "conv-a"]],
       ["offer_id=offer-a", ["conv-a", "conv-c"]],
       ["status=rejected", ["conv-b"]],
+      ["status=approved", ["conv-a", "conv-c"]],
+      ["status=sale", ["conv-a", "conv-c"]],
+      ["status=trash", []],
       ["conversion_id=conv-c", ["conv-c"]],
     ] as const) {
       const r = await app.request(url(`limit=50&${qs}`), AUTH, env(db));

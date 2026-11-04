@@ -8,7 +8,7 @@ import type { Env } from "../types";
 import {
   conversionLogQuery,
   mapConversionRows,
-  type ConversionStatus,
+  type ConversionStatusFilter,
 } from "../lib/conversion-log";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 
@@ -18,8 +18,10 @@ const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
 const MAX_FILTER_LEN = 128;
 
-function isConversionStatus(v: string | undefined): v is ConversionStatus {
-  return v === "approved" || v === "rejected";
+const STATUS_VALUES = ["approved", "rejected", "sale", "lead", "registration", "deposit", "trash", "custom"] as const;
+
+function isConversionStatus(v: string | undefined): v is ConversionStatusFilter {
+  return (STATUS_VALUES as readonly string[]).includes(v ?? "");
 }
 
 conversions.get("/", async (c) => {
@@ -63,10 +65,10 @@ conversions.get("/", async (c) => {
   }
 
   const rawStatus = c.req.query("status") || undefined;
-  let status: ConversionStatus | undefined;
+  let status: ConversionStatusFilter | undefined;
   if (rawStatus) {
     if (!isConversionStatus(rawStatus)) {
-      return c.json({ ok: false, status: 400, error: "bad ?status=, approved|rejected" }, 400);
+      return c.json({ ok: false, status: 400, error: "bad ?status=, approved|rejected|sale|lead|registration|deposit|trash|custom" }, 400);
     }
     status = rawStatus;
   }

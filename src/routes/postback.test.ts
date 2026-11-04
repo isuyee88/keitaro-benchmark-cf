@@ -143,8 +143,8 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     // 断言 sql 确实落到 conversions 且绑定首列(conversion_id)+次列是 ct3 clickId（非原始 token）
     const calls = (env as any).DB.__calls as unknown as string[][];
     // bind 顺序：conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id,
-    //           source_id, status, status_raw, revenue, payout, cost, currency, is_unique（sql 在第 0 位）
-    const [sql, convId, boundClickId, , , , , , status, , rev, payout, cost, currency, isUnique] = calls[0];
+    //           source_id, status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type
+    const [sql, convId, boundClickId, , , , , , status, , rev, payout, cost, currency, isUnique, conversionType] = calls[0];
     expect(sql).toContain("INSERT INTO conversions");
     expect(sql).toContain("ON CONFLICT(conversion_id) DO NOTHING");
     expect(convId).toBe("conv-1");
@@ -155,6 +155,7 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(cost).toBe("0");
     expect(currency).toBe("USD");
     expect(isUnique).toBe("0");
+    expect(conversionType).toBe("sale"); // F5：status=sale → conversion_type=sale
 
     // M4.1：同一次回传 upsert 归因（click_id 主键），不额外回查 AE。
     const [attrSql, attrClickId, attrCampaign, attrOffer] = calls[1];
@@ -216,12 +217,13 @@ describe("POST /api/postback 回传（M4 真写）", () => {
       env
     );
     expect(res.status).toBe(200);
-    const [sql, , , , , , , , , , rev, , cost, currency, isUnique] = ((env as any).DB.__calls as string[][])[0];
+    const [sql, , , , , , , , , , rev, , cost, currency, isUnique, conversionType] = ((env as any).DB.__calls as string[][])[0];
     expect(sql).toContain("currency");
     expect(rev).toBe("9.5");
     expect(cost).toBe("2.5");
     expect(currency).toBe("EUR");
     expect(isUnique).toBe("1");
+    expect(conversionType).toBe("sale");
   });
 
   it("非法 currency/cost/isUnique → 400，不落库", async () => {

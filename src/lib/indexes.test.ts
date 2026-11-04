@@ -65,14 +65,14 @@ describe("7 对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("0011 升级到 1.9.0（flow 过滤器/权重）", () => {
+  it("0012 升级到 1.10.0（转化类型）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.9.0");
+    expect(row.value).toBe("1.10.0");
   });
 
-  it("conversions 具备 currency/cost/is_unique 列", () => {
+  it("conversions 具备 currency/cost/is_unique/conversion_type 列", () => {
     const cols = (db.raw.prepare("PRAGMA table_info(conversions)").all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toEqual(expect.arrayContaining(["currency", "cost", "is_unique"]));
+    expect(cols).toEqual(expect.arrayContaining(["currency", "cost", "is_unique", "conversion_type"]));
   });
 
   it("campaigns 具备 default_source_id 列", () => {

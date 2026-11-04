@@ -31,15 +31,15 @@ export interface WriteResult {
 
 /** conversions 幂等插入语句（供 insertConversion / 后续 Queues consumer 复用）。 */
 export function conversionInsertStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
-  const { status, status_raw } = normalizeStatus(rec.status);
+  const { status, status_raw, conversion_type } = normalizeStatus(rec.status);
   const currency = (rec.currency ?? "USD").toUpperCase();
   // created_at 由表 DEFAULT 生成，不用客户端时间（避免多实例漂移）
   return db
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(conversion_id) DO NOTHING`
     )
     .bind(
@@ -56,7 +56,8 @@ export function conversionInsertStatement(db: D1Database, rec: ConversionRecord)
       rec.payout ?? 0,
       rec.cost ?? 0,
       currency,
-      rec.isUnique ? 1 : 0
+      rec.isUnique ? 1 : 0,
+      conversion_type
     );
 }
 
