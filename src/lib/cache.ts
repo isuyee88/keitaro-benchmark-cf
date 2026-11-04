@@ -20,6 +20,9 @@ export const CACHE_TTL = {
   statsBrowser: 15,
   statsEdge: 30,
   statsKv: 60,
+  /** M5 范围报表：含今天 → AE 实时段，KV 5 分钟（用户定锚）；纯历史 → D1，KV 1h。 */
+  rangeKv: 300,
+  rangeHistoricalKv: 3600,
   /** offer 配置（点击热路径读）：不常更新，1h；CRUD 写穿立即刷新。 */
   offerConfigKv: 3600,
   /** 落地页 HTML：低频变更，10min（当前无读取路由，预留）。 */

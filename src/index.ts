@@ -3,10 +3,12 @@ import { showRoutes } from "hono/dev";
 // src/index.ts：Worker 装配入口（把路由 app 导出为 CF Worker 默认 fetch 处理器）。
 // 保持极薄：只做装配，不放业务逻辑。
 import { app } from "./app";
+import { scheduled } from "./cron";
 import { UniqueShard } from "./durable/UniqueShard";
 
 export default {
   fetch: app.fetch,
+  scheduled,
 };
 
 // DO 类必须在入口导出（wrangler 要求），供 UNIQUE_DO binding 实例化。

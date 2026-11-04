@@ -8,7 +8,15 @@ const { DatabaseSync } = await import("node:sqlite");
 // @ts-expect-error 同上
 const { readFileSync } = await import("node:fs");
 
-const MIGRATIONS = ["0000_init.sql", "0001_meta_evolve.sql", "0002_conversions.sql", "0003_objects.sql", "0004_indexes.sql"];
+const MIGRATIONS = [
+  "0000_init.sql",
+  "0001_meta_evolve.sql",
+  "0002_conversions.sql",
+  "0003_objects.sql",
+  "0004_indexes.sql",
+  "0005_click_stats.sql",
+  "0006_schema_version.sql",
+];
 
 interface SqliteStatement {
   all(...params: unknown[]): Record<string, unknown>[];
@@ -53,6 +61,19 @@ export async function createTestD1(): Promise<any> {
   for (const file of MIGRATIONS) db.exec(readFileSync(`migrations/${file}`, "utf8"));
   return {
     prepare: (sql: string) => new TestStatement(db, sql),
+    /** D1 batch 语义近似：顺序执行；用 BEGIN/COMMIT 包住，失败回滚（不支持嵌套事务）。 */
+    batch: async (stmts: TestStatement[]) => {
+      db.exec("BEGIN");
+      try {
+        const out: unknown[] = [];
+        for (const s of stmts) out.push(await s.run());
+        db.exec("COMMIT");
+        return out;
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      }
+    },
     exec: (sql: string) => db.exec(sql),
     close: () => db.close(),
     /** 仅测试用：EXPLAIN QUERY PLAN / 物理表检查需要直连原生 SQLite。 */

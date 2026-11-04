@@ -19,3 +19,18 @@ export function isValidSince(value: string | undefined): boolean {
 export function sinceFromQuery(value: string | undefined, hours = 24): string {
   return value || defaultSince(hours);
 }
+
+/** 向下取整到整点（UTC）。汇总/历史读取以小时为最小粒度。 */
+export function floorHour(ms: number): number {
+  return Math.floor(ms / 3600_000) * 3600_000;
+}
+
+/** 汇总/报表使用的「今天」时区偏移：Asia/Shanghai（UTC+8，无夏令时）。 */
+export const REPORT_TZ_OFFSET_MS = 8 * 3600_000;
+
+/** 报表日界的起点（本地 00:00 → UTC ISO）。例：北京时间 11-04 00:00 = 11-03T16:00:00Z。 */
+export function startOfReportDay(ms: number): string {
+  const local = ms + REPORT_TZ_OFFSET_MS;
+  const day = Math.floor(local / 86_400_000) * 86_400_000;
+  return new Date(day - REPORT_TZ_OFFSET_MS).toISOString();
+}

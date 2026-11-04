@@ -13,6 +13,7 @@ export interface ClickDetailRow {
   flowId: string | null;
   landingId: string | null;
   sourceId: string | null;
+  subId: string | null;
   country: string | null;
   device: string | null;
   os: string | null;
@@ -68,6 +69,7 @@ SELECT
   blob3      AS flowId,
   blob4      AS landingId,
   blob5      AS sourceId,
+  blob13     AS subId,
   blob6      AS country,
   blob7      AS device,
   blob8      AS os,
@@ -90,6 +92,7 @@ export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailR
     flowId: r.flowId == null ? null : String(r.flowId),
     landingId: r.landingId == null ? null : String(r.landingId),
     sourceId: r.sourceId == null ? null : String(r.sourceId),
+    subId: r.subId == null ? null : String(r.subId),
     country: r.country == null ? null : String(r.country),
     device: r.device == null ? null : String(r.device),
     os: r.os == null ? null : String(r.os),

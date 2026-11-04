@@ -2,7 +2,8 @@
 // 槽位布局冻结见 docs/90-PLAN.md §4.3 与 docs/m2-plan.md §2。
 // - index = campaignId（宇内查询主键）
 // - d4 _sample_interval 恒 1（不加权失真）
-// - 预留区 b13+/d5+ 本轮不写、留空；槽位一旦上线只追加不改写。
+// - b13 = subId（M5 启用；此前为预留空槽，只追加不改写既有列）
+// - b14+ / d5+ 仍预留，留空。
 export interface ClickAnalyticsRow {
   campaignId: string;
   clickId: string;
@@ -10,6 +11,7 @@ export interface ClickAnalyticsRow {
   flowId: string;
   landingId: string;
   sourceId: string;
+  subId: string;
   country: string;
   device: string;
   os: string;
@@ -51,7 +53,8 @@ export function writeClickDataPoint(
       row.isBot, // b10
       row.referrer, // b11
       row.ts, // b12
-      // b13+ 预留（本轮不写，留空槽）
+      row.subId, // b13（M5 启用：子渠道 ID）
+      // b14+ 预留（本轮不写，留空槽）
     ],
   });
 }

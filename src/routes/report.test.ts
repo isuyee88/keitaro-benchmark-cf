@@ -167,4 +167,18 @@ describe("GET /api/report 路由", () => {
     const r = await app.request("/api/report?campaign=camp-1", {}, env);
     expect(r.status).toBe(502);
   });
+
+  it("/over 带 until_iso → 只查 AE 的固定窗口（对账口径）", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({ data: [{ country: "US", clicks: "3", uniques: "1" }] });
+    const env = { ANALYTICS_SQL: { query: mockQuery } };
+    const r = await app.request(
+      "/api/report/over?dim=country&since_iso=2026-11-03T00:00:00Z&until_iso=2026-11-04T00:00:00Z",
+      {},
+      env
+    );
+    expect(r.status).toBe(200);
+    expect(mockQuery.mock.calls[0][0].params).toEqual({ from: "2026-11-03T00:00:00Z", until: "2026-11-04T00:00:00Z" });
+    const body: any = await r.json();
+    expect(body).toMatchObject({ ok: true, dim: "country", until: "2026-11-04T00:00:00Z" });
+  });
 });

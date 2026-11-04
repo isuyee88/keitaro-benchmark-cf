@@ -5,8 +5,9 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { CACHE_TTL, publicCache } from "../lib/cache";
-import { isValidSince, sinceFromQuery } from "../lib/time";
-import { campaignReportQuery, dimensionReportQuery, timeSeriesReportQuery, queryReport, mapRows, type ReportRow, type Dim, type Bucket, DIMS, BUCKETS } from "../lib/report";
+import { isValidSince, sinceFromQuery, startOfReportDay } from "../lib/time";
+import { dimensionRange } from "../lib/stats-range";
+import { campaignReportQuery, dimensionReportQuery, dimensionRangeQuery, timeSeriesReportQuery, queryReport, mapRows, type ReportRow, type Dim, type Bucket, DIMS, BUCKETS } from "../lib/report";
 
 export const report = new Hono<{ Bindings: Env }>();
 
@@ -104,6 +105,26 @@ report.get("/over", async (c) => {
   }
   const dim = c.req.query("dim") as Dim | undefined;
   if (!dim || !DIMS.includes(dim)) return c.json({ ok: false, error: `need ?dim= one of ${DIMS.join(",")}` }, 400);
+  // 可选 until_iso：给「同一窗口 AE vs D1」对账用（只查 AE，不切换数据源）。
+  const rawUntil = c.req.query("until_iso");
+  if (!isValidSince(rawUntil)) return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
+  if (rawUntil) {
+    if (Date.parse(rawUntil) <= Date.parse(since)) {
+      return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
+    }
+    try {
+      const rows = await cachedRows(
+        c.env.AE_STATS_CACHE,
+        `stats:dim:${dim}:range:${since}:${rawUntil}`,
+        CACHE_TTL.reportKv,
+        () => queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionRangeQuery(dim, since, rawUntil))
+      );
+      publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
+      return c.json({ ok: true, dim, since, until: rawUntil, rows: mapRows(rows) });
+    } catch (e: any) {
+      return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+    }
+  }
   // 报表维度聚合：ae-stats-cache 缓存（命中回陈旧，miss 合并刷新一次）。ANALYTICS_SQL 或 KV 异常→502。
   try {
     const rows = await cachedDimension(c.env.AE_STATS_CACHE, dim, since, () =>
@@ -111,6 +132,63 @@ report.get("/over", async (c) => {
     );
     publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
     return c.json({ ok: true, dim, since, rows: mapRows(rows) });
+  } catch (e: any) {
+    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  }
+});
+
+/** until 按 5 分钟向下取整：与 since 同粒度，避免「当前时刻」让 KV 缓存每请求都 miss。 */
+const UNTIL_BUCKET_MS = 5 * 60_000;
+function bucketUntil(ms: number): number {
+  return Math.floor(ms / UNTIL_BUCKET_MS) * UNTIL_BUCKET_MS;
+}
+
+// M5 分层范围报表：历史读 D1（可 >90 天），今天读 AE（5 分钟 KV 缓存），跨天合并。
+// GET /api/report/range?dim=&since_iso=&until_iso=
+report.get("/range", async (c) => {
+  const dim = c.req.query("dim") as Dim | undefined;
+  if (!dim || !DIMS.includes(dim)) return c.json({ ok: false, error: `need ?dim= one of ${DIMS.join(",")}` }, 400);
+  const rawSince = c.req.query("since_iso");
+  if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
+  const rawUntil = c.req.query("until_iso");
+  if (!isValidSince(rawUntil)) return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
+
+  const now = Date.now();
+  const since = sinceFromQuery(rawSince);
+  const until = rawUntil ? new Date(Math.min(Date.parse(rawUntil), now)).toISOString() : new Date(bucketUntil(now)).toISOString();
+  if (Date.parse(until) <= Date.parse(since)) {
+    return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
+  }
+
+  const historical = Date.parse(until) <= Date.parse(startOfReportDay(now));
+  const ttl = historical ? CACHE_TTL.rangeHistoricalKv : CACHE_TTL.rangeKv;
+  const cacheKey = `stats:range:${dim}:${since}:${until}`;
+  const kv = c.env.AE_STATS_CACHE;
+
+  if (kv) {
+    try {
+      const hit = await kv.get(cacheKey, "json");
+      if (hit) {
+        publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
+        return c.json(hit);
+      }
+    } catch {
+      /* 缓存读失败→回源 */
+    }
+  }
+
+  try {
+    const out = await dimensionRange(c.env, dim, since, until, now);
+    const body = { ok: true, dim, since, until, ...out };
+    if (kv) {
+      try {
+        await kv.put(cacheKey, JSON.stringify(body), { expirationTtl: ttl });
+      } catch {
+        /* 缓存写失败不阻返回 */
+      }
+    }
+    publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
+    return c.json(body);
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
   }

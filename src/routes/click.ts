@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
+import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
@@ -31,12 +32,6 @@ async function loadOffer(env: Env, offerId: string): Promise<OfferRecord | null>
 }
 
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
-function isLikelyBot(ua: string): string {
-  const u = ua.toLowerCase();
-  if (/bot|spider|crawl|curl|headless|python|wget|slurp|bingpreview|facebookexternalhit/i.test(u)) return "1";
-  return "0";
-}
-
 export const click = new Hono<{ Bindings: Env }>();
 
 click.get("/:token", async (c) => {
@@ -66,7 +61,13 @@ click.get("/:token", async (c) => {
   const stub = env.UNIQUE_DO.get(id) as unknown as { isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }> };
   const { isUnique, dupe } = await stub.isUnique(ip, ua);
 
-  // 4) 写 AE（非阻塞，不 await）
+  // 4) 写 AE（非阻塞，不 await）。维度从边缘请求补全（country/device/os/browser/sub_id）。
+  const dims = extractDimensions(
+    ua,
+    (c.req.raw as Request & { cf?: { country?: string } }).cf?.country,
+    new URL(c.req.url),
+    c.req.header("referer") || ""
+  );
   const row: ClickAnalyticsRow = {
     campaignId: payload.campaignId,
     clickId: payload.clickId, // 每击动态生成，勿复用
@@ -74,12 +75,13 @@ click.get("/:token", async (c) => {
     flowId: payload.flowId,
     landingId: payload.landingId,
     sourceId: "",
-    country: "",
-    device: "",
-    os: "",
-    browser: "",
-    isBot: isLikelyBot(ua),
-    referrer: "",
+    subId: dims.subId,
+    country: dims.country,
+    device: dims.device,
+    os: dims.os,
+    browser: dims.browser,
+    isBot: isLikelyBot(ua) ? "1" : "0",
+    referrer: dims.referrer,
     ts: new Date().toISOString(),
     isUnique: isUnique ? 1 : 0,
     cost: 0,

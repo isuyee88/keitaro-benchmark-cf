@@ -90,7 +90,8 @@ describe("GET /c/:token 点击热路径", () => {
     expect(dp.blobs[3]).toBe("landing-1"); // b4
     expect(dp.blobs[4]).toBe(""); // b5 渠道空串
     expect(dp.blobs[11]).toBeTruthy(); // b12 ts
-    expect(dp.blobs.length).toBe(12); // b13+ 预留不写
+    expect(dp.blobs[12]).toBe(""); // b13 subId（无 ?sub_id=）
+    expect(dp.blobs.length).toBe(13); // b14+ 预留不写
   });
 
   it("invalid/tampered token → 422, no AE write, no KV read, no redirect", async () => {

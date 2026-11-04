@@ -18,6 +18,7 @@ export interface ReportRow {
   flowId: string | null;
   landingId: string | null;
   sourceId: string | null;
+  subId: string | null;
   country: string | null;
   device: string | null;
   os: string | null;
@@ -65,6 +66,23 @@ LIMIT 200`;
   return { sql, params: { since: sinceISO } };
 }
 
+/** M5 范围查询（AE 侧）：[from, until) 的单维度聚合，供「今天」实时段与 D1 历史段拼接。 */
+export function dimensionRangeQuery(dimension: Dim, fromISO: string, toISO: string): ReportQuery {
+  const col = DIM_COL[dimension];
+  const sql = `
+SELECT
+  ${col}                 AS ${dimension},
+  COUNT()               AS clicks,
+  SUM(double1)          AS uniques
+FROM events.analyticsEngine."keitaro_click_events"
+WHERE timestamp >= $from
+  AND timestamp < $until
+GROUP BY ${col}
+ORDER BY clicks DESC
+LIMIT 200`;
+  return { sql, params: { from: fromISO, until: toISO } };
+}
+
 export type Bucket = "hour" | "day";
 export const BUCKETS: Bucket[] = ["hour", "day"];
 const BUCKET_INTERVAL: Record<Bucket, string> = { hour: "HOUR", day: "DAY" };
@@ -107,8 +125,29 @@ LIMIT 1000`;
   return { sql, params: { since: sinceISO } };
 }
 
-export type Dim = "campaignId" | "offerId" | "flowId" | "landingId" | "sourceId" | "country" | "device" | "os" | "browser";
-export const DIMS: Dim[] = ["campaignId", "offerId", "flowId", "landingId", "sourceId", "country", "device", "os", "browser"];
+export type Dim =
+  | "campaignId"
+  | "offerId"
+  | "flowId"
+  | "landingId"
+  | "sourceId"
+  | "subId"
+  | "country"
+  | "device"
+  | "os"
+  | "browser";
+export const DIMS: Dim[] = [
+  "campaignId",
+  "offerId",
+  "flowId",
+  "landingId",
+  "sourceId",
+  "subId",
+  "country",
+  "device",
+  "os",
+  "browser",
+];
 // 维度 → AE blob 列白名单（禁拼接用户输入；只允许已知映射）
 const DIM_COL: Record<Dim, string> = {
   campaignId: "index1",
@@ -116,10 +155,25 @@ const DIM_COL: Record<Dim, string> = {
   flowId: "blob3",
   landingId: "blob4",
   sourceId: "blob5",
+  subId: "blob13",
   country: "blob6",
   device: "blob7",
   os: "blob8",
   browser: "blob9",
+};
+
+/** 维度 → D1 click_stats_hourly 列（与 migration 0005 一致）。 */
+export const DIM_D1_COL: Record<Dim, string> = {
+  campaignId: "campaign_id",
+  offerId: "offer_id",
+  flowId: "flow_id",
+  landingId: "landing_id",
+  sourceId: "source_id",
+  subId: "sub_id",
+  country: "country",
+  device: "device",
+  os: "os",
+  browser: "browser",
 };
 
 // 统一执行（Analytics SQL binding）。返回行数组即 result.data。
@@ -136,6 +190,7 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     flowId: r.flowId ?? null,
     landingId: r.landingId ?? null,
     sourceId: r.sourceId ?? null,
+    subId: r.subId ?? null,
     country: r.country ?? null,
     device: r.device ?? null,
     os: r.os ?? null,

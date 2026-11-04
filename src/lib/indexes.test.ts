@@ -65,8 +65,8 @@ describe("7 对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("0004 升级到 1.3.0", () => {
+  it("0006 升级到 1.4.0（M5 汇总表）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.3.0");
+    expect(row.value).toBe("1.4.0");
   });
 });

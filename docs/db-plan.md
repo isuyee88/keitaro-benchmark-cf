@@ -50,7 +50,7 @@ AE 数据集 `keitaro_click_events`，单 index + 20 doubles + 20 blobs 布局�
 
 | 预留槽 | 拟承载 | 触发里程碑 |
 |---|---|---|
-| b13 | `sub_id_1`（Keitaro 主子渠道槽） | M4 集成 |
+| b13 | `sub_id_1`（Keitaro 主子渠道槽） | **M5 已启用**（`?sub_id=`/`?subid=`/`?s1=`/`?sub_id_1=` → b13） |
 | b14–b21 | `sub_id_2..sub_id_10`（Keitaro 30×sub_id 收敛为 10 槽） | M4 集成 |
 | d5 | `cost_adjusted`（广告平台回拉成本） | M4 成本同步 cron |
 | d6 | `revenue_attributed`（转化归属金额，经 D1 conversion 回填） | M4 转化后处理 |
@@ -71,9 +71,10 @@ D1 数据库 `keitaro-benchmark-db`（uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b
 | `0001_meta_evolve.sql` | schema_version `0.1.0→1.1.0` | ✅ applied |
 | `0002_conversions.sql` | `conversions` + `conversion_attribution` | ✅ applied |
 | `0003_objects.sql` | `offers/campaigns/flows/landings/sources/networks/domains`（7 表）+ schema `1.2.0` | ✅ applied（16 commands） |
-| `0004_indexes.sql` | 报表覆盖索引 + campaign 复合索引 + 7 实体列表索引；删除被前缀覆盖的 `idx_conversions_campaign`；schema `1.3.0` | ✅ applied（12 commands） |
+| `0004_indexes.sql` | 报表覆盖索引 + campaign 复合索引 + 7 实体列表索引；删除被前缀覆盖的 `idx_conversions_campaign`；schema `1.3.0` | ✅ applied |
+| `0005_click_stats.sql` | `click_stats_hourly`（10 维小时汇总，永久）+ `rollup_runs`（Cron 观测） | 本地已建，**远程待 apply** |
 
-> 远程 D1 **尚未 apply**（M4 门禁：先 `--dry-run` 预演 + 人工确认）。本节 CREATE TABLE 与文件内容同步冻结；字段变更一律新增 migration，不改历史文件。
+> 远程 D1 已 apply 0000–0004（schema `1.3.0`）；0005 随 M5 云端部署 apply（先 `--dry-run` 预演 + 人工确认）。字段变更一律新增 migration，不改历史文件。
 
 > **命名约定**：字段 snake_case（与 SQLite/D1 生态一致）；合成主键自增 `id`；业务唯一键/Natural key 用 UNIQUE 索引硬化；时间统一 TEXT ISO8601 UTC（与 AE `blob12` 对齐）。
 
@@ -273,6 +274,7 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
 | 支付能力 | 去重靠 `SUM(double1)`，不靠 `COUNT(DISTINCT)`（自适应采样下受限） | 精准幂等 `ON CONFLICT` |
 
 > **职责铁律**：点击**只**进 AE，**绝不**进 D1（D1 写满硬失败会拖死热路径）；转化**只**进 D1（AE 用于 clickId 关联/报表，不存转化真值）。两者的关联通过 b1=clickId 双向打通。
+> **M5 补充**：D1 新增 `click_stats_hourly` 作为 AE 点击的**小时汇总副本**（不是逐条点击）；写入方是 Cron（每小时批量 UPSERT），不是点击热路径。读历史聚合优先 D1，今天聚合与单条明细仍读 AE（详见 `docs/m5-rollup-plan.md`）。
 
 ---
 
