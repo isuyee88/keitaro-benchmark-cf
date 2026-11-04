@@ -3,6 +3,7 @@
 import { Hono } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
+import { buildOfferRedirectUrl } from "../lib/click-url";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
@@ -62,6 +63,10 @@ click.get("/:token", async (c) => {
   const { isUnique, dupe } = await stub.isUnique(ip, ua);
 
   // 4) 写 AE（非阻塞，不 await）。维度从边缘请求补全（country/device/os/browser/sub_id）。
+  //    clickId 必须每击新建：入站 token 的 clickId 只是签发占位，复用会让明细/归因串号。
+  const clickId = crypto.randomUUID();
+  const ts = new Date().toISOString();
+  const clickToken = await ct3.sign({ ...payload, clickId, issuedAt: ts }, env.CLICK_TOKEN_SECRET);
   const dims = extractDimensions(
     ua,
     (c.req.raw as Request & { cf?: { country?: string } }).cf?.country,
@@ -70,11 +75,11 @@ click.get("/:token", async (c) => {
   );
   const row: ClickAnalyticsRow = {
     campaignId: payload.campaignId,
-    clickId: payload.clickId, // 每击动态生成，勿复用
+    clickId,
     offerId: payload.offerId,
     flowId: payload.flowId,
     landingId: payload.landingId,
-    sourceId: "",
+    sourceId: dims.sourceId,
     subId: dims.subId,
     country: dims.country,
     device: dims.device,
@@ -82,7 +87,7 @@ click.get("/:token", async (c) => {
     browser: dims.browser,
     isBot: isLikelyBot(ua) ? "1" : "0",
     referrer: dims.referrer,
-    ts: new Date().toISOString(),
+    ts,
     isUnique: isUnique ? 1 : 0,
     cost: 0,
     revenue: 0,
@@ -91,11 +96,12 @@ click.get("/:token", async (c) => {
 
   // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
   // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
-  const cookieVal = `ct=${payload.clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
+  const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
   c.header("Set-Cookie", cookieVal);
 
-  // 6) 302 到目标（仅来自 offers 表映射，绝不由 client 提供 URL）
+  // 6) 302 到目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
+  //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
   const workerMs = performance.now() - t0;
   c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
-  return c.redirect(offer.url, 302);
+  return c.redirect(buildOfferRedirectUrl(offer.url, clickToken), 302);
 });

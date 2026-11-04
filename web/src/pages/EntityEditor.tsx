@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import {
   createEntity,
+  createTrackingLink,
   deleteEntity,
   entityConfig,
   fieldValue,
@@ -28,6 +29,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   });
 
   const [form, setForm] = useState<Record<string, string | number>>(() => rowToForm(config));
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (q.data) setForm(rowToForm(config, q.data));
   }, [q.data, config]);
@@ -52,6 +54,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       qc.invalidateQueries({ queryKey: ["entities", name] });
       navigate(config.path);
     },
+  });
+
+  const tracking = useMutation({
+    mutationFn: () => createTrackingLink(id!, String(form.default_offer_id ?? "") || undefined),
   });
 
   const err = q.error ?? save.error ?? remove.error;
@@ -156,6 +162,60 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             )}
           </div>
         </form>
+      )}
+
+      {name === "campaigns" && !isNew && (
+        <section data-testid="tracking-link-panel" className="max-w-2xl space-y-3 rounded-xl border border-slate-200 p-6 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-semibold">跟踪链接</h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              链接可复用：每次点击都会生成新的 clickId，并作为 <code>subid</code> 传给 Offer。
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="tracking-link-button"
+            disabled={tracking.isPending}
+            onClick={() => {
+              setCopied(false);
+              tracking.mutate();
+            }}
+            className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            {tracking.isPending ? "生成中…" : "生成跟踪链接"}
+          </button>
+          {tracking.error && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              {(tracking.error as Error).message}
+            </p>
+          )}
+          {tracking.data && (
+            <div className="flex items-center gap-2">
+              <input
+                readOnly
+                data-testid="tracking-link-url"
+                aria-label="跟踪链接"
+                value={tracking.data.url}
+                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <button
+                type="button"
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(tracking.data!.url);
+                    setCopied(true);
+                  } catch {
+                    setCopied(false);
+                  }
+                }}
+              >
+                {copied ? "已复制" : "复制"}
+              </button>
+            </div>
+          )}
+        </section>
       )}
     </section>
   );

@@ -52,10 +52,9 @@ async function main() {
   if (health.status !== 200) { process.exitCode = 1; return; }
 
   const stamp = Date.now();
-  const clickId = `e2e-attr-${stamp}`;
   const token = await signToken({
     campaignId: "camp-1",
-    clickId,
+    clickId: `link-${stamp}`,
     flowId: "flow-1",
     issuedAt: new Date().toISOString(),
     landingId: "landing-1",
@@ -64,21 +63,34 @@ async function main() {
   }, SECRET);
 
   // E1 点击 → 302（offer KV 需已 seed，见 ops/runbook/deploy.md §4）
+  // F1 起：clickId 每击新建，出站 token 在 Location 的 subid 里；postback 必须用它。
   const click = await fetch(`${BASE}/c/${token}`, {
     redirect: "manual",
     headers: { "user-agent": "hit-click-bench" },
     signal: AbortSignal.timeout(20000),
     ...TXT,
   });
-  const e1 = click.status === 302 && Boolean(click.headers.get("location"));
-  console.log(`[attr-e2e] E1 /c → ${click.status} loc=${click.headers.get("location") || "-"} ${e1 ? "✅" : "❌"}`);
+  const location = click.headers.get("location") || "";
+  const outboundToken = (() => {
+    try { return new URL(location).searchParams.get("subid") || ""; } catch { return ""; }
+  })();
+  const outboundPayload = (() => {
+    try {
+      const payloadB64 = outboundToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      return JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
+    } catch { return null; }
+  })();
+  const clickId = outboundPayload?.clickId || "";
+  const e1 = click.status === 302 && Boolean(location) && Boolean(outboundToken) && Boolean(clickId);
+  console.log(`[attr-e2e] E1 /c → ${click.status} loc=${location || "-"} clickId=${clickId || "-"} ${e1 ? "✅" : "❌"}`);
+  if (!e1) { console.error("[attr-e2e] 出站 subid 缺失，无法继续 postback"); process.exitCode = 1; return; }
 
   // E2 postback → 幂等写入 + 同步背填
   const conversionId = `conv-e2e-${stamp}`;
   const pb = await fetch(`${BASE}/api/postback`, {
     method: "POST",
     headers: { "x-postback-key": KEY, "content-type": "application/json" },
-    body: JSON.stringify({ clickId: token, conversionId, revenue: 7.77, payout: 2.22, status: "sale" }),
+    body: JSON.stringify({ clickId: outboundToken, conversionId, revenue: 7.77, payout: 2.22, status: "sale" }),
     signal: AbortSignal.timeout(20000),
     ...TXT,
   });

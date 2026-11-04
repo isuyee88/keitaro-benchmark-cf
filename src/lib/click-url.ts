@@ -1,0 +1,20 @@
+// click-url.ts —— 点击 302 目标 URL 的唯一构造点（纯函数，可单测）。
+// 归因键（每击新签的 ct3 token）必须传给下游网络，否则 postback 无法关联到本次点击：
+// - offer URL 含 {subid} / {click_id} 占位符 → 原地替换（占位符按原样替换，token 字符集 URL-safe）
+// - 否则追加/覆盖查询参数 `subid`，保留既有 query 与 hash
+// 安全：只接受 http(s) offer URL（offers 表已校验）；不把用户输入拼进目标，token 只含引用。
+const PLACEHOLDER_RE = /\{(subid|click_id)\}/gi;
+
+export function buildOfferRedirectUrl(offerUrl: string, clickToken: string, param = "subid"): string {
+  if (PLACEHOLDER_RE.test(offerUrl)) {
+    PLACEHOLDER_RE.lastIndex = 0;
+    return offerUrl.replace(PLACEHOLDER_RE, clickToken);
+  }
+  try {
+    const u = new URL(offerUrl);
+    u.searchParams.set(param, clickToken);
+    return u.toString();
+  } catch {
+    return offerUrl;
+  }
+}

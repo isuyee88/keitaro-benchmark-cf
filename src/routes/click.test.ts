@@ -73,7 +73,10 @@ describe("GET /c/:token 点击热路径", () => {
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } }, env);
 
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("https://offer.example/landing");
+    const location = new URL(res.headers.get("location")!);
+    expect(`${location.origin}${location.pathname}`).toBe("https://offer.example/landing");
+    const outboundToken = location.searchParams.get("subid");
+    expect(outboundToken).toBeTruthy();
     // 点击 302 是实时路径：任何层都不得缓存
     expect(res.headers.get("cache-control")).toBe("no-store");
     // KV 只读一次即可 302
@@ -84,7 +87,7 @@ describe("GET /c/:token 点击热路径", () => {
     const dp = writeDataPoint.mock.calls[0][0];
     expect(dp.indexes).toEqual(["camp-1"]);
     expect(dp.doubles).toEqual([1, 0, 0, 1]); // d1 isUnique=1, d2 cost=0, d3 revenue=0, d4 _sample_interval=1
-    expect(dp.blobs[0]).toBe(payload.clickId); // b1
+    expect(dp.blobs[0]).not.toBe(payload.clickId); // 每击新 clickId，不复用 token 占位
     expect(dp.blobs[1]).toBe("offer-1"); // b2
     expect(dp.blobs[2]).toBe("flow-1"); // b3
     expect(dp.blobs[3]).toBe("landing-1"); // b4
@@ -92,6 +95,10 @@ describe("GET /c/:token 点击热路径", () => {
     expect(dp.blobs[11]).toBeTruthy(); // b12 ts
     expect(dp.blobs[12]).toBe(""); // b13 subId（无 ?sub_id=）
     expect(dp.blobs.length).toBe(13); // b14+ 预留不写
+
+    // 出站 token 的 clickId 必须与 AE b1 对齐，postback 才能回查。
+    const outbound = await ct3.verify(outboundToken!, SECRET, PREV);
+    expect(outbound?.clickId).toBe(dp.blobs[0]);
   });
 
   it("invalid/tampered token → 422, no AE write, no KV read, no redirect", async () => {
@@ -130,5 +137,33 @@ describe("GET /c/:token 点击热路径", () => {
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M", "cf-connecting-ip": "1.2.3.4" } }, env);
     const setCookie = res.headers.get("set-cookie");
     expect(setCookie).toBeTruthy();
+  });
+
+  it("同一链接两次点击 → clickId / subid 均不同（F1）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON);
+    const headers = { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" };
+
+    const r1 = await app.request(`/c/${token}`, { headers }, env);
+    const r2 = await app.request(`/c/${token}`, { headers }, env);
+    const s1 = new URL(r1.headers.get("location")!).searchParams.get("subid");
+    const s2 = new URL(r2.headers.get("location")!).searchParams.get("subid");
+    expect(s1).toBeTruthy();
+    expect(s2).toBeTruthy();
+    expect(s1).not.toBe(s2);
+
+    const id1 = writeDataPoint.mock.calls[0][0].blobs[0];
+    const id2 = writeDataPoint.mock.calls[1][0].blobs[0];
+    expect(id1).not.toBe(id2);
+    expect((await ct3.verify(s1!, SECRET, PREV))?.clickId).toBe(id1);
+    expect((await ct3.verify(s2!, SECRET, PREV))?.clickId).toBe(id2);
+  });
+
+  it("source_id / utm_source 写入 AE b5（F2）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON);
+    const res = await app.request(`/c/${token}?source_id=fb-ads&utm_source=facebook`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("fb-ads");
   });
 });

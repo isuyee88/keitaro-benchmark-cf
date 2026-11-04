@@ -10,6 +10,7 @@ export interface ClickDimensions {
   device: DeviceType;
   os: string; // windows|android|ios|macos|linux|other
   browser: string; // edge|chrome|firefox|safari|opera|other
+  sourceId: string; // 流量源 ID（?source_id=/?source=/?utm_source=），未知 ''
   subId: string; // 子渠道 ID（?sub_id=/?subid=/?s1=），未知 ''
   referrer: string; // 截断 512，未知 ''
 }
@@ -67,6 +68,17 @@ export function parseSubId(url: URL): string {
   return "";
 }
 
+/** 流量源 ID：优先显式 source_id，其次 source / utm_source；限长 128。 */
+export function parseSourceId(url: URL): string {
+  for (const name of ["source_id", "source", "utm_source"]) {
+    const v = url.searchParams.get(name);
+    if (!v) continue;
+    const clean = v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 128);
+    if (clean) return clean;
+  }
+  return "";
+}
+
 /** 一次性提取全部边缘维度。纯函数，便于单测；不读全局。 */
 export function extractDimensions(ua: string, country: unknown, url: URL, referrer: string): ClickDimensions {
   return {
@@ -74,6 +86,7 @@ export function extractDimensions(ua: string, country: unknown, url: URL, referr
     device: parseDevice(ua),
     os: parseOs(ua),
     browser: parseBrowser(ua),
+    sourceId: parseSourceId(url),
     subId: parseSubId(url),
     referrer: (referrer || "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512),
   };

@@ -1,0 +1,88 @@
+// tracking-links.ts —— 管理侧签发跟踪链接（M6 F1 运营闭环入口）。
+// 链接 = `/c/<ct3 token>`；token 只携引用（campaign/offer/flow/landing），不携目标 URL。
+// 入站 token 的 clickId 是「链接签发 id」；点击热路径会为每一击重新生成 clickId 并重签，
+// 因此同一链接可安全复用（见 src/routes/click.ts）。
+import { Hono } from "hono";
+import { z } from "zod";
+import type { Env } from "../types";
+import { createCt3 } from "../lib/ct3";
+
+const ct3 = createCt3();
+
+const createSchema = z.object({
+  campaignId: z.string().trim().min(1).max(128),
+  offerId: z.string().trim().min(1).max(128).optional(),
+  flowId: z.string().trim().max(128).default(""),
+  landingId: z.string().trim().max(128).default(""),
+  variant: z.string().trim().max(64).default(""),
+});
+
+interface CampaignRow {
+  id: string;
+  default_offer_id: string | null;
+  state: string;
+}
+
+export const trackingLinks = new Hono<{ Bindings: Env }>();
+
+trackingLinks.post("/", async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
+  }
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        ok: false,
+        status: 400,
+        error: "validation failed",
+        issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+      },
+      400
+    );
+  }
+
+  const campaign = await c.env.DB.prepare(
+    "SELECT id, default_offer_id, state FROM campaigns WHERE id = ?"
+  )
+    .bind(parsed.data.campaignId)
+    .first<CampaignRow>();
+  if (!campaign) return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
+
+  const offerId = parsed.data.offerId ?? campaign.default_offer_id ?? "";
+  if (!offerId) {
+    return c.json({ ok: false, status: 400, error: "offerId required (campaign has no default_offer_id)" }, 400);
+  }
+  const offer = await c.env.DB.prepare("SELECT id FROM offers WHERE id = ?").bind(offerId).first<{ id: string }>();
+  if (!offer) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
+
+  const issuedAt = new Date().toISOString();
+  const token = await ct3.sign(
+    {
+      // 链接签发 id（非点击 id）：仅用于让 token 结构合法，点击时会被替换。
+      clickId: crypto.randomUUID(),
+      campaignId: campaign.id,
+      offerId,
+      flowId: parsed.data.flowId,
+      landingId: parsed.data.landingId,
+      variant: parsed.data.variant,
+      issuedAt,
+    },
+    c.env.CLICK_TOKEN_SECRET
+  );
+  const origin = new URL(c.req.url).origin;
+
+  return c.json({
+    ok: true,
+    status: 200,
+    url: `${origin}/c/${token}`,
+    token,
+    campaignId: campaign.id,
+    offerId,
+    campaignState: campaign.state,
+    issuedAt,
+  });
+});

@@ -1,6 +1,7 @@
 # 运行时/本地工具产物（非仓库内容）
 .ccgui/
 .gstack/
+tmp/
 shots/
 *.log
 *.jsonl

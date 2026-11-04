@@ -1,7 +1,7 @@
 // dimensions.test.ts —— 边缘维度提取纯函数（M5）。
 import { describe, it, expect } from "vitest";
 
-import { extractDimensions, isLikelyBot, parseBrowser, parseCountry, parseDevice, parseOs, parseSubId } from "./dimensions";
+import { extractDimensions, isLikelyBot, parseBrowser, parseCountry, parseDevice, parseOs, parseSourceId, parseSubId } from "./dimensions";
 
 describe("dimensions", () => {
   it("bot 判定与设备类型", () => {
@@ -38,14 +38,23 @@ describe("dimensions", () => {
     expect(parseSubId(new URL("https://p.example/c/t"))).toBe("");
   });
 
+  it("sourceId 优先 source_id，其次 source / utm_source，限长 128", () => {
+    expect(parseSourceId(new URL("https://p.example/c/t?source_id=src-1&source=src-2"))).toBe("src-1");
+    expect(parseSourceId(new URL("https://p.example/c/t?source=fb"))).toBe("fb");
+    expect(parseSourceId(new URL("https://p.example/c/t?utm_source=google"))).toBe("google");
+    expect(parseSourceId(new URL("https://p.example/c/t?source_id=%00ab"))).toBe("ab");
+    expect(parseSourceId(new URL("https://p.example/c/t?source_id=" + "x".repeat(200)))).toHaveLength(128);
+    expect(parseSourceId(new URL("https://p.example/c/t"))).toBe("");
+  });
+
   it("extractDimensions 汇总 + referrer 截断", () => {
     const d = extractDimensions(
       "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17 Mobile/15E148 Safari/604.1",
       "jp",
-      new URL("https://p.example/c/t?sub_id=s-9"),
+      new URL("https://p.example/c/t?sub_id=s-9&source_id=fb-1"),
       "https://ref.example/" + "a".repeat(600)
     );
-    expect(d).toMatchObject({ country: "JP", device: "mobile", os: "ios", browser: "safari", subId: "s-9" });
+    expect(d).toMatchObject({ country: "JP", device: "mobile", os: "ios", browser: "safari", subId: "s-9", sourceId: "fb-1" });
     expect(d.referrer).toHaveLength(512);
   });
 });

@@ -205,6 +205,24 @@ export async function deleteEntity(name: EntityName, id: string): Promise<void> 
   await apiFetch(`/api/admin/${name}/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+interface TrackingLinkResponse {
+  ok: true;
+  url: string;
+  token: string;
+  campaignId: string;
+  offerId: string;
+  issuedAt: string;
+}
+
+/** F1 运营闭环：为 campaign 签发可复用的跟踪链接（点击时每击重新生成 clickId）。 */
+export async function createTrackingLink(campaignId: string, offerId?: string): Promise<TrackingLinkResponse> {
+  return apiFetch<TrackingLinkResponse>("/api/admin/tracking-links", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ campaignId, ...(offerId ? { offerId } : {}) }),
+  });
+}
+
 /** 把表单字符串值转成提交值：数字字段转 number，checkbox 转 0/1，空字符串 → null。 */
 export function fieldValue(field: FieldConfig, raw: string | number | boolean): unknown {
   if (field.type === "checkbox") return raw ? 1 : 0;
