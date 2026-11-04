@@ -1,7 +1,7 @@
 # 前端架构方案与实施任务清单（keitaro-benchmark-cf）
 
-> 状态：**FE0–FE3 已完成；FE5 部分完成（包体门禁 + axe）（2026-11-04）**，FE4（CRUD + JWT）待启动（鉴权最后）。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
-> 结论先行：**React 19 + TypeScript + Vite（`@cloudflare/vite-plugin`）+ Tailwind v4**，单 Worker 同源托管；先做只读报表面（Dashboard/Trends/Create report/Click log），**写侧 CRUD 与鉴权一起放最后**（遵守用户「鉴权相关任务留在最后」）。
+> 状态：**FE0–FE4 已完成；FE5 部分完成（2026-11-04）**。FE4（JWT 登录 + 7 对象 CRUD 面板 + 路由守卫）已交付并回归通过。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
+> 结论先行：**React 19 + TypeScript + Vite（`@cloudflare/vite-plugin`）+ Tailwind v4**，单 Worker 同源托管；只读报表面先交付，**写侧 CRUD 与鉴权一起最后交付**（遵守用户「鉴权相关任务留在最后」——已于 FE4 完成）。
 
 ---
 
@@ -265,9 +265,19 @@ npm run test:e2e  → 33 passed（Dashboard 断言 kpi-conversions=5、kpi-reven
 **实测**：`npm run typecheck` exit 0；`npm test` 8 files / 55 tests passed；`npm run build` exit 0；`check:bundle` PASS（entry gzip 115.84 kB / 120 kB）；`npm run test:e2e` 40 passed。
 **已知风险**：`/api/admin/clicks` 当前为公开只读（「鉴权最后」约定），FE4 必须同批加 JWT + rate-limit 并回归本端点。
 
-### FE4 · CRUD 面板 + 鉴权同批（P2，需 G3/G4/G5/G8）
-**任务**：7 个实体列表/编辑器；zod schema；保存失效缓存；JWT 登录、路由守卫、401 跳转；后端 CRUD + `0002_objects.sql` + networks/domains 表。
-**验收**：`crud.spec.ts` 每实体「建→查→改→删→再查 404」闭环（T08）；未登录访问管理路由 → `/login`；错误 JWT → 401。
+### FE4 · CRUD 面板 + 鉴权同批（P2，需 G3/G4/G5/G8）— ✅ 完成 2026-11-04
+**任务**：7 个实体列表/编辑器；zod schema；JWT 登录、路由守卫、401 跳转；后端 CRUD + `0003_objects.sql` + networks/domains 表。
+**验收**：`crud.spec.ts` 建→查→改→删闭环；未登录访问管理路由 → `/login`；错误 JWT → 401。
+**交付**：
+- 后端：`migrations/0003_objects.sql`（7 表 + CHECK + schema 1.2.0）；`src/lib/entities.ts`（zod + SQL builder）；`src/routes/admin.ts`（`entityRoutes(name)` 工厂：GET 列表/单条、POST 201、PUT 全量替换、DELETE 硬删；400/404/409）；`src/lib/jwt.ts`（HS256 WebCrypto，12h）；`src/lib/auth.ts`（`requireAdmin` 恒定时间）；`src/routes/auth.ts`（login + IP-keyed 限流 + fail-closed 配置检查）。
+- 前端：`web/src/lib/auth.ts`（`admin.token`）；`web/src/components/RequireAuth.tsx`；`web/src/pages/Login.tsx`；`web/src/pages/EntityList.tsx` / `EntityEditor.tsx`（配置驱动通用表单，路由级懒加载）；`api.ts` 统一带 Bearer + 401 清除并跳登录。
+- 测试：`src/lib/jwt.test.ts`、`src/routes/auth.test.ts`、`src/routes/admin.test.ts`（node:sqlite 真跑 0000–0003 migration，7 对象 CRUD + 409 + 400 + 401）；`e2e/auth.spec.ts`（4 例：守卫/登录成功/失败/退出）、`e2e/crud.spec.ts`（offers 建查改删 + 409 展示），共 6 个 E2E。
+- 冒烟脚本：`ops/scripts/dev/admin-auth.mjs`、`admin-crud.mjs`（远程部署后跑，经代理）。
+**实测**：`npm test` 13 files / 89 tests passed；`npm run typecheck` exit 0；`npm run build` exit 0；`check:bundle` PASS（entry gzip 117.70 kB / 120 kB；EntityList 0.98 kB、EntityEditor 2.19 kB 懒加载）；`npm run test:e2e` 47 passed（含 auth 4 + crud 2）。
+**已知项**：
+- E2E 的 CRUD 闭环用 stateful mock 覆盖 offers 一个实体（前端表单引擎 7 实体共用同一套代码）；**7 实体的真 SQL 闭环由 `admin.test.ts` 对真实 SQLite 全量覆盖**，远程真库由 `admin-crud.mjs` 冒烟。
+- `/api/admin/auth/me` 未实现（单管理员模型，token 过期由 401 兜底）。
+- 生产密钥（`ADMIN_USERNAME/PASSWORD/JWT_SECRET`）须 `wrangler secret put`，JWT secret ≥32 字节；本地 `.dev.vars` 值不入库。
 
 ### FE5 · 硬化与全量回归（P2）— 🟡 部分完成 2026-11-04
 **已完成**
@@ -285,7 +295,7 @@ npx playwright test e2e/a11y.spec.ts → 6 passed
 npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 ```
 **已知项**：Wrangler 提示 `Analytics SQL bindings always access remote resources`（信息级）；设 `remote:true` 会导致 preview 强制远端连接并挂起，已撤销并记录。
-**剩余**：错误上报（console 兜底产品化）、CRUD 路由全矩阵（依赖 FE4）。
+**剩余**：错误上报（console 兜底产品化）。
 
 ---
 
@@ -293,12 +303,12 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 
 | # | 能力/指标 | 脚本/命令 | 测量方法 | 阈值 |
 |---|---|---|---|---|
-| T08 | CRUD 闭环（7 实体） | `npm run test:e2e -- crud.spec.ts` | Playwright 建查改删 | 每实体全 pass |
+| T08 | CRUD 闭环（7 实体） | `src/routes/admin.test.ts`（真 SQLite）+ `e2e/crud.spec.ts`（UI 闭环，offers）+ `admin-crud.mjs`（远程） | 后端建查改删再查 404 全实体；UI 建查改删全 pass | 全 pass |
 | F01 | 路由/刷新 | `npx vite preview` + Playwright | 直访深链刷新 | 200 + 正确页面 |
 | F02 | 报表口径 | `reports.spec.ts` + 后端现有 `ae-report.mjs` | UI 值 vs API 值 | 完全一致（格式化误差除外） |
 | F03 | 控制台质量 | Playwright `page.on('console')` | 收集 error/warning | **error=0**；warning 逐条处置 |
 | F04 | 构建健康 | `npm run build` / `npx tsc --noEmit` / `npm test` | 退出码 | 全 0 |
-| F05 | 首屏包体 | `npm run check:bundle`（`ops/scripts/dev/check-bundle.mjs`） | entry `index-*.js` gzip | **≤120 kB gzip**（FE0 92.25 → FE1 113.52 → FE2 116.35 → FE5 113.75 kB） |
+| F05 | 首屏包体 | `npm run check:bundle`（`ops/scripts/dev/check-bundle.mjs`） | entry `index-*.js` gzip | **≤120 kB gzip**（FE0 92.25 → FE1 113.52 → FE2 116.35 → FE3 115.84 → FE4 117.70 kB） |
 | F06 | 可访问性 | `npx playwright test e2e/a11y.spec.ts`（axe） | 扫描关键页 | **无 critical**（6 页实测 0） |
 
 > KPI 字典只引用本表与 `benchmark-targets.md`（若后续建立）；不另造指标。
@@ -317,22 +327,22 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 | 前端状态与后端 DTO 漂移 | 运行时报错 | `shared/dto.ts` 单一事实源 + zod 边界校验 |
 | 复刻 Keitaro 的 `?s=` 状态导致不可调试 | 维护差 | 用显式 search params，拒绝不透明序列化 |
 
-**红线（违反即停）：** 不写 secret/真 token 到前端或仓库；不裸 `wrangler deploy`；不手改 `@generated`；不在鉴权落地前上线可写管理接口；不把 AE 聚合在前端重算。
+**红线（违反即停）：** 不写 secret/真 token 到前端或仓库；不裸 `wrangler deploy`；不手改 `@generated`；不把 AE 聚合在前端重算。管理写接口已由 JWT 守卫（FE4），不得回退为公开。
 
 ---
 
 ## 10. 与现有里程碑的关系
 
 - 本计划补的是 **90-PLAN M3 的 SPA 缺口**，不改 M3 已交付的后端读链路。
-- FE0–FE3 可与 M4 剩余项（成本同步 cron、R2 归档、Queues 后处理）并行，互不阻塞。
-- FE4 与「鉴权最后」拍板绑定：**JWT + CRUD + 对象表一起做**，是 M3 的收尾里程碑。
+- FE0–FE4 可与 M4 剩余项（成本同步 cron、R2 归档、Queues 后处理）并行，互不阻塞。
+- FE4 与「鉴权最后」拍板绑定：**JWT + CRUD + 对象表一起做**，是 M3 的收尾里程碑（✅ 2026-11-04）。
 - 完成后，M3 的验收项 T08（CRUD 闭环）与前端 KPI（控制台 error=0）才算闭环。
 
 ---
 
 ## 11. 下一步
 
-**FE3 · Click log 明细（P1）** —— ✅ 已完成 2026-11-04（见 §7）。后端 G6 与前端明细网格、CSV、E2E 一并交付。
+**FE5 收尾 · 错误上报产品化** —— 将 `window.onerror`/`unhandledrejection`/React error boundary 收敛为统一上报通道（暂 log 到 Worker 端 `/api/health` 旁路或 AE），并纳入 E2E 断言。随后转入 **M4 剩余数据面**（Queues 后处理、D1 rollup、成本同步 cron、R2 归档）。
 
 **下一步 · FE4（鉴权最后）**：JWT + 7 实体 CRUD + `0002_objects.sql` 同批交付（T08 闭环），并给 `/api/admin/clicks` 加 JWT + rate-limit。
 FE3 后 entry gzip 115.84 kB（预算 120 kB）；明细页未引入新图表依赖，无需再拆 chunk。

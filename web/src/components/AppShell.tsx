@@ -1,7 +1,8 @@
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchHealth } from "../lib/health";
+import { clearToken } from "../lib/auth";
 
 interface NavItem {
   to: string;
@@ -23,6 +24,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     title: "对象",
     items: [
       { to: "/campaigns", label: "Campaigns" },
+      { to: "/flows", label: "Flows" },
       { to: "/offers", label: "Offers" },
       { to: "/landings", label: "Landings" },
       { to: "/sources", label: "Sources" },
@@ -53,6 +55,12 @@ function HealthBadge() {
 }
 
 export default function AppShell() {
+  const navigate = useNavigate();
+  const logout = () => {
+    clearToken();
+    navigate("/login", { replace: true });
+  };
+
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-white p-4 md:block dark:border-slate-800 dark:bg-slate-900">
@@ -102,7 +110,16 @@ export default function AppShell() {
               M3 · 报表与对象管理
             </span>
           </div>
-          <HealthBadge />
+          <div className="flex items-center gap-3">
+            <HealthBadge />
+            <button
+              type="button"
+              onClick={logout}
+              className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              退出
+            </button>
+          </div>
         </header>
 
         <main className="min-w-0 flex-1 p-6">

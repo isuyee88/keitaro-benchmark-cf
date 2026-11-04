@@ -33,7 +33,7 @@
 | `/api/report` | 报表读查询（外部只读） | 预留 admin | **聚合缓存可缓存** | ✅ M3.3/3.5 |
 | `/api/attribution` | 归因读回查（外部只读） | 预留 admin | 不缓存 | ✅ M3.4 |
 | `/api/stats/summary` | 点击+转化/收入汇总（只读） | 预留 admin | 不缓存（D1 读 + AE 单查询） | ✅ G7 |
-| `/api/admin/*` | 管理侧 CRUD（预留） | JWT（M3）+ 权限 | 列表可短读缓存 | ⬜ M3 |
+| `/api/admin/*` | 管理侧登录 + CRUD + 点击明细 | JWT（FE4 已挂载） | 不缓存（CRUD/明细） | ✅ FE4 |
 | `/api/batch/*` | 批量/导入（M4 预留） | JWT | — | ⬜ M4 |
 
 **统一约定**：
@@ -89,35 +89,38 @@
 点击明细（只读，AE 明细查询；G6，2026-11-04 实现）。白名单 13 列：`ts/clickId/campaignId/offerId/flowId/landingId/sourceId/country/device/os/browser/isBot/isUnique`，不含 IP/PII。
 - `limit` 1..200（默认 50），越界/非整数 → 400；`before` 需可解析为时间（否则 400）；过滤值长度 >128 → 400。
 - 复合游标 `(before, before_id)`：`timestamp < $before OR (timestamp = $before AND blob1 < $beforeId)`，`ORDER BY timestamp DESC, blob1 DESC`；响应给 `next_before`/`next_before_id`，为空即末页。同秒并列不会漏行；只传 `before` 时退化为旧游标（兼容）。
-- ⚠️ **临时公开只读**：按用户「鉴权相关任务留在最后」约定，JWT 在 FE4 同批挂载；落地前该端点无鉴权、无限流，属已记录的接受风险，FE4 必须补 JWT + rate-limit 并回归本端点。
+- **鉴权**：FE4 已挂 `requireAdmin`（Bearer HS256 JWT）；无/坏/过期 token → 401。限流沿用登录端点的 IP-keyed binding，本端点自身未单列限流（读侧走管理员 token，滥用面已收敛）。
 - 失败：AE 异常 → 502。
 
 
-### 1.3 管理侧 CRUD 预留端点（M3，⬜ 未实现）
+### 1.3 管理侧 CRUD 端点（FE4，✅ 已实现 2026-11-04）
 
-> 规划来源：90-PLAN §2.2「entity 层+D1 migrations → CRUD API → KV 缓存 → report-builder 双路由 → SPA 面板 → permission」；M3 交付物列举对象 = campaigns / flows / offers / landings / sources / networks / domains。
+> 规划来源：90-PLAN §2.2「entity 层+D1 migrations → CRUD API → KV 缓存 → report-builder 双路由 → SPA 面板 → permission」；交付对象 = campaigns / flows / offers / landings / sources / networks / domains（7 个）。
+> 实现：`src/lib/entities.ts`（zod schema + SQL builder）+ `src/routes/admin.ts`（统一 `entityRoutes(name)` 工厂）+ `src/app.ts` 统一挂守卫。
 
-| 资源 | 路径（`/api/admin` 前缀） | 说明 |
-|---|---|---|
-| campaigns | `/campaigns` + `/campaigns/:id` | 活动 |
-| flows | `/flows` | 流量拆分/命名流（对 Keitaro stream） |
-| offers | `/offers` | Offer（alias→URL 映射，点击跳转读它） |
-| landings | `/landings` | 落地页（LP 预渲染 + 别名） |
-| sources | `/sources` | 流量源（对 Keitaro traffic sources） |
-| networks | `/networks` | 联盟网络（affiliate networks） |
-| domains | `/domains` | 域（domain 连接/默认 campaign） |
+#### POST /api/admin/auth/login — 管理员登录（✅ FE4）
+| 项 | 值 |
+|---|---|
+| 入参 | JSON `{username, password}`（两个字段必须为字符串，否则 400；坏 JSON 400） |
+| 成功 | **200** `{ok:true, token:<HS256 JWT>, token_type:"Bearer", expires_in:43200}` |
+| 错误 | 凭据错 **401**（用户名/口令均走恒定时间比对，同形响应）；限流命中 **429** + `Retry-After: 60`；`ADMIN_*` 配置缺失或 `ADMIN_JWT_SECRET` 长度 <32 → **500**（fail-closed，不退化为空口令） |
+| 限流 | `ADMIN_RATE_LIMITER`，key = `admin-login:<ip>`（`cf-connecting-ip` → `x-forwarded-for` 首段 → `unknown`），10 次/60s（占位值，真实基线后调） |
+| 载荷 | `{sub: username, iat, exp}`；TTL 12h；HS256（WebCrypto `crypto.subtle`，零依赖） |
+| 缓存 | **禁止** |
 
-每资源统一 REST 契约：
+#### 7 对象统一 REST 契约（实际实现）
+| 方法+路径 | 语义 | 成功 | 失败 |
+|---|---|---|---|
+| `GET /api/admin/:res?limit=&offset=` | 列表（`created_at DESC, id DESC`） | 200 `{ok, limit, offset, rows}`；`limit` 默认 100 / 1..200，`offset` 0..100000 | 参数非法 **400** |
+| `GET /api/admin/:res/:id` | 单条 | 200 `{ok, row}` | 不存在 **404** |
+| `POST /api/admin/:res` | 创建（服务端生成 UUID） | **201** `{ok, row}` | zod 校验 **400** + `issues[]`；唯一键冲突 **409** |
+| `PUT /api/admin/:res/:id` | **全量替换**（非部分更新；缺省字段回 schema 默认值） | 200 `{ok, row}`（返回更新后行） | 校验 **400**；不存在 **404**；唯一冲突 **409** |
+| `DELETE /api/admin/:res/:id` | **硬删除** | 200 `{ok:true, deleted:true}` | 不存在 **404** |
 
-| 方法+路径 | 语义 | 鉴权 | 缓存 | 幂等 |
-|---|---|---|---|---|
-| `GET /api/admin/:res` | 列表（分页 `?page&size` + 过滤 `?q`） | JWT | 列表短读缓存（TTL≤60s） | GET 天然幂等 |
-| `GET /api/admin/:res/:id` | 单条 | JWT | 可读缓存 | — |
-| `POST /api/admin/:res` | 创建（返回 201 + `Location`） | JWT | 不缓存 | 以 `id`（UUID）幂等：客户端重试同 id 不重复建 |
-| `PATCH /api/admin/:res/:id` | 部分更新 | JWT | 失效相关 KV | — |
-| `DELETE /api/admin/:res/:id` | 删除（软删 `deleted_at`） | JWT | 失效相关 KV | 幂等（重复删同 id 返回 204） |
-
-> 契约（`standardizeResource`）注：所有 `:res` 都走同一套 handler 模板（`adminCrud(resourceKey, schema)`），保证语义一致、减少重复代码。**列表/写接口变更 offer 后，须失效 `DOMAIN_CONFIG_CACHE` 里对应 `offer:<id>` 键**（点击热路径读它，30-300s 陈旧容忍但写后应立即失效避免错跳）。
+- 鉴权：全部 `/api/admin/*`（login 除外）前置 `requireAdmin`；无/坏/过期 token → **401** `{ok:false,status:401,error:"unauthorized"}`。
+- 唯一键：`offers.url`、`domains.hostname`（API 侧先 `.toLowerCase()` + FQDN 正则，再落 UNIQUE 索引）。
+- 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除为硬删而非软删 `deleted_at`；POST 不返回 `Location` 头（body 内含 `row.id`）。KV 缓存失效随 M4 点击热路径读 KV 时再接入——当前点击链路不读对象表缓存，故无失效义务。
+- 校验：`src/lib/entities.ts` 的 zod schema；URL 仅 http(s)、currency ISO-4217 三位、枚举字段走 `CHECK` + zod 双层。
 
 ### 1.4 批量/导入预留端点（M4，⬜ 未实现）
 
@@ -150,7 +153,7 @@
 | **400** | 请求/参数非法（结构坏 / 缺必需 query / body 非 JSON / 未知维度） | report 缺 campaign、report/over 未知 dim、attribution 缺 clickId、postback body 缺字段、admin CRUD schema 校验失败 |
 | **401** | 鉴权失败（无/错凭据） | postback 坏 key、admin JWT 缺失/过期/签名错 |
 | **404** | 资源不存在 / offer 无映射空跳 | /c offer 无映射；admin GET/:id 不存在 |
-| **409** | 冲突（可选；如唯一键已存在且非幂等路径） | 预留 admin 创建重复（如域名已存在） |
+| **409** | 冲突：唯一键已存在 | admin 创建/更新重复 `offers.url`、`domains.hostname` |
 | **422** | 语义校验失败（签名错/过期/不可解析，**不回显原因防止 oracle**） | /c token 验签失败；postback clickId 非合法 ct3 |
 | **429** | 触发限流 | 限流 binding 拒绝（§4） |
 | **500** | 未捕获内部错误 | 兜底（不应常态出现） |
@@ -177,13 +180,13 @@
 
 **权衡结论（已拍板 2026-11-04）**：**维持方案 A（共享 `POSTBACK_KEY`）**，不升级 B。M4 数据面仍推进 `affiliate_network` 关系（供来源维度与报表），但鉴权继续共享单一 key——多网络隔离以 报表/来源区分 + postback 幂等（`ON CONFLICT`）+ clickId 验签 兜底，不引入每网络 key 的维护成本。C（ct3 签名回传）保留为高安全场景备选。
 
-### 3.3 管理侧：JWT（M3）
-- 登录：`POST /api/admin/auth/login`（预留 `[postponed]`——先出 CRUD 后补?）
-
-  > 注：90-PLAN M3 交付物「认证 (JWT)+权限」已在里程碑声明，但 **login 端点具体路径/签发流程尚未在 m3-plan 细规划**，列入本轮待决清单（§6）。
-- 发信：HMAC-SHA256 JWT（`HS256`），载荷 `{sub, role, exp, iat}`，`role` ∈ admin/manager/analyst；`verify` 用 `ADMIN_JWT_SECRET`（secret 注入，不入库）。
-- 挂载：`/api/admin/*` 前置 `authenticate()` 中间件；`requireRole(...)` 约束角色（对齐 Keitaro Access Rights：「用户只能看到管理员授权的活动与统计」）。
-- 头：`Authorization: Bearer <jwt>`；401 语义见 §2.2。
+### 3.3 管理侧：JWT（✅ FE4 已实现）
+- 登录：`POST /api/admin/auth/login`，契约见 §1.3；凭据来自 Worker secret/var `ADMIN_USERNAME` / `ADMIN_PASSWORD`（不入库），登录页只负责提交。
+- 签名：HMAC-SHA256（`HS256`），WebCrypto `crypto.subtle.sign/verify`，零第三方依赖；载荷 `{sub, iat, exp}`，TTL **12h**（`JWT_TTL_SECONDS = 43200`）。未实现 `role`/`requireRole`——当前单管理员模型，多角色在需要时扩载荷并加中间件（不改 token 格式）。
+- 校验：`verifyJwt` 检查三段结构、`alg === "HS256"`、`crypto.subtle.verify` 恒定时间验签、`exp/iat` 数值且未过期；失败统一 null → 401。
+- 挂载：`src/app.ts` 在挂载 login 路由后 `app.use("/api/admin/*", requireAdmin)`；login 路径在中间件内显式放行。
+- 配置护栏：`ADMIN_JWT_SECRET` 缺失或长度 <32 → **500 fail-closed**（不签发、不放行）；生产用 `wrangler secret put ADMIN_JWT_SECRET`（≥32 字节随机串）。
+- 头：`Authorization: Bearer <jwt>`；前端收到 401 即清 token 并跳 `/login?next=…`。
 
 ---
 
@@ -275,7 +278,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 
 | # | 待决事项 | 影响 | 状态 |
 |---|---|---|---|
-| 1 | admin login 端点的**具体签发流程/路径**（90-PLAN 只声明 JWT，未细规划） | 阻塞 M3 CRUD 鉴权闭环 | ✅ **已拍板**：落 `/api/admin/auth/login`（POST）+`/api/admin/auth/me`；JWT HS256；配 `ADMIN_JWT_SECRET` |
+| 1 | admin login 端点的**具体签发流程/路径**（90-PLAN 只声明 JWT，未细规划） | 阻塞 M3 CRUD 鉴权闭环 | ✅ **已交付（FE4 2026-11-04）**：`POST /api/admin/auth/login` + HS256 + `ADMIN_JWT_SECRET`。原计划的 `/api/admin/auth/me` **未实现**（单管理员、前端只需本地 token 存在性；token 过期由 401 兜底）。如需会话校验再加，不阻塞 |
 | 2 | postback 鉴权：M4 是否升级 **B（每网络独立 key）** | 回传安全 + 租户隔离 | ✅ **已拍板**：维持共享 `POSTBACK_KEY`，不升级 B |
 | 3 | 是否加 **Keitaro postback 兼容别名路径**（让 Keitaro 网络方可直发） | 迁移便利 vs 攻击面扩张 | ⬜ **待决（延 M4）**：现状不加，M4 按需评估 |
 | 4 | AE `b13+` 子槽是否按 `sub_id` 语义扩（M4+ 按需） | 归因字段容量 vs 报表成本 | ✅ **已拍板**：最低 10 槽 `sub_id_1..10` ↔ AE b13–b21 |
@@ -299,9 +302,9 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 | GET /api/stats/summary | `ops/scripts/dev/stats-summary.mjs`（G7） | 200 + 7 个数值字段齐全 |
 | GET /api/admin/clicks | `ops/scripts/dev/click-detail.mjs`（G6） | 200 + 白名单字段齐全；次页游标 clickId 不重叠；limit 越界 → 400 |
 | GET /api/attribution | `ops/scripts/dev/ae-match-click.mjs`（已有） | 200 + matched + conversion null/映射 |
-| /api/admin/* CRUD | **新增** `ops/scripts/dev/admin-crud.mjs`（M3） | 每资源 create→read→update→delete 闭环，随 T08 CRUD 冒烟矩阵 |
-| /api/admin/auth | **新增** `ops/scripts/dev/admin-auth.mjs`（M3） | login→Bearer→受保护 GET 200；坏 token→401 |
-| rate-limit | **新增** vitest 单测（mock binding）：`limit()` success=false→429 | 429 + `Retry-After`；本地不连远端限流（mock 层测） |
+| /api/admin/* CRUD | `ops/scripts/dev/admin-crud.mjs`（✅ FE4 已交付） | 7 资源各自 create→read→list→update→delete→再查 404；失败清理已建行 |
+| /api/admin/auth | `ops/scripts/dev/admin-auth.mjs`（✅ FE4 已交付） | login→Bearer→受保护 GET 200；坏口令/无 token/伪造 token→401 |
+| rate-limit | `src/routes/auth.test.ts`（✅ mock binding）：`limit()` success=false→429 | 429 + `Retry-After`；本地不连远端限流（mock 层测） |
 | /api/batch/* | **新增** `ops/scripts/dev/batch-import.mjs`（M4） | imported/skipped/errors 统计 + 整体可重放 |
 
 ---

@@ -1,0 +1,84 @@
+// entities.test.ts —— 7 对象 schema 校验 + SQL 构造器（标识符白名单 / 值绑定）。
+import { describe, it, expect } from "vitest";
+
+import {
+  ENTITIES,
+  ENTITY_NAMES,
+  deleteEntity,
+  getEntity,
+  getEntityById,
+  insertEntity,
+  listEntity,
+  updateEntity,
+  campaignSchema,
+  domainSchema,
+  offerSchema,
+  sourceSchema,
+} from "./entities";
+
+describe("entity registry", () => {
+  it("7 个对象，表名与可写列固定", () => {
+    expect(ENTITY_NAMES).toHaveLength(7);
+    for (const name of ENTITY_NAMES) {
+      const def = getEntity(name);
+      expect(def).not.toBeNull();
+      expect(def!.fields.length).toBeGreaterThan(0);
+      expect(def!.fields).not.toContain("id");
+    }
+    expect(getEntity("nope")).toBeNull();
+  });
+});
+
+describe("schemas", () => {
+  it("offer 默认值 + 非法 URL/货币拒绝", () => {
+    const ok = offerSchema.parse({ name: " Offer A ", url: "https://example.com/x" });
+    expect(ok).toMatchObject({ name: "Offer A", currency: "USD", payout: 0, status: "active", notes: null });
+    expect(offerSchema.safeParse({ name: "x", url: "javascript:alert(1)" }).success).toBe(false);
+    expect(offerSchema.safeParse({ name: "x", url: "https://e.com", currency: "usd" }).success).toBe(false);
+    expect(offerSchema.safeParse({ name: "x", url: "https://e.com", payout: -1 }).success).toBe(false);
+  });
+
+  it("domain hostname 小写归一 + 非法域名拒绝", () => {
+    const ok = domainSchema.parse({ hostname: "P.ISUYEE.COM" });
+    expect(ok.hostname).toBe("p.isuyee.com");
+    expect(ok.is_primary).toBe(0);
+    expect(domainSchema.safeParse({ hostname: "not a domain" }).success).toBe(false);
+    expect(domainSchema.safeParse({ hostname: "localhost" }).success).toBe(false);
+  });
+
+  it("campaign 空引用归一为 null；source type 白名单", () => {
+    expect(campaignSchema.parse({ name: "c" }).default_offer_id).toBeNull();
+    expect(sourceSchema.parse({ name: "s" }).type).toBe("manual");
+    expect(sourceSchema.safeParse({ name: "s", type: "ftp" }).success).toBe(false);
+  });
+});
+
+describe("SQL builders", () => {
+  const offers = ENTITIES.offers;
+
+  it("INSERT 列 = id + 可写列，值全绑定", () => {
+    const row = offerSchema.parse({ name: "o", url: "https://e.com", payout: 2.5 });
+    const { sql, params } = insertEntity(offers, "offer-1", row);
+    expect(sql).toBe(
+      "INSERT INTO offers (id, name, url, currency, payout, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    );
+    expect(params).toEqual(["offer-1", "o", "https://e.com", "USD", 2.5, "active", null]);
+  });
+
+  it("UPDATE 带 updated_at 刷新，WHERE id 绑定在末位", () => {
+    const row = offerSchema.parse({ name: "o", url: "https://e.com" });
+    const { sql, params } = updateEntity(offers, "offer-1", row);
+    expect(sql).toContain("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+    expect(sql.endsWith("WHERE id = ?")).toBe(true);
+    expect(params[params.length - 1]).toBe("offer-1");
+  });
+
+  it("LIST/GET/DELETE 只含静态标识符 + 绑定参数", () => {
+    expect(listEntity(offers, 10, 20).sql).toBe(
+      "SELECT * FROM offers ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+    );
+    expect(listEntity(offers, 10, 20).params).toEqual([10, 20]);
+    expect(deleteEntity(offers, "x").params).toEqual(["x"]);
+    expect(getEntityById(offers, "x").sql).toContain("WHERE id = ?");
+  });
+});

@@ -1,9 +1,10 @@
 # 数据库规划：AE 字段契约 + D1 全量建表（对表 Keitaro）
 
-> 状态：**规划中（2026-11-04）**。交付物 = 本文件；**只规划，不创建/改动任何云资源**。
-> 前置：M1 `migrations/0000_init.sql` 已建 `app_meta`（schema 0.1.0）；M3.3/3.4/3.5 已交付（AE 报表引擎 / 归因读模型 / 报表维度定价）。
-> 本文件回答 §需求精炼 遗漏的三件事：①AE 40 槽现状+预留；②D1 全量表 + CREATE TABLE；③两库职责边界；④Keitaro 字段对标；⑤验收脚本；⑥迭代日志。
-> 边界红线：M3 **不建 conversions 真表、不改 postback 真写**（延 M4）；本文件的全部建表为 **M4 一次性落库预案**，M4 前仅 dry-run 预演。
+> 状态：**契约冻结 + 本地已落库（2026-11-04）**。交付物 = 本文件（契约）+ `migrations/*.sql`（真表）。
+> 实况：`0000_init`（app_meta）→ `0001_meta_evolve`（schema 1.1.0）→ `0002_conversions` → `0003_objects`（7 对象表，schema **1.2.0**）已在**本地 D1 顺序 apply 成功**；远程 D1 仍待 M4 dry-run + 人工确认后才 apply。
+> 前置：M1 `0000_init.sql`；M3.3/3.4/3.5（AE 报表引擎 / 归因读模型 / 报表维度定价）；FE4（JWT + 7 对象 CRUD + `0003_objects.sql`）。
+> 本文件回答：①AE 40 槽现状+预留；②D1 全量表 + CREATE TABLE；③两库职责边界；④Keitaro 字段对标；⑤验收脚本；⑥迭代日志。
+> 边界红线：M3 不建 conversions 真表（已由 0002 在本地先行，远程未 apply）；本文件不指导任何远程 apply——远程落库属 M4 门禁。
 
 ---
 
@@ -62,7 +63,16 @@ AE 数据集 `keitaro_click_events`，单 index + 20 doubles + 20 blobs 布局�
 
 ## 3. D1 全量建表（M4 一次性落库预案）
 
-D1 数据库 `keitaro-benchmark-db`（uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b`，WNAM）。现有 migration `0000_init.sql` 仅 `app_meta`。以下 8 张表按 **M4 落库预案**书写，M4 前仅 dry-run。
+D1 数据库 `keitaro-benchmark-db`（uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b`，WNAM）。migration 实况与顺序：
+
+| 文件 | 内容 | 本地状态 |
+|---|---|---|
+| `0000_init.sql` | `app_meta`（schema `0.1.0`） | ✅ applied |
+| `0001_meta_evolve.sql` | schema_version `0.1.0→1.1.0` | ✅ applied |
+| `0002_conversions.sql` | `conversions` + `conversion_attribution` | ✅ applied |
+| `0003_objects.sql` | `offers/campaigns/flows/landings/sources/networks/domains`（7 表）+ schema `1.2.0` | ✅ applied（16 commands） |
+
+> 远程 D1 **尚未 apply**（M4 门禁：先 `--dry-run` 预演 + 人工确认）。本节 CREATE TABLE 与文件内容同步冻结；字段变更一律新增 migration，不改历史文件。
 
 > **命名约定**：字段 snake_case（与 SQLite/D1 生态一致）；合成主键自增 `id`；业务唯一键/Natural key 用 UNIQUE 索引硬化；时间统一 TEXT ISO8601 UTC（与 AE `blob12` 对齐）。
 
@@ -159,6 +169,30 @@ CREATE INDEX IF NOT EXISTS idx_sources_type ON sources(type);
 ```
 存取：CRUD 写；M4 成本同步 cron 读 `type='cost_pull'` 源；`api_config` 为引用 id，**不存真 secret**（安全红线）。
 
+### 3.6b `networks` / `domains`（FE4 补表，G4）
+
+```sql
+CREATE TABLE IF NOT EXISTS networks (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','archived')),
+  notes      TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS domains (
+  id          TEXT PRIMARY KEY,
+  hostname    TEXT NOT NULL,                 -- API 侧 zod 归一为小写 + FQDN 校验
+  campaign_id TEXT,
+  is_primary  INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0,1)),
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_domains_hostname ON domains(hostname);
+```
+存取：CRUD 写；`domains.is_primary` 表达默认域（不强制唯一，切换由 API 层先清后置）；hostname 唯一冲突 → 409。
+
 ### 3.7 `conversions`（转化物化，M4 核心写表）
 
 ```sql
@@ -202,13 +236,19 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
 ### 3.9 建表顺序与迁移
 
 ```
-M4 落库迁移（一次性，dry-run 预演通过后才 apply）：
-  migrations/0001_meta_evolve.sql （可选：升 schema_version）
-  migrations/0002_objects.sql     （offers/campaigns/flows/landings/sources —— 5 对象表）
-  migrations/0003_conversions.sql （conversions + conversion_attribution —— 2 转化表）
+实际执行顺序（本地已 apply；远程待 M4）：
+  migrations/0000_init.sql          （app_meta）
+  migrations/0001_meta_evolve.sql   （schema_version → 1.1.0）
+  migrations/0002_conversions.sql   （conversions + conversion_attribution —— 2 转化表）
+  migrations/0003_objects.sql       （offers/campaigns/flows/landings/sources/networks/domains —— 7 对象表；schema_version → 1.2.0）
 ```
+
+> 历史文档曾规划 `0002_objects` / `0003_conversions` 的命名；实际落库按 M4a 先转化、FE4 后对象，**编号与文件名以此表为准**（避免 migration 已 apply 后再改名）。
+
 - 每张表 **IF NOT EXISTS** 幂等；migration 每文件原子，失败即停。
-- M4 门禁：`wrangler d1 migrations apply --remote` 前必须 `--dry-run` 预演（本规划不执行任何 apply）。
+- 7 对象表均带 `CHECK` 枚举（status/state/type/is_default）与 `created_at`/`updated_at`; `flows`/`landings` 在初版勘误后也补齐 `updated_at`。
+- **不声明 `REFERENCES`**：D1 默认不强制外键（官方约束），声明只会增加 migration 顺序与级联耦合；对象间关系（campaign→offer、flow→campaign/offer/landing、domain→campaign）由 API 层 zod 校验 + 报表侧容忍悬空 id。此取舍若在 M4 数据一致性实测中被推翻，另起 migration 补校验触发器，不改本节历史。
+- 远程 apply 门禁：`wrangler d1 migrations apply --remote` 前必须 `--dry-run` 预演 + 人工确认（本规划不执行任何远程 apply）。
 
 ---
 
@@ -263,7 +303,8 @@ M4 落库迁移（一次性，dry-run 预演通过后才 apply）：
 | 部分 | 验收脚本/命令 | 断言 |
 |---|---|---|
 | §2 AE 槽位 | `npx wrangler types`（worker-configuration.d.ts 含 CLICK_AE binding）+ `ops/scripts/dev/ae-report.mjs` & `ae-dim-report.mjs` | typecheck 0；真实入库行数>0；五维加权 SUM>0 |
-| §3 D1 建表 SQL | `npx wrangler d1 migrations apply --local`（**仅 dry-run/local**，不触远程）+ vitest | migration 空跑不报错；IF NOT EXISTS 幂等 |
+| §3 D1 建表 SQL | `npx wrangler d1 migrations apply --local`（已执行，4 文件 16 commands）+ `src/routes/admin.test.ts`（`node:sqlite` 真跑 0000–0003 SQL） | migration 无报错；IF NOT EXISTS 幂等；7 对象建表字段与本节一致 |
+| §3 对象 CRUD | `src/routes/admin.test.ts` + `ops/scripts/dev/admin-crud.mjs`（远程冒烟） | 每对象 create→read→update→delete→再查 404；唯一冲突 409 |
 | §3.7 conversions | `npx vitest run src/routes/postback.test.ts`（mock D1 断言 ON CONFLICT changes=0） | 重复 postback 零变更；行唯一 |
 | §3.8 attribution | `src/routes/attribution.test.ts`（M4-gate 表缺失→null）+ `ae-match-click.mjs` | AE 回查每 clickId offer/landing 归属；表未建不报错 |
 | §4 边界 | `src/lib/report.ts`/`ae.ts` 单测 + `ae-report.mjs` | 点击不回写 D1；SQL 无 accountTag、带时间下界 |

@@ -9,6 +9,17 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:8787",
     trace: "on-first-retry",
+    // 管理路由有客户端守卫：默认注入本地会话 token（API 层仍由各 spec 的 route mock 承担）。
+    // auth.spec.ts 显式清空 storageState 来测未登录分支。
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: "http://localhost:8787",
+          localStorage: [{ name: "admin.token", value: "e2e-token" }],
+        },
+      ],
+    },
   },
   webServer: {
     command: "npm run preview -- --port 8787",

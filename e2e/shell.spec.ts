@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
 
+import { mockEntityApi } from "./helpers";
+
 // FE1 路由矩阵：逐路由断言 h1 渲染 + 控制台 error=0。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
 const ROUTES: Array<{ path: string; heading: string }> = [
@@ -12,6 +14,7 @@ const ROUTES: Array<{ path: string; heading: string }> = [
   { path: "/flows/f-demo", heading: "Flow 编辑器" },
   { path: "/offers", heading: "Offers" },
   { path: "/offers/o-demo", heading: "Offer 编辑器" },
+  { path: "/flows", heading: "Flows" },
   { path: "/landings", heading: "Landings" },
   { path: "/landings/l-demo", heading: "Landing 编辑器" },
   { path: "/sources", heading: "Sources" },
@@ -45,6 +48,7 @@ for (const route of ROUTES) {
         body: JSON.stringify({ ok: true, rows: [], next_before: null }),
       })
     );
+    await mockEntityApi(page);
     const errors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push(msg.text());
@@ -68,6 +72,7 @@ test("sidebar navigates between sections", async ({ page }) => {
       body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
     })
   );
+  await mockEntityApi(page);
   await page.goto("/");
   await page.getByRole("link", { name: "Offers", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Offers", exact: true })).toBeVisible();

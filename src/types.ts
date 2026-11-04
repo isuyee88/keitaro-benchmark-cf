@@ -26,6 +26,11 @@ export interface Env {
   AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
+  ADMIN_RATE_LIMITER: RateLimit; // /api/admin/auth/login 防爆破
+  // 管理侧鉴权（secrets：本地 .dev.vars / 生产 wrangler secret）
+  ADMIN_USERNAME: string;
+  ADMIN_PASSWORD: string;
+  ADMIN_JWT_SECRET: string;
   // 普通 vars + secrets（.dev.vars 本地 / wrangler secret M4 生产）
   ENVIRONMENT: string;
   CLICK_TOKEN_SECRET: string;

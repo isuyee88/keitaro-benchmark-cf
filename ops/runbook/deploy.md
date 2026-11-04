@@ -19,7 +19,7 @@
 
 | 资源 | 标识 |
 |---|---|
-| D1 `keitaro-benchmark-db` | `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM，0 表） |
+| D1 `keitaro-benchmark-db` | `3f392432-adad-40b5-8203-d2ee2c8e7c0b`（WNAM；本地已 apply 0000–0003，远程未 apply） |
 | KV `keitaro-benchmark-domain-config` | `4dd7c7a4a2aa47a7856cd2b2d64dae80` |
 | KV `keitaro-benchmark-landing-page-cache` | `a9ea09ebb81d47b6a3183f52768c7a01` |
 | Worker `keitaro-benchmark-cf` | 待首部署（无既有同名冲突） |
@@ -73,8 +73,27 @@ wrangler domains add keitaro-benchmark-cf --zone-id 12a2e6ec-4888-6c15-5720-137c
 
 ## 7. 生产密钥
 
-- `.dev.vars` 是本地密钥（git 忽略）；生产密钥由 `wrangler secret put` 配置。
-- 生产 `secret put` = **提交前问询**（M2 红线，本会话未授权，需单独确认）。
+- `.dev.vars` 是本地密钥（git 忽略）；生产密钥由 `wrangler secret put` 配置（**本会话用户已总授权**，仍逐个执行、不打印值）。
+- FE4 起管理侧需要三项：
+
+```bash
+# 每项交互输入值（或走 CI secret 注入），不要把值写进命令行历史
+npx wrangler secret put ADMIN_USERNAME
+npx wrangler secret put ADMIN_PASSWORD      # 强口令，≥16 字符
+npx wrangler secret put ADMIN_JWT_SECRET    # ≥32 字节随机串（openssl rand -base64 48）
+```
+
+- 缺失或 `ADMIN_JWT_SECRET` <32 字符时，login 与全部 `/api/admin/*` 均 **500 fail-closed**（不放行、不退化）。
+- 轮换 `ADMIN_JWT_SECRET` 会使已签发 token 全部失效（12h TTL 自然到期或强制重登），属预期。
+- 本地 `.dev.vars` 示例键名（值仅本地开发用，不入库、不写文档）：
+
+```text
+ADMIN_USERNAME=...
+ADMIN_PASSWORD=...
+ADMIN_JWT_SECRET=...
+```
+
+- 部署后验证：`ADMIN_USERNAME=… ADMIN_PASSWORD=… node ops/scripts/dev/admin-auth.mjs`（经代理），断言 login 200 / 坏口令 401 / 无 token 401 / 带 token 200。
 
 ## 8. 破坏性操作归类（对全局 CLAUDE.md §4.1 的映射）
 

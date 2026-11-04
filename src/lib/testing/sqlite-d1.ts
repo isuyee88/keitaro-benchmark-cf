@@ -1,0 +1,59 @@
+// sqlite-d1.ts —— 仅测试用：用 Node 24 内置 node:sqlite 承载真实 D1 语义。
+// 目的：CRUD 的 SQL（INSERT/UPDATE/DELETE/UNIQUE 约束）在真实 SQLite 上验证，
+// 不用手写 SQL 解析假 DB；migration 文件原样执行，顺带验证建表脚本。
+// 生产代码不 import 本文件。
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// @ts-expect-error node:sqlite 为 Node 24 experimental，仓库未安装 @types/node
+const { DatabaseSync } = await import("node:sqlite");
+// @ts-expect-error 同上
+const { readFileSync } = await import("node:fs");
+
+const MIGRATIONS = ["0000_init.sql", "0001_meta_evolve.sql", "0002_conversions.sql", "0003_objects.sql"];
+
+interface SqliteStatement {
+  all(...params: unknown[]): Record<string, unknown>[];
+  get(...params: unknown[]): Record<string, unknown> | undefined;
+  run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+}
+
+interface SqliteDb {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+}
+
+class TestStatement {
+  constructor(
+    private readonly db: SqliteDb,
+    private readonly sql: string,
+    private readonly params: unknown[] = []
+  ) {}
+
+  bind(...params: unknown[]): TestStatement {
+    return new TestStatement(this.db, this.sql, params);
+  }
+
+  async all(): Promise<{ results: Record<string, unknown>[]; success: true; meta: Record<string, unknown> }> {
+    return { results: this.db.prepare(this.sql).all(...this.params), success: true, meta: {} };
+  }
+
+  async first(): Promise<Record<string, unknown> | null> {
+    return this.db.prepare(this.sql).get(...this.params) ?? null;
+  }
+
+  async run(): Promise<{ success: true; meta: { changes: number; last_row_id: number } }> {
+    const r = this.db.prepare(this.sql).run(...this.params);
+    return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
+  }
+}
+
+/** 建一个已跑完全部 migration 的内存库；接口形状只覆盖 CRUD 路由用到的 D1 子集。 */
+export async function createTestD1(): Promise<any> {
+  const db: SqliteDb = new DatabaseSync(":memory:");
+  for (const file of MIGRATIONS) db.exec(readFileSync(`migrations/${file}`, "utf8"));
+  return {
+    prepare: (sql: string) => new TestStatement(db, sql),
+    exec: (sql: string) => db.exec(sql),
+    close: () => db.close(),
+  };
+}

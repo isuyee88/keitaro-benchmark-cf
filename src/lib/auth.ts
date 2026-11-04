@@ -1,0 +1,40 @@
+// auth.ts —— 管理侧鉴权：Bearer JWT 校验中间件 + 常量时间凭据比较。
+// 挂载点见 src/app.ts：/api/admin/* 全局守卫，仅 /api/admin/auth/login 放行。
+import type { MiddlewareHandler } from "hono";
+
+import type { Env } from "../types";
+import { verifyJwt } from "./jwt";
+
+export function bearerToken(header: string | undefined): string | null {
+  if (!header) return null;
+  const m = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return m ? m[1] : null;
+}
+
+/** 常量时间字符串比较：用于用户名/密码，避免逐字符短路泄露。 */
+export function safeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  const n = Math.max(ea.length, eb.length);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < n; i++) diff |= (ea[i % ea.length] ?? 0) ^ (eb[i % eb.length] ?? 0);
+  return diff === 0;
+}
+
+export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
+  // 登录端点自身放行（它负责换取 token）；其余 /api/admin/* 一律要求有效 JWT。
+  if (c.req.path === "/api/admin/auth/login") return next();
+
+  const token = bearerToken(c.req.header("authorization"));
+  if (!token) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
+
+  const secret = c.env.ADMIN_JWT_SECRET;
+  if (!secret || secret.length < 32) {
+    return c.json({ ok: false, status: 500, error: "ADMIN_JWT_SECRET missing or too short" }, 500);
+  }
+
+  const claims = await verifyJwt(token, secret);
+  if (!claims) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
+
+  await next();
+};

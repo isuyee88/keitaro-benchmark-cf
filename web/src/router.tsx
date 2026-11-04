@@ -1,6 +1,7 @@
 import { createBrowserRouter } from "react-router";
 
 import AppShell from "./components/AppShell";
+import RequireAuth from "./components/RequireAuth";
 import Dashboard from "./pages/Dashboard";
 import ClickLog from "./pages/ClickLog";
 import CreateReport from "./pages/CreateReport";
@@ -8,34 +9,58 @@ import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
 import Placeholder from "./pages/Placeholder";
 import Trends from "./pages/Trends";
+import { ENTITY_CONFIGS, type EntityName } from "./lib/entities";
 
 const page = (title: string, note: string) => <Placeholder title={title} note={note} />;
 
-// 路由表对齐 docs/frontend-plan.md §5。FE1 全为占位；FE2–FE4 逐页替换。
+// 7 实体页懒加载：列表/编辑器共用一份表单引擎，单独 chunk，避免撑爆首屏预算（F05）。
+const listRoute = (name: EntityName) => ({
+  path: name,
+  lazy: async () => {
+    const { default: EntityList } = await import("./pages/EntityList");
+    return { Component: () => <EntityList name={name} /> };
+  },
+});
+
+const editorRoutes = (name: EntityName) => [
+  {
+    path: `${name}/new`,
+    lazy: async () => {
+      const { default: EntityEditor } = await import("./pages/EntityEditor");
+      return { Component: () => <EntityEditor name={name} /> };
+    },
+  },
+  {
+    path: `${name}/:id`,
+    lazy: async () => {
+      const { default: EntityEditor } = await import("./pages/EntityEditor");
+      return { Component: () => <EntityEditor name={name} /> };
+    },
+  },
+];
+
+const entityRoutes = (Object.keys(ENTITY_CONFIGS) as EntityName[]).flatMap((name) => [
+  listRoute(name),
+  ...editorRoutes(name),
+]);
+
+// 路由表对齐 docs/frontend-plan.md §5。FE0–FE3 已完成；FE4 挂 7 实体 CRUD + 登录守卫。
 export const router = createBrowserRouter([
   { path: "/login", element: <Login /> },
   {
     path: "/",
-    element: <AppShell />,
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
     children: [
       { index: true, element: <Dashboard /> },
       { path: "reports/trends", element: <Trends /> },
       { path: "reports/create", element: <CreateReport /> },
       { path: "reports/clicks", element: <ClickLog /> },
-      { path: "campaigns", element: page("Campaigns", "FE4 CRUD（与 JWT 同批）。") },
-      { path: "campaigns/:id", element: page("Campaign 编辑器", "FE4 列表 → 编辑器。") },
-      { path: "flows/:id", element: page("Flow 编辑器", "FE4 归属 campaign 的流量拆分。") },
-      { path: "offers", element: page("Offers", "FE4 CRUD（alias → URL 映射）。") },
-      { path: "offers/:id", element: page("Offer 编辑器", "FE4 CRUD。") },
-      { path: "landings", element: page("Landings", "FE4 CRUD（LP 预渲染 + 别名）。") },
-      { path: "landings/:id", element: page("Landing 编辑器", "FE4 CRUD。") },
-      { path: "sources", element: page("Sources", "FE4 CRUD（流量源）。") },
-      { path: "sources/:id", element: page("Source 编辑器", "FE4 CRUD。") },
-      { path: "networks", element: page("Networks", "FE4 CRUD（联盟网络）。") },
-      { path: "networks/:id", element: page("Network 编辑器", "FE4 CRUD。") },
-      { path: "domains", element: page("Domains", "FE4 CRUD（域连接/默认 campaign）。") },
-      { path: "domains/:id", element: page("Domain 编辑器", "FE4 CRUD。") },
-      { path: "settings", element: page("Settings", "FE4/FE5 最小设置。") },
+      ...entityRoutes,
+      { path: "settings", element: page("Settings", "FE5 最小设置。") },
       { path: "*", element: <NotFound /> },
     ],
   },

@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+import { mockEntityApi } from "./helpers";
+
 // F06 可访问性门禁：关键页 axe 扫描，阻断 critical（serious/moderate 记录不阻断）。
 // 报表接口用空 fixture，避免网络与数据波动影响 a11y 判定。
 const PAGES: Array<{ path: string; heading: string }> = [
@@ -36,6 +38,7 @@ for (const p of PAGES) {
         body: JSON.stringify({ ok: true, rows: [], next_before: null }),
       })
     );
+    await mockEntityApi(page);
 
     await page.goto(p.path);
     await expect(page.getByRole("heading", { name: p.heading, exact: true })).toBeVisible();

@@ -1,0 +1,128 @@
+// admin.test.ts —— 7 对象 CRUD 在真实 SQLite（node:sqlite + 真 migration）上的闭环：
+// 建 → 查 → 改 → 删 → 再查 404；唯一约束 409；zod 校验 400（T08 后端侧）。
+import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+
+import { app } from "../app";
+import { signJwt } from "../lib/jwt";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
+
+const SECRET = "test-admin-secret-0123456789abcdef";
+let AUTH: { headers: { authorization: string } };
+let DB: any;
+
+beforeAll(async () => {
+  const { token } = await signJwt("admin", SECRET);
+  AUTH = { headers: { authorization: `Bearer ${token}` } };
+});
+
+beforeEach(async () => {
+  DB = await createTestD1();
+});
+
+function env() {
+  return { DB, ADMIN_JWT_SECRET: SECRET } as any;
+}
+
+async function call(method: string, path: string, body?: unknown) {
+  return app.request(
+    path,
+    {
+      method,
+      headers: { ...AUTH.headers, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    env()
+  );
+}
+
+const OFFER = { name: "Offer A", url: "https://example.com/a", payout: 12.5 };
+
+describe("offers CRUD 闭环", () => {
+  it("建 → 查 → 改 → 删 → 再查 404", async () => {
+    const created = await call("POST", "/api/admin/offers", OFFER);
+    expect(created.status).toBe(201);
+    const { row } = (await created.json()) as any;
+    expect(row).toMatchObject({ name: "Offer A", currency: "USD", status: "active", notes: null });
+    expect(typeof row.id).toBe("string");
+    expect(row.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const list = await call("GET", "/api/admin/offers");
+    const listBody = (await list.json()) as any;
+    expect(listBody.rows).toHaveLength(1);
+    expect(listBody.rows[0].id).toBe(row.id);
+
+    const got = await call("GET", `/api/admin/offers/${row.id}`);
+    expect(((await got.json()) as any).row.url).toBe("https://example.com/a");
+
+    const updated = await call("PUT", `/api/admin/offers/${row.id}`, { ...OFFER, name: "Offer B", status: "paused" });
+    expect(updated.status).toBe(200);
+    const updatedRow = ((await updated.json()) as any).row;
+    expect(updatedRow.name).toBe("Offer B");
+    expect(updatedRow.status).toBe("paused");
+
+    const del = await call("DELETE", `/api/admin/offers/${row.id}`);
+    expect(del.status).toBe(200);
+    expect(((await del.json()) as any).deleted).toBe(true);
+
+    expect((await call("GET", `/api/admin/offers/${row.id}`)).status).toBe(404);
+    expect((await call("DELETE", `/api/admin/offers/${row.id}`)).status).toBe(404);
+    expect((await call("PUT", `/api/admin/offers/${row.id}`, OFFER)).status).toBe(404);
+  });
+
+  it("校验失败 → 400 带 issues；URL 唯一冲突 → 409", async () => {
+    const bad = await call("POST", "/api/admin/offers", { name: "", url: "ftp://x" });
+    expect(bad.status).toBe(400);
+    const body = (await bad.json()) as any;
+    expect(body.error).toBe("validation failed");
+    expect(body.issues.length).toBeGreaterThanOrEqual(2);
+
+    expect((await call("POST", "/api/admin/offers", OFFER)).status).toBe(201);
+    const dup = await call("POST", "/api/admin/offers", OFFER);
+    expect(dup.status).toBe(409);
+  });
+});
+
+describe("全部 7 对象可建", () => {
+  const PAYLOADS: Record<string, Record<string, unknown>> = {
+    offers: { name: "o", url: "https://e.com/o" },
+    campaigns: { name: "c" },
+    flows: { name: "f", is_default: 1 },
+    landings: { name: "l", type: "redirect" },
+    sources: { name: "s", type: "cost_pull" },
+    networks: { name: "n" },
+    domains: { hostname: "P.Example.COM" },
+  };
+
+  for (const [name, payload] of Object.entries(PAYLOADS)) {
+    it(`${name}: POST 201 + GET 列表含该行`, async () => {
+      const created = await call("POST", `/api/admin/${name}`, payload);
+      expect(created.status).toBe(201);
+      const row = ((await created.json()) as any).row;
+      const list = (await (await call("GET", `/api/admin/${name}`)).json()) as any;
+      expect(list.rows.map((r: any) => r.id)).toContain(row.id);
+    });
+  }
+
+  it("domains hostname 归一为小写 + 唯一冲突 409", async () => {
+    const a = await call("POST", "/api/admin/domains", { hostname: "P.Example.COM" });
+    expect(((await a.json()) as any).row.hostname).toBe("p.example.com");
+    expect((await call("POST", "/api/admin/domains", { hostname: "p.example.com" })).status).toBe(409);
+  });
+});
+
+describe("列表参数与鉴权", () => {
+  it("limit 越界 → 400；offset 生效", async () => {
+    expect((await call("GET", "/api/admin/offers?limit=0")).status).toBe(400);
+    expect((await call("GET", "/api/admin/offers?limit=201")).status).toBe(400);
+    expect((await call("GET", "/api/admin/offers?offset=-1")).status).toBe(400);
+    await call("POST", "/api/admin/offers", { name: "o1", url: "https://e.com/1" });
+    await call("POST", "/api/admin/offers", { name: "o2", url: "https://e.com/2" });
+    const page = (await (await call("GET", "/api/admin/offers?limit=1&offset=1")).json()) as any;
+    expect(page.rows).toHaveLength(1);
+  });
+
+  it("无 token 的 CRUD 请求 → 401", async () => {
+    const r = await app.request("/api/admin/offers", {}, env());
+    expect(r.status).toBe(401);
+  });
+});

@@ -1,0 +1,133 @@
+// entities.ts —— 7 个管理对象的 schema + SQL 构造器（单一真源）。
+// 字段名 API/DB 统一 snake_case（与 /api/admin/clicks 的 query 参数风格一致）。
+// 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
+import { z } from "zod";
+
+const idRef = z.string().trim().min(1).max(128).nullable().default(null);
+const notes = z.string().trim().max(2000).nullable().default(null);
+const optionalText = z.string().max(20000).nullable().default(null);
+
+const name = z.string().trim().min(1).max(200);
+const status = z.enum(["active", "paused", "archived"]).default("active");
+const bool01 = z.union([z.literal(0), z.literal(1)]).default(0);
+
+export const offerSchema = z.object({
+  name,
+  url: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine((v) => /^https?:\/\//i.test(v), "url must be http(s)://"),
+  currency: z.string().trim().regex(/^[A-Z]{3}$/, "currency must be ISO-4217").default("USD"),
+  payout: z.number().min(0).max(1_000_000).default(0),
+  status,
+  notes,
+});
+
+export const campaignSchema = z.object({
+  name,
+  default_offer_id: idRef,
+  state: z.enum(["active", "inactive"]).default("active"),
+  notes,
+});
+
+export const flowSchema = z.object({
+  campaign_id: idRef,
+  name,
+  offer_id: idRef,
+  landing_id: idRef,
+  is_default: bool01,
+});
+
+export const landingSchema = z.object({
+  campaign_id: idRef,
+  name,
+  html: optionalText,
+  type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
+});
+
+export const sourceSchema = z.object({
+  name,
+  type: z.enum(["manual", "api", "cost_pull"]).default("manual"),
+  api_config: optionalText, // 凭据引用 JSON，不存明文 secret
+});
+
+export const networkSchema = z.object({
+  name,
+  status,
+  notes,
+});
+
+export const domainSchema = z.object({
+  hostname: z
+    .string()
+    .trim()
+    .max(253)
+    .toLowerCase()
+    .refine(
+      (v) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v),
+      "hostname must be a valid domain"
+    ),
+  campaign_id: idRef,
+  is_primary: bool01,
+});
+
+export interface EntityDef {
+  table: string;
+  schema: z.ZodType<Record<string, unknown>>;
+  /** 可写列（固定顺序，决定 INSERT/UPDATE 占位符）。id/created_at/updated_at 由服务端管理。 */
+  fields: string[];
+}
+
+export const ENTITIES = {
+  offers: { table: "offers", schema: offerSchema, fields: ["name", "url", "currency", "payout", "status", "notes"] },
+  campaigns: {
+    table: "campaigns",
+    schema: campaignSchema,
+    fields: ["name", "default_offer_id", "state", "notes"],
+  },
+  flows: { table: "flows", schema: flowSchema, fields: ["campaign_id", "name", "offer_id", "landing_id", "is_default"] },
+  landings: { table: "landings", schema: landingSchema, fields: ["campaign_id", "name", "html", "type"] },
+  sources: { table: "sources", schema: sourceSchema, fields: ["name", "type", "api_config"] },
+  networks: { table: "networks", schema: networkSchema, fields: ["name", "status", "notes"] },
+  domains: { table: "domains", schema: domainSchema, fields: ["hostname", "campaign_id", "is_primary"] },
+} satisfies Record<string, EntityDef>;
+
+export type EntityName = keyof typeof ENTITIES;
+export const ENTITY_NAMES = Object.keys(ENTITIES) as EntityName[];
+
+export function getEntity(name: string): EntityDef | null {
+  return (ENTITIES as Record<string, EntityDef>)[name] ?? null;
+}
+
+export interface EntityQuery {
+  sql: string;
+  params: unknown[];
+}
+
+export function insertEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {
+  const cols = ["id", ...def.fields];
+  const sql = `INSERT INTO ${def.table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
+  return { sql, params: [id, ...def.fields.map((f) => row[f] ?? null)] };
+}
+
+export function updateEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {
+  const sets = def.fields.map((f) => `${f} = ?`).join(", ");
+  const sql = `UPDATE ${def.table} SET ${sets}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`;
+  return { sql, params: [...def.fields.map((f) => row[f] ?? null), id] };
+}
+
+export function listEntity(def: EntityDef, limit: number, offset: number): EntityQuery {
+  return {
+    sql: `SELECT * FROM ${def.table} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    params: [limit, offset],
+  };
+}
+
+export function getEntityById(def: EntityDef, id: string): EntityQuery {
+  return { sql: `SELECT * FROM ${def.table} WHERE id = ?`, params: [id] };
+}
+
+export function deleteEntity(def: EntityDef, id: string): EntityQuery {
+  return { sql: `DELETE FROM ${def.table} WHERE id = ?`, params: [id] };
+}

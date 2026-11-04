@@ -1,5 +1,7 @@
+import { clearToken, getToken } from "./auth";
+
 // 统一 API 客户端：解析 api-plan §2.1 的统一信封，抛出带 status/code 的 ApiError。
-// 401 钩子预留给鉴权里程碑（届时注入登出/跳转），当前仅抛出。
+// 鉴权：自动附加 Bearer token；401 时清 token 并跳登录（登录端点自身除外）。
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -29,12 +31,17 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   const { timeoutMs = 15_000, headers, ...rest } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const token = getToken();
 
   let res: Response;
   try {
     res = await fetch(path, {
       ...rest,
-      headers: { accept: "application/json", ...headers },
+      headers: {
+        accept: "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
       signal: controller.signal,
     });
   } catch (e) {
@@ -55,6 +62,14 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   }
 
   if (!res.ok || body?.ok === false) {
+    // 会话失效：清 token 并回登录页（登录端点自己的 401 不跳转，交给表单显示）。
+    if (res.status === 401 && !path.startsWith("/api/admin/auth/")) {
+      clearToken();
+      if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+        const next = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.assign(`/login?next=${next}`);
+      }
+    }
     throw new ApiError(body?.error ?? `HTTP ${res.status}`, res.status, body?.code);
   }
 

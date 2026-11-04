@@ -1,7 +1,10 @@
 import { test, expect } from "@playwright/test";
 
+import { mockEntityApi } from "./helpers";
+
 // F06 键盘可达性：Tab 能到达侧栏导航，Enter 可激活并完成路由跳转。
 test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) => {
+  await mockEntityApi(page);
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
   );

@@ -1,8 +1,21 @@
 // clicks.test.ts —— G6 点击明细：SQL 白名单/游标分页 + 路由契约。
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 
 import { app } from "../app";
 import { clickDetailQuery, mapClickRows } from "../lib/clicks";
+import { signJwt } from "../lib/jwt";
+
+const SECRET = "test-admin-secret-0123456789abcdef";
+let AUTH: { headers: { authorization: string } };
+
+beforeAll(async () => {
+  const { token } = await signJwt("admin", SECRET);
+  AUTH = { headers: { authorization: `Bearer ${token}` } };
+});
+
+function env(over: Record<string, unknown>) {
+  return { ADMIN_JWT_SECRET: SECRET, ...over } as any;
+}
 
 describe("clickDetailQuery", () => {
   it("默认只带时间下界，white-list 列 + DESC + limit+1", () => {
@@ -72,7 +85,7 @@ describe("GET /api/admin/clicks", () => {
         { ts: "2026-11-03T08:00:00Z", clickId: "c1", campaignId: "camp", offerId: "o", isBot: "0", isUnique: "1" },
       ],
     });
-    const r = await app.request("/api/admin/clicks?limit=2", {}, { ANALYTICS_SQL: { query } });
+    const r = await app.request("/api/admin/clicks?limit=2", AUTH, env({ ANALYTICS_SQL: { query } }));
     expect(r.status).toBe(200);
     const body: any = await r.json();
     expect(body.rows).toHaveLength(2);
@@ -87,7 +100,7 @@ describe("GET /api/admin/clicks", () => {
     const query = vi.fn().mockResolvedValue({
       data: [{ ts: "2026-11-03T10:00:00Z", clickId: "c1", campaignId: "camp", offerId: "o", isBot: "0", isUnique: "1" }],
     });
-    const r = await app.request("/api/admin/clicks?limit=50", {}, { ANALYTICS_SQL: { query } });
+    const r = await app.request("/api/admin/clicks?limit=50", AUTH, env({ ANALYTICS_SQL: { query } }));
     const body: any = await r.json();
     expect(body.next_before).toBeNull();
   });
@@ -96,23 +109,23 @@ describe("GET /api/admin/clicks", () => {
     const query = vi.fn().mockResolvedValue({ data: [] });
     const r = await app.request(
       "/api/admin/clicks?before=2026-11-03T09:00:00Z&before_id=c2",
-      {},
-      { ANALYTICS_SQL: { query } }
+      AUTH,
+      env({ ANALYTICS_SQL: { query } })
     );
     expect(r.status).toBe(200);
     expect(query.mock.calls[0][0].params).toEqual({ since: expect.any(String), before: "2026-11-03T09:00:00Z", beforeId: "c2" });
   });
 
   it("非法 limit / before → 400", async () => {
-    const env = { ANALYTICS_SQL: { query: vi.fn() } };
-    expect((await app.request("/api/admin/clicks?limit=0", {}, env)).status).toBe(400);
-    expect((await app.request("/api/admin/clicks?limit=999", {}, env)).status).toBe(400);
-    expect((await app.request("/api/admin/clicks?before=nope", {}, env)).status).toBe(400);
+    const e = env({ ANALYTICS_SQL: { query: vi.fn() } });
+    expect((await app.request("/api/admin/clicks?limit=0", AUTH, e)).status).toBe(400);
+    expect((await app.request("/api/admin/clicks?limit=999", AUTH, e)).status).toBe(400);
+    expect((await app.request("/api/admin/clicks?before=nope", AUTH, e)).status).toBe(400);
   });
 
   it("AE 查询失败 → 502", async () => {
     const query = vi.fn().mockRejectedValue(new Error("ae down"));
-    const r = await app.request("/api/admin/clicks", {}, { ANALYTICS_SQL: { query } });
+    const r = await app.request("/api/admin/clicks", AUTH, env({ ANALYTICS_SQL: { query } }));
     expect(r.status).toBe(502);
   });
 });
