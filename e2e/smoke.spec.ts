@@ -17,8 +17,10 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
   );
   await mockStats(page);
   const errors: string[] = [];
+  const warnings: string[] = [];
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(msg.text());
+    if (msg.type() === "warning") warnings.push(msg.text());
   });
 
   await page.goto("/");
@@ -26,6 +28,7 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
   await expect(page.getByTestId("health-status")).toHaveText("ok");
 
   expect(errors).toEqual([]);
+  expect(warnings).toEqual([]);
 });
 
 test("deep link falls back to SPA index.html", async ({ page }) => {

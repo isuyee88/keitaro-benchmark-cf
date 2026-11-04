@@ -268,15 +268,17 @@ npm run test:e2e  → 33 passed（Dashboard 断言 kpi-conversions=5、kpi-reven
 - F06 可访问性：`@axe-core/playwright` + `e2e/a11y.spec.ts`，扫描 `/`、`/reports/trends`、`/reports/create`、`/offers`、`/settings`、`/login`，阻断 critical。
 - 懒加载：Recharts 图表 chunk 已拆（CartesianChart 106.42 kB gzip 独立 chunk）。
 - E2E 稳定性：preview 的 Analytics 远端连接需代理，`playwright.config.ts` webServer 显式注入 `HTTPS_PROXY/HTTP_PROXY`（默认 `127.0.0.1:7897`），修复离线启动挂起。
+- 键盘导航：`e2e/keyboard.spec.ts` 验证 Tab 可达侧栏、Enter 激活跳转。
+- 控制台 warning：冒烟页采集 warning 并断言为空（实测 0）。
 **实测**
 ```text
 npm run typecheck   → exit 0
 npm run check:bundle→ PASS（entry gzip 113.75 kB / limit 120 kB）
 npx playwright test e2e/a11y.spec.ts → 6 passed
-npm run test:e2e    → 33 passed (17.2s)
+npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 ```
 **已知项**：Wrangler 提示 `Analytics SQL bindings always access remote resources`（信息级）；设 `remote:true` 会导致 preview 强制远端连接并挂起，已撤销并记录。
-**剩余**：错误上报（console 兜底产品化）、warning 逐条处置留痕、键盘导航专项、CRUD 路由全矩阵（依赖 FE4）。
+**剩余**：错误上报（console 兜底产品化）、CRUD 路由全矩阵（依赖 FE4）。
 
 ---
 
