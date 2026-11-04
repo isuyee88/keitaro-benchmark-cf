@@ -1,0 +1,55 @@
+name: 功能（Enhancement）
+description: 新能力、补齐能力或已有能力的扩展
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        一个 Issue 一个可验收目标。跨多个对象/平台的大改动请拆成父子 Issue。
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景与证据
+      description: 为什么现在做；引用代码、文档、Issue 或对标证据。
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 完成后用户能做什么；不写实现细节。
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围
+      description: 包含什么；明确不包含什么。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 可执行断言/命令；功能项必须打真接口，不允许只用 fixture 通过。
+      placeholder: |
+        - [ ] 单测 ...
+        - [ ] E2E ...
+        - [ ] typecheck/test/build/bundle 全绿
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 依赖与风险
+      description: 依赖的 Issue、迁移、外部 API 或决策。
+    validations:
+      required: false
+  - type: textarea
+    id: references
+    attributes:
+      label: 参考
+      description: Keitaro 参考行为、官方文档、Parity Card。
+    validations:
+      required: false

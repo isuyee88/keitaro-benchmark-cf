@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 项目规划与里程碑
+    url: https://github.com/isuyee88/keitaro-benchmark-cf/milestones
+    about: 先看里程碑与现有 Issue，避免重复登记。
