@@ -1,0 +1,81 @@
+import { apiFetch } from "./api";
+
+// 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
+export type Dim =
+  | "campaignId"
+  | "offerId"
+  | "flowId"
+  | "landingId"
+  | "sourceId"
+  | "country"
+  | "device"
+  | "os"
+  | "browser";
+
+export const DIMS: Dim[] = [
+  "campaignId",
+  "offerId",
+  "flowId",
+  "landingId",
+  "sourceId",
+  "country",
+  "device",
+  "os",
+  "browser",
+];
+
+export const DIM_LABEL: Record<Dim, string> = {
+  campaignId: "Campaign",
+  offerId: "Offer",
+  flowId: "Flow",
+  landingId: "Landing",
+  sourceId: "Source",
+  country: "Country",
+  device: "Device",
+  os: "OS",
+  browser: "Browser",
+};
+
+export interface DimensionRow {
+  name: string;
+  clicks: number;
+  uniques: number;
+}
+
+interface RawDimensionReport {
+  ok: true;
+  dim: Dim;
+  since: string;
+  rows: Array<Record<string, unknown>>;
+}
+
+/** 调用 /api/report/over 并把「维度值 + clicks/uniques」归一成图表行。 */
+export async function fetchDimensionReport(dim: Dim, sinceIso: string): Promise<DimensionRow[]> {
+  const qs = new URLSearchParams({ dim, since_iso: sinceIso });
+  const data = await apiFetch<RawDimensionReport>(`/api/report/over?${qs.toString()}`);
+  return (data.rows ?? []).map((r) => ({
+    name: String(r[dim] ?? "(unknown)"),
+    clicks: Number(r.clicks) || 0,
+    uniques: Number(r.uniques) || 0,
+  }));
+}
+
+export const RANGES = [
+  { key: "24h", hours: 24, label: "近 24 小时" },
+  { key: "7d", hours: 24 * 7, label: "近 7 天" },
+  { key: "30d", hours: 24 * 30, label: "近 30 天" },
+] as const;
+
+export type RangeKey = (typeof RANGES)[number]["key"];
+
+export function rangeHours(key: string | null): number {
+  return RANGES.find((r) => r.key === key)?.hours ?? 24;
+}
+
+export function sinceFromHours(hours: number): string {
+  return new Date(Date.now() - hours * 3600_000).toISOString();
+}
+
+export function isDim(v: string | null | undefined): v is Dim {
+  return !!v && (DIMS as string[]).includes(v);
+}

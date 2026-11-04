@@ -2,9 +2,11 @@ import { createBrowserRouter } from "react-router";
 
 import AppShell from "./components/AppShell";
 import Dashboard from "./pages/Dashboard";
+import CreateReport from "./pages/CreateReport";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
 import Placeholder from "./pages/Placeholder";
+import Trends from "./pages/Trends";
 
 const page = (title: string, note: string) => <Placeholder title={title} note={note} />;
 
@@ -16,8 +18,8 @@ export const router = createBrowserRouter([
     element: <AppShell />,
     children: [
       { index: true, element: <Dashboard /> },
-      { path: "reports/trends", element: page("Trends", "FE2 接入 /api/report/over 时间序列。") },
-      { path: "reports/create", element: page("Create report", "FE2 维度 × 度量构建器。") },
+      { path: "reports/trends", element: <Trends /> },
+      { path: "reports/create", element: <CreateReport /> },
       { path: "reports/clicks", element: page("Click log", "FE3 接入 /api/admin/clicks 明细。") },
       { path: "campaigns", element: page("Campaigns", "FE4 CRUD（与 JWT 同批）。") },
       { path: "campaigns/:id", element: page("Campaign 编辑器", "FE4 列表 → 编辑器。") },

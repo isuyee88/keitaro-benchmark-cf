@@ -27,6 +27,10 @@ const ROUTES: Array<{ path: string; heading: string }> = [
 
 for (const route of ROUTES) {
   test(`route ${route.path} renders "${route.heading}" without console errors`, async ({ page }) => {
+    // 报表路由会请求 /api/report/over；用空 fixture 保证路由矩阵确定性（报表契约见 reports.spec）。
+    await page.route("**/api/report/over**", (r) =>
+      r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+    );
     const errors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push(msg.text());
@@ -40,6 +44,9 @@ for (const route of ROUTES) {
 }
 
 test("sidebar navigates between sections", async ({ page }) => {
+  await page.route("**/api/report/over**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+  );
   await page.goto("/");
   await page.getByRole("link", { name: "Offers", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Offers", exact: true })).toBeVisible();

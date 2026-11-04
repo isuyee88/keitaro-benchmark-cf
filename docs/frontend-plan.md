@@ -1,6 +1,6 @@
 # 前端架构方案与实施任务清单（keitaro-benchmark-cf）
 
-> 状态：**FE0–FE1 已完成（2026-11-04）**，FE2 待启动。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
+> 状态：**FE0–FE2 已完成（2026-11-04）**，FE3 待启动（需后端 G6）。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
 > 结论先行：**React 19 + TypeScript + Vite（`@cloudflare/vite-plugin`）+ Tailwind v4**，单 Worker 同源托管；先做只读报表面（Dashboard/Trends/Create report/Click log），**写侧 CRUD 与鉴权一起放最后**（遵守用户「鉴权相关任务留在最后」）。
 
 ---
@@ -209,9 +209,23 @@ npm run test:e2e  → 23 passed (34.7s)
 ```
 **判据达成**：全部占位路由可达、导航可用、控制台 error=0。✅
 
-### FE2 · Dashboard + Trends + Create report（P0，只读）
-**任务**：KPI 卡、维度面板、时间范围、Trends 折线/柱状、Create report 维度×度量构建器；URL 状态同步；空/错/载三态。
-**验收**：`reports.spec.ts` 用 seed/真实 AE 数据断言：切换维度后行数变化、时间范围生效、URL 可回放；控制台 error=0。
+### FE2 · Dashboard + Trends + Create report（P0，只读）— ✅ 已完成 2026-11-04
+**任务**：KPI 卡（clicks/uniques/campaigns/top）、维度柱状图 + 表格、时间范围、Create report 维度×范围构建器与 CSV 导出；URL 状态同步；空/错/载三态。
+**实测输出**
+```text
+npm run typecheck → exit 0（worker + web 双 tsconfig）
+npm test          → 39 passed, exit 0
+npm run build     → exit 0
+  assets/index-B2xv4mPW.js          370.00 kB │ gzip 116.35 kB   ← 首屏 JS
+  assets/DimensionChart-YKEY_xWq.js 393.29 kB │ gzip 113.91 kB   ← 懒加载独立 chunk
+npm run test:e2e  → 27 passed (32.7s)
+  - Dashboard：KPI 160/110/camp-a、图表 application 角色、表格行
+  - Create report：URL ?dim/range 回放、切维度重取、CSV 按钮
+  - Trends：维度图 + G7b 缺口显式标注
+  - 错误态：502 → "报表加载失败：ae down"，除网络失败外控制台 error=0
+```
+**包体处置**：Recharts 初版进首屏导致 230.60 kB gzip（超预算）。改用 `React.lazy` + `Suspense`（`LazyDimensionChart`）拆独立 chunk 后首屏 116.35 kB，回到 ≤120 kB 预算内。
+**口径限制**：现有 `/api/report/over` 仅返回维度聚合，**无时间桶、无转化/收入**。Trends 只呈现维度分布并显式标注 G7b，不伪造时间序列；转化/收入待后端 G7 后再做。✅
 
 ### FE3 · Click log 明细（P1，需 G6）
 **任务**：后端 `/api/admin/clicks`（AE 明细、时间下界、分页、字段白名单）；前端明细网格 + 列显隐/排序/过滤 + 导出 CSV（前端生成）。
@@ -236,7 +250,7 @@ npm run test:e2e  → 23 passed (34.7s)
 | F02 | 报表口径 | `reports.spec.ts` + 后端现有 `ae-report.mjs` | UI 值 vs API 值 | 完全一致（格式化误差除外） |
 | F03 | 控制台质量 | Playwright `page.on('console')` | 收集 error/warning | **error=0**；warning 逐条处置 |
 | F04 | 构建健康 | `npm run build` / `npx tsc --noEmit` / `npm test` | 退出码 | 全 0 |
-| F05 | 首屏包体 | `vite build` 报告 | gzip 后 initial JS | **≤120 kB gzip**（FE0 基线 92.25 kB；FE1 实测 113.52 kB，余量已收窄） |
+| F05 | 首屏包体 | `vite build` 报告 | gzip 后 initial JS | **≤120 kB gzip**（FE0 基线 92.25 kB；FE1 113.52 kB；FE2 116.35 kB，图表已拆懒加载 chunk） |
 | F06 | 可访问性 | Playwright + axe（dev 依赖） | 扫描关键页 | 无 critical |
 
 > KPI 字典只引用本表与 `benchmark-targets.md`（若后续建立）；不另造指标。
@@ -270,11 +284,13 @@ npm run test:e2e  → 23 passed (34.7s)
 
 ## 11. 下一步
 
-**FE2 · Dashboard + Trends + Create report（P0，只读）**：
-- 先决：确认 `/api/report/over` 是否支持时间桶（Trends 需要按天/小时序列）；不支持则先补后端参数（G7 一并）。
-- 文件：`web/src/pages/{Dashboard,Trends,CreateReport}.tsx`、`web/src/lib/report.ts`、`e2e/reports.spec.ts`。
-- 风险：只读接口与 AE 查询成本；URL 状态设计。
-- 验证：`npm run typecheck` + `npm test` + `npm run build` + `npm run test:e2e` 全绿；报表页 URL 可回放、控制台 error=0。
+**FE3 · Click log 明细（P1）** —— 先决是后端 G6：
+- 后端：`/api/admin/clicks`（AE 明细查询、时间下界、游标/分页、字段白名单、上限保护）。
+- 前端：明细网格（列显隐/排序/过滤，localStorage 持久化）、CSV 导出、`e2e/click-log.spec.ts`。
+- 若 G6 未就绪，先做 **G7 `/api/stats/summary`**（转化/收入汇总）补 FE2 报表口径缺口，或 G7b 时间桶让 Trends 变成真时间序列。
+- 验证：`npm run typecheck` + `npm test` + `npm run build` + `npm run test:e2e` 全绿。
 
-**可并行（后端）**：G6 `/api/admin/clicks` 明细查询、G7 `/api/stats/summary` 汇总接口——FE2/FE3 的数据源。
-FE0–FE1 已完成（见 §7）；当前 initial JS gzip 113.52 kB，新增图表库（Recharts 已装）后需在 FE2 复查预算。
+**可并行（后端）**：G6 `/api/admin/clicks`、G7 `/api/stats/summary`、G7b bucket 参数——FE2 口径补全与 FE3 的数据源。
+
+**FE4 保持鉴权最后**：JWT + 7 实体 CRUD + `0002_objects.sql` 同批交付（T08 闭环）。
+FE0–FE2 已完成（见 §7）；首屏 JS gzip 116.35 kB，图表为懒加载 chunk（113.91 kB），预算余量 3.65 kB —— FE3 新增表格/明细组件时需复查，优先懒加载而非抬阈值。

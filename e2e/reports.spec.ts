@@ -1,0 +1,105 @@
+import { test, expect, type Page } from "@playwright/test";
+
+// FE2 报表 UI：用路由拦截喂固定 fixture，断言确定性渲染、URL 状态、图表与空/错三态。
+// 后端 AE 加权口径由 src/lib/report.ts 单测/SQL 覆盖，此处只验 UI 契约。
+
+const FIXTURES: Record<string, Array<Record<string, unknown>>> = {
+  campaignId: [
+    { campaignId: "camp-a", clicks: 120, uniques: 80 },
+    { campaignId: "camp-b", clicks: 40, uniques: 30 },
+  ],
+  offerId: [
+    { offerId: "offer-x", clicks: 50, uniques: 20 },
+    { offerId: "offer-y", clicks: 10, uniques: 8 },
+  ],
+  country: [
+    { country: "US", clicks: 70, uniques: 40 },
+    { country: "JP", clicks: 30, uniques: 20 },
+  ],
+};
+
+async function mockReport(page: Page) {
+  await page.route("**/api/report/over**", async (route) => {
+    const url = new URL(route.request().url());
+    const dim = url.searchParams.get("dim") ?? "campaignId";
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        dim,
+        since: url.searchParams.get("since_iso") ?? "",
+        rows: FIXTURES[dim] ?? FIXTURES.campaignId,
+      }),
+    });
+  });
+}
+
+function collectErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  return errors;
+}
+
+test("Dashboard renders KPIs, chart and table from report API", async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockReport(page);
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.getByTestId("kpi-clicks")).toHaveText("160");
+  await expect(page.getByTestId("kpi-uniques")).toHaveText("110");
+  await expect(page.getByTestId("kpi-top-campaign")).toHaveText("camp-a");
+  await expect(page.getByTestId("dimension-chart").getByRole("application")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "camp-a" })).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test("Create report keeps state in URL and refetches on dimension switch", async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockReport(page);
+
+  await page.goto("/reports/create?dim=offerId&range=7d");
+  await expect(page.getByRole("heading", { name: "Create report", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "offer-x" })).toBeVisible();
+  await expect(page.getByLabel("维度")).toHaveValue("offerId");
+
+  await page.getByLabel("维度").selectOption("country");
+  await expect(page).toHaveURL(/dim=country/);
+  await expect(page.getByRole("cell", { name: "US" })).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test("Trends renders dimension chart", async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockReport(page);
+
+  await page.goto("/reports/trends");
+  await expect(page.getByRole("heading", { name: "Trends", exact: true })).toBeVisible();
+  await expect(page.getByTestId("dimension-chart").getByRole("application")).toBeVisible();
+  await expect(page.getByText("时间序列（按天/小时）需后端新增 bucket 参数")).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test("report API failure shows error state without console errors", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.route("**/api/report/over**", (route) =>
+    route.fulfill({
+      status: 502,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, status: 502, error: "ae down" }),
+    })
+  );
+
+  await page.goto("/");
+  await expect(page.getByText("报表加载失败：ae down")).toBeVisible();
+
+  // 故意触发 502：浏览器会把失败请求记为 console error（"Failed to load resource"）。
+  // 这里只断言没有 React/JS 运行时错误；网络失败由 UI 错误态承载。
+  expect(errors.filter((e) => !e.includes("Failed to load resource"))).toEqual([]);
+});
