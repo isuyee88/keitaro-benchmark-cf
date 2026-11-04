@@ -108,8 +108,13 @@ export function rangeHours(key: string | null): number {
   return RANGES.find((r) => r.key === key)?.hours ?? 24;
 }
 
-export function sinceFromHours(hours: number): string {
-  return new Date(Date.now() - hours * 3600_000).toISOString();
+// PERF1：时间窗起点按 5 分钟向下取整，让同一窗口的请求共享 URL/查询键，
+// 浏览器缓存与后端 KV 才能命中（否则每次进入页面 Date.now() 都不同）。
+const SINCE_BUCKET_MS = 5 * 60_000;
+
+export function sinceFromHours(hours: number, now = Date.now()): string {
+  const start = now - hours * 3600_000;
+  return new Date(Math.floor(start / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
 }
 
 export function isDim(v: string | null | undefined): v is Dim {

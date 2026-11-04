@@ -15,6 +15,7 @@ import {
   listEntity,
   updateEntity,
 } from "../lib/entities";
+import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
@@ -42,6 +43,20 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
     },
     400
   );
+}
+
+/** offers 写穿 KV：失败只影响缓存新鲜度，不回滚已提交的 D1 写。 */
+async function syncOfferCache(
+  c: Context<{ Bindings: Env }>,
+  name: EntityName,
+  row: Record<string, unknown> | null | undefined
+): Promise<void> {
+  if (name !== "offers" || !row) return;
+  try {
+    await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+  } catch {
+    /* KV 故障：1h TTL 或下次保存重试 */
+  }
 }
 
 export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
@@ -95,6 +110,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const row = await c.env.DB.prepare(g.sql)
       .bind(...g.params)
       .first();
+    await syncOfferCache(c, name, row as Record<string, unknown> | null);
     return c.json({ ok: true, row }, 201);
   });
 
@@ -122,16 +138,25 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const row = await c.env.DB.prepare(g.sql)
       .bind(...g.params)
       .first();
+    await syncOfferCache(c, name, row as Record<string, unknown> | null);
     return c.json({ ok: true, row });
   });
 
   r.delete("/:id", async (c) => {
-    const q = deleteEntity(def, c.req.param("id"));
+    const id = c.req.param("id");
+    const q = deleteEntity(def, id);
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .run();
     if (Number(res.meta?.changes ?? 0) === 0) {
       return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    }
+    if (name === "offers") {
+      try {
+        await removeOfferConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+      } catch {
+        /* KV 故障：TTL 到期后自然失效 */
+      }
     }
     return c.json({ ok: true, deleted: true });
   });

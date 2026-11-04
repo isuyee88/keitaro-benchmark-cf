@@ -131,6 +131,7 @@ describe("POST /api/postback 回传（M4 真写）", () => {
       env
     );
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as { ok: boolean; meta: { inserted: boolean; changes: number; conversionId: string; clickId: string } };
     expect(body.ok).toBe(true);
     expect(body.meta.inserted).toBe(true);

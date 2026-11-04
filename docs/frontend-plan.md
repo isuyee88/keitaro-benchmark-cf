@@ -297,6 +297,17 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 **已知项**：Wrangler 提示 `Analytics SQL bindings always access remote resources`（信息级）；设 `remote:true` 会导致 preview 强制远端连接并挂起，已撤销并记录。
 **剩余**：错误上报（console 兜底产品化）。
 
+### PERF1 · 性能与成本优化（SSR 规划 + 索引 + 分层缓存）— 🟡 已实现待总回归 2026-11-04
+**交付**
+- 路由懒加载：Dashboard/Trends/CreateReport/ClickLog 改 `lazy`；首屏 entry gzip **113.50 kB**（FE4 117.70 kB）。
+- `public/_headers`：`/assets/*` → `public, max-age=31556952, immutable`；HTML 保持 `max-age=0, must-revalidate`。
+- TanStack Query `staleTime: 60_000`，减少报表重复查询。
+- 时间窗稳定化：`sinceFromHours` 按 5 分钟向下取整，同一窗口内 URL/Query 键一致，浏览器缓存与后端 KV 才能命中。
+- 路由 lazy 首屏补 `hydrateFallbackElement`，控制台 warning 保持 0。
+- 分层缓存：`src/lib/cache.ts`（L1 浏览器 / L2 边缘 / L3 KV / L4 AE·D1）；报表 30/60/120s、汇总 15/30/60s、offer 配置 1h + CRUD 写穿；实时/鉴权/点击/postback 全部 `no-store`。
+- SSR：不迁移，交付触发门与 5-PR 路径（见 `docs/perf-ssr-plan.md` §5）。
+**验收**：`npm run check:bundle` PASS；`src/lib/indexes.test.ts` 11/11；缓存头见 `docs/perf-ssr-plan.md` §7 P7–P9。
+
 ---
 
 ## 8. 验收与度量
@@ -308,7 +319,7 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 | F02 | 报表口径 | `reports.spec.ts` + 后端现有 `ae-report.mjs` | UI 值 vs API 值 | 完全一致（格式化误差除外） |
 | F03 | 控制台质量 | Playwright `page.on('console')` | 收集 error/warning | **error=0**；warning 逐条处置 |
 | F04 | 构建健康 | `npm run build` / `npx tsc --noEmit` / `npm test` | 退出码 | 全 0 |
-| F05 | 首屏包体 | `npm run check:bundle`（`ops/scripts/dev/check-bundle.mjs`） | entry `index-*.js` gzip | **≤120 kB gzip**（FE0 92.25 → FE1 113.52 → FE2 116.35 → FE3 115.84 → FE4 117.70 kB） |
+| F05 | 首屏包体 | `npm run check:bundle`（`ops/scripts/dev/check-bundle.mjs`） | entry `index-*.js` gzip | **≤120 kB gzip**（FE0 92.25 → FE1 113.52 → FE2 116.35 → FE3 115.84 → FE4 117.70 → PERF1 113.50 kB） |
 | F06 | 可访问性 | `npx playwright test e2e/a11y.spec.ts`（axe） | 扫描关键页 | **无 critical**（6 页实测 0） |
 
 > KPI 字典只引用本表与 `benchmark-targets.md`（若后续建立）；不另造指标。

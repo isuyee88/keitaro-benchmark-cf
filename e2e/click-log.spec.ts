@@ -174,6 +174,8 @@ test("CSV header matches the visible table columns", async ({ page }) => {
   });
 
   await page.goto("/reports/clicks");
+  // 路由级 lazy：等表头真正渲染后再采样，避免 chunk 未到时拿到空数组。
+  await expect(page.getByTestId("click-table").locator("thead th").first()).toBeVisible();
   const headers = await page.getByTestId("click-table").locator("thead th").allInnerTexts();
 
   const [download] = await Promise.all([

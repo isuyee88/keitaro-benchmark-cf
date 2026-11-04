@@ -1,0 +1,72 @@
+// indexes.test.ts —— PERF1：真实 SQLite 上验证 0004 索引被查询计划采用。
+// 断言的是「查询计划」，不是结果值：出现 SCAN/TEMP B-TREE 即视为回归。
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+
+import { createTestD1 } from "./testing/sqlite-d1";
+import { ENTITIES, ENTITY_NAMES, listEntity } from "./entities";
+import { SUMMARY_CONVERSIONS_SQL } from "./report";
+
+interface PlanRow {
+  detail: string;
+}
+
+let db: any;
+
+beforeAll(async () => {
+  db = await createTestD1();
+  db.raw
+    .prepare(
+      `INSERT INTO conversions (conversion_id, click_id, status, revenue, payout, created_at)
+       VALUES ('c1', 'click1', 'approved', 10, 2, '2026-11-04T00:00:00Z')`
+    )
+    .run();
+});
+
+afterAll(() => db?.close?.());
+
+function plan(sql: string, ...params: unknown[]): string[] {
+  return (db.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as PlanRow[]).map((r) => r.detail);
+}
+
+describe("conversions 读索引", () => {
+  it("汇总查询走覆盖索引，无全表扫描", () => {
+    const detail = plan(SUMMARY_CONVERSIONS_SQL, "2026-01-01T00:00:00Z").join("\n");
+    expect(detail).toContain("USING COVERING INDEX idx_conversions_created_status_amounts");
+    expect(detail).not.toMatch(/^SCAN conversions$/m);
+  });
+
+  it("campaign 列表有序命中复合索引，无临时 B-TREE", () => {
+    const detail = plan(
+      "SELECT * FROM conversions WHERE campaign_id = ? ORDER BY created_at DESC",
+      "camp"
+    ).join("\n");
+    expect(detail).toContain("idx_conversions_campaign_created");
+    expect(detail).not.toContain("TEMP B-TREE");
+  });
+
+  it("旧单列 campaign 索引已删除（避免重复写放大）", () => {
+    const rows = db.raw
+      .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN (?, ?)")
+      .all("idx_conversions_campaign", "idx_conversions_campaign_created");
+    expect(rows.map((r: { name: string }) => r.name)).toEqual(["idx_conversions_campaign_created"]);
+  });
+});
+
+describe("7 对象列表索引", () => {
+  for (const name of ENTITY_NAMES) {
+    it(`${name} 列表命中 created_at 索引，无 TEMP B-TREE`, () => {
+      const q = listEntity(ENTITIES[name], 100, 0);
+      const detail = plan(q.sql, ...q.params).join("\n");
+      expect(detail).toContain(`idx_${name}_created`);
+      expect(detail).not.toContain("TEMP B-TREE");
+      expect(detail).not.toMatch(new RegExp(`^SCAN ${name}$`, "m"));
+    });
+  }
+});
+
+describe("schema_version", () => {
+  it("0004 升级到 1.3.0", () => {
+    const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
+    expect(row.value).toBe("1.3.0");
+  });
+});

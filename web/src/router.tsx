@@ -2,16 +2,52 @@ import { createBrowserRouter } from "react-router";
 
 import AppShell from "./components/AppShell";
 import RequireAuth from "./components/RequireAuth";
-import Dashboard from "./pages/Dashboard";
-import ClickLog from "./pages/ClickLog";
-import CreateReport from "./pages/CreateReport";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
 import Placeholder from "./pages/Placeholder";
-import Trends from "./pages/Trends";
 import { ENTITY_CONFIGS, type EntityName } from "./lib/entities";
 
 const page = (title: string, note: string) => <Placeholder title={title} note={note} />;
+
+// 路由级 lazy 的首次水合兜底：避免 React Router 在入口 chunk 加载期间报
+// "No HydrateFallback element provided" 警告（PERF1 E2E 控制台零 warning 门禁）。
+const RouteFallback = () => (
+  <div className="grid min-h-screen place-items-center text-sm text-slate-500">加载中…</div>
+);
+
+// 路由级懒加载：首屏只保留壳/登录/守卫；报表与实体页按需下载（PERF1）。
+// 深链直访时 React Router 会先取对应 chunk 再渲染，E2E 已覆盖。
+const dashboardRoute = {
+  index: true,
+  lazy: async () => {
+    const { default: Component } = await import("./pages/Dashboard");
+    return { Component };
+  },
+};
+
+const trendsRoute = {
+  path: "reports/trends",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/Trends");
+    return { Component };
+  },
+};
+
+const createReportRoute = {
+  path: "reports/create",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/CreateReport");
+    return { Component };
+  },
+};
+
+const clickLogRoute = {
+  path: "reports/clicks",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/ClickLog");
+    return { Component };
+  },
+};
 
 // 7 实体页懒加载：列表/编辑器共用一份表单引擎，单独 chunk，避免撑爆首屏预算（F05）。
 const listRoute = (name: EntityName) => ({
@@ -49,16 +85,17 @@ export const router = createBrowserRouter([
   { path: "/login", element: <Login /> },
   {
     path: "/",
+    hydrateFallbackElement: <RouteFallback />,
     element: (
       <RequireAuth>
         <AppShell />
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <Dashboard /> },
-      { path: "reports/trends", element: <Trends /> },
-      { path: "reports/create", element: <CreateReport /> },
-      { path: "reports/clicks", element: <ClickLog /> },
+      dashboardRoute,
+      trendsRoute,
+      createReportRoute,
+      clickLogRoute,
       ...entityRoutes,
       { path: "settings", element: page("Settings", "FE5 最小设置。") },
       { path: "*", element: <NotFound /> },

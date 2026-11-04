@@ -8,7 +8,7 @@ const { DatabaseSync } = await import("node:sqlite");
 // @ts-expect-error 同上
 const { readFileSync } = await import("node:fs");
 
-const MIGRATIONS = ["0000_init.sql", "0001_meta_evolve.sql", "0002_conversions.sql", "0003_objects.sql"];
+const MIGRATIONS = ["0000_init.sql", "0001_meta_evolve.sql", "0002_conversions.sql", "0003_objects.sql", "0004_indexes.sql"];
 
 interface SqliteStatement {
   all(...params: unknown[]): Record<string, unknown>[];
@@ -55,5 +55,7 @@ export async function createTestD1(): Promise<any> {
     prepare: (sql: string) => new TestStatement(db, sql),
     exec: (sql: string) => db.exec(sql),
     close: () => db.close(),
+    /** 仅测试用：EXPLAIN QUERY PLAN / 物理表检查需要直连原生 SQLite。 */
+    raw: db,
   };
 }

@@ -29,10 +29,10 @@
 |---|---|---|---|---|
 | `/c/:token` | 点击热路径（公网） | ct3 验签（无状态） | **不缓存** | ✅ M2 |
 | `/api/postback` | 转化回传（S2S，公网→网络方） | `POSTBACK_KEY`（当前）/ M4 强化 | **不缓存** | ✅ M2 占位（M4 真写） |
-| `/api/health` | 健康探针（公网只读） | 无 | 可缓存（短 TTL） | ✅ M1 |
-| `/api/report` | 报表读查询（外部只读） | 预留 admin | **聚合缓存可缓存** | ✅ M3.3/3.5 |
+| `/api/health` | 健康探针（公网只读） | 无 | **不缓存**（探针需反映实时 DB 状态） | ✅ M1 |
+| `/api/report` | 报表读查询（外部只读） | 预留 admin | **聚合缓存可缓存**（KV 120s；浏览器 30s/边缘 60s） | ✅ M3.3/3.5 |
 | `/api/attribution` | 归因读回查（外部只读） | 预留 admin | 不缓存 | ✅ M3.4 |
-| `/api/stats/summary` | 点击+转化/收入汇总（只读） | 预留 admin | 不缓存（D1 读 + AE 单查询） | ✅ G7 |
+| `/api/stats/summary` | 点击+转化/收入汇总（只读） | 预留 admin | **短缓存**（KV 60s；浏览器 15s/边缘 30s） | ✅ G7 |
 | `/api/admin/*` | 管理侧登录 + CRUD + 点击明细 | JWT（FE4 已挂载） | 不缓存（CRUD/明细） | ✅ FE4 |
 | `/api/batch/*` | 批量/导入（M4 预留） | JWT | — | ⬜ M4 |
 
@@ -67,22 +67,23 @@
 | 缓存 | **禁止**（红线：postback 不缓存） |
 
 #### GET /api/health — 健康探针（M1）
-返回 `{status, version, ts, db?}`；DB 不可用时降级 `status:"degraded"` 仍 200（不破坏探针判据）。可缓存放行（短 TTL，仅运维用）。
+返回 `{status, version, ts, db?}`；DB 不可用时降级 `status:"degraded"` 仍 200（不破坏探针判据）。**不缓存**（`Cache-Control: no-store`）：探针必须反映当下 DB 可达性，不允许旧副本掩盖故障。
 
 ### 1.2 报表读查询端点（M3.3/3.4/3.5，已上线，只读）
 
 #### GET /api/report?campaign=<campaignId>[&since_iso=]
-单 campaign 按 offer 聚合报表。缺 `campaign` → 400；查询异常 → 502。数值走 AE 采样加权口径（`COUNT()` / `SUM(double1)`）。
+单 campaign 按 offer 聚合报表。缺 `campaign` → 400；查询异常 → 502。数值走 AE 采样加权口径（`COUNT()` / `SUM(double1)`）。**缓存**：KV `ae-stats-cache` 120s（键含 campaign+since）；响应 `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=30`。
 
 #### GET /api/report/over?dim=<offerId|campaignId|flowId|landingId|sourceId|country|device|os|browser>[&since_iso=][&bucket=hour|day]
-全局单维度聚合（五维 + 四维扩充，白名单 `DIMS`）。未知维度 → 400；后端异常 → 502。**聚合结果可缓存**（ae-stats-cache，TTL 120s，命中回陈旧）。`since_iso` 缺省近 24h。
+全局单维度聚合（五维 + 四维扩充，白名单 `DIMS`）。未知维度 → 400；后端异常 → 502。**聚合结果可缓存**（ae-stats-cache，TTL 120s，命中回陈旧）；响应同 campaign 报表头（浏览器 30s/边缘 60s）。`since_iso` 缺省近 24h。
 **G7b 时间桶**：带 `bucket=hour|day` 时返回**全局时间序列**（`toStartOfInterval` 分组，`dim` 可省略且不参与分组），行含 `bucket`；未知 bucket → 400。缓存键含 bucket。
+**缓存键稳定化（PERF1）**：缺省 `since_iso` 按 5 分钟向下取整（`src/lib/time.ts`），同一窗口的请求共享 KV 键；显式 `since_iso` 必须可解析且 ≤64 字符，campaign ≤128 字符，否则 400。
 
 #### GET /api/attribution?clickId=<clickId>[&since_iso=]
 单点击归因回查（AE 主路 + D1 `conversion_attribution` 读封装，M4-gate 表未建返回 `null` 不报错）。缺 `clickId` → 400；AE 失败 → 502。只读，无写。
 
 #### GET /api/stats/summary[?since_iso=]
-点击 + 转化/收入汇总（只读）。点击侧 AE 加权 `COUNT()`/`SUM(double1)`；转化侧 D1 `conversions`（仅 `status='approved'` 计入 conversions/revenue/payout，`rejected` 单列）。返回 `{clicks, uniques, conversions, rejected, revenue, payout, conversionRate}`；`conversionRate = conversions/clicks`（clicks=0 时为 0）。任一后端失败 → 502。`since_iso` 缺省近 24h。
+点击 + 转化/收入汇总（只读）。点击侧 AE 加权 `COUNT()`/`SUM(double1)`；转化侧 D1 `conversions`（仅 `status='approved'` 计入 conversions/revenue/payout，`rejected` 单列）。返回 `{clicks, uniques, conversions, rejected, revenue, payout, conversionRate}`；`conversionRate = conversions/clicks`（clicks=0 时为 0）。任一后端失败 → 502。`since_iso` 缺省近 24h。**缓存**：KV 60s（键含 since）；响应 `Cache-Control: public, max-age=15, s-maxage=30, stale-while-revalidate=15`。
 
 
 #### GET /api/admin/clicks?since_iso=&limit=&before=&before_id=&campaign_id=&offer_id=&country=
@@ -119,7 +120,7 @@
 
 - 鉴权：全部 `/api/admin/*`（login 除外）前置 `requireAdmin`；无/坏/过期 token → **401** `{ok:false,status:401,error:"unauthorized"}`。
 - 唯一键：`offers.url`、`domains.hostname`（API 侧先 `.toLowerCase()` + FQDN 正则，再落 UNIQUE 索引）。
-- 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除为硬删而非软删 `deleted_at`；POST 不返回 `Location` 头（body 内含 `row.id`）。KV 缓存失效随 M4 点击热路径读 KV 时再接入——当前点击链路不读对象表缓存，故无失效义务。
+- 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除为硬删而非软删 `deleted_at`；POST 不返回 `Location` 头（body 内含 `row.id`）。**KV 失效已接入（PERF1）**：点击链路读 `DOMAIN_CONFIG_CACHE`，`offers` 创建/更新写穿 KV（1h TTL）、删除同步移除键；KV 写失败不回滚 D1。
 - 校验：`src/lib/entities.ts` 的 zod schema；URL 仅 http(s)、currency ISO-4217 三位、枚举字段走 `CHECK` + zod 双层。
 
 ### 1.4 批量/导入预留端点（M4，⬜ 未实现）

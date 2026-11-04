@@ -13,6 +13,7 @@ import { clicks } from "./routes/clicks";
 import { auth } from "./routes/auth";
 import { entityRoutes } from "./routes/admin";
 import { requireAdmin } from "./lib/auth";
+import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
@@ -21,6 +22,18 @@ export const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", logger());
 app.use("*", timing());
+
+// PERF1 分层缓存兜底：/api/* 与 /c/* 默认 no-store。
+// 可公开聚合读（report/stats）在路由内先写 public Cache-Control，本中间件不覆盖；
+// 鉴权、CRUD、明细、postback、归因、健康探针与点击 302 全部落在默认 no-store。
+app.use("/api/*", async (c, next) => {
+  await next();
+  noStoreIfAbsent(c);
+});
+app.use("/c/*", async (c, next) => {
+  await next();
+  noStoreIfAbsent(c);
+});
 
 app.route("/api/health", health);
 app.route("/c", click);

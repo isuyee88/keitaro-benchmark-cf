@@ -95,7 +95,35 @@ ADMIN_JWT_SECRET=...
 
 - 部署后验证：`ADMIN_USERNAME=… ADMIN_PASSWORD=… node ops/scripts/dev/admin-auth.mjs`（经代理），断言 login 200 / 坏口令 401 / 无 token 401 / 带 token 200。
 
-## 8. 破坏性操作归类（对全局 CLAUDE.md §4.1 的映射）
+## 8. 分层缓存与 Tiered Cache（PERF1）
+
+**现状（2026-11-04）**：代码已按 `docs/perf-ssr-plan.md` §6.1 输出分层缓存头，但**边缘缓存未启用**——`wrangler.jsonc` 无 `cache.enabled`，`workers.dev` 也没有 zone 可配 Tiered Cache。不要把 `s-maxage` 当成已生效收益。
+
+**启用前置**
+1. Worker 绑定自定义域（高风险操作，需人工确认）：`wrangler.jsonc` 的 `routes` 加 `{ "pattern": "track.example.com", "custom_domain": true }`，部署后验证 HTTPS 与静态资源头。
+2. 用 staging 先跑 7 天，记录：边缘命中率、KV 读次数、AE 查询次数、Worker 请求数、账单。
+3. 成本门：若静态资源开始按 Worker 请求计费且增幅 > 10%，不开启 Workers Caching。
+
+**启用 Tiered Cache（zone 级；大陆需代理）**
+
+```bash
+export HTTPS_PROXY=http://127.0.0.1:7897
+ZONE_ID=<zone_id>
+curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/argo/tiered_caching" \
+  -H "Authorization: Bearer $CF_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"value":"on"}'
+curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tiered_cache_smart_topology_enable" \
+  -H "Authorization: Bearer $CF_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"value":"on"}'
+```
+
+**验证**：`curl -sSI https://track.example.com/api/stats/summary | grep -i 'cf-cache-status\|cache-control'`（首次 MISS，重复请求观察 HIT；鉴权/点击路径必须始终 `no-store`）。
+
+**回滚**：同 API 置 `{"value":"off"}`，或 dashboard → Caching → Tiered Cache 关闭。关闭后 `s-maxage` 仅作为无效头，不影响源站正确性。
+
+**注意**：Cache API（`caches.default`）与 Tiered Cache 的 `cache.put` 不兼容，本仓不使用 Cache API；报表合并回源由 KV `AE_STATS_CACHE` 承担。
+
+## 9. 破坏性操作归类（对全局 CLAUDE.md §4.1 的映射）
 
 | 操作 | 级别 | 处置 |
 |---|---|---|

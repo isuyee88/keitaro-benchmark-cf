@@ -18,6 +18,8 @@ describe("GET /api/stats/summary", () => {
 
     const r = await app.request("/api/stats/summary?since_iso=2026-11-01T00:00:00Z", {}, env);
     expect(r.status).toBe(200);
+    // PERF1：汇总卡浏览器 15s / 边缘 30s（比报表更短）
+    expect(r.headers.get("cache-control")).toBe("public, max-age=15, s-maxage=30, stale-while-revalidate=15");
     const body = await r.json();
     expect(body).toMatchObject({
       ok: true,
@@ -49,8 +51,13 @@ describe("GET /api/stats/summary", () => {
     expect(body.since).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
-  it("D1 查询失败 → 502", async () => {
-    const first = vi.fn().mockRejectedValue(new Error("d1 down"));
+  it("since_iso 非法 → 400", async () => {
+    const r = await app.request("/api/stats/summary?since_iso=not-a-date", {}, {});
+    expect(r.status).toBe(400);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("D1 查询失败 → 502", async () => {    const first = vi.fn().mockRejectedValue(new Error("d1 down"));
     const db = { prepare: vi.fn().mockReturnValue({ bind: vi.fn().mockReturnValue({ first }) }) };
     const query = vi.fn().mockResolvedValue({ data: [] });
     const r = await app.request("/api/stats/summary", {}, { ANALYTICS_SQL: { query }, DB: db });
@@ -62,5 +69,37 @@ describe("GET /api/stats/summary", () => {
     const query = vi.fn().mockRejectedValue(new Error("ae down"));
     const r = await app.request("/api/stats/summary", {}, { ANALYTICS_SQL: { query }, DB: db });
     expect(r.status).toBe(502);
+  });
+
+  it("KV 命中 → 不查 AE/D1，不重复回填", async () => {
+    const cached = { ok: true, since: "2026-11-01T00:00:00Z", clicks: 9, conversionRate: 0.1 };
+    const kv = { get: vi.fn().mockResolvedValue(cached), put: vi.fn() };
+    const query = vi.fn();
+    const r = await app.request(
+      "/api/stats/summary?since_iso=2026-11-01T00:00:00Z",
+      {},
+      { ANALYTICS_SQL: { query }, DB: mockDb({}), AE_STATS_CACHE: kv }
+    );
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual(cached);
+    expect(query).not.toHaveBeenCalled();
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
+  it("KV miss → 回填 stats:summary:<since>，TTL=60", async () => {
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
+    const db = mockDb({ conversions: 1, rejected: 0, revenue: 2, payout: 0 });
+    const query = vi.fn().mockResolvedValue({ data: [{ clicks: "10", uniques: "4" }] });
+    const r = await app.request(
+      "/api/stats/summary?since_iso=2026-11-01T00:00:00Z",
+      {},
+      { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv }
+    );
+    expect(r.status).toBe(200);
+    expect(kv.put).toHaveBeenCalledWith(
+      "stats:summary:2026-11-01T00:00:00Z",
+      expect.any(String),
+      { expirationTtl: 60 }
+    );
   });
 });

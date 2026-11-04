@@ -5,7 +5,8 @@ export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
-      staleTime: 30_000,
+      // PERF1：后台数据 60s 内视为新鲜，减少 AE/D1 重复查询（写操作仍显式 invalidate）。
+      staleTime: 60_000,
       refetchOnWindowFocus: false,
     },
   },

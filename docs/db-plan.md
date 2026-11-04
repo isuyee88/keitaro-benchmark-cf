@@ -1,7 +1,7 @@
 # 数据库规划：AE 字段契约 + D1 全量建表（对表 Keitaro）
 
 > 状态：**契约冻结 + 本地已落库（2026-11-04）**。交付物 = 本文件（契约）+ `migrations/*.sql`（真表）。
-> 实况：`0000_init`（app_meta）→ `0001_meta_evolve`（schema 1.1.0）→ `0002_conversions` → `0003_objects`（7 对象表，schema **1.2.0**）已在**本地 D1 顺序 apply 成功**；远程 D1 仍待 M4 dry-run + 人工确认后才 apply。
+> 实况：`0000_init`（app_meta）→ `0001_meta_evolve`（schema 1.1.0）→ `0002_conversions` → `0003_objects`（7 对象表，schema 1.2.0）→ `0004_indexes`（读路径索引，schema **1.3.0**）已在**本地 D1 顺序 apply 成功**；远程 D1 仍待 M4 dry-run + 人工确认后才 apply。
 > 前置：M1 `0000_init.sql`；M3.3/3.4/3.5（AE 报表引擎 / 归因读模型 / 报表维度定价）；FE4（JWT + 7 对象 CRUD + `0003_objects.sql`）。
 > 本文件回答：①AE 40 槽现状+预留；②D1 全量表 + CREATE TABLE；③两库职责边界；④Keitaro 字段对标；⑤验收脚本；⑥迭代日志。
 > 边界红线：M3 不建 conversions 真表（已由 0002 在本地先行，远程未 apply）；本文件不指导任何远程 apply——远程落库属 M4 门禁。
@@ -71,6 +71,7 @@ D1 数据库 `keitaro-benchmark-db`（uuid `3f392432-adad-40b5-8203-d2ee2c8e7c0b
 | `0001_meta_evolve.sql` | schema_version `0.1.0→1.1.0` | ✅ applied |
 | `0002_conversions.sql` | `conversions` + `conversion_attribution` | ✅ applied |
 | `0003_objects.sql` | `offers/campaigns/flows/landings/sources/networks/domains`（7 表）+ schema `1.2.0` | ✅ applied（16 commands） |
+| `0004_indexes.sql` | 报表覆盖索引 + campaign 复合索引 + 7 实体列表索引；删除被前缀覆盖的 `idx_conversions_campaign`；schema `1.3.0` | ✅ applied（12 commands） |
 
 > 远程 D1 **尚未 apply**（M4 门禁：先 `--dry-run` 预演 + 人工确认）。本节 CREATE TABLE 与文件内容同步冻结；字段变更一律新增 migration，不改历史文件。
 
@@ -241,6 +242,7 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
   migrations/0001_meta_evolve.sql   （schema_version → 1.1.0）
   migrations/0002_conversions.sql   （conversions + conversion_attribution —— 2 转化表）
   migrations/0003_objects.sql       （offers/campaigns/flows/landings/sources/networks/domains —— 7 对象表；schema_version → 1.2.0）
+  migrations/0004_indexes.sql       （读路径索引：conversions 覆盖/复合 + 7 实体列表；schema_version → 1.3.0）
 ```
 
 > 历史文档曾规划 `0002_objects` / `0003_conversions` 的命名；实际落库按 M4a 先转化、FE4 后对象，**编号与文件名以此表为准**（避免 migration 已 apply 后再改名）。
@@ -248,6 +250,11 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
 - 每张表 **IF NOT EXISTS** 幂等；migration 每文件原子，失败即停。
 - 7 对象表均带 `CHECK` 枚举（status/state/type/is_default）与 `created_at`/`updated_at`; `flows`/`landings` 在初版勘误后也补齐 `updated_at`。
 - **不声明 `REFERENCES`**：D1 默认不强制外键（官方约束），声明只会增加 migration 顺序与级联耦合；对象间关系（campaign→offer、flow→campaign/offer/landing、domain→campaign）由 API 层 zod 校验 + 报表侧容忍悬空 id。此取舍若在 M4 数据一致性实测中被推翻，另起 migration 补校验触发器，不改本节历史。
+- **0004 索引口径**（PERF1，`EXPLAIN QUERY PLAN` 实测驱动）：
+  - `idx_conversions_created_status_amounts(created_at, status, revenue, payout)`：汇总查询走 `USING COVERING INDEX`，消除 `SCAN conversions`。
+  - `idx_conversions_campaign_created(campaign_id, created_at DESC)`：替换旧单列 `idx_conversions_campaign`（旧索引是新索引前缀，保留只会增加写放大）；campaign 列表消除 `TEMP B-TREE`。
+  - 7 实体表 `idx_<table>_created(created_at DESC, id DESC)`：匹配 `ORDER BY created_at DESC, id DESC`，列表不再全表扫描 + 临时排序。
+  - 回归断言：`src/lib/indexes.test.ts`（真实 SQLite，0000–0004 全跑，11 tests）。
 - 远程 apply 门禁：`wrangler d1 migrations apply --remote` 前必须 `--dry-run` 预演 + 人工确认（本规划不执行任何远程 apply）。
 
 ---

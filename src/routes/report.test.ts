@@ -56,6 +56,12 @@ describe("GET /api/report 路由", () => {
     expect(r.status).toBe(400);
   });
 
+  it("campaign 超长 / since_iso 非法 → 400（防超长缓存键）", async () => {
+    expect((await app.request(`/api/report?campaign=${"x".repeat(129)}`, {}, ENV)).status).toBe(400);
+    expect((await app.request("/api/report?campaign=c&since_iso=not-a-date", {}, ENV)).status).toBe(400);
+    expect((await app.request("/api/report/over?dim=offerId&since_iso=not-a-date", {}, ENV)).status).toBe(400);
+  });
+
   it("campaign 路径 mock 数据 → 200 加权报告", async () => {
     const mockQuery = vi.fn().mockResolvedValue({
       data: [{ campaignId: "camp-1", offerId: "offer-1", clicks: "120", uniques: "30" }],
@@ -63,6 +69,8 @@ describe("GET /api/report 路由", () => {
     const env = { ANALYTICS_SQL: { query: mockQuery } };
     const r = await app.request("/api/report?campaign=camp-1", {}, env);
     expect(r.status).toBe(200);
+    // PERF1 分层缓存：公开聚合读 → 浏览器 30s / 边缘 60s
+    expect(r.headers.get("cache-control")).toBe("public, max-age=30, s-maxage=60, stale-while-revalidate=30");
     const body: { ok: boolean; rows: Array<{ offerId: string; clicks: number }> } = await r.json();
     expect(body.ok).toBe(true);
     expect(body.rows[0].offerId).toBe("offer-1");
@@ -73,9 +81,33 @@ describe("GET /api/report 路由", () => {
     expect(call.params.campaign).toBe("camp-1");
   });
 
+  it("campaign 报表走 KV 缓存：同 since 第二次不查 AE，TTL=120", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({ data: [{ offerId: "offer-1", clicks: "5" }] });
+    let store: unknown = null;
+    const kv = {
+      get: vi.fn(async () => store),
+      put: vi.fn(async (_key: string, value: string) => {
+        store = JSON.parse(value);
+      }),
+    };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
+    const url = "/api/report?campaign=camp-1&since_iso=2026-11-01T00:00:00Z";
+
+    expect((await app.request(url, {}, env)).status).toBe(200);
+    expect((await app.request(url, {}, env)).status).toBe(200);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(kv.put).toHaveBeenCalledWith(
+      "stats:campaign:camp-1:2026-11-01T00:00:00Z",
+      expect.any(String),
+      { expirationTtl: 120 }
+    );
+  });
+
   it("/over 未知 dim → 400", async () => {
     const r = await app.request("/api/report/over?dim=nope", {}, ENV);
     expect(r.status).toBe(400);
+    // 错误响应不缓存（/api/* 兜底 no-store）
+    expect(r.headers.get("cache-control")).toBe("no-store");
   });
 
   it("/over 非法 bucket → 400（白名单）", async () => {
@@ -113,6 +145,7 @@ describe("GET /api/report 路由", () => {
     const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
     const r = await app.request("/api/report/over?dim=offerId", {}, env);
     expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("public, max-age=30, s-maxage=60, stale-while-revalidate=30");
     expect(mockQuery).toHaveBeenCalled();
     expect(kv.put).toHaveBeenCalled(); // miss → 回填 ae-stats-cache
   });

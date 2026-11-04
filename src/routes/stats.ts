@@ -4,6 +4,8 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { CACHE_TTL, publicCache } from "../lib/cache";
+import { isValidSince, sinceFromQuery } from "../lib/time";
 import { SUMMARY_CONVERSIONS_SQL, queryReport, summaryClicksQuery } from "../lib/report";
 
 export const stats = new Hono<{ Bindings: Env }>();
@@ -21,13 +23,26 @@ interface ConversionRow {
   payout?: number;
 }
 
-function sinceFromQuery(q: string | undefined, defH = 24): string {
-  if (q) return q;
-  return new Date(Date.now() - defH * 3600_000).toISOString();
-}
-
 stats.get("/summary", async (c) => {
-  const since = sinceFromQuery(c.req.query("since_iso"));
+  const rawSince = c.req.query("since_iso");
+  if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
+  const since = sinceFromQuery(rawSince);
+  const cacheKey = `stats:summary:${since}`;
+  const kv = c.env.AE_STATS_CACHE;
+
+  // 分层缓存 L3：汇总卡 TTL 比报表更短（60s），浏览器/边缘更短。
+  if (kv) {
+    try {
+      const hit = await kv.get(cacheKey, "json");
+      if (hit) {
+        publicCache(c, CACHE_TTL.statsBrowser, CACHE_TTL.statsEdge);
+        return c.json(hit);
+      }
+    } catch {
+      /* 缓存读失败→回源，不阻汇总 */
+    }
+  }
+
   try {
     const [clickRows, conv] = await Promise.all([
       queryReport<ClickRow>(c.env.ANALYTICS_SQL, summaryClicksQuery(since)),
@@ -40,7 +55,7 @@ stats.get("/summary", async (c) => {
     const rejected = Number(conv?.rejected) || 0;
     const revenue = Number(conv?.revenue) || 0;
     const payout = Number(conv?.payout) || 0;
-    return c.json({
+    const body = {
       ok: true,
       since,
       clicks,
@@ -50,7 +65,16 @@ stats.get("/summary", async (c) => {
       revenue,
       payout,
       conversionRate: clicks > 0 ? Math.round((conversions / clicks) * 10000) / 10000 : 0,
-    });
+    };
+    if (kv) {
+      try {
+        await kv.put(cacheKey, JSON.stringify(body), { expirationTtl: CACHE_TTL.statsKv });
+      } catch {
+        /* 缓存写失败不阻汇总返回 */
+      }
+    }
+    publicCache(c, CACHE_TTL.statsBrowser, CACHE_TTL.statsEdge);
+    return c.json(body);
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
   }

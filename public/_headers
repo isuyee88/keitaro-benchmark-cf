@@ -1,0 +1,4 @@
+# PERF1: Vite 产物 assets/ 下的文件名带内容哈希 → 浏览器可长期强缓存。
+# HTML 不在此列：保持 Workers 默认 max-age=0, must-revalidate，确保新版本立即生效。
+/assets/*
+  Cache-Control: public, max-age=31556952, immutable

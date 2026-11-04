@@ -7,6 +7,8 @@ describe("GET /api/health", () => {
   it("returns 200 with status field", async () => {
     const res = await app.request("/api/health", {}, { DB: null as never, ENVIRONMENT: "test" });
     expect(res.status).toBe(200);
+    // 探针要求实时，不进入任何缓存层
+    expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as Record<string, string>;
     expect(["ok", "degraded"]).toContain(body["status"]);
     expect(body["version"]).toBe("0.1.0");

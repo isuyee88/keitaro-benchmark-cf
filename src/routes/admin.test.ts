@@ -1,6 +1,6 @@
 // admin.test.ts —— 7 对象 CRUD 在真实 SQLite（node:sqlite + 真 migration）上的闭环：
 // 建 → 查 → 改 → 删 → 再查 404；唯一约束 409；zod 校验 400（T08 后端侧）。
-import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
@@ -9,6 +9,25 @@ import { createTestD1 } from "../lib/testing/sqlite-d1";
 const SECRET = "test-admin-secret-0123456789abcdef";
 let AUTH: { headers: { authorization: string } };
 let DB: any;
+let KV: any;
+
+function makeKv() {
+  const store = new Map<string, string>();
+  return {
+    get: vi.fn(async (key: string, type?: string) => {
+      const value = store.get(key);
+      if (value == null) return null;
+      return type === "json" ? JSON.parse(value) : value;
+    }),
+    put: vi.fn(async (key: string, value: string) => {
+      store.set(key, value);
+    }),
+    delete: vi.fn(async (key: string) => {
+      store.delete(key);
+    }),
+    __store: store,
+  };
+}
 
 beforeAll(async () => {
   const { token } = await signJwt("admin", SECRET);
@@ -17,10 +36,11 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   DB = await createTestD1();
+  KV = makeKv();
 });
 
 function env() {
-  return { DB, ADMIN_JWT_SECRET: SECRET } as any;
+  return { DB, ADMIN_JWT_SECRET: SECRET, DOMAIN_CONFIG_CACHE: KV } as any;
 }
 
 async function call(method: string, path: string, body?: unknown) {
@@ -41,6 +61,7 @@ describe("offers CRUD 闭环", () => {
   it("建 → 查 → 改 → 删 → 再查 404", async () => {
     const created = await call("POST", "/api/admin/offers", OFFER);
     expect(created.status).toBe(201);
+    expect(created.headers.get("cache-control")).toBe("no-store");
     const { row } = (await created.json()) as any;
     expect(row).toMatchObject({ name: "Offer A", currency: "USD", status: "active", notes: null });
     expect(typeof row.id).toBe("string");
@@ -79,6 +100,24 @@ describe("offers CRUD 闭环", () => {
     expect((await call("POST", "/api/admin/offers", OFFER)).status).toBe(201);
     const dup = await call("POST", "/api/admin/offers", OFFER);
     expect(dup.status).toBe(409);
+  });
+
+  it("offers 写穿 DOMAIN_CONFIG_CACHE（TTL 1h），删除同步失效", async () => {
+    const created = await call("POST", "/api/admin/offers", OFFER);
+    const row = ((await created.json()) as any).row;
+    expect(KV.put).toHaveBeenCalledWith(
+      `offer:${row.id}`,
+      expect.stringContaining('"url":"https://example.com/a"'),
+      { expirationTtl: 3600 }
+    );
+
+    await call("PUT", `/api/admin/offers/${row.id}`, { ...OFFER, url: "https://example.com/b" });
+    const stored = JSON.parse(KV.__store.get(`offer:${row.id}`));
+    expect(stored).toMatchObject({ offerId: row.id, url: "https://example.com/b" });
+
+    await call("DELETE", `/api/admin/offers/${row.id}`);
+    expect(KV.delete).toHaveBeenCalledWith(`offer:${row.id}`);
+    expect(KV.__store.has(`offer:${row.id}`)).toBe(false);
   });
 });
 

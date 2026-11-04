@@ -74,6 +74,8 @@ describe("GET /c/:token 点击热路径", () => {
 
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://offer.example/landing");
+    // 点击 302 是实时路径：任何层都不得缓存
+    expect(res.headers.get("cache-control")).toBe("no-store");
     // KV 只读一次即可 302
     expect(kvGet).toHaveBeenCalledTimes(1);
 
