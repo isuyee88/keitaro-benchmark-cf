@@ -16,6 +16,7 @@ import {
   updateEntity,
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
+import { removeCampaignConfig, syncCampaignConfig } from "../lib/campaign-config";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
@@ -45,15 +46,16 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
   );
 }
 
-/** offers 写穿 KV：失败只影响缓存新鲜度，不回滚已提交的 D1 写。 */
+/** offers/campaigns 写穿 KV：失败只影响缓存新鲜度，不回滚已提交的 D1 写。 */
 async function syncOfferCache(
   c: Context<{ Bindings: Env }>,
   name: EntityName,
   row: Record<string, unknown> | null | undefined
 ): Promise<void> {
-  if (name !== "offers" || !row) return;
+  if (!row) return;
   try {
-    await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+    if (name === "offers") await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+    else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     /* KV 故障：1h TTL 或下次保存重试 */
   }
@@ -154,6 +156,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (name === "offers") {
       try {
         await removeOfferConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+      } catch {
+        /* KV 故障：TTL 到期后自然失效 */
+      }
+    } else if (name === "campaigns") {
+      try {
+        await removeCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
       } catch {
         /* KV 故障：TTL 到期后自然失效 */
       }

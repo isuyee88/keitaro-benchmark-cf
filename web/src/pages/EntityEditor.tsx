@@ -25,7 +25,7 @@ import { ENTITY_UI } from "../lib/entity-ui";
 const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
   campaigns: {
     General: ["state"],
-    Tracking: ["default_offer_id"],
+    Tracking: ["default_offer_id", "default_source_id"],
     Notes: ["notes"],
   },
   offers: {

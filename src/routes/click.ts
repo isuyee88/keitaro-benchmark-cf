@@ -6,6 +6,7 @@ import { createCt3 } from "../lib/ct3";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
+import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
@@ -32,6 +33,18 @@ async function loadOffer(env: Env, offerId: string): Promise<OfferRecord | null>
   }
 }
 
+/** Campaign 点击配置（默认 source）。未配置/缓存缺失均返回 null，点击照常放行。 */
+async function loadCampaignConfig(env: Env, campaignId: string): Promise<CampaignConfig | null> {
+  if (!campaignId) return null;
+  const raw = await env.DOMAIN_CONFIG_CACHE.get(campaignConfigKey(campaignId));
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as CampaignConfig;
+  } catch {
+    return null;
+  }
+}
+
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
 export const click = new Hono<{ Bindings: Env }>();
 
@@ -49,8 +62,12 @@ click.get("/:token", async (c) => {
     return c.json({ ok: false, status: 422 }, 422);
   }
 
-  // 2) 解析 offer（KV 缓存配置）。alias 无映射/查不到 → 404/422 明确失败（防空跳）
-  const offer = await loadOffer(env, payload.offerId);
+  // 2) 解析 offer（KV 缓存配置）与 campaign 默认 source（并行，均只读一次）。
+  //    alias 无映射/查不到 → 404/422 明确失败（防空跳）；campaign 配置缺失不影响放行。
+  const [offer, campaignCfg] = await Promise.all([
+    loadOffer(env, payload.offerId),
+    loadCampaignConfig(env, payload.campaignId),
+  ]);
   if (!offer || !offer.url) {
     return c.json({ ok: false, status: 404 }, 404);
   }
@@ -79,7 +96,10 @@ click.get("/:token", async (c) => {
     offerId: payload.offerId,
     flowId: payload.flowId,
     landingId: payload.landingId,
-    sourceId: dims.sourceId || payload.sourceId || "",
+    // F2 优先级：查询参数 > token 绑定 > campaign 默认 source > 空串。
+    // 非法值策略：控制字符剥离、trim、截断 128；不做存在性校验（热路径不读 D1），
+    // 未知 ID 原样入 AE b5，由报表/对账暴露，而不是静默丢弃。
+    sourceId: dims.sourceId || normalizeSourceId(payload.sourceId) || normalizeSourceId(campaignCfg?.defaultSourceId) || "",
     subId: dims.subId,
     country: dims.country,
     device: dims.device,

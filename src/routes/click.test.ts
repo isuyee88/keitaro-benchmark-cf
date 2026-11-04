@@ -36,9 +36,17 @@ interface EnvHandles {
   uniqueStub: { isUnique: ReturnType<typeof vi.fn> };
 }
 
-function makeEnv(over: Record<string, unknown> = {}, offerJson: string | null | undefined = undefined): EnvHandles {
+function makeEnv(
+  over: Record<string, unknown> = {},
+  offerJson: string | null | undefined = undefined,
+  campaignJson: string | null = null
+): EnvHandles {
   writeDataPoint = vi.fn();
-  kvGet = vi.fn().mockResolvedValue(offerJson === undefined ? undefined : offerJson);
+  kvGet = vi.fn(async (key: string) => {
+    if (key.startsWith("offer:")) return offerJson === undefined ? undefined : offerJson;
+    if (key.startsWith("campaign:")) return campaignJson;
+    return null;
+  });
   uniqueStub = { isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }) };
   const env: Record<string, unknown> = {
     ENVIRONMENT: "test",
@@ -79,8 +87,9 @@ describe("GET /c/:token 点击热路径", () => {
     expect(outboundToken).toBeTruthy();
     // 点击 302 是实时路径：任何层都不得缓存
     expect(res.headers.get("cache-control")).toBe("no-store");
-    // KV 只读一次即可 302
-    expect(kvGet).toHaveBeenCalledTimes(1);
+    // KV 只读两次即可 302：offer 配置 + campaign 点击配置
+    expect(kvGet).toHaveBeenCalledTimes(2);
+    expect(kvGet.mock.calls.map(([k]) => k)).toEqual(["offer:offer-1", "campaign:camp-1"]);
 
     // AE datapoint 槽位契约断言（§2）
     expect(writeDataPoint).toHaveBeenCalledTimes(1);
@@ -181,5 +190,32 @@ describe("GET /c/:token 点击热路径", () => {
     const res = await app.request(`/c/${token}?source=query-src`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
     expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("query-src");
+  });
+
+  it("查询参数与 token 都没有 → 回退到 campaign 默认 source（F2）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const campaignJson = JSON.stringify({ campaignId: "camp-1", defaultSourceId: "camp-default" });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("camp-default");
+  });
+
+  it("campaign 默认 source 的优先级低于 token 绑定（F2）", async () => {
+    const token = await ct3.sign(makePayload({ sourceId: "token-src" }), SECRET);
+    const campaignJson = JSON.stringify({ campaignId: "camp-1", defaultSourceId: "camp-default" });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("token-src");
+  });
+
+  it("campaign 配置缺失/损坏 → 空串放行，不阻断点击（F2 非法值策略）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    for (const campaignJson of [null, "not-json"]) {
+      const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+      const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+      expect(res.status).toBe(302);
+      expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("");
+    }
   });
 });

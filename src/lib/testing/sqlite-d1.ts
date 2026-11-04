@@ -18,6 +18,7 @@ const MIGRATIONS = [
   "0006_schema_version.sql",
   "0007_settings.sql",
   "0008_conversion_currency.sql",
+  "0009_campaign_default_source.sql",
 ];
 
 interface SqliteStatement {

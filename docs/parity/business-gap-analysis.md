@@ -111,7 +111,7 @@
 | 项 | 状态 | 证据 | 未完成部分 / 归属 |
 |---|---|---|---|
 | F1 clickId 每击新建 | **代码已修复**（`37fbf99`） | `src/routes/click.ts:67` 每击 `crypto.randomUUID()` 并重签 token；`src/routes/click.test.ts:142` 断言两次点击 clickId 不同；签发入口 `POST /api/admin/tracking-links` + Campaign 编辑器按钮 | 云端冒烟（同一 token 两次点击 → AE b1 不同）待 M6.5 部署后执行 `[未验证]`；issue #1 未关闭 |
-| F2 sourceId 解析 | **部分修复**（`37fbf99` + `69783bf`） | `src/lib/dimensions.ts:72` 解析 `source_id` > `source` > `utm_source`；`tracking-links.ts` 签发时可绑定 `sourceId`；`click.ts:82` 查询参数 > token 值 > 空；`dimensions.test.ts:41`、`click.test.ts`、`tracking-links.test.ts` 覆盖 | Campaign 默认 Source（需 `campaigns` 新列 + KV 种子）与非法值拒绝策略未实现；issue #2 未关闭 |
+| F2 sourceId 解析 | **已实现**（`37fbf99` + `69783bf` + 2026-11-04 `0009`） | 优先级：查询参数（`source_id`/`source`/`utm_source`）> token 绑定 > Campaign 默认 source > 空串（`click.ts`）；`campaigns.default_source_id` + migration 0009；campaign CRUD 写穿 KV `campaign:<id>`（空值删键）；非法值策略：控制字符剥离/trim/截断 128，不做存在性校验（未知 ID 原样入 AE，报表暴露），配置缺失/损坏不阻断点击；`click.test.ts`、`admin.test.ts` 覆盖 | 云端冒烟（一次点击后 `/api/report/range?dim=sourceId` 返回该 source）待部署后执行 `[未验证]`；issue #2 未关闭 |
 | F3 Flow/Landing 点击决策 | 开放 | `click.ts` 仍直接 302 到 offer；`flows`/`landings` 不参与选择 | 过滤器/轮换/权重/LP 路由；M6.5 之后 |
 | F4 维度级转化/收入/成本 | **已实现**（M6.2 `5b60749`） | `src/lib/report.ts:28-35` 返回 cost/conversions/revenue/profit/cr/epc/roi；`src/routes/stats.ts` 汇总 7 KPI | 无（成本依赖 F7 集成同步，当前 AE cost 恒 0） |
 | F5 转化模型 | **部分修复**（2026-11-04，migration 0008） | `conversions.currency/cost` 新列 + schema 1.6.0；postback 接收并校验 `currency`/`cost`/`isUnique`（非法 400）；`conversion-log` 返回三字段；前端金额按行币种格式化，新增 Currency/Unique 列 | 转化类型多桶（lead/sale/registration/deposit/trash/custom 仍归 approved/rejected）；跨币种汇总/ROI 换汇；成本来源（#8 集成同步）；issue #12 未关闭 |

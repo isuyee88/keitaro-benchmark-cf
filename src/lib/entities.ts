@@ -27,6 +27,7 @@ export const offerSchema = z.object({
 export const campaignSchema = z.object({
   name,
   default_offer_id: idRef,
+  default_source_id: idRef, // F2：点击时 sourceId 的第三优先级（查询参数 > token > 本值）
   state: z.enum(["active", "inactive"]).default("active"),
   notes,
 });
@@ -84,7 +85,7 @@ export const ENTITIES = {
   campaigns: {
     table: "campaigns",
     schema: campaignSchema,
-    fields: ["name", "default_offer_id", "state", "notes"],
+    fields: ["name", "default_offer_id", "default_source_id", "state", "notes"],
   },
   flows: { table: "flows", schema: flowSchema, fields: ["campaign_id", "name", "offer_id", "landing_id", "is_default"] },
   landings: { table: "landings", schema: landingSchema, fields: ["campaign_id", "name", "html", "type"] },

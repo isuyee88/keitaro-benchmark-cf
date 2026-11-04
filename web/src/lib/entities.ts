@@ -66,6 +66,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Campaign name", type: "text", required: true },
       { key: "default_offer_id", label: "Default offer ID", type: "text" },
+      { key: "default_source_id", label: "Default source ID", type: "text" },
       {
         key: "state",
         label: "Status",

@@ -25,6 +25,8 @@ export const CACHE_TTL = {
   rangeHistoricalKv: 3600,
   /** offer 配置（点击热路径读）：不常更新，1h；CRUD 写穿立即刷新。 */
   offerConfigKv: 3600,
+  /** campaign 点击配置（默认 source）：同 offer 口径，1h；CRUD 写穿。 */
+  campaignConfigKv: 3600,
   /** 落地页 HTML：低频变更，10min（当前无读取路由，预留）。 */
   landingKv: 600,
 } as const;

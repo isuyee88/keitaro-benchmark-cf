@@ -119,6 +119,27 @@ describe("offers CRUD 闭环", () => {
     expect(KV.delete).toHaveBeenCalledWith(`offer:${row.id}`);
     expect(KV.__store.has(`offer:${row.id}`)).toBe(false);
   });
+
+  it("campaigns 默认 source 写穿 KV；清空后删除键（F2）", async () => {
+    const created = await call("POST", "/api/admin/campaigns", { name: "C", default_source_id: "fb-ads" });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.default_source_id).toBe("fb-ads");
+    expect(KV.put).toHaveBeenCalledWith(
+      `campaign:${row.id}`,
+      expect.stringContaining('"defaultSourceId":"fb-ads"'),
+      { expirationTtl: 3600 }
+    );
+
+    await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "C", default_source_id: null });
+    expect(KV.__store.has(`campaign:${row.id}`)).toBe(false);
+
+    await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "C", default_source_id: "tt-ads" });
+    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, defaultSourceId: "tt-ads" });
+
+    await call("DELETE", `/api/admin/campaigns/${row.id}`);
+    expect(KV.__store.has(`campaign:${row.id}`)).toBe(false);
+  });
 });
 
 describe("全部 7 对象可建", () => {
