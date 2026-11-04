@@ -6,12 +6,15 @@ import type { Env } from "../types";
 import { CACHE_TTL } from "./cache";
 import {
   botSettingsSchema,
+  conversionTypesSchema,
   defaultSettings,
   mainSettingsSchema,
   mergeStoredSettings,
   privacySettingsSchema,
   systemSettingsSchema,
   type BotSettings,
+  type ConversionType,
+  type ConversionTypes,
   type MainSettings,
   type SystemSettings,
 } from "./settings";
@@ -27,6 +30,7 @@ export interface RuntimeSettings {
   bots: BotSettings;
   system: SystemSettings;
   privacy: PrivacySettings;
+  conversionTypes: ConversionType[];
 }
 
 /** 与 ENVIRONMENT 绑定：同一 KV 命名空间可同时服务 staging/prod。 */
@@ -41,6 +45,7 @@ export function defaultRuntimeSettings(): RuntimeSettings {
     bots: defaultSettings("bots") as BotSettings,
     system: defaultSettings("system") as SystemSettings,
     privacy: defaultSettings("privacy") as PrivacySettings,
+    conversionTypes: (defaultSettings("conversion_types") as ConversionTypes).items,
   };
 }
 
@@ -59,6 +64,9 @@ export function buildRuntimeSettings(rows: Array<{ key: string; value: string }>
     bots: parseSection(botSettingsSchema, merged.bots, fallback.bots),
     system: parseSection(systemSettingsSchema, merged.system, fallback.system),
     privacy: parseSection(privacySettingsSchema, merged.privacy, fallback.privacy),
+    conversionTypes: parseSection(conversionTypesSchema, merged.conversion_types, {
+      items: fallback.conversionTypes,
+    }).items,
   };
 }
 
@@ -75,6 +83,9 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
       bots: parseSection(botSettingsSchema, parsed.bots, fallback.bots),
       system: parseSection(systemSettingsSchema, parsed.system, fallback.system),
       privacy: parseSection(privacySettingsSchema, parsed.privacy, fallback.privacy),
+      conversionTypes: parseSection(conversionTypesSchema, parsed.conversionTypes, {
+        items: fallback.conversionTypes,
+      }).items,
     };
   } catch (e) {
     console.warn("[settings] runtime settings read failed; using defaults", e);

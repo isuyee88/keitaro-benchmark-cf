@@ -115,6 +115,21 @@ const conversionTypeSchema = z.object({
   sendPostback: bool.default(false),
 });
 
+export type ConversionType = z.infer<typeof conversionTypeSchema>;
+export type ConversionTypes = z.infer<typeof conversionTypesSchema>;
+
+/** postback 状态归一：命中某类型的 values（不区分大小写）→ 返回类型 id，否则原样保留。 */
+export function normalizeConversionStatus(raw: string | undefined, items: ConversionType[]): string | undefined {
+  if (raw === undefined || raw === null) return raw;
+  const status = raw.trim();
+  if (!status) return status;
+  const lower = status.toLowerCase();
+  for (const type of items) {
+    if (type.values.some((v) => v.trim().toLowerCase() === lower)) return type.id;
+  }
+  return status;
+}
+
 export const conversionTypesSchema = z.object({
   items: z
     .array(conversionTypeSchema)

@@ -62,6 +62,16 @@ test("Bot lists / System / Privacy 保存到各自键", async ({ page }) => {
   const state = await open(page, "/settings/bots");
   await page.getByLabel("Enable Spambot list").check();
   await page.getByLabel("Connect additional Bot IP list").fill("10.0.0.0/8");
+  // #14：单条新增与逐条移除（文本域仍可批量编辑）。
+  await page.getByLabel("New Bot IP", { exact: true }).fill("1.2.3.4");
+  await page.getByRole("button", { name: "Add Bot IP", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Connect additional Bot IP list", exact: true })).toHaveValue(
+    "10.0.0.0/8\n1.2.3.4"
+  );
+  await page.getByRole("button", { name: "Remove Bot IP 1.2.3.4", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Connect additional Bot IP list", exact: true })).toHaveValue(
+    "10.0.0.0/8"
+  );
   await save(page);
   expect(state.saves.at(-1)?.key).toBe("bots");
   expect(state.saves.at(-1)?.value).toMatchObject({ enableSpambotList: true, extraIpList: "10.0.0.0/8" });

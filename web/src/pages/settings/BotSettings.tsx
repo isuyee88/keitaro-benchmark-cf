@@ -4,6 +4,89 @@ import { useEffect, useMemo, useState } from "react";
 import type { BotSettings as BotValue } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsShell } from "./SettingsShell";
 
+function splitEntries(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** 文本域 + 单条新增 + 逐条移除；文本域保留原样批量编辑能力。 */
+function EntryEditor({
+  label,
+  placeholder,
+  inputLabel,
+  addLabel,
+  removeLabel,
+  value,
+  onChange,
+}: {
+  label: string;
+  placeholder: string;
+  inputLabel: string;
+  addLabel: string;
+  removeLabel: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const entries = splitEntries(value);
+  const add = () => {
+    const entry = draft.trim();
+    if (!entry) return;
+    if (!entries.includes(entry)) onChange([...entries, entry].join("\n"));
+    setDraft("");
+  };
+  const remove = (entry: string) => onChange(entries.filter((e) => e !== entry).join("\n"));
+
+  return (
+    <>
+      <textarea
+        aria-label={label}
+        className="mb-2 min-h-[77px] w-full rounded-md border border-[#E0E0E0] p-3 text-sm"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <div className="mb-2 flex gap-2">
+        <input
+          aria-label={inputLabel}
+          className="tc-input flex-1 bg-white"
+          placeholder={inputLabel}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="tc-btn" aria-label={addLabel} onClick={add} disabled={!draft.trim()}>
+          + Add
+        </button>
+      </div>
+      {entries.length > 0 && (
+        <ul className="mb-2 divide-y divide-[#EEEEEE] rounded-md border border-[#E0E0E0]" aria-label={`${label} entries`}>
+          {entries.map((entry) => (
+            <li key={entry} className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
+              <span className="truncate">{entry}</span>
+              <button
+                type="button"
+                className="tc-btn shrink-0"
+                aria-label={`${removeLabel} ${entry}`}
+                onClick={() => remove(entry)}
+              >
+                − Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 export default function BotSettings({
   initial,
   onSave,
@@ -55,37 +138,33 @@ export default function BotSettings({
       </CheckCard>
 
       <div className="mb-2 text-sm">Connect additional Bot IP list</div>
-      <textarea
-        aria-label="Connect additional Bot IP list"
-        className="mb-2 min-h-[77px] w-full rounded-md border border-[#E0E0E0] p-3 text-sm"
+      <EntryEditor
+        label="Connect additional Bot IP list"
         placeholder="Connect additional Bot IP list"
+        inputLabel="New Bot IP"
+        addLabel="Add Bot IP"
+        removeLabel="Remove Bot IP"
         value={draft.extraIpList}
-        onChange={(e) => set("extraIpList", e.target.value)}
+        onChange={(v) => set("extraIpList", v)}
       />
-      <div className="mb-2 flex gap-2">
-        <button type="button" className="tc-btn" disabled>
-          + Add
-        </button>
-        <button type="button" className="tc-btn" disabled>
-          − Remove
-        </button>
-      </div>
       <p className="mb-6 text-xs text-[#9E9E9E]">
-        One IP or CIDR per line. Bulk add/remove UI is not captured yet (F7); the textarea is persisted as-is.
+        One IP or CIDR per line. Use “+ Add” for a single entry or edit the textarea in bulk.
       </p>
 
       <div className="mb-2 text-sm">Connect additional Bot signatures</div>
-      <textarea
-        aria-label="Connect additional Bot signatures"
-        className="mb-2 min-h-[77px] w-full rounded-md border border-[#E0E0E0] p-3 text-sm"
+      <EntryEditor
+        label="Connect additional Bot signatures"
         placeholder="Connect additional Bot signatures"
+        inputLabel="New Bot signature"
+        addLabel="Add Bot signature"
+        removeLabel="Remove Bot signature"
         value={draft.extraSignatures}
-        onChange={(e) => set("extraSignatures", e.target.value)}
+        onChange={(v) => set("extraSignatures", v)}
       />
       <p className="text-xs text-[#9E9E9E]">Bot signature is a part of the User-Agent string. One per line.</p>
       <p className="mt-2 text-xs text-[#9E9E9E]" data-testid="settings-runtime-note">
-        Consumed by the click hot path: empty-UA rule, UA signatures and the IP/CIDR list. Spambot list has no data
-        source yet; bulk Add/Remove is still manual (F7, issue #14).
+        Consumed by the click hot path: empty-UA rule, UA signatures and the IP/CIDR list (add/remove supported above).
+        Spambot list has no data source yet (F7, issue #14).
       </p>
     </SettingsShell>
   );

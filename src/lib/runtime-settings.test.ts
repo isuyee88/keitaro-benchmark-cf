@@ -2,6 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 
 import type { Env } from "../types";
+import { normalizeConversionStatus } from "./settings";
 import {
   buildRuntimeSettings,
   defaultRuntimeSettings,
@@ -60,12 +61,13 @@ describe("runtime settings 读取层", () => {
     warn.mockRestore();
   });
 
-  it("部分字段快照 → 其余字段补默认值", async () => {
+  it("部分字段快照 → 其余字段补默认值（含 conversion types）", async () => {
     const { env } = fakeEnv({ cached: JSON.stringify({ main: { currency: "EUR" }, privacy: { allowCollectingData: false } }) });
     const s = await loadRuntimeSettings(env);
     expect(s.main.currency).toBe("EUR");
     expect(s.main.landingPath).toBe("lander");
     expect(s.privacy.allowCollectingData).toBe(false);
+    expect(s.conversionTypes.map((t) => t.id)).toContain("sale");
   });
 
   it("buildRuntimeSettings：D1 行覆盖默认值，坏行回落默认", async () => {
@@ -146,5 +148,26 @@ describe("别名 / Bot 判定", () => {
 
     const disabled = buildRuntimeSettings([{ key: "bots", value: JSON.stringify({ enableUserAgentList: false, extraSignatures: "MyCrawler" }) }]);
     expect(isConfiguredBot("MyCrawler", "1.1.1.1", disabled)).toBe(false);
+  });
+
+  it("conversion types 归一：approved → sale，未知状态保留原值", () => {
+    const defaults = defaultRuntimeSettings().conversionTypes;
+    expect(normalizeConversionStatus("approved", defaults)).toBe("sale");
+    expect(normalizeConversionStatus("APPROVED", defaults)).toBe("sale");
+    expect(normalizeConversionStatus("lead", defaults)).toBe("lead");
+    expect(normalizeConversionStatus("custom-status", defaults)).toBe("custom-status");
+    expect(normalizeConversionStatus(undefined, defaults)).toBeUndefined();
+
+    const custom = buildRuntimeSettings([
+      {
+        key: "conversion_types",
+        value: JSON.stringify({
+          items: [
+            { id: "refund", name: "Refund", values: ["chargeback"], includeInConversions: true, includeInRevenue: false, sendPostback: false },
+          ],
+        }),
+      },
+    ]);
+    expect(normalizeConversionStatus("chargeback", custom.conversionTypes)).toBe("refund");
   });
 });
