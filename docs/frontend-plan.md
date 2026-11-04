@@ -148,6 +148,7 @@ track/
 | G5 | `/api/admin/*` CRUD | 规划未实现 | 7 个实体页无接口 | 后端（与鉴权同批） |
 | G6 | `/api/admin/clicks` 明细查询 | 无 | Click log 无数据源 | 后端（AE 明细 + 分页 + 时间下界） |
 | G7 | `/api/stats/summary` | 无 | Dashboard KPI 需拼多个请求 | 后端（可先前端组合，后收敛） |
+| G7b | `/api/report/over?bucket=hour\|day` | ✅ 2026-11-04 已实现（线上 SQL 实测） | Trends 原无时间序列 | 已闭环 |
 | G8 | `/api/admin/auth/login` + JWT | 用户拍板延后 | 管理页不可用 | 后端（最后） |
 
 **分流原则（遵守「鉴权最后」）：**
@@ -221,11 +222,25 @@ npm run build     → exit 0
 npm run test:e2e  → 27 passed (32.7s)
   - Dashboard：KPI 160/110/camp-a、图表 application 角色、表格行
   - Create report：URL ?dim/range 回放、切维度重取、CSV 按钮
-  - Trends：维度图 + G7b 缺口显式标注
+  - Trends：G7b 真实时间序列（bucket API）+ 时间桶切换
   - 错误态：502 → "报表加载失败：ae down"，除网络失败外控制台 error=0
 ```
 **包体处置**：Recharts 初版进首屏导致 230.60 kB gzip（超预算）。改用 `React.lazy` + `Suspense`（`LazyDimensionChart`）拆独立 chunk 后首屏 116.35 kB，回到 ≤120 kB 预算内。
-**口径限制**：现有 `/api/report/over` 仅返回维度聚合，**无时间桶、无转化/收入**。Trends 只呈现维度分布并显式标注 G7b，不伪造时间序列；转化/收入待后端 G7 后再做。✅
+**口径限制**：维度报表（`dim`）只返回聚合值，无转化/收入。**G7b 已于 2026-11-04 补齐**：`/api/report/over?bucket=hour|day` 用 `toStartOfInterval` 返回全局时间桶序列，Trends 已是真实时间序列；转化/收入待后端 G7。✅
+
+### FE2b · G7b 时间桶（后端 + Trends 接入）— ✅ 已完成 2026-11-04
+**后端**：`timeSeriesReportQuery(since, bucket)`（`src/lib/report.ts`）；`/api/report/over?bucket=hour|day`（dim 可省略、不参与分组），bucket 白名单校验 400，缓存键含 bucket。
+**前端**：`fetchTimeSeriesReport`、`TimeSeriesChart`（懒加载 Recharts）、Trends 范围×时间桶选择，URL 状态可回放。
+**实测**
+```text
+npm run typecheck → exit 0
+npm test          → 42 passed（新增 3 条：SQL 模板/非法 bucket/序列+缓存键）
+npm run build     → exit 0（entry gzip 116.67 kB；CartesianChart 共享 chunk 109.16 kB）
+npm run test:e2e  → 27 passed
+线上 SQL 实测（Analytics SQL API，同方言）：
+  SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) ... → data [{bucket:"2026-11-03 17:00:00", clicks:621, uniques:7}]
+```
+**依据**：官方 SQL 函数参考 `toStartOfInterval(timestamp, interval[, timezone])`（developers.cloudflare.com/analytics/sql-api/sql-reference/functions）。
 
 ### FE3 · Click log 明细（P1，需 G6）
 **任务**：后端 `/api/admin/clicks`（AE 明细、时间下界、分页、字段白名单）；前端明细网格 + 列显隐/排序/过滤 + 导出 CSV（前端生成）。
@@ -287,10 +302,10 @@ npm run test:e2e  → 27 passed (32.7s)
 **FE3 · Click log 明细（P1）** —— 先决是后端 G6：
 - 后端：`/api/admin/clicks`（AE 明细查询、时间下界、游标/分页、字段白名单、上限保护）。
 - 前端：明细网格（列显隐/排序/过滤，localStorage 持久化）、CSV 导出、`e2e/click-log.spec.ts`。
-- 若 G6 未就绪，先做 **G7 `/api/stats/summary`**（转化/收入汇总）补 FE2 报表口径缺口，或 G7b 时间桶让 Trends 变成真时间序列。
+- 若 G6 未就绪，先做 **G7 `/api/stats/summary`**（转化/收入汇总）补报表口径缺口（G7b 时间桶已完成）。
 - 验证：`npm run typecheck` + `npm test` + `npm run build` + `npm run test:e2e` 全绿。
 
-**可并行（后端）**：G6 `/api/admin/clicks`、G7 `/api/stats/summary`、G7b bucket 参数——FE2 口径补全与 FE3 的数据源。
+**可并行（后端）**：G6 `/api/admin/clicks`、G7 `/api/stats/summary`——FE3 与转化/收入口径的数据源（G7b 已完成）。
 
 **FE4 保持鉴权最后**：JWT + 7 实体 CRUD + `0002_objects.sql` 同批交付（T08 闭环）。
 FE0–FE2 已完成（见 §7）；首屏 JS gzip 116.35 kB，图表为懒加载 chunk（113.91 kB），预算余量 3.65 kB —— FE3 新增表格/明细组件时需复查，优先懒加载而非抬阈值。

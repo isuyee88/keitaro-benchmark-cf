@@ -1,8 +1,7 @@
 // report.test.ts —— M3.3 报表读引擎：SQL 模板 + 维度白名单 + 路由。
 import { describe, it, expect, vi } from "vitest";
 import { app } from "../app";
-import { campaignReportQuery, dimensionReportQuery, mapRows, DIMS } from "../lib/report";
-
+import { campaignReportQuery, dimensionReportQuery, timeSeriesReportQuery, mapRows, DIMS } from "../lib/report";
 const ENV = {
   ANALYTICS_SQL: {},
   AE_STATS_CACHE: {},
@@ -29,6 +28,18 @@ describe("report.ts SQL 模板（加权口径）", () => {
       expect(sql).toContain("GROUP BY"); // 出现即可;具体列由 DIM_COL 白名单
     }
     // 未知维度应被类型系统/校验拒绝（路由层 400）
+  });
+
+  it("G7b timeSeriesReportQuery → toStartOfInterval 时间桶（白名单 interval）", () => {
+    const hour = timeSeriesReportQuery("2026-11-01T00:00:00Z", "hour");
+    expect(hour.sql).toContain("toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS bucket");
+    expect(hour.sql).toContain("GROUP BY bucket");
+    expect(hour.sql).toContain("ORDER BY bucket ASC");
+    expect(hour.sql).toContain("COUNT()");
+    expect(hour.sql).toContain("SUM(double1)");
+    expect(hour.sql).not.toContain("accountTag");
+    const day = timeSeriesReportQuery("2026-11-01T00:00:00Z", "day");
+    expect(day.sql).toContain("INTERVAL '1' DAY");
   });
 
   it("mapRows 归一化数值", () => {
@@ -65,6 +76,33 @@ describe("GET /api/report 路由", () => {
   it("/over 未知 dim → 400", async () => {
     const r = await app.request("/api/report/over?dim=nope", {}, ENV);
     expect(r.status).toBe(400);
+  });
+
+  it("/over 非法 bucket → 400（白名单）", async () => {
+    const r = await app.request("/api/report/over?bucket=minute", {}, ENV);
+    expect(r.status).toBe(400);
+    const body: { error: string } = await r.json();
+    expect(body.error).toContain("bucket");
+  });
+
+  it("/over bucket=day → 全局时间序列，缓存键含 bucket", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({
+      data: [
+        { bucket: "2026-11-01 00:00:00", clicks: "7", uniques: "3" },
+        { bucket: "2026-11-02 00:00:00", clicks: "9", uniques: "4" },
+      ],
+    });
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
+    const r = await app.request("/api/report/over?bucket=day", {}, env);
+    expect(r.status).toBe(200);
+    const body: { bucket: string; rows: Array<{ bucket?: string; clicks: number }> } = await r.json();
+    expect(body.bucket).toBe("day");
+    expect(body.rows.map((x) => x.clicks)).toEqual([7, 9]);
+    expect(body.rows[0].bucket).toBe("2026-11-01 00:00:00");
+    expect(mockQuery.mock.calls[0][0].query).toContain("INTERVAL '1' DAY");
+    // 缓存键含 bucket：与维度查询互不污染
+    expect(kv.put.mock.calls[0][0]).toContain(":day:");
   });
 
   it("/over 合法 dim → 200（miss 实时查并回填缓存）", async () => {

@@ -4,7 +4,7 @@
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
 import type { Env } from "../types";
-import { campaignReportQuery, dimensionReportQuery, queryReport, mapRows, type ReportRow, type Dim, DIMS } from "../lib/report";
+import { campaignReportQuery, dimensionReportQuery, timeSeriesReportQuery, queryReport, mapRows, type ReportRow, type Dim, type Bucket, DIMS, BUCKETS } from "../lib/report";
 
 export const report = new Hono<{ Bindings: Env }>();
 
@@ -14,10 +14,10 @@ function sinceFromQuery(q: string | undefined, defH = 24): string {
   return new Date(Date.now() - defH * 3600_000).toISOString();
 }
 
-// M3.5：把一次聚合结果缓存进 ae-stats-cache。键含 dim+since（不同时间窗各自缓存）。
+// M3.5：把一次聚合结果缓存进 ae-stats-cache。键含 dim+bucket+since（不同时间窗/桶各自缓存）。
 // 读密集、容忍陈旧款（90-PLAN §4.1 红线：不缓存点击 302/postback/鉴权——聚合缓存不在其列）。
-function statsCacheKey(dim: string, since: string): string {
-  return `stats:dim:${dim}:${since}`;
+function statsCacheKey(dim: string, since: string, bucket?: string): string {
+  return `stats:dim:${dim}:${bucket ?? "raw"}:${since}`;
 }
 const STATS_TTL = 120; // 秒；报表聚合陈旧容忍 ≤120s
 
@@ -25,9 +25,10 @@ async function cachedDimension(
   kv: KVNamespace,
   dim: string,
   since: string,
-  compute: () => Promise<ReportRow[]>
+  compute: () => Promise<ReportRow[]>,
+  bucket?: string
 ): Promise<ReportRow[]> {
-  const key = statsCacheKey(dim, since);
+  const key = statsCacheKey(dim, since, bucket);
   // 1) 缓存命中 → 直接回（陈旧 ≤ TTL）
   try {
     const hit = await kv.get(key, "json");
@@ -58,9 +59,31 @@ report.get("/", async (c) => {
 });
 
 report.get("/over", async (c) => {
+  const bucketRaw = c.req.query("bucket");
+  const bucket = bucketRaw as Bucket | undefined;
+  if (bucketRaw && !BUCKETS.includes(bucket!)) {
+    return c.json({ ok: false, error: `bad ?bucket=, one of ${BUCKETS.join(",")}` }, 400);
+  }
+  const since = sinceFromQuery(c.req.query("since_iso"));
+
+  // G7b 时间序列模式：?bucket=hour|day，返回全局时间桶序列（dim 不参与分组，可省略）。
+  if (bucket) {
+    try {
+      const rows = await cachedDimension(
+        c.env.AE_STATS_CACHE,
+        "__timeseries__",
+        since,
+        () => queryReport<ReportRow>(c.env.ANALYTICS_SQL, timeSeriesReportQuery(since, bucket)),
+        bucket
+      );
+      return c.json({ ok: true, bucket, since, rows: mapRows(rows) });
+    } catch (e: any) {
+      return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+    }
+  }
+
   const dim = c.req.query("dim") as Dim | undefined;
   if (!dim || !DIMS.includes(dim)) return c.json({ ok: false, error: `need ?dim= one of ${DIMS.join(",")}` }, 400);
-  const since = sinceFromQuery(c.req.query("since_iso"));
   // 报表维度聚合：ae-stats-cache 缓存（命中回陈旧，miss 合并刷新一次）。ANALYTICS_SQL 或 KV 异常→502。
   try {
     const rows = await cachedDimension(c.env.AE_STATS_CACHE, dim, since, () =>

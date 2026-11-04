@@ -73,8 +73,9 @@
 #### GET /api/report?campaign=<campaignId>[&since_iso=]
 单 campaign 按 offer 聚合报表。缺 `campaign` → 400；查询异常 → 502。数值走 AE 采样加权口径（`COUNT()` / `SUM(double1)`）。
 
-#### GET /api/report/over?dim=<offerId|campaignId|flowId|landingId|sourceId|country|device|os|browser>[&since_iso=]
+#### GET /api/report/over?dim=<offerId|campaignId|flowId|landingId|sourceId|country|device|os|browser>[&since_iso=][&bucket=hour|day]
 全局单维度聚合（五维 + 四维扩充，白名单 `DIMS`）。未知维度 → 400；后端异常 → 502。**聚合结果可缓存**（ae-stats-cache，TTL 120s，命中回陈旧）。`since_iso` 缺省近 24h。
+**G7b 时间桶**：带 `bucket=hour|day` 时返回**全局时间序列**（`toStartOfInterval` 分组，`dim` 可省略且不参与分组），行含 `bucket`；未知 bucket → 400。缓存键含 bucket。
 
 #### GET /api/attribution?clickId=<clickId>[&since_iso=]
 单点击归因回查（AE 主路 + D1 `conversion_attribution` 读封装，M4-gate 表未建返回 `null` 不报错）。缺 `clickId` → 400；AE 失败 → 502。只读，无写。
@@ -281,6 +282,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 | GET /api/health | `curl /api/health` | 200 + degraded 兜底 |
 | GET /api/report | `ops/scripts/dev/ae-report.mjs`（已有） | 200 + rows>0 + 加权口径 SQL（`COUNT()`/`SUM(double1)`） |
 | GET /api/report/over | `ops/scripts/dev/ae-dim-report.mjs`（已有） | 5 维全 200 + rows>0；缓存命中/miss 断言见 report.test.ts |
+| GET /api/report/over?bucket= | `ops/scripts/dev/ae-timeseries.mjs`（G7b） | hour/day 各 200 + rows>0 + 行含 bucket |
 | GET /api/attribution | `ops/scripts/dev/ae-match-click.mjs`（已有） | 200 + matched + conversion null/映射 |
 | /api/admin/* CRUD | **新增** `ops/scripts/dev/admin-crud.mjs`（M3） | 每资源 create→read→update→delete 闭环，随 T08 CRUD 冒烟矩阵 |
 | /api/admin/auth | **新增** `ops/scripts/dev/admin-auth.mjs`（M3） | login→Bearer→受保护 GET 200；坏 token→401 |

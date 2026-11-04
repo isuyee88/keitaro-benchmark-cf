@@ -42,10 +42,29 @@ export interface DimensionRow {
   uniques: number;
 }
 
+/** G7b：时间桶。后端用 toStartOfInterval 分组，白名单 hour|day。 */
+export type Bucket = "hour" | "day";
+
+export const BUCKETS: Array<{ key: Bucket; label: string }> = [
+  { key: "hour", label: "按小时" },
+  { key: "day", label: "按天" },
+];
+
+export function isBucket(v: string | null | undefined): v is Bucket {
+  return v === "hour" || v === "day";
+}
+
+export interface TimeSeriesPoint {
+  bucket: string;
+  clicks: number;
+  uniques: number;
+}
+
 interface RawDimensionReport {
   ok: true;
-  dim: Dim;
+  dim?: Dim;
   since: string;
+  bucket?: Bucket | null;
   rows: Array<Record<string, unknown>>;
 }
 
@@ -58,6 +77,23 @@ export async function fetchDimensionReport(dim: Dim, sinceIso: string): Promise<
     clicks: Number(r.clicks) || 0,
     uniques: Number(r.uniques) || 0,
   }));
+}
+
+/**
+ * G7b 时间序列：/api/report/over?bucket=hour|day 返回全局时间桶聚合（后端 toStartOfInterval）。
+ * 只做字段归一，不在前端重算加权口径。
+ */
+export async function fetchTimeSeriesReport(bucket: Bucket, sinceIso: string): Promise<TimeSeriesPoint[]> {
+  const qs = new URLSearchParams({ bucket, since_iso: sinceIso });
+  const data = await apiFetch<RawDimensionReport>(`/api/report/over?${qs.toString()}`);
+  return (data.rows ?? [])
+    .filter((r) => r.bucket != null)
+    .map((r) => ({
+      bucket: String(r.bucket),
+      clicks: Number(r.clicks) || 0,
+      uniques: Number(r.uniques) || 0,
+    }))
+    .sort((a, b) => a.bucket.localeCompare(b.bucket));
 }
 
 export const RANGES = [

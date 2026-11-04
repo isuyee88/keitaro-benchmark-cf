@@ -18,9 +18,23 @@ const FIXTURES: Record<string, Array<Record<string, unknown>>> = {
   ],
 };
 
+const TIME_SERIES = [
+  { bucket: "2026-11-01 00:00:00", clicks: 60, uniques: 40 },
+  { bucket: "2026-11-02 00:00:00", clicks: 100, uniques: 70 },
+];
+
 async function mockReport(page: Page) {
   await page.route("**/api/report/over**", async (route) => {
     const url = new URL(route.request().url());
+    const bucket = url.searchParams.get("bucket");
+    if (bucket) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, bucket, since: url.searchParams.get("since_iso") ?? "", rows: TIME_SERIES }),
+      });
+      return;
+    }
     const dim = url.searchParams.get("dim") ?? "campaignId";
     await route.fulfill({
       status: 200,
@@ -74,14 +88,15 @@ test("Create report keeps state in URL and refetches on dimension switch", async
   expect(errors).toEqual([]);
 });
 
-test("Trends renders dimension chart", async ({ page }) => {
+test("Trends renders time series from bucket API", async ({ page }) => {
   const errors = collectErrors(page);
   await mockReport(page);
 
   await page.goto("/reports/trends");
   await expect(page.getByRole("heading", { name: "Trends", exact: true })).toBeVisible();
-  await expect(page.getByTestId("dimension-chart").getByRole("application")).toBeVisible();
-  await expect(page.getByText("时间序列（按天/小时）需后端新增 bucket 参数")).toBeVisible();
+  await expect(page.getByTestId("time-series-chart").getByRole("application")).toBeVisible();
+  await expect(page.getByLabel("时间桶")).toHaveValue("day"); // 7d 默认按天
+  await expect(page.getByText("时间序列（2 个桶）")).toBeVisible();
 
   expect(errors).toEqual([]);
 });

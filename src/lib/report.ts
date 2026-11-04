@@ -24,6 +24,7 @@ export interface ReportRow {
   browser: string | null;
   clicks: number; // 加权点击数（SUM _sample_interval）
   uniques: number; // 加权唯一访客（SUM _sample_interval * double1）
+  bucket?: string; // G7b：时间桶起点（仅 bucket 查询返回）
 }
 
 export interface ReportQuery {
@@ -64,6 +65,26 @@ LIMIT 200`;
   return { sql, params: { since: sinceISO } };
 }
 
+export type Bucket = "hour" | "day";
+export const BUCKETS: Bucket[] = ["hour", "day"];
+const BUCKET_INTERVAL: Record<Bucket, string> = { hour: "HOUR", day: "DAY" };
+
+// G7b 全局时间序列：按时间桶聚合 clicks/uniques（不按维度拆分，避免高基数行被 LIMIT 截断）。
+// toStartOfInterval 为 Analytics SQL API 官方时间桶函数；interval 只来自白名单映射。
+export function timeSeriesReportQuery(sinceISO: string, bucket: Bucket): ReportQuery {
+  const sql = `
+SELECT
+  toStartOfInterval(timestamp, INTERVAL '1' ${BUCKET_INTERVAL[bucket]}) AS bucket,
+  COUNT()               AS clicks,
+  SUM(double1)          AS uniques
+FROM events.analyticsEngine."keitaro_click_events"
+WHERE timestamp >= $since
+GROUP BY bucket
+ORDER BY bucket ASC
+LIMIT 1000`;
+  return { sql, params: { since: sinceISO } };
+}
+
 export type Dim = "campaignId" | "offerId" | "flowId" | "landingId" | "sourceId" | "country" | "device" | "os" | "browser";
 export const DIMS: Dim[] = ["campaignId", "offerId", "flowId", "landingId", "sourceId", "country", "device", "os", "browser"];
 // 维度 → AE blob 列白名单（禁拼接用户输入；只允许已知映射）
@@ -99,5 +120,6 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     browser: r.browser ?? null,
     clicks: +r.clicks || 0,
     uniques: +r.uniques || 0,
+    ...(r.bucket == null ? {} : { bucket: String(r.bucket) }),
   }));
 }
