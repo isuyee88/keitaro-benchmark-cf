@@ -33,7 +33,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     Notes: ["notes"],
   },
   flows: {
-    Main: ["name", "is_default", "offer_id", "landing_id", "campaign_id"],
+    Main: ["name", "is_default", "state", "offer_id", "landing_id", "campaign_id"],
   },
   landings: {
     "": ["name", "campaign_id", "type", "html"],

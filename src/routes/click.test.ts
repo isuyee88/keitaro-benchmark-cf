@@ -39,12 +39,16 @@ interface EnvHandles {
 function makeEnv(
   over: Record<string, unknown> = {},
   offerJson: string | null | undefined = undefined,
-  campaignJson: string | null = null
+  campaignJson: string | null = null,
+  flowsJson: string | null = null,
+  extraKv: Record<string, string> = {}
 ): EnvHandles {
   writeDataPoint = vi.fn();
   kvGet = vi.fn(async (key: string) => {
+    if (key in extraKv) return extraKv[key];
     if (key.startsWith("offer:")) return offerJson === undefined ? undefined : offerJson;
     if (key.startsWith("campaign:")) return campaignJson;
+    if (key.startsWith("flows:")) return flowsJson;
     return null;
   });
   uniqueStub = { isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }) };
@@ -87,9 +91,9 @@ describe("GET /c/:token 点击热路径", () => {
     expect(outboundToken).toBeTruthy();
     // 点击 302 是实时路径：任何层都不得缓存
     expect(res.headers.get("cache-control")).toBe("no-store");
-    // KV 只读两次即可 302：offer 配置 + campaign 点击配置
-    expect(kvGet).toHaveBeenCalledTimes(2);
-    expect(kvGet.mock.calls.map(([k]) => k)).toEqual(["offer:offer-1", "campaign:camp-1"]);
+    // KV 读四次：offer + campaign + flows + landing（token 带 landingId 时检查 LP 缓存）
+    expect(kvGet).toHaveBeenCalledTimes(4);
+    expect(kvGet.mock.calls.map(([k]) => k)).toEqual(["offer:offer-1", "campaign:camp-1", "flows:camp-1", "landing:landing-1"]);
 
     // AE datapoint 槽位契约断言（§2）
     expect(writeDataPoint).toHaveBeenCalledTimes(1);
@@ -217,5 +221,82 @@ describe("GET /c/:token 点击热路径", () => {
       expect(res.status).toBe(302);
       expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("");
     }
+  });
+
+  it("inactive campaign → 404，不写 AE 不跳转（F3）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const campaignJson = JSON.stringify({ campaignId: "camp-1", state: "inactive", defaultSourceId: "" });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("location")).toBeNull();
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("paused offer → 404，不跳转（F3）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const paused = JSON.stringify({ offerId: "offer-1", url: "https://offer.example/landing", status: "paused" });
+    const { env, writeDataPoint } = makeEnv({}, paused);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(404);
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  const FLOW_JSON = JSON.stringify([
+    { flowId: "flow-1", campaignId: "camp-1", offerId: "offer-1", landingId: "landing-1", isDefault: false, state: "active" },
+  ]);
+
+  it("flow 绑定 landing 且 KV 有 HTML → 200 HTML（F3 LP 路由）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, FLOW_JSON, {
+      "landing:landing-1": "<html><body>LP</body></html>",
+    });
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toContain("LP");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.blobs[1]).toBe("offer-1");
+    expect(dp.blobs[2]).toBe("flow-1");
+    expect(dp.blobs[3]).toBe("landing-1");
+  });
+
+  it("flow 绑定 landing 但 KV 无 HTML → 回退 offer 302（F3）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env } = makeEnv({}, OFFER_JSON, null, FLOW_JSON);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get("location")!).origin).toBe("https://offer.example");
+  });
+
+  it("inactive flow 不参与决策 → 回退 token offer，AE 不记该 flow（F3）", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const inactive = JSON.stringify([
+      { flowId: "flow-1", campaignId: "camp-1", offerId: "offer-9", landingId: "landing-1", isDefault: false, state: "inactive" },
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, inactive);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get("location")!).origin).toBe("https://offer.example");
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.blobs[1]).toBe("offer-1");
+    expect(dp.blobs[2]).toBe("");
+    expect(dp.blobs[3]).toBe("");
+  });
+
+  it("token 未绑定 flow → 用 campaign 默认 flow 的 offer（F3）", async () => {
+    const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+    const flows = JSON.stringify([
+      { flowId: "f-default", campaignId: "camp-1", offerId: "offer-2", landingId: null, isDefault: true, state: "active" },
+    ]);
+    const offer2 = JSON.stringify({ offerId: "offer-2", url: "https://offer.example/two", status: "active" });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-2": offer2 });
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/two");
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.blobs[1]).toBe("offer-2");
+    expect(dp.blobs[2]).toBe("f-default");
   });
 });

@@ -65,9 +65,9 @@ describe("7 对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("0009 升级到 1.7.0（campaign 默认 source）", () => {
+  it("0010 升级到 1.8.0（flow 状态）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.7.0");
+    expect(row.value).toBe("1.8.0");
   });
 
   it("conversions 具备 currency/cost/is_unique 列", () => {
@@ -78,5 +78,10 @@ describe("schema_version", () => {
   it("campaigns 具备 default_source_id 列", () => {
     const cols = (db.raw.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string }>).map((c) => c.name);
     expect(cols).toContain("default_source_id");
+  });
+
+  it("flows 具备 state 列", () => {
+    const cols = (db.raw.prepare("PRAGMA table_info(flows)").all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toContain("state");
   });
 });

@@ -10,6 +10,7 @@ export interface OfferConfig {
   url: string;
   alias?: string;
   campaignId?: string;
+  status?: string; // active | paused | archived；旧缓存缺省视为 active
 }
 
 export function offerConfigKey(offerId: string): string {
@@ -28,6 +29,7 @@ export async function syncOfferConfig(
     offerId: row.id,
     url: row.url,
   };
+  if (typeof row.status === "string") value.status = row.status;
   await kv.put(key, JSON.stringify(value), { expirationTtl: CACHE_TTL.offerConfigKv });
 }
 

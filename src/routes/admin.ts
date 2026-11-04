@@ -17,6 +17,8 @@ import {
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
 import { removeCampaignConfig, syncCampaignConfig } from "../lib/campaign-config";
+import { removeCampaignFlows, syncCampaignFlows } from "../lib/flow-config";
+import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
@@ -46,7 +48,7 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
   );
 }
 
-/** offers/campaigns 写穿 KV：失败只影响缓存新鲜度，不回滚已提交的 D1 写。 */
+/** 对象写穿 KV：失败只影响缓存新鲜度，不回滚已提交的 D1 写。 */
 async function syncOfferCache(
   c: Context<{ Bindings: Env }>,
   name: EntityName,
@@ -56,8 +58,10 @@ async function syncOfferCache(
   try {
     if (name === "offers") await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+    else if (name === "flows") await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null);
+    else if (name === "landings") await syncLandingConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
-    /* KV 故障：1h TTL 或下次保存重试 */
+    /* KV 故障：TTL 或下次保存重试 */
   }
 }
 
@@ -123,6 +127,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (!parsed.success) return validationError(c, parsed.error.issues);
 
     const id = c.req.param("id");
+    // flow 改挂 campaign 时，旧 campaign 的快照也要重建（否则旧列表残留该 flow）。
+    let prevFlowCampaign: string | null = null;
+    if (name === "flows") {
+      const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?").bind(id).first<{ campaign_id: string | null }>();
+      prevFlowCampaign = prev?.campaign_id ?? null;
+    }
     const q = updateEntity(def, id, parsed.data);
     let changes = 0;
     try {
@@ -141,11 +151,24 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .bind(...g.params)
       .first();
     await syncOfferCache(c, name, row as Record<string, unknown> | null);
+    if (name === "flows" && prevFlowCampaign && prevFlowCampaign !== (row as Record<string, unknown> | null)?.campaign_id) {
+      try {
+        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, prevFlowCampaign);
+      } catch {
+        /* KV 故障：TTL 或下次保存重试 */
+      }
+    }
     return c.json({ ok: true, row });
   });
 
   r.delete("/:id", async (c) => {
     const id = c.req.param("id");
+    // flow 删除前先取 campaign_id，删除后才能重建快照。
+    let flowCampaign: string | null = null;
+    if (name === "flows") {
+      const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?").bind(id).first<{ campaign_id: string | null }>();
+      flowCampaign = prev?.campaign_id ?? null;
+    }
     const q = deleteEntity(def, id);
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
@@ -162,6 +185,19 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     } else if (name === "campaigns") {
       try {
         await removeCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+        await removeCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, id);
+      } catch {
+        /* KV 故障：TTL 到期后自然失效 */
+      }
+    } else if (name === "flows") {
+      try {
+        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, flowCampaign);
+      } catch {
+        /* KV 故障：TTL 到期后自然失效 */
+      }
+    } else if (name === "landings") {
+      try {
+        await removeLandingConfig(c.env.DOMAIN_CONFIG_CACHE, id);
       } catch {
         /* KV 故障：TTL 到期后自然失效 */
       }

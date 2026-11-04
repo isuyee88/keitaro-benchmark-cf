@@ -38,6 +38,7 @@ export const flowSchema = z.object({
   offer_id: idRef,
   landing_id: idRef,
   is_default: bool01,
+  state: z.enum(["active", "inactive"]).default("active"), // F3：inactive 不参与点击决策
 });
 
 export const landingSchema = z.object({
@@ -87,7 +88,7 @@ export const ENTITIES = {
     schema: campaignSchema,
     fields: ["name", "default_offer_id", "default_source_id", "state", "notes"],
   },
-  flows: { table: "flows", schema: flowSchema, fields: ["campaign_id", "name", "offer_id", "landing_id", "is_default"] },
+  flows: { table: "flows", schema: flowSchema, fields: ["campaign_id", "name", "offer_id", "landing_id", "is_default", "state"] },
   landings: { table: "landings", schema: landingSchema, fields: ["campaign_id", "name", "html", "type"] },
   sources: { table: "sources", schema: sourceSchema, fields: ["name", "type", "api_config"] },
   networks: { table: "networks", schema: networkSchema, fields: ["name", "status", "notes"] },

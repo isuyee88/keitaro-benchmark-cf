@@ -7,6 +7,8 @@ import { buildOfferRedirectUrl } from "../lib/click-url";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
+import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
+import { landingConfigKey } from "../lib/landing-config";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
@@ -16,6 +18,7 @@ interface OfferRecord {
   alias: string;
   url: string;
   campaignId: string;
+  status?: string; // active | paused | archived；旧缓存缺省视为 active
 }
 
 // KV 缓存键：全量 offer 配置（alias→{url, offerId, campaignId}）。M2 由 seed 脚本预置。
@@ -33,7 +36,7 @@ async function loadOffer(env: Env, offerId: string): Promise<OfferRecord | null>
   }
 }
 
-/** Campaign 点击配置（默认 source）。未配置/缓存缺失均返回 null，点击照常放行。 */
+/** Campaign 点击配置（状态/默认 source）。未配置/缓存缺失均返回 null，点击照常放行。 */
 async function loadCampaignConfig(env: Env, campaignId: string): Promise<CampaignConfig | null> {
   if (!campaignId) return null;
   const raw = await env.DOMAIN_CONFIG_CACHE.get(campaignConfigKey(campaignId));
@@ -43,6 +46,25 @@ async function loadCampaignConfig(env: Env, campaignId: string): Promise<Campaig
   } catch {
     return null;
   }
+}
+
+/** Campaign 下的 flow 快照（F3）。缺失/损坏视为无 flow 配置，回退 token 绑定 offer。 */
+async function loadCampaignFlows(env: Env, campaignId: string): Promise<FlowConfig[]> {
+  if (!campaignId) return [];
+  const raw = await env.DOMAIN_CONFIG_CACHE.get(campaignFlowsKey(campaignId));
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as FlowConfig[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 落地页 HTML（F3）：未预置返回 null，点击回退 offer 302。 */
+async function loadLandingHtml(env: Env, landingId: string): Promise<string | null> {
+  if (!landingId) return null;
+  return await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId));
 }
 
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
@@ -62,15 +84,41 @@ click.get("/:token", async (c) => {
     return c.json({ ok: false, status: 422 }, 422);
   }
 
-  // 2) 解析 offer（KV 缓存配置）与 campaign 默认 source（并行，均只读一次）。
-  //    alias 无映射/查不到 → 404/422 明确失败（防空跳）；campaign 配置缺失不影响放行。
-  const [offer, campaignCfg] = await Promise.all([
+  // 2) 并行读取 campaign 配置、flow 快照与 token 绑定的 offer（各 1 次 KV get）。
+  //    campaign 配置缺失视为历史数据（fail-open）；配置存在且非 active → 404，不跳转。
+  const [tokenOffer, campaignCfg, flows] = await Promise.all([
     loadOffer(env, payload.offerId),
     loadCampaignConfig(env, payload.campaignId),
+    loadCampaignFlows(env, payload.campaignId),
   ]);
+  // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
+  if (campaignCfg?.state && campaignCfg.state !== "active") {
+    return c.json({ ok: false, status: 404 }, 404);
+  }
+
+  // 2.1 Flow 决策：token 绑定 flow 优先；未绑定取 campaign 默认 flow；inactive 不参与。
+  const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+  const selectedFlow =
+    boundFlow?.state === "active" ? boundFlow : boundFlow ? undefined : flows.find((f) => f.isDefault && f.state === "active");
+
+  // 2.2 Offer 决策：flow 绑定 offer 优先，否则用 token 绑定 offer（签发时已含 campaign 默认 offer）。
+  const offerId = selectedFlow?.offerId || payload.offerId;
+  const offer = offerId === payload.offerId ? tokenOffer : await loadOffer(env, offerId);
   if (!offer || !offer.url) {
     return c.json({ ok: false, status: 404 }, 404);
   }
+  // paused/archived offer 不跳转；旧 KV 缓存无 status 字段时按 active 处理（向后兼容）。
+  if (offer.status && offer.status !== "active") {
+    return c.json({ ok: false, status: 404 }, 404);
+  }
+  // 记录「实际决策」而不是 token 名义值：绑定 flow 被停用时 resolved 为空，
+  // 避免 AE/归因把未参与的 flow 记成已使用；flow 快照整体缺失（历史数据）时保留 token 值。
+  const resolvedFlowId = selectedFlow?.flowId ?? (boundFlow ? "" : payload.flowId);
+  const resolvedLandingId = selectedFlow
+    ? (selectedFlow.landingId ?? "")
+    : boundFlow
+      ? ""
+      : payload.landingId;
 
   // 3) 去重判定（DO，campaignId 分片；单写者串行化并发双击）
   const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "0.0.0.0";
@@ -83,7 +131,10 @@ click.get("/:token", async (c) => {
   //    clickId 必须每击新建：入站 token 的 clickId 只是签发占位，复用会让明细/归因串号。
   const clickId = crypto.randomUUID();
   const ts = new Date().toISOString();
-  const clickToken = await ct3.sign({ ...payload, clickId, issuedAt: ts }, env.CLICK_TOKEN_SECRET);
+  const clickToken = await ct3.sign(
+    { ...payload, clickId, offerId, flowId: resolvedFlowId, landingId: resolvedLandingId, issuedAt: ts },
+    env.CLICK_TOKEN_SECRET
+  );
   const dims = extractDimensions(
     ua,
     (c.req.raw as Request & { cf?: { country?: string } }).cf?.country,
@@ -93,9 +144,9 @@ click.get("/:token", async (c) => {
   const row: ClickAnalyticsRow = {
     campaignId: payload.campaignId,
     clickId,
-    offerId: payload.offerId,
-    flowId: payload.flowId,
-    landingId: payload.landingId,
+    offerId: offerId,
+    flowId: resolvedFlowId,
+    landingId: resolvedLandingId,
     // F2 优先级：查询参数 > token 绑定 > campaign 默认 source > 空串。
     // 非法值策略：控制字符剥离、trim、截断 128；不做存在性校验（热路径不读 D1），
     // 未知 ID 原样入 AE b5，由报表/对账暴露，而不是静默丢弃。
@@ -118,6 +169,16 @@ click.get("/:token", async (c) => {
   // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
   const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
   c.header("Set-Cookie", cookieVal);
+
+  // 5.1 LP 路由（F3）：flow 绑定 landing 且 KV 有预渲染 HTML → 200 HTML；
+  //     缺失时回退下面的 offer 302（不让点击落空）。
+  const landingHtml = await loadLandingHtml(env, resolvedLandingId);
+  if (landingHtml) {
+    const workerMs = performance.now() - t0;
+    c.header("Cache-Control", "no-store");
+    c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
+    return c.html(landingHtml, 200);
+  }
 
   // 6) 302 到目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
   //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。

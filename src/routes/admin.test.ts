@@ -132,13 +132,42 @@ describe("offers CRUD 闭环", () => {
     );
 
     await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "C", default_source_id: null });
-    expect(KV.__store.has(`campaign:${row.id}`)).toBe(false);
+    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, defaultSourceId: "" });
 
     await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "C", default_source_id: "tt-ads" });
     expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, defaultSourceId: "tt-ads" });
 
     await call("DELETE", `/api/admin/campaigns/${row.id}`);
     expect(KV.__store.has(`campaign:${row.id}`)).toBe(false);
+  });
+
+  it("flows 按 campaign 重建快照；删除后移除（F3）", async () => {
+    const f = await call("POST", "/api/admin/flows", { name: "F1", campaign_id: "camp-x", offer_id: "o1", state: "active" });
+    expect(f.status).toBe(201);
+    const flow = ((await f.json()) as any).row;
+    expect(flow.state).toBe("active");
+    const snapshot = JSON.parse(KV.__store.get("flows:camp-x"));
+    expect(snapshot).toHaveLength(1);
+    expect(snapshot[0]).toMatchObject({ flowId: flow.id, campaignId: "camp-x", offerId: "o1", isDefault: false, state: "active" });
+
+    await call("PUT", `/api/admin/flows/${flow.id}`, { name: "F1", campaign_id: "camp-x", offer_id: "o2", state: "inactive" });
+    expect(JSON.parse(KV.__store.get("flows:camp-x"))[0]).toMatchObject({ offerId: "o2", state: "inactive" });
+
+    await call("DELETE", `/api/admin/flows/${flow.id}`);
+    expect(KV.__store.has("flows:camp-x")).toBe(false);
+  });
+
+  it("landings HTML 写穿 KV；清空后删除键（F3）", async () => {
+    const l = await call("POST", "/api/admin/landings", { name: "L1", html: "<html>LP</html>" });
+    const landing = ((await l.json()) as any).row;
+    expect(KV.__store.get(`landing:${landing.id}`)).toBe("<html>LP</html>");
+
+    await call("PUT", `/api/admin/landings/${landing.id}`, { name: "L1", html: "" });
+    expect(KV.__store.has(`landing:${landing.id}`)).toBe(false);
+
+    await call("PUT", `/api/admin/landings/${landing.id}`, { name: "L1", html: "<html>LP2</html>" });
+    await call("DELETE", `/api/admin/landings/${landing.id}`);
+    expect(KV.__store.has(`landing:${landing.id}`)).toBe(false);
   });
 });
 

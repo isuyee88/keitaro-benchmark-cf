@@ -1,10 +1,12 @@
-// campaign-config.ts —— Campaign 级点击配置的 KV 写穿（F2 默认 source）。
+// campaign-config.ts —— Campaign 级点击配置的 KV 写穿（F2 默认 source / F3 状态门禁）。
 // D1 是唯一真源；DOMAIN_CONFIG_CACHE 只是点击热路径的 L3 读缓存。
-// 仅当 default_source_id 非空时写键：无默认源的 campaign 不占 KV（点击侧 miss 即视为空）。
+// 每次 campaign CRUD 都写键（含 state），点击侧据此拒绝 inactive campaign；
+// 键缺失视为历史数据（fail-open，不阻断点击），避免未回填的存量 campaign 全部 404。
 import { CACHE_TTL } from "./cache";
 
 export interface CampaignConfig {
   campaignId: string;
+  state: string; // active | inactive
   defaultSourceId: string;
 }
 
@@ -22,14 +24,14 @@ export async function syncCampaignConfig(
   row: Record<string, unknown>
 ): Promise<void> {
   if (!kv || typeof row.id !== "string") return;
-  const key = campaignConfigKey(row.id);
-  const defaultSourceId = normalizeSourceId(row.default_source_id);
-  if (!defaultSourceId) {
-    await kv.delete(key);
-    return;
-  }
-  const value: CampaignConfig = { campaignId: row.id, defaultSourceId };
-  await kv.put(key, JSON.stringify(value), { expirationTtl: CACHE_TTL.campaignConfigKv });
+  const value: CampaignConfig = {
+    campaignId: row.id,
+    state: typeof row.state === "string" ? row.state : "active",
+    defaultSourceId: normalizeSourceId(row.default_source_id),
+  };
+  await kv.put(campaignConfigKey(row.id), JSON.stringify(value), {
+    expirationTtl: CACHE_TTL.campaignConfigKv,
+  });
 }
 
 export async function removeCampaignConfig(kv: KVNamespace | undefined, campaignId: string): Promise<void> {

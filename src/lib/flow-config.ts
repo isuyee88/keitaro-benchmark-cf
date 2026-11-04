@@ -1,0 +1,46 @@
+// flow-config.ts —— Campaign 下全部 Flow 的 KV 快照（F3 点击决策）。
+// D1 是唯一真源；点击热路径一次读 `flows:<campaignId>` 拿到该 campaign 的 flow 列表，
+// 避免逐 flow 读 KV。flow CRUD 后按 campaign 重建整份快照（admin 低频写）。
+import { CACHE_TTL } from "./cache";
+
+export interface FlowConfig {
+  flowId: string;
+  campaignId: string | null;
+  offerId: string | null;
+  landingId: string | null;
+  isDefault: boolean;
+  state: string; // active | inactive
+}
+
+export function campaignFlowsKey(campaignId: string): string {
+  return `flows:${campaignId}`;
+}
+
+export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
+  return {
+    flowId: String(row.id ?? ""),
+    campaignId: (row.campaign_id as string | null) ?? null,
+    offerId: (row.offer_id as string | null) ?? null,
+    landingId: (row.landing_id as string | null) ?? null,
+    isDefault: Number(row.is_default) === 1,
+    state: String(row.state ?? "active"),
+  };
+}
+
+/** 按 campaign 重建 flow 快照；campaign 为空或列表为空时删除键。 */
+export async function syncCampaignFlows(kv: KVNamespace | undefined, db: D1Database | undefined, campaignId: string | null | undefined): Promise<void> {
+  if (!kv || !db || !campaignId) return;
+  const res = await db.prepare("SELECT * FROM flows WHERE campaign_id = ? ORDER BY created_at ASC, id ASC").bind(campaignId).all();
+  const flows = (res.results ?? []).map((r) => toFlowConfig(r as Record<string, unknown>));
+  const key = campaignFlowsKey(campaignId);
+  if (flows.length === 0) {
+    await kv.delete(key);
+    return;
+  }
+  await kv.put(key, JSON.stringify(flows), { expirationTtl: CACHE_TTL.campaignConfigKv });
+}
+
+export async function removeCampaignFlows(kv: KVNamespace | undefined, campaignId: string | null | undefined): Promise<void> {
+  if (!kv || !campaignId) return;
+  await kv.delete(campaignFlowsKey(campaignId));
+}

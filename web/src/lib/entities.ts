@@ -92,6 +92,16 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "offer_id", label: "Offer ID", type: "text" },
       { key: "landing_id", label: "Landing ID", type: "text" },
       { key: "is_default", label: "Default flow", type: "checkbox", defaultValue: 0 },
+      {
+        key: "state",
+        label: "Status",
+        type: "select",
+        options: [
+          { value: "active", label: "active" },
+          { value: "inactive", label: "inactive" },
+        ],
+        defaultValue: "active",
+      },
     ],
   },
   landings: {
