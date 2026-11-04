@@ -1,0 +1,118 @@
+// clicks.test.ts —— G6 点击明细：SQL 白名单/游标分页 + 路由契约。
+import { describe, it, expect, vi } from "vitest";
+
+import { app } from "../app";
+import { clickDetailQuery, mapClickRows } from "../lib/clicks";
+
+describe("clickDetailQuery", () => {
+  it("默认只带时间下界，white-list 列 + DESC + limit+1", () => {
+    const { sql, params } = clickDetailQuery({ sinceISO: "2026-11-01T00:00:00Z", limit: 50 });
+    expect(params).toEqual({ since: "2026-11-01T00:00:00Z" });
+    expect(sql).toContain("blob1      AS clickId");
+    expect(sql).toContain("index1     AS campaignId");
+    expect(sql).toContain("blob6      AS country");
+    expect(sql).toContain("ORDER BY timestamp DESC, blob1 DESC");
+    expect(sql).toContain("LIMIT 51"); // 多取 1 行判断 hasMore
+    expect(sql).not.toContain("$campaign");
+    expect(sql).not.toContain("accountTag"); // binding 自带 scope
+  });
+
+  it("游标 + 过滤条件走命名参数（不拼接用户输入）", () => {
+    const { sql, params } = clickDetailQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      beforeISO: "2026-11-02T00:00:00Z",
+      beforeId: "click-9",
+      campaignId: "camp-1",
+      offerId: "offer-1",
+      country: "US",
+      limit: 10,
+    });
+    expect(params).toEqual({
+      since: "2026-11-01T00:00:00Z",
+      before: "2026-11-02T00:00:00Z",
+      beforeId: "click-9",
+      campaign: "camp-1",
+      offer: "offer-1",
+      country: "US",
+    });
+    expect(sql).toContain("timestamp < $before OR (timestamp = $before AND blob1 < $beforeId)");
+    expect(sql).toContain("index1 = $campaign");
+    expect(sql).toContain("blob2 = $offer");
+    expect(sql).toContain("blob6 = $country");
+    expect(sql).toContain("LIMIT 11");
+  });
+
+  it("同秒并列：只给 before 时退化为 timestamp < before（旧游标兼容）", () => {
+    const { sql, params } = clickDetailQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      beforeISO: "2026-11-02T00:00:00Z",
+      limit: 5,
+    });
+    expect(params.beforeId).toBeUndefined();
+    expect(sql).toContain("timestamp < $before");
+    expect(sql).not.toContain("$beforeId");
+  });
+
+  it("mapClickRows 归一布尔/空值", () => {
+    const [row] = mapClickRows([
+      { ts: "t", clickId: "c", campaignId: "camp", offerId: "o", isBot: "1", isUnique: "1", country: null },
+    ]);
+    expect(row.isBot).toBe(true);
+    expect(row.isUnique).toBe(true);
+    expect(row.country).toBeNull();
+  });
+});
+
+describe("GET /api/admin/clicks", () => {
+  it("limit=2 且 AE 返回 3 行 → 只回 2 行并给 next_before", async () => {
+    const query = vi.fn().mockResolvedValue({
+      data: [
+        { ts: "2026-11-03T10:00:00Z", clickId: "c3", campaignId: "camp", offerId: "o", isBot: "1", isUnique: "1" },
+        { ts: "2026-11-03T09:00:00Z", clickId: "c2", campaignId: "camp", offerId: "o", isBot: "0", isUnique: "0" },
+        { ts: "2026-11-03T08:00:00Z", clickId: "c1", campaignId: "camp", offerId: "o", isBot: "0", isUnique: "1" },
+      ],
+    });
+    const r = await app.request("/api/admin/clicks?limit=2", {}, { ANALYTICS_SQL: { query } });
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body.rows).toHaveLength(2);
+    expect(body.rows[0].clickId).toBe("c3");
+    expect(body.rows[0].isBot).toBe(true);
+    expect(body.next_before).toBe("2026-11-03T09:00:00Z");
+    expect(body.next_before_id).toBe("c2");
+    expect(query.mock.calls[0][0].query).toContain("LIMIT 3");
+  });
+
+  it("恰好不足一页 → next_before=null", async () => {
+    const query = vi.fn().mockResolvedValue({
+      data: [{ ts: "2026-11-03T10:00:00Z", clickId: "c1", campaignId: "camp", offerId: "o", isBot: "0", isUnique: "1" }],
+    });
+    const r = await app.request("/api/admin/clicks?limit=50", {}, { ANALYTICS_SQL: { query } });
+    const body: any = await r.json();
+    expect(body.next_before).toBeNull();
+  });
+
+  it("before_id 透传到 SQL 命名参数", async () => {
+    const query = vi.fn().mockResolvedValue({ data: [] });
+    const r = await app.request(
+      "/api/admin/clicks?before=2026-11-03T09:00:00Z&before_id=c2",
+      {},
+      { ANALYTICS_SQL: { query } }
+    );
+    expect(r.status).toBe(200);
+    expect(query.mock.calls[0][0].params).toEqual({ since: expect.any(String), before: "2026-11-03T09:00:00Z", beforeId: "c2" });
+  });
+
+  it("非法 limit / before → 400", async () => {
+    const env = { ANALYTICS_SQL: { query: vi.fn() } };
+    expect((await app.request("/api/admin/clicks?limit=0", {}, env)).status).toBe(400);
+    expect((await app.request("/api/admin/clicks?limit=999", {}, env)).status).toBe(400);
+    expect((await app.request("/api/admin/clicks?before=nope", {}, env)).status).toBe(400);
+  });
+
+  it("AE 查询失败 → 502", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("ae down"));
+    const r = await app.request("/api/admin/clicks", {}, { ANALYTICS_SQL: { query } });
+    expect(r.status).toBe(502);
+  });
+});

@@ -2,6 +2,7 @@ import { createBrowserRouter } from "react-router";
 
 import AppShell from "./components/AppShell";
 import Dashboard from "./pages/Dashboard";
+import ClickLog from "./pages/ClickLog";
 import CreateReport from "./pages/CreateReport";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
@@ -20,7 +21,7 @@ export const router = createBrowserRouter([
       { index: true, element: <Dashboard /> },
       { path: "reports/trends", element: <Trends /> },
       { path: "reports/create", element: <CreateReport /> },
-      { path: "reports/clicks", element: page("Click log", "FE3 接入 /api/admin/clicks 明细。") },
+      { path: "reports/clicks", element: <ClickLog /> },
       { path: "campaigns", element: page("Campaigns", "FE4 CRUD（与 JWT 同批）。") },
       { path: "campaigns/:id", element: page("Campaign 编辑器", "FE4 列表 → 编辑器。") },
       { path: "flows/:id", element: page("Flow 编辑器", "FE4 归属 campaign 的流量拆分。") },

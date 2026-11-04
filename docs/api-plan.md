@@ -85,6 +85,14 @@
 点击 + 转化/收入汇总（只读）。点击侧 AE 加权 `COUNT()`/`SUM(double1)`；转化侧 D1 `conversions`（仅 `status='approved'` 计入 conversions/revenue/payout，`rejected` 单列）。返回 `{clicks, uniques, conversions, rejected, revenue, payout, conversionRate}`；`conversionRate = conversions/clicks`（clicks=0 时为 0）。任一后端失败 → 502。`since_iso` 缺省近 24h。
 
 
+#### GET /api/admin/clicks?since_iso=&limit=&before=&before_id=&campaign_id=&offer_id=&country=
+点击明细（只读，AE 明细查询；G6，2026-11-04 实现）。白名单 13 列：`ts/clickId/campaignId/offerId/flowId/landingId/sourceId/country/device/os/browser/isBot/isUnique`，不含 IP/PII。
+- `limit` 1..200（默认 50），越界/非整数 → 400；`before` 需可解析为时间（否则 400）；过滤值长度 >128 → 400。
+- 复合游标 `(before, before_id)`：`timestamp < $before OR (timestamp = $before AND blob1 < $beforeId)`，`ORDER BY timestamp DESC, blob1 DESC`；响应给 `next_before`/`next_before_id`，为空即末页。同秒并列不会漏行；只传 `before` 时退化为旧游标（兼容）。
+- ⚠️ **临时公开只读**：按用户「鉴权相关任务留在最后」约定，JWT 在 FE4 同批挂载；落地前该端点无鉴权、无限流，属已记录的接受风险，FE4 必须补 JWT + rate-limit 并回归本端点。
+- 失败：AE 异常 → 502。
+
+
 ### 1.3 管理侧 CRUD 预留端点（M3，⬜ 未实现）
 
 > 规划来源：90-PLAN §2.2「entity 层+D1 migrations → CRUD API → KV 缓存 → report-builder 双路由 → SPA 面板 → permission」；M3 交付物列举对象 = campaigns / flows / offers / landings / sources / networks / domains。
@@ -289,6 +297,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 | GET /api/report/over | `ops/scripts/dev/ae-dim-report.mjs`（已有） | 5 维全 200 + rows>0；缓存命中/miss 断言见 report.test.ts |
 | GET /api/report/over?bucket= | `ops/scripts/dev/ae-timeseries.mjs`（G7b） | hour/day 各 200 + rows>0 + 行含 bucket |
 | GET /api/stats/summary | `ops/scripts/dev/stats-summary.mjs`（G7） | 200 + 7 个数值字段齐全 |
+| GET /api/admin/clicks | `ops/scripts/dev/click-detail.mjs`（G6） | 200 + 白名单字段齐全；次页游标 clickId 不重叠；limit 越界 → 400 |
 | GET /api/attribution | `ops/scripts/dev/ae-match-click.mjs`（已有） | 200 + matched + conversion null/映射 |
 | /api/admin/* CRUD | **新增** `ops/scripts/dev/admin-crud.mjs`（M3） | 每资源 create→read→update→delete 闭环，随 T08 CRUD 冒烟矩阵 |
 | /api/admin/auth | **新增** `ops/scripts/dev/admin-auth.mjs`（M3） | login→Bearer→受保护 GET 200；坏 token→401 |

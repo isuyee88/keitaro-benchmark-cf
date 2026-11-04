@@ -1,6 +1,6 @@
 # 前端架构方案与实施任务清单（keitaro-benchmark-cf）
 
-> 状态：**FE0–FE2 已完成；FE5 部分完成（包体门禁 + axe）（2026-11-04）**，FE3 待启动（需后端 G6）。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
+> 状态：**FE0–FE3 已完成；FE5 部分完成（包体门禁 + axe）（2026-11-04）**，FE4（CRUD + JWT）待启动（鉴权最后）。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
 > 结论先行：**React 19 + TypeScript + Vite（`@cloudflare/vite-plugin`）+ Tailwind v4**，单 Worker 同源托管；先做只读报表面（Dashboard/Trends/Create report/Click log），**写侧 CRUD 与鉴权一起放最后**（遵守用户「鉴权相关任务留在最后」）。
 
 ---
@@ -146,7 +146,7 @@ track/
 | G3 | 对象表 `0002_objects.sql` | 未建 | CRUD 无表可写 | 后端（db-plan §3.2–3.6） |
 | G4 | `networks` / `domains` 表 | db-plan 只列 5 对象表 | 两个 CRUD 页面无后端 | 后端（补 db-plan） |
 | G5 | `/api/admin/*` CRUD | 规划未实现 | 7 个实体页无接口 | 后端（与鉴权同批） |
-| G6 | `/api/admin/clicks` 明细查询 | 无 | Click log 无数据源 | 后端（AE 明细 + 分页 + 时间下界） |
+| G6 | `/api/admin/clicks` 明细查询 | ✅ 2026-11-04 已实现（复合游标 + 白名单；临时公开只读） | Click log 已接入 | 已闭环（FE4 补 JWT） |
 | G7 | `/api/stats/summary` | ✅ 2026-11-04 已实现（AE 点击 + D1 转化/收入） | Dashboard 转化/收入 KPI 已接入 | 已闭环 |
 | G7b | `/api/report/over?bucket=hour\|day` | ✅ 2026-11-04 已实现（线上 SQL 实测） | Trends 原无时间序列 | 已闭环 |
 | G8 | `/api/admin/auth/login` + JWT | 用户拍板延后 | 管理页不可用 | 后端（最后） |
@@ -254,9 +254,16 @@ npm run test:e2e  → 33 passed（Dashboard 断言 kpi-conversions=5、kpi-reven
 ```
 **口径**：收入只计 `status='approved'`；`rejected` 单列不计收入。转化/收入来自 D1（点击只进 AE，职责不变）。
 
-### FE3 · Click log 明细（P1，需 G6）
+### FE3 · Click log 明细（P1，需 G6）— ✅ 完成 2026-11-04
 **任务**：后端 `/api/admin/clicks`（AE 明细、时间下界、分页、字段白名单）；前端明细网格 + 列显隐/排序/过滤 + 导出 CSV（前端生成）。
 **验收**：`click-log.spec.ts`：分页前后不重不漏、过滤生效、列开关持久化（localStorage）、导出列与表头一致。
+**交付**：
+- 后端 `src/lib/clicks.ts` + `src/routes/clicks.ts`：13 列白名单（无 IP/PII）、`limit` 1..200、过滤命名参数；复合游标 `(before, before_id)` → `timestamp < $before OR (timestamp = $before AND blob1 < $beforeId)`，`ORDER BY timestamp DESC, blob1 DESC`，同秒并列不漏行。
+- 前端 `web/src/pages/ClickLog.tsx` + `web/src/lib/clicks.ts`：`useInfiniteQuery` 游标翻页、按 clickId 去重、Campaign/Offer/国家过滤、13 列显隐（`clicklog.columns.v1`）、表头排序、CSV 导出（列 = 当前可见列）。
+- E2E `e2e/click-log.spec.ts` 5 例：分页（含同秒边界）不重不漏、过滤透传、列开关跨 reload 持久化、CSV 表头一致、排序不丢行。
+- 冒烟脚本 `ops/scripts/dev/click-detail.mjs`（首/次页不重叠 + 非法 limit 400）。
+**实测**：`npm run typecheck` exit 0；`npm test` 8 files / 55 tests passed；`npm run build` exit 0；`check:bundle` PASS（entry gzip 115.84 kB / 120 kB）；`npm run test:e2e` 40 passed。
+**已知风险**：`/api/admin/clicks` 当前为公开只读（「鉴权最后」约定），FE4 必须同批加 JWT + rate-limit 并回归本端点。
 
 ### FE4 · CRUD 面板 + 鉴权同批（P2，需 G3/G4/G5/G8）
 **任务**：7 个实体列表/编辑器；zod schema；保存失效缓存；JWT 登录、路由守卫、401 跳转；后端 CRUD + `0002_objects.sql` + networks/domains 表。
@@ -325,13 +332,7 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 
 ## 11. 下一步
 
-**FE3 · Click log 明细（P1）** —— 先决是后端 G6：
-- 后端：`/api/admin/clicks`（AE 明细查询、时间下界、游标/分页、字段白名单、上限保护）。
-- 前端：明细网格（列显隐/排序/过滤，localStorage 持久化）、CSV 导出、`e2e/click-log.spec.ts`。
-- 若 G6 未就绪，则转 M4 后端项（Queues 后处理 / rollup / 成本同步，均需迁移或外部凭据，先出计划确认）。
-- 验证：`npm run typecheck` + `npm test` + `npm run build` + `npm run test:e2e` 全绿。
+**FE3 · Click log 明细（P1）** —— ✅ 已完成 2026-11-04（见 §7）。后端 G6 与前端明细网格、CSV、E2E 一并交付。
 
-**可并行（后端）**：G6 `/api/admin/clicks`——FE3 的数据源（G7b/G7 已完成）。
-
-**FE4 保持鉴权最后**：JWT + 7 实体 CRUD + `0002_objects.sql` 同批交付（T08 闭环）。
-FE0–FE2 已完成（见 §7）；首屏 JS gzip 116.35 kB，图表为懒加载 chunk（113.91 kB），预算余量 3.65 kB —— FE3 新增表格/明细组件时需复查，优先懒加载而非抬阈值。
+**下一步 · FE4（鉴权最后）**：JWT + 7 实体 CRUD + `0002_objects.sql` 同批交付（T08 闭环），并给 `/api/admin/clicks` 加 JWT + rate-limit。
+FE3 后 entry gzip 115.84 kB（预算 120 kB）；明细页未引入新图表依赖，无需再拆 chunk。
