@@ -1,0 +1,237 @@
+// conversions.test.ts —— M4.1 转化明细：真实 SQLite 写→读、复合游标、过滤、鉴权。
+import { describe, it, expect, beforeAll } from "vitest";
+
+import { app } from "../app";
+import { conversionLogQuery, mapConversionRows } from "../lib/conversion-log";
+import { insertConversion, writeConversion } from "../lib/conversions";
+import { signJwt } from "../lib/jwt";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
+
+const SECRET = "test-admin-secret-0123456789abcdef";
+let AUTH: { headers: { authorization: string } };
+
+beforeAll(async () => {
+  const { token } = await signJwt("admin", SECRET);
+  AUTH = { headers: { authorization: `Bearer ${token}` } };
+});
+
+function env(db: unknown) {
+  return { ADMIN_JWT_SECRET: SECRET, DB: db } as any;
+}
+
+async function seed() {
+  const db = await createTestD1();
+  // a/b 同毫秒：验证 (created_at, id) 复合游标不重不漏。
+  await writeConversion(db, {
+    conversionId: "conv-a",
+    clickId: "click-a",
+    campaignId: "camp-1",
+    offerId: "offer-a",
+    flowId: "flow-1",
+    landingId: "landing-1",
+    revenue: 10,
+    payout: 4,
+    status: "sale",
+  });
+  await insertConversion(db, {
+    conversionId: "conv-b",
+    clickId: "click-b",
+    campaignId: "camp-1",
+    offerId: "offer-b",
+    revenue: 0,
+    status: "rejected",
+  });
+  await insertConversion(db, {
+    conversionId: "conv-c",
+    clickId: "click-c",
+    campaignId: "camp-2",
+    offerId: "offer-a",
+    revenue: 5,
+    status: "sale",
+  });
+  await db.prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?").bind("2026-11-03T10:00:00.000Z", "conv-a").run();
+  await db.prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?").bind("2026-11-03T10:00:00.000Z", "conv-b").run();
+  await db.prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?").bind("2026-11-03T09:00:00.000Z", "conv-c").run();
+  return db;
+}
+
+function url(qs: string) {
+  return `/api/admin/conversions?since_iso=2026-11-01T00:00:00Z&${qs}`;
+}
+
+describe("conversionLogQuery", () => {
+  it("默认时间下界 + DESC 排序 + limit+1，无过滤不拼额外条件", () => {
+    const { sql, params } = conversionLogQuery({ sinceISO: "2026-11-01T00:00:00Z", limit: 50 });
+    expect(sql).toContain("c.created_at >= ?");
+    expect(sql).toContain("ORDER BY c.created_at DESC, c.id DESC");
+    expect(sql).toContain("LIMIT ?");
+    expect(params).toEqual(["2026-11-01T00:00:00Z", 51]);
+    expect(sql).not.toContain("c.campaign_id = ?");
+  });
+
+  it("复合游标 + 过滤全部参数化", () => {
+    const { sql, params } = conversionLogQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      beforeISO: "2026-11-03T10:00:00.000Z",
+      beforeId: 7,
+      campaignId: "camp-1",
+      offerId: "offer-a",
+      status: "approved",
+      conversionId: "conv-a",
+      limit: 10,
+    });
+    expect(sql).toContain("(c.created_at < ? OR (c.created_at = ? AND c.id < ?))");
+    expect(sql).toContain("c.status = ?");
+    expect(params).toEqual([
+      "2026-11-01T00:00:00Z",
+      "camp-1",
+      "offer-a",
+      "approved",
+      "conv-a",
+      "2026-11-03T10:00:00.000Z",
+      "2026-11-03T10:00:00.000Z",
+      7,
+      11,
+    ]);
+  });
+
+  it("mapConversionRows 归一数值/布尔/null", () => {
+    const [row] = mapConversionRows([
+      {
+        id: "3",
+        conversionId: "c",
+        clickId: "k",
+        campaignId: null,
+        offerId: "o",
+        status: "approved",
+        revenue: "12.5",
+        attributed: "1",
+      },
+    ]);
+    expect(row).toMatchObject({ id: 3, campaignId: null, revenue: 12.5, attributed: true });
+  });
+});
+
+describe("writeConversion", () => {
+  const rec = {
+    conversionId: "conv-retry",
+    clickId: "click-retry",
+    campaignId: "camp-1",
+    offerId: "offer-a",
+    flowId: "flow-1",
+    revenue: 9,
+    payout: 3,
+    status: "sale",
+  };
+
+  it("归因写失败后，重复回传可重建归因（conversions 不重复计数）", async () => {
+    const db = await createTestD1();
+    // 首次：归因语句抛错，转化本身已落库。
+    const flaky = {
+      prepare(sql: string) {
+        if (!sql.includes("conversion_attribution")) return db.prepare(sql);
+        return { bind: () => ({ run: async () => { throw new Error("attribution down"); } }) };
+      },
+    } as any;
+    const first = await writeConversion(flaky, rec);
+    expect(first).toEqual({ inserted: true, changes: 1, attribution: "failed" });
+    expect(await db.prepare("SELECT click_id FROM conversion_attribution WHERE click_id = ?").bind(rec.clickId).first()).toBeNull();
+
+    // 重复回传：conversions 幂等命中，归因补写成功。
+    const second = await writeConversion(db, rec);
+    expect(second).toEqual({ inserted: false, changes: 0, attribution: "updated" });
+    expect(await db.prepare("SELECT campaign_id, offer_id FROM conversion_attribution WHERE click_id = ?").bind(rec.clickId).first()).toEqual({
+      campaign_id: "camp-1",
+      offer_id: "offer-a",
+    });
+  });
+
+  it("重复回传不覆盖首写的 campaign/offer（与 conversions DO NOTHING 一致）", async () => {
+    const db = await createTestD1();
+    await writeConversion(db, rec);
+    await writeConversion(db, { ...rec, campaignId: "camp-2", offerId: "offer-b", flowId: undefined });
+
+    expect(await db.prepare("SELECT campaign_id, offer_id FROM conversions WHERE conversion_id = ?").bind(rec.conversionId).first()).toEqual({
+      campaign_id: "camp-1",
+      offer_id: "offer-a",
+    });
+    // 归因维度同样保留首写；flow 缺失时不抹掉已有值。
+    expect(await db.prepare("SELECT campaign_id, offer_id, flow_id FROM conversion_attribution WHERE click_id = ?").bind(rec.clickId).first()).toEqual({
+      campaign_id: "camp-1",
+      offer_id: "offer-a",
+      flow_id: "flow-1",
+    });
+  });
+});
+
+describe("GET /api/admin/conversions", () => {
+  it("需要 JWT：无 token → 401", async () => {
+    const db = await seed();
+    const r = await app.request(url("limit=10"), {}, env(db));
+    expect(r.status).toBe(401);
+  });
+
+  it("同毫秒复合游标：第一页 2 行，第二页接上且不重不漏", async () => {
+    const db = await seed();
+    const p1 = await app.request(url("limit=2"), AUTH, env(db));
+    expect(p1.status).toBe(200);
+    expect(p1.headers.get("cache-control")).toBe("no-store");
+    const b1: any = await p1.json();
+    expect(b1.rows.map((r: any) => r.conversionId)).toEqual(["conv-b", "conv-a"]);
+    expect(b1.rows[0].attributed).toBe(false); // conv-b 走 insertConversion，无归因
+    expect(b1.rows[1].attributed).toBe(true); // conv-a 走 writeConversion，有归因
+    expect(b1.next_before).toBe("2026-11-03T10:00:00.000Z");
+    expect(b1.next_before_id).toBe(b1.rows[1].id);
+
+    const p2 = await app.request(
+      url(`limit=2&before=${encodeURIComponent(b1.next_before)}&before_id=${b1.next_before_id}`),
+      AUTH,
+      env(db)
+    );
+    const b2: any = await p2.json();
+    expect(b2.rows.map((r: any) => r.conversionId)).toEqual(["conv-c"]);
+    expect(b2.next_before).toBeNull();
+    expect(b2.next_before_id).toBeNull();
+  });
+
+  it("过滤：campaign / offer / status / conversion_id", async () => {
+    const db = await seed();
+    for (const [qs, expected] of [
+      ["campaign_id=camp-1", ["conv-b", "conv-a"]],
+      ["offer_id=offer-a", ["conv-a", "conv-c"]],
+      ["status=rejected", ["conv-b"]],
+      ["conversion_id=conv-c", ["conv-c"]],
+    ] as const) {
+      const r = await app.request(url(`limit=50&${qs}`), AUTH, env(db));
+      expect(r.status).toBe(200);
+      const body: any = await r.json();
+      expect(body.rows.map((x: any) => x.conversionId)).toEqual(expected);
+    }
+  });
+
+  it("非法参数 → 400", async () => {
+    const db = await seed();
+    for (const qs of [
+      "limit=0",
+      "limit=201",
+      "before=nope",
+      "before_id=0",
+      "before_id=abc",
+      "status=pending",
+      `conversion_id=${"x".repeat(129)}`,
+    ]) {
+      const r = await app.request(url(qs), AUTH, env(db));
+      expect(r.status, qs).toBe(400);
+    }
+    const r = await app.request("/api/admin/conversions?since_iso=nope", AUTH, env(db));
+    expect(r.status).toBe(400);
+  });
+
+  it("D1 失败 → 502", async () => {
+    const db = {
+      prepare: () => ({ bind: () => ({ all: async () => { throw new Error("d1 down"); } }) }),
+    };
+    const r = await app.request(url("limit=10"), AUTH, env(db));
+    expect(r.status).toBe(502);
+  });
+});

@@ -1,8 +1,7 @@
 // routes/clicks.ts —— G6 点击明细 HTTP 端点（只读）。
 // GET /api/admin/clicks?since_iso=&limit=&before=&before_id=&campaign_id=&offer_id=&country=
 // 分页游标 = (before, before_id)：同一秒多行时用 before_id 兜底，保证不重不漏。
-// 注：路径沿用 /api/admin 前缀；JWT 鉴权按「鉴权最后」约定在 FE4 同批挂载，当前为公开只读。
-// 这是 api-plan 明确记录的临时风险：鉴权落地后立即加 JWT + rate-limit。
+// 注：路径沿用 /api/admin 前缀；FE4 起由 app 层 /api/admin/* 的 requireAdmin 统一守卫。
 import { Hono } from "hono";
 
 import type { Env } from "../types";

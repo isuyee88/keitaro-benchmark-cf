@@ -276,7 +276,7 @@ npm run test:e2e  → 33 passed（Dashboard 断言 kpi-conversions=5、kpi-reven
 **实测**：`npm test` 13 files / 89 tests passed；`npm run typecheck` exit 0；`npm run build` exit 0；`check:bundle` PASS（entry gzip 117.70 kB / 120 kB；EntityList 0.98 kB、EntityEditor 2.19 kB 懒加载）；`npm run test:e2e` 47 passed（含 auth 4 + crud 2）。
 **已知项**：
 - E2E 的 CRUD 闭环用 stateful mock 覆盖 offers 一个实体（前端表单引擎 7 实体共用同一套代码）；**7 实体的真 SQL 闭环由 `admin.test.ts` 对真实 SQLite 全量覆盖**，远程真库由 `admin-crud.mjs` 冒烟。
-- `/api/admin/auth/me` 未实现（单管理员模型，token 过期由 401 兜底）。
+- `/api/admin/auth/me` 已于 **M4.1** 补齐（设置页会话自检：服务端验签返回 sub/iat/exp）。
 - 生产密钥（`ADMIN_USERNAME/PASSWORD/JWT_SECRET`）须 `wrangler secret put`，JWT secret ≥32 字节；本地 `.dev.vars` 值不入库。
 
 ### FE5 · 硬化与全量回归（P2）— 🟡 部分完成 2026-11-04
@@ -308,6 +308,14 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 - SSR：不迁移，交付触发门与 5-PR 路径（见 `docs/perf-ssr-plan.md` §5）。
 **验收**：`npm run check:bundle` PASS；`src/lib/indexes.test.ts` 11/11；缓存头见 `docs/perf-ssr-plan.md` §7 P7–P9。
 
+### M4.1 · 转化明细 + 设置页（数据面读侧）— ✅ 完成 2026-11-04
+**交付**
+- `/reports/conversions`：`web/src/pages/ConversionLog.tsx` + `web/src/lib/conversions.ts`；12 列（可显隐并持久化到 `conversionlog.columns.v1`）、时间范围、campaign/offer/status/conversionId 筛选、`useInfiniteQuery` 复合游标加载更多、CSV（RFC 4180 + 公式注入防护，复用 `web/src/lib/csv.ts`）。
+- `/settings`：`web/src/pages/Settings.tsx` + `web/src/lib/session.ts`；展示健康/环境/schema/会话 sub·exp，并明确标注「边缘缓存/SSR 未启用」。
+- 路由：`/reports/conversions` 与 `/settings` 均为路由级 lazy；导航「报表」组加入 Conversion log。
+**实测**：`npm run typecheck` exit 0；`npm test` 16 files / 124 tests；`npm run build` exit 0；`check:bundle` PASS（entry gzip **113.44 kB** / 120 kB，门禁口径）；`npm run test:e2e` **52 passed**（含 conversion-log 3 例、a11y 8 页）。
+**已知项**：E2E fixture 必须逐字段匹配 API 行契约；首轮缺 `payout` 导致整页错误边界，已修正 fixture（不是产品代码问题）。
+
 ---
 
 ## 8. 验收与度量
@@ -319,8 +327,8 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 | F02 | 报表口径 | `reports.spec.ts` + 后端现有 `ae-report.mjs` | UI 值 vs API 值 | 完全一致（格式化误差除外） |
 | F03 | 控制台质量 | Playwright `page.on('console')` | 收集 error/warning | **error=0**；warning 逐条处置 |
 | F04 | 构建健康 | `npm run build` / `npx tsc --noEmit` / `npm test` | 退出码 | 全 0 |
-| F05 | 首屏包体 | `npm run check:bundle`（`ops/scripts/dev/check-bundle.mjs`） | entry `index-*.js` gzip | **≤120 kB gzip**（FE0 92.25 → FE1 113.52 → FE2 116.35 → FE3 115.84 → FE4 117.70 → PERF1 113.50 kB） |
-| F06 | 可访问性 | `npx playwright test e2e/a11y.spec.ts`（axe） | 扫描关键页 | **无 critical**（6 页实测 0） |
+| F05 | 首屏包体 | `npm run check:bundle`（`ops/scripts/dev/check-bundle.mjs`） | entry `index-*.js` gzip | **≤120 kB gzip**（FE0 92.25 → FE1 113.52 → FE2 116.35 → FE3 115.84 → FE4 117.70 → PERF1 113.50 → M4.1 113.44 kB） |
+| F06 | 可访问性 | `npx playwright test e2e/a11y.spec.ts`（axe） | 扫描关键页 | **无 critical**（8 页实测 0） |
 
 > KPI 字典只引用本表与 `benchmark-targets.md`（若后续建立）；不另造指标。
 

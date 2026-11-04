@@ -10,6 +10,7 @@ import { report } from "./routes/report";
 import { attribution } from "./routes/attribution";
 import { stats } from "./routes/stats";
 import { clicks } from "./routes/clicks";
+import { conversions } from "./routes/conversions";
 import { auth } from "./routes/auth";
 import { entityRoutes } from "./routes/admin";
 import { requireAdmin } from "./lib/auth";
@@ -46,6 +47,7 @@ app.route("/api/stats", stats);
 app.use("/api/admin/*", requireAdmin);
 app.route("/api/admin/auth", auth);
 app.route("/api/admin/clicks", clicks);
+app.route("/api/admin/conversions", conversions);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 // 兜底 404（落在 assets 之外的非静态路径）——@generated 之外的普通文案。

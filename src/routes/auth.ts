@@ -4,8 +4,8 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { safeEqual } from "../lib/auth";
-import { signJwt } from "../lib/jwt";
+import { bearerToken, safeEqual } from "../lib/auth";
+import { signJwt, verifyJwt } from "../lib/jwt";
 
 export const auth = new Hono<{ Bindings: Env }>();
 
@@ -49,4 +49,21 @@ auth.post("/login", async (c) => {
 
   const { token, expiresIn } = await signJwt(env.ADMIN_USERNAME, env.ADMIN_JWT_SECRET);
   return c.json({ ok: true, token, token_type: "Bearer", expires_in: expiresIn });
+});
+
+// 会话自检：前端设置页用它确认服务端仍认可当前 token（而不只是本地有字符串）。
+// 守卫已先验一次；这里再验一次是为了拿到 claims 返回给前端（无网络往返，成本可忽略）。
+auth.get("/me", async (c) => {
+  const token = bearerToken(c.req.header("authorization"));
+  if (!token) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
+
+  const secret = c.env.ADMIN_JWT_SECRET;
+  if (!secret || secret.length < 32) {
+    return c.json({ ok: false, status: 500, error: "ADMIN_JWT_SECRET missing or too short" }, 500);
+  }
+
+  const claims = await verifyJwt(token, secret);
+  if (!claims) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
+
+  return c.json({ ok: true, sub: claims.sub, iat: claims.iat, exp: claims.exp });
 });

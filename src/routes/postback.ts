@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
-import { insertConversion, type ConversionRecord } from "../lib/conversions";
+import { writeConversion, type ConversionRecord } from "../lib/conversions";
 
 const ct3 = createCt3();
 
@@ -59,7 +59,8 @@ postback.post("/", async (c) => {
     return c.json({ ok: false, status: 422 }, 422);
   }
 
-  // 4) 幂等真写：conversions 表，conversion_id 唯一，ON CONFLICT DO NOTHING。
+  // 4) 幂等真写：conversions 表（conversion_id 唯一，ON CONFLICT DO NOTHING）
+  //    + conversion_attribution upsert（click_id 主键，派生读模型）。
   //    冗余快照优先用 postback body 显式字段，缺失回落 ct3 token 的引用位（无需回查 AE）。
   const rec: ConversionRecord = {
     conversionId: body.conversionId,
@@ -74,7 +75,7 @@ postback.post("/", async (c) => {
     status: body.status,
   };
   try {
-    const { inserted, changes } = await insertConversion(env.DB, rec);
+    const { inserted, changes, attribution } = await writeConversion(env.DB, rec);
     return c.json({
       ok: true,
       status: 200,
@@ -84,6 +85,7 @@ postback.post("/", async (c) => {
         campaignId: rec.campaignId,
         inserted,
         changes, // 1=新落库；0=幂等命中
+        attribution, // updated=归因已写；skipped=缺 campaign/offer；failed=派生写失败（不回滚转化）
       },
     });
   } catch (e: any) {

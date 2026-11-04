@@ -4,10 +4,7 @@ import AppShell from "./components/AppShell";
 import RequireAuth from "./components/RequireAuth";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
-import Placeholder from "./pages/Placeholder";
 import { ENTITY_CONFIGS, type EntityName } from "./lib/entities";
-
-const page = (title: string, note: string) => <Placeholder title={title} note={note} />;
 
 // 路由级 lazy 的首次水合兜底：避免 React Router 在入口 chunk 加载期间报
 // "No HydrateFallback element provided" 警告（PERF1 E2E 控制台零 warning 门禁）。
@@ -45,6 +42,23 @@ const clickLogRoute = {
   path: "reports/clicks",
   lazy: async () => {
     const { default: Component } = await import("./pages/ClickLog");
+    return { Component };
+  },
+};
+
+// M4.1：转化明细（D1 conversions），与 Click log 并列。
+const conversionLogRoute = {
+  path: "reports/conversions",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/ConversionLog");
+    return { Component };
+  },
+};
+
+const settingsRoute = {
+  path: "settings",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/Settings");
     return { Component };
   },
 };
@@ -96,8 +110,9 @@ export const router = createBrowserRouter([
       trendsRoute,
       createReportRoute,
       clickLogRoute,
+      conversionLogRoute,
       ...entityRoutes,
-      { path: "settings", element: page("Settings", "FE5 最小设置。") },
+      settingsRoute,
       { path: "*", element: <NotFound /> },
     ],
   },

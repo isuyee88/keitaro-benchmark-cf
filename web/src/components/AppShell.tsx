@@ -18,6 +18,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
       { to: "/reports/trends", label: "Trends" },
       { to: "/reports/create", label: "Create report" },
       { to: "/reports/clicks", label: "Click log" },
+      { to: "/reports/conversions", label: "Conversion log" },
     ],
   },
   {

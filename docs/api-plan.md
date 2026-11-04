@@ -279,7 +279,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 
 | # | 待决事项 | 影响 | 状态 |
 |---|---|---|---|
-| 1 | admin login 端点的**具体签发流程/路径**（90-PLAN 只声明 JWT，未细规划） | 阻塞 M3 CRUD 鉴权闭环 | ✅ **已交付（FE4 2026-11-04）**：`POST /api/admin/auth/login` + HS256 + `ADMIN_JWT_SECRET`。原计划的 `/api/admin/auth/me` **未实现**（单管理员、前端只需本地 token 存在性；token 过期由 401 兜底）。如需会话校验再加，不阻塞 |
+| 1 | admin login 端点的**具体签发流程/路径**（90-PLAN 只声明 JWT，未细规划） | 阻塞 M3 CRUD 鉴权闭环 | ✅ **已交付**：`POST /api/admin/auth/login` + HS256 + `ADMIN_JWT_SECRET`（FE4 2026-11-04）；`GET /api/admin/auth/me` 已于 M4.1 补齐（服务端验签返回 `sub/iat/exp`，用于设置页会话自检） |
 | 2 | postback 鉴权：M4 是否升级 **B（每网络独立 key）** | 回传安全 + 租户隔离 | ✅ **已拍板**：维持共享 `POSTBACK_KEY`，不升级 B |
 | 3 | 是否加 **Keitaro postback 兼容别名路径**（让 Keitaro 网络方可直发） | 迁移便利 vs 攻击面扩张 | ⬜ **待决（延 M4）**：现状不加，M4 按需评估 |
 | 4 | AE `b13+` 子槽是否按 `sub_id` 语义扩（M4+ 按需） | 归因字段容量 vs 报表成本 | ✅ **已拍板**：最低 10 槽 `sub_id_1..10` ↔ AE b13–b21 |
@@ -302,6 +302,8 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 | GET /api/report/over?bucket= | `ops/scripts/dev/ae-timeseries.mjs`（G7b） | hour/day 各 200 + rows>0 + 行含 bucket |
 | GET /api/stats/summary | `ops/scripts/dev/stats-summary.mjs`（G7） | 200 + 7 个数值字段齐全 |
 | GET /api/admin/clicks | `ops/scripts/dev/click-detail.mjs`（G6） | 200 + 白名单字段齐全；次页游标 clickId 不重叠；limit 越界 → 400 |
+| GET /api/admin/conversions | `src/routes/conversions.test.ts`（✅ M4.1，真实 SQLite） | 复合游标同毫秒不重不漏；筛选透传；limit 越界/坏 ISO/坏 status → 400；无 token → 401；D1 失败 → 502；`no-store` |
+| GET /api/admin/auth/me | `src/routes/auth.test.ts`（✅ M4.1） | 有效 token → 200 + `sub/iat/exp`；缺失/坏 token → 401；`no-store` |
 | GET /api/attribution | `ops/scripts/dev/ae-match-click.mjs`（已有） | 200 + matched + conversion null/映射 |
 | /api/admin/* CRUD | `ops/scripts/dev/admin-crud.mjs`（✅ FE4 已交付） | 7 资源各自 create→read→list→update→delete→再查 404；失败清理已建行 |
 | /api/admin/auth | `ops/scripts/dev/admin-auth.mjs`（✅ FE4 已交付） | login→Bearer→受保护 GET 200；坏口令/无 token/伪造 token→401 |

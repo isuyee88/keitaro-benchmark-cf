@@ -92,4 +92,15 @@ describe("/api/admin/* guard", () => {
     const e = env({ ANALYTICS_SQL: { query: vi.fn() } });
     expect((await app.request("/api/admin/auth/me", {}, e)).status).toBe(401);
   });
+
+  it("/api/admin/auth/me 有效 token → 返回 sub/iat/exp（服务端验签，不只本地 exp）", async () => {
+    const { token } = await signJwt(USER, SECRET);
+    const r = await app.request("/api/admin/auth/me", { headers: { authorization: `Bearer ${token}` } }, env());
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { ok: boolean; sub: string; iat: number; exp: number };
+    expect(body.ok).toBe(true);
+    expect(body.sub).toBe(USER);
+    expect(body.exp).toBeGreaterThan(body.iat);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+  });
 });

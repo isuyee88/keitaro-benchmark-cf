@@ -132,12 +132,13 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     );
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    const body = (await res.json()) as { ok: boolean; meta: { inserted: boolean; changes: number; conversionId: string; clickId: string } };
+    const body = (await res.json()) as { ok: boolean; meta: { inserted: boolean; changes: number; conversionId: string; clickId: string; attribution: string } };
     expect(body.ok).toBe(true);
     expect(body.meta.inserted).toBe(true);
     expect(body.meta.changes).toBe(1);
     expect(body.meta.conversionId).toBe("conv-1");
     expect(body.meta.clickId).toBe(payload.clickId);
+    expect(body.meta.attribution).toBe("updated");
 
     // 断言 sql 确实落到 conversions 且绑定首列(conversion_id)+次列是 ct3 clickId（非原始 token）
     const calls = (env as any).DB.__calls as unknown as string[][];
@@ -151,6 +152,43 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(status).toBe("approved"); // "sale" → approved（含非 reject 关键字）
     expect(rev).toBe("12.5");
     expect(payout).toBe("8");
+
+    // M4.1：同一次回传 upsert 归因（click_id 主键），不额外回查 AE。
+    const [attrSql, attrClickId, attrCampaign, attrOffer] = calls[1];
+    expect(attrSql).toContain("INSERT INTO conversion_attribution");
+    expect(attrSql).toContain("ON CONFLICT(click_id) DO UPDATE");
+    expect(attrClickId).toBe(payload.clickId);
+    expect(attrCampaign).toBe(payload.campaignId);
+    expect(attrOffer).toBe(payload.offerId);
+  });
+
+  it("归因写失败 → 转化仍成功（200/inserted:true），meta.attribution=failed", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const calls: string[][] = [];
+    const db = {
+      prepare: (sql: string) => {
+        let bound: unknown[] = [];
+        return {
+          bind: (...a: unknown[]) => {
+            bound = a;
+            return {
+              run: async () => {
+                calls.push([sql, ...bound.map((x) => String(x))]);
+                if (sql.includes("conversion_attribution")) throw new Error("attribution down");
+                return { meta: { changes: 1 } };
+              },
+            };
+          },
+        };
+      },
+    };
+    const res = await postBody({ clickId: clickToken, conversionId: "conv-attr-fail" }, envOver({ DB: db }));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { meta: { inserted: boolean; attribution: string } };
+    expect(body.meta.inserted).toBe(true);
+    expect(body.meta.attribution).toBe("failed");
+    expect(calls.some(([sql]) => sql.includes("conversion_attribution"))).toBe(true);
   });
 
   it("idempotent: duplicate conversion_id → changes=0 inserted:false", async () => {

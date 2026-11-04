@@ -5,6 +5,7 @@ export interface HealthResponse {
   version: string;
   ts: string;
   db?: string;
+  environment?: string;
 }
 
 export function fetchHealth(): Promise<HealthResponse> {

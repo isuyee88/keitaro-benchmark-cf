@@ -1,0 +1,103 @@
+// routes/conversions.ts —— M4.1 转化明细（只读）。
+// GET /api/admin/conversions?since_iso=&before=&before_id=&campaign_id=&offer_id=&status=&conversion_id=&limit=
+// 鉴权：/api/admin/* 全局 requireAdmin（src/app.ts），本路由不重复鉴权。
+// 缓存：/api/* 兜底 no-store（转化明细含收入/状态，必须实时）。
+import { Hono } from "hono";
+
+import type { Env } from "../types";
+import {
+  conversionLogQuery,
+  mapConversionRows,
+  type ConversionStatus,
+} from "../lib/conversion-log";
+import { isValidSince, sinceFromQuery } from "../lib/time";
+
+export const conversions = new Hono<{ Bindings: Env }>();
+
+const MAX_LIMIT = 200;
+const DEFAULT_LIMIT = 50;
+const MAX_FILTER_LEN = 128;
+
+function isConversionStatus(v: string | undefined): v is ConversionStatus {
+  return v === "approved" || v === "rejected";
+}
+
+conversions.get("/", async (c) => {
+  const rawSince = c.req.query("since_iso");
+  if (!isValidSince(rawSince)) {
+    return c.json({ ok: false, status: 400, error: "bad ?since_iso=, ISO timestamp required" }, 400);
+  }
+  const since = sinceFromQuery(rawSince, 24 * 7);
+
+  const rawLimit = c.req.query("limit");
+  const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+    return c.json({ ok: false, status: 400, error: `bad ?limit=, 1..${MAX_LIMIT}` }, 400);
+  }
+
+  const before = c.req.query("before");
+  if (before && Number.isNaN(Date.parse(before))) {
+    return c.json({ ok: false, status: 400, error: "bad ?before=, ISO timestamp required" }, 400);
+  }
+
+  const rawBeforeId = c.req.query("before_id");
+  let beforeId: number | undefined;
+  if (rawBeforeId) {
+    beforeId = Number(rawBeforeId);
+    if (!Number.isSafeInteger(beforeId) || beforeId < 1) {
+      return c.json({ ok: false, status: 400, error: "bad ?before_id=, positive integer required" }, 400);
+    }
+  }
+
+  const campaignId = c.req.query("campaign_id") || undefined;
+  const offerId = c.req.query("offer_id") || undefined;
+  const conversionId = c.req.query("conversion_id") || undefined;
+  for (const [name, value] of [
+    ["campaign_id", campaignId],
+    ["offer_id", offerId],
+    ["conversion_id", conversionId],
+  ] as const) {
+    if (value && value.length > MAX_FILTER_LEN) {
+      return c.json({ ok: false, status: 400, error: `${name} too long` }, 400);
+    }
+  }
+
+  const rawStatus = c.req.query("status") || undefined;
+  let status: ConversionStatus | undefined;
+  if (rawStatus) {
+    if (!isConversionStatus(rawStatus)) {
+      return c.json({ ok: false, status: 400, error: "bad ?status=, approved|rejected" }, 400);
+    }
+    status = rawStatus;
+  }
+
+  try {
+    const q = conversionLogQuery({
+      sinceISO: since,
+      beforeISO: before,
+      beforeId,
+      campaignId,
+      offerId,
+      status,
+      conversionId,
+      limit,
+    });
+    const res = await c.env.DB.prepare(q.sql)
+      .bind(...q.params)
+      .all<Record<string, unknown>>();
+    const all = mapConversionRows(res.results ?? []);
+    const hasMore = all.length > limit;
+    const rows = hasMore ? all.slice(0, limit) : all;
+    const tail = rows[rows.length - 1];
+    return c.json({
+      ok: true,
+      since,
+      limit,
+      rows,
+      next_before: hasMore ? tail?.createdAt ?? null : null,
+      next_before_id: hasMore ? tail?.id ?? null : null,
+    });
+  } catch (e: any) {
+    return c.json({ ok: false, status: 502, error: e?.message || "query failed" }, 502);
+  }
+});

@@ -232,7 +232,7 @@ CREATE TABLE IF NOT EXISTS conversion_attribution (
 );
 CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer_id);
 ```
-存取：M4 由转化后处理（Queues）**背填**（◪ real-time attribution 口径）；归因读模型 `src/lib/attribution.ts readConversionAttribution` 已按本表字段（click_id/campaign_id/...）查询（M4-gate：表不存在返 null）。**M3 不建此表**。
+存取：**M4.1 已由 postback 同步背填**（`src/lib/conversions.ts writeConversion`：先幂等写 `conversions`，再 upsert 本表；归因失败只标记 `attribution:"failed"`，不回滚主写，重复回传可重建）。原规划的 Queues 后处理留作削峰/重试优化，契约不变。归因读模型 `src/lib/attribution.ts readConversionAttribution` 已按本表字段（click_id/campaign_id/...）查询（表不存在返 null）。
 
 ### 3.9 建表顺序与迁移
 

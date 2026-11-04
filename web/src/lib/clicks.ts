@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import { csvCell } from "./csv";
 
 // G6 点击明细契约（src/routes/clicks.ts）：复合游标 (before, beforeId) → 同秒并列不漏行。
 export interface ClickRow {
@@ -122,13 +123,6 @@ export function saveVisibleColumns(cols: ClickColumnKey[]): void {
   } catch {
     /* 隐私模式/配额满：不阻断表格 */
   }
-}
-
-function csvCell(v: string | number): string {
-  let s = String(v);
-  // 防 CSV 公式注入：Excel/Sheets 会把 = + - @ 开头的单元格当公式执行。
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
 /** 导出与表头一致的 CSV：列集合由调用方传入（= 当前可见列）。 */

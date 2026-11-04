@@ -6,7 +6,12 @@ import type { Env } from "../types";
 export const health = new Hono<{ Bindings: Env }>();
 
 health.get("/", async (c) => {
-  const base = { status: "ok", version: "0.1.0", ts: new Date().toISOString() } as Record<string, string>;
+  const base = {
+    status: "ok",
+    version: "0.1.0",
+    ts: new Date().toISOString(),
+    environment: c.env.ENVIRONMENT || "unknown",
+  } as Record<string, string>;
 
   try {
     const row = await c.env.DB.prepare("SELECT value FROM app_meta WHERE key = ?")

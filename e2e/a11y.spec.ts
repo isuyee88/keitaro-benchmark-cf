@@ -10,6 +10,7 @@ const PAGES: Array<{ path: string; heading: string }> = [
   { path: "/reports/trends", heading: "Trends" },
   { path: "/reports/create", heading: "Create report" },
   { path: "/reports/clicks", heading: "Click log" },
+  { path: "/reports/conversions", heading: "Conversion log" },
   { path: "/offers", heading: "Offers" },
   { path: "/settings", heading: "Settings" },
   { path: "/login", heading: "管理员登录" },
@@ -36,6 +37,20 @@ for (const p of PAGES) {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true, rows: [], next_before: null }),
+      })
+    );
+    await page.route("**/api/admin/conversions**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }),
+      })
+    );
+    await page.route("**/api/admin/auth/me**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
       })
     );
     await mockEntityApi(page);
