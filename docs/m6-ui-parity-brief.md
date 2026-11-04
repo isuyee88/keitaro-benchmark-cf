@@ -446,7 +446,7 @@
 |---|---|---|---|
 | M6.0 参考冻结 | `reference-baseline.md`、`ui-tokens.md`、截图/DOM/HAR、路由清单 | 参考版本与抓取时间锁定；P0 页面全部有原始证据；§2.3 的无效/缺失截图已补拍 | **已完成 2026-11-04**；六态/存量编辑态列入 M6.5 前置 |
 | M6.0b 业务闭环 | F1–F7 的接口/表/测试/冒烟 | §6.4 全部通过；F1 优先单独修复并回归 | F1/F2 代码+单测已完成；云端冒烟待部署；F3–F7 未开始 |
-| M6.1 全局壳 | 顶栏/侧栏/搜索/账户/路由/设计 token | 壳的 PA-1/2/3 通过；所有 P0 路由可达 | 下一步 |
+| M6.1 全局壳 | 顶栏/侧栏/搜索/账户/路由/设计 token | 壳的 PA-1/2/3 通过；所有 P0 路由可达 | **已完成 2026-11-04**：PA-1/2 通过（E2E 几何断言），PA-3 像素 diff 待 M6.5；Parity Card `docs/parity/cards/m6.1-shell.md` |
 | M6.2 报表线 | Dashboard、Trends、Create report、Clicks/Conversions log | 对应卡片与 PA-1~PA-7 通过 | 未开始 |
 | M6.3 对象线 | Campaigns/Flows/Offers/Landings/Sources/Networks/Domains | 同上；CRUD 与统计闭环 | 未开始 |
 | M6.4 设置/维护/用户 | Settings、Maintenance、Users、Integrations | 同上；危险操作审计 | 未开始 |

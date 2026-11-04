@@ -1,0 +1,57 @@
+// 通用弹层：800px 宽、居中、遮罩 40% 黑；Esc/遮罩关闭；初始焦点落在关闭按钮。
+// M6.1 先给壳层动作（Status/Postback/黑白名单）用，M6.3/M6.4 复用到对象编辑器。
+import { useEffect, useRef, type ReactNode } from "react";
+
+import { Icon } from "./icons";
+
+export default function Modal({
+  title,
+  children,
+  onClose,
+  width = 800,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+  width?: 500 | 800;
+}) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-16">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="w-full rounded-md bg-white shadow-xl"
+        style={{ maxWidth: width }}
+      >
+        <header className="flex items-center justify-between border-b border-[#E0E0E0] px-6 py-4">
+          <h2 className="text-lg font-medium text-[#212121]">{title}</h2>
+          <div className="flex items-center gap-4">
+            <span className="text-sm text-[#1E88E5]">Documentation</span>
+            <button
+              ref={closeRef}
+              type="button"
+              aria-label="关闭"
+              onClick={onClose}
+              className="rounded p-1 text-[#6D7174] hover:bg-[#F5F5F5]"
+            >
+              <Icon name="close" width={20} height={20} />
+            </button>
+          </div>
+        </header>
+        <div className="px-6 py-5">{children}</div>
+      </div>
+    </div>
+  );
+}

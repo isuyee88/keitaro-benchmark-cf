@@ -1,54 +1,159 @@
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
+import { Icon, type IconName } from "./icons";
+import Modal from "./Modal";
 
-interface NavItem {
-  to: string;
+type ActionName = "blacklist" | "postback" | "status" | "import" | "simulate" | "delete";
+
+interface Leaf {
+  kind: "link";
   label: string;
-  end?: boolean;
+  to: string;
+  icon: IconName;
 }
 
-const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
-  { title: "概览", items: [{ to: "/", label: "Dashboard", end: true }] },
+interface Group {
+  kind: "group";
+  label: string;
+  icon: IconName;
+  children: Array<{ label: string; to: string } | { label: string; action: ActionName } | { label: string; disabled: true }>;
+}
+
+type TopLevel = Leaf | Group;
+
+const NAV: TopLevel[] = [
+  { kind: "link", label: "Dashboard", to: "/", icon: "dashboard" },
+  { kind: "link", label: "Campaigns", to: "/campaigns", icon: "campaigns" },
+  { kind: "link", label: "Landing Pages", to: "/landings", icon: "landings" },
+  { kind: "link", label: "Affiliate Networks", to: "/networks", icon: "networks" },
+  { kind: "link", label: "Offers", to: "/offers", icon: "offers" },
+  { kind: "link", label: "Traffic Sources", to: "/sources", icon: "sources" },
   {
-    title: "报表",
-    items: [
-      { to: "/reports/trends", label: "Trends" },
-      { to: "/reports/create", label: "Create report" },
-      { to: "/reports/clicks", label: "Click log" },
-      { to: "/reports/conversions", label: "Conversion log" },
+    kind: "group",
+    label: "Reports",
+    icon: "reports",
+    children: [
+      { label: "Create report", to: "/reports/create" },
+      { label: "Clicks log", to: "/reports/clicks" },
+      { label: "Conversions log", to: "/reports/conversions" },
+      { label: "Exported reports", to: "/reports/exported" },
+      { label: "Black and White Lists", action: "blacklist" },
+    ],
+  },
+  { kind: "link", label: "Trends", to: "/trends", icon: "trends" },
+  { kind: "link", label: "Domains", to: "/domains", icon: "domains" },
+  { kind: "link", label: "Users", to: "/users", icon: "users" },
+  {
+    kind: "group",
+    label: "Settings",
+    icon: "settings",
+    children: [
+      { label: "Main", to: "/settings/main" },
+      { label: "Bot lists", to: "/settings/bots" },
+      { label: "System", to: "/settings/system" },
+      { label: "Privacy", to: "/settings/privacy" },
+      { label: "Branding", disabled: true },
+      { label: "Postback URL", action: "postback" },
+      { label: "Custom metrics", to: "/settings/custom-metrics" },
+      { label: "Conversion types", to: "/settings/conversion-types" },
+      { label: "Geo DBs", to: "/settings/geo-dbs" },
     ],
   },
   {
-    title: "对象",
-    items: [
-      { to: "/campaigns", label: "Campaigns" },
-      { to: "/flows", label: "Flows" },
-      { to: "/offers", label: "Offers" },
-      { to: "/landings", label: "Landings" },
-      { to: "/sources", label: "Sources" },
-      { to: "/networks", label: "Networks" },
-      { to: "/domains", label: "Domains" },
+    kind: "group",
+    label: "Maintenance",
+    icon: "maintenance",
+    children: [
+      { label: "Geo profiles", to: "/maintenance/geo-profiles" },
+      { label: "Status", action: "status" },
+      { label: "Logs", to: "/maintenance/logs" },
+      { label: "Archive", to: "/maintenance/archive" },
+      { label: "Import conversions", action: "import" },
+      { label: "Simulate traffic", action: "simulate" },
+      { label: "Delete statistics", action: "delete" },
     ],
   },
-  { title: "系统", items: [{ to: "/settings", label: "Settings" }] },
+  { kind: "link", label: "Integrations", to: "/integrations", icon: "integrations" },
 ];
+
+const ACTION_META: Record<ActionName, { title: string; description: string }> = {
+  blacklist: {
+    title: "Black and White Lists",
+    description: "按 campaign 维护黑白名单；M6.4 接入筛选配置与保存流程。",
+  },
+  postback: {
+    title: "Postback URL",
+    description: "Postback URL、key 与参数别名在 M6.4 接入，并支持一键复制。",
+  },
+  status: {
+    title: "Status",
+    description: "运行时状态（Workers/D1/AE/KV）在 M6.4 映射为可观测指标；本轮先保留入口。",
+  },
+  import: { title: "Import conversions", description: "导入转化在 M6.4 提供上传、校验与审计。" },
+  simulate: { title: "Simulate traffic", description: "模拟流量在 M6.4 提供参数表单与结果回显。" },
+  delete: { title: "Delete statistics", description: "删除统计属于危险操作，M6.4 接入二次确认与审计。" },
+};
+
+function isGroupActive(group: Group, pathname: string): boolean {
+  return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
+}
+
+function HeaderMenu({
+  label,
+  icon,
+  children,
+}: {
+  label: string;
+  icon: IconName;
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((v) => !v)}
+        className="grid h-10 w-10 place-items-center rounded text-[#E0E0E0] hover:bg-white/10"
+      >
+        <Icon name={icon} width={24} height={24} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[#E0E0E0] bg-white py-1 text-sm text-[#212121] shadow-lg"
+        >
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function HealthBadge() {
   const { data, error, isLoading } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
   const label = error ? "unreachable" : isLoading ? "checking" : (data?.status ?? "unknown");
-  const tone = error
-    ? "bg-red-500"
-    : isLoading
-      ? "bg-amber-500"
-      : data?.status === "ok"
-        ? "bg-emerald-500"
-        : "bg-amber-500";
+  const tone = error ? "bg-red-500" : isLoading ? "bg-amber-500" : data?.status === "ok" ? "bg-emerald-500" : "bg-amber-500";
 
   return (
-    <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+    <span className="inline-flex items-center gap-2 text-xs text-[#6D7174]">
       <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden="true" />
       <span data-testid="health-status">{label}</span>
     </span>
@@ -57,76 +162,278 @@ function HealthBadge() {
 
 export default function AppShell() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window === "undefined" ? true : window.innerWidth >= 768
+  );
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [action, setAction] = useState<ActionName | null>(null);
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) setSearchOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [searchOpen]);
+
+  const searchable = useMemo(
+    () =>
+      NAV.flatMap((node) =>
+        node.kind === "link"
+          ? [{ label: node.label, run: () => navigate(node.to) }]
+          : node.children.map((child) => ({
+              label: child.label,
+              run: () =>
+                "to" in child
+                  ? navigate(child.to)
+                  : "action" in child
+                    ? setAction(child.action)
+                    : undefined,
+            }))
+      ),
+    [navigate]
+  );
+  const results = query.trim()
+    ? searchable.filter((r) => r.label.toLowerCase().includes(query.trim().toLowerCase()))
+    : [];
+
   const logout = () => {
     clearToken();
     navigate("/login", { replace: true });
   };
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-white p-4 md:block dark:border-slate-800 dark:bg-slate-900">
-        <NavLink to="/" className="mb-6 block">
-          <span className="block text-sm font-semibold tracking-tight">keitaro-benchmark-cf</span>
-          <span className="block text-xs text-slate-500 dark:text-slate-400">
-            Cloudflare tracking console
-          </span>
+    <div className="min-h-screen bg-white text-[#212121]">
+      <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[#2C2C2E] text-white">
+        <button
+          type="button"
+          aria-label="切换侧栏"
+          aria-expanded={sidebarOpen}
+          onClick={() => setSidebarOpen((v) => !v)}
+          className="grid h-11 w-11 shrink-0 place-items-center rounded text-[#E0E0E0] hover:bg-white/10"
+        >
+          <Icon name="menu" />
+        </button>
+        <NavLink to="/" className="ml-3 shrink-0 text-[22px] font-semibold tracking-tight text-white">
+          Traffic Console
         </NavLink>
 
-        <nav className="space-y-5" aria-label="主导航">
-          {NAV_GROUPS.map((group) => (
-            <section key={group.title}>
-              <h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                {group.title}
-              </h2>
-              <ul className="space-y-0.5">
-                {group.items.map((item) => (
-                  <li key={item.to}>
-                    <NavLink
-                      to={item.to}
-                      end={item.end}
-                      className={({ isActive }) =>
-                        [
-                          "block rounded-md px-2 py-1.5 text-sm transition-colors",
-                          isActive
-                            ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-                            : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800",
-                        ].join(" ")
-                      }
-                    >
-                      {item.label}
-                    </NavLink>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+        <div ref={searchRef} className="absolute hidden w-[384px] md:block" style={{ left: "calc(50% - 176.5px)" }}>
+          <form
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const first = results[0];
+              if (!first) return;
+              first.run();
+              setSearchOpen(false);
+              setQuery("");
+            }}
+          >
+            <Icon name="search" width={18} height={18} className="pointer-events-none absolute left-2.5 top-2 text-[#9E9E9E]" />
+            <input
+              aria-label="全局搜索"
+              placeholder="Search"
+              value={query}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSearchOpen(true);
+              }}
+              onKeyDown={(e) => e.key === "Escape" && setSearchOpen(false)}
+              className="h-8 w-full rounded-md border-0 bg-[#424242] pl-8 pr-3 text-sm text-white placeholder:text-[#9E9E9E] focus:outline-none focus:ring-1 focus:ring-[#64B5F6]"
+            />
+          </form>
+          {searchOpen && query.trim() && (
+            <div role="listbox" aria-label="搜索结果" className="absolute top-9 w-full rounded-md border border-[#E0E0E0] bg-white py-1 text-sm text-[#212121] shadow-lg">
+              {results.length === 0 && <p className="px-3 py-2 text-[#6D7174]">无匹配项</p>}
+              {results.map((r) => (
+                <button
+                  key={r.label}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    r.run();
+                    setSearchOpen(false);
+                    setQuery("");
+                  }}
+                  className="block w-full px-3 py-2 text-left hover:bg-[#F5F5F5]"
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="ml-auto flex items-center gap-1 pr-4">
+          <HeaderMenu label="帮助" icon="help">
+            {() => (
+              <div className="px-3 py-2">
+                <p className="font-medium">Traffic Console</p>
+                <p className="mt-1 text-xs text-[#6D7174]">M6.1 壳层 · 快捷键与帮助将在 M6.5 接入</p>
+              </div>
+            )}
+          </HeaderMenu>
+          <HeaderMenu label="通知" icon="bell">
+            {() => <p className="px-3 py-2 text-[#6D7174]">暂无通知</p>}
+          </HeaderMenu>
+          <HeaderMenu label="账户" icon="account">
+            {(close) => (
+              <div className="py-1">
+                <div className="px-3 py-2">
+                  <p className="font-medium">admin</p>
+                  <div className="mt-1">
+                    <HealthBadge />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    logout();
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[#F5F5F5]"
+                >
+                  <Icon name="logout" width={18} height={18} />
+                  退出登录
+                </button>
+              </div>
+            )}
+          </HeaderMenu>
+        </div>
+      </header>
+
+      {sidebarOpen && (
+        <button
+          type="button"
+          aria-label="关闭侧栏"
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 top-[44px] z-20 bg-black/30 md:hidden"
+        />
+      )}
+
+      <aside
+        aria-label="主导航"
+        className={[
+          "fixed bottom-0 left-0 top-[44px] z-30 w-[240px] overflow-y-auto border-r border-[#E0E0E0] bg-white px-2 py-4 transition-transform",
+          sidebarOpen ? "translate-x-0" : "-translate-x-full",
+        ].join(" ")}
+      >
+        <nav>
+          <ul>
+            {NAV.map((node) =>
+              node.kind === "link" ? (
+                <li key={node.label}>
+                  <NavLink
+                    to={node.to}
+                    end={node.to === "/"}
+                    className={({ isActive }) =>
+                      [
+                        "flex h-10 items-center gap-2 rounded-md px-3 text-sm",
+                        isActive ? "bg-[#F5F5F5] font-medium text-[#212121]" : "text-[#212121] hover:bg-[#F5F5F5]",
+                      ].join(" ")
+                    }
+                  >
+                    <Icon name={node.icon} width={24} height={24} className="shrink-0" />
+                    <span className="truncate">{node.label}</span>
+                  </NavLink>
+                </li>
+              ) : (
+                <li key={node.label}>
+                  <button
+                    type="button"
+                    aria-expanded={Boolean(expanded[node.label])}
+                    onClick={() => setExpanded((s) => ({ ...s, [node.label]: !s[node.label] }))}
+                    className={[
+                      "flex h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm",
+                      isGroupActive(node, pathname)
+                        ? "bg-[#F5F5F5] font-medium text-[#212121]"
+                        : "text-[#212121] hover:bg-[#F5F5F5]",
+                    ].join(" ")}
+                  >
+                    <Icon name={node.icon} width={24} height={24} className="shrink-0" />
+                    <span className="flex-1 truncate">{node.label}</span>
+                    <Icon
+                      name="chevron"
+                      width={16}
+                      height={16}
+                      className={`shrink-0 text-[#6D7174] transition-transform ${expanded[node.label] ? "rotate-90" : ""}`}
+                    />
+                  </button>
+                  {expanded[node.label] && (
+                    <ul className="py-0.5">
+                      {node.children.map((child) => (
+                        <li key={child.label}>
+                          {"to" in child ? (
+                            <NavLink
+                              to={child.to}
+                              className={({ isActive }) =>
+                                [
+                                  "flex h-10 items-center rounded-md pl-10 pr-2 text-sm",
+                                  isActive
+                                    ? "bg-[#F5F5F5] font-medium text-[#212121]"
+                                    : "text-[#212121] hover:bg-[#F5F5F5]",
+                                ].join(" ")
+                              }
+                            >
+                              {child.label}
+                            </NavLink>
+                          ) : "disabled" in child ? (
+                            <span aria-disabled="true" className="flex h-10 cursor-not-allowed items-center pl-10 pr-2 text-sm text-[#BDBDBD]">
+                              {child.label}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setAction(child.action)}
+                              className="flex h-10 w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[#212121] hover:bg-[#F5F5F5]"
+                            >
+                              {child.label}
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              )
+            )}
+          </ul>
         </nav>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-medium md:hidden">keitaro-benchmark-cf</span>
-            <span className="hidden text-xs text-slate-500 md:inline dark:text-slate-400">
-              M3 · 报表与对象管理
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <HealthBadge />
+      <main
+        className={[
+          "min-h-screen bg-white px-4 pb-8 pt-[60px] transition-[margin]",
+          sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
+        ].join(" ")}
+      >
+        <Outlet />
+      </main>
+
+      {action && (
+        <Modal title={ACTION_META[action].title} onClose={() => setAction(null)}>
+          <p className="text-sm text-[#6D7174]">{ACTION_META[action].description}</p>
+          <div className="mt-6 flex justify-end">
             <button
               type="button"
-              onClick={logout}
-              className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              onClick={() => setAction(null)}
+              className="h-[36.8px] rounded-md bg-[#65C367] px-4 text-sm font-medium text-white hover:brightness-95"
             >
-              退出
+              OK
             </button>
           </div>
-        </header>
-
-        <main className="min-w-0 flex-1 p-6">
-          <Outlet />
-        </main>
-      </div>
+        </Modal>
+      )}
     </div>
   );
 }

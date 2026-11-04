@@ -88,7 +88,7 @@ export default function ConversionLog() {
   return (
     <section className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Conversion log</h1>
+        <h1 className="page-title">Conversion log</h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           转化明细（D1 conversions，postback 幂等写入）。归因列来自 conversion_attribution，重复回传会重建。
         </p>

@@ -28,7 +28,7 @@ export default function Login() {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-8">
-      <h1 className="text-2xl font-semibold tracking-tight">管理员登录</h1>
+      <h1 className="page-title">管理员登录</h1>
       <p className="text-sm text-slate-600 dark:text-slate-300">
         使用管理员凭据换取 JWT（12 小时有效）。所有 /api/admin/* 请求必须携带 Bearer token。
       </p>

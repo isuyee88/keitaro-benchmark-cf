@@ -30,7 +30,7 @@ export default function Trends() {
   return (
     <section className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Trends</h1>
+        <h1 className="page-title">Trends</h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           点击/唯一访客的时间序列，后端按 toStartOfInterval 时间桶聚合（G7b）。
         </p>

@@ -26,7 +26,7 @@ export default function Settings() {
   return (
     <section className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+        <h1 className="page-title">Settings</h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           运行时与当前会话的可验证状态。这里不展示 secret / token 原文。
         </p>

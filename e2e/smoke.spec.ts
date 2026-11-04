@@ -15,6 +15,12 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
   );
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }) })
+  );
+  await page.route("**/api/health", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }) })
+  );
   await mockStats(page);
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -24,7 +30,8 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
   });
 
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /keitaro-benchmark-cf/ }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Traffic Console" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "账户", exact: true }).click();
   await expect(page.getByTestId("health-status")).toHaveText("ok");
 
   expect(errors).toEqual([]);

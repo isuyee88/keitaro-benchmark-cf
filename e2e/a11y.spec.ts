@@ -13,6 +13,8 @@ const PAGES: Array<{ path: string; heading: string }> = [
   { path: "/reports/conversions", heading: "Conversion log" },
   { path: "/offers", heading: "Offers" },
   { path: "/settings", heading: "Settings" },
+  { path: "/settings/main", heading: "Main settings" },
+  { path: "/integrations", heading: "Integrations" },
   { path: "/login", heading: "管理员登录" },
 ];
 

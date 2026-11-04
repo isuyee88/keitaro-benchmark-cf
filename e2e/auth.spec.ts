@@ -71,7 +71,8 @@ test("退出登录 → 清 token 并回 /login", async ({ page }) => {
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "退出" }).click();
+  await page.getByRole("button", { name: "账户", exact: true }).click();
+  await page.getByRole("menuitem", { name: "退出登录", exact: true }).click();
 
   await expect(page).toHaveURL(/\/login$/);
   expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBeNull();

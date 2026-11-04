@@ -30,6 +30,17 @@ const trendsRoute = {
   },
 };
 
+// M6.1：参考 IA 的 Trends 是一级入口；保留旧 /reports/trends 兼容深链。
+const trendsAliasRoute = { ...trendsRoute, path: "trends" };
+
+const placeholderRoute = (path: string) => ({
+  path,
+  lazy: async () => {
+    const { default: Component } = await import("./pages/PlaceholderRoute");
+    return { Component };
+  },
+});
+
 const createReportRoute = {
   path: "reports/create",
   lazy: async () => {
@@ -108,9 +119,21 @@ export const router = createBrowserRouter([
     children: [
       dashboardRoute,
       trendsRoute,
+      trendsAliasRoute,
       createReportRoute,
       clickLogRoute,
       conversionLogRoute,
+      placeholderRoute("reports/exported"),
+      placeholderRoute("users"),
+      placeholderRoute("integrations"),
+      placeholderRoute("settings/main"),
+      placeholderRoute("settings/bots"),
+      placeholderRoute("settings/system"),
+      placeholderRoute("settings/privacy"),
+      placeholderRoute("settings/custom-metrics"),
+      placeholderRoute("settings/conversion-types"),
+      placeholderRoute("settings/geo-dbs"),
+      placeholderRoute("maintenance/:section"),
       ...entityRoutes,
       settingsRoute,
       { path: "*", element: <NotFound /> },

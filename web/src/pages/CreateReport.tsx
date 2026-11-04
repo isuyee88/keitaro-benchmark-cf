@@ -52,7 +52,7 @@ export default function CreateReport() {
   return (
     <section className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Create report</h1>
+        <h1 className="page-title">Create report</h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           维度 × 时间窗聚合；筛选状态写入 URL，可分享/刷新保持。
         </p>

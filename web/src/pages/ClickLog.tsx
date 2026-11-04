@@ -105,7 +105,7 @@ export default function ClickLog() {
   return (
     <section className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Click log</h1>
+        <h1 className="page-title">Click log</h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           点击明细（AE 白名单字段，游标分页）。当前为公开只读端点，JWT 鉴权在 FE4 同批挂载。
         </p>

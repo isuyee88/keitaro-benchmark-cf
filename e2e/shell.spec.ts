@@ -2,20 +2,22 @@ import { test, expect } from "@playwright/test";
 
 import { mockEntityApi } from "./helpers";
 
-// FE1 路由矩阵：逐路由断言 h1 渲染 + 控制台 error=0。
+// M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
 const ROUTES: Array<{ path: string; heading: string }> = [
   { path: "/", heading: "Dashboard" },
+  { path: "/trends", heading: "Trends" },
   { path: "/reports/trends", heading: "Trends" },
   { path: "/reports/create", heading: "Create report" },
   { path: "/reports/clicks", heading: "Click log" },
   { path: "/reports/conversions", heading: "Conversion log" },
+  { path: "/reports/exported", heading: "Exported reports" },
   { path: "/campaigns", heading: "Campaigns" },
   { path: "/campaigns/demo", heading: "Campaign 编辑器" },
   { path: "/flows/f-demo", heading: "Flow 编辑器" },
+  { path: "/flows", heading: "Flows" },
   { path: "/offers", heading: "Offers" },
   { path: "/offers/o-demo", heading: "Offer 编辑器" },
-  { path: "/flows", heading: "Flows" },
   { path: "/landings", heading: "Landings" },
   { path: "/landings/l-demo", heading: "Landing 编辑器" },
   { path: "/sources", heading: "Sources" },
@@ -24,46 +26,44 @@ const ROUTES: Array<{ path: string; heading: string }> = [
   { path: "/networks/n-demo", heading: "Network 编辑器" },
   { path: "/domains", heading: "Domains" },
   { path: "/domains/d-demo", heading: "Domain 编辑器" },
+  { path: "/users", heading: "Users" },
+  { path: "/integrations", heading: "Integrations" },
   { path: "/settings", heading: "Settings" },
+  { path: "/settings/main", heading: "Main settings" },
+  { path: "/maintenance/logs", heading: "Logs" },
   { path: "/login", heading: "管理员登录" },
   { path: "/no-such-page", heading: "页面不存在" },
 ];
 
+async function mockShell(page: import("@playwright/test").Page) {
+  await page.route("**/api/report/over**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+  );
+  await page.route("**/api/stats/summary**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
+    })
+  );
+  await page.route("**/api/admin/clicks**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [], next_before: null }) })
+  );
+  await page.route("**/api/admin/conversions**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }) })
+  );
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }) })
+  );
+  await page.route("**/api/health", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }) })
+  );
+  await mockEntityApi(page);
+}
+
 for (const route of ROUTES) {
   test(`route ${route.path} renders "${route.heading}" without console errors`, async ({ page }) => {
-    // 报表路由会请求 /api/report/over 与 /api/stats/summary；空 fixture 保证路由矩阵确定性。
-    await page.route("**/api/report/over**", (r) =>
-      r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
-    );
-    await page.route("**/api/stats/summary**", (r) =>
-      r.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
-      })
-    );
-    await page.route("**/api/admin/clicks**", (r) =>
-      r.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true, rows: [], next_before: null }),
-      })
-    );
-    await page.route("**/api/admin/conversions**", (r) =>
-      r.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }),
-      })
-    );
-    await page.route("**/api/admin/auth/me**", (r) =>
-      r.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
-      })
-    );
-    await mockEntityApi(page);
+    await mockShell(page);
     const errors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push(msg.text());
@@ -76,20 +76,93 @@ for (const route of ROUTES) {
   });
 }
 
-test("sidebar navigates between sections", async ({ page }) => {
-  await page.route("**/api/report/over**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
-  );
-  await page.route("**/api/stats/summary**", (r) =>
-    r.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ ok: true, clicks: 0, uniques: 0, conversions: 0, rejected: 0, revenue: 0, payout: 0, conversionRate: 0 }),
-    })
-  );
-  await mockEntityApi(page);
+test("壳层几何与 token 对齐参考基线", async ({ page }) => {
+  await mockShell(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/");
-  await page.getByRole("link", { name: "Offers", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Offers", exact: true })).toBeVisible();
+
+  const header = page.locator("header").first();
+  const sidebar = page.getByLabel("主导航");
+  const main = page.locator("main");
+  const title = page.getByRole("heading", { name: "Dashboard", exact: true });
+  const dashboard = page.getByRole("link", { name: "Dashboard", exact: true });
+
+  const h = await header.boundingBox();
+  const s = await sidebar.boundingBox();
+  const m = await main.boundingBox();
+  const t = await title.boundingBox();
+  const d = await dashboard.boundingBox();
+  expect(h?.height).toBe(44);
+  expect(s?.width).toBe(240);
+  expect(m?.x).toBe(240);
+  expect(t?.x).toBe(256);
+  expect(d?.width).toBe(223);
+  expect(d?.height).toBe(40);
+
+  const titleCss = await title.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { size: cs.fontSize, weight: cs.fontWeight, lineHeight: cs.lineHeight, color: cs.color };
+  });
+  expect(titleCss).toMatchObject({ size: "28px", weight: "500", lineHeight: "30.8px", color: "rgb(33, 33, 33)" });
+
+  const activeBg = await dashboard.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(activeBg).toBe("rgb(245, 245, 245)");
+
+  const topbarBg = await header.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(topbarBg).toBe("rgb(44, 44, 46)");
+});
+
+test("侧栏信息架构与二级展开顺序", async ({ page }) => {
+  await mockShell(page);
+  await page.goto("/");
+
+  const sidebar = page.getByLabel("主导航");
+  const topLevel = sidebar.locator("nav > ul > li");
+  await expect(topLevel).toHaveCount(13);
+  const labels = await topLevel.evaluateAll((els) =>
+    els.map((el) => (el.querySelector("a,button")?.textContent ?? "").trim())
+  );
+  expect(labels).toEqual([
+    "Dashboard",
+    "Campaigns",
+    "Landing Pages",
+    "Affiliate Networks",
+    "Offers",
+    "Traffic Sources",
+    "Reports",
+    "Trends",
+    "Domains",
+    "Users",
+    "Settings",
+    "Maintenance",
+    "Integrations",
+  ]);
+
+  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
+  await expect(sidebar.getByRole("link", { name: "Clicks log", exact: true })).toBeVisible();
+  await sidebar.getByRole("link", { name: "Clicks log", exact: true }).click();
+  await expect(page).toHaveURL(/\/reports\/clicks$/);
+  await expect(page.getByRole("heading", { name: "Click log", exact: true })).toBeVisible();
+});
+
+test("全局搜索可键盘跳转", async ({ page }) => {
+  await mockShell(page);
+  await page.goto("/");
+  const search = page.getByLabel("全局搜索");
+  await search.click();
+  await search.fill("Offers");
+  await search.press("Enter");
   await expect(page).toHaveURL(/\/offers$/);
+});
+
+test("Maintenance/Status 是弹层且 Esc 可关", async ({ page }) => {
+  await mockShell(page);
+  await page.goto("/");
+  const sidebar = page.getByLabel("主导航");
+  await sidebar.getByRole("button", { name: "Maintenance", exact: true }).click();
+  await sidebar.getByRole("button", { name: "Status", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Status" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 });
