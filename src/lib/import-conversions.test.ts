@@ -1,0 +1,117 @@
+// import-conversions.test.ts —— 批量导入：逐行校验、dryRun、幂等重跑、部分失败。
+import { describe, it, expect } from "vitest";
+
+import { importConversions, validateImportRow } from "./import-conversions";
+import { createTestD1 } from "./testing/sqlite-d1";
+
+describe("validateImportRow", () => {
+  it("必填与类型边界", () => {
+    expect(validateImportRow({ conversionId: "c" }, 1)).toMatchObject({
+      error: { row: 1, field: "clickId" },
+    });
+    expect(validateImportRow({ clickId: "k" }, 2)).toMatchObject({
+      error: { row: 2, field: "conversionId" },
+    });
+    expect(validateImportRow({ conversionId: "c", clickId: "k", revenue: -1 }, 3)).toMatchObject({
+      error: { field: "revenue" },
+    });
+    expect(validateImportRow({ conversionId: "c", clickId: "k", currency: "EURO" }, 4)).toMatchObject({
+      error: { field: "currency" },
+    });
+    expect(validateImportRow({ conversionId: "c", clickId: "k", isUnique: "maybe" }, 5)).toMatchObject({
+      error: { field: "isUnique" },
+    });
+  });
+
+  it("CSV 字符串归一：空金额→0、币种大写、布尔别名", () => {
+    const r = validateImportRow(
+      { conversionId: " c1 ", clickId: " k1 ", revenue: "9.5", cost: "", currency: "eur", isUnique: "yes" },
+      1
+    );
+    expect("rec" in r && r.rec).toMatchObject({
+      conversionId: "c1",
+      clickId: "k1",
+      revenue: 9.5,
+      cost: 0,
+      currency: "EUR",
+      isUnique: true,
+    });
+  });
+});
+
+describe("importConversions", () => {
+  const rows = [
+    { conversionId: "imp-a", clickId: "click-a", status: "sale", revenue: 10, currency: "eur" },
+    { conversionId: "imp-b", clickId: "click-b", status: "rejected" },
+    { conversionId: "imp-c", clickId: "click-c", revenue: "bad" },
+  ];
+
+  it("有效行写入、无效行逐行报错；重跑全部 skipped（幂等）", async () => {
+    const db = await createTestD1();
+    const first = await importConversions(db, rows, false);
+    expect(first).toMatchObject({ dryRun: false, total: 3, valid: 2, inserted: 2, skipped: 0, failed: 1 });
+    expect(first.errors).toEqual([
+      expect.objectContaining({ row: 3, conversionId: "imp-c", field: "revenue" }),
+    ]);
+    const stored = db.raw
+      .prepare("SELECT conversion_id, status, conversion_type, currency FROM conversions ORDER BY conversion_id")
+      .all() as Array<Record<string, unknown>>;
+    expect(stored).toEqual([
+      { conversion_id: "imp-a", status: "approved", conversion_type: "sale", currency: "EUR" },
+      { conversion_id: "imp-b", status: "rejected", conversion_type: "rejected", currency: "USD" },
+    ]);
+
+    const second = await importConversions(db, rows.slice(0, 2), false);
+    expect(second).toMatchObject({ inserted: 0, skipped: 2, failed: 0 });
+    expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get()).toEqual({ n: 2 });
+  });
+
+  it("导入模式文件内重复不重复写：计 skipped", async () => {
+    const db = await createTestD1();
+    const r = await importConversions(
+      db,
+      [{ conversionId: "dup", clickId: "k1" }, { conversionId: "dup", clickId: "k2" }],
+      false
+    );
+    expect(r).toMatchObject({ inserted: 1, skipped: 1, failed: 0 });
+    expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get()).toEqual({ n: 1 });
+  });
+
+  it("dryRun 不写库：文件内重复报错，库中已存在计 skipped", async () => {
+    const db = await createTestD1();
+    await importConversions(db, [rows[0]], false);
+    const before = db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get() as { n: number };
+
+    const r = await importConversions(
+      db,
+      [rows[0], { conversionId: "imp-new", clickId: "k" }, { conversionId: "imp-new", clickId: "k2" }],
+      true
+    );
+    expect(r).toMatchObject({ dryRun: true, total: 3, valid: 2, skipped: 1, failed: 1 });
+    expect(r.errors).toEqual([expect.objectContaining({ row: 3, message: "duplicate conversionId within file" })]);
+    expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get()).toEqual(before);
+  });
+
+  it("单行写失败不中断其余行，failed 计数含写失败", async () => {
+    const real = await createTestD1();
+    const flaky = {
+      prepare(sql: string) {
+        if (sql.includes("INSERT INTO conversions") && sql.length > 0) {
+          const stmt = real.prepare(sql);
+          return {
+            bind: (...args: unknown[]) => ({
+              run: async () => {
+                if (String(args[0]) === "imp-a") throw new Error("d1 hiccup");
+                return stmt.bind(...args).run();
+              },
+            }),
+          };
+        }
+        return real.prepare(sql);
+      },
+    } as any;
+    const r = await importConversions(flaky, rows.slice(0, 2), false);
+    expect(r).toMatchObject({ inserted: 1, skipped: 0, failed: 1 });
+    expect(r.errors).toEqual([expect.objectContaining({ row: 1, conversionId: "imp-a", message: "d1 hiccup" })]);
+  });
+});

@@ -116,6 +116,6 @@
 | F4 维度级转化/收入/成本 | **已实现**（M6.2 `5b60749`） | `src/lib/report.ts:28-35` 返回 cost/conversions/revenue/profit/cr/epc/roi；`src/routes/stats.ts` 汇总 7 KPI | 无（成本依赖 F7 集成同步，当前 AE cost 恒 0） |
 | F5 转化模型 | **已实现**（2026-11-04，migration 0008/0012） | `conversions.currency/cost/conversion_type` + schema 1.10.0；postback 校验 `currency`/`cost`/`isUnique`（非法 400）并按关键词归一出 `status`（计量桶）+ `conversion_type`（sale/lead/registration/deposit/trash/rejected/custom，`status_raw` 留审计）；Conversion log 支持桶/类型筛选与类型列，金额按行币种格式化；`conversion.test.ts`/`postback.test.ts`/`conversions.test.ts` 覆盖 | 跨币种汇总/ROI 换汇（需汇率源）；成本来源（#8 集成同步）；issue #12 未关闭 |
 | F6 多用户/ACL | 开放（用户指示鉴权最后做） | `src/routes/auth.ts` 单管理员 JWT；Users 页只读 | issue #5 |
-| F7 集成/归档/黑白名单/批量导入/日志字段 | 部分 | M6.4 已建 Settings/Maintenance/Users/Integrations UI 与 F7 边界；issue #6–#10 | 运行时消费与第三方连接未实现 |
+| F7 集成/归档/黑白名单/批量导入/日志字段 | 部分 | M6.4 已建 Settings/Maintenance/Users/Integrations UI；**批量导入已实现**（`POST /api/admin/conversions/import` + `/maintenance/import`，200 行分片、dryRun、幂等、错误 CSV）；issue #6–#10 | Branding/Archive/黑白名单/第三方账户连接未实现；issue #10 仅剩超大队列化 |
 
 **建议顺序（与 §6 一致）**：F2 补全（Campaign 默认 source + 非法值策略）→ F3 点击决策 → F5 转化模型 → F7 逐项 → F6（鉴权最后）。

@@ -9,7 +9,7 @@ import Modal from "./Modal";
 import PostbackModal from "./PostbackModal";
 import StatusModal from "./StatusModal";
 
-type ActionName = "blacklist" | "postback" | "status" | "import" | "simulate" | "delete";
+type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
 
 interface Leaf {
   kind: "link";
@@ -74,7 +74,7 @@ const NAV: TopLevel[] = [
       { label: "Status", action: "status" },
       { label: "Logs", to: "/maintenance/logs" },
       { label: "Archive", to: "/maintenance/archive" },
-      { label: "Import conversions", action: "import" },
+      { label: "Import conversions", to: "/maintenance/import" },
       { label: "Simulate traffic", action: "simulate" },
       { label: "Delete statistics", action: "delete" },
     ],
@@ -95,11 +95,6 @@ const ACTION_META: Record<ActionName, { title: string; description: string }> = 
   status: {
     title: "Status",
     description: "",
-  },
-  import: {
-    title: "Import conversions",
-    description:
-      "Bulk conversion import is not implemented yet (F7, issue #10). Until then use POST /api/postback per conversion; conversion_id idempotency already applies.",
   },
   simulate: {
     title: "Simulate traffic",

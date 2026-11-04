@@ -10,6 +10,7 @@ import {
   mapConversionRows,
   type ConversionStatusFilter,
 } from "../lib/conversion-log";
+import { importConversions } from "../lib/import-conversions";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 
 export const conversions = new Hono<{ Bindings: Env }>();
@@ -23,6 +24,33 @@ const STATUS_VALUES = ["approved", "rejected", "sale", "lead", "registration", "
 function isConversionStatus(v: string | undefined): v is ConversionStatusFilter {
   return (STATUS_VALUES as readonly string[]).includes(v ?? "");
 }
+
+// 批量导入：前端按 200 行分片串行调用；dryRun 只校验不写。
+const IMPORT_MAX_ROWS = 200;
+
+conversions.post("/import", async (c) => {
+  let body: { rows?: unknown; dryRun?: unknown };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ ok: false, status: 400, error: "body must be JSON" }, 400);
+  }
+  if (!body || typeof body !== "object" || !Array.isArray(body.rows)) {
+    return c.json({ ok: false, status: 400, error: "rows must be an array" }, 400);
+  }
+  if (body.rows.length === 0) {
+    return c.json({ ok: false, status: 400, error: "rows is empty" }, 400);
+  }
+  if (body.rows.length > IMPORT_MAX_ROWS) {
+    return c.json({ ok: false, status: 400, error: `too many rows, max ${IMPORT_MAX_ROWS} per request` }, 400);
+  }
+  try {
+    const result = await importConversions(c.env.DB, body.rows, body.dryRun === true);
+    return c.json({ ok: true, ...result });
+  } catch (e: any) {
+    return c.json({ ok: false, status: 502, error: e?.message || "import failed" }, 502);
+  }
+});
 
 conversions.get("/", async (c) => {
   const rawSince = c.req.query("since_iso");

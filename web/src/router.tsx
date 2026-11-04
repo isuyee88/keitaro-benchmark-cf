@@ -104,7 +104,7 @@ const integrationDetailRoute = {
   },
 };
 
-const maintenanceRoute = (section: "geo-profiles" | "logs" | "archive") => ({
+const maintenanceRoute = (section: "geo-profiles" | "logs" | "archive" | "import") => ({
   path: `maintenance/${section}`,
   lazy: async () => {
     const mod =
@@ -112,7 +112,9 @@ const maintenanceRoute = (section: "geo-profiles" | "logs" | "archive") => ({
         ? await import("./pages/maintenance/GeoProfiles")
         : section === "logs"
           ? await import("./pages/maintenance/Logs")
-          : await import("./pages/maintenance/Archive");
+          : section === "import"
+            ? await import("./pages/maintenance/ImportConversions")
+            : await import("./pages/maintenance/Archive");
     return { Component: mod.default };
   },
 });
@@ -174,6 +176,7 @@ export const router = createBrowserRouter([
       maintenanceRoute("geo-profiles"),
       maintenanceRoute("logs"),
       maintenanceRoute("archive"),
+      maintenanceRoute("import"),
       ...entityRoutes,
       settingsRoute,
       { path: "*", element: <NotFound /> },

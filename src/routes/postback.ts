@@ -6,6 +6,7 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
+import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { writeConversion, type ConversionRecord } from "../lib/conversions";
 
 const ct3 = createCt3();
@@ -29,13 +30,7 @@ interface PostbackBody {
   campaignId?: string;
 }
 
-/** 金额字段容错：数字或数字字符串；负数/NaN/Infinity 视为非法（返回 null）。 */
-function parseMoney(v: unknown): number | null {
-  if (v === undefined || v === null || v === "") return 0;
-  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
-  return Number.isFinite(n) && n >= 0 ? n : null;
-}
-
+/** 金额/币种校验与批量导入共用（conversion-input.ts），避免两套口径漂移。 */
 postback.post("/", async (c) => {
   const env = c.env;
   // 0) 限流护栏：写/敏感端点，按 affiliate 维度 key（M4/B 方案后按网络隔离配额）。
@@ -69,8 +64,8 @@ postback.post("/", async (c) => {
   if (revenue === null || payout === null || cost === null) {
     return c.json({ ok: false, status: 400, error: "revenue/payout/cost must be non-negative numbers" }, 400);
   }
-  const currency = body.currency == null || body.currency === "" ? "USD" : String(body.currency).trim().toUpperCase();
-  if (!/^[A-Z]{3}$/.test(currency)) {
+  const currency = normalizeCurrency(body.currency);
+  if (currency === null) {
     return c.json({ ok: false, status: 400, error: "currency must be ISO-4217 (3 letters)" }, 400);
   }
   if (body.isUnique !== undefined && typeof body.isUnique !== "boolean") {

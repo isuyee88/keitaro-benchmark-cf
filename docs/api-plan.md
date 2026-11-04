@@ -123,15 +123,16 @@
 - 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除为硬删而非软删 `deleted_at`；POST 不返回 `Location` 头（body 内含 `row.id`）。**KV 失效已接入（PERF1）**：点击链路读 `DOMAIN_CONFIG_CACHE`，`offers` 创建/更新写穿 KV（1h TTL）、删除同步移除键；KV 写失败不回滚 D1。
 - 校验：`src/lib/entities.ts` 的 zod schema；URL 仅 http(s)、currency ISO-4217 三位、枚举字段走 `CHECK` + zod 双层。
 
-### 1.4 批量/导入预留端点（M4，⬜ 未实现）
+### 1.4 批量/导入端点
 
 | 方法+路径 | 语义 | 说明 |
 |---|---|---|
-| `POST /api/batch/import-conversions` | 批量导入转化 | 对 Keitaro Maintenance → Import conversions；幂等 `ON CONFLICT(conversion_id)` |
-| `POST /api/batch/import-offers` | 批量导入 offer（CSV/JSON） | 对 Keitaro 导入；逐条 `changes` 汇总返回 |
-| `POST /api/batch/flows` | 批量建 flow | 可选；M4 若需 |
+| `POST /api/admin/conversions/import` | 批量导入转化（F7 #10，✅ 已实现） | body `{rows:[...], dryRun?:boolean}`，单请求 ≤200 行；前端 10 MB / 50,000 行护栏 + 200 行分片；响应 `{ok,total,valid,inserted,skipped,failed,errors[]}`；`conversion_id` 幂等 |
+| `POST /api/batch/import-offers` | 批量导入 offer（CSV/JSON） | ⬜ 未实现 |
+| `POST /api/batch/flows` | 批量建 flow | ⬜ 未实现；M4 若需 |
 
-> 批量导入必须**整体幂等可重放**：任一条失败记 `errors[]` 且不中断，响应 `{ok, imported, skipped, errors[]}`，供重放。
+> 批量导入必须**整体幂等可重放**：任一条失败记 `errors[]` 且不中断；转化导入逐行校验（必填/长度/金额/币种/布尔），`dryRun` 只校验不写，文件内重复在预检报错、导入时计 skipped。
+> 早期规划的 `/api/batch/import-conversions` 未采用：实际路径挂在 admin 鉴权下，避免新增共享密钥面。
 
 ---
 

@@ -182,6 +182,56 @@ describe("writeConversion", () => {
   });
 });
 
+describe("POST /api/admin/conversions/import", () => {
+  const rows = [
+    { conversionId: "bulk-a", clickId: "click-a", status: "sale", revenue: "9.5", currency: "eur" },
+    { conversionId: "bulk-b", clickId: "click-b", cost: "-1" },
+  ];
+
+  function post(body: unknown, db: unknown, auth = true) {
+    return app.request(
+      "/api/admin/conversions/import",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(auth ? AUTH.headers : {}) },
+        body: JSON.stringify(body),
+      },
+      env(db)
+    );
+  }
+
+  it("需要 JWT；坏 body → 400", async () => {
+    const db = await createTestD1();
+    expect((await post({ rows }, db, false)).status).toBe(401);
+    expect((await post({ rows: "nope" }, db)).status).toBe(400);
+    expect((await post(null, db)).status).toBe(400);
+    expect((await post({ rows: [] }, db)).status).toBe(400);
+    expect((await post({ rows: Array.from({ length: 201 }, () => ({})) }, db)).status).toBe(400);
+  });
+
+  it("导入有效行并返回计数；重复请求 skipped", async () => {
+    const db = await createTestD1();
+    const r = await post({ rows }, db);
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body).toMatchObject({ ok: true, dryRun: false, total: 2, valid: 1, inserted: 1, skipped: 0, failed: 1 });
+    expect(body.errors[0]).toMatchObject({ row: 2, field: "cost" });
+    expect(
+      await db.prepare("SELECT conversion_type, currency FROM conversions WHERE conversion_id = ?").bind("bulk-a").first()
+    ).toEqual({ conversion_type: "sale", currency: "EUR" });
+
+    const again = (await (await post({ rows: [rows[0]] }, db)).json()) as any;
+    expect(again).toMatchObject({ inserted: 0, skipped: 1, failed: 0 });
+  });
+
+  it("dryRun 只校验不写", async () => {
+    const db = await createTestD1();
+    const body = (await (await post({ rows: [rows[0]], dryRun: true }, db)).json()) as any;
+    expect(body).toMatchObject({ dryRun: true, valid: 1, inserted: 0, skipped: 0, failed: 0 });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM conversions").first()).toEqual({ n: 0 });
+  });
+});
+
 describe("GET /api/admin/conversions", () => {
   it("需要 JWT：无 token → 401", async () => {
     const db = await seed();
