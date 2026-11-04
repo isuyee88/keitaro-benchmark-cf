@@ -57,7 +57,9 @@ async function main() {
   // A. 健康
   const h = await req("/api/health");
   const hb = await h.json().catch(() => null);
-  check("health", h.status === 200 && hb?.status === "ok" && hb?.environment === "prod" && hb?.db === "1.3.0",
+  // schema 版本会随迁移递增（0000→0014 对应 1.0.0→1.12.0），不要断言精确值，只要求非空字符串。
+  const dbVer = typeof hb?.db === "string" && hb.db.length > 0;
+  check("health", h.status === 200 && hb?.status === "ok" && hb?.environment === "prod" && dbVer,
     `${h.status} env=${hb?.environment} db=${hb?.db}`);
 
   // B. SPA 深链（非静态、非 /c|/api → 返回 index.html）
