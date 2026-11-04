@@ -59,7 +59,7 @@ export default function Pagination({
         </button>
         <select
           aria-label="每页条数"
-          className="tc-select w-[84px]"
+          className="tc-select w-[100px]"
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
         >

@@ -5,13 +5,13 @@ import { mockEntityApi } from "./helpers";
 
 // F06 可访问性门禁：关键页 axe 扫描，阻断 critical（serious/moderate 记录不阻断）。
 // 报表接口用空 fixture，避免网络与数据波动影响 a11y 判定。
-const PAGES: Array<{ path: string; heading: string }> = [
+const PAGES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/", heading: "Dashboard" },
   { path: "/reports/trends", heading: "Trends" },
   { path: "/reports/create", heading: "Report" },
   { path: "/reports/clicks", heading: "Clicks log" },
   { path: "/reports/conversions", heading: "Conversions log" },
-  { path: "/offers", heading: "Offers" },
+  { path: "/offers", heading: "Offers", testId: "object-list-offers" },
   { path: "/settings", heading: "Settings" },
   { path: "/settings/main", heading: "Main settings" },
   { path: "/integrations", heading: "Integrations" },
@@ -70,7 +70,11 @@ for (const p of PAGES) {
     await mockEntityApi(page);
 
     await page.goto(p.path);
-    await expect(page.getByRole("heading", { name: p.heading, exact: true })).toBeVisible();
+    if (p.testId) {
+      await expect(page.getByTestId(p.testId)).toBeVisible();
+    } else {
+      await expect(page.getByRole("heading", { name: p.heading, exact: true })).toBeVisible();
+    }
 
     const results = await new AxeBuilder({ page }).analyze();
     const critical = results.violations.filter((v) => v.impact === "critical");

@@ -4,7 +4,7 @@ import { mockEntityApi } from "./helpers";
 
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
-const ROUTES: Array<{ path: string; heading: string }> = [
+const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/", heading: "Dashboard" },
   { path: "/trends", heading: "Trends" },
   { path: "/reports/trends", heading: "Trends" },
@@ -12,20 +12,20 @@ const ROUTES: Array<{ path: string; heading: string }> = [
   { path: "/reports/clicks", heading: "Clicks log" },
   { path: "/reports/conversions", heading: "Conversions log" },
   { path: "/reports/exported", heading: "Exported reports" },
-  { path: "/campaigns", heading: "Campaigns" },
-  { path: "/campaigns/demo", heading: "Campaign 编辑器" },
-  { path: "/flows/f-demo", heading: "Flow 编辑器" },
-  { path: "/flows", heading: "Flows" },
-  { path: "/offers", heading: "Offers" },
-  { path: "/offers/o-demo", heading: "Offer 编辑器" },
-  { path: "/landings", heading: "Landings" },
-  { path: "/landings/l-demo", heading: "Landing 编辑器" },
-  { path: "/sources", heading: "Sources" },
-  { path: "/sources/s-demo", heading: "Source 编辑器" },
-  { path: "/networks", heading: "Networks" },
-  { path: "/networks/n-demo", heading: "Network 编辑器" },
-  { path: "/domains", heading: "Domains" },
-  { path: "/domains/d-demo", heading: "Domain 编辑器" },
+  { path: "/campaigns", heading: "Campaigns", testId: "object-list-campaigns" },
+  { path: "/campaigns/demo", heading: "Campaign 编辑器", testId: "campaign-editor" },
+  { path: "/flows/f-demo", heading: "Flow 编辑器", testId: "entity-modal" },
+  { path: "/flows", heading: "Flows", testId: "object-list-flows" },
+  { path: "/offers", heading: "Offers", testId: "object-list-offers" },
+  { path: "/offers/o-demo", heading: "Offer 编辑器", testId: "entity-modal" },
+  { path: "/landings", heading: "Landings", testId: "object-list-landings" },
+  { path: "/landings/l-demo", heading: "Landing 编辑器", testId: "entity-modal" },
+  { path: "/sources", heading: "Sources", testId: "object-list-sources" },
+  { path: "/sources/s-demo", heading: "Source 编辑器", testId: "entity-modal" },
+  { path: "/networks", heading: "Networks", testId: "object-list-networks" },
+  { path: "/networks/n-demo", heading: "Network 编辑器", testId: "entity-modal" },
+  { path: "/domains", heading: "Domains", testId: "object-list-domains" },
+  { path: "/domains/d-demo", heading: "Domain 编辑器", testId: "entity-modal" },
   { path: "/users", heading: "Users" },
   { path: "/integrations", heading: "Integrations" },
   { path: "/settings", heading: "Settings" },
@@ -83,7 +83,11 @@ for (const route of ROUTES) {
 
     const res = await page.goto(route.path);
     expect(res?.status()).toBe(200);
-    await expect(page.getByRole("heading", { name: route.heading, exact: true })).toBeVisible();
+    if (route.testId) {
+      await expect(page.getByTestId(route.testId)).toBeVisible();
+    } else {
+      await expect(page.getByRole("heading", { name: route.heading, exact: true })).toBeVisible();
+    }
     expect(errors).toEqual([]);
   });
 }

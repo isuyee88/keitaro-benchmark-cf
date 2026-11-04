@@ -49,12 +49,12 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     path: "/offers",
     listColumns: ["name", "url", "status", "payout"],
     fields: [
-      { key: "name", label: "名称", type: "text", required: true },
-      { key: "url", label: "目标 URL", type: "text", required: true, placeholder: "https://…" },
-      { key: "currency", label: "货币", type: "text", defaultValue: "USD" },
-      { key: "payout", label: "单价", type: "number", defaultValue: 0 },
-      { key: "status", label: "状态", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
-      { key: "notes", label: "备注", type: "textarea" },
+      { key: "name", label: "Offer name", type: "text", required: true },
+      { key: "url", label: "URL", type: "text", required: true, placeholder: "https://…" },
+      { key: "currency", label: "Currency", type: "text", defaultValue: "USD" },
+      { key: "payout", label: "Payout", type: "number", defaultValue: 0 },
+      { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
+      { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
   campaigns: {
@@ -64,11 +64,11 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     path: "/campaigns",
     listColumns: ["name", "state", "default_offer_id"],
     fields: [
-      { key: "name", label: "名称", type: "text", required: true },
-      { key: "default_offer_id", label: "默认 Offer ID", type: "text" },
+      { key: "name", label: "Campaign name", type: "text", required: true },
+      { key: "default_offer_id", label: "Default offer ID", type: "text" },
       {
         key: "state",
-        label: "状态",
+        label: "Status",
         type: "select",
         options: [
           { value: "active", label: "active" },
@@ -76,7 +76,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         ],
         defaultValue: "active",
       },
-      { key: "notes", label: "备注", type: "textarea" },
+      { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
   flows: {
@@ -86,11 +86,11 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     path: "/flows",
     listColumns: ["name", "campaign_id", "offer_id", "is_default"],
     fields: [
-      { key: "name", label: "名称", type: "text", required: true },
+      { key: "name", label: "Flow name", type: "text", required: true },
       { key: "campaign_id", label: "Campaign ID", type: "text" },
       { key: "offer_id", label: "Offer ID", type: "text" },
       { key: "landing_id", label: "Landing ID", type: "text" },
-      { key: "is_default", label: "默认流", type: "checkbox", defaultValue: 0 },
+      { key: "is_default", label: "Default flow", type: "checkbox", defaultValue: 0 },
     ],
   },
   landings: {
@@ -100,11 +100,11 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     path: "/landings",
     listColumns: ["name", "type", "campaign_id"],
     fields: [
-      { key: "name", label: "名称", type: "text", required: true },
+      { key: "name", label: "Name", type: "text", required: true },
       { key: "campaign_id", label: "Campaign ID", type: "text" },
       {
         key: "type",
-        label: "类型",
+        label: "Type",
         type: "select",
         options: ["local", "redirect", "preload", "action"].map((v) => ({ value: v, label: v })),
         defaultValue: "local",
@@ -119,15 +119,15 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     path: "/sources",
     listColumns: ["name", "type"],
     fields: [
-      { key: "name", label: "名称", type: "text", required: true },
+      { key: "name", label: "Name", type: "text", required: true },
       {
         key: "type",
-        label: "类型",
+        label: "Type",
         type: "select",
         options: ["manual", "api", "cost_pull"].map((v) => ({ value: v, label: v })),
         defaultValue: "manual",
       },
-      { key: "api_config", label: "API 配置（凭据引用 JSON，勿放明文 secret）", type: "textarea" },
+      { key: "api_config", label: "Parameters (JSON, reference credentials only)", type: "textarea" },
     ],
   },
   networks: {
@@ -137,9 +137,9 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     path: "/networks",
     listColumns: ["name", "status"],
     fields: [
-      { key: "name", label: "名称", type: "text", required: true },
-      { key: "status", label: "状态", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
-      { key: "notes", label: "备注", type: "textarea" },
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
+      { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
   domains: {
@@ -149,9 +149,9 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     path: "/domains",
     listColumns: ["hostname", "campaign_id", "is_primary"],
     fields: [
-      { key: "hostname", label: "域名", type: "text", required: true, placeholder: "p.example.com" },
+      { key: "hostname", label: "Domain", type: "text", required: true, placeholder: "domain.com" },
       { key: "campaign_id", label: "Campaign ID", type: "text" },
-      { key: "is_primary", label: "主域", type: "checkbox", defaultValue: 0 },
+      { key: "is_primary", label: "Primary domain", type: "checkbox", defaultValue: 0 },
     ],
   },
 };

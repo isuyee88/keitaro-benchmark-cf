@@ -4,6 +4,7 @@
 > 依据：`keitaro-shots/*.png|txt`、`docs/keitaro-recon-settings.md`、`web/src/**`、`e2e/**`
 > **M6.0 复核（2026-11-04）**：已补拍 live demo 的 25 条路由、对象创建弹层、登录页、Status/Filters/Postback/黑白名单；几何与 computed styles 见 `docs/parity/reference-baseline.md`、`docs/parity/ui-tokens.md`。本文件仍保留“旧截图底稿”的原始判断，**冲突处以后两份 M6.0 文档为准**。
 > **M6.2 交付（2026-11-04）**：报表线 5 页已实现并回归，§3 对应行的“我们现状”与剩余等级已更新；完整契约、验收证据与差距见 `docs/parity/cards/m6.2-reports.md`。
+> **M6.3 交付（2026-11-04）**：对象线 7 个列表/编辑器已实现并回归；Groups/模板/高级字段等 F7 差距见 `docs/parity/cards/m6.3-objects.md`。
 
 ---
 
@@ -58,14 +59,14 @@
 | 页面 | Keitaro 结构 | 我们现状 | 等级 |
 |---|---|---|---|
 | Dashboard | 7 KPI + 24h 双轴图 + Campaign/Landing/Offer/Source 面板 + Recent Clicks + 拖拽/列配置 | **已实现** 7 KPI（含 Cost/Profit/ROI）+ 7 序列双轴图 + 四面板 + Recent Clicks；拖拽/列配置与图归一化待补 | P1（剩余） |
-| Campaigns 列表 | Create/Groups/All Sources/All Groups/All States/时间/Refresh/Metrics/Actions/统计表 | 标题 + 新建 + 3 列表格；无统计/筛选/批量/分页 | P0 |
-| Campaign 编辑器 | 名称 + 保存状态 + **5 tabs**（General/Tracking/Parameters/S2S postbacks/Notes）+ 左 400/右 640 双栏 + Flow 行（Filters/Timetable/权重）；对象编辑器为弹层 | 4 字段扁平表单，`max-w-2xl` | P0 |
-| Flows | 不是一级导航；在 Campaign 右栏管理，Create Flow 为弹层（Main/Schema/Filters/Monitoring/Notes） | 一级 `/flows`；5 字段通用表单 | P0（IA 不同） |
-| Offers | 统一列表模板：统计列 + 行级导出 + 筛选；Create 为 800px 弹层（Main/Settings/Values/Notes） | 4 列普通表格；6 字段编辑器 | P0/P1 |
-| Landings | Local/Redirect/Preload/Action + 预览/报表；Create 为弹层 | 3 列 + HTML textarea | P0（无 LP 服务） |
-| Sources | Create/搜索/状态/时间/统计列/合计/分页/Export；Create 为弹层（模板/Name/Traffic loss/S2S/Parameters） | 2 列 + 3 字段 | P0 |
-| Networks | 同一列表模板 + 统计/CR/Export；Create 为弹层（Template/Name/Offer parameters/Postback URL） | 2 列 + 3 字段 | P0 |
-| Domains | Add/Groups/Search + 状态/DNS/Features/HTTPS/Index page；Add 为弹层 | 3 列 + 3 字段 | P0 |
+| Campaigns 列表 | Create/Groups/All Sources/All Groups/All States/时间/Refresh/Metrics/Actions/统计表 | **已实现** 两行工具条 + 12 列统计表 + 搜索/状态过滤/分页/列设置/CSV；Groups/批量/服务端分页待补 | P1（剩余） |
+| Campaign 编辑器 | 名称 + 保存状态 + **5 tabs**（General/Tracking/Parameters/S2S postbacks/Notes）+ 左 400/右 640 双栏 + Flow 行（Filters/Timetable/权重）；对象编辑器为弹层 | **已实现** 整页 400/余宽分栏 + 5 tabs + 右栏 Flows/Create Flow；Domain/Alias/Group/Source/成本等 F7 字段未采集 | P1（剩余） |
+| Flows | 不是一级导航；在 Campaign 右栏管理，Create Flow 为弹层（Main/Schema/Filters/Monitoring/Notes） | **已实现** Campaign 右栏 + Create Flow 弹层；`/flows` 保留兼容入口；Schema/Filters/Monitoring/Position 等未采集 | P1（剩余） |
+| Offers | 统一列表模板：统计列 + 行级导出 + 筛选；Create 为 800px 弹层（Main/Settings/Values/Notes） | **已实现** 10 列统计表 + 800px tabs 弹层；Group/Network/Redirect/Settings/Values 未采集 | P1（剩余） |
+| Landings | Local/Redirect/Preload/Action + 预览/报表；Create 为弹层 | **已实现** 10 列统计表 + 800px 弹层（Name/Campaign/Type/HTML）；Group/ZIP/Folder/预览未采集 | P1（剩余） |
+| Sources | Create/搜索/状态/时间/统计列/合计/分页/Export；Create 为弹层（模板/Name/Traffic loss/S2S/Parameters） | **已实现** 10 列统计表 + 800px 弹层（Name/Type/Parameters JSON）；模板/Traffic loss/S2S 行未采集 | P1（剩余） |
+| Networks | 同一列表模板 + 统计/CR/Export；Create 为弹层（Template/Name/Offer parameters/Postback URL） | **已实现** 列表模板 + 800px 弹层（Name/Status/Notes）；network 未进 AE，统计列 `—`；模板/参数/Postback 未采集 | P1（剩余） |
+| Domains | Add/Groups/Search + 状态/DNS/Features/HTTPS/Index page；Add 为弹层 | **已实现** 6 列表格 + Add 弹层（Domain/Campaign/Primary）；Group/Crawlers/HTTPS/Index/DNS 未采集 | P1（剩余） |
 | Create report | 默认页已补拍；维度/度量选择器展开态仍缺 `[未验证]` | **已实现** 5 个 Grouping + 9 度量 + 过滤 chip + 分页/Export；保存报表/IP/Connection/Params 禁用 | P1（剩余） |
 | Click log | Filters/Today/刷新/齿轮 + 68 列（默认 20）+ 服务端排序 + 25/100 分页 + Export | **已实现** 20 列 + Filters（含 sub_id）+ 复合游标分页 + 列设置/CSV；服务端排序、总数、5 个未采集列待补 | P1（剩余） |
 | Conversion log | 已补拍默认页；列清单需转 Parity Card；排序/导出未录 | **已实现** 9 默认 + 14 可选列 + Filters + 游标分页 + CSV；Subid/服务端排序待补 | P1（剩余） |

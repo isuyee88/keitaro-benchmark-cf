@@ -1,0 +1,233 @@
+// entity-ui.ts —— 对象线（M6.3）列表/编辑器配置。
+// 只描述“参考布局怎么排”，不改变后端字段契约；未采集能力显式标记 disabled/gap。
+import type { EntityName } from "./entities";
+import type { Dim } from "./report";
+
+export type MetricKey =
+  | "clicks"
+  | "uniques"
+  | "conversions"
+  | "cr"
+  | "revenue"
+  | "cost"
+  | "profit"
+  | "roi"
+  | "epc";
+
+export interface ListColumn {
+  key: string;
+  label: string;
+  kind?: "id" | "name" | "text" | "count";
+  metric?: MetricKey;
+  align?: "left" | "right";
+}
+
+export interface ToolbarFilter {
+  key: "source" | "group" | "network" | "state" | "dns";
+  label: string;
+  enabled?: boolean;
+  options?: string[];
+}
+
+export interface EntityUi {
+  createLabel: string;
+  createTitle: string;
+  editTitle: string;
+  help: string;
+  searchPlaceholder: string;
+  groups?: boolean;
+  range?: boolean;
+  dim?: Dim;
+  filters: ToolbarFilter[];
+  columns: ListColumn[];
+  tabs?: string[];
+  /** 参考实测宽度：普通对象弹层 800，campaign 编辑器为整页分栏。 */
+  editor: "modal" | "campaign";
+  submitLabel: string;
+}
+
+const STATE_OPTIONS = ["active", "paused", "archived"];
+
+export const ENTITY_UI: Record<EntityName, EntityUi> = {
+  campaigns: {
+    createLabel: "Create",
+    createTitle: "Create Campaign",
+    editTitle: "Campaign",
+    help: "How to work with campaigns?",
+    searchPlaceholder: "Search...",
+    groups: true,
+    dim: "campaignId",
+    filters: [
+      { key: "source", label: "All sources" },
+      { key: "group", label: "All groups" },
+      { key: "state", label: "All states", enabled: true, options: ["active", "inactive"] },
+    ],
+    columns: [
+      { key: "id", label: "ID", kind: "id" },
+      { key: "name", label: "Name", kind: "name" },
+      { key: "source", label: "Source" },
+      { key: "flows", label: "Flows", kind: "count", align: "right" },
+      { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
+      { key: "conversions", label: "Conv.", metric: "conversions", align: "right" },
+      { key: "cr", label: "CR (sales)", metric: "cr", align: "right" },
+      { key: "revenue", label: "Revenue (confirmed)", metric: "revenue", align: "right" },
+      { key: "cost", label: "Cost", metric: "cost", align: "right" },
+      { key: "profit", label: "Profit/Loss (confirmed)", metric: "profit", align: "right" },
+      { key: "roi", label: "ROI (confirmed)", metric: "roi", align: "right" },
+      { key: "group", label: "Group" },
+    ],
+    tabs: ["General", "Tracking", "Parameters", "S2S postbacks", "Notes"],
+    editor: "campaign",
+    submitLabel: "Save",
+  },
+  offers: {
+    createLabel: "Create",
+    createTitle: "Create Offer",
+    editTitle: "Offer",
+    help: "How to work with offers?",
+    searchPlaceholder: "Search...",
+    groups: true,
+    range: true,
+    dim: "offerId",
+    filters: [
+      { key: "group", label: "All groups" },
+      { key: "network", label: "All affiliate networks" },
+      { key: "state", label: "All states", enabled: true, options: STATE_OPTIONS },
+    ],
+    columns: [
+      { key: "id", label: "ID", kind: "id" },
+      { key: "name", label: "Name", kind: "name" },
+      { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
+      { key: "cost", label: "Cost", metric: "cost", align: "right" },
+      { key: "leads", label: "Leads" },
+      { key: "sales", label: "Sales", metric: "conversions", align: "right" },
+      { key: "rejected", label: "Rejected" },
+      { key: "revenue", label: "Revenue", metric: "revenue", align: "right" },
+      { key: "profit", label: "Profit/Loss", metric: "profit", align: "right" },
+      { key: "cr", label: "CR", metric: "cr", align: "right" },
+    ],
+    tabs: ["Main", "Settings", "Values", "Notes"],
+    editor: "modal",
+    submitLabel: "Create",
+  },
+  landings: {
+    createLabel: "Create",
+    createTitle: "Create Landing Page",
+    editTitle: "Landing Page",
+    help: "How to work with landing pages?",
+    searchPlaceholder: "Search...",
+    groups: true,
+    range: true,
+    dim: "landingId",
+    filters: [
+      { key: "group", label: "All groups" },
+      { key: "state", label: "All states" },
+    ],
+    columns: [
+      { key: "id", label: "ID", kind: "id" },
+      { key: "name", label: "Name", kind: "name" },
+      { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
+      { key: "conversions", label: "Conv.", metric: "conversions", align: "right" },
+      { key: "cr", label: "CR", metric: "cr", align: "right" },
+      { key: "epc", label: "EPC (confirmed)", metric: "epc", align: "right" },
+      { key: "revenue", label: "Revenue", metric: "revenue", align: "right" },
+      { key: "cost", label: "Cost", metric: "cost", align: "right" },
+      { key: "profit", label: "Profit/Loss", metric: "profit", align: "right" },
+      { key: "roi", label: "ROI", metric: "roi", align: "right" },
+    ],
+    editor: "modal",
+    submitLabel: "Save",
+  },
+  sources: {
+    createLabel: "Create",
+    createTitle: "Create Source",
+    editTitle: "Source",
+    help: "How to work with traffic sources?",
+    searchPlaceholder: "Search...",
+    dim: "sourceId",
+    filters: [{ key: "state", label: "All states" }],
+    columns: [
+      { key: "id", label: "ID", kind: "id" },
+      { key: "name", label: "Name", kind: "name" },
+      { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
+      { key: "cost", label: "Cost", metric: "cost", align: "right" },
+      { key: "leads", label: "Leads" },
+      { key: "sales", label: "Sales", metric: "conversions", align: "right" },
+      { key: "rejected", label: "Rejected" },
+      { key: "revenue", label: "Revenue", metric: "revenue", align: "right" },
+      { key: "profit", label: "Profit/Loss", metric: "profit", align: "right" },
+      { key: "cr", label: "CR", metric: "cr", align: "right" },
+    ],
+    editor: "modal",
+    submitLabel: "Create",
+  },
+  networks: {
+    createLabel: "Create",
+    createTitle: "Create Affiliate Network",
+    editTitle: "Affiliate Network",
+    help: "How to work with affiliate networks?",
+    searchPlaceholder: "Search...",
+    filters: [{ key: "state", label: "All states", enabled: true, options: STATE_OPTIONS }],
+    columns: [
+      { key: "id", label: "ID", kind: "id" },
+      { key: "name", label: "Name", kind: "name" },
+      { key: "clicks", label: "Clicks" },
+      { key: "cost", label: "Cost" },
+      { key: "conversions", label: "Leads" },
+      { key: "sales", label: "Sales" },
+      { key: "rejected", label: "Rejected" },
+      { key: "revenue", label: "Revenue" },
+      { key: "profit", label: "Profit/Loss" },
+      { key: "cr", label: "CR" },
+    ],
+    editor: "modal",
+    submitLabel: "Create",
+  },
+  domains: {
+    createLabel: "Add",
+    createTitle: "Add Domain",
+    editTitle: "Domain",
+    help: "How to work with domains?",
+    searchPlaceholder: "Search domain",
+    groups: true,
+    filters: [
+      { key: "group", label: "All groups" },
+      { key: "state", label: "All statuses" },
+      { key: "dns", label: "All DNS providers" },
+    ],
+    columns: [
+      { key: "id", label: "ID", kind: "id" },
+      { key: "hostname", label: "Domain", kind: "name" },
+      { key: "group", label: "Group" },
+      { key: "status", label: "Status" },
+      { key: "features", label: "Features" },
+      { key: "index", label: "Index page" },
+    ],
+    editor: "modal",
+    submitLabel: "Add",
+  },
+  flows: {
+    createLabel: "Create",
+    createTitle: "Create Flow",
+    editTitle: "Flow",
+    help: "How to work with flows?",
+    searchPlaceholder: "Search...",
+    filters: [],
+    columns: [
+      { key: "id", label: "ID", kind: "id" },
+      { key: "name", label: "Name", kind: "name" },
+      { key: "campaign_id", label: "Campaign" },
+      { key: "offer_id", label: "Offer" },
+      { key: "landing_id", label: "Landing page" },
+      { key: "is_default", label: "Default" },
+    ],
+    tabs: ["Main", "Schema", "Filters", "Monitoring", "Notes"],
+    editor: "modal",
+    submitLabel: "Apply",
+  },
+};
+
+/** 列表展示列默认全部可见；列设置可隐藏度量/辅助列。 */
+export function defaultVisibleColumns(name: EntityName): string[] {
+  return ENTITY_UI[name].columns.map((c) => c.key);
+}

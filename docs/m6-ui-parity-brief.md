@@ -448,7 +448,7 @@
 | M6.0b 业务闭环 | F1–F7 的接口/表/测试/冒烟 | §6.4 全部通过；F1 优先单独修复并回归 | F1/F2 代码+单测已完成；云端冒烟待部署；F3–F7 未开始 |
 | M6.1 全局壳 | 顶栏/侧栏/搜索/账户/路由/设计 token | 壳的 PA-1/2/3 通过；所有 P0 路由可达 | **已完成 2026-11-04**：PA-1/2 通过（E2E 几何断言），PA-3 像素 diff 待 M6.5；Parity Card `docs/parity/cards/m6.1-shell.md` |
 | M6.2 报表线 | Dashboard、Trends、Create report、Clicks/Conversions log | 对应卡片与 PA-1~PA-7 通过 | **部分对齐 2026-11-04**：五页主路径/布局/导出/分页/六态已实现；typecheck 0、176 单测、build 0、bundle 0、E2E 66 passed/1 skipped；PA-1/2/4/5/7 有脚本证据，PA-3 像素 diff 与 PA-11 评审留 M6.5。Parity Card `docs/parity/cards/m6.2-reports.md`，差距见其 §12 |
-| M6.3 对象线 | Campaigns/Flows/Offers/Landings/Sources/Networks/Domains | 同上；CRUD 与统计闭环 | 未开始 |
+| M6.3 对象线 | Campaigns/Flows/Offers/Landings/Sources/Networks/Domains | 同上；CRUD 与统计闭环 | **部分对齐 2026-11-04**：7 对象列表模板/搜索/状态过滤/分页/列设置/CSV/统计列、800px 编辑弹层、Campaign 整页分栏 + Create Flow、CRUD 闭环已实现；typecheck 0、176 单测、build/bundle 0、E2E 70 passed/2 skipped（`object-line` 4 条）。Groups/模板/高级字段等 F7 差距见 Parity Card `docs/parity/cards/m6.3-objects.md` §12；PA-3/PA-11 留 M6.5 |
 | M6.4 设置/维护/用户 | Settings、Maintenance、Users、Integrations | 同上；危险操作审计 | 未开始 |
 | M6.5 清零与验收 | 差距清单归零、评审报告、用户任务记录 | PA-11 APPROVED + PA-10 10/10 | 未开始 |
 

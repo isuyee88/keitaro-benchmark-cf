@@ -1,0 +1,210 @@
+import { test, expect, type Page, type Route } from "@playwright/test";
+
+// M6.3 对象线：列表模板（工具条/统计列/搜索/分页/Export）+ 编辑器弹层（tabs/800px）
+// + Campaign 整页分栏与 Create Flow 弹层。数据全部为脱敏 fixture。
+
+type Row = Record<string, unknown>;
+
+const ENTITY_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains)(\?[^/]*)?$/;
+const ITEM_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains)\/([^/?]+)$/;
+
+const json = (route: Route, status: number, body: unknown) =>
+  route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
+  const store: Record<string, Row[]> = {
+    campaigns: [],
+    offers: [],
+    flows: [],
+    landings: [],
+    sources: [],
+    networks: [],
+    domains: [],
+    ...Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, (v ?? []).map((r) => ({ ...r }))])),
+  };
+
+  await page.route("**/api/admin/auth/me**", (r) =>
+    json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 })
+  );
+
+  await page.route(ITEM_RE, async (route) => {
+    const parts = new URL(route.request().url()).pathname.split("/");
+    const name = parts[3];
+    const id = decodeURIComponent(parts[4]);
+    const rows = store[name] ?? [];
+    const idx = rows.findIndex((r) => String(r.id) === id);
+    if (idx < 0) return json(route, 404, { ok: false, status: 404, error: "not found" });
+    const method = route.request().method();
+    if (method === "DELETE") {
+      rows.splice(idx, 1);
+      return json(route, 200, { ok: true, deleted: true });
+    }
+    if (method === "PUT") {
+      rows[idx] = { ...rows[idx], ...((await route.request().postDataJSON()) as Row) };
+      return json(route, 200, { ok: true, row: rows[idx] });
+    }
+    return json(route, 200, { ok: true, row: rows[idx] });
+  });
+
+  await page.route(ENTITY_RE, async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/")[3];
+    const rows = store[name] ?? (store[name] = []);
+    if (route.request().method() === "POST") {
+      const row = {
+        id: `${name}-${rows.length + 1}`,
+        created_at: "",
+        updated_at: "",
+        ...((await route.request().postDataJSON()) as Row),
+      };
+      rows.push(row);
+      return json(route, 201, { ok: true, row });
+    }
+    return json(route, 200, { ok: true, limit: 200, offset: 0, rows });
+  });
+
+  await page.route("**/api/report/over**", (route) => {
+    const dim = new URL(route.request().url()).searchParams.get("dim");
+    const metric = (id: string) => ({
+      [dim ?? "campaignId"]: id,
+      clicks: id === "c1" ? 1234 : 10,
+      uniques: id === "c1" ? 1000 : 9,
+      cost: id === "c1" ? 12.5 : 1,
+      conversions: id === "c1" ? 5 : 0,
+      revenue: id === "c1" ? 50 : 0,
+      profit: id === "c1" ? 37.5 : 0,
+      cr: id === "c1" ? 0.00405 : 0,
+      epc: id === "c1" ? 0.0405 : 0,
+      roi: id === "c1" ? 3 : 0,
+    });
+    return json(route, 200, { ok: true, dim, since: "", rows: [metric("c1"), metric("c2")] });
+  });
+
+  return store;
+}
+
+const campaign = (i: number): Row => ({
+  id: `c${i}`,
+  name: `Campaign ${String(i).padStart(2, "0")}`,
+  state: "active",
+  default_offer_id: null,
+  notes: null,
+  created_at: "",
+  updated_at: "",
+});
+
+test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ page }) => {
+  const store = await mockObjects(page, {
+    campaigns: Array.from({ length: 30 }, (_, i) => campaign(i + 1)),
+    flows: [
+      { id: "f1", campaign_id: "c1", name: "Flow 1", offer_id: "o1", landing_id: null, is_default: 0 },
+      { id: "f2", campaign_id: "c1", name: "Flow 2", offer_id: "o2", landing_id: null, is_default: 1 },
+    ],
+  });
+  await page.goto("/campaigns");
+
+  const table = page.getByTestId("entity-table");
+  await expect(table.locator("thead th")).toHaveCount(13); // 复选框 + 12 列
+  await expect(table.locator("thead")).toContainText("ROI (confirmed)");
+  await expect(table.locator("tbody tr")).toHaveCount(25);
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
+  await expect(page.getByTestId("object-create")).toHaveText("Create");
+  await expect(page.getByRole("button", { name: "Groups" })).toBeDisabled();
+
+  const first = table.locator("tbody tr").first();
+  await expect(first).toContainText("Campaign 01");
+  await expect(first).toContainText("2"); // Flows
+  await expect(first).toContainText("1,234");
+  await expect(first).toContainText("$12.50");
+  await expect(first).toContainText("300.00%");
+
+  const search = page.getByTestId("object-list-campaigns").getByLabel("搜索");
+  await search.fill("Campaign 30");
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
+
+  await search.fill("");
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26 - 30 of 30");
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("export").click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("campaigns-24h.csv");
+  expect(store.campaigns).toHaveLength(30);
+  await expect(page.getByTestId("column-picker")).toBeVisible();
+});
+
+test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: [campaign(1)],
+    flows: [],
+  });
+  await page.goto("/campaigns/c1");
+
+  await expect(page.getByTestId("campaign-editor")).toBeVisible();
+  for (const tab of ["General", "Tracking", "Parameters", "S2S postbacks", "Notes"]) {
+    await expect(page.getByRole("button", { name: tab, exact: true })).toBeVisible();
+  }
+  await expect(page.getByText("There are no flows yet.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create Flow" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Flow name").fill("Flow 1");
+  await dialog.getByLabel("Offer ID").fill("o1");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("campaign-flows")).toContainText("Flow 1");
+  await expect(page.getByTestId("campaign-flows")).toContainText("Regular");
+
+  await page.getByRole("button", { name: "Tracking", exact: true }).click();
+  await expect(page.getByTestId("tracking-link-button")).toBeVisible();
+});
+
+test("Offer 弹层：800px + tabs + F7 缺口说明；状态过滤生效", async ({ page }) => {
+  await mockObjects(page, {
+    offers: [
+      { id: "o1", name: "Offer A", url: "https://a.example", currency: "USD", payout: 2, status: "active", notes: null },
+      { id: "o2", name: "Offer B", url: "https://b.example", currency: "USD", payout: 3, status: "paused", notes: null },
+    ],
+  });
+  await page.goto("/offers");
+
+  await expect(page.getByTestId("entity-table").locator("thead th")).toHaveCount(11); // 复选框 + 10 列
+  await page.getByLabel("All states").selectOption("paused");
+  await expect(page.getByTestId("entity-table").locator("tbody tr")).toHaveCount(1);
+  await expect(page.getByTestId("entity-table")).toContainText("Offer B");
+
+  await page.getByTestId("object-create").click();
+  const dialog = page.getByRole("dialog", { name: "Create Offer" });
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(Math.round(box?.width ?? 0)).toBe(800);
+  for (const tab of ["Main", "Settings", "Values", "Notes"]) {
+    await expect(dialog.getByRole("button", { name: tab, exact: true })).toBeVisible();
+  }
+  await dialog.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(dialog).toContainText("Offer settings");
+  await dialog.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(dialog.getByLabel("Offer name")).toBeVisible();
+});
+
+test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤禁用", async ({ page }) => {
+  await mockObjects(page, {
+    domains: [{ id: "d1", hostname: "demo.example.com", campaign_id: null, is_primary: 1 }],
+    sources: [{ id: "s1", name: "Source A", type: "manual", api_config: null }],
+  });
+
+  await page.goto("/domains");
+  await expect(page.getByTestId("object-create")).toHaveText("Add");
+  const domains = page.getByTestId("entity-table");
+  await expect(domains.locator("thead th")).toHaveCount(7); // 复选框 + 6 列
+  await expect(domains.locator("thead")).toContainText("Index page");
+  await expect(page.getByRole("link", { name: "demo.example.com" })).toBeVisible();
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
+
+  await page.goto("/sources");
+  await expect(page.getByLabel("All states")).toBeDisabled();
+  await expect(page.getByTestId("entity-table")).toContainText("Source A");
+});

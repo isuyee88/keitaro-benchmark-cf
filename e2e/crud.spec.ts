@@ -67,34 +67,34 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
   await mockOffers(page);
 
   await page.goto("/offers");
-  await expect(page.getByRole("heading", { name: "Offers", exact: true })).toBeVisible();
-  await expect(page.getByText("暂无数据，点击「新建」创建第一条。")).toBeVisible();
+  await expect(page.getByTestId("object-list-offers")).toBeVisible();
+  await expect(page.locator("[data-testid=entity-table] tbody tr")).toHaveCount(0);
 
-  await page.getByRole("link", { name: "新建" }).click();
+  await page.getByTestId("object-create").click();
   await expect(page).toHaveURL(/\/offers\/new$/);
-  await expect(page.getByRole("heading", { name: "新建 Offer", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Create Offer", exact: true })).toBeVisible();
 
-  await page.getByLabel("名称").fill("Offer E2E");
-  await page.getByLabel("目标 URL").fill("https://example.com/e2e");
-  await page.getByRole("button", { name: "保存" }).click();
+  await page.getByLabel("Offer name").fill("Offer E2E");
+  await page.getByLabel("URL").fill("https://example.com/e2e");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
 
   await expect(page).toHaveURL(/\/offers$/);
   await expect(page.getByRole("link", { name: "Offer E2E" })).toBeVisible();
 
   await page.getByRole("link", { name: "Offer E2E" }).click();
-  await expect(page.getByRole("heading", { name: "Offer 编辑器", exact: true })).toBeVisible();
-  await page.getByLabel("名称").fill("Offer E2E 2");
-  await page.getByRole("button", { name: "保存" }).click();
+  await expect(page.getByRole("heading", { name: "Offer #offer-1", exact: true })).toBeVisible();
+  await page.getByLabel("Offer name").fill("Offer E2E 2");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(page).toHaveURL(/\/offers$/);
   await expect(page.getByRole("link", { name: "Offer E2E 2" })).toBeVisible();
 
   page.on("dialog", (d) => void d.accept());
   await page.getByRole("link", { name: "Offer E2E 2" }).click();
-  await page.getByRole("button", { name: "删除" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
 
   await expect(page).toHaveURL(/\/offers$/);
-  await expect(page.getByText("暂无数据，点击「新建」创建第一条。")).toBeVisible();
+  await expect(page.locator("[data-testid=entity-table] tbody tr")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -110,9 +110,9 @@ test("服务端校验失败（409 唯一冲突）在表单上方显示", async (
   );
 
   await page.goto("/offers/new");
-  await page.getByLabel("名称").fill("dup");
-  await page.getByLabel("目标 URL").fill("https://example.com/dup");
-  await page.getByRole("button", { name: "保存" }).click();
+  await page.getByLabel("Offer name").fill("dup");
+  await page.getByLabel("URL").fill("https://example.com/dup");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("unique constraint violated");
   await expect(page).toHaveURL(/\/offers\/new$/);
 });
