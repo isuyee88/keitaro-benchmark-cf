@@ -63,7 +63,8 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   if (!res.ok || body?.ok === false) {
     // 会话失效：清 token 并回登录页（登录端点自己的 401 不跳转，交给表单显示）。
-    if (res.status === 401 && !path.startsWith("/api/admin/auth/")) {
+    // 只豁免登录端点：/api/admin/auth/me 的 401 同样要清 token，否则 Users 等只调 me 的页面会卡在错误态。
+    if (res.status === 401 && path !== "/api/admin/auth/login") {
       clearToken();
       if (typeof window !== "undefined" && window.location.pathname !== "/login") {
         const next = encodeURIComponent(window.location.pathname + window.location.search);

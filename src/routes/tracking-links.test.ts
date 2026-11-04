@@ -66,6 +66,15 @@ describe("POST /api/admin/tracking-links", () => {
     expect(payload?.clickId).toBeTruthy();
   });
 
+  it("签发时可绑定 sourceId，写入 token 供点击回退使用", async () => {
+    await seedCampaignAndOffer();
+    const res = await call("/api/admin/tracking-links", { campaignId: "camp-1", sourceId: "fb-ads" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    const payload = await createCt3().verify(body.url.split("/c/")[1], CLICK_SECRET, "");
+    expect(payload?.sourceId).toBe("fb-ads");
+  });
+
   it("显式 offerId 优先；campaign 无默认 offer 且未传 → 400", async () => {
     await seedCampaignAndOffer({ defaultOffer: false });
     const missing = await call("/api/admin/tracking-links", { campaignId: "camp-1" });

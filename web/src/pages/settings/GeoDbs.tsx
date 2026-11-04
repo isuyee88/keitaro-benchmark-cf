@@ -13,7 +13,7 @@ export default function GeoDbs() {
   const [tab, setTab] = useState<"databases" | "settings">("databases");
 
   return (
-    <SettingsShell title="Geo DBs" help="How to work with GEO databases?">
+    <SettingsShell title="Geo DBs" help="How to work with GEO databases?" wide>
       <div className="mb-4 flex gap-6 border-b border-[#E0E0E0] text-sm">
         {(["databases", "settings"] as const).map((t) => (
           <button

@@ -55,6 +55,10 @@ export default function PrivacySettings({
       >
         Learn more
       </a>
+      <p className="mt-4 text-xs text-[#9E9E9E]" data-testid="settings-runtime-note">
+        Persisted only in this milestone: this switch is not yet wired into the click path, so data collection is not
+        actually disabled (F7, issue #30).
+      </p>
     </SettingsShell>
   );
 }

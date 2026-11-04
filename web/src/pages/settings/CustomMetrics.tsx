@@ -49,7 +49,7 @@ export default function CustomMetrics({
   };
 
   return (
-    <SettingsShell title="Custom metrics" help="How to work with custom metrics?" error={error}>
+    <SettingsShell title="Custom metrics" help="How to work with custom metrics?" error={error} wide>
       <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="custom-metric-add">
         Add new
       </button>

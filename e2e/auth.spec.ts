@@ -99,3 +99,24 @@ test("退出登录 → 清 token 并回 /login", async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/);
   expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBeNull();
 });
+
+test("token 过期访问 /users → 清 token 并跳 /login?next=%2Fusers", async ({ page }) => {
+  // addInitScript 每次导航都会执行；用 sessionStorage 标记只注入一次，否则清 token 后又被写回。
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("e2e-token-seeded")) {
+      localStorage.setItem("admin.token", "expired-token");
+      sessionStorage.setItem("e2e-token-seeded", "1");
+    }
+  });
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, status: 401, error: "unauthorized" }),
+    })
+  );
+
+  await page.goto("/users");
+  await expect(page).toHaveURL(/\/login\?next=%2Fusers/);
+  expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBeNull();
+});

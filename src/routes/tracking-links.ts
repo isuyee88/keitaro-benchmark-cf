@@ -15,6 +15,7 @@ const createSchema = z.object({
   flowId: z.string().trim().max(128).default(""),
   landingId: z.string().trim().max(128).default(""),
   variant: z.string().trim().max(64).default(""),
+  sourceId: z.string().trim().max(128).default(""),
 });
 
 interface CampaignRow {
@@ -69,6 +70,7 @@ trackingLinks.post("/", async (c) => {
       flowId: parsed.data.flowId,
       landingId: parsed.data.landingId,
       variant: parsed.data.variant,
+      sourceId: parsed.data.sourceId,
       issuedAt,
     },
     c.env.CLICK_TOKEN_SECRET

@@ -83,6 +83,8 @@ test("Bot lists / System / Privacy 保存到各自键", async ({ page }) => {
 test("Custom metrics：Add new 后即时 PUT 并渲染行", async ({ page }) => {
   const state = await open(page, "/settings/custom-metrics");
   await expect(page.getByTestId("custom-metrics-table")).toContainText("No data");
+  // 表格页占满内容区（参考约 1008px），不得被 588px 表单列限宽。
+  expect((await page.getByTestId("custom-metrics-table").boundingBox())!.width).toBeGreaterThan(900);
 
   await page.getByTestId("custom-metric-add").click();
   const dialog = page.getByRole("dialog", { name: "Custom metric" });
@@ -104,9 +106,17 @@ test("Custom metrics：Add new 后即时 PUT 并渲染行", async ({ page }) => 
   expect((saved?.value as any).items[0]).toMatchObject({ name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3 });
 });
 
+test("Geo DBs：表格占满内容区并展示 Cloudflare 边缘地理能力", async ({ page }) => {
+  await open(page, "/settings/geo-dbs");
+  const table = page.getByTestId("geo-dbs-table");
+  await expect(table).toContainText("Cloudflare request.cf");
+  expect((await table.boundingBox())!.width).toBeGreaterThan(900);
+});
+
 test("Conversion types：Add new 后即时 PUT 并保留默认类型", async ({ page }) => {
   const state = await open(page, "/settings/conversion-types");
   await expect(page.getByTestId("conversion-types-table")).toContainText("Sale");
+  expect((await page.getByTestId("conversion-types-table").boundingBox())!.width).toBeGreaterThan(900);
 
   await page.getByTestId("conversion-type-add").click();
   const dialog = page.getByRole("dialog", { name: "Conversion type" });

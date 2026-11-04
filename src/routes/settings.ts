@@ -21,6 +21,8 @@ async function readRows(env: Env): Promise<Array<{ key: string; value: string }>
 }
 
 settings.get("/", async (c) => {
+  // 响应含 POSTBACK_KEY（管理员需要复制）；禁止任何中间层缓存。
+  c.header("Cache-Control", "no-store");
   try {
     const rows = await readRows(c.env);
     return c.json({
@@ -36,6 +38,7 @@ settings.get("/", async (c) => {
 });
 
 settings.put("/:key", async (c) => {
+  c.header("Cache-Control", "no-store");
   const key = c.req.param("key");
   if (!isSettingsKey(key)) {
     return c.json({ ok: false, status: 400, error: `unknown settings key: ${key}` }, 400);

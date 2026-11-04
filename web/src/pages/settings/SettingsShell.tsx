@@ -14,6 +14,7 @@ export function SettingsShell({
   error,
   onSave,
   footer,
+  wide = false,
 }: {
   title: string;
   help?: string;
@@ -24,6 +25,8 @@ export function SettingsShell({
   error?: string | null;
   onSave?: () => void;
   footer?: ReactNode;
+  /** 表格页（Custom metrics / Conversion types / Geo DBs）占满内容区；表单页保持 588px。 */
+  wide?: boolean;
 }) {
   return (
     <section className="settings-page" data-testid={`settings-${title.toLowerCase().replace(/\s+/g, "-")}`}>
@@ -62,7 +65,7 @@ export function SettingsShell({
         </p>
       )}
 
-      <div className="max-w-[588px]">{children}</div>
+      <div className={wide ? "max-w-none" : "max-w-[588px]"}>{children}</div>
       {footer}
     </section>
   );

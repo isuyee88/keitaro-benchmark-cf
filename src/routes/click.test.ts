@@ -166,4 +166,20 @@ describe("GET /c/:token 点击热路径", () => {
     expect(res.status).toBe(302);
     expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("fb-ads");
   });
+
+  it("无查询参数时回退到 token 绑定的 sourceId（F2）", async () => {
+    const token = await ct3.sign(makePayload({ sourceId: "token-src" }), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("token-src");
+  });
+
+  it("查询参数 source 优先于 token 绑定的 sourceId（F2）", async () => {
+    const token = await ct3.sign(makePayload({ sourceId: "token-src" }), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON);
+    const res = await app.request(`/c/${token}?source=query-src`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("query-src");
+  });
 });

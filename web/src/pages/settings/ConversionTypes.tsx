@@ -64,7 +64,7 @@ export default function ConversionTypes({
   };
 
   return (
-    <SettingsShell title="Conversion types" help="How to work with conversion types?" error={error}>
+    <SettingsShell title="Conversion types" help="How to work with conversion types?" error={error} wide>
       <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="conversion-type-add">
         Add new
       </button>

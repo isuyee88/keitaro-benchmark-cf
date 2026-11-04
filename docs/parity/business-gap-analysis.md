@@ -3,6 +3,10 @@
 > 日期：2026-11-04 · 来源：M6 业务对标子代理（只读）+ 人工代码复核
 > 用途：`docs/m6-ui-parity-brief.md` §2.1 / §6.4 的证据底稿。
 > 原则：只写能从代码/文档证实的内容；无法证实的 Keitaro 行为标 `[未验证]`。
+>
+> **状态更新（2026-11-04，M6.4 后复核）**：本文 §2/§3 是 M6 开工前的快照，其中
+> F1（clickId 复用）与 F2（sourceId 恒空）已由 `37fbf99` 修复，F4（维度报表
+> conversions/revenue/cost）已由 M6.2 `5b60749` 实现。当前开放项与证据见文末 §7。
 
 ---
 
@@ -39,13 +43,13 @@
 - 与 `docs/m2-plan.md:124`「每击动态生成新 UUID」冲突。
 - 单测 `src/routes/click.test.ts:87` 反而断言 `b1 === payload.clickId`，固化了错误行为。
 - 影响：同一链接多次点击共享 clickId；明细/归因串号；Campaign 无签发链接入口。
-- Issue：#1。
+- **状态（2026-11-04）**：代码已在 `37fbf99` 修复——每击 `crypto.randomUUID()`；新增 `POST /api/admin/tracking-links` 与 Campaign 签发 UI；单测覆盖同链两击不同 clickId。Issue #1 保留 OPEN，待云端冒烟。
 
 ### F2 sourceId 恒空
 
 - `src/routes/click.ts:77` 写 `sourceId: ""`；AE b5 为空。
 - 影响：Sources 模块、sourceId 报表、按来源成本/优化全部失效。
-- Issue：#2。
+- **状态（2026-11-04）**：代码已在 `37fbf99` 修复——`source_id` > `source` > `utm_source` 解析后写 AE b5；单测覆盖优先级与限长。Issue #2 保留 OPEN，待云端冒烟。
 
 ---
 
@@ -53,9 +57,9 @@
 
 | # | 差距 | 证据 | 等级 |
 |---|---|---|---|
-| F3 | Flow/Landing 不参与点击决策；无过滤器/轮换/权重/LP 路由 | `click.ts:52-55,100`；`flows` 表不读；`LANDING_PAGE_CACHE` 未用 | P0 |
-| F4 | 维度报表无 conversions/revenue/cost；转化/收入仅全局 | `src/lib/report.ts:54-67,102-110,114-126` | P0 |
-| F5 | 转化两状态桶、无 currency/cost、`is_unique` 不写、`$` 硬编码 | `src/lib/conversion.ts:5-12`；`migrations/0002_conversions.sql`；`Dashboard.tsx:60` | P0 |
+| F3 | Flow/Landing 不参与点击决策；无过滤器/轮换/权重/LP 路由 | `click.ts:52-55,100`；`flows` 表不读；`LANDING_PAGE_CACHE` 未用 | P0（Issue #11） |
+| F4 | 维度报表无 conversions/revenue/cost；转化/收入仅全局 | `src/lib/report.ts:54-67,102-110,114-126` | P0（M6.2 已补维度指标；残余 cost=0 归 #8/F5） |
+| F5 | 转化两状态桶、无 currency/cost、`is_unique` 不写、`$` 硬编码 | `src/lib/conversion.ts:5-12`；`migrations/0002_conversions.sql`；`Dashboard.tsx:60` | P0（Issue #12） |
 | F6 | 单管理员、无 users/角色/Campaign ACL/API key | `src/routes/auth.ts`；`src/lib/auth.ts` | P0 |
 | F7 | Click log 字段/过滤/排序不足；Settings/Maintenance/Integrations 无业务页 | `src/lib/clicks.ts:63-83`；`ClickLog.tsx`；`Settings.tsx` | P1 |
 | — | 列表无分页/筛选/批量/列配置，固定 100 条 | `EntityList.tsx:8-66` | P1 |
@@ -99,3 +103,19 @@
 4. 可治理闭环：Users/权限 → Settings/Maintenance → Import/Export/审计/归档。
 
 验收统一以「同一批合成流量在 Keitaro demo 与我们的逐指标差分」为准，不以截图相似度代替业务正确性。
+
+---
+
+## 7. 当前状态（2026-11-04 复核，替代 §2/§3 的旧结论）
+
+| 项 | 状态 | 证据 | 未完成部分 / 归属 |
+|---|---|---|---|
+| F1 clickId 每击新建 | **代码已修复**（`37fbf99`） | `src/routes/click.ts:67` 每击 `crypto.randomUUID()` 并重签 token；`src/routes/click.test.ts:142` 断言两次点击 clickId 不同；签发入口 `POST /api/admin/tracking-links` + Campaign 编辑器按钮 | 云端冒烟（同一 token 两次点击 → AE b1 不同）待 M6.5 部署后执行 `[未验证]`；issue #1 未关闭 |
+| F2 sourceId 解析 | **部分修复**（`37fbf99`） | `src/lib/dimensions.ts:72` 解析 `source_id` > `source` > `utm_source`；`dimensions.test.ts:41` 覆盖 | 仅查询参数；issue #2 要求的「token 载荷 > Campaign 默认 Source」未实现；未知值静默空串，无拒绝策略；issue #2 未关闭 |
+| F3 Flow/Landing 点击决策 | 开放 | `click.ts` 仍直接 302 到 offer；`flows`/`landings` 不参与选择 | 过滤器/轮换/权重/LP 路由；M6.5 之后 |
+| F4 维度级转化/收入/成本 | **已实现**（M6.2 `5b60749`） | `src/lib/report.ts:28-35` 返回 cost/conversions/revenue/profit/cr/epc/roi；`src/routes/stats.ts` 汇总 7 KPI | 无（成本依赖 F7 集成同步，当前 AE cost 恒 0） |
+| F5 转化模型 | 开放 | `migrations/0002_conversions.sql` 已有 `payout`/`is_unique`，但 postback 不接收 `currency`/`isUnique`，`is_unique` 恒 0；前端 `fmtMoney` 硬编码 `$`（`web/src/lib/report.ts:250`） | 币种入库、is_unique 写入、按 Settings `main.currency` 展示；P0 |
+| F6 多用户/ACL | 开放（用户指示鉴权最后做） | `src/routes/auth.ts` 单管理员 JWT；Users 页只读 | issue #5 |
+| F7 集成/归档/黑白名单/批量导入/日志字段 | 部分 | M6.4 已建 Settings/Maintenance/Users/Integrations UI 与 F7 边界；issue #6–#10 | 运行时消费与第三方连接未实现 |
+
+**建议顺序（与 §6 一致）**：F2 补全（token/默认 source + 非法值策略）→ F3 点击决策 → F5 转化模型 → F7 逐项 → F6（鉴权最后）。

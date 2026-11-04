@@ -38,6 +38,7 @@ describe("GET /api/admin/settings", () => {
   it("无存储时返回完整默认值 + postback 地址信息", async () => {
     const res = await call("GET", "/api/admin/settings");
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as any;
     expect(body.keys).toContain("main");
     expect(body.settings.main).toMatchObject({

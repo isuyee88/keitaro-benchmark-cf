@@ -79,7 +79,7 @@ click.get("/:token", async (c) => {
     offerId: payload.offerId,
     flowId: payload.flowId,
     landingId: payload.landingId,
-    sourceId: dims.sourceId,
+    sourceId: dims.sourceId || payload.sourceId || "",
     subId: dims.subId,
     country: dims.country,
     device: dims.device,

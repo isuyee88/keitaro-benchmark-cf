@@ -8,6 +8,7 @@ export interface Ct3TokenPayload {
   flowId: string;
   landingId: string;
   variant: string;
+  sourceId?: string; // 签发时绑定的流量源（可选）；点击时查询参数优先，见 click.ts
   issuedAt: string; // ISO8601
 }
 
