@@ -113,15 +113,15 @@
 #### 7 对象统一 REST 契约（实际实现）
 | 方法+路径 | 语义 | 成功 | 失败 |
 |---|---|---|---|
-| `GET /api/admin/:res?limit=&offset=` | 列表（`created_at DESC, id DESC`） | 200 `{ok, limit, offset, rows}`；`limit` 默认 100 / 1..200，`offset` 0..100000 | 参数非法 **400** |
-| `GET /api/admin/:res/:id` | 单条 | 200 `{ok, row}` | 不存在 **404** |
+| `GET /api/admin/:res?limit=&offset=` | 列表（`created_at DESC, id DESC`，**只含未归档**） | 200 `{ok, limit, offset, rows}`；`limit` 默认 100 / 1..200，`offset` 0..100000 | 参数非法 **400** |
+| `GET /api/admin/:res/:id` | 单条（未归档） | 200 `{ok, row}` | 不存在或已归档 **404** |
 | `POST /api/admin/:res` | 创建（服务端生成 UUID） | **201** `{ok, row}` | zod 校验 **400** + `issues[]`；唯一键冲突 **409** |
-| `PUT /api/admin/:res/:id` | **全量替换**（非部分更新；缺省字段回 schema 默认值） | 200 `{ok, row}`（返回更新后行） | 校验 **400**；不存在 **404**；唯一冲突 **409** |
-| `DELETE /api/admin/:res/:id` | **硬删除** | 200 `{ok:true, deleted:true}` | 不存在 **404** |
+| `PUT /api/admin/:res/:id` | **全量替换**（非部分更新；缺省字段回 schema 默认值；已归档行 404） | 200 `{ok, row}`（返回更新后行） | 校验 **400**；不存在或已归档 **404**；唯一冲突 **409** |
+| `DELETE /api/admin/:res/:id` | **软删除（归档）**：写 `archived_at`（F7 #7，`0014_archive.sql`） | 200 `{ok:true, archived:true}` | 不存在或已归档 **404** |
 
 - 鉴权：全部 `/api/admin/*`（login 除外）前置 `requireAdmin`；无/坏/过期 token → **401** `{ok:false,status:401,error:"unauthorized"}`。
 - 唯一键：`offers.url`、`domains.hostname`（API 侧先 `.toLowerCase()` + FQDN 正则，再落 UNIQUE 索引）。
-- 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除为硬删而非软删 `deleted_at`；POST 不返回 `Location` 头（body 内含 `row.id`）。**KV 失效已接入（PERF1）**：点击链路读 `DOMAIN_CONFIG_CACHE`，`offers` 创建/更新写穿 KV（1h TTL）、删除同步移除键；KV 写失败不回滚 D1。
+- 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除原为硬删，F7 #7 起改为 `archived_at` 软删（恢复/永久删除见 §1.6）；POST 不返回 `Location` 头（body 内含 `row.id`）。**KV 失效已接入（PERF1）**：点击链路读 `DOMAIN_CONFIG_CACHE`，`offers` 创建/更新写穿 KV（1h TTL）、删除同步移除键；KV 写失败不回滚 D1。
 - 校验：`src/lib/entities.ts` 的 zod schema；URL 仅 http(s)、currency ISO-4217 三位、枚举字段走 `CHECK` + zod 双层。
 
 ### 1.4 批量/导入端点
@@ -149,6 +149,21 @@
 - 安全：`X-Content-Type-Options: nosniff`；SVG 响应带 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`；服务端不信任扩展名，HTML/脚本伪装回 415。
 - 客户端契约：`?v=<etag>` 作为缓存串；壳层与登录页读取公开元数据，favicon 以 `<link rel=icon data-branding-favicon>` 注入；接口失败回退默认文本品牌（不阻断页面）。
 - 验收：`src/lib/branding.test.ts`（7）+ `src/routes/branding.test.ts`（10）+ `web/src/lib/branding.test.ts`（3）；E2E `e2e/settings.spec.ts` Branding 用例覆盖空态/上传预览/壳层换标/favicon 注入/非法扩展名/清除/接口失败降级。
+
+### 1.6 归档端点（F7 #7，✅ 已实现）
+
+| 方法+路径 | 语义 |
+|---|---|
+| `GET /api/admin/archive?entity=<res>` | 返回 `{ok, entity, retentionDays, purged, counts, rows}`；`counts` 覆盖 7 对象；`rows` 为当前 entity 的归档行（`archived_at DESC`）；先按 `archiveRetentionDays` 顺手清理过期行并回报 `purged`；`Cache-Control: no-store` |
+| `POST /api/admin/archive/:entity/:id/restore` | 清除 `archived_at`，恢复为活跃行；offers 重写 KV，campaign 重写配置并重建 flow 快照；非归档行 **404** |
+| `DELETE /api/admin/archive/:entity/:id` | **永久删除**（仅允许已归档行，防误删活跃数据）；同时清理 KV（campaign 写墓碑，offer/landing 删键） |
+| `DELETE /api/admin/archive` | 清空全部归档（7 对象），返回各对象删除计数 |
+
+- 归属：`src/routes/archive.ts`，挂在 `/api/admin/archive`，位于实体路由之前注册，避免 `:res` 误吞。
+- 保留期：读 `app_settings.system.archiveRetentionDays`（默认 60，取值 0..3650）；`0` = 保留全部归档（不清理由此不再需要的历史对象，与 Settings 提示一致）；`>0` 时下次打开 Archive 清理超过期限的行；System 设置行读取/解析失败时返回 `retentionDays: null` 并**跳过自动清理**（fail-closed，不按默认 60 天误删）。
+- 实体校验：`entity` 只接受 7 个对象名，其余 400；恢复/永久删除对未知 entity 同样 400。
+- 归档语义：实体归档后不出现在列表/详情/跟踪链接签发；点击链路只读 KV 快照。归档/永久删除 offer、landing 时移除对应键，flow 归档重建 campaign 快照；**campaign 写 `state:"archived"` 墓碑而不是删键**——点击侧对缺失 campaign 配置 fail-open，删键会让已签发链接继续接流量，墓碑不设 TTL，恢复时由真实配置覆盖；归档时 KV 写失败的风险由 Archive GET 自愈补写兜底。
+- 验收：`src/routes/archive.test.ts`（9）+ `src/lib/entities.test.ts` 的归档/恢复/清理断言；E2E `e2e/settings.spec.ts` Archive 用例覆盖归档列表 → 恢复 → 永久删除 → 清空。
 
 ---
 

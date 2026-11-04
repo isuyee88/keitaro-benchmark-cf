@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-import { mockBrandingApi, mockSettingsApi } from "./helpers";
+import { mockArchiveApi, mockBrandingApi, mockSettingsApi } from "./helpers";
 
 // M6.4 截图脚本（默认跳过）：CAPTURE_PARITY=1 npx playwright test e2e/_capture-m64.spec.ts
 // 输出到 tmp/parity-baseline/ours/，用于与 tmp/parity-baseline/shots/ 对照。
@@ -20,6 +20,7 @@ test("capture m6.4 settings / maintenance / users / integrations", async ({ page
   );
   await mockSettingsApi(page);
   await mockBrandingApi(page);
+  await mockArchiveApi(page);
   await page.setViewportSize({ width: 1280, height: 720 });
 
   const shots: Array<[string, string]> = [

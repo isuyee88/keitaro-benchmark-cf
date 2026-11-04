@@ -239,12 +239,82 @@ test("Logs：System 渲染 rollup，S2S/SSL 如实标注", async ({ page }) => {
   await expect(page.getByTestId("logs-table")).toContainText("TLS certificate");
 });
 
-test("Archive：如实说明未实现，tab 切换保留 IA", async ({ page }) => {
+test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7）", async ({ page }) => {
+  const entities = ["offers", "campaigns", "flows", "landings", "sources", "networks", "domains"];
+  const row = (id: string, name: string) => ({
+    id,
+    name,
+    archived_at: "2026-11-01T10:00:00.000Z",
+    created_at: "2026-10-01T10:00:00.000Z",
+    updated_at: "2026-11-01T10:00:00.000Z",
+  });
+  const store: Record<string, any[]> = {
+    campaigns: [row("c-1", "Archived Campaign")],
+    offers: [row("o-1", "Archived Offer 1"), row("o-2", "Archived Offer 2")],
+  };
+  const counts = () => Object.fromEntries(entities.map((e) => [e, store[e]?.length ?? 0]));
+  let archiveGets = 0;
+
+  await page.route("**/api/admin/archive**", (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const seg = url.pathname.split("/").filter(Boolean); // api/admin/archive[/entity/id[/restore]]
+    const method = req.method();
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+
+    if (seg.length === 3 && method === "GET") {
+      archiveGets += 1;
+      const entity = url.searchParams.get("entity") ?? "offers";
+      return json({ ok: true, entity, retentionDays: 60, purged: 0, counts: counts(), rows: store[entity] ?? [] });
+    }
+    if (seg.length === 6 && seg[5] === "restore" && method === "POST") {
+      const [entity, id] = [seg[3], seg[4]];
+      const restored = (store[entity] ?? []).find((r) => r.id === id) ?? null;
+      store[entity] = (store[entity] ?? []).filter((r) => r.id !== id);
+      return json({ ok: true, restored: true, row: restored });
+    }
+    if (seg.length === 5 && method === "DELETE") {
+      const [entity, id] = [seg[3], seg[4]];
+      store[entity] = (store[entity] ?? []).filter((r) => r.id !== id);
+      return json({ ok: true, purged: true });
+    }
+    if (seg.length === 3 && method === "DELETE") {
+      const purged = counts();
+      for (const e of entities) store[e] = [];
+      return json({ ok: true, purged });
+    }
+    return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "bad request" }) });
+  });
+
+  page.on("dialog", (d) => d.accept());
   await open(page, "/maintenance/archive");
-  await expect(page.getByText(/Archive is not implemented yet/)).toBeVisible();
-  await page.getByRole("button", { name: "Offers", exact: true }).click();
-  await expect(page.getByText("The Offers archive is empty.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Delete all archive" })).toBeDisabled();
+  await expect(page.getByTestId("archive-retention")).toContainText("60 day");
+  await expect(page.getByTestId("archive-row-c-1")).toContainText("Archived Campaign");
+
+  // 恢复后从归档消失
+  await page.getByTestId("archive-restore-c-1").click();
+  await expect(page.getByTestId("archive-row-c-1")).toHaveCount(0);
+  await expect(page.getByTestId("archive-empty")).toBeVisible();
+
+  // Offers：2 行 → 永久删除 1 行 → Delete all 清空
+  await page.getByTestId("archive-tab-offers").click();
+  await expect(page.getByTestId("archive-row-o-1")).toBeVisible();
+  await expect(page.getByTestId("archive-row-o-2")).toBeVisible();
+  await page.getByTestId("archive-purge-o-1").click();
+  await expect(page.getByTestId("archive-row-o-1")).toHaveCount(0);
+  await expect(page.getByTestId("archive-row-o-2")).toBeVisible();
+
+  await page.getByTestId("archive-delete-all").click();
+  await expect(page.getByTestId("archive-empty")).toBeVisible();
+  await expect(page.getByTestId("archive-delete-all")).toBeDisabled();
+
+  // Users 无归档能力：只显示说明，不发起多余归档请求。
+  const getsBeforeUsers = archiveGets;
+  await page.getByTestId("archive-tab-users").click();
+  await expect(page.getByText(/Users cannot be archived/)).toBeVisible();
+  await page.waitForTimeout(150);
+  expect(archiveGets).toBe(getsBeforeUsers);
 });
 
 test("Branding：接口失败回退默认品牌，不阻断壳层（F7 #6）", async ({ page }) => {

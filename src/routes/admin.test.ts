@@ -83,7 +83,7 @@ describe("offers CRUD 闭环", () => {
 
     const del = await call("DELETE", `/api/admin/offers/${row.id}`);
     expect(del.status).toBe(200);
-    expect(((await del.json()) as any).deleted).toBe(true);
+    expect(((await del.json()) as any).archived).toBe(true);
 
     expect((await call("GET", `/api/admin/offers/${row.id}`)).status).toBe(404);
     expect((await call("DELETE", `/api/admin/offers/${row.id}`)).status).toBe(404);
@@ -120,7 +120,7 @@ describe("offers CRUD 闭环", () => {
     expect(KV.__store.has(`offer:${row.id}`)).toBe(false);
   });
 
-  it("campaigns 默认 source 写穿 KV；清空后删除键（F2）", async () => {
+  it("campaigns 默认 source 写穿 KV；归档后写墓碑（F2/F7 #7）", async () => {
     const created = await call("POST", "/api/admin/campaigns", { name: "C", default_source_id: "fb-ads" });
     expect(created.status).toBe(201);
     const row = ((await created.json()) as any).row;
@@ -138,7 +138,8 @@ describe("offers CRUD 闭环", () => {
     expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, defaultSourceId: "tt-ads" });
 
     await call("DELETE", `/api/admin/campaigns/${row.id}`);
-    expect(KV.__store.has(`campaign:${row.id}`)).toBe(false);
+    // F7 #7：删除 = 归档，键保留为 state=archived 的墓碑（点击侧对缺失键 fail-open）。
+    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, state: "archived" });
   });
 
   it("campaigns 黑白名单校验并入 KV 快照（F7 #9）", async () => {

@@ -37,7 +37,7 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     const method = route.request().method();
     if (method === "DELETE") {
       rows.splice(idx, 1);
-      return json(route, 200, { ok: true, deleted: true });
+      return json(route, 200, { ok: true, archived: true });
     }
     if (method === "PUT") {
       rows[idx] = { ...rows[idx], ...((await route.request().postDataJSON()) as Row) };

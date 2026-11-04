@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-import { mockBrandingApi, mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockArchiveApi, mockBrandingApi, mockEntityApi, mockSettingsApi } from "./helpers";
 
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
@@ -82,6 +82,7 @@ async function mockShell(page: import("@playwright/test").Page) {
   );
   await mockSettingsApi(page);
   await mockBrandingApi(page);
+  await mockArchiveApi(page);
   await mockEntityApi(page);
 }
 

@@ -9,14 +9,14 @@ import {
   ENTITIES,
   type EntityDef,
   type EntityName,
-  deleteEntity,
+  archiveEntity,
   getEntityById,
   insertEntity,
   listEntity,
   updateEntity,
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
-import { removeCampaignConfig, syncCampaignConfig } from "../lib/campaign-config";
+import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { removeCampaignFlows, syncCampaignFlows } from "../lib/flow-config";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 
@@ -163,13 +163,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
 
   r.delete("/:id", async (c) => {
     const id = c.req.param("id");
-    // flow 删除前先取 campaign_id，删除后才能重建快照。
+    // F7 #7：DELETE = 归档（软删除），永久删除走 /api/admin/archive/*。
+    // flow 归档前先取 campaign_id，归档后才能重建快照。
     let flowCampaign: string | null = null;
     if (name === "flows") {
       const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?").bind(id).first<{ campaign_id: string | null }>();
       flowCampaign = prev?.campaign_id ?? null;
     }
-    const q = deleteEntity(def, id);
+    const q = archiveEntity(def, id);
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .run();
@@ -184,7 +185,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       }
     } else if (name === "campaigns") {
       try {
-        await removeCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+        // 墓碑而非删键：点击侧对缺失键 fail-open，直接删会让已签发链接继续跑。
+        await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
         await removeCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, id);
       } catch {
         /* KV 故障：TTL 到期后自然失效 */
@@ -202,7 +204,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         /* KV 故障：TTL 到期后自然失效 */
       }
     }
-    return c.json({ ok: true, deleted: true });
+    return c.json({ ok: true, archived: true });
   });
 
   return r;

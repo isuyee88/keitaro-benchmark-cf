@@ -183,21 +183,59 @@ export function insertEntity(def: EntityDef, id: string, row: Record<string, unk
 
 export function updateEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {
   const sets = def.fields.map((f) => `${f} = ?`).join(", ");
-  const sql = `UPDATE ${def.table} SET ${sets}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`;
+  const sql = `UPDATE ${def.table} SET ${sets}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL`;
   return { sql, params: [...def.fields.map((f) => row[f] ?? null), id] };
 }
 
 export function listEntity(def: EntityDef, limit: number, offset: number): EntityQuery {
   return {
-    sql: `SELECT * FROM ${def.table} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    sql: `SELECT * FROM ${def.table} WHERE archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
     params: [limit, offset],
   };
 }
 
 export function getEntityById(def: EntityDef, id: string): EntityQuery {
-  return { sql: `SELECT * FROM ${def.table} WHERE id = ?`, params: [id] };
+  return { sql: `SELECT * FROM ${def.table} WHERE id = ? AND archived_at IS NULL`, params: [id] };
 }
 
-export function deleteEntity(def: EntityDef, id: string): EntityQuery {
-  return { sql: `DELETE FROM ${def.table} WHERE id = ?`, params: [id] };
+/** F7 #7：软删除。只归档当前未归档行，重复归档返回 changes=0（路由回 404）。 */
+export function archiveEntity(def: EntityDef, id: string): EntityQuery {
+  return {
+    sql: `UPDATE ${def.table} SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+          WHERE id = ? AND archived_at IS NULL`,
+    params: [id],
+  };
+}
+
+export function restoreEntity(def: EntityDef, id: string): EntityQuery {
+  return {
+    sql: `UPDATE ${def.table} SET archived_at = NULL,
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+          WHERE id = ? AND archived_at IS NOT NULL`,
+    params: [id],
+  };
+}
+
+export function purgeEntity(def: EntityDef, id: string): EntityQuery {
+  return { sql: `DELETE FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL`, params: [id] };
+}
+
+export function listArchived(def: EntityDef): EntityQuery {
+  return {
+    sql: `SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC`,
+    params: [],
+  };
+}
+
+export function countArchived(def: EntityDef): EntityQuery {
+  return { sql: `SELECT COUNT(*) AS n FROM ${def.table} WHERE archived_at IS NOT NULL`, params: [] };
+}
+
+export function purgeExpired(def: EntityDef, cutoff: string): EntityQuery {
+  return { sql: `DELETE FROM ${def.table} WHERE archived_at IS NOT NULL AND archived_at < ?`, params: [cutoff] };
+}
+
+export function purgeAllArchived(def: EntityDef): EntityQuery {
+  return { sql: `DELETE FROM ${def.table} WHERE archived_at IS NOT NULL`, params: [] };
 }

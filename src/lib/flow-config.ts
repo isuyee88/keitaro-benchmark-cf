@@ -36,7 +36,7 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
 /** 按 campaign 重建 flow 快照；campaign 为空或列表为空时删除键。 */
 export async function syncCampaignFlows(kv: KVNamespace | undefined, db: D1Database | undefined, campaignId: string | null | undefined): Promise<void> {
   if (!kv || !db || !campaignId) return;
-  const res = await db.prepare("SELECT * FROM flows WHERE campaign_id = ? ORDER BY created_at ASC, id ASC").bind(campaignId).all();
+  const res = await db.prepare("SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL ORDER BY created_at ASC, id ASC").bind(campaignId).all();
   const flows = (res.results ?? []).map((r) => toFlowConfig(r as Record<string, unknown>));
   const key = campaignFlowsKey(campaignId);
   if (flows.length === 0) {

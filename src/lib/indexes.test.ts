@@ -65,9 +65,13 @@ describe("7 对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("0013 升级到 1.11.0（campaign 黑白名单）", () => {
+  it("0014 升级到 1.12.0（对象归档列）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.11.0");
+    expect(row.value).toBe("1.12.0");
+    for (const name of ENTITY_NAMES) {
+      const cols = db.raw.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>;
+      expect(cols.map((c) => c.name)).toContain("archived_at");
+    }
   });
 
   it("conversions 具备 currency/cost/is_unique/conversion_type 列", () => {

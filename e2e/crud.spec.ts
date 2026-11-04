@@ -30,7 +30,7 @@ async function mockOffers(page: import("@playwright/test").Page) {
     if (idx === -1) return fulfill(route, 404, { ok: false, status: 404, error: "not found" });
     if (method === "DELETE") {
       store.splice(idx, 1);
-      return fulfill(route, 200, { ok: true, deleted: true });
+      return fulfill(route, 200, { ok: true, archived: true });
     }
     if (method === "PUT") {
       const body = (await route.request().postDataJSON()) as Partial<Offer>;

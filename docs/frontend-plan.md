@@ -331,7 +331,7 @@ npm run test:e2e    → 33 passed (17.2s)；加键盘/告警审计后 34 passed
 | F06 | 可访问性 | `npx playwright test e2e/a11y.spec.ts`（axe） | 扫描关键页 | **无 critical**（8 页实测 0） |
 
 > KPI 字典只引用本表与 `benchmark-targets.md`（若后续建立）；不另造指标。
-> M6.4 实测 entry gzip **119.97 kB / 120 kB（余量 35 B）**：Branding 壳层增强仍在硬门禁内，**不上调阈值**（PA-9 要求调整须书面批准）。后续任何新增首屏代码必须先做路由级 lazy 或移出首屏，把余量恢复到 ≥1 kB 再继续。
+> M6.4 实测 entry gzip **119.99 kB / 120 kB（余量 10 B）**：Branding 壳层增强 + F7 #7 Archive 壳层接线仍在硬门禁内（Archive 页 lazy 1.99 kB），**不上调阈值**（PA-9 要求调整须书面批准）。后续任何新增首屏代码必须先做路由级 lazy 或移出首屏，把余量恢复到 ≥1 kB 再继续。
 
 ---
 

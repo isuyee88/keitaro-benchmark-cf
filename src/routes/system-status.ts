@@ -46,13 +46,13 @@ systemStatus.get("/", async (c) => {
     scalar<Record<string, number | string>>(
       env.DB,
       `SELECT
-         (SELECT COUNT(*) FROM campaigns) AS campaigns,
-         (SELECT COUNT(*) FROM offers)    AS offers,
-         (SELECT COUNT(*) FROM flows)     AS flows,
-         (SELECT COUNT(*) FROM landings)  AS landings,
-         (SELECT COUNT(*) FROM sources)   AS sources,
-         (SELECT COUNT(*) FROM networks)  AS networks,
-         (SELECT COUNT(*) FROM domains)   AS domains`
+         (SELECT COUNT(*) FROM campaigns WHERE archived_at IS NULL) AS campaigns,
+         (SELECT COUNT(*) FROM offers    WHERE archived_at IS NULL) AS offers,
+         (SELECT COUNT(*) FROM flows     WHERE archived_at IS NULL) AS flows,
+         (SELECT COUNT(*) FROM landings  WHERE archived_at IS NULL) AS landings,
+         (SELECT COUNT(*) FROM sources   WHERE archived_at IS NULL) AS sources,
+         (SELECT COUNT(*) FROM networks  WHERE archived_at IS NULL) AS networks,
+         (SELECT COUNT(*) FROM domains   WHERE archived_at IS NULL) AS domains`
     ),
     scalar<{ error: string | null }>(
       env.DB,

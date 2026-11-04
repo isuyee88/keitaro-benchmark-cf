@@ -13,7 +13,7 @@ export async function mockEntityApi(page: Page): Promise<void> {
     const id = decodeURIComponent(parts[parts.length - 1]);
     const method = route.request().method();
     if (method === "DELETE") {
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, deleted: true }) });
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, archived: true }) });
       return;
     }
     await route.fulfill({
@@ -28,6 +28,18 @@ export async function mockEntityApi(page: Page): Promise<void> {
 }
 
 export const E2E_TOKEN = "e2e-token";
+
+/** F7 #7：Archive 空态桩；shell/capture 路由矩阵只需页面能渲染。 */
+export async function mockArchiveApi(page: Page): Promise<void> {
+  const counts = { offers: 0, campaigns: 0, flows: 0, landings: 0, sources: 0, networks: 0, domains: 0 };
+  await page.route("**/api/admin/archive**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, entity: "campaigns", retentionDays: 60, purged: 0, counts, rows: [] }),
+    })
+  );
+}
 
 /** F7 #6：品牌资产空态桩。壳层/登录页会拉公开元数据，Branding 页还会拉 admin 元数据；
  *  不桩的话 e2e-token 不是合法 JWT，401 会触发 apiFetch 清 token 并跳登录。 */

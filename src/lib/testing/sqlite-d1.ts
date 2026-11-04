@@ -23,6 +23,7 @@ const MIGRATIONS = [
   "0011_flow_filters.sql",
   "0012_conversion_type.sql",
   "0013_campaign_lists.sql",
+  "0014_archive.sql",
 ];
 
 interface SqliteStatement {

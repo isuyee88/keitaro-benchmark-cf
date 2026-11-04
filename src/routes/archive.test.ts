@@ -1,0 +1,218 @@
+// archive.test.ts —— F7 #7 软删除/恢复/永久删除/保留期（真实 SQLite + migration 0014）。
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+
+import { app } from "../app";
+import { signJwt } from "../lib/jwt";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
+
+const SECRET = "test-admin-secret-0123456789abcdef";
+let AUTH: { headers: { authorization: string } };
+let DB: any;
+let KV: any;
+
+function makeKv() {
+  const store = new Map<string, string>();
+  return {
+    get: vi.fn(async (key: string) => store.get(key) ?? null),
+    put: vi.fn(async (key: string, value: string) => {
+      store.set(key, value);
+    }),
+    delete: vi.fn(async (key: string) => {
+      store.delete(key);
+    }),
+    __store: store,
+  };
+}
+
+beforeAll(async () => {
+  const { token } = await signJwt("admin", SECRET);
+  AUTH = { headers: { authorization: `Bearer ${token}` } };
+});
+
+beforeEach(async () => {
+  DB = await createTestD1();
+  KV = makeKv();
+});
+
+function env() {
+  return { DB, ADMIN_JWT_SECRET: SECRET, DOMAIN_CONFIG_CACHE: KV } as any;
+}
+
+async function call(method: string, path: string, body?: unknown, auth = true) {
+  return app.request(
+    path,
+    {
+      method,
+      headers: { ...(auth ? AUTH.headers : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    env()
+  );
+}
+
+const OFFER = { name: "Offer A", url: "https://example.com/a", payout: 12.5 };
+
+async function create(name: string, body: unknown): Promise<any> {
+  const res = await call("POST", `/api/admin/${name}`, body);
+  expect(res.status).toBe(201);
+  return ((await res.json()) as any).row;
+}
+
+async function list(name: string): Promise<any[]> {
+  return ((await (await call("GET", `/api/admin/${name}`)).json()) as any).rows;
+}
+
+async function archived(name: string): Promise<any[]> {
+  const res = await call("GET", `/api/admin/archive?entity=${name}`);
+  expect(res.status).toBe(200);
+  return ((await res.json()) as any).rows;
+}
+
+describe("归档生命周期", () => {
+  it("DELETE = 归档：默认列表/详情隐藏，Archive 可见；恢复后回到列表", async () => {
+    const row = await create("offers", OFFER);
+
+    const del = await call("DELETE", `/api/admin/offers/${row.id}`);
+    expect(del.status).toBe(200);
+    expect(((await del.json()) as any).archived).toBe(true);
+
+    expect(await list("offers")).toHaveLength(0);
+    expect((await call("GET", `/api/admin/offers/${row.id}`)).status).toBe(404);
+    expect((await call("PUT", `/api/admin/offers/${row.id}`, OFFER)).status).toBe(404);
+    expect((await call("DELETE", `/api/admin/offers/${row.id}`)).status).toBe(404);
+
+    const rows = await archived("offers");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: row.id, name: "Offer A" });
+    expect(rows[0].archived_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const restored = await call("POST", `/api/admin/archive/offers/${row.id}/restore`);
+    expect(restored.status).toBe(200);
+    expect(((await restored.json()) as any).restored).toBe(true);
+    expect(await list("offers")).toHaveLength(1);
+    expect(await archived("offers")).toHaveLength(0);
+    // 恢复后重建点击缓存
+    expect(KV.__store.has(`offer:${row.id}`)).toBe(true);
+  });
+
+  it("永久删除只对归档行生效；未知实体 400", async () => {
+    const row = await create("offers", OFFER);
+    expect((await call("DELETE", `/api/admin/archive/offers/${row.id}`)).status).toBe(404);
+
+    await call("DELETE", `/api/admin/offers/${row.id}`);
+    const purge = await call("DELETE", `/api/admin/archive/offers/${row.id}`);
+    expect(purge.status).toBe(200);
+    expect(((await purge.json()) as any).purged).toBe(true);
+    expect(await archived("offers")).toHaveLength(0);
+
+    expect((await call("GET", "/api/admin/archive?entity=nope")).status).toBe(400);
+    expect((await call("POST", "/api/admin/archive/nope/x/restore")).status).toBe(400);
+  });
+
+  it("Delete all archive 清空全部对象归档", async () => {
+    const offer = await create("offers", OFFER);
+    const campaign = await create("campaigns", { name: "C" });
+    await call("DELETE", `/api/admin/offers/${offer.id}`);
+    await call("DELETE", `/api/admin/campaigns/${campaign.id}`);
+    // 模拟归档时 KV 删除失败的残留键：Delete all 必须兜底清掉。
+    KV.__store.set(`offer:${offer.id}`, "stale");
+
+    const res = await call("DELETE", "/api/admin/archive");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.purged.offers).toBe(1);
+    expect(body.purged.campaigns).toBe(1);
+    expect(await archived("offers")).toHaveLength(0);
+    expect(await archived("campaigns")).toHaveLength(0);
+    expect(KV.__store.has(`offer:${offer.id}`)).toBe(false);
+    // campaign 永久删除后保留墓碑，旧链接不会因缺键 fail-open。
+    expect(JSON.parse(KV.__store.get(`campaign:${campaign.id}`)).state).toBe("archived");
+  });
+
+  it("保留期：0 = 保留全部归档；>0 清理超过期限的行", async () => {
+    const row = await create("offers", OFFER);
+    await call("DELETE", `/api/admin/offers/${row.id}`);
+    DB.raw
+      .prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)")
+      .run(JSON.stringify({ archiveRetentionDays: 0 }));
+
+    const kept = await call("GET", "/api/admin/archive?entity=offers");
+    const keptBody = (await kept.json()) as any;
+    expect(keptBody.retentionDays).toBe(0);
+    expect(keptBody.purged).toBe(0);
+    expect(keptBody.rows).toHaveLength(1);
+
+    // 超过 30 天的归档行在下次打开时清理。
+    DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", row.id);
+    DB.raw.prepare("UPDATE app_settings SET value = ? WHERE key = 'system'").run(
+      JSON.stringify({ archiveRetentionDays: 30 })
+    );
+    const res = await call("GET", "/api/admin/archive?entity=offers");
+    const body = (await res.json()) as any;
+    expect(body.retentionDays).toBe(30);
+    expect(body.purged).toBe(1);
+    expect(body.rows).toHaveLength(0);
+  });
+
+  it("System 设置损坏时跳过自动清理（fail-closed）", async () => {
+    const row = await create("offers", OFFER);
+    await call("DELETE", `/api/admin/offers/${row.id}`);
+    DB.raw.prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)").run("{not-json");
+
+    const res = await call("GET", "/api/admin/archive?entity=offers");
+    const body = (await res.json()) as any;
+    expect(body.retentionDays).toBeNull();
+    expect(body.purged).toBe(0);
+    expect(body.rows).toHaveLength(1);
+  });
+
+  it("Archive GET 自愈补写 campaign 墓碑", async () => {
+    const campaign = await create("campaigns", { name: "C" });
+    await call("DELETE", `/api/admin/campaigns/${campaign.id}`);
+    KV.__store.delete(`campaign:${campaign.id}`);
+
+    await archived("campaigns");
+    expect(JSON.parse(KV.__store.get(`campaign:${campaign.id}`)).state).toBe("archived");
+  });
+
+  it("flow 归档后不再进入 campaign 的 KV 快照", async () => {
+    const campaign = await create("campaigns", { name: "C" });
+    const flow = await create("flows", { campaign_id: campaign.id, name: "F1", is_default: 1 });
+    await call("POST", `/api/admin/flows`, { campaign_id: campaign.id, name: "F2" });
+    expect(JSON.parse(KV.__store.get(`flows:${campaign.id}`))).toHaveLength(2);
+
+    await call("DELETE", `/api/admin/flows/${flow.id}`);
+    const snap = JSON.parse(KV.__store.get(`flows:${campaign.id}`));
+    expect(snap).toHaveLength(1);
+    expect(snap[0].flowId).not.toBe(flow.id);
+  });
+
+  it("campaign 归档写墓碑、恢复回 active 并重建 flow 快照、永久删除仍留墓碑", async () => {
+    const campaign = await create("campaigns", { name: "C" });
+    const flow = await create("flows", { campaign_id: campaign.id, name: "F1", is_default: 1 });
+    const config = () => JSON.parse(KV.__store.get(`campaign:${campaign.id}`));
+
+    await call("DELETE", `/api/admin/campaigns/${campaign.id}`);
+    // 点击侧对缺失键 fail-open，因此归档必须留墓碑而不是删键。
+    expect(config().state).toBe("archived");
+    expect(KV.__store.has(`flows:${campaign.id}`)).toBe(false);
+
+    expect((await call("POST", `/api/admin/archive/campaigns/${campaign.id}/restore`)).status).toBe(200);
+    expect(config().state).toBe("active");
+    // 恢复必须重建 flow 快照，否则默认 flow/权重/落地页决策静默丢失。
+    expect(JSON.parse(KV.__store.get(`flows:${campaign.id}`)).map((f: any) => f.flowId)).toContain(flow.id);
+
+    await call("DELETE", `/api/admin/campaigns/${campaign.id}`);
+    await call("DELETE", `/api/admin/archive/campaigns/${campaign.id}`);
+    expect(KV.__store.has(`campaign:${campaign.id}`)).toBe(true);
+    expect(config().state).toBe("archived");
+  });
+
+  it("归档接口要求管理员鉴权且 no-store", async () => {
+    expect((await call("GET", "/api/admin/archive?entity=offers", undefined, false)).status).toBe(401);
+    expect((await call("DELETE", "/api/admin/archive", undefined, false)).status).toBe(401);
+
+    const res = await call("GET", "/api/admin/archive?entity=offers");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+});

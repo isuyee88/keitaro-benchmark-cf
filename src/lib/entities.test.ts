@@ -4,11 +4,16 @@ import { describe, it, expect } from "vitest";
 import {
   ENTITIES,
   ENTITY_NAMES,
-  deleteEntity,
+  archiveEntity,
   getEntity,
   getEntityById,
   insertEntity,
+  listArchived,
   listEntity,
+  purgeAllArchived,
+  purgeEntity,
+  purgeExpired,
+  restoreEntity,
   updateEntity,
   campaignSchema,
   domainSchema,
@@ -69,16 +74,22 @@ describe("SQL builders", () => {
     const row = offerSchema.parse({ name: "o", url: "https://e.com" });
     const { sql, params } = updateEntity(offers, "offer-1", row);
     expect(sql).toContain("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
-    expect(sql.endsWith("WHERE id = ?")).toBe(true);
+    expect(sql.endsWith("WHERE id = ? AND archived_at IS NULL")).toBe(true);
     expect(params[params.length - 1]).toBe("offer-1");
   });
 
-  it("LIST/GET/DELETE 只含静态标识符 + 绑定参数", () => {
+  it("LIST/GET 默认排除归档；归档/恢复/永久删除只动归档行", () => {
     expect(listEntity(offers, 10, 20).sql).toBe(
-      "SELECT * FROM offers ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+      "SELECT * FROM offers WHERE archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
     );
     expect(listEntity(offers, 10, 20).params).toEqual([10, 20]);
-    expect(deleteEntity(offers, "x").params).toEqual(["x"]);
-    expect(getEntityById(offers, "x").sql).toContain("WHERE id = ?");
+    expect(getEntityById(offers, "x").sql).toContain("WHERE id = ? AND archived_at IS NULL");
+
+    expect(archiveEntity(offers, "x").sql).toContain("archived_at IS NULL");
+    expect(restoreEntity(offers, "x").sql).toContain("archived_at IS NOT NULL");
+    expect(purgeEntity(offers, "x").sql).toContain("archived_at IS NOT NULL");
+    expect(listArchived(offers).sql).toContain("WHERE archived_at IS NOT NULL");
+    expect(purgeExpired(offers, "2026-01-01").params).toEqual(["2026-01-01"]);
+    expect(purgeAllArchived(offers).sql).not.toContain("?");
   });
 });

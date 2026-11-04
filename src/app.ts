@@ -18,6 +18,7 @@ import { entityRoutes } from "./routes/admin";
 import { settings } from "./routes/settings";
 import { systemStatus } from "./routes/system-status";
 import { adminBranding, branding } from "./routes/branding";
+import { archive } from "./routes/archive";
 import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
@@ -59,6 +60,7 @@ app.route("/api/admin/tracking-links", trackingLinks);
 app.route("/api/admin/settings", settings);
 app.route("/api/admin/branding", adminBranding);
 app.route("/api/admin/system/status", systemStatus);
+app.route("/api/admin/archive", archive);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 // 兜底 404（落在 assets 之外的非静态路径）——@generated 之外的普通文案。

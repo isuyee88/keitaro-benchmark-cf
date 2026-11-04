@@ -1,12 +1,67 @@
-// Archive.tsx —— Maintenance → Archive。
-// 本仓删除是硬删除，没有 archived_at 软删除列，因此归档列表不可能有数据；
-// 保留参考 IA（7 个对象 tab + Delete all archive）并如实说明，不伪造空表为“功能已对齐”。
-import { useState } from "react";
+// Archive.tsx —— Maintenance → Archive（F7 #7）。
+// 归档 = DELETE 软删除；本页列出归档行，支持 Restore / Delete permanently / Delete all archive。
+// 保留期读取 Settings → System 的 archiveRetentionDays，服务端在每次打开时清理过期行。
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-const TABS = ["Campaigns", "Flows", "Offers", "Landing Pages", "Traffic Sources", "Affiliate Networks", "Domains", "Users"];
+import type { EntityName } from "../../lib/entities";
+import { listArchive, purgeAllArchive, purgeArchived, restoreArchived, type ArchivedRow } from "../../lib/archive";
+
+const TABS: Array<{ key: EntityName | "users"; label: string }> = [
+  { key: "campaigns", label: "Campaigns" },
+  { key: "flows", label: "Flows" },
+  { key: "offers", label: "Offers" },
+  { key: "landings", label: "Landing Pages" },
+  { key: "sources", label: "Traffic Sources" },
+  { key: "networks", label: "Affiliate Networks" },
+  { key: "domains", label: "Domains" },
+  { key: "users", label: "Users" },
+];
+
+function rowLabel(row: ArchivedRow): string {
+  for (const key of ["name", "hostname", "id"]) {
+    const v = row[key];
+    if (typeof v === "string" && v) return v;
+  }
+  return row.id;
+}
+
+function when(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
 
 export default function Archive() {
-  const [tab, setTab] = useState(TABS[0]);
+  const [tab, setTab] = useState<EntityName | "users">("campaigns");
+  const qc = useQueryClient();
+  const queryEntity: EntityName = tab === "users" ? "offers" : tab;
+  const q = useQuery({
+    queryKey: ["archive", queryEntity],
+    queryFn: () => listArchive(queryEntity),
+    retry: false,
+    // Users 无归档能力：不为占位说明发起无意义的归档请求。
+    enabled: tab !== "users",
+  });
+
+  const invalidate = async () => {
+    await qc.invalidateQueries({ queryKey: ["archive"] });
+    await qc.invalidateQueries({ queryKey: ["entities"] });
+  };
+
+  const restore = useMutation({
+    mutationFn: (row: ArchivedRow) => restoreArchived(queryEntity, row.id),
+    onSuccess: invalidate,
+  });
+  const purge = useMutation({
+    mutationFn: (row: ArchivedRow) => purgeArchived(queryEntity, row.id),
+    onSuccess: invalidate,
+  });
+  const purgeAll = useMutation({ mutationFn: purgeAllArchive, onSuccess: invalidate });
+
+  const counts = q.data?.counts;
+  const total = useMemo(() => Object.values(counts ?? {}).reduce((a, b) => a + b, 0), [counts]);
+  const rows = tab === "users" ? [] : q.data?.rows ?? [];
+  const busy = restore.isPending || purge.isPending || purgeAll.isPending;
 
   return (
     <section data-testid="maintenance-archive">
@@ -15,32 +70,121 @@ export default function Archive() {
         <a className="tc-link inline-flex items-center gap-1" href="#" onClick={(e) => e.preventDefault()}>
           How to work with archive?
         </a>
-        <button type="button" className="tc-link ml-auto text-[#E24B71]" disabled title="Archive is not implemented (F7)">
-          Delete all archive
+        <button
+          type="button"
+          className="tc-link ml-auto text-[#E24B71]"
+          data-testid="archive-delete-all"
+          disabled={busy || total === 0}
+          title={total === 0 ? "The archive is empty" : "Permanently delete every archived object"}
+          onClick={() => {
+            if (!window.confirm(`Permanently delete all ${total} archived object(s)? This cannot be undone.`)) return;
+            purgeAll.mutate();
+          }}
+        >
+          {purgeAll.isPending ? "Deleting…" : "Delete all archive"}
         </button>
       </header>
 
       <p className="mb-4 rounded-md bg-[#FFF7E6] px-4 py-3 text-sm text-[#8A6D3B]">
-        Archive is not implemented yet: deletes are permanent and no soft-delete column exists. This page mirrors the
-        reference information architecture; a real archive requires schema + restore flow (F7, issue #7).
+        Deleting an object moves it here instead of removing it. Archived objects are hidden from lists and do not
+        participate in click routing.
+        {q.data && (
+          <span data-testid="archive-retention">
+            {" "}
+            {q.data.retentionDays === null
+              ? "Retention: settings unreadable; automatic cleanup skipped."
+              : q.data.retentionDays === 0
+                ? "Retention: keep all archived objects (Settings → System)."
+                : `Retention: ${q.data.retentionDays} day(s) (Settings → System); expired rows are removed when this page opens.`}
+          </span>
+        )}
       </p>
 
       <div className="mb-4 flex flex-wrap gap-6 border-b border-[#E0E0E0] text-sm">
         {TABS.map((t) => (
           <button
-            key={t}
+            key={t.key}
             type="button"
-            onClick={() => setTab(t)}
+            data-testid={`archive-tab-${t.key}`}
+            onClick={() => setTab(t.key)}
             className={`-mb-px border-b-2 px-1 pb-2 ${
-              tab === t ? "border-[#212121] font-medium text-[#212121]" : "border-transparent text-[#6D7174]"
+              tab === t.key ? "border-[#212121] font-medium text-[#212121]" : "border-transparent text-[#6D7174]"
             }`}
           >
-            {t}
+            {t.label}
+            {t.key !== "users" && counts?.[t.key] ? <span className="ml-1 text-xs">({counts[t.key]})</span> : null}
           </button>
         ))}
       </div>
 
-      <p className="py-16 text-center text-sm text-[#9E9E9E]">The {tab} archive is empty.</p>
+      {tab === "users" ? (
+        <p className="py-16 text-center text-sm text-[#9E9E9E]">
+          Users cannot be archived: this deployment has a single environment-configured admin. Multi-user ACL is
+          tracked in issue #5.
+        </p>
+      ) : q.isLoading ? (
+        <p className="py-16 text-center text-sm text-[#9E9E9E]" data-testid="archive-loading">
+          Loading…
+        </p>
+      ) : q.error ? (
+        <p role="alert" className="text-sm text-[#E53935]">
+          {(q.error as Error).message}
+        </p>
+      ) : rows.length === 0 ? (
+        <p className="py-16 text-center text-sm text-[#9E9E9E]" data-testid="archive-empty">
+          The {TABS.find((t) => t.key === tab)?.label} archive is empty.
+        </p>
+      ) : (
+        <table className="tc-table" data-testid="archive-table">
+          <thead>
+            <tr>
+              <th className="text-left">Object</th>
+              <th className="text-left">Archived at</th>
+              <th className="text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id} data-testid={`archive-row-${row.id}`}>
+                <td>
+                  <span className="font-medium">{rowLabel(row)}</span>
+                  <span className="ml-2 text-xs text-[#9E9E9E]">{row.id}</span>
+                </td>
+                <td>{when(row.archived_at)}</td>
+                <td className="text-right">
+                  <button
+                    type="button"
+                    className="tc-link mr-4"
+                    data-testid={`archive-restore-${row.id}`}
+                    disabled={busy}
+                    onClick={() => restore.mutate(row)}
+                  >
+                    Restore
+                  </button>
+                  <button
+                    type="button"
+                    className="tc-link text-[#E24B71]"
+                    data-testid={`archive-purge-${row.id}`}
+                    disabled={busy}
+                    onClick={() => {
+                      if (!window.confirm(`Permanently delete "${rowLabel(row)}"? This cannot be undone.`)) return;
+                      purge.mutate(row);
+                    }}
+                  >
+                    Delete permanently
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {restore.error || purge.error || purgeAll.error ? (
+        <p role="alert" className="mt-4 text-sm text-[#E53935]">
+          {((restore.error || purge.error || purgeAll.error) as Error).message}
+        </p>
+      ) : null}
     </section>
   );
 }

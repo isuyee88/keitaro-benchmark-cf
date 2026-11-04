@@ -7,7 +7,7 @@ import { listModeOf, parseListRules, type ListRule } from "./list-rules";
 
 export interface CampaignConfig {
   campaignId: string;
-  state: string; // active | inactive
+  state: string; // active | inactive | archived（墓碑）
   defaultSourceId: string;
   // F7 #9 黑白名单（点击热路径快照；缺失/旧缓存 → 空规则，不过滤）
   listMode: "blacklist" | "whitelist";
@@ -44,7 +44,19 @@ export async function syncCampaignConfig(
   });
 }
 
-export async function removeCampaignConfig(kv: KVNamespace | undefined, campaignId: string): Promise<void> {
+/** F7 #7：归档墓碑。点击侧对「键缺失」是 fail-open（兼容存量数据），
+ *  因此归档/永久删除不能只删键，否则已签发链接会继续接流量。
+ *  墓碑**不设 TTL**；恢复时由 syncCampaignConfig 覆盖为真实配置。 */
+export async function tombstoneCampaignConfig(kv: KVNamespace | undefined, campaignId: string): Promise<void> {
   if (!kv) return;
-  await kv.delete(campaignConfigKey(campaignId));
+  const value: CampaignConfig = {
+    campaignId,
+    state: "archived",
+    defaultSourceId: "",
+    listMode: "blacklist",
+    blacklist: [],
+    whitelist: [],
+    blockRedirect: "",
+  };
+  await kv.put(campaignConfigKey(campaignId), JSON.stringify(value));
 }
