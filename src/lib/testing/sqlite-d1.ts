@@ -16,6 +16,7 @@ const MIGRATIONS = [
   "0004_indexes.sql",
   "0005_click_stats.sql",
   "0006_schema_version.sql",
+  "0007_settings.sql",
 ];
 
 interface SqliteStatement {

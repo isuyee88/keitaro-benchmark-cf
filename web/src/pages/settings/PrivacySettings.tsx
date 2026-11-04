@@ -1,0 +1,60 @@
+// PrivacySettings.tsx —— Settings → Privacy。
+import { useEffect, useState } from "react";
+
+import type { PrivacySettings as PrivacyValue } from "../../lib/settings";
+import { SettingsShell } from "./SettingsShell";
+
+export default function PrivacySettings({
+  initial,
+  onSave,
+  saving,
+  saved,
+  error,
+}: {
+  initial: PrivacyValue;
+  onSave: (v: PrivacyValue) => void;
+  saving: boolean;
+  saved: boolean;
+  error?: string | null;
+}) {
+  const [draft, setDraft] = useState<PrivacyValue>(initial);
+  useEffect(() => setDraft(initial), [initial]);
+  const dirty = draft.allowCollectingData !== initial.allowCollectingData;
+
+  return (
+    <SettingsShell
+      title="Privacy"
+      dirty={dirty}
+      saving={saving}
+      saved={saved}
+      error={error}
+      onSave={() => onSave(draft)}
+    >
+      <label className="flex cursor-pointer items-center gap-3 text-sm">
+        <span className="relative inline-flex">
+          <input
+            type="checkbox"
+            className="peer sr-only"
+            checked={draft.allowCollectingData}
+            onChange={(e) => setDraft({ allowCollectingData: e.target.checked })}
+          />
+          <span className="h-[26px] w-[48px] rounded-full bg-[#BDBDBD] transition peer-checked:bg-[#65C367]" />
+          <span className="absolute left-[3px] top-[3px] h-5 w-5 rounded-full bg-white transition peer-checked:translate-x-[22px]" />
+        </span>
+        Allow collecting data
+      </label>
+      <p className="mt-6 text-sm leading-6 text-[#9E9E9E]">
+        Allow us to collect anonymous usage data to improve our product. This includes only data on how you use the
+        tracker. When this is off, no data will be collected.
+      </p>
+      <a
+        className="tc-link mt-4 inline-block"
+        href="https://www.cloudflare.com/privacypolicy/"
+        target="_blank"
+        rel="noreferrer"
+      >
+        Learn more
+      </a>
+    </SettingsShell>
+  );
+}

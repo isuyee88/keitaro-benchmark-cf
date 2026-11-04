@@ -1,4 +1,4 @@
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, Navigate } from "react-router";
 
 import AppShell from "./components/AppShell";
 import RequireAuth from "./components/RequireAuth";
@@ -68,11 +68,54 @@ const conversionLogRoute = {
 
 const settingsRoute = {
   path: "settings",
+  element: <Navigate to="/settings/main" replace />,
+};
+
+// M6.4：Settings 二级页 / Maintenance / Users / Integrations。
+const settingsSectionRoute = {
+  path: "settings/:section",
   lazy: async () => {
-    const { default: Component } = await import("./pages/Settings");
+    const { default: Component } = await import("./pages/settings/SettingsPage");
     return { Component };
   },
 };
+
+const usersRoute = {
+  path: "users",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/Users");
+    return { Component };
+  },
+};
+
+const integrationsRoute = {
+  path: "integrations",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/Integrations");
+    return { Component };
+  },
+};
+
+const integrationDetailRoute = {
+  path: "integrations/:slug",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/IntegrationDetail");
+    return { Component };
+  },
+};
+
+const maintenanceRoute = (section: "geo-profiles" | "logs" | "archive") => ({
+  path: `maintenance/${section}`,
+  lazy: async () => {
+    const mod =
+      section === "geo-profiles"
+        ? await import("./pages/maintenance/GeoProfiles")
+        : section === "logs"
+          ? await import("./pages/maintenance/Logs")
+          : await import("./pages/maintenance/Archive");
+    return { Component: mod.default };
+  },
+});
 
 // 7 实体页懒加载：列表/编辑器共用一份表单引擎，单独 chunk，避免撑爆首屏预算（F05）。
 const listRoute = (name: EntityName) => ({
@@ -124,16 +167,13 @@ export const router = createBrowserRouter([
       clickLogRoute,
       conversionLogRoute,
       placeholderRoute("reports/exported"),
-      placeholderRoute("users"),
-      placeholderRoute("integrations"),
-      placeholderRoute("settings/main"),
-      placeholderRoute("settings/bots"),
-      placeholderRoute("settings/system"),
-      placeholderRoute("settings/privacy"),
-      placeholderRoute("settings/custom-metrics"),
-      placeholderRoute("settings/conversion-types"),
-      placeholderRoute("settings/geo-dbs"),
-      placeholderRoute("maintenance/:section"),
+      usersRoute,
+      integrationsRoute,
+      integrationDetailRoute,
+      settingsSectionRoute,
+      maintenanceRoute("geo-profiles"),
+      maintenanceRoute("logs"),
+      maintenanceRoute("archive"),
       ...entityRoutes,
       settingsRoute,
       { path: "*", element: <NotFound /> },

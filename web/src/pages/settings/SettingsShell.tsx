@@ -1,0 +1,175 @@
+// SettingsShell.tsx —— M6.4 设置页统一头：28px 标题 + 帮助链接 + 右上绿色 Save。
+// 参考几何：标题 x=256，Save 贴右；表单区宽 588（标签列 211 + 控件列 374）。
+import type { ReactNode } from "react";
+
+import { Icon } from "../../components/icons";
+
+export function SettingsShell({
+  title,
+  help,
+  children,
+  dirty = false,
+  saving = false,
+  saved = false,
+  error,
+  onSave,
+  footer,
+}: {
+  title: string;
+  help?: string;
+  children: ReactNode;
+  dirty?: boolean;
+  saving?: boolean;
+  saved?: boolean;
+  error?: string | null;
+  onSave?: () => void;
+  footer?: ReactNode;
+}) {
+  return (
+    <section className="settings-page" data-testid={`settings-${title.toLowerCase().replace(/\s+/g, "-")}`}>
+      <header className="mb-5 flex items-center gap-4">
+        <h1 className="page-title mb-0">{title}</h1>
+        {help && (
+          <a
+            className="tc-link inline-flex items-center gap-1"
+            href="#"
+            onClick={(e) => e.preventDefault()}
+            data-testid="settings-help"
+          >
+            <Icon name="external" width={14} height={14} />
+            {help}
+          </a>
+        )}
+        <div className="ml-auto flex items-center gap-3">
+          {saved && !dirty && <span className="text-sm text-[#6D7174]">Saved</span>}
+          {onSave && (
+            <button
+              type="button"
+              className="tc-btn tc-btn-primary min-w-[61px]"
+              onClick={onSave}
+              disabled={saving || !dirty}
+              data-testid="settings-save"
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+
+      <div className="max-w-[588px]">{children}</div>
+      {footer}
+    </section>
+  );
+}
+
+/** 参考表单行：左标签 211px，右控件 374px。 */
+export function SettingsRow({
+  label,
+  htmlFor,
+  children,
+  hint,
+}: {
+  label: string;
+  htmlFor?: string;
+  children: ReactNode;
+  hint?: string;
+}) {
+  return (
+    <div className="mb-6 grid grid-cols-[211px_374px] items-start">
+      <label htmlFor={htmlFor} className="pt-[9px] text-sm text-[#212121]">
+        {label}
+      </label>
+      <div>
+        {children}
+        {hint && <p className="mt-1 text-xs text-[#9E9E9E]">{hint}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** 灰色勾选卡片：参考 Main/Bot lists/System 的分组容器。 */
+export function CheckCard({ children }: { children: ReactNode }) {
+  return <div className="mb-6 rounded-md bg-[#F5F5F5] px-4 py-3">{children}</div>;
+}
+
+export function CheckLine({
+  checked,
+  onChange,
+  children,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  children: ReactNode;
+  hint?: string;
+}) {
+  return (
+    <div className="py-[5px]">
+      <label className="flex items-start gap-2 text-sm text-[#212121]">
+        <input type="checkbox" className="mt-[2px]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <span>{children}</span>
+      </label>
+      {hint && <p className="ml-6 text-xs text-[#9E9E9E]">{hint}</p>}
+    </div>
+  );
+}
+
+export function UnitInput({
+  value,
+  onChange,
+  unit,
+  id,
+  min = 0,
+  max = 100000,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  unit: string;
+  id?: string;
+  min?: number;
+  max?: number;
+}) {
+  return (
+    <div className="inline-flex h-[36.8px] overflow-hidden rounded-md border border-[#E0E0E0]">
+      <input
+        id={id}
+        type="number"
+        className="w-[62px] border-0 px-3 text-sm outline-none"
+        value={value}
+        min={min}
+        max={max}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+      <span className="grid min-w-[76px] place-items-center border-l border-[#E0E0E0] bg-white px-3 text-sm text-[#6D7174]">
+        {unit}
+      </span>
+    </div>
+  );
+}
+
+export function RadioLine({
+  name,
+  value,
+  current,
+  onChange,
+  children,
+}: {
+  name: string;
+  value: string;
+  current: string;
+  onChange: (v: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="mr-7 inline-flex items-center gap-2 text-sm">
+      <input type="radio" name={name} value={value} checked={current === value} onChange={() => onChange(value)} />
+      {children}
+    </label>
+  );
+}

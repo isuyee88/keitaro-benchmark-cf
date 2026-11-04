@@ -1,0 +1,97 @@
+// system-status.test.ts —— M6.4 Status 弹层数据源：计数、实体、组件与 AE 降级。
+import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+
+import { app } from "../app";
+import { signJwt } from "../lib/jwt";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
+
+const SECRET = "test-admin-secret-0123456789abcdef";
+let AUTH: { headers: { authorization: string } };
+let DB: any;
+
+beforeAll(async () => {
+  const { token } = await signJwt("admin", SECRET);
+  AUTH = { headers: { authorization: `Bearer ${token}` } };
+});
+
+beforeEach(async () => {
+  DB = await createTestD1();
+});
+
+function env(aeQuery: () => Promise<unknown> = async () => ({ data: [{ clicks: 7 }] })) {
+  return {
+    DB,
+    ADMIN_JWT_SECRET: SECRET,
+    ENVIRONMENT: "test",
+    ANALYTICS_SQL: { query: aeQuery },
+    DOMAIN_CONFIG_CACHE: { get: async () => null },
+  } as any;
+}
+
+describe("GET /api/admin/system/status", () => {
+  it("聚合 schema、转化、汇总、实体数量与组件状态", async () => {
+    await DB.prepare(
+      `INSERT INTO conversions (conversion_id, click_id, campaign_id, status, status_raw, revenue, created_at)
+       VALUES ('c1', 'click-1', 'camp-1', 'approved', 'sale', 10, '2026-11-04T01:00:00.000Z')`
+    ).run();
+    await DB.prepare(
+      `INSERT INTO conversions (conversion_id, click_id, campaign_id, status, status_raw, revenue, created_at)
+       VALUES ('c2', 'click-2', 'camp-1', 'rejected', 'trash', 0, '2026-11-04T02:00:00.000Z')`
+    ).run();
+    await DB.prepare(
+      `INSERT INTO click_stats_hourly (hour_utc, campaign_id, updated_at, clicks, uniques)
+       VALUES ('2026-11-04T00:00:00.000Z', 'camp-1', '2026-11-04T01:00:00.000Z', 120, 100)`
+    ).run();
+    await DB.prepare(
+      `INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at)
+       VALUES ('2026-11-04T00:00:00.000Z', 1, 1, NULL, '2026-11-04T01:00:00.000Z')`
+    ).run();
+    await DB.prepare(`INSERT INTO campaigns (id, name, state) VALUES ('camp-1', 'Demo', 'active')`).run();
+
+    const res = await app.request("/api/admin/system/status", AUTH, env());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+
+    expect(body.ok).toBe(true);
+    expect(body.runtime).toMatchObject({ environment: "test", version: "0.1.0", schema: "1.5.0" });
+    expect(body.counters).toMatchObject({
+      clicksRolled: 120,
+      uniquesRolled: 100,
+      conversions: 2,
+      approved: 1,
+      rejected: 1,
+      latestConversionAt: "2026-11-04T02:00:00.000Z",
+      rollupRuns: 1,
+      rollupOkRuns: 1,
+      lastRollupHour: "2026-11-04T00:00:00.000Z",
+      lastRollupError: null,
+      aeClicks24h: 7,
+    });
+    expect(body.entities).toMatchObject({ campaigns: 1, offers: 0, flows: 0, domains: 0 });
+
+    const components = Object.fromEntries(body.components.map((c: any) => [c.name, c.status]));
+    expect(components.D1).toBe("OK");
+    expect(components["Worker runtime"]).toBe("OK");
+    expect(components["Analytics Engine"]).toContain("7 clicks");
+    expect(components.Cron).toBe("OK");
+  });
+
+  it("AE 不可达时只降级该组件，不拖垮 Status", async () => {
+    const res = await app.request(
+      "/api/admin/system/status",
+      AUTH,
+      env(async () => {
+        throw new Error("AE down");
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.counters.aeClicks24h).toBeNull();
+    const ae = body.components.find((c: any) => c.name === "Analytics Engine");
+    expect(ae.status).toBe("UNREACHABLE");
+  });
+
+  it("无 token → 401", async () => {
+    expect((await app.request("/api/admin/system/status", {}, env())).status).toBe(401);
+  });
+});

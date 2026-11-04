@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-import { mockEntityApi } from "./helpers";
+import { mockEntityApi, mockSettingsApi } from "./helpers";
 
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
@@ -28,9 +28,19 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/domains/d-demo", heading: "Domain 编辑器", testId: "entity-modal" },
   { path: "/users", heading: "Users" },
   { path: "/integrations", heading: "Integrations" },
-  { path: "/settings", heading: "Settings" },
+  { path: "/integrations/google-ads", heading: "How to integrate with Google Ads?" },
+  { path: "/settings", heading: "Main settings" },
   { path: "/settings/main", heading: "Main settings" },
+  { path: "/settings/bots", heading: "Bot lists" },
+  { path: "/settings/system", heading: "System settings" },
+  { path: "/settings/privacy", heading: "Privacy" },
+  { path: "/settings/branding", heading: "Branding" },
+  { path: "/settings/custom-metrics", heading: "Custom metrics" },
+  { path: "/settings/conversion-types", heading: "Conversion types" },
+  { path: "/settings/geo-dbs", heading: "Geo DBs" },
+  { path: "/maintenance/geo-profiles", heading: "Geo profiles" },
   { path: "/maintenance/logs", heading: "Logs" },
+  { path: "/maintenance/archive", heading: "Archive" },
   { path: "/login", heading: "管理员登录" },
   { path: "/no-such-page", heading: "页面不存在" },
 ];
@@ -70,6 +80,7 @@ async function mockShell(page: import("@playwright/test").Page) {
   await page.route("**/api/health", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }) })
   );
+  await mockSettingsApi(page);
   await mockEntityApi(page);
 }
 

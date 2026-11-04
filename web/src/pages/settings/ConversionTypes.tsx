@@ -1,0 +1,190 @@
+// ConversionTypes.tsx —— Settings → Conversion types（列表 + Add new 弹层，CRUD 即时保存）。
+import { useEffect, useState } from "react";
+
+import Modal from "../../components/Modal";
+import { newId, type ConversionType } from "../../lib/settings";
+import { SettingsShell } from "./SettingsShell";
+
+const EMPTY: ConversionType = {
+  id: "",
+  name: "",
+  values: [],
+  includeInConversions: true,
+  includeInRevenue: true,
+  sendPostback: false,
+};
+
+export default function ConversionTypes({
+  initial,
+  persist,
+  saving,
+  error,
+}: {
+  initial: ConversionType[];
+  persist: (items: ConversionType[]) => void;
+  saving: boolean;
+  error?: string | null;
+}) {
+  const [items, setItems] = useState(initial);
+  const [editing, setEditing] = useState<ConversionType | null>(null);
+  const [draft, setDraft] = useState<ConversionType>(EMPTY);
+  const [valuesText, setValuesText] = useState("");
+
+  useEffect(() => setItems(initial), [initial]);
+
+  const openNew = () => {
+    setDraft({ ...EMPTY, id: newId("type") });
+    setValuesText("");
+    setEditing({ ...EMPTY });
+  };
+  const openEdit = (item: ConversionType) => {
+    setDraft({ ...item, values: [...item.values] });
+    setValuesText(item.values.join(", "));
+    setEditing(item);
+  };
+  const commit = () => {
+    const values = valuesText
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (!draft.name.trim() || values.length === 0) return;
+    const nextItem = { ...draft, values };
+    const next = items.some((i) => i.id === nextItem.id)
+      ? items.map((i) => (i.id === nextItem.id ? nextItem : i))
+      : [...items, nextItem];
+    setItems(next);
+    persist(next);
+    setEditing(null);
+  };
+  const remove = (item: ConversionType) => {
+    if (!window.confirm(`Delete conversion type "${item.name}"?`)) return;
+    const next = items.filter((i) => i.id !== item.id);
+    setItems(next);
+    persist(next);
+  };
+
+  return (
+    <SettingsShell title="Conversion types" help="How to work with conversion types?" error={error}>
+      <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="conversion-type-add">
+        Add new
+      </button>
+
+      <div className="mt-3 overflow-x-auto border-y border-[#E0E0E0]">
+        <table className="tc-table" data-testid="conversion-types-table">
+          <thead>
+            <tr>
+              <th className="w-[150px]">Name</th>
+              <th>Parameter values</th>
+              <th className="w-[150px]">Include in conversions</th>
+              <th className="w-[140px]">Include in revenue</th>
+              <th className="w-[170px]">Send postback to traffic source</th>
+              <th className="w-[60px]" aria-label="actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr key={item.id}>
+                <td>
+                  <button type="button" className="tc-link" onClick={() => openEdit(item)}>
+                    {item.name}
+                  </button>
+                </td>
+                <td>
+                  <span className="flex flex-wrap gap-1">
+                    {item.values.map((v) => (
+                      <span key={v} className="rounded bg-[#F5F5F5] px-2 py-0.5 text-xs text-[#6D7174]">
+                        {v}
+                      </span>
+                    ))}
+                  </span>
+                </td>
+                <td>{item.includeInConversions ? "✓" : "—"}</td>
+                <td>{item.includeInRevenue ? "✓" : "—"}</td>
+                <td>{item.sendPostback ? "Send" : "Do not send"}</td>
+                <td>
+                  <button type="button" className="tc-link" onClick={() => remove(item)} aria-label={`删除 ${item.name}`}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {items.length === 0 && (
+              <tr>
+                <td colSpan={6} className="text-center text-[#9E9E9E]">
+                  No data
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {editing && (
+        <Modal title="Conversion type" width={500} onClose={() => setEditing(null)}>
+          <div className="space-y-4">
+            <label className="block text-sm">
+              <span className="mb-1 block">Name</span>
+              <input
+                className="tc-input w-full"
+                aria-label="Name"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block">Parameter values</span>
+              <input
+                className="tc-input w-full"
+                aria-label="Parameter values"
+                placeholder="sale, approved, done"
+                value={valuesText}
+                onChange={(e) => setValuesText(e.target.value)}
+              />
+              <span className="mt-1 block text-xs text-[#9E9E9E]">Comma-separated; used by postback status matching.</span>
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={draft.includeInConversions}
+                onChange={(e) => setDraft({ ...draft, includeInConversions: e.target.checked })}
+              />
+              Include in conversions
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={draft.includeInRevenue}
+                onChange={(e) => setDraft({ ...draft, includeInRevenue: e.target.checked })}
+              />
+              Include in revenue
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={draft.sendPostback}
+                onChange={(e) => setDraft({ ...draft, sendPostback: e.target.checked })}
+              />
+              Send postback to traffic source
+            </label>
+            <p className="text-xs text-[#9E9E9E]">
+              Stored as configuration. The postback normalizer still uses the fixed approved/rejected rule (F7).
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="tc-btn tc-btn-primary"
+                onClick={commit}
+                disabled={saving || !draft.name.trim() || valuesText.trim() === ""}
+              >
+                {saving ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </SettingsShell>
+  );
+}

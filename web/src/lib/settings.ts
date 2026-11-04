@@ -1,0 +1,118 @@
+// Settings API 客户端与共享类型（M6.4）。
+// 服务端契约见 src/routes/settings.ts：GET 全量（默认值 + 覆盖），PUT 单页。
+import { apiFetch } from "./api";
+
+export interface MainSettings {
+  landingPath: string;
+  currency: string;
+  s2sTimeoutSeconds: number;
+  autosave: boolean;
+  adminByIp: boolean;
+  trackingCookies: boolean;
+  phpLandings: boolean;
+  ignorePrefetch: boolean;
+  aliases: Record<string, string>;
+}
+
+export interface BotSettings {
+  enableUserAgentList: boolean;
+  enableIpList: boolean;
+  emptyUaAsBot: boolean;
+  enableSpambotList: boolean;
+  skipBotCost: boolean;
+  extraIpList: string;
+  extraSignatures: string;
+}
+
+export interface SystemSettings {
+  auditLogRetentionDays: number;
+  lpTokenMinutes: number;
+  archiveRetentionDays: number;
+  reportDisplay: "tree" | "table";
+  reportConversionDate: "click" | "conversion";
+  statsEnabled: boolean;
+  statsRetentionDays: number;
+}
+
+export interface PrivacySettings {
+  allowCollectingData: boolean;
+}
+
+export interface PostbackAliases {
+  subid: string[];
+  status: string[];
+  payout: string[];
+  tid: string[];
+}
+
+export interface PostbackSettings {
+  aliases: PostbackAliases;
+}
+
+export interface CustomMetric {
+  id: string;
+  name: string;
+  formula: string;
+  format: "number" | "money" | "percent";
+  decimals: number;
+}
+
+export interface ConversionType {
+  id: string;
+  name: string;
+  values: string[];
+  includeInConversions: boolean;
+  includeInRevenue: boolean;
+  sendPostback: boolean;
+}
+
+export interface GeoProfile {
+  id: string;
+  name: string;
+  countries: string[];
+}
+
+export interface SettingsBundle {
+  keys: string[];
+  settings: {
+    main: MainSettings;
+    bots: BotSettings;
+    system: SystemSettings;
+    privacy: PrivacySettings;
+    postback: PostbackSettings;
+    custom_metrics: { items: CustomMetric[] };
+    conversion_types: { items: ConversionType[] };
+    geo_profiles: { items: GeoProfile[] };
+  };
+  postback: { path: string; key: string; method: string };
+}
+
+export type SettingsKey = keyof SettingsBundle["settings"];
+
+export function fetchSettings(): Promise<SettingsBundle & { ok: true }> {
+  return apiFetch<SettingsBundle & { ok: true }>("/api/admin/settings");
+}
+
+export function saveSettings(key: SettingsKey, value: unknown): Promise<{ ok: true; key: SettingsKey; value: unknown }> {
+  return apiFetch(`/api/admin/settings/${key}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(value),
+  });
+}
+
+/** 别名键顺序与参考 Main → Global aliases 一致（7 通用 + 30 sub_id）。 */
+export const ALIAS_KEYS = [
+  "keyword",
+  "cost",
+  "currency",
+  "external_id",
+  "creative_id",
+  "ad_campaign_id",
+  "source",
+  ...Array.from({ length: 30 }, (_, i) => `sub_id_${i + 1}`),
+];
+
+export function newId(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+}

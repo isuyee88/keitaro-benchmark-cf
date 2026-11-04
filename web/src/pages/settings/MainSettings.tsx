@@ -1,0 +1,144 @@
+// MainSettings.tsx —— Settings → Main（对齐参考 2026-11-04 实测）。
+import { useEffect, useMemo, useState } from "react";
+
+import { Icon } from "../../components/icons";
+import { ALIAS_KEYS, type MainSettings as MainValue } from "../../lib/settings";
+import { CheckCard, CheckLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
+
+const CURRENCIES = ["USD", "EUR", "GBP", "CNY", "JPY", "AUD", "CAD", "BRL", "INR"];
+
+export default function MainSettings({
+  initial,
+  onSave,
+  saving,
+  saved,
+  error,
+}: {
+  initial: MainValue;
+  onSave: (v: MainValue) => void;
+  saving: boolean;
+  saved: boolean;
+  error?: string | null;
+}) {
+  const [draft, setDraft] = useState<MainValue>(initial);
+  const [aliasesOpen, setAliasesOpen] = useState(false);
+
+  useEffect(() => setDraft(initial), [initial]);
+
+  const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initial), [draft, initial]);
+  const set = <K extends keyof MainValue>(key: K, value: MainValue[K]) => setDraft((d) => ({ ...d, [key]: value }));
+
+  return (
+    <SettingsShell
+      title="Main settings"
+      help="How to work with settings?"
+      dirty={dirty}
+      saving={saving}
+      saved={saved}
+      error={error}
+      onSave={() => onSave(draft)}
+    >
+      <SettingsRow label="URL path for landings" htmlFor="settings-landing-path">
+        <div className="flex h-[36.8px] overflow-hidden rounded-md border border-[#E0E0E0]">
+          <span className="grid w-[43px] place-items-center border-r border-[#E0E0E0] bg-white text-sm text-[#6D7174]">
+            /
+          </span>
+          <input
+            id="settings-landing-path"
+            className="w-full border-0 px-3 text-sm outline-none"
+            value={draft.landingPath}
+            onChange={(e) => set("landingPath", e.target.value)}
+          />
+        </div>
+      </SettingsRow>
+
+      <SettingsRow label="Currency" htmlFor="settings-currency">
+        <select
+          id="settings-currency"
+          className="tc-select w-[156px]"
+          value={draft.currency}
+          onChange={(e) => set("currency", e.target.value)}
+        >
+          {CURRENCIES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </SettingsRow>
+
+      <SettingsRow label="S2S postback timeout" htmlFor="settings-s2s-timeout">
+        <UnitInput
+          id="settings-s2s-timeout"
+          value={draft.s2sTimeoutSeconds}
+          onChange={(v) => set("s2sTimeoutSeconds", v)}
+          unit="seconds"
+          min={1}
+          max={600}
+        />
+      </SettingsRow>
+
+      <CheckCard>
+        <CheckLine checked={draft.autosave} onChange={(v) => set("autosave", v)}>
+          Enable campaign autosave
+        </CheckLine>
+        <CheckLine checked={draft.adminByIp} onChange={(v) => set("adminByIp", v)}>
+          Admin Dashboard accessible by IP
+        </CheckLine>
+        <CheckLine checked={draft.trackingCookies} onChange={(v) => set("trackingCookies", v)}>
+          Enable tracking cookies
+        </CheckLine>
+        <CheckLine checked={draft.phpLandings} onChange={(v) => set("phpLandings", v)}>
+          Allow PHP in local landing pages
+        </CheckLine>
+        <CheckLine
+          checked={draft.ignorePrefetch}
+          onChange={(v) => set("ignorePrefetch", v)}
+          hint="Prefetch is a special request type when no real visit is performed."
+        >
+          Ignore prefetch requests
+        </CheckLine>
+      </CheckCard>
+
+      <div className="rounded-md bg-[#F5F5F5]">
+        <button
+          type="button"
+          aria-expanded={aliasesOpen}
+          onClick={() => setAliasesOpen((v) => !v)}
+          className="flex h-[49px] w-full items-center px-4 text-left text-sm text-[#212121]"
+        >
+          <span className="flex-1">Global aliases for parameters</span>
+          <Icon
+            name="chevron"
+            width={16}
+            height={16}
+            className={`text-[#6D7174] transition-transform ${aliasesOpen ? "rotate-90" : ""}`}
+          />
+        </button>
+        {aliasesOpen && (
+          <div className="px-4 pb-4 pt-1">
+            <p className="mb-3 text-xs text-[#9E9E9E]">
+              Comma-separated inbound parameter names mapped onto the tracker&apos;s slots. 37 slots: 7 shared fields +
+              sub_id_1…sub_id_30.
+            </p>
+            <div className="space-y-2">
+              {ALIAS_KEYS.map((key) => (
+                <div key={key} className="grid grid-cols-[128px_1fr] items-center gap-2">
+                  <label htmlFor={`alias-${key}`} className="text-sm text-[#212121]">
+                    {key}
+                  </label>
+                  <input
+                    id={`alias-${key}`}
+                    className="tc-input w-full bg-white"
+                    value={draft.aliases[key] ?? ""}
+                    onChange={(e) => set("aliases", { ...draft.aliases, [key]: e.target.value })}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </SettingsShell>
+  );
+}

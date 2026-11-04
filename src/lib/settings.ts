@@ -1,0 +1,241 @@
+// settings.ts —— M6.4 管理后台设置（单一真源）。
+// 存储：D1 app_settings(key, value JSON)，一页一个 key；缺省值在代码里，缺行即默认。
+// 语义边界：本轮只负责「保存/读取」，运行期接线（币种显示、统计开关、转化类型归一）
+// 尚未全部消费这些值，见 docs/parity/cards/m6.4-settings-users.md §12。
+import { z } from "zod";
+
+const bool = z.boolean();
+const nonNegInt = (max: number) => z.number().int().min(0).max(max);
+
+/** Global aliases：参考 Main 页 37 个槽位（7 个通用 + 30 个 sub_id）。 */
+const ALIAS_KEYS = [
+  "keyword",
+  "cost",
+  "currency",
+  "external_id",
+  "creative_id",
+  "ad_campaign_id",
+  "source",
+  ...Array.from({ length: 30 }, (_, i) => `sub_id_${i + 1}`),
+] as const;
+
+export type AliasKey = (typeof ALIAS_KEYS)[number];
+
+const aliasDefaults = Object.fromEntries(ALIAS_KEYS.map((k) => [k, ""])) as Record<AliasKey, string>;
+aliasDefaults.keyword = "keyword, utm_term, utm_kwd";
+aliasDefaults.source = "source, utm_source";
+
+const aliasShape = Object.fromEntries(ALIAS_KEYS.map((k) => [k, z.string().max(500).default("")])) as unknown as z.ZodRawShape;
+
+const aliasSchema = z.object(aliasShape).default(aliasDefaults);
+
+export const mainSettingsSchema = z.object({
+  landingPath: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^[A-Za-z0-9/_-]+$/, "landing path may contain letters, digits, / _ -")
+    .default("lander"),
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{3}$/, "currency must be ISO-4217")
+    .default("USD"),
+  s2sTimeoutSeconds: z.number().int().min(1).max(600).default(5),
+  autosave: bool.default(false),
+  adminByIp: bool.default(true),
+  trackingCookies: bool.default(true),
+  phpLandings: bool.default(true),
+  ignorePrefetch: bool.default(true),
+  aliases: aliasSchema,
+});
+
+export type MainSettings = z.infer<typeof mainSettingsSchema>;
+
+export const botSettingsSchema = z.object({
+  enableUserAgentList: bool.default(true),
+  enableIpList: bool.default(true),
+  emptyUaAsBot: bool.default(false),
+  enableSpambotList: bool.default(false),
+  skipBotCost: bool.default(false),
+  extraIpList: z.string().max(20000).default(""),
+  extraSignatures: z.string().max(20000).default(""),
+});
+
+export type BotSettings = z.infer<typeof botSettingsSchema>;
+
+export const systemSettingsSchema = z.object({
+  auditLogRetentionDays: nonNegInt(3650).default(7),
+  lpTokenMinutes: nonNegInt(100000).default(1440),
+  archiveRetentionDays: nonNegInt(3650).default(60),
+  reportDisplay: z.enum(["tree", "table"]).default("tree"),
+  reportConversionDate: z.enum(["click", "conversion"]).default("click"),
+  statsEnabled: bool.default(true),
+  statsRetentionDays: nonNegInt(3650).default(256),
+});
+
+export type SystemSettings = z.infer<typeof systemSettingsSchema>;
+
+export const privacySettingsSchema = z.object({
+  allowCollectingData: bool.default(true),
+});
+
+export const postbackAliasesSchema = z.object({
+  subid: z.array(z.string().trim().min(1).max(50)).max(20).default(["subid", "trackID", "subaccount", "aff_sub", "clickid", "subId"]),
+  status: z.array(z.string().trim().min(1).max(50)).max(20).default(["type"]),
+  payout: z
+    .array(z.string().trim().min(1).max(50))
+    .max(20)
+    .default(["revenue", "profit", "summ_approved", "payment", "amount", "order_sum", "order_amount", "affiliateCommission", "value"]),
+  tid: z.array(z.string().trim().min(1).max(50)).max(20).default(["transaction_id", "txid", "trans_id", "receipt"]),
+});
+
+export type PostbackAliases = z.infer<typeof postbackAliasesSchema>;
+
+export const postbackSettingsSchema = z.object({
+  aliases: postbackAliasesSchema.default(() => postbackAliasesSchema.parse({})),
+});
+
+const customMetricSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(100),
+  formula: z.string().trim().min(1).max(500),
+  format: z.enum(["number", "money", "percent"]).default("number"),
+  decimals: z.number().int().min(0).max(6).default(2),
+});
+
+export const customMetricsSchema = z.object({ items: z.array(customMetricSchema).max(50).default([]) });
+
+const conversionTypeSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(100),
+  values: z.array(z.string().trim().min(1).max(50)).max(30).default([]),
+  includeInConversions: bool.default(true),
+  includeInRevenue: bool.default(true),
+  sendPostback: bool.default(false),
+});
+
+export const conversionTypesSchema = z.object({
+  items: z
+    .array(conversionTypeSchema)
+    .max(50)
+    .default([
+      { id: "sale", name: "Sale", values: ["sale", "approved", "1", "done", "confirm"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
+      { id: "lead", name: "Lead", values: ["lead"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
+      { id: "rejected", name: "Rejected", values: ["rejected", "failure", "reject", "cancelled"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
+      { id: "trash", name: "Trash", values: ["trash"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
+      { id: "registration", name: "Registration", values: ["reg", "registration"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
+      { id: "deposit", name: "Deposit", values: ["dep", "deposit"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
+    ]),
+});
+
+const geoProfileSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(100),
+  countries: z.array(z.string().trim().min(1).max(80)).max(300).default([]),
+});
+
+export const geoProfilesSchema = z.object({
+  items: z
+    .array(geoProfileSchema)
+    .max(200)
+    .default([
+      {
+        id: "usa-canada",
+        name: "USA and Canada",
+        countries: ["United States", "Canada"],
+      },
+      {
+        id: "west-europe",
+        name: "West Europe",
+        countries: [
+          "United Kingdom", "Germany", "France", "Italy", "Austria", "Switzerland", "Spain", "Netherlands",
+          "Belgium", "Denmark", "Sweden", "Norway", "Portugal", "Finland", "Iceland", "Ireland", "Luxembourg",
+          "Monaco", "Andorra", "Gibraltar", "Greece", "Malta", "San Marino", "Vatican", "Faroe Islands", "Cyprus",
+        ],
+      },
+      {
+        id: "europe",
+        name: "Europe",
+        countries: [
+          "Albania", "United Kingdom", "Germany", "France", "Italy", "Austria", "Switzerland", "Spain",
+          "Netherlands", "Belgium", "Denmark", "Sweden", "Norway", "Portugal", "Finland", "Iceland", "Ireland",
+          "Luxembourg", "Monaco", "Andorra", "Gibraltar", "Greece", "Malta", "San Marino", "Vatican",
+          "Faroe Islands", "Cyprus", "Belarus", "Bosnia and Herzegovina", "Bulgaria", "Croatia", "Czech Republic",
+          "Estonia", "Hungary", "Latvia", "Lithuania", "Macedonia", "Moldova", "Montenegro", "Poland", "Romania",
+          "Serbia", "Slovakia", "Slovenia", "Ukraine",
+        ],
+      },
+      {
+        id: "english-speaking",
+        name: "English-Speaking",
+        countries: [
+          "United States", "United Kingdom", "Canada", "Australia", "New Zealand", "Ireland", "South Africa",
+          "Singapore", "Jamaica", "Trinidad and Tobago", "Guyana", "Barbados",
+        ],
+      },
+      {
+        id: "german-speaking",
+        name: "German-Speaking",
+        countries: ["Austria", "Switzerland", "Liechtenstein", "Luxembourg", "Denmark", "Germany"],
+      },
+      {
+        id: "spanish-speaking",
+        name: "Spanish-Speaking",
+        countries: [
+          "Colombia", "Spain", "Argentina", "Mexico", "Venezuela", "Peru", "Chile", "Ecuador", "Guatemala",
+          "Cuba", "Dominican Republic", "Honduras", "Bolivia", "El Salvador", "Nicaragua", "Paraguay",
+          "Costa Rica", "Uruguay", "Panama", "Equatorial Guinea",
+        ],
+      },
+    ]),
+});
+
+/** 设置页 key 白名单；同时作为 API 的合法 key 集合。 */
+export const SETTINGS_SCHEMAS = {
+  main: mainSettingsSchema,
+  bots: botSettingsSchema,
+  system: systemSettingsSchema,
+  privacy: privacySettingsSchema,
+  postback: postbackSettingsSchema,
+  custom_metrics: customMetricsSchema,
+  conversion_types: conversionTypesSchema,
+  geo_profiles: geoProfilesSchema,
+} as const;
+
+export type SettingsKey = keyof typeof SETTINGS_SCHEMAS;
+
+export const SETTINGS_KEYS = Object.keys(SETTINGS_SCHEMAS) as SettingsKey[];
+
+export function isSettingsKey(key: string): key is SettingsKey {
+  return (SETTINGS_KEYS as string[]).includes(key);
+}
+
+export function defaultSettings(key: SettingsKey): unknown {
+  // 每个 schema 的所有字段都有 default，空对象即可得到完整默认值。
+  return SETTINGS_SCHEMAS[key].parse({});
+}
+
+export function parseSettingsValue(key: SettingsKey, value: unknown): Record<string, unknown> {
+  const parsed = SETTINGS_SCHEMAS[key].safeParse(value);
+  if (!parsed.success) {
+    const err = new Error("validation failed") as Error & { issues?: unknown };
+    err.issues = parsed.error.issues;
+    throw err;
+  }
+  return parsed.data as Record<string, unknown>;
+}
+
+/** 合并多行存储值；坏 JSON 的行回落到默认值而不是让整页 500。 */
+export function mergeStoredSettings(rows: Array<{ key: string; value: string }>): Record<SettingsKey, unknown> {
+  const out = Object.fromEntries(SETTINGS_KEYS.map((k) => [k, defaultSettings(k)])) as Record<SettingsKey, unknown>;
+  for (const row of rows) {
+    if (!isSettingsKey(row.key)) continue;
+    try {
+      out[row.key] = parseSettingsValue(row.key, JSON.parse(row.value));
+    } catch {
+      /* 单行损坏：保留默认值，UI 仍可打开并重新保存 */
+    }
+  }
+  return out;
+}

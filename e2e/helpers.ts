@@ -28,3 +28,156 @@ export async function mockEntityApi(page: Page): Promise<void> {
 }
 
 export const E2E_TOKEN = "e2e-token";
+
+/** M6.4 设置 API 桩：GET 返回完整 bundle，PUT 更新内存并记录。 */
+export interface SettingsMockState {
+  saves: Array<{ key: string; value: unknown }>;
+  data: any;
+}
+
+export async function mockSettingsApi(page: Page, overrides: Record<string, unknown> = {}): Promise<SettingsMockState> {
+  const state: SettingsMockState = {
+    saves: [],
+    data: {
+      ok: true,
+      keys: ["main", "bots", "system", "privacy", "postback", "custom_metrics", "conversion_types", "geo_profiles"],
+      settings: {
+        main: {
+          landingPath: "lander",
+          currency: "USD",
+          s2sTimeoutSeconds: 5,
+          autosave: false,
+          adminByIp: true,
+          trackingCookies: true,
+          phpLandings: true,
+          ignorePrefetch: true,
+          aliases: { keyword: "keyword, utm_term, utm_kwd", source: "source, utm_source" },
+        },
+        bots: {
+          enableUserAgentList: true,
+          enableIpList: true,
+          emptyUaAsBot: false,
+          enableSpambotList: false,
+          skipBotCost: false,
+          extraIpList: "",
+          extraSignatures: "",
+        },
+        system: {
+          auditLogRetentionDays: 7,
+          lpTokenMinutes: 1440,
+          archiveRetentionDays: 60,
+          reportDisplay: "tree",
+          reportConversionDate: "click",
+          statsEnabled: true,
+          statsRetentionDays: 256,
+        },
+        privacy: { allowCollectingData: true },
+        postback: {
+          aliases: {
+            subid: ["subid", "trackID"],
+            status: ["type"],
+            payout: ["revenue", "payout"],
+            tid: ["transaction_id"],
+          },
+        },
+        custom_metrics: { items: [] },
+        conversion_types: {
+          items: [
+            {
+              id: "sale",
+              name: "Sale",
+              values: ["sale", "approved"],
+              includeInConversions: true,
+              includeInRevenue: true,
+              sendPostback: false,
+            },
+          ],
+        },
+        geo_profiles: {
+          items: [{ id: "usa-canada", name: "USA and Canada", countries: ["United States", "Canada"] }],
+        },
+        ...overrides,
+      },
+      postback: { path: "/api/postback", key: "e2e-postback-key", method: "POST" },
+    },
+  };
+
+  const API_TO_SETTINGS: Record<string, string> = {
+    main: "main",
+    bots: "bots",
+    system: "system",
+    privacy: "privacy",
+    postback: "postback",
+    custom_metrics: "custom_metrics",
+    conversion_types: "conversion_types",
+    geo_profiles: "geo_profiles",
+  };
+
+  await page.route("**/api/admin/settings**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === "PUT") {
+      const key = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+      const value = req.postDataJSON();
+      const settingsKey = API_TO_SETTINGS[key];
+      if (!settingsKey) {
+        await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ ok: false, error: "unknown key" }) });
+        return;
+      }
+      state.saves.push({ key, value });
+      state.data.settings[settingsKey] = value;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, key, value }),
+      });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(state.data) });
+  });
+
+  await page.route("**/api/admin/system/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        runtime: { environment: "e2e", version: "0.1.0", now: "2026-11-04T00:00:00.000Z", schema: "1.5.0" },
+        counters: {
+          clicksRolled: 120,
+          uniquesRolled: 100,
+          conversions: 4,
+          approved: 3,
+          rejected: 1,
+          latestConversionAt: "2026-11-04T00:00:00.000Z",
+          rollupRuns: 2,
+          rollupOkRuns: 2,
+          lastRollupHour: "2026-11-03T23:00:00.000Z",
+          lastRollupUpdate: "2026-11-04T00:07:00.000Z",
+          lastRollupError: null,
+          aeClicks24h: 130,
+        },
+        entities: { campaigns: 2, offers: 3, flows: 1, landings: 1, sources: 1, networks: 1, domains: 1 },
+        components: [
+          { name: "Worker runtime", detail: "Cloudflare Workers", status: "OK" },
+          { name: "D1", detail: "keitaro-benchmark-db", status: "OK" },
+        ],
+      }),
+    })
+  );
+
+  await page.route("**/api/admin/rollup/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        runs: [
+          { hour: "2026-11-03T23:00:00.000Z", rows: 20, ok: true, error: null, updatedAt: "2026-11-04T00:07:00.000Z" },
+        ],
+      }),
+    })
+  );
+
+  return state;
+}

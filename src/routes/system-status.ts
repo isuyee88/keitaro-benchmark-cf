@@ -1,0 +1,132 @@
+// routes/system-status.ts —— M6.4 Maintenance → Status 弹层的数据源。
+// 只读；把 Cloudflare 栈映射成参考 Status 的「运行时 + 计数 + 组件」结构。
+// 诚实边界：Workers 不暴露磁盘/CPU/内存/uptime，因此不伪造这些字段。
+import { Hono } from "hono";
+
+import type { Env } from "../types";
+
+export const systemStatus = new Hono<{ Bindings: Env }>();
+
+async function scalar<T>(db: D1Database, sql: string): Promise<T | null> {
+  try {
+    return await db.prepare(sql).first<T>();
+  } catch {
+    return null;
+  }
+}
+
+systemStatus.get("/", async (c) => {
+  const env = c.env;
+  const nowISO = new Date().toISOString();
+
+  const [meta, conv, rollup, clicks, entities, lastError] = await Promise.all([
+    scalar<{ value: string }>(env.DB, "SELECT value FROM app_meta WHERE key = 'schema_version'"),
+    scalar<Record<string, number | string>>(
+      env.DB,
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
+              SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+              MAX(created_at) AS latest
+         FROM conversions`
+    ),
+    scalar<Record<string, number | string>>(
+      env.DB,
+      `SELECT COUNT(*) AS runs,
+              SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_runs,
+              MAX(hour_utc) AS last_hour,
+              MAX(updated_at) AS last_update
+         FROM rollup_runs`
+    ),
+    scalar<Record<string, number | string>>(
+      env.DB,
+      `SELECT COALESCE(SUM(clicks), 0) AS clicks,
+              COALESCE(SUM(uniques), 0) AS uniques
+         FROM click_stats_hourly`
+    ),
+    scalar<Record<string, number | string>>(
+      env.DB,
+      `SELECT
+         (SELECT COUNT(*) FROM campaigns) AS campaigns,
+         (SELECT COUNT(*) FROM offers)    AS offers,
+         (SELECT COUNT(*) FROM flows)     AS flows,
+         (SELECT COUNT(*) FROM landings)  AS landings,
+         (SELECT COUNT(*) FROM sources)   AS sources,
+         (SELECT COUNT(*) FROM networks)  AS networks,
+         (SELECT COUNT(*) FROM domains)   AS domains`
+    ),
+    scalar<{ error: string | null }>(
+      env.DB,
+      "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1"
+    ),
+  ]);
+
+  // AE 是远程查询，失败只降级该组件，不影响整个 Status。
+  let aeClicks24h: number | null = null;
+  let aeOk = false;
+  try {
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const res = await env.ANALYTICS_SQL.query<{ clicks: number }>({
+      query: `SELECT COUNT() AS clicks
+                FROM events.analyticsEngine."keitaro_click_events"
+               WHERE timestamp >= $since`,
+      params: { since },
+    });
+    aeClicks24h = Number(res?.data?.[0]?.clicks) || 0;
+    aeOk = true;
+  } catch {
+    aeOk = false;
+  }
+
+  let kvOk = false;
+  try {
+    await env.DOMAIN_CONFIG_CACHE.get("__status_probe__");
+    kvOk = true;
+  } catch {
+    kvOk = false;
+  }
+
+  const n = (v: unknown) => Number(v) || 0;
+  return c.json({
+    ok: true,
+    runtime: { environment: env.ENVIRONMENT || "unknown", version: "0.1.0", now: nowISO, schema: meta?.value ?? "unknown" },
+    counters: {
+      clicksRolled: n(clicks?.clicks),
+      uniquesRolled: n(clicks?.uniques),
+      conversions: n(conv?.total),
+      approved: n(conv?.approved),
+      rejected: n(conv?.rejected),
+      latestConversionAt: conv?.latest ?? null,
+      rollupRuns: n(rollup?.runs),
+      rollupOkRuns: n(rollup?.ok_runs),
+      lastRollupHour: rollup?.last_hour ?? null,
+      lastRollupUpdate: rollup?.last_update ?? null,
+      lastRollupError: lastError?.error ?? null,
+      aeClicks24h,
+    },
+    entities: {
+      campaigns: n(entities?.campaigns),
+      offers: n(entities?.offers),
+      flows: n(entities?.flows),
+      landings: n(entities?.landings),
+      sources: n(entities?.sources),
+      networks: n(entities?.networks),
+      domains: n(entities?.domains),
+    },
+    components: [
+      { name: "Worker runtime", detail: "Cloudflare Workers", status: "OK" },
+      { name: "D1", detail: "keitaro-benchmark-db", status: environmentOK(clicks) ? "OK" : "ERROR" },
+      { name: "KV", detail: "offer / landing / stats caches", status: kvOk ? "OK" : "ERROR" },
+      {
+        name: "Analytics Engine",
+        detail: "keitaro_click_events",
+        status: aeOk ? `OK · ${n(aeClicks24h)} clicks / 24h` : "UNREACHABLE",
+      },
+      { name: "Durable Objects", detail: "UniqueShard", status: "BOUND" },
+      { name: "Cron", detail: "7 * * * * (hourly rollup)", status: rollup ? "OK" : "UNKNOWN" },
+    ],
+  });
+});
+
+function environmentOK(row: unknown): boolean {
+  return row != null;
+}

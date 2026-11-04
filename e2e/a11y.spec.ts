@@ -1,10 +1,12 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-import { mockEntityApi } from "./helpers";
+import { mockEntityApi, mockSettingsApi } from "./helpers";
 
 // F06 可访问性门禁：关键页 axe 扫描，阻断 critical（serious/moderate 记录不阻断）。
 // 报表接口用空 fixture，避免网络与数据波动影响 a11y 判定。
+// axe 在全量并行套件下会受 CPU 争用影响，单页放宽到 60s（默认 30s 会误报超时）。
+test.describe.configure({ timeout: 60_000 });
 const PAGES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/", heading: "Dashboard" },
   { path: "/reports/trends", heading: "Trends" },
@@ -12,8 +14,10 @@ const PAGES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/reports/clicks", heading: "Clicks log" },
   { path: "/reports/conversions", heading: "Conversions log" },
   { path: "/offers", heading: "Offers", testId: "object-list-offers" },
-  { path: "/settings", heading: "Settings" },
   { path: "/settings/main", heading: "Main settings" },
+  { path: "/settings/custom-metrics", heading: "Custom metrics" },
+  { path: "/users", heading: "Users" },
+  { path: "/maintenance/logs", heading: "Logs" },
   { path: "/integrations", heading: "Integrations" },
   { path: "/login", heading: "管理员登录" },
 ];
@@ -68,6 +72,7 @@ for (const p of PAGES) {
       })
     );
     await mockEntityApi(page);
+    await mockSettingsApi(page);
 
     await page.goto(p.path);
     if (p.testId) {

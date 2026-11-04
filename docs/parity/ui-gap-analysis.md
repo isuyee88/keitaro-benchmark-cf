@@ -71,10 +71,10 @@
 | Click log | Filters/Today/刷新/齿轮 + 68 列（默认 20）+ 服务端排序 + 25/100 分页 + Export | **已实现** 20 列 + Filters（含 sub_id）+ 复合游标分页 + 列设置/CSV；服务端排序、总数、5 个未采集列待补 | P1（剩余） |
 | Conversion log | 已补拍默认页；列清单需转 Parity Card；排序/导出未录 | **已实现** 9 默认 + 14 可选列 + Filters + 游标分页 + CSV；Subid/服务端排序待补 | P1（剩余） |
 | Trends | Months/Weekdays/Days/Hours + 双轴图 + 9 度量表 + 分页/Export | **已实现** 四段切换 + 双轴图 + 10 列表 + 分页/CSV；Filters 禁用待补 | P1（剩余） |
-| Settings | 9 个二级页 + 左标签右输入 + 右上 Save + 38 槽位别名 | 只读诊断卡 | P0 |
-| Maintenance | 7 入口；**Status 已确认是 800px 弹层** | 无路由 | P0 |
-| Users | 列表 + 角色 + 语言/时区 + API keys；Create 为弹层（Account/Access） | 无 | P0 |
-| Integrations | 一级导航；卡片（Google Ads/TikTok/Facebook Cost/Facebook Conversion/Cloudflare/Namecheap）+ Suggest integration | 无 | P0 |
+| Settings | 9 个二级页 + 左标签右输入 + 右上 Save + 38 槽位别名 | **已实现** 9 页 IA/几何、8 个设置键 D1 持久化、37 槽位别名、Custom metrics/Conversion types/Geo profiles CRUD、Postback URL 弹层；Branding 上传/运行时消费待补 | P0（剩余 F7） |
+| Maintenance | 7 入口；**Status 已确认是 800px 弹层** | **已实现** Geo profiles/Logs/Archive 路由 + Status 弹层（真实计数/组件）；Archive 软删除、日志清理、导入/模拟/删除统计待补 | P0（剩余 F7） |
+| Users | 列表 + 角色 + 语言/时区 + API keys；Create 为弹层（Account/Access） | **已实现** 当前管理员列表；多用户/角色/ACL/API keys 未实现（F6，issue #5） | P0（剩余 F6） |
+| Integrations | 一级导航；卡片（Google Ads/TikTok/Facebook Cost/Facebook Conversion/Cloudflare/Namecheap）+ Suggest integration | **已实现** 6 卡目录 + 详情 IA；账户连接/成本拉取/转化回传未实现（F7，issue #8） | P0（剩余 F7） |
 | Login | 背景 `#F5F5F5`；卡片约 `443×270`；Welcome! + 两输入 + 绿色整宽按钮 | 居中卡片 + JWT | 待基线 |
 
 ---

@@ -6,6 +6,8 @@ import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
 import { Icon, type IconName } from "./icons";
 import Modal from "./Modal";
+import PostbackModal from "./PostbackModal";
+import StatusModal from "./StatusModal";
 
 type ActionName = "blacklist" | "postback" | "status" | "import" | "simulate" | "delete";
 
@@ -56,7 +58,7 @@ const NAV: TopLevel[] = [
       { label: "Bot lists", to: "/settings/bots" },
       { label: "System", to: "/settings/system" },
       { label: "Privacy", to: "/settings/privacy" },
-      { label: "Branding", disabled: true },
+      { label: "Branding", to: "/settings/branding" },
       { label: "Postback URL", action: "postback" },
       { label: "Custom metrics", to: "/settings/custom-metrics" },
       { label: "Conversion types", to: "/settings/conversion-types" },
@@ -83,19 +85,32 @@ const NAV: TopLevel[] = [
 const ACTION_META: Record<ActionName, { title: string; description: string }> = {
   blacklist: {
     title: "Black and White Lists",
-    description: "按 campaign 维护黑白名单；M6.4 接入筛选配置与保存流程。",
+    description:
+      "Campaign-level black/white lists are not implemented yet (F7, issue #9). The reference keeps this as a campaign-scoped modal; no filter config is stored in this build.",
   },
   postback: {
     title: "Postback URL",
-    description: "Postback URL、key 与参数别名在 M6.4 接入，并支持一键复制。",
+    description: "",
   },
   status: {
     title: "Status",
-    description: "运行时状态（Workers/D1/AE/KV）在 M6.4 映射为可观测指标；本轮先保留入口。",
+    description: "",
   },
-  import: { title: "Import conversions", description: "导入转化在 M6.4 提供上传、校验与审计。" },
-  simulate: { title: "Simulate traffic", description: "模拟流量在 M6.4 提供参数表单与结果回显。" },
-  delete: { title: "Delete statistics", description: "删除统计属于危险操作，M6.4 接入二次确认与审计。" },
+  import: {
+    title: "Import conversions",
+    description:
+      "Bulk conversion import is not implemented yet (F7, issue #10). Until then use POST /api/postback per conversion; conversion_id idempotency already applies.",
+  },
+  simulate: {
+    title: "Simulate traffic",
+    description:
+      "Traffic simulation is not implemented yet (F7): the click endpoint resolves real request metadata and cannot fabricate IP/User-Agent safely from the admin UI.",
+  },
+  delete: {
+    title: "Delete statistics",
+    description:
+      "Deleting statistics is a dangerous operation and is intentionally disabled (F7). No D1/AE deletion endpoint is exposed in this build.",
+  },
 };
 
 function isGroupActive(group: Group, pathname: string): boolean {
@@ -420,7 +435,9 @@ export default function AppShell() {
         <Outlet />
       </main>
 
-      {action && (
+      {action === "postback" && <PostbackModal onClose={() => setAction(null)} />}
+      {action === "status" && <StatusModal onClose={() => setAction(null)} />}
+      {action && action !== "postback" && action !== "status" && (
         <Modal title={ACTION_META[action].title} onClose={() => setAction(null)}>
           <p className="text-sm text-[#6D7174]">{ACTION_META[action].description}</p>
           <div className="mt-6 flex justify-end">

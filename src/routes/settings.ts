@@ -1,0 +1,78 @@
+// routes/settings.ts —— M6.4 设置读写（/api/admin/settings）。
+// GET  /            → 全部设置（代码默认值 + D1 覆盖）
+// PUT  /:key        → 保存一页设置（key ∈ SETTINGS_SCHEMAS 白名单）
+// 鉴权：/api/admin/* 全局 requireAdmin（src/app.ts），本路由不重复。
+import { Hono } from "hono";
+
+import type { Env } from "../types";
+import {
+  SETTINGS_KEYS,
+  isSettingsKey,
+  mergeStoredSettings,
+  parseSettingsValue,
+  type SettingsKey,
+} from "../lib/settings";
+
+export const settings = new Hono<{ Bindings: Env }>();
+
+async function readRows(env: Env): Promise<Array<{ key: string; value: string }>> {
+  const res = await env.DB.prepare("SELECT key, value FROM app_settings").all<{ key: string; value: string }>();
+  return res.results ?? [];
+}
+
+settings.get("/", async (c) => {
+  try {
+    const rows = await readRows(c.env);
+    return c.json({
+      ok: true,
+      keys: SETTINGS_KEYS,
+      settings: mergeStoredSettings(rows),
+      // 管理端回传地址由前端用当前 origin 拼接；key 只给已鉴权的管理员。
+      postback: { path: "/api/postback", key: c.env.POSTBACK_KEY ?? "", method: "POST" },
+    });
+  } catch (e: any) {
+    return c.json({ ok: false, status: 502, error: e?.message || "settings query failed" }, 502);
+  }
+});
+
+settings.put("/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!isSettingsKey(key)) {
+    return c.json({ ok: false, status: 400, error: `unknown settings key: ${key}` }, 400);
+  }
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ ok: false, status: 400, error: "JSON body required" }, 400);
+  }
+
+  let value: Record<string, unknown>;
+  try {
+    value = parseSettingsValue(key as SettingsKey, body);
+  } catch (e: any) {
+    return c.json(
+      {
+        ok: false,
+        status: 400,
+        error: "validation failed",
+        issues: (e?.issues ?? []).map((i: any) => ({ path: (i.path ?? []).join("."), message: i.message })),
+      },
+      400
+    );
+  }
+
+  try {
+    await c.env.DB.prepare(
+      `INSERT INTO app_settings (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+    )
+      .bind(key, JSON.stringify(value))
+      .run();
+    return c.json({ ok: true, key, value });
+  } catch (e: any) {
+    return c.json({ ok: false, status: 502, error: e?.message || "settings write failed" }, 502);
+  }
+});

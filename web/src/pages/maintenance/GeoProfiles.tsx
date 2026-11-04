@@ -1,0 +1,163 @@
+// GeoProfiles.tsx —— Maintenance → Geo profiles（命名国家组，列表 + Create 弹层）。
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import Modal from "../../components/Modal";
+import { fetchSettings, newId, saveSettings, type GeoProfile } from "../../lib/settings";
+
+export default function GeoProfiles() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, retry: false });
+  const [items, setItems] = useState<GeoProfile[]>([]);
+  const [editing, setEditing] = useState<GeoProfile | null>(null);
+  const [draft, setDraft] = useState<GeoProfile>({ id: "", name: "", countries: [] });
+  const [countriesText, setCountriesText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (q.data) setItems(q.data.settings.geo_profiles.items);
+  }, [q.data]);
+
+  const persist = async (next: GeoProfile[]) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await saveSettings("geo_profiles", { items: next });
+      setItems(next);
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+      setEditing(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openNew = () => {
+    setDraft({ id: newId("geo"), name: "", countries: [] });
+    setCountriesText("");
+    setEditing({ id: "", name: "", countries: [] });
+  };
+  const openEdit = (item: GeoProfile) => {
+    setDraft({ ...item, countries: [...item.countries] });
+    setCountriesText(item.countries.join(", "));
+    setEditing(item);
+  };
+  const commit = () => {
+    const countries = countriesText
+      .split(",")
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (!draft.name.trim() || countries.length === 0) return;
+    const nextItem = { ...draft, countries };
+    const next = items.some((i) => i.id === nextItem.id)
+      ? items.map((i) => (i.id === nextItem.id ? nextItem : i))
+      : [...items, nextItem];
+    void persist(next);
+  };
+  const remove = (item: GeoProfile) => {
+    if (!window.confirm(`Delete geo profile "${item.name}"?`)) return;
+    void persist(items.filter((i) => i.id !== item.id));
+  };
+
+  return (
+    <section data-testid="maintenance-geo-profiles">
+      <header className="mb-5 flex items-center gap-4">
+        <h1 className="page-title mb-0">Geo profiles</h1>
+        <a className="tc-link inline-flex items-center gap-1" href="#" onClick={(e) => e.preventDefault()}>
+          How to work with GEO profiles?
+        </a>
+      </header>
+
+      {q.error && (
+        <p role="alert" className="mb-3 text-sm text-red-700">
+          Load failed: {(q.error as Error).message}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mb-3 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+
+      <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="geo-profile-create">
+        Create
+      </button>
+
+      <div className="mt-3 border-y border-[#E0E0E0]">
+        <table className="tc-table" data-testid="geo-profiles-table">
+          <thead>
+            <tr>
+              <th className="w-[190px]">Name</th>
+              <th>Countries</th>
+              <th className="w-[60px]" aria-label="actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {q.isLoading && (
+              <tr>
+                <td colSpan={3}>Loading…</td>
+              </tr>
+            )}
+            {items.map((item) => (
+              <tr key={item.id}>
+                <td>
+                  <button type="button" className="tc-link" onClick={() => openEdit(item)}>
+                    {item.name}
+                  </button>
+                </td>
+                <td className="whitespace-normal py-2 text-[#6D7174]">{item.countries.join(", ")}</td>
+                <td>
+                  <button type="button" className="tc-link" onClick={() => remove(item)} aria-label={`删除 ${item.name}`}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {editing && (
+        <Modal title="Geo profile" width={500} onClose={() => setEditing(null)}>
+          <div className="space-y-4">
+            <label className="block text-sm">
+              <span className="mb-1 block">Name</span>
+              <input
+                className="tc-input w-full"
+                aria-label="Name"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block">Countries</span>
+              <textarea
+                className="min-h-[120px] w-full rounded-md border border-[#E0E0E0] p-3 text-sm"
+                aria-label="Countries"
+                placeholder="United States, Canada"
+                value={countriesText}
+                onChange={(e) => setCountriesText(e.target.value)}
+              />
+              <span className="mt-1 block text-xs text-[#9E9E9E]">Comma-separated country names.</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="tc-btn tc-btn-primary"
+                disabled={saving || !draft.name.trim() || !countriesText.trim()}
+                onClick={commit}
+              >
+                {saving ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </section>
+  );
+}
