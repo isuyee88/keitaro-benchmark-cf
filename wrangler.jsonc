@@ -4,8 +4,11 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
+  // not_found_handling=SPA：非静态、非 /c|/api 的深链返回 index.html，供 React Router 接管。
+  // run_worker_first：/c/* 点击与 /api/* 接口始终先走 Worker，不被静态 fallback 吞掉。
   "assets": {
-    "directory": "./assets",
+    "not_found_handling": "single-page-application",
     "run_worker_first": ["/c/*", "/api/*"]
   },
   "d1_databases": [

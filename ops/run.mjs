@@ -41,8 +41,11 @@ function deployStaging() {
   console.log("> npm run typecheck");
   execFileSync("npm", ["run", "typecheck"], { stdio: "inherit", shell: true });
   console.log("> npm test");
-  execFileSync("npm", ["test"], { stdio: "inherit", shell: true });
-  // ③ 部署到 workers.dev（ENVIRONMENT=staging）
+  execFileSync("npm test", [], { stdio: "inherit", shell: true });
+  // ③ 前端 + Worker 构建（@cloudflare/vite-plugin 产出 dist/**/wrangler.json；deploy 自动使用它）
+  console.log("> npm run build");
+  execFileSync("npm", ["run", "build"], { stdio: "inherit", shell: true });
+  // ④ 部署到 workers.dev（ENVIRONMENT=staging）
   runArgs(["deploy", "--var", "ENVIRONMENT:staging"]);
   console.log("[deploy] staging 完成。验证：node ops/run.mjs health https://keitaro-benchmark-cf.staging.suyee88.workers.dev");
 }
@@ -58,6 +61,8 @@ function deployProd() {
       process.exit(3);
     }
     rl.close();
+    console.log("> npm run build");
+    execFileSync("npm", ["run", "build"], { stdio: "inherit", shell: true });
     runArgs(["deploy", "--var", "ENVIRONMENT:prod"]);
     console.log("[deploy] prod worker 已更新。自定义域绑定另按 ops/runbook/deploy.md §6 人工执行。");
   });

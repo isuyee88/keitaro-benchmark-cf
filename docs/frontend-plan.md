@@ -1,6 +1,6 @@
 # 前端架构方案与实施任务清单（keitaro-benchmark-cf）
 
-> 状态：**规划稿（2026-11-04）**。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
+> 状态：**FE0 已完成（2026-11-04）**，FE1 待启动。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
 > 结论先行：**React 19 + TypeScript + Vite（`@cloudflare/vite-plugin`）+ Tailwind v4**，单 Worker 同源托管；先做只读报表面（Dashboard/Trends/Create report/Click log），**写侧 CRUD 与鉴权一起放最后**（遵守用户「鉴权相关任务留在最后」）。
 
 ---
@@ -141,8 +141,8 @@ track/
 
 | # | 缺口 | 现状 | 对前端影响 | 归属 |
 |---|---|---|---|---|
-| G1 | `assets.not_found_handling` | 缺失 | 刷新任意前端路由 404 | FE0（配置） |
-| G2 | `run_worker_first` 与 Vite 构建 | 现为 `assets.directory: ./assets` | 构建产物不指向 client 输出 | FE0（配置） |
+| G1 | `assets.not_found_handling` | ✅ 已加（FE0） | — | 已闭环 |
+| G2 | `run_worker_first` 与 Vite 构建 | ✅ 插件自动指向 `dist/client`（FE0 实测） | — | 已闭环 |
 | G3 | 对象表 `0002_objects.sql` | 未建 | CRUD 无表可写 | 后端（db-plan §3.2–3.6） |
 | G4 | `networks` / `domains` 表 | db-plan 只列 5 对象表 | 两个 CRUD 页面无后端 | 后端（补 db-plan） |
 | G5 | `/api/admin/*` CRUD | 规划未实现 | 7 个实体页无接口 | 后端（与鉴权同批） |
@@ -160,23 +160,40 @@ track/
 
 > 验收口径遵循 CLAUDE.md §12：每个里程碑必须有**命令 + 预期输出 + 退出码**；无脚本的能力不算完成。
 
-### FE0 · 工具链与构建通道（P0，先决）
+### FE0 · 工具链与构建通道（P0，先决）— ✅ 已完成 2026-11-04
 **任务**
 1. 安装依赖并锁版本；新增 `dev`/`build`/`preview`/`test:e2e` 脚本。
 2. `vite.config.ts`：`react()` + `cloudflare()` + `tailwindcss()`。
-3. `wrangler.jsonc`：`assets.not_found_handling = "single-page-application"`；`run_worker_first` 保持 `["/c/*", "/api/*"]`；移除/保留 `assets.directory` 由插件决定（实测后定）。
+3. `wrangler.jsonc`：`assets.not_found_handling = "single-page-application"`；`run_worker_first` 保持 `["/c/*", "/api/*"]`；`assets.directory` 移除（插件自动指向 `dist/client`）。
 4. `ops/run.mjs` 接入 `vite build`；确认 staging/prod 环境变量覆盖方式。
-5. `.gitignore` 增加 `dist/`、`.wrangler/`。
-6. 根 `index.html` 挂一个最小 React 壳（替换 M1 静态页）。
+5. `.gitignore` 增加 `dist/`。
+6. 根 `index.html` + `web/src/` 最小 React 壳（替换 M1 静态页；旧 `assets/index.html` 暂留待确认删除）。
 
-**验收**
-```bash
-npm run build            # 期望 exit 0，产出 dist/client/index.html + dist/**/wrangler.json
-npx tsc --noEmit         # 期望 exit 0
-npm test                 # 期望 exit 0（现有 40+ 用例不回归）
-npx vite preview         # 期望 / 返回 HTML，/api/health 200
+**实测版本**：React 19.3.1 · Vite 7.3.7 · `@vitejs/plugin-react` 5.2.0 · `@cloudflare/vite-plugin` 1.67.0（peer 要求 Wrangler ≥4.156.1，本仓 4.157.0 ✓）· Tailwind 4.3.4 · Playwright 1.64.1。
+> 选 Vite 7 而非 8：Vite 8 的 `@vitejs/plugin-react@6` 附带 Rolldown/oxc 新 peer，风险与收益不成比例。
+
+**验收（实测输出）**
+```text
+npm run typecheck   → exit 0（tsc -p tsconfig.json + tsconfig.web.json）
+npm test            → 6 files / 39 tests passed, exit 0
+npm run build       → exit 0
+  dist/client/index.html, assets/*.css 12.28 kB (gzip 3.28), assets/*.js 292.72 kB (gzip 92.25)
+  dist/keitaro_benchmark_cf/{index.js, wrangler.json}
+npx wrangler deploy --dry-run --var ENVIRONMENT:staging → exit 0
+  Using redirected configuration → dist/keitaro_benchmark_cf/wrangler.json
+  assets: "..\\client", not_found_handling=single-page-application, run_worker_first=["/c/*","/api/*"]
+vite preview 路由冒烟：
+  /               → 200 text/html（含 #root）
+  /reports/trends → 200 text/html（SPA fallback）
+  /api/health     → 200 {"status":"ok","db":"1.1.0"}
+  /c/badtoken     → 422 {"ok":false,"status":422}（Worker 优先）
+  /api/nope       → 404 {"ok":false,"status":404}
+vite dev 同样四项通过（localhost:8788）。
+npm run test:e2e → 2 passed（Chromium；控制台 error=0；深链 fallback）
 ```
-**判据**：构建/类型/单测三绿；`/c/:token` 与 `/api/*` 仍走 Worker，未知前端路由返回 index.html。任一项失败 → 停，不改业务代码。
+**判据达成**：构建/类型/单测三绿；`/c/:token` 与 `/api/*` 仍走 Worker，未知前端路由返回 index.html。✅
+
+> 注意：构建会把 `.dev.vars` 复制到 `dist/keitaro_benchmark_cf/.dev.vars`（本地 preview 用）。`dist/` 已 gitignore；**不得提交或外发 dist 目录**。
 
 ### FE1 · 应用壳 + 路由 + API 客户端（P0）
 **任务**：AppShell（侧栏/顶栏/环境标识）、React Router 路由表、`lib/api.ts`（统一信封/错误/超时/401 钩子）、TanStack Query Provider、全局错误边界、设计 token（Tailwind）。
@@ -209,7 +226,7 @@ npx vite preview         # 期望 / 返回 HTML，/api/health 200
 | F02 | 报表口径 | `reports.spec.ts` + 后端现有 `ae-report.mjs` | UI 值 vs API 值 | 完全一致（格式化误差除外） |
 | F03 | 控制台质量 | Playwright `page.on('console')` | 收集 error/warning | **error=0**；warning 逐条处置 |
 | F04 | 构建健康 | `npm run build` / `npx tsc --noEmit` / `npm test` | 退出码 | 全 0 |
-| F05 | 首屏包体 | `vite build` 报告 | gzip 后 initial JS | FE0 实测基线后定稿（不预填假阈值） |
+| F05 | 首屏包体 | `vite build` 报告 | gzip 后 initial JS | **≤120 kB gzip**（FE0 基线 92.25 kB，留 ~30% 余量） |
 | F06 | 可访问性 | Playwright + axe（dev 依赖） | 扫描关键页 | 无 critical |
 
 > KPI 字典只引用本表与 `benchmark-targets.md`（若后续建立）；不另造指标。
@@ -241,9 +258,11 @@ npx vite preview         # 期望 / 返回 HTML，/api/health 200
 
 ---
 
-## 11. 下一步（需确认）
+## 11. 下一步
 
-FE0 会新增前端依赖并改动 `wrangler.jsonc`/`ops/run.mjs`，属**中风险变更**。按变更分级，先给出 3 行计划等确认：
-- **文件**：`package.json`、`package-lock.json`、`vite.config.ts`、`wrangler.jsonc`、`ops/run.mjs`、`.gitignore`、根 `index.html`。
-- **风险**：构建/部署链路变化（Vite 插件接管 assets 与构建）；现有 Wrangler 4.157 已满足高级路由 ≥4.20 要求，无需升级。
-- **验证**：`npm run build` + `npx tsc --noEmit` + `npm test` 三绿，`/c/:token` 与 `/api/health` 行为不变。
+**FE1 · 应用壳 + 路由 + API 客户端**（P0，低风险，纯前端新增文件）：
+- 文件：`web/src/AppShell.tsx`、`router.tsx`、`lib/api.ts`、`lib/query.ts`、Tailwind 设计 token；扩展 `e2e/shell.spec.ts`。
+- 风险：仅前端代码，不改 Worker/部署链路；现有 39 单测不受影响。
+- 验证：`npm run typecheck` + `npm test` + `npm run test:e2e` 三绿；Playwright 遍历全部占位路由且控制台 error=0。
+
+FE0 已完成（见 §7）。FE2/FE3 依赖的只读接口（G6 `/api/admin/clicks`、G7 `/api/stats/summary`）可与 FE1 并行推进后端实现。
