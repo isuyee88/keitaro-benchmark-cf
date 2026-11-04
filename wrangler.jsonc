@@ -36,6 +36,15 @@
     { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
     { "binding": "AE_STATS_CACHE", "id": "159092ab1d164db2862f776ddf1ee2ab" }
   ],
+  // 4.x 限流：只挂写/敏感端点 /api/postback。值为 baseline 占位（超高护栏防失控循环），
+  // 真实配额待真实流量基线后定（api-plan §4.2 + 用户拍板「rate-limit 基线先行」）。
+  "ratelimits": [
+    {
+      "name": "POSTBACK_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 600, "period": 60 }
+    }
+  ],
   "vars": {
     "ENVIRONMENT": "local-dev"
   }

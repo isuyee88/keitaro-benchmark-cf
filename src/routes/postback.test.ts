@@ -51,6 +51,7 @@ function envOver(over: Record<string, unknown> = {}) {
     DOMAIN_CONFIG_CACHE: { get: vi.fn() } as unknown as KVNamespace,
     LANDING_PAGE_CACHE: { get: vi.fn() } as unknown as KVNamespace,
     UNIQUE_DO: {} as unknown as DurableObjectNamespace,
+    POSTBACK_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) } as unknown as RateLimit,
     DB: makeDb([{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }]),
     ...over,
   };
@@ -173,5 +174,35 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const calls = (env as any).DB.__calls as unknown as string[][];
     // 第 9 个绑定 = status 桶（index 8）
     expect(calls[0][8]).toBe("rejected");
+  });
+});
+
+describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () => {
+  it("限流未触发 → 放行到鉴权（mock success:true）", async () => {
+    const env = envOver();
+    const res = await app.request(
+      "/api/postback",
+      { method: "POST", headers: { "x-postback-key": "wrong", "content-type": "application/json" }, body: JSON.stringify({ clickId: "x", conversionId: "y" }) },
+      env
+    );
+    // 限流放行后命中 401（key 错）而非 429 → 证明 limit() 先于鉴权且未拦
+    expect(res.status).toBe(401);
+  });
+
+  it("限流触发 → 429 统一信封 + Retry-After，不落库", async () => {
+    const env = envOver({ POSTBACK_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: false }) } });
+    const res = await app.request(
+      "/api/postback",
+      { method: "POST", headers: { "x-postback-key": "wrong", "content-type": "application/json" }, body: JSON.stringify({ clickId: "x", conversionId: "y" }) },
+      env
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("60");
+    const body = (await res.json()) as { ok: boolean; status: number; error: string };
+    expect(body.ok).toBe(false);
+    expect(body.status).toBe(429);
+    expect(body.error).toBe("rate limited");
+    // 限流短路：不进入鉴权/写库
+    expect((env as any).DB.__calls.length).toBe(0);
   });
 });

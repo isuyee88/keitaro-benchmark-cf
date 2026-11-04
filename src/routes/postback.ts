@@ -28,6 +28,14 @@ interface PostbackBody {
 
 postback.post("/", async (c) => {
   const env = c.env;
+  // 0) 限流护栏：写/敏感端点，按 affiliate 维度 key（M4/B 方案后按网络隔离配额）。
+  //    统一 429 信封 + Retry-After（api-plan §4.2）。本地 dev 不连远端限流，逻辑由 mock 层单测。
+  const rl = await env.POSTBACK_RATE_LIMITER.limit({ key: "postback" });
+  if (!rl.success) {
+    c.header("Retry-After", "60");
+    return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
+  }
+
   // 1) POSTBACK_KEY 鉴权（fail → 401）
   const auth = c.req.header("x-postback-key") || c.req.header("authorization");
   if (!auth || auth !== env.POSTBACK_KEY) {

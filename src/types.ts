@@ -24,6 +24,8 @@ export interface Env {
   ANALYTICS_SQL: AnalyticsSQLBinding;
   UNIQUE_DO: DurableObjectNamespace;
   AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
+  // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
+  POSTBACK_RATE_LIMITER: RateLimit;
   // 普通 vars + secrets（.dev.vars 本地 / wrangler secret M4 生产）
   ENVIRONMENT: string;
   CLICK_TOKEN_SECRET: string;
