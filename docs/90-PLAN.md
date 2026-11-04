@@ -3,6 +3,8 @@
 > 对表 Keitaro，部署在 Cloudflare 的流量跟踪 + 落地页平台。目标：**不以更大、而以更深**——复刻 Keitaro 的页面布局/功能/交互 + 在 CF 原子原语（AE/D1/DO/KV/Workers Safe Assets）上落地最快响应、最低成本、稳定安全。
 > 关联：`docs/cloudflare-architecture-research.md`（架构研究）、`docs/keitaro-recon-settings.md`（recon 走查）、`docs/industry-benchmark.md`（行业对标）。
 > 依赖：CF 各原语官方最佳实践（见各节「官方依据」）。
+>
+> **状态说明（2026-11-04 回填）**：M1–M4 是最初的阶段划分；实际执行链已扩展为 M1–M6.5，里程碑与工作项以 `docs/m6-ui-parity-brief.md` §12 和 GitHub **Milestones / Issues** 为准。本文保留架构决策、验收基线与风险预案，不再作为里程碑的唯一来源。
 
 ---
 
@@ -13,11 +15,10 @@
 | 平台计划 | ✅ 已确 | **Workers Paid $5/月**（免费档 DO/D1/KV 日限在 1k 点击/天以上即触顶，无免费路径）——2026-11-03 已购置 |
 | 技术栈 | ✅ 已确 | 单 modular Worker (Hono) + `[assets]` 托管 SPA；D1 + migrations；AE；DO(SQLite)；KV；Queues(转化后处理)；cron |
 | 数据流 | ✅ 已确 | 点击→AE；转化→D1 物化；报表=AE(SQL)+D1 rollup 双查询面；ct3 签名 token 无状态归属 |
-| 生产域名 | ✅ 已确 2026-11-03 | **`p.isuyee.com`**（staging/prod 资源 ID 仍待定） |
+| 生产域名 | ✅ 已确 2026-11-03 | **`p.isuyee.com`**，已绑定生产 Worker（`bac6ba4`）；staging/prod 为同一 Worker + `ENVIRONMENT` 变量，无独立资源 ID（`wrangler.jsonc`） |
 | SPA 托管 | ✅ 已确 | Workers Static Assets（非 Pages） |
-| 仓库 | ✅ 已确 | `isuyee88/keitaro-benchmark-cf`（私有），本地 `D:\suyee\affiliate\track` |
+| 仓库 | ✅ 已确 | `isuyee88/keitaro-benchmark-cf`（私有） |
 | 相对 cftracking | ✅ 已确 | **彻底独立**，不继承其代码/债务；其 PRAGMA 仅作官方依据印证 |
-| 域名 | ⚠️ → 已确 | **生产域名 `p.isuyee.com`**（2026-11-03 定）；staging/prod env 资源 ID 仍未定 |
 | MCP 登录 | ✅ 已修 | 烘焙字面 token 修好 cloudflare-api(401→ok) + cloudflare-docs；`whoami`=suyee88@163.com |
 
 ---
@@ -171,9 +172,10 @@
 
 ## 7. 风险 / 债务 / 待确清单
 
-- **Open**: Workers Paid 前提（无免费路径）——决策投资先确认
-- **Open**: 生产域名、staging/prod 资源 ID
-- **Open**: Cloudflare API MCP 401
+- **已确**: Workers Paid 已购置（2026-11-03，无免费路径）
+- **已确**: 生产域名 `p.isuyee.com` 已绑定；staging/prod 同一 Worker + `ENVIRONMENT`
+- **已修**: Cloudflare API MCP 401（`ops/scripts/dev/setup-mcp.mjs` 烘焙 token）
+- **Open**: M6.5 验收（PA-3 / PA-7 / PA-10 / PA-11）——见 Issue #13
 - **Debt**: AE 3 月保留期→R2 导出（判据未触发不开）
 - **Debt**: 未知成本（AE/DO 计费"即将开始"）——护栏建在计费开始前
 - 安全红线：不写本地绝对路径/secret/真 token；不手改 @generated；禁裸 `wrangler deploy`；D1 写/rm/git push 先问询

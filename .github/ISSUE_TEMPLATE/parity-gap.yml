@@ -1,0 +1,58 @@
+name: 对标差距（Parity Gap）
+description: 与 Keitaro 参考系统在功能、布局或交互上的已核实差距
+title: "[parity] "
+labels: ["debt", "area/parity"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        只登记**已核实**的差距。参考行为必须给出证据（截图/DOM/HAR/官方文档/实测），无法证实标 `[未验证]`。
+  - type: textarea
+    id: reference
+    attributes:
+      label: Keitaro 参考行为
+      description: 参考版本、路由、操作步骤、证据位置。
+      placeholder: |
+        参考版本：11.2.0-beta.76
+        路由：#!/...
+        证据：docs/parity/reference-baseline.md / tmp/parity-baseline/...
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: 我方现状
+      description: 代码位置（file:line）、当前行为、为什么不同。
+    validations:
+      required: true
+  - type: dropdown
+    id: level
+    attributes:
+      label: 差距等级
+      options:
+        - P0（阻断主路径或数据正确性）
+        - P1（完整后台面必需）
+        - P2（可延后或映射替代）
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 对应 Parity Card 的验收项与脚本。
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Parity Card
+      description: docs/parity/cards/... 的相对路径。
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: 决策
+      description: 保留/改造/重写；与参考不一致处写理由与批准记录。
+    validations:
+      required: false

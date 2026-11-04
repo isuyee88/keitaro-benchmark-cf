@@ -1,0 +1,58 @@
+name: 缺陷（Defect）
+description: 可复现的功能错误、数据错误或回归
+title: "[defect] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        一个 Issue 只描述一个可复现、可验收的缺陷。不能复现的行为请用「对标差距」模板。
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 现象
+      description: 实际发生了什么；给出错误信息或错误数据样例。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 证据与复现
+      description: 命令、请求、截图、日志、代码位置（file:line）。禁止只写推断。
+      placeholder: |
+        1. 执行 ...
+        2. 观察到 ...
+        代码位置：src/...:line
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 影响面
+      description: 影响哪些页面/接口/数据口径；是否有生产数据风险。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 可执行的断言/脚本/命令；至少一条能证明修复。
+      placeholder: |
+        - [ ] 单测 ...
+        - [ ] E2E ...
+        - [ ] 云端冒烟 ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 环境
+      description: local / staging / prod；版本或 commit。
+    validations:
+      required: false
