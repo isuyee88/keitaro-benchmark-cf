@@ -1,6 +1,6 @@
 # 前端架构方案与实施任务清单（keitaro-benchmark-cf）
 
-> 状态：**FE0 已完成（2026-11-04）**，FE1 待启动。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
+> 状态：**FE0–FE1 已完成（2026-11-04）**，FE2 待启动。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
 > 结论先行：**React 19 + TypeScript + Vite（`@cloudflare/vite-plugin`）+ Tailwind v4**，单 Worker 同源托管；先做只读报表面（Dashboard/Trends/Create report/Click log），**写侧 CRUD 与鉴权一起放最后**（遵守用户「鉴权相关任务留在最后」）。
 
 ---
@@ -195,9 +195,19 @@ npm run test:e2e → 2 passed（Chromium；控制台 error=0；深链 fallback�
 
 > 注意：构建会把 `.dev.vars` 复制到 `dist/keitaro_benchmark_cf/.dev.vars`（本地 preview 用）。`dist/` 已 gitignore；**不得提交或外发 dist 目录**。
 
-### FE1 · 应用壳 + 路由 + API 客户端（P0）
-**任务**：AppShell（侧栏/顶栏/环境标识）、React Router 路由表、`lib/api.ts`（统一信封/错误/超时/401 钩子）、TanStack Query Provider、全局错误边界、设计 token（Tailwind）。
-**验收**：Playwright `shell.spec.ts` 遍历全部路由，断言页面标题与无控制台 error；`npm run test:e2e` exit 0。
+### FE1 · 应用壳 + 路由 + API 客户端（P0）— ✅ 已完成 2026-11-04
+**任务**：AppShell（侧栏/顶栏/健康徽标）、React Router 路由表（20 路由 + 404）、`lib/api.ts`（统一信封/超时/ApiError）、`lib/query.ts`、`lib/health.ts`、Dashboard 与占位页。
+**验收（实测输出）**
+```text
+npm run typecheck → exit 0
+npm test          → 39 passed, exit 0
+npm run build     → exit 0（initial JS 359.83 kB / gzip 113.52 kB；CSS gzip 4.02 kB）
+npm run test:e2e  → 23 passed (34.7s)
+  - 20 条路由逐条断言 h1 渲染 + 控制台 error=0
+  - 侧栏导航跳转 /offers 成功
+  - 深链 /reports/trends SPA fallback 200
+```
+**判据达成**：全部占位路由可达、导航可用、控制台 error=0。✅
 
 ### FE2 · Dashboard + Trends + Create report（P0，只读）
 **任务**：KPI 卡、维度面板、时间范围、Trends 折线/柱状、Create report 维度×度量构建器；URL 状态同步；空/错/载三态。
@@ -226,7 +236,7 @@ npm run test:e2e → 2 passed（Chromium；控制台 error=0；深链 fallback�
 | F02 | 报表口径 | `reports.spec.ts` + 后端现有 `ae-report.mjs` | UI 值 vs API 值 | 完全一致（格式化误差除外） |
 | F03 | 控制台质量 | Playwright `page.on('console')` | 收集 error/warning | **error=0**；warning 逐条处置 |
 | F04 | 构建健康 | `npm run build` / `npx tsc --noEmit` / `npm test` | 退出码 | 全 0 |
-| F05 | 首屏包体 | `vite build` 报告 | gzip 后 initial JS | **≤120 kB gzip**（FE0 基线 92.25 kB，留 ~30% 余量） |
+| F05 | 首屏包体 | `vite build` 报告 | gzip 后 initial JS | **≤120 kB gzip**（FE0 基线 92.25 kB；FE1 实测 113.52 kB，余量已收窄） |
 | F06 | 可访问性 | Playwright + axe（dev 依赖） | 扫描关键页 | 无 critical |
 
 > KPI 字典只引用本表与 `benchmark-targets.md`（若后续建立）；不另造指标。
@@ -260,9 +270,11 @@ npm run test:e2e → 2 passed（Chromium；控制台 error=0；深链 fallback�
 
 ## 11. 下一步
 
-**FE1 · 应用壳 + 路由 + API 客户端**（P0，低风险，纯前端新增文件）：
-- 文件：`web/src/AppShell.tsx`、`router.tsx`、`lib/api.ts`、`lib/query.ts`、Tailwind 设计 token；扩展 `e2e/shell.spec.ts`。
-- 风险：仅前端代码，不改 Worker/部署链路；现有 39 单测不受影响。
-- 验证：`npm run typecheck` + `npm test` + `npm run test:e2e` 三绿；Playwright 遍历全部占位路由且控制台 error=0。
+**FE2 · Dashboard + Trends + Create report（P0，只读）**：
+- 先决：确认 `/api/report/over` 是否支持时间桶（Trends 需要按天/小时序列）；不支持则先补后端参数（G7 一并）。
+- 文件：`web/src/pages/{Dashboard,Trends,CreateReport}.tsx`、`web/src/lib/report.ts`、`e2e/reports.spec.ts`。
+- 风险：只读接口与 AE 查询成本；URL 状态设计。
+- 验证：`npm run typecheck` + `npm test` + `npm run build` + `npm run test:e2e` 全绿；报表页 URL 可回放、控制台 error=0。
 
-FE0 已完成（见 §7）。FE2/FE3 依赖的只读接口（G6 `/api/admin/clicks`、G7 `/api/stats/summary`）可与 FE1 并行推进后端实现。
+**可并行（后端）**：G6 `/api/admin/clicks` 明细查询、G7 `/api/stats/summary` 汇总接口——FE2/FE3 的数据源。
+FE0–FE1 已完成（见 §7）；当前 initial JS gzip 113.52 kB，新增图表库（Recharts 已装）后需在 FE2 复查预算。

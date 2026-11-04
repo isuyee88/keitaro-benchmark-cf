@@ -1,0 +1,47 @@
+import { test, expect } from "@playwright/test";
+
+// FE1 路由矩阵：逐路由断言 h1 渲染 + 控制台 error=0。
+// 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
+const ROUTES: Array<{ path: string; heading: string }> = [
+  { path: "/", heading: "Dashboard" },
+  { path: "/reports/trends", heading: "Trends" },
+  { path: "/reports/create", heading: "Create report" },
+  { path: "/reports/clicks", heading: "Click log" },
+  { path: "/campaigns", heading: "Campaigns" },
+  { path: "/campaigns/demo", heading: "Campaign 编辑器" },
+  { path: "/flows/f-demo", heading: "Flow 编辑器" },
+  { path: "/offers", heading: "Offers" },
+  { path: "/offers/o-demo", heading: "Offer 编辑器" },
+  { path: "/landings", heading: "Landings" },
+  { path: "/landings/l-demo", heading: "Landing 编辑器" },
+  { path: "/sources", heading: "Sources" },
+  { path: "/sources/s-demo", heading: "Source 编辑器" },
+  { path: "/networks", heading: "Networks" },
+  { path: "/networks/n-demo", heading: "Network 编辑器" },
+  { path: "/domains", heading: "Domains" },
+  { path: "/domains/d-demo", heading: "Domain 编辑器" },
+  { path: "/settings", heading: "Settings" },
+  { path: "/login", heading: "管理员登录" },
+  { path: "/no-such-page", heading: "页面不存在" },
+];
+
+for (const route of ROUTES) {
+  test(`route ${route.path} renders "${route.heading}" without console errors`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    const res = await page.goto(route.path);
+    expect(res?.status()).toBe(200);
+    await expect(page.getByRole("heading", { name: route.heading, exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
+test("sidebar navigates between sections", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Offers", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Offers", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/offers$/);
+});

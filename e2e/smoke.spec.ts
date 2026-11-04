@@ -8,8 +8,8 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
   });
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "keitaro-benchmark-cf" })).toBeVisible();
-  await expect(page.getByText("1.1.0")).toBeVisible(); // db schema_version from /api/health
+  await expect(page.getByRole("link", { name: /keitaro-benchmark-cf/ }).first()).toBeVisible();
+  await expect(page.getByTestId("health-status")).toHaveText("ok");
 
   expect(errors).toEqual([]);
 });
@@ -17,5 +17,5 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
 test("deep link falls back to SPA index.html", async ({ page }) => {
   const res = await page.goto("/reports/trends");
   expect(res?.status()).toBe(200);
-  await expect(page.getByRole("heading", { name: "keitaro-benchmark-cf" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Trends" })).toBeVisible();
 });
