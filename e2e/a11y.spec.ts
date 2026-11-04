@@ -1,0 +1,35 @@
+import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+// F06 可访问性门禁：关键页 axe 扫描，阻断 critical（serious/moderate 记录不阻断）。
+// 报表接口用空 fixture，避免网络与数据波动影响 a11y 判定。
+const PAGES: Array<{ path: string; heading: string }> = [
+  { path: "/", heading: "Dashboard" },
+  { path: "/reports/trends", heading: "Trends" },
+  { path: "/reports/create", heading: "Create report" },
+  { path: "/offers", heading: "Offers" },
+  { path: "/settings", heading: "Settings" },
+  { path: "/login", heading: "管理员登录" },
+];
+
+for (const p of PAGES) {
+  test(`a11y ${p.path} has no critical violations`, async ({ page }) => {
+    await page.route("**/api/report/over**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, dim: "campaignId", since: "", rows: [] }),
+      })
+    );
+
+    await page.goto(p.path);
+    await expect(page.getByRole("heading", { name: p.heading, exact: true })).toBeVisible();
+
+    const results = await new AxeBuilder({ page }).analyze();
+    const critical = results.violations.filter((v) => v.impact === "critical");
+    expect(
+      critical.map((v) => ({ id: v.id, help: v.help, nodes: v.nodes.map((n) => n.target) })),
+      `critical a11y violations on ${p.path}`
+    ).toEqual([]);
+  });
+}

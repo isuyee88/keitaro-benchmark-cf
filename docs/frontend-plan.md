@@ -1,6 +1,6 @@
 # 前端架构方案与实施任务清单（keitaro-benchmark-cf）
 
-> 状态：**FE0–FE2 已完成（2026-11-04）**，FE3 待启动（需后端 G6）。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
+> 状态：**FE0–FE2 已完成；FE5 部分完成（包体门禁 + axe）（2026-11-04）**，FE3 待启动（需后端 G6）。输入：`docs/90-PLAN.md`（M3 交付物）、`docs/api-plan.md`（端点契约）、`docs/db-plan.md`（对象表）、`docs/keitaro-recon-settings.md`（Keitaro 后台走查）。
 > 结论先行：**React 19 + TypeScript + Vite（`@cloudflare/vite-plugin`）+ Tailwind v4**，单 Worker 同源托管；先做只读报表面（Dashboard/Trends/Create report/Click log），**写侧 CRUD 与鉴权一起放最后**（遵守用户「鉴权相关任务留在最后」）。
 
 ---
@@ -250,9 +250,21 @@ npm run test:e2e  → 27 passed
 **任务**：7 个实体列表/编辑器；zod schema；保存失效缓存；JWT 登录、路由守卫、401 跳转；后端 CRUD + `0002_objects.sql` + networks/domains 表。
 **验收**：`crud.spec.ts` 每实体「建→查→改→删→再查 404」闭环（T08）；未登录访问管理路由 → `/login`；错误 JWT → 401。
 
-### FE5 · 硬化与全量回归（P2）
-**任务**：包体预算、懒加载、错误上报（console 兜底）、可访问性（键盘/对比度）、E2E 全矩阵、`docs/frontend-plan.md` 回填实测值。
-**验收**：`npm run build && npm run test:e2e && npx tsc --noEmit` 全 exit 0；首屏 JS gzip 基线实测并记录（阈值 FE0 后定稿）；控制台 error=0，warning 逐条处置留痕。
+### FE5 · 硬化与全量回归（P2）— 🟡 部分完成 2026-11-04
+**已完成**
+- F05 包体门禁：`ops/scripts/dev/check-bundle.mjs` + `npm run check:bundle`，entry JS gzip 阈值 120 kB；已接入 `npm run deploy` 与 `ops/run.mjs` 的 staging/prod 构建后步骤（超限即中止）。
+- F06 可访问性：`@axe-core/playwright` + `e2e/a11y.spec.ts`，扫描 `/`、`/reports/trends`、`/reports/create`、`/offers`、`/settings`、`/login`，阻断 critical。
+- 懒加载：Recharts 图表 chunk 已拆（CartesianChart 106.42 kB gzip 独立 chunk）。
+- E2E 稳定性：preview 的 Analytics 远端连接需代理，`playwright.config.ts` webServer 显式注入 `HTTPS_PROXY/HTTP_PROXY`（默认 `127.0.0.1:7897`），修复离线启动挂起。
+**实测**
+```text
+npm run typecheck   → exit 0
+npm run check:bundle→ PASS（entry gzip 113.75 kB / limit 120 kB）
+npx playwright test e2e/a11y.spec.ts → 6 passed
+npm run test:e2e    → 33 passed (17.2s)
+```
+**已知项**：Wrangler 提示 `Analytics SQL bindings always access remote resources`（信息级）；设 `remote:true` 会导致 preview 强制远端连接并挂起，已撤销并记录。
+**剩余**：错误上报（console 兜底产品化）、warning 逐条处置留痕、键盘导航专项、CRUD 路由全矩阵（依赖 FE4）。
 
 ---
 
@@ -265,8 +277,8 @@ npm run test:e2e  → 27 passed
 | F02 | 报表口径 | `reports.spec.ts` + 后端现有 `ae-report.mjs` | UI 值 vs API 值 | 完全一致（格式化误差除外） |
 | F03 | 控制台质量 | Playwright `page.on('console')` | 收集 error/warning | **error=0**；warning 逐条处置 |
 | F04 | 构建健康 | `npm run build` / `npx tsc --noEmit` / `npm test` | 退出码 | 全 0 |
-| F05 | 首屏包体 | `vite build` 报告 | gzip 后 initial JS | **≤120 kB gzip**（FE0 基线 92.25 kB；FE1 113.52 kB；FE2 116.35 kB，图表已拆懒加载 chunk） |
-| F06 | 可访问性 | Playwright + axe（dev 依赖） | 扫描关键页 | 无 critical |
+| F05 | 首屏包体 | `npm run check:bundle`（`ops/scripts/dev/check-bundle.mjs`） | entry `index-*.js` gzip | **≤120 kB gzip**（FE0 92.25 → FE1 113.52 → FE2 116.35 → FE5 113.75 kB） |
+| F06 | 可访问性 | `npx playwright test e2e/a11y.spec.ts`（axe） | 扫描关键页 | **无 critical**（6 页实测 0） |
 
 > KPI 字典只引用本表与 `benchmark-targets.md`（若后续建立）；不另造指标。
 

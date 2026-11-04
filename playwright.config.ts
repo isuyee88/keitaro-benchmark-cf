@@ -15,6 +15,12 @@ export default defineConfig({
     url: "http://localhost:8787/api/health",
     reuseExistingServer: true,
     timeout: 90_000,
+    // preview 会为 Analytics 绑定建立远端连接（本机大陆直连被拦）；显式给代理，
+    // 否则启动卡在 "Establishing remote connection..." 导致健康检查超时。
+    env: {
+      HTTPS_PROXY: "http://127.0.0.1:7897",
+      HTTP_PROXY: "http://127.0.0.1:7897",
+    },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

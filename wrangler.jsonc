@@ -27,6 +27,8 @@
   ],
   "analytics": {
     "binding": "ANALYTICS_SQL"
+    // 注意：勿设 remote:true——会让 vite preview 启动时强制连远端，离线 E2E 健康检查超时。
+    // Wrangler 的 "Analytics SQL bindings always access remote resources" 提示属信息级，记录为已知项。
   },
   "durable_objects": {
     "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }]
