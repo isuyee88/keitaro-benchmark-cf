@@ -58,10 +58,12 @@ export default function Archive() {
   });
   const purgeAll = useMutation({ mutationFn: purgeAllArchive, onSuccess: invalidate });
 
-  const counts = q.data?.counts;
+  // Users 无归档能力：不展示其他 tab 缓存的 counts/retention，也不提供 Delete all。
+  const counts = tab === "users" ? undefined : q.data?.counts;
   const total = useMemo(() => Object.values(counts ?? {}).reduce((a, b) => a + b, 0), [counts]);
   const rows = tab === "users" ? [] : q.data?.rows ?? [];
   const busy = restore.isPending || purge.isPending || purgeAll.isPending;
+  const isUsers = tab === "users";
 
   return (
     <section data-testid="maintenance-archive">
@@ -74,6 +76,7 @@ export default function Archive() {
           type="button"
           className="tc-link ml-auto text-[#E24B71]"
           data-testid="archive-delete-all"
+          hidden={isUsers}
           disabled={busy || total === 0}
           title={total === 0 ? "The archive is empty" : "Permanently delete every archived object"}
           onClick={() => {
@@ -88,7 +91,7 @@ export default function Archive() {
       <p className="mb-4 rounded-md bg-[#FFF7E6] px-4 py-3 text-sm text-[#8A6D3B]">
         Deleting an object moves it here instead of removing it. Archived objects are hidden from lists and do not
         participate in click routing.
-        {q.data && (
+        {q.data && !isUsers && (
           <span data-testid="archive-retention">
             {" "}
             {q.data.retentionDays === null

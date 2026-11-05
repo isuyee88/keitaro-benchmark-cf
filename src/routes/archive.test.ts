@@ -154,17 +154,22 @@ describe("归档生命周期", () => {
     expect(body.rows).toHaveLength(0);
   });
 
-  it("System 设置损坏时跳过自动清理（fail-closed）", async () => {
-    const row = await create("offers", OFFER);
-    await call("DELETE", `/api/admin/offers/${row.id}`);
-    DB.raw.prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)").run("{not-json");
+  // #32：结构非法（null/数组/缺字段）与解析失败同样 fail-closed；
+  // archived_at 设为 2020 才能证明“跳过清理”，否则默认 60 天本来也不会删。
+  for (const raw of ["{not-json", "null", "[]", "{}", JSON.stringify({ foo: 1 })]) {
+    it(`System 设置损坏（${raw}）时跳过自动清理（fail-closed）`, async () => {
+      const row = await create("offers", OFFER);
+      await call("DELETE", `/api/admin/offers/${row.id}`);
+      DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", row.id);
+      DB.raw.prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)").run(raw);
 
-    const res = await call("GET", "/api/admin/archive?entity=offers");
-    const body = (await res.json()) as any;
-    expect(body.retentionDays).toBeNull();
-    expect(body.purged).toBe(0);
-    expect(body.rows).toHaveLength(1);
-  });
+      const res = await call("GET", "/api/admin/archive?entity=offers");
+      const body = (await res.json()) as any;
+      expect(body.retentionDays).toBeNull();
+      expect(body.purged).toBe(0);
+      expect(body.rows).toHaveLength(1);
+    });
+  }
 
   it("Archive GET 自愈补写 campaign 墓碑", async () => {
     const campaign = await create("campaigns", { name: "C" });
@@ -173,6 +178,57 @@ describe("归档生命周期", () => {
 
     await archived("campaigns");
     expect(JSON.parse(KV.__store.get(`campaign:${campaign.id}`)).state).toBe("archived");
+  });
+
+  it("自愈只处理归档 campaign：活跃 campaign 不被写墓碑", async () => {
+    const active = await create("campaigns", { name: "Active" });
+    const archivedOne = await create("campaigns", { name: "Archived" });
+    await call("DELETE", `/api/admin/campaigns/${archivedOne.id}`);
+    // 模拟两者 KV 都缺失：自愈应只补归档行。
+    KV.__store.delete(`campaign:${active.id}`);
+    KV.__store.delete(`campaign:${archivedOne.id}`);
+
+    await archived("campaigns");
+    expect(KV.__store.has(`campaign:${active.id}`)).toBe(false);
+    expect(JSON.parse(KV.__store.get(`campaign:${archivedOne.id}`)).state).toBe("archived");
+  });
+
+  it("Delete all 与并发 restore 竞争：恢复成功的行不再清缓存", async () => {
+    const offer = await create("offers", OFFER);
+    await call("DELETE", `/api/admin/offers/${offer.id}`);
+    KV.__store.set(`offer:${offer.id}`, "stale");
+
+    // 在 DELETE 执行前把行恢复为活跃态，模拟 SELECT 与 DELETE 之间的并发 restore。
+    const racyDb = {
+      prepare(sql: string) {
+        const stmt = DB.prepare(sql);
+        if (!sql.startsWith("DELETE FROM offers WHERE id = ?")) return stmt;
+        return {
+          bind(...params: unknown[]) {
+            const bound = stmt.bind(...params);
+            return {
+              run: async () => {
+                DB.raw.prepare("UPDATE offers SET archived_at = NULL WHERE id = ?").run(offer.id);
+                return bound.run();
+              },
+              all: () => bound.all(),
+              first: () => bound.first(),
+            };
+          },
+        };
+      },
+    };
+
+    const res = await app.request(
+      "/api/admin/archive",
+      { method: "DELETE", headers: AUTH.headers },
+      { DB: racyDb, ADMIN_JWT_SECRET: SECRET, DOMAIN_CONFIG_CACHE: KV } as any
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).purged.offers).toBe(0);
+    // 行已被 restore，条件删除 changes=0，缓存键不能被误删。
+    expect(KV.__store.get(`offer:${offer.id}`)).toBe("stale");
+    expect(await list("offers")).toHaveLength(1);
   });
 
   it("flow 归档后不再进入 campaign 的 KV 快照", async () => {

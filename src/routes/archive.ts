@@ -10,9 +10,7 @@ import {
   countArchived,
   getEntity,
   listArchived,
-  purgeAllArchived,
   purgeEntity,
-  purgeExpired,
   restoreEntity,
 } from "../lib/entities";
 import { syncOfferConfig, removeOfferConfig } from "../lib/offer-config";
@@ -23,6 +21,8 @@ import { syncLandingConfig, removeLandingConfig } from "../lib/landing-config";
 export const archive = new Hono<{ Bindings: Env }>();
 
 const DEFAULT_RETENTION_DAYS = 60;
+// 自愈逐批上限：KV GET/PUT 都计入 subrequest，单次打开最多处理 100 条，避免撞 1000 上限。
+const SELF_HEAL_LIMIT = 100;
 
 async function retentionDays(env: Env): Promise<number | null> {
   try {
@@ -32,10 +32,13 @@ async function retentionDays(env: Env): Promise<number | null> {
     const row = rows.find((r) => r.key === "system");
     if (!row) return DEFAULT_RETENTION_DAYS;
     try {
-      const parsed = JSON.parse(row.value) as { archiveRetentionDays?: unknown } | null;
-      const days = parsed?.archiveRetentionDays;
+      const parsed = JSON.parse(row.value) as unknown;
+      // 结构非法（null / 数组 / 缺字段）与解析失败同样 fail-closed：
+      // 宁可跳过自动清理，也不按默认 60 天误删用户归档。
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      const days = (parsed as { archiveRetentionDays?: unknown }).archiveRetentionDays;
       if (typeof days === "number" && Number.isInteger(days) && days >= 0) return days;
-      return DEFAULT_RETENTION_DAYS;
+      return null;
     } catch {
       // System 行损坏：宁可跳过自动清理，也不按默认 60 天误删用户归档。
       return null;
@@ -60,12 +63,17 @@ async function purgeExpiredAll(env: Env, days: number): Promise<number> {
     )
       .bind(cutoff)
       .all();
-    const q = purgeExpired(def, cutoff);
-    const res = await env.DB.prepare(q.sql)
-      .bind(...q.params)
-      .run();
-    purged += Number(res.meta?.changes ?? 0);
-    for (const row of expired.results ?? []) await dropCache(env, name, row as Record<string, unknown>);
+    // 逐行条件删除：SELECT 与 DELETE 之间若被并发 restore，changes=0，不碰刚恢复对象的缓存。
+    for (const row of expired.results ?? []) {
+      const res = await env.DB.prepare(
+        `DELETE FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL AND archived_at < ?`
+      )
+        .bind((row as Record<string, unknown>).id, cutoff)
+        .run();
+      if (Number(res.meta?.changes ?? 0) !== 1) continue;
+      purged += 1;
+      await dropCache(env, name, row as Record<string, unknown>);
+    }
   }
   return purged;
 }
@@ -122,26 +130,30 @@ archive.get("/", async (c) => {
   }
 
   // 自愈：归档时墓碑写入可能因 KV 故障失败，打开 Archive 时补写，避免点击侧 fail-open 永久放量。
+  // 最新归档优先、单次最多 100 条；单条 KV 失败只跳过该条，不中断整批。
   try {
-    const ac = await c.env.DB.prepare("SELECT id FROM campaigns WHERE archived_at IS NOT NULL").all<{ id: string }>();
+    const ac = await c.env.DB.prepare(
+      "SELECT id FROM campaigns WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC LIMIT ?"
+    )
+      .bind(SELF_HEAL_LIMIT)
+      .all<{ id: string }>();
     for (const { id } of ac.results ?? []) {
-      let current: string | null = null;
       try {
-        current = await c.env.DOMAIN_CONFIG_CACHE.get(campaignConfigKey(id));
-      } catch {
-        continue;
-      }
-      if (current) {
-        try {
-          if (JSON.parse(current).state === "archived") continue;
-        } catch {
-          /* 坏缓存：按未墓碑处理 */
+        const current = await c.env.DOMAIN_CONFIG_CACHE.get(campaignConfigKey(id));
+        if (current) {
+          try {
+            if (JSON.parse(current).state === "archived") continue;
+          } catch {
+            /* 坏缓存：按未墓碑处理 */
+          }
         }
+        await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+      } catch {
+        /* 单条 KV 故障：继续处理其余行，下次打开再补 */
       }
-      await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
     }
   } catch {
-    /* KV 或 D1 故障：下次打开再补 */
+    /* D1 故障：下次打开再补 */
   }
 
   const q = listArchived(getEntity(name)!);
@@ -202,11 +214,17 @@ archive.delete("/", async (c) => {
   for (const name of ENTITY_NAMES) {
     const def = getEntity(name)!;
     const rows = await c.env.DB.prepare(`SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL`).all();
-    const q = purgeAllArchived(def);
-    const res = await c.env.DB.prepare(q.sql).run();
-    purged[name] = Number(res.meta?.changes ?? 0);
-    // 归档时 KV 删除可能失败；清空前按行兜底，避免旧缓存继续接流量。
-    for (const row of rows.results ?? []) await dropCache(c.env, name, row as Record<string, unknown>);
+    purged[name] = 0;
+    // 逐行条件删除：与并发 restore 竞争时只删仍处于归档态的行，且只对真正删掉的行清缓存。
+    for (const row of rows.results ?? []) {
+      const res = await c.env.DB.prepare(`DELETE FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL`)
+        .bind((row as Record<string, unknown>).id)
+        .run();
+      if (Number(res.meta?.changes ?? 0) !== 1) continue;
+      purged[name] += 1;
+      // 归档时 KV 删除可能失败；清空前按行兜底，避免旧缓存继续接流量。
+      await dropCache(c.env, name, row as Record<string, unknown>);
+    }
   }
   return c.json({ ok: true, purged });
 });

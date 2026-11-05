@@ -319,11 +319,15 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
   await expect(page.getByTestId("archive-empty")).toBeVisible();
   await expect(page.getByTestId("archive-delete-all")).toBeDisabled();
 
-  // Users 无归档能力：只显示说明，不发起多余归档请求。
+  // Users 无归档能力：只显示说明，不发起多余归档请求，也不沿用其他 tab 的 counts/retention。
   const getsBeforeUsers = archiveGets;
   await page.getByTestId("archive-tab-users").click();
   await expect(page.getByText(/Users cannot be archived/)).toBeVisible();
-  await page.waitForTimeout(150);
+  await expect(page.getByTestId("archive-delete-all")).toBeHidden();
+  await expect(page.getByTestId("archive-retention")).toHaveCount(0);
+  await expect(page.getByTestId("archive-tab-campaigns")).not.toContainText("(");
+  // networkidle（500ms 无请求）替代任意 sleep：若 Users tab 误发归档请求会被计数捕获。
+  await page.waitForLoadState("networkidle");
   expect(archiveGets).toBe(getsBeforeUsers);
 });
 
