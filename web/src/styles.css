@@ -176,6 +176,48 @@ textarea {
 .tc-table tbody tr:hover {
   background: #fafafa;
 }
+
+/* #26：列序拖拽手柄（保持六点手柄原样，仅扩展为可聚焦/可拖拽按钮）。 */
+.tc-drag-handle {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  cursor: grab;
+  touch-action: none;
+}
+.tc-drag-handle-active {
+  cursor: grabbing;
+}
+.tc-drag-handle:focus-visible {
+  outline: 2px solid var(--tc-accent, #22a4d4);
+  outline-offset: 2px;
+}
+/* #26：列宽拖拽柄。放在 th 右缘，覆盖 6px 命中区，不占布局宽度。 */
+.tc-col-resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  z-index: 1;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+.tc-col-resize:hover {
+  background: rgba(34, 164, 212, 0.35);
+}
+.tc-table th.tc-th-drop {
+  box-shadow: inset 3px 0 0 #22a4d4;
+}
+/* 有自定义列宽时切到固定表布局，宽度才可生效；文本超出省略。 */
+.tc-table-fixed {
+  table-layout: fixed;
+}
+.tc-table-fixed th,
+.tc-table-fixed td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tc-panel {
   border: 1px solid var(--tc-border);
   background: #fff;

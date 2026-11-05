@@ -1,7 +1,13 @@
 // ObjectList.tsx —— M6.3 对象线统一列表模板。
 // 对齐参考：两行工具条（Create/Groups/Search/help + 过滤/刷新/齿轮）、
 // 复选框 + ID + Name 表格、底部 prev/next/页大小/区间 + Export 分裂按钮。
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 
@@ -32,6 +38,12 @@ const PAGE_SIZE_OPTIONS = [25, 100, 250];
 const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"];
 const EXPORT_PAGE_SIZE = 200;
 const EXPORT_MAX_ROWS = 5000;
+/** #26：列宽约束与固定列宽（复选框/行操作）。 */
+const MIN_COL_WIDTH = 60;
+const MAX_COL_WIDTH = 600;
+const DEFAULT_NEW_COL_WIDTH = 120;
+const CHECKBOX_COL_WIDTH = 36;
+const ACTIONS_COL_WIDTH = 68;
 /** #25：行级报表跳转的维度；networks/domains 无 AE 维度。 */
 const ROW_REPORT_DIM: Partial<Record<EntityName, Dim>> = {
   campaigns: "campaignId",
@@ -45,23 +57,57 @@ function storageKey(name: EntityName) {
   return `${COLUMN_STORAGE_PREFIX}${name}.v1`;
 }
 
-function loadVisible(name: EntityName): string[] {
+/** #26：列显隐/顺序/宽度共用一条持久化记录（旧格式为纯 visible 数组，需兼容）。 */
+interface ColumnPrefs {
+  visible: string[];
+  order: string[];
+  widths: Record<string, number>;
+}
+
+function isWidth(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+function defaultPrefs(name: EntityName, allKeys: string[]): ColumnPrefs {
+  const visible = defaultVisibleColumns(name).filter((k) => allKeys.includes(k));
+  return { visible: visible.length > 0 ? visible : allKeys.slice(), order: allKeys.slice(), widths: {} };
+}
+
+function loadPrefs(name: EntityName, allKeys: string[]): ColumnPrefs {
+  const fallback = defaultPrefs(name, allKeys);
   try {
     const raw = localStorage.getItem(storageKey(name));
-    if (!raw) return defaultVisibleColumns(name);
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw);
-    const all = defaultVisibleColumns(name);
-    if (!Array.isArray(parsed)) return all;
-    const valid = parsed.filter((k): k is string => all.includes(k));
-    return valid.length > 0 ? valid : all;
+    if (Array.isArray(parsed)) {
+      const visible = parsed.filter((k): k is string => allKeys.includes(k));
+      return { ...fallback, visible: visible.length > 0 ? visible : fallback.visible };
+    }
+    if (!parsed || typeof parsed !== "object") return fallback;
+    const visibleRaw = Array.isArray(parsed.visible) ? parsed.visible.filter((k: unknown): k is string => allKeys.includes(k as string)) : [];
+    const orderRaw = Array.isArray(parsed.order) ? parsed.order.filter((k: unknown): k is string => allKeys.includes(k as string)) : [];
+    const widths: Record<string, number> = {};
+    if (parsed.widths && typeof parsed.widths === "object") {
+      for (const key of allKeys) {
+        const w = (parsed.widths as Record<string, unknown>)[key];
+        if (isWidth(w)) widths[key] = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, Math.round(w)));
+      }
+    }
+    return {
+      // 新格式里显式空数组表示“全部隐藏”；字段缺失才回退默认。
+      visible: Array.isArray(parsed.visible) ? visibleRaw : fallback.visible,
+      // 追加缺失列，保证升级/新增列后仍有确定顺序。
+      order: [...new Set([...orderRaw, ...allKeys])],
+      widths,
+    };
   } catch {
-    return defaultVisibleColumns(name);
+    return fallback;
   }
 }
 
-function saveVisible(name: EntityName, cols: string[]) {
+function savePrefs(name: EntityName, prefs: ColumnPrefs) {
   try {
-    localStorage.setItem(storageKey(name), JSON.stringify(cols));
+    localStorage.setItem(storageKey(name), JSON.stringify(prefs));
   } catch {
     /* 隐私模式/配额满：不阻断表格 */
   }
@@ -146,7 +192,16 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [page, setPage] = useState(init.page);
   const [pageSize, setPageSize] = useState(init.size);
   const [selected, setSelected] = useState<string[]>([]);
-  const [visible, setVisible] = useState<string[]>(() => loadVisible(name));
+  // #26：列显隐/顺序/宽度共用持久化（挂载时读一次，变更即写回）。
+  const allKeys = useMemo(() => ui.columns.map((c) => c.key), [ui]);
+  const initialPrefs = useRef<ColumnPrefs | null>(null);
+  if (initialPrefs.current === null) initialPrefs.current = loadPrefs(name, allKeys);
+  const prefs = initialPrefs.current;
+  const [visible, setVisible] = useState<string[]>(prefs.visible);
+  const [colOrder, setColOrder] = useState<string[]>(prefs.order);
+  const [widths, setWidths] = useState<Record<string, number>>(prefs.widths);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [overKey, setOverKey] = useState<string | null>(null);
   const [sort, setSort] = useState(init.sort);
   const [order, setOrder] = useState<"asc" | "desc">(init.order);
   const mounted = useRef(false);
@@ -224,7 +279,23 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const pageIds = rows.map((r) => r.id);
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
 
-  const visibleColumns = ui.columns.filter((c) => visible.includes(c.key));
+  // #26：列顺序按持久化记录渲染；未记录的列追加在末尾，避免升级后丢列。
+  const orderedColumns = useMemo(() => {
+    const byKey = new Map(ui.columns.map((c) => [c.key, c]));
+    const list: ListColumn[] = [];
+    for (const key of colOrder) {
+      const col = byKey.get(key);
+      if (col) list.push(col);
+    }
+    for (const col of ui.columns) if (!list.some((x) => x.key === col.key)) list.push(col);
+    return list;
+  }, [ui, colOrder]);
+  const visibleColumns = orderedColumns.filter((c) => visible.includes(c.key));
+  const hasWidths = Object.keys(widths).length > 0;
+  const colWidth = (key: string) => widths[key] ?? DEFAULT_NEW_COL_WIDTH;
+  const tableWidth = hasWidths
+    ? CHECKBOX_COL_WIDTH + ACTIONS_COL_WIDTH + visibleColumns.reduce((sum, c) => sum + colWidth(c.key), 0)
+    : undefined;
 
   const cellText = (col: ListColumn, row: EntityRow): string => {
     switch (col.kind) {
@@ -306,6 +377,102 @@ export default function ObjectList({ name }: { name: EntityName }) {
       setSort(key);
       setOrder("asc");
     }
+  };
+
+  /** #26：列顺序变更 + 持久化。after=true 表示插到目标列之后（键盘右移用）。 */
+  const moveColumn = (from: string, to: string, after = false) => {
+    if (from === to) return;
+    const next = colOrder.slice();
+    const fi = next.indexOf(from);
+    if (fi < 0 || next.indexOf(to) < 0) return;
+    next.splice(fi, 1);
+    const ti = next.indexOf(to) + (after ? 1 : 0);
+    next.splice(ti, 0, from);
+    setColOrder(next);
+    savePrefs(name, { visible, order: next, widths });
+  };
+
+  /** 键盘替代：Alt+←/→ 在可见列之间移动当前列。 */
+  const moveColumnBy = (key: string, dir: -1 | 1) => {
+    const idx = visibleColumns.findIndex((c) => c.key === key);
+    const target = visibleColumns[idx + dir];
+    if (!target) return;
+    moveColumn(key, target.key, dir > 0);
+  };
+
+  /** #26：列序拖拽（pointer 事件，鼠标/触控同一路径；<4px 视为点击不动）。 */
+  const dragState = useRef<{ key: string; x: number; y: number; moved: boolean } | null>(null);
+  const startColumnDrag = (key: string, e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragState.current = { key, x: e.clientX, y: e.clientY, moved: false };
+    setDragKey(key);
+    const thAt = (x: number, y: number) =>
+      (document.elementFromPoint(x, y)?.closest("th[data-col-key]") as HTMLElement | null)?.dataset.colKey ?? null;
+    const onMove = (ev: PointerEvent) => {
+      const st = dragState.current;
+      if (!st) return;
+      if (!st.moved && Math.hypot(ev.clientX - st.x, ev.clientY - st.y) < 4) return;
+      st.moved = true;
+      setOverKey(thAt(ev.clientX, ev.clientY));
+    };
+    const finish = (ev: PointerEvent, cancelled: boolean) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      const st = dragState.current;
+      dragState.current = null;
+      if (st?.moved && !cancelled) {
+        const to = thAt(ev.clientX, ev.clientY);
+        if (to) moveColumn(st.key, to);
+      }
+      setDragKey(null);
+      setOverKey(null);
+    };
+    const onUp = (ev: PointerEvent) => finish(ev, false);
+    const onCancel = (ev: PointerEvent) => finish(ev, true);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  /** #26：拖拽调宽——首次拖动时按当前实际宽度冻结全部可见列，之后仅改目标列。 */
+  const startResize = (key: string, e: ReactPointerEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const th = e.currentTarget.closest("th") as HTMLElement | null;
+    const table = th?.closest("table") as HTMLElement | null;
+    if (!th || !table) return;
+    const ths = Array.from(table.querySelectorAll("thead th")).slice(1, -1);
+    const seeded: Record<string, number> = {};
+    visibleColumns.forEach((c, i) => {
+      const w = ths[i]?.getBoundingClientRect().width ?? 0;
+      if (w > 0) seeded[c.key] = Math.round(w);
+    });
+    const startX = e.clientX;
+    const startW = seeded[key] ?? Math.round(th.getBoundingClientRect().width);
+    const onMove = (ev: PointerEvent) => {
+      const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, Math.round(startW + ev.clientX - startX)));
+      setWidths({ ...seeded, [key]: w });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setWidths((cur) => {
+        savePrefs(name, { visible, order: colOrder, widths: cur });
+        return cur;
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const resetColumns = () => {
+    const next = defaultPrefs(name, allKeys);
+    setVisible(next.visible);
+    setColOrder(next.order);
+    setWidths(next.widths);
+    savePrefs(name, next);
   };
 
   /** #25：行级 Export——列与当前可见列一致，只含该行。 */
@@ -398,20 +565,14 @@ export default function ObjectList({ name }: { name: EntityName }) {
           <Icon name="refresh" width={18} height={18} className="text-[#9E9E9E]" />
         </button>
         <ColumnPicker
-          columns={ui.columns.map((c) => ({ key: c.key, label: c.label }))}
+          columns={orderedColumns.map((c) => ({ key: c.key, label: c.label }))}
           visible={visible}
-          onToggle={(key) =>
-            setVisible((cur) => {
-              const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
-              saveVisible(name, next);
-              return next;
-            })
-          }
-          onReset={() => {
-            const next = defaultVisibleColumns(name);
-            saveVisible(name, next);
+          onToggle={(key) => {
+            const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
             setVisible(next);
+            savePrefs(name, { visible: next, order: colOrder, widths });
           }}
+          onReset={resetColumns}
           label="列设置"
         />
       </div>
@@ -438,7 +599,20 @@ export default function ObjectList({ name }: { name: EntityName }) {
           否则其静态位置会把 documentElement.scrollWidth 撑出视口（#25 视觉基线回归）。 */}
       {!q.error && (
         <div className="relative mt-3 overflow-x-auto border-y border-[#E0E0E0]">
-          <table className="tc-table" data-testid="entity-table">
+          <table
+            className={`tc-table ${hasWidths ? "tc-table-fixed" : ""}`}
+            style={tableWidth ? { width: tableWidth } : undefined}
+            data-testid="entity-table"
+          >
+            {hasWidths && (
+              <colgroup>
+                <col style={{ width: CHECKBOX_COL_WIDTH }} />
+                {visibleColumns.map((c) => (
+                  <col key={c.key} style={{ width: colWidth(c.key) }} />
+                ))}
+                <col style={{ width: ACTIONS_COL_WIDTH }} />
+              </colgroup>
+            )}
             <thead>
               <tr>
                 <th className="w-[36px]">
@@ -459,8 +633,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
                   return (
                     <th
                       key={c.key}
+                      data-col-key={c.key}
                       aria-sort={active ? (order === "asc" ? "ascending" : "descending") : undefined}
-                      className={c.align === "right" ? "text-right" : ""}
+                      className={`relative ${c.align === "right" ? "text-right" : ""} ${
+                        overKey === c.key ? "tc-th-drop" : ""
+                      }`}
                     >
                       <span className={`inline-flex items-center gap-2 ${c.align === "right" ? "justify-end" : ""}`}>
                         {sortable ? (
@@ -475,8 +652,37 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         ) : (
                           <span>{c.label}</span>
                         )}
-                        <DragHandle />
+                        {/* #26：六点手柄即拖拽源；键盘用 Alt+←/→ 调序（不阻断排序/点击主路径）。 */}
+                        <button
+                          type="button"
+                          className={`tc-drag-handle ${dragKey === c.key ? "tc-drag-handle-active" : ""}`}
+                          aria-label={`调整列序 ${c.label}`}
+                          title="拖拽调整列序；Alt+← / Alt+→ 键盘移动"
+                          data-drag-key={c.key}
+                          onPointerDown={(e) => startColumnDrag(c.key, e)}
+                          onKeyDown={(e) => {
+                            if (!e.altKey) return;
+                            if (e.key === "ArrowLeft") {
+                              e.preventDefault();
+                              moveColumnBy(c.key, -1);
+                            } else if (e.key === "ArrowRight") {
+                              e.preventDefault();
+                              moveColumnBy(c.key, 1);
+                            }
+                          }}
+                        >
+                          <DragHandle />
+                        </button>
                       </span>
+                      {/* #26：列宽拖拽手柄（触控用 pointer 事件）。 */}
+                      <span
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={`调整列宽 ${c.label}`}
+                        className="tc-col-resize"
+                        data-testid={`col-resize-${c.key}`}
+                        onPointerDown={(e) => startResize(c.key, e)}
+                      />
                     </th>
                   );
                 })}

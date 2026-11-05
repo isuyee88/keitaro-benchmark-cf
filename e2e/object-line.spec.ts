@@ -327,6 +327,107 @@ test("Campaign Lists：结构化编辑黑/白名单、前端校验、保存提�
   expect(JSON.parse(String(store.campaigns[0].whitelist))).toEqual([{ type: "ua", value: "Googlebot" }]);
 });
 
+test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ page }) => {
+  await mockObjects(page, { campaigns: Array.from({ length: 5 }, (_, i) => campaign(i + 1)) });
+  await page.goto("/campaigns");
+
+  const table = page.getByTestId("entity-table");
+  await expect(table.locator("thead th[data-col-key]")).toHaveCount(12);
+  const keys = () => table.locator("thead th[data-col-key]").evaluateAll((els) => els.map((e) => e.getAttribute("data-col-key")));
+  expect(await keys()).toEqual([
+    "id",
+    "name",
+    "source",
+    "flows",
+    "clicks",
+    "conversions",
+    "cr",
+    "revenue",
+    "cost",
+    "profit",
+    "roi",
+    "group",
+  ]);
+
+  // 拖拽调序：Source 拖到 Name 之后。
+  const dragSrc = (await page.locator("button[data-drag-key='source']").boundingBox())!;
+  const dragDst = (await table.locator("th[data-col-key='name']").boundingBox())!;
+  await page.mouse.move(dragSrc.x + dragSrc.width / 2, dragSrc.y + dragSrc.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dragDst.x + 20, dragDst.y + dragDst.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(keys).toEqual([
+    "id",
+    "source",
+    "name",
+    "flows",
+    "clicks",
+    "conversions",
+    "cr",
+    "revenue",
+    "cost",
+    "profit",
+    "roi",
+    "group",
+  ]);
+
+  await page.reload();
+  await expect(page.getByTestId("entity-table").locator("thead th[data-col-key]").nth(1)).toHaveAttribute(
+    "data-col-key",
+    "source"
+  );
+
+  // 拖拽调宽：Name 列 +80px，刷新后保持。
+  const nameTh = page.getByTestId("entity-table").locator("th[data-col-key='name']");
+  const before = Math.round((await nameTh.boundingBox())!.width);
+  const handle = page.getByTestId("col-resize-name");
+  const hb = (await handle.boundingBox())!;
+  await page.mouse.move(hb.x + 3, hb.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + 83, hb.y + 8, { steps: 6 });
+  await page.mouse.up();
+  const widened = Math.round((await nameTh.boundingBox())!.width);
+  expect(widened).toBeGreaterThanOrEqual(before + 70);
+  expect(widened).toBeLessThanOrEqual(before + 90);
+
+  await page.reload();
+  await expect
+    .poll(async () => Math.round((await page.getByTestId("entity-table").locator("th[data-col-key='name']").boundingBox())!.width))
+    .toBeGreaterThanOrEqual(before + 70);
+
+  // 键盘替代：Alt+→ 把 Source 移到 Name 之后（回到默认前两列顺序）。
+  await page.locator("button[data-drag-key='source']").focus();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect
+    .poll(async () =>
+      page.getByTestId("entity-table").locator("thead th[data-col-key]").evaluateAll((els) =>
+        els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))
+      )
+    )
+    .toEqual(["id", "name", "source"]);
+
+  // 重置：顺序/宽度恢复默认，刷新后保持。
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect
+    .poll(async () =>
+      page.getByTestId("entity-table").locator("thead th[data-col-key]").evaluateAll((els) =>
+        els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))
+      )
+    )
+    .toEqual(["id", "name", "source"]);
+  await expect.poll(async () => Math.round((await nameTh.boundingBox())!.width)).toBeLessThanOrEqual(before + 5);
+
+  await page.reload();
+  await expect
+    .poll(async () =>
+      page.getByTestId("entity-table").locator("thead th[data-col-key]").evaluateAll((els) =>
+        els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))
+      )
+    )
+    .toEqual(["id", "name", "source"]);
+});
+
 test("#25 行级 Export 与行级报表入口", async ({ page }) => {
   await mockObjects(page, { campaigns: [campaign(1), campaign(2)] });
   await page.goto("/campaigns");
