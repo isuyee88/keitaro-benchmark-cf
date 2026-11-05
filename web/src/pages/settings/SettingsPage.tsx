@@ -1,4 +1,5 @@
-// SettingsPage.tsx —— M6.4 Settings 9 个二级页（侧栏子导航驱动，页面内不再重复左标签）。
+// SettingsPage.tsx —— M6.4 Settings 8 个二级页（侧栏子导航驱动，页面内不再重复左标签）。
+// 模板库没有独立页：Source/Network 编辑器里就地搜索选择（见 components/TemplateCombobox.tsx）。
 import { useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,7 +14,6 @@ import GeoDbs from "./GeoDbs";
 import MainSettings from "./MainSettings";
 import PrivacySettings from "./PrivacySettings";
 import SystemSettings from "./SystemSettings";
-import Templates from "./Templates";
 
 const VALID = [
   "main",
@@ -24,7 +24,6 @@ const VALID = [
   "custom-metrics",
   "conversion-types",
   "geo-dbs",
-  "templates",
 ] as const;
 type Section = (typeof VALID)[number];
 
@@ -124,8 +123,6 @@ export default function SettingsPage() {
       );
     case "geo-dbs":
       return <GeoDbs />;
-    case "templates":
-      return <Templates sources={s.templates.sources} networks={s.templates.networks} />;
     default:
       return <Navigate to="/settings/main" replace />;
   }

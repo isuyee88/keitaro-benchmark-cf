@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router";
 
 import CampaignLists from "../components/CampaignLists";
+import TemplateCombobox from "../components/TemplateCombobox";
 import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
 import {
@@ -24,6 +25,13 @@ import {
   type FieldConfig,
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
+import { fetchSettings } from "../lib/settings";
+import {
+  networkTemplateOptions,
+  networkTemplateRows,
+  sourceTemplateOptions,
+  sourceTemplateRows,
+} from "../lib/template-options";
 
 /** 每个 tab 承载的字段。 */
 const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
@@ -367,6 +375,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     retry: false,
   });
 
+  // 模板字段的选项来自 settings → Templates 的模板库；与 Group 下拉一样，历史值保留可选。
+  const templatesQ = useQuery({
+    queryKey: ["settings"],
+    queryFn: fetchSettings,
+    enabled: config.fields.some((f) => f.type === "template"),
+    retry: false,
+  });
+
   const createFlow = useMutation({
     mutationFn: () =>
       createEntity("flows", {
@@ -440,6 +456,34 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             </option>
           ))}
         </select>
+      );
+    }
+    if (f.type === "template") {
+      const current = String(form[f.key] ?? "");
+      const lib = templatesQ.data?.settings?.templates;
+      const isSource = name === "sources";
+      const opts = isSource ? sourceTemplateOptions(lib?.sources, current) : networkTemplateOptions(lib?.networks, current);
+      // 选模板即套用其参数行：模板库的价值在于“选一次就带出参数”，否则只是个标签。
+      // 但已有参数行不覆盖 —— 管理员可能已按账号改过，静默清空是数据损失。
+      const applyRows = (id: string) => {
+        const rows = isSource
+          ? sourceTemplateRows(lib?.sources?.find((t) => t.id === id))
+          : networkTemplateRows(lib?.networks?.find((t) => t.id === id));
+        const rowKey = isSource ? "api_config" : "offer_parameters";
+        setForm((s) => {
+          const next = { ...s, [f.key]: id };
+          if (rows && !String(s[rowKey] ?? "").trim()) next[rowKey] = rows;
+          return next;
+        });
+      };
+      return (
+        <TemplateCombobox
+          label={f.label}
+          value={current}
+          options={opts}
+          onChange={applyRows}
+          testId={`template-combobox-${name}`}
+        />
       );
     }
     if (f.type === "checkbox") {

@@ -168,29 +168,12 @@ test("Conversion types：Add new 后即时 PUT 并保留默认类型", async ({ 
   expect(items[1]).toMatchObject({ name: "Signup", values: ["signup", "reg"], sendPostback: true });
 });
 
-test("Templates：联盟/流量源双表与详情弹层", async ({ page }) => {
+// 模板库不再有独立页面：Source「From template」/ Network「Template」就地搜索选择，
+// 交互契约由 e2e/object-fields.spec.ts 覆盖；/settings/templates 退回主设置页。
+test("Templates 独立页已下线：/settings/templates 重定向到 Main", async ({ page }) => {
   await open(page, "/settings/templates");
-  const networks = page.getByTestId("templates-networks-table");
-  await expect(networks).toContainText("MOBIPIUM");
-  await expect(networks).toContainText("trk = trk={mc_click_id}");
-  expect((await networks.boundingBox())!.width).toBeGreaterThan(900);
-
-  await networks.getByRole("button", { name: "MOBIPIUM" }).click();
-  const dialog = page.getByRole("dialog", { name: "MOBIPIUM" });
-  await expect(dialog).toContainText("Applied in 1 record(s)");
-  await expect(dialog).toContainText("clid: {tid}");
-  await dialog.getByRole("button", { name: "关闭" }).click();
-  await expect(dialog).toBeHidden();
-
-  await page.getByTestId("templates-tab-sources").click();
-  const sources = page.getByTestId("templates-sources-table");
-  await expect(sources).toContainText("RollerAds");
-  await expect(sources).toContainText("redirect");
-
-  await sources.getByRole("button", { name: "RollerAds" }).click();
-  const sourceDialog = page.getByRole("dialog", { name: "RollerAds" });
-  await expect(sourceDialog).toContainText("cost={cost}&src_clid=${SUBID}");
-  await expect(sourceDialog).toContainText("campaignid");
+  await expect(page).toHaveURL(/\/settings\/main$/);
+  await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
 });
 
 test("Postback URL：真实地址、key、别名与保存", async ({ page }) => {

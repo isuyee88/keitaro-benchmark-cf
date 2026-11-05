@@ -63,7 +63,8 @@ async function fetchAll(collection) {
 
 // —— 上游字段 → 本仓列 映射 ——
 // sources（源本 schema：name/type/api_config/template/traffic_loss/s2s_postback）
-function mapSource(ts) {
+// template 存模板库 id（不是上游记录名）：模板库由这些记录推导而来，id 才是可下拉引用的一等键。
+function mapSource(ts, templateId) {
   const rows = [];
   const tok = ts.token || {};
   for (const key of ["cost", "src_clid", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10"]) {
@@ -75,7 +76,7 @@ function mapSource(ts) {
     name: ts.name,
     type: "manual", // 上游无 type 概念默认 manual；api 型凭据本仓不存明文，统一 manual
     api_config: rows.length ? JSON.stringify(rows) : null,
-    template: ts.name, // 无 template 域，用 name 兜底便于肉眼对应
+    template: templateId,
     traffic_loss: ts.traffic_loss_pct ?? 0,
     s2s_postback: ts.send_conv?.postback?.url ? pickUrl(ts.send_conv.postback) : null,
     status: ts.status === "archived" ? "archived" : "active",
@@ -89,13 +90,14 @@ function pickUrl(pb) {
 }
 
 // networks（源本 schema：name/status/notes/template/offer_parameters/postback_url）
-function mapNetwork(n) {
+// template 同样存模板库 id：上游 prefer_method（s2s/script）是投递方式，不是模板引用。
+function mapNetwork(n, templateId) {
   return {
     id: n.id,
     name: n.name,
     status: n.status === "archived" ? "archived" : "active",
     notes: n.postback_holder && Object.keys(n.postback_holder).length ? JSON.stringify(n.postback_holder) : null,
-    template: n.prefer_method || null,
+    template: templateId,
     offer_parameters: n.auto_clickid && n.auto_clickid.enable ? JSON.stringify([{ name: n.auto_clickid.clid_param || "", value: n.auto_clickid.suffix || "" }]) : null,
     postback_url: n.prefer_domain && /^https?:\/\//i.test(n.prefer_domain) ? n.prefer_domain : null,
   };
@@ -193,6 +195,8 @@ function deriveSourceTemplates(sources) {
   const names = new Set();
   const ids = new Set();
   const out = [];
+  /** 记录 id → 模板 id：写回 sources.template，让对象行能引用模板库条目。 */
+  const byId = new Map();
   for (const g of groups.values()) {
     const base = cleanName(g.members[0].name);
     const name = uniquify(base, names);
@@ -200,6 +204,7 @@ function deriveSourceTemplates(sources) {
     let k = 2;
     while (ids.has(id)) id = `${slugId(base)}-${k++}`.slice(0, 64);
     ids.add(id);
+    for (const m of g.members) byId.set(m.id, id);
     out.push({
       id,
       name,
@@ -210,7 +215,7 @@ function deriveSourceTemplates(sources) {
       basedOn: g.members.map((m) => m.name),
     });
   }
-  return out;
+  return { list: out, byId };
 }
 
 function deriveNetworkTemplates(networks) {
@@ -234,6 +239,8 @@ function deriveNetworkTemplates(networks) {
   const names = new Set();
   const ids = new Set();
   const out = [];
+  /** 记录 id → 模板 id（写回 networks.template）。 */
+  const byId = new Map();
   for (const g of groups.values()) {
     const base = cleanName(g.members[0].name);
     const name = uniquify(base, names);
@@ -241,9 +248,10 @@ function deriveNetworkTemplates(networks) {
     let k = 2;
     while (ids.has(id)) id = `${slugId(base)}-${k++}`.slice(0, 64);
     ids.add(id);
+    for (const m of g.members) byId.set(m.id, id);
     out.push({ id, name, ...g.payload, basedOn: g.members.map((m) => m.name) });
   }
-  return out;
+  return { list: out, byId };
 }
 
 /** templates 模式：写入 app_settings('templates')，同时生成远程 SQL 供人工审阅。 */
@@ -263,17 +271,17 @@ const activeSrc = sources.filter((s) => s.status !== "archived").length;
 const activeNet = networks.filter((n) => n.status !== "archived").length;
 console.log(`[sync] active=${activeSrc} sources / ${activeNet} networks; archived=${sources.length - activeSrc} / ${networks.length - activeNet}`);
 
-const mappedSources = sources.map(mapSource);
-const mappedNetworks = networks.map(mapNetwork);
+// 模板先推导：记录行要写回模板 id，必须先生成 byId 映射。
+const srcTpl = deriveSourceTemplates(sources);
+const netTpl = deriveNetworkTemplates(networks);
+const mappedSources = sources.map((s) => mapSource(s, srcTpl.byId.get(s.id) ?? null));
+const mappedNetworks = networks.map((n) => mapNetwork(n, netTpl.byId.get(n.id) ?? null));
 const sql = [];
 for (const s of mappedSources) sql.push(...buildInserts([s], "sources"));
 for (const n of mappedNetworks) sql.push(...buildInserts([n], "networks"));
 
 if (mode === "templates") {
-  const payload = {
-    sources: deriveSourceTemplates(sources),
-    networks: deriveNetworkTemplates(networks),
-  };
+  const payload = { sources: srcTpl.list, networks: netTpl.list };
   const outDir = resolve(ROOT, "tmp");
   mkdirSync(outDir, { recursive: true });
   const sqlFile = resolve(outDir, "maxconv-templates.sql");

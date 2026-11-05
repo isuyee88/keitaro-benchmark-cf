@@ -19,7 +19,7 @@ export interface EntityRow {
   [key: string]: unknown;
 }
 
-export type FieldType = "text" | "textarea" | "number" | "select" | "checkbox" | "group";
+export type FieldType = "text" | "textarea" | "number" | "select" | "checkbox" | "group" | "template";
 
 export interface FieldConfig {
   key: string;
@@ -214,7 +214,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         options: ["manual", "api", "cost_pull"].map((v) => ({ value: v, label: v })),
         defaultValue: "manual",
       },
-      { key: "template", label: "From template", type: "text" },
+      // settings → Templates 的模板库是这些字段的选项来源；该字段存模板 id，不是上游记录名。
+      { key: "template", label: "From template", type: "template" },
       { key: "traffic_loss", label: "Traffic loss (%)", type: "number", defaultValue: 0 },
       { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
       { key: "api_config", label: "Parameters rows (JSON, reference credentials only)", type: "textarea" },
@@ -230,7 +231,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "name", label: "Name", type: "text", required: true },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
       { key: "group_name", label: "Group", type: "group" },
-      { key: "template", label: "Template", type: "text" },
+      { key: "template", label: "Template", type: "template" },
       { key: "postback_url", label: "Postback URL", type: "text", placeholder: "https://…" },
       { key: "offer_parameters", label: "Offer parameters rows (JSON)", type: "textarea" },
       { key: "notes", label: "Notes", type: "textarea" },

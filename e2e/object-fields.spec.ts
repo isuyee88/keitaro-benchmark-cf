@@ -1,5 +1,7 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 
+import { mockSettingsApi } from "./helpers";
+
 // F7 #3/#15–#21：对象编辑器字段补齐的 UI 契约。
 // 数据为脱敏 fixture；SQL/校验语义由 src/routes/admin.test.ts 覆盖。
 
@@ -10,6 +12,15 @@ const ITEM_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks
 
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+/** 模板字段是就地搜索下拉：聚焦 → 输入过滤词 → 点选项（不是原生 select）。 */
+async function pickTemplate(page: Page, label: string, query: string, option: RegExp, expectLabel: string) {
+  const input = page.getByRole("combobox", { name: label });
+  await input.click();
+  await input.fill(query);
+  await page.getByRole("option", { name: option }).click();
+  await expect(input).toHaveValue(expectLabel);
+}
 
 async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
   const store: Record<string, Row[]> = {
@@ -65,6 +76,8 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
   });
 
   await page.route("**/api/report/over**", (route) => json(route, 200, { ok: true, rows: [] }));
+  // Source/Network 的 template 字段是就地搜索下拉，选项来自 settings 模板库。
+  await mockSettingsApi(page);
 
   return store;
 }
@@ -150,25 +163,31 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
   await expect(page.getByLabel("Setting name 1")).toHaveValue("use_https");
 
   await page.goto("/sources/s1");
-  await page.getByLabel("From template").fill("facebook");
+  await pickTemplate(page, "From template", "roller", /RollerAds/, "RollerAds");
+  // 选模板即套用其槽位参数（fixture: cost / src_clid / campaignid）。
+  await expect(page.getByLabel("Parameter name 1")).toHaveValue("cost");
+  await expect(page.getByLabel("Parameter value 3")).toHaveValue("campaignid");
   await page.getByLabel("Traffic loss (%)").fill("12.5");
   await page.getByLabel("S2S postback URL").fill("https://track.example/s2s");
   await page.getByRole("button", { name: "Add Parameter" }).click();
-  await page.getByLabel("Parameter name 1").fill("account");
-  await page.getByLabel("Parameter value 1").fill("ref-1");
+  await page.getByLabel("Parameter name 4").fill("account");
+  await page.getByLabel("Parameter value 4").fill("ref-1");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/sources$/);
-  expect(store.sources[0]).toMatchObject({ template: "facebook", traffic_loss: 12.5, s2s_postback: "https://track.example/s2s" });
+  expect(store.sources[0]).toMatchObject({ template: "rollerads", traffic_loss: 12.5, s2s_postback: "https://track.example/s2s" });
+  expect(JSON.parse(String(store.sources[0].api_config))).toHaveLength(4);
 
   await page.goto("/networks/n1");
-  await page.getByLabel("Template").fill("affise");
+  await pickTemplate(page, "Template", "mobi", /MOBIPIUM/, "MOBIPIUM");
+  // 联盟模板只带出 autoClickId 参数（fixture: trk=trk={mc_click_id}）。
+  await expect(page.getByLabel("Offer parameter name 1")).toHaveValue("trk");
   await page.getByLabel("Postback URL").fill("https://net.example/postback");
   await page.getByRole("button", { name: "Add Offer parameter" }).click();
-  await page.getByLabel("Offer parameter name 1").fill("aff_sub");
-  await page.getByLabel("Offer parameter value 1").fill("{click_id}");
+  await page.getByLabel("Offer parameter name 2").fill("aff_sub");
+  await page.getByLabel("Offer parameter value 2").fill("{click_id}");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/networks$/);
-  expect(store.networks[0]).toMatchObject({ template: "affise", postback_url: "https://net.example/postback" });
+  expect(store.networks[0]).toMatchObject({ template: "mobipium", postback_url: "https://net.example/postback" });
 
   await page.goto("/networks");
   await expect(page.getByTestId("network-metrics-note")).toBeVisible();
