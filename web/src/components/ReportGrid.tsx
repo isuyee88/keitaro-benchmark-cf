@@ -9,6 +9,11 @@ export interface GridColumn<T> {
   render: (row: T) => ReactNode;
 }
 
+/** #46：Σ 聚合尾行——cells 与列同序，随结果集联动。 */
+export interface TotalsRow {
+  cells: string[];
+}
+
 export default function ReportGrid<T>({
   columns,
   rows,
@@ -16,6 +21,7 @@ export default function ReportGrid<T>({
   emptyText = "No data",
   testId,
   handle = false,
+  totalsRow,
 }: {
   columns: Array<GridColumn<T>>;
   rows: T[];
@@ -24,6 +30,7 @@ export default function ReportGrid<T>({
   testId?: string;
   /** 参考报表表头右侧的列拖拽手柄（当前仅视觉，拖拽排序见 M6.5）。 */
   handle?: boolean;
+  totalsRow?: TotalsRow;
 }) {
   return (
     <div className="overflow-x-auto" data-testid={testId}>
@@ -55,6 +62,15 @@ export default function ReportGrid<T>({
               <td colSpan={columns.length} className="h-10 text-center text-[var(--tc-text-muted)]">
                 {emptyText}
               </td>
+            </tr>
+          )}
+          {totalsRow && rows.length > 0 && (
+            <tr data-testid="report-totals">
+              {totalsRow.cells.map((cell, i) => (
+                <td key={columns[i]?.key ?? i} className={columns[i]?.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}>
+                  {cell}
+                </td>
+              ))}
             </tr>
           )}
         </tbody>

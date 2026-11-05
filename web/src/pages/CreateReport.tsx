@@ -68,6 +68,44 @@ const BASE_METRICS: MetricColumn[] = [
   { key: "epc", label: "EPC (all)", text: (r) => fmtMoney(r.epc), render: (r) => fmtMoney(r.epc) },
 ];
 
+// #46：报表 Σ 聚合尾行。计数/金额 = 逐行求和；比率列不能加总——由分子分母重算：
+// CR = Σ 转化/Σ 点击、ROI = Σ profit/Σ cost、EPC = Σ revenue/Σ 点击（口径注释留档）。
+// 自定义指标列公式各异，无法安全聚合，Σ 显示 "—"。
+const REPORT_SUM_KEYS = new Set(["clicks", "uniques", "conversions", "cost", "revenue", "profit"]);
+
+function reportTotals(key: string, rows: GroupedRow[]): string {
+  if (rows.length === 0) return "—";
+  if (!REPORT_SUM_KEYS.has(key) && key !== "roi" && key !== "cr" && key !== "epc") return "—";
+  const sum = (pick: (r: GroupedRow) => number) => rows.reduce((acc, r) => acc + pick(r), 0);
+  const clicks = sum((r) => r.clicks);
+  const conversions = sum((r) => r.conversions);
+  const cost = sum((r) => r.cost);
+  const revenue = sum((r) => r.revenue);
+  const profit = sum((r) => r.profit);
+  switch (key) {
+    case "clicks":
+      return fmtInt(clicks);
+    case "uniques":
+      return fmtInt(sum((r) => r.uniques));
+    case "conversions":
+      return fmtInt(conversions);
+    case "cost":
+      return fmtMoney(cost);
+    case "revenue":
+      return fmtMoney(revenue);
+    case "profit":
+      return fmtMoney(profit);
+    case "cr":
+      return clicks > 0 ? fmtPct(conversions / clicks) : "—";
+    case "roi":
+      return cost > 0 ? fmtPct(profit / cost) : "—";
+    case "epc":
+      return clicks > 0 ? fmtMoney(revenue / clicks) : "—";
+    default:
+      return "—";
+  }
+}
+
 /**
  * #14：自定义指标列。公式在浏览器求值（服务端已在 PUT 时做白名单校验），
  * 因为报表 KV 缓存键不含设置版本：若由服务端算，改公式后旧缓存会继续下发旧列。
@@ -416,6 +454,16 @@ export default function CreateReport() {
           emptyText={applied ? (query.isLoading ? "Loading…" : "No data") : "Select grouping and press Create"}
           testId="report-table"
           handle
+          totalsRow={
+            applied && shown.length > 0
+              ? {
+                  cells: [
+                    ...(applied.dims ?? []).map((_, i) => (i === 0 ? "Σ" : "")),
+                    ...shown.map((m) => reportTotals(m.key, rows)),
+                  ],
+                }
+              : undefined
+          }
           columns={[
             ...(applied?.dims ?? []).map((d, i) => ({
               key: `dim-${d}`,

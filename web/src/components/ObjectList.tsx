@@ -199,6 +199,38 @@ function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined)
   }
 }
 
+// #46：Σ 聚合口径。计数/金额列 = 全结果集求和；比率列（cr/roi/epc）不能逐行加总——
+// 由分子分母重算（Σ 转化/Σ 点击、Σ profit/Σ cost、Σ revenue/Σ 点击），与逐行加权一致。
+// ObjectList 的 Σ 基于当前过滤下 dimension report 的全行（stats），非仅当前页。
+function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
+  if (all.length === 0) return null;
+  const clicks = all.reduce((acc, r) => acc + r.clicks, 0);
+  const conversions = all.reduce((acc, r) => acc + r.conversions, 0);
+  const cost = all.reduce((acc, r) => acc + r.cost, 0);
+  const revenue = all.reduce((acc, r) => acc + r.revenue, 0);
+  const profit = all.reduce((acc, r) => acc + r.profit, 0);
+  switch (metric) {
+    case "clicks":
+      return fmtInt(clicks);
+    case "conversions":
+      return fmtInt(conversions);
+    case "cost":
+      return fmtMoney(cost);
+    case "revenue":
+      return fmtMoney(revenue);
+    case "profit":
+      return fmtMoney(profit);
+    case "cr":
+      return clicks > 0 ? fmtPct(conversions / clicks) : "—";
+    case "roi":
+      return cost > 0 ? fmtPct(profit / cost) : "—";
+    case "epc":
+      return clicks > 0 ? fmtMoney(revenue / clicks) : "—";
+    default:
+      return null;
+  }
+}
+
 export default function ObjectList({ name }: { name: EntityName }) {
   useDisplayCurrency();
   const config = entityConfig(name);
@@ -386,8 +418,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const rows = q.data?.rows ?? [];
   const total = q.data?.total ?? 0;
 
-  const from = total === 0 ? 0 : page * pageSize + 1;
-  const to = Math.min(total, (page + 1) * pageSize);
+  // #45：数据收缩后 URL 持久页可能越界（from > to，如 "26 - 24 of 24"）——渲染前 clamp 到末页。
+  const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1);
+  const safePage = Math.min(page, maxPage);
+  const from = total === 0 ? 0 : safePage * pageSize + 1;
+  const to = Math.min(total, (safePage + 1) * pageSize);
   const pageIds = rows.map((r) => r.id);
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
 
@@ -690,7 +725,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
 
   return (
     <section className="entity-page" data-testid={`object-list-${name}`}>
-      <h1 className="sr-only">{config.title}</h1>
+      {/* #44：参考实现列表页无 h1（卡 §34），页面标识由 data-testid 承载。 */}
 
       <div className="flex flex-wrap items-center gap-2">
         <Link to={`${config.path}/new`} className="tc-btn tc-btn-primary min-w-[72.6px]" data-testid="object-create">
@@ -1067,6 +1102,20 @@ export default function ObjectList({ name }: { name: EntityName }) {
                   </td>
                 </tr>
               )}
+              {/* #46：参考网格的 Σ 聚合尾行——基于当前过滤下 dimension report 全行；无指标列时不渲染。 */}
+              {ui.dim && visibleColumns.some((c) => c.metric) && (
+                <tr data-testid="entity-totals">
+                  <td>
+                    <span className="sr-only">Totals</span>
+                  </td>
+                  {visibleColumns.map((c) => (
+                    <td key={c.key} className={c.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}>
+                      {c.metric ? (totalsText(c.metric, Array.from(stats.values())) ?? "—") : c.kind === "name" ? "Σ" : ""}
+                    </td>
+                  ))}
+                  <td />
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -1079,7 +1128,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         from={from}
         to={to}
         total={total}
-        hasPrev={page > 0}
+        hasPrev={safePage > 0}
         hasNext={to < total}
         onPrev={() => setPage((p) => Math.max(0, p - 1))}
         onNext={() => setPage((p) => p + 1)}
