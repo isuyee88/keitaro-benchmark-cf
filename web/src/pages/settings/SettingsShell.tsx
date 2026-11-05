@@ -60,7 +60,7 @@ export function SettingsShell({
       </header>
 
       {error && (
-        <p role="alert" className="mb-4 text-sm text-red-700">
+        <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
           {error}
         </p>
       )}

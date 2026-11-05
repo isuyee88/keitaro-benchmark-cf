@@ -145,7 +145,7 @@ export default function ClickLog() {
       </div>
 
       {query.error && (
-        <p className="mt-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+        <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
           Clicks failed: {(query.error as Error).message}
         </p>
       )}

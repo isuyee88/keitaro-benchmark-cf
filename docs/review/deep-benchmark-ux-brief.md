@@ -254,3 +254,43 @@
 
 ---
 *本 brief 替代上一轮 `docs/review/end-to-end-benchmark.md` 作为后续执行依据；其六项交付物仍有效（作为基线），全部对标结论继续适用。§8 为 2026-11-05 MaxConv 实机逐帧证据，§9 为 Keitaro v11 实机逐帧证据，暂存档于 tmp/（gitignored），正式结论按 §5 迁入 vault。*
+
+---
+
+## §10 配色系选型矩阵（#59，M-B1 gate，2026-11-05）
+
+Issue #59 要求对开源数据面板色系做选型（候选：Radix Colors / Open Color / Tailwind 色板 / Datawrapper 图表色板），评分维度六项，结论以官方文档为出处。四源官方材料核录如下。
+
+### 10.1 候选核查（官方文档出处）
+
+| 维度 | Radix Colors（radix-ui.com/colors） | Open Color（yeun.github.io/open-color，v1.9.1） | Tailwind v4 色板（栈内既有） | Datawrapper 色指南（blog.datawrapper.de/colorguide） |
+|---|---|---|---|---|
+| 色阶完整性 | 26 hue × 12 步 + alpha 变体 + global 变体 | 13 hue × 10 步（0–9） | 22 hue × 11 步（50–950） | 无色阶（工具/原则目录，非 token 体系） |
+| 明暗双主题 | ✅ 内建：容器加类即切，官方“Dark mode Just Works” | ❌ 无暗色机制（仅原始步阶） | ✅ `dark:` 变体（本仓 #57 已绑 `data-theme`） | n/a |
+| 无障碍保证 | ✅ 官方声明：文本色对相应背景**保证达标**（APCA 算法，P3 色域） | ❌ 无任何对比度声明 | ❌ 步阶无语义角色、无保证 | ✅ 色盲模拟器内建 + 色盲三篇系列 |
+| 图表专用 guidance | ❌ UI 导向，无图表章节 | ❌ 无 | ❌ 无 | ✅✅ categorical ≤7、灰为数据可视化最重要色、categorical vs gradient 二分 |
+| 体积 | 新依赖（CSS 变量包按 hue 计 KB 级） | 新依赖 | 0（已在栈） | n/a |
+| 文档质量 | ✅ 12 步逐档角色注释（1–2 背景/3–5 交互/6–8 边框/9–10 实底/11–12 文本） | △ 纯色卡，无角色注释 | ✅ | ✅ |
+
+### 10.2 选型结论（含妥协）
+
+**采纳（方法论，非依赖）：**
+1. **Radix 的 step-role 分层 + 对比度保证模型**——作为语义 token 层（#56 已建 26 token × 4 主题档）的方法论对标与新增取值的校验框架。本项目以 WCAG 4.5:1（文本）/3:1（图形）断言脚本化替代其 APCA 目标（断言见 `conditional-format.test.ts` / `chart-palette.test.ts`，WCAG 阈值比 APCA 更严于小字号场景，可接受）。
+2. **Datawrapper 图表用色原则**——7 序列 categorical 上限（KPI 7 色恰好贴线）、tick 文本 ≥4.5、网格装饰化（低对比）。
+3. **Keitaro v11 实测 7 序列（§9.4）作为 light 图表色板**——「与基线一致性不得退化」由字面量相等断言锁定（`chart-palette.test.ts`），非主观对照。
+
+**妥协（写明代价）：**
+- **不引入 `@radix-ui/colors` 运行时依赖**：① 与 Tailwind v4 `--color-*` 命名空间构成双 CSS 变量体系，覆盖顺序将成为长期维护负担；② entry gzip 已贴 120 kB 门限（check:bundle 硬门）；③ Radix 12 步角色模型在我们 4 档主题（含 soft/dark-hc 两个非 Radix 档）上无法直接套用，仍需自维护映射。代价：失去其 alpha 变体与 P3 色域，换取零依赖与单一 token 体系。
+- **Open Color 落选**：无对比度保证、无暗色机制、无图表 guidance——六维度中三项空缺，引入无增益。
+- **light 主题图表 chrome（网格 #EEEEEE / 轴线 #E0E0E0）基线冻结豁免**：轴线对白底仅 ~1.3:1，低于 3:1 图形门；但 light 档为 Keitaro 视觉 parity 冻结区（41/41），改值即退化对标基线。处置：仅 dark/dark-hc 档（无 parity 约束）按 3:1/4.5:1 设计并断言；light 档值以字面量相等断言防回归。若后续 parity 解冻可再达标化。
+- **light accent/link 达标化调整**（不在 parity 冻结范围：`--tc-accent` #22a4d4→#1d94c4 图形门 2.87→3.45；`--tc-link` #1e88e5→#1565c0 文本门 3.47→5.74）：#59 全检硬门要求，代价为链接/焦点色观感略深。
+
+### 10.3 实施落点（与代码对照）
+
+| #59 范围项 | 落点 |
+|---|---|
+| 图表色板 token 化 | `web/src/lib/chart-palette.ts`（TS 真源；recharts SVG 属性不支持 `var()`，故不走 CSS token）+ `KpiCards/DashboardChart/DimensionChart/TimeSeriesChart` 经 `useChartTheme()` 运行时取值 |
+| 语义散色收编 | 16 文件 24 处调色板类（text-red-700/600、text-amber-700、bg-red-50/border-red-200 面板、健康徽章实底点）→ 语义 token；#58 的 `--color-red-50/-200/-700/-amber-700` 迁移性 override 删除（死代码） |
+| `--tc-success` 悬空修复 | 5 处引用（AppShell OK 按钮/GeoDbs/StatusModal/PostbackModal/PrivacySettings）原引用未定义 token，#59 补定义（=primary #65c367） |
+| accent 可切换 ≥3 套 | `theme.ts`（tc-accent 存储 + ACCENT_VALUES 真源）+ `styles.css [data-accent]` 块 + Appearance 页 Accent 段（蓝/绿/紫）+ index.html 首帧脚本 |
+| 断言脚本化 | `chart-palette.test.ts`（基线相等 + 图形门 + tick 门 + chrome）+ `conditional-format.test.ts`（danger 面板/warning/徽章/accent 三系全档） |

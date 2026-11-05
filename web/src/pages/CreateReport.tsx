@@ -375,7 +375,7 @@ export default function CreateReport() {
 
       <div className="mt-[16px]">
         {query.error && (
-          <p className="mb-2 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <p className="mb-2 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
             Report failed: {(query.error as Error).message}
           </p>
         )}

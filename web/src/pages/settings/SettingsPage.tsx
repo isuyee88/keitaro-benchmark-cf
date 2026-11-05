@@ -59,7 +59,7 @@ export default function SettingsPage() {
     return (
       <section>
         <h1 className="page-title">Settings</h1>
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-[var(--tc-neg)]">
           Load failed: {(q.error as Error).message}
         </p>
         <button type="button" className="tc-btn mt-3" onClick={() => q.refetch()}>

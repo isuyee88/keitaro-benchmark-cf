@@ -106,7 +106,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
     <Modal title="Postback URL" onClose={onClose}>
       {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {q.error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-[var(--tc-neg)]">
           Load failed: {(q.error as Error).message}
         </p>
       )}
@@ -153,7 +153,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
           </details>
 
           {error && (
-            <p role="alert" className="mb-3 text-sm text-red-700">
+            <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
               {error}
             </p>
           )}

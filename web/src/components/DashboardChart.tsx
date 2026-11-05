@@ -11,15 +11,16 @@ import {
 
 import type { Bucket, TimeSeriesPoint } from "../lib/report";
 import { bucketLabel } from "../lib/report";
+import { CHART_CHROME, CHART_SERIES, useChartTheme } from "../lib/chart-palette";
 
 const SERIES = [
-  { key: "clicks", label: "Clicks", color: "#417DDC" },
-  { key: "uniques", label: "UC (campaign)", color: "#8B53E5" },
-  { key: "conversions", label: "Conv.", color: "#E24B71" },
-  { key: "cost", label: "Cost", color: "#E5BE00" },
-  { key: "revenue", label: "Revenue (confirmed)", color: "#DE6100" },
-  { key: "profit", label: "Profit/Loss (confirmed)", color: "#0EB0A8" },
-  { key: "roi", label: "ROI (confirmed)", color: "#22A4D4" },
+  { key: "clicks", label: "Clicks" },
+  { key: "uniques", label: "UC (campaign)" },
+  { key: "conversions", label: "Conv." },
+  { key: "cost", label: "Cost" },
+  { key: "revenue", label: "Revenue (confirmed)" },
+  { key: "profit", label: "Profit/Loss (confirmed)" },
+  { key: "roi", label: "ROI (confirmed)" },
 ] as const;
 
 /**
@@ -36,6 +37,9 @@ export default function DashboardChart({
   bucket: Bucket;
   height?: number;
 }) {
+  const theme = useChartTheme();
+  const palette = CHART_SERIES[theme];
+  const chrome = CHART_CHROME[theme];
   const max = Object.fromEntries(
     SERIES.map((s) => [s.key, Math.max(0, ...points.map((p) => Number(p[s.key]) || 0))])
   ) as Record<(typeof SERIES)[number]["key"], number>;
@@ -56,40 +60,40 @@ export default function DashboardChart({
     <div style={{ height }} className="w-full" data-testid="dashboard-chart">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke="#EEEEEE" vertical={false} />
+          <CartesianGrid stroke={chrome.grid} vertical={false} />
           <XAxis
             dataKey="bucket"
-            tick={{ fontSize: 11, fill: "#6D7174" }}
+            tick={{ fontSize: 11, fill: chrome.tick }}
             tickLine={false}
-            axisLine={{ stroke: "#E0E0E0" }}
+            axisLine={{ stroke: chrome.axisLine }}
             interval="preserveStartEnd"
           />
           <YAxis
             yAxisId="left"
             domain={[0, 1]}
             ticks={[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]}
-            tick={{ fontSize: 10, fill: "#6D7174" }}
+            tick={{ fontSize: 10, fill: chrome.tick }}
             width={44}
-            label={{ value: "Volume or %", angle: -90, position: "insideLeft", fontSize: 11, fill: "#6D7174" }}
+            label={{ value: "Volume or %", angle: -90, position: "insideLeft", fontSize: 11, fill: chrome.tick }}
           />
           <YAxis
             yAxisId="right"
             orientation="right"
             domain={[-1, 1]}
-            tick={{ fontSize: 10, fill: "#6D7174" }}
+            tick={{ fontSize: 10, fill: chrome.tick }}
             width={32}
-            label={{ value: "CR", angle: -90, position: "insideRight", fontSize: 11, fill: "#6D7174" }}
+            label={{ value: "CR", angle: -90, position: "insideRight", fontSize: 11, fill: chrome.tick }}
           />
           <Tooltip />
           <Legend verticalAlign="bottom" iconType="square" wrapperStyle={{ fontSize: 13 }} itemSorter={null} />
-          {SERIES.map((s) => (
+          {SERIES.map((s, i) => (
             <Line
               key={s.key}
               yAxisId="left"
               type="monotone"
               dataKey={s.key}
               name={s.label}
-              stroke={s.color}
+              stroke={palette[i]}
               dot={false}
               strokeWidth={2}
               isAnimationActive={false}

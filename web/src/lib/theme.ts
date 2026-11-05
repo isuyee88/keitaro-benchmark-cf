@@ -2,6 +2,8 @@
 // 存储键 tc-theme 与 index.html 的首帧内联脚本约定一致：缺省或非法值 = auto。
 // soft 解析为浅色组、dark-hc 解析为深色组（ResolvedTheme 仍二值，供图标语义与系统联动）；
 // data-theme 写档位名本身（styles.css 的 [data-theme=soft]/[data-theme=dark-hc] 各自换 token）。
+import { useEffect, useState } from "react";
+
 export type ThemeMode = "auto" | "light" | "soft" | "dark" | "dark-hc";
 export type ResolvedTheme = "light" | "dark";
 
@@ -72,4 +74,88 @@ export function watchSystemDark(onChange: (dark: boolean) => void): () => void {
   const handler = (e: MediaQueryListEvent) => onChange(e.matches);
   darkMql.addEventListener("change", handler);
   return () => darkMql.removeEventListener("change", handler);
+}
+
+/** React 内读取当前解析主题：档位/系统色任一变化都重算（sync 幂等，非 auto 时系统监听为空转）。 */
+export function useResolvedTheme(): ResolvedTheme {
+  const [resolved, setResolved] = useState<ResolvedTheme>(() => resolvedTheme(loadThemeMode()));
+  useEffect(() => {
+    const sync = () => setResolved(resolvedTheme(loadThemeMode()));
+    window.addEventListener(THEME_CHANGE_EVENT, sync);
+    const unwatch = watchSystemDark(sync);
+    return () => {
+      window.removeEventListener(THEME_CHANGE_EVENT, sync);
+      unwatch();
+    };
+  }, []);
+  return resolved;
+}
+
+// ── #59 accent 主色系：blue（默认，Keitaro 基线）/ green / violet 三套可切换 ──
+// 存储键 tc-accent；data-accent 写 <html>（默认 blue 不写属性，styles.css 的 [data-accent] 块按需覆盖）。
+// 取值表 ACCENT_VALUES 是 styles.css [data-accent] 块的同步源（对比度断言见 conditional-format.test.ts）：
+// light 档 link/accent 较基线调深（link ≥4.5:1 文本门、accent ≥3:1 图形门，#59 全检达标化）；
+// dark/hc 档维持既有提亮值（blue=#58 现状，不退化）。
+export type AccentKey = "blue" | "green" | "violet";
+
+export const ACCENT_CHANGE_EVENT = "tc-accent-change";
+
+const ACCENT_STORAGE_KEY = "tc-accent";
+const ACCENTS: AccentKey[] = ["blue", "green", "violet"];
+
+export interface AccentTokenSet {
+  accent: string;
+  link: string;
+  focusRing: string;
+}
+
+export const ACCENT_VALUES: Record<AccentKey, Record<ResolvedTheme, AccentTokenSet>> = {
+  blue: {
+    light: { accent: "#1d94c4", link: "#1565c0", focusRing: "#1e88e5" },
+    dark: { accent: "#3eabdb", link: "#6cb6ff", focusRing: "#64b5f6" },
+  },
+  green: {
+    light: { accent: "#2f9e63", link: "#15803d", focusRing: "#2f9e63" },
+    dark: { accent: "#45c07d", link: "#6ee7a0", focusRing: "#66d19e" },
+  },
+  violet: {
+    light: { accent: "#8b5cf6", link: "#7c3aed", focusRing: "#8b5cf6" },
+    dark: { accent: "#a78bfa", link: "#b39dfa", focusRing: "#b39dfa" },
+  },
+};
+
+export function isAccentKey(v: string | null): v is AccentKey {
+  return v !== null && (ACCENTS as string[]).includes(v);
+}
+
+export function loadAccent(): AccentKey {
+  try {
+    const v = localStorage.getItem(ACCENT_STORAGE_KEY);
+    return isAccentKey(v) ? v : "blue";
+  } catch {
+    return "blue";
+  }
+}
+
+/** 把主色系写到 <html data-accent>（默认 blue 移除属性 = 用 :root 基线值，首帧脚本同约定）。 */
+export function applyAccent(key: AccentKey): void {
+  if (key === "blue") {
+    delete document.documentElement.dataset.accent;
+  } else {
+    document.documentElement.dataset.accent = key;
+  }
+}
+
+export function setAccent(key: AccentKey): void {
+  try {
+    localStorage.setItem(ACCENT_STORAGE_KEY, key);
+  } catch {
+    // storage 不可用：本会话内仍生效，只是不持久化（同主题档策略）。
+  }
+  applyAccent(key);
+  try {
+    window.dispatchEvent(new CustomEvent(ACCENT_CHANGE_EVENT, { detail: key }));
+  } catch {
+    // 事件只用于组件联动，失败不影响生效。
+  }
 }

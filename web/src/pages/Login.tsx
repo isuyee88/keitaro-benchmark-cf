@@ -67,7 +67,7 @@ export default function Login() {
           />
         </label>
         {error && (
-          <p role="alert" className="rounded-md bg-red-50 p-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+          <p role="alert" className="rounded-md bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]">
             {error}
           </p>
         )}

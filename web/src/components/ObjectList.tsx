@@ -866,7 +866,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           role={bulkResult.error || bulkResult.failed.length > 0 ? "alert" : "status"}
           data-testid="bulk-result"
           className={`mt-2 text-sm ${
-            bulkResult.error || bulkResult.failed.length > 0 ? "text-amber-700" : "text-[var(--tc-success-strong)]"
+            bulkResult.error || bulkResult.failed.length > 0 ? "text-[var(--tc-warning-text)]" : "text-[var(--tc-success-strong)]"
           }`}
         >
           {bulkResult.error
@@ -881,12 +881,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
 
       {q.isLoading && <p className="mt-3 text-sm text-[var(--tc-muted)]">Loading…</p>}
       {q.error && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
+        <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
           Load failed: {(q.error as Error).message}
         </p>
       )}
       {statsQ.error && (
-        <p role="alert" className="mt-2 text-sm text-amber-700">
+        <p role="alert" className="mt-2 text-sm text-[var(--tc-warning-text)]">
           Metrics failed: {(statsQ.error as Error).message}
         </p>
       )}

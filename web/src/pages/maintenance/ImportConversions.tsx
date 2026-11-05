@@ -154,7 +154,7 @@ export default function ImportConversions() {
       </div>
 
       {error && (
-        <p className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700" data-testid="import-error">
+        <p className="mb-4 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]" data-testid="import-error">
           {error}
         </p>
       )}

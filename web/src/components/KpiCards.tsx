@@ -1,28 +1,28 @@
 import { fmtInt, fmtMoney, fmtPct } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
+import { CHART_SERIES, useChartTheme } from "../lib/chart-palette";
 import type { Summary } from "../lib/stats";
 
 export interface KpiDef {
   key: string;
   label: string;
-  color: string;
   value: (s: Summary) => string;
 }
 
-/** 参考 Dashboard 的 7 个纯色 KPI 块（顺序/颜色/标签与基线一致）。 */
+/** 参考 Dashboard 的 7 个纯色 KPI 块（顺序/标签与基线一致）。颜色不再内联（#59）：
+ * 按下标取 chart-palette 的当前主题系列色，light 档即 Keitaro 实测基线。 */
 export const DASHBOARD_KPIS: KpiDef[] = [
-  { key: "clicks", label: "Clicks", color: "#417DDC", value: (s) => fmtInt(s.clicks) },
-  { key: "uniques", label: "UC (campaign)", color: "#8B53E5", value: (s) => fmtInt(s.uniques) },
-  { key: "conversions", label: "Conv.", color: "#E24B71", value: (s) => fmtInt(s.conversions) },
-  { key: "cost", label: "Cost", color: "#E5BE00", value: (s) => fmtMoney(s.cost, 4) },
-  { key: "revenue", label: "Revenue (confirmed)", color: "#DE6100", value: (s) => fmtMoney(s.revenue) },
+  { key: "clicks", label: "Clicks", value: (s) => fmtInt(s.clicks) },
+  { key: "uniques", label: "UC (campaign)", value: (s) => fmtInt(s.uniques) },
+  { key: "conversions", label: "Conv.", value: (s) => fmtInt(s.conversions) },
+  { key: "cost", label: "Cost", value: (s) => fmtMoney(s.cost, 4) },
+  { key: "revenue", label: "Revenue (confirmed)", value: (s) => fmtMoney(s.revenue) },
   {
     key: "profit",
     label: "Profit/Loss (confirmed)",
-    color: "#0EB0A8",
     value: (s) => fmtMoney(s.profit),
   },
-  { key: "roi", label: "ROI (confirmed)", color: "#22A4D4", value: (s) => fmtPct(s.roi) },
+  { key: "roi", label: "ROI (confirmed)", value: (s) => fmtPct(s.roi) },
 ];
 
 export default function KpiCards({
@@ -33,6 +33,7 @@ export default function KpiCards({
   hidden?: string[];
 }) {
   useDisplayCurrency();
+  const palette = CHART_SERIES[useChartTheme()];
   const s: Summary =
     summary ??
     ({
@@ -51,17 +52,19 @@ export default function KpiCards({
 
   return (
     <div className="flex gap-2" data-testid="dashboard-kpis">
-      {DASHBOARD_KPIS.filter((k) => !hidden.includes(k.key)).map((k) => (
+      {DASHBOARD_KPIS.map((k, i) => ({ k, i }))
+        .filter(({ k }) => !hidden.includes(k.key))
+        .map(({ k, i }) => (
         <article
           key={k.key}
           data-testid={`kpi-${k.key}`}
           className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-[var(--tc-text-invert)]"
-          style={{ backgroundColor: k.color }}
+          style={{ backgroundColor: palette[i] }}
         >
           <span className="truncate text-[14px] leading-[18px]">{k.label}</span>
           <span className="mt-1 truncate text-[18px] font-medium leading-[18px] tabular-nums">{k.value(s)}</span>
         </article>
-      ))}
+        ))}
     </div>
   );
 }

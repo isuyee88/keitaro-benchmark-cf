@@ -175,7 +175,7 @@ function HeaderMenu({
 function HealthBadge() {
   const { data, error, isLoading } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
   const label = error ? "unreachable" : isLoading ? "checking" : (data?.status ?? "unknown");
-  const tone = error ? "bg-red-500" : isLoading ? "bg-amber-500" : data?.status === "ok" ? "bg-emerald-500" : "bg-amber-500";
+  const tone = error ? "bg-[var(--tc-danger)]" : isLoading ? "bg-[var(--tc-warning-text)]" : data?.status === "ok" ? "bg-[var(--tc-success-strong)]" : "bg-[var(--tc-warning-text)]";
 
   return (
     <span className="inline-flex items-center gap-2 text-xs text-[var(--tc-muted)]">

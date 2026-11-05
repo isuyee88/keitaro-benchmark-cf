@@ -1,9 +1,18 @@
-// AppearanceSettings.tsx —— Settings → Appearance：主题档位选择（#58）。
-// 纯客户端偏好（localStorage tc-theme，同 Branding 不走服务端 settings）；与顶栏 ThemeToggle
-// 经 tc-theme-change 事件互相同步：本页选档 → 顶栏图标/aria 更新，顶栏点击 → 本页单选同步。
+// AppearanceSettings.tsx —— Settings → Appearance：主题档位（#58）+ accent 主色系（#59）。
+// 纯客户端偏好（localStorage tc-theme / tc-accent，同 Branding 不走服务端 settings）；主题与顶栏
+// ThemeToggle 经 tc-theme-change 事件互相同步；accent 经 tc-accent-change 广播（本页即时回显）。
 import { useEffect, useState } from "react";
 
-import { loadThemeMode, setThemeMode, THEME_CHANGE_EVENT, type ThemeMode } from "../../lib/theme";
+import {
+  ACCENT_CHANGE_EVENT,
+  loadAccent,
+  loadThemeMode,
+  setAccent,
+  setThemeMode,
+  THEME_CHANGE_EVENT,
+  type AccentKey,
+  type ThemeMode,
+} from "../../lib/theme";
 import { RadioLine, SettingsShell, SettingsRow } from "./SettingsShell";
 
 const PRESETS: Array<{ value: ThemeMode; label: string; hint: string }> = [
@@ -14,14 +23,28 @@ const PRESETS: Array<{ value: ThemeMode; label: string; hint: string }> = [
   { value: "dark-hc", label: "高对比深色", hint: "纯黑底 + 提亮文本与状态色，对比度更高。" },
 ];
 
+const ACCENTS: Array<{ value: AccentKey; label: string; hint: string; swatch: string }> = [
+  { value: "blue", label: "蓝（默认）", hint: "Keitaro 基线主色。", swatch: "#1d94c4" },
+  { value: "green", label: "绿", hint: "冷绿主色系。", swatch: "#2f9e63" },
+  { value: "violet", label: "紫", hint: "紫罗兰主色系。", swatch: "#8b5cf6" },
+];
+
 export default function AppearanceSettings() {
   const [mode, setMode] = useState<ThemeMode>(loadThemeMode);
+  const [accent, setAccentState] = useState<AccentKey>(loadAccent);
 
-  // 顶栏 ThemeToggle 等外部改动 → 本页单选同步。
+  // 顶栏 ThemeToggle 等外部改动 → 本页单选同步；accent 当前仅本页可改，监听广播保持单一来源。
   useEffect(() => {
-    const sync = () => setMode(loadThemeMode());
+    const sync = () => {
+      setMode(loadThemeMode());
+      setAccentState(loadAccent());
+    };
     window.addEventListener(THEME_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
+    window.addEventListener(ACCENT_CHANGE_EVENT, sync);
+    return () => {
+      window.removeEventListener(THEME_CHANGE_EVENT, sync);
+      window.removeEventListener(ACCENT_CHANGE_EVENT, sync);
+    };
   }, []);
 
   return (
@@ -46,6 +69,37 @@ export default function AppearanceSettings() {
                 {p.label}
               </RadioLine>
               <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{p.hint}</p>
+            </div>
+          ))}
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        label="Accent"
+        hint="主色系作用于链接、焦点框与选中高亮；图表系列色保持各主题固定色板。"
+      >
+        <div role="radiogroup" aria-label="主色系" data-testid="appearance-accent-group">
+          {ACCENTS.map((a) => (
+            <div key={a.value} className="mb-3">
+              <RadioLine
+                name="tc-accent-key"
+                value={a.value}
+                current={accent}
+                onChange={(v) => {
+                  const k = v as AccentKey;
+                  setAccent(k);
+                  setAccentState(k);
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-3 w-3 rounded-full"
+                    style={{ backgroundColor: a.swatch }}
+                  />
+                  {a.label}
+                </span>
+              </RadioLine>
+              <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{a.hint}</p>
             </div>
           ))}
         </div>

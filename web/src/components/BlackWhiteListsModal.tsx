@@ -77,7 +77,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
     <Modal title="Black and White Lists" onClose={onClose} width={500}>
       {campaigns.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {campaigns.error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-[var(--tc-neg)]">
           Load failed: {(campaigns.error as Error).message}
         </p>
       )}
@@ -125,7 +125,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
             </p>
           )}
           {error && (
-            <p role="alert" className="text-sm text-red-700">
+            <p role="alert" className="text-sm text-[var(--tc-neg)]">
               {error}
             </p>
           )}

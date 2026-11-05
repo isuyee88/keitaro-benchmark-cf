@@ -46,7 +46,7 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
     <Modal title="Status" onClose={onClose}>
       {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {q.error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-[var(--tc-neg)]">
           Load failed: {(q.error as Error).message}
         </p>
       )}

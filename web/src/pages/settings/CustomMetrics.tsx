@@ -125,7 +125,7 @@ export default function CustomMetrics({
                 onChange={(e) => setDraft({ ...draft, formula: e.target.value })}
               />
               {draftError ? (
-                <span className="mt-1 block text-xs text-red-600" role="alert">
+                <span className="mt-1 block text-xs text-[var(--tc-neg)]" role="alert">
                   {draftError}
                 </span>
               ) : (

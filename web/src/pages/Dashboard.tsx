@@ -182,13 +182,13 @@ export default function Dashboard() {
       <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} />
 
       {summaryQuery.error && (
-        <p className="mt-2 text-xs text-amber-700">Summary failed: {(summaryQuery.error as Error).message}</p>
+        <p className="mt-2 text-xs text-[var(--tc-warning-text)]">Summary failed: {(summaryQuery.error as Error).message}</p>
       )}
 
       <div className="mt-[40px]">
         <DashboardChart points={points} bucket={bucket} />
         {seriesQuery.error && (
-          <p className="mt-1 text-xs text-red-600">Chart failed: {(seriesQuery.error as Error).message}</p>
+          <p className="mt-1 text-xs text-[var(--tc-neg)]">Chart failed: {(seriesQuery.error as Error).message}</p>
         )}
       </div>
 

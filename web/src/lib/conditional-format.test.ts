@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { toneOf, trendGlyph } from "./conditional-format";
+import { ACCENT_VALUES } from "./theme";
 
 // #54 验收：红/绿 token 在白底与行 hover 底上均须 ≥4.5:1（WCAG AA 文本）。
 // #57 增补暗色档。色值与 styles.css 的 :root / [data-theme=dark] 的 --tc-pos/--tc-neg/--tc-hover 保持同步。
+// #59 增补：danger 面板 bg、warning 文本/底、健康徽章实底点（图形 ≥3:1）、accent 三主色系全档。
 
 const WHITE = "#ffffff";
 const HOVER = "#fff1ce"; // 明色 --tc-hover
@@ -19,6 +21,12 @@ const HC_SURFACE = "#0d0d0f"; // dark-hc --tc-surface（#58）
 const HC_HOVER = "#453a26"; // dark-hc --tc-hover（#58）
 const POS_HC = "#86efac"; // dark-hc --tc-pos
 const NEG_HC = "#fca5a5"; // dark-hc --tc-neg
+// #59：与 styles.css 三档 token 块保持同步。
+const DANGER_BG = { light: "#fef2f2", dark: "#2a1518", hc: "#2e1619" };
+const WARNING_BG = { light: "#fff7e6", dark: "#39301c", hc: "#2e2718" };
+const WARNING_TEXT = { light: "#8a6d3b", dark: "#d9a441", hc: "#f0b952" };
+const DANGER = { light: "#e53935", dark: "#ef5350", hc: "#ff6b62" };
+const SUCCESS_STRONG = { light: "#2e7d32", dark: "#6fca76", hc: "#8ce99a" };
 
 function srgbChannel(v: number): number {
   const c = v / 255;
@@ -116,5 +124,90 @@ describe("对比度断言（高对比深色档 dark-hc，#58）", () => {
   it("正文 #f2f2f4 / 次要 #c9cdd1 on #0d0d0f ≥4.5:1", () => {
     expect(contrastRatio("#f2f2f4", HC_SURFACE)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#c9cdd1", HC_SURFACE)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("对比度断言（danger 告警面板，#59）", () => {
+  const CASES = [
+    { neg: NEG, bg: DANGER_BG.light },
+    { neg: NEG_DARK, bg: DANGER_BG.dark },
+    { neg: NEG_HC, bg: DANGER_BG.hc },
+  ];
+
+  it("告警文本（--tc-neg）在各档 --tc-danger-bg 面板底 ≥4.5:1", () => {
+    for (const c of CASES) {
+      expect(contrastRatio(c.neg, c.bg)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+  // 面板底 tint 与 surface 的区辨不做断言：tint 面板靠 border + 文本通道承载信息（WCAG 1.4.11
+  // 不适用于着色背景），淡红/深红 tint 对 surface 低对比属设计属性而非缺陷。
+});
+
+describe("对比度断言（warning 文本/底 与 健康徽章实底点，#59）", () => {
+  it("warning-text 在各档 warning-bg ≥4.5:1（banner 内文本）", () => {
+    expect(contrastRatio(WARNING_TEXT.light, WARNING_BG.light)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(WARNING_TEXT.dark, WARNING_BG.dark)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(WARNING_TEXT.hc, WARNING_BG.hc)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("warning-text 作为独立文本在各档 surface ≥4.5:1（Dashboard 行内警告）", () => {
+    expect(contrastRatio(WARNING_TEXT.light, WHITE)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(WARNING_TEXT.light, SOFT_SURFACE)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(WARNING_TEXT.dark, DARK_SURFACE)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(WARNING_TEXT.hc, HC_SURFACE)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("健康徽章三色实底点（图形）在各档 surface ≥3:1", () => {
+    const surfaces = [
+      [WHITE, DANGER.light, SUCCESS_STRONG.light, WARNING_TEXT.light],
+      [DARK_SURFACE, DANGER.dark, SUCCESS_STRONG.dark, WARNING_TEXT.dark],
+      [HC_SURFACE, DANGER.hc, SUCCESS_STRONG.hc, WARNING_TEXT.hc],
+    ] as const;
+    for (const [bg, danger, success, warning] of surfaces) {
+      for (const c of [danger, success, warning]) {
+        expect(contrastRatio(c, bg)).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+});
+
+describe("对比度断言（accent 三主色系 × light/dark，#59）", () => {
+  // 值源 = theme.ts ACCENT_VALUES（styles.css [data-accent] 块的手写值以此为准同步）。
+  // link 作为文本 ≥4.5:1；accent/focus-ring 作为图形（焦点框/选中 tint/inset bar）≥3:1。
+  const SURFACES: Record<"light" | "dark", string> = { light: WHITE, dark: DARK_SURFACE };
+
+  it("每套主色系 link 在对应档 surface ≥4.5:1", () => {
+    for (const key of ["blue", "green", "violet"] as const) {
+      for (const theme of ["light", "dark"] as const) {
+        expect(
+          contrastRatio(ACCENT_VALUES[key][theme].link, SURFACES[theme]),
+          `${key}/${theme} link`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("每套主色系 accent / focus-ring 在对应档 surface ≥3:1（图形门）", () => {
+    for (const key of ["blue", "green", "violet"] as const) {
+      for (const theme of ["light", "dark"] as const) {
+        expect(
+          contrastRatio(ACCENT_VALUES[key][theme].accent, SURFACES[theme]),
+          `${key}/${theme} accent`
+        ).toBeGreaterThanOrEqual(3);
+        expect(
+          contrastRatio(ACCENT_VALUES[key][theme].focusRing, SURFACES[theme]),
+          `${key}/${theme} focusRing`
+        ).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it("dark 组值对 dark-hc surface（继承 dark 组）≥3:1 / link ≥4.5:1", () => {
+    for (const key of ["blue", "green", "violet"] as const) {
+      const v = ACCENT_VALUES[key].dark;
+      expect(contrastRatio(v.accent, HC_SURFACE)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(v.link, HC_SURFACE)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(v.focusRing, HC_SURFACE)).toBeGreaterThanOrEqual(3);
+    }
   });
 });

@@ -140,6 +140,38 @@ test("Settings → Appearance：切档即时生效、刷新持久、顶栏按钮
   await expect(page.getByRole("radio", { name: "浅色", exact: true })).toBeChecked();
 });
 
+test("Settings → Appearance：accent 三主色系切换、默认无属性、刷新持久（#59）", async ({ page }) => {
+  await stubApi(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => localStorage.setItem("admin.token", "test"));
+  await page.goto("/settings/appearance");
+  const html = page.locator("html");
+  await expect(page.getByTestId("appearance-accent-group")).toBeVisible();
+
+  // 默认 blue → data-accent 不写属性（:root 基线）
+  await expect(html).not.toHaveAttribute("data-accent", /.+/);
+
+  // 选「绿」→ data-accent=green 即时生效，链接色随 token 切换
+  await page.getByRole("radio", { name: "绿", exact: true }).check();
+  await expect(html).toHaveAttribute("data-accent", "green");
+  const linkColor = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--tc-link").trim()
+  );
+  expect(linkColor).toBe("#15803d");
+
+  // 刷新持久；再切紫验证可逆
+  await page.reload();
+  await expect(html).toHaveAttribute("data-accent", "green");
+  await page.getByRole("radio", { name: "紫", exact: true }).check();
+  await expect(html).toHaveAttribute("data-accent", "violet");
+
+  // 回默认蓝 → 属性移除 + localStorage 归位
+  await page.getByRole("radio", { name: "蓝（默认）", exact: true }).check();
+  await expect(html).not.toHaveAttribute("data-accent", /.+/);
+  const stored = await page.evaluate(() => localStorage.getItem("tc-accent"));
+  expect(stored).toBe("blue");
+});
+
 test("暗色档 axe 扫描 Dashboard 无 critical", async ({ page }) => {
   await stubApi(page);
   await page.addInitScript(() => localStorage.setItem("tc-theme", "dark"));

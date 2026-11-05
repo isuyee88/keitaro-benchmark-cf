@@ -234,7 +234,7 @@ function LandingZipPanel({ id, html }: { id: string; html: string }) {
         className="text-sm"
       />
       {(clientError || upload.error) && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-[var(--tc-neg)]">
           {clientError || (upload.error as Error).message}
         </p>
       )}
@@ -621,7 +621,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       <section data-testid="campaign-editor">
         <h1 className="sr-only">{config.singular} 编辑器</h1>
         {err && (
-          <p role="alert" className="mb-3 text-sm text-red-700">
+          <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
             {(err as Error).message}
           </p>
         )}
@@ -720,7 +720,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       {tracking.isPending ? "生成中…" : "生成跟踪链接"}
                     </button>
                     {tracking.error && (
-                      <p role="alert" className="text-sm text-red-700">
+                      <p role="alert" className="text-sm text-[var(--tc-neg)]">
                         {(tracking.error as Error).message}
                       </p>
                     )}
@@ -941,7 +941,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   />
                 </label>
                 {createFlow.error && (
-                  <p role="alert" className="text-sm text-red-700">
+                  <p role="alert" className="text-sm text-[var(--tc-neg)]">
                     {(createFlow.error as Error).message}
                   </p>
                 )}
@@ -1027,7 +1027,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             >
               <div className="max-h-[55vh] overflow-y-auto px-6 py-5">
                 {err && (
-                  <p role="alert" className="mb-4 text-sm text-red-700">
+                  <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
                     {(err as Error).message}
                   </p>
                 )}

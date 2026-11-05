@@ -71,12 +71,12 @@ export default function GeoProfiles() {
       </header>
 
       {q.error && (
-        <p role="alert" className="mb-3 text-sm text-red-700">
+        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
           Load failed: {(q.error as Error).message}
         </p>
       )}
       {error && (
-        <p role="alert" className="mb-3 text-sm text-red-700">
+        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
           {error}
         </p>
       )}
