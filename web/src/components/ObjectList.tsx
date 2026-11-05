@@ -1,9 +1,9 @@
 // ObjectList.tsx —— M6.3 对象线统一列表模板。
 // 对齐参考：两行工具条（Create/Groups/Search/help + 过滤/刷新/齿轮）、
 // 复选框 + ID + Name 表格、底部 prev/next/页大小/区间 + Export 分裂按钮。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import ColumnPicker from "./ColumnPicker";
 import DragHandle from "./DragHandle";
@@ -21,6 +21,7 @@ import {
   RANGES,
   rangeHours,
   sinceFromHours,
+  type Dim,
   type ReportRow,
 } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
@@ -31,6 +32,14 @@ const PAGE_SIZE_OPTIONS = [25, 100, 250];
 const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"];
 const EXPORT_PAGE_SIZE = 200;
 const EXPORT_MAX_ROWS = 5000;
+/** #25：行级报表跳转的维度；networks/domains 无 AE 维度。 */
+const ROW_REPORT_DIM: Partial<Record<EntityName, Dim>> = {
+  campaigns: "campaignId",
+  offers: "offerId",
+  landings: "landingId",
+  sources: "sourceId",
+  flows: "flowId",
+};
 
 function storageKey(name: EntityName) {
   return `${COLUMN_STORAGE_PREFIX}${name}.v1`;
@@ -56,6 +65,36 @@ function saveVisible(name: EntityName, cols: string[]) {
   } catch {
     /* 隐私模式/配额满：不阻断表格 */
   }
+}
+
+/** #25：URL 状态（刷新可复现）。非法值一律回退默认，不抛错。 */
+interface ListUrlState {
+  q: string;
+  stateFilter: string;
+  page: number;
+  size: number;
+  sort: string;
+  order: "asc" | "desc";
+}
+
+function parseUrlState(
+  sp: URLSearchParams,
+  sortable: Set<string>,
+  stateOptions: string[],
+  defaultSize: number
+): ListUrlState {
+  const rawSize = Number(sp.get("size"));
+  const rawPage = Number(sp.get("page"));
+  const sort = sp.get("sort") ?? "created_at";
+  const state = sp.get("state") ?? "";
+  return {
+    q: (sp.get("q") ?? "").slice(0, 100),
+    stateFilter: stateOptions.includes(state) ? state : "",
+    page: Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0,
+    size: PAGE_SIZE_OPTIONS.includes(rawSize) ? rawSize : defaultSize,
+    sort: sortable.has(sort) ? sort : "created_at",
+    order: (sp.get("order") ?? "").toLowerCase() === "asc" ? "asc" : "desc",
+  };
 }
 
 function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined): string {
@@ -88,25 +127,50 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
   const qc = useQueryClient();
-
-  const [search, setSearch] = useState("");
-  const [stateFilter, setStateFilter] = useState("");
-  const [range, setRange] = useState("24h");
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(ui.range ? 250 : 25);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [visible, setVisible] = useState<string[]>(() => loadVisible(name));
-  const [sort, setSort] = useState("created_at");
-  const [order, setOrder] = useState<"asc" | "desc">("desc");
+  const [params, setParams] = useSearchParams();
   const sortableKeys = useMemo(
     () => new Set([...AUDIT_SORT_COLUMNS, ...config.fields.map((f) => f.key)]),
     [config]
   );
+  const stateOptions = useMemo(() => ui.filters.find((f) => f.key === "state")?.options ?? [], [ui]);
+  // 只在挂载时读 URL：后续输入由本地 state 驱动，避免受控输入被路由回写打断。
+  const initial = useRef<ListUrlState | null>(null);
+  if (initial.current === null) {
+    initial.current = parseUrlState(params, sortableKeys, stateOptions, ui.range ? 250 : 25);
+  }
+  const init = initial.current;
+
+  const [search, setSearch] = useState(init.q);
+  const [stateFilter, setStateFilter] = useState(init.stateFilter);
+  const [range, setRange] = useState("24h");
+  const [page, setPage] = useState(init.page);
+  const [pageSize, setPageSize] = useState(init.size);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [visible, setVisible] = useState<string[]>(() => loadVisible(name));
+  const [sort, setSort] = useState(init.sort);
+  const [order, setOrder] = useState<"asc" | "desc">(init.order);
+  const mounted = useRef(false);
 
   useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
     setPage(0);
     setSelected([]);
   }, [search, stateFilter, pageSize, sort, order, name]);
+
+  // 筛选/分页/排序写回 URL（replace，不污染 history）；与当前 URL 相同则跳过，避免循环。
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (search.trim()) next.set("q", search.trim());
+    if (stateFilter) next.set("state", stateFilter);
+    if (page > 0) next.set("page", String(page));
+    if (pageSize !== (ui.range ? 250 : 25)) next.set("size", String(pageSize));
+    if (sort !== "created_at") next.set("sort", sort);
+    if (order !== "desc") next.set("order", order);
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }, [search, stateFilter, page, pageSize, sort, order, params, setParams, ui.range]);
 
   const q = useQuery({
     queryKey: ["entities", name, page, pageSize, search.trim(), stateFilter, sort, order],
@@ -244,6 +308,19 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
   };
 
+  /** #25：行级 Export——列与当前可见列一致，只含该行。 */
+  const exportRow = (row: EntityRow) => {
+    const head = visibleColumns.map((c) => csvCell(c.label)).join(",");
+    const body = visibleColumns.map((c) => csvCell(cellText(c, row))).join(",");
+    downloadCsvAndRecord(`${name}-${row.id}.csv`, [head, body].join("\r\n"));
+  };
+
+  /** #25：行级报表入口——复用 Create report 的分组查询（口径与全局报表一致）。 */
+  const reportHref = (row: EntityRow): string | null => {
+    const dim = ROW_REPORT_DIM[name];
+    return dim ? `/reports/create?dim=${dim}&value=${encodeURIComponent(row.id)}` : null;
+  };
+
   const toggleSelected = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
@@ -357,8 +434,10 @@ export default function ObjectList({ name }: { name: EntityName }) {
         </p>
       )}
 
+      {/* relative：把表内绝对定位元素（如 sr-only）约束在滚动容器内，
+          否则其静态位置会把 documentElement.scrollWidth 撑出视口（#25 视觉基线回归）。 */}
       {!q.error && (
-        <div className="mt-3 overflow-x-auto border-y border-[#E0E0E0]">
+        <div className="relative mt-3 overflow-x-auto border-y border-[#E0E0E0]">
           <table className="tc-table" data-testid="entity-table">
             <thead>
               <tr>
@@ -401,6 +480,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
                     </th>
                   );
                 })}
+                <th className="w-[68px]">
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -425,12 +507,46 @@ export default function ObjectList({ name }: { name: EntityName }) {
                       )}
                     </td>
                   ))}
+                  <td>
+                    {/* #25：行级报表 / 行级 Export；无 AE 维度的对象报表入口禁用并说明原因。 */}
+                    <span className="inline-flex items-center gap-1">
+                      {reportHref(row) ? (
+                        <Link
+                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[#F5F5F5]"
+                          to={reportHref(row)!}
+                          aria-label={`报表 ${row.id}`}
+                          data-testid={`row-report-${row.id}`}
+                        >
+                          <Icon name="reports" width={15} height={15} className="text-[#6D7174]" />
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[#BDBDBD]"
+                          aria-label={`报表 ${row.id}`}
+                          title="该对象没有报表维度"
+                          disabled
+                        >
+                          <Icon name="reports" width={15} height={15} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[#F5F5F5]"
+                        aria-label={`导出 ${row.id}`}
+                        data-testid={`row-export-${row.id}`}
+                        onClick={() => exportRow(row)}
+                      >
+                        <Icon name="download" width={15} height={15} className="text-[#6D7174]" />
+                      </button>
+                    </span>
+                  </td>
                 </tr>
               ))}
               {!q.isLoading && rows.length === 0 && (
                 <tr>
                   <td
-                    colSpan={visibleColumns.length + 1}
+                    colSpan={visibleColumns.length + 2}
                     className="py-8 text-center text-sm text-[#9E9E9E]"
                     data-testid="entity-empty"
                   >

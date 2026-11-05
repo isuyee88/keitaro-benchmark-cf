@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import ColumnPicker from "../components/ColumnPicker";
@@ -74,12 +74,24 @@ function toCsv(
 
 export default function CreateReport() {
   useDisplayCurrency();
-  const [groups, setGroups] = useState<Array<Dim | "">>(["", "", "", "", ""]);
-  const [filters, setFilters] = useState<ReportFilters>({});
-  const [range, setRange] = useState("");
+  const [params] = useSearchParams();
+  // #25：对象列表行级报表入口 `/reports/create?dim=<dim>&value=<id>`。
+  // 只接受 AE 维度白名单；非法 dim 忽略并回落到空白报表。
+  const prefill = useMemo(() => {
+    const dim = params.get("dim") as Dim | null;
+    const value = (params.get("value") ?? "").trim().slice(0, 128);
+    return dim && DIMS.includes(dim) && value ? { dim, value } : null;
+  }, [params]);
+  const [groups, setGroups] = useState<Array<Dim | "">>(() =>
+    prefill ? [prefill.dim, "", "", "", ""] : ["", "", "", "", ""]
+  );
+  const [filters, setFilters] = useState<ReportFilters>(() => (prefill ? { [prefill.dim]: prefill.value } : {}));
+  const [range, setRange] = useState(prefill ? "24h" : "");
   const [openChip, setOpenChip] = useState<Dim | null>(null);
   const [chipDraft, setChipDraft] = useState("");
-  const [applied, setApplied] = useState<Applied | null>(null);
+  const [applied, setApplied] = useState<Applied | null>(() =>
+    prefill ? { dims: [prefill.dim], range: "24h", filters: { [prefill.dim]: prefill.value } } : null
+  );
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState<MetricKey[]>(DEFAULT_VISIBLE);

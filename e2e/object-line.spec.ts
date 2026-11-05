@@ -86,6 +86,38 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     });
   });
 
+  await page.route("**/api/admin/exports**", (route) =>
+    route.request().method() === "POST"
+      ? json(route, 200, {
+          ok: true,
+          row: { id: "exp-1", file_name: "export.csv", format: "csv", size_bytes: 1, created_at: "" },
+        })
+      : json(route, 200, { ok: true, limit: 100, rows: [] })
+  );
+
+  await page.route("**/api/report/group**", (route) => {
+    // #25：行级报表跳到 Create report，走同一分组查询端点。
+    const dims = (new URL(route.request().url()).searchParams.get("dims") ?? "").split(",").filter(Boolean);
+    return json(route, 200, {
+      ok: true,
+      dims,
+      rows: [
+        {
+          values: ["c1"],
+          clicks: 1234,
+          uniques: 1000,
+          conversions: 5,
+          cost: 12.5,
+          revenue: 50,
+          profit: 37.5,
+          cr: 0.00405,
+          epc: 0.0405,
+          roi: 3,
+        },
+      ],
+    });
+  });
+
   await page.route("**/api/report/over**", (route) => {
     const dim = new URL(route.request().url()).searchParams.get("dim");
     const metric = (id: string) => ({
@@ -127,7 +159,7 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
   await page.goto("/campaigns");
 
   const table = page.getByTestId("entity-table");
-  await expect(table.locator("thead th")).toHaveCount(13); // 复选框 + 12 列
+  await expect(table.locator("thead th")).toHaveCount(14); // 复选框 + 12 列 + 行操作
   await expect(table.locator("thead")).toContainText("ROI (confirmed)");
   await expect(table.locator("tbody tr")).toHaveCount(25);
   await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
@@ -204,7 +236,7 @@ test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async
   });
   await page.goto("/offers");
 
-  await expect(page.getByTestId("entity-table").locator("thead th")).toHaveCount(11); // 复选框 + 10 列
+  await expect(page.getByTestId("entity-table").locator("thead th")).toHaveCount(12); // 复选框 + 10 列 + 行操作
   await page.getByLabel("All states").selectOption("paused");
   await expect(page.getByTestId("entity-table").locator("tbody tr")).toHaveCount(1);
   await expect(page.getByTestId("entity-table")).toContainText("Offer B");
@@ -237,7 +269,7 @@ test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤禁用", as
   await page.goto("/domains");
   await expect(page.getByTestId("object-create")).toHaveText("Add");
   const domains = page.getByTestId("entity-table");
-  await expect(domains.locator("thead th")).toHaveCount(7); // 复选框 + 6 列
+  await expect(domains.locator("thead th")).toHaveCount(8); // 复选框 + 6 列 + 行操作
   await expect(domains.locator("thead")).toContainText("Index page");
   await expect(page.getByRole("link", { name: "demo.example.com" })).toBeVisible();
   await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
@@ -294,3 +326,49 @@ test("Campaign Lists：结构化编辑黑/白名单、前端校验、保存提�
   expect(JSON.parse(String(store.campaigns[0].blacklist))).toEqual([{ type: "country", value: "CN" }]);
   expect(JSON.parse(String(store.campaigns[0].whitelist))).toEqual([{ type: "ua", value: "Googlebot" }]);
 });
+
+test("#25 行级 Export 与行级报表入口", async ({ page }) => {
+  await mockObjects(page, { campaigns: [campaign(1), campaign(2)] });
+  await page.goto("/campaigns");
+
+  const row = page.getByTestId("entity-table").locator("tbody tr").first();
+  await expect(row).toContainText("Campaign 01");
+
+  // 行级 Export：文件名带行 ID，CSV 表头 = 可见列、正文只有该行。
+  const csvPromise = page.waitForEvent("download");
+  await row.getByTestId("row-export-c1").click();
+  const download = await csvPromise;
+  expect(download.suggestedFilename()).toBe("campaigns-c1.csv");
+
+  // 行级报表：跳 Create report，按同一 dim/value 预填并自动查询。
+  await row.getByTestId("row-report-c1").click();
+  await expect(page).toHaveURL(/\/reports\/create\?dim=campaignId&value=c1$/);
+  await expect(page.getByRole("heading", { name: "Report", exact: true })).toBeVisible();
+  await expect(page.getByTestId("report-table")).toContainText("c1");
+});
+
+test("#25 URL 状态刷新复现；非法参数回退默认", async ({ page }) => {
+  await mockObjects(page, { campaigns: Array.from({ length: 30 }, (_, i) => campaign(i + 1)) });
+
+  // 合法 URL：搜索/状态/页码/页大小/排序刷新后保持。
+  await page.goto("/campaigns?q=Campaign&state=active&page=1&size=25&sort=name&order=asc");
+  const list = page.getByTestId("object-list-campaigns");
+  await expect(list.getByLabel("搜索")).toHaveValue("Campaign");
+  await expect(list.getByLabel("All states")).toHaveValue("active");
+  await expect(page.getByTestId("page-range")).toHaveText("26 - 30 of 30");
+  await expect(page.getByTestId("entity-table").locator("th[aria-sort='ascending']")).toContainText("Name");
+  await expect(page.getByTestId("entity-table").locator("tbody tr").first()).toContainText("Campaign 26");
+
+  await page.reload();
+  await expect(list.getByLabel("搜索")).toHaveValue("Campaign");
+  await expect(page.getByTestId("page-range")).toHaveText("26 - 30 of 30");
+
+  // 非法 URL：size/sort/order/page/state 全部回退默认并被规范化掉。
+  await page.goto("/campaigns?size=999&sort=evil&order=sideways&page=-3&state=bogus");
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
+  await expect(list.getByLabel("搜索")).toHaveValue("");
+  await expect(list.getByLabel("All states")).toHaveValue("");
+  await expect(page.getByTestId("entity-table").locator("th[aria-sort]")).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+});
+

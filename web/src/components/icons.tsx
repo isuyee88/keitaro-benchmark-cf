@@ -27,6 +27,7 @@ export type IconName =
   | "refresh"
   | "gear"
   | "columns"
+  | "download"
   | "external";
 
 export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGElement>) {
@@ -184,6 +185,13 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <rect x="3" y="4" width="18" height="16" rx="1.5" />
       <path d="M9 4v16M15 4v16" />
+    </>
+  ),
+  download: (
+    <>
+      <path d="M12 4v11" />
+      <path d="m7 11 5 5 5-5" />
+      <path d="M5 20h14" />
     </>
   ),
   external: (
