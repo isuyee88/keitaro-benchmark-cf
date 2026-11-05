@@ -181,6 +181,7 @@ export const landingSchema = z.object({
 
 export const sourceSchema = z.object({
   name,
+  status,
   type: z.enum(["manual", "api", "cost_pull"]).default("manual"),
   // Parameters 行：[{name,value}] JSON；凭据只存引用，不存明文 secret。
   api_config: jsonRows(),
@@ -294,7 +295,7 @@ export const ENTITIES = {
     schema: landingSchema,
     fields: ["campaign_id", "name", "html", "type", "group_name", "folder"],
   },
-  sources: { table: "sources", schema: sourceSchema, fields: ["name", "type", "api_config", "template", "traffic_loss", "s2s_postback"] },
+  sources: { table: "sources", schema: sourceSchema, fields: ["name", "status", "type", "api_config", "template", "traffic_loss", "s2s_postback"] },
   networks: { table: "networks", schema: networkSchema, fields: ["name", "status", "notes", "template", "offer_parameters", "postback_url"] },
   domains: {
     table: "domains",

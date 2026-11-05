@@ -26,6 +26,7 @@ const MIGRATIONS = [
   "0014_archive.sql",
   "0015_exported_reports.sql",
   "0016_object_editor_fields.sql",
+  "0017_source_status.sql",
 ];
 
 interface SqliteStatement {

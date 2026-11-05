@@ -199,6 +199,13 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Name", type: "text", required: true },
       {
+        key: "status",
+        label: "Status",
+        type: "select",
+        options: STATUS_OPTIONS,
+        defaultValue: "active",
+      },
+      {
         key: "type",
         label: "Type",
         type: "select",

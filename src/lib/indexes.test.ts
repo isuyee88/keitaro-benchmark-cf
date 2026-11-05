@@ -65,14 +65,17 @@ describe("7 对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.14.0（0016 对象编辑器字段）", () => {
+  it("迁移链最终 schema_version == 1.15.0（0017 sources.status）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.14.0");
+    expect(row.value).toBe("1.15.0");
     expect(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='exported_reports'").get()).toBeTruthy();
     for (const name of ENTITY_NAMES) {
       const cols = db.raw.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>;
       expect(cols.map((c) => c.name)).toContain("archived_at");
     }
+    // 0017：sources 补 status 列（对齐 networks）
+    const srcCols = db.raw.prepare("PRAGMA table_info(sources)").all() as Array<{ name: string }>;
+    expect(srcCols.map((c) => c.name)).toContain("status");
   });
 
   it("conversions 具备 currency/cost/is_unique/conversion_type 列", () => {
