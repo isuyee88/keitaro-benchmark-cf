@@ -62,7 +62,12 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
       return json(route, 201, { ok: true, row });
     }
     // #24：桩按服务端语义处理 limit/offset/q/state/sort/order，返回过滤后总数。
-    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 100)));
+    // 对齐 src/routes/admin.ts 契约：limit 1..250，越界 400（防止前端默认页大小再度越界）。
+    const rawLimit = Number(url.searchParams.get("limit") ?? 100);
+    if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 250) {
+      return json(route, 400, { ok: false, status: 400, error: "bad ?limit=" });
+    }
+    const limit = rawLimit;
     const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
     const text = (url.searchParams.get("q") ?? "").trim().toLowerCase();
     const state = url.searchParams.get("state") ?? "";
