@@ -15,6 +15,7 @@ import ColumnPicker from "./ColumnPicker";
 import DragHandle from "./DragHandle";
 import { Icon } from "./icons";
 import Pagination from "./Pagination";
+import ToneValue from "./ToneValue";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
 import { entityConfig, bulkAssignGroup, listEntities, listEntitiesPage, type EntityName, type EntityRow } from "../lib/entities";
@@ -154,6 +155,23 @@ function parseUrlState(
     order: (sp.get("order") ?? "").toLowerCase() === "asc" ? "asc" : "desc",
     range: RANGES.some((r) => r.key === range) ? range : "24h",
   };
+}
+
+// #54 B3：revenue/profit/roi 为"越大越好"指标，条件染色（红绿+▲▼）；Cost 等保持中性。
+const TONE_METRICS = new Set<MetricKey>(["revenue", "profit", "roi"]);
+
+function metricValue(metric: MetricKey, stats: ReportRow | undefined): number | null {
+  if (!stats) return null;
+  switch (metric) {
+    case "revenue":
+      return stats.revenue;
+    case "profit":
+      return stats.profit;
+    case "roi":
+      return stats.roi;
+    default:
+      return null;
+  }
 }
 
 function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined): string {
@@ -992,6 +1010,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         <Link className="tc-link" to={`${config.path}/${row.id}`}>
                           {cellText(c, row)}
                         </Link>
+                      ) : c.metric && TONE_METRICS.has(c.metric) ? (
+                        <ToneValue
+                          value={metricValue(c.metric, stats.get(String(row.id)))}
+                          text={metricText(c.metric, stats.get(String(row.id)))}
+                        />
                       ) : (
                         cellText(c, row)
                       )}

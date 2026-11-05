@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import ColumnPicker from "../components/ColumnPicker";
 import Pagination from "../components/Pagination";
 import ReportGrid from "../components/ReportGrid";
+import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
@@ -34,19 +35,37 @@ import { useDisplayCurrency } from "../lib/display-currency";
 interface MetricColumn {
   key: string;
   label: string;
-  render: (r: GroupedRow) => string;
+  /** CSV 导出用纯文本（display 走 render，可含条件格式标记）。 */
+  text: (r: GroupedRow) => string;
+  render: (r: GroupedRow) => ReactNode;
 }
 
+// #54 B3：revenue/profit/roi 条件染色（红绿+▲▼ 双通道）；Cost/CR/EPC 保持中性。
 const BASE_METRICS: MetricColumn[] = [
-  { key: "clicks", label: "Clicks", render: (r) => fmtInt(r.clicks) },
-  { key: "uniques", label: "UC (campaign)", render: (r) => fmtInt(r.uniques) },
-  { key: "conversions", label: "Conv.", render: (r) => fmtInt(r.conversions) },
-  { key: "cost", label: "Cost", render: (r) => fmtMoney(r.cost) },
-  { key: "revenue", label: "Revenue (confirmed)", render: (r) => fmtMoney(r.revenue) },
-  { key: "profit", label: "Profit/Loss (confirmed)", render: (r) => fmtMoney(r.profit) },
-  { key: "roi", label: "ROI (confirmed)", render: (r) => fmtPct(r.roi) },
-  { key: "cr", label: "CR", render: (r) => fmtPct(r.cr) },
-  { key: "epc", label: "EPC (all)", render: (r) => fmtMoney(r.epc) },
+  { key: "clicks", label: "Clicks", text: (r) => fmtInt(r.clicks), render: (r) => fmtInt(r.clicks) },
+  { key: "uniques", label: "UC (campaign)", text: (r) => fmtInt(r.uniques), render: (r) => fmtInt(r.uniques) },
+  { key: "conversions", label: "Conv.", text: (r) => fmtInt(r.conversions), render: (r) => fmtInt(r.conversions) },
+  { key: "cost", label: "Cost", text: (r) => fmtMoney(r.cost), render: (r) => fmtMoney(r.cost) },
+  {
+    key: "revenue",
+    label: "Revenue (confirmed)",
+    text: (r) => fmtMoney(r.revenue),
+    render: (r) => <ToneValue value={r.revenue} text={fmtMoney(r.revenue)} />,
+  },
+  {
+    key: "profit",
+    label: "Profit/Loss (confirmed)",
+    text: (r) => fmtMoney(r.profit),
+    render: (r) => <ToneValue value={r.profit} text={fmtMoney(r.profit)} />,
+  },
+  {
+    key: "roi",
+    label: "ROI (confirmed)",
+    text: (r) => fmtPct(r.roi),
+    render: (r) => <ToneValue value={r.roi} text={fmtPct(r.roi)} />,
+  },
+  { key: "cr", label: "CR", text: (r) => fmtPct(r.cr), render: (r) => fmtPct(r.cr) },
+  { key: "epc", label: "EPC (all)", text: (r) => fmtMoney(r.epc), render: (r) => fmtMoney(r.epc) },
 ];
 
 /**
@@ -55,19 +74,22 @@ const BASE_METRICS: MetricColumn[] = [
  * 基础指标在行里都齐全，客户端算不引入额外请求。
  */
 function customColumn(metric: CompiledMetric): MetricColumn {
+  const text = (r: GroupedRow): string => {
+    const value = metricValue(metric, r);
+    // 非法公式或求值失败：保留列但显示占位符，不让整张报表失败。
+    if (value === null) return "—";
+    // money 走 fmtMoney 以带上与内置列一致的币种符号；其余走共享格式化（小数点/百分比）。
+    return metric.format === "money"
+      ? fmtMoney(value, metric.decimals)
+      : formatMetricValue(value, metric.format, metric.decimals);
+  };
   return {
     key: `custom:${metric.id}`,
     // 非法公式在列选择器里就带警示后缀，表格里该列显示 "—"。
     label: metric.error ? `${metric.name} (invalid formula)` : metric.name,
-    render: (r) => {
-      const value = metricValue(metric, r);
-      // 非法公式或求值失败：保留列但显示占位符，不让整张报表失败。
-      if (value === null) return "—";
-      // money 走 fmtMoney 以带上与内置列一致的币种符号；其余走共享格式化（小数点/百分比）。
-      return metric.format === "money"
-        ? fmtMoney(value, metric.decimals)
-        : formatMetricValue(value, metric.format, metric.decimals);
-    },
+    text,
+    // #48 前置：自定义指标暂不染色（Highlighting 可配置化后续接入）。
+    render: (r) => text(r),
   };
 }
 
@@ -94,11 +116,11 @@ interface Applied {
 function toCsv(
   rows: GroupedRow[],
   dims: Dim[],
-  metrics: Array<{ label: string; render: (r: GroupedRow) => string }>
+  metrics: Array<Pick<MetricColumn, "label" | "text">>
 ): string {
   const head = [...dims.map((d) => DIM_LABEL[d]), ...metrics.map((m) => m.label)].map(csvCell).join(",");
   const body = rows.map((r) =>
-    [...dims.map((_, i) => r.values[i] ?? ""), ...metrics.map((m) => String(m.render(r)))]
+    [...dims.map((_, i) => r.values[i] ?? ""), ...metrics.map((m) => m.text(r))]
       .map(csvCell)
       .join(",")
   );

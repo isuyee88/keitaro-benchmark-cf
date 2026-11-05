@@ -127,6 +127,7 @@ textarea {
   text-decoration: underline;
 }
 
+/* #54 B4：表头文本加深（#9e9e9e→#333333，对比 2.1:1→10.4:1），字重对齐参考 500。 */
 /* 表格：参考为浅灰表头 + 1px 分隔线，无外圆角卡片。 */
 .tc-table {
   width: 100%;
@@ -138,9 +139,9 @@ textarea {
   padding: 0 12px;
   border-bottom: 1px solid var(--tc-border);
   background: #fafafa;
-  color: #9e9e9e;
+  color: #333333;
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 500;
   text-align: left;
   white-space: nowrap;
 }
@@ -174,7 +175,15 @@ textarea {
   content: " ▼";
 }
 .tc-table tbody tr:hover {
-  background: #fafafa;
+  background: #fff1ce;
+}
+/* #54 B4：行 hover 由 #fafafa（与白底几乎不可辨）改为琥珀底，MaxConv 实证同语义。 */
+/* #54 B3：盈利绿/亏损红 + ▲▼ 符号双通道；色值与 conditional-format.test.ts 对比度断言同步。 */
+.tc-pos {
+  color: #166534;
+}
+.tc-neg {
+  color: #b91c1c;
 }
 
 /* #26：列序拖拽手柄（保持六点手柄原样，仅扩展为可聚焦/可拖拽按钮）。 */
