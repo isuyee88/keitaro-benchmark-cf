@@ -5,11 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <script>
-      // #57：首帧前解析主题（localStorage tc-theme: auto/light/dark；缺省=跟随系统），避免暗色用户白闪。
+      // #58：首帧前解析主题（localStorage tc-theme: auto/light/soft/dark/dark-hc；缺省=跟随系统），
+      // 避免深色用户白闪。soft 归浅色组、dark-hc 归深色组；显式档写档位名（激活对应 token 块）。
       try {
         var m = localStorage.getItem("tc-theme");
-        var dark = m === "dark" || (m !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        var dark =
+          m === "dark" ||
+          m === "dark-hc" ||
+          (m !== "light" && m !== "soft" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = m === "soft" || m === "dark-hc" ? m : dark ? "dark" : "light";
       } catch (e) {
         document.documentElement.dataset.theme = "light";
       }

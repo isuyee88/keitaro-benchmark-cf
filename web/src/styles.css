@@ -1,7 +1,9 @@
 @import "tailwindcss";
 
-/* #57：dark: 变体绑定 data-theme（组件里既有 dark:* 类随主题开关生效，而非跟随系统媒体查询）。 */
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+/* #57/#58：dark: 变体绑定 data-theme（dark 与 dark-hc 两档；组件里既有 dark:* 类随主题开关生效，
+   而非跟随系统媒体查询）。 */
+@custom-variant dark
+  (&:where([data-theme="dark"], [data-theme="dark-hc"], [data-theme="dark"] *, [data-theme="dark-hc"] *));
 
 :root {
   /* M6.0 实测为浅色后台；不启用暗色，避免与参考基线出现双重样式。 */
@@ -82,6 +84,63 @@
   --color-red-200: #55282c;
   --color-red-700: #f87171;
   --color-amber-700: #d9a441;
+}
+
+/* ── #58 柔和浅色档（soft）：底/面/边整体降一档对比，视觉更柔和；正文与状态色沿用浅色数值 ——
+   muted 必须保持 #6d7174（#7a7e83 系在 #f7f7f9 上仅 3.97:1 不达标）；hover 琥珀降饱和。
+   未列出的 token（topbar 三色/text-muted/faint/invert/pos/neg/danger/accent/…）继承 :root。 */
+[data-theme="soft"] {
+  color-scheme: light;
+  --tc-bg: #ececef;
+  --tc-surface: #f7f7f9;
+  --tc-surface-muted: #f0f0f3;
+  --tc-surface-muted2: #f2f2f5;
+  --tc-active: #e4e4e9;
+  --tc-text: #2a2a2e;
+  --tc-text-strong: #3a3a40;
+  --tc-border: #d8d8de;
+  --tc-border-strong: #b6b6bd;
+  --tc-border-divider: #c9c9d0;
+  --tc-divider: #e3e3e8;
+  --tc-divider-soft: #ececf0;
+  --tc-hover: #f3e8cd;
+}
+
+/* ── #58 高对比深色档（dark-hc）：纯黑底 + 提亮文本/边框/状态色；dark: 变体已纳入本档 ——
+   pos #86efac / neg #fca5a5 在 surface 与 hover 底上均 ≥4.5:1（断言见 conditional-format.test.ts）。 */
+[data-theme="dark-hc"] {
+  color-scheme: dark;
+  --tc-bg: #000000;
+  --tc-surface: #0d0d0f;
+  --tc-surface-muted: #141416;
+  --tc-surface-muted2: #18181b;
+  --tc-active: #26262a;
+  --tc-text: #f2f2f4;
+  --tc-text-strong: #ffffff;
+  --tc-muted: #c9cdd1;
+  --tc-text-muted: #a8acb1;
+  --tc-text-faint: #7e8287;
+  --tc-border: #3f3f45;
+  --tc-border-strong: #7a7a82;
+  --tc-border-divider: #56565e;
+  --tc-divider: #2a2a2e;
+  --tc-divider-soft: #232327;
+  --tc-hover: #453a26;
+  --tc-pos: #86efac;
+  --tc-neg: #fca5a5;
+  --tc-danger: #ff6b62;
+  --tc-danger-accent: #ff7d95;
+  --tc-success-strong: #8ce99a;
+  --tc-warning-text: #f0b952;
+  --tc-warning-bg: #2e2718;
+  --tc-accent: #4cc3ea;
+  --tc-link: #8ac2ff;
+
+  /* 同暗色档：无 dark: 配对的高冲突调色板类再提亮一档。 */
+  --color-red-50: #2e1619;
+  --color-red-200: #5c2b30;
+  --color-red-700: #ffa198;
+  --color-amber-700: #eab552;
 }
 
 html,

@@ -13,6 +13,12 @@ const DARK_SURFACE = "#232326"; // 暗色 --tc-surface
 const DARK_HOVER = "#3e3527"; // 暗色 --tc-hover（琥珀深档）
 const POS_DARK = "#4ade80"; // 暗色 --tc-pos
 const NEG_DARK = "#fb8a8a"; // 暗色 --tc-neg
+const SOFT_SURFACE = "#f7f7f9"; // soft --tc-surface（#58）
+const SOFT_HOVER = "#f3e8cd"; // soft --tc-hover（#58）
+const HC_SURFACE = "#0d0d0f"; // dark-hc --tc-surface（#58）
+const HC_HOVER = "#453a26"; // dark-hc --tc-hover（#58）
+const POS_HC = "#86efac"; // dark-hc --tc-pos
+const NEG_HC = "#fca5a5"; // dark-hc --tc-neg
 
 function srgbChannel(v: number): number {
   const c = v / 255;
@@ -82,5 +88,33 @@ describe("对比度断言（暗色主题，#57）", () => {
   it("暗色正文 #e6e6e9 / 次要 #a3a7ab on #232326 ≥4.5:1", () => {
     expect(contrastRatio("#e6e6e9", "#232326")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#a3a7ab", "#232326")).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("对比度断言（柔和浅色档 soft，#58）", () => {
+  it("pos/neg 文本在 soft surface 与 hover 底均 ≥4.5:1", () => {
+    for (const bg of [SOFT_SURFACE, SOFT_HOVER]) {
+      expect(contrastRatio(POS, bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(NEG, bg)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("正文 #2a2a2e / 次要 #6d7174 on #f7f7f9 ≥4.5:1（muted 禁用 #7a7e83，仅 3.97:1）", () => {
+    expect(contrastRatio("#2a2a2e", SOFT_SURFACE)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#6d7174", SOFT_SURFACE)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("对比度断言（高对比深色档 dark-hc，#58）", () => {
+  it("pos/neg 文本在 hc surface 与 hover 底均 ≥4.5:1", () => {
+    for (const bg of [HC_SURFACE, HC_HOVER]) {
+      expect(contrastRatio(POS_HC, bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(NEG_HC, bg)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("正文 #f2f2f4 / 次要 #c9cdd1 on #0d0d0f ≥4.5:1", () => {
+    expect(contrastRatio("#f2f2f4", HC_SURFACE)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#c9cdd1", HC_SURFACE)).toBeGreaterThanOrEqual(4.5);
   });
 });

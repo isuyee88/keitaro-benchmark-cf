@@ -98,6 +98,48 @@ test("顶栏切换：图标语义=当前主题，点击翻转并刷新持久", a
   await expect(html).toHaveAttribute("data-theme", "dark");
 });
 
+test("预设档位：soft / dark-hc 直接写入 data-theme 并持久（#58）", async ({ page }) => {
+  await stubApi(page);
+  // init 脚本每次导航都会重跑，须幂等（仅空时写入），否则 reload 会覆盖 evaluate 写入的 dark-hc。
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("tc-theme")) localStorage.setItem("tc-theme", "soft");
+  });
+  await page.goto("/login");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "soft");
+
+  // 换档后刷新仍生效（dark-hc 归深色组但 data-theme 写档位名）
+  await page.evaluate(() => localStorage.setItem("tc-theme", "dark-hc"));
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark-hc");
+});
+
+test("Settings → Appearance：切档即时生效、刷新持久、顶栏按钮双向同步（#58）", async ({ page }) => {
+  await stubApi(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => localStorage.setItem("admin.token", "test"));
+  await page.goto("/settings/appearance");
+  const html = page.locator("html");
+  await expect(page.getByTestId("settings-appearance")).toBeVisible();
+
+  // 默认 auto（系统 light）→ data-theme=light
+  await expect(html).toHaveAttribute("data-theme", "light");
+
+  // 选「深色」→ 即时生效 + 顶栏 aria 同步（当前深色，深色）
+  const darkRadio = page.getByRole("radio", { name: "深色", exact: true });
+  await darkRadio.check();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByTestId("theme-toggle")).toHaveAttribute("aria-label", /当前深色.*深色/);
+
+  // 刷新持久
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+
+  // 顶栏点击 → 设置页单选同步回「浅色」
+  await page.getByTestId("theme-toggle").click();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(page.getByRole("radio", { name: "浅色", exact: true })).toBeChecked();
+});
+
 test("暗色档 axe 扫描 Dashboard 无 critical", async ({ page }) => {
   await stubApi(page);
   await page.addInitScript(() => localStorage.setItem("tc-theme", "dark"));

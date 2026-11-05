@@ -9,7 +9,8 @@ import {
   applyTheme,
   loadThemeMode,
   resolvedTheme,
-  saveThemeMode,
+  setThemeMode,
+  THEME_CHANGE_EVENT,
   watchSystemDark,
   type ResolvedTheme,
   type ThemeMode,
@@ -72,6 +73,7 @@ const NAV: TopLevel[] = [
       { label: "System", to: "/settings/system" },
       { label: "Privacy", to: "/settings/privacy" },
       { label: "Branding", to: "/settings/branding" },
+      { label: "Appearance", to: "/settings/appearance" },
       { label: "Postback URL", action: "postback" },
       { label: "Custom metrics", to: "/settings/custom-metrics" },
       { label: "Conversion types", to: "/settings/conversion-types" },
@@ -183,15 +185,23 @@ function HealthBadge() {
   );
 }
 
-// #57：主题切换——图标语义=当前主题（太阳=浅色、月亮=深色）；点击在浅/深间切换并持久化；
+// #57/#58：主题切换——图标语义=当前解析主题（太阳=浅色组、月亮=深色组）；点击在浅/深间切换并持久化；
 // 首次未选择时为 auto（跟随系统，含实时联动），一旦手动点击即固定。
+// #58：设置页 Appearance 选档经 tc-theme-change 事件同步到本按钮（mode 状态随外部改动刷新）。
+const MODE_LABELS: Record<ThemeMode, string> = {
+  auto: "跟随系统",
+  light: "浅色",
+  soft: "柔和浅色",
+  dark: "深色",
+  "dark-hc": "高对比深色",
+};
+
 function ThemeToggle() {
   const [mode, setMode] = useState<ThemeMode>(loadThemeMode);
   const [resolved, setResolved] = useState<ResolvedTheme>(() => resolvedTheme(mode));
 
   useEffect(() => {
-    setResolved(applyTheme(mode));
-    saveThemeMode(mode);
+    setResolved(setThemeMode(mode));
   }, [mode]);
 
   useEffect(() => {
@@ -199,7 +209,17 @@ function ThemeToggle() {
     return watchSystemDark(() => setResolved(applyTheme("auto")));
   }, [mode]);
 
-  const modeLabel = mode === "auto" ? "跟随系统" : mode === "light" ? "浅色" : "深色";
+  useEffect(() => {
+    const sync = () => {
+      const m = loadThemeMode();
+      setMode(m);
+      setResolved(resolvedTheme(m));
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
+  }, []);
+
+  const modeLabel = MODE_LABELS[mode];
   return (
     <button
       type="button"

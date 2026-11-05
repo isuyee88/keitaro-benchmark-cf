@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/settings";
 import { setDisplayCurrency } from "../../lib/display-currency";
+import AppearanceSettings from "./AppearanceSettings";
 import BotSettings from "./BotSettings";
 import BrandingSettings from "./BrandingSettings";
 import ConversionTypes from "./ConversionTypes";
@@ -21,6 +22,7 @@ const VALID = [
   "system",
   "privacy",
   "branding",
+  "appearance",
   "custom-metrics",
   "conversion-types",
   "geo-dbs",
@@ -105,6 +107,8 @@ export default function SettingsPage() {
       );
     case "branding":
       return <BrandingSettings />;
+    case "appearance":
+      return <AppearanceSettings />;
     case "custom-metrics":
       return (
         <CustomMetrics
