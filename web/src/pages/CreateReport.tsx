@@ -107,6 +107,10 @@ const CHIPS: Array<{ dim?: Dim; label: string; disabled?: boolean }> = [
 /** 参考 Create report 默认可见度量：Clicks / UC / Conv. / ROI（其余由列设置打开）。 */
 const DEFAULT_VISIBLE = ["clicks", "uniques", "conversions", "roi"];
 
+// #36 分页取全量：单页 2000 组、安全上限 2 万组（触顶仍未完则明示截断）。
+const REPORT_PAGE_LIMIT = 2000;
+const REPORT_MAX_ROWS = 20_000;
+
 interface Applied {
   dims: Dim[];
   range: string;
@@ -164,17 +168,30 @@ export default function CreateReport() {
 
   const dims = useMemo(() => groups.filter((g): g is Dim => Boolean(g)), [groups]);
 
+  // #36：分组数可超服务端单页上限——循环取页直到取完（安全上限 20k 组）。
+  // 取完才把 rows.length 当真实总数；触顶仍未取完时界面明示截断，不再静默丢行。
   const query = useQuery({
     queryKey: ["create-report", applied],
-    queryFn: () =>
-      fetchGroupedReport(applied!.dims, sinceFromHours(rangeHours(applied!.range)), {
-        metrics: true,
-        filters: applied!.filters,
-      }),
+    queryFn: async () => {
+      const since = sinceFromHours(rangeHours(applied!.range));
+      let all: GroupedRow[] = [];
+      let hasMore = true;
+      while (hasMore && all.length < REPORT_MAX_ROWS) {
+        const pageData = await fetchGroupedReport(applied!.dims, since, {
+          metrics: true,
+          filters: applied!.filters,
+          limit: REPORT_PAGE_LIMIT,
+          offset: all.length,
+        });
+        all = all.concat(pageData.rows);
+        hasMore = pageData.hasMore;
+      }
+      return { rows: all, truncated: hasMore };
+    },
     enabled: Boolean(applied && applied.dims.length > 0),
   });
 
-  const rows = query.data ?? [];
+  const rows = query.data?.rows ?? [];
   const pageRows = rows.slice(page * pageSize, (page + 1) * pageSize);
   const shown = metrics.filter((m) => visible.includes(m.key));
 
@@ -377,6 +394,14 @@ export default function CreateReport() {
         {query.error && (
           <p className="mb-2 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
             Report failed: {(query.error as Error).message}
+          </p>
+        )}
+        {query.data?.truncated && (
+          <p
+            role="status"
+            className="mb-2 rounded border border-[var(--tc-border-strong)] bg-[var(--tc-active)] p-3 text-sm text-[var(--tc-text-muted)]"
+          >
+            Result exceeds {REPORT_MAX_ROWS} groups; showing the first {REPORT_MAX_ROWS}. Narrow it down with Filters.
           </p>
         )}
         <ReportGrid

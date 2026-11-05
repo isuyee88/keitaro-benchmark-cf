@@ -256,6 +256,86 @@ test("Create report: filter chips travel to the grouped API", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test("#36 Create report: grouped results beyond one page are loop-fetched until complete", async ({ page }) => {
+  const errors = collectErrors(page);
+  const requests: URL[] = [];
+  await mockReport(page);
+  await page.route("**/api/report/group**", (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    // 模拟服务端分页：offset=0 返回第 1 页（2000 组）+ has_more；offset=2000 返回余下 150 组。
+    if (offset === 0) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          dims: ["offerId"],
+          since: "",
+          metrics: true,
+          limit: 2000,
+          offset: 0,
+          has_more: true,
+          rows: Array.from({ length: 2000 }, (_, i) => ({
+            values: [`offer-${String(i).padStart(4, "0")}`],
+            clicks: 2000 - i,
+            uniques: 1000,
+            conversions: 1,
+            cost: 0.1,
+            revenue: 1,
+            payout: 0.2,
+            profit: 0.9,
+            cr: 0.0005,
+            epc: 0.0005,
+            roi: 9,
+          })),
+        }),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        dims: ["offerId"],
+        since: "",
+        metrics: true,
+        limit: 2000,
+        offset: 2000,
+        has_more: false,
+        rows: Array.from({ length: 150 }, (_, i) => ({
+          values: [`offer-${String(2000 + i).padStart(4, "0")}`],
+          clicks: 10,
+          uniques: 5,
+          conversions: 0,
+          cost: 0,
+          revenue: 0,
+          payout: 0,
+          profit: 0,
+          cr: 0,
+          epc: 0,
+          roi: 0,
+        })),
+      }),
+    });
+  });
+
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+
+  // 等 UI 终态（两页取完才渲染 total），再断言请求序列
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 2150");
+  await expect(page.getByRole("cell", { name: "offer-0000", exact: true })).toBeVisible();
+  await expect(requests.length).toBeGreaterThanOrEqual(2);
+  const second = requests[1];
+  expect(second.searchParams.get("offset")).toBe("2000");
+  expect(second.searchParams.get("limit")).toBe("2000");
+
+  expect(errors).toEqual([]);
+});
+
 test("Create report: custom metric columns are evaluated per row (#14)", async ({ page }) => {
   const errors = collectErrors(page);
   await mockReport(page);

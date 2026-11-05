@@ -1,7 +1,14 @@
 // report.test.ts —— M3.3 报表读引擎：SQL 模板 + 维度白名单 + 路由。
 import { describe, it, expect, vi } from "vitest";
 import { app } from "../app";
-import { campaignReportQuery, dimensionReportQuery, timeSeriesReportQuery, mapRows, DIMS } from "../lib/report";
+import {
+  campaignReportQuery,
+  dimensionReportQuery,
+  groupedDimensionQuery,
+  timeSeriesReportQuery,
+  mapRows,
+  DIMS,
+} from "../lib/report";
 const ENV = {
   ANALYTICS_SQL: {},
   AE_STATS_CACHE: {},
@@ -59,6 +66,20 @@ describe("report.ts SQL 模板（加权口径）", () => {
     expect(out[0].clicks).toBe(42);
     expect(out[0].uniques).toBe(7);
   });
+
+  it("#36 groupedDimensionQuery 分页：默认 LIMIT 501 探测、无 OFFSET；显式参数为字面量", () => {
+    const def = groupedDimensionQuery(["offerId"], "2026-11-01T00:00:00Z");
+    expect(def.sql).toContain("LIMIT 501"); // +1 探测 has_more
+    expect(def.sql).not.toContain("OFFSET");
+
+    const paged = groupedDimensionQuery(["country", "offerId"], "2026-11-01T00:00:00Z", undefined, {
+      limit: 2000,
+      offset: 2000,
+    });
+    expect(paged.sql).toContain("LIMIT 2001");
+    expect(paged.sql).toContain("OFFSET 2000");
+    expect(paged.sql).toContain("GROUP BY blob6, blob2"); // 白名单列不受分页影响
+  });
 });
 
 // —— 路由（mock binding）——
@@ -91,6 +112,39 @@ describe("GET /api/report 路由", () => {
     // 查询参数带时间下界与 $campaign
     const call = mockQuery.mock.calls[0][0];
     expect(call.params.campaign).toBe("camp-1");
+  });
+
+  it("#36 /report/group 分页：limit+1 截断 + has_more，非法 limit/offset → 400", async () => {
+    const row = (i: number) => ({ d0: `offer-${i}`, clicks: String(100 - i), uniques: "1", cost: "0" });
+    // AE 返回 limit+1 = 3 行 → has_more=true，rows 截到 2
+    const mockQuery = vi.fn().mockResolvedValue({ data: [row(1), row(2), row(3)] });
+    const env = { ANALYTICS_SQL: { query: mockQuery } };
+    const r = await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2&offset=100", {}, env);
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body.rows).toHaveLength(2);
+    expect(body.has_more).toBe(true);
+    expect(body.limit).toBe(2);
+    expect(body.offset).toBe(100);
+    const sent = mockQuery.mock.calls[0][0].query as string;
+    expect(sent).toContain("LIMIT 3");
+    expect(sent).toContain("OFFSET 100");
+
+    // 恰好不足一页 → has_more=false
+    const q2 = vi.fn().mockResolvedValue({ data: [row(1)] });
+    const r2 = await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2", {}, {
+      ANALYTICS_SQL: { query: q2 },
+    });
+    const b2: any = await r2.json();
+    expect(b2.has_more).toBe(false);
+    expect(b2.rows).toHaveLength(1);
+
+    // 非法分页参数
+    const bad = { ANALYTICS_SQL: { query: vi.fn() } };
+    expect((await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=0", {}, bad)).status).toBe(400);
+    expect((await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2001", {}, bad)).status).toBe(400);
+    expect((await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=-1", {}, bad)).status).toBe(400);
+    expect((await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=abc", {}, bad)).status).toBe(400);
   });
 
   it("campaign 报表走 KV 缓存：同 since 第二次不查 AE，TTL=120", async () => {

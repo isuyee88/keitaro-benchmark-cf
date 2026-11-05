@@ -175,13 +175,21 @@ export interface GroupedRow {
 export type ReportFilters = Partial<Record<Dim, string>>;
 
 /** Create report：多维度分组（最多 5 个维度），返回 values 与 dims 同序。 */
+/** #36 分组分页：单页结果 + has_more（服务端 limit+1 探测）。 */
+export interface GroupedReportPage {
+  rows: GroupedRow[];
+  hasMore: boolean;
+}
+
 export async function fetchGroupedReport(
   dims: Dim[],
   sinceIso: string,
-  opts: ReportQueryOptions & { filters?: ReportFilters } = {}
-): Promise<GroupedRow[]> {
+  opts: ReportQueryOptions & { filters?: ReportFilters; limit?: number; offset?: number } = {}
+): Promise<GroupedReportPage> {
   const qs = new URLSearchParams({ dims: dims.join(","), since_iso: sinceIso });
   if (opts.metrics) qs.set("metrics", "1");
+  if (opts.limit) qs.set("limit", String(opts.limit));
+  if (opts.offset) qs.set("offset", String(opts.offset));
   for (const [dim, value] of Object.entries(opts.filters ?? {})) {
     if (value) qs.set(`filter_${dim}`, value);
   }
@@ -189,8 +197,9 @@ export async function fetchGroupedReport(
     ok: true;
     dims: Dim[];
     rows: Array<Record<string, unknown>>;
+    has_more?: boolean;
   }>(`/api/report/group?${qs.toString()}`);
-  return (data.rows ?? []).map((r) => ({
+  const rows: GroupedRow[] = (data.rows ?? []).map((r) => ({
     values: (r.values as unknown[])?.map((v) => String(v ?? "")) ?? [],
     clicks: num(r.clicks),
     uniques: num(r.uniques),
@@ -203,6 +212,7 @@ export async function fetchGroupedReport(
     epc: num(r.epc),
     roi: num(r.roi),
   }));
+  return { rows, hasMore: data.has_more ?? false };
 }
 
 export const RANGES = [

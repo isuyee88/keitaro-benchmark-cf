@@ -45,16 +45,17 @@ function statsCacheKey(dim: string, since: string, bucket?: string, metrics = fa
 }
 
 // 分层缓存 L3：KV 命中直接回（容忍陈旧 ≤ttl），miss 回源后回填；KV 故障不阻报表。
+// #36：泛型放宽为 T（group 端点缓存 { page, hasMore } 对象，其余调用方仍是行数组）。
 async function cachedRows<T>(
   kv: KVNamespace | undefined,
   key: string,
   ttl: number,
-  compute: () => Promise<T[]>
-): Promise<T[]> {
+  compute: () => Promise<T>
+): Promise<T> {
   if (kv) {
     try {
       const hit = await kv.get(key, "json");
-      if (hit) return hit as T[];
+      if (hit) return hit as T;
     } catch {
       /* 缓存读失败→回源，不阻报表 */
     }
@@ -207,6 +208,7 @@ function parseFilters(c: { req: { query: (k: string) => string | undefined } }):
 
 // Create report：多维度分组 + 可选过滤 + F4 指标。
 // GET /api/report/group?dims=offerId,campaignId&since_iso=&metrics=1&filter_country=US
+//                        &limit=2000&offset=0   ← #36 分页（默认 limit 500 保持旧行为）
 report.get("/group", async (c) => {
   const rawDims = c.req.query("dims");
   const dims = [...new Set((rawDims ?? "").split(",").map((s) => s.trim()).filter(Boolean))];
@@ -222,26 +224,45 @@ report.get("/group", async (c) => {
   const metrics = c.req.query("metrics") === "1";
   const filters = parseFilters(c);
   if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
+  // #36：分页参数（AE SQL 要求 LIMIT/OFFSET 为字面量，故路由严格校验后内插）。
+  const rawLimit = c.req.query("limit");
+  const limit = rawLimit ? Number(rawLimit) : 500;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 2000) {
+    return c.json({ ok: false, error: "bad ?limit=, 1..2000" }, 400);
+  }
+  const rawOffset = c.req.query("offset");
+  const offset = rawOffset ? Number(rawOffset) : 0;
+  if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) {
+    return c.json({ ok: false, error: "bad ?offset=, 0..100000" }, 400);
+  }
 
   const sortedFilters = Object.entries(filters)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${v}`)
     .join("&");
-  const key = `stats:group:${dims.join(",")}:${since}:${metrics ? "m1" : "raw"}:${sortedFilters}`;
+  const key = `stats:group:${dims.join(",")}:${since}:${metrics ? "m1" : "raw"}:${sortedFilters}:${limit}:${offset}`;
 
   try {
-    const rows = await cachedRows<GroupedRow>(c.env.AE_STATS_CACHE, key, CACHE_TTL.reportKv, async () => {
-      const ae = await queryReport<Record<string, unknown>>(
-        c.env.ANALYTICS_SQL,
-        groupedDimensionQuery(dims as Dim[], since, filters)
-      );
-      const base = mapGroupRows(ae, dims as Dim[]);
-      if (!metrics || !c.env.DB) return base;
-      const conv = await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters);
-      return conv ? mergeGroupedMetrics(base, conv) : base;
-    });
+    // 缓存整页 + has_more 探测位；分组数 ≤ limit 时 hasMore=false（真实末页）。
+    const { page, hasMore } = await cachedRows<{ page: GroupedRow[]; hasMore: boolean }>(
+      c.env.AE_STATS_CACHE,
+      key,
+      CACHE_TTL.reportKv,
+      async () => {
+        const ae = await queryReport<Record<string, unknown>>(
+          c.env.ANALYTICS_SQL,
+          groupedDimensionQuery(dims as Dim[], since, filters, { limit, offset })
+        );
+        const hasMore = ae.length > limit;
+        const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as Dim[]);
+        if (!metrics || !c.env.DB) return { page: base, hasMore };
+        const conv = await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters);
+        const merged = conv ? mergeGroupedMetrics(base, conv) : base;
+        return { page: merged, hasMore };
+      }
+    );
     publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
-    return c.json({ ok: true, dims, since, metrics, filters, rows });
+    return c.json({ ok: true, dims, since, metrics, filters, limit, offset, has_more: hasMore, rows: page });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
   }

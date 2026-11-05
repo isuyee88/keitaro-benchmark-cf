@@ -202,6 +202,14 @@ function filterClause(filters: ReportFilters | undefined, params: Record<string,
   return where;
 }
 
+/** #36 分组分页参数：limit 为页大小（路由校验 1..2000，默认 500 保持旧行为），
+ * offset 为分页偏移。两者均为非负整数字面量（AE SQL 要求 LIMIT/OFFSET 是字面量，不能走绑定参数）；
+ * SQL 用 limit+1 探测 has_more，与点击明细（#35）同模式。 */
+export interface GroupQueryOptions {
+  limit?: number;
+  offset?: number;
+}
+
 /**
  * 多维度分组查询（Create report）。列别名 d0..dN 与 dims 顺序一一对应；
  * GROUP BY 使用白名单列名，不接受用户输入拼接。
@@ -209,12 +217,15 @@ function filterClause(filters: ReportFilters | undefined, params: Record<string,
 export function groupedDimensionQuery(
   dims: Dim[],
   sinceISO: string,
-  filters?: ReportFilters
+  filters?: ReportFilters,
+  opts?: GroupQueryOptions
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
   const where = ["timestamp >= $since", ...filterClause(filters, params)];
   const select = dims.map((d, i) => `${DIM_COL[d]} AS d${i}`).join(",\n  ");
   const groupBy = dims.map((d) => DIM_COL[d]).join(", ");
+  const limit = opts?.limit ?? 500;
+  const offset = opts?.offset ?? 0;
   const sql = `
 SELECT
   ${select},
@@ -225,7 +236,7 @@ FROM events.analyticsEngine."keitaro_click_events"
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${groupBy}
 ORDER BY clicks DESC
-LIMIT 500`;
+LIMIT ${limit + 1}${offset > 0 ? `\nOFFSET ${offset}` : ""}`;
   return { sql, params };
 }
 
