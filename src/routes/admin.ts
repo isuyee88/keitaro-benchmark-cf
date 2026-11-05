@@ -1,6 +1,7 @@
-// routes/admin.ts —— 7 个对象的 REST CRUD（/api/admin/<entity>）。
+// routes/admin.ts —— 8 个对象的 REST CRUD（/api/admin/<entity>）。
 // 统一守卫：src/app.ts 的 requireAdmin 已覆盖 /api/admin/*；本文件不再重复鉴权。
-// 语义：GET 列表 / GET :id / POST 创建 / PUT :id 全量替换 / DELETE :id。
+// 语义：GET 列表 / GET :id / POST 创建 / PUT :id 全量替换 / DELETE :id；
+//       PATCH bulk-group 批量分配 Group（#23）。
 import { Hono } from "hono";
 import type { Context } from "hono";
 
@@ -27,6 +28,9 @@ const MAX_LIMIT = 200;
 const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
 /** #22：以 group_name 引用 Groups 的对象表（flows 无 Group 概念）。 */
 const GROUP_REF_TABLES = ["campaigns", "offers", "landings", "domains", "sources", "networks"] as const;
+/** #23：单次批量动作上限；D1 batch 每段 100 条，超出的 ID 由客户端分段调用。 */
+const BULK_MAX_IDS = 500;
+const BULK_BATCH_SIZE = 100;
 
 interface ZipEnvelope {
   name: string;
@@ -125,6 +129,70 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .bind(...cq.params)
       .first<{ n: number }>();
     return c.json({ ok: true, limit, offset, total: Number(countRow?.n ?? 0), rows: res.results ?? [] });
+  });
+
+  // #23：批量把选中的对象归到同一个 Group（或传 group=null 清空归属）。
+  // 逐批 UPDATE，返回成功/失败计数；不存在或已归档的 ID 记入 failed，不整体回滚。
+  r.patch("/bulk-group", async (c) => {
+    if (!def.fields.includes("group_name")) {
+      return c.json({ ok: false, status: 400, error: `${name} does not support groups` }, 400);
+    }
+    const body = await readObject(c);
+    const rawIds = body?.ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > BULK_MAX_IDS) {
+      return c.json({ ok: false, status: 400, error: `ids must be an array of 1..${BULK_MAX_IDS} strings` }, 400);
+    }
+    if (!rawIds.every((id) => typeof id === "string" && id.length > 0 && id.length <= 128)) {
+      return c.json({ ok: false, status: 400, error: "ids must be non-empty strings (max 128 chars)" }, 400);
+    }
+    const ids = [...new Set(rawIds as string[])];
+
+    // group 必须显式给出：字符串 = 分配，null = 清空；缺字段不允许静默清空。
+    if (!Object.prototype.hasOwnProperty.call(body, "group")) {
+      return c.json({ ok: false, status: 400, error: "group is required (string or null)" }, 400);
+    }
+    const rawGroup = body?.group;
+    if (rawGroup !== null && rawGroup !== undefined && typeof rawGroup !== "string") {
+      return c.json({ ok: false, status: 400, error: "group must be a string or null" }, 400);
+    }
+    const group = typeof rawGroup === "string" ? rawGroup.trim() : "";
+    if (typeof rawGroup === "string" && !group) {
+      return c.json({ ok: false, status: 400, error: "group must not be blank (use null to clear)" }, 400);
+    }
+    if (group.length > 200) {
+      return c.json({ ok: false, status: 400, error: "group must be at most 200 chars" }, 400);
+    }
+    if (group) {
+      const exists = await c.env.DB.prepare("SELECT name FROM groups WHERE name = ? AND archived_at IS NULL")
+        .bind(group)
+        .first();
+      if (!exists) return c.json({ ok: false, status: 404, error: "group not found" }, 404);
+    }
+
+    const now = new Date().toISOString();
+    let updated = 0;
+    const failed: { id: string; reason: string }[] = [];
+    for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
+      const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
+      try {
+        const results = await c.env.DB.batch(
+          chunk.map((id) =>
+            c.env.DB.prepare(`UPDATE ${def.table} SET group_name = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL`).bind(
+              group || null,
+              now,
+              id
+            )
+          )
+        );
+        results.forEach((res, idx) => {
+          if (Number(res?.meta?.changes ?? 0) > 0) updated += 1;
+          else failed.push({ id: chunk[idx], reason: "not found" });
+        });
+      } catch {
+        for (const id of chunk) failed.push({ id, reason: "update failed" });
+      }
+    }
+    return c.json({ ok: true, updated, failed });
   });
 
   r.get("/:id", async (c) => {

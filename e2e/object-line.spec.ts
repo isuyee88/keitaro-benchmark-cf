@@ -93,6 +93,24 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     });
   });
 
+  // #23：批量分配 Group；后注册优先于 ITEM_RE（否则 bulk-group 会被当成 id）。
+  await page.route(/\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)\/bulk-group$/, async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/")[3];
+    const body = (await route.request().postDataJSON()) as { ids?: string[]; group?: string | null };
+    const rows = store[name] ?? [];
+    let updated = 0;
+    const failed: Array<{ id: string; reason: string }> = [];
+    for (const id of [...new Set(body.ids ?? [])]) {
+      const row = rows.find((r) => String(r.id) === id);
+      if (!row) failed.push({ id, reason: "not found" });
+      else {
+        row.group_name = body.group ?? null;
+        updated += 1;
+      }
+    }
+    return json(route, 200, { ok: true, updated, failed });
+  });
+
   await page.route("**/api/admin/exports**", (route) =>
     route.request().method() === "POST"
       ? json(route, 200, {
@@ -474,6 +492,83 @@ test("#22 Groups：创建 Group → 对象分配 → 列表按 Group 过滤", as
   await page.reload();
   await expect(page.getByLabel("All groups")).toHaveValue("VIP");
   await expect(page.getByTestId("entity-table")).toContainText("Campaign 02");
+});
+
+test("#23 批量动作条：跨页选择、全选/反选、批量分配 Group", async ({ page }) => {
+  const store = await mockObjects(page, {
+    campaigns: Array.from({ length: 30 }, (_, i) => campaign(i + 1)),
+    groups: [{ id: "g-vip", name: "VIP", notes: "" }],
+  });
+  await page.goto("/campaigns");
+  const list = page.getByTestId("object-list-campaigns");
+  await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
+
+  // 跨页选择：第 1 页选 c1，翻到第 2 页选 c26，计数累计；返回第 1 页勾选状态保持。
+  await page.getByRole("checkbox", { name: "选择 c1", exact: true }).check();
+  await expect(page.getByTestId("bulk-count")).toHaveText("1 selected");
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26 - 30 of 30");
+  await page.getByRole("checkbox", { name: "选择 c26", exact: true }).check();
+  await expect(page.getByTestId("bulk-count")).toHaveText("2 selected");
+  await page.getByRole("button", { name: "上一页" }).click();
+  await expect(page.getByRole("checkbox", { name: "选择 c1", exact: true })).toBeChecked();
+
+  // 搜索（过滤器）变更会清空选择，避免对不可见行执行批量动作。
+  await list.getByLabel("搜索").fill("Campaign 01");
+  await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
+  await list.getByLabel("搜索").fill("");
+  await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
+
+  // 反选本页：25 行中选中 1 行 → 24 行。
+  await page.getByRole("checkbox", { name: "选择 c1", exact: true }).check();
+  await page.getByTestId("bulk-invert-page").click();
+  await expect(page.getByTestId("bulk-count")).toHaveText("24 selected");
+  await page.getByTestId("bulk-clear").click();
+  await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
+
+  // 全选匹配行：跨页取全量（上限 5000），随后批量分配。
+  await page.getByRole("checkbox", { name: "选择 c1", exact: true }).check();
+  await expect(page.getByTestId("bulk-select-all")).toHaveText("Select all 30");
+  await page.getByTestId("bulk-select-all").click();
+  await expect(page.getByTestId("bulk-count")).toHaveText("30 selected");
+  await page.getByTestId("bulk-group-select").selectOption("VIP");
+  page.once("dialog", async (d) => {
+    expect(d.message()).toContain("30 selected objects");
+    expect(d.message()).toContain("VIP");
+    await d.accept();
+  });
+  await page.getByTestId("bulk-assign").click();
+  await expect(page.getByTestId("bulk-result")).toHaveText("Assigned 30 of 30");
+  await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
+  expect(store.campaigns.every((c) => c.group_name === "VIP")).toBe(true);
+
+  // 批量结果可由 Group 过滤器复核。
+  await page.getByLabel("All groups").selectOption("VIP");
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
+});
+
+test("#23 批量分配部分失败：显示成功/失败计数并保留失败项", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: [campaign(1), campaign(2)],
+    groups: [{ id: "g-vip", name: "VIP", notes: "" }],
+  });
+  // 后注册优先：模拟 c2 已被并发归档，服务端返回部分成功。
+  await page.route(/\/api\/admin\/campaigns\/bulk-group$/, (route) =>
+    json(route, 200, { ok: true, updated: 1, failed: [{ id: "c2", reason: "not found" }] })
+  );
+
+  await page.goto("/campaigns");
+  await page.getByRole("checkbox", { name: "选择 c1", exact: true }).check();
+  await page.getByRole("checkbox", { name: "选择 c2", exact: true }).check();
+  await page.getByTestId("bulk-group-select").selectOption("VIP");
+  page.once("dialog", (d) => void d.accept());
+  await page.getByTestId("bulk-assign").click();
+
+  await expect(page.getByTestId("bulk-result")).toHaveText("Assigned 1 of 2; 1 failed");
+  await expect(page.getByTestId("bulk-result")).toHaveAttribute("role", "alert");
+  await expect(page.getByTestId("bulk-count")).toHaveText("1 selected");
+  await expect(page.getByRole("checkbox", { name: "选择 c1", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "选择 c2", exact: true })).toBeChecked();
 });
 
 test("#25 行级 Export 与行级报表入口", async ({ page }) => {

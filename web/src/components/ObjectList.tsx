@@ -17,7 +17,7 @@ import { Icon } from "./icons";
 import Pagination from "./Pagination";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
-import { entityConfig, listEntities, listEntitiesPage, type EntityName, type EntityRow } from "../lib/entities";
+import { entityConfig, bulkAssignGroup, listEntities, listEntitiesPage, type EntityName, type EntityRow } from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
 import {
   fetchDimensionReport,
@@ -38,6 +38,8 @@ const PAGE_SIZE_OPTIONS = [25, 100, 250];
 const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"];
 const EXPORT_PAGE_SIZE = 200;
 const EXPORT_MAX_ROWS = 5000;
+/** #23：批量写单次最多 500 ID（服务端上限），客户端按 200 分片。 */
+const BULK_PAGE_SIZE = 200;
 /** #26：列宽约束与固定列宽（复选框/行操作）。 */
 const MIN_COL_WIDTH = 60;
 const MAX_COL_WIDTH = 600;
@@ -202,6 +204,16 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [page, setPage] = useState(init.page);
   const [pageSize, setPageSize] = useState(init.size);
   const [selected, setSelected] = useState<string[]>([]);
+  // #23：批量动作条——选中数量跨页保留；筛选/页大小变化时清空（见上方 effect）。
+  const supportsGroup = config.fields.some((f) => f.key === "group_name");
+  const [bulkGroup, setBulkGroup] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [selectAllBusy, setSelectAllBusy] = useState(false);
+  const [bulkResult, setBulkResult] = useState<{
+    updated: number;
+    failed: Array<{ id: string; reason: string }>;
+    error?: string;
+  } | null>(null);
   // #26：列显隐/顺序/宽度共用持久化（挂载时读一次，变更即写回）。
   const allKeys = useMemo(() => ui.columns.map((c) => c.key), [ui]);
   const initialPrefs = useRef<ColumnPrefs | null>(null);
@@ -223,6 +235,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
     setPage(0);
     setSelected([]);
+    setBulkResult(null);
+    setBulkGroup("");
   }, [search, stateFilter, groupFilter, sourceFilter, networkFilter, pageSize, sort, order, name]);
 
   // 筛选/分页/排序写回 URL（replace，不污染 history）；与当前 URL 相同则跳过，避免循环。
@@ -317,7 +331,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const groupsQ = useQuery({
     queryKey: ["entities", "groups"],
     queryFn: () => listEntities("groups", 200),
-    enabled: usesGroupFilter,
+    enabled: usesGroupFilter || supportsGroup,
     retry: false,
   });
   const sourcesQ = useQuery({
@@ -568,6 +582,82 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const toggleSelected = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
+  /** #23：反选当前页（其余页的选中状态保持不变）。 */
+  const invertPage = () =>
+    setSelected((cur) => {
+      const next = new Set(cur);
+      for (const id of pageIds) {
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+      }
+      return [...next];
+    });
+
+  /** #23：把全选语义定死为“当前过滤条件下的全部行”，上限与 Export 一致（5000）。 */
+  const selectAllMatching = async () => {
+    if (total === 0) return;
+    setSelectAllBusy(true);
+    setBulkResult(null);
+    try {
+      const ids: string[] = [];
+      for (let offset = 0; offset < Math.min(total, EXPORT_MAX_ROWS); offset += EXPORT_PAGE_SIZE) {
+        const data = await listEntitiesPage(name, {
+          limit: EXPORT_PAGE_SIZE,
+          offset,
+          search: search.trim() || undefined,
+          state: stateFilter || undefined,
+          group: groupFilter || undefined,
+          source: sourceFilter || undefined,
+          network: networkFilter || undefined,
+          sort,
+          order,
+        });
+        ids.push(...data.rows.map((r) => r.id));
+        if (data.rows.length === 0) break;
+      }
+      setSelected([...new Set(ids)]);
+    } catch (e) {
+      setBulkResult({ updated: 0, failed: [], error: (e as Error).message });
+    } finally {
+      setSelectAllBusy(false);
+    }
+  };
+
+  /** #23：批量分配 Group；按 200 分片，汇总成功/失败计数并保留失败项供重试。 */
+  const runBulkAssign = async () => {
+    if (!bulkGroup || selected.length === 0) return;
+    const count = selected.length;
+    const confirmed = window.confirm(
+      `Assign ${count} selected ${count === 1 ? "object" : "objects"} to group "${bulkGroup}"?`
+    );
+    if (!confirmed) return;
+    setBulkBusy(true);
+    setBulkResult(null);
+    let updated = 0;
+    let processed = 0;
+    const failed: Array<{ id: string; reason: string }> = [];
+    try {
+      for (let i = 0; i < selected.length; i += BULK_PAGE_SIZE) {
+        const ids = selected.slice(i, i + BULK_PAGE_SIZE);
+        const res = await bulkAssignGroup(name, ids, bulkGroup);
+        updated += res.updated;
+        failed.push(...res.failed);
+        processed += ids.length;
+      }
+      setBulkResult({ updated, failed });
+    } catch (e) {
+      // 请求失败：未处理的 ID 保留为失败项，避免选择被清空后无法重试。
+      failed.push(...selected.slice(processed).map((id) => ({ id, reason: "request failed" })));
+      setBulkResult({ updated, failed, error: (e as Error).message });
+    } finally {
+      setBulkBusy(false);
+      void qc.invalidateQueries({ queryKey: ["entities", name] });
+    }
+    // 成功项从选择中移除；失败项保留，便于修正后重试。
+    setSelected(failed.map((f) => f.id));
+    if (failed.length === 0) setBulkGroup("");
+  };
+
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["entities", name] });
     if (ui.dim) void qc.invalidateQueries({ queryKey: ["entity-stats", name, ui.dim] });
@@ -678,6 +768,92 @@ export default function ObjectList({ name }: { name: EntityName }) {
           label="列设置"
         />
       </div>
+
+      {/* #23：批量动作条——仅在选中时出现；数量跨页累计，筛选/页大小变更会清空。 */}
+      {selected.length > 0 && (
+        <div
+          className="mt-2 flex flex-wrap items-center gap-2 rounded border border-[#D6D6D6] bg-[#F7F8F9] px-2 py-2"
+          data-testid="bulk-bar"
+        >
+          <span className="text-sm font-medium" data-testid="bulk-count">
+            {selected.length} selected
+          </span>
+          <span className="text-xs text-[#6D7174]">Selection is kept across pages; changing filters clears it.</span>
+          {selected.length < total && (
+            <button
+              type="button"
+              className="tc-btn"
+              data-testid="bulk-select-all"
+              disabled={selectAllBusy}
+              onClick={() => void selectAllMatching()}
+            >
+              {selectAllBusy
+                ? "Selecting…"
+                : `Select all ${Math.min(total, EXPORT_MAX_ROWS)}${total > EXPORT_MAX_ROWS ? " (max)" : ""}`}
+            </button>
+          )}
+          <button type="button" className="tc-btn" data-testid="bulk-invert-page" onClick={invertPage}>
+            Invert page
+          </button>
+          <button
+            type="button"
+            className="tc-btn"
+            data-testid="bulk-clear"
+            onClick={() => {
+              setSelected([]);
+              setBulkResult(null);
+              setBulkGroup("");
+            }}
+          >
+            Clear
+          </button>
+          {supportsGroup && (
+            <>
+              <select
+                aria-label="Bulk group"
+                className="tc-select w-[220px]"
+                data-testid="bulk-group-select"
+                value={bulkGroup}
+                disabled={bulkBusy || groupOptions.length === 0}
+                onChange={(e) => setBulkGroup(e.target.value)}
+              >
+                <option value="">{groupOptions.length === 0 ? "No groups available" : "Assign to group…"}</option>
+                {groupOptions.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="tc-btn tc-btn-primary"
+                data-testid="bulk-assign"
+                disabled={!bulkGroup || bulkBusy}
+                onClick={() => void runBulkAssign()}
+              >
+                {bulkBusy ? "Assigning…" : "Assign"}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {bulkResult && (
+        <p
+          role={bulkResult.error || bulkResult.failed.length > 0 ? "alert" : "status"}
+          data-testid="bulk-result"
+          className={`mt-2 text-sm ${
+            bulkResult.error || bulkResult.failed.length > 0 ? "text-amber-700" : "text-[#2E7D32]"
+          }`}
+        >
+          {bulkResult.error
+            ? `Bulk action stopped after ${bulkResult.updated} update(s)${
+                bulkResult.failed.length > 0 ? `; ${bulkResult.failed.length} not applied` : ""
+              }: ${bulkResult.error}`
+            : `Assigned ${bulkResult.updated} of ${bulkResult.updated + bulkResult.failed.length}${
+                bulkResult.failed.length > 0 ? `; ${bulkResult.failed.length} failed` : ""
+              }`}
+        </p>
+      )}
 
       {q.isLoading && <p className="mt-3 text-sm text-[#6D7174]">Loading…</p>}
       {q.error && (

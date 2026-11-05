@@ -540,6 +540,69 @@ describe("#22 Groups 与对象归属", () => {
   });
 });
 
+describe("#23 批量分配 Group", () => {
+  it("成功/失败计数、清空归属、参数校验与不支持的对象", async () => {
+    await call("POST", "/api/admin/groups", { name: "Group Bulk" });
+    const c1 = ((await (await call("POST", "/api/admin/campaigns", { name: "c1" })).json()) as any).row;
+    const c2 = ((await (await call("POST", "/api/admin/campaigns", { name: "c2" })).json()) as any).row;
+
+    // 2 个命中 + 1 个不存在：部分成功，失败项带原因。
+    const bulk = await call("PATCH", "/api/admin/campaigns/bulk-group", {
+      ids: [c1.id, c2.id, "missing-id"],
+      group: "Group Bulk",
+    });
+    expect(bulk.status).toBe(200);
+    const bulkBody = (await bulk.json()) as any;
+    expect(bulkBody).toMatchObject({ ok: true, updated: 2 });
+    expect(bulkBody.failed).toEqual([{ id: "missing-id", reason: "not found" }]);
+    expect(((await (await call("GET", "/api/admin/campaigns?group=Group%20Bulk")).json()) as any).total).toBe(2);
+
+    // 已归档的行不算成功。
+    await call("DELETE", `/api/admin/campaigns/${c2.id}`);
+    const archived = (await (
+      await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [c2.id], group: "Group Bulk" })
+    ).json()) as any;
+    expect(archived.updated).toBe(0);
+    expect(archived.failed).toEqual([{ id: c2.id, reason: "not found" }]);
+
+    // 清空归属（group=null）后不再命中该 Group。
+    const cleared = (await (
+      await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [c1.id], group: null })
+    ).json()) as any;
+    expect(cleared).toMatchObject({ updated: 1, failed: [] });
+    expect(((await (await call("GET", "/api/admin/campaigns?group=Group%20Bulk")).json()) as any).total).toBe(0);
+
+    // 参数/目标校验。
+    expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [], group: "Group Bulk" })).status).toBe(400);
+    expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: "c1", group: "Group Bulk" })).status).toBe(400);
+    expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [c1.id], group: "  " })).status).toBe(400);
+    expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [c1.id] })).status).toBe(400);
+    expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [c1.id], group: "nope" })).status).toBe(404);
+    // flows 没有 group_name 列。
+    expect((await call("PATCH", "/api/admin/flows/bulk-group", { ids: ["f1"], group: "Group Bulk" })).status).toBe(400);
+  });
+
+  it("6 类对象均可批量分配；重复 ID 去重", async () => {
+    await call("POST", "/api/admin/groups", { name: "Group All" });
+    const source = ((await (await call("POST", "/api/admin/sources", { name: "s" })).json()) as any).row;
+    const network = ((await (await call("POST", "/api/admin/networks", { name: "n" })).json()) as any).row;
+    const rows: Record<string, string> = {
+      campaigns: ((await (await call("POST", "/api/admin/campaigns", { name: "c" })).json()) as any).row.id,
+      offers: ((await (await call("POST", "/api/admin/offers", { name: "o", url: "https://e.com/o" })).json()) as any).row.id,
+      landings: ((await (await call("POST", "/api/admin/landings", { name: "l" })).json()) as any).row.id,
+      sources: source.id,
+      networks: network.id,
+      domains: ((await (await call("POST", "/api/admin/domains", { hostname: "bulk.example.com" })).json()) as any).row.id,
+    };
+    for (const [name, id] of Object.entries(rows)) {
+      const res = await call("PATCH", `/api/admin/${name}/bulk-group`, { ids: [id, id], group: "Group All" });
+      expect(res.status).toBe(200);
+      expect((await res.json()) as any).toMatchObject({ updated: 1, failed: [] });
+      expect(((await (await call("GET", `/api/admin/${name}?group=Group%20All`)).json()) as any).total).toBe(1);
+    }
+  });
+});
+
 describe("列表参数与鉴权", () => {
   it("limit 越界 → 400；offset 生效", async () => {
     expect((await call("GET", "/api/admin/offers?limit=0")).status).toBe(400);
