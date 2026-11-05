@@ -86,7 +86,7 @@ const PAGED_ROWS: FixtureRow[] = Array.from({ length: 120 }, (_, i) =>
 
 /** 与后端 (created_at DESC, id DESC) + 复合游标语义一致。 */
 async function mockConversions(page: Page, opts: MockOpts = {}) {
-  const pageSize = opts.pageSize ?? 50;
+  const pageSize = opts.pageSize ?? 25; // #41：UI 默认每页 25，与 Clicks log 对齐
   const data = opts.rows ?? ROWS;
   await page.route("**/api/admin/conversions**", async (route) => {
     const url = new URL(route.request().url());
@@ -164,25 +164,29 @@ test("renders the 9 default reference columns", async ({ page }) => {
 test("cursor pagination moves back and forward without dropping rows", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];
-  await mockConversions(page, { pageSize: 50, rows: PAGED_ROWS, requests });
+  await mockConversions(page, { pageSize: 25, rows: PAGED_ROWS, requests });
 
   await page.goto("/reports/conversions");
-  await expect(page.getByTestId("page-range")).toHaveText("1–50");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
 
   await page.getByRole("button", { name: "下一页" }).click();
-  await expect(page.getByTestId("page-range")).toHaveText("51–100");
-  // 第二页请求带复合游标：第 50/51 行同毫秒，必须靠 id 才能不漏掉后者。
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  // 第二页请求带复合游标：第 25/26 行同毫秒，必须靠 id 才能不漏掉后者。
   const second = requests[1];
-  expect(second.searchParams.get("before")).toBe(PAGED_ROWS[49].createdAt);
-  expect(second.searchParams.get("before_id")).toBe(String(PAGED_ROWS[49].id));
-  await expect(page.getByRole("cell", { name: PAGED_ROWS[50].conversionId, exact: true })).toBeVisible();
+  expect(second.searchParams.get("before")).toBe(PAGED_ROWS[24].createdAt);
+  expect(second.searchParams.get("before_id")).toBe(String(PAGED_ROWS[24].id));
+  await expect(page.getByRole("cell", { name: PAGED_ROWS[25].conversionId, exact: true })).toBeVisible();
 
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("51–75"); // 120 行 ÷ 25 = 5 页
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("76–100");
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("101–120");
-  await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled(); // 真末页
 
   await page.getByRole("button", { name: "上一页" }).click();
-  await expect(page.getByTestId("page-range")).toHaveText("51–100");
+  await expect(page.getByTestId("page-range")).toHaveText("76–100");
 
   expect(errors).toEqual([]);
 });
@@ -240,7 +244,7 @@ test("CSV header matches visible columns and row count", async ({ page }) => {
     page.waitForEvent("download"),
     page.getByTestId("export").click(),
   ]);
-  expect(download.suggestedFilename()).toBe("conversions-log-7d.csv");
+  expect(download.suggestedFilename()).toBe("conversions-log-24h.csv"); // #41：默认 range 与 Clicks log 对齐为 24h
 
   await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);
   const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);

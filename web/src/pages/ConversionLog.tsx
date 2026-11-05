@@ -28,14 +28,15 @@ interface Filters {
   status: string;
 }
 
-const EMPTY_FILTERS: Filters = { range: "7d", campaignId: "", offerId: "", conversionId: "", status: "" };
+// #41：默认值与 Clicks log 对齐（range 24h / 每页 25 / 选项 25·100，参考基线为 25/100）。
+const EMPTY_FILTERS: Filters = { range: "24h", campaignId: "", offerId: "", conversionId: "", status: "" };
 
 export default function ConversionLog() {
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState<ConversionColumnKey[]>(() => loadConversionColumns());
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [cursors, setCursors] = useState<Array<ConversionCursor | undefined>>([undefined]);
 
@@ -166,7 +167,6 @@ export default function ConversionLog() {
 
       <Pagination
         pageSize={pageSize}
-        pageSizeOptions={[25, 50, 100]}
         onPageSize={(n) => {
           setPageSize(n);
           setPage(0);
