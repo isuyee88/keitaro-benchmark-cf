@@ -5,8 +5,8 @@ import { test, expect, type Page, type Route } from "@playwright/test";
 
 type Row = Record<string, unknown>;
 
-const ENTITY_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains)(\?[^/]*)?$/;
-const ITEM_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains)\/([^/?]+)$/;
+const ENTITY_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)(\?[^/]*)?$/;
+const ITEM_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)\/([^/?]+)$/;
 
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -20,6 +20,7 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     sources: [],
     networks: [],
     domains: [],
+    groups: [],
     ...Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, (v ?? []).map((r) => ({ ...r }))])),
   };
 
@@ -65,12 +66,18 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
     const text = (url.searchParams.get("q") ?? "").trim().toLowerCase();
     const state = url.searchParams.get("state") ?? "";
+    const group = url.searchParams.get("group") ?? "";
+    const source = url.searchParams.get("source") ?? "";
+    const network = url.searchParams.get("network") ?? "";
     const sort = url.searchParams.get("sort") ?? "created_at";
     const dir = url.searchParams.get("order") === "asc" ? 1 : -1;
     const searchKey = name === "domains" ? "hostname" : "name";
     const filtered = rows
       .filter((r) => (text ? String(r[searchKey] ?? "").toLowerCase().includes(text) : true))
       .filter((r) => (state ? String(r.state ?? r.status ?? "") === state : true))
+      .filter((r) => (group ? String(r.group_name ?? "") === group : true))
+      .filter((r) => (source ? String(r.default_source_id ?? "") === source : true))
+      .filter((r) => (network ? String(r.network_id ?? "") === network : true))
       .slice()
       .sort((a, b) => {
         const av = a[sort] == null ? "" : String(a[sort]);
@@ -164,7 +171,7 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
   await expect(table.locator("tbody tr")).toHaveCount(25);
   await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
   await expect(page.getByTestId("object-create")).toHaveText("Create");
-  await expect(page.getByRole("button", { name: "Groups" })).toBeDisabled();
+  await expect(page.getByRole("link", { name: "Groups" })).toBeVisible();
 
   const first = table.locator("tbody tr").first();
   await expect(first).toContainText("Campaign 01");
@@ -426,6 +433,47 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
       )
     )
     .toEqual(["id", "name", "source"]);
+});
+
+test("#22 Groups：创建 Group → 对象分配 → 列表按 Group 过滤", async ({ page }) => {
+  const store = await mockObjects(page, {
+    campaigns: [campaign(1), campaign(2)],
+  });
+
+  await page.goto("/campaigns");
+  await page.getByTestId("groups-link").click();
+  await expect(page).toHaveURL(/\/groups$/);
+
+  await page.getByTestId("object-create").click();
+  const dialog = page.getByRole("dialog", { name: "Create Group" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Name").fill("VIP");
+  await dialog.getByLabel("Notes").fill("high value");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/groups$/);
+  await expect(page.getByTestId("entity-table")).toContainText("VIP");
+  expect(store.groups).toHaveLength(1);
+  expect(store.groups[0]).toMatchObject({ name: "VIP", notes: "high value" });
+
+  // 对象分配：Campaign 编辑器的 Group 下拉来自 Groups 对象。
+  await page.goto("/campaigns/c2");
+  await page.getByRole("button", { name: "General", exact: true }).click();
+  await page.getByLabel("Group").selectOption("VIP");
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
+  await expect.poll(() => store.campaigns.find((c) => c.id === "c2")?.group_name).toBe("VIP");
+
+  // 列表过滤：只保留命中 Group 的行，状态写回 URL。
+  await page.goto("/campaigns");
+  await page.getByLabel("All groups").selectOption("VIP");
+  const table = page.getByTestId("entity-table");
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(table).toContainText("Campaign 02");
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
+  await expect.poll(() => new URL(page.url()).searchParams.get("group")).toBe("VIP");
+
+  await page.reload();
+  await expect(page.getByLabel("All groups")).toHaveValue("VIP");
+  await expect(page.getByTestId("entity-table")).toContainText("Campaign 02");
 });
 
 test("#25 行级 Export 与行级报表入口", async ({ page }) => {

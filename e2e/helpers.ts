@@ -3,8 +3,8 @@ import type { Page } from "@playwright/test";
 // E2E 公共桩：管理侧实体 API（列表/详情）与本地会话 token。
 // 各路由矩阵只需要「页面能渲染且控制台无错」，不做业务断言（CRUD 断言见 crud.spec.ts）。
 
-const ENTITY_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains)(\?[^/]*)?$/;
-const ENTITY_ITEM_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains)\/([^/?]+)$/;
+const ENTITY_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)(\?[^/]*)?$/;
+const ENTITY_ITEM_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)\/([^/?]+)$/;
 
 export async function mockEntityApi(page: Page): Promise<void> {
   await page.route(ENTITY_ITEM_RE, async (route) => {

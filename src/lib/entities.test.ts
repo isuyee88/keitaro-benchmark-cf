@@ -25,8 +25,8 @@ import {
 } from "./entities";
 
 describe("entity registry", () => {
-  it("7 个对象，表名与可写列固定", () => {
-    expect(ENTITY_NAMES).toHaveLength(7);
+  it("8 个对象（含 #22 groups），表名与可写列固定", () => {
+    expect(ENTITY_NAMES).toHaveLength(8);
     for (const name of ENTITY_NAMES) {
       const def = getEntity(name);
       expect(def).not.toBeNull();

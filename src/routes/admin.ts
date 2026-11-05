@@ -25,6 +25,8 @@ import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
 const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
+/** #22：以 group_name 引用 Groups 的对象表（flows 无 Group 概念）。 */
+const GROUP_REF_TABLES = ["campaigns", "offers", "landings", "domains", "sources", "networks"] as const;
 
 interface ZipEnvelope {
   name: string;
@@ -110,7 +112,10 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     }
     const search = (c.req.query("q") ?? "").trim().slice(0, 100) || undefined;
     const state = (c.req.query("state") ?? "").trim().slice(0, 50) || undefined;
-    const filter = { search, state };
+    const group = (c.req.query("group") ?? "").trim().slice(0, 200) || undefined;
+    const source = (c.req.query("source") ?? "").trim().slice(0, 128) || undefined;
+    const network = (c.req.query("network") ?? "").trim().slice(0, 128) || undefined;
+    const filter = { search, state, group, source, network };
     const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
@@ -223,6 +228,36 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (!parsed.success) return validationError(c, parsed.error.issues);
 
     const id = c.req.param("id");
+    // #22：Group 改名与对象引用级联放在同一 batch（事务），避免改名成功、引用悬空。
+    if (name === "groups") {
+      const prev = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ? AND archived_at IS NULL")
+        .bind(id)
+        .first<{ name: string }>();
+      if (!prev) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const q = updateEntity(def, id, parsed.data);
+      const nextName = String(parsed.data.name);
+      const stmts = [c.env.DB.prepare(q.sql).bind(...q.params)];
+      if (nextName !== prev.name) {
+        for (const t of GROUP_REF_TABLES) {
+          stmts.push(c.env.DB.prepare(`UPDATE ${t} SET group_name = ? WHERE group_name = ?`).bind(nextName, prev.name));
+        }
+      }
+      let results;
+      try {
+        results = await c.env.DB.batch(stmts);
+      } catch (e) {
+        if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
+        throw e;
+      }
+      if (Number(results[0]?.meta?.changes ?? 0) === 0) {
+        return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      }
+      const g = getEntityById(def, id);
+      const row = await c.env.DB.prepare(g.sql)
+        .bind(...g.params)
+        .first();
+      return c.json({ ok: true, row });
+    }
     // flow 改挂 campaign 时，旧 campaign 的快照也要重建（否则旧列表残留该 flow）。
     let prevFlowCampaign: string | null = null;
     if (name === "flows") {
@@ -259,6 +294,28 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
 
   r.delete("/:id", async (c) => {
     const id = c.req.param("id");
+    // #22：仍被对象引用的 Group 不允许归档，返回各表引用计数供 UI 提示。
+    if (name === "groups") {
+      const g = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ? AND archived_at IS NULL")
+        .bind(id)
+        .first<{ name: string }>();
+      if (!g) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const references: Record<string, number> = {};
+      let used = 0;
+      for (const t of GROUP_REF_TABLES) {
+        const row = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE group_name = ?`)
+          .bind(g.name)
+          .first<{ n: number }>();
+        const n = Number(row?.n ?? 0);
+        if (n > 0) {
+          references[t] = n;
+          used += n;
+        }
+      }
+      if (used > 0) {
+        return c.json({ ok: false, status: 409, error: "group is in use", references }, 409);
+      }
+    }
     // F7 #7：DELETE = 归档（软删除），永久删除走 /api/admin/archive/*。
     // flow 归档前先取 campaign_id，归档后才能重建快照。
     let flowCampaign: string | null = null;

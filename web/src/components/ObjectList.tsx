@@ -117,6 +117,10 @@ function savePrefs(name: EntityName, prefs: ColumnPrefs) {
 interface ListUrlState {
   q: string;
   stateFilter: string;
+  /** #22：Group 名称 / Source ID / Network ID 过滤（下拉选项来自各自对象）。 */
+  groupFilter: string;
+  sourceFilter: string;
+  networkFilter: string;
   page: number;
   size: number;
   sort: string;
@@ -136,6 +140,9 @@ function parseUrlState(
   return {
     q: (sp.get("q") ?? "").slice(0, 100),
     stateFilter: stateOptions.includes(state) ? state : "",
+    groupFilter: (sp.get("group") ?? "").slice(0, 200),
+    sourceFilter: (sp.get("source") ?? "").slice(0, 128),
+    networkFilter: (sp.get("network") ?? "").slice(0, 128),
     page: Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0,
     size: PAGE_SIZE_OPTIONS.includes(rawSize) ? rawSize : defaultSize,
     sort: sortable.has(sort) ? sort : "created_at",
@@ -188,6 +195,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
 
   const [search, setSearch] = useState(init.q);
   const [stateFilter, setStateFilter] = useState(init.stateFilter);
+  const [groupFilter, setGroupFilter] = useState(init.groupFilter);
+  const [sourceFilter, setSourceFilter] = useState(init.sourceFilter);
+  const [networkFilter, setNetworkFilter] = useState(init.networkFilter);
   const [range, setRange] = useState("24h");
   const [page, setPage] = useState(init.page);
   const [pageSize, setPageSize] = useState(init.size);
@@ -213,28 +223,59 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
     setPage(0);
     setSelected([]);
-  }, [search, stateFilter, pageSize, sort, order, name]);
+  }, [search, stateFilter, groupFilter, sourceFilter, networkFilter, pageSize, sort, order, name]);
 
   // 筛选/分页/排序写回 URL（replace，不污染 history）；与当前 URL 相同则跳过，避免循环。
   useEffect(() => {
     const next = new URLSearchParams();
     if (search.trim()) next.set("q", search.trim());
     if (stateFilter) next.set("state", stateFilter);
+    if (groupFilter) next.set("group", groupFilter);
+    if (sourceFilter) next.set("source", sourceFilter);
+    if (networkFilter) next.set("network", networkFilter);
     if (page > 0) next.set("page", String(page));
     if (pageSize !== (ui.range ? 250 : 25)) next.set("size", String(pageSize));
     if (sort !== "created_at") next.set("sort", sort);
     if (order !== "desc") next.set("order", order);
     if (next.toString() !== params.toString()) setParams(next, { replace: true });
-  }, [search, stateFilter, page, pageSize, sort, order, params, setParams, ui.range]);
+  }, [
+    search,
+    stateFilter,
+    groupFilter,
+    sourceFilter,
+    networkFilter,
+    page,
+    pageSize,
+    sort,
+    order,
+    params,
+    setParams,
+    ui.range,
+  ]);
 
   const q = useQuery({
-    queryKey: ["entities", name, page, pageSize, search.trim(), stateFilter, sort, order],
+    queryKey: [
+      "entities",
+      name,
+      page,
+      pageSize,
+      search.trim(),
+      stateFilter,
+      groupFilter,
+      sourceFilter,
+      networkFilter,
+      sort,
+      order,
+    ],
     queryFn: () =>
       listEntitiesPage(name, {
         limit: pageSize,
         offset: page * pageSize,
         search: search.trim() || undefined,
         state: stateFilter || undefined,
+        group: groupFilter || undefined,
+        source: sourceFilter || undefined,
+        network: networkFilter || undefined,
         sort,
         order,
       }),
@@ -270,6 +311,39 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
     return m;
   }, [flowsQ.data]);
+
+  // #22：过滤下拉取真实数据——Groups 名称、Campaign 的 Source ID、Offer 的 Network ID。
+  const usesGroupFilter = ui.filters.some((f) => f.key === "group");
+  const groupsQ = useQuery({
+    queryKey: ["entities", "groups"],
+    queryFn: () => listEntities("groups", 200),
+    enabled: usesGroupFilter,
+    retry: false,
+  });
+  const sourcesQ = useQuery({
+    queryKey: ["entities", "sources"],
+    queryFn: () => listEntities("sources", 200),
+    enabled: name === "campaigns",
+    retry: false,
+  });
+  const networksQ = useQuery({
+    queryKey: ["entities", "networks"],
+    queryFn: () => listEntities("networks", 200),
+    enabled: name === "offers",
+    retry: false,
+  });
+  const groupOptions = useMemo(
+    () => (groupsQ.data ?? []).map((g) => String(g.name ?? "")).filter(Boolean),
+    [groupsQ.data]
+  );
+  const sourceOptions = useMemo(
+    () => (sourcesQ.data ?? []).map((s) => ({ value: String(s.id), label: String(s.name ?? s.id) })),
+    [sourcesQ.data]
+  );
+  const networkOptions = useMemo(
+    () => (networksQ.data ?? []).map((n) => ({ value: String(n.id), label: String(n.name ?? n.id) })),
+    [networksQ.data]
+  );
 
   const rows = q.data?.rows ?? [];
   const total = q.data?.total ?? 0;
@@ -352,6 +426,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
             offset,
             search: search.trim() || undefined,
             state: stateFilter || undefined,
+            group: groupFilter || undefined,
+            source: sourceFilter || undefined,
+            network: networkFilter || undefined,
             sort,
             order,
           });
@@ -506,9 +583,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
           {ui.createLabel}
         </Link>
         {ui.groups && (
-          <button type="button" className="tc-btn" disabled title="Groups not captured yet (F7)">
+          <Link to="/groups" className="tc-btn" data-testid="groups-link">
             Groups
-          </button>
+          </Link>
         )}
         <input
           aria-label="搜索"
@@ -526,6 +603,25 @@ export default function ObjectList({ name }: { name: EntityName }) {
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {ui.filters.map((f) => {
           const enabled = !!f.enabled;
+          // #22：group/source/network 的选项来自真实对象；其余用静态枚举。
+          const options =
+            f.key === "group"
+              ? groupOptions.map((v) => ({ value: v, label: v }))
+              : f.key === "source"
+                ? sourceOptions
+                : f.key === "network"
+                  ? networkOptions
+                  : (f.options ?? []).map((o) => ({ value: o, label: o }));
+          const value =
+            f.key === "state"
+              ? stateFilter
+              : f.key === "group"
+                ? groupFilter
+                : f.key === "source"
+                  ? sourceFilter
+                  : f.key === "network"
+                    ? networkFilter
+                    : "";
           return (
             <select
               key={f.key}
@@ -533,15 +629,21 @@ export default function ObjectList({ name }: { name: EntityName }) {
               className={`tc-select ${
                 f.key === "group" || f.key === "source" ? "w-[276px]" : f.key === "network" ? "w-[286px]" : "w-[170px]"
               }`}
-              value={f.key === "state" ? stateFilter : ""}
+              value={value}
               disabled={!enabled}
               title={enabled ? undefined : "Not captured yet (F7)"}
-              onChange={(e) => setStateFilter(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (f.key === "state") setStateFilter(next);
+                else if (f.key === "group") setGroupFilter(next);
+                else if (f.key === "source") setSourceFilter(next);
+                else if (f.key === "network") setNetworkFilter(next);
+              }}
             >
               <option value="">{f.label}</option>
-              {(f.options ?? []).map((o) => (
-                <option key={o} value={o}>
-                  {o}
+              {options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </select>

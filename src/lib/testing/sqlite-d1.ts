@@ -27,6 +27,7 @@ const MIGRATIONS = [
   "0015_exported_reports.sql",
   "0016_object_editor_fields.sql",
   "0017_source_status.sql",
+  "0018_groups.sql",
 ];
 
 interface SqliteStatement {

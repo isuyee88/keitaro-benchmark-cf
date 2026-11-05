@@ -61,10 +61,10 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     "": ["name", "campaign_id", "group_name", "folder", "type", "html"],
   },
   sources: {
-    "": ["name", "type", "template", "traffic_loss", "s2s_postback", "api_config"],
+    "": ["name", "group_name", "type", "template", "traffic_loss", "s2s_postback", "api_config"],
   },
   networks: {
-    "": ["name", "status", "template", "postback_url", "offer_parameters", "notes"],
+    "": ["name", "status", "group_name", "template", "postback_url", "offer_parameters", "notes"],
   },
   domains: {
     "": [
@@ -78,6 +78,9 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "https_only",
       "index_page",
     ],
+  },
+  groups: {
+    "": ["name", "notes"],
   },
 };
 
@@ -356,6 +359,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     [flowsQ.data, id]
   );
 
+  // #22：Group 字段的下拉选项来自 Groups 对象；历史值不在列表时仍保留为可选项。
+  const groupsQ = useQuery({
+    queryKey: ["entities", "groups"],
+    queryFn: () => listEntities("groups", 200),
+    enabled: config.fields.some((f) => f.type === "group"),
+    retry: false,
+  });
+
   const createFlow = useMutation({
     mutationFn: () =>
       createEntity("flows", {
@@ -406,6 +417,26 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           {(f.options ?? []).map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    if (f.type === "group") {
+      const current = String(form[f.key] ?? "");
+      const names = (groupsQ.data ?? []).map((g) => String(g.name ?? "")).filter(Boolean);
+      if (current && !names.includes(current)) names.push(current);
+      return (
+        <select
+          aria-label={f.label}
+          className="tc-select w-full"
+          value={current}
+          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+        >
+          <option value="">—</option>
+          {names.map((n) => (
+            <option key={n} value={n}>
+              {n}
             </option>
           ))}
         </select>

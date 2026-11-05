@@ -5,8 +5,8 @@ import { test, expect, type Page, type Route } from "@playwright/test";
 
 type Row = Record<string, unknown>;
 
-const ENTITY_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains)(\?[^/]*)?$/;
-const ITEM_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains)\/([^/?]+)$/;
+const ENTITY_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)(\?[^/]*)?$/;
+const ITEM_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)\/([^/?]+)$/;
 
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -20,6 +20,7 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     sources: [],
     networks: [],
     domains: [],
+    groups: [],
     ...Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, (v ?? []).map((r) => ({ ...r }))])),
   };
 
@@ -71,12 +72,13 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
 test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page }) => {
   const store = await mockEntities(page, {
     campaigns: [{ id: "c1", name: "Campaign 1", state: "active", default_offer_id: null }],
+    groups: [{ id: "g1", name: "Group A" }],
   });
   await page.goto("/campaigns/c1");
 
   await page.getByLabel("Domain ID").fill("dom-1");
   await page.getByLabel("Alias").fill("cmp-alias");
-  await page.getByLabel("Group").fill("Group A");
+  await page.getByLabel("Group").selectOption("Group A");
   await page.getByLabel("Source").fill("fb-ads");
   await page.getByLabel("Flow rotation").selectOption("random");
   await page.getByLabel("Cost model").selectOption("cpa");
@@ -120,11 +122,12 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
     offers: [{ id: "o1", name: "Offer 1", url: "https://offer.example/o", currency: "USD", payout: 5, status: "active" }],
     sources: [{ id: "s1", name: "Source 1", type: "manual" }],
     networks: [{ id: "n1", name: "Network 1", status: "active" }],
+    groups: [{ id: "g1", name: "Group O" }],
   });
 
   await page.goto("/offers/o1");
   await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByLabel("Group").fill("Group O");
+  await page.getByLabel("Group").selectOption("Group O");
   await page.getByLabel("Affiliate network ID").fill("n1");
   await expect(page.getByLabel("Redirect type")).toHaveCount(0);
   await page.getByLabel("Offer type").selectOption("redirect");
@@ -204,6 +207,10 @@ test("#17 Flow Schema/Monitoring/Notes 保存后读回", async ({ page }) => {
 test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page }) => {
   const store = await mockEntities(page, {
     landings: [{ id: "l1", name: "Landing 1", type: "local", html: "<html><body>LP</body></html>" }],
+    groups: [
+      { id: "g1", name: "Group L" },
+      { id: "g2", name: "Group D" },
+    ],
     domains: [
       {
         id: "d1",
@@ -219,7 +226,7 @@ test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page
   });
 
   await page.goto("/landings/l1");
-  await page.getByLabel("Group").fill("Group L");
+  await page.getByLabel("Group").selectOption("Group L");
   await page.getByLabel("Folder").fill("promo/2026");
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByTestId("landing-preview")).toBeVisible();
@@ -236,7 +243,7 @@ test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page
   expect(store.landings[0]).toMatchObject({ group_name: "Group L", folder: "promo/2026" });
 
   await page.goto("/domains/d1");
-  await page.getByLabel("Group").fill("Group D");
+  await page.getByLabel("Group").selectOption("Group D");
   await page.getByLabel("Status").selectOption("paused");
   await page.getByLabel("Crawlers").uncheck();
   await page.getByLabel("Admin dashboard").check();

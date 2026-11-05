@@ -182,6 +182,8 @@ export const landingSchema = z.object({
 export const sourceSchema = z.object({
   name,
   status,
+  // #22：Groups 归属（名称引用；groups.name 唯一）。
+  group_name: z.string().trim().max(200).nullable().default(null),
   type: z.enum(["manual", "api", "cost_pull"]).default("manual"),
   // Parameters 行：[{name,value}] JSON；凭据只存引用，不存明文 secret。
   api_config: jsonRows(),
@@ -195,10 +197,18 @@ export const networkSchema = z.object({
   name,
   status,
   notes,
+  // #22：Groups 归属（名称引用；groups.name 唯一）。
+  group_name: z.string().trim().max(200).nullable().default(null),
   // F7 #19：Template / Offer parameters / Postback URL；统计列无 AE 数据源，UI 显式标注未采集。
   template: z.string().trim().max(128).nullable().default(null),
   offer_parameters: jsonRows(),
   postback_url: httpUrl(),
+});
+
+/** #22：Groups 对象本身（仅名称 + 备注；归属关系由各对象的 group_name 引用）。 */
+export const groupSchema = z.object({
+  name,
+  notes,
 });
 
 export const domainSchema = z.object({
@@ -295,8 +305,16 @@ export const ENTITIES = {
     schema: landingSchema,
     fields: ["campaign_id", "name", "html", "type", "group_name", "folder"],
   },
-  sources: { table: "sources", schema: sourceSchema, fields: ["name", "status", "type", "api_config", "template", "traffic_loss", "s2s_postback"] },
-  networks: { table: "networks", schema: networkSchema, fields: ["name", "status", "notes", "template", "offer_parameters", "postback_url"] },
+  sources: {
+    table: "sources",
+    schema: sourceSchema,
+    fields: ["name", "status", "group_name", "type", "api_config", "template", "traffic_loss", "s2s_postback"],
+  },
+  networks: {
+    table: "networks",
+    schema: networkSchema,
+    fields: ["name", "status", "notes", "group_name", "template", "offer_parameters", "postback_url"],
+  },
   domains: {
     table: "domains",
     schema: domainSchema,
@@ -311,6 +329,12 @@ export const ENTITIES = {
       "https_only",
       "index_page",
     ],
+  },
+  // #22：Groups 作为普通对象进入统一 CRUD；顺序/名称唯一由迁移 0018 保证。
+  groups: {
+    table: "groups",
+    schema: groupSchema,
+    fields: ["name", "notes"],
   },
 } satisfies Record<string, EntityDef>;
 
@@ -367,6 +391,11 @@ function stateColumn(def: EntityDef): string | null {
 export interface EntityListFilter {
   search?: string;
   state?: string;
+  /** #22：按 Group 名称过滤；仅对含 group_name 列的对象生效。 */
+  group?: string;
+  /** #22：Campaign 的默认 Source / Offer 的 Affiliate Network。 */
+  source?: string;
+  network?: string;
 }
 
 function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; params: unknown[] } {
@@ -379,6 +408,18 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
   if (filter.state && stateColumn(def)) {
     clauses.push(`${stateColumn(def)} = ?`);
     params.push(filter.state);
+  }
+  if (filter.group && def.fields.includes("group_name")) {
+    clauses.push("group_name = ?");
+    params.push(filter.group);
+  }
+  if (filter.source && def.fields.includes("default_source_id")) {
+    clauses.push("default_source_id = ?");
+    params.push(filter.source);
+  }
+  if (filter.network && def.fields.includes("network_id")) {
+    clauses.push("network_id = ?");
+    params.push(filter.network);
   }
   return { sql: clauses.join(" AND "), params };
 }

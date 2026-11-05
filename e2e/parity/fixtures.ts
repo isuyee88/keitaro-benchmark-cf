@@ -123,6 +123,16 @@ const ENTITY_ROWS: Record<string, unknown[]> = {
       updated_at: FIXED_NOW,
     },
   ],
+  // #22：Groups 下拉/列表的数据源。
+  groups: [
+    {
+      id: "group-demo-1",
+      name: "Group One",
+      notes: "",
+      created_at: FIXED_NOW,
+      updated_at: FIXED_NOW,
+    },
+  ],
 };
 
 // 编辑器详情：id 与 shell.spec 的深链一致（demo / o-demo / f-demo …）。
@@ -172,8 +182,8 @@ const DIM_NAMES: Record<string, string[]> = {
 
 // 实体列表实际请求带 `?limit=200&offset=0`，正则必须容忍 query，否则漏桩的请求
 // 会打到真实 Worker 返回 401，apiFetch 清 token 跳登录页，截图静默变成登录页。
-const ENTITY_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains)(\?.*)?$/;
-const ENTITY_DETAIL_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains)\/([^/?]+)(\?.*)?$/;
+const ENTITY_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)(\?.*)?$/;
+const ENTITY_DETAIL_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)\/([^/?]+)(\?.*)?$/;
 
 export interface ParityMockState {
   /** 命中兜底 500 的路径；视觉用例必须断言为空。 */
@@ -268,6 +278,9 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
     const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
     const text = (url.searchParams.get("q") ?? "").trim().toLowerCase();
     const state = url.searchParams.get("state") ?? "";
+    const group = url.searchParams.get("group") ?? "";
+    const source = url.searchParams.get("source") ?? "";
+    const network = url.searchParams.get("network") ?? "";
     const sort = url.searchParams.get("sort") ?? "created_at";
     const dir = url.searchParams.get("order") === "asc" ? 1 : -1;
     const searchKey = name === "domains" ? "hostname" : "name";
@@ -275,6 +288,9 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
     const rows = all
       .filter((row) => (text ? value(row, searchKey).toLowerCase().includes(text) : true))
       .filter((row) => (state ? (value(row, "state") || value(row, "status")) === state : true))
+      .filter((row) => (group ? value(row, "group_name") === group : true))
+      .filter((row) => (source ? value(row, "default_source_id") === source : true))
+      .filter((row) => (network ? value(row, "network_id") === network : true))
       .slice()
       .sort((a, b) => (value(a, sort) === value(b, sort) ? 0 : (value(a, sort) < value(b, sort) ? -1 : 1) * dir));
     r.fulfill({

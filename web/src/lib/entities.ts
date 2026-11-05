@@ -1,4 +1,4 @@
-// entities.ts（web）—— 7 个对象的表单/列表配置 + CRUD 客户端。
+// entities.ts（web）—— 8 个对象（含 #22 Groups）的表单/列表配置 + CRUD 客户端。
 // 字段键与后端一致（snake_case），值形态：文本/数字/0-1。
 import { apiFetch } from "./api";
 
@@ -9,7 +9,8 @@ export type EntityName =
   | "landings"
   | "sources"
   | "networks"
-  | "domains";
+  | "domains"
+  | "groups";
 
 export interface EntityRow {
   id: string;
@@ -18,7 +19,7 @@ export interface EntityRow {
   [key: string]: unknown;
 }
 
-export type FieldType = "text" | "textarea" | "number" | "select" | "checkbox";
+export type FieldType = "text" | "textarea" | "number" | "select" | "checkbox" | "group";
 
 export interface FieldConfig {
   key: string;
@@ -54,7 +55,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "currency", label: "Currency", type: "text", defaultValue: "USD" },
       { key: "payout", label: "Payout", type: "number", defaultValue: 0 },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
-      { key: "group_name", label: "Group", type: "text" },
+      { key: "group_name", label: "Group", type: "group" },
       { key: "network_id", label: "Affiliate network ID", type: "text" },
       {
         key: "offer_type",
@@ -87,7 +88,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "default_source_id", label: "Source", type: "text" },
       { key: "domain_id", label: "Domain ID", type: "text" },
       { key: "alias", label: "Alias", type: "text" },
-      { key: "group_name", label: "Group", type: "text" },
+      { key: "group_name", label: "Group", type: "group" },
       {
         key: "flow_rotation",
         label: "Flow rotation",
@@ -178,7 +179,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Name", type: "text", required: true },
       { key: "campaign_id", label: "Campaign ID", type: "text" },
-      { key: "group_name", label: "Group", type: "text" },
+      { key: "group_name", label: "Group", type: "group" },
       { key: "folder", label: "Folder", type: "text" },
       {
         key: "type",
@@ -205,6 +206,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         options: STATUS_OPTIONS,
         defaultValue: "active",
       },
+      { key: "group_name", label: "Group", type: "group" },
       {
         key: "type",
         label: "Type",
@@ -227,6 +229,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Name", type: "text", required: true },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
+      { key: "group_name", label: "Group", type: "group" },
       { key: "template", label: "Template", type: "text" },
       { key: "postback_url", label: "Postback URL", type: "text", placeholder: "https://…" },
       { key: "offer_parameters", label: "Offer parameters rows (JSON)", type: "textarea" },
@@ -242,7 +245,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "hostname", label: "Domain", type: "text", required: true, placeholder: "domain.com" },
       { key: "campaign_id", label: "Campaign ID", type: "text" },
-      { key: "group_name", label: "Group", type: "text" },
+      { key: "group_name", label: "Group", type: "group" },
       {
         key: "status",
         label: "Status",
@@ -264,6 +267,18 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         options: ["disabled", "index", "redirect"].map((v) => ({ value: v, label: v })),
         defaultValue: "disabled",
       },
+    ],
+  },
+  // #22：Groups 是一等对象；对象以 group_name 引用，改名时服务端级联。
+  groups: {
+    name: "groups",
+    title: "Groups",
+    singular: "Group",
+    path: "/groups",
+    listColumns: ["name", "notes"],
+    fields: [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
 };
@@ -298,6 +313,10 @@ export interface EntityListQuery {
   offset?: number;
   search?: string;
   state?: string;
+  /** #22：对象归属过滤（Group 名称 / Source ID / Network ID）。 */
+  group?: string;
+  source?: string;
+  network?: string;
   sort?: string;
   order?: "asc" | "desc";
 }
@@ -315,6 +334,9 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   });
   if (params.search) qs.set("q", params.search);
   if (params.state) qs.set("state", params.state);
+  if (params.group) qs.set("group", params.group);
+  if (params.source) qs.set("source", params.source);
+  if (params.network) qs.set("network", params.network);
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
   const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`);

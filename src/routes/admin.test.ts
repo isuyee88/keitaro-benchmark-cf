@@ -227,7 +227,7 @@ describe("offers CRUD 闭环", () => {
   });
 });
 
-describe("全部 7 对象可建", () => {
+describe("全部 8 对象可建", () => {
   const PAYLOADS: Record<string, Record<string, unknown>> = {
     offers: { name: "o", url: "https://e.com/o" },
     campaigns: { name: "c" },
@@ -236,6 +236,7 @@ describe("全部 7 对象可建", () => {
     sources: { name: "s", type: "cost_pull" },
     networks: { name: "n" },
     domains: { hostname: "P.Example.COM" },
+    groups: { name: "g" },
   };
 
   for (const [name, payload] of Object.entries(PAYLOADS)) {
@@ -436,6 +437,106 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
 
     const missing = await app.request(`/api/admin/landings/absent/zip`, { method: "POST", headers: AUTH.headers, body: ok }, env());
     expect(missing.status).toBe(404);
+  });
+});
+
+describe("#22 Groups 与对象归属", () => {
+  const GROUP_OBJECTS = ["campaigns", "offers", "landings", "sources", "networks", "domains"] as const;
+  const payloadFor = (name: string, groupName: string): Record<string, unknown> => {
+    switch (name) {
+      case "campaigns":
+        return { name: "c", group_name: groupName };
+      case "offers":
+        return { name: "o", url: "https://e.com/o", group_name: groupName };
+      case "landings":
+        return { name: "l", group_name: groupName };
+      case "sources":
+        return { name: "s", group_name: groupName };
+      case "networks":
+        return { name: "n", group_name: groupName };
+      default:
+        return { hostname: "a.example.com", group_name: groupName };
+    }
+  };
+
+  it("Groups CRUD：名称唯一、6 类对象可设置、group 过滤命中子集、改名级联、删除在用 409", async () => {
+    const created = await call("POST", "/api/admin/groups", { name: "Group A", notes: "first" });
+    expect(created.status).toBe(201);
+    const group = ((await created.json()) as any).row;
+    expect(group).toMatchObject({ name: "Group A", notes: "first" });
+    expect((await call("POST", "/api/admin/groups", { name: "Group A" })).status).toBe(409);
+    expect((await call("POST", "/api/admin/groups", { name: "   " })).status).toBe(400);
+    expect((await call("POST", "/api/admin/groups", { name: "Group B" })).status).toBe(201);
+
+    for (const name of GROUP_OBJECTS) {
+      const r = await call("POST", `/api/admin/${name}`, payloadFor(name, "Group A"));
+      expect(r.status).toBe(201);
+      expect(((await r.json()) as any).row.group_name).toBe("Group A");
+    }
+    await call("POST", "/api/admin/campaigns", { name: "other", group_name: "Group B" });
+
+    expect(((await (await call("GET", "/api/admin/campaigns?group=Group%20A")).json()) as any).total).toBe(1);
+    for (const name of GROUP_OBJECTS) {
+      const body = (await (await call("GET", `/api/admin/${name}?group=Group%20A`)).json()) as any;
+      expect(body.total).toBe(1);
+      expect(body.rows[0].group_name).toBe("Group A");
+    }
+    // 不存在的 Group 返回空集而不是全表。
+    expect(((await (await call("GET", "/api/admin/offers?group=nope")).json()) as any).total).toBe(0);
+
+    // 改名：同一 batch 级联更新引用，旧名称不再命中。
+    expect((await call("PUT", `/api/admin/groups/${group.id}`, { name: "Group Z", notes: null })).status).toBe(200);
+    expect(((await (await call("GET", "/api/admin/offers?group=Group%20A")).json()) as any).total).toBe(0);
+    for (const name of GROUP_OBJECTS) {
+      expect(((await (await call("GET", `/api/admin/${name}?group=Group%20Z`)).json()) as any).total).toBe(1);
+    }
+    // 改名为已存在的名称 → 409，且原名称保持。
+    expect((await call("PUT", `/api/admin/groups/${group.id}`, { name: "Group B" })).status).toBe(409);
+    expect(((await (await call("GET", "/api/admin/groups")).json()) as any).rows.map((r: any) => r.name).sort()).toEqual([
+      "Group B",
+      "Group Z",
+    ]);
+
+    // 仍被引用 → 409 + 各表引用计数。
+    const inUse = await call("DELETE", `/api/admin/groups/${group.id}`);
+    expect(inUse.status).toBe(409);
+    const body = (await inUse.json()) as any;
+    expect(body.references).toEqual({
+      campaigns: 1,
+      offers: 1,
+      landings: 1,
+      sources: 1,
+      networks: 1,
+      domains: 1,
+    });
+  });
+
+  it("清空引用后 Group 可归档；Campaign/Offer 的 source/network 过滤命中", async () => {
+    const gid = ((await (await call("POST", "/api/admin/groups", { name: "Group C" })).json()) as any).row.id;
+    const source = ((await (await call("POST", "/api/admin/sources", { name: "src" })).json()) as any).row;
+    const network = ((await (await call("POST", "/api/admin/networks", { name: "net" })).json()) as any).row;
+    const campaign = ((await (
+      await call("POST", "/api/admin/campaigns", { name: "c", default_source_id: source.id, group_name: "Group C" })
+    ).json()) as any).row;
+    const offer = ((await (
+      await call("POST", "/api/admin/offers", { name: "o", url: "https://e.com/o", network_id: network.id, group_name: "Group C" })
+    ).json()) as any).row;
+
+    const bySource = (await (await call("GET", `/api/admin/campaigns?source=${encodeURIComponent(source.id)}`)).json()) as any;
+    expect(bySource.rows.map((r: any) => r.id)).toEqual([campaign.id]);
+    const byNetwork = (await (await call("GET", `/api/admin/offers?network=${encodeURIComponent(network.id)}`)).json()) as any;
+    expect(byNetwork.rows.map((r: any) => r.id)).toEqual([offer.id]);
+
+    // 清空引用（Group 删除只拦截 group_name 引用；source/network 过滤不受影响）。
+    await call("PUT", `/api/admin/campaigns/${campaign.id}`, {
+      name: "c",
+      default_source_id: source.id,
+      group_name: null,
+    });
+    await call("PUT", `/api/admin/offers/${offer.id}`, { name: "o", url: "https://e.com/o", network_id: network.id, group_name: null });
+    expect((await call("DELETE", `/api/admin/groups/${gid}`)).status).toBe(200);
+    expect(((await (await call("GET", "/api/admin/groups")).json()) as any).rows).toHaveLength(0);
+    expect(((await (await call("GET", "/api/admin/groups?q=Group")).json()) as any).total).toBe(0);
   });
 });
 

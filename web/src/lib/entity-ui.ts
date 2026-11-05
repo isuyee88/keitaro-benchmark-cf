@@ -58,8 +58,8 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     groups: true,
     dim: "campaignId",
     filters: [
-      { key: "source", label: "All sources" },
-      { key: "group", label: "All groups" },
+      { key: "source", label: "All sources", enabled: true },
+      { key: "group", label: "All groups", enabled: true },
       { key: "state", label: "All states", enabled: true, options: ["active", "inactive"] },
     ],
     columns: [
@@ -90,8 +90,8 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     range: true,
     dim: "offerId",
     filters: [
-      { key: "group", label: "All groups" },
-      { key: "network", label: "All affiliate networks" },
+      { key: "group", label: "All groups", enabled: true },
+      { key: "network", label: "All affiliate networks", enabled: true },
       { key: "state", label: "All states", enabled: true, options: STATE_OPTIONS },
     ],
     columns: [
@@ -120,7 +120,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     range: true,
     dim: "landingId",
     filters: [
-      { key: "group", label: "All groups" },
+      { key: "group", label: "All groups", enabled: true },
       { key: "state", label: "All states" },
     ],
     columns: [
@@ -191,7 +191,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     searchPlaceholder: "Search domain",
     groups: true,
     filters: [
-      { key: "group", label: "All groups" },
+      { key: "group", label: "All groups", enabled: true },
       { key: "state", label: "All statuses" },
       { key: "dns", label: "All DNS providers" },
     ],
@@ -224,6 +224,22 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     tabs: ["Main", "Schema", "Filters", "Monitoring", "Notes"],
     editor: "modal",
     submitLabel: "Apply",
+  },
+  // #22：Groups 列表沿用同一模板；名称唯一由服务端约束（409）。
+  groups: {
+    createLabel: "Create",
+    createTitle: "Create Group",
+    editTitle: "Group",
+    help: "How to work with groups?",
+    searchPlaceholder: "Search...",
+    filters: [],
+    columns: [
+      { key: "id", label: "ID", kind: "id" },
+      { key: "name", label: "Name", kind: "name" },
+      { key: "notes", label: "Notes" },
+    ],
+    editor: "modal",
+    submitLabel: "Create",
   },
 };
 
