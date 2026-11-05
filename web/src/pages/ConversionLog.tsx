@@ -6,6 +6,7 @@ import DragHandle from "../components/DragHandle";
 import Modal from "../components/Modal";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
+import { downloadCsvAndRecord } from "../lib/exports";
 import {
   ALL_CONVERSION_COLUMN_KEYS,
   CONVERSION_COLUMNS,
@@ -71,14 +72,7 @@ export default function ConversionLog() {
   };
 
   const exportCsv = () => {
-    const csv = conversionsToCsv(rows, visibleColumns);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `conversions-log-${filters.range}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsvAndRecord(`conversions-log-${filters.range}.csv`, conversionsToCsv(rows, visibleColumns));
   };
 
   const applyFilters = () => {

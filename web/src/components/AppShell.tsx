@@ -11,6 +11,7 @@ import Modal from "./Modal";
 // 弹层按需加载：入口 chunk 已贴近 120 kB 硬门限，弹层只在点击 Maintenance/Reports 动作时打开。
 const PostbackModal = lazy(() => import("./PostbackModal"));
 const StatusModal = lazy(() => import("./StatusModal"));
+const BlackWhiteListsModal = lazy(() => import("./BlackWhiteListsModal"));
 
 type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
 
@@ -447,8 +448,9 @@ export default function AppShell() {
       <Suspense fallback={null}>
         {action === "postback" && <PostbackModal onClose={() => setAction(null)} />}
         {action === "status" && <StatusModal onClose={() => setAction(null)} />}
+        {action === "blacklist" && <BlackWhiteListsModal onClose={() => setAction(null)} />}
       </Suspense>
-      {action && action !== "postback" && action !== "status" && (
+      {action && action !== "postback" && action !== "status" && action !== "blacklist" && (
         <Modal title={ACTION_META[action].title} onClose={() => setAction(null)}>
           <p className="text-sm text-[#6D7174]">{ACTION_META[action].description}</p>
           <div className="mt-6 flex justify-end">

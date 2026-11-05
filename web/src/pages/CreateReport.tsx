@@ -7,6 +7,7 @@ import Pagination from "../components/Pagination";
 import ReportGrid from "../components/ReportGrid";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
+import { downloadCsvAndRecord } from "../lib/exports";
 import {
   DIMS,
   DIM_LABEL,
@@ -127,14 +128,7 @@ export default function CreateReport() {
   };
 
   const exportCsv = () => {
-    const csv = toCsv(rows, applied?.dims ?? [], shown);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `report-${(applied?.dims ?? []).join("-") || "none"}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsvAndRecord(`report-${(applied?.dims ?? []).join("-") || "none"}.csv`, toCsv(rows, applied?.dims ?? [], shown));
   };
 
   return (

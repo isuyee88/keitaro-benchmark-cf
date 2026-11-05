@@ -1,0 +1,108 @@
+// exports.test.ts —— F7 #34 导出记录（真实 SQLite + migration 0015）。
+// GET 列表不返回 content（省带宽）；下载走独立端点且带 Content-Disposition。
+import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+
+import { app } from "../app";
+import { signJwt } from "../lib/jwt";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
+
+const SECRET = "test-admin-secret-0123456789abcdef";
+let AUTH: { headers: { authorization: string } };
+let DB: any;
+
+beforeAll(async () => {
+  const { token } = await signJwt("admin", SECRET);
+  AUTH = { headers: { authorization: `Bearer ${token}` } };
+});
+
+beforeEach(async () => {
+  DB = await createTestD1();
+});
+
+function env() {
+  return { DB, ADMIN_JWT_SECRET: SECRET } as any;
+}
+
+async function call(method: string, path: string, body?: unknown, auth = true) {
+  return app.request(
+    path,
+    {
+      method,
+      headers: { ...(auth ? AUTH.headers : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    env()
+  );
+}
+
+describe("GET /api/admin/exports", () => {
+  it("空列表返回 ok 且 no-store", async () => {
+    const res = await call("GET", "/api/admin/exports");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(((await res.json()) as any).rows).toEqual([]);
+  });
+
+  it("limit 越界 → 400；无 token → 401", async () => {
+    expect((await call("GET", "/api/admin/exports?limit=0")).status).toBe(400);
+    expect((await call("GET", "/api/admin/exports?limit=999")).status).toBe(400);
+    expect((await call("GET", "/api/admin/exports", undefined, false)).status).toBe(401);
+  });
+});
+
+describe("POST /api/admin/exports", () => {
+  it("记录一条导出，列表最新在前、不含 content", async () => {
+    const created = await call("POST", "/api/admin/exports", {
+      fileName: "clicks.csv",
+      format: "csv",
+      content: "head\na,b\n",
+    });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row).toMatchObject({ file_name: "clicks.csv", format: "csv", size_bytes: 9 });
+
+    const list = (await (await call("GET", "/api/admin/exports")).json()) as any;
+    expect(list.rows).toHaveLength(1);
+    expect(list.rows[0]).toMatchObject({ id: row.id, file_name: "clicks.csv" });
+    expect(list.rows[0].content).toBeUndefined();
+  });
+
+  it("校验：文件名/格式/内容；超 2MB → 413", async () => {
+    expect((await call("POST", "/api/admin/exports", { fileName: "", format: "csv", content: "x" })).status).toBe(400);
+    expect((await call("POST", "/api/admin/exports", { fileName: "a/b.csv", format: "csv", content: "x" })).status).toBe(400);
+    expect((await call("POST", "/api/admin/exports", { fileName: "x.csv", format: "json", content: "x" })).status).toBe(400);
+    expect((await call("POST", "/api/admin/exports", { fileName: "x.csv", format: "csv", content: "" })).status).toBe(400);
+    expect(
+      (await call("POST", "/api/admin/exports", { fileName: "big.csv", format: "csv", content: "x".repeat(2 * 1024 * 1024 + 1) })).status
+    ).toBe(413);
+  });
+});
+
+describe("GET /:id/download", () => {
+  it("下载返回 csv bytes + Content-Disposition；未知 id → 404", async () => {
+    const created = await call("POST", "/api/admin/exports", { fileName: "clicks.csv", format: "csv", content: "a,b\n" });
+    const { id } = ((await created.json()) as any).row;
+
+    const dl = await call("GET", `/api/admin/exports/${id}/download`);
+    expect(dl.status).toBe(200);
+    expect(dl.headers.get("content-type")).toContain("text/csv");
+    expect(dl.headers.get("content-disposition")).toContain("clicks.csv");
+    expect(await dl.text()).toBe("a,b\n");
+
+    expect((await call("GET", `/api/admin/exports/${id}/download`, undefined, false)).status).toBe(401);
+    expect((await call("GET", "/api/admin/exports/does-not-exist/download")).status).toBe(404);
+  });
+});
+
+describe("DELETE /:id", () => {
+  it("删除记录；未知 id → 404", async () => {
+    const created = await call("POST", "/api/admin/exports", { fileName: "clicks.csv", format: "csv", content: "x" });
+    const { id } = ((await created.json()) as any).row;
+
+    const del = await call("DELETE", `/api/admin/exports/${id}`);
+    expect(del.status).toBe(200);
+    expect(((await del.json()) as any).deleted).toBe(true);
+    expect((await call("DELETE", `/api/admin/exports/${id}`)).status).toBe(404);
+    expect((((await (await call("GET", "/api/admin/exports")).json()) as any).rows)).toHaveLength(0);
+  });
+});

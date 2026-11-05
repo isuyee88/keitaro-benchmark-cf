@@ -66,6 +66,14 @@ const conversionLogRoute = {
   },
 };
 
+const reportExportedRoute = {
+  path: "reports/exported",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/reports/ExportedReports");
+    return { Component };
+  },
+};
+
 const settingsRoute = {
   path: "settings",
   element: <Navigate to="/settings/main" replace />,
@@ -168,7 +176,7 @@ export const router = createBrowserRouter([
       createReportRoute,
       clickLogRoute,
       conversionLogRoute,
-      placeholderRoute("reports/exported"),
+      reportExportedRoute,
       usersRoute,
       integrationsRoute,
       integrationDetailRoute,

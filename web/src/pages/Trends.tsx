@@ -7,6 +7,7 @@ import ReportGrid from "../components/ReportGrid";
 import DashboardChart from "../components/DashboardChart";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
+import { downloadCsvAndRecord } from "../lib/exports";
 import {
   bucketLabel,
   fetchTimeSeriesReport,
@@ -64,13 +65,7 @@ export default function Trends() {
     const body = data.map((r) =>
       [bucketLabel(r.bucket, conf.bucket), ...shown.map((m) => String(m.render(r)))].map(csvCell).join(",")
     );
-    const blob = new Blob([[head, ...body].join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `trends-${segment.toLowerCase()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsvAndRecord(`trends-${segment.toLowerCase()}.csv`, [head, ...body].join("\r\n"));
   };
 
   return (

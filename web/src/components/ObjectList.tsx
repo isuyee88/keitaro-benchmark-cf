@@ -10,6 +10,7 @@ import DragHandle from "./DragHandle";
 import { Icon } from "./icons";
 import Pagination from "./Pagination";
 import { csvCell } from "../lib/csv";
+import { downloadCsvAndRecord } from "../lib/exports";
 import { entityConfig, listEntities, type EntityName, type EntityRow } from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
 import {
@@ -188,14 +189,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const exportCsv = () => {
     const head = visibleColumns.map((c) => csvCell(c.label)).join(",");
     const body = rows.map((r) => visibleColumns.map((c) => csvCell(cellText(c, r))).join(","));
-    const csv = [head, ...body].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${name}-${range}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const csv = [head, ...body].join("\r\n");
+    downloadCsvAndRecord(`${name}-${range}.csv`, csv);
   };
 
   const toggleSelected = (id: string) =>

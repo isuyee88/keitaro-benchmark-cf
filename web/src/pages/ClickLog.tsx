@@ -6,6 +6,7 @@ import DragHandle from "../components/DragHandle";
 import Modal from "../components/Modal";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
+import { downloadCsvAndRecord } from "../lib/exports";
 import {
   ALL_COLUMN_KEYS,
   CLICK_COLUMNS,
@@ -91,14 +92,7 @@ export default function ClickLog() {
   };
 
   const exportCsv = () => {
-    const csv = clicksToCsv(sortedRows, visibleColumns);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `clicks-log-${filters.range}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsvAndRecord(`clicks-log-${filters.range}.csv`, clicksToCsv(sortedRows, visibleColumns));
   };
 
   const applyFilters = () => {
