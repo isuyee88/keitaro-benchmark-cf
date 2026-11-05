@@ -256,6 +256,35 @@ test("Create report: filter chips travel to the grouped API", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test("#37 Create report: Filters 独立语义——无分组时禁用并给提示，不静默吞点击", async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockReport(page);
+  const requests: URL[] = [];
+  await page.route("**/api/report/group**", (route) => {
+    requests.push(new URL(route.request().url()));
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, dims: ["offerId"], since: "", metrics: true, rows: GROUPED }),
+    });
+  });
+
+  await page.goto("/reports/create");
+
+  // 只设过滤 chip、未选任何 Grouping：Filters 按钮禁用（title 提示必选分组，不静默吞点击）。
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Source", { exact: true }).fill("src-a");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  const filtersBtn = page.getByRole("button", { name: "Filters", exact: true });
+  await expect(filtersBtn).toBeDisabled();
+
+  // 选分组后恢复启用，点击重新应用（不发起新请求也行——applied 未变时不强求，只验证可点）。
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await expect(filtersBtn).toBeEnabled();
+
+  expect(errors).toEqual([]);
+});
+
 test("#36 Create report: grouped results beyond one page are loop-fetched until complete", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];

@@ -290,7 +290,7 @@ test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async
   await expect(dialog.getByLabel("Offer name")).toBeVisible();
 });
 
-test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤禁用", async ({ page }) => {
+test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤启用（#39）", async ({ page }) => {
   await mockObjects(page, {
     domains: [{ id: "d1", hostname: "demo.example.com", campaign_id: null, is_primary: 1 }],
     sources: [{ id: "s1", name: "Source A", type: "manual", api_config: null }],
@@ -304,9 +304,13 @@ test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤禁用", as
   await expect(page.getByRole("link", { name: "demo.example.com" })).toBeVisible();
   await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
 
+  // #39：服务端 state 过滤早已就绪，sources/domains 下拉启用。
   await page.goto("/sources");
-  await expect(page.getByLabel("All states")).toBeDisabled();
+  await expect(page.getByLabel("All states")).toBeEnabled();
+  await page.getByLabel("All states").selectOption("paused");
   await expect(page.getByTestId("entity-table")).toContainText("Source A");
+  await page.goto("/domains");
+  await expect(page.getByLabel("All statuses")).toBeEnabled();
 });
 
 test("Campaign Lists：结构化编辑黑/白名单、前端校验、保存提交（F7 #9）", async ({ page }) => {

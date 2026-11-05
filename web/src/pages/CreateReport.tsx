@@ -359,9 +359,15 @@ export default function CreateReport() {
         <button
           type="button"
           className="tc-btn"
-          disabled={Object.keys(filters).length === 0}
+          disabled={Object.keys(filters).length === 0 || dims.length === 0}
           onClick={create}
-          title="Apply filters"
+          title={
+            dims.length === 0
+              ? "Select at least one grouping to apply filters"
+              : Object.keys(filters).length === 0
+                ? "Set a filter first"
+                : "Apply filters"
+          }
         >
           Filters
         </button>

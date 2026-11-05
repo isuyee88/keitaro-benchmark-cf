@@ -145,7 +145,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     help: "How to work with traffic sources?",
     searchPlaceholder: "Search...",
     dim: "sourceId",
-    filters: [{ key: "state", label: "All states" }],
+    filters: [{ key: "state", label: "All states", enabled: true, options: STATE_OPTIONS }],
     columns: [
       { key: "id", label: "ID", kind: "id" },
       { key: "name", label: "Name", kind: "name" },
@@ -192,7 +192,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     groups: true,
     filters: [
       { key: "group", label: "All groups", enabled: true },
-      { key: "state", label: "All statuses" },
+      { key: "state", label: "All statuses", enabled: true, options: ["active", "paused"] },
       { key: "dns", label: "All DNS providers" },
     ],
     columns: [

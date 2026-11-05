@@ -167,7 +167,7 @@ export default function ConversionTypes({
               Send postback to traffic source
             </label>
             <p className="text-xs text-[var(--tc-text-muted)]">
-              Stored as configuration. The postback normalizer still uses the fixed approved/rejected rule (F7).
+              Parameter values participate in postback status normalization. The includeInConversions / includeInRevenue / sendPostback switches are stored as configuration only (F7).
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
