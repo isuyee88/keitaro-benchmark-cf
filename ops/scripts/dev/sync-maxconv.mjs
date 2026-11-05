@@ -1,9 +1,12 @@
-// sync-maxconv.mjs —— 从 MaxConv Public API 拉取 traffic-source / affiliate-network，同步进本平台 D1。
-// 用途：把 MaxConv Master 里的内置联盟与流量源（含归档）落库为 sources / networks 两条对象线。
+// sync-maxconv.mjs —— 从 MaxConv Public API 拉取 traffic-source / affiliate-network，同步进本平台 D1，
+// 并把两者的参数模板去重推导成模板库（Settings → Templates）。
+// 用途：把 MaxConv Master 里的内置联盟与流量源（含归档）落库为 sources / networks 两条对象线，
+//       同时把每个对象的 token/postback 参数结构归并成可复用的模板条目。
 //
 // 用法：
 //   node ops/scripts/dev/sync-maxconv.mjs local      # 写本地 dev D1（wrangler d1 execute --local）
 //   node ops/scripts/dev/sync-maxconv.mjs sql        # 生成远程 INSERT 语句 .sql（经人审阅后手动 apply --remote）
+//   node ops/scripts/dev/sync-maxconv.mjs templates  # 只重算模板库：写本地 + 生成 tmp/maxconv-templates.sql
 //
 // 依赖本机环境变量（不落盘 secret）：
 //   MACONV_HERMES             MaxConv API key（X-Api-Key）
@@ -14,6 +17,10 @@
 // - 范围 = 全量（含 status=archived），status 按 MaxConv 原样映射 → 本平台 status enum。
 // - id 复用 MaxConv 资源 id（uuid），幂等：以 MaxConv id 为 PK，ON CONFLICT DO UPDATE 刷新字段。
 // - 上游字段映射到本仓 schema（见下面 MAP 表）；本仓不存的字段丢弃，不阻塞同步。
+// - 模板库：MaxConv 没有模板 API（实测 /template、/dictionary 均无），模板只能从已同步记录推导。
+//   推导口径 = 按 token 槽位（cost/src_clid/t1..t10）/ postback 字段的完整结构做签名分组，
+//   组内取首条记录名，重名追加 " (2)"；空记录（token 全空、postback_holder 空且 auto_clickid 未启用）不入库。
+
 
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -112,6 +119,141 @@ function buildInserts(rows, entity) {
   return stmts;
 }
 
+// —— 模板库推导：从已同步记录归并出可复用模板（上游无模板 API）——
+const SLOT_KEYS = ["cost", "src_clid", ...Array.from({ length: 20 }, (_, i) => `t${i + 1}`)];
+const HOLDER_KEYS = ["clid", "payout", "currency", "txid", "event", "status", "uri"];
+
+/** 记录名清洗成模板名：去协议/路径；空名兜底 Unnamed。 */
+function cleanName(raw) {
+  let n = String(raw || "").trim().replace(/^https?:\/\//i, "");
+  n = n.replace(/\/+$/, "");
+  const slash = n.indexOf("/");
+  if (slash >= 0) n = n.slice(0, slash);
+  return (n || "Unnamed").slice(0, 100);
+}
+
+/** 模板 id：小写 slug，最长 64；重名由调用方加序号。 */
+function slugId(name) {
+  const s = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 56);
+  return s || "template";
+}
+
+/** 截断到 schema 上限，避免一条超长上游字段让整页设置回落默认值。 */
+function clamp(v, max) {
+  const s = v == null ? "" : String(v);
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+/**
+ * 唯一化：重名追加 " (2)" / " (3)"…，id 同步加 -2/-3 后缀，二者都保证组内唯一。
+ * 上游存在同名不同结构的记录（如两个 PPCmate、三个 impact.com），直接合并会丢结构。
+ */
+function uniquify(name, taken) {
+  let out = name;
+  let n = 2;
+  while (taken.has(out)) out = `${name} (${n++})`.slice(0, 100);
+  taken.add(out);
+  return out;
+}
+
+/** 源模板：token 槽位（只收带 param 的真实槽位，跳过 [] 与裸 {enable}）。 */
+function sourceSlots(ts) {
+  const out = [];
+  for (const key of SLOT_KEYS) {
+    const t = ts.token?.[key];
+    if (!t || typeof t !== "object" || Array.isArray(t) || !t.param) continue;
+    out.push({
+      key,
+      parameter: clamp(t.param, 100),
+      placeholder: clamp(t.holder, 200),
+      label: clamp(t.name, 100),
+      role: t.role ? clamp(t.role, 50) : null,
+      enabled: t.enable !== false,
+    });
+  }
+  return out;
+}
+
+function deriveSourceTemplates(sources) {
+  const groups = new Map();
+  for (const ts of sources) {
+    const slots = sourceSlots(ts);
+    if (!slots.length) continue;
+    const sig = JSON.stringify(slots);
+    if (!groups.has(sig)) groups.set(sig, { slots, members: [], tokenStrings: [], modes: [] });
+    const g = groups.get(sig);
+    g.members.push(ts);
+    if (ts.token_str && !g.tokenStrings.includes(ts.token_str)) g.tokenStrings.push(ts.token_str);
+    if (ts.trans_mode_ads2camp && !g.modes.includes(ts.trans_mode_ads2camp)) g.modes.push(ts.trans_mode_ads2camp);
+  }
+  const names = new Set();
+  const ids = new Set();
+  const out = [];
+  for (const g of groups.values()) {
+    const base = cleanName(g.members[0].name);
+    const name = uniquify(base, names);
+    let id = slugId(name);
+    let k = 2;
+    while (ids.has(id)) id = `${slugId(base)}-${k++}`.slice(0, 64);
+    ids.add(id);
+    out.push({
+      id,
+      name,
+      // 组内只保留唯一值；多值说明同结构下 token_str 有差异，交由人工确认，不擅自合并。
+      transMode: g.modes.length === 1 ? g.modes[0] : g.modes.length ? g.modes.join(",") : null,
+      tokenString: g.tokenStrings[0] ?? null,
+      slots: g.slots,
+      basedOn: g.members.map((m) => m.name),
+    });
+  }
+  return out;
+}
+
+function deriveNetworkTemplates(networks) {
+  const groups = new Map();
+  for (const n of networks) {
+    const ac = n.auto_clickid || {};
+    const holder = {};
+    for (const k of HOLDER_KEYS) holder[k] = typeof n.postback_holder?.[k] === "string" && n.postback_holder[k] !== "" ? n.postback_holder[k] : null;
+    const meaningful = Object.values(holder).some(Boolean) || ac.enable === true;
+    if (!meaningful) continue; // 空配置（仅占位名）不入库，否则会产出十几个无意义同名模板
+    const payload = {
+      preferMethod: n.prefer_method ?? null,
+      autoClickId: { enable: ac.enable === true, suffix: ac.suffix ?? "", clidParam: ac.clid_param ?? "" },
+      postbackHolder: holder,
+    };
+    // 签名不含 prefer_domain：同一联盟常换回传域名，带上会让结构相同的记录被拆成多份。
+    const sig = JSON.stringify(payload);
+    if (!groups.has(sig)) groups.set(sig, { payload, members: [] });
+    groups.get(sig).members.push(n);
+  }
+  const names = new Set();
+  const ids = new Set();
+  const out = [];
+  for (const g of groups.values()) {
+    const base = cleanName(g.members[0].name);
+    const name = uniquify(base, names);
+    let id = slugId(name);
+    let k = 2;
+    while (ids.has(id)) id = `${slugId(base)}-${k++}`.slice(0, 64);
+    ids.add(id);
+    out.push({ id, name, ...g.payload, basedOn: g.members.map((m) => m.name) });
+  }
+  return out;
+}
+
+/** templates 模式：写入 app_settings('templates')，同时生成远程 SQL 供人工审阅。 */
+function templatesSql(payload) {
+  const json = JSON.stringify(payload).replace(/'/g, "''");
+  return `INSERT INTO app_settings (key, value) VALUES ('templates', '${json}')
+ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');`;
+}
+
 const mode = process.argv[2] ?? "local";
 const sources = await fetchAll("traffic-source");
 const networks = await fetchAll("affiliate-network");
@@ -126,6 +268,27 @@ const mappedNetworks = networks.map(mapNetwork);
 const sql = [];
 for (const s of mappedSources) sql.push(...buildInserts([s], "sources"));
 for (const n of mappedNetworks) sql.push(...buildInserts([n], "networks"));
+
+if (mode === "templates") {
+  const payload = {
+    sources: deriveSourceTemplates(sources),
+    networks: deriveNetworkTemplates(networks),
+  };
+  const outDir = resolve(ROOT, "tmp");
+  mkdirSync(outDir, { recursive: true });
+  const sqlFile = resolve(outDir, "maxconv-templates.sql");
+  const stmt = templatesSql(payload);
+  writeFileSync(sqlFile, stmt + "\n", "utf8");
+  console.log(
+    `[sync] derived ${payload.sources.length} source templates / ${payload.networks.length} network templates -> ${sqlFile}`
+  );
+
+  const tmpLocal = resolve(outDir, "maxconv-templates-local.sql");
+  writeFileSync(tmpLocal, stmt, "utf8");
+  execFileSync(WRANGLER, ["d1", "execute", D1, "--local", "--file", tmpLocal], { encoding: "utf8", shell: true, stdio: "pipe" });
+  console.log("[sync] 已写入本地 D1 app_settings('templates')。远程 apply 请先人工审阅 SQL 并 dry-run，禁止自动 --remote。");
+  process.exit(0);
+}
 
 if (mode === "sql") {
   const outDir = resolve(ROOT, "tmp");

@@ -13,8 +13,19 @@ import GeoDbs from "./GeoDbs";
 import MainSettings from "./MainSettings";
 import PrivacySettings from "./PrivacySettings";
 import SystemSettings from "./SystemSettings";
+import Templates from "./Templates";
 
-const VALID = ["main", "bots", "system", "privacy", "branding", "custom-metrics", "conversion-types", "geo-dbs"] as const;
+const VALID = [
+  "main",
+  "bots",
+  "system",
+  "privacy",
+  "branding",
+  "custom-metrics",
+  "conversion-types",
+  "geo-dbs",
+  "templates",
+] as const;
 type Section = (typeof VALID)[number];
 
 export default function SettingsPage() {
@@ -113,6 +124,8 @@ export default function SettingsPage() {
       );
     case "geo-dbs":
       return <GeoDbs />;
+    case "templates":
+      return <Templates sources={s.templates.sources} networks={s.templates.networks} />;
     default:
       return <Navigate to="/settings/main" replace />;
   }

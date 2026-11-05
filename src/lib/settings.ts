@@ -206,6 +206,61 @@ export const geoProfilesSchema = z.object({
     ]),
 });
 
+// —— 流量源 / 联盟模板库（MaxConv 导入的派生结果，非上游原生资源）——
+// 上游无模板 API：模板由已同步的 traffic-source / affiliate-network 记录按 token 槽位与
+// postback 字段去重推导而来，见 ops/scripts/dev/sync-maxconv.mjs 的 templates 模式。
+const templateSlotSchema = z.object({
+  key: z.string().trim().min(1).max(20), // cost | src_clid | t1..t20
+  parameter: z.string().trim().max(100).default(""),
+  placeholder: z.string().trim().max(200).default(""),
+  label: z.string().trim().max(100).default(""),
+  role: z.string().trim().max(50).nullable().default(null),
+  enabled: bool.default(true),
+});
+
+export const sourceTemplateSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(100),
+  transMode: z.string().trim().max(50).nullable().default(null),
+  tokenString: z.string().max(2000).nullable().default(null),
+  slots: z.array(templateSlotSchema).max(30).default([]),
+  basedOn: z.array(z.string().trim().min(1).max(200)).max(50).default([]),
+});
+
+const postbackHolderSchema = z.object({
+  clid: z.string().max(200).nullable().default(null),
+  payout: z.string().max(200).nullable().default(null),
+  currency: z.string().max(200).nullable().default(null),
+  txid: z.string().max(200).nullable().default(null),
+  event: z.string().max(200).nullable().default(null),
+  status: z.string().max(200).nullable().default(null),
+  uri: z.string().max(200).nullable().default(null),
+});
+
+export const networkTemplateSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(100),
+  preferMethod: z.string().trim().max(50).nullable().default(null),
+  autoClickId: z
+    .object({
+      enable: bool.default(false),
+      suffix: z.string().max(500).default(""),
+      clidParam: z.string().max(100).default(""),
+    })
+    .default(() => ({ enable: false, suffix: "", clidParam: "" })),
+  postbackHolder: postbackHolderSchema.default(() => postbackHolderSchema.parse({})),
+  basedOn: z.array(z.string().trim().min(1).max(200)).max(50).default([]),
+});
+
+export const templatesSchema = z.object({
+  sources: z.array(sourceTemplateSchema).max(100).default([]),
+  networks: z.array(networkTemplateSchema).max(100).default([]),
+});
+
+export type SourceTemplate = z.infer<typeof sourceTemplateSchema>;
+export type NetworkTemplate = z.infer<typeof networkTemplateSchema>;
+export type Templates = z.infer<typeof templatesSchema>;
+
 /** 设置页 key 白名单；同时作为 API 的合法 key 集合。 */
 export const SETTINGS_SCHEMAS = {
   main: mainSettingsSchema,
@@ -216,6 +271,7 @@ export const SETTINGS_SCHEMAS = {
   custom_metrics: customMetricsSchema,
   conversion_types: conversionTypesSchema,
   geo_profiles: geoProfilesSchema,
+  templates: templatesSchema,
 } as const;
 
 export type SettingsKey = keyof typeof SETTINGS_SCHEMAS;

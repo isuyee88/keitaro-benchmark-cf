@@ -72,6 +72,43 @@ export interface GeoProfile {
   countries: string[];
 }
 
+export interface TemplateSlot {
+  key: string; // cost | src_clid | t1..t20
+  parameter: string;
+  placeholder: string;
+  label: string;
+  role: string | null;
+  enabled: boolean;
+}
+
+export interface SourceTemplate {
+  id: string;
+  name: string;
+  transMode: string | null;
+  tokenString: string | null;
+  slots: TemplateSlot[];
+  basedOn: string[];
+}
+
+export interface NetworkPostbackHolder {
+  clid: string | null;
+  payout: string | null;
+  currency: string | null;
+  txid: string | null;
+  event: string | null;
+  status: string | null;
+  uri: string | null;
+}
+
+export interface NetworkTemplate {
+  id: string;
+  name: string;
+  preferMethod: string | null;
+  autoClickId: { enable: boolean; suffix: string; clidParam: string };
+  postbackHolder: NetworkPostbackHolder;
+  basedOn: string[];
+}
+
 export interface SettingsBundle {
   keys: string[];
   settings: {
@@ -83,6 +120,7 @@ export interface SettingsBundle {
     custom_metrics: { items: CustomMetric[] };
     conversion_types: { items: ConversionType[] };
     geo_profiles: { items: GeoProfile[] };
+    templates: { sources: SourceTemplate[]; networks: NetworkTemplate[] };
   };
   postback: { path: string; key: string; method: string };
 }

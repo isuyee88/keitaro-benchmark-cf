@@ -79,7 +79,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
     saves: [],
     data: {
       ok: true,
-      keys: ["main", "bots", "system", "privacy", "postback", "custom_metrics", "conversion_types", "geo_profiles"],
+      keys: ["main", "bots", "system", "privacy", "postback", "custom_metrics", "conversion_types", "geo_profiles", "templates"],
       settings: {
         main: {
           landingPath: "lander",
@@ -135,6 +135,32 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
         geo_profiles: {
           items: [{ id: "usa-canada", name: "USA and Canada", countries: ["United States", "Canada"] }],
         },
+        templates: {
+          sources: [
+            {
+              id: "rollerads",
+              name: "RollerAds",
+              transMode: "redirect",
+              tokenString: "cost={cost}&src_clid=${SUBID}&utm_campaign=pr{campaignid}",
+              slots: [
+                { key: "cost", parameter: "cost", placeholder: "{cost}", label: "Cost", role: null, enabled: true },
+                { key: "src_clid", parameter: "src_clid", placeholder: "${SUBID}", label: "Click ID", role: null, enabled: true },
+                { key: "t1", parameter: "campaignid", placeholder: "{campaignId}", label: "Campaign ID", role: null, enabled: true },
+              ],
+              basedOn: ["RollerAds"],
+            },
+          ],
+          networks: [
+            {
+              id: "mobipium",
+              name: "MOBIPIUM",
+              preferMethod: "s2s",
+              autoClickId: { enable: true, suffix: "trk={mc_click_id}", clidParam: "trk" },
+              postbackHolder: { clid: "{tid}", payout: "{pay}", currency: null, txid: null, event: null, status: null, uri: null },
+              basedOn: ["MOBIPIUM"],
+            },
+          ],
+        },
         ...overrides,
       },
       postback: { path: "/api/postback", key: "e2e-postback-key", method: "POST" },
@@ -150,6 +176,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
     custom_metrics: "custom_metrics",
     conversion_types: "conversion_types",
     geo_profiles: "geo_profiles",
+    templates: "templates",
   };
 
   await page.route("**/api/admin/settings**", async (route) => {

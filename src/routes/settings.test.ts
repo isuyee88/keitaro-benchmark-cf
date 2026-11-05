@@ -117,6 +117,41 @@ describe("PUT /api/admin/settings/:key", () => {
     expect(body.settings.conversion_types.items[0].sendPostback).toBe(true);
   });
 
+  it("模板库默认为空并可保存来源/联盟模板", async () => {
+    const initial = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(initial.settings.templates).toEqual({ sources: [], networks: [] });
+
+    const payload = {
+      sources: [
+        {
+          id: "rollerads",
+          name: "RollerAds",
+          transMode: "redirect",
+          tokenString: "cost={cost}&src_clid=${SUBID}",
+          slots: [{ key: "cost", parameter: "cost", placeholder: "{cost}", label: "Cost", role: null, enabled: true }],
+          basedOn: ["RollerAds"],
+        },
+      ],
+      networks: [
+        {
+          id: "mobipium",
+          name: "MOBIPIUM",
+          preferMethod: "s2s",
+          autoClickId: { enable: true, suffix: "trk={mc_click_id}", clidParam: "trk" },
+          postbackHolder: { clid: "{tid}", payout: "{pay}" },
+          basedOn: ["MOBIPIUM"],
+        },
+      ],
+    };
+    expect((await call("PUT", "/api/admin/settings/templates", payload)).status).toBe(200);
+
+    const body = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(body.settings.templates.sources[0].slots[0].parameter).toBe("cost");
+    // 缺省字段由 schema 补齐，前端不必自己兜底
+    expect(body.settings.templates.networks[0].postbackHolder.txid).toBeNull();
+    expect(body.settings.templates.networks[0].postbackHolder.uri).toBeNull();
+  });
+
   it("校验失败 → 400 带 issues；未知 key → 400", async () => {
     const bad = await call("PUT", "/api/admin/settings/main", { currency: "usd", s2sTimeoutSeconds: 0 });
     expect(bad.status).toBe(400);
