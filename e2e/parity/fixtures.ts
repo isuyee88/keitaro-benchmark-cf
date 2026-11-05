@@ -260,9 +260,28 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
     return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, row }) });
   });
   await page.route(ENTITY_RE, (r) => {
-    const parts = new URL(r.request().url()).pathname.split("/");
-    const name = parts[parts.length - 1];
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: ENTITY_ROWS[name] ?? [] }) });
+    // #24：列表走服务端分页/过滤/排序，桩必须按 query 切片并返回 total。
+    const url = new URL(r.request().url());
+    const name = url.pathname.split("/").pop() as string;
+    const all = ENTITY_ROWS[name] ?? [];
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 100)));
+    const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
+    const text = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const state = url.searchParams.get("state") ?? "";
+    const sort = url.searchParams.get("sort") ?? "created_at";
+    const dir = url.searchParams.get("order") === "asc" ? 1 : -1;
+    const searchKey = name === "domains" ? "hostname" : "name";
+    const value = (row: unknown, key: string) => String((row as Record<string, unknown>)[key] ?? "");
+    const rows = all
+      .filter((row) => (text ? value(row, searchKey).toLowerCase().includes(text) : true))
+      .filter((row) => (state ? (value(row, "state") || value(row, "status")) === state : true))
+      .slice()
+      .sort((a, b) => (value(a, sort) === value(b, sort) ? 0 : (value(a, sort) < value(b, sort) ? -1 : 1) * dir));
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit, offset, total: rows.length, rows: rows.slice(offset, offset + limit) }),
+    });
   });
   await mockSettingsApi(page);
   await mockBrandingApi(page);

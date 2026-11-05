@@ -10,9 +10,11 @@ import {
   type EntityDef,
   type EntityName,
   archiveEntity,
+  countEntityFiltered,
   getEntityById,
   insertEntity,
-  listEntity,
+  listEntityPaged,
+  sortableColumns,
   updateEntity,
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
@@ -97,11 +99,27 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) {
       return c.json({ ok: false, status: 400, error: "bad ?offset=" }, 400);
     }
-    const q = listEntity(def, limit, offset);
+    // #24：白名单排序 + 搜索/状态过滤；未知列/方向直接 400，不拼接任意标识符。
+    const sort = c.req.query("sort") || "created_at";
+    if (!sortableColumns(def).includes(sort)) {
+      return c.json({ ok: false, status: 400, error: `bad ?sort=, allowed: ${sortableColumns(def).join(",")}` }, 400);
+    }
+    const rawOrder = (c.req.query("order") || "desc").toLowerCase();
+    if (rawOrder !== "asc" && rawOrder !== "desc") {
+      return c.json({ ok: false, status: 400, error: "bad ?order=, asc|desc" }, 400);
+    }
+    const search = (c.req.query("q") ?? "").trim().slice(0, 100) || undefined;
+    const state = (c.req.query("state") ?? "").trim().slice(0, 50) || undefined;
+    const filter = { search, state };
+    const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .all();
-    return c.json({ ok: true, limit, offset, rows: res.results ?? [] });
+    const cq = countEntityFiltered(def, filter);
+    const countRow = await c.env.DB.prepare(cq.sql)
+      .bind(...cq.params)
+      .first<{ n: number }>();
+    return c.json({ ok: true, limit, offset, total: Number(countRow?.n ?? 0), rows: res.results ?? [] });
   });
 
   r.get("/:id", async (c) => {

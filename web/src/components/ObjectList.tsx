@@ -2,7 +2,7 @@
 // 对齐参考：两行工具条（Create/Groups/Search/help + 过滤/刷新/齿轮）、
 // 复选框 + ID + Name 表格、底部 prev/next/页大小/区间 + Export 分裂按钮。
 import { useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 
 import ColumnPicker from "./ColumnPicker";
@@ -11,7 +11,7 @@ import { Icon } from "./icons";
 import Pagination from "./Pagination";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
-import { entityConfig, listEntities, type EntityName, type EntityRow } from "../lib/entities";
+import { entityConfig, listEntities, listEntitiesPage, type EntityName, type EntityRow } from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
 import {
   fetchDimensionReport,
@@ -27,6 +27,10 @@ import { useDisplayCurrency } from "../lib/display-currency";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 100, 250];
+/** #24：与服务端白名单一致——审计列 + 实体可写列才可排序。 */
+const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"];
+const EXPORT_PAGE_SIZE = 200;
+const EXPORT_MAX_ROWS = 5000;
 
 function storageKey(name: EntityName) {
   return `${COLUMN_STORAGE_PREFIX}${name}.v1`;
@@ -92,15 +96,30 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [pageSize, setPageSize] = useState(ui.range ? 250 : 25);
   const [selected, setSelected] = useState<string[]>([]);
   const [visible, setVisible] = useState<string[]>(() => loadVisible(name));
+  const [sort, setSort] = useState("created_at");
+  const [order, setOrder] = useState<"asc" | "desc">("desc");
+  const sortableKeys = useMemo(
+    () => new Set([...AUDIT_SORT_COLUMNS, ...config.fields.map((f) => f.key)]),
+    [config]
+  );
 
   useEffect(() => {
     setPage(0);
     setSelected([]);
-  }, [search, stateFilter, pageSize, name]);
+  }, [search, stateFilter, pageSize, sort, order, name]);
 
   const q = useQuery({
-    queryKey: ["entities", name],
-    queryFn: () => listEntities(name, 200),
+    queryKey: ["entities", name, page, pageSize, search.trim(), stateFilter, sort, order],
+    queryFn: () =>
+      listEntitiesPage(name, {
+        limit: pageSize,
+        offset: page * pageSize,
+        search: search.trim() || undefined,
+        state: stateFilter || undefined,
+        sort,
+        order,
+      }),
+    placeholderData: keepPreviousData,
     retry: false,
   });
 
@@ -133,23 +152,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
     return m;
   }, [flowsQ.data]);
 
-  const rows = useMemo(() => {
-    const text = search.trim().toLowerCase();
-    return (q.data ?? []).filter((r) => {
-      const hay = String(name === "domains" ? (r.hostname ?? "") : (r.name ?? "")).toLowerCase();
-      if (text && !hay.includes(text)) return false;
-      if (stateFilter) {
-        const st = String(r.state ?? r.status ?? "");
-        if (st !== stateFilter) return false;
-      }
-      return true;
-    });
-  }, [q.data, search, stateFilter, name]);
+  const rows = q.data?.rows ?? [];
+  const total = q.data?.total ?? 0;
 
-  const from = rows.length === 0 ? 0 : page * pageSize + 1;
-  const to = Math.min(rows.length, (page + 1) * pageSize);
-  const pageRows = rows.slice(page * pageSize, page * pageSize + pageSize);
-  const pageIds = pageRows.map((r) => r.id);
+  const from = total === 0 ? 0 : page * pageSize + 1;
+  const to = Math.min(total, (page + 1) * pageSize);
+  const pageIds = rows.map((r) => r.id);
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
 
   const visibleColumns = ui.columns.filter((c) => visible.includes(c.key));
@@ -197,11 +205,43 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
   };
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    // #24：导出当前过滤条件下的全部行（服务端分页后逐页取），上限 EXPORT_MAX_ROWS。
+    let all = rows;
+    if (total > rows.length) {
+      const collected: EntityRow[] = [];
+      try {
+        for (let offset = 0; offset < Math.min(total, EXPORT_MAX_ROWS); offset += EXPORT_PAGE_SIZE) {
+          const data = await listEntitiesPage(name, {
+            limit: EXPORT_PAGE_SIZE,
+            offset,
+            search: search.trim() || undefined,
+            state: stateFilter || undefined,
+            sort,
+            order,
+          });
+          collected.push(...data.rows);
+          if (data.rows.length === 0) break;
+        }
+        all = collected;
+      } catch {
+        /* 导出取数失败：退回当前页，不阻断下载 */
+        all = rows;
+      }
+    }
     const head = visibleColumns.map((c) => csvCell(c.label)).join(",");
-    const body = rows.map((r) => visibleColumns.map((c) => csvCell(cellText(c, r))).join(","));
+    const body = all.map((r) => visibleColumns.map((c) => csvCell(cellText(c, r))).join(","));
     const csv = [head, ...body].join("\r\n");
     downloadCsvAndRecord(`${name}-${range}.csv`, csv);
+  };
+
+  const toggleSort = (key: string) => {
+    if (!sortableKeys.has(key)) return;
+    if (sort === key) setOrder((o) => (o === "asc" ? "desc" : "asc"));
+    else {
+      setSort(key);
+      setOrder("asc");
+    }
   };
 
   const toggleSelected = (id: string) =>
@@ -334,18 +374,37 @@ export default function ObjectList({ name }: { name: EntityName }) {
                     }
                   />
                 </th>
-                {visibleColumns.map((c) => (
-                  <th key={c.key} className={c.align === "right" ? "text-right" : ""}>
-                    <span className="inline-flex items-center gap-2">
-                      <span>{c.label}</span>
-                      <DragHandle />
-                    </span>
-                  </th>
-                ))}
+                {visibleColumns.map((c) => {
+                  const sortable = sortableKeys.has(c.key);
+                  const active = sort === c.key;
+                  return (
+                    <th
+                      key={c.key}
+                      aria-sort={active ? (order === "asc" ? "ascending" : "descending") : undefined}
+                      className={c.align === "right" ? "text-right" : ""}
+                    >
+                      <span className={`inline-flex items-center gap-2 ${c.align === "right" ? "justify-end" : ""}`}>
+                        {sortable ? (
+                          <button
+                            type="button"
+                            className="tc-th-sort"
+                            data-sort-key={c.key}
+                            onClick={() => toggleSort(c.key)}
+                          >
+                            {c.label}
+                          </button>
+                        ) : (
+                          <span>{c.label}</span>
+                        )}
+                        <DragHandle />
+                      </span>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
-              {pageRows.map((row) => (
+              {rows.map((row) => (
                 <tr key={row.id}>
                   <td>
                     <input
@@ -390,13 +449,15 @@ export default function ObjectList({ name }: { name: EntityName }) {
         onPageSize={setPageSize}
         from={from}
         to={to}
-        total={rows.length}
+        total={total}
         hasPrev={page > 0}
-        hasNext={to < rows.length}
+        hasNext={to < total}
         onPrev={() => setPage((p) => Math.max(0, p - 1))}
         onNext={() => setPage((p) => p + 1)}
-        onExport={exportCsv}
-        exportDisabled={rows.length === 0}
+        onExport={() => {
+          void exportCsv();
+        }}
+        exportDisabled={total === 0}
       />
     </section>
   );

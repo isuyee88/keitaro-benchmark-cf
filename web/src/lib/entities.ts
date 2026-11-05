@@ -275,12 +275,44 @@ interface ListResponse {
   rows: EntityRow[];
   limit: number;
   offset: number;
+  /** #24：服务端分页新增；旧桩未返回时由调用方回退到 rows.length。 */
+  total?: number;
 }
 
 export async function listEntities(name: EntityName, limit = 100, offset = 0): Promise<EntityRow[]> {
   const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`);
   return data.rows ?? [];
+}
+
+/** #24：服务端分页/过滤/排序参数；空值不发送，保持旧端点默认行为。 */
+export interface EntityListQuery {
+  limit?: number;
+  offset?: number;
+  search?: string;
+  state?: string;
+  sort?: string;
+  order?: "asc" | "desc";
+}
+
+export interface EntityListPage {
+  rows: EntityRow[];
+  total: number;
+}
+
+/** #24：一页数据 + 过滤后的总数（服务端做过滤/排序，不再全量拉回客户端切片）。 */
+export async function listEntitiesPage(name: EntityName, params: EntityListQuery = {}): Promise<EntityListPage> {
+  const qs = new URLSearchParams({
+    limit: String(params.limit ?? 100),
+    offset: String(params.offset ?? 0),
+  });
+  if (params.search) qs.set("q", params.search);
+  if (params.state) qs.set("state", params.state);
+  if (params.sort) qs.set("sort", params.sort);
+  if (params.order) qs.set("order", params.order);
+  const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`);
+  const rows = data.rows ?? [];
+  return { rows, total: Number(data.total ?? rows.length) };
 }
 
 export async function getEntity(name: EntityName, id: string): Promise<EntityRow> {

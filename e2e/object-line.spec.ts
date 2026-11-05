@@ -47,7 +47,8 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
   });
 
   await page.route(ENTITY_RE, async (route) => {
-    const name = new URL(route.request().url()).pathname.split("/")[3];
+    const url = new URL(route.request().url());
+    const name = url.pathname.split("/")[3];
     const rows = store[name] ?? (store[name] = []);
     if (route.request().method() === "POST") {
       const row = {
@@ -59,7 +60,30 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
       rows.push(row);
       return json(route, 201, { ok: true, row });
     }
-    return json(route, 200, { ok: true, limit: 200, offset: 0, rows });
+    // #24：桩按服务端语义处理 limit/offset/q/state/sort/order，返回过滤后总数。
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 100)));
+    const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
+    const text = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const state = url.searchParams.get("state") ?? "";
+    const sort = url.searchParams.get("sort") ?? "created_at";
+    const dir = url.searchParams.get("order") === "asc" ? 1 : -1;
+    const searchKey = name === "domains" ? "hostname" : "name";
+    const filtered = rows
+      .filter((r) => (text ? String(r[searchKey] ?? "").toLowerCase().includes(text) : true))
+      .filter((r) => (state ? String(r.state ?? r.status ?? "") === state : true))
+      .slice()
+      .sort((a, b) => {
+        const av = a[sort] == null ? "" : String(a[sort]);
+        const bv = b[sort] == null ? "" : String(b[sort]);
+        return av === bv ? 0 : (av < bv ? -1 : 1) * dir;
+      });
+    return json(route, 200, {
+      ok: true,
+      limit,
+      offset,
+      total: filtered.length,
+      rows: filtered.slice(offset, offset + limit),
+    });
   });
 
   await page.route("**/api/report/over**", (route) => {
@@ -125,6 +149,15 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
   await search.fill("");
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26 - 30 of 30");
+
+  // #24：表头排序走服务端（sort/order 进请求），排序后回到第 1 页。
+  await table.locator("button[data-sort-key='name']").click();
+  await expect(table.locator("th[aria-sort='ascending']")).toContainText("Name");
+  await expect(table.locator("tbody tr").first()).toContainText("Campaign 01");
+  await table.locator("button[data-sort-key='name']").click();
+  await expect(table.locator("th[aria-sort='descending']")).toContainText("Name");
+  await expect(table.locator("tbody tr").first()).toContainText("Campaign 30");
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByTestId("export").click();

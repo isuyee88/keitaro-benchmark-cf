@@ -450,6 +450,46 @@ describe("列表参数与鉴权", () => {
     expect(page.rows).toHaveLength(1);
   });
 
+  it("#24 服务端分页：>200 行可取到末页，返回过滤后 total", async () => {
+    const ins = DB.raw.prepare("INSERT INTO offers (id, name, url, status) VALUES (?, ?, ?, ?)");
+    for (let i = 1; i <= 250; i++) {
+      const n = String(i).padStart(3, "0");
+      ins.run(`o${n}`, `Offer ${n}`, `https://e.com/${i}`, i % 2 === 0 ? "paused" : "active");
+    }
+
+    const first = (await (await call("GET", "/api/admin/offers?limit=200&offset=0&sort=name&order=asc")).json()) as any;
+    expect(first.total).toBe(250);
+    expect(first.rows).toHaveLength(200);
+    expect(first.rows[0].name).toBe("Offer 001");
+
+    const last = (await (await call("GET", "/api/admin/offers?limit=200&offset=200&sort=name&order=asc")).json()) as any;
+    expect(last.total).toBe(250);
+    expect(last.rows).toHaveLength(50);
+    expect(last.rows[0].name).toBe("Offer 201");
+    expect(last.rows[49].name).toBe("Offer 250");
+
+    const qs = new URLSearchParams({ q: "offer 25", state: "paused", limit: "200" });
+    const filtered = (await (await call("GET", `/api/admin/offers?${qs}`)).json()) as any;
+    expect(filtered.total).toBe(filtered.rows.length);
+    expect(filtered.total).toBeGreaterThan(0);
+    for (const row of filtered.rows) {
+      expect(String(row.name).toLowerCase()).toContain("offer 25");
+      expect(row.status).toBe("paused");
+    }
+
+    // 注入式输入走值绑定：命中 0 行而不是报错或匹配全表。
+    const injected = (await (await call("GET", `/api/admin/offers?q=${encodeURIComponent("' OR 1=1 --")}`)).json()) as any;
+    expect(injected.total).toBe(0);
+  });
+
+  it("#24 排序列/方向不在白名单 → 400", async () => {
+    expect((await call("GET", "/api/admin/offers?sort=payout;DROP%20TABLE%20offers")).status).toBe(400);
+    expect((await call("GET", "/api/admin/offers?sort=nope")).status).toBe(400);
+    expect((await call("GET", "/api/admin/offers?order=sideways")).status).toBe(400);
+    // 白名单内的列可用。
+    expect((await call("GET", "/api/admin/offers?sort=payout&order=asc")).status).toBe(200);
+  });
+
   it("无 token 的 CRUD 请求 → 401", async () => {
     const r = await app.request("/api/admin/offers", {}, env());
     expect(r.status).toBe(401);

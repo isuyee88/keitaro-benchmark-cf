@@ -150,6 +150,29 @@ textarea {
   border-bottom: 1px solid #f0f0f0;
   white-space: nowrap;
 }
+/* #24：可排序表头。按钮重置成纯文本，避免默认按钮样式影响视觉基线。 */
+.tc-th-sort {
+  all: unset;
+  cursor: pointer;
+}
+.tc-th-sort:focus-visible {
+  outline: 2px solid var(--tc-accent, #22a4d4);
+  outline-offset: 2px;
+}
+.tc-th-sort:hover {
+  color: #6d7174;
+}
+.tc-table th[aria-sort="ascending"] .tc-th-sort::after,
+.tc-table th[aria-sort="descending"] .tc-th-sort::after {
+  font-size: 9px;
+  color: #6d7174;
+}
+.tc-table th[aria-sort="ascending"] .tc-th-sort::after {
+  content: " ▲";
+}
+.tc-table th[aria-sort="descending"] .tc-th-sort::after {
+  content: " ▼";
+}
 .tc-table tbody tr:hover {
   background: #fafafa;
 }

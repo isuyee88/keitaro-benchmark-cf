@@ -344,6 +344,66 @@ export function listEntity(def: EntityDef, limit: number, offset: number): Entit
   };
 }
 
+/** #24：可排序列 = 审计列 + 可写列；只允许这些列进入 ORDER BY。 */
+const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"] as const;
+
+export function sortableColumns(def: EntityDef): string[] {
+  return [...AUDIT_SORT_COLUMNS, ...def.fields];
+}
+
+/** 搜索列：domains 用 hostname，其余用 name。 */
+function searchColumn(def: EntityDef): string {
+  return def.table === "domains" ? "hostname" : "name";
+}
+
+/** 状态过滤列：campaigns/flows 用 state，其余有 status 的用 status；无此列返回 null。 */
+function stateColumn(def: EntityDef): string | null {
+  if (def.fields.includes("state")) return "state";
+  if (def.fields.includes("status")) return "status";
+  return null;
+}
+
+export interface EntityListFilter {
+  search?: string;
+  state?: string;
+}
+
+function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; params: unknown[] } {
+  const clauses = ["archived_at IS NULL"];
+  const params: unknown[] = [];
+  if (filter.search) {
+    clauses.push(`${searchColumn(def)} LIKE ?`);
+    params.push(`%${filter.search}%`);
+  }
+  if (filter.state && stateColumn(def)) {
+    clauses.push(`${stateColumn(def)} = ?`);
+    params.push(filter.state);
+  }
+  return { sql: clauses.join(" AND "), params };
+}
+
+/** #24：服务端分页 + 白名单排序 + 搜索/状态过滤。sort 必须已由路由层校验。 */
+export function listEntityPaged(
+  def: EntityDef,
+  limit: number,
+  offset: number,
+  filter: EntityListFilter = {},
+  sort = "created_at",
+  order: "asc" | "desc" = "desc"
+): EntityQuery {
+  const where = listWhere(def, filter);
+  const dir = order === "asc" ? "ASC" : "DESC";
+  return {
+    sql: `SELECT * FROM ${def.table} WHERE ${where.sql} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`,
+    params: [...where.params, limit, offset],
+  };
+}
+
+export function countEntityFiltered(def: EntityDef, filter: EntityListFilter = {}): EntityQuery {
+  const where = listWhere(def, filter);
+  return { sql: `SELECT COUNT(*) AS n FROM ${def.table} WHERE ${where.sql}`, params: where.params };
+}
+
 export function getEntityById(def: EntityDef, id: string): EntityQuery {
   return { sql: `SELECT * FROM ${def.table} WHERE id = ? AND archived_at IS NULL`, params: [id] };
 }

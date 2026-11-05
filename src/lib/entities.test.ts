@@ -5,15 +5,18 @@ import {
   ENTITIES,
   ENTITY_NAMES,
   archiveEntity,
+  countEntityFiltered,
   getEntity,
   getEntityById,
   insertEntity,
   listArchived,
   listEntity,
+  listEntityPaged,
   purgeAllArchived,
   purgeEntity,
   purgeExpired,
   restoreEntity,
+  sortableColumns,
   updateEntity,
   campaignSchema,
   domainSchema,
@@ -105,5 +108,31 @@ describe("SQL builders", () => {
     expect(listArchived(offers).sql).toContain("WHERE archived_at IS NOT NULL");
     expect(purgeExpired(offers, "2026-01-01").params).toEqual(["2026-01-01"]);
     expect(purgeAllArchived(offers).sql).not.toContain("?");
+  });
+
+  it("#24 分页查询：白名单列、搜索/状态过滤、总数同源", () => {
+    const { offers: def, domains } = ENTITIES;
+    expect(listEntityPaged(def, 25, 50).sql).toBe(
+      "SELECT * FROM offers WHERE archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+    );
+    expect(listEntityPaged(def, 25, 50).params).toEqual([25, 50]);
+
+    const filtered = listEntityPaged(def, 25, 50, { search: "a", state: "paused" }, "name", "asc");
+    expect(filtered.sql).toBe(
+      "SELECT * FROM offers WHERE archived_at IS NULL AND name LIKE ? AND status = ? ORDER BY name ASC, id DESC LIMIT ? OFFSET ?"
+    );
+    expect(filtered.params).toEqual(["%a%", "paused", 25, 50]);
+
+    // domains 没有 name 列：搜索走 hostname；状态列仍是 status。
+    expect(listEntityPaged(domains, 25, 0, { search: "x", state: "active" }, "hostname", "asc").sql).toContain(
+      "hostname LIKE ? AND status = ?"
+    );
+
+    expect(countEntityFiltered(def, { search: "a" })).toEqual({
+      sql: "SELECT COUNT(*) AS n FROM offers WHERE archived_at IS NULL AND name LIKE ?",
+      params: ["%a%"],
+    });
+    // sortableColumns = 审计列 + 可写列；排序标识符只允许来自这里。
+    expect(sortableColumns(def)).toEqual(["id", "created_at", "updated_at", ...def.fields]);
   });
 });
