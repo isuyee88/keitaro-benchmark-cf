@@ -12,6 +12,8 @@ import {
   listArchived,
   purgeEntity,
   restoreEntity,
+  serializeEntityRow,
+  serializeEntityRows,
 } from "../lib/entities";
 import { syncOfferConfig, removeOfferConfig } from "../lib/offer-config";
 import { campaignConfigKey, syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
@@ -136,10 +138,12 @@ archive.get("/", async (c) => {
       "SELECT id FROM campaigns WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC LIMIT ?"
     )
       .bind(SELF_HEAL_LIMIT)
-      .all<{ id: string }>();
+      .all<{ id: number | string }>();
     for (const { id } of ac.results ?? []) {
+      // #60：INTEGER 自增 id，KV 键构造须回到字符串形态。
+      const cid = String(id);
       try {
-        const current = await c.env.DOMAIN_CONFIG_CACHE.get(campaignConfigKey(id));
+        const current = await c.env.DOMAIN_CONFIG_CACHE.get(campaignConfigKey(cid));
         if (current) {
           try {
             if (JSON.parse(current).state === "archived") continue;
@@ -147,7 +151,7 @@ archive.get("/", async (c) => {
             /* 坏缓存：按未墓碑处理 */
           }
         }
-        await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+        await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, cid);
       } catch {
         /* 单条 KV 故障：继续处理其余行，下次打开再补 */
       }
@@ -164,7 +168,15 @@ archive.get("/", async (c) => {
     const row = await c.env.DB.prepare(cq.sql).first<{ n: number }>();
     counts[n] = Number(row?.n ?? 0);
   }
-  return c.json({ ok: true, entity: name, retentionDays: days, purged, counts, rows: res.results ?? [] });
+  return c.json({
+    ok: true,
+    entity: name,
+    retentionDays: days,
+    purged,
+    counts,
+    // #60：INTEGER 自增 id 出 API 序列化为字符串。
+    rows: serializeEntityRows((res.results ?? []) as Record<string, unknown>[]),
+  });
 });
 
 archive.post("/:entity/:id/restore", async (c) => {
@@ -181,9 +193,13 @@ archive.post("/:entity/:id/restore", async (c) => {
     return c.json({ ok: false, status: 404, error: "not found in archive" }, 404);
   }
 
-  const row = await c.env.DB.prepare(`SELECT * FROM ${def.table} WHERE id = ?`).bind(c.req.param("id")).first();
-  if (row) await resync(c.env, name, row as Record<string, unknown>);
-  return c.json({ ok: true, restored: true, row });
+  const row = (await c.env.DB.prepare(`SELECT * FROM ${def.table} WHERE id = ?`)
+    .bind(c.req.param("id"))
+    .first()) as Record<string, unknown> | null;
+  // #60：先序列化再 resync——offer/campaign/landing 的 KV 写穿守卫要求 string id。
+  const serialized = row ? serializeEntityRow(row) : null;
+  if (serialized) await resync(c.env, name, serialized);
+  return c.json({ ok: true, restored: true, row: serialized });
 });
 
 archive.delete("/:entity/:id", async (c) => {

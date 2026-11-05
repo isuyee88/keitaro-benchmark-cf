@@ -350,10 +350,23 @@ export interface EntityQuery {
   params: unknown[];
 }
 
-export function insertEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {
-  const cols = ["id", ...def.fields];
+/** #60：id 为 undefined = 对象表 INTEGER 自增（0020），INSERT 省略 id 列，
+ * 新 id 从 D1 res.meta.last_row_id 读回；传入 id = 显式指定（测试/导入用）。 */
+export function insertEntity(def: EntityDef, id: string | undefined, row: Record<string, unknown>): EntityQuery {
+  const cols = id === undefined ? def.fields : ["id", ...def.fields];
   const sql = `INSERT INTO ${def.table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
-  return { sql, params: [id, ...def.fields.map((f) => row[f] ?? null)] };
+  return { sql, params: [...(id === undefined ? [] : [id]), ...def.fields.map((f) => row[f] ?? null)] };
+}
+
+/** #60：INTEGER 自增 id 出 API 前统一序列化为字符串——前端 EntityRow.id: string 契约不变，
+ * 且 offer/campaign/landing 的 KV 写穿守卫（typeof row.id === "string"）依赖字符串形态。
+ * 引用列本就是 TEXT，不受影响。 */
+export function serializeEntityRow<T extends Record<string, unknown>>(row: T): T {
+  return { ...row, id: String(row.id) };
+}
+
+export function serializeEntityRows<T extends Record<string, unknown>>(rows: T[]): T[] {
+  return rows.map(serializeEntityRow);
 }
 
 export function updateEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {

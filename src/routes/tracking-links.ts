@@ -19,7 +19,7 @@ const createSchema = z.object({
 });
 
 interface CampaignRow {
-  id: string;
+  id: number; // #60：INTEGER 自增；出 API/token 前统一 String() 归一。
   default_offer_id: string | null;
   state: string;
 }
@@ -52,6 +52,7 @@ trackingLinks.post("/", async (c) => {
     .bind(parsed.data.campaignId)
     .first<CampaignRow>();
   if (!campaign) return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
+  const campaignId = String(campaign.id);
 
   const offerId = parsed.data.offerId ?? campaign.default_offer_id ?? "";
   if (!offerId) {
@@ -65,7 +66,7 @@ trackingLinks.post("/", async (c) => {
     {
       // 链接签发 id（非点击 id）：仅用于让 token 结构合法，点击时会被替换。
       clickId: crypto.randomUUID(),
-      campaignId: campaign.id,
+      campaignId,
       offerId,
       flowId: parsed.data.flowId,
       landingId: parsed.data.landingId,
@@ -82,7 +83,7 @@ trackingLinks.post("/", async (c) => {
     status: 200,
     url: `${origin}/c/${token}`,
     token,
-    campaignId: campaign.id,
+    campaignId,
     offerId,
     campaignState: campaign.state,
     issuedAt,

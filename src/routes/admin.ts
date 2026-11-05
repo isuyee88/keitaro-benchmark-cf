@@ -15,6 +15,8 @@ import {
   getEntityById,
   insertEntity,
   listEntityPaged,
+  serializeEntityRow,
+  serializeEntityRows,
   sortableColumns,
   updateEntity,
 } from "../lib/entities";
@@ -129,7 +131,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const countRow = await c.env.DB.prepare(cq.sql)
       .bind(...cq.params)
       .first<{ n: number }>();
-    return c.json({ ok: true, limit, offset, total: Number(countRow?.n ?? 0), rows: res.results ?? [] });
+    return c.json({
+      ok: true,
+      limit,
+      offset,
+      total: Number(countRow?.n ?? 0),
+      // #60：INTEGER 自增 id 出 API 统一序列化为字符串（前端 EntityRow.id: string 契约）。
+      rows: serializeEntityRows((res.results ?? []) as Record<string, unknown>[]),
+    });
   });
 
   // #23：批量把选中的对象归到同一个 Group（或传 group=null 清空归属）。
@@ -202,7 +211,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .bind(...q.params)
       .first();
     if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-    return c.json({ ok: true, row });
+    return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
   });
 
   // F7 #20：Landing ZIP 上传。内容存 LANDING_PAGE_CACHE（KV），D1 只保留 landing 元数据；
@@ -272,22 +281,25 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const parsed = def.schema.safeParse(body);
     if (!parsed.success) return validationError(c, parsed.error.issues);
 
-    const id = crypto.randomUUID();
-    const q = insertEntity(def, id, parsed.data);
+    // #60：id 由 INTEGER AUTOINCREMENT 生成（INSERT 省略 id 列），从 meta.last_row_id 读回。
+    const q = insertEntity(def, undefined, parsed.data);
+    let newId = 0;
     try {
-      await c.env.DB.prepare(q.sql)
+      const res = await c.env.DB.prepare(q.sql)
         .bind(...q.params)
         .run();
+      newId = Number(res.meta?.last_row_id ?? 0);
     } catch (e) {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;
     }
-    const g = getEntityById(def, id);
-    const row = await c.env.DB.prepare(g.sql)
+    const g = getEntityById(def, String(newId));
+    const row = (await c.env.DB.prepare(g.sql)
       .bind(...g.params)
-      .first();
-    await syncOfferCache(c, name, row as Record<string, unknown> | null);
-    return c.json({ ok: true, row }, 201);
+      .first()) as Record<string, unknown> | null;
+    const serialized = row ? serializeEntityRow(row) : null;
+    await syncOfferCache(c, name, serialized);
+    return c.json({ ok: true, row: serialized }, 201);
   });
 
   r.put("/:id", async (c) => {
@@ -325,7 +337,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       const row = await c.env.DB.prepare(g.sql)
         .bind(...g.params)
         .first();
-      return c.json({ ok: true, row });
+      return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
     }
     // flow 改挂 campaign 时，旧 campaign 的快照也要重建（否则旧列表残留该 flow）。
     let prevFlowCampaign: string | null = null;
@@ -347,18 +359,19 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
 
     const g = getEntityById(def, id);
-    const row = await c.env.DB.prepare(g.sql)
+    const row = (await c.env.DB.prepare(g.sql)
       .bind(...g.params)
-      .first();
-    await syncOfferCache(c, name, row as Record<string, unknown> | null);
-    if (name === "flows" && prevFlowCampaign && prevFlowCampaign !== (row as Record<string, unknown> | null)?.campaign_id) {
+      .first()) as Record<string, unknown> | null;
+    const serialized = row ? serializeEntityRow(row) : null;
+    await syncOfferCache(c, name, serialized);
+    if (name === "flows" && prevFlowCampaign && prevFlowCampaign !== row?.campaign_id) {
       try {
         await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, prevFlowCampaign);
       } catch {
         /* KV 故障：TTL 或下次保存重试 */
       }
     }
-    return c.json({ ok: true, row });
+    return c.json({ ok: true, row: serialized });
   });
 
   r.delete("/:id", async (c) => {

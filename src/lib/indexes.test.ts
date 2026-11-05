@@ -65,9 +65,9 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.17.0（0019 settings_audit）", () => {
+  it("迁移链最终 schema_version == 1.18.0（0020 int_ids）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.17.0");
+    expect(row.value).toBe("1.18.0");
     expect(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='exported_reports'").get()).toBeTruthy();
     for (const name of ENTITY_NAMES) {
       const cols = db.raw.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>;
@@ -81,6 +81,17 @@ describe("schema_version", () => {
     const netCols = db.raw.prepare("PRAGMA table_info(networks)").all() as Array<{ name: string }>;
     expect(srcCols.map((c) => c.name)).toContain("group_name");
     expect(netCols.map((c) => c.name)).toContain("group_name");
+    // #60：对象表主键 = INTEGER 自增（0020 重置重建）；引用列保持 TEXT。
+    const offerCols = db.raw.prepare("PRAGMA table_info(offers)").all() as Array<{ name: string; type: string; pk: number }>;
+    const idCol = offerCols.find((c) => c.name === "id");
+    expect(idCol?.type).toBe("INTEGER");
+    expect(idCol?.pk).toBe(1);
+    const netIdCol = (db.raw.prepare("PRAGMA table_info(networks)").all() as Array<{ name: string; type: string }>).find(
+      (c) => c.name === "default_offer_id"
+    );
+    expect(netIdCol).toBeUndefined();
+    const campCols = db.raw.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string; type: string }>;
+    expect(campCols.find((c) => c.name === "default_offer_id")?.type).toBe("TEXT");
   });
 
   it("conversions 具备 currency/cost/is_unique/conversion_type 列", () => {

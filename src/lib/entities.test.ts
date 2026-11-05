@@ -16,6 +16,8 @@ import {
   purgeEntity,
   purgeExpired,
   restoreEntity,
+  serializeEntityRow,
+  serializeEntityRows,
   sortableColumns,
   updateEntity,
   campaignSchema,
@@ -85,6 +87,21 @@ describe("SQL builders", () => {
       null,
       null,
     ]);
+  });
+
+  it("#60：insertEntity id=undefined → 省略 id 列（INTEGER AUTOINCREMENT 自增）", () => {
+    const row = offerSchema.parse({ name: "o", url: "https://e.com" });
+    const { sql, params } = insertEntity(offers, undefined, row);
+    expect(sql).toBe(
+      "INSERT INTO offers (name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+    expect(params[0]).toBe("o");
+    expect(params).toHaveLength(12);
+  });
+
+  it("#60：serializeEntityRow 将 number id 序列化为字符串（KV 守卫/前端契约）", () => {
+    expect(serializeEntityRow({ id: 3, name: "n" })).toEqual({ id: "3", name: "n" });
+    expect(serializeEntityRows([{ id: 1 }, { id: 2 }]).map((r) => r.id)).toEqual(["1", "2"]);
   });
 
   it("UPDATE 带 updated_at 刷新，WHERE id 绑定在末位", () => {

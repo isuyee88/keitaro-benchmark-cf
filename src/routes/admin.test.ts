@@ -64,6 +64,8 @@ describe("offers CRUD 闭环", () => {
     expect(created.headers.get("cache-control")).toBe("no-store");
     const { row } = (await created.json()) as any;
     expect(row).toMatchObject({ name: "Offer A", currency: "USD", status: "active", notes: null });
+    // #60：id = INTEGER 自增，出 API 序列化为数字字符串（1, 2, 3…）。
+    expect(row.id).toMatch(/^\d+$/);
     expect(typeof row.id).toBe("string");
     expect(row.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
@@ -619,8 +621,9 @@ describe("列表参数与鉴权", () => {
   it("#24 服务端分页：>200 行可取到末页，返回过滤后 total", async () => {
     const ins = DB.raw.prepare("INSERT INTO offers (id, name, url, status) VALUES (?, ?, ?, ?)");
     for (let i = 1; i <= 250; i++) {
+      // #60：id 为 INTEGER 自增，直插也须绑数字。
       const n = String(i).padStart(3, "0");
-      ins.run(`o${n}`, `Offer ${n}`, `https://e.com/${i}`, i % 2 === 0 ? "paused" : "active");
+      ins.run(i, `Offer ${n}`, `https://e.com/${i}`, i % 2 === 0 ? "paused" : "active");
     }
 
     const first = (await (await call("GET", "/api/admin/offers?limit=200&offset=0&sort=name&order=asc")).json()) as any;

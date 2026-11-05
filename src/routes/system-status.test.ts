@@ -46,14 +46,15 @@ describe("GET /api/admin/system/status", () => {
       `INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at)
        VALUES ('2026-11-04T00:00:00.000Z', 1, 1, NULL, '2026-11-04T01:00:00.000Z')`
     ).run();
-    await DB.prepare(`INSERT INTO campaigns (id, name, state) VALUES ('camp-1', 'Demo', 'active')`).run();
+    // #60：campaigns.id 为 INTEGER 自增，直插绑数字；clicks/conversions 的 campaign_id 引用列保持 TEXT。
+    await DB.prepare(`INSERT INTO campaigns (id, name, state) VALUES (1, 'Demo', 'active')`).run();
 
     const res = await app.request("/api/admin/system/status", AUTH, env());
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
 
     expect(body.ok).toBe(true);
-    expect(body.runtime).toMatchObject({ environment: "test", version: "0.1.0", schema: "1.17.0" });
+    expect(body.runtime).toMatchObject({ environment: "test", version: "0.1.0", schema: "1.18.0" });
     expect(body.counters).toMatchObject({
       clicksRolled: 120,
       uniquesRolled: 100,

@@ -6,6 +6,7 @@
 // 鉴权：/api/admin/* 全局 requireAdmin（src/app.ts），本路由不重复。
 import { Hono } from "hono";
 
+import { serializeEntityRows } from "../lib/entities";
 import type { Env } from "../types";
 
 export const exports = new Hono<{ Bindings: Env }>();
@@ -44,7 +45,7 @@ exports.get("/", async (c) => {
   )
     .bind(limit)
     .all();
-  return c.json({ ok: true, limit, rows: res.results ?? [] });
+  return c.json({ ok: true, limit, rows: serializeEntityRows((res.results ?? []) as Record<string, unknown>[]) });
 });
 
 exports.post("/", async (c) => {
@@ -68,13 +69,14 @@ exports.post("/", async (c) => {
   const bytes = new TextEncoder().encode(content).byteLength;
   if (bytes > MAX_CONTENT_BYTES) return c.json({ ok: false, status: 413, error: "export content too large" }, 413);
 
-  const id = crypto.randomUUID();
+  // #60：id 由 INTEGER AUTOINCREMENT 生成，从 meta.last_row_id 读回并以字符串返回。
   const now = new Date().toISOString();
-  await c.env.DB.prepare(
-    "INSERT INTO exported_reports (id, file_name, format, size_bytes, content, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+  const res = await c.env.DB.prepare(
+    "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_at) VALUES (?, ?, ?, ?, ?)"
   )
-    .bind(id, fileName, format, bytes, content, now)
+    .bind(fileName, format, bytes, content, now)
     .run();
+  const id = String(res.meta?.last_row_id ?? 0);
   return c.json({ ok: true, row: { id, file_name: fileName, format, size_bytes: bytes, created_at: now } }, 201);
 });
 
