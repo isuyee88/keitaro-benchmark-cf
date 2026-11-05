@@ -6,13 +6,14 @@ export default function DragHandle() {
       width="8"
       height="12"
       viewBox="0 0 8 12"
-      className="shrink-0"
+      className="shrink-0 tc-drag-dots"
       focusable="false"
     >
       {[2, 6, 10].map((y) => (
         <g key={y}>
-          <circle cx="2" cy={y} r="1" fill="#BDBDBD" />
-          <circle cx="6" cy={y} r="1" fill="#BDBDBD" />
+          {/* #56：填充色走语义 token（.tc-drag-dots circle），SVG 属性不支持 var()。 */}
+          <circle cx="2" cy={y} r="1" />
+          <circle cx="6" cy={y} r="1" />
         </g>
       ))}
     </svg>

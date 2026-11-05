@@ -75,7 +75,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
 
   return (
     <Modal title="Black and White Lists" onClose={onClose} width={500}>
-      {campaigns.isLoading && <p className="text-sm text-[#6D7174]">Loading…</p>}
+      {campaigns.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {campaigns.error && (
         <p role="alert" className="text-sm text-red-700">
           Load failed: {(campaigns.error as Error).message}
@@ -84,7 +84,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
       {!campaigns.isLoading && !campaigns.error && (
         <div data-testid="black-white-lists-panel" className="space-y-4">
           <label className="block space-y-2 text-sm">
-            <span className="block text-[#212121]">Campaign</span>
+            <span className="block text-[var(--tc-text)]">Campaign</span>
             <select
               aria-label="Campaign"
               data-testid="bwl-campaign-select"
@@ -111,8 +111,8 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
                 onChange={(key, value) => change(key, value)}
               />
               {selected.blacklist && selected.blacklist !== "[]" ? (
-                <p className="text-xs text-[#6D7174]">
-                  Editing rules for <span className="font-medium text-[#212121]">{String(selected.name)}</span>. These
+                <p className="text-xs text-[var(--tc-muted)]">
+                  Editing rules for <span className="font-medium text-[var(--tc-text)]">{String(selected.name)}</span>. These
                   are the same rules shown in that campaign's Lists tab.
                 </p>
               ) : null}
@@ -120,7 +120,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
           )}
 
           {selected && draft && invalid && (
-            <p role="alert" data-testid="bwl-invalid" className="text-sm text-[#E53935]">
+            <p role="alert" data-testid="bwl-invalid" className="text-sm text-[var(--tc-danger)]">
               {invalid}
             </p>
           )}
@@ -129,7 +129,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
               {error}
             </p>
           )}
-          <div className="flex justify-end gap-2 border-t border-[#E0E0E0] pt-4">
+          <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-4">
             <button type="button" className="tc-btn" onClick={onClose}>
               Cancel
             </button>

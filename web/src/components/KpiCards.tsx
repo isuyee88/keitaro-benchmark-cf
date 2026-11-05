@@ -55,7 +55,7 @@ export default function KpiCards({
         <article
           key={k.key}
           data-testid={`kpi-${k.key}`}
-          className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-white"
+          className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-[var(--tc-text-invert)]"
           style={{ backgroundColor: k.color }}
         >
           <span className="truncate text-[14px] leading-[18px]">{k.label}</span>

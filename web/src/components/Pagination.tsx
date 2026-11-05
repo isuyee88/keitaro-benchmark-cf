@@ -69,7 +69,7 @@ export default function Pagination({
             </option>
           ))}
         </select>
-        <span className="ml-2 text-xs text-[#6D7174]" data-testid="page-range">
+        <span className="ml-2 text-xs text-[var(--tc-muted)]" data-testid="page-range">
           {rangeText}
         </span>
       </div>
@@ -81,7 +81,7 @@ export default function Pagination({
         data-testid="export"
       >
         Export
-        <span aria-hidden="true" className="text-[10px] text-[#6D7174]">
+        <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
           ▾
         </span>
       </button>

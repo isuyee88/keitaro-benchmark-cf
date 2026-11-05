@@ -147,16 +147,16 @@ export default function Dashboard() {
             ))}
           </select>
           <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
-            <Icon name="refresh" width={18} height={18} className="text-[#9E9E9E]" />
+            <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <details className="relative">
             <summary
               aria-label="仪表盘设置"
               className="tc-btn tc-icon-btn block cursor-pointer list-none [&::-webkit-details-marker]:hidden"
             >
-              <Icon name="gear" width={18} height={18} className="mx-auto text-[#9E9E9E]" />
+              <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
             </summary>
-            <div className="absolute right-0 top-10 z-30 w-56 rounded-md border border-[#E0E0E0] bg-white p-3 shadow-lg">
+            <div className="absolute right-0 top-10 z-30 w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg">
               <p className="mb-2 text-sm font-medium">KPI blocks</p>
               <div className="space-y-1">
                 {DASHBOARD_KPIS.map((k) => (
@@ -205,7 +205,7 @@ export default function Dashboard() {
       </div>
 
       <section className="tc-panel mt-4">
-        <h2 className="flex h-[36.7px] items-center border-b border-[#E0E0E0] bg-[#FAFAFA] px-3 text-[13px] text-[#6D7174]">
+        <h2 className="flex h-[36.7px] items-center border-b border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-3 text-[13px] text-[var(--tc-muted)]">
           Recent Clicks
         </h2>
         <ReportGrid

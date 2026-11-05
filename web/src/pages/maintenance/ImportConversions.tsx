@@ -116,7 +116,7 @@ export default function ImportConversions() {
         </a>
       </header>
 
-      <p className="mb-4 max-w-3xl text-sm text-[#6D7174]">
+      <p className="mb-4 max-w-3xl text-sm text-[var(--tc-muted)]">
         Upload a CSV, map its columns, then validate before importing. Import is idempotent by Conversion ID, so
         re-running the same file only skips existing rows. Files larger than 200 rows are sent in chunks.
       </p>
@@ -134,7 +134,7 @@ export default function ImportConversions() {
           Choose CSV
         </button>
         {file && (
-          <span className="text-sm text-[#6D7174]" data-testid="import-file-name">
+          <span className="text-sm text-[var(--tc-muted)]" data-testid="import-file-name">
             {file.name} · {file.data.length} data rows
           </span>
         )}
@@ -164,9 +164,9 @@ export default function ImportConversions() {
           <div className="mb-6 grid max-w-4xl grid-cols-2 gap-3" data-testid="import-mapping">
             {IMPORT_FIELDS.map((f) => (
               <label key={f.key} className="flex items-center gap-3 text-sm">
-                <span className="w-[130px] shrink-0 text-[#6D7174]">
+                <span className="w-[130px] shrink-0 text-[var(--tc-muted)]">
                   {f.label}
-                  {f.required && <span className="text-[#E24B71]"> *</span>}
+                  {f.required && <span className="text-[var(--tc-danger-accent)]"> *</span>}
                 </span>
                 <select
                   aria-label={f.label}
@@ -191,7 +191,7 @@ export default function ImportConversions() {
           </div>
 
           {!mappedRequired && (
-            <p className="mb-4 text-sm text-[#E24B71]">Map both Conversion ID and Click ID to continue.</p>
+            <p className="mb-4 text-sm text-[var(--tc-danger-accent)]">Map both Conversion ID and Click ID to continue.</p>
           )}
 
           <div className="mb-4 overflow-x-auto" data-testid="import-preview">
@@ -234,11 +234,11 @@ export default function ImportConversions() {
             >
               {busy === "import" ? "Importing…" : "Import"}
             </button>
-            {progress && <span className="text-sm text-[#6D7174]">{progress}</span>}
+            {progress && <span className="text-sm text-[var(--tc-muted)]">{progress}</span>}
           </div>
 
           {(dry || result) && (
-            <div className="mb-4 rounded border border-[#E0E0E0] bg-[#FAFAFA] p-4 text-sm" data-testid="import-summary">
+            <div className="mb-4 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-4 text-sm" data-testid="import-summary">
               {result ? (
                 <p>
                   Imported: <strong>{result.inserted}</strong> inserted · <strong>{result.skipped}</strong> skipped ·{" "}

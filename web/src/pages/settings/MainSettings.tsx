@@ -39,8 +39,8 @@ export default function MainSettings({
       onSave={() => onSave(draft)}
     >
       <SettingsRow label="URL path for landings" htmlFor="settings-landing-path">
-        <div className="flex h-[36.8px] overflow-hidden rounded-md border border-[#E0E0E0]">
-          <span className="grid w-[43px] place-items-center border-r border-[#E0E0E0] bg-white text-sm text-[#6D7174]">
+        <div className="flex h-[36.8px] overflow-hidden rounded-md border border-[var(--tc-border)]">
+          <span className="grid w-[43px] place-items-center border-r border-[var(--tc-border)] bg-[var(--tc-surface)] text-sm text-[var(--tc-muted)]">
             /
           </span>
           <input
@@ -100,36 +100,36 @@ export default function MainSettings({
         </CheckLine>
       </CheckCard>
 
-      <div className="rounded-md bg-[#F5F5F5]">
+      <div className="rounded-md bg-[var(--tc-active)]">
         <button
           type="button"
           aria-expanded={aliasesOpen}
           onClick={() => setAliasesOpen((v) => !v)}
-          className="flex h-[49px] w-full items-center px-4 text-left text-sm text-[#212121]"
+          className="flex h-[49px] w-full items-center px-4 text-left text-sm text-[var(--tc-text)]"
         >
           <span className="flex-1">Global aliases for parameters</span>
           <Icon
             name="chevron"
             width={16}
             height={16}
-            className={`text-[#6D7174] transition-transform ${aliasesOpen ? "rotate-90" : ""}`}
+            className={`text-[var(--tc-muted)] transition-transform ${aliasesOpen ? "rotate-90" : ""}`}
           />
         </button>
         {aliasesOpen && (
           <div className="px-4 pb-4 pt-1">
-            <p className="mb-3 text-xs text-[#9E9E9E]">
+            <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
               Comma-separated inbound parameter names mapped onto the tracker&apos;s slots. 37 slots: 7 shared fields +
               sub_id_1…sub_id_30.
             </p>
             <div className="space-y-2">
               {ALIAS_KEYS.map((key) => (
                 <div key={key} className="grid grid-cols-[128px_1fr] items-center gap-2">
-                  <label htmlFor={`alias-${key}`} className="text-sm text-[#212121]">
+                  <label htmlFor={`alias-${key}`} className="text-sm text-[var(--tc-text)]">
                     {key}
                   </label>
                   <input
                     id={`alias-${key}`}
-                    className="tc-input w-full bg-white"
+                    className="tc-input w-full bg-[var(--tc-surface)]"
                     value={draft.aliases[key] ?? ""}
                     onChange={(e) => set("aliases", { ...draft.aliases, [key]: e.target.value })}
                   />
@@ -140,7 +140,7 @@ export default function MainSettings({
         )}
       </div>
 
-      <p className="mt-2 text-xs text-[#9E9E9E]" data-testid="settings-runtime-note">
+      <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
         Consumed at runtime: currency (report amounts) and Global aliases (click source/sub_id parsing). Still
         persisted-only: landing path, S2S timeout and the five switches (F7, issue #30).
       </p>

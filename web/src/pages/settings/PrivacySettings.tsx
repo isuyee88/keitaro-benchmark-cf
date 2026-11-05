@@ -38,12 +38,12 @@ export default function PrivacySettings({
             checked={draft.allowCollectingData}
             onChange={(e) => setDraft({ allowCollectingData: e.target.checked })}
           />
-          <span className="h-[26px] w-[48px] rounded-full bg-[#BDBDBD] transition peer-checked:bg-[#65C367]" />
-          <span className="absolute left-[3px] top-[3px] h-5 w-5 rounded-full bg-white transition peer-checked:translate-x-[22px]" />
+          <span className="h-[26px] w-[48px] rounded-full bg-[var(--tc-border-strong)] transition peer-checked:bg-[var(--tc-success)]" />
+          <span className="absolute left-[3px] top-[3px] h-5 w-5 rounded-full bg-[var(--tc-surface)] transition peer-checked:translate-x-[22px]" />
         </span>
         Allow collecting data
       </label>
-      <p className="mt-6 text-sm leading-6 text-[#9E9E9E]">
+      <p className="mt-6 text-sm leading-6 text-[var(--tc-text-muted)]">
         Allow us to collect anonymous usage data to improve our product. This includes only data on how you use the
         tracker. When this is off, no data will be collected.
       </p>
@@ -55,7 +55,7 @@ export default function PrivacySettings({
       >
         Learn more
       </a>
-      <p className="mt-4 text-xs text-[#9E9E9E]" data-testid="settings-runtime-note">
+      <p className="mt-4 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
         Persisted only in this milestone: this switch is not yet wired into the click path, so data collection is not
         actually disabled (F7, issue #30).
       </p>

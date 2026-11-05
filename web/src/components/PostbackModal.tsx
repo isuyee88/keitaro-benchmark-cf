@@ -26,15 +26,15 @@ function AliasTags({
   return (
     <div className="mb-3 grid grid-cols-[90px_1fr] items-start gap-3">
       <span className="pt-2 text-sm">{label}</span>
-      <div className="min-h-[38px] rounded-md border border-[#E0E0E0] p-1.5">
+      <div className="min-h-[38px] rounded-md border border-[var(--tc-border)] p-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {values.map((v) => (
-            <span key={v} className="inline-flex items-center gap-1 rounded bg-[#F5F5F5] px-2 py-1 text-xs">
+            <span key={v} className="inline-flex items-center gap-1 rounded bg-[var(--tc-active)] px-2 py-1 text-xs">
               {v}
               <button
                 type="button"
                 aria-label={`移除 ${label} ${v}`}
-                className="text-[#9E9E9E] hover:text-[#212121]"
+                className="text-[var(--tc-text-muted)] hover:text-[var(--tc-text)]"
                 onClick={() => onChange(values.filter((x) => x !== v))}
               >
                 ×
@@ -104,7 +104,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal title="Postback URL" onClose={onClose}>
-      {q.isLoading && <p className="text-sm text-[#6D7174]">Loading…</p>}
+      {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {q.error && (
         <p role="alert" className="text-sm text-red-700">
           Load failed: {(q.error as Error).message}
@@ -116,7 +116,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
             URL
           </label>
           <div className="mb-4 flex items-center gap-2">
-            <input id="postback-url" className="tc-input w-full bg-[#FAFAFA]" readOnly value={url} />
+            <input id="postback-url" className="tc-input w-full bg-[var(--tc-surface-muted)]" readOnly value={url} />
             <button type="button" aria-label="复制 URL" className="tc-btn tc-icon-btn" onClick={() => copy(url)}>
               <Icon name="columns" width={16} height={16} />
             </button>
@@ -126,17 +126,17 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
             Postback key{" "}
             <button
               type="button"
-              className="ml-1 rounded bg-[#F5F5F5] px-2 py-0.5 font-mono text-xs text-[#6D7174]"
+              className="ml-1 rounded bg-[var(--tc-active)] px-2 py-0.5 font-mono text-xs text-[var(--tc-muted)]"
               onClick={() => copy(key)}
               title="复制 key"
             >
               {key || "not configured"}
             </button>
-            {copied && <span className="ml-2 text-xs text-[#65C367]">Copied</span>}
+            {copied && <span className="ml-2 text-xs text-[var(--tc-success)]">Copied</span>}
           </div>
 
           <h3 className="mb-3 text-lg font-medium">Parameters</h3>
-          <p className="mb-3 text-xs text-[#9E9E9E]">
+          <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
             Aliases are stored for network-side parameter mapping. The endpoint today expects the JSON body below; GET
             query ingestion is not implemented (F7).
           </p>
@@ -147,9 +147,9 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
             <AliasTags label="tid" values={aliases.tid} onChange={(v) => setAliases({ ...aliases, tid: v })} />
           </div>
 
-          <details className="mb-4 rounded-md bg-[#F5F5F5] p-3">
+          <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
             <summary className="cursor-pointer text-sm">Request template</summary>
-            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[#6D7174]">{template}</pre>
+            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{template}</pre>
           </details>
 
           {error && (

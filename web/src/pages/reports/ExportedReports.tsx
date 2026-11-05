@@ -49,22 +49,22 @@ export default function ExportedReports() {
     <section data-testid="exported-reports">
       <header className="mb-6">
         <h1 className="page-title">Exported reports</h1>
-        <p className="text-sm text-[#6D7174]">
+        <p className="text-sm text-[var(--tc-muted)]">
           Reports you export from any page are recorded here for re-download. Generating a fresh export downloads a
           file immediately — this list keeps the history.
         </p>
       </header>
 
       {q.isLoading ? (
-        <p className="py-16 text-center text-sm text-[#9E9E9E]">Loading…</p>
+        <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">Loading…</p>
       ) : q.error ? (
-        <p role="alert" className="text-sm text-[#E53935]">
+        <p role="alert" className="text-sm text-[var(--tc-danger)]">
           {(q.error as Error).message}
         </p>
       ) : rows.length === 0 ? (
-        <div data-testid="exports-empty" className="rounded-md border border-dashed border-[#E0E0E0] py-16 text-center">
-          <Icon name="columns" width={32} height={32} className="mx-auto mb-3 text-[#BDBDBD]" />
-          <p className="text-sm text-[#9E9E9E]">No exported reports yet. Use the Export button on any report, log, or
+        <div data-testid="exports-empty" className="rounded-md border border-dashed border-[var(--tc-border)] py-16 text-center">
+          <Icon name="columns" width={32} height={32} className="mx-auto mb-3 text-[var(--tc-text-faint)]" />
+          <p className="text-sm text-[var(--tc-text-muted)]">No exported reports yet. Use the Export button on any report, log, or
           object list page to create one.</p>
         </div>
       ) : (
@@ -83,7 +83,7 @@ export default function ExportedReports() {
               <tr key={row.id} data-testid={`exports-row-${row.id}`}>
                 <td className="font-medium break-all">{row.file_name}</td>
                 <td>
-                  <span className="rounded bg-[#F5F5F5] px-1.5 py-0.5 text-xs uppercase text-[#6D7174]">{row.format}</span>
+                  <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs uppercase text-[var(--tc-muted)]">{row.format}</span>
                 </td>
                 <td>{formatBytes(row.size_bytes)}</td>
                 <td>{when(row.created_at)}</td>
@@ -99,7 +99,7 @@ export default function ExportedReports() {
                   </button>
                   <button
                     type="button"
-                    className="tc-link text-[#E24B71]"
+                    className="tc-link text-[var(--tc-danger-accent)]"
                     data-testid={`exports-delete-${row.id}`}
                     disabled={del.isPending}
                     onClick={() => {
@@ -118,7 +118,7 @@ export default function ExportedReports() {
       )}
 
       {del.error || download.error ? (
-        <p role="alert" className="mt-4 text-sm text-[#E53935]">
+        <p role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
           {((del.error || download.error) as Error).message}
         </p>
       ) : null}

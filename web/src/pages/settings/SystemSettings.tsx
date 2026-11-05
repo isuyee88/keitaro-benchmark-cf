@@ -125,12 +125,12 @@ export default function SystemSettings({
               unit="days"
               max={3650}
             />
-            <p className="mt-1 text-xs text-[#9E9E9E]">Set 0 to make unlimited</p>
+            <p className="mt-1 text-xs text-[var(--tc-text-muted)]">Set 0 to make unlimited</p>
           </div>
         </div>
       </CheckCard>
 
-      <p className="text-xs text-[#9E9E9E]">
+      <p className="text-xs text-[var(--tc-text-muted)]">
         Audit log retention is enforced on every settings save (rows older than the limit are purged). The remaining
         retention/report display values are persisted only and not yet consumed by the stats/retention jobs (F7).
       </p>

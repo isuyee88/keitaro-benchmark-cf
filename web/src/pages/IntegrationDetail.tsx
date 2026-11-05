@@ -25,7 +25,7 @@ export default function IntegrationDetail() {
         <input aria-label="Search account" className="tc-input w-[240px]" placeholder="Search account" disabled />
       </div>
 
-      <div className="mt-4 border-y border-[#E0E0E0]">
+      <div className="mt-4 border-y border-[var(--tc-border)]">
         <table className="tc-table">
           <thead>
             <tr>
@@ -36,7 +36,7 @@ export default function IntegrationDetail() {
           </thead>
           <tbody>
             <tr>
-              <td colSpan={3} className="py-10 text-center text-[#9E9E9E]">
+              <td colSpan={3} className="py-10 text-center text-[var(--tc-text-muted)]">
                 No accounts connected.
               </td>
             </tr>
@@ -44,7 +44,7 @@ export default function IntegrationDetail() {
         </table>
       </div>
 
-      <p className="mt-4 text-sm text-[#6D7174]">
+      <p className="mt-4 text-sm text-[var(--tc-muted)]">
         Account linking, cost pulls and conversion push are not implemented yet. Until then, costs stay at 0 and
         conversions can be sent via <code>POST /api/postback</code>.
       </p>

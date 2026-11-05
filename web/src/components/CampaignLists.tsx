@@ -70,8 +70,8 @@ export default function CampaignLists({
     <section data-testid={`${key}-section`} className="space-y-2">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-medium text-[#212121]">{label}</h3>
-          <p className="text-xs text-[#6D7174]">{hint}</p>
+          <h3 className="text-sm font-medium text-[var(--tc-text)]">{label}</h3>
+          <p className="text-xs text-[var(--tc-muted)]">{hint}</p>
         </div>
         <button
           type="button"
@@ -83,7 +83,7 @@ export default function CampaignLists({
         </button>
       </div>
       {rows.length === 0 ? (
-        <p className="text-sm text-[#9E9E9E]">No rules.</p>
+        <p className="text-sm text-[var(--tc-text-muted)]">No rules.</p>
       ) : (
         <table className="tc-table" data-testid={`${key}-rules`}>
           <thead>
@@ -121,7 +121,7 @@ export default function CampaignLists({
                       onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
                     />
                     {error && (
-                      <p role="alert" data-testid={`${key}-error-${i}`} className="mt-1 text-xs text-[#E53935]">
+                      <p role="alert" data-testid={`${key}-error-${i}`} className="mt-1 text-xs text-[var(--tc-danger)]">
                         {error}
                       </p>
                     )}
@@ -130,7 +130,7 @@ export default function CampaignLists({
                     <button
                       type="button"
                       aria-label={`Remove ${label} rule ${i + 1}`}
-                      className="p-1 text-[#6D7174] hover:text-[#212121]"
+                      className="p-1 text-[var(--tc-muted)] hover:text-[var(--tc-text)]"
                       onClick={() => commit(key, rows.filter((_, j) => j !== i))}
                     >
                       <Icon name="close" width={16} height={16} />
@@ -150,7 +150,7 @@ export default function CampaignLists({
       <section className="space-y-4">
         <div className="space-y-2">
           <label className="block space-y-2 text-sm">
-            <span className="block text-[#212121]">Priority when both lists match</span>
+            <span className="block text-[var(--tc-text)]">Priority when both lists match</span>
             <select
               aria-label="List mode"
               data-testid="list-mode"
@@ -162,13 +162,13 @@ export default function CampaignLists({
               <option value="whitelist">Whitelist wins</option>
             </select>
           </label>
-          <p className="text-xs text-[#6D7174]">
+          <p className="text-xs text-[var(--tc-muted)]">
             A non-empty whitelist always gates traffic: visitors not listed are blocked. Matching traffic is never
             counted in reports.
           </p>
         </div>
         <label className="block space-y-2 text-sm">
-          <span className="block text-[#212121]">Blocked redirect URL (optional)</span>
+          <span className="block text-[var(--tc-text)]">Blocked redirect URL (optional)</span>
           <input
             aria-label="Blocked redirect URL"
             data-testid="list-block-redirect"
@@ -178,11 +178,11 @@ export default function CampaignLists({
             onChange={(e) => onChange("block_redirect", e.target.value)}
           />
           {redirectErr ? (
-            <span role="alert" data-testid="block-redirect-error" className="block text-xs text-[#E53935]">
+            <span role="alert" data-testid="block-redirect-error" className="block text-xs text-[var(--tc-danger)]">
               {redirectErr}
             </span>
           ) : (
-            <span className="block text-xs text-[#6D7174]">
+            <span className="block text-xs text-[var(--tc-muted)]">
               Blocked clicks 302 here; leave empty to return 404.
             </span>
           )}

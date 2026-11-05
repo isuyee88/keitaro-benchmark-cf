@@ -130,7 +130,7 @@ export default function ClickLog() {
             className="tc-btn tc-icon-btn"
             onClick={() => void query.refetch()}
           >
-            <Icon name="refresh" width={18} height={18} className="text-[#9E9E9E]" />
+            <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <ColumnPicker
             columns={CLICK_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
@@ -164,7 +164,7 @@ export default function ClickLog() {
                   >
                     {c.label}
                     {sort?.key === c.key ? (
-                      <span className="text-[9px] text-[#6D7174]" aria-hidden="true">
+                      <span className="text-[9px] text-[var(--tc-muted)]" aria-hidden="true">
                         {sort.dir === "asc" ? "▲" : "▼"}
                       </span>
                     ) : (
@@ -179,7 +179,7 @@ export default function ClickLog() {
             {sortedRows.map((r) => (
               <tr key={r.clickId}>
                 {visibleColumns.map((c) => (
-                  <td key={c.key} className={c.missing ? "text-[#BDBDBD]" : ""}>
+                  <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
                     {c.missing ? <span title="Not captured yet (F7)">—</span> : String(c.value(r))}
                   </td>
                 ))}
@@ -187,7 +187,7 @@ export default function ClickLog() {
             ))}
             {sortedRows.length === 0 && (
               <tr>
-                <td colSpan={visibleColumns.length} className="h-[480px] text-center align-middle text-[#9E9E9E]">
+                <td colSpan={visibleColumns.length} className="h-[480px] text-center align-middle text-[var(--tc-text-muted)]">
                   {query.isLoading || query.isFetching ? "Loading…" : "No clicks"}
                 </td>
               </tr>
@@ -226,7 +226,7 @@ export default function ClickLog() {
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="block text-sm">
-                <span className="text-[#6D7174]">{label}</span>
+                <span className="text-[var(--tc-muted)]">{label}</span>
                 {key === "range" ? (
                   <select
                     aria-label={label}
@@ -251,7 +251,7 @@ export default function ClickLog() {
               </label>
             ))}
           </div>
-          <p className="mt-3 text-xs text-[#6D7174]">
+          <p className="mt-3 text-xs text-[var(--tc-muted)]">
             IP / State / City / Connection / Device model 未采集，列设置中显示 —（F7）。
           </p>
           <div className="mt-6 flex justify-end gap-2">

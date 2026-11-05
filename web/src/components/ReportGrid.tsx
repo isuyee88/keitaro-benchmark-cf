@@ -52,7 +52,7 @@ export default function ReportGrid<T>({
           ))}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={columns.length} className="h-10 text-center text-[#9E9E9E]">
+              <td colSpan={columns.length} className="h-10 text-center text-[var(--tc-text-muted)]">
                 {emptyText}
               </td>
             </tr>

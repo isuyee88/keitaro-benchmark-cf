@@ -778,7 +778,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           </select>
         )}
         <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
-          <Icon name="refresh" width={18} height={18} className="text-[#9E9E9E]" />
+          <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
         </button>
         <ColumnPicker
           columns={orderedColumns.map((c) => ({ key: c.key, label: c.label }))}
@@ -796,13 +796,13 @@ export default function ObjectList({ name }: { name: EntityName }) {
       {/* #23：批量动作条——仅在选中时出现；数量跨页累计，筛选/页大小变更会清空。 */}
       {selected.length > 0 && (
         <div
-          className="mt-2 flex flex-wrap items-center gap-2 rounded border border-[#D6D6D6] bg-[#F7F8F9] px-2 py-2"
+          className="mt-2 flex flex-wrap items-center gap-2 rounded border border-[var(--tc-border-divider)] bg-[var(--tc-surface-muted2)] px-2 py-2"
           data-testid="bulk-bar"
         >
           <span className="text-sm font-medium" data-testid="bulk-count">
             {selected.length} selected
           </span>
-          <span className="text-xs text-[#6D7174]">Selection is kept across pages; changing filters clears it.</span>
+          <span className="text-xs text-[var(--tc-muted)]">Selection is kept across pages; changing filters clears it.</span>
           {selected.length < total && (
             <button
               type="button"
@@ -866,7 +866,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           role={bulkResult.error || bulkResult.failed.length > 0 ? "alert" : "status"}
           data-testid="bulk-result"
           className={`mt-2 text-sm ${
-            bulkResult.error || bulkResult.failed.length > 0 ? "text-amber-700" : "text-[#2E7D32]"
+            bulkResult.error || bulkResult.failed.length > 0 ? "text-amber-700" : "text-[var(--tc-success-strong)]"
           }`}
         >
           {bulkResult.error
@@ -879,7 +879,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         </p>
       )}
 
-      {q.isLoading && <p className="mt-3 text-sm text-[#6D7174]">Loading…</p>}
+      {q.isLoading && <p className="mt-3 text-sm text-[var(--tc-muted)]">Loading…</p>}
       {q.error && (
         <p role="alert" className="mt-3 text-sm text-red-700">
           Load failed: {(q.error as Error).message}
@@ -892,7 +892,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       )}
 
       {name === "networks" && (
-        <p className="mt-2 text-xs text-[#6D7174]" data-testid="network-metrics-note">
+        <p className="mt-2 text-xs text-[var(--tc-muted)]" data-testid="network-metrics-note">
           Click and conversion metrics are not collected for affiliate networks yet.
         </p>
       )}
@@ -900,7 +900,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       {/* relative：把表内绝对定位元素（如 sr-only）约束在滚动容器内，
           否则其静态位置会把 documentElement.scrollWidth 撑出视口（#25 视觉基线回归）。 */}
       {!q.error && (
-        <div className="relative mt-3 overflow-x-auto border-y border-[#E0E0E0]">
+        <div className="relative mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
           <table
             className={`tc-table ${hasWidths ? "tc-table-fixed" : ""}`}
             style={tableWidth ? { width: tableWidth } : undefined}
@@ -1025,17 +1025,17 @@ export default function ObjectList({ name }: { name: EntityName }) {
                     <span className="inline-flex items-center gap-1">
                       {reportHref(row) ? (
                         <Link
-                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[#F5F5F5]"
+                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--tc-active)]"
                           to={reportHref(row)!}
                           aria-label={`报表 ${row.id}`}
                           data-testid={`row-report-${row.id}`}
                         >
-                          <Icon name="reports" width={15} height={15} className="text-[#6D7174]" />
+                          <Icon name="reports" width={15} height={15} className="text-[var(--tc-muted)]" />
                         </Link>
                       ) : (
                         <button
                           type="button"
-                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[#BDBDBD]"
+                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--tc-text-faint)]"
                           aria-label={`报表 ${row.id}`}
                           title="该对象没有报表维度"
                           disabled
@@ -1045,12 +1045,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
                       )}
                       <button
                         type="button"
-                        className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[#F5F5F5]"
+                        className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--tc-active)]"
                         aria-label={`导出 ${row.id}`}
                         data-testid={`row-export-${row.id}`}
                         onClick={() => exportRow(row)}
                       >
-                        <Icon name="download" width={15} height={15} className="text-[#6D7174]" />
+                        <Icon name="download" width={15} height={15} className="text-[var(--tc-muted)]" />
                       </button>
                     </span>
                   </td>
@@ -1060,7 +1060,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                 <tr>
                   <td
                     colSpan={visibleColumns.length + 2}
-                    className="py-8 text-center text-sm text-[#9E9E9E]"
+                    className="py-8 text-center text-sm text-[var(--tc-text-muted)]"
                     data-testid="entity-empty"
                   >
                     No data

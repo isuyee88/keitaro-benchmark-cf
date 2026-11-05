@@ -59,7 +59,7 @@ export default function CustomMetrics({
         Add new
       </button>
 
-      <div className="mt-3 border-y border-[#E0E0E0]">
+      <div className="mt-3 border-y border-[var(--tc-border)]">
         <table className="tc-table" data-testid="custom-metrics-table">
           <thead>
             <tr>
@@ -74,7 +74,7 @@ export default function CustomMetrics({
           <tbody>
             {items.length === 0 && (
               <tr>
-                <td colSpan={6} className="text-center text-[#9E9E9E]">
+                <td colSpan={6} className="text-center text-[var(--tc-text-muted)]">
                   No data
                 </td>
               </tr>
@@ -129,7 +129,7 @@ export default function CustomMetrics({
                   {draftError}
                 </span>
               ) : (
-                <span className="mt-1 block text-xs text-[#9E9E9E]">
+                <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
                   Fields: {CUSTOM_METRIC_FIELDS.join(", ")} · operators: + - * / ( )
                 </span>
               )}
@@ -161,7 +161,7 @@ export default function CustomMetrics({
                 />
               </label>
             </div>
-            <p className="text-xs text-[#9E9E9E]">
+            <p className="text-xs text-[var(--tc-text-muted)]">
               Columns using this formula appear in Report → column picker. Formulas are evaluated per report row.
             </p>
             <div className="flex justify-end gap-2">

@@ -74,7 +74,7 @@ export default function Archive() {
         </a>
         <button
           type="button"
-          className="tc-link ml-auto text-[#E24B71]"
+          className="tc-link ml-auto text-[var(--tc-danger-accent)]"
           data-testid="archive-delete-all"
           hidden={isUsers}
           disabled={busy || total === 0}
@@ -88,7 +88,7 @@ export default function Archive() {
         </button>
       </header>
 
-      <p className="mb-4 rounded-md bg-[#FFF7E6] px-4 py-3 text-sm text-[#8A6D3B]">
+      <p className="mb-4 rounded-md bg-[var(--tc-warning-bg)] px-4 py-3 text-sm text-[var(--tc-warning-text)]">
         Deleting an object moves it here instead of removing it. Archived objects are hidden from lists and do not
         participate in click routing.
         {q.data && !isUsers && (
@@ -103,7 +103,7 @@ export default function Archive() {
         )}
       </p>
 
-      <div className="mb-4 flex flex-wrap gap-6 border-b border-[#E0E0E0] text-sm">
+      <div className="mb-4 flex flex-wrap gap-6 border-b border-[var(--tc-border)] text-sm">
         {TABS.map((t) => (
           <button
             key={t.key}
@@ -111,7 +111,7 @@ export default function Archive() {
             data-testid={`archive-tab-${t.key}`}
             onClick={() => setTab(t.key)}
             className={`-mb-px border-b-2 px-1 pb-2 ${
-              tab === t.key ? "border-[#212121] font-medium text-[#212121]" : "border-transparent text-[#6D7174]"
+              tab === t.key ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
             }`}
           >
             {t.label}
@@ -121,20 +121,20 @@ export default function Archive() {
       </div>
 
       {tab === "users" ? (
-        <p className="py-16 text-center text-sm text-[#9E9E9E]">
+        <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">
           Users cannot be archived: this deployment has a single environment-configured admin. Multi-user ACL is
           tracked in issue #5.
         </p>
       ) : q.isLoading ? (
-        <p className="py-16 text-center text-sm text-[#9E9E9E]" data-testid="archive-loading">
+        <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]" data-testid="archive-loading">
           Loading…
         </p>
       ) : q.error ? (
-        <p role="alert" className="text-sm text-[#E53935]">
+        <p role="alert" className="text-sm text-[var(--tc-danger)]">
           {(q.error as Error).message}
         </p>
       ) : rows.length === 0 ? (
-        <p className="py-16 text-center text-sm text-[#9E9E9E]" data-testid="archive-empty">
+        <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]" data-testid="archive-empty">
           The {TABS.find((t) => t.key === tab)?.label} archive is empty.
         </p>
       ) : (
@@ -151,7 +151,7 @@ export default function Archive() {
               <tr key={row.id} data-testid={`archive-row-${row.id}`}>
                 <td>
                   <span className="font-medium">{rowLabel(row)}</span>
-                  <span className="ml-2 text-xs text-[#9E9E9E]">{row.id}</span>
+                  <span className="ml-2 text-xs text-[var(--tc-text-muted)]">{row.id}</span>
                 </td>
                 <td>{when(row.archived_at)}</td>
                 <td className="text-right">
@@ -166,7 +166,7 @@ export default function Archive() {
                   </button>
                   <button
                     type="button"
-                    className="tc-link text-[#E24B71]"
+                    className="tc-link text-[var(--tc-danger-accent)]"
                     data-testid={`archive-purge-${row.id}`}
                     disabled={busy}
                     onClick={() => {
@@ -184,7 +184,7 @@ export default function Archive() {
       )}
 
       {restore.error || purge.error || purgeAll.error ? (
-        <p role="alert" className="mt-4 text-sm text-[#E53935]">
+        <p role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
           {((restore.error || purge.error || purgeAll.error) as Error).message}
         </p>
       ) : null}

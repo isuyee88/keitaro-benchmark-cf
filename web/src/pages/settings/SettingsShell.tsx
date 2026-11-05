@@ -44,7 +44,7 @@ export function SettingsShell({
           </a>
         )}
         <div className="ml-auto flex items-center gap-3">
-          {saved && !dirty && <span className="text-sm text-[#6D7174]">Saved</span>}
+          {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">Saved</span>}
           {onSave && (
             <button
               type="button"
@@ -85,12 +85,12 @@ export function SettingsRow({
 }) {
   return (
     <div className="mb-6 grid grid-cols-[211px_374px] items-start">
-      <label htmlFor={htmlFor} className="pt-[9px] text-sm text-[#212121]">
+      <label htmlFor={htmlFor} className="pt-[9px] text-sm text-[var(--tc-text)]">
         {label}
       </label>
       <div>
         {children}
-        {hint && <p className="mt-1 text-xs text-[#9E9E9E]">{hint}</p>}
+        {hint && <p className="mt-1 text-xs text-[var(--tc-text-muted)]">{hint}</p>}
       </div>
     </div>
   );
@@ -98,7 +98,7 @@ export function SettingsRow({
 
 /** 灰色勾选卡片：参考 Main/Bot lists/System 的分组容器。 */
 export function CheckCard({ children }: { children: ReactNode }) {
-  return <div className="mb-6 rounded-md bg-[#F5F5F5] px-4 py-3">{children}</div>;
+  return <div className="mb-6 rounded-md bg-[var(--tc-active)] px-4 py-3">{children}</div>;
 }
 
 export function CheckLine({
@@ -114,11 +114,11 @@ export function CheckLine({
 }) {
   return (
     <div className="py-[5px]">
-      <label className="flex items-start gap-2 text-sm text-[#212121]">
+      <label className="flex items-start gap-2 text-sm text-[var(--tc-text)]">
         <input type="checkbox" className="mt-[2px]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
         <span>{children}</span>
       </label>
-      {hint && <p className="ml-6 text-xs text-[#9E9E9E]">{hint}</p>}
+      {hint && <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{hint}</p>}
     </div>
   );
 }
@@ -139,7 +139,7 @@ export function UnitInput({
   max?: number;
 }) {
   return (
-    <div className="inline-flex h-[36.8px] overflow-hidden rounded-md border border-[#E0E0E0]">
+    <div className="inline-flex h-[36.8px] overflow-hidden rounded-md border border-[var(--tc-border)]">
       <input
         id={id}
         type="number"
@@ -149,7 +149,7 @@ export function UnitInput({
         max={max}
         onChange={(e) => onChange(Number(e.target.value))}
       />
-      <span className="grid min-w-[76px] place-items-center border-l border-[#E0E0E0] bg-white px-3 text-sm text-[#6D7174]">
+      <span className="grid min-w-[76px] place-items-center border-l border-[var(--tc-border)] bg-[var(--tc-surface)] px-3 text-sm text-[var(--tc-muted)]">
         {unit}
       </span>
     </div>

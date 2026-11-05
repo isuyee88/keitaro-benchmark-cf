@@ -32,19 +32,19 @@ export default function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="w-full rounded-md bg-white shadow-xl"
+        className="w-full rounded-md bg-[var(--tc-surface)] shadow-xl"
         style={{ maxWidth: width }}
       >
-        <header className="flex items-center justify-between border-b border-[#E0E0E0] px-6 py-4">
-          <h2 className="text-lg font-medium text-[#212121]">{title}</h2>
+        <header className="flex items-center justify-between border-b border-[var(--tc-border)] px-6 py-4">
+          <h2 className="text-lg font-medium text-[var(--tc-text)]">{title}</h2>
           <div className="flex items-center gap-4">
-            <span className="text-sm text-[#1E88E5]">Documentation</span>
+            <span className="text-sm text-[var(--tc-link)]">Documentation</span>
             <button
               ref={closeRef}
               type="button"
               aria-label="关闭"
               onClick={onClose}
-              className="rounded p-1 text-[#6D7174] hover:bg-[#F5F5F5]"
+              className="rounded p-1 text-[var(--tc-muted)] hover:bg-[var(--tc-active)]"
             >
               <Icon name="close" width={20} height={20} />
             </button>

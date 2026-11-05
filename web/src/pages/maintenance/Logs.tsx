@@ -156,14 +156,14 @@ export default function Logs() {
         </a>
       </header>
 
-      <div className="mb-4 flex flex-wrap gap-6 border-b border-[#E0E0E0] text-sm">
+      <div className="mb-4 flex flex-wrap gap-6 border-b border-[var(--tc-border)] text-sm">
         {TABS.map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
             className={`-mb-px border-b-2 px-1 pb-2 ${
-              tab === t ? "border-[#212121] font-medium text-[#212121]" : "border-transparent text-[#6D7174]"
+              tab === t ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
             }`}
           >
             {t}
@@ -184,7 +184,7 @@ export default function Logs() {
         </button>
         <button
           type="button"
-          className="tc-btn border-[#E24B71] bg-[#E24B71] text-white hover:brightness-95 disabled:opacity-50"
+          className="tc-btn border-[var(--tc-danger-accent)] bg-[var(--tc-danger-accent)] text-[var(--tc-text-invert)] hover:brightness-95 disabled:opacity-50"
           disabled={!canClean}
           title={cleanTitle}
           onClick={() => {
@@ -198,17 +198,17 @@ export default function Logs() {
       </div>
 
       {cleanResult && (
-        <p role="status" className="mb-2 text-sm text-[#6D7174]" data-testid="clean-result">
+        <p role="status" className="mb-2 text-sm text-[var(--tc-muted)]" data-testid="clean-result">
           {cleanResult}
         </p>
       )}
 
       {cleanOpen && (
         <Modal title="Clean log" width={500} onClose={() => setCleanOpen(false)}>
-          <p className="text-sm text-[#6D7174]">
+          <p className="text-sm text-[var(--tc-muted)]">
             Delete System log entries (hourly rollup runs) older than the chosen date. This cannot be undone.
           </p>
-          <label className="mt-4 block text-xs text-[#6D7174]" htmlFor="clean-cutoff">
+          <label className="mt-4 block text-xs text-[var(--tc-muted)]" htmlFor="clean-cutoff">
             Delete entries before
           </label>
           <input
@@ -224,7 +224,7 @@ export default function Logs() {
             </button>
             <button
               type="button"
-              className="tc-btn border-[#E24B71] bg-[#E24B71] text-white hover:brightness-95 disabled:opacity-50"
+              className="tc-btn border-[var(--tc-danger-accent)] bg-[var(--tc-danger-accent)] text-[var(--tc-text-invert)] hover:brightness-95 disabled:opacity-50"
               disabled={cleaning || !cutoff}
               onClick={() => void clean()}
             >
@@ -240,7 +240,7 @@ export default function Logs() {
         </p>
       )}
 
-      <div className="overflow-x-auto border-y border-[#E0E0E0]">
+      <div className="overflow-x-auto border-y border-[var(--tc-border)]">
         <table className="tc-table" data-testid="logs-table">
           <thead>
             <tr>
@@ -258,7 +258,7 @@ export default function Logs() {
             )}
             {!loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={4} className="py-6 text-center text-[#9E9E9E]">
+                <td colSpan={4} className="py-6 text-center text-[var(--tc-text-muted)]">
                   {tab === "S2S postbacks"
                     ? "No S2S postback log: outbound postbacks are not implemented yet (F7)."
                     : tab === "SSL"
@@ -273,13 +273,13 @@ export default function Logs() {
                   <td className="align-top">{r.ts ? fmtDateTime(r.ts) : "—"}</td>
                   <td
                     className={`align-top ${
-                      r.level === "ERROR" || r.level === "REJECTED" ? "text-[#E24B71]" : "text-[#6D7174]"
+                      r.level === "ERROR" || r.level === "REJECTED" ? "text-[var(--tc-danger-accent)]" : "text-[var(--tc-muted)]"
                     }`}
                   >
                     {r.level}
                   </td>
                   <td className="align-top">{r.context}</td>
-                  <td className="whitespace-normal py-2 align-top text-[#6D7174]">{r.message}</td>
+                  <td className="whitespace-normal py-2 align-top text-[var(--tc-muted)]">{r.message}</td>
                 </tr>
               ))}
           </tbody>

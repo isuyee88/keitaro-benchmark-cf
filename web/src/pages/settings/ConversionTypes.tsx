@@ -69,7 +69,7 @@ export default function ConversionTypes({
         Add new
       </button>
 
-      <div className="mt-3 overflow-x-auto border-y border-[#E0E0E0]">
+      <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
         <table className="tc-table" data-testid="conversion-types-table">
           <thead>
             <tr>
@@ -92,7 +92,7 @@ export default function ConversionTypes({
                 <td>
                   <span className="flex flex-wrap gap-1">
                     {item.values.map((v) => (
-                      <span key={v} className="rounded bg-[#F5F5F5] px-2 py-0.5 text-xs text-[#6D7174]">
+                      <span key={v} className="rounded bg-[var(--tc-active)] px-2 py-0.5 text-xs text-[var(--tc-muted)]">
                         {v}
                       </span>
                     ))}
@@ -110,7 +110,7 @@ export default function ConversionTypes({
             ))}
             {items.length === 0 && (
               <tr>
-                <td colSpan={6} className="text-center text-[#9E9E9E]">
+                <td colSpan={6} className="text-center text-[var(--tc-text-muted)]">
                   No data
                 </td>
               </tr>
@@ -140,7 +140,7 @@ export default function ConversionTypes({
                 value={valuesText}
                 onChange={(e) => setValuesText(e.target.value)}
               />
-              <span className="mt-1 block text-xs text-[#9E9E9E]">Comma-separated; used by postback status matching.</span>
+              <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">Comma-separated; used by postback status matching.</span>
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -166,7 +166,7 @@ export default function ConversionTypes({
               />
               Send postback to traffic source
             </label>
-            <p className="text-xs text-[#9E9E9E]">
+            <p className="text-xs text-[var(--tc-text-muted)]">
               Stored as configuration. The postback normalizer still uses the fixed approved/rejected rule (F7).
             </p>
             <div className="flex justify-end gap-2">

@@ -85,7 +85,7 @@ export default function GeoProfiles() {
         Create
       </button>
 
-      <div className="mt-3 border-y border-[#E0E0E0]">
+      <div className="mt-3 border-y border-[var(--tc-border)]">
         <table className="tc-table" data-testid="geo-profiles-table">
           <thead>
             <tr>
@@ -107,7 +107,7 @@ export default function GeoProfiles() {
                     {item.name}
                   </button>
                 </td>
-                <td className="whitespace-normal py-2 text-[#6D7174]">{item.countries.join(", ")}</td>
+                <td className="whitespace-normal py-2 text-[var(--tc-muted)]">{item.countries.join(", ")}</td>
                 <td>
                   <button type="button" className="tc-link" onClick={() => remove(item)} aria-label={`删除 ${item.name}`}>
                     Delete
@@ -134,13 +134,13 @@ export default function GeoProfiles() {
             <label className="block text-sm">
               <span className="mb-1 block">Countries</span>
               <textarea
-                className="min-h-[120px] w-full rounded-md border border-[#E0E0E0] p-3 text-sm"
+                className="min-h-[120px] w-full rounded-md border border-[var(--tc-border)] p-3 text-sm"
                 aria-label="Countries"
                 placeholder="United States, Canada"
                 value={countriesText}
                 onChange={(e) => setCountriesText(e.target.value)}
               />
-              <span className="mt-1 block text-xs text-[#9E9E9E]">Comma-separated country names.</span>
+              <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">Comma-separated country names.</span>
             </label>
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>

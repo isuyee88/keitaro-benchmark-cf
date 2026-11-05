@@ -62,21 +62,21 @@ export default function Integrations() {
           <Link
             key={c.slug}
             to={`/integrations/${c.slug}`}
-            className="min-h-[224px] rounded-md border border-[#E0E0E0] bg-[#FAFAFA] p-5 transition hover:border-[#BDBDBD]"
+            className="min-h-[224px] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-5 transition hover:border-[var(--tc-border-strong)]"
             data-testid={`integration-${c.slug}`}
           >
             <div className="flex min-h-[92px] items-center justify-center gap-2">
-              <span className={`grid h-10 w-10 place-items-center rounded-full bg-white text-xl font-semibold shadow-sm ${c.tone}`}>
+              <span className={`grid h-10 w-10 place-items-center rounded-full bg-[var(--tc-surface)] text-xl font-semibold shadow-sm ${c.tone}`}>
                 {c.tiles[0]}
               </span>
               <span className={`text-2xl font-semibold ${c.tone}`}>{c.name}</span>
             </div>
-            <p className="mt-4 text-sm leading-5 text-[#212121]">{c.description}</p>
+            <p className="mt-4 text-sm leading-5 text-[var(--tc-text)]">{c.description}</p>
           </Link>
         ))}
       </div>
 
-      <p className="mt-6 text-xs text-[#9E9E9E]">
+      <p className="mt-6 text-xs text-[var(--tc-text-muted)]">
         Cards mirror the reference integration catalog. Account connection and cost/conversion sync are not implemented
         yet (F7, issue #8); each card opens a read-only detail page.
       </p>

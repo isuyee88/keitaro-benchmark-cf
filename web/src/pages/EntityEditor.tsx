@@ -219,9 +219,9 @@ function LandingZipPanel({ id, html }: { id: string; html: string }) {
   };
 
   return (
-    <section data-testid="landing-zip-panel" className="mt-5 space-y-2 border-t border-[#E0E0E0] pt-4">
+    <section data-testid="landing-zip-panel" className="mt-5 space-y-2 border-t border-[var(--tc-border)] pt-4">
       <h2 className="text-sm font-medium">ZIP package</h2>
-      <p className="text-xs text-[#6D7174]">
+      <p className="text-xs text-[var(--tc-muted)]">
         Stored in the LANDING_PAGE_CACHE KV namespace (max 5 MiB, .zip only). The archive is kept as-is; it is not
         extracted in this build.
       </p>
@@ -239,7 +239,7 @@ function LandingZipPanel({ id, html }: { id: string; html: string }) {
         </p>
       )}
       {zipQ.data && (
-        <p className="text-xs text-[#6D7174]" data-testid="landing-zip-meta">
+        <p className="text-xs text-[var(--tc-muted)]" data-testid="landing-zip-meta">
           Uploaded: {zipQ.data.name} ({zipQ.data.size} bytes)
         </p>
       )}
@@ -259,7 +259,7 @@ function LandingZipPanel({ id, html }: { id: string; html: string }) {
             data-testid="landing-preview"
             sandbox=""
             srcDoc={html}
-            className="mt-2 h-[320px] w-full rounded border border-[#E0E0E0] bg-white"
+            className="mt-2 h-[320px] w-full rounded border border-[var(--tc-border)] bg-[var(--tc-surface)]"
           />
         )}
       </div>
@@ -526,7 +526,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         if (rowField) {
           return (
             <div key={key} className="space-y-2">
-              <span className="block text-sm text-[#212121]">{f.label}</span>
+              <span className="block text-sm text-[var(--tc-text)]">{f.label}</span>
               <RowsEditor
                 label={rowField.label}
                 urlValues={rowField.urlValues}
@@ -539,7 +539,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         if (name === "landings" && key === "type") {
           return (
             <div key={key} className="space-y-2">
-              <span className="block text-sm text-[#212121]">{f.label}</span>
+              <span className="block text-sm text-[var(--tc-text)]">{f.label}</span>
               <div className="tc-seg w-full" role="group" aria-label={f.label}>
                 {(f.options ?? []).map((o) => (
                   <button
@@ -559,7 +559,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         if (name === "flows" && key === "is_default") {
           return (
             <fieldset key={key} className="space-y-2">
-              <legend className="text-sm text-[#212121]">Flow type</legend>
+              <legend className="text-sm text-[var(--tc-text)]">Flow type</legend>
               <label className="mr-5 inline-flex items-center gap-2 text-sm">
                 <input
                   type="radio"
@@ -584,7 +584,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         const first = keys[0] === key;
         return (
           <label key={key} className="block space-y-2 text-sm">
-            <span className="block text-[#212121]">{f.label}</span>
+            <span className="block text-[var(--tc-text)]">{f.label}</span>
             {renderField(f, first)}
           </label>
         );
@@ -593,11 +593,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   );
 
   const footer = (label: string) => (
-    <div className="flex items-center gap-2 border-t border-[#E0E0E0] px-6 py-4">
+    <div className="flex items-center gap-2 border-t border-[var(--tc-border)] px-6 py-4">
       {!isNew && (
         <button
           type="button"
-          className="mr-auto text-sm text-[#E53935]"
+          className="mr-auto text-sm text-[var(--tc-danger)]"
           disabled={remove.isPending}
           onClick={() => {
             if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
@@ -625,7 +625,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             {(err as Error).message}
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#E0E0E0] pb-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--tc-border)] pb-3">
           <input
             aria-label="Campaign name"
             className="tc-input w-[485px] max-w-full"
@@ -652,9 +652,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         </div>
 
         <div className="flex min-h-[560px] flex-col lg:flex-row">
-          <div className="w-full border-r border-[#E0E0E0] px-4 py-4 lg:w-[400px]">
+          <div className="w-full border-r border-[var(--tc-border)] px-4 py-4 lg:w-[400px]">
             {!isNew && q.isLoading ? (
-              <p className="text-sm text-[#6D7174]">Loading…</p>
+              <p className="text-sm text-[var(--tc-muted)]">Loading…</p>
             ) : (
               <form
                 id="entity-form"
@@ -664,14 +664,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   save.mutate();
                 }}
               >
-                <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-[#E0E0E0]">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--tc-border)]">
                   {(ui.tabs ?? []).map((t) => (
                     <button
                       key={t}
                       type="button"
                       aria-pressed={tab === t}
                       className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
-                        tab === t ? "border-[#212121] text-[#212121]" : "border-transparent text-[#6D7174]"
+                        tab === t ? "border-[var(--tc-text)] text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
                       }`}
                       onClick={() => setTab(t)}
                     >
@@ -681,7 +681,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 </div>
                 <div className="py-5">
                   {listsInvalid && tab !== "Lists" && (
-                    <p role="alert" className="mb-4 text-sm text-[#E53935]">
+                    <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
                       Fix the invalid entries in the{" "}
                       <button type="button" className="tc-link" onClick={() => setTab("Lists")}>
                         Lists
@@ -702,9 +702,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   )}
                 </div>
                 {tab === "Tracking" && !isNew && (
-                  <section data-testid="tracking-link-panel" className="space-y-2 border-t border-[#E0E0E0] pt-4">
+                  <section data-testid="tracking-link-panel" className="space-y-2 border-t border-[var(--tc-border)] pt-4">
                     <h2 className="text-sm font-medium">Tracking link</h2>
-                    <p className="text-xs text-[#6D7174]">
+                    <p className="text-xs text-[var(--tc-muted)]">
                       链接可复用：每次点击都会生成新的 clickId，并作为 <code>subid</code> 传给 Offer。
                     </p>
                     <button
@@ -762,7 +762,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   {!isNew && (
                     <button
                       type="button"
-                      className="ml-auto text-sm text-[#E53935]"
+                      className="ml-auto text-sm text-[var(--tc-danger)]"
                       disabled={remove.isPending}
                       onClick={() => {
                         if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
@@ -795,14 +795,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   <option value="24h">Today</option>
                 </select>
                 <button type="button" aria-label="刷新 Flows" className="tc-btn tc-icon-btn" onClick={() => flowsQ.refetch()}>
-                  <Icon name="refresh" width={18} height={18} className="text-[#9E9E9E]" />
+                  <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
                 </button>
               </div>
             </div>
             {isNew ? (
-              <p className="mt-16 text-center text-sm text-[#6D7174]">There are no flows yet.</p>
+              <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
             ) : campaignFlows.length === 0 ? (
-              <p className="mt-16 text-center text-sm text-[#6D7174]">There are no flows yet.</p>
+              <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
             ) : (
               <table className="tc-table mt-4" data-testid="campaign-flows">
                 <thead>
@@ -830,7 +830,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
 
         {flowOpen && (
           <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[80px]">
-            <div role="dialog" aria-modal="true" aria-label="Create Flow" className="w-[800px] max-w-[calc(100vw-32px)] rounded-md bg-white shadow-xl">
+            <div role="dialog" aria-modal="true" aria-label="Create Flow" className="w-[800px] max-w-[calc(100vw-32px)] rounded-md bg-[var(--tc-surface)] shadow-xl">
               <header className="flex items-center justify-between px-6 pb-2 pt-5">
                 <h2 className="text-[18px] font-medium">Create Flow</h2>
                 <button type="button" aria-label="关闭" className="tc-btn tc-icon-btn" onClick={() => setFlowOpen(false)}>
@@ -946,7 +946,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   </p>
                 )}
               </div>
-              <footer className="flex justify-end gap-2 border-t border-[#E0E0E0] px-6 py-4">
+              <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
                 <button type="button" className="tc-btn" onClick={() => setFlowOpen(false)}>
                   Cancel
                 </button>
@@ -979,7 +979,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           role="dialog"
           aria-modal="true"
           aria-label={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-          className="max-h-[calc(100vh-80px)] w-[800px] max-w-[calc(100vw-32px)] overflow-hidden rounded-md bg-white shadow-xl"
+          className="max-h-[calc(100vh-80px)] w-[800px] max-w-[calc(100vw-32px)] overflow-hidden rounded-md bg-[var(--tc-surface)] shadow-xl"
           onClick={(e) => e.stopPropagation()}
           data-testid="entity-modal"
         >
@@ -990,21 +990,21 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 <Icon name="external" width={14} height={14} />
                 Documentation
               </a>
-              <button type="button" aria-label="关闭" className="p-1 text-[#6D7174] hover:text-[#212121]" onClick={close}>
+              <button type="button" aria-label="关闭" className="p-1 text-[var(--tc-muted)] hover:text-[var(--tc-text)]" onClick={close}>
                 <Icon name="close" width={18} height={18} />
               </button>
             </div>
           </header>
 
           {ui.tabs && (
-            <div className="flex flex-wrap gap-x-4 border-b border-[#E0E0E0] px-6">
+            <div className="flex flex-wrap gap-x-4 border-b border-[var(--tc-border)] px-6">
               {ui.tabs.map((t) => (
                 <button
                   key={t}
                   type="button"
                   aria-pressed={tab === t}
                   className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
-                    tab === t ? "border-[#212121] text-[#212121]" : "border-transparent text-[#6D7174]"
+                    tab === t ? "border-[var(--tc-text)] text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
                   }`}
                   onClick={() => setTab(t)}
                 >
@@ -1015,7 +1015,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           )}
 
           {!isNew && q.isLoading ? (
-            <p className="px-6 py-8 text-sm text-[#6D7174]">Loading…</p>
+            <p className="px-6 py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
           ) : (
             <form
               id="entity-form"
@@ -1036,7 +1036,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   <LandingZipPanel id={id!} html={String(form.html ?? "")} />
                 )}
                 {name === "domains" && (
-                  <p className="mt-4 text-xs text-[#6D7174]">
+                  <p className="mt-4 text-xs text-[var(--tc-muted)]">
                     DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.
                   </p>
                 )}

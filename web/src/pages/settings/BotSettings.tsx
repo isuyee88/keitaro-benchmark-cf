@@ -43,7 +43,7 @@ function EntryEditor({
     <>
       <textarea
         aria-label={label}
-        className="mb-2 min-h-[77px] w-full rounded-md border border-[#E0E0E0] p-3 text-sm"
+        className="mb-2 min-h-[77px] w-full rounded-md border border-[var(--tc-border)] p-3 text-sm"
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -51,7 +51,7 @@ function EntryEditor({
       <div className="mb-2 flex gap-2">
         <input
           aria-label={inputLabel}
-          className="tc-input flex-1 bg-white"
+          className="tc-input flex-1 bg-[var(--tc-surface)]"
           placeholder={inputLabel}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -67,7 +67,7 @@ function EntryEditor({
         </button>
       </div>
       {entries.length > 0 && (
-        <ul className="mb-2 divide-y divide-[#EEEEEE] rounded-md border border-[#E0E0E0]" aria-label={`${label} entries`}>
+        <ul className="mb-2 divide-y divide-[var(--tc-divider-soft)] rounded-md border border-[var(--tc-border)]" aria-label={`${label} entries`}>
           {entries.map((entry) => (
             <li key={entry} className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
               <span className="truncate">{entry}</span>
@@ -147,7 +147,7 @@ export default function BotSettings({
         value={draft.extraIpList}
         onChange={(v) => set("extraIpList", v)}
       />
-      <p className="mb-6 text-xs text-[#9E9E9E]">
+      <p className="mb-6 text-xs text-[var(--tc-text-muted)]">
         One IP or CIDR per line. Use “+ Add” for a single entry or edit the textarea in bulk.
       </p>
 
@@ -161,8 +161,8 @@ export default function BotSettings({
         value={draft.extraSignatures}
         onChange={(v) => set("extraSignatures", v)}
       />
-      <p className="text-xs text-[#9E9E9E]">Bot signature is a part of the User-Agent string. One per line.</p>
-      <p className="mt-2 text-xs text-[#9E9E9E]" data-testid="settings-runtime-note">
+      <p className="text-xs text-[var(--tc-text-muted)]">Bot signature is a part of the User-Agent string. One per line.</p>
+      <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
         Consumed by the click hot path: empty-UA rule, UA signatures and the IP/CIDR list (add/remove supported above).
         Spambot list has no data source yet (F7, issue #14).
       </p>

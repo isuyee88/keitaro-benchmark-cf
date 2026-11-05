@@ -109,7 +109,7 @@ export default function ConversionLog() {
             className="tc-btn tc-icon-btn"
             onClick={() => void query.refetch()}
           >
-            <Icon name="refresh" width={18} height={18} className="text-[#9E9E9E]" />
+            <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <ColumnPicker
             columns={CONVERSION_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
@@ -147,7 +147,7 @@ export default function ConversionLog() {
             {rows.map((r) => (
               <tr key={r.conversionId}>
                 {visibleColumns.map((c) => (
-                  <td key={c.key} className={c.missing ? "text-[#BDBDBD]" : ""}>
+                  <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
                     {c.missing ? <span title="Not stored yet (F5/F7)">—</span> : String(c.value(r))}
                   </td>
                 ))}
@@ -155,7 +155,7 @@ export default function ConversionLog() {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={visibleColumns.length} className="h-[480px] text-center align-middle text-[#9E9E9E]">
+                <td colSpan={visibleColumns.length} className="h-[480px] text-center align-middle text-[var(--tc-text-muted)]">
                   {query.isLoading || query.isFetching ? "Loading…" : "No conversions"}
                 </td>
               </tr>
@@ -194,7 +194,7 @@ export default function ConversionLog() {
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="block text-sm">
-                <span className="text-[#6D7174]">{label}</span>
+                <span className="text-[var(--tc-muted)]">{label}</span>
                 {key === "range" ? (
                   <select
                     aria-label={label}
@@ -219,7 +219,7 @@ export default function ConversionLog() {
               </label>
             ))}
             <label className="block text-sm">
-              <span className="text-[#6D7174]">Status</span>
+              <span className="text-[var(--tc-muted)]">Status</span>
               <select
                 aria-label="Status"
                 className="tc-select mt-1 w-full"

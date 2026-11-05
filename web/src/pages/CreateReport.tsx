@@ -239,16 +239,16 @@ export default function CreateReport() {
                 className="tc-btn"
                 aria-expanded={openChip === chip.dim}
                 onClick={() => toggleChip(chip.dim!)}
-                style={filters[chip.dim] ? { background: "#F5F5F5", borderColor: "#BDBDBD" } : undefined}
+                style={filters[chip.dim] ? { background: "var(--tc-active)", borderColor: "var(--tc-border-strong)" } : undefined}
               >
                 {chip.label}
-                <span aria-hidden="true" className="text-[10px] text-[#6D7174]">
+                <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
                   ▾
                 </span>
               </button>
               {openChip === chip.dim && (
-                <div className="absolute left-0 top-10 z-30 w-64 rounded-md border border-[#E0E0E0] bg-white p-3 shadow-lg">
-                  <label className="block text-xs text-[#6D7174]" htmlFor={`chip-${chip.dim}`}>
+                <div className="absolute left-0 top-10 z-30 w-64 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg">
+                  <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-${chip.dim}`}>
                     {chip.label}
                   </label>
                   <input
@@ -307,7 +307,7 @@ export default function CreateReport() {
           <Icon name="external" width={14} height={14} /> Conversions log
         </Link>
         {Object.keys(filters).length > 0 && (
-          <span className="text-xs text-[#6D7174]">
+          <span className="text-xs text-[var(--tc-muted)]">
             Filters: {Object.entries(filters).map(([k, v]) => `${DIM_LABEL[k as Dim]}=${v}`).join(", ")}
           </span>
         )}
@@ -318,7 +318,7 @@ export default function CreateReport() {
           const used = new Set(groups.filter((x): x is Dim => Boolean(x)));
           return (
             <div key={i} className="flex items-center gap-2">
-              {i > 0 && <span className="text-[#9E9E9E]">›</span>}
+              {i > 0 && <span className="text-[var(--tc-text-muted)]">›</span>}
               <select
                 aria-label={`Grouping ${i + 1}`}
                 className="tc-select w-[160px]"
@@ -360,7 +360,7 @@ export default function CreateReport() {
           onReset={() => setVisible(DEFAULT_VISIBLE)}
         />
         <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports (F7)">
-          <Icon name="columns" width={18} height={18} className="mx-auto text-[#9E9E9E]" />
+          <Icon name="columns" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
         </button>
         <button
           type="button"
@@ -369,7 +369,7 @@ export default function CreateReport() {
           onClick={create}
           disabled={dims.length === 0}
         >
-          <Icon name="refresh" width={18} height={18} className="mx-auto text-[#9E9E9E]" />
+          <Icon name="refresh" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
         </button>
       </div>
 

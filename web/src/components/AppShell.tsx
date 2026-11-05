@@ -145,14 +145,14 @@ function HeaderMenu({
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen((v) => !v)}
-        className="grid h-10 w-10 place-items-center rounded text-[#E0E0E0] hover:bg-white/10"
+        className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
       >
         <Icon name={icon} width={24} height={24} />
       </button>
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[#E0E0E0] bg-white py-1 text-sm text-[#212121] shadow-lg"
+          className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
         >
           {children(() => setOpen(false))}
         </div>
@@ -167,7 +167,7 @@ function HealthBadge() {
   const tone = error ? "bg-red-500" : isLoading ? "bg-amber-500" : data?.status === "ok" ? "bg-emerald-500" : "bg-amber-500";
 
   return (
-    <span className="inline-flex items-center gap-2 text-xs text-[#6D7174]">
+    <span className="inline-flex items-center gap-2 text-xs text-[var(--tc-muted)]">
       <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden="true" />
       <span data-testid="health-status">{label}</span>
     </span>
@@ -224,18 +224,18 @@ export default function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-white text-[#212121]">
-      <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[#2C2C2E] text-white">
+    <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]">
+      <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
         <button
           type="button"
           aria-label="切换侧栏"
           aria-expanded={sidebarOpen}
           onClick={() => setSidebarOpen((v) => !v)}
-          className="grid h-11 w-11 shrink-0 place-items-center rounded text-[#E0E0E0] hover:bg-white/10"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
         >
           <Icon name="menu" />
         </button>
-        <NavLink to="/" className="ml-3 flex shrink-0 items-center text-[22px] font-semibold tracking-tight text-white">
+        <NavLink to="/" className="ml-3 flex shrink-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)]">
           {branding.logo ? (
             <img
               src={assetSrc(branding.logo)}
@@ -260,7 +260,7 @@ export default function AppShell() {
               setQuery("");
             }}
           >
-            <Icon name="search" width={18} height={18} className="pointer-events-none absolute left-2.5 top-2 text-[#9E9E9E]" />
+            <Icon name="search" width={18} height={18} className="pointer-events-none absolute left-2.5 top-2 text-[var(--tc-text-muted)]" />
             <input
               aria-label="全局搜索"
               placeholder="Search"
@@ -271,12 +271,12 @@ export default function AppShell() {
                 setSearchOpen(true);
               }}
               onKeyDown={(e) => e.key === "Escape" && setSearchOpen(false)}
-              className="h-8 w-full rounded-md border-0 bg-[#424242] pl-8 pr-3 text-sm text-white placeholder:text-[#9E9E9E] focus:outline-none focus:ring-1 focus:ring-[#64B5F6]"
+              className="h-8 w-full rounded-md border-0 bg-[var(--tc-topbar-input)] pl-8 pr-3 text-sm text-[var(--tc-text-invert)] placeholder:text-[var(--tc-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--tc-focus-ring)]"
             />
           </form>
           {searchOpen && query.trim() && (
-            <div role="listbox" aria-label="搜索结果" className="absolute top-9 w-full rounded-md border border-[#E0E0E0] bg-white py-1 text-sm text-[#212121] shadow-lg">
-              {results.length === 0 && <p className="px-3 py-2 text-[#6D7174]">无匹配项</p>}
+            <div role="listbox" aria-label="搜索结果" className="absolute top-9 w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg">
+              {results.length === 0 && <p className="px-3 py-2 text-[var(--tc-muted)]">无匹配项</p>}
               {results.map((r) => (
                 <button
                   key={r.label}
@@ -289,7 +289,7 @@ export default function AppShell() {
                     setSearchOpen(false);
                     setQuery("");
                   }}
-                  className="block w-full px-3 py-2 text-left hover:bg-[#F5F5F5]"
+                  className="block w-full px-3 py-2 text-left hover:bg-[var(--tc-active)]"
                 >
                   {r.label}
                 </button>
@@ -303,12 +303,12 @@ export default function AppShell() {
             {() => (
               <div className="px-3 py-2">
                 <p className="font-medium">Traffic Console</p>
-                <p className="mt-1 text-xs text-[#6D7174]">M6.1 壳层 · 快捷键与帮助将在 M6.5 接入</p>
+                <p className="mt-1 text-xs text-[var(--tc-muted)]">M6.1 壳层 · 快捷键与帮助将在 M6.5 接入</p>
               </div>
             )}
           </HeaderMenu>
           <HeaderMenu label="通知" icon="bell">
-            {() => <p className="px-3 py-2 text-[#6D7174]">暂无通知</p>}
+            {() => <p className="px-3 py-2 text-[var(--tc-muted)]">暂无通知</p>}
           </HeaderMenu>
           <HeaderMenu label="账户" icon="account">
             {(close) => (
@@ -326,7 +326,7 @@ export default function AppShell() {
                     close();
                     logout();
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[#F5F5F5]"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--tc-active)]"
                 >
                   <Icon name="logout" width={18} height={18} />
                   退出登录
@@ -349,7 +349,7 @@ export default function AppShell() {
       <aside
         aria-label="主导航"
         className={[
-          "fixed bottom-0 left-0 top-[44px] z-30 w-[240px] overflow-y-auto border-r border-[#E0E0E0] bg-white px-2 py-4 transition-transform",
+          "fixed bottom-0 left-0 top-[44px] z-30 w-[240px] overflow-y-auto border-r border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 py-4 transition-transform",
           sidebarOpen ? "translate-x-0" : "-translate-x-full",
         ].join(" ")}
       >
@@ -364,7 +364,7 @@ export default function AppShell() {
                     className={({ isActive }) =>
                       [
                         "flex h-10 items-center gap-2 rounded-md px-3 text-sm",
-                        isActive ? "bg-[#F5F5F5] font-medium text-[#212121]" : "text-[#212121] hover:bg-[#F5F5F5]",
+                        isActive ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]" : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
                       ].join(" ")
                     }
                   >
@@ -381,8 +381,8 @@ export default function AppShell() {
                     className={[
                       "flex h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm",
                       isGroupActive(node, pathname)
-                        ? "bg-[#F5F5F5] font-medium text-[#212121]"
-                        : "text-[#212121] hover:bg-[#F5F5F5]",
+                        ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
+                        : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
                     ].join(" ")}
                   >
                     <Icon name={node.icon} width={24} height={24} className="shrink-0" />
@@ -391,7 +391,7 @@ export default function AppShell() {
                       name="chevron"
                       width={16}
                       height={16}
-                      className={`shrink-0 text-[#6D7174] transition-transform ${expanded[node.label] ? "rotate-90" : ""}`}
+                      className={`shrink-0 text-[var(--tc-muted)] transition-transform ${expanded[node.label] ? "rotate-90" : ""}`}
                     />
                   </button>
                   {expanded[node.label] && (
@@ -405,22 +405,22 @@ export default function AppShell() {
                                 [
                                   "flex h-10 items-center rounded-md pl-10 pr-2 text-sm",
                                   isActive
-                                    ? "bg-[#F5F5F5] font-medium text-[#212121]"
-                                    : "text-[#212121] hover:bg-[#F5F5F5]",
+                                    ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
+                                    : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
                                 ].join(" ")
                               }
                             >
                               {child.label}
                             </NavLink>
                           ) : "disabled" in child ? (
-                            <span aria-disabled="true" className="flex h-10 cursor-not-allowed items-center pl-10 pr-2 text-sm text-[#BDBDBD]">
+                            <span aria-disabled="true" className="flex h-10 cursor-not-allowed items-center pl-10 pr-2 text-sm text-[var(--tc-text-faint)]">
                               {child.label}
                             </span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => setAction(child.action)}
-                              className="flex h-10 w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[#212121] hover:bg-[#F5F5F5]"
+                              className="flex h-10 w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[var(--tc-text)] hover:bg-[var(--tc-active)]"
                             >
                               {child.label}
                             </button>
@@ -438,7 +438,7 @@ export default function AppShell() {
 
       <main
         className={[
-          "min-h-screen bg-white px-4 pb-8 pt-[60px] transition-[margin]",
+          "min-h-screen bg-[var(--tc-surface)] px-4 pb-8 pt-[60px] transition-[margin]",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >
@@ -452,12 +452,12 @@ export default function AppShell() {
       </Suspense>
       {action && action !== "postback" && action !== "status" && action !== "blacklist" && (
         <Modal title={ACTION_META[action].title} onClose={() => setAction(null)}>
-          <p className="text-sm text-[#6D7174]">{ACTION_META[action].description}</p>
+          <p className="text-sm text-[var(--tc-muted)]">{ACTION_META[action].description}</p>
           <div className="mt-6 flex justify-end">
             <button
               type="button"
               onClick={() => setAction(null)}
-              className="h-[36.8px] rounded-md bg-[#65C367] px-4 text-sm font-medium text-white hover:brightness-95"
+              className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-text-invert)] hover:brightness-95"
             >
               OK
             </button>

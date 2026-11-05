@@ -14,14 +14,14 @@ export default function GeoDbs() {
 
   return (
     <SettingsShell title="Geo DBs" help="How to work with GEO databases?" wide>
-      <div className="mb-4 flex gap-6 border-b border-[#E0E0E0] text-sm">
+      <div className="mb-4 flex gap-6 border-b border-[var(--tc-border)] text-sm">
         {(["databases", "settings"] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
             className={`-mb-px border-b-2 px-1 pb-2 capitalize ${
-              tab === t ? "border-[#212121] font-medium text-[#212121]" : "border-transparent text-[#6D7174]"
+              tab === t ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
             }`}
           >
             {t}
@@ -34,7 +34,7 @@ export default function GeoDbs() {
           <button type="button" className="tc-btn" disabled title="Geo data is provided by Cloudflare at the edge">
             Update all
           </button>
-          <div className="mt-3 overflow-x-auto border-y border-[#E0E0E0]">
+          <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
             <table className="tc-table" data-testid="geo-dbs-table">
               <thead>
                 <tr>
@@ -49,9 +49,9 @@ export default function GeoDbs() {
                   <tr key={r.name}>
                     <td>
                       <div>{r.name}</div>
-                      <div className="text-xs text-[#9E9E9E]">{r.path}</div>
+                      <div className="text-xs text-[var(--tc-text-muted)]">{r.path}</div>
                     </td>
-                    <td className={r.status === "OK" ? "text-[#65C367]" : "text-[#E24B71]"}>{r.status}</td>
+                    <td className={r.status === "OK" ? "text-[var(--tc-success)]" : "text-[var(--tc-danger-accent)]"}>{r.status}</td>
                     <td>{r.type}</td>
                     <td>{r.updated}</td>
                   </tr>
@@ -59,12 +59,12 @@ export default function GeoDbs() {
               </tbody>
             </table>
           </div>
-          <p className="mt-3 text-xs text-[#9E9E9E]">
+          <p className="mt-3 text-xs text-[var(--tc-text-muted)]">
             Geo lookup happens in the Worker via <code>request.cf</code>; there is no downloadable database to update.
           </p>
         </>
       ) : (
-        <div className="space-y-3 text-sm text-[#6D7174]">
+        <div className="space-y-3 text-sm text-[var(--tc-muted)]">
           <p>Country, region, city and ASN come from Cloudflare&apos;s request metadata at the edge.</p>
           <p>Bot detection and IP reputation are handled by Cloudflare Bot Management when enabled on the zone.</p>
           <p>No API keys are required. Provider-specific DB files from the reference system are not applicable.</p>

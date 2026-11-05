@@ -100,9 +100,9 @@ export default function TemplateCombobox({
           role="listbox"
           id={testId ? `${testId}-listbox` : undefined}
           aria-label={`${label} options`}
-          className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-md border border-[#E0E0E0] bg-white py-1 text-sm shadow-lg"
+          className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm shadow-lg"
         >
-          {items.length === 0 && <p className="px-3 py-2 text-[#6D7174]">No matching template</p>}
+          {items.length === 0 && <p className="px-3 py-2 text-[var(--tc-muted)]">No matching template</p>}
           {items.map((o, idx) => (
             <button
               key={o.id || "__clear"}
@@ -116,11 +116,11 @@ export default function TemplateCombobox({
               }}
               onMouseEnter={() => setActive(idx)}
               className={`flex w-full items-baseline justify-between gap-3 px-3 py-1.5 text-left ${
-                idx === active ? "bg-[#F5F5F5]" : ""
+                idx === active ? "bg-[var(--tc-active)]" : ""
               }`}
             >
-              <span className={o.legacy ? "text-[#9E9E9E]" : undefined}>{o.label}</span>
-              {o.hint && <span className="shrink-0 font-mono text-[11px] text-[#9E9E9E]">{o.hint}</span>}
+              <span className={o.legacy ? "text-[var(--tc-text-muted)]" : undefined}>{o.label}</span>
+              {o.hint && <span className="shrink-0 font-mono text-[11px] text-[var(--tc-text-muted)]">{o.hint}</span>}
             </button>
           ))}
         </div>

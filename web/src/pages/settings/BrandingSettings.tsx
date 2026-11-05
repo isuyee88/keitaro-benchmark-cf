@@ -101,7 +101,7 @@ export default function BrandingSettings() {
             {asset && (
               <button
                 type="button"
-                className="text-sm text-[#E53935]"
+                className="text-sm text-[var(--tc-danger)]"
                 data-testid={`branding-${kind}-remove`}
                 disabled={pending}
                 onClick={() => {
@@ -120,18 +120,18 @@ export default function BrandingSettings() {
                 data-testid={`branding-${kind}-preview`}
                 className={kind === "logo" ? "max-h-12 max-w-[220px] object-contain" : "h-8 w-8 object-contain"}
               />
-              <span className="text-xs text-[#6D7174]">
+              <span className="text-xs text-[var(--tc-muted)]">
                 {asset.mime} · {(asset.size / 1024).toFixed(1)} KB · {new Date(asset.updatedAt).toLocaleString()}
               </span>
             </div>
           ) : (
-            <p className="text-xs text-[#9E9E9E]" data-testid={`branding-${kind}-empty`}>
+            <p className="text-xs text-[var(--tc-text-muted)]" data-testid={`branding-${kind}-empty`}>
               No {kind} uploaded.
             </p>
           )}
-          <p className="text-xs text-[#9E9E9E]">{HINT[kind]}</p>
+          <p className="text-xs text-[var(--tc-text-muted)]">{HINT[kind]}</p>
           {error?.kind === kind && (
-            <p role="alert" data-testid={`branding-${kind}-error`} className="text-sm text-[#E53935]">
+            <p role="alert" data-testid={`branding-${kind}-error`} className="text-sm text-[var(--tc-danger)]">
               {error.message}
             </p>
           )}
@@ -143,14 +143,14 @@ export default function BrandingSettings() {
   return (
     <SettingsShell title="Branding">
       {q.error ? (
-        <p role="alert" className="text-sm text-[#E53935]">
+        <p role="alert" className="text-sm text-[var(--tc-danger)]">
           {(q.error as Error).message}
         </p>
       ) : (
         <>
           {row("logo", "Your logo")}
           {row("favicon", "Favicon")}
-          <p className="text-xs text-[#9E9E9E]">
+          <p className="text-xs text-[var(--tc-text-muted)]">
             Uploads are validated server-side by file signature (PNG / ICO / SVG, max{" "}
             {Math.floor(BRANDING_MAX_BYTES / 1024)} KB) and used by the shell, login page and browser tab immediately.
           </p>

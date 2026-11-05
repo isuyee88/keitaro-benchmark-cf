@@ -29,8 +29,8 @@ interface StatusPayload {
 function Line({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="grid grid-cols-[210px_1fr] py-[3px] text-sm">
-      <span className="text-[#212121]">{label}</span>
-      <span className="break-words text-[#212121]">{value}</span>
+      <span className="text-[var(--tc-text)]">{label}</span>
+      <span className="break-words text-[var(--tc-text)]">{value}</span>
     </div>
   );
 }
@@ -44,7 +44,7 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal title="Status" onClose={onClose}>
-      {q.isLoading && <p className="text-sm text-[#6D7174]">Loading…</p>}
+      {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {q.error && (
         <p role="alert" className="text-sm text-red-700">
           Load failed: {(q.error as Error).message}
@@ -87,7 +87,7 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
                 <tr key={c.name}>
                   <td>{c.name}</td>
                   <td>{c.detail}</td>
-                  <td className={c.status.startsWith("OK") || c.status === "BOUND" ? "text-[#65C367]" : "text-[#E24B71]"}>
+                  <td className={c.status.startsWith("OK") || c.status === "BOUND" ? "text-[var(--tc-success)]" : "text-[var(--tc-danger-accent)]"}>
                     {c.status}
                   </td>
                 </tr>

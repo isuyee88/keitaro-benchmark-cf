@@ -27,7 +27,7 @@ export default function Users() {
         </p>
       )}
 
-      <div className="mt-3 overflow-x-auto border-y border-[#E0E0E0]">
+      <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
         <table className="tc-table" data-testid="users-table">
           <thead>
             <tr>
@@ -46,7 +46,7 @@ export default function Users() {
             )}
             {me.data && (
               <tr>
-                <td className="text-[#1E88E5]">{me.data.sub}</td>
+                <td className="text-[var(--tc-link)]">{me.data.sub}</td>
                 <td>Administrator</td>
                 <td>English</td>
                 <td>UTC</td>
@@ -66,7 +66,7 @@ export default function Users() {
         </table>
       </div>
 
-      <p className="mt-4 text-xs text-[#9E9E9E]">
+      <p className="mt-4 text-xs text-[var(--tc-text-muted)]">
         Single-administrator deployment: credentials come from Worker secrets, and role/campaign ACL/API keys are not
         implemented yet (F6, issue #5). Create, delete and per-user language/time zone are therefore disabled.
       </p>

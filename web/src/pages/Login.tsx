@@ -48,7 +48,7 @@ export default function Login() {
           <input
             aria-label="用户名"
             autoComplete="username"
-            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+            className="w-full rounded-md border border-slate-300 bg-[var(--tc-surface)] px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             required
@@ -60,7 +60,7 @@ export default function Login() {
             aria-label="密码"
             type="password"
             autoComplete="current-password"
-            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+            className="w-full rounded-md border border-slate-300 bg-[var(--tc-surface)] px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -74,7 +74,7 @@ export default function Login() {
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
+          className="w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-[var(--tc-text-invert)] hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
         >
           {busy ? "登录中…" : "登录"}
         </button>

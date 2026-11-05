@@ -96,7 +96,7 @@ export default function Trends() {
               name="refresh"
               width={18}
               height={18}
-              className={isFetching ? "animate-spin text-[#9E9E9E]" : "text-[#9E9E9E]"}
+              className={isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
             />
           </button>
           <ColumnPicker
@@ -122,7 +122,7 @@ export default function Trends() {
 
       <div className="mt-[25px]">
         {isLoading ? (
-          <p className="py-6 text-sm text-[#6D7174]">Loading…</p>
+          <p className="py-6 text-sm text-[var(--tc-muted)]">Loading…</p>
         ) : (
           <ReportGrid
             rows={pageRows}

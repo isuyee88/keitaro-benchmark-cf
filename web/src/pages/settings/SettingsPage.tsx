@@ -52,7 +52,7 @@ export default function SettingsPage() {
     }
   };
 
-  if (q.isLoading) return <p className="text-sm text-[#6D7174]">Loading…</p>;
+  if (q.isLoading) return <p className="text-sm text-[var(--tc-muted)]">Loading…</p>;
   if (q.error) {
     return (
       <section>
