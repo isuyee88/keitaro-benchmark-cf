@@ -116,6 +116,26 @@ test("Custom metrics：Add new 后即时 PUT 并渲染行", async ({ page }) => 
   expect((saved?.value as any).items[0]).toMatchObject({ name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3 });
 });
 
+test("#14 自定义指标：非法公式在本地拦下，Save 禁用且不发 PUT", async ({ page }) => {
+  const state = await open(page, "/settings/custom-metrics");
+  const before = state.saves.length;
+
+  await page.getByTestId("custom-metric-add").click();
+  const dialog = page.getByRole("dialog", { name: "Custom metric" });
+  await dialog.getByLabel("Name", { exact: true }).fill("Bad");
+  await dialog.getByLabel("Formula", { exact: true }).fill("clicks; DROP TABLE offers");
+
+  // 与服务端 PUT 校验同源（shared/custom-metrics.ts）：本地即报错、Save 不可点。
+  await expect(dialog.getByRole("alert")).toContainText("不支持的字符");
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  expect(state.saves.length).toBe(before);
+
+  // 改成合法公式后错误消失、Save 恢复可用。
+  await dialog.getByLabel("Formula", { exact: true }).fill("profit / revenue");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+});
+
 test("Geo DBs：表格占满内容区并展示 Cloudflare 边缘地理能力", async ({ page }) => {
   await open(page, "/settings/geo-dbs");
   const table = page.getByTestId("geo-dbs-table");
@@ -266,12 +286,58 @@ test("Logs：System 渲染 rollup，S2S/SSL 如实标注", async ({ page }) => {
   await open(page, "/maintenance/logs");
   await expect(page.getByTestId("logs-table")).toContainText("rollup");
   await expect(page.getByTestId("logs-table")).toContainText("20 rows");
+  // #14：时间按明细表口径格式化（YYYY-MM-DD HH:mm:ss），不直接暴露 ISO 串。
+  await expect(page.getByTestId("logs-table")).toContainText("2026-11-04 00:07:00");
+  await expect(page.getByTestId("logs-table")).not.toContainText("2026-11-04T00:07:00.000Z");
 
   await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
   await expect(page.getByTestId("logs-table")).toContainText("outbound postbacks are not implemented yet");
 
   await page.getByRole("button", { name: "SSL", exact: true }).click();
   await expect(page.getByTestId("logs-table")).toContainText("TLS certificate");
+});
+
+test("#14 Logs Clean log：System 二次确认后删除，AE 来源禁用", async ({ page }) => {
+  await open(page, "/maintenance/logs");
+  // 切到 Received postbacks / Traffic log 会真实打明细端点；返回空页，避免 preview 的 401
+  // 触发 apiFetch 清 token → 跳登录页（真实部署里这两个端点同样在 D1/AE 订阅，不受清理影响）。
+  for (const path of ["**/api/admin/clicks**", "**/api/admin/conversions**"]) {
+    await page.route(path, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, since: "2026-10-29T00:00:00.000Z", limit: 100, rows: [], next_before: null }),
+      })
+    );
+  }
+  const cleanRequests: Array<{ scope: string; before: string }> = [];
+  await page.route("**/api/admin/logs/clean", async (route) => {
+    cleanRequests.push(JSON.parse(route.request().postData() ?? "{}"));
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, scope: "system", deleted: 2, before: "2026-10-29T00:00:00.000Z" }),
+    });
+  });
+
+  // System：可点 → 弹层 → 二次确认后才发请求。
+  const clean = page.getByRole("button", { name: "Clean log", exact: true });
+  await expect(clean).toBeEnabled();
+  await clean.click();
+  const dialog = page.getByRole("dialog", { name: "Clean log" });
+  await expect(dialog).toBeVisible();
+  expect(cleanRequests).toHaveLength(0);
+  await dialog.getByLabel("Delete entries before").fill("2026-10-29");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+
+  await expect(page.getByTestId("clean-result")).toContainText("Deleted 2 row(s)");
+  expect(cleanRequests).toEqual([{ scope: "system", before: "2026-10-29T00:00:00.000Z" }]);
+
+  // Received postbacks / Traffic log：Analytics Engine 无删除 API → 禁用并说明原因。
+  for (const tab of ["Received postbacks", "Traffic log"]) {
+    await page.getByRole("button", { name: tab, exact: true }).click();
+    await expect(page.getByRole("button", { name: "Clean log", exact: true })).toBeDisabled();
+  }
 });
 
 test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7）", async ({ page }) => {

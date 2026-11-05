@@ -1,11 +1,14 @@
 // Logs.tsx —— Maintenance → Logs（System / Received postbacks / S2S / Traffic / SSL）。
-// 数据全部来自现有只读端点；没有出站 S2S 日志与日志清理能力，显式标注而不是伪造空表。
+// 数据来自现有只读端点；出站 S2S 端点不存在，如实标注而不是伪造空表。
+// Clean log：仅 System（D1 rollup_runs）可删；Received/Traffic 存在 Analytics Engine，无删除 API（#14）。
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchClicks } from "../../lib/clicks";
 import { fetchConversions } from "../../lib/conversions";
 import { apiFetch } from "../../lib/api";
+import { fmtDateTime } from "../../lib/report";
+import Modal from "../../components/Modal";
 
 interface RollupRun {
   hour: string;
@@ -27,9 +30,26 @@ type Tab = (typeof TABS)[number];
 
 const SINCE_7D = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
 
+/** Clean log 的服务端 scope；SSL/S2S 无日志来源，不参与清理。 */
+const CLEAN_SCOPE: Partial<Record<Tab, "system" | "postbacks" | "traffic">> = {
+  System: "system",
+  "Received postbacks": "postbacks",
+  "Traffic log": "traffic",
+};
+
+/** 清理截止时间：保留最近 7 天，删除更早的行（与列表窗口一致）。 */
+function defaultCutoff(): string {
+  return new Date(Date.now() - 7 * 24 * 3600_000).toISOString().slice(0, 10);
+}
+
 export default function Logs() {
   const [tab, setTab] = useState<Tab>("System");
   const [search, setSearch] = useState("");
+  const [cleanOpen, setCleanOpen] = useState(false);
+  const [cutoff, setCutoff] = useState(defaultCutoff);
+  const [cleaning, setCleaning] = useState(false);
+  const [cleanResult, setCleanResult] = useState<string | null>(null);
+  const qc = useQueryClient();
 
   const rollup = useQuery({
     queryKey: ["rollup-status"],
@@ -97,6 +117,36 @@ export default function Logs() {
   const error = tab === "System" ? rollup.error : tab === "Received postbacks" ? conversions.error : tab === "Traffic log" ? clicks.error : null;
   const loading = tab === "System" ? rollup.isLoading : tab === "Received postbacks" ? conversions.isLoading : tab === "Traffic log" ? clicks.isLoading : false;
 
+  const scope = CLEAN_SCOPE[tab];
+  // 只有 D1 的 System 日志能真删；其余禁用并给出原因，不假装清理。
+  const canClean = scope === "system";
+  const cleanTitle = !scope
+    ? `${tab} has no log store to clean`
+    : canClean
+      ? "Delete System log entries older than the chosen date"
+      : `${tab} is stored in Analytics Engine and cannot be deleted; it expires by retention only`;
+
+  const clean = async () => {
+    if (!scope) return;
+    setCleaning(true);
+    setCleanResult(null);
+    try {
+      const before = new Date(`${cutoff}T00:00:00.000Z`).toISOString();
+      const res = await apiFetch<{ ok: true; deleted: number }>("/api/admin/logs/clean", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scope, before }),
+      });
+      setCleanResult(`Deleted ${res.deleted} row(s) older than ${before.slice(0, 10)}.`);
+      setCleanOpen(false);
+      await qc.invalidateQueries({ queryKey: ["rollup-status"] });
+    } catch (e) {
+      setCleanResult(`Clean failed: ${(e as Error).message}`);
+    } finally {
+      setCleaning(false);
+    }
+  };
+
   return (
     <section data-testid="maintenance-logs">
       <header className="mb-4 flex items-center gap-4">
@@ -134,13 +184,55 @@ export default function Logs() {
         </button>
         <button
           type="button"
-          className="tc-btn border-[#E24B71] bg-[#E24B71] text-white hover:brightness-95"
-          disabled
-          title="Log cleanup is not implemented (F7)"
+          className="tc-btn border-[#E24B71] bg-[#E24B71] text-white hover:brightness-95 disabled:opacity-50"
+          disabled={!canClean}
+          title={cleanTitle}
+          onClick={() => {
+            setCleanResult(null);
+            setCutoff(defaultCutoff());
+            setCleanOpen(true);
+          }}
         >
           Clean log
         </button>
       </div>
+
+      {cleanResult && (
+        <p role="status" className="mb-2 text-sm text-[#6D7174]" data-testid="clean-result">
+          {cleanResult}
+        </p>
+      )}
+
+      {cleanOpen && (
+        <Modal title="Clean log" width={500} onClose={() => setCleanOpen(false)}>
+          <p className="text-sm text-[#6D7174]">
+            Delete System log entries (hourly rollup runs) older than the chosen date. This cannot be undone.
+          </p>
+          <label className="mt-4 block text-xs text-[#6D7174]" htmlFor="clean-cutoff">
+            Delete entries before
+          </label>
+          <input
+            id="clean-cutoff"
+            type="date"
+            className="tc-input mt-1 w-full"
+            value={cutoff}
+            onChange={(e) => setCutoff(e.target.value)}
+          />
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" className="tc-btn" onClick={() => setCleanOpen(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="tc-btn border-[#E24B71] bg-[#E24B71] text-white hover:brightness-95 disabled:opacity-50"
+              disabled={cleaning || !cutoff}
+              onClick={() => void clean()}
+            >
+              {cleaning ? "Cleaning…" : "Delete"}
+            </button>
+          </div>
+        </Modal>
+      )}
 
       {error && (
         <p role="alert" className="mb-2 text-sm text-red-700">
@@ -178,7 +270,7 @@ export default function Logs() {
             {!loading &&
               filtered.map((r, i) => (
                 <tr key={`${r.ts}-${i}`}>
-                  <td className="align-top">{r.ts}</td>
+                  <td className="align-top">{r.ts ? fmtDateTime(r.ts) : "—"}</td>
                   <td
                     className={`align-top ${
                       r.level === "ERROR" || r.level === "REJECTED" ? "text-[#E24B71]" : "text-[#6D7174]"

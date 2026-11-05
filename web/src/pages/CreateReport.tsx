@@ -9,6 +9,13 @@ import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
 import {
+  compileMetrics,
+  fetchCustomMetrics,
+  formatMetricValue,
+  metricValue,
+  type CompiledMetric,
+} from "../lib/custom-metrics";
+import {
   DIMS,
   DIM_LABEL,
   RANGES,
@@ -24,19 +31,45 @@ import {
 } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
 
-const METRICS = [
-  { key: "clicks", label: "Clicks", render: (r: GroupedRow) => fmtInt(r.clicks) },
-  { key: "uniques", label: "UC (campaign)", render: (r: GroupedRow) => fmtInt(r.uniques) },
-  { key: "conversions", label: "Conv.", render: (r: GroupedRow) => fmtInt(r.conversions) },
-  { key: "cost", label: "Cost", render: (r: GroupedRow) => fmtMoney(r.cost) },
-  { key: "revenue", label: "Revenue (confirmed)", render: (r: GroupedRow) => fmtMoney(r.revenue) },
-  { key: "profit", label: "Profit/Loss (confirmed)", render: (r: GroupedRow) => fmtMoney(r.profit) },
-  { key: "roi", label: "ROI (confirmed)", render: (r: GroupedRow) => fmtPct(r.roi) },
-  { key: "cr", label: "CR", render: (r: GroupedRow) => fmtPct(r.cr) },
-  { key: "epc", label: "EPC (all)", render: (r: GroupedRow) => fmtMoney(r.epc) },
-] as const;
+interface MetricColumn {
+  key: string;
+  label: string;
+  render: (r: GroupedRow) => string;
+}
 
-type MetricKey = (typeof METRICS)[number]["key"];
+const BASE_METRICS: MetricColumn[] = [
+  { key: "clicks", label: "Clicks", render: (r) => fmtInt(r.clicks) },
+  { key: "uniques", label: "UC (campaign)", render: (r) => fmtInt(r.uniques) },
+  { key: "conversions", label: "Conv.", render: (r) => fmtInt(r.conversions) },
+  { key: "cost", label: "Cost", render: (r) => fmtMoney(r.cost) },
+  { key: "revenue", label: "Revenue (confirmed)", render: (r) => fmtMoney(r.revenue) },
+  { key: "profit", label: "Profit/Loss (confirmed)", render: (r) => fmtMoney(r.profit) },
+  { key: "roi", label: "ROI (confirmed)", render: (r) => fmtPct(r.roi) },
+  { key: "cr", label: "CR", render: (r) => fmtPct(r.cr) },
+  { key: "epc", label: "EPC (all)", render: (r) => fmtMoney(r.epc) },
+];
+
+/**
+ * #14：自定义指标列。公式在浏览器求值（服务端已在 PUT 时做白名单校验），
+ * 因为报表 KV 缓存键不含设置版本：若由服务端算，改公式后旧缓存会继续下发旧列。
+ * 基础指标在行里都齐全，客户端算不引入额外请求。
+ */
+function customColumn(metric: CompiledMetric): MetricColumn {
+  return {
+    key: `custom:${metric.id}`,
+    // 非法公式在列选择器里就带警示后缀，表格里该列显示 "—"。
+    label: metric.error ? `${metric.name} (invalid formula)` : metric.name,
+    render: (r) => {
+      const value = metricValue(metric, r);
+      // 非法公式或求值失败：保留列但显示占位符，不让整张报表失败。
+      if (value === null) return "—";
+      // money 走 fmtMoney 以带上与内置列一致的币种符号；其余走共享格式化（小数点/百分比）。
+      return metric.format === "money"
+        ? fmtMoney(value, metric.decimals)
+        : formatMetricValue(value, metric.format, metric.decimals);
+    },
+  };
+}
 
 const CHIPS: Array<{ dim?: Dim; label: string; disabled?: boolean }> = [
   { dim: "sourceId", label: "Source" },
@@ -50,7 +83,7 @@ const CHIPS: Array<{ dim?: Dim; label: string; disabled?: boolean }> = [
 ];
 
 /** 参考 Create report 默认可见度量：Clicks / UC / Conv. / ROI（其余由列设置打开）。 */
-const DEFAULT_VISIBLE: MetricKey[] = ["clicks", "uniques", "conversions", "roi"];
+const DEFAULT_VISIBLE = ["clicks", "uniques", "conversions", "roi"];
 
 interface Applied {
   dims: Dim[];
@@ -94,7 +127,18 @@ export default function CreateReport() {
   );
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
-  const [visible, setVisible] = useState<MetricKey[]>(DEFAULT_VISIBLE);
+  const [visible, setVisible] = useState<string[]>(DEFAULT_VISIBLE);
+
+  // #14：自定义指标来自公开运行时投影；失败静默空列表（报表本身照常可用）。
+  const customMetrics = useQuery({
+    queryKey: ["custom-metrics"],
+    queryFn: ({ signal }) => fetchCustomMetrics(signal),
+    staleTime: 60_000,
+  });
+  const metrics = useMemo(
+    () => [...BASE_METRICS, ...compileMetrics(customMetrics.data ?? []).map(customColumn)],
+    [customMetrics.data]
+  );
 
   const dims = useMemo(() => groups.filter((g): g is Dim => Boolean(g)), [groups]);
 
@@ -110,7 +154,7 @@ export default function CreateReport() {
 
   const rows = query.data ?? [];
   const pageRows = rows.slice(page * pageSize, (page + 1) * pageSize);
-  const shown = METRICS.filter((m) => visible.includes(m.key));
+  const shown = metrics.filter((m) => visible.includes(m.key));
 
   const create = () => {
     if (dims.length === 0) return;
@@ -286,7 +330,7 @@ export default function CreateReport() {
 
       <div className="mt-[12px] flex items-center gap-1">
         <ColumnPicker
-          columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
+          columns={metrics.map((m) => ({ key: m.key, label: m.label }))}
           visible={visible}
           onToggle={(key) =>
             setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))

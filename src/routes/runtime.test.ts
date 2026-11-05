@@ -68,3 +68,84 @@ describe("GET /api/runtime/currency", () => {
     expect(await res.json()).toEqual({ ok: true, currency: "EUR" });
   });
 });
+
+describe("GET /api/runtime/custom-metrics", () => {
+  it("无快照 → 空列表，且可公开缓存", async () => {
+    const res = await app.request("/api/runtime/custom-metrics", {}, envWith(null));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, items: [] });
+    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+  });
+
+  it("KV 快照 → 返回指标定义（只投影报表需要的字段）", async () => {
+    const cached = JSON.stringify({
+      version: 1,
+      customMetrics: [
+        { id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3 },
+        { id: "m2", name: "Profit%", formula: "profit / revenue", format: "percent", decimals: 1 },
+      ],
+    });
+    const res = await app.request("/api/runtime/custom-metrics", {}, envWith(cached));
+    expect(await res.json()).toEqual({
+      ok: true,
+      items: [
+        { id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3 },
+        { id: "m2", name: "Profit%", formula: "profit / revenue", format: "percent", decimals: 1 },
+      ],
+    });
+  });
+
+  it("KV 里的历史脏公式不会下发：整段回落到默认空列表（服务端也不执行公式）", async () => {
+    // 绕过 PUT 校验直接写进 KV 的脏数据。读取时过同一份 schema，非法公式整段丢弃，
+    // 报表页只会看到空列表，不会拿到一条 "clicks; DROP TABLE offers" 的列。
+    const cached = JSON.stringify({
+      version: 1,
+      customMetrics: [{ id: "m3", name: "Legacy", formula: "clicks; DROP TABLE offers", format: "number", decimals: 0 }],
+    });
+    const res = await app.request("/api/runtime/custom-metrics", {}, envWith(cached));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, items: [] });
+  });
+
+  it("坏 JSON → 空列表（不 5xx）", async () => {
+    const res = await app.request("/api/runtime/custom-metrics", {}, envWith("{bad"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, items: [] });
+  });
+
+  it("保存自定义指标后公开投影立即更新（写穿链路）", async () => {
+    const DB = await createTestD1();
+    const kv = new Map<string, string>();
+    const env = {
+      ENVIRONMENT: "test",
+      DB,
+      ADMIN_JWT_SECRET: SECRET,
+      POSTBACK_KEY: "test-postback-key",
+      DOMAIN_CONFIG_CACHE: {
+        get: async (key: string) => kv.get(key) ?? null,
+        put: async (key: string, value: string) => {
+          kv.set(key, value);
+        },
+      },
+    } as any;
+    const { token } = await signJwt("admin", SECRET);
+
+    const put = await app.request(
+      "/api/admin/settings/custom_metrics",
+      {
+        method: "PUT",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          items: [{ id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 2 }],
+        }),
+      },
+      env
+    );
+    expect(put.status).toBe(200);
+
+    const body = (await (await app.request("/api/runtime/custom-metrics", {}, env)).json()) as any;
+    expect(body.items).toEqual([
+      { id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 2 },
+    ]);
+  });
+});

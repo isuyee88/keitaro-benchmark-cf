@@ -117,6 +117,27 @@ describe("PUT /api/admin/settings/:key", () => {
     expect(body.settings.conversion_types.items[0].sendPostback).toBe(true);
   });
 
+  it("#14 自定义指标公式走白名单：非法公式 → 400 带 issues，合法公式可保存", async () => {
+    const bad = await call("PUT", "/api/admin/settings/custom_metrics", {
+      items: [{ id: "m-bad", name: "Bad", formula: "clicks; DROP TABLE offers", format: "number", decimals: 2 }],
+    });
+    expect(bad.status).toBe(400);
+    const body = (await bad.json()) as any;
+    expect(body.error).toBe("validation failed");
+    expect(body.issues[0].path).toBe("items.0.formula");
+    expect(body.issues[0].message).toContain("不支持的字符");
+    // 拒绝即不落库：GET 仍是默认空列表
+    expect(((await (await call("GET", "/api/admin/settings")).json()) as any).settings.custom_metrics.items).toEqual([]);
+
+    const good = await call("PUT", "/api/admin/settings/custom_metrics", {
+      items: [{ id: "m-ok", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3 }],
+    });
+    expect(good.status).toBe(200);
+    expect(((await (await call("GET", "/api/admin/settings")).json()) as any).settings.custom_metrics.items[0].formula).toBe(
+      "revenue / clicks"
+    );
+  });
+
   it("模板库默认为空并可保存来源/联盟模板", async () => {
     const initial = (await (await call("GET", "/api/admin/settings")).json()) as any;
     expect(initial.settings.templates).toEqual({ sources: [], networks: [] });
@@ -174,5 +195,49 @@ describe("PUT /api/admin/settings/:key", () => {
 
   it("无 token → 401（全局守卫）", async () => {
     expect((await app.request("/api/admin/settings", {}, env())).status).toBe(401);
+  });
+});
+
+describe("#14 设置变更审计", () => {
+  it("PUT 记一条：操作者取 JWT sub，before 为 null（首存）和上一版值", async () => {
+    expect((await call("PUT", "/api/admin/settings/main", { currency: "EUR" })).status).toBe(200);
+    expect((await call("PUT", "/api/admin/settings/main", { currency: "GBP" })).status).toBe(200);
+
+    const res = await call("GET", "/api/admin/settings/audit");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const rows = ((await res.json()) as any).rows;
+    expect(rows).toHaveLength(2);
+    // 新→旧
+    expect(rows[0].key).toBe("main");
+    expect(rows[0].actor).toBe("admin");
+    expect(rows[0].before.currency).toBe("EUR");
+    expect(rows[0].after.currency).toBe("GBP");
+    expect(rows[1].before).toBeNull();
+    expect(rows[1].after.currency).toBe("EUR");
+    expect(typeof rows[0].changedAt).toBe("string");
+  });
+
+  it("校验失败不记审计；limit 参数限幅", async () => {
+    expect((await call("PUT", "/api/admin/settings/main", { currency: "usd" })).status).toBe(400);
+    expect(((await (await call("GET", "/api/admin/settings/audit")).json()) as any).rows).toEqual([]);
+
+    await call("PUT", "/api/admin/settings/privacy", { allowCollectingData: false });
+    const limited = ((await (await call("GET", "/api/admin/settings/audit?limit=abc")).json()) as any).rows;
+    expect(limited).toHaveLength(1);
+    expect(limited[0].key).toBe("privacy");
+    // limit 上限 200：超大值不报错，只取实际行
+    expect(((await (await call("GET", "/api/admin/settings/audit?limit=99999")).json()) as any).rows).toHaveLength(1);
+  });
+
+  it("保留期外的审计行在下次写入时被清理（auditLogRetentionDays=7）", async () => {
+    await DB.prepare(
+      "INSERT INTO settings_audit (settings_key, actor, before_json, after_json, changed_at) VALUES ('main','admin',NULL,'{}','2020-01-01T00:00:00.000Z')"
+    ).run();
+    await call("PUT", "/api/admin/settings/privacy", { allowCollectingData: false });
+
+    const rows = ((await (await call("GET", "/api/admin/settings/audit")).json()) as any).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].key).toBe("privacy");
   });
 });

@@ -49,6 +49,10 @@ const SUMMARY = {
 
 async function mockReport(page: Page) {
   await mockEntityApi(page);
+  // 自定义指标投影默认空列表（个别用例自行覆盖）；不打真实 Worker，保证确定性。
+  await page.route("**/api/runtime/custom-metrics**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, items: [] }) })
+  );
   await page.route("**/api/stats/summary**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) })
   );
@@ -232,6 +236,47 @@ test("Create report: filter chips travel to the grouped API", async ({ page }) =
   await expect(page.getByText("Filters: Source=src-a")).toBeVisible();
   const last = requests[requests.length - 1];
   expect(last.searchParams.get("filter_sourceId")).toBe("src-a");
+
+  expect(errors).toEqual([]);
+});
+
+test("Create report: custom metric columns are evaluated per row (#14)", async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockReport(page);
+  await page.route("**/api/runtime/currency**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, currency: "USD" }) })
+  );
+  await page.route("**/api/runtime/custom-metrics**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        items: [
+          { id: "m-epc", name: "Rev per click", formula: "revenue / clicks", format: "money", decimals: 3 },
+          { id: "m-share", name: "Profit share", formula: "profit / revenue", format: "percent", decimals: 1 },
+          { id: "m-bad", name: "Broken", formula: "clicks; DROP TABLE offers", format: "number", decimals: 2 },
+        ],
+      }),
+    })
+  );
+
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+
+  await page.getByTestId("column-picker").click();
+  for (const name of ["Rev per click", "Profit share", "Broken (invalid formula)"]) {
+    await page.getByRole("checkbox", { name, exact: true }).check();
+  }
+
+  const table = page.getByTestId("report-table");
+  // money：沿用内置列的币种符号与小数位（8 / 50 = 0.160）。
+  await expect(table.getByRole("cell", { name: "$0.160", exact: true })).toHaveCount(1);
+  // percent：按 metric.decimals 输出百分比（7.8 / 8 = 97.5%）。
+  await expect(table.getByRole("cell", { name: "97.5%", exact: true })).toHaveCount(1);
+  // 非法公式列保留但整列显示占位符，不让报表失败。
+  await expect(table.getByRole("cell", { name: "—", exact: true })).toHaveCount(2);
 
   expect(errors).toEqual([]);
 });

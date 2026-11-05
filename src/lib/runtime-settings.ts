@@ -7,6 +7,7 @@ import { CACHE_TTL } from "./cache";
 import {
   botSettingsSchema,
   conversionTypesSchema,
+  customMetricsSchema,
   defaultSettings,
   mainSettingsSchema,
   mergeStoredSettings,
@@ -24,6 +25,15 @@ export interface PrivacySettings {
   allowCollectingData: boolean;
 }
 
+/** #14：报表页可消费的自定义指标定义（公式由客户端 shared/custom-metrics.ts 求值）。 */
+export interface RuntimeCustomMetric {
+  id: string;
+  name: string;
+  formula: string;
+  format: "number" | "money" | "percent";
+  decimals: number;
+}
+
 export interface RuntimeSettings {
   version: 1;
   main: MainSettings;
@@ -31,6 +41,7 @@ export interface RuntimeSettings {
   system: SystemSettings;
   privacy: PrivacySettings;
   conversionTypes: ConversionType[];
+  customMetrics: RuntimeCustomMetric[];
 }
 
 /** 与 ENVIRONMENT 绑定：同一 KV 命名空间可同时服务 staging/prod。 */
@@ -46,6 +57,7 @@ export function defaultRuntimeSettings(): RuntimeSettings {
     system: defaultSettings("system") as SystemSettings,
     privacy: defaultSettings("privacy") as PrivacySettings,
     conversionTypes: (defaultSettings("conversion_types") as ConversionTypes).items,
+    customMetrics: (defaultSettings("custom_metrics") as { items: RuntimeCustomMetric[] }).items,
   };
 }
 
@@ -67,6 +79,9 @@ export function buildRuntimeSettings(rows: Array<{ key: string; value: string }>
     conversionTypes: parseSection(conversionTypesSchema, merged.conversion_types, {
       items: fallback.conversionTypes,
     }).items,
+    customMetrics: parseSection(customMetricsSchema, merged.custom_metrics, {
+      items: fallback.customMetrics,
+    }).items,
   };
 }
 
@@ -85,6 +100,9 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
       privacy: parseSection(privacySettingsSchema, parsed.privacy, fallback.privacy),
       conversionTypes: parseSection(conversionTypesSchema, parsed.conversionTypes, {
         items: fallback.conversionTypes,
+      }).items,
+      customMetrics: parseSection(customMetricsSchema, { items: parsed.customMetrics }, {
+        items: fallback.customMetrics,
       }).items,
     };
   } catch (e) {

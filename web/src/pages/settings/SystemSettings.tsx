@@ -131,7 +131,8 @@ export default function SystemSettings({
       </CheckCard>
 
       <p className="text-xs text-[#9E9E9E]">
-        Persisted only in this milestone: these values are not yet consumed by the stats/retention jobs (F7).
+        Audit log retention is enforced on every settings save (rows older than the limit are purged). The remaining
+        retention/report display values are persisted only and not yet consumed by the stats/retention jobs (F7).
       </p>
     </SettingsShell>
   );

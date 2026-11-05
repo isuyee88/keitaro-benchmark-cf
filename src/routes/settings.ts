@@ -1,6 +1,7 @@
 // routes/settings.ts —— M6.4 设置读写（/api/admin/settings）。
 // GET  /            → 全部设置（代码默认值 + D1 覆盖）
-// PUT  /:key        → 保存一页设置（key ∈ SETTINGS_SCHEMAS 白名单）
+// PUT  /:key        → 保存一页设置（key ∈ SETTINGS_SCHEMAS 白名单），成功写审计
+// GET  /audit       → #14 设置变更审计（操作者 + 前后值，新→旧）
 // 鉴权：/api/admin/* 全局 requireAdmin（src/app.ts），本路由不重复。
 import { Hono } from "hono";
 
@@ -13,6 +14,9 @@ import {
   type SettingsKey,
 } from "../lib/settings";
 import { buildRuntimeSettings, putRuntimeSettings, refreshRuntimeSettings } from "../lib/runtime-settings";
+import { listSettingsAudit, writeSettingsAudit } from "../lib/settings-audit";
+import { bearerToken } from "../lib/auth";
+import { verifyJwt } from "../lib/jwt";
 
 export const settings = new Hono<{ Bindings: Env }>();
 
@@ -37,6 +41,17 @@ settings.get("/", async (c) => {
     });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "settings query failed" }, 502);
+  }
+});
+
+settings.get("/audit", async (c) => {
+  // 审计含操作者与设置全文；与 GET / 同策略禁止缓存。
+  c.header("Cache-Control", "no-store");
+  try {
+    const rows = await listSettingsAudit(c.env, c.req.query("limit"));
+    return c.json({ ok: true, rows });
+  } catch (e: any) {
+    return c.json({ ok: false, status: 502, error: e?.message || "audit query failed" }, 502);
   }
 });
 
@@ -70,6 +85,11 @@ settings.put("/:key", async (c) => {
   }
 
   try {
+    // #14：审计的 before 取写入前的原始行（首存为 null，表示该页此前是代码默认值）。
+    const prev = await c.env.DB.prepare("SELECT value FROM app_settings WHERE key = ?")
+      .bind(key)
+      .first<{ value: string }>();
+
     await c.env.DB.prepare(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value,
@@ -79,6 +99,9 @@ settings.put("/:key", async (c) => {
       .run();
     // 写穿运行时快照：下次点击立即读到新值；缓存写失败不阻断保存（loadRuntimeSettings 会降级默认值）。
     await refreshRuntimeSettings(c.env);
+    // 操作者来自 requireAdmin 已验过的同一枚 JWT；解不出 sub 时记 "unknown"（不伪造身份）。
+    const claims = await verifyJwt(bearerToken(c.req.header("authorization")) ?? "", c.env.ADMIN_JWT_SECRET);
+    await writeSettingsAudit(c.env, key as SettingsKey, claims?.sub || "unknown", prev?.value ?? null, value);
     return c.json({ ok: true, key, value });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "settings write failed" }, 502);

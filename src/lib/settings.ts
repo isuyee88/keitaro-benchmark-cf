@@ -4,6 +4,8 @@
 // 尚未接线的项见 docs/parity/cards/m6.4-settings-users.md §12 与 issue #30。
 import { z } from "zod";
 
+import { CUSTOM_METRIC_MAX_LENGTH, formulaError } from "../../shared/custom-metrics";
+
 const bool = z.boolean();
 const nonNegInt = (max: number) => z.number().int().min(0).max(max);
 
@@ -99,7 +101,16 @@ export const postbackSettingsSchema = z.object({
 const customMetricSchema = z.object({
   id: z.string().trim().min(1).max(64),
   name: z.string().trim().min(1).max(100),
-  formula: z.string().trim().min(1).max(500),
+  // #14：公式白名单——只允许基础指标名、数字、+ - * / 与括号（shared/custom-metrics.ts 解析）。
+  formula: z
+    .string()
+    .trim()
+    .min(1)
+    .max(CUSTOM_METRIC_MAX_LENGTH)
+    .superRefine((v, ctx) => {
+      const err = formulaError(v);
+      if (err) ctx.addIssue({ code: "custom", message: err });
+    }),
   format: z.enum(["number", "money", "percent"]).default("number"),
   decimals: z.number().int().min(0).max(6).default(2),
 });

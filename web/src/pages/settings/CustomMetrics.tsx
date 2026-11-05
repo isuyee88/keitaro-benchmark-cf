@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import Modal from "../../components/Modal";
 import { newId, type CustomMetric } from "../../lib/settings";
+import { CUSTOM_METRIC_FIELDS, CUSTOM_METRIC_MAX_LENGTH, formulaError } from "../../../../shared/custom-metrics";
 import { SettingsShell } from "./SettingsShell";
 
 const EMPTY: CustomMetric = { id: "", name: "", formula: "", format: "number", decimals: 2 };
@@ -24,6 +25,10 @@ export default function CustomMetrics({
 
   useEffect(() => setItems(initial), [initial]);
 
+  // #14：与服务端 PUT 校验同源（shared/custom-metrics.ts），本地先拦，避免白跑一次 400。
+  const draftError = draft.formula.trim() ? formulaError(draft.formula) : null;
+  const canSave = Boolean(draft.name.trim()) && Boolean(draft.formula.trim()) && !draftError;
+
   const openNew = () => {
     setDraft({ ...EMPTY, id: newId("metric") });
     setEditing({ ...EMPTY });
@@ -33,7 +38,7 @@ export default function CustomMetrics({
     setEditing(item);
   };
   const commit = () => {
-    if (!draft.name.trim() || !draft.formula.trim()) return;
+    if (!canSave) return;
     const next = items.some((i) => i.id === draft.id)
       ? items.map((i) => (i.id === draft.id ? draft : i))
       : [...items, draft];
@@ -115,8 +120,19 @@ export default function CustomMetrics({
                 aria-label="Formula"
                 placeholder="revenue / clicks"
                 value={draft.formula}
+                maxLength={CUSTOM_METRIC_MAX_LENGTH}
+                aria-invalid={Boolean(draftError)}
                 onChange={(e) => setDraft({ ...draft, formula: e.target.value })}
               />
+              {draftError ? (
+                <span className="mt-1 block text-xs text-red-600" role="alert">
+                  {draftError}
+                </span>
+              ) : (
+                <span className="mt-1 block text-xs text-[#9E9E9E]">
+                  Fields: {CUSTOM_METRIC_FIELDS.join(", ")} · operators: + - * / ( )
+                </span>
+              )}
             </label>
             <div className="grid grid-cols-2 gap-4">
               <label className="block text-sm">
@@ -146,7 +162,7 @@ export default function CustomMetrics({
               </label>
             </div>
             <p className="text-xs text-[#9E9E9E]">
-              Stored as report metadata. Formula evaluation is not wired into the report engine yet (F7).
+              Columns using this formula appear in Report → column picker. Formulas are evaluated per report row.
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
@@ -156,7 +172,7 @@ export default function CustomMetrics({
                 type="button"
                 className="tc-btn tc-btn-primary"
                 onClick={commit}
-                disabled={saving || !draft.name.trim() || !draft.formula.trim()}
+                disabled={saving || !canSave}
               >
                 {saving ? "Saving…" : "Save"}
               </button>
