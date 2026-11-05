@@ -18,7 +18,7 @@ import Pagination from "./Pagination";
 import ToneValue from "./ToneValue";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
-import { entityConfig, bulkAssignGroup, listEntities, listEntitiesPage, type EntityName, type EntityRow } from "../lib/entities";
+import { createEntity, entityConfig, bulkAssignGroup, listEntities, listEntitiesPage, type EntityName, type EntityRow } from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
 import {
   fetchDimensionReport,
@@ -268,6 +268,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
     failed: Array<{ id: string; reason: string }>;
     error?: string;
   } | null>(null);
+  // #62：行级 Duplicate——忙碌行 id + 错误提示（409 唯一列冲突）。
+  const [dupBusyId, setDupBusyId] = useState<string | null>(null);
+  const [dupError, setDupError] = useState<string | null>(null);
   // #26：列显隐/顺序/宽度共用持久化（挂载时读一次，变更即写回）。
   const allKeys = useMemo(() => ui.columns.map((c) => c.key), [ui]);
   const initialPrefs = useRef<ColumnPrefs | null>(null);
@@ -638,6 +641,33 @@ export default function ObjectList({ name }: { name: EntityName }) {
     return dim ? `/reports/create?dim=${dim}&value=${encodeURIComponent(row.id)}` : null;
   };
 
+  /** #62：归档行不可复制（status 或 state === "archived"；campaigns/flows 用 state，其余用 status）。 */
+  const isArchived = (row: EntityRow): boolean =>
+    row.status === "archived" || row.state === "archived";
+
+  /** #62：行级 Duplicate——POST 同 payload + name 后缀 " (copy)"；409 唯一列冲突提示；成功后刷新。 */
+  const duplicateRow = async (row: EntityRow) => {
+    setDupBusyId(String(row.id));
+    setDupError(null);
+    // name 列 key 各对象不同（domains=hostname），取 ui.columns 的 name 列。
+    const nameKey = ui.columns.find((c) => c.kind === "name")?.key ?? "name";
+    try {
+      // id/审计列由服务端生成，剔除后 POST（payload = 同行字段 + name 后缀）。
+      const payload: Record<string, unknown> = { ...row };
+      delete payload.id;
+      delete payload.created_at;
+      delete payload.updated_at;
+      if (typeof payload[nameKey] === "string") payload[nameKey] = `${payload[nameKey]} (copy)`;
+      await createEntity(name, payload);
+      refresh();
+    } catch (e) {
+      // 唯一列冲突（offers.url / domains.hostname / groups.name）→ 409；前端只提示不重试。
+      setDupError((e as Error).message || "duplicate failed");
+    } finally {
+      setDupBusyId(null);
+    }
+  };
+
   const toggleSelected = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
@@ -925,6 +955,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
           Metrics failed: {(statsQ.error as Error).message}
         </p>
       )}
+      {/* #62：行级 Duplicate 失败（含 409 唯一列冲突）提示。 */}
+      {dupError && (
+        <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]" data-testid="duplicate-error">
+          Duplicate failed: {dupError}
+        </p>
+      )}
 
       {name === "networks" && (
         <p className="mt-2 text-xs text-[var(--tc-muted)]" data-testid="network-metrics-note">
@@ -1087,6 +1123,29 @@ export default function ObjectList({ name }: { name: EntityName }) {
                       >
                         <Icon name="download" width={15} height={15} className="text-[var(--tc-muted)]" />
                       </button>
+                      {/* #62：行级 Duplicate——归档行禁复制（禁用态+原因），同名唯一列冲突提示 409。 */}
+                      {isArchived(row) ? (
+                        <button
+                          type="button"
+                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--tc-text-faint)]"
+                          aria-label={`复制 ${row.id}`}
+                          title="Archived rows cannot be duplicated"
+                          disabled
+                        >
+                          <Icon name="copy" width={15} height={15} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--tc-active)]"
+                          aria-label={`复制 ${row.id}`}
+                          data-testid={`row-duplicate-${row.id}`}
+                          disabled={dupBusyId === String(row.id)}
+                          onClick={() => void duplicateRow(row)}
+                        >
+                          <Icon name="copy" width={15} height={15} className="text-[var(--tc-muted)]" />
+                        </button>
+                      )}
                     </span>
                   </td>
                 </tr>

@@ -6,7 +6,7 @@ import { newId, type CustomMetric } from "../../lib/settings";
 import { CUSTOM_METRIC_FIELDS, CUSTOM_METRIC_MAX_LENGTH, formulaError } from "../../../../shared/custom-metrics";
 import { SettingsShell } from "./SettingsShell";
 
-const EMPTY: CustomMetric = { id: "", name: "", formula: "", format: "number", decimals: 2 };
+const EMPTY: CustomMetric = { id: "", name: "", formula: "", format: "number", decimals: 2, highlighting: [] };
 
 export default function CustomMetrics({
   initial,
@@ -34,7 +34,7 @@ export default function CustomMetrics({
     setEditing({ ...EMPTY });
   };
   const openEdit = (item: CustomMetric) => {
-    setDraft({ ...item });
+    setDraft({ ...item, highlighting: item.highlighting.map((r) => ({ ...r })) });
     setEditing(item);
   };
   const commit = () => {
@@ -68,13 +68,14 @@ export default function CustomMetrics({
               <th>Formula</th>
               <th className="w-[120px]">Format</th>
               <th className="w-[100px]">Decimals</th>
+              <th className="w-[130px]">Highlighting</th>
               <th className="w-[60px]" aria-label="actions" />
             </tr>
           </thead>
           <tbody>
             {items.length === 0 && (
               <tr>
-                <td colSpan={6} className="text-center text-[var(--tc-text-muted)]">
+                <td colSpan={7} className="text-center text-[var(--tc-text-muted)]">
                   No data
                 </td>
               </tr>
@@ -90,6 +91,14 @@ export default function CustomMetrics({
                 <td>{item.formula}</td>
                 <td>{item.format}</td>
                 <td>{item.decimals}</td>
+                {/* #48：规则摘要（neg=红/pos=绿）；空 = 无高亮。 */}
+                <td className="text-xs text-[var(--tc-muted)]">
+                  {item.highlighting.length === 0
+                    ? "—"
+                    : item.highlighting
+                        .map((r) => `${r.tone === "neg" ? "red" : "green"} ${r.op} ${r.threshold}`)
+                        .join("; ")}
+                </td>
                 <td>
                   <button type="button" className="tc-link" onClick={() => remove(item)} aria-label={`删除 ${item.name}`}>
                     Delete
@@ -161,6 +170,84 @@ export default function CustomMetrics({
                 />
               </label>
             </div>
+            {/* #48 Highlighting：≤2 条规则（操作符+阈值+色调），叠加 ▲▼ 符号不以色为唯一通道。 */}
+            <fieldset className="space-y-2">
+              <legend className="block text-sm">Highlighting</legend>
+              {draft.highlighting.map((rule, i) => (
+                <div key={i} className="flex items-center gap-2" data-testid={`highlight-rule-${i}`}>
+                  <select
+                    className="tc-select w-[70px]"
+                    aria-label={`Rule ${i + 1} operator`}
+                    value={rule.op}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        highlighting: draft.highlighting.map((r, idx) =>
+                          idx === i ? { ...r, op: e.target.value as typeof r.op } : r
+                        ),
+                      })
+                    }
+                  >
+                    <option value="<">&lt;</option>
+                    <option value="<=">&lt;=</option>
+                    <option value=">">&gt;</option>
+                    <option value=">=">&gt;=</option>
+                  </select>
+                  <input
+                    type="number"
+                    className="tc-input w-[110px]"
+                    aria-label={`Rule ${i + 1} threshold`}
+                    value={rule.threshold}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        highlighting: draft.highlighting.map((r, idx) =>
+                          idx === i ? { ...r, threshold: Number(e.target.value) } : r
+                        ),
+                      })
+                    }
+                  />
+                  <select
+                    className="tc-select w-[90px]"
+                    aria-label={`Rule ${i + 1} tone`}
+                    value={rule.tone}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        highlighting: draft.highlighting.map((r, idx) =>
+                          idx === i ? { ...r, tone: e.target.value as typeof r.tone } : r
+                        ),
+                      })
+                    }
+                  >
+                    <option value="neg">Red</option>
+                    <option value="pos">Green</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="tc-link"
+                    aria-label={`Remove rule ${i + 1}`}
+                    onClick={() =>
+                      setDraft({ ...draft, highlighting: draft.highlighting.filter((_, idx) => idx !== i) })
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              {draft.highlighting.length < 2 && (
+                <button
+                  type="button"
+                  className="tc-btn"
+                  data-testid="highlight-rule-add"
+                  onClick={() =>
+                    setDraft({ ...draft, highlighting: [...draft.highlighting, { op: "<", threshold: 0, tone: "neg" }] })
+                  }
+                >
+                  Add rule
+                </button>
+              )}
+            </fieldset>
             <p className="text-xs text-[var(--tc-text-muted)]">
               Columns using this formula appear in Report → column picker. Formulas are evaluated per report row.
             </p>

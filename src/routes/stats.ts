@@ -7,7 +7,8 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { CACHE_TTL, publicCache } from "../lib/cache";
 import { isValidSince, sinceFromQuery } from "../lib/time";
-import { SUMMARY_CONVERSIONS_SQL, queryReport, summaryClicksQuery } from "../lib/report";
+import { SUMMARY_CONVERSIONS_SQL, conversionsSummarySql, queryReport, summaryClicksQuery } from "../lib/report";
+import { loadRuntimeSettings } from "../lib/runtime-settings";
 
 export const stats = new Hono<{ Bindings: Env }>();
 
@@ -46,9 +47,15 @@ stats.get("/summary", async (c) => {
   }
 
   try {
+    // #49 口径开关：conversion types 的 includeInConversions / includeInRevenue 接入汇总。
+    // 设置读失败回落默认（全 true）→ SQL 与旧 approved 口径等价，不阻汇总。
+    // DOMAIN_CONFIG_CACHE 缺失（纯单测环境）时用旧 SQL，indexes.test 的覆盖索引断言不受影响。
+    const SUMMARY_SQL = c.env.DOMAIN_CONFIG_CACHE
+      ? conversionsSummarySql((await loadRuntimeSettings(c.env)).conversionTypes)
+      : SUMMARY_CONVERSIONS_SQL;
     const [clickRows, conv] = await Promise.all([
       queryReport<ClickRow>(c.env.ANALYTICS_SQL, summaryClicksQuery(since)),
-      c.env.DB.prepare(SUMMARY_CONVERSIONS_SQL).bind(since).first<ConversionRow>(),
+      c.env.DB.prepare(SUMMARY_SQL).bind(since).first<ConversionRow>(),
     ]);
     const click = clickRows[0];
     const clicks = Number(click?.clicks) || 0;

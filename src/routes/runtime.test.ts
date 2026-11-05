@@ -89,8 +89,8 @@ describe("GET /api/runtime/custom-metrics", () => {
     expect(await res.json()).toEqual({
       ok: true,
       items: [
-        { id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3 },
-        { id: "m2", name: "Profit%", formula: "profit / revenue", format: "percent", decimals: 1 },
+        { id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3, highlighting: [] },
+        { id: "m2", name: "Profit%", formula: "profit / revenue", format: "percent", decimals: 1, highlighting: [] },
       ],
     });
   });
@@ -144,8 +144,9 @@ describe("GET /api/runtime/custom-metrics", () => {
     expect(put.status).toBe(200);
 
     const body = (await (await app.request("/api/runtime/custom-metrics", {}, env)).json()) as any;
+    // #48：运行时投影含 highlighting 默认 []（schema default 补齐）。
     expect(body.items).toEqual([
-      { id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 2 },
+      { id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 2, highlighting: [] },
     ]);
   });
 });

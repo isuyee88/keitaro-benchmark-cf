@@ -132,6 +132,32 @@ SELECT
 FROM conversions
 WHERE created_at >= ?`;
 
+// #49 口径开关：includeInConversions / includeInRevenue 接入汇总。
+// conversion_type 按 runtime 设置的类型 id 归一（postback 已做），CASE 分支只由
+// 服务端设置数据拼接（id 在 PUT 时已过 zod max(64) 白名单，不拼自由字符串）。
+// 注意：新 CASE 引用 conversion_type 列，不走 idx_conversions_created_status_amounts
+// 覆盖索引（回表读 conversion_type）；汇总查询限定 since 范围，实测走范围扫描可接受。
+export function conversionsSummarySql(types: Array<{ id: string; includeInConversions: boolean; includeInRevenue: boolean }>): string {
+  const countTypes = types.filter((t) => t.includeInConversions).map((t) => `'${t.id.replace(/'/g, "''")}'`);
+  const revTypes = types.filter((t) => t.includeInRevenue).map((t) => `'${t.id.replace(/'/g, "''")}'`);
+  // 类型清单为空（用户全关）时回落到 approved 口径，避免全 0 报表突兀。
+  const convCase = countTypes.length
+    ? `conversion_type IN (${countTypes.join(", ")})`
+    : "status = 'approved'";
+  const revCase = revTypes.length
+    ? `conversion_type IN (${revTypes.join(", ")})`
+    : "status = 'approved'";
+  return `
+SELECT
+  COUNT(*)                                                        AS total,
+  SUM(CASE WHEN ${convCase} THEN 1 ELSE 0 END)                    AS conversions,
+  SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END)            AS rejected,
+  COALESCE(SUM(CASE WHEN ${revCase} THEN revenue ELSE 0 END), 0)  AS revenue,
+  COALESCE(SUM(CASE WHEN ${revCase} THEN payout  ELSE 0 END), 0)  AS payout
+FROM conversions
+WHERE created_at >= ?`;
+}
+
 // G7b 全局时间序列：按时间桶聚合 clicks/uniques/cost（不按维度拆分，避免高基数行被 LIMIT 截断）。
 // 时间函数只来自白名单映射；month/weekday 供 Trends 的 Months/Weekdays 视图。
 export function timeSeriesReportQuery(sinceISO: string, bucket: Bucket): ReportQuery {

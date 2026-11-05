@@ -1,0 +1,113 @@
+// report.test.ts —— #49 / #48 报表口径与条件格式纯函数矩阵。
+import { describe, it, expect } from "vitest";
+
+import { conversionsSummarySql } from "./report";
+import { isLegalTransition, type ConversionType } from "./settings";
+import { highlightTone, type HighlightRule } from "../../shared/custom-metrics";
+
+// —— #49 conversionsSummarySql 口径矩阵 ——
+
+describe("conversionsSummarySql (#49)", () => {
+  const types = (over: Array<Partial<ConversionType> & { id: string }>): ConversionType[] =>
+    over.map((t) => ({
+      name: t.id,
+      values: [],
+      includeInConversions: true,
+      includeInRevenue: true,
+      sendPostback: false,
+      nextStatuses: [],
+      ...t,
+    }));
+
+  it("includeInConversions=true 的类型进入 conversions 口径", () => {
+    const sql = conversionsSummarySql(types([{ id: "sale" }, { id: "lead", includeInConversions: false }]));
+    expect(sql).toContain("conversion_type IN ('sale')");
+    // lead 只出现在 revenue CASE（includeInRevenue=true），conversions CASE 不含。
+    expect(sql.match(/'lead'/g)?.length).toBe(2);
+  });
+
+  it("includeInRevenue 独立于 conversions 口径", () => {
+    const sql = conversionsSummarySql(types([
+      { id: "sale", includeInRevenue: false },
+      { id: "lead", includeInConversions: false, includeInRevenue: true },
+    ]));
+    // conversions CASE 只含 sale；revenue CASE 只含 lead。
+    expect(sql).toContain("conversion_type IN ('sale')");
+  });
+
+  it("类型清单全关 → 回落 status = 'approved' 口径（避免全 0 报表突兀）", () => {
+    const sql = conversionsSummarySql(types([
+      { id: "sale", includeInConversions: false, includeInRevenue: false },
+      { id: "lead", includeInConversions: false, includeInRevenue: false },
+    ]));
+    // conversions + revenue 两处回落（rejected 列本就是 status='rejected'，不计数）。
+    expect(sql.match(/conversion_type IN/g)).toBeNull();
+  });
+
+  it("单引号转义：类型 id 含 ' 时 SQL 注入被中和", () => {
+    const sql = conversionsSummarySql(types([{ id: "o'brien" }]));
+    expect(sql).toContain("'o''brien'");
+  });
+
+  it("输出列与统计桶齐全（total/conversions/rejected/revenue/payout）", () => {
+    const sql = conversionsSummarySql(types([{ id: "sale" }]));
+    for (const col of ["AS total", "AS conversions", "AS rejected", "AS revenue", "AS payout"]) {
+      expect(sql).toContain(col);
+    }
+    expect(sql).toContain("FROM conversions");
+    expect(sql).toContain("WHERE created_at >= ?");
+  });
+});
+
+// —— #49 isLegalTransition 流转矩阵 ——
+
+describe("isLegalTransition (#49)", () => {
+  const items: ConversionType[] = [
+    { id: "sale", name: "Sale", values: [], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["lead", "rejected"] },
+    { id: "trash", name: "Trash", values: [], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: [] },
+  ];
+
+  it("sale → rejected 合法；sale → sale 合法（同类型重复回传幂等豁免）", () => {
+    expect(isLegalTransition(items, "sale", "rejected")).toBe(true);
+    expect(isLegalTransition(items, "sale", "sale")).toBe(true);
+  });
+
+  it("sale → trash 非法（trash ∉ sale.nextStatuses）；trash → sale 非法（nextStatuses 空）", () => {
+    expect(isLegalTransition(items, "sale", "trash")).toBe(false);
+    expect(isLegalTransition(items, "trash", "sale")).toBe(false);
+  });
+
+  it("既有行类型未配置/为 null → 合法（存量数据兼容）", () => {
+    expect(isLegalTransition(items, "legacy-type", "sale")).toBe(true);
+    expect(isLegalTransition(items, null, "sale")).toBe(true);
+    expect(isLegalTransition(items, undefined, "sale")).toBe(true);
+  });
+});
+
+// —— #48 highlightTone 条件格式矩阵 ——
+
+describe("highlightTone (#48)", () => {
+  const rule = (over: Partial<HighlightRule>): HighlightRule => ({ op: "<", threshold: 0, tone: "neg", ...over });
+
+  it("op 四操作符边界：阈值命中点（<= 含等值，< 不含）", () => {
+    expect(highlightTone(rule({ op: "<", threshold: 0 }), -1)).toBe("neg");
+    expect(highlightTone(rule({ op: "<", threshold: 0 }), 0)).toBeNull();
+    expect(highlightTone(rule({ op: "<=", threshold: 0 }), 0)).toBe("neg");
+    expect(highlightTone(rule({ op: ">", threshold: 0.3 }), 0.3)).toBeNull();
+    expect(highlightTone(rule({ op: ">=", threshold: 0.3 }), 0.3)).toBe("neg");
+    expect(highlightTone(rule({ op: ">", threshold: 0.3 }), 0.31)).toBe("neg");
+  });
+
+  it("tone=green：命中返回 pos", () => {
+    expect(highlightTone(rule({ op: ">=", threshold: 0.3, tone: "pos" }), 0.5)).toBe("pos");
+    expect(highlightTone(rule({ op: ">=", threshold: 0.3, tone: "pos" }), 0.2)).toBeNull();
+  });
+
+  it("未命中/null/NaN/Infinity → null（中性渲染，保持 ▲▼ 双通道回落）", () => {
+    expect(highlightTone(rule({ op: ">", threshold: 0 }), -5)).toBeNull();
+    expect(highlightTone(undefined, 1)).toBeNull();
+    expect(highlightTone(rule({ op: ">", threshold: 0 }), null as unknown as number)).toBeNull();
+    expect(highlightTone(rule({ op: ">", threshold: 0 }), NaN)).toBeNull();
+    expect(highlightTone(rule({ op: ">", threshold: 0 }), Infinity as unknown as number)).toBeNull();
+  });
+});

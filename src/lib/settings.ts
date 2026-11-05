@@ -4,7 +4,7 @@
 // 尚未接线的项见 docs/parity/cards/m6.4-settings-users.md §12 与 issue #30。
 import { z } from "zod";
 
-import { CUSTOM_METRIC_MAX_LENGTH, formulaError } from "../../shared/custom-metrics";
+import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 
 const bool = z.boolean();
 const nonNegInt = (max: number) => z.number().int().min(0).max(max);
@@ -113,6 +113,17 @@ const customMetricSchema = z.object({
     }),
   format: z.enum(["number", "money", "percent"]).default("number"),
   decimals: z.number().int().min(0).max(6).default(2),
+  // #48 Highlighting：每指标最多 2 条规则（如 profit<0 红 / roi>=0.3 绿）。
+  highlighting: z
+    .array(
+      z.object({
+        op: z.enum(["<", "<=", ">", ">="]),
+        threshold: z.number(),
+        tone: z.enum(["neg", "pos"]),
+      })
+    )
+    .max(HIGHLIGHT_RULES_MAX)
+    .default([]),
 });
 
 export const customMetricsSchema = z.object({ items: z.array(customMetricSchema).max(50).default([]) });
@@ -124,6 +135,8 @@ const conversionTypeSchema = z.object({
   includeInConversions: bool.default(true),
   includeInRevenue: bool.default(true),
   sendPostback: bool.default(false),
+  // #49：Next statuses——有向合法流转（有向图边，自环由编辑器/校验拒绝）。
+  nextStatuses: z.array(z.string().trim().min(1).max(64)).max(20).default([]),
 });
 
 export type ConversionType = z.infer<typeof conversionTypeSchema>;
@@ -146,14 +159,31 @@ export const conversionTypesSchema = z.object({
     .array(conversionTypeSchema)
     .max(50)
     .default([
-      { id: "sale", name: "Sale", values: ["sale", "approved", "1", "done", "confirm"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
-      { id: "lead", name: "Lead", values: ["lead"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
-      { id: "rejected", name: "Rejected", values: ["rejected", "failure", "reject", "cancelled"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
-      { id: "trash", name: "Trash", values: ["trash"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
-      { id: "registration", name: "Registration", values: ["reg", "registration"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
-      { id: "deposit", name: "Deposit", values: ["dep", "deposit"], includeInConversions: true, includeInRevenue: true, sendPostback: false },
+      { id: "sale", name: "Sale", values: ["sale", "approved", "1", "done", "confirm"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["lead", "rejected"] },
+      { id: "lead", name: "Lead", values: ["lead"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["sale", "rejected"] },
+      { id: "rejected", name: "Rejected", values: ["rejected", "failure", "reject", "cancelled"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["sale"] },
+      { id: "trash", name: "Trash", values: ["trash"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: [] },
+      { id: "registration", name: "Registration", values: ["reg", "registration"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["lead", "sale"] },
+      { id: "deposit", name: "Deposit", values: ["dep", "deposit"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: [] },
     ]),
 });
+
+/**
+ * #49 状态机流转判定（纯函数，postback 写库前调用）：
+ * - 既有行类型不存在或未配置 → 视为合法（存量数据兼容，不因配置回填而拦截）
+ * - old = new → 合法（同类型重复回传由 conversion_id 唯一键幂等承载）
+ * - new ∈ old.nextStatuses → 合法；否则非法流转
+ */
+export function isLegalTransition(
+  items: ConversionType[],
+  oldType: string | null | undefined,
+  newType: string
+): boolean {
+  const old = oldType ? items.find((t) => t.id === oldType) : undefined;
+  if (!old) return true;
+  if (old.id === newType) return true;
+  return old.nextStatuses.includes(newType);
+}
 
 const geoProfileSchema = z.object({
   id: z.string().trim().min(1).max(64),

@@ -32,6 +32,8 @@ export interface RuntimeCustomMetric {
   formula: string;
   format: "number" | "money" | "percent";
   decimals: number;
+  /** #48 Highlighting：条件格式规则（规则求值见 shared/custom-metrics.ts highlightTone）。 */
+  highlighting: Array<{ op: "<" | "<=" | ">" | ">="; threshold: number; tone: "neg" | "pos" }>;
 }
 
 export interface RuntimeSettings {

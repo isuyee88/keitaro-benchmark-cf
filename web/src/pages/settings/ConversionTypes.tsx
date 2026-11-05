@@ -12,6 +12,7 @@ const EMPTY: ConversionType = {
   includeInConversions: true,
   includeInRevenue: true,
   sendPostback: false,
+  nextStatuses: [],
 };
 
 export default function ConversionTypes({
@@ -38,7 +39,7 @@ export default function ConversionTypes({
     setEditing({ ...EMPTY });
   };
   const openEdit = (item: ConversionType) => {
-    setDraft({ ...item, values: [...item.values] });
+    setDraft({ ...item, values: [...item.values], nextStatuses: [...item.nextStatuses] });
     setValuesText(item.values.join(", "));
     setEditing(item);
   };
@@ -166,6 +167,31 @@ export default function ConversionTypes({
               />
               Send postback to traffic source
             </label>
+            {/* #49 Next statuses：有向合法流转（复选组，选项 = 其他类型，自身被排除防自环）。 */}
+            <fieldset className="space-y-2">
+              <legend className="block text-sm">Next statuses</legend>
+              {items.filter((i) => i.id !== draft.id).map((i) => (
+                <label key={i.id} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    data-testid={`next-status-${i.id}`}
+                    checked={draft.nextStatuses.includes(i.id)}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        nextStatuses: e.target.checked
+                          ? [...draft.nextStatuses, i.id]
+                          : draft.nextStatuses.filter((s) => s !== i.id),
+                      })
+                    }
+                  />
+                  {i.name || i.id}
+                </label>
+              ))}
+              {items.filter((i) => i.id !== draft.id).length === 0 && (
+                <span className="block text-xs text-[var(--tc-text-muted)]">No other conversion types yet.</span>
+              )}
+            </fieldset>
             <p className="text-xs text-[var(--tc-text-muted)]">
               Parameter values participate in postback status normalization. The includeInConversions / includeInRevenue / sendPostback switches are stored as configuration only (F7).
             </p>

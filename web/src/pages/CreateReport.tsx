@@ -13,6 +13,7 @@ import {
   compileMetrics,
   fetchCustomMetrics,
   formatMetricValue,
+  highlightTone,
   metricValue,
   type CompiledMetric,
 } from "../lib/custom-metrics";
@@ -121,13 +122,20 @@ function customColumn(metric: CompiledMetric): MetricColumn {
       ? fmtMoney(value, metric.decimals)
       : formatMetricValue(value, metric.format, metric.decimals);
   };
+  // #48：Highlighting 规则命中时叠加规则色调（ToneValue 内保持 ▲▼ 符号双通道）。
+  const render = (r: GroupedRow): ReactNode => {
+    const value = metricValue(metric, r);
+    const tone = value === null ? null : highlightTone(metric.highlighting[0], value);
+    return (
+      <ToneValue value={value} text={text(r)} forcedTone={tone} />
+    );
+  };
   return {
     key: `custom:${metric.id}`,
     // 非法公式在列选择器里就带警示后缀，表格里该列显示 "—"。
     label: metric.error ? `${metric.name} (invalid formula)` : metric.name,
     text,
-    // #48 前置：自定义指标暂不染色（Highlighting 可配置化后续接入）。
-    render: (r) => text(r),
+    render,
   };
 }
 

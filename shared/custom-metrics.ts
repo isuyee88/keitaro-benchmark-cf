@@ -242,3 +242,28 @@ export function formatMetricValue(value: number, format: "number" | "money" | "p
   if (format === "number") return v.toFixed(digits);
   return v.toFixed(digits);
 }
+
+// #48 Highlighting：条件格式作为指标属性（Keitaro custom_metrics Highlighting 列）。
+// 规则 = 操作符 + 阈值，命中时值按 tone 显示（"neg" 红 / "pos" 绿）；不以色为唯一通道——
+// 调用方需叠加符号（▲▼），与 #54 B3 的 ToneValue 双通道口径一致。
+
+export type HighlightOp = "<" | "<=" | ">" | ">=";
+
+export interface HighlightRule {
+  op: HighlightOp;
+  threshold: number;
+  tone: "neg" | "pos";
+}
+
+/** 也可以整体关闭高亮（用户未配置时）。 */
+export function highlightTone(rule: HighlightRule | undefined, value: number): "neg" | "pos" | null {
+  if (!rule || !Number.isFinite(value)) return null;
+  const hit =
+    rule.op === "<" ? value < rule.threshold :
+    rule.op === "<=" ? value <= rule.threshold :
+    rule.op === ">" ? value > rule.threshold :
+    value >= rule.threshold;
+  return hit ? rule.tone : null;
+}
+
+export const HIGHLIGHT_RULES_MAX = 2;

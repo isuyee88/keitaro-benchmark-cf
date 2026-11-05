@@ -4,8 +4,10 @@
 import {
   evaluateFormula,
   formatMetricValue,
+  highlightTone,
   parseFormula,
   type CustomMetricField,
+  type HighlightRule,
   type MetricAst,
 } from "../../../shared/custom-metrics";
 
@@ -15,6 +17,8 @@ export interface RuntimeMetric {
   formula: string;
   format: "number" | "money" | "percent";
   decimals: number;
+  /** #48 Highlighting：条件格式规则（求值见 shared/custom-metrics.ts highlightTone）。 */
+  highlighting: HighlightRule[];
 }
 
 /** 解析结果缓存：同一指标在一次页面生命周期内只解析一次。 */
@@ -47,5 +51,5 @@ export function metricValue(metric: CompiledMetric, row: Partial<Record<CustomMe
   return evaluateFormula(metric.ast, row);
 }
 
-export { evaluateFormula, formatMetricValue, parseFormula };
-export type { CustomMetricField, MetricAst };
+export { evaluateFormula, formatMetricValue, highlightTone, parseFormula };
+export type { CustomMetricField, HighlightRule, MetricAst };

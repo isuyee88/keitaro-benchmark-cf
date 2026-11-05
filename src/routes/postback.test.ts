@@ -15,8 +15,12 @@ const PREV = "secret-test-B";
 const POSTBACK_KEY = "postback-test";
 const ct3 = createCt3();
 
-/** mock D1：prepare().bind().run()，按调用次数依次返回给定 results。 */
-function makeDb(runResults: Array<{ meta: { changes: number } }>) {
+/** mock D1：prepare().bind().run()，按调用次数依次返回给定 results。
+ *  SELECT first() 不消耗 runResults（既有行用 firstRow 单独声明），避免 INSERT 断言错位。 */
+function makeDb(
+  runResults: Array<{ meta: { changes: number } }>,
+  firstRow: { conversion_type: string | null } | null = null
+) {
   const calls: string[][] = [];
   const db = {
     prepare: (sql: string) => {
@@ -30,6 +34,8 @@ function makeDb(runResults: Array<{ meta: { changes: number } }>) {
               const r = runResults.shift() ?? { meta: { changes: 0 } };
               return r;
             },
+            // #49：流转校验用 SELECT ... first()；SELECT 不计入 calls（不影响既有 INSERT 断言）。
+            first: async () => firstRow,
           };
         },
       };
@@ -244,6 +250,64 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const calls = (env as any).DB.__calls as unknown as string[][];
     // 第 9 个绑定 = status 桶（index 8）
     expect(calls[0][8]).toBe("rejected");
+  });
+});
+
+describe("#49 状态机流转校验（postback 写库前）", () => {
+  /** 带既有行 SELECT 结果的 env：firstRow = 既有行 conversion_type。 */
+  function envWithExisting(firstRow: { conversion_type: string | null } | null) {
+    return envOver({ DB: makeDb([{ meta: { changes: 1 } }, { meta: { changes: 1 } }], firstRow) });
+  }
+
+  it("既有行 sale → 回传 rejected：流转合法（sale→rejected ∈ nextStatuses）→ 200", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    const res = await postBody(
+      { clickId: clickToken, conversionId: "conv-t1", status: "rejected" },
+      envWithExisting({ conversion_type: "sale" })
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("既有行 trash（nextStatuses=[]）→ 回传 sale：非法流转 → 400 + 明确 error，不落库", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    const env = envWithExisting({ conversion_type: "trash" });
+    const res = await postBody({ clickId: clickToken, conversionId: "conv-t2", status: "sale" }, env);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { ok: boolean; status: number; error: string };
+    expect(body.ok).toBe(false);
+    expect(body.status).toBe(400);
+    expect(body.error).toContain("illegal conversion status transition: trash -> sale");
+    // 短路：既有行 SELECT 之后不进入 INSERT/归因写
+    expect(((env as any).DB as any).__calls.length).toBe(0);
+  });
+
+  it("同类型重复回传（sale → sale）不拦截 → 200（幂等由唯一键承载）", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    const res = await postBody(
+      { clickId: clickToken, conversionId: "conv-t3", status: "sale" },
+      envWithExisting({ conversion_type: "sale" })
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("既有行不存在（新 conversion_id，SELECT 返回 null）→ 200 照常落库", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    const res = await postBody(
+      { clickId: clickToken, conversionId: "conv-t4", status: "sale" },
+      envWithExisting(null)
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { meta: { inserted: boolean } };
+    expect(body.meta.inserted).toBe(true);
+  });
+
+  it("既有行为未知类型（未配置 nextStatuses）→ 视为合法 → 200（存量数据兼容）", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    const res = await postBody(
+      { clickId: clickToken, conversionId: "conv-t5", status: "lead" },
+      envWithExisting({ conversion_type: "some-legacy-type" })
+    );
+    expect(res.status).toBe(200);
   });
 });
 

@@ -55,6 +55,8 @@ export interface CustomMetric {
   formula: string;
   format: "number" | "money" | "percent";
   decimals: number;
+  /** #48 Highlighting：条件格式规则（≤2 条，求值 shared/custom-metrics.ts highlightTone）。 */
+  highlighting: Array<{ op: "<" | "<=" | ">" | ">="; threshold: number; tone: "neg" | "pos" }>;
 }
 
 export interface ConversionType {
@@ -64,6 +66,8 @@ export interface ConversionType {
   includeInConversions: boolean;
   includeInRevenue: boolean;
   sendPostback: boolean;
+  /** #49：Next statuses——有向合法流转（类型 id 清单）。 */
+  nextStatuses: string[];
 }
 
 export interface GeoProfile {

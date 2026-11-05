@@ -9,7 +9,7 @@ import { createCt3 } from "../lib/ct3";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { writeConversion, type ConversionRecord } from "../lib/conversions";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
-import { normalizeConversionStatus } from "../lib/settings";
+import { isLegalTransition, normalizeConversionStatus } from "../lib/settings";
 
 const ct3 = createCt3();
 
@@ -100,6 +100,24 @@ postback.post("/", async (c) => {
     isUnique: body.isUnique === true,
     status: normalizeConversionStatus(body.status, runtime.conversionTypes),
   };
+  // #49 状态机：写库前查既有行的 conversion_type，非法流转明确 400
+  //（同类型重复回传不查不拦，由 conversion_id 唯一键幂等承载 200）。
+  // 既有行查询失败/驱动不支持 first() 不阻断主流程：写库幂等 + 归因 upsert 兜底。
+  let existing: { conversion_type: string | null } | null = null;
+  try {
+    existing = await env.DB
+      .prepare("SELECT conversion_type FROM conversions WHERE conversion_id = ?")
+      .bind(rec.conversionId)
+      .first<{ conversion_type: string | null }>();
+  } catch {
+    existing = null;
+  }
+  if (existing && isLegalTransition(runtime.conversionTypes, existing.conversion_type, rec.status ?? "") === false) {
+    return c.json(
+      { ok: false, status: 400, error: `illegal conversion status transition: ${existing.conversion_type} -> ${rec.status}` },
+      400
+    );
+  }
   try {
     const { inserted, changes, attribution } = await writeConversion(env.DB, rec);
     return c.json({
