@@ -168,13 +168,24 @@ export default function ObjectList({ name }: { name: EntityName }) {
     if (col.metric) return metricText(col.metric, stats.get(String(row.id)));
     switch (col.key) {
       case "source":
+        return row.default_source_id == null ? "—" : String(row.default_source_id);
       case "group":
-      case "rejected":
-      case "features":
+        return row.group_name == null ? "—" : String(row.group_name);
+      case "features": {
+        // F7 #21：参考站 Features 列由三个开关派生。
+        const features = [
+          Number(row.crawlers) === 1 ? "Crawlers" : null,
+          Number(row.admin_dashboard) === 1 ? "Admin" : null,
+          Number(row.https_only) === 1 ? "HTTPS" : null,
+        ].filter(Boolean);
+        return features.length > 0 ? features.join(", ") : "—";
+      }
       case "index":
+        return row.index_page == null ? "—" : String(row.index_page);
+      case "rejected":
         return "—";
       case "status":
-        return name === "domains" ? "—" : String(row.status ?? "—");
+        return row.status == null ? "—" : String(row.status);
       case "is_default":
         return Number(row.is_default) === 1 ? "Yes" : "No";
       case "campaign_id":
@@ -297,6 +308,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
       {statsQ.error && (
         <p role="alert" className="mt-2 text-sm text-amber-700">
           Metrics failed: {(statsQ.error as Error).message}
+        </p>
+      )}
+
+      {name === "networks" && (
+        <p className="mt-2 text-xs text-[#6D7174]" data-testid="network-metrics-note">
+          Click and conversion metrics are not collected for affiliate networks yet.
         </p>
       )}
 

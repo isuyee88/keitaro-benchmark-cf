@@ -243,6 +243,13 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
   );
   // rollup/status 由 mockSettingsApi 统一提供（后注册优先）；此处不再重复注册，
   // 避免两套数据不一致导致「改了桩却不生效」。
+  // #34：/reports/exported 首屏拉导出历史。
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, limit: 100, rows: [] }) })
+  );
+  await page.route("**/api/admin/landings/*/zip", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, zip: null }) })
+  );
   await page.route(ENTITY_DETAIL_RE, (r) => {
     const parts = new URL(r.request().url()).pathname.split("/");
     const key = `${parts[parts.length - 2]}/${decodeURIComponent(parts[parts.length - 1])}`;

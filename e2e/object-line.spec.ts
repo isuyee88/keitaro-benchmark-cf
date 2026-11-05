@@ -162,7 +162,7 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await expect(page.getByTestId("tracking-link-button")).toBeVisible();
 });
 
-test("Offer 弹层：800px + tabs + F7 缺口说明；状态过滤生效", async ({ page }) => {
+test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async ({ page }) => {
   await mockObjects(page, {
     offers: [
       { id: "o1", name: "Offer A", url: "https://a.example", currency: "USD", payout: 2, status: "active", notes: null },
@@ -185,7 +185,12 @@ test("Offer 弹层：800px + tabs + F7 缺口说明；状态过滤生效", async
     await expect(dialog.getByRole("button", { name: tab, exact: true })).toBeVisible();
   }
   await dialog.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(dialog).toContainText("Offer settings");
+  await expect(dialog.getByLabel("Group")).toBeVisible();
+  await expect(dialog.getByLabel("Affiliate network ID")).toBeVisible();
+  // 默认 offer_type=local 时不展示 Redirect type；切到 redirect 后才出现。
+  await expect(dialog.getByLabel("Redirect type")).toHaveCount(0);
+  await dialog.getByLabel("Offer type").selectOption("redirect");
+  await expect(dialog.getByLabel("Redirect type")).toBeVisible();
   await dialog.getByRole("button", { name: "Main", exact: true }).click();
   await expect(dialog.getByLabel("Offer name")).toBeVisible();
 });

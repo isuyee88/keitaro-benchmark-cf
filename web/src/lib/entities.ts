@@ -54,6 +54,24 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "currency", label: "Currency", type: "text", defaultValue: "USD" },
       { key: "payout", label: "Payout", type: "number", defaultValue: 0 },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
+      { key: "group_name", label: "Group", type: "text" },
+      { key: "network_id", label: "Affiliate network ID", type: "text" },
+      {
+        key: "offer_type",
+        label: "Offer type",
+        type: "select",
+        options: ["local", "redirect", "preload", "action"].map((v) => ({ value: v, label: v })),
+        defaultValue: "local",
+      },
+      {
+        key: "redirect_type",
+        label: "Redirect type",
+        type: "select",
+        options: ["301", "302", "meta", "js"].map((v) => ({ value: v, label: v })),
+        defaultValue: "302",
+      },
+      { key: "settings", label: "Settings rows (JSON)", type: "textarea" },
+      { key: "values_json", label: "Values rows (JSON)", type: "textarea" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
@@ -66,7 +84,25 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Campaign name", type: "text", required: true },
       { key: "default_offer_id", label: "Default offer ID", type: "text" },
-      { key: "default_source_id", label: "Default source ID", type: "text" },
+      { key: "default_source_id", label: "Source", type: "text" },
+      { key: "domain_id", label: "Domain ID", type: "text" },
+      { key: "alias", label: "Alias", type: "text" },
+      { key: "group_name", label: "Group", type: "text" },
+      {
+        key: "flow_rotation",
+        label: "Flow rotation",
+        type: "select",
+        options: ["weighted", "sequential", "random"].map((v) => ({ value: v, label: v })),
+        defaultValue: "weighted",
+      },
+      {
+        key: "cost_model",
+        label: "Cost model",
+        type: "select",
+        options: ["cpc", "cpm", "cpa", "fixed"].map((v) => ({ value: v, label: v })),
+        defaultValue: "cpc",
+      },
+      { key: "cost", label: "Cost", type: "number", defaultValue: 0 },
       {
         key: "state",
         label: "Status",
@@ -77,6 +113,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         ],
         defaultValue: "active",
       },
+      { key: "parameters", label: "Parameters rows (JSON)", type: "textarea" },
+      { key: "s2s_postbacks", label: "S2S postbacks rows (JSON)", type: "textarea" },
       // F7 #9：Lists tab 由 CampaignLists 结构化渲染，这里只保证加载/提交闭环。
       {
         key: "list_mode",
@@ -118,7 +156,17 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       },
       { key: "weight", label: "Weight", type: "number", defaultValue: 100 },
       { key: "position", label: "Position", type: "number", defaultValue: 0 },
+      { key: "collect_clicks", label: "Collect clicks", type: "checkbox", defaultValue: 1 },
+      {
+        key: "schema_type",
+        label: "Schema",
+        type: "select",
+        options: ["redirect", "preload", "action"].map((v) => ({ value: v, label: v })),
+        defaultValue: "redirect",
+      },
+      { key: "monitoring", label: "Monitoring", type: "checkbox", defaultValue: 0 },
       { key: "filters", label: "Filters (JSON)", type: "textarea" },
+      { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
   landings: {
@@ -130,6 +178,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Name", type: "text", required: true },
       { key: "campaign_id", label: "Campaign ID", type: "text" },
+      { key: "group_name", label: "Group", type: "text" },
+      { key: "folder", label: "Folder", type: "text" },
       {
         key: "type",
         label: "Type",
@@ -155,7 +205,10 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         options: ["manual", "api", "cost_pull"].map((v) => ({ value: v, label: v })),
         defaultValue: "manual",
       },
-      { key: "api_config", label: "Parameters (JSON, reference credentials only)", type: "textarea" },
+      { key: "template", label: "From template", type: "text" },
+      { key: "traffic_loss", label: "Traffic loss (%)", type: "number", defaultValue: 0 },
+      { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
+      { key: "api_config", label: "Parameters rows (JSON, reference credentials only)", type: "textarea" },
     ],
   },
   networks: {
@@ -167,6 +220,9 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Name", type: "text", required: true },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
+      { key: "template", label: "Template", type: "text" },
+      { key: "postback_url", label: "Postback URL", type: "text", placeholder: "https://…" },
+      { key: "offer_parameters", label: "Offer parameters rows (JSON)", type: "textarea" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
@@ -179,7 +235,28 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "hostname", label: "Domain", type: "text", required: true, placeholder: "domain.com" },
       { key: "campaign_id", label: "Campaign ID", type: "text" },
+      { key: "group_name", label: "Group", type: "text" },
+      {
+        key: "status",
+        label: "Status",
+        type: "select",
+        options: [
+          { value: "active", label: "active" },
+          { value: "paused", label: "paused" },
+        ],
+        defaultValue: "active",
+      },
       { key: "is_primary", label: "Primary domain", type: "checkbox", defaultValue: 0 },
+      { key: "crawlers", label: "Crawlers", type: "checkbox", defaultValue: 1 },
+      { key: "admin_dashboard", label: "Admin dashboard", type: "checkbox", defaultValue: 0 },
+      { key: "https_only", label: "HTTPS-only", type: "checkbox", defaultValue: 1 },
+      {
+        key: "index_page",
+        label: "Index page",
+        type: "select",
+        options: ["disabled", "index", "redirect"].map((v) => ({ value: v, label: v })),
+        defaultValue: "disabled",
+      },
     ],
   },
 };
@@ -231,6 +308,31 @@ export async function updateEntity(name: EntityName, id: string, body: Record<st
 
 export async function deleteEntity(name: EntityName, id: string): Promise<void> {
   await apiFetch(`/api/admin/${name}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export interface LandingZip {
+  name: string;
+  size: number;
+  uploadedAt: string;
+}
+
+/** F7 #20：Landing ZIP 元数据（内容存 KV，不下发）。 */
+export async function getLandingZip(id: string): Promise<LandingZip | null> {
+  const data = await apiFetch<{ ok: true; zip: LandingZip | null }>(
+    `/api/admin/landings/${encodeURIComponent(id)}/zip`
+  );
+  return data.zip ?? null;
+}
+
+/** F7 #20：上传 ZIP（.zip、≤5 MiB、ZIP 魔数由服务端校验）。 */
+export async function uploadLandingZip(id: string, file: File): Promise<LandingZip> {
+  const form = new FormData();
+  form.append("file", file);
+  const data = await apiFetch<{ ok: true; zip: LandingZip }>(
+    `/api/admin/landings/${encodeURIComponent(id)}/zip`,
+    { method: "POST", body: form }
+  );
+  return data.zip;
 }
 
 interface TrackingLinkResponse {

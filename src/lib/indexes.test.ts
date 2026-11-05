@@ -65,9 +65,9 @@ describe("7 对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.13.0（0015 导出记录）", () => {
+  it("迁移链最终 schema_version == 1.14.0（0016 对象编辑器字段）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.13.0");
+    expect(row.value).toBe("1.14.0");
     expect(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='exported_reports'").get()).toBeTruthy();
     for (const name of ENTITY_NAMES) {
       const cols = db.raw.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>;

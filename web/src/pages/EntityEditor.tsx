@@ -15,60 +15,269 @@ import {
   entityConfig,
   fieldValue,
   getEntity,
+  getLandingZip,
   listEntities,
   rowToForm,
   updateEntity,
+  uploadLandingZip,
   type EntityName,
   type FieldConfig,
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
 
-/** 每个 tab 承载的字段；未列出的 tab 显示 F7 缺口说明。 */
+/** 每个 tab 承载的字段。 */
 const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
   campaigns: {
-    General: ["state"],
+    General: [
+      "state",
+      "domain_id",
+      "alias",
+      "group_name",
+      "default_source_id",
+      "flow_rotation",
+      "cost_model",
+      "cost",
+    ],
     Lists: [],
-    Tracking: ["default_offer_id", "default_source_id"],
+    Tracking: ["default_offer_id"],
+    Parameters: ["parameters"],
+    "S2S postbacks": ["s2s_postbacks"],
     Notes: ["notes"],
   },
   offers: {
     Main: ["name", "url", "currency", "payout", "status"],
+    Settings: ["group_name", "network_id", "offer_type", "redirect_type", "settings"],
+    Values: ["values_json"],
     Notes: ["notes"],
   },
   flows: {
-    Main: ["name", "is_default", "state", "weight", "position", "offer_id", "landing_id", "campaign_id"],
+    Main: ["name", "is_default", "state", "weight", "position", "offer_id", "landing_id", "campaign_id", "collect_clicks"],
+    Schema: ["schema_type"],
     Filters: ["filters"],
+    Monitoring: ["monitoring"],
+    Notes: ["notes"],
   },
   landings: {
-    "": ["name", "campaign_id", "type", "html"],
+    "": ["name", "campaign_id", "group_name", "folder", "type", "html"],
   },
   sources: {
-    "": ["name", "type", "api_config"],
+    "": ["name", "type", "template", "traffic_loss", "s2s_postback", "api_config"],
   },
   networks: {
-    "": ["name", "status", "notes"],
+    "": ["name", "status", "template", "postback_url", "offer_parameters", "notes"],
   },
   domains: {
-    "": ["hostname", "campaign_id", "is_primary"],
+    "": [
+      "hostname",
+      "campaign_id",
+      "group_name",
+      "status",
+      "is_primary",
+      "crawlers",
+      "admin_dashboard",
+      "https_only",
+      "index_page",
+    ],
   },
 };
 
-const GAP_TEXT: Partial<Record<EntityName, Record<string, string>>> = {
+/** 结构化多行字段（[{name,value}] JSON）的标签。 */
+const ROW_FIELDS: Partial<Record<EntityName, Record<string, { label: string; urlValues?: boolean }>>> = {
   campaigns: {
-    General: "Domain / Alias / Group / Source / Flow rotation / Cost model / Cost are not captured yet (F7).",
-    Parameters: "Campaign parameters are not captured yet (F7).",
-    "S2S postbacks": "S2S postback settings are not captured yet (F7).",
+    parameters: { label: "Parameter" },
+    s2s_postbacks: { label: "S2S postback", urlValues: true },
   },
   offers: {
-    Settings: "Offer settings (groups, affiliate network, redirect type) are not captured yet (F7).",
-    Values: "Offer values are not captured yet (F7).",
+    settings: { label: "Setting" },
+    values_json: { label: "Value" },
   },
-  flows: {
-    Schema: "Flow schema is not captured yet (F7).",
-    Filters: "Flow filters are not captured yet (F7).",
-    Monitoring: "Flow monitoring is not captured yet (F7).",
-    Notes: "Flow notes are not captured yet (F7).",
+  sources: {
+    api_config: { label: "Parameter" },
   },
+  networks: {
+    offer_parameters: { label: "Offer parameter" },
+  },
+};
+
+const MAX_ZIP_BYTES = 5 * 1024 * 1024;
+
+interface RowEntry {
+  name: string;
+  value: string;
+}
+
+/** 兼容三种存量形态：null/空串、[{name,value}]、{name: value} 对象。 */
+function parseRows(raw: string): RowEntry[] {
+  if (!raw.trim()) return [];
+  try {
+    const o = JSON.parse(raw);
+    if (Array.isArray(o)) {
+      return o
+        .filter((r) => r && typeof r === "object")
+        .map((r) => ({ name: String(r.name ?? ""), value: String(r.value ?? "") }));
+    }
+    if (o && typeof o === "object") {
+      return Object.entries(o).map(([k, v]) => ({ name: k, value: String(v ?? "") }));
+    }
+  } catch {
+    /* 无效 JSON：保持空行，保存时由服务端校验兜底 */
+  }
+  return [];
+}
+
+function rowsToJson(rows: RowEntry[]): string {
+  const clean = rows.filter((r) => r.name.trim() !== "");
+  return clean.length === 0 ? "" : JSON.stringify(clean.map((r) => ({ name: r.name.trim(), value: r.value })));
+}
+
+function RowsEditor({
+  label,
+  urlValues,
+  value,
+  onChange,
+}: {
+  label: string;
+  urlValues?: boolean;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  // 本地保留空行，避免“点 Add 后尚未命名就被序列化过滤掉”。
+  const [rows, setRows] = useState<RowEntry[]>(() => parseRows(value));
+  useEffect(() => {
+    setRows(parseRows(value));
+  }, [value]);
+  const commit = (next: RowEntry[]) => {
+    setRows(next);
+    onChange(rowsToJson(next));
+  };
+  return (
+    <div className="space-y-2" data-testid={`rows-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+      {rows.map((row, idx) => (
+        <div key={idx} className="flex items-center gap-2">
+          <input
+            aria-label={`${label} name ${idx + 1}`}
+            className="tc-input w-[40%]"
+            placeholder="name"
+            value={row.name}
+            onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))}
+          />
+          <input
+            aria-label={`${label} value ${idx + 1}`}
+            className="tc-input min-w-0 flex-1"
+            placeholder={urlValues ? "https://…" : "value"}
+            value={row.value}
+            onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
+          />
+          <button
+            type="button"
+            aria-label={`Remove ${label} ${idx + 1}`}
+            className="tc-btn"
+            onClick={() => commit(rows.filter((_, i) => i !== idx))}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="tc-btn"
+        aria-label={`Add ${label}`}
+        onClick={() => setRows([...rows, { name: "", value: "" }])}
+      >
+        Add row
+      </button>
+    </div>
+  );
+}
+
+function LandingZipPanel({ id, html }: { id: string; html: string }) {
+  const zipQ = useQuery({ queryKey: ["landing-zip", id], queryFn: () => getLandingZip(id), retry: false });
+  const [clientError, setClientError] = useState("");
+  const [preview, setPreview] = useState(false);
+  const upload = useMutation({
+    mutationFn: (file: File) => uploadLandingZip(id, file),
+    onSuccess: () => void zipQ.refetch(),
+  });
+
+  const pick = (file: File | undefined) => {
+    setClientError("");
+    if (!file) return;
+    if (!/\.zip$/i.test(file.name)) return setClientError("Only .zip archives are accepted.");
+    if (file.size === 0 || file.size > MAX_ZIP_BYTES) return setClientError("ZIP size must be 1 byte..5 MiB.");
+    upload.mutate(file);
+  };
+
+  return (
+    <section data-testid="landing-zip-panel" className="mt-5 space-y-2 border-t border-[#E0E0E0] pt-4">
+      <h2 className="text-sm font-medium">ZIP package</h2>
+      <p className="text-xs text-[#6D7174]">
+        Stored in the LANDING_PAGE_CACHE KV namespace (max 5 MiB, .zip only). The archive is kept as-is; it is not
+        extracted in this build.
+      </p>
+      <input
+        type="file"
+        accept=".zip,application/zip"
+        aria-label="Landing ZIP"
+        disabled={upload.isPending}
+        onChange={(e) => pick(e.target.files?.[0])}
+        className="text-sm"
+      />
+      {(clientError || upload.error) && (
+        <p role="alert" className="text-sm text-red-700">
+          {clientError || (upload.error as Error).message}
+        </p>
+      )}
+      {zipQ.data && (
+        <p className="text-xs text-[#6D7174]" data-testid="landing-zip-meta">
+          Uploaded: {zipQ.data.name} ({zipQ.data.size} bytes)
+        </p>
+      )}
+      <div>
+        <button
+          type="button"
+          className="tc-btn"
+          disabled={!html.trim()}
+          title={html.trim() ? undefined : "Add HTML content to preview"}
+          onClick={() => setPreview((v) => !v)}
+        >
+          {preview ? "Hide preview" : "Preview"}
+        </button>
+        {preview && html.trim() && (
+          <iframe
+            title="Landing preview"
+            data-testid="landing-preview"
+            sandbox=""
+            srcDoc={html}
+            className="mt-2 h-[320px] w-full rounded border border-[#E0E0E0] bg-white"
+          />
+        )}
+      </div>
+    </section>
+  );
+}
+
+interface FlowForm {
+  name: string;
+  is_default: number;
+  offer_id: string;
+  landing_id: string;
+  position: number;
+  collect_clicks: number;
+  schema_type: string;
+  monitoring: number;
+  notes: string;
+}
+
+const EMPTY_FLOW: FlowForm = {
+  name: "",
+  is_default: 0,
+  offer_id: "",
+  landing_id: "",
+  position: 0,
+  collect_clicks: 1,
+  schema_type: "redirect",
+  monitoring: 0,
+  notes: "",
 };
 
 export default function EntityEditor({ name }: { name: EntityName }) {
@@ -90,7 +299,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [tab, setTab] = useState(ui.tabs?.[0] ?? "");
   const [copied, setCopied] = useState(false);
   const [flowOpen, setFlowOpen] = useState(false);
-  const [flowForm, setFlowForm] = useState({ name: "", is_default: 0, offer_id: "", landing_id: "" });
+  const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
 
   useEffect(() => {
     if (q.data) setForm(rowToForm(config, q.data));
@@ -155,11 +364,16 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         is_default: flowForm.is_default,
         offer_id: flowForm.offer_id || null,
         landing_id: flowForm.landing_id || null,
+        position: flowForm.position,
+        collect_clicks: flowForm.collect_clicks,
+        schema_type: flowForm.schema_type,
+        monitoring: flowForm.monitoring,
+        notes: flowForm.notes || null,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["entities", "flows"] });
       setFlowOpen(false);
-      setFlowForm({ name: "", is_default: 0, offer_id: "", landing_id: "" });
+      setFlowForm(EMPTY_FLOW);
     },
   });
 
@@ -223,13 +437,30 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const fieldByKey = (key: string) => config.fields.find((f) => f.key === key);
 
   const tabKeys = TAB_FIELDS[name][tab] ?? [];
-  const gap = GAP_TEXT[name]?.[tab];
 
   const formBody = (keys: string[]) => (
     <div className="space-y-5">
       {keys.map((key) => {
         const f = fieldByKey(key);
         if (!f) return null;
+        // #16：Redirect type 只对非 Local offer 有意义；类型切换时同步显示/隐藏。
+        if (name === "offers" && key === "redirect_type" && String(form.offer_type ?? "local") === "local") {
+          return null;
+        }
+        const rowField = ROW_FIELDS[name]?.[key];
+        if (rowField) {
+          return (
+            <div key={key} className="space-y-2">
+              <span className="block text-sm text-[#212121]">{f.label}</span>
+              <RowsEditor
+                label={rowField.label}
+                urlValues={rowField.urlValues}
+                value={String(form[key] ?? "")}
+                onChange={(next) => setForm((s) => ({ ...s, [key]: next }))}
+              />
+            </div>
+          );
+        }
         if (name === "landings" && key === "type") {
           return (
             <div key={key} className="space-y-2">
@@ -283,7 +514,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           </label>
         );
       })}
-      {gap && <p className="text-sm text-[#9E9E9E]">{gap}</p>}
     </div>
   );
 
@@ -582,9 +812,59 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     onChange={(e) => setFlowForm((s) => ({ ...s, landing_id: e.target.value }))}
                   />
                 </label>
-                <p className="text-sm text-[#9E9E9E]">
-                  Position / Collect clicks / Status / Schema / Filters / Monitoring are not captured yet (F7).
-                </p>
+                <label className="block space-y-2 text-sm">
+                  <span>Position</span>
+                  <input
+                    aria-label="Position"
+                    type="number"
+                    className="tc-input w-full"
+                    value={flowForm.position}
+                    onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    aria-label="Collect clicks"
+                    checked={flowForm.collect_clicks === 1}
+                    onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
+                  />
+                  Collect clicks
+                </label>
+                <label className="block space-y-2 text-sm">
+                  <span>Schema</span>
+                  <select
+                    aria-label="Schema"
+                    className="tc-select w-full"
+                    value={flowForm.schema_type}
+                    onChange={(e) => setFlowForm((s) => ({ ...s, schema_type: e.target.value }))}
+                  >
+                    {["redirect", "preload", "action"].map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    aria-label="Monitoring"
+                    checked={flowForm.monitoring === 1}
+                    onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
+                  />
+                  Monitoring
+                </label>
+                <label className="block space-y-2 text-sm">
+                  <span>Notes</span>
+                  <textarea
+                    aria-label="Notes"
+                    rows={3}
+                    className="tc-input h-auto w-full py-2 text-sm"
+                    value={flowForm.notes}
+                    onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
+                  />
+                </label>
                 {createFlow.error && (
                   <p role="alert" className="text-sm text-red-700">
                     {(createFlow.error as Error).message}
@@ -677,6 +957,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   </p>
                 )}
                 {formBody(tabKeys)}
+                {name === "landings" && !isNew && (
+                  <LandingZipPanel id={id!} html={String(form.html ?? "")} />
+                )}
+                {name === "domains" && (
+                  <p className="mt-4 text-xs text-[#6D7174]">
+                    DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.
+                  </p>
+                )}
               </div>
               {footer(isNew ? ui.submitLabel : "Save")}
             </form>

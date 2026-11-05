@@ -40,7 +40,7 @@ beforeEach(async () => {
 });
 
 function env() {
-  return { DB, ADMIN_JWT_SECRET: SECRET, DOMAIN_CONFIG_CACHE: KV } as any;
+  return { DB, ADMIN_JWT_SECRET: SECRET, DOMAIN_CONFIG_CACHE: KV, LANDING_PAGE_CACHE: KV } as any;
 }
 
 async function call(method: string, path: string, body?: unknown) {
@@ -252,6 +252,190 @@ describe("全部 7 对象可建", () => {
     const a = await call("POST", "/api/admin/domains", { hostname: "P.Example.COM" });
     expect(((await a.json()) as any).row.hostname).toBe("p.example.com");
     expect((await call("POST", "/api/admin/domains", { hostname: "p.example.com" })).status).toBe(409);
+  });
+});
+
+describe("F7 #3 对象编辑器字段（#15–#21）", () => {
+  it("7 对象新字段写入/读回", async () => {
+    const campaign = await call("POST", "/api/admin/campaigns", {
+      name: "C-full",
+      default_source_id: "src-1",
+      domain_id: "dom-1",
+      alias: "cmp-alias",
+      group_name: "Group A",
+      flow_rotation: "random",
+      cost_model: "cpa",
+      cost: 12.5,
+      parameters: JSON.stringify([{ name: "utm_source", value: "fb" }]),
+      s2s_postbacks: JSON.stringify([{ name: "approved", value: "https://post.example/cb" }]),
+    });
+    expect(campaign.status).toBe(201);
+    const cId = ((await campaign.json()) as any).row.id;
+    const cRow = ((await (await call("GET", `/api/admin/campaigns/${cId}`)).json()) as any).row;
+    expect(cRow).toMatchObject({
+      domain_id: "dom-1",
+      alias: "cmp-alias",
+      group_name: "Group A",
+      flow_rotation: "random",
+      cost_model: "cpa",
+      cost: 12.5,
+      default_source_id: "src-1",
+    });
+    expect(JSON.parse(cRow.parameters)).toEqual([{ name: "utm_source", value: "fb" }]);
+    expect(JSON.parse(cRow.s2s_postbacks)).toEqual([{ name: "approved", value: "https://post.example/cb" }]);
+
+    const offer = await call("POST", "/api/admin/offers", {
+      name: "O-full",
+      url: "https://offer.example/o",
+      group_name: "Group O",
+      network_id: "net-1",
+      offer_type: "redirect",
+      redirect_type: "301",
+      settings: JSON.stringify([{ name: "use_https", value: "1" }]),
+      values_json: JSON.stringify([{ name: "payout", value: "3.5" }]),
+    });
+    expect(offer.status).toBe(201);
+    const oRow = ((await (await call("GET", `/api/admin/offers/${((await offer.json()) as any).row.id}`)).json()) as any).row;
+    expect(oRow).toMatchObject({
+      group_name: "Group O",
+      network_id: "net-1",
+      offer_type: "redirect",
+      redirect_type: "301",
+    });
+    expect(JSON.parse(oRow.settings)).toEqual([{ name: "use_https", value: "1" }]);
+    expect(JSON.parse(oRow.values_json)).toEqual([{ name: "payout", value: "3.5" }]);
+
+    const flow = await call("POST", "/api/admin/flows", {
+      name: "F-full",
+      campaign_id: cId,
+      collect_clicks: 0,
+      schema_type: "preload",
+      monitoring: 1,
+      notes: "flow note",
+      position: 7,
+    });
+    expect(flow.status).toBe(201);
+    const fRow = ((await (await call("GET", `/api/admin/flows/${((await flow.json()) as any).row.id}`)).json()) as any).row;
+    expect(fRow).toMatchObject({
+      collect_clicks: 0,
+      schema_type: "preload",
+      monitoring: 1,
+      notes: "flow note",
+      position: 7,
+    });
+
+    const source = await call("POST", "/api/admin/sources", {
+      name: "S-full",
+      template: "facebook",
+      traffic_loss: 12.5,
+      s2s_postback: "https://track.example/s2s",
+      api_config: JSON.stringify([{ name: "account", value: "ref-1" }]),
+    });
+    expect(source.status).toBe(201);
+    const sRow = ((await (await call("GET", `/api/admin/sources/${((await source.json()) as any).row.id}`)).json()) as any).row;
+    expect(sRow).toMatchObject({ template: "facebook", traffic_loss: 12.5, s2s_postback: "https://track.example/s2s" });
+    expect(JSON.parse(sRow.api_config)).toEqual([{ name: "account", value: "ref-1" }]);
+
+    const network = await call("POST", "/api/admin/networks", {
+      name: "N-full",
+      template: "affise",
+      postback_url: "https://net.example/postback",
+      offer_parameters: JSON.stringify([{ name: "aff_sub", value: "{click_id}" }]),
+    });
+    expect(network.status).toBe(201);
+    const nRow = ((await (await call("GET", `/api/admin/networks/${((await network.json()) as any).row.id}`)).json()) as any).row;
+    expect(nRow).toMatchObject({ template: "affise", postback_url: "https://net.example/postback" });
+    expect(JSON.parse(nRow.offer_parameters)).toEqual([{ name: "aff_sub", value: "{click_id}" }]);
+
+    const landing = await call("POST", "/api/admin/landings", {
+      name: "L-full",
+      group_name: "Group L",
+      folder: "promo/2026",
+    });
+    expect(landing.status).toBe(201);
+    const lRow = ((await (await call("GET", `/api/admin/landings/${((await landing.json()) as any).row.id}`)).json()) as any).row;
+    expect(lRow).toMatchObject({ group_name: "Group L", folder: "promo/2026" });
+
+    const domain = await call("POST", "/api/admin/domains", {
+      hostname: "full.example.com",
+      group_name: "Group D",
+      status: "paused",
+      crawlers: 0,
+      admin_dashboard: 1,
+      https_only: 0,
+      index_page: "redirect",
+    });
+    expect(domain.status).toBe(201);
+    const dRow = ((await (await call("GET", `/api/admin/domains/${((await domain.json()) as any).row.id}`)).json()) as any).row;
+    expect(dRow).toMatchObject({
+      group_name: "Group D",
+      status: "paused",
+      crawlers: 0,
+      admin_dashboard: 1,
+      https_only: 0,
+      index_page: "redirect",
+    });
+  });
+
+  it("非法枚举/数值/URL/行结构 → 400", async () => {
+    const bad: Array<[string, Record<string, unknown>]> = [
+      ["campaigns", { name: "c", flow_rotation: "bad" }],
+      ["campaigns", { name: "c", cost_model: "bad" }],
+      ["campaigns", { name: "c", cost: -1 }],
+      ["campaigns", { name: "c", parameters: "{not-json" }],
+      ["campaigns", { name: "c", s2s_postbacks: JSON.stringify([{ name: "approved", value: "ftp://x" }]) }],
+      ["offers", { name: "o", url: "https://e.com/o", offer_type: "bad" }],
+      ["offers", { name: "o", url: "https://e.com/o", redirect_type: "307" }],
+      ["flows", { name: "f", schema_type: "bad" }],
+      ["sources", { name: "s", traffic_loss: 101 }],
+      ["sources", { name: "s", s2s_postback: "javascript:alert(1)" }],
+      ["networks", { name: "n", postback_url: "ftp://net.example/x" }],
+      ["domains", { hostname: "bad.example.com", index_page: "bad" }],
+    ];
+    for (const [entity, payload] of bad) {
+      const res = await call("POST", `/api/admin/${entity}`, payload);
+      expect(res.status, `${entity} ${JSON.stringify(payload)}`).toBe(400);
+    }
+  });
+
+  it("Landing ZIP：类型/大小/魔数校验；元数据存 KV，内容不下发", async () => {
+    const created = await call("POST", "/api/admin/landings", { name: "L-zip" });
+    const id = ((await created.json()) as any).row.id;
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]);
+
+    const wrongExt = new FormData();
+    wrongExt.append("file", new File([zipBytes], "lp.txt", { type: "text/plain" }));
+    expect(
+      (await app.request(`/api/admin/landings/${id}/zip`, { method: "POST", headers: AUTH.headers, body: wrongExt }, env())).status
+    ).toBe(400);
+
+    const badMagic = new FormData();
+    badMagic.append("file", new File([new Uint8Array([1, 2, 3, 4])], "lp.zip", { type: "application/zip" }));
+    expect(
+      (await app.request(`/api/admin/landings/${id}/zip`, { method: "POST", headers: AUTH.headers, body: badMagic }, env())).status
+    ).toBe(400);
+
+    const tooLarge = new FormData();
+    tooLarge.append("file", new File([new Uint8Array(5 * 1024 * 1024 + 1)], "big.zip", { type: "application/zip" }));
+    expect(
+      (await app.request(`/api/admin/landings/${id}/zip`, { method: "POST", headers: AUTH.headers, body: tooLarge }, env())).status
+    ).toBe(400);
+
+    const ok = new FormData();
+    ok.append("file", new File([zipBytes], "lp.zip", { type: "application/zip" }));
+    const uploaded = await app.request(`/api/admin/landings/${id}/zip`, { method: "POST", headers: AUTH.headers, body: ok }, env());
+    expect(uploaded.status).toBe(200);
+    const meta = ((await uploaded.json()) as any).zip;
+    expect(meta).toMatchObject({ name: "lp.zip", size: zipBytes.length });
+    expect(JSON.parse(KV.__store.get(`landing-zip:${id}`)).data).toBeTruthy();
+
+    const read = await app.request(`/api/admin/landings/${id}/zip`, { headers: AUTH.headers }, env());
+    const readMeta = ((await read.json()) as any).zip;
+    expect(readMeta).toMatchObject({ name: "lp.zip", size: zipBytes.length });
+    expect(readMeta.data).toBeUndefined();
+
+    const missing = await app.request(`/api/admin/landings/absent/zip`, { method: "POST", headers: AUTH.headers, body: ok }, env());
+    expect(missing.status).toBe(404);
   });
 });
 

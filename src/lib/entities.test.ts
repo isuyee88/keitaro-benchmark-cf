@@ -65,9 +65,23 @@ describe("SQL builders", () => {
     const row = offerSchema.parse({ name: "o", url: "https://e.com", payout: 2.5 });
     const { sql, params } = insertEntity(offers, "offer-1", row);
     expect(sql).toBe(
-      "INSERT INTO offers (id, name, url, currency, payout, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO offers (id, name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
-    expect(params).toEqual(["offer-1", "o", "https://e.com", "USD", 2.5, "active", null]);
+    expect(params).toEqual([
+      "offer-1",
+      "o",
+      "https://e.com",
+      "USD",
+      2.5,
+      "active",
+      null,
+      null,
+      "local",
+      "302",
+      null,
+      null,
+      null,
+    ]);
   });
 
   it("UPDATE 带 updated_at 刷新，WHERE id 绑定在末位", () => {

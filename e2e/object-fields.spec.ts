@@ -1,0 +1,252 @@
+import { test, expect, type Page, type Route } from "@playwright/test";
+
+// F7 #3/#15–#21：对象编辑器字段补齐的 UI 契约。
+// 数据为脱敏 fixture；SQL/校验语义由 src/routes/admin.test.ts 覆盖。
+
+type Row = Record<string, unknown>;
+
+const ENTITY_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains)(\?[^/]*)?$/;
+const ITEM_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains)\/([^/?]+)$/;
+
+const json = (route: Route, status: number, body: unknown) =>
+  route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
+  const store: Record<string, Row[]> = {
+    campaigns: [],
+    offers: [],
+    flows: [],
+    landings: [],
+    sources: [],
+    networks: [],
+    domains: [],
+    ...Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, (v ?? []).map((r) => ({ ...r }))])),
+  };
+
+  await page.route("**/api/admin/auth/me**", (r) =>
+    json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 })
+  );
+
+  await page.route(ITEM_RE, async (route) => {
+    const parts = new URL(route.request().url()).pathname.split("/");
+    const name = parts[3];
+    const id = decodeURIComponent(parts[4]);
+    const rows = store[name] ?? [];
+    const idx = rows.findIndex((r) => String(r.id) === id);
+    if (idx < 0) return json(route, 404, { ok: false, status: 404, error: "not found" });
+    const method = route.request().method();
+    if (method === "PUT") {
+      rows[idx] = { ...rows[idx], ...((await route.request().postDataJSON()) as Row) };
+      return json(route, 200, { ok: true, row: rows[idx] });
+    }
+    return json(route, 200, { ok: true, row: rows[idx] });
+  });
+
+  const zipMeta: Record<string, { name: string; size: number; uploadedAt: string }> = {};
+  await page.route("**/api/admin/landings/*/zip", async (route) => {
+    const id = new URL(route.request().url()).pathname.split("/")[4];
+    if (route.request().method() === "POST") {
+      zipMeta[id] = { name: "lp.zip", size: 4, uploadedAt: new Date().toISOString() };
+      return json(route, 200, { ok: true, zip: zipMeta[id] });
+    }
+    return json(route, 200, { ok: true, zip: zipMeta[id] ?? null });
+  });
+
+  await page.route(ENTITY_RE, async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/")[3];
+    const rows = store[name] ?? (store[name] = []);
+    if (route.request().method() === "POST") {
+      const row = { id: `${name}-${rows.length + 1}`, ...((await route.request().postDataJSON()) as Row) };
+      rows.push(row);
+      return json(route, 201, { ok: true, row });
+    }
+    return json(route, 200, { ok: true, limit: 200, offset: 0, rows });
+  });
+
+  await page.route("**/api/report/over**", (route) => json(route, 200, { ok: true, rows: [] }));
+
+  return store;
+}
+
+test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page }) => {
+  const store = await mockEntities(page, {
+    campaigns: [{ id: "c1", name: "Campaign 1", state: "active", default_offer_id: null }],
+  });
+  await page.goto("/campaigns/c1");
+
+  await page.getByLabel("Domain ID").fill("dom-1");
+  await page.getByLabel("Alias").fill("cmp-alias");
+  await page.getByLabel("Group").fill("Group A");
+  await page.getByLabel("Source").fill("fb-ads");
+  await page.getByLabel("Flow rotation").selectOption("random");
+  await page.getByLabel("Cost model").selectOption("cpa");
+  await page.getByLabel("Cost", { exact: true }).fill("12.5");
+
+  await page.getByRole("button", { name: "Parameters", exact: true }).click();
+  await page.getByRole("button", { name: "Add Parameter" }).click();
+  await page.getByLabel("Parameter name 1").fill("utm_source");
+  await page.getByLabel("Parameter value 1").fill("fb");
+
+  await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
+  await page.getByRole("button", { name: "Add S2S postback" }).click();
+  await page.getByLabel("S2S postback name 1").fill("approved");
+  await page.getByLabel("S2S postback value 1").fill("https://post.example/cb");
+
+  await page.getByTestId("entity-form-submit").click();
+  await expect.poll(() => store.campaigns[0]?.alias).toBe("cmp-alias");
+
+  const saved = store.campaigns.find((r) => r.id === "c1")!;
+  expect(saved).toMatchObject({
+    domain_id: "dom-1",
+    alias: "cmp-alias",
+    group_name: "Group A",
+    default_source_id: "fb-ads",
+    flow_rotation: "random",
+    cost_model: "cpa",
+    cost: 12.5,
+  });
+  expect(JSON.parse(String(saved.parameters))).toEqual([{ name: "utm_source", value: "fb" }]);
+  expect(JSON.parse(String(saved.s2s_postbacks))).toEqual([{ name: "approved", value: "https://post.example/cb" }]);
+
+  await page.reload();
+  await expect(page.getByLabel("Domain ID")).toHaveValue("dom-1");
+  await expect(page.getByLabel("Alias")).toHaveValue("cmp-alias");
+  await expect(page.getByLabel("Flow rotation")).toHaveValue("random");
+  await expect(page.getByLabel("Cost", { exact: true })).toHaveValue("12.5");
+});
+
+test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回", async ({ page }) => {
+  const store = await mockEntities(page, {
+    offers: [{ id: "o1", name: "Offer 1", url: "https://offer.example/o", currency: "USD", payout: 5, status: "active" }],
+    sources: [{ id: "s1", name: "Source 1", type: "manual" }],
+    networks: [{ id: "n1", name: "Network 1", status: "active" }],
+  });
+
+  await page.goto("/offers/o1");
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByLabel("Group").fill("Group O");
+  await page.getByLabel("Affiliate network ID").fill("n1");
+  await expect(page.getByLabel("Redirect type")).toHaveCount(0);
+  await page.getByLabel("Offer type").selectOption("redirect");
+  await expect(page.getByLabel("Redirect type")).toBeVisible();
+  await page.getByLabel("Redirect type").selectOption("301");
+  await page.getByRole("button", { name: "Add Setting" }).click();
+  await page.getByLabel("Setting name 1").fill("use_https");
+  await page.getByLabel("Setting value 1").fill("1");
+  await page.getByRole("button", { name: "Values", exact: true }).click();
+  await page.getByRole("button", { name: "Add Value" }).click();
+  await page.getByLabel("Value name 1").fill("payout");
+  await page.getByLabel("Value value 1").fill("3.5");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/offers$/);
+
+  await page.goto("/offers/o1");
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Group")).toHaveValue("Group O");
+  await expect(page.getByLabel("Redirect type")).toHaveValue("301");
+  await expect(page.getByLabel("Setting name 1")).toHaveValue("use_https");
+
+  await page.goto("/sources/s1");
+  await page.getByLabel("From template").fill("facebook");
+  await page.getByLabel("Traffic loss (%)").fill("12.5");
+  await page.getByLabel("S2S postback URL").fill("https://track.example/s2s");
+  await page.getByRole("button", { name: "Add Parameter" }).click();
+  await page.getByLabel("Parameter name 1").fill("account");
+  await page.getByLabel("Parameter value 1").fill("ref-1");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/sources$/);
+  expect(store.sources[0]).toMatchObject({ template: "facebook", traffic_loss: 12.5, s2s_postback: "https://track.example/s2s" });
+
+  await page.goto("/networks/n1");
+  await page.getByLabel("Template").fill("affise");
+  await page.getByLabel("Postback URL").fill("https://net.example/postback");
+  await page.getByRole("button", { name: "Add Offer parameter" }).click();
+  await page.getByLabel("Offer parameter name 1").fill("aff_sub");
+  await page.getByLabel("Offer parameter value 1").fill("{click_id}");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/networks$/);
+  expect(store.networks[0]).toMatchObject({ template: "affise", postback_url: "https://net.example/postback" });
+
+  await page.goto("/networks");
+  await expect(page.getByTestId("network-metrics-note")).toBeVisible();
+});
+
+test("#17 Flow Schema/Monitoring/Notes 保存后读回", async ({ page }) => {
+  const store = await mockEntities(page, {
+    flows: [{ id: "f1", name: "Flow 1", campaign_id: "c1", is_default: 0, state: "active", collect_clicks: 1, monitoring: 0 }],
+  });
+  await page.goto("/flows/f1");
+
+  await page.getByLabel("Collect clicks").uncheck();
+  await page.getByLabel("Position").fill("7");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await page.getByLabel("Schema").selectOption("preload");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByLabel("Monitoring").check();
+  await page.getByRole("button", { name: "Notes", exact: true }).click();
+  await page.getByLabel("Notes").fill("flow note");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/flows$/);
+
+  expect(store.flows[0]).toMatchObject({
+    collect_clicks: 0,
+    position: 7,
+    schema_type: "preload",
+    monitoring: 1,
+    notes: "flow note",
+  });
+
+  await page.goto("/flows/f1");
+  await expect(page.getByLabel("Collect clicks")).not.toBeChecked();
+  await expect(page.getByLabel("Position")).toHaveValue("7");
+});
+
+test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page }) => {
+  const store = await mockEntities(page, {
+    landings: [{ id: "l1", name: "Landing 1", type: "local", html: "<html><body>LP</body></html>" }],
+    domains: [
+      {
+        id: "d1",
+        hostname: "d.example.com",
+        is_primary: 0,
+        status: "active",
+        crawlers: 1,
+        admin_dashboard: 0,
+        https_only: 1,
+        index_page: "disabled",
+      },
+    ],
+  });
+
+  await page.goto("/landings/l1");
+  await page.getByLabel("Group").fill("Group L");
+  await page.getByLabel("Folder").fill("promo/2026");
+  await page.getByRole("button", { name: "Preview" }).click();
+  await expect(page.getByTestId("landing-preview")).toBeVisible();
+
+  await page.getByLabel("Landing ZIP").setInputFiles({
+    name: "lp.zip",
+    mimeType: "application/zip",
+    buffer: (globalThis as unknown as { Buffer: { from(a: number[]): unknown } }).Buffer.from([0x50, 0x4b, 0x03, 0x04]) as never,
+  });
+  await expect(page.getByTestId("landing-zip-meta")).toContainText("lp.zip");
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/landings$/);
+  expect(store.landings[0]).toMatchObject({ group_name: "Group L", folder: "promo/2026" });
+
+  await page.goto("/domains/d1");
+  await page.getByLabel("Group").fill("Group D");
+  await page.getByLabel("Status").selectOption("paused");
+  await page.getByLabel("Crawlers").uncheck();
+  await page.getByLabel("Admin dashboard").check();
+  await page.getByLabel("HTTPS-only").uncheck();
+  await page.getByLabel("Index page").selectOption("redirect");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/domains$/);
+
+  await expect(page.getByTestId("entity-table")).toContainText("Group D");
+  await expect(page.getByTestId("entity-table")).toContainText("paused");
+  await expect(page.getByTestId("entity-table")).toContainText("Admin");
+  await expect(page.getByTestId("entity-table")).toContainText("redirect");
+});

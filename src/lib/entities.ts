@@ -12,6 +12,49 @@ const optionalText = z.string().max(20000).nullable().default(null);
 const name = z.string().trim().min(1).max(200);
 const status = z.enum(["active", "paused", "archived"]).default("active");
 const bool01 = z.union([z.literal(0), z.literal(1)]).default(0);
+const bool01On = z.union([z.literal(0), z.literal(1)]).default(1);
+
+/** 可空 http(s) URL；空串与 null 等价（未配置）。 */
+const httpUrl = (max = 2048) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .default(null)
+    .refine((v) => v == null || v === "" || /^https?:\/\//i.test(v), "must be an http(s):// URL");
+
+/** 结构化多行配置：[{name,value}] 的 JSON 文本；urlValues=true 时 value 必须是 http(s) URL。 */
+const jsonRows = (opts: { urlValues?: boolean } = {}) =>
+  z
+    .string()
+    .trim()
+    .max(20000)
+    .nullable()
+    .default(null)
+    .refine((v) => {
+      if (v == null || v === "") return true;
+      try {
+        const o = JSON.parse(v);
+        return (
+          Array.isArray(o) &&
+          o.length <= 50 &&
+          o.every(
+            (r) =>
+              r &&
+              typeof r === "object" &&
+              typeof r.name === "string" &&
+              r.name.trim().length > 0 &&
+              r.name.length <= 100 &&
+              typeof r.value === "string" &&
+              r.value.length <= 2048 &&
+              (!opts.urlValues || r.value === "" || /^https?:\/\//i.test(r.value))
+          )
+        );
+      } catch {
+        return false;
+      }
+    }, opts.urlValues ? "rows must be JSON array of {name, value: http(s) URL}" : "rows must be JSON array of {name, value}");
 
 export const offerSchema = z.object({
   name,
@@ -23,6 +66,13 @@ export const offerSchema = z.object({
   currency: z.string().trim().regex(/^[A-Z]{3}$/, "currency must be ISO-4217").default("USD"),
   payout: z.number().min(0).max(1_000_000).default(0),
   status,
+  // F7 #16：Offer Settings / Values。
+  group_name: z.string().trim().max(200).nullable().default(null),
+  network_id: idRef,
+  offer_type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
+  redirect_type: z.enum(["301", "302", "meta", "js"]).default("302"),
+  settings: jsonRows(),
+  values_json: jsonRows(),
   notes,
 });
 
@@ -68,6 +118,15 @@ export const campaignSchema = z.object({
     .nullable()
     .default(null)
     .refine((v) => v == null || v === "" || safeBlockRedirect(v) !== null, "block_redirect must be an http(s) URL"),
+  // F7 #15：Campaign General / Parameters / S2S postbacks。
+  domain_id: idRef,
+  alias: z.string().trim().max(128).nullable().default(null),
+  group_name: z.string().trim().max(200).nullable().default(null),
+  flow_rotation: z.enum(["weighted", "sequential", "random"]).default("weighted"),
+  cost_model: z.enum(["cpc", "cpm", "cpa", "fixed"]).default("cpc"),
+  cost: z.number().min(0).max(1_000_000_000).default(0),
+  parameters: jsonRows(),
+  s2s_postbacks: jsonRows({ urlValues: true }),
   notes,
 });
 
@@ -103,6 +162,11 @@ export const flowSchema = z.object({
   filters: flowFilters, // F3 二期：过滤条件（JSON 文本）
   weight: z.number().int().min(0).max(10_000).default(100), // 相对权重，0 = 不参与轮换
   position: z.number().int().min(0).max(10_000).default(0),
+  // F7 #17：Collect clicks / Schema / Monitoring / Notes。
+  collect_clicks: bool01On,
+  schema_type: z.enum(["redirect", "preload", "action"]).default("redirect"),
+  monitoring: bool01,
+  notes,
 });
 
 export const landingSchema = z.object({
@@ -110,18 +174,30 @@ export const landingSchema = z.object({
   name,
   html: optionalText,
   type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
+  // F7 #20：Group / Folder（ZIP 内容存 KV，不在此表）。
+  group_name: z.string().trim().max(200).nullable().default(null),
+  folder: z.string().trim().max(500).nullable().default(null),
 });
 
 export const sourceSchema = z.object({
   name,
   type: z.enum(["manual", "api", "cost_pull"]).default("manual"),
-  api_config: optionalText, // 凭据引用 JSON，不存明文 secret
+  // Parameters 行：[{name,value}] JSON；凭据只存引用，不存明文 secret。
+  api_config: jsonRows(),
+  // F7 #18：Template / Traffic loss / S2S postback。
+  template: z.string().trim().max(128).nullable().default(null),
+  traffic_loss: z.number().min(0).max(100).default(0),
+  s2s_postback: httpUrl(),
 });
 
 export const networkSchema = z.object({
   name,
   status,
   notes,
+  // F7 #19：Template / Offer parameters / Postback URL；统计列无 AE 数据源，UI 显式标注未采集。
+  template: z.string().trim().max(128).nullable().default(null),
+  offer_parameters: jsonRows(),
+  postback_url: httpUrl(),
 });
 
 export const domainSchema = z.object({
@@ -136,6 +212,13 @@ export const domainSchema = z.object({
     ),
   campaign_id: idRef,
   is_primary: bool01,
+  // F7 #21：Group / Crawlers / Admin dashboard / HTTPS-only / Index page。
+  group_name: z.string().trim().max(200).nullable().default(null),
+  status: z.enum(["active", "paused"]).default("active"),
+  crawlers: bool01On,
+  admin_dashboard: bool01,
+  https_only: bool01On,
+  index_page: z.enum(["disabled", "index", "redirect"]).default("disabled"),
 });
 
 export interface EntityDef {
@@ -146,21 +229,88 @@ export interface EntityDef {
 }
 
 export const ENTITIES = {
-  offers: { table: "offers", schema: offerSchema, fields: ["name", "url", "currency", "payout", "status", "notes"] },
+  offers: {
+    table: "offers",
+    schema: offerSchema,
+    fields: [
+      "name",
+      "url",
+      "currency",
+      "payout",
+      "status",
+      "group_name",
+      "network_id",
+      "offer_type",
+      "redirect_type",
+      "settings",
+      "values_json",
+      "notes",
+    ],
+  },
   campaigns: {
     table: "campaigns",
     schema: campaignSchema,
-    fields: ["name", "default_offer_id", "default_source_id", "state", "blacklist", "whitelist", "list_mode", "block_redirect", "notes"],
+    fields: [
+      "name",
+      "default_offer_id",
+      "default_source_id",
+      "state",
+      "blacklist",
+      "whitelist",
+      "list_mode",
+      "block_redirect",
+      "domain_id",
+      "alias",
+      "group_name",
+      "flow_rotation",
+      "cost_model",
+      "cost",
+      "parameters",
+      "s2s_postbacks",
+      "notes",
+    ],
   },
   flows: {
     table: "flows",
     schema: flowSchema,
-    fields: ["campaign_id", "name", "offer_id", "landing_id", "is_default", "state", "filters", "weight", "position"],
+    fields: [
+      "campaign_id",
+      "name",
+      "offer_id",
+      "landing_id",
+      "is_default",
+      "state",
+      "filters",
+      "weight",
+      "position",
+      "collect_clicks",
+      "schema_type",
+      "monitoring",
+      "notes",
+    ],
   },
-  landings: { table: "landings", schema: landingSchema, fields: ["campaign_id", "name", "html", "type"] },
-  sources: { table: "sources", schema: sourceSchema, fields: ["name", "type", "api_config"] },
-  networks: { table: "networks", schema: networkSchema, fields: ["name", "status", "notes"] },
-  domains: { table: "domains", schema: domainSchema, fields: ["hostname", "campaign_id", "is_primary"] },
+  landings: {
+    table: "landings",
+    schema: landingSchema,
+    fields: ["campaign_id", "name", "html", "type", "group_name", "folder"],
+  },
+  sources: { table: "sources", schema: sourceSchema, fields: ["name", "type", "api_config", "template", "traffic_loss", "s2s_postback"] },
+  networks: { table: "networks", schema: networkSchema, fields: ["name", "status", "notes", "template", "offer_parameters", "postback_url"] },
+  domains: {
+    table: "domains",
+    schema: domainSchema,
+    fields: [
+      "hostname",
+      "campaign_id",
+      "is_primary",
+      "group_name",
+      "status",
+      "crawlers",
+      "admin_dashboard",
+      "https_only",
+      "index_page",
+    ],
+  },
 } satisfies Record<string, EntityDef>;
 
 export type EntityName = keyof typeof ENTITIES;

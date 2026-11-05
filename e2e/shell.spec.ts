@@ -74,6 +74,10 @@ async function mockShell(page: import("@playwright/test").Page) {
   await page.route("**/api/admin/conversions**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }) })
   );
+  // #34：/reports/exported 首屏拉导出历史；未桩会打真实 Worker 401 并产生 console error。
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, limit: 100, rows: [] }) })
+  );
   await page.route("**/api/admin/auth/me**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }) })
   );
