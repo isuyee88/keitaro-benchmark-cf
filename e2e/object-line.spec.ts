@@ -616,3 +616,24 @@ test("#25 URL 状态刷新复现；非法参数回退默认", async ({ page }) =
   await expect.poll(() => new URL(page.url()).search).toBe("");
 });
 
+test("#47 时间区间入 URL：刷新保持、非法值回退", async ({ page }) => {
+  await mockObjects(page, {
+    offers: [
+      { id: "o1", name: "Offer A", url: "https://a.example", currency: "USD", payout: 2, status: "active", notes: null },
+    ],
+  });
+  await page.goto("/offers");
+  await expect(page.getByLabel("时间范围")).toHaveValue("24h");
+  await page.getByLabel("时间范围").selectOption("7d");
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
+
+  await page.reload();
+  await expect(page.getByLabel("时间范围")).toHaveValue("7d");
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
+
+  // 非法值回退默认并被规范化掉。
+  await page.goto("/offers?range=bogus");
+  await expect(page.getByLabel("时间范围")).toHaveValue("24h");
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+});
+

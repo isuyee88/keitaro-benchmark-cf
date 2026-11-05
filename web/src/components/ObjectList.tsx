@@ -127,6 +127,8 @@ interface ListUrlState {
   size: number;
   sort: string;
   order: "asc" | "desc";
+  /** #47：时间区间入 URL，刷新/分享可恢复。 */
+  range: string;
 }
 
 function parseUrlState(
@@ -139,6 +141,7 @@ function parseUrlState(
   const rawPage = Number(sp.get("page"));
   const sort = sp.get("sort") ?? "created_at";
   const state = sp.get("state") ?? "";
+  const range = sp.get("range") ?? "24h";
   return {
     q: (sp.get("q") ?? "").slice(0, 100),
     stateFilter: stateOptions.includes(state) ? state : "",
@@ -149,6 +152,7 @@ function parseUrlState(
     size: PAGE_SIZE_OPTIONS.includes(rawSize) ? rawSize : defaultSize,
     sort: sortable.has(sort) ? sort : "created_at",
     order: (sp.get("order") ?? "").toLowerCase() === "asc" ? "asc" : "desc",
+    range: RANGES.some((r) => r.key === range) ? range : "24h",
   };
 }
 
@@ -200,7 +204,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [groupFilter, setGroupFilter] = useState(init.groupFilter);
   const [sourceFilter, setSourceFilter] = useState(init.sourceFilter);
   const [networkFilter, setNetworkFilter] = useState(init.networkFilter);
-  const [range, setRange] = useState("24h");
+  const [range, setRange] = useState(init.range);
   const [page, setPage] = useState(init.page);
   const [pageSize, setPageSize] = useState(init.size);
   const [selected, setSelected] = useState<string[]>([]);
@@ -251,6 +255,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     if (pageSize !== (ui.range ? 250 : 25)) next.set("size", String(pageSize));
     if (sort !== "created_at") next.set("sort", sort);
     if (order !== "desc") next.set("order", order);
+    if (ui.range && range !== "24h") next.set("range", range);
     if (next.toString() !== params.toString()) setParams(next, { replace: true });
   }, [
     search,
@@ -262,6 +267,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     pageSize,
     sort,
     order,
+    range,
     params,
     setParams,
     ui.range,

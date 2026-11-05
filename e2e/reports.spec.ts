@@ -164,6 +164,22 @@ test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Click
   expect(errors).toEqual([]);
 });
 
+test("#47 Dashboard range 入 URL：刷新保持、非法值回退", async ({ page }) => {
+  await mockReport(page);
+  await page.goto("/");
+  await page.getByLabel("时间范围").selectOption("7d");
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
+
+  await page.reload();
+  await expect(page.getByLabel("时间范围")).toHaveValue("7d");
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
+
+  // 非法值回退默认并被规范化掉。
+  await page.goto("/?range=bogus");
+  await expect(page.getByLabel("时间范围")).toHaveValue("24h");
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+});
+
 test("#30 Settings currency drives report money formatting", async ({ page }) => {
   await mockReport(page);
   await page.route("**/api/runtime/currency**", (route) =>

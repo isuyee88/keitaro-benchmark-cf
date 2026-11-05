@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router";
 
 import DashboardChart from "../components/DashboardChart";
 import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
@@ -70,7 +71,19 @@ function DashboardPanel({
 
 export default function Dashboard() {
   const qc = useQueryClient();
-  const [range, setRange] = useState("24h");
+  // #47：range 入 URL（读一次挂载初值，变更 replace 写回），刷新/分享可恢复。
+  const [params, setParams] = useSearchParams();
+  const initialRange = useRef<string | null>(null);
+  if (initialRange.current === null) {
+    const r = params.get("range") ?? "24h";
+    initialRange.current = RANGES.some((x) => x.key === r) ? r : "24h";
+  }
+  const [range, setRange] = useState(initialRange.current);
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (range !== "24h") next.set("range", range);
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }, [range, params, setParams]);
   const [campaignId, setCampaignId] = useState("");
   const [hiddenKpis, setHiddenKpis] = useState<string[]>([]);
   const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
