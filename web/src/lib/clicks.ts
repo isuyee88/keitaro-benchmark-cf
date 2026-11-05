@@ -29,11 +29,18 @@ export interface ClickPage {
   rows: ClickRow[];
   nextBefore: string | null;
   nextBeforeId: string | null;
+  /** #35：服务端排序模式下 hasNext 的唯一依据（cursor 模式与 nextBefore 等价）。 */
+  hasMore: boolean;
 }
 
 export interface ClickQueryArgs {
   sinceIso: string;
   cursor?: ClickCursor;
+  /** #35 服务端排序：sort=白名单键；order 默认 asc；offset 与 untilIso 仅排序模式使用。 */
+  sort?: string;
+  order?: "asc" | "desc";
+  offset?: number;
+  untilIso?: string;
   campaignId?: string;
   offerId?: string;
   country?: string;
@@ -46,6 +53,7 @@ interface RawClickPage {
   since: string;
   limit: number;
   rows: ClickRow[];
+  has_more?: boolean;
   next_before: string | null;
   next_before_id?: string | null;
 }
@@ -54,6 +62,12 @@ export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
   const qs = new URLSearchParams({ since_iso: args.sinceIso });
   if (args.cursor?.before) qs.set("before", args.cursor.before);
   if (args.cursor?.beforeId) qs.set("before_id", args.cursor.beforeId);
+  if (args.sort) {
+    qs.set("sort", args.sort);
+    if (args.order) qs.set("order", args.order);
+    if (typeof args.offset === "number") qs.set("offset", String(args.offset)); // 0 也是合法偏移，显式携带
+    if (args.untilIso) qs.set("until_iso", args.untilIso);
+  }
   if (args.campaignId) qs.set("campaign_id", args.campaignId);
   if (args.offerId) qs.set("offer_id", args.offerId);
   if (args.country) qs.set("country", args.country);
@@ -64,6 +78,7 @@ export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
     rows: data.rows ?? [],
     nextBefore: data.next_before ?? null,
     nextBeforeId: data.next_before_id ?? null,
+    hasMore: data.has_more ?? data.next_before != null,
   };
 }
 
@@ -125,6 +140,11 @@ export const CLICK_COLUMNS: ClickColumn[] = [
 
 export const DEFAULT_CLICK_COLUMNS: ClickColumnKey[] = CLICK_COLUMNS.map((c) => c.key);
 export const ALL_COLUMN_KEYS = DEFAULT_CLICK_COLUMNS;
+
+/** #35 服务端可排序列（= 非 missing 列，与后端 CLICK_SORT_COLUMNS 一一对应；missing 列无值不可排序）。 */
+export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = CLICK_COLUMNS.filter((c) => !c.missing).map(
+  (c) => c.key
+);
 
 export const COLUMNS_STORAGE_KEY = "clicklog.columns.v2";
 

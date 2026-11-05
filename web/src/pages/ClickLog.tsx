@@ -10,6 +10,7 @@ import { downloadCsvAndRecord } from "../lib/exports";
 import {
   ALL_COLUMN_KEYS,
   CLICK_COLUMNS,
+  CLICK_SORTABLE_KEYS,
   DEFAULT_CLICK_COLUMNS,
   clicksToCsv,
   fetchClicks,
@@ -41,16 +42,22 @@ export default function ClickLog() {
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [cursors, setCursors] = useState<Array<ClickCursor | undefined>>([undefined]);
+  // #35：排序模式的窗口上界，会话（挂载/Apply 筛选）开始时快照一次，
+  // 翻页期间新数据插入不会再造成 OFFSET 漂移；cursor 模式不传（游标天然抗前插）。
+  const [until, setUntil] = useState(() => new Date().toISOString());
 
   const since = useMemo(() => sinceFromHours(rangeHours(filters.range)), [filters.range]);
   const cursor = cursors[page];
 
   const query = useQuery({
-    queryKey: ["clicks", since, filters, pageSize, cursor, page],
+    // #35：sort 属于请求契约的一部分——变化必须换缓存键并重置分页（游标只对旧排序有效）。
+    queryKey: ["clicks", since, filters, pageSize, cursor, page, sort, until],
     queryFn: () =>
       fetchClicks({
         sinceIso: since,
-        cursor,
+        ...(sort
+          ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: until }
+          : { cursor }),
         campaignId: filters.campaignId || undefined,
         offerId: filters.offerId || undefined,
         country: filters.country || undefined,
@@ -66,19 +73,6 @@ export default function ClickLog() {
     [visible]
   );
 
-  const sortedRows = useMemo(() => {
-    if (!sort) return rows;
-    const col = CLICK_COLUMNS.find((c) => c.key === sort.key);
-    if (!col) return rows;
-    const sign = sort.dir === "asc" ? 1 : -1;
-    return [...rows].sort((a, b) => {
-      const av = col.value(a);
-      const bv = col.value(b);
-      if (typeof av === "number" && typeof bv === "number") return (av - bv) * sign;
-      return String(av).localeCompare(String(bv)) * sign;
-    });
-  }, [rows, sort]);
-
   const toggleColumn = (key: ClickColumnKey) => {
     const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
     const ordered = ALL_COLUMN_KEYS.filter((k) => next.includes(k));
@@ -88,24 +82,34 @@ export default function ClickLog() {
   };
 
   const toggleSort = (key: ClickColumnKey) => {
+    if (!CLICK_SORTABLE_KEYS.includes(key)) return; // missing 列无值，不可排序
     setSort((cur) => (cur?.key === key ? { key, dir: cur.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
+    setPage(0);
+    setCursors([undefined]);
   };
 
   const exportCsv = () => {
-    downloadCsvAndRecord(`clicks-log-${filters.range}.csv`, clicksToCsv(sortedRows, visibleColumns));
+    downloadCsvAndRecord(`clicks-log-${filters.range}.csv`, clicksToCsv(rows, visibleColumns));
   };
 
   const applyFilters = () => {
     setFilters({ ...draft });
     setPage(0);
     setCursors([undefined]);
+    setUntil(new Date().toISOString());
     setFiltersOpen(false);
   };
   const resetFilters = () => setDraft(EMPTY_FILTERS);
 
   const next = () => {
     const d = query.data;
-    if (!d?.nextBefore) return;
+    if (!d?.hasMore) return;
+    if (sort) {
+      // #35：排序模式 = OFFSET 分页，页码即偏移，无需游标。
+      setPage((p) => p + 1);
+      return;
+    }
+    if (!d.nextBefore) return;
     const nextCursor = { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
     setCursors((cur) => {
       const copy = [...cur];
@@ -154,29 +158,40 @@ export default function ClickLog() {
         <table className="tc-table">
           <thead>
             <tr>
-              {visibleColumns.map((c) => (
-                <th key={c.key}>
-                  <button
-                    type="button"
-                    aria-label={`按 ${c.label} 排序`}
-                    className="inline-flex items-center gap-1"
-                    onClick={() => toggleSort(c.key)}
-                  >
-                    {c.label}
-                    {sort?.key === c.key ? (
-                      <span className="text-[9px] text-[var(--tc-muted)]" aria-hidden="true">
-                        {sort.dir === "asc" ? "▲" : "▼"}
-                      </span>
+              {visibleColumns.map((c) => {
+                const sortable = CLICK_SORTABLE_KEYS.includes(c.key);
+                return (
+                  <th key={c.key}>
+                    {sortable ? (
+                      <button
+                        type="button"
+                        aria-label={`按 ${c.label} 排序`}
+                        className="inline-flex items-center gap-1"
+                        onClick={() => toggleSort(c.key)}
+                      >
+                        {c.label}
+                        {sort?.key === c.key ? (
+                          <span className="text-[9px] text-[var(--tc-muted)]" aria-hidden="true">
+                            {sort.dir === "asc" ? "▲" : "▼"}
+                          </span>
+                        ) : (
+                          <DragHandle />
+                        )}
+                      </button>
                     ) : (
-                      <DragHandle />
+                      // missing 列未采集、无值可排，退化为纯表头。
+                      <span className="inline-flex items-center gap-1">
+                        {c.label}
+                        <DragHandle />
+                      </span>
                     )}
-                  </button>
-                </th>
-              ))}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
-            {sortedRows.map((r) => (
+            {rows.map((r) => (
               <tr key={r.clickId}>
                 {visibleColumns.map((c) => (
                   <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
@@ -185,7 +200,7 @@ export default function ClickLog() {
                 ))}
               </tr>
             ))}
-            {sortedRows.length === 0 && (
+            {rows.length === 0 && (
               <tr>
                 <td colSpan={visibleColumns.length} className="h-[480px] text-center align-middle text-[var(--tc-text-muted)]">
                   {query.isLoading || query.isFetching ? "Loading…" : "No clicks"}
@@ -206,11 +221,11 @@ export default function ClickLog() {
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={Boolean(query.data?.nextBefore)}
+        hasNext={Boolean(query.data?.hasMore)}
         onPrev={() => setPage((p) => Math.max(0, p - 1))}
         onNext={next}
         onExport={exportCsv}
-        exportDisabled={sortedRows.length === 0}
+        exportDisabled={rows.length === 0}
       />
 
       {filtersOpen && (

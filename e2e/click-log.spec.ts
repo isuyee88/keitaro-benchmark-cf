@@ -75,7 +75,8 @@ const PAGED_ROWS: FixtureRow[] = Array.from({ length: 60 }, (_, i) => {
   };
 });
 
-/** 按 (before, before_id)/country 过滤并模拟 limit+1 截断，与端点复合游标语义一致。 */
+/** 按 (before, before_id)/country 过滤、#35 sort/order/offset 服务端排序，并模拟 limit+1 截断，
+ * 与端点两种分页语义一致。 */
 async function mockClicks(page: Page, opts: MockOpts = {}) {
   const pageSize = opts.pageSize ?? 50;
   const data = opts.rows ?? ROWS;
@@ -86,14 +87,38 @@ async function mockClicks(page: Page, opts: MockOpts = {}) {
     const beforeId = url.searchParams.get("before_id");
     const country = url.searchParams.get("country");
     const subId = url.searchParams.get("sub_id");
+    const sort = url.searchParams.get("sort");
+    const desc = url.searchParams.get("order") === "desc";
+    const offset = Number(url.searchParams.get("offset") ?? 0);
     let rows = data;
     if (country) rows = rows.filter((r) => r.country === country);
     if (subId) rows = rows.filter((r) => r.subId === subId);
-    if (before) {
-      rows = rows.filter((r) => r.ts < before || (r.ts === before && beforeId != null && r.clickId < beforeId));
+    let slice: FixtureRow[];
+    let hasMore: boolean;
+    if (sort) {
+      // 与后端一致：主排序列 + 同方向 (ts, clickId) 兜底成全序，再按 offset 截页。
+      const key = sort as keyof FixtureRow;
+      const sign = desc ? -1 : 1;
+      const sorted = [...rows].sort((a, b) => {
+        const av = a[key];
+        const bv = b[key];
+        const cmp =
+          typeof av === "number" && typeof bv === "number"
+            ? av - bv
+            : String(av).localeCompare(String(bv));
+        if (cmp !== 0) return cmp * sign;
+        const t = a.ts.localeCompare(b.ts) * sign;
+        return t !== 0 ? t : a.clickId.localeCompare(b.clickId) * sign;
+      });
+      slice = sorted.slice(offset, offset + pageSize);
+      hasMore = sorted.length > offset + pageSize;
+    } else {
+      if (before) {
+        rows = rows.filter((r) => r.ts < before || (r.ts === before && beforeId != null && r.clickId < beforeId));
+      }
+      slice = rows.slice(0, pageSize);
+      hasMore = rows.length > pageSize;
     }
-    const slice = rows.slice(0, pageSize);
-    const hasMore = rows.length > pageSize;
     const tail = slice[slice.length - 1];
     await route.fulfill({
       status: 200,
@@ -103,8 +128,9 @@ async function mockClicks(page: Page, opts: MockOpts = {}) {
         since: url.searchParams.get("since_iso") ?? "",
         limit: pageSize,
         rows: slice,
-        next_before: hasMore ? tail?.ts ?? null : null,
-        next_before_id: hasMore ? tail?.clickId ?? null : null,
+        has_more: hasMore,
+        next_before: !sort && hasMore ? tail?.ts ?? null : null,
+        next_before_id: !sort && hasMore ? tail?.clickId ?? null : null,
       }),
     });
   });
@@ -273,18 +299,71 @@ test("CSV header matches the visible table columns", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("sorting toggles direction without dropping rows", async ({ page }) => {
+test("#35 server-side sort sends sort/order and reflects server order", async ({ page }) => {
   const errors = collectErrors(page);
-  await mockClicks(page);
+  const requests: URL[] = [];
+  await mockClicks(page, { requests });
 
   await page.goto("/reports/clicks");
   await expect(page.getByTestId("page-range")).toHaveText("1–5");
 
+  // 首次加载为默认 ts 倒序（无 sort 参数）
+  expect(requests[0].searchParams.get("sort")).toBeNull();
+
+  // Date and time 升序：sort=ts&order=asc 进请求，服务端排序后首行最旧（c5）
   await page.getByRole("button", { name: "按 Date and time 排序" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c5");
+  const asc = requests[requests.length - 1];
+  expect(asc.searchParams.get("sort")).toBe("ts");
+  expect(asc.searchParams.get("order")).toBe("asc");
+  expect(asc.searchParams.get("offset")).toBe("0");
+
+  // 再点切倒序：服务端返回最新在前（c1）
   await page.getByRole("button", { name: "按 Date and time 排序" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c1");
-  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  expect(requests[requests.length - 1].searchParams.get("order")).toBe("desc");
+
+  // 切换排序列：sort 换键并重置页码（offset 回 0）
+  await page.getByRole("button", { name: "按 Country flag 排序" }).click();
+  await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c5"); // DE 最小
+  const byCountry = requests[requests.length - 1];
+  expect(byCountry.searchParams.get("sort")).toBe("country");
+  expect(byCountry.searchParams.get("order")).toBe("asc");
+
+  // 未采集列无排序按钮（无值可排）
+  await expect(page.getByRole("button", { name: "按 IP 排序" })).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
+test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)", async ({ page }) => {
+  const errors = collectErrors(page);
+  const requests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+
+  // 走到第 2 页（cursor 模式）
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  expect(requests[1].searchParams.get("before_id")).toBe(PAGED_ROWS[24].clickId);
+
+  // 此时点排序：必须重置回第 1 页（offset=0），而不是把旧页码套在新排序上
+  await page.getByRole("button", { name: "按 Country flag 排序" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  const sortReq = requests[requests.length - 1];
+  expect(sortReq.searchParams.get("sort")).toBe("country");
+  expect(sortReq.searchParams.get("offset")).toBe("0");
+  expect(sortReq.searchParams.get("before")).toBeNull();
+  expect(sortReq.searchParams.get("until_iso")).not.toBeNull();
+
+  // 排序模式翻页走 offset 而非游标
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  const paged = requests[requests.length - 1];
+  expect(paged.searchParams.get("offset")).toBe("25");
+  expect(paged.searchParams.get("before")).toBeNull();
 
   expect(errors).toEqual([]);
 });

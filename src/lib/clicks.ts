@@ -1,8 +1,12 @@
 // clicks.ts —— G6 点击明细读模型（只读，AE 明细查询）。
 // 列布局见 src/lib/ae.ts：index1=campaignId，blob1=clickId，blob2=offerId，…
 // 只暴露白名单字段（AE 无 IP/PII 槽位；未知列一律不查）。
-// 分页：复合游标 (before timestamp, beforeId clickId) → timestamp DESC, blob1 DESC。
-// 只用 timestamp 做游标会在同一秒 >1 行时漏行（timestamp 精度到秒）；clickId 兜底同秒并列。
+// 分页两种模式（#35）：
+// - 默认（无 sort）：复合游标 (before timestamp, beforeId clickId) → timestamp DESC, blob1 DESC。
+//   只用 timestamp 做游标会在同一秒 >1 行时漏行（timestamp 精度到秒）；clickId 兜底同秒并列。
+// - 排序（sort=白名单键）：LIMIT+OFFSET 分页 + until 上界冻结窗口；ORDER BY 白名单列 + 同方向
+//   (timestamp, blob1) 兜底成全序。AE SQL 官方文档：ORDER BY 需配 LIMIT（AENG 数据集豁免）、
+//   OFFSET 为非负整数字面量、不支持 NULLS FIRST/LAST（developers.cloudflare.com/analytics/sql-api）。
 // 一次多取 1 行判断还有没有下一页。
 
 export interface ClickDetailRow {
@@ -27,6 +31,26 @@ export interface ClickQuery {
   params: Record<string, string>;
 }
 
+// #35 服务端排序白名单：API sort key → AE 列。与 SELECT 白名单同源（未知列一律拒绝），
+// 排序方向只允许 asc/desc；拼 SQL 前必须经此映射，禁止把用户输入带进 ORDER BY。
+export const CLICK_SORT_COLUMNS = {
+  ts: "timestamp",
+  clickId: "blob1",
+  campaignId: "index1",
+  offerId: "blob2",
+  flowId: "blob3",
+  landingId: "blob4",
+  sourceId: "blob5",
+  subId: "blob13",
+  country: "blob6",
+  device: "blob7",
+  os: "blob8",
+  browser: "blob9",
+  isBot: "blob10",
+  isUnique: "double1",
+} as const;
+export type ClickSortKey = keyof typeof CLICK_SORT_COLUMNS;
+
 export interface ClickDetailOptions {
   sinceISO: string;
   beforeISO?: string;
@@ -36,11 +60,22 @@ export interface ClickDetailOptions {
   country?: string;
   subId?: string;
   limit: number; // 已校验 1..200
+  /** #35：排序列（白名单键）。给出即进入 OFFSET 分页模式（before 游标仅对固定 ts 排序有效）。 */
+  sortCol?: ClickSortKey;
+  sortDir?: "asc" | "desc";
+  /** #35：OFFSET 分页偏移（已校验非负整数）。AE SQL 要求 OFFSET 为非负整数字面量。 */
+  offset?: number;
+  /** #35：排序模式的上界（ISO）。冻结窗口防翻页期间新数据插入造成 OFFSET 漂移。 */
+  untilISO?: string;
 }
 
 export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
   const where = ["timestamp >= $since"];
   const params: Record<string, string> = { since: o.sinceISO };
+  if (o.untilISO) {
+    where.push("timestamp <= $until");
+    params.until = o.untilISO;
+  }
   if (o.beforeISO && o.beforeId) {
     where.push("(timestamp < $before OR (timestamp = $before AND blob1 < $beforeId))");
     params.before = o.beforeISO;
@@ -65,6 +100,12 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
     where.push("blob13 = $subId");
     params.subId = o.subId;
   }
+    // #35：排序模式用白名单列 + 同方向 (timestamp, blob1) 兜底，构成全序（clickId 唯一），
+  // OFFSET 翻页在不重不漏的前提下结果稳定；AE SQL 不支持 NULLS FIRST/LAST，NULL 归组后仍由兜底键定序。
+  const orderBy = o.sortCol
+    ? `ORDER BY ${CLICK_SORT_COLUMNS[o.sortCol]} ${o.sortDir === "desc" ? "DESC" : "ASC"}, timestamp ${o.sortDir === "desc" ? "DESC" : "ASC"}, blob1 ${o.sortDir === "desc" ? "DESC" : "ASC"}`
+    : "ORDER BY timestamp DESC, blob1 DESC";
+  const offsetSql = o.sortCol && o.offset ? `\nOFFSET ${o.offset}` : "";
   const sql = `
 SELECT
   timestamp  AS ts,
@@ -83,8 +124,8 @@ SELECT
   double1    AS isUnique
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE ${where.join("\n  AND ")}
-ORDER BY timestamp DESC, blob1 DESC
-LIMIT ${o.limit + 1}`;
+${orderBy}
+LIMIT ${o.limit + 1}${offsetSql}`;
   return { sql, params };
 }
 
