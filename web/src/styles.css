@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* #57：dark: 变体绑定 data-theme（组件里既有 dark:* 类随主题开关生效，而非跟随系统媒体查询）。 */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 :root {
   /* M6.0 实测为浅色后台；不启用暗色，避免与参考基线出现双重样式。 */
   color-scheme: light;
@@ -41,6 +44,44 @@
   --tc-warning-bg: #fff7e6;
   --tc-focus-ring: #64b5f6;
   --tc-accent: #22a4d4;
+}
+
+/* ── #57 暗色档：只换 token，不动组件（与 :root 同 specificity，靠源顺序覆盖）──
+   保持不变：topbar 三色（顶栏本就深色）、text-invert/success/primary（绿按钮底）、focus-ring。 */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --tc-bg: #1b1b1e;
+  --tc-surface: #232326;
+  --tc-surface-muted: #2a2a2e;
+  --tc-surface-muted2: #2e2e33;
+  --tc-active: #3a3a3e;
+  --tc-text: #e6e6e9;
+  --tc-text-strong: #fafafa;
+  --tc-muted: #a3a7ab;
+  --tc-text-muted: #8d9195;
+  --tc-text-faint: #6e7276;
+  --tc-border: #3a3a3e;
+  --tc-border-strong: #57575c;
+  --tc-border-divider: #4a4a4f;
+  --tc-divider: #333338;
+  --tc-divider-soft: #2e2e33;
+  --tc-hover: #3e3527;
+  --tc-pos: #4ade80;
+  --tc-neg: #fb8a8a;
+  --tc-danger: #ef5350;
+  --tc-danger-accent: #f0607e;
+  --tc-success-strong: #6fca76;
+  --tc-warning-text: #d9a441;
+  --tc-warning-bg: #39301c;
+  --tc-accent: #3eabdb;
+  --tc-link: #6cb6ff;
+
+  /* 无 dark: 配对的高冲突调色板类（错误横幅红、警示琥珀）在暗色档覆盖；
+     已核对与既有 dark:* 类无叠加冲突（Login 的 dark:bg-red-950 / dark:text-red-300 不受影响）。 */
+  --color-red-50: #2a1518;
+  --color-red-200: #55282c;
+  --color-red-700: #f87171;
+  --color-amber-700: #d9a441;
 }
 
 html,
@@ -107,7 +148,8 @@ textarea {
 .tc-btn-primary {
   border-color: var(--tc-primary);
   background: var(--tc-primary);
-  color: var(--tc-surface);
+  /* #57：按钮文本用 invert（白）而非 surface——暗色档 surface 变深，文本须保持反白。 */
+  color: var(--tc-text-invert);
 }
 .tc-btn-primary:hover:not(:disabled) {
   background: var(--tc-primary);

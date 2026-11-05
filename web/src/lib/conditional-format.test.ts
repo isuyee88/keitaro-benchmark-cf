@@ -3,12 +3,16 @@ import { describe, expect, it } from "vitest";
 import { toneOf, trendGlyph } from "./conditional-format";
 
 // #54 验收：红/绿 token 在白底与行 hover 底上均须 ≥4.5:1（WCAG AA 文本）。
-// 色值与 styles.css 的 .tc-pos/.tc-neg 及 tbody tr:hover 保持同步。
+// #57 增补暗色档。色值与 styles.css 的 :root / [data-theme=dark] 的 --tc-pos/--tc-neg/--tc-hover 保持同步。
 
 const WHITE = "#ffffff";
-const HOVER = "#fff1ce"; // .tc-table tbody tr:hover
-const POS = "#166534"; // .tc-pos（绿，tailwind green-800）
-const NEG = "#b91c1c"; // .tc-neg（红，tailwind red-700）
+const HOVER = "#fff1ce"; // 明色 --tc-hover
+const POS = "#166534"; // 明色 --tc-pos（绿，tailwind green-800）
+const NEG = "#b91c1c"; // 明色 --tc-neg（红，tailwind red-700）
+const DARK_SURFACE = "#232326"; // 暗色 --tc-surface
+const DARK_HOVER = "#3e3527"; // 暗色 --tc-hover（琥珀深档）
+const POS_DARK = "#4ade80"; // 暗色 --tc-pos
+const NEG_DARK = "#fb8a8a"; // 暗色 --tc-neg
 
 function srgbChannel(v: number): number {
   const c = v / 255;
@@ -53,7 +57,7 @@ describe("trendGlyph", () => {
   });
 });
 
-describe("对比度断言（明色主题；暗色待 Track C 主题层后补）", () => {
+describe("对比度断言（明色主题）", () => {
   it("pos/neg 文本在白底与 hover 底均 ≥4.5:1", () => {
     for (const bg of [WHITE, HOVER]) {
       expect(contrastRatio(POS, bg)).toBeGreaterThanOrEqual(4.5);
@@ -64,5 +68,19 @@ describe("对比度断言（明色主题；暗色待 Track C 主题层后补）"
   it("表头文本 #333333 on #fafafa ≥4.5:1；正文 #212121 on #ffffff ≥4.5:1", () => {
     expect(contrastRatio("#333333", "#fafafa")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#212121", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("对比度断言（暗色主题，#57）", () => {
+  it("pos/neg 文本在暗色底与暗色 hover 底均 ≥4.5:1", () => {
+    for (const bg of [DARK_SURFACE, DARK_HOVER]) {
+      expect(contrastRatio(POS_DARK, bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(NEG_DARK, bg)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("暗色正文 #e6e6e9 / 次要 #a3a7ab on #232326 ≥4.5:1", () => {
+    expect(contrastRatio("#e6e6e9", "#232326")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#a3a7ab", "#232326")).toBeGreaterThanOrEqual(4.5);
   });
 });

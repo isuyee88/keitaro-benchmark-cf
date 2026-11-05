@@ -5,6 +5,15 @@ import { useQuery } from "@tanstack/react-query";
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
+import {
+  applyTheme,
+  loadThemeMode,
+  resolvedTheme,
+  saveThemeMode,
+  watchSystemDark,
+  type ResolvedTheme,
+  type ThemeMode,
+} from "../lib/theme";
 import { Icon, type IconName } from "./icons";
 import Modal from "./Modal";
 
@@ -174,6 +183,37 @@ function HealthBadge() {
   );
 }
 
+// #57：主题切换——图标语义=当前主题（太阳=浅色、月亮=深色）；点击在浅/深间切换并持久化；
+// 首次未选择时为 auto（跟随系统，含实时联动），一旦手动点击即固定。
+function ThemeToggle() {
+  const [mode, setMode] = useState<ThemeMode>(loadThemeMode);
+  const [resolved, setResolved] = useState<ResolvedTheme>(() => resolvedTheme(mode));
+
+  useEffect(() => {
+    setResolved(applyTheme(mode));
+    saveThemeMode(mode);
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode !== "auto") return;
+    return watchSystemDark(() => setResolved(applyTheme("auto")));
+  }, [mode]);
+
+  const modeLabel = mode === "auto" ? "跟随系统" : mode === "light" ? "浅色" : "深色";
+  return (
+    <button
+      type="button"
+      data-testid="theme-toggle"
+      aria-label={`切换主题（当前${resolved === "light" ? "浅色" : "深色"}，${modeLabel}）`}
+      title={`主题：${modeLabel}（点击切换到${resolved === "light" ? "深色" : "浅色"}）`}
+      onClick={() => setMode(resolved === "light" ? "dark" : "light")}
+      className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
+    >
+      <Icon name={resolved === "light" ? "sun" : "moon"} width={20} height={20} />
+    </button>
+  );
+}
+
 export default function AppShell() {
   const branding = useBranding();
   const navigate = useNavigate();
@@ -299,6 +339,7 @@ export default function AppShell() {
         </div>
 
         <div className="ml-auto flex items-center gap-1 pr-4">
+          <ThemeToggle />
           <HeaderMenu label="帮助" icon="help">
             {() => (
               <div className="px-3 py-2">
