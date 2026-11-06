@@ -90,10 +90,31 @@ node ops/scripts/dev/prod-verify.mjs   # 8/8；SPA/静态资源/API 均可达
 
 > 该 host 的安全边界依赖应用层 JWT（`/api/admin/*`）+ postback key；托管规则仅对该 host 跳过，其余 host 不受影响。
 
+#### 5.1.1 规则预算与顺序（2026-11-05 实测，改动前必读）
+
+`http_request_firewall_custom` 入口 ruleset `28a77ebbed004fe1a095c39eb1a5abb4`（v51）实测 **6 条规则 / 5 条 enabled**；Free 档配额 `rulesets.firewall_custom_max_rules` = **5** ⇒ **预算已 5/5 用尽，剩余 0 条**。**新增任何规则前必须先腾出槽位。**
+
+两条硬约束：
+
+1. **顺序**：上面这条 skip 规则 `62073e449de44d5b830e1f5989b99e80` 位于 **index 3**，且携带 `ruleset: "current"` ⇒ **它之后的自定义规则对该 host 一律不执行**。任何要作用于 `p.isuyee.com` 的新规则**必须插到 index 3 之前**，API 侧显式传 `position`（`execute` 规则默认追加到末尾，会静默失效）。
+2. **改前快照 + `dry_run`**：任何 create / patch / delete 先 `?dry_run=true` 预检，并保存改动前后的 entrypoint 快照；改完立即重跑下面的核对命令，断言 **enabled ≤ 5** 且新规则下标 **< 3**。
+
+```bash
+# 核对规则数与顺序（zone id 必须无连字符，连字符形式实测返回 HTTP 404 / code 7003）
+curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
+  "https://api.cloudflare.com/client/v4/zones/12a2e6ec48886c155720137cc99f9565/rulesets/phases/http_request_firewall_custom/entrypoint" \
+  | jq '{total: (.result.rules|length), enabled: ([.result.rules[]|select(.enabled)]|length), order: [.result.rules[]|{id, enabled}]}'
+```
+
+> 判据用 **`enabled`** 而非 `total`：现状 `total=6 / enabled=5`，按 `total` 判会误报失败。disabled 规则是否占配额 `[未验证]`，实测确认前按"也占"保守处理。
+> ⚠️ 现存违规：本 ruleset 中规则 `f85ad3540b744449a2f186486c908900` 的表达式内嵌了**明文密钥**，应轮换该密钥并改为 Worker 侧常量时间比较。密钥值不得写入任何仓库文件。
+> 完整分析与处置方案见 `docs/cloudflare-integration-plan.md` §7.0.6 / §10.1 G5 / §12。
+
 ## 6. 回滚路径
 
 - 版本回退：`wrangler rollback <version-id>`（hook 会 ask；按数据/流量异常硬信号判定后人工执行）。
 - 自定义域解除：`wrangler domains delete keitaro-benchmark-cf <domain>`（高风险，人工确认）。
+- workflow 文件变更 SOP（classicPCtoken 一次性凭据通道、直推告警处置）见 `ops/runbook/cicd.md` §1/§3（CI-2 #75）。
 
 ## 7. 生产密钥
 

@@ -11,7 +11,7 @@ export interface EntityRow {
   [key: string]: unknown;
 }
 
-export type FieldType = "text" | "textarea" | "number" | "select" | "checkbox" | "group" | "template";
+export type FieldType = "text" | "textarea" | "number" | "select" | "checkbox" | "group" | "template" | "entityRef";
 
 export interface FieldConfig {
   key: string;
@@ -21,6 +21,8 @@ export interface FieldConfig {
   options?: Array<{ value: string; label: string }>;
   defaultValue?: string | number;
   placeholder?: string;
+  /** #73：entityRef 字段的选项来源（offers/landings/campaigns）。 */
+  refEntity?: EntityName;
 }
 
 export interface EntityConfig {
@@ -137,10 +139,14 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     listColumns: ["name", "campaign_id", "offer_id", "is_default"],
     fields: [
       { key: "name", label: "Flow name", type: "text", required: true },
-      { key: "campaign_id", label: "Campaign ID", type: "text" },
-      { key: "offer_id", label: "Offer ID", type: "text" },
-      { key: "landing_id", label: "Landing ID", type: "text" },
-      { key: "is_default", label: "Default flow", type: "checkbox", defaultValue: 0 },
+      // #73：offer_id/landing_id 改 entityRef 下拉（选项 = 全量 offers/landings，
+      // Campaign 编辑器弹层内按 campaign 归属过滤）；手填 ID 的历史值保留可选。
+      { key: "campaign_id", label: "Campaign", type: "entityRef", refEntity: "campaigns" },
+      { key: "offer_id", label: "Offer", type: "entityRef", refEntity: "offers" },
+      { key: "landing_id", label: "Landing", type: "entityRef", refEntity: "landings" },
+      // #73：is_default 三态（0/1/2）——渲染由 formBody flows 分支拦截（radio 组），
+      // 这里 type=number 保证 rowToForm/fieldValue 不按 checkbox 压值（2 会被压成 0/1）。
+      { key: "is_default", label: "Flow type", type: "number", defaultValue: 0 },
       {
         key: "state",
         label: "Status",
@@ -162,8 +168,13 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         defaultValue: "redirect",
       },
       { key: "monitoring", label: "Monitoring", type: "checkbox", defaultValue: 0 },
-      { key: "filters", label: "Filters (JSON)", type: "textarea" },
+      // #73：Filters tab 结构化编辑（结构化编辑器 + 裸 JSON 兼容读入保存回 JSON）。
+      { key: "filters", label: "Filters", type: "textarea" },
       { key: "notes", label: "Notes", type: "textarea" },
+      // #73：Schema/Monitoring tab 面板承载键——formBody 显式分支拦截渲染，
+      // 不走通用 renderField；提交值 null 由服务端 z.object 剥离，不入库。
+      { key: "rotation_panel", label: "Rotation", type: "text" },
+      { key: "monitoring_panel", label: "Monitoring panel", type: "text" },
     ],
   },
   landings: {

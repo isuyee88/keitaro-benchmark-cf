@@ -2,7 +2,7 @@
 // 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router";
 
 import CampaignLists from "../components/CampaignLists";
@@ -61,9 +61,9 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "campaign_id",
       "collect_clicks",
     ],
-    Schema: ["schema_type"],
+    Schema: ["schema_type", "rotation_panel"],
     Filters: ["filters"],
-    Monitoring: ["monitoring"],
+    Monitoring: ["monitoring", "monitoring_panel"],
     Notes: ["notes"],
   },
   landings: {
@@ -406,6 +406,190 @@ function rowsToJson(rows: RowEntry[]): string {
   return clean.length === 0 ? "" : JSON.stringify(clean.map((r) => ({ name: r.name.trim(), value: r.value })));
 }
 
+// —— #73 Flow Filters 结构化编辑器 ——
+
+/** 结构化 filter 行类型（对标 Keitaro Filters tab；63 类型枚举先落 3 代表 + 宽键兼容）。 */
+interface FlowFilterRow {
+  type: string;
+  /** 值列表：Country 多选 / Keyword 逗号切分文本 / Uniqueness 布尔均存 string[]。 */
+  values: string[];
+  /** Uniqueness 等布尔型：checked 表达 IS NOT（negate）。 */
+  negate?: boolean;
+}
+
+const FLOW_FILTER_TYPE_OPTIONS = [
+  { value: "country", label: "Country" },
+  { value: "keyword", label: "Keyword" },
+  { value: "uniqueness", label: "Uniqueness" },
+];
+
+/** 结构化类型白名单；其余小写宽键（device/sourceId/subId 等）直通行存取。 */
+const STRUCTURED_TYPES = ["country", "keyword", "uniqueness"];
+
+/** 存量 JSON 兼容读入：known 4 维 → 结构化行；其余小写宽键 → 直通行；__mode → AND·OR。 */
+function parseFlowFilters(value: string): { rows: FlowFilterRow[]; mode: "AND" | "OR" } {
+  const rows: FlowFilterRow[] = [];
+  let mode: "AND" | "OR" = "AND";
+  if (value.trim()) {
+    try {
+      const o = JSON.parse(value);
+      if (o && typeof o === "object" && !Array.isArray(o)) {
+        for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+          if (k === "__mode" && (v === "AND" || v === "OR")) {
+            mode = v;
+            continue;
+          }
+          const values = Array.isArray(v) ? v.map((x) => String(x)) : [];
+          const lower = k.toLowerCase();
+          if (lower === "country") {
+            rows.push({ type: "country", values });
+          } else if (lower === "keyword") {
+            rows.push({ type: "keyword", values });
+          } else if (lower === "uniqueness") {
+            const negate = values.includes("false");
+            rows.push({ type: "uniqueness", values: negate ? [] : values, negate });
+          } else if (STRUCTURED_TYPES.includes(lower)) {
+            rows.push({ type: lower, values });
+          } else {
+            rows.push({ type: k, values });
+          }
+        }
+      }
+    } catch {
+      /* 损坏 JSON：编辑器置空；保存走服务端校验兜底（fail-open 不过滤） */
+    }
+  }
+  return { rows, mode };
+}
+
+function flowFiltersToJson(rows: FlowFilterRow[], mode: "AND" | "OR"): string {
+  const out: Record<string, string[]> = {};
+  for (const r of rows) {
+    if (r.type === "uniqueness") {
+      out[r.type] = r.negate ? ["false"] : ["true"];
+      continue;
+    }
+    // #73：空值行也写入（[] 守卫会让 onChange→useEffect 联动重置丢掉刚加的空行——
+    // 用户切完 Filter type 行就消失；[] 过服务端 refine，round-trip parse 保留空行）。
+    out[r.type] = r.values.map((v) => v.trim()).filter(Boolean);
+  }
+  if (rows.length === 0) return "";
+  return JSON.stringify({ __mode: mode, ...out });
+}
+
+function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  const [rows, setRows] = useState<FlowFilterRow[]>(() => parseFlowFilters(value).rows);
+  const [mode, setMode] = useState<"AND" | "OR">(() => parseFlowFilters(value).mode);
+  useEffect(() => {
+    const parsed = parseFlowFilters(value);
+    setRows(parsed.rows);
+    setMode(parsed.mode);
+  }, [value]);
+  const commit = (nextRows: FlowFilterRow[], nextMode: "AND" | "OR" = mode) => {
+    setRows(nextRows);
+    setMode(nextMode);
+    onChange(flowFiltersToJson(nextRows, nextMode));
+  };
+  return (
+    <div className="space-y-3" data-testid="flow-filters-editor">
+      <div className="flex items-center gap-2 text-sm">
+        <span className="text-[var(--tc-muted)]">Logical relation</span>
+        <div className="tc-seg" role="group" aria-label="Logical relation">
+          {(["AND", "OR"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              data-testid={`flow-filters-mode-${m.toLowerCase()}`}
+              onClick={() => commit(rows, m)}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      </div>
+      {rows.map((row, idx) => (
+        <div key={idx} className="flex items-center gap-2" data-testid={`flow-filter-row-${idx + 1}`}>
+          <select
+            aria-label={`Filter type ${idx + 1}`}
+            className="tc-select w-[140px]"
+            value={row.type}
+            onChange={(e) => {
+              const type = e.target.value;
+              commit(
+                rows.map((r, i) =>
+                  i === idx ? (type === "uniqueness" ? { type, values: [], negate: false } : { type, values: [] }) : r,
+                ),
+              );
+            }}
+          >
+            {FLOW_FILTER_TYPE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          {row.type === "uniqueness" ? (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                aria-label={`Uniqueness value ${idx + 1}`}
+                checked={row.negate === true}
+                onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, negate: e.target.checked } : r)))}
+              />
+              <span className="text-[var(--tc-muted)]">IS NOT</span>
+            </label>
+          ) : (
+            <input
+              aria-label={`Filter values ${idx + 1}`}
+              className="tc-input min-w-0 flex-1"
+              placeholder={row.type === "country" ? "US, DE, … (comma separated)" : "value1, value2, …"}
+              value={row.values.join(", ")}
+              onChange={(e) =>
+                commit(
+                  rows.map((r, i) =>
+                    i === idx
+                      ? {
+                          ...r,
+                          values: e.target.value
+                            .split(",")
+                            .map((x) => x.trim())
+                            .filter(Boolean),
+                        }
+                      : r,
+                  ),
+                )
+              }
+            />
+          )}
+          <button
+            type="button"
+            aria-label={`Remove filter ${idx + 1}`}
+            className="tc-btn"
+            onClick={() => commit(rows.filter((_, i) => i !== idx))}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="tc-btn"
+        aria-label="Add filter"
+        data-testid="flow-filters-add"
+        onClick={() => setRows([...rows, { type: "country", values: [] }])}
+      >
+        Add filter
+      </button>
+      {rows.some((r) => !STRUCTURED_TYPES.includes(r.type)) && (
+        <p className="text-xs text-[var(--tc-muted)]">
+          Untyped rows are stored as-is; their click-time filtering semantics are pending.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function RowsEditor({
   label,
   urlValues,
@@ -543,7 +727,6 @@ interface FlowForm {
   monitoring: number;
   notes: string;
 }
-
 const EMPTY_FLOW: FlowForm = {
   name: "",
   is_default: 0,
@@ -686,6 +869,28 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     [flowsQ.data, id],
   );
 
+  // #73：Create Flow 弹层的 Offer/Landing 选择器——选项来自本 campaign 归属的对象（campaign_id 过滤）。
+  const offersQ = useQuery({
+    queryKey: ["entities", "offers"],
+    queryFn: () => listEntities("offers", 200),
+    enabled: name === "campaigns" && !isNew,
+    retry: false,
+  });
+  const landingsQ = useQuery({
+    queryKey: ["entities", "landings"],
+    queryFn: () => listEntities("landings", 200),
+    enabled: name === "campaigns" && !isNew,
+    retry: false,
+  });
+  const campaignOffers = useMemo(
+    () => (offersQ.data ?? []).filter((o) => String(o.campaign_id ?? "") === String(id)),
+    [offersQ.data, id],
+  );
+  const campaignLandings = useMemo(
+    () => (landingsQ.data ?? []).filter((l) => String(l.campaign_id ?? "") === String(id)),
+    [landingsQ.data, id],
+  );
+
   // #22：Group 字段的下拉选项来自 Groups 对象；历史值不在列表时仍保留为可选项。
   const groupsQ = useQuery({
     queryKey: ["entities", "groups"],
@@ -701,6 +906,32 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     enabled: config.fields.some((f) => f.type === "template"),
     retry: false,
   });
+
+  // #73：entityRef 字段（flows 的 campaign_id/offer_id/landing_id）——选项来自对应对象全量列表，
+  // 历史值（手填 ID 或已删除对象）不在列表时保留为可选项。
+  const entityRefEntities = useMemo(() => {
+    const ents = new Set<EntityName>();
+    for (const f of config.fields) if (f.type === "entityRef" && f.refEntity) ents.add(f.refEntity);
+    return [...ents];
+  }, [config.fields]);
+  const refQs = useQueries({
+    queries: entityRefEntities.map((ent) => ({
+      queryKey: ["entities", ent],
+      queryFn: () => listEntities(ent, 200),
+      retry: false,
+      enabled: entityRefEntities.length > 0,
+    })),
+  });
+  const refOptions = useMemo(() => {
+    const out: Partial<Record<EntityName, Array<{ value: string; label: string }>>> = {};
+    entityRefEntities.forEach((ent, i) => {
+      out[ent] = (refQs[i]?.data ?? []).map((r) => ({
+        value: String(r.id ?? ""),
+        label: String(r.name ?? r.id ?? ""),
+      }));
+    });
+    return out;
+  }, [entityRefEntities, refQs]);
 
   const createFlow = useMutation({
     mutationFn: () =>
@@ -807,6 +1038,26 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         />
       );
     }
+    if (f.type === "entityRef") {
+      const current = String(form[f.key] ?? "");
+      const opts = [...(refOptions[f.refEntity ?? "offers"] ?? [])];
+      if (current && !opts.some((o) => o.value === current)) opts.push({ value: current, label: current });
+      return (
+        <select
+          aria-label={f.label}
+          className="tc-select w-full"
+          value={current}
+          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+        >
+          <option value="">—</option>
+          {opts.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      );
+    }
     if (f.type === "checkbox") {
       return (
         <input
@@ -902,7 +1153,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 />
                 Regular
               </label>
-              <label className="inline-flex items-center gap-2 text-sm">
+              <label className="mr-5 inline-flex items-center gap-2 text-sm">
                 <input
                   type="radio"
                   name="flow-type"
@@ -911,7 +1162,69 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 />
                 Default
               </label>
+              <label className="inline-flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="flow-type"
+                  data-testid="flow-type-forced"
+                  checked={Number(form.is_default) === 2}
+                  onChange={() => setForm((s) => ({ ...s, is_default: 2 }))}
+                />
+                Forced
+              </label>
+              <p className="text-xs text-[var(--tc-muted)]">
+                Forced = 强制 rotation（点击决策只走此 flow）。当前 build 前端先存配置，点击侧语义挂账。
+              </p>
             </fieldset>
+          );
+        }
+        if (name === "flows" && key === "filters") {
+          return (
+            <div key={key} className="space-y-2">
+              <span className="block text-sm text-[var(--tc-text)]">{f.label}</span>
+              <FlowFiltersEditor
+                value={String(form.filters ?? "")}
+                onChange={(next) => setForm((s) => ({ ...s, filters: next }))}
+              />
+            </div>
+          );
+        }
+        if (name === "flows" && key === "rotation_panel") {
+          return (
+            <div
+              key={key}
+              data-testid="flow-rotation-panel"
+              className="space-y-3 rounded border border-[var(--tc-border)] p-4"
+            >
+              <span className="block text-sm text-[var(--tc-text)]">Landing pages &amp; offers</span>
+              <p className="text-xs text-[var(--tc-muted)]">
+                Rotation engine (multi landing/offer rows with Direct URL and Offer selection Before/After Click) is
+                pending — this panel is the skeleton.
+              </p>
+              <label className="block space-y-2 text-sm">
+                <span>Direct URL</span>
+                <input aria-label="Direct URL" className="tc-input w-full" placeholder="https://…" disabled />
+              </label>
+              <label className="block space-y-2 text-sm">
+                <span>Offer selection</span>
+                <select aria-label="Offer selection" className="tc-select w-full" disabled>
+                  <option>Before Click</option>
+                  <option>After Click</option>
+                </select>
+              </label>
+            </div>
+          );
+        }
+        if (name === "flows" && key === "monitoring_panel") {
+          return (
+            <div key={key} data-testid="flow-monitoring-panel" className="space-y-3">
+              <button type="button" className="tc-btn" aria-label="Add task" disabled>
+                Add task
+              </button>
+              <p className="text-sm text-[var(--tc-muted)]" data-testid="flow-monitoring-empty">
+                There are no tasks for monitoring yet.
+              </p>
+            </div>
           );
         }
         const first = keys[0] === key;
@@ -1198,7 +1511,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       <td>{String(f.name ?? "—")}</td>
                       <td>{String(f.offer_id ?? "—")}</td>
                       <td>{String(f.landing_id ?? "—")}</td>
-                      <td>{Number(f.is_default) === 1 ? "Default" : "Regular"}</td>
+                      <td>
+                        {Number(f.is_default) === 1 ? "Default" : Number(f.is_default) === 2 ? "Forced" : "Regular"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1248,7 +1563,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     />
                     Regular
                   </label>
-                  <label className="inline-flex items-center gap-2">
+                  <label className="mr-5 inline-flex items-center gap-2">
                     <input
                       type="radio"
                       name="new-flow-type"
@@ -1257,24 +1572,53 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     />
                     Default
                   </label>
+                  <label className="inline-flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="new-flow-type"
+                      data-testid="new-flow-type-forced"
+                      checked={flowForm.is_default === 2}
+                      onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
+                    />
+                    Forced
+                  </label>
+                  <p className="text-xs text-[var(--tc-muted)]">
+                    Forced = 强制 rotation（点击决策只走此 flow）。当前 build 前端先存配置，点击侧语义挂账。
+                  </p>
                 </fieldset>
                 <label className="block space-y-2 text-sm">
-                  <span>Offer ID</span>
-                  <input
-                    aria-label="Offer ID"
-                    className="tc-input w-full"
+                  <span>Offer</span>
+                  <select
+                    aria-label="Offer"
+                    data-testid="new-flow-offer-select"
+                    className="tc-select w-full"
                     value={flowForm.offer_id}
                     onChange={(e) => setFlowForm((s) => ({ ...s, offer_id: e.target.value }))}
-                  />
+                  >
+                    <option value="">—</option>
+                    {(campaignOffers ?? []).map((o) => (
+                      <option key={o.id} value={String(o.id)}>
+                        {String(o.name ?? o.id)} ({String(o.id)})
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="block space-y-2 text-sm">
-                  <span>Landing ID</span>
-                  <input
-                    aria-label="Landing ID"
-                    className="tc-input w-full"
+                  <span>Landing</span>
+                  <select
+                    aria-label="Landing"
+                    data-testid="new-flow-landing-select"
+                    className="tc-select w-full"
                     value={flowForm.landing_id}
                     onChange={(e) => setFlowForm((s) => ({ ...s, landing_id: e.target.value }))}
-                  />
+                  >
+                    <option value="">—</option>
+                    {(campaignLandings ?? []).map((l) => (
+                      <option key={l.id} value={String(l.id)}>
+                        {String(l.name ?? l.id)} ({String(l.id)})
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="block space-y-2 text-sm">
                   <span>Position</span>

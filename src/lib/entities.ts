@@ -208,6 +208,10 @@ export const campaignSchema = z.object({
   notes,
 });
 
+/** #73：flowFilters 校验放宽——键白名单（country/device/sourceId/subId）扩为
+ * 小写下划线短键，值一律 string[]（每项 ≤128）；特殊键 __mode（AND|OR）承载
+ * Flow 编辑器 Filters tab 的 Logical relation。点击侧 flowMatches（fail-open）
+ * 仍只消费认识的 4 维，keyword/uniqueness 等新维的过滤语义挂账（前端先存配置）。 */
 const flowFilters = z
   .string()
   .trim()
@@ -221,21 +225,25 @@ const flowFilters = z
       if (!o || typeof o !== "object" || Array.isArray(o)) return false;
       return Object.entries(o).every(
         ([k, val]) =>
-          ["country", "device", "sourceId", "subId"].includes(k) &&
-          Array.isArray(val) &&
-          val.every((x) => typeof x === "string" && x.length <= 128),
+          /^[a-z_]{1,32}$/.test(k) &&
+          (k === "__mode"
+            ? val === "AND" || val === "OR"
+            : Array.isArray(val) && val.every((x) => typeof x === "string" && x.length <= 128)),
       );
     } catch {
       return false;
     }
-  }, "filters must be JSON {country?,device?,sourceId?,subId?: string[]}");
+  }, "filters must be JSON {<lowercase_key>?: string[], __mode?: AND|OR}");
 
 export const flowSchema = z.object({
   campaign_id: idRef,
   name,
   offer_id: idRef,
   landing_id: idRef,
-  is_default: bool01,
+  // #73：is_default 三态——0 Regular / 1 Default / 2 Forced（强制 rotation）前端先存配置。
+  // bool01 被多 schema 共用禁全局改，flows 专属扩 literal(2)；点击侧 toFlowConfig
+  // 仍按 ===1 消费 isDefault，Forced 的点击决策语义挂账（flow-config.ts）。
+  is_default: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
   state: z.enum(["active", "inactive"]).default("active"), // F3：inactive 不参与点击决策
   filters: flowFilters, // F3 二期：过滤条件（JSON 文本）
   weight: z.number().int().min(0).max(10_000).default(100), // 相对权重，0 = 不参与轮换

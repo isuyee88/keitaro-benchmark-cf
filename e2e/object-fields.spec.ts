@@ -282,6 +282,87 @@ test("#17 Flow Schema/Monitoring/Notes 保存后读回", async ({ page }) => {
   await expect(page.getByLabel("Position")).toHaveValue("7");
 });
 
+// #73：Flow 编辑器 tabs——Filters 结构化编辑器（Add filter/AND·OR/存量 JSON 读入）、
+// Schema rotation 面板骨架、Monitoring 任务空态、Forced 三态 radio。
+test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monitoring 空态", async ({ page }) => {
+  const store = await mockEntities(page, {
+    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
+    landings: [{ id: "l1", name: "Landing A", campaign_id: "c1" }],
+    flows: [
+      {
+        id: "f1",
+        name: "Flow 1",
+        campaign_id: "c1",
+        offer_id: "o1",
+        landing_id: "l1",
+        is_default: 2,
+        state: "active",
+        weight: 100,
+        position: 0,
+        collect_clicks: 1,
+        schema_type: "redirect",
+        monitoring: 0,
+        // 存量 4 维 JSON：兼容读入结构化行，保存回 JSON。
+        filters: '{"country":["US","DE"]}',
+        notes: null,
+      },
+    ],
+  });
+  await page.goto("/flows/f1");
+
+  // entityRef 下拉（历史值不在 opts 时保留可选）。
+  await expect(page.getByLabel("Offer", { exact: true })).toBeVisible();
+
+  // Filters tab：存量 country JSON → 结构化行。
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const editor = page.getByTestId("flow-filters-editor");
+  await expect(editor).toBeVisible();
+  await expect(page.getByLabel("Filter type 1")).toHaveValue("country");
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("US, DE");
+
+  // Add filter → 新行默认 country 空值；切 keyword 填值。
+  await page.getByTestId("flow-filters-add").click();
+  await expect(page.getByLabel("Filter type 2")).toHaveValue("country");
+  await page.getByLabel("Filter type 2").selectOption("keyword");
+  await page.getByLabel("Filter values 2").fill("vpn");
+  // Logical relation AND/OR 切换。
+  await page.getByTestId("flow-filters-mode-or").click();
+  await expect(page.getByTestId("flow-filters-mode-or")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("flow-filters-mode-and").click();
+
+  // Uniqueness 行：checkbox = IS NOT。
+  await page.getByTestId("flow-filters-add").click();
+  await page.getByLabel("Filter type 3").selectOption("uniqueness");
+  await page.getByLabel("Uniqueness value 3").check();
+
+  // Schema tab：rotation 面板骨架可见。
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(page.getByTestId("flow-rotation-panel")).toBeVisible();
+  await expect(page.getByTestId("flow-rotation-panel")).toContainText("Direct URL");
+
+  // Monitoring tab：任务空态文案。
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await expect(page.getByTestId("flow-monitoring-empty")).toHaveText("There are no tasks for monitoring yet.");
+
+  // Forced radio 选中（is_default=2 读入）。
+  await page.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(page.getByTestId("flow-type-forced")).toBeChecked();
+
+  // Save → 提交 is_default=2 + 序列化 filters JSON（含 __mode 与 uniqueness ["false"]）。
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/flows$/);
+  expect(store.flows[0]).toMatchObject({ is_default: 2 });
+  const saved = JSON.parse(String(store.flows[0].filters));
+  expect(saved).toMatchObject({ __mode: "AND", country: ["US", "DE"], keyword: ["vpn"], uniqueness: ["false"] });
+
+  // 读回：结构化行与 mode 一致。
+  await page.goto("/flows/f1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByLabel("Filter type 1")).toHaveValue("country");
+  await expect(page.getByLabel("Filter type 3")).toHaveValue("uniqueness");
+  await expect(page.getByTestId("flow-filters-mode-and")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page }) => {
   const store = await mockEntities(page, {
     landings: [{ id: "l1", name: "Landing 1", type: "local", html: "<html><body>LP</body></html>" }],

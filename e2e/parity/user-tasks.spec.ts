@@ -231,9 +231,10 @@ test.describe("M6.5 PA-10 用户任务", () => {
       await page.getByTestId("object-create").click();
       await expect(page.getByRole("heading", { name: "Create Flow", exact: true })).toBeVisible();
     });
-    await test.step("填写名称与 Campaign ID", async () => {
+    await test.step("填写名称与 Campaign", async () => {
       await page.getByLabel("Flow name").fill("Task Flow");
-      await page.getByLabel("Campaign ID").fill("camp-demo-1");
+      // #73：flows 的 campaign_id/offer_id/landing_id 改 entityRef 下拉（手填 ID 历史值仍可选）。
+      await page.getByLabel("Campaign", { exact: true }).selectOption({ label: "Demo Campaign One" });
       await page.getByRole("button", { name: "Apply", exact: true }).click();
     });
     await test.step("列表可见新 Flow", async () => {

@@ -240,6 +240,8 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
 test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({ page }) => {
   await mockObjects(page, {
     campaigns: [campaign(1)],
+    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
+    landings: [{ id: "l1", name: "Landing A", campaign_id: "c1" }],
     flows: [],
   });
   // #71：跟踪链接签发桩——URL query 展示依赖签发响应的 url。
@@ -269,12 +271,19 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   const dialog = page.getByRole("dialog", { name: "Create Flow" });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Flow name").fill("Flow 1");
-  await dialog.getByLabel("Offer ID").fill("o1");
+  // #73：Offer/Landing 改下拉选择器（选项 = 本 campaign 归属的 offers/landings）。
+  const offerSelect = dialog.getByTestId("new-flow-offer-select");
+  await expect(offerSelect).toBeVisible();
+  await expect(offerSelect.locator("option")).toHaveCount(2); // "—" + Offer A
+  await offerSelect.selectOption("o1");
+  await dialog.getByTestId("new-flow-landing-select").selectOption("l1");
+  // #73：Forced 三态 radio。
+  await dialog.getByTestId("new-flow-type-forced").click();
   await dialog.getByRole("button", { name: "Apply" }).click();
 
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("campaign-flows")).toContainText("Flow 1");
-  await expect(page.getByTestId("campaign-flows")).toContainText("Regular");
+  await expect(page.getByTestId("campaign-flows")).toContainText("Forced");
 
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
   await expect(page.getByTestId("tracking-link-button")).toBeVisible();
