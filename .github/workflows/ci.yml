@@ -1,0 +1,48 @@
+# .github/workflows/ci.yml —— CI-3（#76）：门禁管线。
+# GitHub Free 私仓无分支保护/rulesets（实测 403，plan §3 #13）：本 job 是服务器端强制的载体，
+# CI-5 的 deploy 将 needs 本 job —— 坏代码到不了生产。
+# 触发说明：所有 push + PR 双触发（分支 push 与 PR merge-ref 各跑一次，merge-ref 那次是合并判据）；
+# 分钟预算评估见 plan §9 R3（~300min/月 << 2000min）。
+name: ci
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6 # TODO(CI-7 收口): 第三方 action 按 commit SHA pin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run check:bundle
+
+  # D1 迁移漂移对账（plan §5 安全包络第 5 层）。
+  # CLOUDFLARE_API_TOKEN secret 未配置时跳过（CI-3 允许先绿主线、后补 token）。
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node ops/scripts/dev/d1-drift-check.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

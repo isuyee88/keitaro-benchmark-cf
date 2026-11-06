@@ -37,7 +37,7 @@
 |---|---|---|
 | 本地 | `.husky/pre-commit` = typecheck+全量 vitest；零 lint 工具 | 规范检查=0；测试过重（与目标颠倒） |
 | GitHub | `.github/` 仅模板，零 workflow；无分支保护（Free 403） | CI 空白；无服务器端强制 |
-| 部署 | `ops/run.mjs` 唯一入口（hook 硬拦裸 wrangler）；`prod-verify.mjs`(8/8)、`smoke-click-flow.mjs`、`prod-review.spec.ts` 已有 | 全手动；单 Worker 同体；远程 D1 迁移状态不明（本地至 0021，0021 未提交） |
+| 部署 | `ops/run.mjs` 唯一入口（hook 硬拦裸 wrangler）；`prod-verify.mjs`(8/8)、`smoke-click-flow.mjs`、`prod-review.spec.ts` 已有 | 全手动；单 Worker 同体；远程 D1 落后本地 3 个迁移（0019/0020/0021 未 apply，2026-11-06 实测——prod Worker 停在 M5 版属正常 pending，由 CI-5 部署链 apply；0021 已随 b94a349 提交） |
 
 ## 3. 外部事实核查（全部官方一手出处，2026-11-06 抓取/实测）
 
