@@ -1,15 +1,14 @@
-# .github/workflows/push-main-guard.yml —— CI-2（#75）：main 直推检测告警（补偿式）。
-# GitHub Free 私仓分支保护/rulesets 实测 403（plan §3 #13），无法服务器端禁直推：
-# 本 workflow 是补偿层——直推 main（commit 无关联 PR）时自动开告警 Issue（label ops）。
-# 正常 PR merge 的 merge-commit 关联 PR ≠ 空集，不误报（plan §8 红3/绿3 判据）。
+# .github/workflows/push-main-guard.yml —— CI-2（#75）：main 直推检测告警（Free 补偿式）。
+# 背景：GitHub Free 私仓分支保护/rulesets 实测 403（2026-11-06），无服务器端禁直推——
+# 本 workflow 是补偿层：push 到 main 时逐 commit 查 PR 关联，无关联 = 直推 →
+# 自动开告警 Issue（同 commit 指纹查重）+ run 置红以在 run 列表可见。
+# 经 PR 判据（双通道）：API /commits/{sha}/pulls 非空（merge/rebase commit），
+# 或 subject 含 "(#N)"（squash 惯例，如 b94a349 "(#52 #66 #71)"）。
+# 告警处置流程见 ops/runbook/cicd.md。
 name: push-main-guard
 on:
   push:
     branches: [main]
-
-concurrency:
-  group: push-main-guard
-  cancel-in-progress: false
 
 permissions:
   issues: write
@@ -18,30 +17,52 @@ permissions:
 jobs:
   guard:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
-      - name: Detect direct push (no associated PR)
-        id: detect
+      - name: 逐 commit 检查 PR 关联
+        id: check
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
         run: |
-          count=$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq 'length')
-          echo "associated_prs=${count}" >> "$GITHUB_OUTPUT"
-          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          DIRECT=""
+          FORCED=$(jq -r '.forced // false' "$GITHUB_EVENT_PATH")
+          for sha in $(jq -r '.commits[].id // empty' "$GITHUB_EVENT_PATH"); do
+            n=$(gh api "repos/$REPO/commits/$sha/pulls" --jq 'length')
+            if [ "$n" -gt 0 ]; then continue; fi
+            subj=$(jq -r --arg s "$sha" '.commits[] | select(.id==$s) | .message' "$GITHUB_EVENT_PATH" | head -1)
+            if printf '%s' "$subj" | grep -qE '\(#[0-9]+\)'; then continue; fi
+            DIRECT="$DIRECT $sha"
+          done
+          echo "direct='$DIRECT' forced='$FORCED'" >> "$GITHUB_OUTPUT"
+          if [ -n "$DIRECT" ] || [ "$FORCED" = "true" ]; then
+            echo "检出直推:$DIRECT forced=$FORCED"
+          else
+            echo "本 push 全部经 PR 关联，放行"
+          fi
 
-      - name: Open alert issue on direct push
-        if: steps.detect.outputs.associated_prs == '0'
+      - name: 开告警 Issue 并置红
+        if: steps.check.outputs.direct != '' || steps.check.outputs.forced == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          SHA: ${{ steps.detect.outputs.sha }}
         run: |
-          subject=$(gh api "repos/${REPO}/commits/${SHA}/commits" --jq '.commit.message' | head -1)
-          gh issue create --repo "${REPO}" \
-            --label "ops" \
-            --title "main 直推告警：${subject}" \
-            --body "commit ${SHA} 被直接推送到 main，无关联 PR（\`/commits/${SHA}/pulls\` = 空集）。
-          违反 main-只走-PR 纪律（plan §10 A5）。push-main-guard 自动开出（#75 补偿式，非误报判据见 workflow 头注释）。
-          正常 PR merge 不触发本告警；红路径演练证据见 #75 关闭评论。"
+          set -euo pipefail
+          for sha in ${{ steps.check.outputs.direct }}; do
+            short=$(printf '%s' "$sha" | cut -c1-7)
+            title="[guard] 直推 main：$short"
+            # 指纹查重：同 commit 已有 open 告警则追加评论，不重复开
+            num=$(gh api "search/issues?q=repo:$REPO+is:issue+is:open+in:title:$short" --jq '.items | length')
+            body="commit：https://github.com/$REPO/commit/$sha"$'\n\n'"触发：push-main-guard 检出无 PR 关联的直推。"$'\n'"处置（二选一，见 ops/runbook/cicd.md）："$'\n'"- 补开关联 PR 或书面说明理由（授权直推）后关闭本 Issue"$'\n'"- 未授权：revert 该 commit 并走 PR 重新合入"
+            if [ "$num" -eq 0 ]; then
+              gh issue create --repo "$REPO" --label ops --title "$title" --body "$body"
+            else
+              gh api "search/issues?q=repo:$REPO+is:issue+is:open+in:title:$short" --jq '.items[0].number' | xargs -I{} gh issue comment {} --repo "$REPO" --body "再次检出同 commit：$sha"
+            fi
+          done
+          if [ '${{ steps.check.outputs.forced }}' = 'true' ]; then
+            gh api "search/issues?q=repo:$REPO+is:issue+is:open+[guard]+force-push" --jq '.items | length' | { read n; if [ "$n" -eq 0 ]; then gh issue create --repo "$REPO" --label ops --title "[guard] force-push main 检出" --body "push 事件 forced=true（历史改写），请核对 main 与远端基线。"; fi; }
+          fi
+          echo "::error::main 直推检出（告警 Issue 已开）"
+          exit 1
