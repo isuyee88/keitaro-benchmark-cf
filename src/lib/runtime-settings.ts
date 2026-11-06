@@ -159,6 +159,16 @@ function cleanParam(v: string | null): string {
     .slice(0, 128);
 }
 
+/** #102：按 Global aliases 配置的别名列表取单个查询参数（首个非空命中）。
+ * 用于 Keyword 等单一取值的维度；sourceId/subId 因有固定优先键仍走各自专用函数。 */
+export function resolveAliasParam(url: URL, settings: RuntimeSettings, key: string): string {
+  for (const name of aliasParamNames(settings, key)) {
+    const value = cleanParam(url.searchParams.get(name));
+    if (value) return value;
+  }
+  return "";
+}
+
 /** source_id 固定优先，其后按 Global aliases 的 source 配置顺序取值。 */
 export function resolveSourceId(url: URL, settings: RuntimeSettings): string {
   const names = ["source_id", ...aliasParamNames(settings, "source")];

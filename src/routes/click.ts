@@ -10,7 +10,13 @@ import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../li
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { landingConfigKey } from "../lib/landing-config";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
-import { isConfiguredBot, loadRuntimeSettings, resolveSourceId, resolveSubId } from "../lib/runtime-settings";
+import {
+  isConfiguredBot,
+  loadRuntimeSettings,
+  resolveAliasParam,
+  resolveSourceId,
+  resolveSubId,
+} from "../lib/runtime-settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
@@ -82,36 +88,119 @@ async function loadLandingHtml(env: Env, landingId: string): Promise<string | nu
   return await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId));
 }
 
-interface FlowFilters {
-  country?: string[];
-  device?: string[];
-  sourceId?: string[];
-  subId?: string[];
+/** #102：单条 filter 定义（编辑器存储形：JSON 键 = type，值 = string[]）。
+ * 具体口径见 entities.ts flowFilters 与 web EntityEditor 的 STRUCTURED_TYPES。 */
+interface FlowFilterDef {
+  type: string;
+  values: string[];
 }
 
-/** filters 为 JSON 文本；空/损坏一律视为「不过滤」（fail-open，避免配置笔误掐死流量）。 */
+interface FlowFilters {
+  defs: FlowFilterDef[];
+  mode: "AND" | "OR";
+}
+
+/** 值列表规范化：去空白、丢弃空串（编辑器空行存 []，语义等同「该条不生效」）。 */
+function normValues(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => String(x).trim()).filter(Boolean);
+}
+
+/** filters 为 JSON 文本；空/损坏一律视为「不过滤」（fail-open，避免配置笔误掐死流量）。
+ * #102：解析为有序条目列表 + __mode（AND 默认 / OR），供统一求值器消费。 */
 function parseFlowFilters(raw: string | null | undefined): FlowFilters | null {
   if (!raw) return null;
+  let o: unknown;
   try {
-    const o = JSON.parse(raw);
-    return o && typeof o === "object" && !Array.isArray(o) ? (o as FlowFilters) : null;
+    o = JSON.parse(raw);
   } catch {
     return null;
   }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+  const rec = o as Record<string, unknown>;
+  const mode: "AND" | "OR" = rec.__mode === "OR" ? "OR" : "AND";
+  const defs: FlowFilterDef[] = [];
+  const seen = new Set<string>();
+  for (const [k, v] of Object.entries(rec)) {
+    if (k === "__mode") continue;
+    const key = k.toLowerCase();
+    if (seen.has(key)) continue; // JSON 键大小写重名时以首个为准
+    seen.add(key);
+    defs.push({ type: k, values: normValues(v) });
+  }
+  return { defs, mode };
 }
 
-function flowMatches(
-  flow: FlowConfig,
-  dims: { country: string; device: string; subId: string },
+/** 未知维度告警去重表（进程级）——fail-open 但要可观测，不再纯静默。 */
+let warnedFilterTypes = new Set<string>();
+/** 测试辅助：清空告警去重表。 */
+export function __resetFilterWarnings(): void {
+  warnedFilterTypes = new Set<string>();
+}
+
+/** #102 单条求值：返回 true/false=命中判定，null=该条不参与布尔组合（未知维/空值）。
+ *  - IS / IS NOT：negate = values 含 "false"（编辑器 Uniqueness 勾选框的存储形）；
+ *  - keyword 为「包含」语义（Keitaro Keyword filter 匹配参数内关键词，非全等）；
+ *  - uniqueness：values ["true"]=只要新访客，["false"]=只要老访客。 */
+function evalFilter(
+  def: FlowFilterDef,
+  dims: { country: string; device: string; subId: string; keyword: string },
   sourceId: string,
+  unique: boolean,
+): boolean | null {
+  const key = def.type.toLowerCase();
+  const negate = def.values.includes("false");
+  const has = (hay: string, needle: string) => hay.toLowerCase() === needle.toLowerCase();
+  let hit: boolean | null;
+  switch (key) {
+    case "country":
+      hit = def.values.length === 0 ? null : def.values.some((v) => has(dims.country, v));
+      break;
+    case "device":
+      hit = def.values.length === 0 ? null : def.values.some((v) => has(dims.device, v));
+      break;
+    case "sourceid":
+      hit = def.values.length === 0 ? null : def.values.some((v) => has(sourceId, v));
+      break;
+    case "subid":
+      hit = def.values.length === 0 ? null : def.values.some((v) => has(dims.subId, v));
+      break;
+    case "keyword": {
+      const hay = dims.keyword.toLowerCase();
+      hit = def.values.length === 0 ? null : def.values.some((v) => v !== "" && hay.includes(v.toLowerCase()));
+      break;
+    }
+    case "uniqueness":
+      hit = unique;
+      break;
+    default:
+      if (!warnedFilterTypes.has(key)) {
+        warnedFilterTypes.add(key);
+        console.warn(`[click] unknown flow filter type "${key}" — fail-open (放行)`);
+      }
+      return null;
+  }
+  if (hit === null) return null;
+  return negate ? !hit : hit;
+}
+
+/** #102：统一求值器（对齐 Keitaro filtering.html「IS / IS NOT」+「AND / OR」）。
+ *  AND（默认）= 全部生效条件为真；OR = 任一为真。无生效条件 = 不过滤（fail-open）。 */
+export function flowMatches(
+  flow: FlowConfig,
+  dims: { country: string; device: string; subId: string; keyword: string },
+  sourceId: string,
+  unique = true,
 ): boolean {
   const f = parseFlowFilters(flow.filters);
   if (!f) return true;
-  if (f.country?.length && !f.country.map((x) => x.toUpperCase()).includes(dims.country)) return false;
-  if (f.device?.length && !f.device.includes(dims.device)) return false;
-  if (f.sourceId?.length && !f.sourceId.includes(sourceId)) return false;
-  if (f.subId?.length && !f.subId.includes(dims.subId)) return false;
-  return true;
+  const results: boolean[] = [];
+  for (const def of f.defs) {
+    const r = evalFilter(def, dims, sourceId, unique);
+    if (r !== null) results.push(r);
+  }
+  if (results.length === 0) return true;
+  return f.mode === "OR" ? results.some(Boolean) : results.every(Boolean);
 }
 
 /** FNV-1a 32 位：用 clickId 作稳定种子做加权抽签（无状态、可复现、无需 DO）。 */
@@ -221,11 +310,25 @@ click.get("/:token", async (c) => {
     normalizeSourceId(campaignCfg?.defaultSourceId) ||
     "";
   const subId = resolveSubId(requestUrl, runtime) || dims.subId;
+  // #102：Keyword filter 消费的维度——沿用 settings.main.aliases.keyword（默认
+  // `keyword, utm_term, utm_kwd`），与 Source/SubId 同一套 alias 解析口径。
+  const keyword = resolveAliasParam(requestUrl, runtime, "keyword") || dims.keyword;
   const isBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
-  const matchDims = { country: dims.country, device: isBot ? "bot" : dims.device, subId };
+  const matchDims = { country: dims.country, device: isBot ? "bot" : dims.device, subId, keyword };
+  // #102：Uniqueness filter 需要判重结果——判重本身与 flow 选择无关，故提前到决策前。
+  //   privacy.allowCollectingData=false → 不产生统计口径，判重按「新访客」处理（不写 DO 指纹）。
+  //   DO 异常时不额外处理：与旧行为一致，由 isUnique 自身语义决定。
+  type UniqueStub = { isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }> };
+  let unique = true;
+  let uniqueStub: UniqueStub | null = null;
+  if (runtime.privacy.allowCollectingData) {
+    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub;
+    uniqueStub = stub;
+    unique = (await stub.isUnique(ip, ua)).isUnique;
+  }
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
   const activeMatching = flows
-    .filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId))
+    .filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId, unique))
     .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
   const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
   const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");
@@ -251,20 +354,14 @@ click.get("/:token", async (c) => {
   const resolvedFlowId = selectedFlow?.flowId ?? (boundFlow ? "" : payload.flowId);
   const resolvedLandingId = selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId;
 
-  // 3) 去重判定（DO，campaignId 分片；单写者串行化并发双击）
-  //    privacy.allowCollectingData=false → 不产生点击统计（不写 DO 指纹、不写 AE），仅做跳转。
+  // 3) 写 AE（非阻塞，不 await）。判重已在 2.1 前完成（#102 Uniqueness filter 需要；
+  //    privacy.allowCollectingData=false 时不判重也不写 AE，只做跳转）。
   const ts = new Date().toISOString();
   const clickToken = await ct3.sign(
     { ...payload, clickId, offerId, flowId: resolvedFlowId, landingId: resolvedLandingId, issuedAt: ts },
     env.CLICK_TOKEN_SECRET,
   );
-  if (runtime.privacy.allowCollectingData) {
-    const id = env.UNIQUE_DO.idFromName(payload.campaignId);
-    const stub = env.UNIQUE_DO.get(id) as unknown as {
-      isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }>;
-    };
-    const { isUnique } = await stub.isUnique(ip, ua);
-
+  if (uniqueStub) {
     // 4) 写 AE（非阻塞，不 await）。
     const row: ClickAnalyticsRow = {
       campaignId: payload.campaignId,
@@ -281,7 +378,7 @@ click.get("/:token", async (c) => {
       isBot: isBot ? "1" : "0",
       referrer: dims.referrer,
       ts,
-      isUnique: isUnique ? 1 : 0,
+      isUnique: unique ? 1 : 0,
       cost: 0,
       revenue: 0,
     };
