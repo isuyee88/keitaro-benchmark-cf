@@ -1,8 +1,9 @@
-// cron.ts —— Workers Cron 入口：每小时把 AE 点击汇总进 D1。
+// cron.ts —— Workers Cron 入口：每小时 AE 点击汇总进 D1 + Domains 健康探测（#50）。
 // 调度：wrangler.jsonc `triggers.crons`（UTC）。Cron 在整点后触发，汇总「最近 N 个完整小时」，
 // 重算前几小时以吸收 AE 迟到数据（UPSERT 幂等，不会重复计数）。见 docs/m5-rollup-plan.md。
 import type { Env } from "./types";
 import { recentCompleteHours, runRollup } from "./lib/rollup";
+import { runDomainChecks } from "./lib/domain-check";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -24,4 +25,28 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       results,
     }),
   );
+
+  // #50 Domains 健康探测：同一落点串行执行（免费档 cron 唯一落点原则，不加第二条 crons）。
+  // 探测失败不抛——域名不可达是待运营处置的数据，不是流水线故障；结果结构化落日志。
+  try {
+    const checks = await runDomainChecks(env);
+    console.log(
+      JSON.stringify({
+        event: "domain-check",
+        cron: controller.cron,
+        at: new Date(nowMs).toISOString(),
+        total: checks.total,
+        failed: checks.failed,
+        results: checks.results,
+      }),
+    );
+  } catch (e) {
+    console.log(
+      JSON.stringify({
+        event: "domain-check",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
 }
