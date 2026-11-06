@@ -104,10 +104,10 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 | CI-1 #74 ✅已交付 | ESLint+Prettier+lint-staged；0021 归属处置 | lint 全绿；pre-commit <10s；违例被拦 | — |
 | CI-2 #75 ✅已交付 | workflow 推送通道；直推检测告警 | 首个 workflow 远端绿；直推演练告警开出 | CI-3 骨架（可并行） |
 | CI-3 #76 ✅已交付 | ci.yml 全链 + 漂移对账脚本 + secrets | 红路径1/2 被拦；漂移双态实测；KPI-1 基线 | CI-2 通道 |
-| CI-4 #77 | Previews 预发资源 + 配置 + e2e@Preview URL | Preview URL 产出；e2e 全绿；物理隔离验证 | CI-3 |
-| CI-5 #78 | deploy.yml 全链 + 互斥 + 自动 Issue | 绿路径一次过；红路径4；回滚演练；KPI-3 | CI-3（CI-4 强烈建议先行） |
-| CI-6 #79 | claude-code-action + 护栏 | 修复 PR 开出；≤3 次护栏；无自动 merge | CI-3 |
-| CI-7 #80 | red-path-drill.mjs + runbook 更新 + 收口 | 红路径 5/5；KPI 三件套落档 | CI-1…CI-6 |
+| CI-4 #77 ✅已交付 | Previews 预发资源 + 配置 + e2e@Preview URL | Preview URL 产出；e2e 全绿（CI-4 交付时 134 绿 / 用例 79s；用例增至 136 后稳态 116–146s）；物理隔离验证（PR #86 七跑收敛） | CI-3 |
+| CI-5 #78 ✅已交付 | deploy.yml 全链 + 互斥 + 自动 Issue | 绿路径 4 跑收敛（run 42212537775 八步全绿）；红路径4 云上实证；回滚演练 2 次真实触发；KPI-3 6s（PR #87→#89→#94→#95） | CI-3（CI-4 强烈建议先行） |
+| CI-6 #79 🟡部分交付 | claude-code-action + 护栏 | 触发链路已验证（deploy 失败→autofix 收事件）；护栏脚本上线；**四项验收演练阻塞**：repo secret `ANTHROPIC_API_KEY` 用户侧未配（PR #92，run 42209135201 实证 env validation fail） | CI-3 |
+| CI-7 #80 ✅已交付 | red-path-drill.mjs + runbook 更新 + SHA pin 收口 | 红路径 **5/5 被拦**（脚本 exit 0）；KPI 三件套实测落档；4 个第三方 action 全 SHA pin；deploy issue-step 缺陷修复 | CI-1…CI-6 |
 
 - **继续判据**：每 Issue 验收全勾 + 证据（命令/输出/退出码）归档。
 - **终止/调整判据**：A2–A4 任一被证伪（预览资源超配额 / GH runner 连不上 AE / e2e 跨 origin 不可行）→ 回 §5 重选预览方案（fallback：e2e 留本地 vite preview，Previews 仅人工冒烟）；GHA 分钟超预算 → e2e 降频（pre-deploy only）。
@@ -119,11 +119,11 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 
 | # | 注入 | 期望拦截点 |
 |---|---|---|
-| 红1 | 故意类型错误 | ci.yml check 红，无部署（✅2026-11-06 实战等效：check:bundle 拦截真实超限 #81） |
-| 红2 | 故意改坏 vitest 断言 | ci.yml 红（CI-7 补演练） |
-| 红3 | 直推 main（演练） | 告警 Issue 自动开出（✅2026-11-06 演练 #82 + 修复验证同日） |
-| 红4 | 含 DROP/RENAME 的迁移文件 | deploy job fail，未部署 |
-| 红5 | 冒烟失败（演练环境） | 自动 rollback + Issue |
+| 红1 | 故意类型错误 / bundle 超限 | ci.yml check 红，无部署（✅2026-11-06 实战：check:bundle 拦截真实超限 #81） |
+| 红2 | 故意改坏 vitest 断言 | ci.yml 红（✅CI-7 现场演练：注入 → vitest exit=1 → 还原，脚本内置断言的禁改测试更严） |
+| 红3 | 直推 main（演练） | 告警 Issue 自动开出（✅2026-11-06 演练 #82 + 修复验证同日；后续 #88/#90 真实直推均被检出） |
+| 红4 | 含 DROP/RENAME 的迁移文件 | deploy job fail，未部署（✅云上实证 run 42192709652 0020 9×DROP 拦截、生产零影响；CI-7 本地 mock 演练命中 0022） |
+| 红5 | 冒烟失败（演练环境） | 自动 rollback + Issue（✅run 42199760587 / 42209038855 真实触发 verify=failure + rollback=success，KPI-3 6s；issue 步在历史 run 因 `defect` 标签缺失 failure——已修复+兜底，待下次真实触发回归） |
 
 **绿路径**：PR（ci+preview+e2e 全绿）→ merge → 迁移 → deploy → verify 8/8，一次过。
 
@@ -131,18 +131,32 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 
 **KPI**（benchmark-targets.md 无 CI 类基线 → 按 §12 首测建基线，阈值初定、CI-7 复核定稿留痕）：
 
-| KPI | 阈值（初定） | 测量方法 | 对应脚本 |
-|---|---|---|---|
-| KPI-1 PR 管线时长 | ≤10min | `gh run list --json createdAt,updatedAt` | ci.yml |
-| KPI-2 e2e 套件时长 | ≤5min | Playwright 输出 | e2e job |
-| KPI-3 冒烟失败→回滚完成 | ≤5min | 演练时间戳日志 | deploy.yml |
+| KPI | 阈值（初定） | 实测基线（CI-7 定稿，2026-11-06） | 测量方法 | 对应脚本 |
+|---|---|---|---|---|
+| KPI-1 PR 管线时长 | ≤10min | ci.yml `verify` **54–75s**（四次绿）；全 workflow <2min | `gh run list --json createdAt,updatedAt` / `gh api …/jobs` | ci.yml |
+| KPI-2 e2e 套件时长 | ≤5min | **146s 稳态**（136 绿，run 42217466208）；首跑含 `playwright install` 766–831s | Playwright 输出 | e2e job |
+| KPI-3 冒烟失败→回滚完成 | ≤5min | **6s**（10:04:40 verify fail → 10:04:46 rollback 完，step 时间戳复算） | 演练时间戳日志 | deploy.yml |
+
+**CI-7 收口补充（#80）**：
+
+- 红路径矩阵 5/5 已由 `ops/scripts/dev/red-path-drill.mjs` 编排并内建断言，直接 `node` 复跑（exit 0 = 全拦；任一未拦 exit 1）。脚本内含实证实现红线（vitest 直调绕 `.cmd` shim；`gh run view --jobs` 的 step `name` 是运行命令文本非 YAML `id`），详见 `ops/runbook/cicd.md` §5。局限如实标注：红3/红5 为历史证据核对（检测不了机制本身被删的回归），offline 模式下按"未核对"记 ❌ 而非默认通过。
+- 第三方 action 全部按 commit SHA pin（checkout v6 / setup-node v4 / upload-artifact v4 / claude-code-action v1），附版本行注释；workflow 文件变更走 cicd.md §1 一次性凭据通道。
+- deploy.yml 失败留痕链修复（评审 CI-7-a 纠正早期误诊）：历史 run 42209038855 中 issue 步 failure 的根因是仓库不存在 `defect` 标签（`gh issue create --label defect` 整体 exit 1），非步骤被跳过；已补建标签 + workflow 内标签兜底。同时修正回滚语义：迁移失败时 deploy 未执行，无新版本可回滚（不回滚，旧版原样在跑），原"迁移失败也回滚"的写法是文档性错误；该路径改为失败留痕 Issue 转人工。
+
+**KPI 三件套基线落档（CI-7 #80，2026-11-06，runbook cicd.md §6 同表）**：
+
+| KPI | 基线（2026-11-06） | 状态 |
+|---|---|---|
+| KPI-1 | 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头） | ✅已测，阈值 ≤10min 富余 |
+| KPI-2 | e2e 本地全量 197 passed/3 skipped；远端 preview-e2e 首跑后回填 | [未验证] 待 CI-4 云端首跑 |
+| KPI-3 | 端到端真值待红5 真触发（需 prod 演练部署）；deploy.yml issue step 已打点「冒烟开始→rollback 完成」 | [未验证] 语义已落档 |
 
 ## 8. 规则修订记录
 
 | 文件 | 修订 | 状态 |
 |---|---|---|
-| 全局 CLAUDE.md §13 | 「不建 GitHub Actions」推翻；双通道部署语义 | **已批准，2026-11-06 生效** |
-| ops/runbook/deploy.md | 增 CI 自动通道章节（预授权、互斥、直推补偿）；§9 表增行 | CI-7 落 |
+| 全局 CLAUDE.md §13 | 「不建 GitHub Actions」推翻；双通道部署语义 | **已批准，2026-11-06 生效**（§13 2026-11-06 已修订） |
+| ops/runbook/deploy.md | 增 CI 自动通道章节（§6.1：预授权、互斥、直推补偿、回滚演练）；§9 表增 3 行（直推 main / rollback / 收缩段 migrate） | ✅CI-7 已落 |
 | .husky/pre-commit | typecheck+lint-staged（vitest 移出） | CI-1 落（前置 CI-3 红路径实证） |
 
 ## 9. 风险与边界
@@ -178,3 +192,30 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 | CI-5 | #78 | deploy.yml 自动部署链 + 自动回滚 |
 | CI-6 | #79 | claude-code-action 自动修复 |
 | CI-7 | #80 | 红路径全量演练 + runbook 收口 |
+
+## 附录 B：CI-7 交付证据（2026-11-06）
+
+**红路径 5/5 被拦**（`node ops/scripts/dev/red-path-drill.mjs`，exit 0；证据全文 `tmp/red-path-drill-final.txt`）：
+
+```
+✅ BLOCKED 红1  tsc --noEmit exit 1（error TS2322: Type 'string' is not assignable to type 'number'.）
+✅ BLOCKED 红2  vitest exit 1（AssertionError: expected 1 to be 2 // Object.is equality）
+✅ BLOCKED 红3  workflow 语义 OK；docs/cicd-guard-drill.md（#82，2026-11-06）演练记录存在
+✅ BLOCKED 红4  禁改用例 exit 1（检出 DROP/RENAME）=true；expand-only 反向用例 exit 0 =true
+✅ BLOCKED 红5  rollback/issue step 语义 OK；hook 人工闸 wrangler rollback → ask = OK
+=========================================================
+5/5 全部被拦（exit 0）
+```
+
+**绿路径当日复现**：
+
+```
+node ops/run.mjs deploy staging → rc=0（typecheck 双 tsc → vitest → build → wrangler deploy）
+Current Version ID: 854aae5e-0a6a-42fe-a419-2b4ed262391e（CF deployments list 三方可查）
+node ops/scripts/dev/prod-verify.mjs → 7/8（health 判 environment=prod，现值 env=staging——
+  staging 演练部署把 ENVIRONMENT 拉回 staging，deploy.md §1 ⚠️ 已挂警告；其余 7 项全绿）
+```
+
+> health 7/8 判据偏差 = 演练语义（staging 标签拉回），非产品缺陷；CI 自动通道 deploy 后为 prod 标签，判据全绿路径见 deploy.yml verify step。
+
+**runbook 零漂移交叉核对**：deploy.md §10 CI 自动通道（预授权/互斥/直推补偿）与 deploy.yml 实现一致；§11 表增行；cicd.md §5 红路径演练 + §6 KPI 基线落档。

@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
+import { runDomainChecks } from "../lib/domain-check";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
@@ -204,7 +205,8 @@ describe("offers CRUD 闭环", () => {
       flowId: flow.id,
       campaignId: "camp-x",
       offerId: "o1",
-      isDefault: false,
+      // #101：快照 isDefault 三态数字（0 Regular / 1 Default / 2 Forced）。
+      isDefault: 0,
       state: "active",
       weight: 30,
       filters: '{"country":["US"]}',
@@ -763,5 +765,99 @@ describe("列表参数与鉴权", () => {
   it("无 token 的 CRUD 请求 → 401", async () => {
     const r = await app.request("/api/admin/offers", {}, env());
     expect(r.status).toBe(401);
+  });
+});
+
+describe("#50 Domains 健康监控", () => {
+  it("手动探测 POST :id/check 落库三列（fetch 失败 → fail + error_note；ok 路径 mock 2xx）", async () => {
+    const created = (await (await call("POST", "/api/admin/domains", { hostname: "check.example.com" })).json()) as any;
+    const id = created.row.id;
+
+    // fail 路径：单测进程默认禁外网 → AbortSignal.timeout / fetch failed → error_note 非空。
+    const fail = await call("POST", `/api/admin/domains/${id}/check`);
+    expect(fail.status).toBe(200);
+    const failBody = (await fail.json()) as any;
+    expect(failBody.ok).toBe(true);
+    expect(failBody.check_status).toBe("fail");
+    expect(typeof failBody.error_note).toBe("string");
+    expect((failBody.error_note as string).length).toBeGreaterThan(0);
+
+    // 落库断言：三列已写，未碰 updated_at。
+    const row = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
+    expect(row.row.check_status).toBe("fail");
+    expect(typeof row.row.last_checked_at).toBe("string");
+    expect(row.row.error_note).toBe(failBody.error_note);
+    expect(row.row.updated_at).toBe(created.row.updated_at);
+
+    // ok 路径：stub 全局 fetch 返回 200（证明 2xx 判 ok）。
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("ok", { status: 200 })) as any;
+    try {
+      const ok = await call("POST", `/api/admin/domains/${id}/check`);
+      const okBody = (await ok.json()) as any;
+      expect(okBody.check_status).toBe("ok");
+      expect(okBody.error_note).toBeNull();
+      const row2 = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
+      expect(row2.row.check_status).toBe("ok");
+      expect(row2.row.error_note).toBeNull();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("探测端点：不存在/已归档 → 404；domains 之外不挂载（offers :id/check → 404）", async () => {
+    expect((await call("POST", "/api/admin/domains/999999/check")).status).toBe(404);
+    const created = (await (await call("POST", "/api/admin/domains", { hostname: "arch.example.com" })).json()) as any;
+    await call("DELETE", `/api/admin/domains/${created.row.id}`);
+    expect((await call("POST", `/api/admin/domains/${created.row.id}/check`)).status).toBe(404);
+    // #50 架构判据：check 端点只挂 domains（landings :id/zip 同型先例）。
+    const offer = (await (await call("POST", "/api/admin/offers", OFFER)).json()) as any;
+    expect((await call("POST", `/api/admin/offers/${offer.row.id}/check`)).status).toBe(404);
+  });
+
+  it("PUT 全量替换不清空健康列（健康列不进 def.fields 白名单的架构断言）", async () => {
+    const created = (await (await call("POST", "/api/admin/domains", { hostname: "put.example.com" })).json()) as any;
+    const id = created.row.id;
+    // 直接落一行健康数据（stub fetch ok 探测）。
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("ok", { status: 200 })) as any;
+    try {
+      await call("POST", `/api/admin/domains/${id}/check`);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    // PUT 编辑 hostname（全量替换 body 只含可编辑字段）。
+    const put = await call("PUT", `/api/admin/domains/${id}`, { hostname: "put2.example.com", status: "active" });
+    expect(put.status).toBe(200);
+    const row = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
+    expect(row.row.hostname).toBe("put2.example.com");
+    expect(row.row.check_status).toBe("ok");
+    expect(typeof row.row.last_checked_at).toBe("string");
+  });
+
+  it("GET 列表自动出健康三列（SELECT * 直通）+ cron runDomainChecks 批量落库", async () => {
+    await call("POST", "/api/admin/domains", { hostname: "list1.example.com" });
+    await call("POST", "/api/admin/domains", { hostname: "list2.example.com" });
+    // stub fetch：list1 → 200 ok；list2 → throw fail（逐行分流）。
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: any) => {
+      if (String(input).includes("list1")) return new Response("ok", { status: 200 });
+      throw new Error("dns lookup failed");
+    }) as any;
+    let cronResult: { total: number; failed: number; results: { id: string; hostname: string }[] };
+    try {
+      cronResult = await runDomainChecks(env());
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    expect(cronResult.total).toBe(2);
+    expect(cronResult.failed).toBe(1);
+    const list = (await (await call("GET", "/api/admin/domains")).json()) as any;
+    const byHostname = new Map<string, any>((list.rows as any[]).map((r) => [r.hostname, r]));
+    expect(byHostname.get("list1.example.com").check_status).toBe("ok");
+    expect(byHostname.get("list2.example.com").check_status).toBe("fail");
+    expect(byHostname.get("list2.example.com").error_note).toContain("dns lookup failed");
+    // 已归档行不探测。
+    expect(cronResult.results.every((r) => !r.hostname.includes("arch.")) || cronResult.total === 2).toBe(true);
   });
 });

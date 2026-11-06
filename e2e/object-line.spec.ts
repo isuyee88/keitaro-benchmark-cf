@@ -385,8 +385,9 @@ test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤启用（#3
   await page.goto("/domains");
   await expect(page.getByTestId("object-create")).toHaveText("Add");
   const domains = page.getByTestId("entity-table");
-  await expect(domains.locator("thead th")).toHaveCount(8); // 复选框 + 6 列 + 行操作
+  await expect(domains.locator("thead th")).toHaveCount(9); // 复选框 + 7 列（#50 增 Health）+ 行操作
   await expect(domains.locator("thead")).toContainText("Index page");
+  await expect(domains.locator("thead")).toContainText("Health");
   await expect(page.getByRole("link", { name: "demo.example.com" })).toBeVisible();
   await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
 

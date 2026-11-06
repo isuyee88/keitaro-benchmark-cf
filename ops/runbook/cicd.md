@@ -32,12 +32,12 @@ unset AUTH
 ## 2. CI 门禁地图（ci.yml，CI-3 交付）
 
 - 触发：push + pull_request 双触发，concurrency 按 ref 取消旧跑。
-- verify job 六步：lint（eslint+prettier）→ typecheck → vitest → build → check:bundle。
+- verify job（checkout/setup-node/npm ci + 门禁六命令）：lint（eslint+prettier）→ typecheck → vitest → build → check:bundle。
 - drift-gate/drift job：`CLOUDFLARE_API_TOKEN` secret 存在才跑 drift（远程 d1_migrations
   ⊄ 本地 migrations 即硬失败；remote ⊆ local 放行并打印 pending）。
 - secrets 已配：`CLOUDFLARE_API_TOKEN`（本机宽 token，用户裁决 2026-11-06）、
   `CLOUDFLARE_ACCOUNT_ID`。
-- KPI-1 基线（2026-11-06）：verify 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头）。
+- KPI-1 基线（CI-3 交付时）：verify 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头）；已被 §5 定稿基线（54–75s，缓存命中）取代。
 
 ## 3. main 直推告警（push-main-guard，CI-2 交付）
 
@@ -78,9 +78,78 @@ npx wrangler d1 migrations apply keitaro-benchmark-db --remote
 - 本地 dev 库：删 `.wrangler/state/` 下 D1 状态（或 `npx wrangler d1 delete <db> --local`）后
   重新 `d1 migrations apply --local`；本地对象数据按方案 A 语义本就允许重置。
 
-## 5. 已知限制（挂账见对应 Issue）
+
+## 5. 红路径演练与验收证据（CI-7 #80 收口）
+
+**红路径矩阵（5/5 被拦，脚本编排，2026-11-06）**——一键复跑：
+
+```bash
+node ops/scripts/dev/red-path-drill.mjs          # 全量（含 GitHub API 证据核对）
+node ops/scripts/dev/red-path-drill.mjs --offline # 离线（跳过 API，本地红2/红4 现场触发仍跑）
+```
+
+| 红 | 场景 | 触发方式 | 证据 |
+|---|---|---|---|
+| 红1 | 坏类型 / 坏 bundle | 证据核对 + 现场配置检查 | #81：`check:bundle` 拦截真实超限（2026-11-06，commit 54c3cfa 起）；ci.yml verify 六步含 check:bundle |
+| 红2 | 坏测试断言 | **现场演练**（注入 → 红 → 还原） | 注入 `expect(true).toBe(false)` 到 `src/lib/entities.test.ts` → vitest exit=1 → 文件还原；CI-3 起同判据在 ci.yml verify 步 |
+| 红3 | 直推 main 无 PR 关联 | 证据核对（GitHub API） | push-main-guard 告警 Issue 存量 4 条（#82 演练 + #88/#90 真实检出），处置闭环 |
+| 红4 | 含 RENAME/DROP 的迁移 | **现场演练**（mock 远程名单） | `EOG_MOCK_APPLIED` 模拟远程停在 0019 → guard exit=1 并逐行列出 0022；云上实证 run 42192709652（0020 9×DROP 拦截、生产零影响） |
+| 红5 | 冒烟失败 → 自动回滚 | 证据核对（GitHub API） | run 42199760587 / 42209038855：`verify=failure` + `rollback=success`（真实触发）；KPI-3 6s。历史 run 中 issue 步 failure（`defect` 标签当时不存在）——标签已补建 + workflow 加兜底，修复后行为待下次真实触发回归 |
+
+**脚本实现红线（复跑时勿踩，均为本机/云上实证坑）**：
+
+- vitest 直调用 `process.execPath` + `node_modules/vitest/vitest.mjs`——Windows 下 `.cmd` shim 无 shell 触发 `EINVAL`、加 `shell:true` 触发 DEP0190，两条路都不可用。
+- `gh run view --json jobs` 的 `steps[].name` 是**运行命令文本**（如 `Run echo "::error::部署后验收/迁移失败——自动回滚上一版本"`），不是 YAML 里的 step `id`——按 `id` 匹配必然落空，须按命令串匹配。
+
+**KPI 三件套基线（实测口径，2026-11-06，供后续对比）**：
+
+| KPI | 定义 | 实测基线 | 阈值 | 来源（复算命令） |
+|---|---|---|---|---|
+
+| KPI-1 CI 验证时长 | ci.yml `verify` job（lint + typecheck + vitest + build + check:bundle，六步含 npm ci） | **54–75s**（四次绿：74s / 72s / 54s / 54s） | ≤10min（PR 管线全链口径，plan §7 定） | `gh api repos/…/actions/runs/<id>/jobs` |
+| KPI-2 e2e 时长 | PR 上 `preview-e2e` job（Playwright @ Preview URL） | **146s**（136 绿，run 42217466208 稳态）/ 116–126s 历史稳态；首跑含 `playwright install` 766–831s | ≤5min（稳态） | run 42208488589 / 42217466208 |
+| KPI-3 回滚时长 | verify 开始 → `wrangler rollback` 完成 | **6s**（10:04:40 verify fail → 10:04:46 rollback 完，step 时间戳复算） | ≤5min | run 42199760587 |
+
+
+> 注：KPI-3 按「verify 步开始 → rollback 步结束」复算 = 3s（verify）+ 3s（rollback）≈ **6s**；早期会话记录的 `<1min` 与 `4s` 为更粗口径，均远低于 5min 阈值，以本表 6s 为准。KPI-2 的 116–146s 为「浏览器已缓存」稳态，首跑含 `playwright install` 的 12–14min 不构成稳态基线。CI-1 基线处的「1m13s–1m24s」为 CI-3 交付时的早期记录（含 lint 接入首跑），已被本表取代。
+
+## 6. 推送/合并前自检清单（2026-11-07，失败拉扯削减）
+
+历史失败五类归因（2026-11-06 单日 25 条失败 run 全量实证，run 号可溯）：
+
+| 类 | 失败指纹 | 实例 | 前移措施 |
+|---|---|---|---|
+| A 设计内红/拦 | guard 直推红痕；expand-only 守卫拦 RENAME/DROP | #84/#85/#43 直推红痕；CI-5 0020、#110 0024 | 迁移变更 pre-push hook 自动跑 expand-only-guard 本地预演；非授权不直推 main |
+| B 开发迭代中间态 | PR/push CI 红后收敛 | CI-4 五红线 ×5、#101/#50 分支 CI | pre-commit 已强制 typecheck+vitest；e2e 涉 UI 断言先本地 `npx playwright test` |
+| C 链路自举迭代 | `[prod-verify] fatal fetch failed` | CI-5 PROXY_URL/BASE ×5（10:03–11:16） | 已修（5cc9d93）；部署链变更先 `deploy --dry` 或单跑 verify 脚本 |
+| D 环境竞态/传播误杀 | health `env=local-dev` → 自动回滚 | #100、#110 rerun#1（部署后 2.2s 命中旧边缘快照） | prod-verify health 30s 有界重试；根治 = 断开僵尸 Workers Builds（用户侧挂账） |
+| E 挂账空转 | ci-autofix 启动即失败 | ×5 | `ANTHROPIC_API_KEY` secret 配置（#79，用户侧）；未配前 autofix 红可忽略 |
+
+**推送前**（husky pre-push 自动跑，手动补跑同款）：
+
+```bash
+node ops/scripts/dev/preflight-push.mjs          # 按变更文件镜像 CI：migrations→guard+drift；src/web→build+bundle；web/e2e→本地 playwright
+node ops/scripts/dev/preflight-push.mjs --full   # 跳过文件选择跑全部（交付前自证）
+```
+
+> 注：preview-e2e(local) 依赖外网（AE 绑定强制访问远端 Analytics SQL，wrangler.jsonc 已知项）——
+> 须在代理环境跑（HTTPS_PROXY/HTTP_PROXY；脚本已自动补 NO_PROXY=localhost,127.0.0.1 回环豁免，
+> 否则 wrangler 把 localhost 健康检查也走代理 → webServer 90s 超时，2026-11-07 三跑实证）。
+
+**合并前**（PR 面上）：
+
+1. `gh pr checks <N>` 全 pass（drift / drift-gate / verify / preview-e2e）。
+2. 本 PR 含生产迁移 → 须 expand-only，或已走人工通道预案（备份 + Issue 挂账）。
+3. merge 后 deploy 链自动跑：verify 失败先查 run 日志区分「误杀（health env 窗口，rerun 即绿）」
+   与「真回归（断言/功能坏，须修）」，勿盲目 rerun 三次以上。
+
+## 7. 已知限制（挂账见对应 Issue）
+
 
 - 本地 pre-commit 钩子（lint-staged + typecheck + vitest）单批 >~200 文件时命令行撞
   Windows 8191 字符上限（全仓首格场景，日常提交不触发）。
 - react-hooks v7 新规则（refs / set-state-in-effect）存量 ~27 处 warn 未清。
-- checkout@v6 / setup-node@v4 未按 commit SHA pin（CI-7 收口）。
+- ~~checkout@v6 / setup-node@v4 未按 commit SHA pin~~ → **CI-7 已收口**：全仓 4 个第三方
+  action 均按 commit SHA pin（附版本行注释）；升级须人工改，禁 `@vN` 浮动 tag。
+- ci-autofix（CI-6 #79）触发链路已验证工作，但 `ANTHROPIC_API_KEY` repo secret 未配 →
+  修复 PR 生成段未跑通；配置后须补 #79 四项验收演练。

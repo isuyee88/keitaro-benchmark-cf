@@ -1187,7 +1187,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 Forced
               </label>
               <p className="text-xs text-[var(--tc-muted)]">
-                Forced = 强制 rotation（点击决策只走此 flow）。当前 build 前端先存配置，点击侧语义挂账。
+                Forced = 强制 rotation（Forced 组按 position 优先拦截点击，#101 已接线）。
               </p>
             </fieldset>
           );
@@ -1597,7 +1597,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     Forced
                   </label>
                   <p className="text-xs text-[var(--tc-muted)]">
-                    Forced = 强制 rotation（点击决策只走此 flow）。当前 build 前端先存配置，点击侧语义挂账。
+                    Forced = 强制 rotation（Forced 组按 position 优先拦截点击，#101 已接线）。
                   </p>
                 </fieldset>
                 <label className="block space-y-2 text-sm">

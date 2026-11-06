@@ -1,0 +1,47 @@
+import { describe, it, expect } from "vitest";
+import { toFlowConfig } from "./flow-config";
+
+// #101：toFlowConfig 三态收敛——真库行（is_default 0/1/2）、旧 KV boolean 快照、脏数据。
+describe("toFlowConfig isDefault 三态（#101）", () => {
+  it("DB 行：0/1/2 直通", () => {
+    expect(toFlowConfig({ id: "1", is_default: 0 }).isDefault).toBe(0);
+    expect(toFlowConfig({ id: "1", is_default: 1 }).isDefault).toBe(1);
+    expect(toFlowConfig({ id: "1", is_default: 2 }).isDefault).toBe(2);
+  });
+
+  it("旧 KV 快照 boolean：true→1（Default），false→0（Regular），行为与旧决策一致", () => {
+    expect(toFlowConfig({ id: "1", is_default: true }).isDefault).toBe(1);
+    expect(toFlowConfig({ id: "1", is_default: false }).isDefault).toBe(0);
+  });
+
+  it("缺失/脏数据收敛为 0（不参与 Forced/Default 特殊语义）", () => {
+    expect(toFlowConfig({ id: "1" }).isDefault).toBe(0);
+    expect(toFlowConfig({ id: "1", is_default: "9" }).isDefault).toBe(0);
+    expect(toFlowConfig({ id: "1", is_default: null }).isDefault).toBe(0);
+  });
+
+  it("Forced 行全字段透传（点击决策消费）", () => {
+    const fc = toFlowConfig({
+      id: 7,
+      campaign_id: "c1",
+      offer_id: "o1",
+      landing_id: "l1",
+      is_default: 2,
+      state: "active",
+      filters: '{"country":["US"]}',
+      weight: 50,
+      position: 3,
+    });
+    expect(fc).toEqual({
+      flowId: "7",
+      campaignId: "c1",
+      offerId: "o1",
+      landingId: "l1",
+      isDefault: 2,
+      state: "active",
+      filters: '{"country":["US"]}',
+      weight: 50,
+      position: 3,
+    });
+  });
+});
