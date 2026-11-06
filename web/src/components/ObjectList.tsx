@@ -24,7 +24,16 @@ import {
   type EntityRow,
 } from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
-import { fetchDimensionReport, fmtInt, fmtMoney, fmtPct, RANGES, type Dim, type ReportRow } from "../lib/report";
+import {
+  fetchDimensionReport,
+  fmtInt,
+  fmtMoney,
+  fmtPct,
+  presetRange,
+  RANGES,
+  type Dim,
+  type ReportRow,
+} from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
@@ -255,7 +264,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [networkFilter, setNetworkFilter] = useState(init.networkFilter);
   const [range, setRange] = useState(init.range);
   // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
-  const [dateValue, setDateValue] = useState<DateRangeValue>({ kind: "preset", key: init.range as never });
+  const [dateValue, setDateValue] = useState<DateRangeValue>({ kind: "preset", key: presetRange(init.range) ?? "24h" });
   const [dateOpen, setDateOpen] = useState(false);
   const [page, setPage] = useState(init.page);
   const [pageSize, setPageSize] = useState(init.size);

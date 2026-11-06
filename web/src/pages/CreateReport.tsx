@@ -29,6 +29,7 @@ import {
   type Dim,
   type GroupedRow,
   type ReportFilters,
+  type RangeKey,
 } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
 
@@ -185,7 +186,7 @@ export default function CreateReport() {
   const [filters, setFilters] = useState<ReportFilters>(() => (prefill ? { [prefill.dim]: prefill.value } : {}));
   const [range, setRange] = useState(prefill ? "24h" : "");
   // #53：Calendar select 换统一 DateRange 组件；dateRange = 弹窗前状态，applied 截图进 Applied。
-  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as never });
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as RangeKey });
   const [dateOpen, setDateOpen] = useState(false);
   const [openChip, setOpenChip] = useState<Dim | null>(null);
   const [chipDraft, setChipDraft] = useState("");
@@ -193,7 +194,7 @@ export default function CreateReport() {
     prefill
       ? {
           dims: [prefill.dim],
-          dateRange: { kind: "preset", key: "24h" as never },
+          dateRange: { kind: "preset", key: "24h" as RangeKey },
           filters: { [prefill.dim]: prefill.value },
         }
       : null,

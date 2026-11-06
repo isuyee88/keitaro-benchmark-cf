@@ -1,0 +1,80 @@
+// calendar.test.ts —— #117：DateRange 抽出的日历纯函数单测（UTC+8 口径、周一起 6x7 网格）。
+import { describe, expect, it } from "vitest";
+
+import { TZ_OFFSET_MS, dayOrdinal, monthAnchorUtc, monthGrid, nextMonth } from "./calendar";
+
+/** UTC+8 轴某年月日 00:00 的 UTC 时刻。 */
+const localDay = (y: number, m1: number, d: number) => Date.UTC(y, m1 - 1, d) - TZ_OFFSET_MS;
+
+describe("monthAnchorUtc", () => {
+  it("返回本地（UTC+8）1 日 00:00 的 UTC 时刻", () => {
+    expect(monthAnchorUtc(2026, 10)).toBe(localDay(2026, 11, 1)); // month 0-11：10 = 11 月
+    expect(monthAnchorUtc(2026, 0)).toBe(localDay(2026, 1, 1));
+  });
+
+  it("month 越界自动进退位（13 = 次年 2 月...实为次年 2 月的 0-11 语义 = 1）", () => {
+    expect(monthAnchorUtc(2026, 13)).toBe(monthAnchorUtc(2027, 1));
+    expect(monthAnchorUtc(2026, -1)).toBe(monthAnchorUtc(2025, 11));
+  });
+});
+
+describe("dayOrdinal", () => {
+  it("UTC+8 轴每日 00:00 序数连续且 +1 递进", () => {
+    const a = dayOrdinal(localDay(2026, 11, 7));
+    expect(dayOrdinal(localDay(2026, 11, 8))).toBe(a + 1);
+    expect(dayOrdinal(localDay(2026, 11, 6))).toBe(a - 1);
+  });
+
+  it("dayOrdinal(0) = 0（epoch 日 1970-01-01 在 UTC+8 轴仍是 0 序数：floor(8/24)=0）", () => {
+    expect(dayOrdinal(0)).toBe(0);
+  });
+});
+
+describe("monthGrid", () => {
+  it("2026-11：首日 11-01 是周六 → 补 5 天（10-26 周一起），42 格", () => {
+    const grid = monthGrid(monthAnchorUtc(2026, 10));
+    expect(grid).toHaveLength(42);
+    expect(grid[0].label).toBe(26); // 2026-10-26 周一
+    expect(grid[0].muted).toBe(true);
+    expect(grid[5].label).toBe(31); // 10-31 周六（第 6 格）
+    expect(grid[5].muted).toBe(true);
+    expect(grid[6].label).toBe(1); // 第一行末位 = 11-01（周日）
+    expect(grid[6].muted).toBe(false);
+    expect(grid[36].label).toBe(1); // 12-01 起 muted（10-26 起网格：11-30 在第 35 格）
+    expect(grid[36].muted).toBe(true);
+    expect(grid[35].label).toBe(30); // 11-30
+    expect(grid[35].muted).toBe(false);
+    // 当月格全非 muted（30 天），当月外格（前 6 + 后 6）全 muted
+    expect(grid.filter((c) => !c.muted)).toHaveLength(30);
+  });
+
+  it("2026-02：28 天，首日周日 → 补 6，尾 12 格补位", () => {
+    const grid = monthGrid(monthAnchorUtc(2026, 1));
+    expect(grid.filter((c) => !c.muted)).toHaveLength(28);
+    expect(grid[6].label).toBe(1);
+    expect(grid[33].label).toBe(28);
+    expect(grid[34].muted).toBe(true);
+  });
+
+  it("2026-03：首日周六 → 补 5（2 月底 muted）", () => {
+    const grid = monthGrid(monthAnchorUtc(2026, 2));
+    expect(grid[0].label).toBe(23); // 2026-02-23 周一起
+    expect(grid[0].muted).toBe(true);
+    expect(grid[5].muted).toBe(true); // 02-28
+    expect(grid[6].label).toBe(1); // 03-01 周日
+    expect(grid[6].muted).toBe(false);
+    expect(grid[36].label).toBe(31); // 03-31
+    expect(grid[36].muted).toBe(false);
+    expect(grid[37].muted).toBe(true); // 04-01 起补位
+    expect(grid.filter((c) => !c.muted)).toHaveLength(31);
+  });
+});
+
+describe("nextMonth", () => {
+  it("跨年进位 12 月 → 次年 1 月", () => {
+    expect(nextMonth(monthAnchorUtc(2026, 11))).toBe(monthAnchorUtc(2027, 0));
+  });
+  it("普通月 +1", () => {
+    expect(nextMonth(monthAnchorUtc(2026, 10))).toBe(monthAnchorUtc(2026, 11));
+  });
+});
