@@ -637,3 +637,155 @@ describe("GET /c/:token 点击热路径", () => {
     expect(writeDataPoint.mock.calls[0][0].blobs[9]).toBe("0");
   });
 });
+
+// ---------- #101 Forced 三层决策（对齐 Keitaro How flows work：Forced→Regular→Default） ----------
+// 快照经 loadCampaignFlows 归一化（boolean→三态数字），下列用例一律写三态数字；
+// boolean 兼容由 flow-config 单测与「旧快照 boolean 兼容」用例覆盖。
+
+describe("#101 Forced/Regular/Default 三层决策", () => {
+  function flowJson(over: Record<string, unknown>): Record<string, unknown> {
+    return {
+      flowId: "f-x",
+      campaignId: "camp-1",
+      offerId: "offer-x",
+      landingId: null,
+      isDefault: 0,
+      state: "active",
+      filters: null,
+      weight: 100,
+      position: 0,
+      ...over,
+    };
+  }
+  function offerJson(id: string): string {
+    return JSON.stringify({ offerId: id, url: `https://offer.example/${id}`, status: "active" });
+  }
+  const tokenFor = async (over: Partial<Ct3TokenPayload> = {}) =>
+    ct3.sign(makePayload({ flowId: "", landingId: "", ...over }), SECRET);
+
+  it("Forced 命中 → 优先于 Regular 权重，无论 position/weight", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-reg", offerId: "offer-reg", weight: 9900, position: 0 }),
+      flowJson({ flowId: "f-forced", offerId: "offer-forced", isDefault: 2, weight: 100, position: 9 }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-forced": offerJson("offer-forced"),
+      "offer:offer-reg": offerJson("offer-reg"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-forced");
+  });
+
+  it("多个 Forced → position 升序取第一个 filters 命中者", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-forced-2", offerId: "offer-2", isDefault: 2, position: 1, filters: '{"country":["US"]}' }),
+      flowJson({ flowId: "f-forced-1", offerId: "offer-1", isDefault: 2, position: 0 }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-1": offerJson("offer-1"),
+      "offer:offer-2": offerJson("offer-2"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-forced-1");
+  });
+
+  it("Forced 全不命中 filters → 回落 Regular 加权（Forced 不拦组）", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-forced", offerId: "offer-forced", isDefault: 2, filters: '{"country":["US"]}' }),
+      flowJson({ flowId: "f-reg", offerId: "offer-reg", weight: 10000 }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-forced": offerJson("offer-forced"),
+      "offer:offer-reg": offerJson("offer-reg"),
+    });
+    const req = new Request(`http://localhost/c/${await tokenFor()}`, { headers: { "user-agent": "M" } });
+    (req as Request & { cf?: { country?: string } }).cf = { country: "CN" };
+    const res = await app.request(req, undefined, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-reg");
+  });
+
+  it("Regular 不命中 + 无 Forced → Default 兜底（Default 不过滤）", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-reg", offerId: "offer-reg", filters: '{"country":["US"]}' }),
+      flowJson({ flowId: "f-default", offerId: "offer-default", isDefault: 1, filters: '{"country":["DE"]}' }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-default": offerJson("offer-default"),
+      "offer:offer-reg": offerJson("offer-reg"),
+    });
+    const req = new Request(`http://localhost/c/${await tokenFor()}`, { headers: { "user-agent": "M" } });
+    (req as Request & { cf?: { country?: string } }).cf = { country: "CN" };
+    const res = await app.request(req, undefined, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-default");
+  });
+
+  it("Default flow 未绑 offer → 回落 token offer（门牌语义，非 404）", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-default", offerId: null, isDefault: 1 })]);
+    // makeEnv 对一切 offer:* 键返回同一 offerJson（OFFER_JSON → offerId offer-1）
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows);
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    // 门牌：AE 记 flow=f-default（决策确实选中该 flow），offer 记 token offer
+    expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-1");
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-default");
+  });
+
+  it("选中的 flow 绑定 offer 无 URL → 404（不静默回落 token offer）", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-default", offerId: "offer-nourl", isDefault: 1 })]);
+    const { env } = makeEnv({}, JSON.stringify({ offerId: "offer-nourl", url: "", status: "active" }), null, flows);
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(404);
+  });
+
+  it("inactive Forced 不参与决策 → Regular 照常轮换", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-forced", offerId: "offer-forced", isDefault: 2, state: "inactive" }),
+      flowJson({ flowId: "f-reg", offerId: "offer-reg" }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-forced": offerJson("offer-forced"),
+      "offer:offer-reg": offerJson("offer-reg"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-reg");
+  });
+
+  it("token 显式绑定 Regular flow 且 active → 绑定优先于 Forced", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-forced", offerId: "offer-forced", isDefault: 2 }),
+      flowJson({ flowId: "f-bound", offerId: "offer-bound" }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-forced": offerJson("offer-forced"),
+      "offer:offer-bound": offerJson("offer-bound"),
+    });
+    const res = await app.request(
+      `/c/${await tokenFor({ flowId: "f-bound" })}`,
+      { headers: { "user-agent": "M" } },
+      env,
+    );
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-bound");
+  });
+
+  it("旧快照 boolean 兼容：isDefault=true 等价 1（Default 兜底），false 等价 0", async () => {
+    const flows = JSON.stringify([
+      { ...flowJson({ flowId: "f-reg", offerId: "offer-reg", filters: '{"country":["US"]}' }), isDefault: false },
+      { ...flowJson({ flowId: "f-default", offerId: "offer-default" }), isDefault: true },
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-default": offerJson("offer-default"),
+      "offer:offer-reg": offerJson("offer-reg"),
+    });
+    const req = new Request(`http://localhost/c/${await tokenFor()}`, { headers: { "user-agent": "M" } });
+    (req as Request & { cf?: { country?: string } }).cf = { country: "CN" };
+    const res = await app.request(req, undefined, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-default");
+  });
+});

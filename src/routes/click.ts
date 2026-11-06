@@ -50,14 +50,27 @@ async function loadCampaignConfig(env: Env, campaignId: string): Promise<Campaig
   }
 }
 
-/** Campaign 下的 flow 快照（F3）。缺失/损坏视为无 flow 配置，回退 token 绑定 offer。 */
+/** Campaign 下的 flow 快照（F3）。缺失/损坏视为无 flow 配置，回退 token 绑定 offer。
+ * #101：旧 KV 快照 isDefault 存 boolean——JSON.parse 直通不经 toFlowConfig，
+ * 此处归一化 boolean→三态数字（true→1/false→0/其余原样），决策链按 0/1/2 消费。 */
 async function loadCampaignFlows(env: Env, campaignId: string): Promise<FlowConfig[]> {
   if (!campaignId) return [];
   const raw = await env.DOMAIN_CONFIG_CACHE.get(campaignFlowsKey(campaignId));
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as FlowConfig[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((f: Record<string, unknown>) => {
+      // 旧快照 boolean（JSON 直通不经 toFlowConfig）→ 三态数字；其余按数字收敛。
+      const raw = f.isDefault as unknown;
+      const isDefault: FlowConfig["isDefault"] =
+        raw === true
+          ? 1
+          : raw === false
+            ? 0
+            : (((Number(raw) || 0) === 2 ? 2 : Number(raw) === 1 ? 1 : 0) as 0 | 1 | 2);
+      return { ...(f as unknown as FlowConfig), isDefault };
+    });
   } catch {
     return [];
   }
@@ -193,9 +206,15 @@ click.get("/:token", async (c) => {
     return c.json({ ok: false, status: 404 }, 404);
   }
 
-  // 2.1 Flow 决策：token 显式绑定优先；否则在 active 且过滤器命中的 flow 中按权重抽签；
-  //     全部权重为 0 时退回默认 flow。种子=clickId，分布可复现（无需额外状态）。
-  //     source/sub_id 先按 Global aliases 解析（设置运行时接线），再回落 token/campaign 默认值。
+  // 2.1 Flow 决策（#101，对齐 Keitaro 三层顺序 docs streams.html「How flows work」）：
+  //     ① Forced 组：按 position 升序取第一个 filters 命中的 active Forced flow；
+  //     ② Regular 组：token 显式绑定优先（绑定失效不拦组），否则在 active 且过滤器命中的
+  //        Regular flow 中按权重抽签（campaign.flow_rotation 档位接线挂账 #103，现恒加权）；
+  //     ③ Default 兜底：全组未命中用 Default flow（Default 不过滤——Keitaro 语义
+  //        「click isn't suitable for any other flows to don't pass traffic away」）；
+  //     ④ 无任何可选项 → selectedFlow 空 → 2.2 段走 token offer / 404（Do Nothing 等价）。
+  //     种子=clickId，分布可复现（无需额外状态）；旧 KV 快照 isDefault 为 boolean 时
+  //     toFlowConfig 已收敛三态（true→1，false→0），行为与旧决策一致。
   const sourceId =
     resolveSourceId(requestUrl, runtime) ||
     normalizeSourceId(payload.sourceId) ||
@@ -205,9 +224,17 @@ click.get("/:token", async (c) => {
   const isBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
   const matchDims = { country: dims.country, device: isBot ? "bot" : dims.device, subId };
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
-  const defaultFlow = flows.find((f) => f.isDefault && f.state === "active");
-  const matching = flows.filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId));
-  const selectedFlow = boundFlow?.state === "active" ? boundFlow : (pickWeighted(matching, clickId) ?? defaultFlow);
+  const activeMatching = flows
+    .filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId))
+    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
+  const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
+  const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");
+  const regulars = activeMatching.filter((f) => f.isDefault === 0);
+  const selectedFlow =
+    (boundFlow?.state === "active" && boundFlow.isDefault !== 1 ? boundFlow : undefined) ??
+    forcedFlow ??
+    pickWeighted(regulars, clickId) ??
+    defaultFlow;
 
   // 2.2 Offer 决策：flow 绑定 offer 优先，否则用 token 绑定 offer（签发时已含 campaign 默认 offer）。
   const offerId = selectedFlow?.offerId || payload.offerId;

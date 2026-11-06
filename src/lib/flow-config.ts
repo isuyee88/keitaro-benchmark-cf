@@ -8,7 +8,8 @@ export interface FlowConfig {
   campaignId: string | null;
   offerId: string | null;
   landingId: string | null;
-  isDefault: boolean;
+  /** #101：三态 0 Regular / 1 Default / 2 Forced（对齐 Keitaro flow types 与 D1 CHECK (0,1,2)）。 */
+  isDefault: 0 | 1 | 2;
   state: string; // active | inactive
   filters: string | null; // JSON 文本；null/空 = 不过滤
   weight: number; // 相对权重；0 = 不参与轮换
@@ -20,12 +21,14 @@ export function campaignFlowsKey(campaignId: string): string {
 }
 
 export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
+  const t = Number(row.is_default ?? 0);
   return {
     flowId: String(row.id ?? ""),
     campaignId: (row.campaign_id as string | null) ?? null,
     offerId: (row.offer_id as string | null) ?? null,
     landingId: (row.landing_id as string | null) ?? null,
-    isDefault: Number(row.is_default) === 1,
+    // #101：三态；界外值（脏数据）收敛为 0 Regular，不参与 Forced/Default 特殊语义。
+    isDefault: t === 1 ? 1 : t === 2 ? 2 : 0,
     state: String(row.state ?? "active"),
     filters: (row.filters as string | null) ?? null,
     weight: Number(row.weight ?? 100),
