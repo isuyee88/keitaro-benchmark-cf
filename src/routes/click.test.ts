@@ -977,3 +977,61 @@ describe("#103 Regular 组按 campaign.flow_rotation 档位抽签", () => {
     expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-second");
   });
 });
+
+// ---------- #107 collect_clicks（对齐 Keitaro streams.html「Collect clicks」） ----------
+describe("#107 关闭采集的 flow 被选中：跳转照常、不写 AE", () => {
+  function flowJson(over: Record<string, unknown>): Record<string, unknown> {
+    return {
+      flowId: "f-x",
+      campaignId: "camp-1",
+      offerId: "offer-x",
+      landingId: null,
+      isDefault: 0,
+      state: "active",
+      filters: null,
+      weight: 100,
+      position: 0,
+      ...over,
+    };
+  }
+  function offerJson(id: string): string {
+    return JSON.stringify({ offerId: id, url: `https://offer.example/${id}`, status: "active" });
+  }
+  const tokenFor = async () => ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+  const campaignCfg = JSON.stringify({ campaignId: "camp-1", state: "active" });
+  const OFFERS = { "offer:offer-a": offerJson("offer-a"), "offer:offer-b": offerJson("offer-b") };
+
+  it("collectClicks=false flow 抽中 → 302 照常、writeDataPoint 零调用", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-a", offerId: "offer-a", collectClicks: false })]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), campaignCfg, flows, OFFERS);
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("offer.example/offer-a");
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("旧 KV 快照无 collectClicks 字段（undefined）→ 正常写 AE（回归不破）", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-a", offerId: "offer-a" })]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), campaignCfg, flows, OFFERS);
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-a");
+  });
+
+  it("toFlowConfig 映射：collect_clicks 0→false / 1→true / 缺失→true", async () => {
+    const { toFlowConfig } = await import("../lib/flow-config");
+    expect(toFlowConfig({ id: "f1", collect_clicks: 0 }).collectClicks).toBe(false);
+    expect(toFlowConfig({ id: "f1", collect_clicks: 1 }).collectClicks).toBe(true);
+    expect(toFlowConfig({ id: "f1" }).collectClicks).toBe(true);
+  });
+
+  it("collectClicks=false 的 Default flow 兜底命中 → 同样不写 AE（三态均受控）", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-d", offerId: "offer-b", isDefault: 1, collectClicks: false })]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), campaignCfg, flows, OFFERS);
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("offer.example/offer-b");
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+});

@@ -42,6 +42,7 @@ describe("toFlowConfig isDefault 三态（#101）", () => {
       filters: '{"country":["US"]}',
       weight: 50,
       position: 3,
+      collectClicks: true, // #107：缺失按 1（采集）收敛
     });
   });
 });

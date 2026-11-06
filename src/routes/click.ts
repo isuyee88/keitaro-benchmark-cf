@@ -376,12 +376,14 @@ click.get("/:token", async (c) => {
 
   // 3) 写 AE（非阻塞，不 await）。判重已在 2.1 前完成（#102 Uniqueness filter 需要；
   //    privacy.allowCollectingData=false 时不判重也不写 AE，只做跳转）。
+  // #107：Collect clicks（streams.html）——被选中 flow 关闭采集时仍照常 302/LP，
+  // 但不写 AE 统计；快照缺失（历史数据）或旧快照无字段（undefined）→ 按 true 回退，正常写。
   const ts = new Date().toISOString();
   const clickToken = await ct3.sign(
     { ...payload, clickId, offerId, flowId: resolvedFlowId, landingId: resolvedLandingId, issuedAt: ts },
     env.CLICK_TOKEN_SECRET,
   );
-  if (uniqueStub) {
+  if (uniqueStub && selectedFlow?.collectClicks !== false) {
     // 4) 写 AE（非阻塞，不 await）。
     const row: ClickAnalyticsRow = {
       campaignId: payload.campaignId,
