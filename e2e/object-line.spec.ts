@@ -814,16 +814,18 @@ test("#47 时间区间入 URL：刷新保持、非法值回退", async ({ page }
     ],
   });
   await page.goto("/offers");
-  await expect(page.getByLabel("时间范围")).toHaveValue("24h");
-  await page.getByLabel("时间范围").selectOption("7d");
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
+  // #53：触发按钮 → 弹层预设按钮（DateRange 组件替代裸 select）。
+  await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("button", { name: "Last 7 days" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
 
   await page.reload();
-  await expect(page.getByLabel("时间范围")).toHaveValue("7d");
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Last 7 days");
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
 
   // 非法值回退默认并被规范化掉。
   await page.goto("/offers?range=bogus");
-  await expect(page.getByLabel("时间范围")).toHaveValue("24h");
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
   await expect.poll(() => new URL(page.url()).search).toBe("");
 });

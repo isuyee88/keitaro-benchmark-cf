@@ -112,26 +112,31 @@ report.get("/over", async (c) => {
   if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
   const since = sinceFromQuery(rawSince);
   const metrics = c.req.query("metrics") === "1";
+  // #53 可选窗口上界（时间序列模式与 dim 模式共用；空=无上界）。
+  const rawUntil = c.req.query("until_iso");
+  if (!isValidSince(rawUntil)) return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
+  if (rawUntil && Date.parse(rawUntil) <= Date.parse(since)) {
+    return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
+  }
+  const until = rawUntil || undefined;
 
   // G7b 时间序列模式：?bucket=hour|day|month|weekday，返回全局时间桶序列（dim 不参与分组，可省略）。
   // F4：metrics=1 时并行读 D1 conversions（approved），按桶合并 revenue/conversions。
   if (bucket) {
     try {
-      const rows = await cachedDimension(
+      const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        "__timeseries__",
-        since,
+        `stats:dim:__timeseries__:${bucket}:${since}:${until ?? ""}${metrics ? ":m1" : ""}`,
+        CACHE_TTL.reportKv,
         async () => {
-          const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, timeSeriesReportQuery(since, bucket));
+          const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, timeSeriesReportQuery(since, bucket, until));
           if (!metrics || !c.env.DB) return ae;
-          const conv = await queryConversionBuckets(c.env.DB, bucket, since);
+          const conv = await queryConversionBuckets(c.env.DB, bucket, since, until);
           return mergeBucketMetrics(ae, conv);
         },
-        bucket,
-        metrics,
       );
       publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
-      return c.json({ ok: true, bucket, since, metrics, rows: mapRows(rows) });
+      return c.json({ ok: true, bucket, since, until: until ?? null, metrics, rows: mapRows(rows) });
     } catch (e: any) {
       return c.json({ ok: false, error: e?.message || "query failed" }, 502);
     }
@@ -142,27 +147,23 @@ report.get("/over", async (c) => {
   if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
     return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);
   }
-  // 可选 until_iso：给「同一窗口 AE vs D1」对账用（只查 AE，不切换数据源）。
-  const rawUntil = c.req.query("until_iso");
-  if (!isValidSince(rawUntil)) return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
-  if (rawUntil) {
-    if (Date.parse(rawUntil) <= Date.parse(since)) {
-      return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
-    }
+  // 可选 until_iso（#53 共用上界）：设了上界走左闭右开 range 分支（只查 AE，不切换数据源）；
+  // 无上界保持旧行为（cachedDimension 旧行为分支）。
+  if (until) {
     try {
       const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        `stats:dim:${dim}:range:${since}:${rawUntil}${metrics ? ":m1" : ""}`,
+        `stats:dim:${dim}:range:${since}:${until}:${metrics ? "m1" : ""}`,
         CACHE_TTL.reportKv,
         async () => {
-          const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionRangeQuery(dim, since, rawUntil));
+          const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionRangeQuery(dim, since, until));
           if (!metrics || !c.env.DB) return ae;
-          const conv = await queryConversionDimension(c.env.DB, dim, since, rawUntil);
+          const conv = await queryConversionDimension(c.env.DB, dim, since, until);
           return mergeDimensionMetrics(ae, conv, dim);
         },
       );
       publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
-      return c.json({ ok: true, dim, since, until: rawUntil, metrics, rows: mapRows(rows) });
+      return c.json({ ok: true, dim, since, until, metrics, rows: mapRows(rows) });
     } catch (e: any) {
       return c.json({ ok: false, error: e?.message || "query failed" }, 502);
     }
@@ -174,10 +175,13 @@ report.get("/over", async (c) => {
       campaignId ? `${dim}@${campaignId}` : dim,
       since,
       async () => {
-        const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionReportQuery(dim, since, campaignId));
+        const ae = await queryReport<ReportRow>(
+          c.env.ANALYTICS_SQL,
+          dimensionReportQuery(dim as Dim, since, campaignId as string),
+        );
         if (!metrics || !c.env.DB) return ae;
-        const conv = await queryConversionDimension(c.env.DB, dim, since, undefined, campaignId);
-        return mergeDimensionMetrics(ae, conv, dim);
+        const conv = await queryConversionDimension(c.env.DB, dim as Dim, since, undefined, campaignId);
+        return mergeDimensionMetrics(ae, conv, dim as Dim);
       },
       undefined,
       metrics,
@@ -223,6 +227,13 @@ report.get("/group", async (c) => {
   const rawSince = c.req.query("since_iso");
   if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
   const since = sinceFromQuery(rawSince);
+  // #53 可选窗口上界（左闭右开，与 /over dim 模式同校验）：空=不设上界（旧行为）。
+  const rawUntil = c.req.query("until_iso");
+  if (!isValidSince(rawUntil)) return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
+  if (rawUntil && Date.parse(rawUntil) <= Date.parse(since)) {
+    return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
+  }
+  const until = rawUntil || undefined;
   const metrics = c.req.query("metrics") === "1";
   const filters = parseFilters(c);
   if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
@@ -242,7 +253,7 @@ report.get("/group", async (c) => {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${v}`)
     .join("&");
-  const key = `stats:group:${dims.join(",")}:${since}:${metrics ? "m1" : "raw"}:${sortedFilters}:${limit}:${offset}`;
+  const key = `stats:group:${dims.join(",")}:${since}:${until ?? ""}:${metrics ? "m1" : "raw"}:${sortedFilters}:${limit}:${offset}`;
 
   try {
     // 缓存整页 + has_more 探测位；分组数 ≤ limit 时 hasMore=false（真实末页）。
@@ -253,18 +264,29 @@ report.get("/group", async (c) => {
       async () => {
         const ae = await queryReport<Record<string, unknown>>(
           c.env.ANALYTICS_SQL,
-          groupedDimensionQuery(dims as Dim[], since, filters, { limit, offset }),
+          groupedDimensionQuery(dims as Dim[], since, filters, { limit, offset }, until),
         );
         const hasMore = ae.length > limit;
         const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as Dim[]);
         if (!metrics || !c.env.DB) return { page: base, hasMore };
-        const conv = await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters);
+        const conv = await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters, until);
         const merged = conv ? mergeGroupedMetrics(base, conv) : base;
         return { page: merged, hasMore };
       },
     );
     publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
-    return c.json({ ok: true, dims, since, metrics, filters, limit, offset, has_more: hasMore, rows: page });
+    return c.json({
+      ok: true,
+      dims,
+      since,
+      until: until ?? null,
+      metrics,
+      filters,
+      limit,
+      offset,
+      has_more: hasMore,
+      rows: page,
+    });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
   }

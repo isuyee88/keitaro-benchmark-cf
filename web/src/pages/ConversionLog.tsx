@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import ColumnPicker from "../components/ColumnPicker";
+import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import DragHandle from "../components/DragHandle";
 import Modal from "../components/Modal";
 import Pagination from "../components/Pagination";
@@ -18,7 +19,7 @@ import {
   type ConversionColumnKey,
   type ConversionCursor,
 } from "../lib/conversions";
-import { RANGES, rangeHours, sinceFromHours } from "../lib/report";
+import { RANGES } from "../lib/report";
 
 interface Filters {
   range: string;
@@ -40,14 +41,22 @@ export default function ConversionLog() {
   const [page, setPage] = useState(0);
   const [cursors, setCursors] = useState<Array<ConversionCursor | undefined>>([undefined]);
 
-  const since = useMemo(() => sinceFromHours(rangeHours(filters.range)), [filters.range]);
+  // #53：Filters 弹窗内 Date range 走统一 DateRange 组件（8 预设 + 手选起止）。
+  // draft 弹窗值与 filters 应用值分离——dateRange/draft.dateRange 弹窗态、filters.dateRange 应用态。
+  const [draftDateRange, setDraftDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as never });
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: filters.range as never });
+  const [draftDateOpen, setDraftDateOpen] = useState(false);
+
+  const since = useMemo(() => rangeSinceIso(dateRange), [dateRange]);
+  const until = useMemo(() => rangeUntilIso(dateRange), [dateRange]);
   const cursor = cursors[page];
 
   const query = useQuery({
-    queryKey: ["conversions", since, filters, pageSize, cursor, page],
+    queryKey: ["conversions", since, until, filters, pageSize, cursor, page],
     queryFn: () =>
       fetchConversions({
         sinceIso: since,
+        untilIso: until,
         cursor,
         campaignId: filters.campaignId || undefined,
         offerId: filters.offerId || undefined,
@@ -75,6 +84,7 @@ export default function ConversionLog() {
 
   const applyFilters = () => {
     setFilters({ ...draft });
+    setDateRange(draftDateRange);
     setPage(0);
     setCursors([undefined]);
     setFiltersOpen(false);
@@ -191,18 +201,31 @@ export default function ConversionLog() {
               <label key={key} className="block text-sm">
                 <span className="text-[var(--tc-muted)]">{label}</span>
                 {key === "range" ? (
-                  <select
-                    aria-label={label}
-                    className="tc-select mt-1 w-full"
-                    value={draft.range}
-                    onChange={(e) => setDraft((d) => ({ ...d, range: e.target.value }))}
-                  >
-                    {RANGES.map((r) => (
-                      <option key={r.key} value={r.key}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
+                  // #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 e2e 锚点。
+                  <div className="relative mt-1">
+                    <button
+                      type="button"
+                      aria-label={label}
+                      className="tc-select flex h-[36px] w-full items-center justify-between px-3 text-left"
+                      aria-expanded={draftDateOpen}
+                      onClick={() => setDraftDateOpen((v) => !v)}
+                    >
+                      <span className="truncate">
+                        {draftDateRange.kind === "custom"
+                          ? `${draftDateRange.range.sinceIso.slice(0, 10)} → ${draftDateRange.range.untilIso.slice(0, 10)}`
+                          : (RANGES.find((r) => r.key === draftDateRange.key)?.label ?? "Today")}
+                      </span>
+                      <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+                    </button>
+                    {draftDateOpen && (
+                      <DateRange
+                        ariaLabel={label}
+                        value={draftDateRange}
+                        onChange={(v) => setDraftDateRange(v)}
+                        onClose={() => setDraftDateOpen(false)}
+                      />
+                    )}
+                  </div>
                 ) : (
                   <input
                     aria-label={label}
@@ -234,7 +257,14 @@ export default function ConversionLog() {
             </label>
           </div>
           <div className="mt-6 flex justify-end gap-2">
-            <button type="button" className="tc-btn" onClick={() => setDraft(EMPTY_FILTERS)}>
+            <button
+              type="button"
+              className="tc-btn"
+              onClick={() => {
+                setDraft(EMPTY_FILTERS);
+                setDraftDateRange({ kind: "preset", key: "24h" as never });
+              }}
+            >
               Reset filters
             </button>
             <button type="button" className="tc-btn" onClick={() => setFiltersOpen(false)}>

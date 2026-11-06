@@ -55,6 +55,16 @@ conversions.get("/", async (c) => {
   }
   const since = sinceFromQuery(rawSince, 24 * 7);
 
+  // #53 可选窗口上界（左闭右开）：空=不设上界（旧行为）。
+  const rawUntil = c.req.query("until_iso");
+  if (!isValidSince(rawUntil)) {
+    return c.json({ ok: false, status: 400, error: "bad ?until_iso=, ISO timestamp required" }, 400);
+  }
+  const until = rawUntil || undefined;
+  if (until && Date.parse(until) <= Date.parse(since)) {
+    return c.json({ ok: false, status: 400, error: "until_iso must be after since_iso" }, 400);
+  }
+
   const rawLimit = c.req.query("limit");
   const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
@@ -107,6 +117,7 @@ conversions.get("/", async (c) => {
   try {
     const q = conversionLogQuery({
       sinceISO: since,
+      untilISO: until,
       beforeISO: before,
       beforeId,
       campaignId,
@@ -125,6 +136,7 @@ conversions.get("/", async (c) => {
     return c.json({
       ok: true,
       since,
+      until: until ?? null,
       limit,
       rows,
       next_before: hasMore ? (tail?.createdAt ?? null) : null,

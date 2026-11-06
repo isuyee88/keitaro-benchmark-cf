@@ -37,6 +37,7 @@ export interface ConversionPage {
 
 export interface ConversionQueryArgs {
   sinceIso: string;
+  untilIso?: string; // #53 可选窗口上界（左闭右开）
   cursor?: ConversionCursor;
   campaignId?: string;
   offerId?: string;
@@ -56,6 +57,7 @@ interface RawConversionPage {
 
 export async function fetchConversions(args: ConversionQueryArgs): Promise<ConversionPage> {
   const qs = new URLSearchParams({ since_iso: args.sinceIso });
+  if (args.untilIso) qs.set("until_iso", args.untilIso);
   if (args.cursor?.before) qs.set("before", args.cursor.before);
   if (args.cursor?.beforeId != null) qs.set("before_id", String(args.cursor.beforeId));
   if (args.campaignId) qs.set("campaign_id", args.campaignId);

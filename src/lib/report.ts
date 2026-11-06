@@ -158,7 +158,13 @@ WHERE created_at >= ?`;
 
 // G7b 全局时间序列：按时间桶聚合 clicks/uniques/cost（不按维度拆分，避免高基数行被 LIMIT 截断）。
 // 时间函数只来自白名单映射；month/weekday 供 Trends 的 Months/Weekdays 视图。
-export function timeSeriesReportQuery(sinceISO: string, bucket: Bucket): ReportQuery {
+export function timeSeriesReportQuery(sinceISO: string, bucket: Bucket, untilISO?: string): ReportQuery {
+  const params: Record<string, string> = { since: sinceISO };
+  const where = ["timestamp >= $since"];
+  if (untilISO) {
+    where.push("timestamp < $until");
+    params.until = untilISO;
+  }
   const sql = `
 SELECT
   ${BUCKET_EXPR[bucket]} AS bucket,
@@ -166,11 +172,11 @@ SELECT
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
 FROM events.analyticsEngine."keitaro_click_events"
-WHERE timestamp >= $since
+WHERE ${where.join("\n  AND ")}
 GROUP BY bucket
 ORDER BY bucket ASC
 LIMIT 1000`;
-  return { sql, params: { since: sinceISO } };
+  return { sql, params };
 }
 
 export type Dim =
@@ -234,9 +240,14 @@ export function groupedDimensionQuery(
   sinceISO: string,
   filters?: ReportFilters,
   opts?: GroupQueryOptions,
+  untilISO?: string,
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
   const where = ["timestamp >= $since", ...filterClause(filters, params)];
+  if (untilISO) {
+    where.push("timestamp < $until");
+    params.until = untilISO;
+  }
   const select = dims.map((d, i) => `${DIM_COL[d]} AS d${i}`).join(",\n  ");
   const groupBy = dims.map((d) => DIM_COL[d]).join(", ");
   const limit = opts?.limit ?? 500;

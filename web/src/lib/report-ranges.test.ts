@@ -1,0 +1,47 @@
+// report-ranges.test.ts —— #53 日界预设窗口（UTC+8 报表口径）单测。
+// dayKeyRange：Yesterday = [昨天00:00, 今天00:00)、This month = [本月1日, 今天00:00)、
+// Last month = [上月1日, 今天00:00)；untilIso 按 5 分钟取整（SINCE_BUCKET_MS 缓存口径）。
+import { describe, it, expect } from "vitest";
+
+import { dayKeyRange, startOfLocalDay } from "./report";
+
+// 固定「现在」= 2026-11-06T04:30:07Z（UTC+8 本地 2026-11-06 12:30:07，非整分/非整日，防取整掩盖 bug）。
+const NOW = Date.parse("2026-11-06T04:30:07Z");
+const MS = (iso: string) => Date.parse(iso);
+
+describe("startOfLocalDay", () => {
+  it("返回 UTC+8 本地今天 00:00 的 UTC 时刻", () => {
+    // 本地 2026-11-06 00:00 = UTC 2026-11-05T16:00:00Z
+    expect(startOfLocalDay(NOW)).toBe(MS("2026-11-05T16:00:00Z"));
+  });
+});
+
+describe("dayKeyRange", () => {
+  it("yesterday = [昨天本地00:00, 今天本地00:00)", () => {
+    const r = dayKeyRange("yesterday", NOW);
+    expect(MS(r.sinceIso)).toBe(MS("2026-11-04T16:00:00Z"));
+    expect(MS(r.untilIso)).toBe(MS("2026-11-05T16:00:00Z"));
+  });
+
+  it("this_month = [本月1日本地00:00, 今天本地00:00)", () => {
+    const r = dayKeyRange("this_month", NOW);
+    expect(MS(r.sinceIso)).toBe(MS("2026-10-31T16:00:00Z"));
+    expect(MS(r.untilIso)).toBe(MS("2026-11-05T16:00:00Z"));
+  });
+
+  it("last_month = [上月1日本地00:00, 今天本地00:00)——2026-11 的上月 = 2026-10", () => {
+    const r = dayKeyRange("last_month", NOW);
+    expect(MS(r.sinceIso)).toBe(MS("2026-09-30T16:00:00Z")); // 本地 2026-11 → 上月 10-01 本地 00:00
+    expect(MS(r.untilIso)).toBe(MS("2026-11-05T16:00:00Z"));
+    // 跨年：UTC+8 本地 2027-03-10 12:00 → 上月 = 2027-02-01 本地 00:00 = UTC 2027-01-31T16:00:00Z
+    const MAR = Date.parse("2027-03-10T04:00:00Z");
+    const feb = dayKeyRange("last_month", MAR);
+    expect(MS(feb.sinceIso)).toBe(MS("2027-01-31T16:00:00Z"));
+  });
+
+  it("untilIso 按 5 分钟取整（缓存可命中）", () => {
+    // 今天 00:00 本身落在 5 分钟整点 → until 恒为整 5 分钟；直接验证取整恒等。
+    const r = dayKeyRange("yesterday", NOW);
+    expect(MS(r.untilIso) % (5 * 60_000)).toBe(0);
+  });
+});

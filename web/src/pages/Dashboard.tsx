@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 
 import DashboardChart from "../components/DashboardChart";
+import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
 import ReportGrid from "../components/ReportGrid";
 import { Icon } from "../components/icons";
@@ -17,7 +18,6 @@ import {
   fmtInt,
   fmtDateTime,
   rangeHours,
-  sinceFromHours,
   type Bucket,
   type ReportRow,
   type TimeSeriesPoint,
@@ -51,16 +51,19 @@ function DashboardPanel({
   dim,
   title,
   since,
+  until,
   campaignId,
 }: {
   dim: (typeof PANELS)[number]["dim"];
   title: string;
   since: string;
+  until?: string;
   campaignId: string;
 }) {
   const q = useQuery({
-    queryKey: ["dash", "panel", dim, since, campaignId],
-    queryFn: () => fetchDimensionReport(dim, since, { metrics: true, campaignId: campaignId || undefined }),
+    queryKey: ["dash", "panel", dim, since, until, campaignId],
+    queryFn: () =>
+      fetchDimensionReport(dim, since, { metrics: true, campaignId: campaignId || undefined, untilIso: until }),
     retry: false,
   });
   return (
@@ -82,8 +85,19 @@ export default function Dashboard() {
   });
   const [campaignId, setCampaignId] = useState("");
   const [hiddenKpis, setHiddenKpis] = useState<string[]>([]);
-  const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
-  const bucket: Bucket = range === "24h" ? "hour" : "day";
+  // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
+  const [dateValue, setDateValue] = useState<DateRangeValue>({ kind: "preset", key: range as never });
+  const [dateOpen, setDateOpen] = useState(false);
+  const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
+  const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);
+  const bucket: Bucket =
+    dateValue.kind === "custom"
+      ? Date.parse(until!) - Date.parse(since) <= 86400_000 * 3
+        ? "hour"
+        : "day"
+      : range === "24h"
+        ? "hour"
+        : "day";
 
   // #51 对比区间：off=关；prev=前一时段（主区间同长）；custom=自定义倍数（对主区间）。
   // URL 参数 compare=off|prev|custom，刷新/分享可恢复（与 #47 range 入 URL 同模式）。
@@ -95,18 +109,19 @@ export default function Dashboard() {
   const [compareFactor, setCompareFactor] = useState(1);
   useEffect(() => {
     const next = new URLSearchParams();
-    if (range !== "24h") next.set("range", range);
+    // #53：custom 区间不写 range（无预设 key 可写）；preset 保持 <key> 写 URL（#47 语义）。
+    if (dateValue.kind === "preset" && range !== "24h") next.set("range", range);
     if (compare !== "off") next.set("compare", compare);
     if (next.toString() !== params.toString()) setParams(next, { replace: true });
-  }, [range, compare, params, setParams]);
+  }, [dateValue, range, compare, params, setParams]);
 
   const compareSinceIso = useMemo(() => {
     if (compare === "off") return null;
     // 对比区间 = [since - hours*factor, since)：同长窗口，终点即主区间起点。
     const factor = compare === "custom" ? Math.max(1, compareFactor) : 1;
-    const hours = rangeHours(range) * factor;
-    return new Date(Date.parse(since) - hours * 3600_000).toISOString();
-  }, [compare, since, range, compareFactor]);
+    const windowHours = rangeHours(range) * factor;
+    return new Date(Date.parse(since) - windowHours * 3600_000).toISOString();
+  }, [compare, since, until, range, compareFactor]);
   const compareSummaryQuery = useQuery({
     queryKey: ["dash", "summary", compareSinceIso],
     queryFn: () => fetchSummary(compareSinceIso!),
@@ -116,7 +131,11 @@ export default function Dashboard() {
   const compareSeriesQuery = useQuery({
     queryKey: ["dash", "compare-series", bucket, compareSinceIso, campaignId],
     queryFn: () =>
-      fetchTimeSeriesReport(bucket, compareSinceIso!, { metrics: true, campaignId: campaignId || undefined }),
+      fetchTimeSeriesReport(bucket, compareSinceIso!, {
+        metrics: true,
+        campaignId: campaignId || undefined,
+        untilIso: since,
+      }),
     retry: false,
     enabled: !!compareSinceIso,
   });
@@ -140,8 +159,9 @@ export default function Dashboard() {
   const comparePoints: TimeSeriesPoint[] = compareSeriesQuery.data ?? [];
 
   const seriesQuery = useQuery({
-    queryKey: ["dash", "series", bucket, since, campaignId],
-    queryFn: () => fetchTimeSeriesReport(bucket, since, { metrics: true, campaignId: campaignId || undefined }),
+    queryKey: ["dash", "series", bucket, since, until, campaignId],
+    queryFn: () =>
+      fetchTimeSeriesReport(bucket, since, { metrics: true, campaignId: campaignId || undefined, untilIso: until }),
     retry: false,
   });
 
@@ -177,18 +197,34 @@ export default function Dashboard() {
               </option>
             ))}
           </select>
-          <select
-            aria-label="时间范围"
-            className="tc-select w-[170px]"
-            value={range}
-            onChange={(e) => setRange(e.target.value)}
-          >
-            {RANGES.map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.label}
-              </option>
-            ))}
-          </select>
+          {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 #47 e2e 锚点。 */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="时间范围"
+              className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
+              aria-expanded={dateOpen}
+              onClick={() => setDateOpen((v) => !v)}
+            >
+              <span className="truncate">
+                {dateValue.kind === "custom"
+                  ? `${dateValue.range.sinceIso.slice(0, 10)} → ${dateValue.range.untilIso.slice(0, 10)}`
+                  : (RANGES.find((r) => r.key === range)?.label ?? "Today")}
+              </span>
+              <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+            </button>
+            {dateOpen && (
+              <DateRange
+                ariaLabel="时间范围"
+                value={dateValue}
+                onChange={(v) => {
+                  setDateValue(v);
+                  if (v.kind === "preset") setRange(v.key);
+                }}
+                onClose={() => setDateOpen(false)}
+              />
+            )}
+          </div>
           <select
             aria-label="对比区间"
             className="tc-select w-[170px]"
@@ -266,7 +302,7 @@ export default function Dashboard() {
 
       <div className="mt-[14px] grid grid-cols-1 gap-4 lg:grid-cols-2">
         {PANELS.map((p) => (
-          <DashboardPanel key={p.dim} dim={p.dim} title={p.title} since={since} campaignId={campaignId} />
+          <DashboardPanel key={p.dim} dim={p.dim} title={p.title} since={since} until={until} campaignId={campaignId} />
         ))}
       </div>
 

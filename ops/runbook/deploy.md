@@ -168,7 +168,26 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
 
 **注意**：Cache API（`caches.default`）与 Tiered Cache 的 `cache.put` 不兼容，本仓不使用 Cache API；报表合并回源由 KV `AE_STATS_CACHE` 承担。
 
-## 9. 破坏性操作归类（对全局 CLAUDE.md §4.1 的映射）
+## 10. CI 自动部署通道（CI-5 #78 / CI-7 #80）
+
+`.github/workflows/deploy.yml`：push main（经 PR merge）→ 自动走完整部署链，与本机 `node ops/run.mjs` 入口等价（runbook 语义同一）：
+
+```
+checkout@v6 → npm ci → expand-only-guard（禁改迁移 exit 1 转人工 / 远程失败 exit 2）
+→ d1 migrate staging（远程，经 CLOUDFLARE_API_TOKEN secret）
+→ build + check:bundle → wrangler deploy --var ENVIRONMENT:prod
+→ prod-verify（8 项冒烟，PROXY_URL 置空走 runner 直连；BASE=workers.dev）
+→ verify/migrate 失败且 deploy 已成功 → wrangler rollback --yes（红5）
+→ rollback 执行 → 自动开 [ci-deploy] 部署失败 Issue（指纹查重）
+```
+
+- **预授权语义**：merge 到 main = 用户已授权该次部署与远程迁移（CI-5 计划裁决）；任何**不经 PR** 的 main 直推由 push-main-guard 告警（cicd.md §3）。
+- **部署互斥**：concurrency `prod-deploy` 同组取消旧跑，防并行 deploy 竞态。
+- **直推补偿**：部署链只信任经 PR merge 的 push；无 PR 关联 push 不触发 deploy.yml（push 到 main 的 deploy 触发同样要求 push 事件，但 guard 会同步告警——两层正交）。
+- **KPI-3 计时**：deploy run 日志 issue step 打点「冒烟开始 → rollback 完成」；基线表见 cicd.md §6。
+- 本地红线不变：裸 `wrangler deploy` 仍被 hook 硬拦；`node ops/run.mjs deploy prod` 仍 ask。
+
+## 11. 破坏性操作归类（对全局 CLAUDE.md §4.1 的映射）
 
 | 操作 | 级别 | 处置 |
 |---|---|---|

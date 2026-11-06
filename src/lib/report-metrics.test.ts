@@ -6,6 +6,7 @@ import {
   CONVERSION_DIM_COL,
   conversionBucketQuery,
   conversionDimensionQuery,
+  groupedConversionQuery,
   mergeBucketMetrics,
   mergeDimensionMetrics,
   withDerivedMetrics,
@@ -65,6 +66,33 @@ describe("conversionBucketQuery", () => {
     const wd = conversionBucketQuery("weekday", "x").sql;
     expect(wd).toContain("WHEN '0' THEN 7");
     expect(wd).toContain("ORDER BY bucket ASC");
+  });
+
+  it("#53 可选 until 上界（左闭右开）：无 until = 旧行为，有 until 拼第二参数", () => {
+    const q = conversionBucketQuery("day", "2026-11-01T00:00:00.000Z", "2026-11-03T00:00:00.000Z");
+    expect(q.sql).toContain("created_at >= ?");
+    expect(q.sql).toContain("created_at < ?");
+    expect(q.params).toEqual(["2026-11-01T00:00:00.000Z", "2026-11-03T00:00:00.000Z"]);
+    const noUntil = conversionBucketQuery("day", "2026-11-01T00:00:00.000Z");
+    expect(noUntil.sql).not.toContain("created_at < ?");
+    expect(noUntil.params).toEqual(["2026-11-01T00:00:00.000Z"]);
+  });
+});
+
+describe("#53 groupedConversionQuery", () => {
+  it("D1 归因列内分组：since 下界 + approved，无 until 不拼上界", () => {
+    const q = groupedConversionQuery(["offerId", "campaignId"], "2026-11-01T00:00:00Z")!;
+    expect(q.sql).toContain("created_at >= ?");
+    expect(q.sql).toContain("status = 'approved'");
+    expect(q.sql).toContain("GROUP BY offer_id, campaign_id");
+    expect(q.params).toEqual(["2026-11-01T00:00:00Z"]);
+  });
+
+  it("有 until 拼左闭右开上界；非 D1 归因维度 → null（不伪造）", () => {
+    const q = groupedConversionQuery(["offerId"], "2026-11-01T00:00:00Z", undefined, "2026-11-03T00:00:00Z")!;
+    expect(q.sql).toContain("created_at < ?");
+    expect(q.params).toEqual(["2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z"]);
+    expect(groupedConversionQuery(["country"], "2026-11-01T00:00:00Z")).toBeNull();
   });
 });
 

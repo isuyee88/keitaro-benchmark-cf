@@ -6,6 +6,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { Link, useSearchParams } from "react-router";
 
 import ColumnPicker from "./ColumnPicker";
+import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "./DateRange";
 import DragHandle from "./DragHandle";
 import { Icon } from "./icons";
 import Pagination from "./Pagination";
@@ -23,17 +24,7 @@ import {
   type EntityRow,
 } from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
-import {
-  fetchDimensionReport,
-  fmtInt,
-  fmtMoney,
-  fmtPct,
-  RANGES,
-  rangeHours,
-  sinceFromHours,
-  type Dim,
-  type ReportRow,
-} from "../lib/report";
+import { fetchDimensionReport, fmtInt, fmtMoney, fmtPct, RANGES, type Dim, type ReportRow } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
@@ -263,6 +254,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [sourceFilter, setSourceFilter] = useState(init.sourceFilter);
   const [networkFilter, setNetworkFilter] = useState(init.networkFilter);
   const [range, setRange] = useState(init.range);
+  // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
+  const [dateValue, setDateValue] = useState<DateRangeValue>({ kind: "preset", key: init.range as never });
+  const [dateOpen, setDateOpen] = useState(false);
   const [page, setPage] = useState(init.page);
   const [pageSize, setPageSize] = useState(init.size);
   const [selected, setSelected] = useState<string[]>([]);
@@ -323,7 +317,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
     if (pageSize !== (ui.range ? 250 : 25)) next.set("size", String(pageSize));
     if (sort !== "created_at") next.set("sort", sort);
     if (order !== "desc") next.set("order", order);
-    if (ui.range && range !== "24h") next.set("range", range);
+    // #53：custom 区间不写 range（无预设 key）；preset 保持 <key>（#47 语义）。
+    if (ui.range && dateValue.kind === "preset" && range !== "24h") next.set("range", range);
     if (next.toString() !== params.toString()) setParams(next, { replace: true });
   }, [
     search,
@@ -336,6 +331,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     sort,
     order,
     range,
+    dateValue,
     params,
     setParams,
     ui.range,
@@ -371,10 +367,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
     retry: false,
   });
 
-  const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
+  // #53：since/until 统一走 DateRangeValue；until 设了上界（日界预设/custom），hours 预设无上界（旧行为）。
+  const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
+  const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);
   const statsQ = useQuery({
-    queryKey: ["entity-stats", name, ui.dim, since],
-    queryFn: () => fetchDimensionReport(ui.dim!, since, { metrics: true }),
+    queryKey: ["entity-stats", name, ui.dim, since, until],
+    queryFn: () => fetchDimensionReport(ui.dim!, since, { metrics: true, untilIso: until }),
     enabled: !!ui.dim,
     retry: false,
   });
@@ -908,18 +906,34 @@ export default function ObjectList({ name }: { name: EntityName }) {
           );
         })}
         {ui.range && (
-          <select
-            aria-label="时间范围"
-            className="tc-select w-[170px]"
-            value={range}
-            onChange={(e) => setRange(e.target.value)}
-          >
-            {RANGES.map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.label}
-              </option>
-            ))}
-          </select>
+          // #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 #47 e2e 锚点。
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="时间范围"
+              className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
+              aria-expanded={dateOpen}
+              onClick={() => setDateOpen((v) => !v)}
+            >
+              <span className="truncate">
+                {dateValue.kind === "custom"
+                  ? `${dateValue.range.sinceIso.slice(0, 10)} → ${dateValue.range.untilIso.slice(0, 10)}`
+                  : (RANGES.find((r) => r.key === range)?.label ?? "Today")}
+              </span>
+              <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+            </button>
+            {dateOpen && (
+              <DateRange
+                ariaLabel="时间范围"
+                value={dateValue}
+                onChange={(v) => {
+                  setDateValue(v);
+                  if (v.kind === "preset") setRange(v.key);
+                }}
+                onClose={() => setDateOpen(false)}
+              />
+            )}
+          </div>
         )}
         <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
           <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
