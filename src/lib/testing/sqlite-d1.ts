@@ -30,6 +30,7 @@ const MIGRATIONS = [
   "0018_groups.sql",
   "0019_settings_audit.sql",
   "0020_int_ids.sql",
+  "0021_campaign_code_settings.sql",
 ];
 
 interface SqliteStatement {

@@ -116,6 +116,10 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       },
       { key: "parameters", label: "Parameters rows (JSON)", type: "textarea" },
       { key: "s2s_postbacks", label: "S2S postbacks rows (JSON)", type: "textarea" },
+      // #71：Code settings 三开关（Tracking tab 结构化渲染，此处保证加载/提交闭环）。
+      { key: "send_se_referrer", label: "Send se_referrer", type: "checkbox", defaultValue: 0 },
+      { key: "use_title_as_keyword", label: "Use <title> as keyword", type: "checkbox", defaultValue: 0 },
+      { key: "send_query_params", label: "Send query params", type: "checkbox", defaultValue: 0 },
       // F7 #9：Lists tab 由 CampaignLists 结构化渲染，这里只保证加载/提交闭环。
       {
         key: "list_mode",

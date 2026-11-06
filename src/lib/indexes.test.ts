@@ -65,9 +65,9 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.18.0（0020 int_ids）", () => {
+  it("迁移链最终 schema_version == 1.19.0（0021 campaign code settings）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.18.0");
+    expect(row.value).toBe("1.19.0");
     expect(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='exported_reports'").get()).toBeTruthy();
     for (const name of ENTITY_NAMES) {
       const cols = db.raw.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>;
@@ -92,6 +92,12 @@ describe("schema_version", () => {
     expect(netIdCol).toBeUndefined();
     const campCols = db.raw.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string; type: string }>;
     expect(campCols.find((c) => c.name === "default_offer_id")?.type).toBe("TEXT");
+    // #71：campaigns 三开关列（Code settings）。
+    for (const col of ["send_se_referrer", "use_title_as_keyword", "send_query_params"]) {
+      const colDef = campCols.find((c) => c.name === col);
+      expect(colDef, `campaigns.${col} 列应存在`).toBeTruthy();
+      expect(colDef?.type).toBe("INTEGER");
+    }
   });
 
   it("conversions 具备 currency/cost/is_unique/conversion_type 列", () => {

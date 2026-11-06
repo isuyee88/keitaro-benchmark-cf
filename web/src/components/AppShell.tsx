@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
+import { listEntitiesPage, type EntityName } from "../lib/entities";
 import {
   applyTheme,
   loadThemeMode,
@@ -126,6 +127,22 @@ const ACTION_META: Record<ActionName, { title: string; description: string }> = 
 function isGroupActive(group: Group, pathname: string): boolean {
   return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
 }
+
+// #66：全局搜索的对象数据扩展——顶栏搜索除了 NAV 导航标签，还联想对象行
+//（campaign/offer/source/domain hostname），复用既有 /api/admin/<entity>?q= 白名单搜索，
+// 不新增模糊全表扫描端点。回车/点击直达对应列表页并预填 q（ObjectList 挂载时读 URL q）。
+interface ObjectHit {
+  entity: EntityName;
+  path: string;
+  rows: Array<{ id: string; label: string }>;
+}
+
+const OBJECT_SEARCH_ENTITIES: Array<{ name: EntityName; path: string; label: string }> = [
+  { name: "campaigns", path: "/campaigns", label: "Campaigns" },
+  { name: "offers", path: "/offers", label: "Offers" },
+  { name: "sources", path: "/sources", label: "Traffic Sources" },
+  { name: "domains", path: "/domains", label: "Domains" },
+];
 
 function HeaderMenu({
   label,
@@ -278,6 +295,54 @@ export default function AppShell() {
     ? searchable.filter((r) => r.label.toLowerCase().includes(query.trim().toLowerCase()))
     : [];
 
+  // #66：对象数据联想——输入防抖 250ms 后逐实体 q= 搜索（复用白名单 LIKE，每实体 limit=5）。
+  // 仅登录会话请求；失败静默（联想是增强，不阻塞导航搜索）。
+  const [objectHits, setObjectHits] = useState<ObjectHit[]>([]);
+  const [hitsBusy, setHitsBusy] = useState(false);
+  const trimmed = query.trim();
+  useEffect(() => {
+    if (!trimmed) {
+      setObjectHits([]);
+      return;
+    }
+    let alive = true;
+    setHitsBusy(true);
+    const timer = setTimeout(async () => {
+      const entities = OBJECT_SEARCH_ENTITIES;
+      const out = await Promise.all(
+        entities.map(async (e) => {
+          try {
+            const page = await listEntitiesPage(e.name, { limit: 5, search: trimmed });
+            return {
+              entity: e.name,
+              path: e.path,
+              rows: page.rows.map((r) => ({
+                id: String(r.id),
+                label: String(r.name ?? r.hostname ?? r.id),
+              })),
+            } satisfies ObjectHit;
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (!alive) return;
+      setObjectHits(out.filter((x): x is ObjectHit => x !== null && x.rows.length > 0));
+      setHitsBusy(false);
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      setHitsBusy(false);
+    };
+  }, [trimmed]);
+
+  const gotoObject = (path: string, q: string) => {
+    navigate(`${path}?q=${encodeURIComponent(q)}`);
+    setSearchOpen(false);
+    setQuery("");
+  };
+
   const logout = () => {
     clearToken();
     navigate("/login", { replace: true });
@@ -313,6 +378,12 @@ export default function AppShell() {
             role="search"
             onSubmit={(e) => {
               e.preventDefault();
+              // #66：回车优先直达对象列表页并预填 q；无对象命中时退回 NAV 首条。
+              const hit = objectHits[0];
+              if (hit) {
+                gotoObject(hit.path, trimmed);
+                return;
+              }
               const first = results[0];
               if (!first) return;
               first.run();
@@ -336,7 +407,9 @@ export default function AppShell() {
           </form>
           {searchOpen && query.trim() && (
             <div role="listbox" aria-label="搜索结果" className="absolute top-9 w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg">
-              {results.length === 0 && <p className="px-3 py-2 text-[var(--tc-muted)]">无匹配项</p>}
+              {results.length === 0 && objectHits.length === 0 && (
+                <p className="px-3 py-2 text-[var(--tc-muted)]">{hitsBusy ? "搜索中…" : "无匹配项"}</p>
+              )}
               {results.map((r) => (
                 <button
                   key={r.label}
@@ -353,6 +426,25 @@ export default function AppShell() {
                 >
                   {r.label}
                 </button>
+              ))}
+              {/* #66：对象数据命中——分组渲染实体标签，行点击直达列表页并预填 q。 */}
+              {objectHits.map((hit) => (
+                <div key={hit.path} data-testid={`search-object-${hit.entity}`}>
+                  <p className="px-3 pt-2 pb-0.5 text-xs font-medium text-[var(--tc-muted)]">{OBJECT_SEARCH_ENTITIES.find((e) => e.name === hit.entity)?.label}</p>
+                  {hit.rows.map((row) => (
+                    <button
+                      key={`${hit.entity}-${row.id}`}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => gotoObject(hit.path, row.label)}
+                      className="block w-full truncate px-3 py-2 pl-6 text-left hover:bg-[var(--tc-active)]"
+                    >
+                      {row.label}
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           )}

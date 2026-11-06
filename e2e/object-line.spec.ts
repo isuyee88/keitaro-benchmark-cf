@@ -235,6 +235,21 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
     campaigns: [campaign(1)],
     flows: [],
   });
+  // #71：跟踪链接签发桩——URL query 展示依赖签发响应的 url。
+  await page.route("**/api/admin/tracking-links", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        url: "https://t.demo.example/ct3",
+        token: "ct3",
+        campaignId: "c1",
+        offerId: "o1",
+        issuedAt: "2026-11-06T00:00:00.000Z",
+      }),
+    })
+  );
   await page.goto("/campaigns/c1");
 
   await expect(page.getByTestId("campaign-editor")).toBeVisible();
@@ -256,6 +271,44 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
 
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
   await expect(page.getByTestId("tracking-link-button")).toBeVisible();
+
+  // #71：签发跟踪链接 → URL query 展示（此时三开关均 0，仅 subid/token 恒在）。
+  await page.getByTestId("tracking-link-button").click();
+  await expect(page.getByTestId("tracking-link-url")).toHaveValue("https://t.demo.example/ct3");
+
+  // #71：Tracking method 切换（JS link / landing code），aria-pressed 反映选中态。
+  const jsBtn = page.getByTestId("tracking-method-js");
+  const codeBtn = page.getByTestId("tracking-method-code");
+  await expect(jsBtn).toBeVisible();
+  await expect(codeBtn).toBeVisible();
+  await expect(jsBtn).toHaveAttribute("aria-pressed", "true");
+  await codeBtn.click();
+  await expect(codeBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(jsBtn).toHaveAttribute("aria-pressed", "false");
+  await jsBtn.click();
+  await expect(jsBtn).toHaveAttribute("aria-pressed", "true");
+
+  // #71：URL query 只读展示——随三开关联动（subid/token 恒在，se_referrer 随开关出现）。
+  const urlQuery = page.getByTestId("tracking-url-query");
+  await expect(urlQuery).toBeVisible();
+  await expect(urlQuery).toContainText("subid=");
+  await expect(urlQuery).toContainText("token=ct3");
+  await expect(urlQuery).not.toContainText("se_referrer=");
+  await page.getByLabel("Send se_referrer").check();
+  await expect(urlQuery).toContainText("se_referrer=%7Breferrer%7D");
+  await page.getByLabel("Use <title> as keyword").check();
+  await expect(urlQuery).toContainText("keyword=%7Btitle%7D");
+  await page.getByLabel("Send query params").check();
+  await expect(urlQuery).toContainText("q_params=1");
+  await expect(page.getByTestId("tracking-copy-button")).toBeVisible();
+
+  // #71：三开关 Save 后回读一致（PUT 合并进 mock store，重新挂载后 checked 反映存储值）。
+  await page.getByTestId("entity-form-submit").click();
+  await page.goto("/campaigns/c1");
+  await page.getByRole("button", { name: "Tracking", exact: true }).click();
+  await expect(page.getByLabel("Send se_referrer")).toBeChecked();
+  await expect(page.getByLabel("Use <title> as keyword")).toBeChecked();
+  await expect(page.getByLabel("Send query params")).toBeChecked();
 });
 
 test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async ({ page }) => {

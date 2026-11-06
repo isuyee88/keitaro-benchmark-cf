@@ -47,7 +47,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "cost",
     ],
     Lists: [],
-    Tracking: ["default_offer_id"],
+    Tracking: ["default_offer_id", "send_se_referrer", "use_title_as_keyword", "send_query_params"],
     Parameters: ["parameters"],
     "S2S postbacks": ["s2s_postbacks"],
     Notes: ["notes"],
@@ -309,6 +309,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [form, setForm] = useState<Record<string, string | number>>(() => rowToForm(config));
   const [tab, setTab] = useState(ui.tabs?.[0] ?? "");
   const [copied, setCopied] = useState(false);
+  // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
+  const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
@@ -358,6 +360,19 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const tracking = useMutation({
     mutationFn: () => createTrackingLink(id!, String(form.default_offer_id ?? "") || undefined),
   });
+  // #71：URL query 只读展示——点击侧把参数拼到 Offer URL 后（与 ct3 token 参数一一对应）。
+  // 开关关闭的参数不出现（Keitaro 语义：只列启用项），se_referrer 空值不渲染。
+  const trackingQuery = useMemo(() => {
+    if (!tracking.data) return "";
+    const u = new URL(tracking.data.url);
+    const token = u.pathname.split("/").pop() ?? "";
+    const params = new URLSearchParams({ subid: "{clickId}" });
+    if (form.send_se_referrer === 1) params.set("se_referrer", "{referrer}");
+    if (form.use_title_as_keyword === 1) params.set("keyword", "{title}");
+    if (form.send_query_params === 1) params.set("q_params", "1");
+    params.set("token", token);
+    return params.toString();
+  }, [tracking.data, form.send_se_referrer, form.use_title_as_keyword, form.send_query_params]);
 
   // #69：批量提交——首行走 save（带全部字段），余下 hostname 行只带 hostname 循环 POST；
   // 单条失败不中断其他，结束后给 {created, failed} 明细。
@@ -741,8 +756,30 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 {tab === "Tracking" && !isNew && (
                   <section data-testid="tracking-link-panel" className="space-y-2 border-t border-[var(--tc-border)] pt-4">
                     <h2 className="text-sm font-medium">Tracking link</h2>
+                    {/* #71：method 切换——JS-generated link（跟踪链接）/ Code for landing pages（落地页代码）。
+                        链接签发期语义，不持久化；切换只改本面板的展示形态。 */}
+                    <div className="tc-seg w-full max-w-[400px]" role="group" aria-label="Choose tracking method">
+                      <button
+                        type="button"
+                        aria-pressed={trackingMethod === "js"}
+                        data-testid="tracking-method-js"
+                        onClick={() => setTrackingMethod("js")}
+                      >
+                        JS-generated link
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={trackingMethod === "code"}
+                        data-testid="tracking-method-code"
+                        onClick={() => setTrackingMethod("code")}
+                      >
+                        Code for landing pages
+                      </button>
+                    </div>
                     <p className="text-xs text-[var(--tc-muted)]">
-                      链接可复用：每次点击都会生成新的 clickId，并作为 <code>subid</code> 传给 Offer。
+                      {trackingMethod === "js"
+                        ? "链接可复用：每次点击都会生成新的 clickId，并作为 <code>subid</code> 传给 Offer。"
+                        : "把这段代码放到外部落地页，它会生成带参数的链接。"}
                     </p>
                     <button
                       type="button"
@@ -762,29 +799,38 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       </p>
                     )}
                     {tracking.data && (
-                      <div className="flex items-center gap-2">
-                        <input
-                          readOnly
-                          data-testid="tracking-link-url"
-                          aria-label="跟踪链接"
-                          value={tracking.data.url}
-                          className="tc-input min-w-0 flex-1 font-mono text-xs"
-                          onFocus={(e) => e.currentTarget.select()}
-                        />
-                        <button
-                          type="button"
-                          className="tc-btn"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(tracking.data!.url);
-                              setCopied(true);
-                            } catch {
-                              setCopied(false);
-                            }
-                          }}
-                        >
-                          {copied ? "已复制" : "复制"}
-                        </button>
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            readOnly
+                            data-testid="tracking-link-url"
+                            aria-label="跟踪链接"
+                            value={tracking.data.url}
+                            className="tc-input min-w-0 flex-1 font-mono text-xs"
+                            onFocus={(e) => e.currentTarget.select()}
+                          />
+                          <button
+                            type="button"
+                            data-testid="tracking-copy-button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(tracking.data!.url);
+                                setCopied(true);
+                              } catch {
+                                setCopied(false);
+                              }
+                            }}
+                          >
+                            {copied ? "已复制" : "Copy to clipboard"}
+                          </button>
+                        </div>
+                        {/* #71：URL query 只读展示——发给 Offer 的参数清单。 */}
+                        <div data-testid="tracking-url-query" className="rounded-md bg-[var(--tc-surface)] px-3 py-2">
+                          <span className="block text-xs text-[var(--tc-text-muted)]">URL query</span>
+                          <code className="block break-all font-mono text-xs text-[var(--tc-text)]">
+                            {trackingQuery}
+                          </code>
+                        </div>
                       </div>
                     )}
                   </section>

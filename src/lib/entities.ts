@@ -127,6 +127,10 @@ export const campaignSchema = z.object({
   cost: z.number().min(0).max(1_000_000_000).default(0),
   parameters: jsonRows(),
   s2s_postbacks: jsonRows({ urlValues: true }),
+  // #71：Code settings 三开关（Tracking tab 持久化到 campaign 行）。
+  send_se_referrer: bool01,
+  use_title_as_keyword: bool01,
+  send_query_params: bool01,
   notes,
 });
 
