@@ -1,0 +1,16 @@
+// wrangler.preview-migrations.jsonc —— Worker Previews 共享预发库的迁移通道（官方 D1 staging 模式，
+// 见 developers.cloudflare.com/workers/previews/resources/#d1-migrations）。
+// 仅服务于 `wrangler d1 migrations apply PREVIEW_DB --remote --config 本文件`
+// （本地入口：node ops/run.mjs d1 migrate preview；CI 里由 e2e job 直接 npx）。
+// database_name/id 必须与 wrangler.jsonc 的 previews.d1_databases 指向同一物理库。
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "d1_databases": [
+    {
+      "binding": "PREVIEW_DB",
+      "database_name": "keitaro-benchmark-preview-db",
+      "database_id": "927e8926-7c41-4ac4-95c3-41c2e2d719bc",
+      "migrations_dir": "migrations",
+    },
+  ],
+}

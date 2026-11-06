@@ -221,9 +221,21 @@ test("Filters modal sends status and campaign to the API", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("CSV header matches visible columns and row count", async ({ page }) => {
+test("CSV header matches visible columns and row count", async ({ page }, testInfo) => {
+  // CI-4（#77）：远程（CF Preview）多 worker 下 blob 回填与导航竞态更慢，本地 30s 余量不够——45s + 显式 15s。
+  testInfo.setTimeout(45_000);
   const errors = collectErrors(page);
   await mockConversions(page);
+  // #34：导出即记录会 POST /api/admin/exports——远程（CF Preview）下未桩会打真实 Worker
+  // 401 → api.ts clearToken + 跳 /login，页面导航摧毁执行上下文，CSV 抓不到（空串）。
+  // 桩上与 shell.spec 同契约（{ ok, limit, rows }）。
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    }),
+  );
   await page.addInitScript(() => {
     const w = window as unknown as { __csvText: string | null };
     w.__csvText = null;
@@ -243,8 +255,19 @@ test("CSV header matches visible columns and row count", async ({ page }) => {
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
   expect(download.suggestedFilename()).toBe("conversions-log-24h.csv"); // #41：默认 range 与 Clicks log 对齐为 24h
 
-  await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);
-  const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
+  await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null, undefined, {
+    timeout: 15_000,
+  });
+  // CI-4（#77）：远程（CF Preview）下 blob.text() 回填与页面导航竞态，
+  // waitForFunction 成立后 evaluate 前导航会摧毁执行上下文——导出后本页无导航，重试一次即可。
+  let csv: string | null = null;
+  for (let i = 0; i < 2 && csv === null; i++) {
+    try {
+      csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
+    } catch {
+      await page.waitForTimeout(500);
+    }
+  }
   const csvHeader = (csv ?? "").split("\n")[0].split(",");
   expect(csvHeader).toEqual(headers);
   expect((csv ?? "").split("\n")).toHaveLength(ROWS.length + 1);

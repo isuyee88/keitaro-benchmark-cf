@@ -12,7 +12,10 @@ import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import readline from "node:readline";
 
-const WRANGLER = resolve("node_modules/.bin/wrangler.cmd"); // Windows .cmd shim，经 shell true
+// Windows .cmd shim 经 shell true；GH runner（Linux）无 .cmd——按平台分流（R6，CI-4 首跑实证 #77）。
+// Linux: node_modules/.bin/wrangler 是 POSIX 脚本，经 shell true 亦可，但直接走 npx 更稳（无 shim 差异）。
+const WRANGLER =
+  process.platform === "win32" ? resolve("node_modules/.bin/wrangler.cmd") : resolve("node_modules/.bin/wrangler");
 const rest = process.argv.slice(2); // 去掉 node run.mjs
 const cmd = rest[0];
 const arg = rest[1];
@@ -83,6 +86,12 @@ function deployProd() {
 
 function d1Migrate(env) {
   // 单 worker + ENVIRONMENT var 切环境（无 [env.staging] 块），远程 D1 迁移只 apply 一次、无 --env。
+  if (env === "preview") {
+    // CI-4（#77）：Worker Previews 共享预发库，走官方专用迁移配置
+    // （wrangler.preview-migrations.jsonc ↔ wrangler.jsonc previews.d1_databases 同一物理库）。
+    runArgs(["d1", "migrations", "apply", "--remote", "PREVIEW_DB", "--config", "wrangler.preview-migrations.jsonc"]);
+    return;
+  }
   runArgs(["d1", "migrations", "apply", "--remote", "keitaro-benchmark-db"]);
 }
 
@@ -102,8 +111,8 @@ try {
   } else if (cmd === "d1") {
     const d1sub = rest[1]; // "migrate"
     const env = rest[2];
-    if (d1sub !== "migrate" || (env !== "staging" && env !== "prod")) {
-      throw new Error("d1 migrate 用法: node ops/run.mjs d1 migrate <staging|prod>");
+    if (d1sub !== "migrate" || (env !== "staging" && env !== "prod" && env !== "preview")) {
+      throw new Error("d1 migrate 用法: node ops/run.mjs d1 migrate <staging|prod|preview>");
     }
     if (env === "prod") throw new Error("prod D1 迁移需人工确认（settings ask）——请确认后直接 wrangler d1 并审阅结果");
     d1Migrate(env);
