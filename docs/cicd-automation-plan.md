@@ -101,9 +101,9 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 
 | Issue | 交付物 | 验收（详见各 Issue） | 依赖 |
 |---|---|---|---|
-| CI-1 #74 | ESLint+Prettier+lint-staged；0021 归属处置 | lint 全绿；pre-commit <10s；违例被拦 | — |
-| CI-2 #75 | workflow 推送通道；直推检测告警 | 首个 workflow 远端绿；直推演练告警开出 | CI-3 骨架（可并行） |
-| CI-3 #76 | ci.yml 全链 + 漂移对账脚本 + secrets | 红路径1/2 被拦；漂移双态实测；KPI-1 基线 | CI-2 通道 |
+| CI-1 #74 ✅已交付 | ESLint+Prettier+lint-staged；0021 归属处置 | lint 全绿；pre-commit <10s；违例被拦 | — |
+| CI-2 #75 ✅已交付 | workflow 推送通道；直推检测告警 | 首个 workflow 远端绿；直推演练告警开出 | CI-3 骨架（可并行） |
+| CI-3 #76 ✅已交付 | ci.yml 全链 + 漂移对账脚本 + secrets | 红路径1/2 被拦；漂移双态实测；KPI-1 基线 | CI-2 通道 |
 | CI-4 #77 | Previews 预发资源 + 配置 + e2e@Preview URL | Preview URL 产出；e2e 全绿；物理隔离验证 | CI-3 |
 | CI-5 #78 | deploy.yml 全链 + 互斥 + 自动 Issue | 绿路径一次过；红路径4；回滚演练；KPI-3 | CI-3（CI-4 强烈建议先行） |
 | CI-6 #79 | claude-code-action + 护栏 | 修复 PR 开出；≤3 次护栏；无自动 merge | CI-3 |
@@ -119,9 +119,9 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 
 | # | 注入 | 期望拦截点 |
 |---|---|---|
-| 红1 | 故意类型错误 | ci.yml check 红，无部署 |
-| 红2 | 故意改坏 vitest 断言 | ci.yml 红 |
-| 红3 | 直推 main（演练） | 告警 Issue 自动开出 |
+| 红1 | 故意类型错误 | ci.yml check 红，无部署（✅2026-11-06 实战等效：check:bundle 拦截真实超限 #81） |
+| 红2 | 故意改坏 vitest 断言 | ci.yml 红（CI-7 补演练） |
+| 红3 | 直推 main（演练） | 告警 Issue 自动开出（✅2026-11-06 演练 #82 + 修复验证同日） |
 | 红4 | 含 DROP/RENAME 的迁移文件 | deploy job fail，未部署 |
 | 红5 | 冒烟失败（演练环境） | 自动 rollback + Issue |
 
