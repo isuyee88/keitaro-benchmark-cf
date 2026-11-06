@@ -116,6 +116,19 @@ jobs:
       # e2e 全量 @ Preview URL（远程模式：不起本地 webServer，route-mock/storageState 跨 origin，
       # A4 本机三远程轮次 134 绿实证）。显式文件列表排除 prod-review.spec.ts（另一会话在写，
       # 当前有收集期语法错误会炸全量——合并后其归属者修复即可去掉排除）。
+      # #122 探活：Preview 刚部署存在冷启动/传播窗口（#97 a11y、#113 shell-route-landings
+      # 两例假红签名均为页面渲染不出），登录页 HTML 可取才开跑；最长 120s 等待。
+      - id: preview-ready
+        run: |
+          for i in $(seq 1 30); do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$PREVIEW_URL/login" || true)
+            [ "$CODE" = "200" ] && { echo "preview ready (attempt $i)"; exit 0; }
+            echo "attempt $i: $CODE, retrying..."; sleep 4
+          done
+          echo "::error::preview 120s 内未就绪"; exit 5
+        env:
+          PREVIEW_URL: ${{ steps.url.outputs.preview_url }}
+      # #122：环境类假红单次重试（playwright.config retries=1 仅远程模式），重试现场走 trace。
       - id: e2e
         run: |
           ls e2e/*.spec.ts | grep -v prod-review | xargs npx playwright test

@@ -16,6 +16,10 @@ export default defineConfig({
   workers: 4,
   expect: { timeout: 10_000 },
   fullyParallel: true,
+  // #122：CI（CF Preview）环境类假红单次重试——两例签名（#113 shell-route-landings、
+  // #97 a11y 页标题）均为「页面级 toBeVisible 等不到」，与 Preview 部署切换/冷启动窗口重叠，
+  // 非断言细节错。本地不重试（假红不掩盖）；trace: on-first-retry 留重试现场。
+  retries: process.env.PLAYWRIGHT_BASE_URL ? 1 : 0,
   use: {
     baseURL: BASE_URL,
     trace: "on-first-retry",
