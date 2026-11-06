@@ -22,7 +22,7 @@ import {
   type ClickCursor,
   type ClickRow,
 } from "../lib/clicks";
-import { RANGES } from "../lib/report";
+import { RANGES, presetRange } from "../lib/report";
 
 interface Filters {
   range: string;
@@ -48,8 +48,11 @@ export default function ClickLog() {
   const [until, setUntil] = useState(() => new Date().toISOString());
 
   // #53：Filters 弹窗内 Date range 走统一 DateRange 组件（draft 弹窗态 / filters 应用态分离）。
-  const [draftDateRange, setDraftDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as never });
-  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: filters.range as never });
+  const [draftDateRange, setDraftDateRange] = useState<DateRangeValue>({ kind: "preset", key: presetRange("24h")! });
+  const [dateRange, setDateRange] = useState<DateRangeValue>({
+    kind: "preset",
+    key: presetRange(filters.range) ?? "24h",
+  });
   const [draftDateOpen, setDraftDateOpen] = useState(false);
 
   const since = useMemo(() => rangeSinceIso(dateRange), [dateRange]);
@@ -110,7 +113,7 @@ export default function ClickLog() {
   };
   const resetFilters = () => {
     setDraft(EMPTY_FILTERS);
-    setDraftDateRange({ kind: "preset", key: "24h" as never });
+    setDraftDateRange({ kind: "preset", key: presetRange("24h")! });
   };
 
   const next = () => {

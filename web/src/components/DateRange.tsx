@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Icon } from "./icons";
 import { RANGES, dayKeyRange, startOfLocalDay, type RangeKey } from "../lib/report";
+// #117：日历纯函数抽到 lib/calendar.ts（可单测）。
+import { TZ_OFFSET_MS, dayOrdinal, monthAnchorUtc, monthGrid, nextMonth, type DayCell } from "../lib/calendar";
 
 export interface CustomRange {
   sinceIso: string;
@@ -34,43 +36,6 @@ function sinceFromHoursBucketed(hours: number, now = Date.now()): string {
   const SINCE_BUCKET_MS = 5 * 60_000;
   const start = now - hours * 3600_000;
   return new Date(Math.floor(start / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
-}
-
-// 日历单元格：day 序数（UTC+8 轴），禁选未来/上界之后。
-interface DayCell {
-  dayMs: number; // UTC+8 轴 day 起点（本地 00:00）
-  label: number; // 1..31
-  muted: boolean; // 非当月
-}
-
-/** 生成 [monthAnchor, monthAnchor+1月) 的 6x7 网格（周一起），muted 标注当月外天。 */
-function monthGrid(monthAnchor: number): DayCell[] {
-  const localAnchor = monthAnchor + TZ_OFFSET_MS;
-  const firstDow = new Date(localAnchor).getUTCDay(); // 0=Sunday
-  const gridStart = monthAnchor - ((firstDow + 6) % 7) * 86400_000; // 周一起
-  const cells: DayCell[] = [];
-  for (let i = 0; i < 42; i++) {
-    const dayMs = gridStart + i * 86400_000;
-    cells.push({
-      dayMs,
-      label: new Date(dayMs + TZ_OFFSET_MS).getUTCDate(),
-      muted:
-        i < (firstDow + 6) % 7 || new Date(dayMs + TZ_OFFSET_MS).getUTCMonth() !== new Date(localAnchor).getUTCMonth(),
-    });
-  }
-  return cells;
-}
-
-const TZ_OFFSET_MS = 8 * 3600_000; // 报表口径 UTC+8（src/lib/time.ts REPORT_TZ_OFFSET_MS 镜像）
-
-/** UTC+8 轴年月 → anchor（本地 1 日 00:00 的 UTC 时刻）。 */
-function monthAnchorUtc(year: number, month: number): number {
-  return Date.UTC(year, month, 1) - TZ_OFFSET_MS;
-}
-
-/** UTC+8 轴 day 起点（本地 00:00）的 day 序数。 */
-function dayOrdinal(dayMs: number): number {
-  return Math.floor((dayMs + TZ_OFFSET_MS) / 86400_000);
 }
 
 const MONTH_LABELS = [
@@ -319,9 +284,4 @@ function CalendarGrid({
       })}
     </div>
   );
-}
-
-function nextMonth(anchor: number): number {
-  const d = new Date(anchor + TZ_OFFSET_MS);
-  return monthAnchorUtc(d.getUTCFullYear(), d.getUTCMonth() + 1);
 }

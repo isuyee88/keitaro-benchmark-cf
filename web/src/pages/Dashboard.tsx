@@ -21,6 +21,7 @@ import {
   type Bucket,
   type ReportRow,
   type TimeSeriesPoint,
+  presetRange,
 } from "../lib/report";
 import { fetchSummary } from "../lib/stats";
 import { summaryDeltas } from "../lib/comparison";
@@ -86,7 +87,7 @@ export default function Dashboard() {
   const [campaignId, setCampaignId] = useState("");
   const [hiddenKpis, setHiddenKpis] = useState<string[]>([]);
   // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
-  const [dateValue, setDateValue] = useState<DateRangeValue>({ kind: "preset", key: range as never });
+  const [dateValue, setDateValue] = useState<DateRangeValue>({ kind: "preset", key: presetRange(range) ?? "24h" });
   const [dateOpen, setDateOpen] = useState(false);
   const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
   const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);

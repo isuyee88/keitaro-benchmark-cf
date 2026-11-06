@@ -227,6 +227,11 @@ export const RANGES = [
 
 export type RangeKey = (typeof RANGES)[number]["key"];
 
+/** #117：把任意 string 安全收窄为 RangeKey（合法预设返回原值，否则 null）——替代调用侧 `as never`。 */
+export function presetRange(key: string | null | undefined): RangeKey | null {
+  return (RANGES as readonly { key: string }[]).some((r) => r.key === key) ? (key as RangeKey) : null;
+}
+
 export function rangeHours(key: string | null): number {
   const r = RANGES.find((r) => r.key === key);
   return r && isHoursRange(r) ? r.hours : 24;

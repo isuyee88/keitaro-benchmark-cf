@@ -19,7 +19,7 @@ import {
   type ConversionColumnKey,
   type ConversionCursor,
 } from "../lib/conversions";
-import { RANGES } from "../lib/report";
+import { RANGES, presetRange } from "../lib/report";
 
 interface Filters {
   range: string;
@@ -43,8 +43,11 @@ export default function ConversionLog() {
 
   // #53：Filters 弹窗内 Date range 走统一 DateRange 组件（8 预设 + 手选起止）。
   // draft 弹窗值与 filters 应用值分离——dateRange/draft.dateRange 弹窗态、filters.dateRange 应用态。
-  const [draftDateRange, setDraftDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as never });
-  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: filters.range as never });
+  const [draftDateRange, setDraftDateRange] = useState<DateRangeValue>({ kind: "preset", key: presetRange("24h")! });
+  const [dateRange, setDateRange] = useState<DateRangeValue>({
+    kind: "preset",
+    key: presetRange(filters.range) ?? "24h",
+  });
   const [draftDateOpen, setDraftDateOpen] = useState(false);
 
   const since = useMemo(() => rangeSinceIso(dateRange), [dateRange]);
@@ -262,7 +265,7 @@ export default function ConversionLog() {
               className="tc-btn"
               onClick={() => {
                 setDraft(EMPTY_FILTERS);
-                setDraftDateRange({ kind: "preset", key: "24h" as never });
+                setDraftDateRange({ kind: "preset", key: presetRange("24h")! });
               }}
             >
               Reset filters
