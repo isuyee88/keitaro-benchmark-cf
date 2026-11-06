@@ -56,7 +56,7 @@ jobs:
           # 计数：open 的 [ci-autofix] 告警 Issue 正文含该指纹 → 累计；无则首见。
           # 用 issue list + jq（search API 索引延迟，与 push-main-guard 同坑）。
           count=$(gh issue list --repo "$GITHUB_REPOSITORY" --label ops --state open --json number,body \
-            | jq -r --arg fp "$fp" '[.[] | select(.title | startswith("[ci-autofix]")) | select(.body | contains($fp))] | length')
+            | jq -r --arg fp "$fp" '[.[] | select((.title // "") | startswith("[ci-autofix]")) | select(((.body // "") | contains($fp)))] | length')
           if [ "$count" -eq 0 ]; then
             echo "count=1" >> "$GITHUB_OUTPUT"
           else
@@ -74,7 +74,7 @@ jobs:
           set -euo pipefail
           title="[ci-autofix] 同指纹失败超限：$FP"
           dup=$(gh issue list --repo "$REPO" --label ops --state open --json number,title \
-            | jq -r --arg t "$title" '.[] | select(.title | startswith($t)) | .number' | head -1)
+            | jq -r --arg t "$title" '.[] | select((.title // "") | startswith($t)) | .number' | head -1)
           body="指纹：$FP"$'\n\n'"run：$RUN_URL"$'\n\n'"同指纹失败已第 ${{ steps.guard.outputs.count }} 次（护栏 ≤3，对齐全局 §7）——自动修复停触发，转人工。"$'\n'"处置：修复后关闭本 Issue（计数随 Issue 关闭归零）。"
           if [ -z "$dup" ]; then
             gh issue create --repo "$REPO" --label ops --title "$title" --body "$body"
