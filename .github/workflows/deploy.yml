@@ -55,6 +55,10 @@ jobs:
       # 预发 secrets 为 dummy 值（.dev.vars 不在仓库）——鉴权段在 runner 上 SKIP，
       # 8 项中可跑项必须全绿；KPI-3 计时从冒烟开始。
       - id: verify
+        env:
+          # prod-verify 默认走本机代理 127.0.0.1:7897（本地网络约定）；GHA runner 海外直连，
+          # 不存在该代理——置空走 fetch 直连（首轮实证：未置空 → fetch failed → 误回滚）。
+          PROXY_URL: ""
         run: node ops/scripts/dev/prod-verify.mjs https://p.isuyee.com
       - id: rollback
         if: failure() && steps.deploy.outcome == 'success' && (steps.verify.outcome == 'failure' || steps.migrate.outcome == 'failure')
