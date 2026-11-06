@@ -14,6 +14,9 @@ export interface FlowConfig {
   filters: string | null; // JSON 文本；null/空 = 不过滤
   weight: number; // 相对权重；0 = 不参与轮换
   position: number; // 稳定排序位
+  /** #107：Collect clicks（streams.html）——false 时该 flow 被选中仍 302/LP，但不写 AE 统计。
+   *  旧 KV 快照无该字段 → undefined，点击侧按 true 回退（回归不破）。 */
+  collectClicks?: boolean;
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -33,6 +36,8 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     filters: (row.filters as string | null) ?? null,
     weight: Number(row.weight ?? 100),
     position: Number(row.position ?? 0),
+    // #107：D1 列 0016 collect_clicks INTEGER DEFAULT 1；界外/缺失按 1（采集）收敛。
+    collectClicks: Number(row.collect_clicks ?? 1) !== 0,
   };
 }
 
