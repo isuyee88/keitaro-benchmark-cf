@@ -12,7 +12,10 @@ import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import readline from "node:readline";
 
-const WRANGLER = resolve("node_modules/.bin/wrangler.cmd"); // Windows .cmd shim，经 shell true
+// Windows .cmd shim 经 shell true；GH runner（Linux）无 .cmd——按平台分流（R6，CI-4 首跑实证 #77）。
+// Linux: node_modules/.bin/wrangler 是 POSIX 脚本，经 shell true 亦可，但直接走 npx 更稳（无 shim 差异）。
+const WRANGLER =
+  process.platform === "win32" ? resolve("node_modules/.bin/wrangler.cmd") : resolve("node_modules/.bin/wrangler");
 const rest = process.argv.slice(2); // 去掉 node run.mjs
 const cmd = rest[0];
 const arg = rest[1];
