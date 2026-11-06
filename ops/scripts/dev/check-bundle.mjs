@@ -1,11 +1,14 @@
-// check-bundle.mjs —— F05 首屏包体预算门禁：entry JS gzip ≤120 kB。
+// check-bundle.mjs —— F05 首屏包体预算门禁：entry JS gzip ≤ LIMIT_KB。
 // 读取 vite build 产物 dist/client/assets，找 index-*.js（入口），gzip 后与阈值比较。
 // 用法：npm run build && npm run check:bundle
+// 预算依据（#81 二分，2026-11-06）：原 120 在 F7 收口时已用至 119.99（余量 0.01），
+// 属无余量预算；54c3cfa 起正常功能增量累计 +0.6 kB 越线。调 128 = 留 6% 缓冲；
+// 同时 AppShell 对象联想已下沉 lazy chunk（瘦身部分），两者并行（用户裁决）。
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-const LIMIT_KB = 120;
+const LIMIT_KB = 128;
 const ASSETS = join(process.cwd(), "dist", "client", "assets");
 
 let files;
