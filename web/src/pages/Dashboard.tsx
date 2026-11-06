@@ -23,6 +23,8 @@ import {
   type TimeSeriesPoint,
   presetRange,
 } from "../lib/report";
+// #120：custom 区间 URL 序列化（YYYY-MM-DD，UTC+8 日界）。
+import { customRangeFromDayKeys, customRangeToDayKeys } from "../lib/calendar";
 import { fetchSummary } from "../lib/stats";
 import { summaryDeltas } from "../lib/comparison";
 
@@ -87,7 +89,13 @@ export default function Dashboard() {
   const [campaignId, setCampaignId] = useState("");
   const [hiddenKpis, setHiddenKpis] = useState<string[]>([]);
   // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
-  const [dateValue, setDateValue] = useState<DateRangeValue>({ kind: "preset", key: presetRange(range) ?? "24h" });
+  // #120：custom 区间经 URL since/until 参数（YYYY-MM-DD，UTC+8 日界）持久化——
+  // 读一次挂载初值，非法回退 24h（对齐 #47 非法值语义）。
+  const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
+    const custom = customRangeFromDayKeys(params.get("since"), params.get("until"));
+    if (custom) return { kind: "custom", range: custom };
+    return { kind: "preset", key: presetRange(range) ?? "24h" };
+  });
   const [dateOpen, setDateOpen] = useState(false);
   const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
   const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);
@@ -110,8 +118,12 @@ export default function Dashboard() {
   const [compareFactor, setCompareFactor] = useState(1);
   useEffect(() => {
     const next = new URLSearchParams();
-    // #53：custom 区间不写 range（无预设 key 可写）；preset 保持 <key> 写 URL（#47 语义）。
-    if (dateValue.kind === "preset" && range !== "24h") next.set("range", range);
+    // #53/#120：preset 写 range=<key>；custom 写 since/until（YYYY-MM-DD）——互斥不并存。
+    if (dateValue.kind === "custom") {
+      const k = customRangeToDayKeys(dateValue.range);
+      next.set("since", k.since);
+      next.set("until", k.until);
+    } else if (range !== "24h") next.set("range", range);
     if (compare !== "off") next.set("compare", compare);
     if (next.toString() !== params.toString()) setParams(next, { replace: true });
   }, [dateValue, range, compare, params, setParams]);

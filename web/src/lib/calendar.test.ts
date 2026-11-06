@@ -1,7 +1,15 @@
 // calendar.test.ts —— #117：DateRange 抽出的日历纯函数单测（UTC+8 口径、周一起 6x7 网格）。
 import { describe, expect, it } from "vitest";
 
-import { TZ_OFFSET_MS, dayOrdinal, monthAnchorUtc, monthGrid, nextMonth } from "./calendar";
+import {
+  TZ_OFFSET_MS,
+  customRangeFromDayKeys,
+  customRangeToDayKeys,
+  dayOrdinal,
+  monthAnchorUtc,
+  monthGrid,
+  nextMonth,
+} from "./calendar";
 
 /** UTC+8 轴某年月日 00:00 的 UTC 时刻。 */
 const localDay = (y: number, m1: number, d: number) => Date.UTC(y, m1 - 1, d) - TZ_OFFSET_MS;
@@ -76,5 +84,35 @@ describe("nextMonth", () => {
   });
   it("普通月 +1", () => {
     expect(nextMonth(monthAnchorUtc(2026, 10))).toBe(monthAnchorUtc(2026, 11));
+  });
+});
+
+describe("#120 custom 区间 URL 序列化", () => {
+  it("roundtrip：customRangeToDayKeys → customRangeFromDayKeys 还原同区间", () => {
+    const r = {
+      sinceIso: new Date(Date.UTC(2026, 10, 1) - TZ_OFFSET_MS).toISOString(),
+      untilIso: new Date(Date.UTC(2026, 10, 6) - TZ_OFFSET_MS).toISOString(),
+    };
+    const k = customRangeToDayKeys(r);
+    expect(k.since).toBe("2026-11-01");
+    expect(k.until).toBe("2026-11-05"); // untilIso 是 11-06 00:00，编码减回 end 日
+    const back = customRangeFromDayKeys(k.since, k.until);
+    expect(back?.sinceIso).toBe(r.sinceIso);
+    expect(back?.untilIso).toBe(r.untilIso);
+  });
+  it("还原语义：since = 该日 00:00 UTC+8，until = end+1 天 00:00（左闭右开）", () => {
+    const r = customRangeFromDayKeys("2026-11-02", "2026-11-05")!;
+    expect(new Date(Date.parse(r.sinceIso) + TZ_OFFSET_MS).toISOString()).toBe("2026-11-02T00:00:00.000Z");
+    expect(new Date(Date.parse(r.untilIso) + TZ_OFFSET_MS).toISOString()).toBe("2026-11-06T00:00:00.000Z");
+  });
+  it("非法参数回退 null：非日期格式 / until < since / 缺参", () => {
+    expect(customRangeFromDayKeys("bogus", "2026-11-05")).toBeNull();
+    expect(customRangeFromDayKeys("2026-11-05", "2026-11-02")).toBeNull();
+    expect(customRangeFromDayKeys(null, "2026-11-05")).toBeNull();
+    expect(customRangeFromDayKeys("2026-11-02", null)).toBeNull();
+  });
+  it("同日区间合法：since == until", () => {
+    const r = customRangeFromDayKeys("2026-11-05", "2026-11-05")!;
+    expect(new Date(Date.parse(r.untilIso) + TZ_OFFSET_MS).toISOString()).toBe("2026-11-06T00:00:00.000Z");
   });
 });
