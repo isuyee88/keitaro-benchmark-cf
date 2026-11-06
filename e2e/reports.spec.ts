@@ -290,6 +290,18 @@ test("#53 DateRange 三路径：选预设 / 手选起止 / 取消", async ({ pag
   await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBeNull();
+
+  // #119 双向 toggle：弹层开启时再点触发按钮 → 应关闭（此前 mousedown 先 onClose、
+  // click toggle 重开，弹层永远关不掉）。
+  await page.getByRole("button", { name: "时间范围" }).click();
+  await expect(page.getByRole("dialog", { name: "时间范围" })).toBeVisible();
+  await page.getByRole("button", { name: "时间范围" }).click();
+  await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
+  // 再点一次 → 重新打开（toggle 双向都要活着）。
+  await page.getByRole("button", { name: "时间范围" }).click();
+  await expect(page.getByRole("dialog", { name: "时间范围" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
 });
 
 test("#30 Settings currency drives report money formatting", async ({ page }) => {

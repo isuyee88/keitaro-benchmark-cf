@@ -87,13 +87,20 @@ export default function DateRange({
   }, [onClose]);
 
   // 点弹层外关闭（与 Modal 遮罩关闭同义，但 DateRange 是内联弹层）。
+  // #119：排除触发按钮——否则 mousedown 先 onClose 卸载弹层，随后 click 到按钮的
+  // toggle 重开，弹层永远关不掉（确定性 100% 复现）。五页触发按钮 aria-label 不一
+  // 致（"时间范围"/"Calendar"/"Date range"），但都等于本弹层的 ariaLabel 且带
+  // aria-expanded——用 label 匹配，避免误伤 CreateReport 的分组 chip（也有 aria-expanded）。
+  const triggerSelector = `button[aria-expanded][aria-label="${ariaLabel}"]`;
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.(triggerSelector)) return; // 触发按钮自身：交给 click toggle
       if (dialogRef.current && !dialogRef.current.contains(e.target as Node)) onClose();
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [onClose]);
+  }, [onClose, triggerSelector]);
 
   const monthLabel = (anchor: number) => {
     const d = new Date(anchor + TZ_OFFSET_MS);
