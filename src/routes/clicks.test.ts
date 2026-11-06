@@ -81,7 +81,7 @@ describe("clickDetailQuery", () => {
     expect(params.before).toBeUndefined();
   });
 
-  it("#35 排序 + until 上界：timestamp <= $until 冻结窗口", () => {
+  it("#35 排序 + until 上界（#118 改左闭右开）：timestamp < $until 冻结窗口", () => {
     const { sql, params } = clickDetailQuery({
       sinceISO: "2026-11-01T00:00:00Z",
       untilISO: "2026-11-02T00:00:00Z",
@@ -91,9 +91,22 @@ describe("clickDetailQuery", () => {
       limit: 10,
     });
     expect(params.until).toBe("2026-11-02T00:00:00Z");
-    expect(sql).toContain("timestamp <= $until");
+    expect(sql).toContain("timestamp < $until");
     expect(sql).toContain("ORDER BY double1 ASC, timestamp ASC, blob1 ASC");
     expect(sql).not.toContain("OFFSET"); // offset 0 不拼 OFFSET 子句
+  });
+
+  it("#118 恰落日界整点：until 左闭右开——timestamp == until 的行被排除（与 D1 created_at < until 同口径）", () => {
+    const { sql } = clickDetailQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      untilISO: "2026-11-02T00:00:00Z",
+      sortCol: "isUnique",
+      sortDir: "asc",
+      limit: 10,
+    });
+    // 严格小于：昨天 23:59:59.999 计入 Yesterday，今天 00:00:00 整点排除。
+    expect(sql).toContain("timestamp < $until");
+    expect(sql).not.toContain("timestamp <= $until");
   });
 
   it("mapClickRows 归一布尔/空值", () => {
@@ -189,7 +202,7 @@ describe("GET /api/admin/clicks", () => {
     expect(sent).toContain("ORDER BY blob6 DESC, timestamp DESC, blob1 DESC");
     expect(sent).toContain("OFFSET 50");
     expect(sent).toContain("LIMIT 3"); // limit+1 探测下一页
-    expect(sent).toContain("timestamp <= $until");
+    expect(sent).toContain("timestamp < $until");
     expect(query.mock.calls[0][0].params).toMatchObject({ until: "2026-11-03T12:00:00Z" });
     expect(body.has_more).toBe(true);
     expect(body.rows).toHaveLength(2);

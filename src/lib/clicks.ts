@@ -73,7 +73,10 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
   const where = ["timestamp >= $since"];
   const params: Record<string, string> = { since: o.sinceISO };
   if (o.untilISO) {
-    where.push("timestamp <= $until");
+    // #118：统一左闭右开（[since, until)）。此前 `<=` 闭区间在 #53 日界语义下会把恰落上界
+    // 整点的 click 计入本窗口，而 D1 转化链 `created_at < until` 排除——同刻对账差 1 行。
+    // 报表链（src/lib/report.ts）同为 `< $until`，口径一致。
+    where.push("timestamp < $until");
     params.until = o.untilISO;
   }
   if (o.beforeISO && o.beforeId) {
