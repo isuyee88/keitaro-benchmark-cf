@@ -181,7 +181,12 @@ export function mergeBucketMetrics(rows: ReportRow[], metrics: ConversionBucketR
 }
 
 /** 多维度分组的 D1 转化查询；任一维度/过滤条件不在 D1 归因列内 → null（不伪造）。 */
-export function groupedConversionQuery(dims: Dim[], sinceISO: string, filters?: ReportFilters): MetricQuery | null {
+export function groupedConversionQuery(
+  dims: Dim[],
+  sinceISO: string,
+  filters?: ReportFilters,
+  untilISO?: string,
+): MetricQuery | null {
   const cols = dims.map((d) => CONVERSION_DIM_COL[d]);
   if (cols.some((c) => !c)) return null;
   if (filters) {
@@ -191,6 +196,10 @@ export function groupedConversionQuery(dims: Dim[], sinceISO: string, filters?: 
   }
   const where = ["created_at >= ?", "status = 'approved'"];
   const params: string[] = [sinceISO];
+  if (untilISO) {
+    where.push("created_at < ?");
+    params.push(untilISO);
+  }
   if (filters) {
     for (const [dim, value] of Object.entries(filters)) {
       if (!value) continue;
@@ -228,8 +237,9 @@ export async function queryGroupedConversions(
   dims: Dim[],
   sinceISO: string,
   filters?: ReportFilters,
+  untilISO?: string,
 ): Promise<GroupedConversionRow[] | null> {
-  const q = groupedConversionQuery(dims, sinceISO, filters);
+  const q = groupedConversionQuery(dims, sinceISO, filters, untilISO);
   if (!q) return null;
   const res = await db
     .prepare(q.sql)

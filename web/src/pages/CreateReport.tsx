@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import ColumnPicker from "../components/ColumnPicker";
+import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import Pagination from "../components/Pagination";
 import ReportGrid from "../components/ReportGrid";
 import ToneValue from "../components/ToneValue";
@@ -25,8 +26,6 @@ import {
   fmtInt,
   fmtMoney,
   fmtPct,
-  rangeHours,
-  sinceFromHours,
   type Dim,
   type GroupedRow,
   type ReportFilters,
@@ -158,7 +157,7 @@ const REPORT_MAX_ROWS = 20_000;
 
 interface Applied {
   dims: Dim[];
-  range: string;
+  dateRange: DateRangeValue;
   filters: ReportFilters;
 }
 
@@ -185,10 +184,19 @@ export default function CreateReport() {
   );
   const [filters, setFilters] = useState<ReportFilters>(() => (prefill ? { [prefill.dim]: prefill.value } : {}));
   const [range, setRange] = useState(prefill ? "24h" : "");
+  // #53：Calendar select 换统一 DateRange 组件；dateRange = 弹窗前状态，applied 截图进 Applied。
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as never });
+  const [dateOpen, setDateOpen] = useState(false);
   const [openChip, setOpenChip] = useState<Dim | null>(null);
   const [chipDraft, setChipDraft] = useState("");
   const [applied, setApplied] = useState<Applied | null>(() =>
-    prefill ? { dims: [prefill.dim], range: "24h", filters: { [prefill.dim]: prefill.value } } : null,
+    prefill
+      ? {
+          dims: [prefill.dim],
+          dateRange: { kind: "preset", key: "24h" as never },
+          filters: { [prefill.dim]: prefill.value },
+        }
+      : null,
   );
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
@@ -212,7 +220,9 @@ export default function CreateReport() {
   const query = useQuery({
     queryKey: ["create-report", applied],
     queryFn: async () => {
-      const since = sinceFromHours(rangeHours(applied!.range));
+      // #53：窗口统一走 DateRangeValue（8 预设 + 手选起止）；until 设了上界走左闭右开。
+      const since = rangeSinceIso(applied!.dateRange);
+      const untilIso = rangeUntilIso(applied!.dateRange);
       let all: GroupedRow[] = [];
       let hasMore = true;
       while (hasMore && all.length < REPORT_MAX_ROWS) {
@@ -221,6 +231,7 @@ export default function CreateReport() {
           filters: applied!.filters,
           limit: REPORT_PAGE_LIMIT,
           offset: all.length,
+          untilIso,
         });
         all = all.concat(pageData.rows);
         hasMore = pageData.hasMore;
@@ -237,7 +248,8 @@ export default function CreateReport() {
   const create = () => {
     if (dims.length === 0) return;
     setPage(0);
-    setApplied({ dims, range, filters: { ...filters } });
+    // #53：Applied 截图窗口走 DateRangeValue（不再存 range key）。
+    setApplied({ dims, dateRange, filters: { ...filters } });
   };
 
   const toggleChip = (dim: Dim) => {
@@ -347,14 +359,34 @@ export default function CreateReport() {
             </div>
           ),
         )}
-        <select aria-label="Calendar" className="tc-select" value={range} onChange={(e) => setRange(e.target.value)}>
-          <option value="">Calendar</option>
-          {RANGES.map((r) => (
-            <option key={r.key} value={r.key}>
-              {r.label}
-            </option>
-          ))}
-        </select>
+        {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 e2e 锚点。 */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="Calendar"
+            className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
+            aria-expanded={dateOpen}
+            onClick={() => setDateOpen((v) => !v)}
+          >
+            <span className="truncate">
+              {dateRange.kind === "custom"
+                ? `${dateRange.range.sinceIso.slice(0, 10)} → ${dateRange.range.untilIso.slice(0, 10)}`
+                : (RANGES.find((r) => r.key === dateRange.key)?.label ?? "Today")}
+            </span>
+            <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+          </button>
+          {dateOpen && (
+            <DateRange
+              ariaLabel="Calendar"
+              value={dateRange}
+              onChange={(v) => {
+                setDateRange(v);
+                if (v.kind === "preset") setRange(v.key);
+              }}
+              onClose={() => setDateOpen(false)}
+            />
+          )}
+        </div>
       </div>
 
       <div className="mt-4 flex items-center gap-5">

@@ -12,6 +12,7 @@ export type ConversionStatusFilter = ConversionStatus | ConversionType;
 
 export interface ConversionLogFilters {
   sinceISO: string;
+  untilISO?: string; // #53 可选窗口上界（左闭右开）
   beforeISO?: string;
   beforeId?: number;
   campaignId?: string;
@@ -71,6 +72,11 @@ export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery 
   if (f.conversionId) {
     where.push("c.conversion_id = ?");
     params.push(f.conversionId);
+  }
+  if (f.untilISO) {
+    // #53：until 插在 conversionId 后、before 游标前（params 序列敏感，勿动）。
+    where.push("c.created_at < ?");
+    params.push(f.untilISO);
   }
   if (f.beforeISO) {
     if (f.beforeId != null) {

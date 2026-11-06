@@ -68,6 +68,8 @@ export interface ReportQueryOptions {
   campaignId?: string;
   /** 合并 D1 approved 转化/收入（F4）。 */
   metrics?: boolean;
+  /** #53 可选窗口上界（左闭右开）：不设 = 旧行为。 */
+  untilIso?: string;
 }
 
 export interface TimeSeriesPoint extends ReportRow {
@@ -122,6 +124,7 @@ export async function fetchDimensionReport(
     since_iso: sinceIso,
     campaign_id: opts.campaignId,
     metrics: opts.metrics ? "1" : undefined,
+    until_iso: opts.untilIso,
   });
   const data = await apiFetch<RawReport>(`/api/report/over?${qs}`);
   return (data.rows ?? []).map((r) => normalizeReportRow(r, dim));
@@ -141,6 +144,7 @@ export async function fetchTimeSeriesReport(
     since_iso: sinceIso,
     campaign_id: opts.campaignId,
     metrics: opts.metrics ? "1" : undefined,
+    until_iso: opts.untilIso,
   });
   const data = await apiFetch<RawReport>(`/api/report/over?${qs}`);
   return (data.rows ?? [])
@@ -181,6 +185,7 @@ export async function fetchGroupedReport(
   if (opts.metrics) qs.set("metrics", "1");
   if (opts.limit) qs.set("limit", String(opts.limit));
   if (opts.offset) qs.set("offset", String(opts.offset));
+  if (opts.untilIso) qs.set("until_iso", opts.untilIso);
   for (const [dim, value] of Object.entries(opts.filters ?? {})) {
     if (value) qs.set(`filter_${dim}`, value);
   }
@@ -206,16 +211,29 @@ export async function fetchGroupedReport(
   return { rows, hasMore: data.has_more ?? false };
 }
 
+// #53：日界预设与 Keitaro 报表口径一致（REPORT_TZ_OFFSET_MS = UTC+8，见 src/lib/time.ts）。
+// hours 语义预设（Today/Last N days）走 sinceFromHours 相对窗口；
+// dayKey 语义预设（Yesterday/This month/Last month）走本地（UTC+8）日界绝对窗口。
 export const RANGES = [
   { key: "24h", hours: 24, label: "Today" },
+  { key: "yesterday", dayKey: "yesterday", label: "Yesterday" },
+  { key: "3d", hours: 24 * 3, label: "Last 3 days" },
   { key: "7d", hours: 24 * 7, label: "Last 7 days" },
+  { key: "14d", hours: 24 * 14, label: "Last 14 days" },
   { key: "30d", hours: 24 * 30, label: "Last 30 days" },
+  { key: "this_month", dayKey: "this_month", label: "This month" },
+  { key: "last_month", dayKey: "last_month", label: "Last month" },
 ] as const;
 
 export type RangeKey = (typeof RANGES)[number]["key"];
 
 export function rangeHours(key: string | null): number {
-  return RANGES.find((r) => r.key === key)?.hours ?? 24;
+  const r = RANGES.find((r) => r.key === key);
+  return r && isHoursRange(r) ? r.hours : 24;
+}
+
+function isHoursRange(r: (typeof RANGES)[number]): r is Extract<(typeof RANGES)[number], { hours: number }> {
+  return "hours" in r;
 }
 
 // PERF1：时间窗起点按 5 分钟向下取整，让同一窗口的请求共享 URL/查询键，
@@ -225,6 +243,36 @@ const SINCE_BUCKET_MS = 5 * 60_000;
 export function sinceFromHours(hours: number, now = Date.now()): string {
   const start = now - hours * 3600_000;
   return new Date(Math.floor(start / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
+}
+
+// #53：UTC+8 日界（与 src/lib/time.ts REPORT_TZ_OFFSET_MS / startOfReportDay 同口径）。
+const REPORT_TZ_OFFSET_MS = 8 * 3600_000;
+
+/** 本地（UTC+8）「今天 00:00」对应的 UTC 时刻，再按 5 分钟取整让缓存可命中。 */
+export function startOfLocalDay(now = Date.now()): number {
+  const local = now + REPORT_TZ_OFFSET_MS;
+  const dayStartLocal = Math.floor(local / 86400_000) * 86400_000;
+  return dayStartLocal - REPORT_TZ_OFFSET_MS;
+}
+
+/** #53：绝对日界窗口 [sinceIso, untilIso)——昨天的今天 00:00 / 本月 1 日 / 上月 1 日..本月 1 日。 */
+export function dayKeyRange(key: string, now = Date.now()): { sinceIso: string; untilIso: string } {
+  const todayStart = startOfLocalDay(now);
+  const untilIso = new Date(Math.floor(todayStart / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
+  const sinceMs =
+    key === "yesterday" ? todayStart - 86400_000 : monthStartShift(todayStart, key === "last_month" ? 1 : 0);
+  return { sinceIso: new Date(sinceMs).toISOString(), untilIso };
+}
+
+/** UTC+8 本地月 1 日 00:00：shiftBack=0 本月，1 上月（往回 shiftBack 个月）。 */
+function monthStartShift(todayStart: number, shiftBack: number): number {
+  const local = todayStart + REPORT_TZ_OFFSET_MS;
+  const d = new Date(local);
+  // 用 Date 的 UTC 方法在「local 时轴」上计算年月（local = shifted，天序数一致）。
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const sinceLocal = Date.UTC(year, month - shiftBack, 1);
+  return sinceLocal - REPORT_TZ_OFFSET_MS;
 }
 
 export function isDim(v: string | null | undefined): v is Dim {

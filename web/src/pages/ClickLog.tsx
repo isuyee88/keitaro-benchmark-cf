@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import ColumnPicker from "../components/ColumnPicker";
+import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import DragHandle from "../components/DragHandle";
 import Modal from "../components/Modal";
 import Pagination from "../components/Pagination";
@@ -21,7 +22,7 @@ import {
   type ClickCursor,
   type ClickRow,
 } from "../lib/clicks";
-import { RANGES, rangeHours, sinceFromHours } from "../lib/report";
+import { RANGES } from "../lib/report";
 
 interface Filters {
   range: string;
@@ -46,16 +47,28 @@ export default function ClickLog() {
   // 翻页期间新数据插入不会再造成 OFFSET 漂移；cursor 模式不传（游标天然抗前插）。
   const [until, setUntil] = useState(() => new Date().toISOString());
 
-  const since = useMemo(() => sinceFromHours(rangeHours(filters.range)), [filters.range]);
+  // #53：Filters 弹窗内 Date range 走统一 DateRange 组件（draft 弹窗态 / filters 应用态分离）。
+  const [draftDateRange, setDraftDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as never });
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: filters.range as never });
+  const [draftDateOpen, setDraftDateOpen] = useState(false);
+
+  const since = useMemo(() => rangeSinceIso(dateRange), [dateRange]);
+  const rangeUntil = useMemo(() => rangeUntilIso(dateRange), [dateRange]);
   const cursor = cursors[page];
 
   const query = useQuery({
     // #35：sort 属于请求契约的一部分——变化必须换缓存键并重置分页（游标只对旧排序有效）。
-    queryKey: ["clicks", since, filters, pageSize, cursor, page, sort, until],
+    queryKey: ["clicks", since, rangeUntil, filters, pageSize, cursor, page, sort, until],
     queryFn: () =>
       fetchClicks({
         sinceIso: since,
-        ...(sort ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: until } : { cursor }),
+        // #53：窗口上界 cursor 模式同样生效（clickDetailQuery untilISO 与 before 游标可并存）；
+        // sort 模式继续用 #35 的 until 快照（冻结窗口防 OFFSET 漂移）。
+        ...(sort
+          ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: until }
+          : rangeUntil
+            ? { cursor, untilIso: rangeUntil }
+            : { cursor }),
         campaignId: filters.campaignId || undefined,
         offerId: filters.offerId || undefined,
         country: filters.country || undefined,
@@ -89,12 +102,16 @@ export default function ClickLog() {
 
   const applyFilters = () => {
     setFilters({ ...draft });
+    setDateRange(draftDateRange);
     setPage(0);
     setCursors([undefined]);
     setUntil(new Date().toISOString());
     setFiltersOpen(false);
   };
-  const resetFilters = () => setDraft(EMPTY_FILTERS);
+  const resetFilters = () => {
+    setDraft(EMPTY_FILTERS);
+    setDraftDateRange({ kind: "preset", key: "24h" as never });
+  };
 
   const next = () => {
     const d = query.data;
@@ -236,18 +253,31 @@ export default function ClickLog() {
               <label key={key} className="block text-sm">
                 <span className="text-[var(--tc-muted)]">{label}</span>
                 {key === "range" ? (
-                  <select
-                    aria-label={label}
-                    className="tc-select mt-1 w-full"
-                    value={draft.range}
-                    onChange={(e) => setDraft((d) => ({ ...d, range: e.target.value }))}
-                  >
-                    {RANGES.map((r) => (
-                      <option key={r.key} value={r.key}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
+                  // #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 e2e 锚点。
+                  <div className="relative mt-1">
+                    <button
+                      type="button"
+                      aria-label={label}
+                      className="tc-select flex h-[36px] w-full items-center justify-between px-3 text-left"
+                      aria-expanded={draftDateOpen}
+                      onClick={() => setDraftDateOpen((v) => !v)}
+                    >
+                      <span className="truncate">
+                        {draftDateRange.kind === "custom"
+                          ? `${draftDateRange.range.sinceIso.slice(0, 10)} → ${draftDateRange.range.untilIso.slice(0, 10)}`
+                          : (RANGES.find((r) => r.key === draftDateRange.key)?.label ?? "Today")}
+                      </span>
+                      <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+                    </button>
+                    {draftDateOpen && (
+                      <DateRange
+                        ariaLabel={label}
+                        value={draftDateRange}
+                        onChange={(v) => setDraftDateRange(v)}
+                        onClose={() => setDraftDateOpen(false)}
+                      />
+                    )}
+                  </div>
                 ) : (
                   <input
                     aria-label={label}

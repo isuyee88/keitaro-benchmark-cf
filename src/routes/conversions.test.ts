@@ -107,6 +107,31 @@ describe("conversionLogQuery", () => {
     ]);
   });
 
+  it("#53 可选 until 上界（左闭右开）：插在 conversionId 后、before 游标前（params 序列敏感）", () => {
+    const { sql, params } = conversionLogQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      untilISO: "2026-11-02T00:00:00Z",
+      campaignId: "camp-1",
+      beforeISO: "2026-11-03T10:00:00.000Z",
+      beforeId: 7,
+      limit: 10,
+    });
+    expect(sql).toContain("c.created_at >= ?");
+    expect(sql).toContain("c.created_at < ?");
+    expect(sql).toContain("c.campaign_id = ?");
+    expect(sql).toContain("(c.created_at < ? OR (c.created_at = ? AND c.id < ?))");
+    // 序列：since → campaign → until → before → before_id → limit+1
+    expect(params).toEqual([
+      "2026-11-01T00:00:00Z",
+      "camp-1",
+      "2026-11-02T00:00:00Z",
+      "2026-11-03T10:00:00.000Z",
+      "2026-11-03T10:00:00.000Z",
+      7,
+      11,
+    ]);
+  });
+
   it("类型过滤走 conversion_type 列（桶值走 status）", () => {
     const typeQ = conversionLogQuery({ sinceISO: "2026-11-01T00:00:00Z", status: "lead", limit: 10 });
     expect(typeQ.sql).toContain("c.conversion_type = ?");

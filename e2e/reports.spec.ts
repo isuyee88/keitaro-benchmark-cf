@@ -243,20 +243,53 @@ test("#64 ReportGrid 列宽拖拽生效（与 ObjectList 同交互口径）", as
   await expect.poll(async () => Math.round((await th.boundingBox())!.width)).toBeGreaterThanOrEqual(before + 70);
 });
 
-test("#47 Dashboard range 入 URL：刷新保持、非法值回退", async ({ page }) => {
+test("#47/#53 range 入 URL：预设选择生效、刷新保持、非法值回退", async ({ page }) => {
   await mockReport(page);
   await page.goto("/");
-  await page.getByLabel("时间范围").selectOption("7d");
+  // #53：触发按钮 → 弹层预设按钮（DateRange 组件替代裸 select）。
+  await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("button", { name: "Last 7 days" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
 
   await page.reload();
-  await expect(page.getByLabel("时间范围")).toHaveValue("7d");
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Last 7 days");
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
 
   // 非法值回退默认并被规范化掉。
   await page.goto("/?range=bogus");
-  await expect(page.getByLabel("时间范围")).toHaveValue("24h");
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
   await expect.poll(() => new URL(page.url()).search).toBe("");
+});
+
+test("#53 DateRange 三路径：选预设 / 手选起止 / 取消", async ({ page }) => {
+  await mockReport(page);
+
+  // 路径 1：选预设 → 按钮显示预设 label + 弹层关闭。
+  await page.goto("/");
+  await page.getByRole("button", { name: "时间范围" }).click();
+  await expect(page.getByRole("dialog", { name: "时间范围" })).toBeVisible();
+  await page.getByRole("button", { name: "Yesterday" }).click();
+  await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Yesterday");
+
+  // 路径 2：手选起止 → 按钮显示 since → until，custom 不写 range。
+  await page.goto("/");
+  await page.getByRole("button", { name: "时间范围" }).click();
+  const dialog = page.getByRole("dialog", { name: "时间范围" });
+  // 今天 = 本地 2026-11-06：选过去天 11-02（起点）/ 11-05（终点），未来天被禁选。
+  await dialog.getByRole("button", { name: "2026-11-02" }).click(); // 起点
+  await dialog.getByRole("button", { name: "2026-11-05" }).click(); // 终点
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("→");
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBeNull();
+
+  // 路径 3：取消 → 值不变、弹层关闭。
+  await page.goto("/");
+  await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("dialog", { name: "时间范围" }).getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBeNull();
 });
 
 test("#30 Settings currency drives report money formatting", async ({ page }) => {
