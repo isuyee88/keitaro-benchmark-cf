@@ -54,17 +54,23 @@ jobs:
           for sha in ${{ steps.check.outputs.direct }}; do
             short=$(printf '%s' "$sha" | cut -c1-7)
             title="[guard] 直推 main：$short"
-            # 指纹查重：同 commit 已有 open 告警则追加评论，不重复开
-            num=$(gh api "search/issues?q=repo:$REPO+is:issue+is:open+in:title:$short" --jq '.items | length')
+            # 指纹查重：同 title 已有 open 告警则追加评论，不重复开。
+            # 用 issue list + jq（search API 有索引延迟，且 in:title:<词> 非法语法会退化匹配全部）。
+            dup=$(gh issue list --repo "$REPO" --label ops --state open --json number,title \
+              | jq -r --arg t "$title" '.[] | select(.title | startswith($t)) | .number' | head -1)
             body="commit：https://github.com/$REPO/commit/$sha"$'\n\n'"触发：push-main-guard 检出无 PR 关联的直推。"$'\n'"处置（二选一，见 ops/runbook/cicd.md）："$'\n'"- 补开关联 PR 或书面说明理由（授权直推）后关闭本 Issue"$'\n'"- 未授权：revert 该 commit 并走 PR 重新合入"
-            if [ "$num" -eq 0 ]; then
+            if [ -z "$dup" ]; then
               gh issue create --repo "$REPO" --label ops --title "$title" --body "$body"
             else
-              gh api "search/issues?q=repo:$REPO+is:issue+is:open+in:title:$short" --jq '.items[0].number' | xargs -I{} gh issue comment {} --repo "$REPO" --body "再次检出同 commit：$sha"
+              gh issue comment "$dup" --repo "$REPO" --body "再次检出同 commit：$sha"
             fi
           done
           if [ '${{ steps.check.outputs.forced }}' = 'true' ]; then
-            gh api "search/issues?q=repo:$REPO+is:issue+is:open+[guard]+force-push" --jq '.items | length' | { read n; if [ "$n" -eq 0 ]; then gh issue create --repo "$REPO" --label ops --title "[guard] force-push main 检出" --body "push 事件 forced=true（历史改写），请核对 main 与远端基线。"; fi; }
+            fdup=$(gh issue list --repo "$REPO" --label ops --state open --json number,title \
+              | jq -r --arg t "[guard] force-push main 检出" '.[] | select(.title | startswith($t)) | .number' | head -1)
+            if [ -z "$fdup" ]; then
+              gh issue create --repo "$REPO" --label ops --title "[guard] force-push main 检出" --body "push 事件 forced=true（历史改写），请核对 main 与远端基线。"
+            fi
           fi
           echo "::error::main 直推检出（告警 Issue 已开）"
           exit 1
