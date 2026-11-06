@@ -1,0 +1,16 @@
+# 产物/生成物/大文件/文档不格式化（CI-1 #74）
+dist/
+.wrangler/
+coverage/
+test-results/
+tmp/
+shots/
+keitaro-shots/
+node_modules/
+package-lock.json
+worker-configuration.d.ts
+**/*.md
+# 临时抓取/工具目录与 GitHub 模板、hook 配置保持原样
+.iptmp*/
+.claude/
+.github/
