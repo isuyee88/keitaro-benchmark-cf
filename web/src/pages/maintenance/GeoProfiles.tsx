@@ -109,7 +109,12 @@ export default function GeoProfiles() {
                 </td>
                 <td className="whitespace-normal py-2 text-[var(--tc-muted)]">{item.countries.join(", ")}</td>
                 <td>
-                  <button type="button" className="tc-link" onClick={() => remove(item)} aria-label={`删除 ${item.name}`}>
+                  <button
+                    type="button"
+                    className="tc-link"
+                    onClick={() => remove(item)}
+                    aria-label={`删除 ${item.name}`}
+                  >
                     Delete
                   </button>
                 </td>

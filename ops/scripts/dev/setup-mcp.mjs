@@ -21,11 +21,11 @@ const DRY = process.argv.includes("--dry-run");
 function tokenFromUserEnv() {
   try {
     // Windows 用户级 registry (HKCU) —— PowerShell 读取，不依赖当前 shell profile
-    const out = execFileSync("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      `[Environment]::GetEnvironmentVariable('${ENV_NAME}','User')`,
-    ], { encoding: "utf8" }).trim();
+    const out = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-Command", `[Environment]::GetEnvironmentVariable('${ENV_NAME}','User')`],
+      { encoding: "utf8" },
+    ).trim();
     return out || null;
   } catch {
     return process.env[ENV_NAME] || null;
@@ -45,7 +45,7 @@ let changed = 0;
 for (const [name, srv] of Object.entries(servers)) {
   if (!srv?.headers?.Authorization) continue;
   const cur = srv.headers.Authorization;
-  if (cur.startsWith("Bearer ${env:") || cur.startsWith("Bearer ") && !cur.includes(token)) {
+  if (cur.startsWith("Bearer ${env:") || (cur.startsWith("Bearer ") && !cur.includes(token))) {
     const next = `Bearer ${token}`;
     if (!DRY) srv.headers.Authorization = next;
     console.log(`[setup-mcp] ${name}: Authorization -> 已烘焙字面 token（len=${token.length}）`);

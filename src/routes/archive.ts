@@ -28,8 +28,7 @@ const SELF_HEAL_LIMIT = 100;
 
 async function retentionDays(env: Env): Promise<number | null> {
   try {
-    const res = await env.DB.prepare("SELECT key, value FROM app_settings")
-      .all<{ key: string; value: string }>();
+    const res = await env.DB.prepare("SELECT key, value FROM app_settings").all<{ key: string; value: string }>();
     const rows = res.results ?? [];
     const row = rows.find((r) => r.key === "system");
     if (!row) return DEFAULT_RETENTION_DAYS;
@@ -60,15 +59,13 @@ async function purgeExpiredAll(env: Env, days: number): Promise<number> {
   let purged = 0;
   for (const name of ENTITY_NAMES) {
     const def = getEntity(name)!;
-    const expired = await env.DB.prepare(
-      `SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL AND archived_at < ?`
-    )
+    const expired = await env.DB.prepare(`SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL AND archived_at < ?`)
       .bind(cutoff)
       .all();
     // 逐行条件删除：SELECT 与 DELETE 之间若被并发 restore，changes=0，不碰刚恢复对象的缓存。
     for (const row of expired.results ?? []) {
       const res = await env.DB.prepare(
-        `DELETE FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL AND archived_at < ?`
+        `DELETE FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL AND archived_at < ?`,
       )
         .bind((row as Record<string, unknown>).id, cutoff)
         .run();
@@ -88,7 +85,8 @@ async function resync(env: Env, name: EntityName, row: Record<string, unknown>):
       await syncCampaignConfig(env.DOMAIN_CONFIG_CACHE, row);
       // 归档 campaign 时删过 flow 快照，恢复必须重建，否则流量决策静默降级。
       await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id));
-    } else if (name === "flows") await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
+    } else if (name === "flows")
+      await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
     else if (name === "landings") await syncLandingConfig(env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     /* KV 故障：TTL 或下次保存重试 */
@@ -103,7 +101,8 @@ async function dropCache(env: Env, name: EntityName, row: Record<string, unknown
       // 永久删除同样留墓碑：删键会让点击侧 fail-open，已签发链接重新可跑。
       await tombstoneCampaignConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
       await removeCampaignFlows(env.DOMAIN_CONFIG_CACHE, String(row.id));
-    } else if (name === "flows") await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
+    } else if (name === "flows")
+      await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
     else if (name === "landings") await removeLandingConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
   } catch {
     /* KV 故障：TTL 到期后自然失效 */
@@ -135,7 +134,7 @@ archive.get("/", async (c) => {
   // 最新归档优先、单次最多 100 条；单条 KV 失败只跳过该条，不中断整批。
   try {
     const ac = await c.env.DB.prepare(
-      "SELECT id FROM campaigns WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC LIMIT ?"
+      "SELECT id FROM campaigns WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC LIMIT ?",
     )
       .bind(SELF_HEAL_LIMIT)
       .all<{ id: number | string }>();

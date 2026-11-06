@@ -41,7 +41,7 @@ exports.get("/", async (c) => {
   }
   // 列表不返回 content（大字段省带宽）；下载走单独端点。
   const res = await c.env.DB.prepare(
-    "SELECT id, file_name, format, size_bytes, created_at FROM exported_reports ORDER BY created_at DESC, id DESC LIMIT ?"
+    "SELECT id, file_name, format, size_bytes, created_at FROM exported_reports ORDER BY created_at DESC, id DESC LIMIT ?",
   )
     .bind(limit)
     .all();
@@ -61,7 +61,8 @@ exports.post("/", async (c) => {
     format?: unknown;
     content?: unknown;
   };
-  if (badName(fileName)) return c.json({ ok: false, status: 400, error: "fileName required (<=255 chars, no path)" }, 400);
+  if (badName(fileName))
+    return c.json({ ok: false, status: 400, error: "fileName required (<=255 chars, no path)" }, 400);
   if (format !== "csv") return c.json({ ok: false, status: 400, error: "format must be 'csv'" }, 400);
   if (typeof content !== "string" || content.length === 0) {
     return c.json({ ok: false, status: 400, error: "content required" }, 400);
@@ -72,7 +73,7 @@ exports.post("/", async (c) => {
   // #60：id 由 INTEGER AUTOINCREMENT 生成，从 meta.last_row_id 读回并以字符串返回。
   const now = new Date().toISOString();
   const res = await c.env.DB.prepare(
-    "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_at) VALUES (?, ?, ?, ?, ?)"
+    "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_at) VALUES (?, ?, ?, ?, ?)",
   )
     .bind(fileName, format, bytes, content, now)
     .run();

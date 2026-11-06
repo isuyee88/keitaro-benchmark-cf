@@ -68,7 +68,8 @@ describe("GET /api/stats/summary", () => {
     expect(r.headers.get("cache-control")).toBe("no-store");
   });
 
-  it("D1 查询失败 → 502", async () => {    const first = vi.fn().mockRejectedValue(new Error("d1 down"));
+  it("D1 查询失败 → 502", async () => {
+    const first = vi.fn().mockRejectedValue(new Error("d1 down"));
     const db = { prepare: vi.fn().mockReturnValue({ bind: vi.fn().mockReturnValue({ first }) }) };
     const query = vi.fn().mockResolvedValue({ data: [] });
     const r = await app.request("/api/stats/summary", {}, { ANALYTICS_SQL: { query }, DB: db });
@@ -89,7 +90,7 @@ describe("GET /api/stats/summary", () => {
     const r = await app.request(
       "/api/stats/summary?since_iso=2026-11-01T00:00:00Z",
       {},
-      { ANALYTICS_SQL: { query }, DB: mockDb({}), AE_STATS_CACHE: kv }
+      { ANALYTICS_SQL: { query }, DB: mockDb({}), AE_STATS_CACHE: kv },
     );
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual(cached);
@@ -104,13 +105,11 @@ describe("GET /api/stats/summary", () => {
     const r = await app.request(
       "/api/stats/summary?since_iso=2026-11-01T00:00:00Z",
       {},
-      { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv }
+      { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv },
     );
     expect(r.status).toBe(200);
-    expect(kv.put).toHaveBeenCalledWith(
-      "stats:summary:2026-11-01T00:00:00Z",
-      expect.any(String),
-      { expirationTtl: 60 }
-    );
+    expect(kv.put).toHaveBeenCalledWith("stats:summary:2026-11-01T00:00:00Z", expect.any(String), {
+      expirationTtl: 60,
+    });
   });
 });

@@ -20,8 +20,7 @@ export default function SystemSettings({
   const [draft, setDraft] = useState<SystemValue>(initial);
   useEffect(() => setDraft(initial), [initial]);
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initial), [draft, initial]);
-  const set = <K extends keyof SystemValue>(key: K, value: SystemValue[K]) =>
-    setDraft((d) => ({ ...d, [key]: value }));
+  const set = <K extends keyof SystemValue>(key: K, value: SystemValue[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
   return (
     <SettingsShell

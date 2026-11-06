@@ -32,29 +32,34 @@ const jsonRows = (opts: { urlValues?: boolean } = {}) =>
     .max(20000)
     .nullable()
     .default(null)
-    .refine((v) => {
-      if (v == null || v === "") return true;
-      try {
-        const o = JSON.parse(v);
-        return (
-          Array.isArray(o) &&
-          o.length <= 50 &&
-          o.every(
-            (r) =>
-              r &&
-              typeof r === "object" &&
-              typeof r.name === "string" &&
-              r.name.trim().length > 0 &&
-              r.name.length <= 100 &&
-              typeof r.value === "string" &&
-              r.value.length <= 2048 &&
-              (!opts.urlValues || r.value === "" || /^https?:\/\//i.test(r.value))
-          )
-        );
-      } catch {
-        return false;
-      }
-    }, opts.urlValues ? "rows must be JSON array of {name, value: http(s) URL}" : "rows must be JSON array of {name, value}");
+    .refine(
+      (v) => {
+        if (v == null || v === "") return true;
+        try {
+          const o = JSON.parse(v);
+          return (
+            Array.isArray(o) &&
+            o.length <= 50 &&
+            o.every(
+              (r) =>
+                r &&
+                typeof r === "object" &&
+                typeof r.name === "string" &&
+                r.name.trim().length > 0 &&
+                r.name.length <= 100 &&
+                typeof r.value === "string" &&
+                r.value.length <= 2048 &&
+                (!opts.urlValues || r.value === "" || /^https?:\/\//i.test(r.value)),
+            )
+          );
+        } catch {
+          return false;
+        }
+      },
+      opts.urlValues
+        ? "rows must be JSON array of {name, value: http(s) URL}"
+        : "rows must be JSON array of {name, value}",
+    );
 
 export const offerSchema = z.object({
   name,
@@ -63,7 +68,11 @@ export const offerSchema = z.object({
     .trim()
     .max(2048)
     .refine((v) => /^https?:\/\//i.test(v), "url must be http(s)://"),
-  currency: z.string().trim().regex(/^[A-Z]{3}$/, "currency must be ISO-4217").default("USD"),
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{3}$/, "currency must be ISO-4217")
+    .default("USD"),
   payout: z.number().min(0).max(1_000_000).default(0),
   status,
   // F7 #16：Offer Settings / Values。
@@ -95,7 +104,7 @@ const listRulesJson = z
             typeof r === "object" &&
             LIST_RULE_TYPES.includes(r.type) &&
             typeof r.value === "string" &&
-            ruleError(r as ListRule) === null
+            ruleError(r as ListRule) === null,
         )
       );
     } catch {
@@ -149,7 +158,7 @@ const flowFilters = z
         ([k, val]) =>
           ["country", "device", "sourceId", "subId"].includes(k) &&
           Array.isArray(val) &&
-          val.every((x) => typeof x === "string" && x.length <= 128)
+          val.every((x) => typeof x === "string" && x.length <= 128),
       );
     } catch {
       return false;
@@ -223,7 +232,7 @@ export const domainSchema = z.object({
     .toLowerCase()
     .refine(
       (v) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v),
-      "hostname must be a valid domain"
+      "hostname must be a valid domain",
     ),
   campaign_id: idRef,
   is_primary: bool01,
@@ -448,7 +457,7 @@ export function listEntityPaged(
   offset: number,
   filter: EntityListFilter = {},
   sort = "created_at",
-  order: "asc" | "desc" = "desc"
+  order: "asc" | "desc" = "desc",
 ): EntityQuery {
   const where = listWhere(def, filter);
   const dir = order === "asc" ? "ASC" : "DESC";

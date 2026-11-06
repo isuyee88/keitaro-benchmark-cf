@@ -4,8 +4,20 @@ import { useState } from "react";
 import { SettingsShell } from "./SettingsShell";
 
 const ROWS = [
-  { name: "Cloudflare request.cf", path: "request.cf.country / region / city / asn", status: "OK", type: "Country · Region · City · ASN", updated: "realtime" },
-  { name: "Cloudflare Bot Management", path: "request.cf.botManagement", status: "OK", type: "Bot detection", updated: "realtime" },
+  {
+    name: "Cloudflare request.cf",
+    path: "request.cf.country / region / city / asn",
+    status: "OK",
+    type: "Country · Region · City · ASN",
+    updated: "realtime",
+  },
+  {
+    name: "Cloudflare Bot Management",
+    path: "request.cf.botManagement",
+    status: "OK",
+    type: "Bot detection",
+    updated: "realtime",
+  },
   { name: "MaxMind-style third-party DBs", path: "not installed", status: "—", type: "External DB", updated: "—" },
 ];
 
@@ -21,7 +33,9 @@ export default function GeoDbs() {
             type="button"
             onClick={() => setTab(t)}
             className={`-mb-px border-b-2 px-1 pb-2 capitalize ${
-              tab === t ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
+              tab === t
+                ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
+                : "border-transparent text-[var(--tc-muted)]"
             }`}
           >
             {t}
@@ -51,7 +65,9 @@ export default function GeoDbs() {
                       <div>{r.name}</div>
                       <div className="text-xs text-[var(--tc-text-muted)]">{r.path}</div>
                     </td>
-                    <td className={r.status === "OK" ? "text-[var(--tc-success)]" : "text-[var(--tc-danger-accent)]"}>{r.status}</td>
+                    <td className={r.status === "OK" ? "text-[var(--tc-success)]" : "text-[var(--tc-danger-accent)]"}>
+                      {r.status}
+                    </td>
                     <td>{r.type}</td>
                     <td>{r.updated}</td>
                   </tr>

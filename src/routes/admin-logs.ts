@@ -50,7 +50,7 @@ adminLogs.post("/clean", async (c) => {
         status: 403,
         error: `${body.scope} log is stored in Analytics Engine and cannot be deleted (no delete API); it expires by retention only`,
       },
-      403
+      403,
     );
   }
 

@@ -36,15 +36,25 @@ async function main() {
 
   const bad = await get("/api/admin/clicks?limit=999");
   const pass =
-    p1.status === 200 && p1.body.ok === true && missing.length === 0 &&
-    (p2.status === 0 || (p2.status === 200 && p2.body.ok === true)) && overlap.length === 0 &&
+    p1.status === 200 &&
+    p1.body.ok === true &&
+    missing.length === 0 &&
+    (p2.status === 0 || (p2.status === 200 && p2.body.ok === true)) &&
+    overlap.length === 0 &&
     bad.status === 400;
 
-  console.log(`[click-detail] page1 ${p1.status} rows=${rows1.length} next=${p1.body.next_before ?? "null"}/${p1.body.next_before_id ?? "null"}`);
-  console.log(`[click-detail] page2 ${p2.status} rows=${(p2.body.rows ?? []).length} overlap=${overlap.join(",") || "none"}`);
+  console.log(
+    `[click-detail] page1 ${p1.status} rows=${rows1.length} next=${p1.body.next_before ?? "null"}/${p1.body.next_before_id ?? "null"}`,
+  );
+  console.log(
+    `[click-detail] page2 ${p2.status} rows=${(p2.body.rows ?? []).length} overlap=${overlap.join(",") || "none"}`,
+  );
   console.log(`[click-detail] bad-limit ${bad.status}`);
   console.log(`[click-detail] ${pass ? "PASS" : "FAIL"}${missing.length ? ` missing=${missing.join(",")}` : ""}`);
   process.exitCode = pass ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[click-detail] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[click-detail] fatal", e.message);
+  process.exit(2);
+});

@@ -161,8 +161,30 @@ const SUMMARY = {
 };
 
 const DIM_ROWS = [
-  { name: "camp-demo-1", clicks: 900, uniques: 740, conversions: 18, cost: 90, revenue: 270, profit: 180, cr: 2.43, roi: 200, epc: 0.3 },
-  { name: "camp-demo-2", clicks: 300, uniques: 240, conversions: 6, cost: 30, revenue: 90, profit: 60, cr: 2.5, roi: 200, epc: 0.3 },
+  {
+    name: "camp-demo-1",
+    clicks: 900,
+    uniques: 740,
+    conversions: 18,
+    cost: 90,
+    revenue: 270,
+    profit: 180,
+    cr: 2.43,
+    roi: 200,
+    epc: 0.3,
+  },
+  {
+    name: "camp-demo-2",
+    clicks: 300,
+    uniques: 240,
+    conversions: 6,
+    cost: 30,
+    revenue: 90,
+    profit: 60,
+    cr: 2.5,
+    roi: 200,
+    epc: 0.3,
+  },
 ];
 
 // 维表值必须与实体 id 同域：否则 Dashboard 的 Offer/Landing/Source 面板会显示
@@ -183,7 +205,8 @@ const DIM_NAMES: Record<string, string[]> = {
 // 实体列表实际请求带 `?limit=200&offset=0`，正则必须容忍 query，否则漏桩的请求
 // 会打到真实 Worker 返回 401，apiFetch 清 token 跳登录页，截图静默变成登录页。
 const ENTITY_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)(\?.*)?$/;
-const ENTITY_DETAIL_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)\/([^/?]+)(\?.*)?$/;
+const ENTITY_DETAIL_RE =
+  /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)\/([^/?]+)(\?.*)?$/;
 
 export interface ParityMockState {
   /** 命中兜底 500 的路径；视觉用例必须断言为空。 */
@@ -206,13 +229,21 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
     });
   });
   await page.route("**/api/admin/auth/me**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    }),
   );
   await page.route("**/api/health", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }),
+    }),
   );
   await page.route("**/api/stats/summary**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) })
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) }),
   );
   // 单一路由按 query 分派：bucket → 时间序列；dim → 维表（键名必须等于 dim）；
   // 其余 → 通用行。避免多条同前缀路由的匹配顺序歧义。
@@ -236,36 +267,55 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
         dims: ["campaignId"],
         rows: DIM_ROWS.map((row) => ({ ...row, values: [row.name] })),
       }),
-    })
+    }),
   );
   await page.route(/\/api\/report\?campaign=/, (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, rows: [{ bucket: "2026-11-04T00:00:00.000Z", clicks: 1200, uniques: 980, conversions: 24 }] }),
-    })
+      body: JSON.stringify({
+        ok: true,
+        rows: [{ bucket: "2026-11-04T00:00:00.000Z", clicks: 1200, uniques: 980, conversions: 24 }],
+      }),
+    }),
   );
   await page.route("**/api/admin/clicks**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [], next_before: null }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], next_before: null }),
+    }),
   );
   await page.route("**/api/admin/conversions**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }),
+    }),
   );
   // rollup/status 由 mockSettingsApi 统一提供（后注册优先）；此处不再重复注册，
   // 避免两套数据不一致导致「改了桩却不生效」。
   // #34：/reports/exported 首屏拉导出历史。
   await page.route("**/api/admin/exports**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, limit: 100, rows: [] }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    }),
   );
   await page.route("**/api/admin/landings/*/zip", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, zip: null }) })
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, zip: null }) }),
   );
   await page.route(ENTITY_DETAIL_RE, (r) => {
     const parts = new URL(r.request().url()).pathname.split("/");
     const key = `${parts[parts.length - 2]}/${decodeURIComponent(parts[parts.length - 1])}`;
     const row = ENTITY_DETAILS[key];
     if (!row) {
-      return r.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ ok: false, status: 404, error: "not found" }) });
+      return r.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: false, status: 404, error: "not found" }),
+      });
     }
     return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, row }) });
   });
@@ -335,26 +385,57 @@ export interface ParityPage {
 // M6.5 PA-3：覆盖当前全部 P0 路由（列表/编辑/报表/设置/维护）。
 // heading/testId 用于证明截图确实是目标页，而不是被 401 跳走的登录页。
 export const PARITY_PAGES: ParityPage[] = [
-  { path: "/", slug: "dashboard", heading: "Dashboard", checks: [
-    ["panel-campaignId", "camp-demo-1"],
-    ["panel-landingId", "landing-demo-1"],
-    ["panel-offerId", "offer-demo-1"],
-    ["panel-sourceId", "source-demo-1"],
-  ] },
+  {
+    path: "/",
+    slug: "dashboard",
+    heading: "Dashboard",
+    checks: [
+      ["panel-campaignId", "camp-demo-1"],
+      ["panel-landingId", "landing-demo-1"],
+      ["panel-offerId", "offer-demo-1"],
+      ["panel-sourceId", "source-demo-1"],
+    ],
+  },
   { path: "/trends", slug: "trends", heading: "Trends" },
   { path: "/reports/create", slug: "reports-create", heading: "Report" },
   { path: "/reports/clicks", slug: "reports-clicks", heading: "Clicks log" },
   { path: "/reports/conversions", slug: "reports-conversions", heading: "Conversions log" },
   { path: "/reports/exported", slug: "reports-exported", heading: "Exported reports" },
-  { path: "/campaigns", slug: "campaigns", heading: "Campaigns", testId: "object-list-campaigns", widths: [1280, 1440], checks: [["entity-table", "900"]] },
+  {
+    path: "/campaigns",
+    slug: "campaigns",
+    heading: "Campaigns",
+    testId: "object-list-campaigns",
+    widths: [1280, 1440],
+    checks: [["entity-table", "900"]],
+  },
   { path: "/campaigns/demo", slug: "campaign-editor", heading: "Campaign 编辑器", testId: "campaign-editor" },
   { path: "/flows", slug: "flows", heading: "Flows", testId: "object-list-flows" },
   { path: "/flows/f-demo", slug: "flow-editor", heading: "Flow 编辑器", testId: "entity-modal" },
-  { path: "/offers", slug: "offers", heading: "Offers", testId: "object-list-offers", widths: [1280, 1440], checks: [["entity-table", "900"]] },
+  {
+    path: "/offers",
+    slug: "offers",
+    heading: "Offers",
+    testId: "object-list-offers",
+    widths: [1280, 1440],
+    checks: [["entity-table", "900"]],
+  },
   { path: "/offers/o-demo", slug: "offer-editor", heading: "Offer 编辑器", testId: "entity-modal" },
-  { path: "/landings", slug: "landings", heading: "Landings", testId: "object-list-landings", checks: [["entity-table", "900"]] },
+  {
+    path: "/landings",
+    slug: "landings",
+    heading: "Landings",
+    testId: "object-list-landings",
+    checks: [["entity-table", "900"]],
+  },
   { path: "/landings/l-demo", slug: "landing-editor", heading: "Landing 编辑器", testId: "entity-modal" },
-  { path: "/sources", slug: "sources", heading: "Sources", testId: "object-list-sources", checks: [["entity-table", "900"]] },
+  {
+    path: "/sources",
+    slug: "sources",
+    heading: "Sources",
+    testId: "object-list-sources",
+    checks: [["entity-table", "900"]],
+  },
   { path: "/sources/s-demo", slug: "source-editor", heading: "Source 编辑器", testId: "entity-modal" },
   { path: "/networks", slug: "networks", heading: "Networks", testId: "object-list-networks" },
   { path: "/networks/n-demo", slug: "network-editor", heading: "Network 编辑器", testId: "entity-modal" },

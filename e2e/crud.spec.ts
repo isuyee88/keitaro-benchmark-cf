@@ -61,7 +61,7 @@ async function mockOffers(page: import("@playwright/test").Page) {
   // #22：Offer 列表/编辑器的 Group 与 Affiliate network 下拉会拉对应对象。
   for (const name of ["groups", "networks"]) {
     await page.route(new RegExp(`/api/admin/${name}(\\?.*)?$`), (route) =>
-      fulfill(route, 200, { ok: true, limit: 100, offset: 0, total: 0, rows: [] })
+      fulfill(route, 200, { ok: true, limit: 100, offset: 0, total: 0, rows: [] }),
     );
   }
 }
@@ -108,7 +108,7 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
 
 test("服务端校验失败（409 唯一冲突）在表单上方显示", async ({ page }) => {
   await page.route(/\/api\/admin\/groups(\?.*)?$/, (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
   await page.route(/\/api\/admin\/offers(\?.*)?$/, (route) =>
     route.request().method() === "POST"
@@ -117,7 +117,7 @@ test("服务端校验失败（409 唯一冲突）在表单上方显示", async (
           contentType: "application/json",
           body: JSON.stringify({ ok: false, status: 409, error: "unique constraint violated" }),
         })
-      : route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+      : route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
 
   await page.goto("/offers/new");

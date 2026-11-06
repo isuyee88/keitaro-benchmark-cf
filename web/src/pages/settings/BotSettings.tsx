@@ -67,7 +67,10 @@ function EntryEditor({
         </button>
       </div>
       {entries.length > 0 && (
-        <ul className="mb-2 divide-y divide-[var(--tc-divider-soft)] rounded-md border border-[var(--tc-border)]" aria-label={`${label} entries`}>
+        <ul
+          className="mb-2 divide-y divide-[var(--tc-divider-soft)] rounded-md border border-[var(--tc-border)]"
+          aria-label={`${label} entries`}
+        >
           {entries.map((entry) => (
             <li key={entry} className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
               <span className="truncate">{entry}</span>
@@ -161,7 +164,9 @@ export default function BotSettings({
         value={draft.extraSignatures}
         onChange={(v) => set("extraSignatures", v)}
       />
-      <p className="text-xs text-[var(--tc-text-muted)]">Bot signature is a part of the User-Agent string. One per line.</p>
+      <p className="text-xs text-[var(--tc-text-muted)]">
+        Bot signature is a part of the User-Agent string. One per line.
+      </p>
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
         Consumed by the click hot path: empty-UA rule, UA signatures and the IP/CIDR list (add/remove supported above).
         Spambot list has no data source yet (F7, issue #14).

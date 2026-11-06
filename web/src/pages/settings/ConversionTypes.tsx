@@ -93,7 +93,10 @@ export default function ConversionTypes({
                 <td>
                   <span className="flex flex-wrap gap-1">
                     {item.values.map((v) => (
-                      <span key={v} className="rounded bg-[var(--tc-active)] px-2 py-0.5 text-xs text-[var(--tc-muted)]">
+                      <span
+                        key={v}
+                        className="rounded bg-[var(--tc-active)] px-2 py-0.5 text-xs text-[var(--tc-muted)]"
+                      >
                         {v}
                       </span>
                     ))}
@@ -103,7 +106,12 @@ export default function ConversionTypes({
                 <td>{item.includeInRevenue ? "✓" : "—"}</td>
                 <td>{item.sendPostback ? "Send" : "Do not send"}</td>
                 <td>
-                  <button type="button" className="tc-link" onClick={() => remove(item)} aria-label={`删除 ${item.name}`}>
+                  <button
+                    type="button"
+                    className="tc-link"
+                    onClick={() => remove(item)}
+                    aria-label={`删除 ${item.name}`}
+                  >
                     Delete
                   </button>
                 </td>
@@ -141,7 +149,9 @@ export default function ConversionTypes({
                 value={valuesText}
                 onChange={(e) => setValuesText(e.target.value)}
               />
-              <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">Comma-separated; used by postback status matching.</span>
+              <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
+                Comma-separated; used by postback status matching.
+              </span>
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -170,30 +180,33 @@ export default function ConversionTypes({
             {/* #49 Next statuses：有向合法流转（复选组，选项 = 其他类型，自身被排除防自环）。 */}
             <fieldset className="space-y-2">
               <legend className="block text-sm">Next statuses</legend>
-              {items.filter((i) => i.id !== draft.id).map((i) => (
-                <label key={i.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    data-testid={`next-status-${i.id}`}
-                    checked={draft.nextStatuses.includes(i.id)}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        nextStatuses: e.target.checked
-                          ? [...draft.nextStatuses, i.id]
-                          : draft.nextStatuses.filter((s) => s !== i.id),
-                      })
-                    }
-                  />
-                  {i.name || i.id}
-                </label>
-              ))}
+              {items
+                .filter((i) => i.id !== draft.id)
+                .map((i) => (
+                  <label key={i.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      data-testid={`next-status-${i.id}`}
+                      checked={draft.nextStatuses.includes(i.id)}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          nextStatuses: e.target.checked
+                            ? [...draft.nextStatuses, i.id]
+                            : draft.nextStatuses.filter((s) => s !== i.id),
+                        })
+                      }
+                    />
+                    {i.name || i.id}
+                  </label>
+                ))}
               {items.filter((i) => i.id !== draft.id).length === 0 && (
                 <span className="block text-xs text-[var(--tc-text-muted)]">No other conversion types yet.</span>
               )}
             </fieldset>
             <p className="text-xs text-[var(--tc-text-muted)]">
-              Parameter values participate in postback status normalization. The includeInConversions / includeInRevenue / sendPostback switches are stored as configuration only (F7).
+              Parameter values participate in postback status normalization. The includeInConversions / includeInRevenue
+              / sendPostback switches are stored as configuration only (F7).
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>

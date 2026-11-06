@@ -55,9 +55,7 @@ export default function ClickLog() {
     queryFn: () =>
       fetchClicks({
         sinceIso: since,
-        ...(sort
-          ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: until }
-          : { cursor }),
+        ...(sort ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: until } : { cursor }),
         campaignId: filters.campaignId || undefined,
         offerId: filters.offerId || undefined,
         country: filters.country || undefined,
@@ -68,10 +66,7 @@ export default function ClickLog() {
   });
 
   const rows = query.data?.rows ?? [];
-  const visibleColumns = useMemo(
-    () => CLICK_COLUMNS.filter((c) => visible.includes(c.key)),
-    [visible]
-  );
+  const visibleColumns = useMemo(() => CLICK_COLUMNS.filter((c) => visible.includes(c.key)), [visible]);
 
   const toggleColumn = (key: ClickColumnKey) => {
     const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
@@ -128,12 +123,7 @@ export default function ClickLog() {
           Filters
         </button>
         <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            aria-label="刷新"
-            className="tc-btn tc-icon-btn"
-            onClick={() => void query.refetch()}
-          >
+          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void query.refetch()}>
             <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <ColumnPicker
@@ -202,7 +192,10 @@ export default function ClickLog() {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={visibleColumns.length} className="h-[480px] text-center align-middle text-[var(--tc-text-muted)]">
+                <td
+                  colSpan={visibleColumns.length}
+                  className="h-[480px] text-center align-middle text-[var(--tc-text-muted)]"
+                >
                   {query.isLoading || query.isFetching ? "Loading…" : "No clicks"}
                 </td>
               </tr>

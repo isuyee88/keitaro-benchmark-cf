@@ -26,7 +26,12 @@ export interface ImportFieldSpec {
 }
 
 export const IMPORT_FIELDS: ImportFieldSpec[] = [
-  { key: "conversionId", label: "Conversion ID", required: true, aliases: ["conversionid", "conversion_id", "conversion id", "event id", "eventid", "tid", "transaction_id"] },
+  {
+    key: "conversionId",
+    label: "Conversion ID",
+    required: true,
+    aliases: ["conversionid", "conversion_id", "conversion id", "event id", "eventid", "tid", "transaction_id"],
+  },
   { key: "clickId", label: "Click ID", required: true, aliases: ["clickid", "click_id", "click id", "click"] },
   { key: "status", label: "Status / type", aliases: ["status", "conversion type", "conversion_type", "type"] },
   { key: "revenue", label: "Revenue", aliases: ["revenue", "sale amount", "amount"] },
@@ -93,7 +98,12 @@ export function validateRows(rows: ImportInput[]): LocalIssue[] {
       return;
     }
     if (r.conversionId.length > 128) {
-      issues.push({ row, conversionId: r.conversionId, field: "conversionId", message: "conversionId max 128 characters" });
+      issues.push({
+        row,
+        conversionId: r.conversionId,
+        field: "conversionId",
+        message: "conversionId max 128 characters",
+      });
       return;
     }
     if (!r.clickId) {
@@ -119,7 +129,12 @@ export function validateRows(rows: ImportInput[]): LocalIssue[] {
       }
     }
     if (r.currency && !/^[A-Za-z]{3}$/.test(r.currency)) {
-      issues.push({ row, conversionId: r.conversionId, field: "currency", message: "currency must be ISO-4217 (3 letters)" });
+      issues.push({
+        row,
+        conversionId: r.conversionId,
+        field: "currency",
+        message: "currency must be ISO-4217 (3 letters)",
+      });
       return;
     }
     if (r.isUnique && !["true", "false", "1", "0", "yes", "no", "y", "n"].includes(r.isUnique.toLowerCase())) {
@@ -128,7 +143,12 @@ export function validateRows(rows: ImportInput[]): LocalIssue[] {
     }
     // 只有整行合法才登记重复，避免“前一行非法导致后一行被误报重复”。
     if (seen.has(r.conversionId)) {
-      issues.push({ row, conversionId: r.conversionId, field: "conversionId", message: "duplicate conversionId within file" });
+      issues.push({
+        row,
+        conversionId: r.conversionId,
+        field: "conversionId",
+        message: "duplicate conversionId within file",
+      });
       return;
     }
     seen.add(r.conversionId);
@@ -162,7 +182,7 @@ export async function importChunk(rows: ImportInput[], dryRun: boolean): Promise
 export async function importAll(
   rows: ImportInput[],
   dryRun: boolean,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
 ): Promise<ImportResult> {
   const out: ImportResult = { dryRun, total: rows.length, valid: 0, inserted: 0, skipped: 0, failed: 0, errors: [] };
   for (let i = 0; i < rows.length; i += IMPORT_CHUNK) {

@@ -30,21 +30,39 @@ const ROUTES = [
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
 const pages = browser.contexts().flatMap((c) => c.pages());
 let page = pages.find((p) => p.url().includes("app.maxconv.com"));
-if (!page) { console.log("NO_APP_TAB"); await browser.close(); process.exit(1); }
+if (!page) {
+  console.log("NO_APP_TAB");
+  await browser.close();
+  process.exit(1);
+}
 await page.bringToFront();
 
-const extract = () => page.evaluate(() => {
-  const txt = (sel) => Array.from(document.querySelectorAll(sel)).map((e) => (e.innerText || "").trim()).filter(Boolean);
-  const heads = txt("th");
-  // 尝试定位表格容器与过滤/搜索/分页/导出入口
-  const buttons = Array.from(document.querySelectorAll("button,[role=button]"))
-    .map((b) => (b.innerText || "").trim()).filter(Boolean).filter((t) => t.length < 40);
-  const inputs = Array.from(document.querySelectorAll("input")).map((i) => {
-    const ph = i.placeholder || i.getAttribute("aria-label") || "";
-    return ph ? ph.slice(0, 60) : null;
-  }).filter(Boolean);
-  return { heading: txt("h1,h2,h3")[0] || "", thCount: heads.length, heads: heads.slice(0, 25), buttons: buttons.slice(0, 30), inputs: inputs.slice(0, 15) };
-});
+const extract = () =>
+  page.evaluate(() => {
+    const txt = (sel) =>
+      Array.from(document.querySelectorAll(sel))
+        .map((e) => (e.innerText || "").trim())
+        .filter(Boolean);
+    const heads = txt("th");
+    // 尝试定位表格容器与过滤/搜索/分页/导出入口
+    const buttons = Array.from(document.querySelectorAll("button,[role=button]"))
+      .map((b) => (b.innerText || "").trim())
+      .filter(Boolean)
+      .filter((t) => t.length < 40);
+    const inputs = Array.from(document.querySelectorAll("input"))
+      .map((i) => {
+        const ph = i.placeholder || i.getAttribute("aria-label") || "";
+        return ph ? ph.slice(0, 60) : null;
+      })
+      .filter(Boolean);
+    return {
+      heading: txt("h1,h2,h3")[0] || "",
+      thCount: heads.length,
+      heads: heads.slice(0, 25),
+      buttons: buttons.slice(0, 30),
+      inputs: inputs.slice(0, 15),
+    };
+  });
 
 for (const [slug, url] of ROUTES) {
   try {

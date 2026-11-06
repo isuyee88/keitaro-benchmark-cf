@@ -7,15 +7,7 @@ import { Icon } from "./icons";
 import Modal from "./Modal";
 import { fetchSettings, saveSettings, type PostbackAliases, type PostbackSettings } from "../lib/settings";
 
-function AliasTags({
-  label,
-  values,
-  onChange,
-}: {
-  label: string;
-  values: string[];
-  onChange: (v: string[]) => void;
-}) {
+function AliasTags({ label, values, onChange }: { label: string; values: string[]; onChange: (v: string[]) => void }) {
   const [text, setText] = useState("");
   const add = () => {
     const v = text.trim();
@@ -161,7 +153,13 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
             <button type="button" className="tc-btn" onClick={onClose}>
               Cancel
             </button>
-            <button type="button" className="tc-btn tc-btn-primary" onClick={save} disabled={saving} data-testid="postback-save">
+            <button
+              type="button"
+              className="tc-btn tc-btn-primary"
+              onClick={save}
+              disabled={saving}
+              data-testid="postback-save"
+            >
               {saving ? "Saving…" : "Save"}
             </button>
           </div>

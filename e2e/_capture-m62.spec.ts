@@ -26,19 +26,119 @@ const SUMMARY = {
 };
 
 const HOURS = [
-  { bucket: "2026-11-03 00:00:00", clicks: 6, uniques: 5, conversions: 0, cost: 0, revenue: 0, profit: 0, cr: 0, roi: 0 },
-  { bucket: "2026-11-03 01:00:00", clicks: 12, uniques: 9, conversions: 1, cost: 0.1, revenue: 2, profit: 1.9, cr: 0.083, roi: 19 },
-  { bucket: "2026-11-03 02:00:00", clicks: 20, uniques: 16, conversions: 2, cost: 0.2, revenue: 4.5, profit: 4.3, cr: 0.1, roi: 21.5 },
-  { bucket: "2026-11-03 03:00:00", clicks: 34, uniques: 25, conversions: 0, cost: 0.05, revenue: 0, profit: -0.05, cr: 0, roi: -1 },
-  { bucket: "2026-11-03 04:00:00", clicks: 48, uniques: 33, conversions: 2, cost: 0.073, revenue: 6, profit: 5.927, cr: 0.041, roi: 81.2 },
+  {
+    bucket: "2026-11-03 00:00:00",
+    clicks: 6,
+    uniques: 5,
+    conversions: 0,
+    cost: 0,
+    revenue: 0,
+    profit: 0,
+    cr: 0,
+    roi: 0,
+  },
+  {
+    bucket: "2026-11-03 01:00:00",
+    clicks: 12,
+    uniques: 9,
+    conversions: 1,
+    cost: 0.1,
+    revenue: 2,
+    profit: 1.9,
+    cr: 0.083,
+    roi: 19,
+  },
+  {
+    bucket: "2026-11-03 02:00:00",
+    clicks: 20,
+    uniques: 16,
+    conversions: 2,
+    cost: 0.2,
+    revenue: 4.5,
+    profit: 4.3,
+    cr: 0.1,
+    roi: 21.5,
+  },
+  {
+    bucket: "2026-11-03 03:00:00",
+    clicks: 34,
+    uniques: 25,
+    conversions: 0,
+    cost: 0.05,
+    revenue: 0,
+    profit: -0.05,
+    cr: 0,
+    roi: -1,
+  },
+  {
+    bucket: "2026-11-03 04:00:00",
+    clicks: 48,
+    uniques: 33,
+    conversions: 2,
+    cost: 0.073,
+    revenue: 6,
+    profit: 5.927,
+    cr: 0.041,
+    roi: 81.2,
+  },
 ];
 
 const DAYS = [
-  { bucket: "2026-10-30 00:00:00", clicks: 110, uniques: 80, conversions: 4, cost: 0.3, revenue: 10, profit: 9.7, cr: 0.036, roi: 32.3 },
-  { bucket: "2026-10-31 00:00:00", clicks: 90, uniques: 60, conversions: 2, cost: 0.2, revenue: 4, profit: 3.8, cr: 0.022, roi: 19 },
-  { bucket: "2026-11-01 00:00:00", clicks: 140, uniques: 95, conversions: 6, cost: 0.4, revenue: 15, profit: 14.6, cr: 0.043, roi: 36.5 },
-  { bucket: "2026-11-02 00:00:00", clicks: 120, uniques: 88, conversions: 3, cost: 0.34, revenue: 7.5, profit: 7.16, cr: 0.025, roi: 21.1 },
-  { bucket: "2026-11-03 00:00:00", clicks: 160, uniques: 110, conversions: 5, cost: 0.42, revenue: 12.5, profit: 12.08, cr: 0.031, roi: 28.8 },
+  {
+    bucket: "2026-10-30 00:00:00",
+    clicks: 110,
+    uniques: 80,
+    conversions: 4,
+    cost: 0.3,
+    revenue: 10,
+    profit: 9.7,
+    cr: 0.036,
+    roi: 32.3,
+  },
+  {
+    bucket: "2026-10-31 00:00:00",
+    clicks: 90,
+    uniques: 60,
+    conversions: 2,
+    cost: 0.2,
+    revenue: 4,
+    profit: 3.8,
+    cr: 0.022,
+    roi: 19,
+  },
+  {
+    bucket: "2026-11-01 00:00:00",
+    clicks: 140,
+    uniques: 95,
+    conversions: 6,
+    cost: 0.4,
+    revenue: 15,
+    profit: 14.6,
+    cr: 0.043,
+    roi: 36.5,
+  },
+  {
+    bucket: "2026-11-02 00:00:00",
+    clicks: 120,
+    uniques: 88,
+    conversions: 3,
+    cost: 0.34,
+    revenue: 7.5,
+    profit: 7.16,
+    cr: 0.025,
+    roi: 21.1,
+  },
+  {
+    bucket: "2026-11-03 00:00:00",
+    clicks: 160,
+    uniques: 110,
+    conversions: 5,
+    cost: 0.42,
+    revenue: 12.5,
+    profit: 12.08,
+    cr: 0.031,
+    roi: 28.8,
+  },
 ];
 
 const DIMS: Record<string, Array<Record<string, unknown>>> = {
@@ -134,17 +234,17 @@ async function mockAll(page: Page) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
-    })
+    }),
   );
   await page.route("**/api/health", (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }),
-    })
+    }),
   );
   await page.route("**/api/stats/summary**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) })
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) }),
   );
   await page.route("**/api/report/group**", (r) =>
     r.fulfill({
@@ -184,7 +284,7 @@ async function mockAll(page: Page) {
           },
         ],
       }),
-    })
+    }),
   );
   await page.route("**/api/report/over**", (r) => {
     const url = new URL(r.request().url());
@@ -215,7 +315,7 @@ async function mockAll(page: Page) {
         next_before: null,
         next_before_id: null,
       }),
-    })
+    }),
   );
   await page.route("**/api/admin/conversions**", (r) =>
     r.fulfill({
@@ -229,7 +329,7 @@ async function mockAll(page: Page) {
         next_before: null,
         next_before_id: null,
       }),
-    })
+    }),
   );
 }
 

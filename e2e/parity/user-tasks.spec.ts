@@ -25,7 +25,7 @@ async function statefulEntity(
   page: Page,
   name: string,
   initial: Row[],
-  extra: (body: Record<string, unknown>) => Record<string, unknown> = () => ({})
+  extra: (body: Record<string, unknown>) => Record<string, unknown> = () => ({}),
 ): Promise<Row[]> {
   const store = [...initial];
   let seq = initial.length;
@@ -81,7 +81,7 @@ test.describe("M6.5 PA-10 用户任务", () => {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true, token: "task-token", token_type: "Bearer", expires_in: 43200 }),
-      })
+      }),
     );
     await stabilize(page);
     await test.step("打开登录页", async () => {
@@ -105,7 +105,11 @@ test.describe("M6.5 PA-10 用户任务", () => {
   test("任务 02 · 新建 Offer 并出现在列表", async ({ page }) => {
     const errors = watchConsole(page);
     await mockParityApi(page);
-    await statefulEntity(page, "offers", [], (b) => ({ url: b.url ?? "", currency: b.currency ?? "USD", status: "active" }));
+    await statefulEntity(page, "offers", [], (b) => ({
+      url: b.url ?? "",
+      currency: b.currency ?? "USD",
+      status: "active",
+    }));
     await stabilize(page);
     await test.step("进入 Offers 并新建", async () => {
       await page.goto("/offers");
@@ -148,7 +152,9 @@ test.describe("M6.5 PA-10 用户任务", () => {
   test("任务 04 · 删除 Offer 后从列表消失", async ({ page }) => {
     const errors = watchConsole(page);
     await mockParityApi(page);
-    await statefulEntity(page, "offers", [row("offer-task-2", { name: "Doomed Offer", url: "https://example.com/doomed" })]);
+    await statefulEntity(page, "offers", [
+      row("offer-task-2", { name: "Doomed Offer", url: "https://example.com/doomed" }),
+    ]);
     page.on("dialog", (d) => void d.accept());
     await stabilize(page);
     await test.step("打开 Offer 详情", async () => {
@@ -291,7 +297,11 @@ test.describe("M6.5 PA-10 用户任务", () => {
         const id = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");
         offers = offers.filter((x) => x.id !== id);
         counts.offers = offers.length;
-        return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, row: row(id) }) });
+        return r.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, row: row(id) }),
+        });
       }
       return r.fulfill({
         status: 200,

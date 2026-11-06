@@ -35,7 +35,7 @@ export function conversionDimensionQuery(
   dim: Dim,
   sinceISO: string,
   untilISO?: string,
-  campaignId?: string
+  campaignId?: string,
 ): MetricQuery | null {
   const col = CONVERSION_DIM_COL[dim];
   if (!col) return null;
@@ -98,11 +98,14 @@ export async function queryConversionDimension(
   dim: Dim,
   sinceISO: string,
   untilISO?: string,
-  campaignId?: string
+  campaignId?: string,
 ): Promise<ConversionMetricRow[]> {
   const q = conversionDimensionQuery(dim, sinceISO, untilISO, campaignId);
   if (!q) return [];
-  const res = await db.prepare(q.sql).bind(...q.params).all<Record<string, unknown>>();
+  const res = await db
+    .prepare(q.sql)
+    .bind(...q.params)
+    .all<Record<string, unknown>>();
   return (res?.results ?? []).map((r) => ({
     value: r.dim_value == null ? "" : String(r.dim_value),
     conversions: Number(r.conversions) || 0,
@@ -115,10 +118,13 @@ export async function queryConversionBuckets(
   db: D1Database,
   bucket: Bucket,
   sinceISO: string,
-  untilISO?: string
+  untilISO?: string,
 ): Promise<ConversionBucketRow[]> {
   const q = conversionBucketQuery(bucket, sinceISO, untilISO);
-  const res = await db.prepare(q.sql).bind(...q.params).all<Record<string, unknown>>();
+  const res = await db
+    .prepare(q.sql)
+    .bind(...q.params)
+    .all<Record<string, unknown>>();
   return (res?.results ?? []).map((r) => ({
     bucket: r.bucket == null ? "" : String(r.bucket),
     conversions: Number(r.conversions) || 0,
@@ -147,11 +153,7 @@ export function withDerivedMetrics(row: ReportRow): ReportRow {
   };
 }
 
-export function mergeDimensionMetrics(
-  rows: ReportRow[],
-  metrics: ConversionMetricRow[],
-  dim: Dim
-): ReportRow[] {
+export function mergeDimensionMetrics(rows: ReportRow[], metrics: ConversionMetricRow[], dim: Dim): ReportRow[] {
   const byValue = new Map(metrics.map((m) => [m.value, m]));
   return rows.map((row) => {
     const value = row[dim] == null ? "" : String(row[dim]);
@@ -179,11 +181,7 @@ export function mergeBucketMetrics(rows: ReportRow[], metrics: ConversionBucketR
 }
 
 /** 多维度分组的 D1 转化查询；任一维度/过滤条件不在 D1 归因列内 → null（不伪造）。 */
-export function groupedConversionQuery(
-  dims: Dim[],
-  sinceISO: string,
-  filters?: ReportFilters
-): MetricQuery | null {
+export function groupedConversionQuery(dims: Dim[], sinceISO: string, filters?: ReportFilters): MetricQuery | null {
   const cols = dims.map((d) => CONVERSION_DIM_COL[d]);
   if (cols.some((c) => !c)) return null;
   if (filters) {
@@ -229,11 +227,14 @@ export async function queryGroupedConversions(
   db: D1Database,
   dims: Dim[],
   sinceISO: string,
-  filters?: ReportFilters
+  filters?: ReportFilters,
 ): Promise<GroupedConversionRow[] | null> {
   const q = groupedConversionQuery(dims, sinceISO, filters);
   if (!q) return null;
-  const res = await db.prepare(q.sql).bind(...q.params).all<Record<string, unknown>>();
+  const res = await db
+    .prepare(q.sql)
+    .bind(...q.params)
+    .all<Record<string, unknown>>();
   return (res?.results ?? []).map((r) => ({
     values: dims.map((_, i) => (r[`d${i}`] == null ? "" : String(r[`d${i}`]))),
     conversions: Number(r.conversions) || 0,

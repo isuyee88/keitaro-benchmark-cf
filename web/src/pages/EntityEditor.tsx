@@ -36,16 +36,7 @@ import {
 /** 每个 tab 承载的字段。 */
 const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
   campaigns: {
-    General: [
-      "state",
-      "domain_id",
-      "alias",
-      "group_name",
-      "default_source_id",
-      "flow_rotation",
-      "cost_model",
-      "cost",
-    ],
+    General: ["state", "domain_id", "alias", "group_name", "default_source_id", "flow_rotation", "cost_model", "cost"],
     Lists: [],
     Tracking: ["default_offer_id", "send_se_referrer", "use_title_as_keyword", "send_query_params"],
     Parameters: ["parameters"],
@@ -59,7 +50,17 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     Notes: ["notes"],
   },
   flows: {
-    Main: ["name", "is_default", "state", "weight", "position", "offer_id", "landing_id", "campaign_id", "collect_clicks"],
+    Main: [
+      "name",
+      "is_default",
+      "state",
+      "weight",
+      "position",
+      "offer_id",
+      "landing_id",
+      "campaign_id",
+      "collect_clicks",
+    ],
     Schema: ["schema_type"],
     Filters: ["filters"],
     Monitoring: ["monitoring"],
@@ -315,7 +316,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
   const [moreHosts, setMoreHosts] = useState<string[]>([]);
-  const [batchResult, setBatchResult] = useState<{ created: string[]; failed: Array<{ hostname: string; reason: string }> } | null>(null);
+  const [batchResult, setBatchResult] = useState<{
+    created: string[];
+    failed: Array<{ hostname: string; reason: string }>;
+  } | null>(null);
 
   useEffect(() => {
     if (q.data) setForm(rowToForm(config, q.data));
@@ -332,8 +336,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   }, [navigate, config.path]);
 
   const listsInvalid =
-    name === "campaigns" &&
-    campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
+    name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
 
   const body = () => {
     const out: Record<string, unknown> = {};
@@ -416,7 +419,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   });
   const campaignFlows = useMemo(
     () => (flowsQ.data ?? []).filter((f) => String(f.campaign_id ?? "") === String(id)),
-    [flowsQ.data, id]
+    [flowsQ.data, id],
   );
 
   // #22：Group 字段的下拉选项来自 Groups 对象；历史值不在列表时仍保留为可选项。
@@ -514,7 +517,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       const current = String(form[f.key] ?? "");
       const lib = templatesQ.data?.settings?.templates;
       const isSource = name === "sources";
-      const opts = isSource ? sourceTemplateOptions(lib?.sources, current) : networkTemplateOptions(lib?.networks, current);
+      const opts = isSource
+        ? sourceTemplateOptions(lib?.sources, current)
+        : networkTemplateOptions(lib?.networks, current);
       // 选模板即套用其参数行：模板库的价值在于“选一次就带出参数”，否则只是个标签。
       // 但已有参数行不覆盖 —— 管理员可能已按账号改过，静默清空是数据损失。
       const applyRows = (id: string) => {
@@ -723,7 +728,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       type="button"
                       aria-pressed={tab === t}
                       className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
-                        tab === t ? "border-[var(--tc-text)] text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
+                        tab === t
+                          ? "border-[var(--tc-text)] text-[var(--tc-text)]"
+                          : "border-transparent text-[var(--tc-muted)]"
                       }`}
                       onClick={() => setTab(t)}
                     >
@@ -754,7 +761,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   )}
                 </div>
                 {tab === "Tracking" && !isNew && (
-                  <section data-testid="tracking-link-panel" className="space-y-2 border-t border-[var(--tc-border)] pt-4">
+                  <section
+                    data-testid="tracking-link-panel"
+                    className="space-y-2 border-t border-[var(--tc-border)] pt-4"
+                  >
                     <h2 className="text-sm font-medium">Tracking link</h2>
                     {/* #71：method 切换——JS-generated link（跟踪链接）/ Code for landing pages（落地页代码）。
                         链接签发期语义，不持久化；切换只改本面板的展示形态。 */}
@@ -836,7 +846,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   </section>
                 )}
                 <div className="mt-5 flex items-center gap-2">
-                  <button type="submit" className="tc-btn tc-btn-primary" data-testid="entity-form-submit" disabled={save.isPending || listsInvalid}>
+                  <button
+                    type="submit"
+                    className="tc-btn tc-btn-primary"
+                    data-testid="entity-form-submit"
+                    disabled={save.isPending || listsInvalid}
+                  >
                     {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
                   </button>
                   <button type="button" className="tc-btn" onClick={close}>
@@ -877,7 +892,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 <select aria-label="Flows 时间范围" className="tc-select w-[170px]" defaultValue="24h">
                   <option value="24h">Today</option>
                 </select>
-                <button type="button" aria-label="刷新 Flows" className="tc-btn tc-icon-btn" onClick={() => flowsQ.refetch()}>
+                <button
+                  type="button"
+                  aria-label="刷新 Flows"
+                  className="tc-btn tc-icon-btn"
+                  onClick={() => flowsQ.refetch()}
+                >
                   <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
                 </button>
               </div>
@@ -913,10 +933,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
 
         {flowOpen && (
           <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[80px]">
-            <div role="dialog" aria-modal="true" aria-label="Create Flow" className="w-[800px] max-w-[calc(100vw-32px)] rounded-md bg-[var(--tc-surface)] shadow-xl">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Create Flow"
+              className="w-[800px] max-w-[calc(100vw-32px)] rounded-md bg-[var(--tc-surface)] shadow-xl"
+            >
               <header className="flex items-center justify-between px-6 pb-2 pt-5">
                 <h2 className="text-[18px] font-medium">Create Flow</h2>
-                <button type="button" aria-label="关闭" className="tc-btn tc-icon-btn" onClick={() => setFlowOpen(false)}>
+                <button
+                  type="button"
+                  aria-label="关闭"
+                  className="tc-btn tc-icon-btn"
+                  onClick={() => setFlowOpen(false)}
+                >
                   <Icon name="close" width={18} height={18} />
                 </button>
               </header>
@@ -1070,11 +1100,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           <header className="flex items-center justify-between px-6 pb-2 pt-5">
             <h2 className="text-[18px] font-medium">{isNew ? ui.createTitle : `${ui.editTitle} #${id}`}</h2>
             <div className="flex items-center gap-4">
-              <a className="tc-link inline-flex items-center gap-1 text-sm" href="#" onClick={(e) => e.preventDefault()}>
+              <a
+                className="tc-link inline-flex items-center gap-1 text-sm"
+                href="#"
+                onClick={(e) => e.preventDefault()}
+              >
                 <Icon name="external" width={14} height={14} />
                 Documentation
               </a>
-              <button type="button" aria-label="关闭" className="p-1 text-[var(--tc-muted)] hover:text-[var(--tc-text)]" onClick={close}>
+              <button
+                type="button"
+                aria-label="关闭"
+                className="p-1 text-[var(--tc-muted)] hover:text-[var(--tc-text)]"
+                onClick={close}
+              >
                 <Icon name="close" width={18} height={18} />
               </button>
             </div>
@@ -1088,7 +1127,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   type="button"
                   aria-pressed={tab === t}
                   className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
-                    tab === t ? "border-[var(--tc-text)] text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
+                    tab === t
+                      ? "border-[var(--tc-text)] text-[var(--tc-text)]"
+                      : "border-transparent text-[var(--tc-muted)]"
                   }`}
                   onClick={() => setTab(t)}
                 >
@@ -1115,7 +1156,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     {(err as Error).message}
                   </p>
                 )}
-                {batchResult && (name === "domains") && (
+                {batchResult && name === "domains" && (
                   <div className="mb-4 space-y-1" data-testid="domain-batch-result" role="status">
                     {batchResult.created.length > 0 && (
                       <p className="text-sm text-[var(--tc-pos)]">Created: {batchResult.created.join(", ")}</p>
@@ -1137,9 +1178,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                           className="tc-input w-full"
                           placeholder="domain.com"
                           value={h}
-                          onChange={(e) =>
-                            setMoreHosts((s) => s.map((x, idx) => (idx === i ? e.target.value : x)))
-                          }
+                          onChange={(e) => setMoreHosts((s) => s.map((x, idx) => (idx === i ? e.target.value : x)))}
                         />
                         <button
                           type="button"
@@ -1161,9 +1200,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     </button>
                   </div>
                 )}
-                {name === "landings" && !isNew && (
-                  <LandingZipPanel id={id!} html={String(form.html ?? "")} />
-                )}
+                {name === "landings" && !isNew && <LandingZipPanel id={id!} html={String(form.html ?? "")} />}
                 {name === "domains" && (
                   <p className="mt-4 text-xs text-[var(--tc-muted)]">
                     DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.

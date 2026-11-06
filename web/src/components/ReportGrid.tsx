@@ -127,7 +127,10 @@ export default function ReportGrid<T>({
           {totalsRow && rows.length > 0 && (
             <tr data-testid="report-totals">
               {totalsRow.cells.map((cell, i) => (
-                <td key={columns[i]?.key ?? i} className={columns[i]?.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}>
+                <td
+                  key={columns[i]?.key ?? i}
+                  className={columns[i]?.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}
+                >
                   {cell}
                 </td>
               ))}

@@ -148,7 +148,7 @@ export async function writeAsset(
   kv: KVNamespace,
   kind: BrandingKind,
   mime: string,
-  bytes: Uint8Array
+  bytes: Uint8Array,
 ): Promise<BrandingAsset> {
   const asset: BrandingAsset = {
     kind,

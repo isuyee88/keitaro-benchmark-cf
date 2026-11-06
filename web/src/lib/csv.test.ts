@@ -11,7 +11,7 @@ describe("parseCsv", () => {
     ]);
   });
 
-  it("引号内逗号/换行与 \"\" 转义", () => {
+  it('引号内逗号/换行与 "" 转义', () => {
     expect(parseCsv('id,note\n1,"a,b"\n2,"line1\nline2"\n3,"say ""hi"""')).toEqual([
       ["id", "note"],
       ["1", "a,b"],

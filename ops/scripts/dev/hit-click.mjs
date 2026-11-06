@@ -14,12 +14,18 @@ function b64url(bytes) {
   return Buffer.from(bin, "binary").toString("base64url");
 }
 async function hmacTrunc(secret, payload) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(payload));
   return new Uint8Array(sig.slice(0, 16));
 }
 async function signToken(payload) {
-  const canonical = JSON.stringify(Object.keys(payload).sort().reduce((o, k) => ((o[k] = payload[k]), o), {}));
+  const canonical = JSON.stringify(
+    Object.keys(payload)
+      .sort()
+      .reduce((o, k) => ((o[k] = payload[k]), o), {}),
+  );
   const sig = await hmacTrunc(SECRET, canonical);
   return `${b64url(sig)}.${b64url(Buffer.from(canonical))}`;
 }
@@ -55,11 +61,14 @@ async function main() {
         if (times.length >= N) break;
         const t0 = performance.now();
         try {
-          await fetch(`${BASE}/c/${token}`, { redirect: "manual", headers: { "user-agent": "hit-click-bench", "cf-connecting-ip": "9.9.9.9" } });
+          await fetch(`${BASE}/c/${token}`, {
+            redirect: "manual",
+            headers: { "user-agent": "hit-click-bench", "cf-connecting-ip": "9.9.9.9" },
+          });
           times.push(performance.now() - t0);
         } catch {}
       }
-    })()
+    })(),
   );
   await Promise.all(workers);
 

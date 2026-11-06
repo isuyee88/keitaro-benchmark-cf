@@ -58,7 +58,10 @@ export function mapAeTotals(rows: ReportRow[], dim: Dim): RangeTotals[] {
 
 export async function queryD1Totals(db: D1Database, dim: Dim, fromISO: string, toISO: string): Promise<RangeTotals[]> {
   const q = d1DimensionQuery(dim, fromISO, toISO);
-  const res = await db.prepare(q.sql).bind(...q.params).all();
+  const res = await db
+    .prepare(q.sql)
+    .bind(...q.params)
+    .all();
   return mapTotals(res?.results ?? []);
 }
 
@@ -98,7 +101,7 @@ export async function dimensionRange(
   dim: Dim,
   fromISO: string,
   toISO: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
 ): Promise<{ rows: RangeTotals[]; source: RangeSource; coverage: Coverage }> {
   const from = Date.parse(fromISO);
   const to = Date.parse(toISO);

@@ -79,8 +79,8 @@ describe("parseListRules fail-open", () => {
     expect(parseListRules('{"type":"ip","value":"1.2.3.4"}')).toEqual([]);
     expect(
       parseListRules(
-        JSON.stringify([rule("ip", "1.2.3.4"), { type: "ip", value: "bad" }, { type: "ua" }, rule("country", "CN")])
-      )
+        JSON.stringify([rule("ip", "1.2.3.4"), { type: "ip", value: "bad" }, { type: "ua" }, rule("country", "CN")]),
+      ),
     ).toEqual([rule("ip", "1.2.3.4"), rule("country", "CN")]);
   });
 

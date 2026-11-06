@@ -5,11 +5,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import {
-  conversionLogQuery,
-  mapConversionRows,
-  type ConversionStatusFilter,
-} from "../lib/conversion-log";
+import { conversionLogQuery, mapConversionRows, type ConversionStatusFilter } from "../lib/conversion-log";
 import { importConversions } from "../lib/import-conversions";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 
@@ -96,7 +92,14 @@ conversions.get("/", async (c) => {
   let status: ConversionStatusFilter | undefined;
   if (rawStatus) {
     if (!isConversionStatus(rawStatus)) {
-      return c.json({ ok: false, status: 400, error: "bad ?status=, approved|rejected|sale|lead|registration|deposit|trash|custom" }, 400);
+      return c.json(
+        {
+          ok: false,
+          status: 400,
+          error: "bad ?status=, approved|rejected|sale|lead|registration|deposit|trash|custom",
+        },
+        400,
+      );
     }
     status = rawStatus;
   }
@@ -124,8 +127,8 @@ conversions.get("/", async (c) => {
       since,
       limit,
       rows,
-      next_before: hasMore ? tail?.createdAt ?? null : null,
-      next_before_id: hasMore ? tail?.id ?? null : null,
+      next_before: hasMore ? (tail?.createdAt ?? null) : null,
+      next_before_id: hasMore ? (tail?.id ?? null) : null,
     });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "query failed" }, 502);

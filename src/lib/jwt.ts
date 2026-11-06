@@ -37,7 +37,11 @@ export interface AdminClaims {
 
 export const JWT_TTL_SECONDS = 12 * 3600;
 
-export async function signJwt(sub: string, secret: string, nowMs = Date.now()): Promise<{ token: string; expiresIn: number }> {
+export async function signJwt(
+  sub: string,
+  secret: string,
+  nowMs = Date.now(),
+): Promise<{ token: string; expiresIn: number }> {
   const iat = Math.floor(nowMs / 1000);
   const exp = iat + JWT_TTL_SECONDS;
   const head = b64urlJson({ alg: "HS256", typ: "JWT" });

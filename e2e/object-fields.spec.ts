@@ -35,9 +35,7 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     ...Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, (v ?? []).map((r) => ({ ...r }))])),
   };
 
-  await page.route("**/api/admin/auth/me**", (r) =>
-    json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 })
-  );
+  await page.route("**/api/admin/auth/me**", (r) => json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }));
 
   await page.route(ITEM_RE, async (route) => {
     const parts = new URL(route.request().url()).pathname.split("/");
@@ -132,7 +130,9 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
 
 test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回", async ({ page }) => {
   const store = await mockEntities(page, {
-    offers: [{ id: "o1", name: "Offer 1", url: "https://offer.example/o", currency: "USD", payout: 5, status: "active" }],
+    offers: [
+      { id: "o1", name: "Offer 1", url: "https://offer.example/o", currency: "USD", payout: 5, status: "active" },
+    ],
     sources: [{ id: "s1", name: "Source 1", type: "manual" }],
     networks: [{ id: "n1", name: "Network 1", status: "active" }],
     groups: [{ id: "g1", name: "Group O" }],
@@ -174,7 +174,11 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
   await page.getByLabel("Parameter value 4").fill("ref-1");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/sources$/);
-  expect(store.sources[0]).toMatchObject({ template: "rollerads", traffic_loss: 12.5, s2s_postback: "https://track.example/s2s" });
+  expect(store.sources[0]).toMatchObject({
+    template: "rollerads",
+    traffic_loss: 12.5,
+    s2s_postback: "https://track.example/s2s",
+  });
   expect(JSON.parse(String(store.sources[0].api_config))).toHaveLength(4);
 
   // #68：Source 参数行 reload 读回——再开编辑器，4 行 key-value 还原（含模板带出的 3 行 + 手加 1 行）。
@@ -211,7 +215,9 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
 
 test("#17 Flow Schema/Monitoring/Notes 保存后读回", async ({ page }) => {
   const store = await mockEntities(page, {
-    flows: [{ id: "f1", name: "Flow 1", campaign_id: "c1", is_default: 0, state: "active", collect_clicks: 1, monitoring: 0 }],
+    flows: [
+      { id: "f1", name: "Flow 1", campaign_id: "c1", is_default: 0, state: "active", collect_clicks: 1, monitoring: 0 },
+    ],
   });
   await page.goto("/flows/f1");
 
@@ -269,7 +275,9 @@ test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page
   await page.getByLabel("Landing ZIP").setInputFiles({
     name: "lp.zip",
     mimeType: "application/zip",
-    buffer: (globalThis as unknown as { Buffer: { from(a: number[]): unknown } }).Buffer.from([0x50, 0x4b, 0x03, 0x04]) as never,
+    buffer: (globalThis as unknown as { Buffer: { from(a: number[]): unknown } }).Buffer.from([
+      0x50, 0x4b, 0x03, 0x04,
+    ]) as never,
   });
   await expect(page.getByTestId("landing-zip-meta")).toContainText("lp.zip");
 

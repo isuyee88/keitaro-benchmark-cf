@@ -37,10 +37,7 @@ function str(v: unknown, max: number): string | null {
 }
 
 /** 单行校验；返回 record 或首条错误（每行只报一个字段，减少噪音）。 */
-export function validateImportRow(
-  raw: unknown,
-  row: number
-): { rec: ConversionRecord } | { error: ImportError } {
+export function validateImportRow(raw: unknown, row: number): { rec: ConversionRecord } | { error: ImportError } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { error: { row, conversionId: "", message: "row must be an object" } };
   }
@@ -75,9 +72,12 @@ export function validateImportRow(
   const revenue = parseMoney(r.revenue);
   const payout = parseMoney(r.payout);
   const cost = parseMoney(r.cost);
-  if (revenue === null) return { error: { row, conversionId, field: "revenue", message: "revenue must be a non-negative number" } };
-  if (payout === null) return { error: { row, conversionId, field: "payout", message: "payout must be a non-negative number" } };
-  if (cost === null) return { error: { row, conversionId, field: "cost", message: "cost must be a non-negative number" } };
+  if (revenue === null)
+    return { error: { row, conversionId, field: "revenue", message: "revenue must be a non-negative number" } };
+  if (payout === null)
+    return { error: { row, conversionId, field: "payout", message: "payout must be a non-negative number" } };
+  if (cost === null)
+    return { error: { row, conversionId, field: "cost", message: "cost must be a non-negative number" } };
   const currency = normalizeCurrency(r.currency);
   if (currency === null) {
     return { error: { row, conversionId, field: "currency", message: "currency must be ISO-4217 (3 letters)" } };
@@ -123,11 +123,7 @@ async function existingIds(db: D1Database, ids: string[]): Promise<Set<string>> 
   return found;
 }
 
-export async function importConversions(
-  db: D1Database,
-  rows: unknown[],
-  dryRun: boolean
-): Promise<ImportResult> {
+export async function importConversions(db: D1Database, rows: unknown[], dryRun: boolean): Promise<ImportResult> {
   const errors: ImportError[] = [];
   const valid: Array<{ rec: ConversionRecord; row: number }> = [];
   const seen = new Set<string>();
@@ -161,7 +157,7 @@ export async function importConversions(
   if (dryRun) {
     const existing = await existingIds(
       db,
-      valid.map((v) => v.rec.conversionId)
+      valid.map((v) => v.rec.conversionId),
     );
     return {
       dryRun: true,

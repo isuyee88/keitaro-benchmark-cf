@@ -6,10 +6,7 @@ export function landingConfigKey(landingId: string): string {
   return `landing:${landingId}`;
 }
 
-export async function syncLandingConfig(
-  kv: KVNamespace | undefined,
-  row: Record<string, unknown>
-): Promise<void> {
+export async function syncLandingConfig(kv: KVNamespace | undefined, row: Record<string, unknown>): Promise<void> {
   if (!kv || typeof row.id !== "string") return;
   const key = landingConfigKey(row.id);
   const html = typeof row.html === "string" ? row.html : "";

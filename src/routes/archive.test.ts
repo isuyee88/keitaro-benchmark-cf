@@ -46,7 +46,7 @@ async function call(method: string, path: string, body?: unknown, auth = true) {
       headers: { ...(auth ? AUTH.headers : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
-    env()
+    env(),
   );
 }
 
@@ -144,9 +144,9 @@ describe("归档生命周期", () => {
 
     // 超过 30 天的归档行在下次打开时清理。
     DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", row.id);
-    DB.raw.prepare("UPDATE app_settings SET value = ? WHERE key = 'system'").run(
-      JSON.stringify({ archiveRetentionDays: 30 })
-    );
+    DB.raw
+      .prepare("UPDATE app_settings SET value = ? WHERE key = 'system'")
+      .run(JSON.stringify({ archiveRetentionDays: 30 }));
     const res = await call("GET", "/api/admin/archive?entity=offers");
     const body = (await res.json()) as any;
     expect(body.retentionDays).toBe(30);
@@ -219,11 +219,11 @@ describe("归档生命周期", () => {
       },
     };
 
-    const res = await app.request(
-      "/api/admin/archive",
-      { method: "DELETE", headers: AUTH.headers },
-      { DB: racyDb, ADMIN_JWT_SECRET: SECRET, DOMAIN_CONFIG_CACHE: KV } as any
-    );
+    const res = await app.request("/api/admin/archive", { method: "DELETE", headers: AUTH.headers }, {
+      DB: racyDb,
+      ADMIN_JWT_SECRET: SECRET,
+      DOMAIN_CONFIG_CACHE: KV,
+    } as any);
     expect(res.status).toBe(200);
     expect(((await res.json()) as any).purged.offers).toBe(0);
     // 行已被 restore，条件删除 changes=0，缓存键不能被误删。

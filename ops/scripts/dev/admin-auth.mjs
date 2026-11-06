@@ -44,12 +44,21 @@ async function main() {
   const forged = await get("/api/admin/clicks?limit=1", "not-a-jwt");
 
   const pass =
-    ok.status === 200 && typeof ok.body?.token === "string" &&
-    bad.status === 401 && anon.status === 401 && forged.status === 401 && authed.status === 200;
+    ok.status === 200 &&
+    typeof ok.body?.token === "string" &&
+    bad.status === 401 &&
+    anon.status === 401 &&
+    forged.status === 401 &&
+    authed.status === 200;
 
-  console.log(`[admin-auth] login ok=${ok.status} bad=${bad.status} anon=${anon.status} forged=${forged.status} authed=${authed.status}`);
+  console.log(
+    `[admin-auth] login ok=${ok.status} bad=${bad.status} anon=${anon.status} forged=${forged.status} authed=${authed.status}`,
+  );
   console.log(`[admin-auth] ${pass ? "PASS" : "FAIL"}`);
   process.exitCode = pass ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[admin-auth] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[admin-auth] fatal", e.message);
+  process.exit(2);
+});

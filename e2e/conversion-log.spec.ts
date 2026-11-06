@@ -32,7 +32,7 @@ function row(
   status: "approved" | "rejected",
   revenue: number,
   payout: number,
-  attributed: boolean
+  attributed: boolean,
 ): FixtureRow {
   return {
     id,
@@ -80,8 +80,8 @@ const PAGED_ROWS: FixtureRow[] = Array.from({ length: 120 }, (_, i) =>
     i % 2 === 0 ? "approved" : "rejected",
     i % 2 === 0 ? 10 : 0,
     i % 2 === 0 ? 2.5 : 0,
-    i % 2 === 0
-  )
+    i % 2 === 0,
+  ),
 );
 
 /** 与后端 (created_at DESC, id DESC) + 复合游标语义一致。 */
@@ -116,8 +116,8 @@ async function mockConversions(page: Page, opts: MockOpts = {}) {
         since: url.searchParams.get("since_iso") ?? "",
         limit: pageSize,
         rows: slice,
-        next_before: hasMore ? tail?.createdAt ?? null : null,
-        next_before_id: hasMore ? tail?.id ?? null : null,
+        next_before: hasMore ? (tail?.createdAt ?? null) : null,
+        next_before_id: hasMore ? (tail?.id ?? null) : null,
       }),
     });
   });
@@ -133,7 +133,7 @@ function collectErrors(page: Page): string[] {
 
 const headerLabels = async (page: Page) =>
   (await page.getByTestId("conversion-table").locator("thead th").allInnerTexts()).map((h) =>
-    h.replace("⠿", "").trim()
+    h.replace("⠿", "").trim(),
   );
 
 test("renders the 9 default reference columns", async ({ page }) => {
@@ -240,10 +240,7 @@ test("CSV header matches visible columns and row count", async ({ page }) => {
   await expect(page.getByTestId("conversion-table").locator("thead th").first()).toBeVisible();
   const headers = await headerLabels(page);
 
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.getByTestId("export").click(),
-  ]);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
   expect(download.suggestedFilename()).toBe("conversions-log-24h.csv"); // #41：默认 range 与 Clicks log 对齐为 24h
 
   await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);

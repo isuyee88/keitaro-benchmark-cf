@@ -1,14 +1,25 @@
 // dimensions.test.ts —— 边缘维度提取纯函数（M5）。
 import { describe, it, expect } from "vitest";
 
-import { extractDimensions, isLikelyBot, parseBrowser, parseCountry, parseDevice, parseOs, parseSourceId, parseSubId } from "./dimensions";
+import {
+  extractDimensions,
+  isLikelyBot,
+  parseBrowser,
+  parseCountry,
+  parseDevice,
+  parseOs,
+  parseSourceId,
+  parseSubId,
+} from "./dimensions";
 
 describe("dimensions", () => {
   it("bot 判定与设备类型", () => {
     expect(isLikelyBot("Googlebot/2.1")).toBe(true);
     expect(parseDevice("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)")).toBe("mobile");
     expect(parseDevice("Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)")).toBe("tablet");
-    expect(parseDevice("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Mobile Safari/537.36")).toBe("mobile");
+    expect(parseDevice("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Mobile Safari/537.36")).toBe(
+      "mobile",
+    );
     expect(parseDevice("Mozilla/5.0 (Linux; Android 13; SM-X700)")).toBe("tablet");
     expect(parseDevice("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("desktop");
     expect(parseDevice("")).toBe("other");
@@ -52,9 +63,16 @@ describe("dimensions", () => {
       "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17 Mobile/15E148 Safari/604.1",
       "jp",
       new URL("https://p.example/c/t?sub_id=s-9&source_id=fb-1"),
-      "https://ref.example/" + "a".repeat(600)
+      "https://ref.example/" + "a".repeat(600),
     );
-    expect(d).toMatchObject({ country: "JP", device: "mobile", os: "ios", browser: "safari", subId: "s-9", sourceId: "fb-1" });
+    expect(d).toMatchObject({
+      country: "JP",
+      device: "mobile",
+      os: "ios",
+      browser: "safari",
+      subId: "s-9",
+      sourceId: "fb-1",
+    });
     expect(d.referrer).toHaveLength(512);
   });
 });

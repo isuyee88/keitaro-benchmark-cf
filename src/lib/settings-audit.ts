@@ -30,7 +30,9 @@ async function auditRetentionDays(env: Env): Promise<number> {
   try {
     const row = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'system'").first<{ value: string }>();
     const parsed = row?.value ? systemSettingsSchema.safeParse(parseJson(row.value)) : null;
-    return parsed?.success ? parsed.data.auditLogRetentionDays : (defaultSettings("system") as any).auditLogRetentionDays;
+    return parsed?.success
+      ? parsed.data.auditLogRetentionDays
+      : (defaultSettings("system") as any).auditLogRetentionDays;
   } catch {
     return (defaultSettings("system") as any).auditLogRetentionDays;
   }
@@ -45,20 +47,18 @@ export async function writeSettingsAudit(
   key: SettingsKey,
   actor: string,
   before: string | null,
-  after: Record<string, unknown>
+  after: Record<string, unknown>,
 ): Promise<void> {
   try {
     await env.DB.prepare(
-      "INSERT INTO settings_audit (settings_key, actor, before_json, after_json) VALUES (?, ?, ?, ?)"
+      "INSERT INTO settings_audit (settings_key, actor, before_json, after_json) VALUES (?, ?, ?, ?)",
     )
       .bind(key, actor, before, JSON.stringify(after))
       .run();
 
     const days = await auditRetentionDays(env);
     if (days > 0) {
-      await env.DB.prepare(
-        "DELETE FROM settings_audit WHERE changed_at < strftime('%Y-%m-%dT%H:%M:%fZ','now', ?)"
-      )
+      await env.DB.prepare("DELETE FROM settings_audit WHERE changed_at < strftime('%Y-%m-%dT%H:%M:%fZ','now', ?)")
         .bind(`-${days} days`)
         .run();
     }
@@ -74,7 +74,7 @@ export async function listSettingsAudit(env: Env, limitRaw: unknown): Promise<Se
   const res = await env.DB.prepare(
     `SELECT id, settings_key AS key, actor, before_json AS beforeJson, after_json AS afterJson,
             changed_at AS changedAt
-       FROM settings_audit ORDER BY id DESC LIMIT ?`
+       FROM settings_audit ORDER BY id DESC LIMIT ?`,
   )
     .bind(limit)
     .all<{ id: number; key: string; actor: string; beforeJson: string | null; afterJson: string; changedAt: string }>();

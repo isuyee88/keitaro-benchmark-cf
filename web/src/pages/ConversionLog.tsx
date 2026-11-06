@@ -59,10 +59,7 @@ export default function ConversionLog() {
   });
 
   const rows = query.data?.rows ?? [];
-  const visibleColumns = useMemo(
-    () => CONVERSION_COLUMNS.filter((c) => visible.includes(c.key)),
-    [visible]
-  );
+  const visibleColumns = useMemo(() => CONVERSION_COLUMNS.filter((c) => visible.includes(c.key)), [visible]);
 
   const toggleColumn = (key: ConversionColumnKey) => {
     const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
@@ -104,12 +101,7 @@ export default function ConversionLog() {
           Filters
         </button>
         <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            aria-label="刷新"
-            className="tc-btn tc-icon-btn"
-            onClick={() => void query.refetch()}
-          >
+          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void query.refetch()}>
             <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <ColumnPicker
@@ -156,7 +148,10 @@ export default function ConversionLog() {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={visibleColumns.length} className="h-[480px] text-center align-middle text-[var(--tc-text-muted)]">
+                <td
+                  colSpan={visibleColumns.length}
+                  className="h-[480px] text-center align-middle text-[var(--tc-text-muted)]"
+                >
                   {query.isLoading || query.isFetching ? "Loading…" : "No conversions"}
                 </td>
               </tr>

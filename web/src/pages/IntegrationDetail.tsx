@@ -19,7 +19,12 @@ export default function IntegrationDetail() {
       <h1 className="page-title">How to integrate with {name}?</h1>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className="tc-btn tc-btn-primary" disabled title="OAuth/API account linking is not implemented (F7)">
+        <button
+          type="button"
+          className="tc-btn tc-btn-primary"
+          disabled
+          title="OAuth/API account linking is not implemented (F7)"
+        >
           Add account
         </button>
         <input aria-label="Search account" className="tc-input w-[240px]" placeholder="Search account" disabled />

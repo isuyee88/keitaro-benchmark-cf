@@ -67,7 +67,11 @@ adminBranding.get("/", async (c) => {
   return c.json({
     ok: true,
     assets: { logo: logo ? toMeta(logo) : null, favicon: favicon ? toMeta(favicon) : null },
-    limits: { maxBytes: BRANDING_MAX_BYTES, types: BRANDING_TYPES, urls: { logo: brandingUrl("logo"), favicon: brandingUrl("favicon") } },
+    limits: {
+      maxBytes: BRANDING_MAX_BYTES,
+      types: BRANDING_TYPES,
+      urls: { logo: brandingUrl("logo"), favicon: brandingUrl("favicon") },
+    },
   });
 });
 

@@ -17,7 +17,7 @@ beforeAll(async () => {
   db.raw
     .prepare(
       `INSERT INTO conversions (conversion_id, click_id, status, revenue, payout, created_at)
-       VALUES ('c1', 'click1', 'approved', 10, 2, '2026-11-04T00:00:00Z')`
+       VALUES ('c1', 'click1', 'approved', 10, 2, '2026-11-04T00:00:00Z')`,
     )
     .run();
 });
@@ -36,10 +36,7 @@ describe("conversions 读索引", () => {
   });
 
   it("campaign 列表有序命中复合索引，无临时 B-TREE", () => {
-    const detail = plan(
-      "SELECT * FROM conversions WHERE campaign_id = ? ORDER BY created_at DESC",
-      "camp"
-    ).join("\n");
+    const detail = plan("SELECT * FROM conversions WHERE campaign_id = ? ORDER BY created_at DESC", "camp").join("\n");
     expect(detail).toContain("idx_conversions_campaign_created");
     expect(detail).not.toContain("TEMP B-TREE");
   });
@@ -68,7 +65,9 @@ describe("schema_version", () => {
   it("迁移链最终 schema_version == 1.19.0（0021 campaign code settings）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
     expect(row.value).toBe("1.19.0");
-    expect(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='exported_reports'").get()).toBeTruthy();
+    expect(
+      db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='exported_reports'").get(),
+    ).toBeTruthy();
     for (const name of ENTITY_NAMES) {
       const cols = db.raw.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>;
       expect(cols.map((c) => c.name)).toContain("archived_at");
@@ -82,13 +81,17 @@ describe("schema_version", () => {
     expect(srcCols.map((c) => c.name)).toContain("group_name");
     expect(netCols.map((c) => c.name)).toContain("group_name");
     // #60：对象表主键 = INTEGER 自增（0020 重置重建）；引用列保持 TEXT。
-    const offerCols = db.raw.prepare("PRAGMA table_info(offers)").all() as Array<{ name: string; type: string; pk: number }>;
+    const offerCols = db.raw.prepare("PRAGMA table_info(offers)").all() as Array<{
+      name: string;
+      type: string;
+      pk: number;
+    }>;
     const idCol = offerCols.find((c) => c.name === "id");
     expect(idCol?.type).toBe("INTEGER");
     expect(idCol?.pk).toBe(1);
-    const netIdCol = (db.raw.prepare("PRAGMA table_info(networks)").all() as Array<{ name: string; type: string }>).find(
-      (c) => c.name === "default_offer_id"
-    );
+    const netIdCol = (
+      db.raw.prepare("PRAGMA table_info(networks)").all() as Array<{ name: string; type: string }>
+    ).find((c) => c.name === "default_offer_id");
     expect(netIdCol).toBeUndefined();
     const campCols = db.raw.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string; type: string }>;
     expect(campCols.find((c) => c.name === "default_offer_id")?.type).toBe("TEXT");
@@ -107,7 +110,9 @@ describe("schema_version", () => {
 
   it("campaigns 具备 default_source_id 与黑名单列", () => {
     const cols = (db.raw.prepare("PRAGMA table_info(campaigns)").all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toEqual(expect.arrayContaining(["default_source_id", "blacklist", "whitelist", "list_mode", "block_redirect"]));
+    expect(cols).toEqual(
+      expect.arrayContaining(["default_source_id", "blacklist", "whitelist", "list_mode", "block_redirect"]),
+    );
   });
 
   it("flows 具备 state/filters/weight/position 列", () => {

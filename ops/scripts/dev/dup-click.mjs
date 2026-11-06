@@ -15,7 +15,9 @@ const b64url = (bytes) => {
   return Buffer.from(bin, "binary").toString("base64url");
 };
 async function sign(payload) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", enc.encode(SECRET), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(JSON.stringify(payload)));
   return `${b64url(new Uint8Array(sig.slice(0, 16)))}.${b64url(Buffer.from(JSON.stringify(payload)))}`;
 }
@@ -46,7 +48,8 @@ async function main() {
     fetch(`${BASE}/c/${token}`, { redirect: "manual", headers }),
   ]);
 
-  const sc1 = r1.status, sc2 = r2.status;
+  const sc1 = r1.status,
+    sc2 = r2.status;
   console.log(`[dup-click] status1=${sc1} status2=${sc2}`);
   // 两击都应 302（链路通）；去重真值标记在 AE（本地不落），这里验证无错误态
   const ok = sc1 === 302 && sc2 === 302;
@@ -54,4 +57,7 @@ async function main() {
   process.exitCode = ok ? 0 : 1; // 让 undici socket 自然关闭（process.exit 会触发 libuv UV_HANDLE_CLOSING 断言）
 }
 
-main().catch((e) => { console.error(e); process.exit(2); });
+main().catch((e) => {
+  console.error(e);
+  process.exit(2);
+});

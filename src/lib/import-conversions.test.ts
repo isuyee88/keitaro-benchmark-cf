@@ -26,7 +26,7 @@ describe("validateImportRow", () => {
   it("CSV 字符串归一：空金额→0、币种大写、布尔别名", () => {
     const r = validateImportRow(
       { conversionId: " c1 ", clickId: " k1 ", revenue: "9.5", cost: "", currency: "eur", isUnique: "yes" },
-      1
+      1,
     );
     expect("rec" in r && r.rec).toMatchObject({
       conversionId: "c1",
@@ -50,9 +50,7 @@ describe("importConversions", () => {
     const db = await createTestD1();
     const first = await importConversions(db, rows, false);
     expect(first).toMatchObject({ dryRun: false, total: 3, valid: 2, inserted: 2, skipped: 0, failed: 1 });
-    expect(first.errors).toEqual([
-      expect.objectContaining({ row: 3, conversionId: "imp-c", field: "revenue" }),
-    ]);
+    expect(first.errors).toEqual([expect.objectContaining({ row: 3, conversionId: "imp-c", field: "revenue" })]);
     const stored = db.raw
       .prepare("SELECT conversion_id, status, conversion_type, currency FROM conversions ORDER BY conversion_id")
       .all() as Array<Record<string, unknown>>;
@@ -70,8 +68,11 @@ describe("importConversions", () => {
     const db = await createTestD1();
     const r = await importConversions(
       db,
-      [{ conversionId: "dup", clickId: "k1" }, { conversionId: "dup", clickId: "k2" }],
-      false
+      [
+        { conversionId: "dup", clickId: "k1" },
+        { conversionId: "dup", clickId: "k2" },
+      ],
+      false,
     );
     expect(r).toMatchObject({ inserted: 1, skipped: 1, failed: 0 });
     expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get()).toEqual({ n: 1 });
@@ -85,7 +86,7 @@ describe("importConversions", () => {
     const r = await importConversions(
       db,
       [rows[0], { conversionId: "imp-new", clickId: "k" }, { conversionId: "imp-new", clickId: "k2" }],
-      true
+      true,
     );
     expect(r).toMatchObject({ dryRun: true, total: 3, valid: 2, skipped: 1, failed: 1 });
     expect(r.errors).toEqual([expect.objectContaining({ row: 3, message: "duplicate conversionId within file" })]);

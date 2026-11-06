@@ -36,13 +36,13 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
             list_mode: String(row.list_mode ?? "blacklist"),
             block_redirect: String(row.block_redirect ?? ""),
           }
-        : null
+        : null,
     );
   }, [selectedId, campaigns.data]);
 
   const invalid = useMemo(
     () => (draft ? campaignListsInvalid(draft.blacklist, draft.whitelist, draft.block_redirect) : null),
-    [draft]
+    [draft],
   );
 
   const change = (key: ListKey, value: string) => setDraft((d) => (d ? { ...d, [key]: value } : d));
@@ -112,8 +112,8 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
               />
               {selected.blacklist && selected.blacklist !== "[]" ? (
                 <p className="text-xs text-[var(--tc-muted)]">
-                  Editing rules for <span className="font-medium text-[var(--tc-text)]">{String(selected.name)}</span>. These
-                  are the same rules shown in that campaign's Lists tab.
+                  Editing rules for <span className="font-medium text-[var(--tc-text)]">{String(selected.name)}</span>.
+                  These are the same rules shown in that campaign's Lists tab.
                 </p>
               ) : null}
             </>

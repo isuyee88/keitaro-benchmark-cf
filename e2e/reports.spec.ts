@@ -8,7 +8,16 @@ import { mockEntityApi } from "./helpers";
 const FIXTURES: Record<string, Array<Record<string, unknown>>> = {
   campaignId: [
     { campaignId: "camp-a", clicks: 120, uniques: 80, conversions: 4, cost: 0.3, revenue: 10, profit: 9.7, roi: 32.33 },
-    { campaignId: "camp-b", clicks: 40, uniques: 30, conversions: 1, cost: 0.123, revenue: 2.5, profit: 2.377, roi: 19.33 },
+    {
+      campaignId: "camp-b",
+      clicks: 40,
+      uniques: 30,
+      conversions: 1,
+      cost: 0.123,
+      revenue: 2.5,
+      profit: 2.377,
+      roi: 19.33,
+    },
   ],
   landingId: [{ landingId: "lp-a", clicks: 90, uniques: 60, conversions: 3 }],
   offerId: [
@@ -23,13 +32,55 @@ const FIXTURES: Record<string, Array<Record<string, unknown>>> = {
 };
 
 const TIME_SERIES = [
-  { bucket: "2026-11-01 00:00:00", clicks: 60, uniques: 40, conversions: 1, revenue: 2, cost: 0.1, profit: 1.9, roi: 19 },
-  { bucket: "2026-11-02 00:00:00", clicks: 100, uniques: 70, conversions: 4, revenue: 10.5, cost: 0.323, profit: 10.177, roi: 31.5 },
+  {
+    bucket: "2026-11-01 00:00:00",
+    clicks: 60,
+    uniques: 40,
+    conversions: 1,
+    revenue: 2,
+    cost: 0.1,
+    profit: 1.9,
+    roi: 19,
+  },
+  {
+    bucket: "2026-11-02 00:00:00",
+    clicks: 100,
+    uniques: 70,
+    conversions: 4,
+    revenue: 10.5,
+    cost: 0.323,
+    profit: 10.177,
+    roi: 31.5,
+  },
 ];
 
 const GROUPED = [
-  { values: ["offer-x"], clicks: 50, uniques: 20, conversions: 2, cost: 0.2, revenue: 8, payout: 2, profit: 7.8, cr: 0.04, epc: 0.16, roi: 39 },
-  { values: ["offer-y"], clicks: 10, uniques: 8, conversions: 0, cost: 0, revenue: 0, payout: 0, profit: 0, cr: 0, epc: 0, roi: 0 },
+  {
+    values: ["offer-x"],
+    clicks: 50,
+    uniques: 20,
+    conversions: 2,
+    cost: 0.2,
+    revenue: 8,
+    payout: 2,
+    profit: 7.8,
+    cr: 0.04,
+    epc: 0.16,
+    roi: 39,
+  },
+  {
+    values: ["offer-y"],
+    clicks: 10,
+    uniques: 8,
+    conversions: 0,
+    cost: 0,
+    revenue: 0,
+    payout: 0,
+    profit: 0,
+    cr: 0,
+    epc: 0,
+    roi: 0,
+  },
 ];
 
 const SUMMARY = {
@@ -51,17 +102,17 @@ async function mockReport(page: Page) {
   await mockEntityApi(page);
   // 自定义指标投影默认空列表（个别用例自行覆盖）；不打真实 Worker，保证确定性。
   await page.route("**/api/runtime/custom-metrics**", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, items: [] }) })
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, items: [] }) }),
   );
   await page.route("**/api/stats/summary**", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) })
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) }),
   );
   await page.route("**/api/admin/clicks**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
-    })
+    }),
   );
   await page.route("**/api/report/group**", (route) =>
     route.fulfill({
@@ -75,7 +126,7 @@ async function mockReport(page: Page) {
         filters: {},
         rows: GROUPED,
       }),
-    })
+    }),
   );
   await page.route("**/api/report/over**", (route) => {
     const url = new URL(route.request().url());
@@ -157,9 +208,7 @@ test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Click
     await expect(
       // 手柄 aria-label 并入 th accessible name（"Campaign 调整列宽 Campaign"）。
       // 非 exact 子串会误中 "UC (campaign)"（含 campaign），改锚定全等 regex。
-      page
-        .getByTestId(`panel-${dim}`)
-        .getByRole("columnheader", { name: new RegExp(`^${title} 调整列宽 ${title}$`) })
+      page.getByTestId(`panel-${dim}`).getByRole("columnheader", { name: new RegExp(`^${title} 调整列宽 ${title}$`) }),
     ).toBeVisible();
   }
   await expect(page.getByRole("cell", { name: "camp-a", exact: true })).toBeVisible();
@@ -213,7 +262,11 @@ test("#47 Dashboard range 入 URL：刷新保持、非法值回退", async ({ pa
 test("#30 Settings currency drives report money formatting", async ({ page }) => {
   await mockReport(page);
   await page.route("**/api/runtime/currency**", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, currency: "EUR" }) })
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, currency: "EUR" }),
+    }),
   );
 
   await page.goto("/");
@@ -221,7 +274,8 @@ test("#30 Settings currency drives report money formatting", async ({ page }) =>
   await expect(page.getByTestId("kpi-cost")).toContainText("€0.4230");
 });
 
-test("Create report: grouping select, Create and grouped table", async ({ page }) => {  const errors = collectErrors(page);
+test("Create report: grouping select, Create and grouped table", async ({ page }) => {
+  const errors = collectErrors(page);
   const requests: URL[] = [];
   await mockReport(page);
   await page.route("**/api/report/group**", (route) => {
@@ -246,11 +300,15 @@ test("Create report: grouping select, Create and grouped table", async ({ page }
   for (const label of ["Offer", "Clicks", "UC (campaign)", "Conv.", "ROI (confirmed)"]) {
     await expect(page.getByTestId("report-table").getByRole("columnheader", { name: label })).toBeVisible();
   }
-  await expect(page.getByTestId("report-table").getByRole("columnheader", { name: "Revenue (confirmed)" })).toHaveCount(0);
+  await expect(page.getByTestId("report-table").getByRole("columnheader", { name: "Revenue (confirmed)" })).toHaveCount(
+    0,
+  );
 
   await page.getByTestId("column-picker").click();
   await page.getByRole("checkbox", { name: "Revenue (confirmed)", exact: true }).check();
-  await expect(page.getByTestId("report-table").getByRole("columnheader", { name: "Revenue (confirmed)" })).toBeVisible();
+  await expect(
+    page.getByTestId("report-table").getByRole("columnheader", { name: "Revenue (confirmed)" }),
+  ).toBeVisible();
 
   const last = requests[requests.length - 1];
   expect(last.searchParams.get("dims")).toBe("offerId");
@@ -399,7 +457,11 @@ test("Create report: custom metric columns are evaluated per row (#14)", async (
   const errors = collectErrors(page);
   await mockReport(page);
   await page.route("**/api/runtime/currency**", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, currency: "USD" }) })
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, currency: "USD" }),
+    }),
   );
   await page.route("**/api/runtime/custom-metrics**", (route) =>
     route.fulfill({
@@ -413,7 +475,7 @@ test("Create report: custom metric columns are evaluated per row (#14)", async (
           { id: "m-bad", name: "Broken", formula: "clicks; DROP TABLE offers", format: "number", decimals: 2 },
         ],
       }),
-    })
+    }),
   );
 
   await page.goto("/reports/create");
@@ -432,7 +494,7 @@ test("Create report: custom metric columns are evaluated per row (#14)", async (
   await expect(table.getByRole("cell", { name: "97.5%" })).toHaveCount(1);
   // 非法公式列保留但整列显示占位符，不让报表失败（Σ 尾行自定义列也是 "—"，排除 report-totals 后按数据行计数）。
   await expect(
-    table.locator("tbody tr:not([data-testid=report-totals])").getByRole("cell", { name: "—", exact: true })
+    table.locator("tbody tr:not([data-testid=report-totals])").getByRole("cell", { name: "—", exact: true }),
   ).toHaveCount(2);
 
   expect(errors).toEqual([]);
@@ -469,25 +531,24 @@ test("Trends renders segmented time series and day table", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("report API failure shows error state without React errors", async ({ page }) => {
-  const errors = collectErrors(page);
+test("report API failure shows error state without React errors", async ({ page }) => {  const errors = collectErrors(page);
   await mockEntityApi(page);
   await page.route("**/api/stats/summary**", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) })
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) }),
   );
   await page.route("**/api/admin/clicks**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
-    })
+    }),
   );
   await page.route("**/api/report/over**", (route) =>
     route.fulfill({
       status: 502,
       contentType: "application/json",
       body: JSON.stringify({ ok: false, status: 502, error: "ae down" }),
-    })
+    }),
   );
 
   await page.goto("/");
@@ -496,4 +557,59 @@ test("report API failure shows error state without React errors", async ({ page 
   // 故意触发 502：浏览器会把失败请求记为 console error（"Failed to load resource"）。
   // 这里只断言没有 React/JS 运行时错误；网络失败由 UI 错误态承载。
   expect(errors.filter((e) => !e.includes("Failed to load resource"))).toEqual([]);
+});
+
+test("#51 对比区间：KPI 差值 ▲▼ + 图表虚线叠加 + URL 恢复", async ({ page }) => {
+  const COMPARE_SUMMARY = {
+    ok: true,
+    since: "",
+    clicks: 100,
+    uniques: 80,
+    conversions: 4,
+    rejected: 0,
+    cost: 0.5,
+    revenue: 10,
+    payout: 2,
+    profit: 9.5,
+    roi: 19,
+    conversionRate: 0.04,
+  };
+  const summaryUrls: string[] = [];
+  await mockReport(page);
+  // 对比区间 since_iso 不同于主区间：按 since_iso 分流两份 summary。
+  await page.unroute("**/api/stats/summary**");
+  await page.route("**/api/stats/summary**", (route) => {
+    const sinceIso = new URL(route.request().url()).searchParams.get("since_iso") ?? "";
+    summaryUrls.push(sinceIso);
+    const s = sinceIso.includes("T07") ? COMPARE_SUMMARY : SUMMARY;
+    void s;
+    // 主区间 since = now-24h（5 分钟桶），对比 since = now-48h；用 since 长度差分流不可靠，
+    // 改按出现顺序：第一份主、第二份对比（react-query 串行发起）。
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(summaryUrls.length === 1 ? SUMMARY : COMPARE_SUMMARY),
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  // 对比关：无差值行。
+  await expect(page.getByTestId("dashboard-kpis").locator("article")).toHaveCount(7);
+  await expect(page.getByTestId("kpi-delta-clicks")).toHaveCount(0);
+
+  // 开对比（Previous period）：clicks 160 vs 100 = +60% ▲；revenue 12.5 vs 10 = +25% ▲；
+  // cost 0.423 vs 0.5 = -15.4% ▼；conversions 5 vs 4 = +25% ▲。
+  await page.getByRole("combobox", { name: "对比区间" }).selectOption("prev");
+  await expect(page.getByTestId("kpi-delta-clicks")).toHaveText("▲ 60%");
+  await expect(page.getByTestId("kpi-delta-conversions")).toHaveText("▲ 25%");
+  await expect(page.getByTestId("kpi-delta-revenue")).toHaveText("▲ 25%");
+  await expect(page.getByTestId("kpi-delta-cost")).toHaveText("▼ 15%");
+
+  // 图表：虚线对比序列图例出现。
+  await expect(page.getByTestId("dashboard-chart")).toContainText("Comparison · Clicks");
+
+  // URL 写回 compare=prev，刷新恢复（不再触发选择器操作差值仍在）。
+  await page.reload();
+  await expect(page.getByTestId("kpi-delta-clicks")).toHaveText("▲ 60%");
 });

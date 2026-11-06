@@ -13,13 +13,20 @@ export async function mockEntityApi(page: Page): Promise<void> {
     const id = decodeURIComponent(parts[parts.length - 1]);
     const method = route.request().method();
     if (method === "DELETE") {
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, archived: true }) });
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, archived: true }),
+      });
       return;
     }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, row: { id, name: "demo", hostname: "demo.example.com", created_at: "", updated_at: "" } }),
+      body: JSON.stringify({
+        ok: true,
+        row: { id, name: "demo", hostname: "demo.example.com", created_at: "", updated_at: "" },
+      }),
     });
   });
   await page.route(ENTITY_RE, async (route) => {
@@ -37,7 +44,7 @@ export async function mockArchiveApi(page: Page): Promise<void> {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, entity: "campaigns", retentionDays: 60, purged: 0, counts, rows: [] }),
-    })
+    }),
   );
 }
 
@@ -57,14 +64,14 @@ export async function mockBrandingApi(page: Page): Promise<void> {
           urls: { logo: "/api/branding/logo", favicon: "/api/branding/favicon" },
         },
       }),
-    })
+    }),
   );
   await page.route("**/api/branding**", (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, logo: null, favicon: null }),
-    })
+    }),
   );
 }
 
@@ -79,7 +86,17 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
     saves: [],
     data: {
       ok: true,
-      keys: ["main", "bots", "system", "privacy", "postback", "custom_metrics", "conversion_types", "geo_profiles", "templates"],
+      keys: [
+        "main",
+        "bots",
+        "system",
+        "privacy",
+        "postback",
+        "custom_metrics",
+        "conversion_types",
+        "geo_profiles",
+        "templates",
+      ],
       settings: {
         main: {
           landingPath: "lander",
@@ -144,8 +161,22 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
               tokenString: "cost={cost}&src_clid=${SUBID}&utm_campaign=pr{campaignid}",
               slots: [
                 { key: "cost", parameter: "cost", placeholder: "{cost}", label: "Cost", role: null, enabled: true },
-                { key: "src_clid", parameter: "src_clid", placeholder: "${SUBID}", label: "Click ID", role: null, enabled: true },
-                { key: "t1", parameter: "campaignid", placeholder: "{campaignId}", label: "Campaign ID", role: null, enabled: true },
+                {
+                  key: "src_clid",
+                  parameter: "src_clid",
+                  placeholder: "${SUBID}",
+                  label: "Click ID",
+                  role: null,
+                  enabled: true,
+                },
+                {
+                  key: "t1",
+                  parameter: "campaignid",
+                  placeholder: "{campaignId}",
+                  label: "Campaign ID",
+                  role: null,
+                  enabled: true,
+                },
               ],
               basedOn: ["RollerAds"],
             },
@@ -156,7 +187,15 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
               name: "MOBIPIUM",
               preferMethod: "s2s",
               autoClickId: { enable: true, suffix: "trk={mc_click_id}", clidParam: "trk" },
-              postbackHolder: { clid: "{tid}", payout: "{pay}", currency: null, txid: null, event: null, status: null, uri: null },
+              postbackHolder: {
+                clid: "{tid}",
+                payout: "{pay}",
+                currency: null,
+                txid: null,
+                event: null,
+                status: null,
+                uri: null,
+              },
               basedOn: ["MOBIPIUM"],
             },
           ],
@@ -187,7 +226,11 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
       const value = req.postDataJSON();
       const settingsKey = API_TO_SETTINGS[key];
       if (!settingsKey) {
-        await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ ok: false, error: "unknown key" }) });
+        await route.fulfill({
+          status: 400,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: false, error: "unknown key" }),
+        });
         return;
       }
       state.saves.push({ key, value });
@@ -229,7 +272,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
           { name: "D1", detail: "keitaro-benchmark-db", status: "OK" },
         ],
       }),
-    })
+    }),
   );
 
   await page.route("**/api/admin/rollup/status", (route) =>
@@ -242,7 +285,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
           { hour: "2026-11-03T23:00:00.000Z", rows: 20, ok: true, error: null, updatedAt: "2026-11-04T00:07:00.000Z" },
         ],
       }),
-    })
+    }),
   );
 
   return state;

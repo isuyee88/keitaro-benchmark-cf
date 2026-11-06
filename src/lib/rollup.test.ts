@@ -105,16 +105,24 @@ describe("rollupHour", () => {
     expect(runs.results[0]).toMatchObject({ hour_utc: HOUR, ok: 0, error: "ae down" });
 
     const out = await runRollup(
-      { DB: db, ANALYTICS_SQL: { query: vi.fn().mockRejectedValueOnce(new Error("ae down")).mockResolvedValueOnce({ data: [row()] }) } as any },
-      [HOUR, "2026-11-04T06:00:00.000Z"]
+      {
+        DB: db,
+        ANALYTICS_SQL: {
+          query: vi
+            .fn()
+            .mockRejectedValueOnce(new Error("ae down"))
+            .mockResolvedValueOnce({ data: [row()] }),
+        } as any,
+      },
+      [HOUR, "2026-11-04T06:00:00.000Z"],
     );
     expect(out.map((r) => r.ok)).toEqual([false, true]);
   });
 
   it("非整点输入直接拒绝", async () => {
     const db = await createTestD1();
-    await expect(rollupHour({ DB: db, ANALYTICS_SQL: { query: vi.fn() } as any }, "2026-11-04T05:10:00.000Z")).rejects.toThrow(
-      /整点/
-    );
+    await expect(
+      rollupHour({ DB: db, ANALYTICS_SQL: { query: vi.fn() } as any }, "2026-11-04T05:10:00.000Z"),
+    ).rejects.toThrow(/整点/);
   });
 });

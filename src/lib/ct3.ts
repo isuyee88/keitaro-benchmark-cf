@@ -39,13 +39,9 @@ const enc = new TextEncoder();
 const encUtf8 = (s: string) => enc.encode(s);
 
 async function hmacSha256(key: string, payload: string): Promise<Uint8Array> {
-  const keyData = await crypto.subtle.importKey(
-    "raw",
-    encUtf8(key),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
+  const keyData = await crypto.subtle.importKey("raw", encUtf8(key), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const sig = await crypto.subtle.sign("HMAC", keyData, encUtf8(payload));
   return new Uint8Array(sig.slice(0, 16)); // 128-bit trunc
 }

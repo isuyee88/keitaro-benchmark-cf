@@ -54,9 +54,7 @@ interface MockOpts {
 
 /** 60 行分页数据集：相邻两行同秒，翻页必须靠 clickId 兜底。 */
 const PAGED_ROWS: FixtureRow[] = Array.from({ length: 60 }, (_, i) => {
-  const ts = new Date(Date.UTC(2026, 10, 3, 12, 0, 0) - Math.floor(i / 2) * 60_000)
-    .toISOString()
-    .replace(".000Z", "Z");
+  const ts = new Date(Date.UTC(2026, 10, 3, 12, 0, 0) - Math.floor(i / 2) * 60_000).toISOString().replace(".000Z", "Z");
   return {
     ts,
     clickId: `c${String(60 - i).padStart(2, "0")}`,
@@ -102,10 +100,7 @@ async function mockClicks(page: Page, opts: MockOpts = {}) {
       const sorted = [...rows].sort((a, b) => {
         const av = a[key];
         const bv = b[key];
-        const cmp =
-          typeof av === "number" && typeof bv === "number"
-            ? av - bv
-            : String(av).localeCompare(String(bv));
+        const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
         if (cmp !== 0) return cmp * sign;
         const t = a.ts.localeCompare(b.ts) * sign;
         return t !== 0 ? t : a.clickId.localeCompare(b.clickId) * sign;
@@ -129,8 +124,8 @@ async function mockClicks(page: Page, opts: MockOpts = {}) {
         limit: pageSize,
         rows: slice,
         has_more: hasMore,
-        next_before: !sort && hasMore ? tail?.ts ?? null : null,
-        next_before_id: !sort && hasMore ? tail?.clickId ?? null : null,
+        next_before: !sort && hasMore ? (tail?.ts ?? null) : null,
+        next_before_id: !sort && hasMore ? (tail?.clickId ?? null) : null,
       }),
     });
   });
@@ -145,9 +140,7 @@ function collectErrors(page: Page): string[] {
 }
 
 const headerLabels = async (page: Page) =>
-  (await page.getByTestId("click-table").locator("thead th").allInnerTexts()).map((h) =>
-    h.replace("⠿", "").trim()
-  );
+  (await page.getByTestId("click-table").locator("thead th").allInnerTexts()).map((h) => h.replace("⠿", "").trim());
 
 test("renders the reference 20 columns", async ({ page }) => {
   const errors = collectErrors(page);
@@ -284,10 +277,7 @@ test("CSV header matches the visible table columns", async ({ page }) => {
   await expect(page.getByTestId("click-table").locator("thead th").first()).toBeVisible();
   const headers = await headerLabels(page);
 
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.getByTestId("export").click(),
-  ]);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
   expect(download.suggestedFilename()).toBe("clicks-log-24h.csv");
 
   await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);

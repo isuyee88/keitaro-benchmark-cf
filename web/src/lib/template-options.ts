@@ -15,7 +15,7 @@ export interface TemplateOption {
 function build<T extends { id: string; name: string }>(
   list: T[],
   current: string,
-  hintOf: (t: T) => string
+  hintOf: (t: T) => string,
 ): TemplateOption[] {
   const out: TemplateOption[] = [];
   const seen = new Set<string>();
@@ -56,9 +56,7 @@ export function networkTemplateOptions(templates: NetworkTemplate[] | undefined,
 export function filterTemplateOptions(options: TemplateOption[], query: string): TemplateOption[] {
   const q = query.trim().toLowerCase();
   if (!q) return options;
-  return options.filter((o) =>
-    [o.label, o.id, o.hint].some((v) => (v ?? "").toLowerCase().includes(q))
-  );
+  return options.filter((o) => [o.label, o.id, o.hint].some((v) => (v ?? "").toLowerCase().includes(q)));
 }
 
 /**

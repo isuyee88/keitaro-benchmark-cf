@@ -14,16 +14,31 @@ const TXT = dispatcher ? { dispatcher } : {};
 const R = Number(process.env.R || 15);
 
 async function bath(label, makeUrl) {
-  for (let i = 0; i < 2; i++) { try { await fetch(makeUrl(), { redirect: "manual", signal: AbortSignal.timeout(20000), ...TXT }); } catch {} } // warm
+  for (let i = 0; i < 2; i++) {
+    try {
+      await fetch(makeUrl(), { redirect: "manual", signal: AbortSignal.timeout(20000), ...TXT });
+    } catch {}
+  } // warm
   const t = [];
   for (let i = 0; i < R; i++) {
     const s = performance.now();
-    try { await fetch(makeUrl(), { redirect: "manual", signal: AbortSignal.timeout(20000), headers: { "user-agent": "floor-diag" }, ...TXT }); } catch (e) { console.log(`  [${label}] req err ${e.message}`); }
+    try {
+      await fetch(makeUrl(), {
+        redirect: "manual",
+        signal: AbortSignal.timeout(20000),
+        headers: { "user-agent": "floor-diag" },
+        ...TXT,
+      });
+    } catch (e) {
+      console.log(`  [${label}] req err ${e.message}`);
+    }
     t.push(performance.now() - s);
   }
   t.sort((a, b) => a - b);
   const p = (q) => t[Math.min(t.length - 1, Math.floor((q / 100) * t.length))];
-  console.log(`${label.padEnd(26)} p50=${p(50).toFixed(0)}ms p95=${p(95).toFixed(0)}ms p100=${p(100).toFixed(0)}ms  (n=${t.length})`);
+  console.log(
+    `${label.padEnd(26)} p50=${p(50).toFixed(0)}ms p95=${p(95).toFixed(0)}ms p100=${p(100).toFixed(0)}ms  (n=${t.length})`,
+  );
 }
 
 async function main() {
@@ -33,4 +48,7 @@ async function main() {
   console.log("[floor-diag] 若 health p100≈/c bad 且已≈几百ms，瓶颈=代理/边缘；合法 /c 另含 DO+KV+AE。");
 }
 
-main().catch((e) => { console.error("[floor-diag] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[floor-diag] fatal", e.message);
+  process.exit(2);
+});

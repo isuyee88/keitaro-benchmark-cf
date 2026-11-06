@@ -3,16 +3,7 @@ import { getDisplayCurrency } from "./display-currency";
 
 // 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
 export type Dim =
-  | "campaignId"
-  | "offerId"
-  | "flowId"
-  | "landingId"
-  | "sourceId"
-  | "subId"
-  | "country"
-  | "device"
-  | "os"
-  | "browser";
+  "campaignId" | "offerId" | "flowId" | "landingId" | "sourceId" | "subId" | "country" | "device" | "os" | "browser";
 
 export const DIMS: Dim[] = [
   "campaignId",
@@ -124,7 +115,7 @@ function buildQs(params: Record<string, string | undefined>): string {
 export async function fetchDimensionReport(
   dim: Dim,
   sinceIso: string,
-  opts: ReportQueryOptions = {}
+  opts: ReportQueryOptions = {},
 ): Promise<ReportRow[]> {
   const qs = buildQs({
     dim,
@@ -143,7 +134,7 @@ export async function fetchDimensionReport(
 export async function fetchTimeSeriesReport(
   bucket: Bucket,
   sinceIso: string,
-  opts: ReportQueryOptions = {}
+  opts: ReportQueryOptions = {},
 ): Promise<TimeSeriesPoint[]> {
   const qs = buildQs({
     bucket,
@@ -184,7 +175,7 @@ export interface GroupedReportPage {
 export async function fetchGroupedReport(
   dims: Dim[],
   sinceIso: string,
-  opts: ReportQueryOptions & { filters?: ReportFilters; limit?: number; offset?: number } = {}
+  opts: ReportQueryOptions & { filters?: ReportFilters; limit?: number; offset?: number } = {},
 ): Promise<GroupedReportPage> {
   const qs = new URLSearchParams({ dims: dims.join(","), since_iso: sinceIso });
   if (opts.metrics) qs.set("metrics", "1");

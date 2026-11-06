@@ -80,7 +80,7 @@ settings.put("/:key", async (c) => {
         error: "validation failed",
         issues: (e?.issues ?? []).map((i: any) => ({ path: (i.path ?? []).join("."), message: i.message })),
       },
-      400
+      400,
     );
   }
 
@@ -93,7 +93,7 @@ settings.put("/:key", async (c) => {
     await c.env.DB.prepare(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
     )
       .bind(key, JSON.stringify(value))
       .run();

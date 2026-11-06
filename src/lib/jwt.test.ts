@@ -19,7 +19,9 @@ describe("signJwt / verifyJwt", () => {
     const { token } = await signJwt("admin", SECRET, NOW);
     const [h, , s] = token.split(".");
     const forged = btoa(JSON.stringify({ sub: "root", iat: 0, exp: 9999999999 }))
-      .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replaceAll("=", "");
     expect(await verifyJwt(`${h}.${forged}.${s}`, SECRET, NOW)).toBeNull();
     expect(await verifyJwt(`${token}x`, SECRET, NOW)).toBeNull();
   });
@@ -29,7 +31,9 @@ describe("signJwt / verifyJwt", () => {
     expect(await verifyJwt(token, SECRET, NOW + JWT_TTL_SECONDS * 1000)).toBeNull();
     expect(await verifyJwt(token, "other-secret", NOW)).toBeNull();
     const noneHeader = btoa(JSON.stringify({ alg: "none", typ: "JWT" }))
-      .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replaceAll("=", "");
     expect(await verifyJwt(`${noneHeader}.${token.split(".")[1]}.`, SECRET, NOW)).toBeNull();
   });
 

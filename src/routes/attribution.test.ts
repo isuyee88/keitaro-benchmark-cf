@@ -21,7 +21,16 @@ describe("attribution.ts SQL 模板（blob1=clickId 回查）", () => {
 
   it("mapClickRows 归一化数值与空字符串", () => {
     const out = mapClickRows([
-      { clickId: "ck-1", campaignId: "camp-1", offerId: "offer-1", flowId: "flow-1", landingId: "landing-1", sourceId: "", isUnique: "1", ts: "2026-11-01T00:00:00Z" },
+      {
+        clickId: "ck-1",
+        campaignId: "camp-1",
+        offerId: "offer-1",
+        flowId: "flow-1",
+        landingId: "landing-1",
+        sourceId: "",
+        isUnique: "1",
+        ts: "2026-11-01T00:00:00Z",
+      },
     ]);
     expect(out[0].clickId).toBe("ck-1");
     expect(out[0].isUnique).toBe(1);
@@ -50,7 +59,14 @@ describe("readConversionAttribution（M4-gate，无写）", () => {
       first: vi.fn().mockResolvedValue({ c: 1 }),
       all: vi.fn().mockResolvedValue({
         results: [
-          { clickId: "ck-1", campaignId: "camp-1", offerId: "offer-1", flowId: "flow-1", landingId: "landing-1", sourceId: "" },
+          {
+            clickId: "ck-1",
+            campaignId: "camp-1",
+            offerId: "offer-1",
+            flowId: "flow-1",
+            landingId: "landing-1",
+            sourceId: "",
+          },
         ],
       }),
     };
@@ -95,7 +111,18 @@ describe("GET /api/attribution 路由", () => {
 
   it("AE 命中 → 200 + attribution（offer/landing 归属）", async () => {
     const mockQuery = vi.fn().mockResolvedValue({
-      data: [{ clickId: "ck-1", campaignId: "camp-1", offerId: "offer-1", flowId: "flow-1", landingId: "landing-1", sourceId: "", isUnique: "1", ts: "2026-11-01T00:00:00Z" }],
+      data: [
+        {
+          clickId: "ck-1",
+          campaignId: "camp-1",
+          offerId: "offer-1",
+          flowId: "flow-1",
+          landingId: "landing-1",
+          sourceId: "",
+          isUnique: "1",
+          ts: "2026-11-01T00:00:00Z",
+        },
+      ],
     });
     const db = { prepare: vi.fn().mockReturnThis(), first: vi.fn().mockResolvedValue(undefined) };
     const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db } as any;
@@ -112,7 +139,10 @@ describe("GET /api/attribution 路由", () => {
   it("AE 未命中 → 200 matched=false attribution=null", async () => {
     const mockQuery = vi.fn().mockResolvedValue({ data: [] });
     const db = { prepare: vi.fn().mockReturnThis(), first: vi.fn().mockResolvedValue(undefined) };
-    const r = await app.request("/api/attribution?clickId=nope", {}, { ANALYTICS_SQL: { query: mockQuery }, DB: db } as any);
+    const r = await app.request("/api/attribution?clickId=nope", {}, {
+      ANALYTICS_SQL: { query: mockQuery },
+      DB: db,
+    } as any);
     expect(r.status).toBe(200);
     const body: { ok: boolean; matched: boolean; attribution: unknown } = await r.json();
     expect(body.matched).toBe(false);
@@ -121,7 +151,10 @@ describe("GET /api/attribution 路由", () => {
 
   it("AE 查询抛错 → 502", async () => {
     const mockQuery = vi.fn().mockRejectedValue(new Error("ae down"));
-    const r = await app.request("/api/attribution?clickId=ck-1", {}, { ANALYTICS_SQL: { query: mockQuery }, DB: {} } as any);
+    const r = await app.request("/api/attribution?clickId=ck-1", {}, {
+      ANALYTICS_SQL: { query: mockQuery },
+      DB: {},
+    } as any);
     expect(r.status).toBe(502);
   });
 });

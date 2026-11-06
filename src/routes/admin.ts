@@ -72,7 +72,7 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
       error: "validation failed",
       issues: issues.map((i) => ({ path: i.path.join("."), message: i.message })),
     },
-    400
+    400,
   );
 }
 
@@ -80,13 +80,14 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
 async function syncOfferCache(
   c: Context<{ Bindings: Env }>,
   name: EntityName,
-  row: Record<string, unknown> | null | undefined
+  row: Record<string, unknown> | null | undefined,
 ): Promise<void> {
   if (!row) return;
   try {
     if (name === "offers") await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
-    else if (name === "flows") await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null);
+    else if (name === "flows")
+      await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null);
     else if (name === "landings") await syncLandingConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     /* KV 故障：TTL 或下次保存重试 */
@@ -187,12 +188,10 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       try {
         const results = await c.env.DB.batch(
           chunk.map((id) =>
-            c.env.DB.prepare(`UPDATE ${def.table} SET group_name = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL`).bind(
-              group || null,
-              now,
-              id
-            )
-          )
+            c.env.DB.prepare(
+              `UPDATE ${def.table} SET group_name = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL`,
+            ).bind(group || null, now, id),
+          ),
         );
         results.forEach((res, idx) => {
           if (Number(res?.meta?.changes ?? 0) > 0) updated += 1;
@@ -342,7 +341,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     // flow 改挂 campaign 时，旧 campaign 的快照也要重建（否则旧列表残留该 flow）。
     let prevFlowCampaign: string | null = null;
     if (name === "flows") {
-      const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?").bind(id).first<{ campaign_id: string | null }>();
+      const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?")
+        .bind(id)
+        .first<{ campaign_id: string | null }>();
       prevFlowCampaign = prev?.campaign_id ?? null;
     }
     const q = updateEntity(def, id, parsed.data);
@@ -402,7 +403,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     // flow 归档前先取 campaign_id，归档后才能重建快照。
     let flowCampaign: string | null = null;
     if (name === "flows") {
-      const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?").bind(id).first<{ campaign_id: string | null }>();
+      const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?")
+        .bind(id)
+        .first<{ campaign_id: string | null }>();
       flowCampaign = prev?.campaign_id ?? null;
     }
     const q = archiveEntity(def, id);

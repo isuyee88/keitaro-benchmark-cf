@@ -21,10 +21,14 @@ const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
 
 /** ct3 规范：payload 按键名排序后 JSON，HMAC-SHA256 截 128-bit。 */
 async function signToken(payload, secret) {
-  const sorted = Object.keys(payload).sort().reduce((o, k) => ((o[k] = payload[k]), o), {});
+  const sorted = Object.keys(payload)
+    .sort()
+    .reduce((o, k) => ((o[k] = payload[k]), o), {});
   const canonical = JSON.stringify(sorted);
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(canonical))).slice(0, 16);
   return `${b64url(sig)}.${b64url(enc.encode(canonical))}`;
 }
@@ -49,18 +53,24 @@ async function main() {
   }
   const health = await getJson("/api/health");
   console.log(`[attr-e2e] health → ${health.status} ${JSON.stringify(health.body)}`);
-  if (health.status !== 200) { process.exitCode = 1; return; }
+  if (health.status !== 200) {
+    process.exitCode = 1;
+    return;
+  }
 
   const stamp = Date.now();
-  const token = await signToken({
-    campaignId: "camp-1",
-    clickId: `link-${stamp}`,
-    flowId: "flow-1",
-    issuedAt: new Date().toISOString(),
-    landingId: "landing-1",
-    offerId: "offer-1",
-    variant: "v1",
-  }, SECRET);
+  const token = await signToken(
+    {
+      campaignId: "camp-1",
+      clickId: `link-${stamp}`,
+      flowId: "flow-1",
+      issuedAt: new Date().toISOString(),
+      landingId: "landing-1",
+      offerId: "offer-1",
+      variant: "v1",
+    },
+    SECRET,
+  );
 
   // E1 点击 → 302（offer KV 需已 seed，见 ops/runbook/deploy.md §4）
   // F1 起：clickId 每击新建，出站 token 在 Location 的 subid 里；postback 必须用它。
@@ -72,18 +82,30 @@ async function main() {
   });
   const location = click.headers.get("location") || "";
   const outboundToken = (() => {
-    try { return new URL(location).searchParams.get("subid") || ""; } catch { return ""; }
+    try {
+      return new URL(location).searchParams.get("subid") || "";
+    } catch {
+      return "";
+    }
   })();
   const outboundPayload = (() => {
     try {
       const payloadB64 = outboundToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
       return JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   })();
   const clickId = outboundPayload?.clickId || "";
   const e1 = click.status === 302 && Boolean(location) && Boolean(outboundToken) && Boolean(clickId);
-  console.log(`[attr-e2e] E1 /c → ${click.status} loc=${location || "-"} clickId=${clickId || "-"} ${e1 ? "✅" : "❌"}`);
-  if (!e1) { console.error("[attr-e2e] 出站 subid 缺失，无法继续 postback"); process.exitCode = 1; return; }
+  console.log(
+    `[attr-e2e] E1 /c → ${click.status} loc=${location || "-"} clickId=${clickId || "-"} ${e1 ? "✅" : "❌"}`,
+  );
+  if (!e1) {
+    console.error("[attr-e2e] 出站 subid 缺失，无法继续 postback");
+    process.exitCode = 1;
+    return;
+  }
 
   // E2 postback → 幂等写入 + 同步背填
   const conversionId = `conv-e2e-${stamp}`;
@@ -103,9 +125,12 @@ async function main() {
   let conversion = null;
   let matched = false;
   for (let i = 0; i < 12; i++) {
-    const r = await getJson(`/api/attribution?clickId=${encodeURIComponent(clickId)}&since_iso=${encodeURIComponent(since)}`);
-    if (r.status !== 200) { console.log(`[attr-e2e] E3 轮询 ${i}: HTTP ${r.status}`); }
-    else {
+    const r = await getJson(
+      `/api/attribution?clickId=${encodeURIComponent(clickId)}&since_iso=${encodeURIComponent(since)}`,
+    );
+    if (r.status !== 200) {
+      console.log(`[attr-e2e] E3 轮询 ${i}: HTTP ${r.status}`);
+    } else {
       matched = r.body?.matched === true;
       conversion = r.body?.conversion?.[0] ?? null;
       if (matched && conversion) break;
@@ -119,11 +144,16 @@ async function main() {
     conversion?.offerId === "offer-1" &&
     conversion?.flowId === "flow-1" &&
     conversion?.landingId === "landing-1";
-  console.log(`[attr-e2e] E3 attribution matched=${matched} conversion=${JSON.stringify(conversion)} ${e3 ? "✅" : "❌"}`);
+  console.log(
+    `[attr-e2e] E3 attribution matched=${matched} conversion=${JSON.stringify(conversion)} ${e3 ? "✅" : "❌"}`,
+  );
 
   const pass = e1 && e2 && e3;
   console.log(`[attr-e2e] ${pass ? "PASS" : "FAIL"} — 点击→背填→归因回查闭环`);
   process.exitCode = pass ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[attr-e2e] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[attr-e2e] fatal", e.message);
+  process.exit(2);
+});

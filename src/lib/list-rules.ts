@@ -59,7 +59,7 @@ export function ipMatches(ip: string, pattern: string): boolean {
   const bits = Number(bitsRaw);
   if (baseInt === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
   if (bits === 0) return true;
-  const mask = (~((1 << (32 - bits)) - 1)) >>> 0;
+  const mask = ~((1 << (32 - bits)) - 1) >>> 0;
   return (target & mask) === (baseInt & mask);
 }
 
@@ -82,7 +82,11 @@ export function parseListRules(raw: string | null | undefined): ListRule[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (r): r is ListRule =>
-        r && typeof r === "object" && typeof r.type === "string" && typeof r.value === "string" && ruleError(r as ListRule) === null
+        r &&
+        typeof r === "object" &&
+        typeof r.type === "string" &&
+        typeof r.value === "string" &&
+        ruleError(r as ListRule) === null,
     );
   } catch {
     return [];

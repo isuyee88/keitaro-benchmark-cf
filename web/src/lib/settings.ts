@@ -135,7 +135,10 @@ export function fetchSettings(): Promise<SettingsBundle & { ok: true }> {
   return apiFetch<SettingsBundle & { ok: true }>("/api/admin/settings");
 }
 
-export function saveSettings(key: SettingsKey, value: unknown): Promise<{ ok: true; key: SettingsKey; value: unknown }> {
+export function saveSettings(
+  key: SettingsKey,
+  value: unknown,
+): Promise<{ ok: true; key: SettingsKey; value: unknown }> {
   return apiFetch(`/api/admin/settings/${key}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },

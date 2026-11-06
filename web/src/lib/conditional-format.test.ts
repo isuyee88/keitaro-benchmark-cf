@@ -181,7 +181,7 @@ describe("对比度断言（accent 三主色系 × light/dark，#59）", () => {
       for (const theme of ["light", "dark"] as const) {
         expect(
           contrastRatio(ACCENT_VALUES[key][theme].link, SURFACES[theme]),
-          `${key}/${theme} link`
+          `${key}/${theme} link`,
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
@@ -192,11 +192,11 @@ describe("对比度断言（accent 三主色系 × light/dark，#59）", () => {
       for (const theme of ["light", "dark"] as const) {
         expect(
           contrastRatio(ACCENT_VALUES[key][theme].accent, SURFACES[theme]),
-          `${key}/${theme} accent`
+          `${key}/${theme} accent`,
         ).toBeGreaterThanOrEqual(3);
         expect(
           contrastRatio(ACCENT_VALUES[key][theme].focusRing, SURFACES[theme]),
-          `${key}/${theme} focusRing`
+          `${key}/${theme} focusRing`,
         ).toBeGreaterThanOrEqual(3);
       }
     }

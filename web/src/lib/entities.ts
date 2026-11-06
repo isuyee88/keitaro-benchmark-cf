@@ -2,15 +2,7 @@
 // 字段键与后端一致（snake_case），值形态：文本/数字/0-1。
 import { apiFetch } from "./api";
 
-export type EntityName =
-  | "offers"
-  | "campaigns"
-  | "flows"
-  | "landings"
-  | "sources"
-  | "networks"
-  | "domains"
-  | "groups";
+export type EntityName = "offers" | "campaigns" | "flows" | "landings" | "sources" | "networks" | "domains" | "groups";
 
 export interface EntityRow {
   id: string;
@@ -385,18 +377,14 @@ export interface BulkGroupResult {
 }
 
 /** #23：单次最多 500 个 ID；调用方按 200 分片以复用服务端行为。 */
-export async function bulkAssignGroup(
-  name: EntityName,
-  ids: string[],
-  group: string | null
-): Promise<BulkGroupResult> {
+export async function bulkAssignGroup(name: EntityName, ids: string[], group: string | null): Promise<BulkGroupResult> {
   const data = await apiFetch<{ ok: true; updated?: number; failed?: Array<{ id: string; reason: string }> }>(
     `/api/admin/${name}/bulk-group`,
     {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ids, group }),
-    }
+    },
   );
   return { updated: Number(data.updated ?? 0), failed: data.failed ?? [] };
 }
@@ -410,7 +398,7 @@ export interface LandingZip {
 /** F7 #20：Landing ZIP 元数据（内容存 KV，不下发）。 */
 export async function getLandingZip(id: string): Promise<LandingZip | null> {
   const data = await apiFetch<{ ok: true; zip: LandingZip | null }>(
-    `/api/admin/landings/${encodeURIComponent(id)}/zip`
+    `/api/admin/landings/${encodeURIComponent(id)}/zip`,
   );
   return data.zip ?? null;
 }
@@ -419,10 +407,10 @@ export async function getLandingZip(id: string): Promise<LandingZip | null> {
 export async function uploadLandingZip(id: string, file: File): Promise<LandingZip> {
   const form = new FormData();
   form.append("file", file);
-  const data = await apiFetch<{ ok: true; zip: LandingZip }>(
-    `/api/admin/landings/${encodeURIComponent(id)}/zip`,
-    { method: "POST", body: form }
-  );
+  const data = await apiFetch<{ ok: true; zip: LandingZip }>(`/api/admin/landings/${encodeURIComponent(id)}/zip`, {
+    method: "POST",
+    body: form,
+  });
   return data.zip;
 }
 

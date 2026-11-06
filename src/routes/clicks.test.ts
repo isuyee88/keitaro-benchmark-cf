@@ -129,7 +129,9 @@ describe("GET /api/admin/clicks", () => {
 
   it("恰好不足一页 → next_before=null", async () => {
     const query = vi.fn().mockResolvedValue({
-      data: [{ ts: "2026-11-03T10:00:00Z", clickId: "c1", campaignId: "camp", offerId: "o", isBot: "0", isUnique: "1" }],
+      data: [
+        { ts: "2026-11-03T10:00:00Z", clickId: "c1", campaignId: "camp", offerId: "o", isBot: "0", isUnique: "1" },
+      ],
     });
     const r = await app.request("/api/admin/clicks?limit=50", AUTH, env({ ANALYTICS_SQL: { query } }));
     const body: any = await r.json();
@@ -141,10 +143,14 @@ describe("GET /api/admin/clicks", () => {
     const r = await app.request(
       "/api/admin/clicks?before=2026-11-03T09:00:00Z&before_id=c2",
       AUTH,
-      env({ ANALYTICS_SQL: { query } })
+      env({ ANALYTICS_SQL: { query } }),
     );
     expect(r.status).toBe(200);
-    expect(query.mock.calls[0][0].params).toEqual({ since: expect.any(String), before: "2026-11-03T09:00:00Z", beforeId: "c2" });
+    expect(query.mock.calls[0][0].params).toEqual({
+      since: expect.any(String),
+      before: "2026-11-03T09:00:00Z",
+      beforeId: "c2",
+    });
   });
 
   it("非法 limit / before → 400", async () => {
@@ -175,7 +181,7 @@ describe("GET /api/admin/clicks", () => {
     const r = await app.request(
       "/api/admin/clicks?sort=country&order=desc&offset=50&until_iso=2026-11-03T12:00:00Z&limit=2",
       AUTH,
-      env({ ANALYTICS_SQL: { query } })
+      env({ ANALYTICS_SQL: { query } }),
     );
     expect(r.status).toBe(200);
     const body: any = await r.json();

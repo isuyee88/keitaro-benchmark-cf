@@ -94,12 +94,18 @@ const extra = process.argv.slice(2);
 const jsonPath = join(mkdtempSync(join(tmpdir(), "user-tasks-")), "results.json");
 const run = spawnSync(
   process.execPath,
-  [join(ROOT, "node_modules/@playwright/test/cli.js"), "test", "e2e/parity/user-tasks.spec.ts", "--reporter=json", ...extra],
+  [
+    join(ROOT, "node_modules/@playwright/test/cli.js"),
+    "test",
+    "e2e/parity/user-tasks.spec.ts",
+    "--reporter=json",
+    ...extra,
+  ],
   {
     cwd: ROOT,
     env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: jsonPath },
     stdio: "inherit",
-  }
+  },
 );
 if (run.error) console.error(`运行 Playwright 失败：${run.error.message}`);
 
@@ -154,7 +160,13 @@ for (const t of TASKS) {
   lines.push(`- 卡点：${r.error ? r.error : "无"}`, "");
 }
 
-lines.push("## 备注", "", `- Playwright 退出码：${run.status ?? "unknown"}`, "- 卡点修复后重跑本脚本即可更新本文件。", "");
+lines.push(
+  "## 备注",
+  "",
+  `- Playwright 退出码：${run.status ?? "unknown"}`,
+  "- 卡点修复后重跑本脚本即可更新本文件。",
+  "",
+);
 
 const fullRun = extra.length === 0;
 if (fullRun) {

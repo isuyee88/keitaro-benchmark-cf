@@ -1,7 +1,15 @@
 // lists.test.ts —— Campaign 名单编辑器模型：解析、序列化、前端校验（F7 #9）。
 import { describe, it, expect } from "vitest";
 
-import { campaignListsInvalid, invalidRules, isValidIpPattern, parseRules, redirectError, ruleError, serializeRules } from "./lists";
+import {
+  campaignListsInvalid,
+  invalidRules,
+  isValidIpPattern,
+  parseRules,
+  redirectError,
+  ruleError,
+  serializeRules,
+} from "./lists";
 
 describe("parseRules", () => {
   it("空/损坏/非数组 → []，未知类型丢弃", () => {
@@ -9,9 +17,14 @@ describe("parseRules", () => {
     expect(parseRules(null)).toEqual([]);
     expect(parseRules("{}")).toEqual([]);
     expect(parseRules("not-json")).toEqual([]);
-    expect(parseRules(JSON.stringify([{ type: "ip", value: "1.2.3.4" }, { type: "domain", value: "x" }]))).toEqual([
-      { type: "ip", value: "1.2.3.4" },
-    ]);
+    expect(
+      parseRules(
+        JSON.stringify([
+          { type: "ip", value: "1.2.3.4" },
+          { type: "domain", value: "x" },
+        ]),
+      ),
+    ).toEqual([{ type: "ip", value: "1.2.3.4" }]);
   });
 });
 
@@ -20,9 +33,12 @@ describe("serializeRules", () => {
     expect(serializeRules([])).toBe("");
     expect(serializeRules([{ type: "ip", value: "  " }])).toBe("");
     expect(serializeRules([{ type: "country", value: " US " }])).toBe('[{"type":"country","value":"US"}]');
-    expect(serializeRules([{ type: "ua", value: "bot" }, { type: "ip", value: "" }])).toBe(
-      '[{"type":"ua","value":"bot"}]'
-    );
+    expect(
+      serializeRules([
+        { type: "ua", value: "bot" },
+        { type: "ip", value: "" },
+      ]),
+    ).toBe('[{"type":"ua","value":"bot"}]');
   });
 
   it("serialize → parse 往返一致", () => {
@@ -60,7 +76,7 @@ describe("规则校验", () => {
         { type: "ip", value: "" },
         { type: "ip", value: "1.2.3.0/24" },
         { type: "country", value: "USA" },
-      ])
+      ]),
     ).toBe(1);
   });
 

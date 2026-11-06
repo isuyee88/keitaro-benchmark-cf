@@ -23,7 +23,9 @@ const b64url = (bytes) => {
   return Buffer.from(bin, "binary").toString("base64url");
 };
 async function signToken(payload, secret) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(JSON.stringify(payload)));
   return `${b64url(new Uint8Array(sig.slice(0, 16)))}.${b64url(Buffer.from(JSON.stringify(payload)))}`;
 }
@@ -37,7 +39,9 @@ async function post(env, body) {
     ...TXT,
   });
   let json = null;
-  try { json = await r.json(); } catch {}
+  try {
+    json = await r.json();
+  } catch {}
   return { status: r.status, json };
 }
 
@@ -49,19 +53,30 @@ async function main() {
   const health = await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(15000), ...TXT });
   const healthBody = await health.json();
   console.log(`[pb-real-write] health ${BASE} → ${health.status} ${JSON.stringify(healthBody)}`);
-  if (health.status !== 200) { process.exitCode = 1; return; }
+  if (health.status !== 200) {
+    process.exitCode = 1;
+    return;
+  }
 
   const clickId = `pb-${Date.now()}`;
   const convId = `conv-${Date.now()}`;
   const payload = {
-    clickId, campaignId: "camp-1", offerId: "offer-1", flowId: "flow-1",
-    landingId: "landing-1", variant: "v1", issuedAt: new Date().toISOString(),
+    clickId,
+    campaignId: "camp-1",
+    offerId: "offer-1",
+    flowId: "flow-1",
+    landingId: "landing-1",
+    variant: "v1",
+    issuedAt: new Date().toISOString(),
   };
   const ct3 = await signToken(payload, SECRET);
 
   const results = [];
   const checks = [];
-  const expect = (name, got, want) => { results.push({ name, got, want }); checks.push(got === want); };
+  const expect = (name, got, want) => {
+    results.push({ name, got, want });
+    checks.push(got === want);
+  };
 
   // R1 坏 key → 401
   const r401 = await post({ key: "wrong-key" }, { clickId: ct3, conversionId: "x" });
@@ -80,15 +95,26 @@ async function main() {
   expect("R3 changes:0", r3.json?.meta?.changes, 0);
 
   // R4 status:"rejected" → 归一 rejected；status_raw 记原始值
-  const r4 = await post({ key: KEY }, { clickId: ct3, conversionId: `conv-rej-${Date.now()}`, status: "rejected", revenue: 0 });
+  const r4 = await post(
+    { key: KEY },
+    { clickId: ct3, conversionId: `conv-rej-${Date.now()}`, status: "rejected", revenue: 0 },
+  );
   expect("R4 rejected→200", r4.status, 200);
   expect("R4 inserted:true", r4.json?.meta?.inserted, true);
 
   const allPass = checks.every(Boolean);
-  for (const { name, got, want } of results) console.log(`  [pb-real-write] ${name}: got=${JSON.stringify(got)} want=${JSON.stringify(want)} ${got === want ? "✅" : "❌"}`);
+  for (const { name, got, want } of results)
+    console.log(
+      `  [pb-real-write] ${name}: got=${JSON.stringify(got)} want=${JSON.stringify(want)} ${got === want ? "✅" : "❌"}`,
+    );
   console.log(`[pb-real-write] ${allPass ? "PASS" : "FAIL"} — 真写幂等 + 归一线上核证`);
-  console.log(`[pb-real-write] 回读建议：npx wrangler d1 execute keitaro-benchmark-db --remote --command "SELECT conversion_id,click_id,status,status_raw,revenue,payout FROM conversions WHERE conversion_id='${convId}' OR conversion_id LIKE 'conv-rej-%';"`);
+  console.log(
+    `[pb-real-write] 回读建议：npx wrangler d1 execute keitaro-benchmark-db --remote --command "SELECT conversion_id,click_id,status,status_raw,revenue,payout FROM conversions WHERE conversion_id='${convId}' OR conversion_id LIKE 'conv-rej-%';"`,
+  );
   process.exitCode = allPass ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[pb-real-write] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[pb-real-write] fatal", e.message);
+  process.exit(2);
+});

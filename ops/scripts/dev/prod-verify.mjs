@@ -14,10 +14,14 @@ const TXT = dispatcher ? { dispatcher } : {};
 const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
 
 async function signToken(payload, secret) {
-  const sorted = Object.keys(payload).sort().reduce((o, k) => ((o[k] = payload[k]), o), {});
+  const sorted = Object.keys(payload)
+    .sort()
+    .reduce((o, k) => ((o[k] = payload[k]), o), {});
   const canonical = JSON.stringify(sorted);
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(canonical))).slice(0, 16);
   return `${b64url(sig)}.${b64url(enc.encode(canonical))}`;
 }
@@ -59,8 +63,11 @@ async function main() {
   const hb = await h.json().catch(() => null);
   // schema 版本会随迁移递增（0000→0014 对应 1.0.0→1.12.0），不要断言精确值，只要求非空字符串。
   const dbVer = typeof hb?.db === "string" && hb.db.length > 0;
-  check("health", h.status === 200 && hb?.status === "ok" && hb?.environment === "prod" && dbVer,
-    `${h.status} env=${hb?.environment} db=${hb?.db}`);
+  check(
+    "health",
+    h.status === 200 && hb?.status === "ok" && hb?.environment === "prod" && dbVer,
+    `${h.status} env=${hb?.environment} db=${hb?.db}`,
+  );
 
   // B. SPA 深链（非静态、非 /c|/api → 返回 index.html）
   const spa = await req("/reports/conversions");
@@ -99,13 +106,19 @@ async function main() {
     if (token) {
       const me = await req("/api/admin/auth/me", { headers: { authorization: `Bearer ${token}` } });
       const mb = await me.json().catch(() => null);
-      check("me", me.status === 200 && mb?.sub === vars.ADMIN_USERNAME && me.headers.get("cache-control") === "no-store",
-        `${me.status} sub=${mb?.sub} no-store=${me.headers.get("cache-control") === "no-store"}`);
+      check(
+        "me",
+        me.status === 200 && mb?.sub === vars.ADMIN_USERNAME && me.headers.get("cache-control") === "no-store",
+        `${me.status} sub=${mb?.sub} no-store=${me.headers.get("cache-control") === "no-store"}`,
+      );
 
       const conv = await req("/api/admin/conversions?limit=1", { headers: { authorization: `Bearer ${token}` } });
       const cb = await conv.json().catch(() => null);
-      check("conversions-authed", conv.status === 200 && Array.isArray(cb?.rows) && conv.headers.get("cache-control") === "no-store",
-        `${conv.status} rows=${cb?.rows?.length} no-store=${conv.headers.get("cache-control") === "no-store"}`);
+      check(
+        "conversions-authed",
+        conv.status === 200 && Array.isArray(cb?.rows) && conv.headers.get("cache-control") === "no-store",
+        `${conv.status} rows=${cb?.rows?.length} no-store=${conv.headers.get("cache-control") === "no-store"}`,
+      );
     }
   }
 
@@ -114,18 +127,24 @@ async function main() {
     console.log("[prod-verify] ⚠️ SKIP 点击段：.dev.vars 缺 CLICK_TOKEN_SECRET");
   } else {
     const stamp = Date.now();
-    const token = await signToken({
-      campaignId: "camp-1",
-      clickId: `prod-verify-${stamp}`,
-      flowId: "flow-1",
-      issuedAt: new Date().toISOString(),
-      landingId: "landing-1",
-      offerId: "offer-1",
-      variant: "v1",
-    }, vars.CLICK_TOKEN_SECRET);
+    const token = await signToken(
+      {
+        campaignId: "camp-1",
+        clickId: `prod-verify-${stamp}`,
+        flowId: "flow-1",
+        issuedAt: new Date().toISOString(),
+        landingId: "landing-1",
+        offerId: "offer-1",
+        variant: "v1",
+      },
+      vars.CLICK_TOKEN_SECRET,
+    );
     const c = await req(`/c/${token}`, { redirect: "manual", headers: { "user-agent": "prod-verify" } });
-    check("click-302", c.status === 302 && Boolean(c.headers.get("location")),
-      `${c.status} loc=${c.headers.get("location") || "-"}`);
+    check(
+      "click-302",
+      c.status === 302 && Boolean(c.headers.get("location")),
+      `${c.status} loc=${c.headers.get("location") || "-"}`,
+    );
   }
 
   const pass = results.every((r) => r.ok);
@@ -133,4 +152,7 @@ async function main() {
   process.exitCode = pass ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[prod-verify] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[prod-verify] fatal", e.message);
+  process.exit(2);
+});

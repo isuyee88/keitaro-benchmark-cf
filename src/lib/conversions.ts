@@ -40,7 +40,7 @@ export function conversionInsertStatement(db: D1Database, rec: ConversionRecord)
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
          status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(conversion_id) DO NOTHING`
+       ON CONFLICT(conversion_id) DO NOTHING`,
     )
     .bind(
       rec.conversionId,
@@ -57,7 +57,7 @@ export function conversionInsertStatement(db: D1Database, rec: ConversionRecord)
       rec.cost ?? 0,
       currency,
       rec.isUnique ? 1 : 0,
-      conversion_type
+      conversion_type,
     );
 }
 
@@ -77,16 +77,9 @@ export function attributionUpsertStatement(db: D1Database, rec: ConversionRecord
          flow_id     = COALESCE(excluded.flow_id, conversion_attribution.flow_id),
          landing_id  = COALESCE(excluded.landing_id, conversion_attribution.landing_id),
          source_id   = COALESCE(excluded.source_id, conversion_attribution.source_id),
-         updated_at  = strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+         updated_at  = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
     )
-    .bind(
-      rec.clickId,
-      rec.campaignId,
-      rec.offerId,
-      rec.flowId ?? null,
-      rec.landingId ?? null,
-      rec.sourceId ?? null
-    );
+    .bind(rec.clickId, rec.campaignId, rec.offerId, rec.flowId ?? null, rec.landingId ?? null, rec.sourceId ?? null);
 }
 
 /** 原子幂等写：一条 postback → 一行 conversions。重复 conversion_id 不覆盖（api-plan §5 Keitaro 覆盖语义不采纳）。

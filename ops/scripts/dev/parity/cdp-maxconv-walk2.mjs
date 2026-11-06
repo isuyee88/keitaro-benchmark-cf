@@ -23,20 +23,37 @@ const ROUTES = [
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
 const pages = browser.contexts().flatMap((c) => c.pages());
 let page = pages.find((p) => p.url().includes("app.maxconv.com"));
-if (!page) { console.log("NO_APP_TAB"); await browser.close(); process.exit(1); }
+if (!page) {
+  console.log("NO_APP_TAB");
+  await browser.close();
+  process.exit(1);
+}
 await page.bringToFront();
 
-const extract = () => page.evaluate(() => {
-  const txt = (sel) => Array.from(document.querySelectorAll(sel)).map((e) => (e.innerText || "").trim()).filter(Boolean);
-  const heads = txt("th");
-  const buttons = Array.from(document.querySelectorAll("button,[role=button]"))
-    .map((b) => (b.innerText || "").trim()).filter(Boolean).filter((t) => t.length < 40);
-  const heading = txt("h1,h2,h3")[0] || "";
-  // 兜底：主内容区文本
-  const main = document.querySelector("main") || document.querySelector("#root") || document.body;
-  const bodyText = (main ? main.innerText : "").trim().slice(0, 2500);
-  return { url: location.href, heading, thCount: heads.length, heads: heads.slice(0, 25), buttons: buttons.slice(0, 30), bodyText };
-});
+const extract = () =>
+  page.evaluate(() => {
+    const txt = (sel) =>
+      Array.from(document.querySelectorAll(sel))
+        .map((e) => (e.innerText || "").trim())
+        .filter(Boolean);
+    const heads = txt("th");
+    const buttons = Array.from(document.querySelectorAll("button,[role=button]"))
+      .map((b) => (b.innerText || "").trim())
+      .filter(Boolean)
+      .filter((t) => t.length < 40);
+    const heading = txt("h1,h2,h3")[0] || "";
+    // 兜底：主内容区文本
+    const main = document.querySelector("main") || document.querySelector("#root") || document.body;
+    const bodyText = (main ? main.innerText : "").trim().slice(0, 2500);
+    return {
+      url: location.href,
+      heading,
+      thCount: heads.length,
+      heads: heads.slice(0, 25),
+      buttons: buttons.slice(0, 30),
+      bodyText,
+    };
+  });
 
 for (const [slug, url] of ROUTES) {
   try {

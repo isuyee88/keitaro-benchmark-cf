@@ -28,10 +28,7 @@ export interface ClickAnalyticsRow {
  * 按 AE 契约写入一个 datapoint。writeDataPoint 非阻塞，**不得 await**（避免拖慢热路径）。
  * 返回相同的 row 以便调用方在事件里携带（可选）。
  */
-export function writeClickDataPoint(
-  ae: AnalyticsEngineDataset,
-  row: ClickAnalyticsRow
-): void {
+export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyticsRow): void {
   ae.writeDataPoint({
     indexes: [row.campaignId],
     doubles: [

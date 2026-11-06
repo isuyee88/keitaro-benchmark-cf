@@ -100,7 +100,7 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
     where.push("blob13 = $subId");
     params.subId = o.subId;
   }
-    // #35：排序模式用白名单列 + 同方向 (timestamp, blob1) 兜底，构成全序（clickId 唯一），
+  // #35：排序模式用白名单列 + 同方向 (timestamp, blob1) 兜底，构成全序（clickId 唯一），
   // OFFSET 翻页在不重不漏的前提下结果稳定；AE SQL 不支持 NULLS FIRST/LAST，NULL 归组后仍由兜底键定序。
   const orderBy = o.sortCol
     ? `ORDER BY ${CLICK_SORT_COLUMNS[o.sortCol]} ${o.sortDir === "desc" ? "DESC" : "ASC"}, timestamp ${o.sortDir === "desc" ? "DESC" : "ASC"}, blob1 ${o.sortDir === "desc" ? "DESC" : "ASC"}`

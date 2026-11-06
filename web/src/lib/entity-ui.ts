@@ -3,16 +3,7 @@
 import type { EntityName } from "./entities";
 import type { Dim } from "./report";
 
-export type MetricKey =
-  | "clicks"
-  | "uniques"
-  | "conversions"
-  | "cr"
-  | "revenue"
-  | "cost"
-  | "profit"
-  | "roi"
-  | "epc";
+export type MetricKey = "clicks" | "uniques" | "conversions" | "cr" | "revenue" | "cost" | "profit" | "roi" | "epc";
 
 export interface ListColumn {
   key: string;

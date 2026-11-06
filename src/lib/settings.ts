@@ -27,7 +27,9 @@ const aliasDefaults = Object.fromEntries(ALIAS_KEYS.map((k) => [k, ""])) as Reco
 aliasDefaults.keyword = "keyword, utm_term, utm_kwd";
 aliasDefaults.source = "source, utm_source";
 
-const aliasShape = Object.fromEntries(ALIAS_KEYS.map((k) => [k, z.string().max(500).default("")])) as unknown as z.ZodRawShape;
+const aliasShape = Object.fromEntries(
+  ALIAS_KEYS.map((k) => [k, z.string().max(500).default("")]),
+) as unknown as z.ZodRawShape;
 
 const aliasSchema = z.object(aliasShape).default(aliasDefaults);
 
@@ -83,12 +85,25 @@ export const privacySettingsSchema = z.object({
 });
 
 export const postbackAliasesSchema = z.object({
-  subid: z.array(z.string().trim().min(1).max(50)).max(20).default(["subid", "trackID", "subaccount", "aff_sub", "clickid", "subId"]),
+  subid: z
+    .array(z.string().trim().min(1).max(50))
+    .max(20)
+    .default(["subid", "trackID", "subaccount", "aff_sub", "clickid", "subId"]),
   status: z.array(z.string().trim().min(1).max(50)).max(20).default(["type"]),
   payout: z
     .array(z.string().trim().min(1).max(50))
     .max(20)
-    .default(["revenue", "profit", "summ_approved", "payment", "amount", "order_sum", "order_amount", "affiliateCommission", "value"]),
+    .default([
+      "revenue",
+      "profit",
+      "summ_approved",
+      "payment",
+      "amount",
+      "order_sum",
+      "order_amount",
+      "affiliateCommission",
+      "value",
+    ]),
   tid: z.array(z.string().trim().min(1).max(50)).max(20).default(["transaction_id", "txid", "trans_id", "receipt"]),
 });
 
@@ -120,7 +135,7 @@ const customMetricSchema = z.object({
         op: z.enum(["<", "<=", ">", ">="]),
         threshold: z.number(),
         tone: z.enum(["neg", "pos"]),
-      })
+      }),
     )
     .max(HIGHLIGHT_RULES_MAX)
     .default([]),
@@ -159,12 +174,60 @@ export const conversionTypesSchema = z.object({
     .array(conversionTypeSchema)
     .max(50)
     .default([
-      { id: "sale", name: "Sale", values: ["sale", "approved", "1", "done", "confirm"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["lead", "rejected"] },
-      { id: "lead", name: "Lead", values: ["lead"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["sale", "rejected"] },
-      { id: "rejected", name: "Rejected", values: ["rejected", "failure", "reject", "cancelled"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["sale"] },
-      { id: "trash", name: "Trash", values: ["trash"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: [] },
-      { id: "registration", name: "Registration", values: ["reg", "registration"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["lead", "sale"] },
-      { id: "deposit", name: "Deposit", values: ["dep", "deposit"], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: [] },
+      {
+        id: "sale",
+        name: "Sale",
+        values: ["sale", "approved", "1", "done", "confirm"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: ["lead", "rejected"],
+      },
+      {
+        id: "lead",
+        name: "Lead",
+        values: ["lead"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: ["sale", "rejected"],
+      },
+      {
+        id: "rejected",
+        name: "Rejected",
+        values: ["rejected", "failure", "reject", "cancelled"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: ["sale"],
+      },
+      {
+        id: "trash",
+        name: "Trash",
+        values: ["trash"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: [],
+      },
+      {
+        id: "registration",
+        name: "Registration",
+        values: ["reg", "registration"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: ["lead", "sale"],
+      },
+      {
+        id: "deposit",
+        name: "Deposit",
+        values: ["dep", "deposit"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: [],
+      },
     ]),
 });
 
@@ -177,7 +240,7 @@ export const conversionTypesSchema = z.object({
 export function isLegalTransition(
   items: ConversionType[],
   oldType: string | null | undefined,
-  newType: string
+  newType: string,
 ): boolean {
   const old = oldType ? items.find((t) => t.id === oldType) : undefined;
   if (!old) return true;
@@ -205,29 +268,101 @@ export const geoProfilesSchema = z.object({
         id: "west-europe",
         name: "West Europe",
         countries: [
-          "United Kingdom", "Germany", "France", "Italy", "Austria", "Switzerland", "Spain", "Netherlands",
-          "Belgium", "Denmark", "Sweden", "Norway", "Portugal", "Finland", "Iceland", "Ireland", "Luxembourg",
-          "Monaco", "Andorra", "Gibraltar", "Greece", "Malta", "San Marino", "Vatican", "Faroe Islands", "Cyprus",
+          "United Kingdom",
+          "Germany",
+          "France",
+          "Italy",
+          "Austria",
+          "Switzerland",
+          "Spain",
+          "Netherlands",
+          "Belgium",
+          "Denmark",
+          "Sweden",
+          "Norway",
+          "Portugal",
+          "Finland",
+          "Iceland",
+          "Ireland",
+          "Luxembourg",
+          "Monaco",
+          "Andorra",
+          "Gibraltar",
+          "Greece",
+          "Malta",
+          "San Marino",
+          "Vatican",
+          "Faroe Islands",
+          "Cyprus",
         ],
       },
       {
         id: "europe",
         name: "Europe",
         countries: [
-          "Albania", "United Kingdom", "Germany", "France", "Italy", "Austria", "Switzerland", "Spain",
-          "Netherlands", "Belgium", "Denmark", "Sweden", "Norway", "Portugal", "Finland", "Iceland", "Ireland",
-          "Luxembourg", "Monaco", "Andorra", "Gibraltar", "Greece", "Malta", "San Marino", "Vatican",
-          "Faroe Islands", "Cyprus", "Belarus", "Bosnia and Herzegovina", "Bulgaria", "Croatia", "Czech Republic",
-          "Estonia", "Hungary", "Latvia", "Lithuania", "Macedonia", "Moldova", "Montenegro", "Poland", "Romania",
-          "Serbia", "Slovakia", "Slovenia", "Ukraine",
+          "Albania",
+          "United Kingdom",
+          "Germany",
+          "France",
+          "Italy",
+          "Austria",
+          "Switzerland",
+          "Spain",
+          "Netherlands",
+          "Belgium",
+          "Denmark",
+          "Sweden",
+          "Norway",
+          "Portugal",
+          "Finland",
+          "Iceland",
+          "Ireland",
+          "Luxembourg",
+          "Monaco",
+          "Andorra",
+          "Gibraltar",
+          "Greece",
+          "Malta",
+          "San Marino",
+          "Vatican",
+          "Faroe Islands",
+          "Cyprus",
+          "Belarus",
+          "Bosnia and Herzegovina",
+          "Bulgaria",
+          "Croatia",
+          "Czech Republic",
+          "Estonia",
+          "Hungary",
+          "Latvia",
+          "Lithuania",
+          "Macedonia",
+          "Moldova",
+          "Montenegro",
+          "Poland",
+          "Romania",
+          "Serbia",
+          "Slovakia",
+          "Slovenia",
+          "Ukraine",
         ],
       },
       {
         id: "english-speaking",
         name: "English-Speaking",
         countries: [
-          "United States", "United Kingdom", "Canada", "Australia", "New Zealand", "Ireland", "South Africa",
-          "Singapore", "Jamaica", "Trinidad and Tobago", "Guyana", "Barbados",
+          "United States",
+          "United Kingdom",
+          "Canada",
+          "Australia",
+          "New Zealand",
+          "Ireland",
+          "South Africa",
+          "Singapore",
+          "Jamaica",
+          "Trinidad and Tobago",
+          "Guyana",
+          "Barbados",
         ],
       },
       {
@@ -239,9 +374,26 @@ export const geoProfilesSchema = z.object({
         id: "spanish-speaking",
         name: "Spanish-Speaking",
         countries: [
-          "Colombia", "Spain", "Argentina", "Mexico", "Venezuela", "Peru", "Chile", "Ecuador", "Guatemala",
-          "Cuba", "Dominican Republic", "Honduras", "Bolivia", "El Salvador", "Nicaragua", "Paraguay",
-          "Costa Rica", "Uruguay", "Panama", "Equatorial Guinea",
+          "Colombia",
+          "Spain",
+          "Argentina",
+          "Mexico",
+          "Venezuela",
+          "Peru",
+          "Chile",
+          "Ecuador",
+          "Guatemala",
+          "Cuba",
+          "Dominican Republic",
+          "Honduras",
+          "Bolivia",
+          "El Salvador",
+          "Nicaragua",
+          "Paraguay",
+          "Costa Rica",
+          "Uruguay",
+          "Panama",
+          "Equatorial Guinea",
         ],
       },
     ]),

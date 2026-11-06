@@ -27,7 +27,7 @@ const gz = gzipSync(raw, { level: 9 }).length;
 const kb = gz / 1024;
 const pass = kb <= LIMIT_KB;
 console.log(
-  `[bundle] ${entry[0]} raw=${(raw.length / 1024).toFixed(2)} kB gzip=${kb.toFixed(2)} kB limit=${LIMIT_KB} kB → ${pass ? "PASS" : "FAIL"}`
+  `[bundle] ${entry[0]} raw=${(raw.length / 1024).toFixed(2)} kB gzip=${kb.toFixed(2)} kB limit=${LIMIT_KB} kB → ${pass ? "PASS" : "FAIL"}`,
 );
 
 // 附：懒加载 chunk 清单（不计入首屏预算，供人工核对）

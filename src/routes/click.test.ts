@@ -41,7 +41,7 @@ function makeEnv(
   offerJson: string | null | undefined = undefined,
   campaignJson: string | null = null,
   flowsJson: string | null = null,
-  extraKv: Record<string, string> = {}
+  extraKv: Record<string, string> = {},
 ): EnvHandles {
   writeDataPoint = vi.fn();
   kvGet = vi.fn(async (key: string) => {
@@ -70,7 +70,12 @@ function makeEnv(
   return { env, writeDataPoint, kvGet, uniqueStub };
 }
 
-const OFFER_JSON = JSON.stringify({ offerId: "offer-1", alias: "o1", url: "https://offer.example/landing", campaignId: "camp-1" });
+const OFFER_JSON = JSON.stringify({
+  offerId: "offer-1",
+  alias: "o1",
+  url: "https://offer.example/landing",
+  campaignId: "camp-1",
+});
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -82,7 +87,11 @@ describe("GET /c/:token 点击热路径", () => {
     const token = await ct3.sign(payload, SECRET);
     const { env, writeDataPoint, kvGet } = makeEnv({}, OFFER_JSON);
 
-    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } }, env);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
 
     expect(res.status).toBe(302);
     const location = new URL(res.headers.get("location")!);
@@ -143,7 +152,11 @@ describe("GET /c/:token 点击热路径", () => {
     const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON);
     uniqueStub.isUnique.mockResolvedValueOnce({ isUnique: false, dupe: "ip_ua" });
 
-    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } }, env);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
     expect(res.status).toBe(302);
     const dp = writeDataPoint.mock.calls[0][0];
     expect(dp.doubles[0]).toBe(0); // d1 isUnique=0
@@ -153,7 +166,11 @@ describe("GET /c/:token 点击热路径", () => {
     const payload = makePayload();
     const token = await ct3.sign(payload, SECRET);
     const { env } = makeEnv({}, OFFER_JSON);
-    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M", "cf-connecting-ip": "1.2.3.4" } }, env);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "M", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
     const setCookie = res.headers.get("set-cookie");
     expect(setCookie).toBeTruthy();
   });
@@ -181,7 +198,11 @@ describe("GET /c/:token 点击热路径", () => {
   it("source_id / utm_source 写入 AE b5（F2）", async () => {
     const token = await ct3.sign(makePayload(), SECRET);
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON);
-    const res = await app.request(`/c/${token}?source_id=fb-ads&utm_source=facebook`, { headers: { "user-agent": "M" } }, env);
+    const res = await app.request(
+      `/c/${token}?source_id=fb-ads&utm_source=facebook`,
+      { headers: { "user-agent": "M" } },
+      env,
+    );
     expect(res.status).toBe(302);
     expect(writeDataPoint.mock.calls[0][0].blobs[4]).toBe("fb-ads");
   });
@@ -251,7 +272,11 @@ describe("GET /c/:token 点击热路径", () => {
       blockRedirect: "https://blocked.example/black",
     });
     const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, campaignJson);
-    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M", "cf-connecting-ip": "1.2.3.9" } }, env);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "M", "cf-connecting-ip": "1.2.3.9" } },
+      env,
+    );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://blocked.example/black");
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -279,7 +304,12 @@ describe("GET /c/:token 点击热路径", () => {
 
   it("白名单闸门：不在白名单 → 拦截；双方命中按 list_mode 定优先级（F7 #9）", async () => {
     const token = await ct3.sign(makePayload(), SECRET);
-    const base = { campaignId: "camp-1", state: "active", defaultSourceId: "", blacklist: [{ type: "ua", value: "bot" }] };
+    const base = {
+      campaignId: "camp-1",
+      state: "active",
+      defaultSourceId: "",
+      blacklist: [{ type: "ua", value: "bot" }],
+    };
     // 白名单仅 US；CN 不在白名单 → 拦截（即使无黑名单命中）
     const whitelistOnly = JSON.stringify({
       ...base,
@@ -297,7 +327,10 @@ describe("GET /c/:token 点击热路径", () => {
       expect(writeDataPoint).not.toHaveBeenCalled();
     }
     // 双方命中：blacklist 模式拦，whitelist 模式放行
-    for (const [mode, expected] of [["blacklist", 404], ["whitelist", 302]] as const) {
+    for (const [mode, expected] of [
+      ["blacklist", 404],
+      ["whitelist", 302],
+    ] as const) {
       const cfg = JSON.stringify({ ...base, listMode: mode, whitelist: [{ type: "country", value: "US" }] });
       const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, cfg);
       const req = new Request(`http://x/c/${token}`, { headers: { "user-agent": "Mozilla bot" } });
@@ -354,7 +387,14 @@ describe("GET /c/:token 点击热路径", () => {
   });
 
   const FLOW_JSON = JSON.stringify([
-    { flowId: "flow-1", campaignId: "camp-1", offerId: "offer-1", landingId: "landing-1", isDefault: false, state: "active" },
+    {
+      flowId: "flow-1",
+      campaignId: "camp-1",
+      offerId: "offer-1",
+      landingId: "landing-1",
+      isDefault: false,
+      state: "active",
+    },
   ]);
 
   it("flow 绑定 landing 且 KV 有 HTML → 200 HTML（F3 LP 路由）", async () => {
@@ -384,7 +424,14 @@ describe("GET /c/:token 点击热路径", () => {
   it("inactive flow 不参与决策 → 回退 token offer，AE 不记该 flow（F3）", async () => {
     const token = await ct3.sign(makePayload(), SECRET);
     const inactive = JSON.stringify([
-      { flowId: "flow-1", campaignId: "camp-1", offerId: "offer-9", landingId: "landing-1", isDefault: false, state: "inactive" },
+      {
+        flowId: "flow-1",
+        campaignId: "camp-1",
+        offerId: "offer-9",
+        landingId: "landing-1",
+        isDefault: false,
+        state: "inactive",
+      },
     ]);
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, inactive);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
@@ -399,7 +446,14 @@ describe("GET /c/:token 点击热路径", () => {
   it("token 未绑定 flow → 用 campaign 默认 flow 的 offer（F3）", async () => {
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const flows = JSON.stringify([
-      { flowId: "f-default", campaignId: "camp-1", offerId: "offer-2", landingId: null, isDefault: true, state: "active" },
+      {
+        flowId: "f-default",
+        campaignId: "camp-1",
+        offerId: "offer-2",
+        landingId: null,
+        isDefault: true,
+        state: "active",
+      },
     ]);
     const offer2 = JSON.stringify({ offerId: "offer-2", url: "https://offer.example/two", status: "active" });
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-2": offer2 });
@@ -413,15 +467,38 @@ describe("GET /c/:token 点击热路径", () => {
 
   it("flow 过滤器按国家命中/不命中（F3）", async () => {
     const flows = JSON.stringify([
-      { flowId: "us-flow", campaignId: "camp-1", offerId: "offer-us", landingId: null, isDefault: false, state: "active", filters: '{"country":["US"]}', weight: 100, position: 0 },
-      { flowId: "cn-flow", campaignId: "camp-1", offerId: "offer-cn", landingId: null, isDefault: true, state: "active", filters: '{"country":["CN"]}', weight: 100, position: 1 },
+      {
+        flowId: "us-flow",
+        campaignId: "camp-1",
+        offerId: "offer-us",
+        landingId: null,
+        isDefault: false,
+        state: "active",
+        filters: '{"country":["US"]}',
+        weight: 100,
+        position: 0,
+      },
+      {
+        flowId: "cn-flow",
+        campaignId: "camp-1",
+        offerId: "offer-cn",
+        landingId: null,
+        isDefault: true,
+        state: "active",
+        filters: '{"country":["CN"]}',
+        weight: 100,
+        position: 1,
+      },
     ]);
     const offers = {
       "offer:offer-us": JSON.stringify({ offerId: "offer-us", url: "https://offer.example/us", status: "active" }),
       "offer:offer-cn": JSON.stringify({ offerId: "offer-cn", url: "https://offer.example/cn", status: "active" }),
     };
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
-    for (const [country, expected, flow] of [["US", "/us", "us-flow"], ["CN", "/cn", "cn-flow"]] as const) {
+    for (const [country, expected, flow] of [
+      ["US", "/us", "us-flow"],
+      ["CN", "/cn", "cn-flow"],
+    ] as const) {
       const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, offers);
       const req = new Request(`http://localhost/c/${token}`, { headers: { "user-agent": "M" } });
       (req as Request & { cf?: { country?: string } }).cf = { country };
@@ -434,8 +511,28 @@ describe("GET /c/:token 点击热路径", () => {
 
   it("加权轮换：25/75 权重下 1000 次点击分配比例在 ±6% 内（F3）", async () => {
     const flows = JSON.stringify([
-      { flowId: "f-25", campaignId: "camp-1", offerId: "offer-25", landingId: null, isDefault: false, state: "active", filters: null, weight: 25, position: 0 },
-      { flowId: "f-75", campaignId: "camp-1", offerId: "offer-75", landingId: null, isDefault: false, state: "active", filters: null, weight: 75, position: 1 },
+      {
+        flowId: "f-25",
+        campaignId: "camp-1",
+        offerId: "offer-25",
+        landingId: null,
+        isDefault: false,
+        state: "active",
+        filters: null,
+        weight: 25,
+        position: 0,
+      },
+      {
+        flowId: "f-75",
+        campaignId: "camp-1",
+        offerId: "offer-75",
+        landingId: null,
+        isDefault: false,
+        state: "active",
+        filters: null,
+        weight: 75,
+        position: 1,
+      },
     ]);
     const offers = {
       "offer:offer-25": JSON.stringify({ offerId: "offer-25", url: "https://offer.example/25", status: "active" }),
@@ -499,9 +596,13 @@ describe("GET /c/:token 点击热路径", () => {
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, null, {
       [SETTINGS_KEY]: runtimeJson({ bots: { enableIpList: true, extraIpList: "10.0.0.0/8" } }),
     });
-    const res = await app.request(`/c/${token}`, {
-      headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "10.9.8.7" },
-    }, env);
+    const res = await app.request(
+      `/c/${token}`,
+      {
+        headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "10.9.8.7" },
+      },
+      env,
+    );
     expect(res.status).toBe(302);
     expect(writeDataPoint.mock.calls[0][0].blobs[9]).toBe("1");
   });

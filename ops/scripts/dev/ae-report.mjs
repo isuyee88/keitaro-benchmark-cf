@@ -33,4 +33,7 @@ async function main() {
   process.exitCode = passes ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[ae-report] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[ae-report] fatal", e.message);
+  process.exit(2);
+});

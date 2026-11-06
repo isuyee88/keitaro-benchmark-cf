@@ -70,9 +70,7 @@ describe("conversionBucketQuery", () => {
 
 describe("withDerivedMetrics / merge", () => {
   it("profit = revenue - cost；cr/epc 按 clicks；roi 在 cost=0 时为 0", () => {
-    const out = withDerivedMetrics(
-      baseRow({ clicks: 200, cost: 10, conversions: 4, revenue: 30, payout: 8 })
-    );
+    const out = withDerivedMetrics(baseRow({ clicks: 200, cost: 10, conversions: 4, revenue: 30, payout: 8 }));
     expect(out.profit).toBe(20);
     expect(out.cr).toBeCloseTo(0.02);
     expect(out.epc).toBeCloseTo(0.15);
@@ -83,11 +81,7 @@ describe("withDerivedMetrics / merge", () => {
 
   it("mergeDimensionMetrics 按维度值对齐；未命中补 0", () => {
     const rows = [baseRow({ offerId: "o1", clicks: 10 }), baseRow({ offerId: "o2", clicks: 5 })];
-    const out = mergeDimensionMetrics(
-      rows,
-      [{ value: "o1", conversions: 2, revenue: 9, payout: 3 }],
-      "offerId"
-    );
+    const out = mergeDimensionMetrics(rows, [{ value: "o1", conversions: 2, revenue: 9, payout: 3 }], "offerId");
     expect(out[0].conversions).toBe(2);
     expect(out[0].revenue).toBe(9);
     expect(out[0].profit).toBe(9);
@@ -108,9 +102,7 @@ describe("withDerivedMetrics / merge", () => {
       baseRow({ bucket: "2026-11-01 00:00:00", clicks: 10, cost: 2 }),
       baseRow({ bucket: "2026-11-01 01:00:00", clicks: 3 }),
     ];
-    const out = mergeBucketMetrics(rows, [
-      { bucket: "2026-11-01 00:00:00", conversions: 1, revenue: 5, payout: 2 },
-    ]);
+    const out = mergeBucketMetrics(rows, [{ bucket: "2026-11-01 00:00:00", conversions: 1, revenue: 5, payout: 2 }]);
     expect(out[0].revenue).toBe(5);
     expect(out[0].profit).toBe(3);
     expect(out[0].roi).toBeCloseTo(1.5);

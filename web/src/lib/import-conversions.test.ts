@@ -21,7 +21,7 @@ describe("import mapping", () => {
         ["", "k2"],
         ["c1", "k3"],
       ],
-      { conversionId: 0, clickId: 1 }
+      { conversionId: 0, clickId: 1 },
     );
     expect(rows[0]).toMatchObject({ conversionId: "c1", clickId: "k1", revenue: "" });
     expect(validateRows(rows)).toEqual([
@@ -31,7 +31,21 @@ describe("import mapping", () => {
   });
 
   it("金额/币种/布尔校验", () => {
-    const base = { conversionId: "c", clickId: "k", status: "", revenue: "", payout: "", cost: "", currency: "", campaignId: "", offerId: "", flowId: "", landingId: "", sourceId: "", isUnique: "" };
+    const base = {
+      conversionId: "c",
+      clickId: "k",
+      status: "",
+      revenue: "",
+      payout: "",
+      cost: "",
+      currency: "",
+      campaignId: "",
+      offerId: "",
+      flowId: "",
+      landingId: "",
+      sourceId: "",
+      isUnique: "",
+    };
     expect(validateRows([{ ...base, cost: "-2" }])[0]).toMatchObject({ field: "cost" });
     expect(validateRows([{ ...base, currency: "EURO" }])[0]).toMatchObject({ field: "currency" });
     expect(validateRows([{ ...base, isUnique: "maybe" }])[0]).toMatchObject({ field: "isUnique" });
@@ -39,7 +53,21 @@ describe("import mapping", () => {
   });
 
   it("长度上限", () => {
-    const base = { conversionId: "c", clickId: "k", status: "", revenue: "", payout: "", cost: "", currency: "", campaignId: "", offerId: "", flowId: "", landingId: "", sourceId: "", isUnique: "" };
+    const base = {
+      conversionId: "c",
+      clickId: "k",
+      status: "",
+      revenue: "",
+      payout: "",
+      cost: "",
+      currency: "",
+      campaignId: "",
+      offerId: "",
+      flowId: "",
+      landingId: "",
+      sourceId: "",
+      isUnique: "",
+    };
     expect(validateRows([{ ...base, conversionId: "x".repeat(129) }])[0]).toMatchObject({ field: "conversionId" });
     expect(validateRows([{ ...base, clickId: "x".repeat(513) }])[0]).toMatchObject({ field: "clickId" });
   });
@@ -63,12 +91,22 @@ describe("importAll", () => {
         const body = JSON.parse(String(init.body)) as { rows: ImportInput[] };
         sizes.push(body.rows.length);
         call++;
-        const errors = call === 2 ? [{ row: 1, conversionId: body.rows[0].conversionId, field: "clickId", message: "bad" }] : [];
+        const errors =
+          call === 2 ? [{ row: 1, conversionId: body.rows[0].conversionId, field: "clickId", message: "bad" }] : [];
         return new Response(
-          JSON.stringify({ ok: true, dryRun: true, total: body.rows.length, valid: body.rows.length - errors.length, inserted: 0, skipped: 0, failed: errors.length, errors }),
-          { status: 200, headers: { "content-type": "application/json" } }
+          JSON.stringify({
+            ok: true,
+            dryRun: true,
+            total: body.rows.length,
+            valid: body.rows.length - errors.length,
+            inserted: 0,
+            skipped: 0,
+            failed: errors.length,
+            errors,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
         );
-      })
+      }),
     );
     const rows = Array.from({ length: 401 }, (_, i) => ({
       conversionId: `c${i}`,

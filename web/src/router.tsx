@@ -8,9 +8,7 @@ import { ENTITY_CONFIGS, type EntityName } from "./lib/entities";
 
 // 路由级 lazy 的首次水合兜底：避免 React Router 在入口 chunk 加载期间报
 // "No HydrateFallback element provided" 警告（PERF1 E2E 控制台零 warning 门禁）。
-const RouteFallback = () => (
-  <div className="grid min-h-screen place-items-center text-sm text-slate-500">加载中…</div>
-);
+const RouteFallback = () => <div className="grid min-h-screen place-items-center text-sm text-slate-500">加载中…</div>;
 
 // 路由级懒加载：首屏只保留壳/登录/守卫；报表与实体页按需下载（PERF1）。
 // 深链直访时 React Router 会先取对应 chunk 再渲染，E2E 已覆盖。

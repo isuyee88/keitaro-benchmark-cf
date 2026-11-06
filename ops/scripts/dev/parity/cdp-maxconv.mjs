@@ -18,7 +18,7 @@ const browser = await chromium.connectOverCDP(CDP);
 const pages = browser.contexts().flatMap((c) => c.pages());
 
 if (cmd === "list") {
-  for (const p of pages) console.log(p.url(), "::", (await p.title()));
+  for (const p of pages) console.log(p.url(), "::", await p.title());
   await browser.close();
   process.exit(0);
 }

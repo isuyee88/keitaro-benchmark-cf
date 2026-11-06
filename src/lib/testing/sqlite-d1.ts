@@ -49,7 +49,7 @@ class TestStatement {
   constructor(
     private readonly db: SqliteDb,
     private readonly sql: string,
-    private readonly params: unknown[] = []
+    private readonly params: unknown[] = [],
   ) {}
 
   bind(...params: unknown[]): TestStatement {

@@ -40,17 +40,29 @@ describe("detectMime / validateAsset", () => {
     // HTML 里嵌 <svg> 不是 SVG 文档，必须拒绝（不能只搜前 2KB 是否出现 <svg）。
     expect(
       detectMime(
-        new TextEncoder().encode('<html><body><svg xmlns="http://www.w3.org/2000/svg"></svg><script>alert(1)</script></body></html>')
-      )
+        new TextEncoder().encode(
+          '<html><body><svg xmlns="http://www.w3.org/2000/svg"></svg><script>alert(1)</script></body></html>',
+        ),
+      ),
     ).toBeNull();
     expect(
-      detectMime(new TextEncoder().encode('<?xml version="1.0"?>\n<!-- icon -->\n<svg xmlns="http://www.w3.org/2000/svg"/>'))
+      detectMime(
+        new TextEncoder().encode('<?xml version="1.0"?>\n<!-- icon -->\n<svg xmlns="http://www.w3.org/2000/svg"/>'),
+      ),
     ).toBe("image/svg+xml");
     // 合法前缀：BOM、纯空白、DOCTYPE。
-    expect(detectMime(new TextEncoder().encode('\uFEFF<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe("image/svg+xml");
-    expect(detectMime(new TextEncoder().encode('\n\n  <svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe("image/svg+xml");
+    expect(detectMime(new TextEncoder().encode('\uFEFF<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(
+      "image/svg+xml",
+    );
+    expect(detectMime(new TextEncoder().encode('\n\n  <svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(
+      "image/svg+xml",
+    );
     expect(
-      detectMime(new TextEncoder().encode('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg/>'))
+      detectMime(
+        new TextEncoder().encode(
+          '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg/>',
+        ),
+      ),
     ).toBe("image/svg+xml");
     expect(detectMime(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBeNull();
     expect(detectMime(new Uint8Array([0x1f, 0x8b, 0x08]))).toBeNull();
@@ -100,17 +112,36 @@ describe("KV 信封", () => {
     expect(await readAsset(kv, "logo")).toBeNull();
     kv.__store.set(brandingKey("logo"), "not-json");
     expect(await readAsset(kv, "logo")).toBeNull();
-    expect(parseAsset(JSON.stringify({ kind: "logo", mime: "image/x-icon", data: "AA==", size: 1, etag: "e", updatedAt: "" }))).toBeNull();
     expect(
       parseAsset(
-        JSON.stringify({ kind: "logo", mime: "image/png", data: "AA==", size: BRANDING_MAX_BYTES + 1, etag: "e", updatedAt: "" })
-      )
+        JSON.stringify({ kind: "logo", mime: "image/x-icon", data: "AA==", size: 1, etag: "e", updatedAt: "" }),
+      ),
     ).toBeNull();
-    expect(parseAsset(JSON.stringify({ kind: "logo", mime: "image/png", data: "", size: 1, etag: "e", updatedAt: "" }))).toBeNull();
+    expect(
+      parseAsset(
+        JSON.stringify({
+          kind: "logo",
+          mime: "image/png",
+          data: "AA==",
+          size: BRANDING_MAX_BYTES + 1,
+          etag: "e",
+          updatedAt: "",
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseAsset(JSON.stringify({ kind: "logo", mime: "image/png", data: "", size: 1, etag: "e", updatedAt: "" })),
+    ).toBeNull();
     // 非 base64 / base64 长度与 size 不符 → null（否则公开读取会在 atob 处 500）。
-    expect(parseAsset(JSON.stringify({ kind: "logo", mime: "image/png", data: "!!!", size: 3, etag: "e", updatedAt: "" }))).toBeNull();
-    expect(parseAsset(JSON.stringify({ kind: "logo", mime: "image/png", data: "AA==", size: 2, etag: "e", updatedAt: "" }))).toBeNull();
-    expect(parseAsset(JSON.stringify({ kind: "logo", mime: "image/png", data: "AA==", size: 1, etag: "e", updatedAt: "" }))).not.toBeNull();
+    expect(
+      parseAsset(JSON.stringify({ kind: "logo", mime: "image/png", data: "!!!", size: 3, etag: "e", updatedAt: "" })),
+    ).toBeNull();
+    expect(
+      parseAsset(JSON.stringify({ kind: "logo", mime: "image/png", data: "AA==", size: 2, etag: "e", updatedAt: "" })),
+    ).toBeNull();
+    expect(
+      parseAsset(JSON.stringify({ kind: "logo", mime: "image/png", data: "AA==", size: 1, etag: "e", updatedAt: "" })),
+    ).not.toBeNull();
   });
 
   it("KV 不可用 → null，不抛错", async () => {

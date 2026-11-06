@@ -22,12 +22,18 @@ function b64url(bytes) {
   return Buffer.from(bin, "binary").toString("base64url");
 }
 async function hmacTrunc(secret, payload) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(payload));
   return new Uint8Array(sig.slice(0, 16));
 }
 async function signToken(payload, secret) {
-  const canonical = JSON.stringify(Object.keys(payload).sort().reduce((o, k) => ((o[k] = payload[k]), o), {}));
+  const canonical = JSON.stringify(
+    Object.keys(payload)
+      .sort()
+      .reduce((o, k) => ((o[k] = payload[k]), o), {}),
+  );
   const sig = await hmacTrunc(secret, canonical);
   return `${b64url(sig)}.${b64url(Buffer.from(canonical))}`;
 }
@@ -46,17 +52,39 @@ async function main() {
   const h = await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(15000), ...TXT });
   const hb = await h.json();
   console.log(`[hit-click-cloud] health ${BASE} → ${h.status} ${JSON.stringify(hb)}`);
-  if (h.status !== 200) { process.exitCode = 1; return; }
+  if (h.status !== 200) {
+    process.exitCode = 1;
+    return;
+  }
 
-  const token = await signToken({
-    clickId: `perf-${Date.now()}`, campaignId: "camp-1", offerId: "offer-1",
-    flowId: "flow-1", landingId: "landing-1", variant: "v1", issuedAt: new Date().toISOString(),
-  }, SECRET);
+  const token = await signToken(
+    {
+      clickId: `perf-${Date.now()}`,
+      campaignId: "camp-1",
+      offerId: "offer-1",
+      flowId: "flow-1",
+      landingId: "landing-1",
+      variant: "v1",
+      issuedAt: new Date().toISOString(),
+    },
+    SECRET,
+  );
 
-  const probe = await fetch(`${BASE}/c/${token}`, { redirect: "manual", signal: AbortSignal.timeout(15000), headers: { "user-agent": "hit-click-bench" }, ...TXT });
+  const probe = await fetch(`${BASE}/c/${token}`, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(15000),
+    headers: { "user-agent": "hit-click-bench" },
+    ...TXT,
+  });
   const probeSt = serverWorkerMs(probe.headers);
-  console.log(`[hit-click-cloud] probe /c → ${probe.status} loc=${probe.headers.get("location") || "-"} server-timing=${probeSt ?? "n/a"}`);
-  if (probe.status !== 302) { console.error("[hit-click-cloud] /c 非 302，中止 TTFB"); process.exitCode = 1; return; }
+  console.log(
+    `[hit-click-cloud] probe /c → ${probe.status} loc=${probe.headers.get("location") || "-"} server-timing=${probeSt ?? "n/a"}`,
+  );
+  if (probe.status !== 302) {
+    console.error("[hit-click-cloud] /c 非 302，中止 TTFB");
+    process.exitCode = 1;
+    return;
+  }
 
   const times = [];
   const workers = Array.from({ length: Math.min(CONC, N) }, () =>
@@ -65,22 +93,36 @@ async function main() {
         if (times.length >= N) break;
         const t0 = performance.now();
         try {
-          const r = await fetch(`${BASE}/c/${token}`, { redirect: "manual", signal: AbortSignal.timeout(15000), headers: { "user-agent": "hit-click-bench" }, ...TXT });
+          const r = await fetch(`${BASE}/c/${token}`, {
+            redirect: "manual",
+            signal: AbortSignal.timeout(15000),
+            headers: { "user-agent": "hit-click-bench" },
+            ...TXT,
+          });
           const w = serverWorkerMs(r.headers);
-          times.push(w ?? (performance.now() - t0)); // 有 Server-Timing 用 worker 耗时，否则端到端
+          times.push(w ?? performance.now() - t0); // 有 Server-Timing 用 worker 耗时，否则端到端
         } catch {}
       }
-    })()
+    })(),
   );
   await Promise.all(workers);
 
   times.sort((a, b) => a - b);
   const p = (q) => (times.length ? times[Math.min(times.length - 1, Math.floor((q / 100) * times.length))] : 0);
-  const report = { n: times.length, p50: +p(50).toFixed(2), p95: +p(95).toFixed(2), p99: +p(99).toFixed(2), p100: +p(100).toFixed(2) };
+  const report = {
+    n: times.length,
+    p50: +p(50).toFixed(2),
+    p95: +p(95).toFixed(2),
+    p99: +p(99).toFixed(2),
+    p100: +p(100).toFixed(2),
+  };
   console.log("[hit-click-cloud] report(worker Server-Timing 口径)", JSON.stringify(report));
   const ok = report.n === N && report.p100 < 300;
   console.log(`[hit-click-cloud] ${ok ? "PASS" : "FAIL"} → p100=${report.p100}ms (<300ms), n=${report.n}/${N}`);
   process.exitCode = ok ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[hit-click-cloud] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[hit-click-cloud] fatal", e.message);
+  process.exit(2);
+});

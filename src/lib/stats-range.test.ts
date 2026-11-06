@@ -12,11 +12,14 @@ async function seed(db: any, rows: Array<[string, string, number, number]>) {
       .prepare(
         `INSERT INTO click_stats_hourly
          (hour_utc, campaign_id, offer_id, flow_id, landing_id, source_id, sub_id, country, device, os, browser, clicks, uniques, updated_at)
-         VALUES (?, 'camp-1', 'offer-1', '', '', '', '', ?, 'desktop', 'windows', 'chrome', ?, ?, ?)`
+         VALUES (?, 'camp-1', 'offer-1', '', '', '', '', ?, 'desktop', 'windows', 'chrome', ?, ?, ?)`,
       )
       .bind(hour, country, clicks, uniques, hour)
       .run();
-    await db.prepare("INSERT INTO rollup_runs (hour_utc, rows, ok, updated_at) VALUES (?, 1, 1, ?)").bind(hour, hour).run();
+    await db
+      .prepare("INSERT INTO rollup_runs (hour_utc, rows, ok, updated_at) VALUES (?, 1, 1, ?)")
+      .bind(hour, hour)
+      .run();
   }
 }
 
@@ -36,14 +39,21 @@ describe("stats-range", () => {
 
   it("mergeTotals 按维度值求和、按 clicks 降序", () => {
     const out = mergeTotals(
-      [{ value: "US", clicks: 1, uniques: 1 }, { value: "JP", clicks: 5, uniques: 2 }],
-      [{ value: "US", clicks: 2, uniques: 1 }]
+      [
+        { value: "US", clicks: 1, uniques: 1 },
+        { value: "JP", clicks: 5, uniques: 2 },
+      ],
+      [{ value: "US", clicks: 2, uniques: 1 }],
     );
     expect(out).toEqual([
       { value: "JP", clicks: 5, uniques: 2 },
       { value: "US", clicks: 3, uniques: 2 },
     ]);
-    expect(mapTotals([{ dim_value: null, clicks: "2", uniques: "1" }])[0]).toEqual({ value: "", clicks: 2, uniques: 1 });
+    expect(mapTotals([{ dim_value: null, clicks: "2", uniques: "1" }])[0]).toEqual({
+      value: "",
+      clicks: 2,
+      uniques: 1,
+    });
   });
 
   it("完全在今天之前 → 只读 D1（永久历史），coverage 如实", async () => {
@@ -54,7 +64,13 @@ describe("stats-range", () => {
       ["2026-11-02T02:00:00.000Z", "JP", 3, 1],
     ]);
     const query = vi.fn();
-    const out = await dimensionRange({ DB: db, ANALYTICS_SQL: { query } as any }, "country", "2026-11-02T00:00:00.000Z", "2026-11-02T03:00:00.000Z", NOW);
+    const out = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: { query } as any },
+      "country",
+      "2026-11-02T00:00:00.000Z",
+      "2026-11-02T03:00:00.000Z",
+      NOW,
+    );
     expect(out.source).toBe("d1");
     expect(out.coverage).toEqual({ hours: 3, rolled: 3, complete: true });
     expect(out.rows).toEqual([
@@ -67,7 +83,13 @@ describe("stats-range", () => {
   it("完全在今天之内 → 只读 AE，不查 D1", async () => {
     const db = await createTestD1();
     const q = ae(() => [{ country: "US", clicks: 7, uniques: 3 }]);
-    const out = await dimensionRange({ DB: db, ANALYTICS_SQL: q as any }, "country", "2026-11-04T00:00:00.000Z", "2026-11-04T06:00:00.000Z", NOW);
+    const out = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "country",
+      "2026-11-04T00:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+    );
     expect(out.source).toBe("ae");
     expect(out.rows).toEqual([{ value: "US", clicks: 7, uniques: 3 }]);
     const params = q.query.mock.calls[0][0].params;
@@ -84,7 +106,13 @@ describe("stats-range", () => {
       expect(params.from).toBe("2026-11-03T16:00:00.000Z"); // +08 今天起点
       return [{ country: "US", clicks: 5, uniques: 2 }];
     });
-    const out = await dimensionRange({ DB: db, ANALYTICS_SQL: q as any }, "country", "2026-11-03T12:00:00.000Z", "2026-11-04T06:00:00.000Z", NOW);
+    const out = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "country",
+      "2026-11-03T12:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+    );
     expect(out.source).toBe("d1+ae");
     expect(out.coverage).toEqual({ hours: 4, rolled: 2, complete: false });
     expect(out.rows).toEqual([
@@ -95,11 +123,23 @@ describe("stats-range", () => {
 
   it("非法区间 / 未知维度 → 抛错（路由层 400）", async () => {
     const db = await createTestD1();
-    await expect(dimensionRange({ DB: db, ANALYTICS_SQL: {} as any }, "country", "2026-11-04T00:00:00Z", "2026-11-03T00:00:00Z", NOW)).rejects.toThrow(
-      /invalid range/
-    );
-    await expect(dimensionRange({ DB: db, ANALYTICS_SQL: {} as any }, "nope" as any, "2026-11-03T00:00:00Z", "2026-11-04T00:00:00Z", NOW)).rejects.toThrow(
-      /unsupported dim/
-    );
+    await expect(
+      dimensionRange(
+        { DB: db, ANALYTICS_SQL: {} as any },
+        "country",
+        "2026-11-04T00:00:00Z",
+        "2026-11-03T00:00:00Z",
+        NOW,
+      ),
+    ).rejects.toThrow(/invalid range/);
+    await expect(
+      dimensionRange(
+        { DB: db, ANALYTICS_SQL: {} as any },
+        "nope" as any,
+        "2026-11-03T00:00:00Z",
+        "2026-11-04T00:00:00Z",
+        NOW,
+      ),
+    ).rejects.toThrow(/unsupported dim/);
   });
 });

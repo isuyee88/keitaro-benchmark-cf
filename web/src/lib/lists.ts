@@ -60,7 +60,7 @@ export function parseRules(raw: unknown): ListRule[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (r): r is ListRule =>
-        r && typeof r === "object" && LIST_RULE_TYPES.includes(r.type) && typeof r.value === "string"
+        r && typeof r === "object" && LIST_RULE_TYPES.includes(r.type) && typeof r.value === "string",
     );
   } catch {
     return [];

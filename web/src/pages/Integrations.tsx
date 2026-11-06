@@ -52,7 +52,10 @@ export default function Integrations() {
     <section data-testid="integrations-page">
       <header className="mb-5 flex items-center gap-4">
         <h1 className="page-title mb-0">Integrations</h1>
-        <a className="tc-link ml-auto inline-flex items-center gap-1" href="mailto:support@example.com?subject=Suggest%20integration">
+        <a
+          className="tc-link ml-auto inline-flex items-center gap-1"
+          href="mailto:support@example.com?subject=Suggest%20integration"
+        >
           Suggest integration
         </a>
       </header>
@@ -66,7 +69,9 @@ export default function Integrations() {
             data-testid={`integration-${c.slug}`}
           >
             <div className="flex min-h-[92px] items-center justify-center gap-2">
-              <span className={`grid h-10 w-10 place-items-center rounded-full bg-[var(--tc-surface)] text-xl font-semibold shadow-sm ${c.tone}`}>
+              <span
+                className={`grid h-10 w-10 place-items-center rounded-full bg-[var(--tc-surface)] text-xl font-semibold shadow-sm ${c.tone}`}
+              >
                 {c.tiles[0]}
               </span>
               <span className={`text-2xl font-semibold ${c.tone}`}>{c.name}</span>

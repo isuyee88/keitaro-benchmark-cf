@@ -10,12 +10,7 @@ import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../li
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { landingConfigKey } from "../lib/landing-config";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
-import {
-  isConfiguredBot,
-  loadRuntimeSettings,
-  resolveSourceId,
-  resolveSubId,
-} from "../lib/runtime-settings";
+import { isConfiguredBot, loadRuntimeSettings, resolveSourceId, resolveSubId } from "../lib/runtime-settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
@@ -95,7 +90,7 @@ function parseFlowFilters(raw: string | null | undefined): FlowFilters | null {
 function flowMatches(
   flow: FlowConfig,
   dims: { country: string; device: string; subId: string },
-  sourceId: string
+  sourceId: string,
 ): boolean {
   const f = parseFlowFilters(flow.filters);
   if (!f) return true;
@@ -142,7 +137,11 @@ click.get("/:token", async (c) => {
   const t0 = performance.now();
 
   // 1) 验签（失败统一 422，不回显原因）
-  const payload: Ct3TokenPayload | null = await ct3.verify(token, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS);
+  const payload: Ct3TokenPayload | null = await ct3.verify(
+    token,
+    env.CLICK_TOKEN_SECRET,
+    env.CLICK_TOKEN_SECRET_PREVIOUS,
+  );
   if (!payload) {
     // 签名错/过期/格式错一律 422
     return c.json({ ok: false, status: 422 }, 422);
@@ -157,7 +156,7 @@ click.get("/:token", async (c) => {
     ua,
     (c.req.raw as Request & { cf?: { country?: string } }).cf?.country,
     requestUrl,
-    c.req.header("referer") || ""
+    c.req.header("referer") || "",
   );
 
   // 2) 并行读取 campaign 配置、flow 快照、token 绑定的 offer 与运行时设置（各 1 次 KV get）。
@@ -183,7 +182,7 @@ click.get("/:token", async (c) => {
         blacklist: campaignCfg.blacklist ?? [],
         whitelist: campaignCfg.whitelist ?? [],
       },
-      { ip, country: dims.country, ua, referrer: dims.referrer }
+      { ip, country: dims.country, ua, referrer: dims.referrer },
     )
   ) {
     const target = safeBlockRedirect(campaignCfg.blockRedirect);
@@ -208,8 +207,7 @@ click.get("/:token", async (c) => {
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
   const defaultFlow = flows.find((f) => f.isDefault && f.state === "active");
   const matching = flows.filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId));
-  const selectedFlow =
-    boundFlow?.state === "active" ? boundFlow : (pickWeighted(matching, clickId) ?? defaultFlow);
+  const selectedFlow = boundFlow?.state === "active" ? boundFlow : (pickWeighted(matching, clickId) ?? defaultFlow);
 
   // 2.2 Offer 决策：flow 绑定 offer 优先，否则用 token 绑定 offer（签发时已含 campaign 默认 offer）。
   const offerId = selectedFlow?.offerId || payload.offerId;
@@ -224,22 +222,20 @@ click.get("/:token", async (c) => {
   // 记录「实际决策」而不是 token 名义值：绑定 flow 被停用时 resolved 为空，
   // 避免 AE/归因把未参与的 flow 记成已使用；flow 快照整体缺失（历史数据）时保留 token 值。
   const resolvedFlowId = selectedFlow?.flowId ?? (boundFlow ? "" : payload.flowId);
-  const resolvedLandingId = selectedFlow
-    ? (selectedFlow.landingId ?? "")
-    : boundFlow
-      ? ""
-      : payload.landingId;
+  const resolvedLandingId = selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId;
 
   // 3) 去重判定（DO，campaignId 分片；单写者串行化并发双击）
   //    privacy.allowCollectingData=false → 不产生点击统计（不写 DO 指纹、不写 AE），仅做跳转。
   const ts = new Date().toISOString();
   const clickToken = await ct3.sign(
     { ...payload, clickId, offerId, flowId: resolvedFlowId, landingId: resolvedLandingId, issuedAt: ts },
-    env.CLICK_TOKEN_SECRET
+    env.CLICK_TOKEN_SECRET,
   );
   if (runtime.privacy.allowCollectingData) {
     const id = env.UNIQUE_DO.idFromName(payload.campaignId);
-    const stub = env.UNIQUE_DO.get(id) as unknown as { isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }> };
+    const stub = env.UNIQUE_DO.get(id) as unknown as {
+      isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }>;
+    };
     const { isUnique } = await stub.isUnique(ip, ua);
 
     // 4) 写 AE（非阻塞，不 await）。

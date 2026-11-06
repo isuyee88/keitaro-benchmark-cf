@@ -58,11 +58,17 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
           <Line label="Server time" value={q.data.runtime.now} />
           <Line label="Clicks (rolled)" value={q.data.counters.clicksRolled.toLocaleString()} />
           <Line label="Unique clicks (rolled)" value={q.data.counters.uniquesRolled.toLocaleString()} />
-          <Line label="Clicks (AE, 24h)" value={q.data.counters.aeClicks24h == null ? "unreachable" : q.data.counters.aeClicks24h.toLocaleString()} />
+          <Line
+            label="Clicks (AE, 24h)"
+            value={q.data.counters.aeClicks24h == null ? "unreachable" : q.data.counters.aeClicks24h.toLocaleString()}
+          />
           <Line label="Conversions" value={q.data.counters.conversions.toLocaleString()} />
           <Line label="Approved / Rejected" value={`${q.data.counters.approved} / ${q.data.counters.rejected}`} />
           <Line label="Latest conversion" value={q.data.counters.latestConversionAt ?? "—"} />
-          <Line label="Rollup runs" value={`${q.data.counters.rollupOkRuns} OK / ${q.data.counters.rollupRuns} total`} />
+          <Line
+            label="Rollup runs"
+            value={`${q.data.counters.rollupOkRuns} OK / ${q.data.counters.rollupRuns} total`}
+          />
           <Line label="Last rollup hour" value={q.data.counters.lastRollupHour ?? "—"} />
           <Line label="Last rollup update" value={q.data.counters.lastRollupUpdate ?? "—"} />
           <Line label="Last rollup error" value={q.data.counters.lastRollupError ?? "none"} />
@@ -87,7 +93,13 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
                 <tr key={c.name}>
                   <td>{c.name}</td>
                   <td>{c.detail}</td>
-                  <td className={c.status.startsWith("OK") || c.status === "BOUND" ? "text-[var(--tc-success)]" : "text-[var(--tc-danger-accent)]"}>
+                  <td
+                    className={
+                      c.status.startsWith("OK") || c.status === "BOUND"
+                        ? "text-[var(--tc-success)]"
+                        : "text-[var(--tc-danger-accent)]"
+                    }
+                  >
                     {c.status}
                   </td>
                 </tr>

@@ -158,9 +158,7 @@ export function loadConversionColumns(): ConversionColumnKey[] {
     if (!raw) return DEFAULT_CONVERSION_COLUMNS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return DEFAULT_CONVERSION_COLUMNS;
-    const valid = parsed.filter((k): k is ConversionColumnKey =>
-      ALL_CONVERSION_COLUMN_KEYS.includes(k)
-    );
+    const valid = parsed.filter((k): k is ConversionColumnKey => ALL_CONVERSION_COLUMN_KEYS.includes(k));
     return valid.length > 0 ? valid : DEFAULT_CONVERSION_COLUMNS;
   } catch {
     return DEFAULT_CONVERSION_COLUMNS;

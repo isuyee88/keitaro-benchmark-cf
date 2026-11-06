@@ -16,7 +16,14 @@ import {
   runtimeSettingsKey,
 } from "./runtime-settings";
 
-function fakeEnv(opts: { cached?: string | null; getError?: Error; putError?: Error; rows?: Array<{ key: string; value: string }> } = {}) {
+function fakeEnv(
+  opts: {
+    cached?: string | null;
+    getError?: Error;
+    putError?: Error;
+    rows?: Array<{ key: string; value: string }>;
+  } = {},
+) {
   const put = vi.fn(async () => {
     if (opts.putError) throw opts.putError;
   });
@@ -62,7 +69,9 @@ describe("runtime settings 读取层", () => {
   });
 
   it("部分字段快照 → 其余字段补默认值（含 conversion types）", async () => {
-    const { env } = fakeEnv({ cached: JSON.stringify({ main: { currency: "EUR" }, privacy: { allowCollectingData: false } }) });
+    const { env } = fakeEnv({
+      cached: JSON.stringify({ main: { currency: "EUR" }, privacy: { allowCollectingData: false } }),
+    });
     const s = await loadRuntimeSettings(env);
     expect(s.main.currency).toBe("EUR");
     expect(s.main.landingPath).toBe("lander");
@@ -100,11 +109,9 @@ describe("runtime settings 读取层", () => {
     const s = await refreshRuntimeSettings(env);
     expect(s.main.currency).toBe("JPY");
     expect(all).toHaveBeenCalled();
-    expect(put).toHaveBeenCalledWith(
-      "settings:runtime:v1:test",
-      expect.stringContaining('"currency":"JPY"'),
-      { expirationTtl: 300 }
-    );
+    expect(put).toHaveBeenCalledWith("settings:runtime:v1:test", expect.stringContaining('"currency":"JPY"'), {
+      expirationTtl: 300,
+    });
   });
 });
 
@@ -117,7 +124,9 @@ describe("别名 / Bot 判定", () => {
   });
 
   it("自定义 source 别名按配置顺序取值", () => {
-    const custom = buildRuntimeSettings([{ key: "main", value: JSON.stringify({ aliases: { source: "source, utm_source, src" } }) }]);
+    const custom = buildRuntimeSettings([
+      { key: "main", value: JSON.stringify({ aliases: { source: "source, utm_source, src" } }) },
+    ]);
     expect(resolveSourceId(new URL("https://x.test/c/t?src=fb"), custom)).toBe("fb");
     expect(resolveSourceId(new URL("https://x.test/c/t?utm_source=google"), custom)).toBe("google");
   });
@@ -146,7 +155,9 @@ describe("别名 / Bot 判定", () => {
     const emptyBot = buildRuntimeSettings([{ key: "bots", value: JSON.stringify({ emptyUaAsBot: true }) }]);
     expect(isConfiguredBot("", "1.1.1.1", emptyBot)).toBe(true);
 
-    const disabled = buildRuntimeSettings([{ key: "bots", value: JSON.stringify({ enableUserAgentList: false, extraSignatures: "MyCrawler" }) }]);
+    const disabled = buildRuntimeSettings([
+      { key: "bots", value: JSON.stringify({ enableUserAgentList: false, extraSignatures: "MyCrawler" }) },
+    ]);
     expect(isConfiguredBot("MyCrawler", "1.1.1.1", disabled)).toBe(false);
   });
 
@@ -163,7 +174,14 @@ describe("别名 / Bot 判定", () => {
         key: "conversion_types",
         value: JSON.stringify({
           items: [
-            { id: "refund", name: "Refund", values: ["chargeback"], includeInConversions: true, includeInRevenue: false, sendPostback: false },
+            {
+              id: "refund",
+              name: "Refund",
+              values: ["chargeback"],
+              includeInConversions: true,
+              includeInRevenue: false,
+              sendPostback: false,
+            },
           ],
         }),
       },

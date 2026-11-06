@@ -24,16 +24,43 @@ describe("POST /api/admin/rollup", () => {
     const env = { ADMIN_JWT_SECRET: SECRET, DB: db, ANALYTICS_SQL: { query: vi.fn() } } as any;
     expect((await app.request("/api/admin/rollup?hours=0", { method: "POST", ...AUTH }, env)).status).toBe(400);
     expect((await app.request("/api/admin/rollup?hours=25", { method: "POST", ...AUTH }, env)).status).toBe(400);
-    expect((await app.request("/api/admin/rollup?hours=1&from_iso=2026-11-04T05:30:00.000Z", { method: "POST", ...AUTH }, env)).status).toBe(400);
+    expect(
+      (
+        await app.request(
+          "/api/admin/rollup?hours=1&from_iso=2026-11-04T05:30:00.000Z",
+          { method: "POST", ...AUTH },
+          env,
+        )
+      ).status,
+    ).toBe(400);
   });
 
   it("按 from_iso 汇总指定小时 → 200 + rows", async () => {
     const db = await createTestD1();
     const query = vi.fn().mockResolvedValue({
-      data: [{ campaignId: "c", offerId: "o", flowId: "", landingId: "", sourceId: "", subId: "", country: "US", device: "desktop", os: "windows", browser: "chrome", clicks: "2", uniques: "1" }],
+      data: [
+        {
+          campaignId: "c",
+          offerId: "o",
+          flowId: "",
+          landingId: "",
+          sourceId: "",
+          subId: "",
+          country: "US",
+          device: "desktop",
+          os: "windows",
+          browser: "chrome",
+          clicks: "2",
+          uniques: "1",
+        },
+      ],
     });
     const env = { ADMIN_JWT_SECRET: SECRET, DB: db, ANALYTICS_SQL: { query } } as any;
-    const r = await app.request("/api/admin/rollup?hours=1&from_iso=2026-11-04T05:00:00.000Z", { method: "POST", ...AUTH }, env);
+    const r = await app.request(
+      "/api/admin/rollup?hours=1&from_iso=2026-11-04T05:00:00.000Z",
+      { method: "POST", ...AUTH },
+      env,
+    );
     expect(r.status).toBe(200);
     const body: any = await r.json();
     expect(body).toMatchObject({ ok: true, rows: 1, failed: 0 });

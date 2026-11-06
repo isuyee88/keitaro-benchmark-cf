@@ -127,9 +127,7 @@ function customColumn(metric: CompiledMetric): MetricColumn {
     const value = metricValue(metric, r);
     // highlighting 由服务端 zod default([]) 补齐，但调用方可能传未补齐的投影（如 e2e mock）——防御式读取。
     const tone = value === null ? null : highlightTone(metric.highlighting?.[0], value);
-    return (
-      <ToneValue value={value} text={text(r)} forcedTone={tone} />
-    );
+    return <ToneValue value={value} text={text(r)} forcedTone={tone} />;
   };
   return {
     key: `custom:${metric.id}`,
@@ -164,16 +162,10 @@ interface Applied {
   filters: ReportFilters;
 }
 
-function toCsv(
-  rows: GroupedRow[],
-  dims: Dim[],
-  metrics: Array<Pick<MetricColumn, "label" | "text">>
-): string {
+function toCsv(rows: GroupedRow[], dims: Dim[], metrics: Array<Pick<MetricColumn, "label" | "text">>): string {
   const head = [...dims.map((d) => DIM_LABEL[d]), ...metrics.map((m) => m.label)].map(csvCell).join(",");
   const body = rows.map((r) =>
-    [...dims.map((_, i) => r.values[i] ?? ""), ...metrics.map((m) => m.text(r))]
-      .map(csvCell)
-      .join(",")
+    [...dims.map((_, i) => r.values[i] ?? ""), ...metrics.map((m) => m.text(r))].map(csvCell).join(","),
   );
   return [head, ...body].join("\n");
 }
@@ -189,14 +181,14 @@ export default function CreateReport() {
     return dim && DIMS.includes(dim) && value ? { dim, value } : null;
   }, [params]);
   const [groups, setGroups] = useState<Array<Dim | "">>(() =>
-    prefill ? [prefill.dim, "", "", "", ""] : ["", "", "", "", ""]
+    prefill ? [prefill.dim, "", "", "", ""] : ["", "", "", "", ""],
   );
   const [filters, setFilters] = useState<ReportFilters>(() => (prefill ? { [prefill.dim]: prefill.value } : {}));
   const [range, setRange] = useState(prefill ? "24h" : "");
   const [openChip, setOpenChip] = useState<Dim | null>(null);
   const [chipDraft, setChipDraft] = useState("");
   const [applied, setApplied] = useState<Applied | null>(() =>
-    prefill ? { dims: [prefill.dim], range: "24h", filters: { [prefill.dim]: prefill.value } } : null
+    prefill ? { dims: [prefill.dim], range: "24h", filters: { [prefill.dim]: prefill.value } } : null,
   );
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
@@ -210,7 +202,7 @@ export default function CreateReport() {
   });
   const metrics = useMemo(
     () => [...BASE_METRICS, ...compileMetrics(customMetrics.data ?? []).map(customColumn)],
-    [customMetrics.data]
+    [customMetrics.data],
   );
 
   const dims = useMemo(() => groups.filter((g): g is Dim => Boolean(g)), [groups]);
@@ -270,7 +262,10 @@ export default function CreateReport() {
   };
 
   const exportCsv = () => {
-    downloadCsvAndRecord(`report-${(applied?.dims ?? []).join("-") || "none"}.csv`, toCsv(rows, applied?.dims ?? [], shown));
+    downloadCsvAndRecord(
+      `report-${(applied?.dims ?? []).join("-") || "none"}.csv`,
+      toCsv(rows, applied?.dims ?? [], shown),
+    );
   };
 
   return (
@@ -303,7 +298,11 @@ export default function CreateReport() {
                 className="tc-btn"
                 aria-expanded={openChip === chip.dim}
                 onClick={() => toggleChip(chip.dim!)}
-                style={filters[chip.dim] ? { background: "var(--tc-active)", borderColor: "var(--tc-border-strong)" } : undefined}
+                style={
+                  filters[chip.dim]
+                    ? { background: "var(--tc-active)", borderColor: "var(--tc-border-strong)" }
+                    : undefined
+                }
               >
                 {chip.label}
                 <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
@@ -346,14 +345,9 @@ export default function CreateReport() {
                 </div>
               )}
             </div>
-          )
+          ),
         )}
-        <select
-          aria-label="Calendar"
-          className="tc-select"
-          value={range}
-          onChange={(e) => setRange(e.target.value)}
-        >
+        <select aria-label="Calendar" className="tc-select" value={range} onChange={(e) => setRange(e.target.value)}>
           <option value="">Calendar</option>
           {RANGES.map((r) => (
             <option key={r.key} value={r.key}>
@@ -372,7 +366,10 @@ export default function CreateReport() {
         </Link>
         {Object.keys(filters).length > 0 && (
           <span className="text-xs text-[var(--tc-muted)]">
-            Filters: {Object.entries(filters).map(([k, v]) => `${DIM_LABEL[k as Dim]}=${v}`).join(", ")}
+            Filters:{" "}
+            {Object.entries(filters)
+              .map(([k, v]) => `${DIM_LABEL[k as Dim]}=${v}`)
+              .join(", ")}
           </span>
         )}
       </div>
@@ -424,9 +421,7 @@ export default function CreateReport() {
         <ColumnPicker
           columns={metrics.map((m) => ({ key: m.key, label: m.label }))}
           visible={visible}
-          onToggle={(key) =>
-            setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))
-          }
+          onToggle={(key) => setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))}
           onReset={() => setVisible(DEFAULT_VISIBLE)}
         />
         <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports (F7)">
@@ -477,7 +472,9 @@ export default function CreateReport() {
             ...(applied?.dims ?? []).map((d, i) => ({
               key: `dim-${d}`,
               label: DIM_LABEL[d],
-              render: (r: GroupedRow) => <span className="block max-w-[260px] truncate">{r.values[i] || "(unknown)"}</span>,
+              render: (r: GroupedRow) => (
+                <span className="block max-w-[260px] truncate">{r.values[i] || "(unknown)"}</span>
+              ),
             })),
             ...shown.map((m) => ({
               key: m.key,

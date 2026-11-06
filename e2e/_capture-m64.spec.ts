@@ -16,7 +16,7 @@ test("capture m6.4 settings / maintenance / users / integrations", async ({ page
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
-    })
+    }),
   );
   await mockSettingsApi(page);
   await mockBrandingApi(page);

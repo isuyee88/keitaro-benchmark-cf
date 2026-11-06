@@ -20,7 +20,9 @@ test("Import conversions: validate, import, idempotent rerun, error report", asy
           inserted: 0,
           skipped: 0,
           failed: 1,
-          errors: [{ row: 2, conversionId: "imp-2", field: "revenue", message: "revenue must be a non-negative number" }],
+          errors: [
+            { row: 2, conversionId: "imp-2", field: "revenue", message: "revenue must be a non-negative number" },
+          ],
         }),
       });
       return;
@@ -52,7 +54,7 @@ test("Import conversions: validate, import, idempotent rerun, error report", asy
     buffer: Buffer.from(
       "conversion_id,click_id,status,revenue,currency\n" +
         "imp-1,click-1,sale,9.5,EUR\n" +
-        "imp-2,click-2,rejected,-1,USD\n"
+        "imp-2,click-2,rejected,-1,USD\n",
     ),
   });
 

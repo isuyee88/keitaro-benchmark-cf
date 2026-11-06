@@ -19,11 +19,16 @@ async function main() {
     const rows = b.rows || [];
     const shaped = rows.every((x) => x.bucket != null && Number.isFinite(Number(x.clicks)));
     all.push({ bucket, status: r.status, rows: rows.length, shaped });
-    console.log(`[ae-timeseries] ${bucket} → ${r.status} rows=${rows.length} sample=${JSON.stringify(rows.slice(0, 3))}`);
+    console.log(
+      `[ae-timeseries] ${bucket} → ${r.status} rows=${rows.length} sample=${JSON.stringify(rows.slice(0, 3))}`,
+    );
   }
   const passes = all.every((r) => r.status === 200 && r.rows > 0 && r.shaped);
   console.log(`[ae-timeseries] ${passes ? "PASS" : "FAIL"} → ${JSON.stringify(all)}`);
   process.exitCode = passes ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[ae-timeseries] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[ae-timeseries] fatal", e.message);
+  process.exit(2);
+});

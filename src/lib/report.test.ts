@@ -27,19 +27,23 @@ describe("conversionsSummarySql (#49)", () => {
   });
 
   it("includeInRevenue 独立于 conversions 口径", () => {
-    const sql = conversionsSummarySql(types([
-      { id: "sale", includeInRevenue: false },
-      { id: "lead", includeInConversions: false, includeInRevenue: true },
-    ]));
+    const sql = conversionsSummarySql(
+      types([
+        { id: "sale", includeInRevenue: false },
+        { id: "lead", includeInConversions: false, includeInRevenue: true },
+      ]),
+    );
     // conversions CASE 只含 sale；revenue CASE 只含 lead。
     expect(sql).toContain("conversion_type IN ('sale')");
   });
 
   it("类型清单全关 → 回落 status = 'approved' 口径（避免全 0 报表突兀）", () => {
-    const sql = conversionsSummarySql(types([
-      { id: "sale", includeInConversions: false, includeInRevenue: false },
-      { id: "lead", includeInConversions: false, includeInRevenue: false },
-    ]));
+    const sql = conversionsSummarySql(
+      types([
+        { id: "sale", includeInConversions: false, includeInRevenue: false },
+        { id: "lead", includeInConversions: false, includeInRevenue: false },
+      ]),
+    );
     // conversions + revenue 两处回落（rejected 列本就是 status='rejected'，不计数）。
     expect(sql.match(/conversion_type IN/g)).toBeNull();
   });
@@ -63,8 +67,24 @@ describe("conversionsSummarySql (#49)", () => {
 
 describe("isLegalTransition (#49)", () => {
   const items: ConversionType[] = [
-    { id: "sale", name: "Sale", values: [], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: ["lead", "rejected"] },
-    { id: "trash", name: "Trash", values: [], includeInConversions: true, includeInRevenue: true, sendPostback: false, nextStatuses: [] },
+    {
+      id: "sale",
+      name: "Sale",
+      values: [],
+      includeInConversions: true,
+      includeInRevenue: true,
+      sendPostback: false,
+      nextStatuses: ["lead", "rejected"],
+    },
+    {
+      id: "trash",
+      name: "Trash",
+      values: [],
+      includeInConversions: true,
+      includeInRevenue: true,
+      sendPostback: false,
+      nextStatuses: [],
+    },
   ];
 
   it("sale → rejected 合法；sale → sale 合法（同类型重复回传幂等豁免）", () => {

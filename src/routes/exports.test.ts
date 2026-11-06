@@ -31,7 +31,7 @@ async function call(method: string, path: string, body?: unknown, auth = true) {
       headers: { ...(auth ? AUTH.headers : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
-    env()
+    env(),
   );
 }
 
@@ -69,18 +69,34 @@ describe("POST /api/admin/exports", () => {
 
   it("校验：文件名/格式/内容；超 2MB → 413", async () => {
     expect((await call("POST", "/api/admin/exports", { fileName: "", format: "csv", content: "x" })).status).toBe(400);
-    expect((await call("POST", "/api/admin/exports", { fileName: "a/b.csv", format: "csv", content: "x" })).status).toBe(400);
-    expect((await call("POST", "/api/admin/exports", { fileName: "x.csv", format: "json", content: "x" })).status).toBe(400);
-    expect((await call("POST", "/api/admin/exports", { fileName: "x.csv", format: "csv", content: "" })).status).toBe(400);
     expect(
-      (await call("POST", "/api/admin/exports", { fileName: "big.csv", format: "csv", content: "x".repeat(2 * 1024 * 1024 + 1) })).status
+      (await call("POST", "/api/admin/exports", { fileName: "a/b.csv", format: "csv", content: "x" })).status,
+    ).toBe(400);
+    expect((await call("POST", "/api/admin/exports", { fileName: "x.csv", format: "json", content: "x" })).status).toBe(
+      400,
+    );
+    expect((await call("POST", "/api/admin/exports", { fileName: "x.csv", format: "csv", content: "" })).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await call("POST", "/api/admin/exports", {
+          fileName: "big.csv",
+          format: "csv",
+          content: "x".repeat(2 * 1024 * 1024 + 1),
+        })
+      ).status,
     ).toBe(413);
   });
 });
 
 describe("GET /:id/download", () => {
   it("下载返回 csv bytes + Content-Disposition；未知 id → 404", async () => {
-    const created = await call("POST", "/api/admin/exports", { fileName: "clicks.csv", format: "csv", content: "a,b\n" });
+    const created = await call("POST", "/api/admin/exports", {
+      fileName: "clicks.csv",
+      format: "csv",
+      content: "a,b\n",
+    });
     const { id } = ((await created.json()) as any).row;
 
     const dl = await call("GET", `/api/admin/exports/${id}/download`);
@@ -103,6 +119,6 @@ describe("DELETE /:id", () => {
     expect(del.status).toBe(200);
     expect(((await del.json()) as any).deleted).toBe(true);
     expect((await call("DELETE", `/api/admin/exports/${id}`)).status).toBe(404);
-    expect((((await (await call("GET", "/api/admin/exports")).json()) as any).rows)).toHaveLength(0);
+    expect(((await (await call("GET", "/api/admin/exports")).json()) as any).rows).toHaveLength(0);
   });
 });

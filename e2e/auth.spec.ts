@@ -24,7 +24,7 @@ function mockStats(page: import("@playwright/test").Page) {
         roi: 0,
         conversionRate: 0,
       }),
-    })
+    }),
   );
 }
 
@@ -43,7 +43,7 @@ test("登录成功 → 写入 token 并回到 next 页", async ({ page }) => {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, token: "e2e-jwt", token_type: "Bearer", expires_in: 43200 }),
-    })
+    }),
   );
 
   await page.goto("/login?next=%2Foffers");
@@ -64,7 +64,7 @@ test("登录失败 → role=alert 显示后端文案，仍停留登录页", asyn
       status: 401,
       contentType: "application/json",
       body: JSON.stringify({ ok: false, status: 401, error: "invalid credentials" }),
-    })
+    }),
   );
 
   await page.goto("/login");
@@ -79,7 +79,7 @@ test("登录失败 → role=alert 显示后端文案，仍停留登录页", asyn
 test("退出登录 → 清 token 并回 /login", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("admin.token", "e2e-token"));
   await page.route("**/api/report/over**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
   // Dashboard 首屏还会拉 campaigns 与 recent clicks；不桩掉会 401 清 token 并跳登录，
   // 与“点击账户菜单”竞争导航，导致点击超时。
@@ -88,7 +88,7 @@ test("退出登录 → 清 token 并回 /login", async ({ page }) => {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
-    })
+    }),
   );
   await mockEntityApi(page);
   await mockStats(page);
@@ -115,7 +115,7 @@ test("token 过期访问 /users → 清 token 并跳 /login?next=%2Fusers", asyn
       status: 401,
       contentType: "application/json",
       body: JSON.stringify({ ok: false, status: 401, error: "unauthorized" }),
-    })
+    }),
   );
 
   await page.goto("/users");

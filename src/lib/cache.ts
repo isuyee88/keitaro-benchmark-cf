@@ -38,11 +38,11 @@ export function publicCache(
   c: AppContext,
   browserMaxAge: number,
   edgeMaxAge: number,
-  staleWhileRevalidate = browserMaxAge
+  staleWhileRevalidate = browserMaxAge,
 ): void {
   c.header(
     "Cache-Control",
-    `public, max-age=${browserMaxAge}, s-maxage=${edgeMaxAge}, stale-while-revalidate=${staleWhileRevalidate}`
+    `public, max-age=${browserMaxAge}, s-maxage=${edgeMaxAge}, stale-while-revalidate=${staleWhileRevalidate}`,
   );
 }
 

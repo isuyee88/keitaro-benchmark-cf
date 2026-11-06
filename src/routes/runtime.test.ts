@@ -60,7 +60,7 @@ describe("GET /api/runtime/currency", () => {
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ currency: "EUR" }),
       },
-      env
+      env,
     );
     expect(put.status).toBe(200);
 
@@ -100,7 +100,9 @@ describe("GET /api/runtime/custom-metrics", () => {
     // 报表页只会看到空列表，不会拿到一条 "clicks; DROP TABLE offers" 的列。
     const cached = JSON.stringify({
       version: 1,
-      customMetrics: [{ id: "m3", name: "Legacy", formula: "clicks; DROP TABLE offers", format: "number", decimals: 0 }],
+      customMetrics: [
+        { id: "m3", name: "Legacy", formula: "clicks; DROP TABLE offers", format: "number", decimals: 0 },
+      ],
     });
     const res = await app.request("/api/runtime/custom-metrics", {}, envWith(cached));
     expect(res.status).toBe(200);
@@ -139,7 +141,7 @@ describe("GET /api/runtime/custom-metrics", () => {
           items: [{ id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 2 }],
         }),
       },
-      env
+      env,
     );
     expect(put.status).toBe(200);
 

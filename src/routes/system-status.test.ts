@@ -32,19 +32,19 @@ describe("GET /api/admin/system/status", () => {
   it("聚合 schema、转化、汇总、实体数量与组件状态", async () => {
     await DB.prepare(
       `INSERT INTO conversions (conversion_id, click_id, campaign_id, status, status_raw, revenue, created_at)
-       VALUES ('c1', 'click-1', 'camp-1', 'approved', 'sale', 10, '2026-11-04T01:00:00.000Z')`
+       VALUES ('c1', 'click-1', 'camp-1', 'approved', 'sale', 10, '2026-11-04T01:00:00.000Z')`,
     ).run();
     await DB.prepare(
       `INSERT INTO conversions (conversion_id, click_id, campaign_id, status, status_raw, revenue, created_at)
-       VALUES ('c2', 'click-2', 'camp-1', 'rejected', 'trash', 0, '2026-11-04T02:00:00.000Z')`
+       VALUES ('c2', 'click-2', 'camp-1', 'rejected', 'trash', 0, '2026-11-04T02:00:00.000Z')`,
     ).run();
     await DB.prepare(
       `INSERT INTO click_stats_hourly (hour_utc, campaign_id, updated_at, clicks, uniques)
-       VALUES ('2026-11-04T00:00:00.000Z', 'camp-1', '2026-11-04T01:00:00.000Z', 120, 100)`
+       VALUES ('2026-11-04T00:00:00.000Z', 'camp-1', '2026-11-04T01:00:00.000Z', 120, 100)`,
     ).run();
     await DB.prepare(
       `INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at)
-       VALUES ('2026-11-04T00:00:00.000Z', 1, 1, NULL, '2026-11-04T01:00:00.000Z')`
+       VALUES ('2026-11-04T00:00:00.000Z', 1, 1, NULL, '2026-11-04T01:00:00.000Z')`,
     ).run();
     // #60：campaigns.id 为 INTEGER 自增，直插绑数字；clicks/conversions 的 campaign_id 引用列保持 TEXT。
     await DB.prepare(`INSERT INTO campaigns (id, name, state) VALUES (1, 'Demo', 'active')`).run();
@@ -83,7 +83,7 @@ describe("GET /api/admin/system/status", () => {
       AUTH,
       env(async () => {
         throw new Error("AE down");
-      })
+      }),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;

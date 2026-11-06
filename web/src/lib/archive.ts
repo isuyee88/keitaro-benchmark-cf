@@ -29,7 +29,7 @@ export async function listArchive(entity: EntityName): Promise<ArchiveState> {
 export async function restoreArchived(entity: EntityName, id: string): Promise<ArchivedRow> {
   const data = await apiFetch<{ ok: true; row: ArchivedRow }>(
     `/api/admin/archive/${entity}/${encodeURIComponent(id)}/restore`,
-    { method: "POST" }
+    { method: "POST" },
   );
   return data.row;
 }

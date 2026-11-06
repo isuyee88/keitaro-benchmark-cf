@@ -30,7 +30,7 @@ async function call(method: string, path: string, body?: unknown) {
       headers: { ...AUTH.headers, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
-    env()
+    env(),
   );
 }
 
@@ -127,15 +127,17 @@ describe("PUT /api/admin/settings/:key", () => {
     expect(body.issues[0].path).toBe("items.0.formula");
     expect(body.issues[0].message).toContain("不支持的字符");
     // 拒绝即不落库：GET 仍是默认空列表
-    expect(((await (await call("GET", "/api/admin/settings")).json()) as any).settings.custom_metrics.items).toEqual([]);
+    expect(((await (await call("GET", "/api/admin/settings")).json()) as any).settings.custom_metrics.items).toEqual(
+      [],
+    );
 
     const good = await call("PUT", "/api/admin/settings/custom_metrics", {
       items: [{ id: "m-ok", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3 }],
     });
     expect(good.status).toBe(200);
-    expect(((await (await call("GET", "/api/admin/settings")).json()) as any).settings.custom_metrics.items[0].formula).toBe(
-      "revenue / clicks"
-    );
+    expect(
+      ((await (await call("GET", "/api/admin/settings")).json()) as any).settings.custom_metrics.items[0].formula,
+    ).toBe("revenue / clicks");
   });
 
   it("模板库默认为空并可保存来源/联盟模板", async () => {
@@ -188,7 +190,7 @@ describe("PUT /api/admin/settings/:key", () => {
     const res = await app.request(
       "/api/admin/settings/main",
       { method: "PUT", headers: { ...AUTH.headers, "content-type": "application/json" }, body: "{" },
-      env()
+      env(),
     );
     expect(res.status).toBe(400);
   });
@@ -232,7 +234,7 @@ describe("#14 设置变更审计", () => {
 
   it("保留期外的审计行在下次写入时被清理（auditLogRetentionDays=7）", async () => {
     await DB.prepare(
-      "INSERT INTO settings_audit (settings_key, actor, before_json, after_json, changed_at) VALUES ('main','admin',NULL,'{}','2020-01-01T00:00:00.000Z')"
+      "INSERT INTO settings_audit (settings_key, actor, before_json, after_json, changed_at) VALUES ('main','admin',NULL,'{}','2020-01-01T00:00:00.000Z')",
     ).run();
     await call("PUT", "/api/admin/settings/privacy", { allowCollectingData: false });
 

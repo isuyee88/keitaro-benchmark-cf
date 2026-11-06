@@ -22,4 +22,7 @@ async function main() {
   process.exitCode = pass ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[stats-summary] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[stats-summary] fatal", e.message);
+  process.exit(2);
+});

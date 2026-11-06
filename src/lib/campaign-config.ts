@@ -22,13 +22,13 @@ export function campaignConfigKey(campaignId: string): string {
 
 export function normalizeSourceId(raw: unknown): string {
   if (typeof raw !== "string") return "";
-  return raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 128);
+  return raw
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, 128);
 }
 
-export async function syncCampaignConfig(
-  kv: KVNamespace | undefined,
-  row: Record<string, unknown>
-): Promise<void> {
+export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Record<string, unknown>): Promise<void> {
   if (!kv || typeof row.id !== "string") return;
   const value: CampaignConfig = {
     campaignId: row.id,

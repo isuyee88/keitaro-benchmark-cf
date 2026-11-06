@@ -119,7 +119,11 @@ describe("GET /api/report 路由", () => {
     // AE 返回 limit+1 = 3 行 → has_more=true，rows 截到 2
     const mockQuery = vi.fn().mockResolvedValue({ data: [row(1), row(2), row(3)] });
     const env = { ANALYTICS_SQL: { query: mockQuery } };
-    const r = await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2&offset=100", {}, env);
+    const r = await app.request(
+      "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2&offset=100",
+      {},
+      env,
+    );
     expect(r.status).toBe(200);
     const body: any = await r.json();
     expect(body.rows).toHaveLength(2);
@@ -132,19 +136,31 @@ describe("GET /api/report 路由", () => {
 
     // 恰好不足一页 → has_more=false
     const q2 = vi.fn().mockResolvedValue({ data: [row(1)] });
-    const r2 = await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2", {}, {
-      ANALYTICS_SQL: { query: q2 },
-    });
+    const r2 = await app.request(
+      "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2",
+      {},
+      {
+        ANALYTICS_SQL: { query: q2 },
+      },
+    );
     const b2: any = await r2.json();
     expect(b2.has_more).toBe(false);
     expect(b2.rows).toHaveLength(1);
 
     // 非法分页参数
     const bad = { ANALYTICS_SQL: { query: vi.fn() } };
-    expect((await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=0", {}, bad)).status).toBe(400);
-    expect((await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2001", {}, bad)).status).toBe(400);
-    expect((await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=-1", {}, bad)).status).toBe(400);
-    expect((await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=abc", {}, bad)).status).toBe(400);
+    expect(
+      (await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=0", {}, bad)).status,
+    ).toBe(400);
+    expect(
+      (await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2001", {}, bad)).status,
+    ).toBe(400);
+    expect(
+      (await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=-1", {}, bad)).status,
+    ).toBe(400);
+    expect(
+      (await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=abc", {}, bad)).status,
+    ).toBe(400);
   });
 
   it("campaign 报表走 KV 缓存：同 since 第二次不查 AE，TTL=120", async () => {
@@ -162,11 +178,9 @@ describe("GET /api/report 路由", () => {
     expect((await app.request(url, {}, env)).status).toBe(200);
     expect((await app.request(url, {}, env)).status).toBe(200);
     expect(mockQuery).toHaveBeenCalledTimes(1);
-    expect(kv.put).toHaveBeenCalledWith(
-      "stats:campaign:camp-1:2026-11-01T00:00:00Z",
-      expect.any(String),
-      { expirationTtl: 120 }
-    );
+    expect(kv.put).toHaveBeenCalledWith("stats:campaign:camp-1:2026-11-01T00:00:00Z", expect.any(String), {
+      expirationTtl: 120,
+    });
   });
 
   it("/over 未知 dim → 400", async () => {
@@ -306,7 +320,7 @@ describe("GET /api/report 路由", () => {
     const r = await app.request(
       "/api/report/over?dim=country&since_iso=2026-11-03T00:00:00Z&until_iso=2026-11-04T00:00:00Z",
       {},
-      env
+      env,
     );
     expect(r.status).toBe(200);
     expect(mockQuery.mock.calls[0][0].params).toEqual({ from: "2026-11-03T00:00:00Z", until: "2026-11-04T00:00:00Z" });

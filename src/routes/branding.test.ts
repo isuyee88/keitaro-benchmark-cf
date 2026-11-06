@@ -44,7 +44,7 @@ function upload(kind: string, bytes: Uint8Array, auth = true) {
   return app.request(
     `/api/admin/branding/${kind}`,
     { method: "PUT", headers: auth ? AUTH.headers : {}, body: bytes },
-    env()
+    env(),
   );
 }
 
@@ -64,7 +64,7 @@ describe("公开读取", () => {
   it("KV 信封损坏 → 元数据 null、二进制 404（不是 500）", async () => {
     KV.__store.set(
       "branding:logo",
-      JSON.stringify({ kind: "logo", mime: "image/png", data: "!!!", size: 3, etag: '"e"', updatedAt: "" })
+      JSON.stringify({ kind: "logo", mime: "image/png", data: "!!!", size: 3, etag: '"e"', updatedAt: "" }),
     );
     const meta = (await (await app.request("/api/branding", {}, env())).json()) as any;
     expect(meta.logo).toBeNull();
@@ -82,7 +82,12 @@ describe("上传与读取", () => {
     const up = await upload("logo", PNG);
     expect(up.status).toBe(200);
     const upBody = (await up.json()) as any;
-    expect(upBody.asset).toMatchObject({ kind: "logo", mime: "image/png", size: PNG.length, url: "/api/branding/logo" });
+    expect(upBody.asset).toMatchObject({
+      kind: "logo",
+      mime: "image/png",
+      size: PNG.length,
+      url: "/api/branding/logo",
+    });
 
     const meta = (await (await app.request("/api/branding", {}, env())).json()) as any;
     expect(meta.logo).toMatchObject({ etag: upBody.asset.etag, mime: "image/png" });
@@ -125,8 +130,12 @@ describe("上传与读取", () => {
 
   it("DELETE 幂等清除：之后公开读取 404、元数据 null", async () => {
     await upload("logo", PNG);
-    expect((await app.request("/api/admin/branding/logo", { method: "DELETE", headers: AUTH.headers }, env())).status).toBe(200);
-    expect((await app.request("/api/admin/branding/logo", { method: "DELETE", headers: AUTH.headers }, env())).status).toBe(200);
+    expect(
+      (await app.request("/api/admin/branding/logo", { method: "DELETE", headers: AUTH.headers }, env())).status,
+    ).toBe(200);
+    expect(
+      (await app.request("/api/admin/branding/logo", { method: "DELETE", headers: AUTH.headers }, env())).status,
+    ).toBe(200);
     expect((await app.request("/api/branding/logo", {}, env())).status).toBe(404);
     expect(((await (await app.request("/api/branding", {}, env())).json()) as any).logo).toBeNull();
   });

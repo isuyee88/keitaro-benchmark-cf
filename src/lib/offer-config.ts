@@ -17,10 +17,7 @@ export function offerConfigKey(offerId: string): string {
   return `offer:${offerId}`;
 }
 
-export async function syncOfferConfig(
-  kv: KVNamespace | undefined,
-  row: Record<string, unknown>
-): Promise<void> {
+export async function syncOfferConfig(kv: KVNamespace | undefined, row: Record<string, unknown>): Promise<void> {
   if (!kv || typeof row.id !== "string" || typeof row.url !== "string") return;
   const key = offerConfigKey(row.id);
   const existing = (await kv.get(key, "json")) as Partial<OfferConfig> | null;

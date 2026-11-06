@@ -14,36 +14,75 @@ const TXT = dispatcher ? { dispatcher } : {};
 const R = Number(process.env.R || 15);
 
 const enc = new TextEncoder();
-function b64url(b) { let s = ""; for (const x of b) s += String.fromCharCode(x); return Buffer.from(s, "binary").toString("base64url"); }
+function b64url(b) {
+  let s = "";
+  for (const x of b) s += String.fromCharCode(x);
+  return Buffer.from(s, "binary").toString("base64url");
+}
 async function hmacTrunc(secret, payload) {
-  const k = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", k, enc.encode(payload)); return new Uint8Array(sig.slice(0, 16));
+  const k = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
+  const sig = await crypto.subtle.sign("HMAC", k, enc.encode(payload));
+  return new Uint8Array(sig.slice(0, 16));
 }
 async function sign(payload, secret) {
-  const c = JSON.stringify(Object.keys(payload).sort().reduce((o, k) => ((o[k] = payload[k]), o), {}));
-  const sig = await hmacTrunc(secret, c); return `${b64url(sig)}.${b64url(Buffer.from(c))}`;
+  const c = JSON.stringify(
+    Object.keys(payload)
+      .sort()
+      .reduce((o, k) => ((o[k] = payload[k]), o), {}),
+  );
+  const sig = await hmacTrunc(secret, c);
+  return `${b64url(sig)}.${b64url(Buffer.from(c))}`;
 }
-const mkTok = (offerId) => sign({
-  clickId: `seg-${Date.now()}-${Math.random().toString(36).slice(2)}`, campaignId: "camp-1", offerId,
-  flowId: "flow-1", landingId: "landing-1", variant: "v1", issuedAt: new Date().toISOString(),
-}, SECRET);
+const mkTok = (offerId) =>
+  sign(
+    {
+      clickId: `seg-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      campaignId: "camp-1",
+      offerId,
+      flowId: "flow-1",
+      landingId: "landing-1",
+      variant: "v1",
+      issuedAt: new Date().toISOString(),
+    },
+    SECRET,
+  );
 
 async function bath(label, url) {
-  for (let i = 0; i < 2; i++) { try { await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20000), ...TXT }); } catch {} }
+  for (let i = 0; i < 2; i++) {
+    try {
+      await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20000), ...TXT });
+    } catch {}
+  }
   const t = [];
   for (let i = 0; i < R; i++) {
     const s = performance.now();
-    try { await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20000), headers: { "user-agent": "seg-diag" }, ...TXT }); } catch (e) { console.log(`  [${label}] err ${e.message}`); }
+    try {
+      await fetch(url, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(20000),
+        headers: { "user-agent": "seg-diag" },
+        ...TXT,
+      });
+    } catch (e) {
+      console.log(`  [${label}] err ${e.message}`);
+    }
     t.push(performance.now() - s);
   }
   t.sort((a, b) => a - b);
   const p = (q) => t[Math.min(t.length - 1, Math.floor((q / 100) * t.length))];
-  console.log(`${label.padEnd(30)} p50=${p(50).toFixed(0)} p95=${p(95).toFixed(0)} p100=${p(100).toFixed(0)} (n=${t.length})`);
+  console.log(
+    `${label.padEnd(30)} p50=${p(50).toFixed(0)} p95=${p(95).toFixed(0)} p100=${p(100).toFixed(0)} (n=${t.length})`,
+  );
   return p(50);
 }
 
 async function main() {
-  if (!SECRET) { console.error("need CLICK_SECRET"); process.exit(2); }
+  if (!SECRET) {
+    console.error("need CLICK_SECRET");
+    process.exit(2);
+  }
   const bad = await bath("422 crypto-only", `${BASE}/c/${"deadbeef".repeat(8)}`);
   const miss = await bath("404 crypto+KV-miss", `${BASE}/c/${await mkTok("offer-missing")}`);
   const full = await bath("302 full-path", `${BASE}/c/${await mkTok("offer-1")}`);
@@ -53,4 +92,7 @@ async function main() {
   console.log(`  +DO+AE ≈ ${full.toFixed(0) - miss.toFixed(0)}ms`);
 }
 
-main().catch((e) => { console.error("[seg-diag] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[seg-diag] fatal", e.message);
+  process.exit(2);
+});

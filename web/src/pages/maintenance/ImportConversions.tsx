@@ -154,7 +154,10 @@ export default function ImportConversions() {
       </div>
 
       {error && (
-        <p className="mb-4 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]" data-testid="import-error">
+        <p
+          className="mb-4 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]"
+          data-testid="import-error"
+        >
           {error}
         </p>
       )}
@@ -191,7 +194,9 @@ export default function ImportConversions() {
           </div>
 
           {!mappedRequired && (
-            <p className="mb-4 text-sm text-[var(--tc-danger-accent)]">Map both Conversion ID and Click ID to continue.</p>
+            <p className="mb-4 text-sm text-[var(--tc-danger-accent)]">
+              Map both Conversion ID and Click ID to continue.
+            </p>
           )}
 
           <div className="mb-4 overflow-x-auto" data-testid="import-preview">
@@ -238,7 +243,10 @@ export default function ImportConversions() {
           </div>
 
           {(dry || result) && (
-            <div className="mb-4 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-4 text-sm" data-testid="import-summary">
+            <div
+              className="mb-4 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-4 text-sm"
+              data-testid="import-summary"
+            >
               {result ? (
                 <p>
                   Imported: <strong>{result.inserted}</strong> inserted · <strong>{result.skipped}</strong> skipped ·{" "}

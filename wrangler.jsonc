@@ -16,37 +16,35 @@
   // run_worker_first：/c/* 点击与 /api/* 接口始终先走 Worker，不被静态 fallback 吞掉。
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/c/*", "/api/*"]
+    "run_worker_first": ["/c/*", "/api/*"],
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "keitaro-benchmark-db",
       "database_id": "3f392432-adad-40b5-8203-d2ee2c8e7c0b",
-      "migrations_dir": "migrations"
-    }
+      "migrations_dir": "migrations",
+    },
   ],
   "analytics_engine_datasets": [
     {
       "binding": "CLICK_AE",
-      "dataset": "keitaro_click_events"
-    }
+      "dataset": "keitaro_click_events",
+    },
   ],
   "analytics": {
-    "binding": "ANALYTICS_SQL"
+    "binding": "ANALYTICS_SQL",
     // 注意：勿设 remote:true——会让 vite preview 启动时强制连远端，离线 E2E 健康检查超时。
     // Wrangler 的 "Analytics SQL bindings always access remote resources" 提示属信息级，记录为已知项。
   },
   "durable_objects": {
-    "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }]
+    "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }],
   },
-  "migrations": [
-    { "tag": "v2-do", "new_sqlite_classes": ["UniqueShard"] }
-  ],
+  "migrations": [{ "tag": "v2-do", "new_sqlite_classes": ["UniqueShard"] }],
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
     { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
-    { "binding": "AE_STATS_CACHE", "id": "159092ab1d164db2862f776ddf1ee2ab" }
+    { "binding": "AE_STATS_CACHE", "id": "159092ab1d164db2862f776ddf1ee2ab" },
   ],
   // 4.x 限流：只挂写/敏感端点 /api/postback。值为 baseline 占位（超高护栏防失控循环），
   // 真实配额待真实流量基线后定（api-plan §4.2 + 用户拍板「rate-limit 基线先行」）。
@@ -54,20 +52,20 @@
     {
       "name": "POSTBACK_RATE_LIMITER",
       "namespace_id": "1001",
-      "simple": { "limit": 600, "period": 60 }
+      "simple": { "limit": 600, "period": 60 },
     },
     {
       "name": "ADMIN_RATE_LIMITER",
       "namespace_id": "1002",
-      "simple": { "limit": 10, "period": 60 }
-    }
+      "simple": { "limit": 10, "period": 60 },
+    },
   ],
   "vars": {
-    "ENVIRONMENT": "local-dev"
+    "ENVIRONMENT": "local-dev",
   },
   // M5 汇总：每小时第 7 分钟跑一次，重算最近 3 个完整小时（吸收 AE 迟到数据，UPSERT 幂等）。
   // Cron 表达式按 UTC；重算窗口见 src/cron.ts ROLLUP_LOOKBACK_HOURS。
   "triggers": {
-    "crons": ["7 * * * *"]
-  }
+    "crons": ["7 * * * *"],
+  },
 }

@@ -13,7 +13,11 @@ function collection(name: string) {
 
 async function blankList(page: Page, name: string): Promise<void> {
   await page.route(collection(name), (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [], limit: 200, offset: 0 }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], limit: 200, offset: 0 }),
+    }),
   );
 }
 
@@ -53,7 +57,11 @@ test.describe("M6.5 PA-7 六态", () => {
     test(`错误态：${name} 500 显示 Load failed 与 role=alert`, async ({ page }) => {
       await mockParityApi(page);
       await page.route(collection(name), (r) =>
-        r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "d1 unavailable" }) })
+        r.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: false, error: "d1 unavailable" }),
+        }),
       );
       await stabilize(page);
       await page.goto(`/${name}`);
@@ -69,7 +77,11 @@ test.describe("M6.5 PA-7 六态", () => {
     // 登录页会请求公开品牌配置，单独桩掉，避免打真实 preview。
     await mockBrandingApi(page);
     await page.route("**/api/admin/auth/me**", (r) =>
-      r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ ok: false, status: 401, error: "unauthorized" }) })
+      r.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: false, status: 401, error: "unauthorized" }),
+      }),
     );
     await stabilize(page);
     await page.goto("/campaigns");
@@ -101,7 +113,11 @@ test.describe("M6.5 PA-7 六态", () => {
     await page.route("**/api/admin/settings**", async (r) => {
       if (r.request().method() !== "PUT") return r.fallback();
       await gate;
-      await r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, key: "main", value: {} }) });
+      await r.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, key: "main", value: {} }),
+      });
     });
     await stabilize(page);
     await page.goto("/settings/main");

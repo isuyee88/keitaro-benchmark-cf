@@ -19,7 +19,7 @@ const ct3 = createCt3();
  *  SELECT first() 不消耗 runResults（既有行用 firstRow 单独声明），避免 INSERT 断言错位。 */
 function makeDb(
   runResults: Array<{ meta: { changes: number } }>,
-  firstRow: { conversion_type: string | null } | null = null
+  firstRow: { conversion_type: string | null } | null = null,
 ) {
   const calls: string[][] = [];
   const db = {
@@ -58,7 +58,12 @@ function envOver(over: Record<string, unknown> = {}) {
     LANDING_PAGE_CACHE: { get: vi.fn() } as unknown as KVNamespace,
     UNIQUE_DO: {} as unknown as DurableObjectNamespace,
     POSTBACK_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) } as unknown as RateLimit,
-    DB: makeDb([{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }]),
+    DB: makeDb([
+      { meta: { changes: 1 } },
+      { meta: { changes: 0 } },
+      { meta: { changes: 1 } },
+      { meta: { changes: 1 } },
+    ]),
     ...over,
   };
 }
@@ -83,7 +88,7 @@ async function postBody(over: Record<string, unknown>, env: Record<string, unkno
       headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
       body: JSON.stringify(over),
     },
-    env
+    env,
   );
 }
 
@@ -95,8 +100,12 @@ describe("POST /api/postback 回传（M4 真写）", () => {
   it("bad key → 401", async () => {
     const res = await app.request(
       "/api/postback",
-      { method: "POST", headers: { "x-postback-key": "wrong", "content-type": "application/json" }, body: JSON.stringify({ clickId: "x", conversionId: "y" }) },
-      envOver()
+      {
+        method: "POST",
+        headers: { "x-postback-key": "wrong", "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      envOver(),
     );
     expect(res.status).toBe(401);
   });
@@ -104,8 +113,12 @@ describe("POST /api/postback 回传（M4 真写）", () => {
   it("malformed body → 400", async () => {
     const res = await app.request(
       "/api/postback",
-      { method: "POST", headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" }, body: "not-json" },
-      envOver()
+      {
+        method: "POST",
+        headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
+        body: "not-json",
+      },
+      envOver(),
     );
     expect(res.status).toBe(400);
   });
@@ -113,8 +126,12 @@ describe("POST /api/postback 回传（M4 真写）", () => {
   it("missing conversionId → 400", async () => {
     const res = await app.request(
       "/api/postback",
-      { method: "POST", headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" }, body: JSON.stringify({ clickId: "x" }) },
-      envOver()
+      {
+        method: "POST",
+        headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "x" }),
+      },
+      envOver(),
     );
     expect(res.status).toBe(400);
   });
@@ -122,8 +139,12 @@ describe("POST /api/postback 回传（M4 真写）", () => {
   it("unverifiable clickId (bad ct3 token) → 422", async () => {
     const res = await app.request(
       "/api/postback",
-      { method: "POST", headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" }, body: JSON.stringify({ clickId: "not-a-ct3-token", conversionId: "conv-1" }) },
-      envOver()
+      {
+        method: "POST",
+        headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "not-a-ct3-token", conversionId: "conv-1" }),
+      },
+      envOver(),
     );
     expect(res.status).toBe(422);
   });
@@ -134,11 +155,14 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const env = envOver();
     const res = await postBody(
       { clickId: clickToken, conversionId: "conv-1", revenue: 12.5, status: "sale", payout: 8 },
-      env
+      env,
     );
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    const body = (await res.json()) as { ok: boolean; meta: { inserted: boolean; changes: number; conversionId: string; clickId: string; attribution: string } };
+    const body = (await res.json()) as {
+      ok: boolean;
+      meta: { inserted: boolean; changes: number; conversionId: string; clickId: string; attribution: string };
+    };
     expect(body.ok).toBe(true);
     expect(body.meta.inserted).toBe(true);
     expect(body.meta.changes).toBe(1);
@@ -150,7 +174,8 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const calls = (env as any).DB.__calls as unknown as string[][];
     // bind 顺序：conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id,
     //           source_id, status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type
-    const [sql, convId, boundClickId, , , , , , status, , rev, payout, cost, currency, isUnique, conversionType] = calls[0];
+    const [sql, convId, boundClickId, , , , , , status, , rev, payout, cost, currency, isUnique, conversionType] =
+      calls[0];
     expect(sql).toContain("INSERT INTO conversions");
     expect(sql).toContain("ON CONFLICT(conversion_id) DO NOTHING");
     expect(convId).toBe("conv-1");
@@ -220,10 +245,12 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
     const res = await postBody(
       { clickId: clickToken, conversionId: "conv-f5", revenue: "9.5", cost: 2.5, currency: "eur", isUnique: true },
-      env
+      env,
     );
     expect(res.status).toBe(200);
-    const [sql, , , , , , , , , , rev, , cost, currency, isUnique, conversionType] = ((env as any).DB.__calls as string[][])[0];
+    const [sql, , , , , , , , , , rev, , cost, currency, isUnique, conversionType] = (
+      (env as any).DB.__calls as string[][]
+    )[0];
     expect(sql).toContain("currency");
     expect(rev).toBe("9.5");
     expect(cost).toBe("2.5");
@@ -263,7 +290,7 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
     const clickToken = await ct3.sign(makePayload(), SECRET);
     const res = await postBody(
       { clickId: clickToken, conversionId: "conv-t1", status: "rejected" },
-      envWithExisting({ conversion_type: "sale" })
+      envWithExisting({ conversion_type: "sale" }),
     );
     expect(res.status).toBe(200);
   });
@@ -285,17 +312,14 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
     const clickToken = await ct3.sign(makePayload(), SECRET);
     const res = await postBody(
       { clickId: clickToken, conversionId: "conv-t3", status: "sale" },
-      envWithExisting({ conversion_type: "sale" })
+      envWithExisting({ conversion_type: "sale" }),
     );
     expect(res.status).toBe(200);
   });
 
   it("既有行不存在（新 conversion_id，SELECT 返回 null）→ 200 照常落库", async () => {
     const clickToken = await ct3.sign(makePayload(), SECRET);
-    const res = await postBody(
-      { clickId: clickToken, conversionId: "conv-t4", status: "sale" },
-      envWithExisting(null)
-    );
+    const res = await postBody({ clickId: clickToken, conversionId: "conv-t4", status: "sale" }, envWithExisting(null));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { meta: { inserted: boolean } };
     expect(body.meta.inserted).toBe(true);
@@ -305,7 +329,7 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
     const clickToken = await ct3.sign(makePayload(), SECRET);
     const res = await postBody(
       { clickId: clickToken, conversionId: "conv-t5", status: "lead" },
-      envWithExisting({ conversion_type: "some-legacy-type" })
+      envWithExisting({ conversion_type: "some-legacy-type" }),
     );
     expect(res.status).toBe(200);
   });
@@ -316,8 +340,12 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
     const env = envOver();
     const res = await app.request(
       "/api/postback",
-      { method: "POST", headers: { "x-postback-key": "wrong", "content-type": "application/json" }, body: JSON.stringify({ clickId: "x", conversionId: "y" }) },
-      env
+      {
+        method: "POST",
+        headers: { "x-postback-key": "wrong", "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      env,
     );
     // 限流放行后命中 401（key 错）而非 429 → 证明 limit() 先于鉴权且未拦
     expect(res.status).toBe(401);
@@ -327,8 +355,12 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
     const env = envOver({ POSTBACK_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: false }) } });
     const res = await app.request(
       "/api/postback",
-      { method: "POST", headers: { "x-postback-key": "wrong", "content-type": "application/json" }, body: JSON.stringify({ clickId: "x", conversionId: "y" }) },
-      env
+      {
+        method: "POST",
+        headers: { "x-postback-key": "wrong", "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      env,
     );
     expect(res.status).toBe(429);
     expect(res.headers.get("Retry-After")).toBe("60");

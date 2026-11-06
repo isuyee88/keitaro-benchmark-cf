@@ -22,6 +22,6 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       rows: results.reduce((n, r) => n + r.rows, 0),
       failed: failed.length,
       results,
-    })
+    }),
   );
 }

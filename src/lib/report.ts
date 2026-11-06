@@ -137,16 +137,14 @@ WHERE created_at >= ?`;
 // 服务端设置数据拼接（id 在 PUT 时已过 zod max(64) 白名单，不拼自由字符串）。
 // 注意：新 CASE 引用 conversion_type 列，不走 idx_conversions_created_status_amounts
 // 覆盖索引（回表读 conversion_type）；汇总查询限定 since 范围，实测走范围扫描可接受。
-export function conversionsSummarySql(types: Array<{ id: string; includeInConversions: boolean; includeInRevenue: boolean }>): string {
+export function conversionsSummarySql(
+  types: Array<{ id: string; includeInConversions: boolean; includeInRevenue: boolean }>,
+): string {
   const countTypes = types.filter((t) => t.includeInConversions).map((t) => `'${t.id.replace(/'/g, "''")}'`);
   const revTypes = types.filter((t) => t.includeInRevenue).map((t) => `'${t.id.replace(/'/g, "''")}'`);
   // 类型清单为空（用户全关）时回落到 approved 口径，避免全 0 报表突兀。
-  const convCase = countTypes.length
-    ? `conversion_type IN (${countTypes.join(", ")})`
-    : "status = 'approved'";
-  const revCase = revTypes.length
-    ? `conversion_type IN (${revTypes.join(", ")})`
-    : "status = 'approved'";
+  const convCase = countTypes.length ? `conversion_type IN (${countTypes.join(", ")})` : "status = 'approved'";
+  const revCase = revTypes.length ? `conversion_type IN (${revTypes.join(", ")})` : "status = 'approved'";
   return `
 SELECT
   COUNT(*)                                                        AS total,
@@ -176,16 +174,7 @@ LIMIT 1000`;
 }
 
 export type Dim =
-  | "campaignId"
-  | "offerId"
-  | "flowId"
-  | "landingId"
-  | "sourceId"
-  | "subId"
-  | "country"
-  | "device"
-  | "os"
-  | "browser";
+  "campaignId" | "offerId" | "flowId" | "landingId" | "sourceId" | "subId" | "country" | "device" | "os" | "browser";
 export const DIMS: Dim[] = [
   "campaignId",
   "offerId",
@@ -244,7 +233,7 @@ export function groupedDimensionQuery(
   dims: Dim[],
   sinceISO: string,
   filters?: ReportFilters,
-  opts?: GroupQueryOptions
+  opts?: GroupQueryOptions,
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
   const where = ["timestamp >= $since", ...filterClause(filters, params)];

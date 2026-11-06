@@ -75,18 +75,9 @@ export default function SettingsPage() {
 
   switch (section as Section) {
     case "main":
-      return (
-        <MainSettings
-          initial={s.main}
-          onSave={(v) => save("main", v)}
-          saved={savedKey === "main"}
-          {...common}
-        />
-      );
+      return <MainSettings initial={s.main} onSave={(v) => save("main", v)} saved={savedKey === "main"} {...common} />;
     case "bots":
-      return (
-        <BotSettings initial={s.bots} onSave={(v) => save("bots", v)} saved={savedKey === "bots"} {...common} />
-      );
+      return <BotSettings initial={s.bots} onSave={(v) => save("bots", v)} saved={savedKey === "bots"} {...common} />;
     case "system":
       return (
         <SystemSettings

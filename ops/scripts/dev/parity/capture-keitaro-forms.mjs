@@ -14,15 +14,23 @@ const DOM = path.join(OUT, "dom");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function waitStable(page, extra = 1200) {
-  await page.waitForFunction(() => (document.body.innerText || "").trim().length > 80, null, { timeout: 20000 }).catch(() => {});
-  await page.waitForFunction(() => {
-    const els = [...document.querySelectorAll("[class*=spinner],[class*=loader],[class*=loading]")];
-    return !els.some((el) => {
-      const s = getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      return s.display !== "none" && s.visibility !== "hidden" && r.width > 20 && r.height > 20;
-    });
-  }, null, { timeout: 20000 }).catch(() => {});
+  await page
+    .waitForFunction(() => (document.body.innerText || "").trim().length > 80, null, { timeout: 20000 })
+    .catch(() => {});
+  await page
+    .waitForFunction(
+      () => {
+        const els = [...document.querySelectorAll("[class*=spinner],[class*=loader],[class*=loading]")];
+        return !els.some((el) => {
+          const s = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          return s.display !== "none" && s.visibility !== "hidden" && r.width > 20 && r.height > 20;
+        });
+      },
+      null,
+      { timeout: 20000 },
+    )
+    .catch(() => {});
   await sleep(extra);
 }
 
@@ -45,27 +53,56 @@ async function collect(page, name) {
     };
     const text = (el) => (el?.textContent || "").trim().replace(/\s+/g, " ").slice(0, 200);
     const visible = (sel) => [...document.querySelectorAll(sel)].filter(vis);
-    const labels = visible("label").slice(0, 80).map((el) => ({ text: text(el), box: box(el) }));
-    const inputs = visible("input,select,textarea").slice(0, 80).map((el) => ({
-      tag: el.tagName, type: el.getAttribute("type"), name: el.getAttribute("name"),
-      placeholder: el.getAttribute("placeholder"), value: el.tagName === "SELECT" ? el.value : (el.value || "").slice(0, 80),
-      checked: el.checked, box: box(el), css: css(el, ["height", "font-size", "border", "border-radius"]),
-    }));
-    const buttons = visible("button,a.btn,.btn").filter((el) => text(el)).slice(0, 80).map((el) => ({
-      tag: el.tagName, text: text(el), box: box(el),
-      css: css(el, ["background-color", "color", "font-size", "border-radius", "border"]),
-    }));
-    const dialogs = visible("[role=dialog],.modal,[class*=modal]").filter((el) => el.getBoundingClientRect().width > 200).slice(0, 5).map((el) => ({
-      cls: String(el.className).slice(0, 120), box: box(el), text: text(el).slice(0, 1200),
-      css: css(el, ["width", "max-width", "border-radius", "background-color"]),
-    }));
-    const panes = visible("[class*=pane],[class*=column],[class*=sidebar]").slice(0, 8).map((el) => ({
-      tag: el.tagName, cls: String(el.className).slice(0, 120), box: box(el),
-    }));
+    const labels = visible("label")
+      .slice(0, 80)
+      .map((el) => ({ text: text(el), box: box(el) }));
+    const inputs = visible("input,select,textarea")
+      .slice(0, 80)
+      .map((el) => ({
+        tag: el.tagName,
+        type: el.getAttribute("type"),
+        name: el.getAttribute("name"),
+        placeholder: el.getAttribute("placeholder"),
+        value: el.tagName === "SELECT" ? el.value : (el.value || "").slice(0, 80),
+        checked: el.checked,
+        box: box(el),
+        css: css(el, ["height", "font-size", "border", "border-radius"]),
+      }));
+    const buttons = visible("button,a.btn,.btn")
+      .filter((el) => text(el))
+      .slice(0, 80)
+      .map((el) => ({
+        tag: el.tagName,
+        text: text(el),
+        box: box(el),
+        css: css(el, ["background-color", "color", "font-size", "border-radius", "border"]),
+      }));
+    const dialogs = visible("[role=dialog],.modal,[class*=modal]")
+      .filter((el) => el.getBoundingClientRect().width > 200)
+      .slice(0, 5)
+      .map((el) => ({
+        cls: String(el.className).slice(0, 120),
+        box: box(el),
+        text: text(el).slice(0, 1200),
+        css: css(el, ["width", "max-width", "border-radius", "background-color"]),
+      }));
+    const panes = visible("[class*=pane],[class*=column],[class*=sidebar]")
+      .slice(0, 8)
+      .map((el) => ({
+        tag: el.tagName,
+        cls: String(el.className).slice(0, 120),
+        box: box(el),
+      }));
     return {
-      name, url: location.href, title: document.title,
+      name,
+      url: location.href,
+      title: document.title,
       bodyText: (document.body.innerText || "").replace(/\n{2,}/g, "\n").slice(0, 5000),
-      labels, inputs, buttons, dialogs, panes,
+      labels,
+      inputs,
+      buttons,
+      dialogs,
+      panes,
     };
   }, name);
 }
@@ -111,7 +148,11 @@ async function main() {
 
   // 登录页（无会话）
   {
-    const browser = await chromium.launch({ headless: true, proxy: { server: PROXY }, args: ["--ignore-certificate-errors"] });
+    const browser = await chromium.launch({
+      headless: true,
+      proxy: { server: PROXY },
+      args: ["--ignore-certificate-errors"],
+    });
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await ctx.newPage();
     await page.goto(ROOT, { waitUntil: "domcontentloaded", timeout: 60000 });
@@ -120,7 +161,11 @@ async function main() {
     await browser.close();
   }
 
-  const browser = await chromium.launch({ headless: true, proxy: { server: PROXY }, args: ["--ignore-certificate-errors"] });
+  const browser = await chromium.launch({
+    headless: true,
+    proxy: { server: PROXY },
+    args: ["--ignore-certificate-errors"],
+  });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: "en-US" });
   const page = await ctx.newPage();
   for (let i = 0; i < 3; i++) {
@@ -190,11 +235,15 @@ async function main() {
 
   // Settings 全局别名展开
   await goto(page, "#!/settings/main");
-  if (await clickText(page, "Global aliases for parameters", { extra: 1200 })) await capture(page, "settings-main-aliases");
+  if (await clickText(page, "Global aliases for parameters", { extra: 1200 }))
+    await capture(page, "settings-main-aliases");
 
   await ctx.close();
   await browser.close();
   console.log("[forms] done");
 }
 
-main().catch((e) => { console.error("[forms] fatal", e); process.exit(1); });
+main().catch((e) => {
+  console.error("[forms] fatal", e);
+  process.exit(1);
+});

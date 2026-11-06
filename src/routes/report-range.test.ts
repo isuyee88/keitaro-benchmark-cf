@@ -21,22 +21,26 @@ describe("GET /api/report/range", () => {
     expect((await app.request("/api/report/range", {}, env)).status).toBe(400);
     expect((await app.request("/api/report/range?dim=nope", {}, env)).status).toBe(400);
     expect((await app.request("/api/report/range?dim=country&since_iso=bad", {}, env)).status).toBe(400);
-    expect((await app.request("/api/report/range?dim=country&since_iso=2026-11-04T00:00:00Z&until_iso=bad", {}, env)).status).toBe(400);
+    expect(
+      (await app.request("/api/report/range?dim=country&since_iso=2026-11-04T00:00:00Z&until_iso=bad", {}, env)).status,
+    ).toBe(400);
     expect(
       (
         await app.request(
           "/api/report/range?dim=country&since_iso=2026-11-04T02:00:00Z&until_iso=2026-11-04T01:00:00Z",
           {},
-          env
+          env,
         )
-      ).status
+      ).status,
     ).toBe(400);
   });
 
   it("今天 → AE 实时段（200，source=ae，_no-store 不成立，公开短缓存）", async () => {
     const q = ae([{ country: "US", clicks: "9", uniques: "4" }]);
     const since = new Date(Date.now() - 3600_000).toISOString();
-    const r = await app.request(`/api/report/range?dim=country&since_iso=${encodeURIComponent(since)}`, {}, { ANALYTICS_SQL: q } as any);
+    const r = await app.request(`/api/report/range?dim=country&since_iso=${encodeURIComponent(since)}`, {}, {
+      ANALYTICS_SQL: q,
+    } as any);
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toBe("public, max-age=30, s-maxage=60, stale-while-revalidate=30");
     const body: any = await r.json();
@@ -55,16 +59,19 @@ describe("GET /api/report/range", () => {
       .prepare(
         `INSERT INTO click_stats_hourly
          (hour_utc, campaign_id, offer_id, flow_id, landing_id, source_id, sub_id, country, device, os, browser, clicks, uniques, updated_at)
-         VALUES (?, 'camp-1', 'offer-1', '', '', '', '', 'JP', 'mobile', 'ios', 'safari', 6, 2, ?)`
+         VALUES (?, 'camp-1', 'offer-1', '', '', '', '', 'JP', 'mobile', 'ios', 'safari', 6, 2, ?)`,
       )
       .bind(from, from)
       .run();
-    await db.prepare("INSERT INTO rollup_runs (hour_utc, rows, ok, updated_at) VALUES (?, 1, 1, ?)").bind(from, from).run();
+    await db
+      .prepare("INSERT INTO rollup_runs (hour_utc, rows, ok, updated_at) VALUES (?, 1, 1, ?)")
+      .bind(from, from)
+      .run();
 
     const r = await app.request(
       `/api/report/range?dim=country&since_iso=${encodeURIComponent(from)}&until_iso=${encodeURIComponent(to)}`,
       {},
-      { DB: db, ANALYTICS_SQL: ae([]) } as any
+      { DB: db, ANALYTICS_SQL: ae([]) } as any,
     );
     expect(r.status).toBe(200);
     const body: any = await r.json();
@@ -83,7 +90,7 @@ describe("GET /api/report/range", () => {
       .prepare(
         `INSERT INTO click_stats_hourly
          (hour_utc, campaign_id, offer_id, flow_id, landing_id, source_id, sub_id, country, device, os, browser, clicks, uniques, updated_at)
-         VALUES (?, 'camp-1', 'offer-1', '', '', '', '', 'US', 'desktop', 'windows', 'chrome', 2, 1, ?)`
+         VALUES (?, 'camp-1', 'offer-1', '', '', '', '', 'US', 'desktop', 'windows', 'chrome', 2, 1, ?)`,
       )
       .bind(from, from)
       .run();
@@ -91,7 +98,7 @@ describe("GET /api/report/range", () => {
     const r = await app.request(
       `/api/report/range?dim=country&since_iso=${encodeURIComponent(from)}&until_iso=${encodeURIComponent(to)}`,
       {},
-      { DB: db, ANALYTICS_SQL: q } as any
+      { DB: db, ANALYTICS_SQL: q } as any,
     );
     expect(r.status).toBe(200);
     const body: any = await r.json();

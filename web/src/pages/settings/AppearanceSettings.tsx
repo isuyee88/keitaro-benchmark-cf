@@ -49,10 +49,7 @@ export default function AppearanceSettings() {
 
   return (
     <SettingsShell title="Appearance" help="Theme">
-      <SettingsRow
-        label="Theme"
-        hint="即时生效并保存在本浏览器（localStorage），不写入服务端设置。"
-      >
+      <SettingsRow label="Theme" hint="即时生效并保存在本浏览器（localStorage），不写入服务端设置。">
         <div role="radiogroup" aria-label="主题档位" data-testid="appearance-theme-group">
           {PRESETS.map((p) => (
             <div key={p.value} className="mb-3">
@@ -73,10 +70,7 @@ export default function AppearanceSettings() {
           ))}
         </div>
       </SettingsRow>
-      <SettingsRow
-        label="Accent"
-        hint="主色系作用于链接、焦点框与选中高亮；图表系列色保持各主题固定色板。"
-      >
+      <SettingsRow label="Accent" hint="主色系作用于链接、焦点框与选中高亮；图表系列色保持各主题固定色板。">
         <div role="radiogroup" aria-label="主色系" data-testid="appearance-accent-group">
           {ACCENTS.map((a) => (
             <div key={a.value} className="mb-3">

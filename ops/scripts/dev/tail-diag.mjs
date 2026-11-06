@@ -12,27 +12,56 @@ const dispatcher = PROXY ? new ProxyAgent(PROXY) : undefined;
 const TXT = dispatcher ? { dispatcher } : {};
 
 const enc = new TextEncoder();
-function b64url(b) { let s = ""; for (const x of b) s += String.fromCharCode(x); return Buffer.from(s, "binary").toString("base64url"); }
+function b64url(b) {
+  let s = "";
+  for (const x of b) s += String.fromCharCode(x);
+  return Buffer.from(s, "binary").toString("base64url");
+}
 async function hmacTrunc(secret, payload) {
-  const k = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", k, enc.encode(payload)); return new Uint8Array(sig.slice(0, 16));
+  const k = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
+  const sig = await crypto.subtle.sign("HMAC", k, enc.encode(payload));
+  return new Uint8Array(sig.slice(0, 16));
 }
 async function sign(payload, secret) {
-  const c = JSON.stringify(Object.keys(payload).sort().reduce((o, k) => ((o[k] = payload[k]), o), {}));
-  const sig = await hmacTrunc(secret, c); return `${b64url(sig)}.${b64url(Buffer.from(c))}`;
+  const c = JSON.stringify(
+    Object.keys(payload)
+      .sort()
+      .reduce((o, k) => ((o[k] = payload[k]), o), {}),
+  );
+  const sig = await hmacTrunc(secret, c);
+  return `${b64url(sig)}.${b64url(Buffer.from(c))}`;
 }
 
 async function main() {
-  if (!SECRET) { console.error("need CLICK_SECRET"); process.exit(2); }
-  const token = await sign({
-    clickId: `tail-${Date.now()}`, campaignId: "camp-1", offerId: "offer-1",
-    flowId: "flow-1", landingId: "landing-1", variant: "v1", issuedAt: new Date().toISOString(),
-  }, SECRET);
+  if (!SECRET) {
+    console.error("need CLICK_SECRET");
+    process.exit(2);
+  }
+  const token = await sign(
+    {
+      clickId: `tail-${Date.now()}`,
+      campaignId: "camp-1",
+      offerId: "offer-1",
+      flowId: "flow-1",
+      landingId: "landing-1",
+      variant: "v1",
+      issuedAt: new Date().toISOString(),
+    },
+    SECRET,
+  );
 
-  const WARM = 3, ROUND = 30;
+  const WARM = 3,
+    ROUND = 30;
   const timeReq = async () => {
     const t0 = performance.now();
-    await fetch(`${BASE}/c/${token}`, { redirect: "manual", signal: AbortSignal.timeout(15000), headers: { "user-agent": "tail-diag" }, ...TXT });
+    await fetch(`${BASE}/c/${token}`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(15000),
+      headers: { "user-agent": "tail-diag" },
+      ...TXT,
+    });
     return performance.now() - t0;
   };
   // 预热（冷启动 + DO 首实例）
@@ -43,8 +72,20 @@ async function main() {
   all.sort((a, b) => a - b);
   const p = (q) => all[Math.min(all.length - 1, Math.floor((q / 100) * all.length))];
   console.log("[tail-diag] warmup done; steady-state:", all.length, "reqs");
-  console.log(`  p50=${p(50).toFixed(1)}  p90=${p(90).toFixed(1)}  p95=${p(95).toFixed(1)}  p99=${p(99).toFixed(1)}  p100=${p(100).toFixed(1)}`);
-  console.log("[tail-diag] slowest 5:", all.slice(-5).map((x) => x.toFixed(1)).join(", "), "ms");
+  console.log(
+    `  p50=${p(50).toFixed(1)}  p90=${p(90).toFixed(1)}  p95=${p(95).toFixed(1)}  p99=${p(99).toFixed(1)}  p100=${p(100).toFixed(1)}`,
+  );
+  console.log(
+    "[tail-diag] slowest 5:",
+    all
+      .slice(-5)
+      .map((x) => x.toFixed(1))
+      .join(", "),
+    "ms",
+  );
 }
 
-main().catch((e) => { console.error("[tail-diag] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[tail-diag] fatal", e.message);
+  process.exit(2);
+});

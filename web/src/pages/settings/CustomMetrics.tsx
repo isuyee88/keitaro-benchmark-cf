@@ -100,7 +100,12 @@ export default function CustomMetrics({
                         .join("; ")}
                 </td>
                 <td>
-                  <button type="button" className="tc-link" onClick={() => remove(item)} aria-label={`删除 ${item.name}`}>
+                  <button
+                    type="button"
+                    className="tc-link"
+                    onClick={() => remove(item)}
+                    aria-label={`删除 ${item.name}`}
+                  >
                     Delete
                   </button>
                 </td>
@@ -183,7 +188,7 @@ export default function CustomMetrics({
                       setDraft({
                         ...draft,
                         highlighting: draft.highlighting.map((r, idx) =>
-                          idx === i ? { ...r, op: e.target.value as typeof r.op } : r
+                          idx === i ? { ...r, op: e.target.value as typeof r.op } : r,
                         ),
                       })
                     }
@@ -202,7 +207,7 @@ export default function CustomMetrics({
                       setDraft({
                         ...draft,
                         highlighting: draft.highlighting.map((r, idx) =>
-                          idx === i ? { ...r, threshold: Number(e.target.value) } : r
+                          idx === i ? { ...r, threshold: Number(e.target.value) } : r,
                         ),
                       })
                     }
@@ -215,7 +220,7 @@ export default function CustomMetrics({
                       setDraft({
                         ...draft,
                         highlighting: draft.highlighting.map((r, idx) =>
-                          idx === i ? { ...r, tone: e.target.value as typeof r.tone } : r
+                          idx === i ? { ...r, tone: e.target.value as typeof r.tone } : r,
                         ),
                       })
                     }
@@ -241,7 +246,10 @@ export default function CustomMetrics({
                   className="tc-btn"
                   data-testid="highlight-rule-add"
                   onClick={() =>
-                    setDraft({ ...draft, highlighting: [...draft.highlighting, { op: "<", threshold: 0, tone: "neg" }] })
+                    setDraft({
+                      ...draft,
+                      highlighting: [...draft.highlighting, { op: "<", threshold: 0, tone: "neg" }],
+                    })
                   }
                 >
                   Add rule
@@ -255,12 +263,7 @@ export default function CustomMetrics({
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
                 Cancel
               </button>
-              <button
-                type="button"
-                className="tc-btn tc-btn-primary"
-                onClick={commit}
-                disabled={saving || !canSave}
-              >
+              <button type="button" className="tc-btn tc-btn-primary" onClick={commit} disabled={saving || !canSave}>
                 {saving ? "Saving…" : "Save"}
               </button>
             </div>

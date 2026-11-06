@@ -21,7 +21,11 @@ function runArgs(args) {
   // 打印命令 + 执行；非 0 退出码抛错。
   console.log("> wrangler " + args.join(" "));
   try {
-    const out = execFileSync(WRANGLER, args, { encoding: "utf8", stdio: ["inherit", "inherit", "inherit"], shell: true });
+    const out = execFileSync(WRANGLER, args, {
+      encoding: "utf8",
+      stdio: ["inherit", "inherit", "inherit"],
+      shell: true,
+    });
     return out;
   } catch (e) {
     // execFileSync 失败时抛 e.status 非 0；直接让进程退出并带上错误信息
@@ -50,13 +54,17 @@ function deployStaging() {
   execFileSync("npm", ["run", "check:bundle"], { stdio: "inherit", shell: true });
   // ④ 部署到 workers.dev（ENVIRONMENT=staging）
   runArgs(["deploy", "--var", "ENVIRONMENT:staging"]);
-  console.log("[deploy] staging 完成。验证：node ops/run.mjs health https://keitaro-benchmark-cf.staging.suyee88.workers.dev");
+  console.log(
+    "[deploy] staging 完成。验证：node ops/run.mjs health https://keitaro-benchmark-cf.staging.suyee88.workers.dev",
+  );
 }
 
 function deployProd() {
   // prod 是高风险：要求 staging 先部署过（至少提示确认），且不自动绑域，留交人工。
   // 本入口只负责 deploy --var ENVIRONMENT:prod；自定义域绑定由 runbook 显式命令完成。
-  console.warn("[deploy] prod 部署为高风险操作。请确认已满足：\n  - staging 全绿（health 200 + /c 302 + AE 入账）\n  - 已人工审阅变更\n  继续请输入 'prod-ok'");
+  console.warn(
+    "[deploy] prod 部署为高风险操作。请确认已满足：\n  - staging 全绿（health 200 + /c 302 + AE 入账）\n  - 已人工审阅变更\n  继续请输入 'prod-ok'",
+  );
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.question("确认输入 prod-ok > ", (ans) => {
     if (ans.trim() !== "prod-ok") {

@@ -51,12 +51,7 @@ export default function Users() {
                 <td>English</td>
                 <td>UTC</td>
                 <td>
-                  <button
-                    type="button"
-                    className="tc-link"
-                    disabled
-                    title="Admin API keys are not implemented (F6)"
-                  >
+                  <button type="button" className="tc-link" disabled title="Admin API keys are not implemented (F6)">
                     Manage
                   </button>
                 </td>

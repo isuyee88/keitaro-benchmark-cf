@@ -28,7 +28,7 @@ function put(key, value) {
     execFileSync(
       WRANGLER,
       ["kv", "key", "put", "--local", "--binding", BINDING, key, "--path", file],
-      { stdio: ["pipe", "pipe", "pipe"], encoding: "utf8", shell: true } // Windows .cmd 需 shell
+      { stdio: ["pipe", "pipe", "pipe"], encoding: "utf8", shell: true }, // Windows .cmd 需 shell
     );
     console.log(`[seed] put ok: ${key}`);
   } catch (e) {

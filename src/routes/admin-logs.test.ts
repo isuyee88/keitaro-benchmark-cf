@@ -17,14 +17,10 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   DB = await createTestD1();
-  await DB.prepare(
-    "INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at) VALUES (?, ?, ?, ?, ?)"
-  )
+  await DB.prepare("INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at) VALUES (?, ?, ?, ?, ?)")
     .bind("2026-01-01T00:00:00.000Z", 10, 1, null, "2026-01-01T00:05:00.000Z")
     .run();
-  await DB.prepare(
-    "INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at) VALUES (?, ?, ?, ?, ?)"
-  )
+  await DB.prepare("INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at) VALUES (?, ?, ?, ?, ?)")
     .bind("2026-11-01T00:00:00.000Z", 20, 1, null, "2026-11-01T00:05:00.000Z")
     .run();
 });
@@ -37,7 +33,7 @@ async function clean(body: unknown, headers = AUTH) {
   return app.request(
     "/api/admin/logs/clean",
     { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) },
-    env()
+    env(),
   );
 }
 
@@ -67,7 +63,7 @@ describe("POST /api/admin/logs/clean", () => {
     const bad = await app.request(
       "/api/admin/logs/clean",
       { method: "POST", headers: { ...AUTH, "content-type": "application/json" }, body: "{" },
-      env()
+      env(),
     );
     expect(bad.status).toBe(400);
   });
@@ -75,8 +71,12 @@ describe("POST /api/admin/logs/clean", () => {
   it("无 token → 401（全局守卫）", async () => {
     const res = await app.request(
       "/api/admin/logs/clean",
-      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope: "system", before: "2026-06-01T00:00:00.000Z" }) },
-      env()
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scope: "system", before: "2026-06-01T00:00:00.000Z" }),
+      },
+      env(),
     );
     expect(res.status).toBe(401);
   });

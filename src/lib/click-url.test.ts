@@ -16,10 +16,10 @@ describe("buildOfferRedirectUrl", () => {
 
   it("占位符 {subid} / {click_id} → 原地替换，不重复追加", () => {
     expect(buildOfferRedirectUrl("https://offer.example/p?click_id={subid}", "tok.abc")).toBe(
-      "https://offer.example/p?click_id=tok.abc"
+      "https://offer.example/p?click_id=tok.abc",
     );
     expect(buildOfferRedirectUrl("https://offer.example/p/{click_id}?x=1", "tok.abc")).toBe(
-      "https://offer.example/p/tok.abc?x=1"
+      "https://offer.example/p/tok.abc?x=1",
     );
   });
 

@@ -21,27 +21,35 @@ function mockStats(page: import("@playwright/test").Page) {
         roi: 0,
         conversionRate: 0,
       }),
-    })
+    }),
   );
 }
 test("shell renders and /api/health succeeds", async ({ page }) => {
   // Dashboard 会请求报表接口；冒烟只验壳与健康，报表契约见 reports.spec.ts。
   await page.route("**/api/report/over**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
   await page.route("**/api/admin/clicks**", (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
-    })
+    }),
   );
   await mockEntityApi(page);
   await page.route("**/api/admin/auth/me**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    }),
   );
   await page.route("**/api/health", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }),
+    }),
   );
   await mockStats(page);
   const errors: string[] = [];
@@ -62,7 +70,7 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
 
 test("deep link falls back to SPA index.html", async ({ page }) => {
   await page.route("**/api/report/over**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
   await mockStats(page);
   const res = await page.goto("/reports/trends");

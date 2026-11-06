@@ -61,7 +61,7 @@ export default function Archive() {
   // Users 无归档能力：不展示其他 tab 缓存的 counts/retention，也不提供 Delete all。
   const counts = tab === "users" ? undefined : q.data?.counts;
   const total = useMemo(() => Object.values(counts ?? {}).reduce((a, b) => a + b, 0), [counts]);
-  const rows = tab === "users" ? [] : q.data?.rows ?? [];
+  const rows = tab === "users" ? [] : (q.data?.rows ?? []);
   const busy = restore.isPending || purge.isPending || purgeAll.isPending;
   const isUsers = tab === "users";
 
@@ -111,7 +111,9 @@ export default function Archive() {
             data-testid={`archive-tab-${t.key}`}
             onClick={() => setTab(t.key)}
             className={`-mb-px border-b-2 px-1 pb-2 ${
-              tab === t.key ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
+              tab === t.key
+                ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
+                : "border-transparent text-[var(--tc-muted)]"
             }`}
           >
             {t.label}
@@ -122,8 +124,8 @@ export default function Archive() {
 
       {tab === "users" ? (
         <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">
-          Users cannot be archived: this deployment has a single environment-configured admin. Multi-user ACL is
-          tracked in issue #5.
+          Users cannot be archived: this deployment has a single environment-configured admin. Multi-user ACL is tracked
+          in issue #5.
         </p>
       ) : q.isLoading ? (
         <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]" data-testid="archive-loading">

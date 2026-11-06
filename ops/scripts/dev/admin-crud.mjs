@@ -59,13 +59,21 @@ async function main() {
       const list = await req("GET", `/api/admin/${name}?limit=200`, token);
       const listed = (list.body?.rows ?? []).some((r) => r.id === id);
       const updated = id
-        ? await req("PUT", `/api/admin/${name}/${id}`, token, { ...payload, name: `${payload.name ?? payload.hostname} v2` })
+        ? await req("PUT", `/api/admin/${name}/${id}`, token, {
+            ...payload,
+            name: `${payload.name ?? payload.hostname} v2`,
+          })
         : { status: 0 };
       const del = id ? await req("DELETE", `/api/admin/${name}/${id}`, token) : { status: 0 };
       const gone = id ? await req("GET", `/api/admin/${name}/${id}`, token) : { status: 0 };
       ok =
-        created.status === 201 && !!id && got.status === 200 && listed &&
-        updated.status === 200 && del.status === 200 && gone.status === 404;
+        created.status === 201 &&
+        !!id &&
+        got.status === 200 &&
+        listed &&
+        updated.status === 200 &&
+        del.status === 200 &&
+        gone.status === 404;
       id = null; // 已删除
     } catch (e) {
       console.error(`[admin-crud] ${name} error: ${e.message}`);
@@ -75,10 +83,13 @@ async function main() {
     results.push(`${name}:${ok ? "PASS" : "FAIL"}`);
   }
 
-  const pass = results.every((r) => r.endsWith("PASS"));
+  const allPass = results.every((r) => r.endsWith("PASS"));
   console.log(`[admin-crud] ${results.join(" ")}`);
-  console.log(`[admin-crud] ${pass ? "PASS" : "FAIL"}`);
-  process.exitCode = pass ? 0 : 1;
+  console.log(`[admin-crud] ${allPass ? "PASS" : "FAIL"}`);
+  process.exitCode = allPass ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[admin-crud] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[admin-crud] fatal", e.message);
+  process.exit(2);
+});

@@ -31,7 +31,7 @@ async function call(path: string, body?: unknown) {
       headers: { ...AUTH.headers, "content-type": "application/json" },
       body: JSON.stringify(body ?? {}),
     },
-    env()
+    env(),
   );
 }
 

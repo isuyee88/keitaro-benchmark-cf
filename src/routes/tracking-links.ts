@@ -42,12 +42,12 @@ trackingLinks.post("/", async (c) => {
         error: "validation failed",
         issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
       },
-      400
+      400,
     );
   }
 
   const campaign = await c.env.DB.prepare(
-    "SELECT id, default_offer_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL"
+    "SELECT id, default_offer_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
   )
     .bind(parsed.data.campaignId)
     .first<CampaignRow>();
@@ -58,7 +58,9 @@ trackingLinks.post("/", async (c) => {
   if (!offerId) {
     return c.json({ ok: false, status: 400, error: "offerId required (campaign has no default_offer_id)" }, 400);
   }
-  const offer = await c.env.DB.prepare("SELECT id FROM offers WHERE id = ? AND archived_at IS NULL").bind(offerId).first<{ id: string }>();
+  const offer = await c.env.DB.prepare("SELECT id FROM offers WHERE id = ? AND archived_at IS NULL")
+    .bind(offerId)
+    .first<{ id: string }>();
   if (!offer) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
 
   const issuedAt = new Date().toISOString();
@@ -74,7 +76,7 @@ trackingLinks.post("/", async (c) => {
       sourceId: parsed.data.sourceId,
       issuedAt,
     },
-    c.env.CLICK_TOKEN_SECRET
+    c.env.CLICK_TOKEN_SECRET,
   );
   const origin = new URL(c.req.url).origin;
 

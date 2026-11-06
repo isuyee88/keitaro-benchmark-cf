@@ -142,9 +142,7 @@ export const DEFAULT_CLICK_COLUMNS: ClickColumnKey[] = CLICK_COLUMNS.map((c) => 
 export const ALL_COLUMN_KEYS = DEFAULT_CLICK_COLUMNS;
 
 /** #35 服务端可排序列（= 非 missing 列，与后端 CLICK_SORT_COLUMNS 一一对应；missing 列无值不可排序）。 */
-export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = CLICK_COLUMNS.filter((c) => !c.missing).map(
-  (c) => c.key
-);
+export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = CLICK_COLUMNS.filter((c) => !c.missing).map((c) => c.key);
 
 export const COLUMNS_STORAGE_KEY = "clicklog.columns.v2";
 

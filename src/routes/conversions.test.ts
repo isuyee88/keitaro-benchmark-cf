@@ -52,9 +52,18 @@ async function seed() {
     revenue: 5,
     status: "sale",
   });
-  await db.prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?").bind("2026-11-03T10:00:00.000Z", "conv-a").run();
-  await db.prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?").bind("2026-11-03T10:00:00.000Z", "conv-b").run();
-  await db.prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?").bind("2026-11-03T09:00:00.000Z", "conv-c").run();
+  await db
+    .prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?")
+    .bind("2026-11-03T10:00:00.000Z", "conv-a")
+    .run();
+  await db
+    .prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?")
+    .bind("2026-11-03T10:00:00.000Z", "conv-b")
+    .run();
+  await db
+    .prepare("UPDATE conversions SET created_at = ? WHERE conversion_id = ?")
+    .bind("2026-11-03T09:00:00.000Z", "conv-c")
+    .run();
   return db;
 }
 
@@ -123,7 +132,16 @@ describe("conversionLogQuery", () => {
         attributed: "1",
       },
     ]);
-    expect(row).toMatchObject({ id: 3, campaignId: null, revenue: 12.5, attributed: true, currency: "USD", cost: 0, isUnique: false, conversionType: "lead" });
+    expect(row).toMatchObject({
+      id: 3,
+      campaignId: null,
+      revenue: 12.5,
+      attributed: true,
+      currency: "USD",
+      cost: 0,
+      isUnique: false,
+      conversionType: "lead",
+    });
     // 旧行/缺列回退到 status（migration 前数据兼容）
     const [legacy] = mapConversionRows([{ status: "approved" }]);
     expect(legacy.conversionType).toBe("approved");
@@ -148,17 +166,30 @@ describe("writeConversion", () => {
     const flaky = {
       prepare(sql: string) {
         if (!sql.includes("conversion_attribution")) return db.prepare(sql);
-        return { bind: () => ({ run: async () => { throw new Error("attribution down"); } }) };
+        return {
+          bind: () => ({
+            run: async () => {
+              throw new Error("attribution down");
+            },
+          }),
+        };
       },
     } as any;
     const first = await writeConversion(flaky, rec);
     expect(first).toEqual({ inserted: true, changes: 1, attribution: "failed" });
-    expect(await db.prepare("SELECT click_id FROM conversion_attribution WHERE click_id = ?").bind(rec.clickId).first()).toBeNull();
+    expect(
+      await db.prepare("SELECT click_id FROM conversion_attribution WHERE click_id = ?").bind(rec.clickId).first(),
+    ).toBeNull();
 
     // 重复回传：conversions 幂等命中，归因补写成功。
     const second = await writeConversion(db, rec);
     expect(second).toEqual({ inserted: false, changes: 0, attribution: "updated" });
-    expect(await db.prepare("SELECT campaign_id, offer_id FROM conversion_attribution WHERE click_id = ?").bind(rec.clickId).first()).toEqual({
+    expect(
+      await db
+        .prepare("SELECT campaign_id, offer_id FROM conversion_attribution WHERE click_id = ?")
+        .bind(rec.clickId)
+        .first(),
+    ).toEqual({
       campaign_id: "camp-1",
       offer_id: "offer-a",
     });
@@ -169,12 +200,22 @@ describe("writeConversion", () => {
     await writeConversion(db, rec);
     await writeConversion(db, { ...rec, campaignId: "camp-2", offerId: "offer-b", flowId: undefined });
 
-    expect(await db.prepare("SELECT campaign_id, offer_id FROM conversions WHERE conversion_id = ?").bind(rec.conversionId).first()).toEqual({
+    expect(
+      await db
+        .prepare("SELECT campaign_id, offer_id FROM conversions WHERE conversion_id = ?")
+        .bind(rec.conversionId)
+        .first(),
+    ).toEqual({
       campaign_id: "camp-1",
       offer_id: "offer-a",
     });
     // 归因维度同样保留首写；flow 缺失时不抹掉已有值。
-    expect(await db.prepare("SELECT campaign_id, offer_id, flow_id FROM conversion_attribution WHERE click_id = ?").bind(rec.clickId).first()).toEqual({
+    expect(
+      await db
+        .prepare("SELECT campaign_id, offer_id, flow_id FROM conversion_attribution WHERE click_id = ?")
+        .bind(rec.clickId)
+        .first(),
+    ).toEqual({
       campaign_id: "camp-1",
       offer_id: "offer-a",
       flow_id: "flow-1",
@@ -196,7 +237,7 @@ describe("POST /api/admin/conversions/import", () => {
         headers: { "content-type": "application/json", ...(auth ? AUTH.headers : {}) },
         body: JSON.stringify(body),
       },
-      env(db)
+      env(db),
     );
   }
 
@@ -217,7 +258,10 @@ describe("POST /api/admin/conversions/import", () => {
     expect(body).toMatchObject({ ok: true, dryRun: false, total: 2, valid: 1, inserted: 1, skipped: 0, failed: 1 });
     expect(body.errors[0]).toMatchObject({ row: 2, field: "cost" });
     expect(
-      await db.prepare("SELECT conversion_type, currency FROM conversions WHERE conversion_id = ?").bind("bulk-a").first()
+      await db
+        .prepare("SELECT conversion_type, currency FROM conversions WHERE conversion_id = ?")
+        .bind("bulk-a")
+        .first(),
     ).toEqual({ conversion_type: "sale", currency: "EUR" });
 
     const again = (await (await post({ rows: [rows[0]] }, db)).json()) as any;
@@ -258,7 +302,7 @@ describe("GET /api/admin/conversions", () => {
     const p2 = await app.request(
       url(`limit=2&before=${encodeURIComponent(b1.next_before)}&before_id=${b1.next_before_id}`),
       AUTH,
-      env(db)
+      env(db),
     );
     const b2: any = await p2.json();
     expect(b2.rows.map((r: any) => r.conversionId)).toEqual(["conv-c"]);
@@ -304,7 +348,13 @@ describe("GET /api/admin/conversions", () => {
 
   it("D1 失败 → 502", async () => {
     const db = {
-      prepare: () => ({ bind: () => ({ all: async () => { throw new Error("d1 down"); } }) }),
+      prepare: () => ({
+        bind: () => ({
+          all: async () => {
+            throw new Error("d1 down");
+          },
+        }),
+      }),
     };
     const r = await app.request(url("limit=10"), AUTH, env(db));
     expect(r.status).toBe(502);

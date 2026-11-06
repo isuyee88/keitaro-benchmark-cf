@@ -24,8 +24,13 @@ async function main() {
     console.log(`[ae-dim-report] ${dim} → ${r.status} rows=${rows.length} sample=${JSON.stringify(rows.slice(0, 3))}`);
   }
   const passes = all.every((r) => r.status === 200 && r.rows > 0 && r.rows >= 1);
-  console.log(`[ae-dim-report] ${passes ? "PASS" : "FAIL"} → 五维真实加权汇总 ${JSON.stringify(all.map((x) => ({ [x.dim]: x.rows })))}`);
+  console.log(
+    `[ae-dim-report] ${passes ? "PASS" : "FAIL"} → 五维真实加权汇总 ${JSON.stringify(all.map((x) => ({ [x.dim]: x.rows })))}`,
+  );
   process.exitCode = passes ? 0 : 1;
 }
 
-main().catch((e) => { console.error("[ae-dim-report] fatal", e.message); process.exit(2); });
+main().catch((e) => {
+  console.error("[ae-dim-report] fatal", e.message);
+  process.exit(2);
+});

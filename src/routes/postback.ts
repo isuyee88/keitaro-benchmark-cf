@@ -105,8 +105,7 @@ postback.post("/", async (c) => {
   // 既有行查询失败/驱动不支持 first() 不阻断主流程：写库幂等 + 归因 upsert 兜底。
   let existing: { conversion_type: string | null } | null = null;
   try {
-    existing = await env.DB
-      .prepare("SELECT conversion_type FROM conversions WHERE conversion_id = ?")
+    existing = await env.DB.prepare("SELECT conversion_type FROM conversions WHERE conversion_id = ?")
       .bind(rec.conversionId)
       .first<{ conversion_type: string | null }>();
   } catch {
@@ -114,8 +113,12 @@ postback.post("/", async (c) => {
   }
   if (existing && isLegalTransition(runtime.conversionTypes, existing.conversion_type, rec.status ?? "") === false) {
     return c.json(
-      { ok: false, status: 400, error: `illegal conversion status transition: ${existing.conversion_type} -> ${rec.status}` },
-      400
+      {
+        ok: false,
+        status: 400,
+        error: `illegal conversion status transition: ${existing.conversion_type} -> ${rec.status}`,
+      },
+      400,
     );
   }
   try {

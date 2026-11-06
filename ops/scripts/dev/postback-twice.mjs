@@ -12,7 +12,9 @@ const b64url = (bytes) => {
   return Buffer.from(bin, "binary").toString("base64url");
 };
 async function sign(payload) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", enc.encode(SECRET), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(JSON.stringify(payload)));
   return `${b64url(new Uint8Array(sig.slice(0, 16)))}.${b64url(Buffer.from(JSON.stringify(payload)))}`;
 }
@@ -52,4 +54,7 @@ async function main() {
   process.exitCode = ok ? 0 : 1; // 同理：退出码而非 process.exit，规避 Windows libuv 断言
 }
 
-main().catch((e) => { console.error(e); process.exit(2); });
+main().catch((e) => {
+  console.error(e);
+  process.exit(2);
+});

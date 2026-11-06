@@ -27,7 +27,7 @@ systemStatus.get("/", async (c) => {
               SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
               SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
               MAX(created_at) AS latest
-         FROM conversions`
+         FROM conversions`,
     ),
     scalar<Record<string, number | string>>(
       env.DB,
@@ -35,13 +35,13 @@ systemStatus.get("/", async (c) => {
               SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_runs,
               MAX(hour_utc) AS last_hour,
               MAX(updated_at) AS last_update
-         FROM rollup_runs`
+         FROM rollup_runs`,
     ),
     scalar<Record<string, number | string>>(
       env.DB,
       `SELECT COALESCE(SUM(clicks), 0) AS clicks,
               COALESCE(SUM(uniques), 0) AS uniques
-         FROM click_stats_hourly`
+         FROM click_stats_hourly`,
     ),
     scalar<Record<string, number | string>>(
       env.DB,
@@ -52,11 +52,11 @@ systemStatus.get("/", async (c) => {
          (SELECT COUNT(*) FROM landings  WHERE archived_at IS NULL) AS landings,
          (SELECT COUNT(*) FROM sources   WHERE archived_at IS NULL) AS sources,
          (SELECT COUNT(*) FROM networks  WHERE archived_at IS NULL) AS networks,
-         (SELECT COUNT(*) FROM domains   WHERE archived_at IS NULL) AS domains`
+         (SELECT COUNT(*) FROM domains   WHERE archived_at IS NULL) AS domains`,
     ),
     scalar<{ error: string | null }>(
       env.DB,
-      "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1"
+      "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1",
     ),
   ]);
 
@@ -88,7 +88,12 @@ systemStatus.get("/", async (c) => {
   const n = (v: unknown) => Number(v) || 0;
   return c.json({
     ok: true,
-    runtime: { environment: env.ENVIRONMENT || "unknown", version: "0.1.0", now: nowISO, schema: meta?.value ?? "unknown" },
+    runtime: {
+      environment: env.ENVIRONMENT || "unknown",
+      version: "0.1.0",
+      now: nowISO,
+      schema: meta?.value ?? "unknown",
+    },
     counters: {
       clicksRolled: n(clicks?.clicks),
       uniquesRolled: n(clicks?.uniques),

@@ -81,7 +81,7 @@ clicks.get("/", async (c) => {
         sortDir,
         offset: sortActive ? offset : undefined,
         untilISO: sortActive && until ? until : undefined,
-      })
+      }),
     );
     const hasMore = rows.length > limit;
     const page = mapClickRows(hasMore ? rows.slice(0, limit) : rows);
@@ -92,8 +92,8 @@ clicks.get("/", async (c) => {
       limit,
       rows: page,
       has_more: hasMore,
-      next_before: !sortActive && hasMore ? tail?.ts ?? null : null,
-      next_before_id: !sortActive && hasMore ? tail?.clickId ?? null : null,
+      next_before: !sortActive && hasMore ? (tail?.ts ?? null) : null,
+      next_before_id: !sortActive && hasMore ? (tail?.clickId ?? null) : null,
     });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);

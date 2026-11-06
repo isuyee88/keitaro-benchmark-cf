@@ -36,14 +36,9 @@ export type MetricAst =
   | { kind: "neg"; operand: MetricAst }
   | { kind: "add" | "sub" | "mul" | "div"; left: MetricAst; right: MetricAst };
 
-export type FormulaParse =
-  | { ok: true; ast: MetricAst; fields: CustomMetricField[] }
-  | { ok: false; error: string };
+export type FormulaParse = { ok: true; ast: MetricAst; fields: CustomMetricField[] } | { ok: false; error: string };
 
-type Token =
-  | { t: "num"; v: number }
-  | { t: "ident"; v: string }
-  | { t: "op"; v: "+" | "-" | "*" | "/" | "(" | ")" };
+type Token = { t: "num"; v: number } | { t: "ident"; v: string } | { t: "op"; v: "+" | "-" | "*" | "/" | "(" | ")" };
 
 class FormulaError extends Error {}
 
@@ -204,7 +199,10 @@ const MAX_ABS_RESULT = 1e15;
  * 求值。缺失字段按 0 计算；除零返回 0（报表里 0/0 是常态，不产生 Infinity/NaN）；
  * 结果非有限或超量级时同样回落 0，保证列渲染永不出现 NaN。
  */
-export function evaluateFormula(ast: MetricAst, values: Partial<Record<CustomMetricField, number | undefined>>): number {
+export function evaluateFormula(
+  ast: MetricAst,
+  values: Partial<Record<CustomMetricField, number | undefined>>,
+): number {
   const raw = evalNode(ast, values);
   if (!Number.isFinite(raw) || Math.abs(raw) > MAX_ABS_RESULT) return 0;
   return raw;
@@ -259,10 +257,13 @@ export interface HighlightRule {
 export function highlightTone(rule: HighlightRule | undefined, value: number): "neg" | "pos" | null {
   if (!rule || !Number.isFinite(value)) return null;
   const hit =
-    rule.op === "<" ? value < rule.threshold :
-    rule.op === "<=" ? value <= rule.threshold :
-    rule.op === ">" ? value > rule.threshold :
-    value >= rule.threshold;
+    rule.op === "<"
+      ? value < rule.threshold
+      : rule.op === "<="
+        ? value <= rule.threshold
+        : rule.op === ">"
+          ? value > rule.threshold
+          : value >= rule.threshold;
   return hit ? rule.tone : null;
 }
 

@@ -70,7 +70,7 @@ describe("SQL builders", () => {
     const row = offerSchema.parse({ name: "o", url: "https://e.com", payout: 2.5 });
     const { sql, params } = insertEntity(offers, "offer-1", row);
     expect(sql).toBe(
-      "INSERT INTO offers (id, name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO offers (id, name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     expect(params).toEqual([
       "offer-1",
@@ -93,7 +93,7 @@ describe("SQL builders", () => {
     const row = offerSchema.parse({ name: "o", url: "https://e.com" });
     const { sql, params } = insertEntity(offers, undefined, row);
     expect(sql).toBe(
-      "INSERT INTO offers (name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO offers (name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     expect(params[0]).toBe("o");
     expect(params).toHaveLength(12);
@@ -114,7 +114,7 @@ describe("SQL builders", () => {
 
   it("LIST/GET 默认排除归档；归档/恢复/永久删除只动归档行", () => {
     expect(listEntity(offers, 10, 20).sql).toBe(
-      "SELECT * FROM offers WHERE archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+      "SELECT * FROM offers WHERE archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
     );
     expect(listEntity(offers, 10, 20).params).toEqual([10, 20]);
     expect(getEntityById(offers, "x").sql).toContain("WHERE id = ? AND archived_at IS NULL");
@@ -130,19 +130,19 @@ describe("SQL builders", () => {
   it("#24 分页查询：白名单列、搜索/状态过滤、总数同源", () => {
     const { offers: def, domains } = ENTITIES;
     expect(listEntityPaged(def, 25, 50).sql).toBe(
-      "SELECT * FROM offers WHERE archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+      "SELECT * FROM offers WHERE archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
     );
     expect(listEntityPaged(def, 25, 50).params).toEqual([25, 50]);
 
     const filtered = listEntityPaged(def, 25, 50, { search: "a", state: "paused" }, "name", "asc");
     expect(filtered.sql).toBe(
-      "SELECT * FROM offers WHERE archived_at IS NULL AND name LIKE ? AND status = ? ORDER BY name ASC, id DESC LIMIT ? OFFSET ?"
+      "SELECT * FROM offers WHERE archived_at IS NULL AND name LIKE ? AND status = ? ORDER BY name ASC, id DESC LIMIT ? OFFSET ?",
     );
     expect(filtered.params).toEqual(["%a%", "paused", 25, 50]);
 
     // domains 没有 name 列：搜索走 hostname；状态列仍是 status。
     expect(listEntityPaged(domains, 25, 0, { search: "x", state: "active" }, "hostname", "asc").sql).toContain(
-      "hostname LIKE ? AND status = ?"
+      "hostname LIKE ? AND status = ?",
     );
 
     expect(countEntityFiltered(def, { search: "a" })).toEqual({

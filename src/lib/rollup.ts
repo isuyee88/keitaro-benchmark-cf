@@ -133,13 +133,7 @@ export async function rollupHour(env: Pick<Env, "ANALYTICS_SQL" | "DB">, hourISO
     const res = await env.ANALYTICS_SQL.query<Record<string, unknown>>({ query: q.sql, params: q.params });
     const rows = mapRollupRows(res?.data ?? []);
     const stmts = rows.map((r) =>
-      env.DB.prepare(INSERT_SQL).bind(
-        hourISO,
-        ...ROLLUP_DIMS.map((d) => r[d]),
-        r.clicks,
-        r.uniques,
-        now
-      )
+      env.DB.prepare(INSERT_SQL).bind(hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now),
     );
     for (let i = 0; i < stmts.length; i += BATCH_SIZE) {
       await env.DB.batch(stmts.slice(i, i + BATCH_SIZE));

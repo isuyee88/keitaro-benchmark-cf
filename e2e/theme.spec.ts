@@ -13,7 +13,7 @@ async function stubApi(page: Page) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, dim: "campaignId", since: "", rows: [] }),
-    })
+    }),
   );
   await page.route("**/api/stats/summary**", (route) =>
     route.fulfill({
@@ -32,28 +32,28 @@ async function stubApi(page: Page) {
         roi: 0,
         conversionRate: 0,
       }),
-    })
+    }),
   );
   await page.route("**/api/admin/clicks**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, rows: [], next_before: null }),
-    })
+    }),
   );
   await page.route("**/api/admin/conversions**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }),
-    })
+    }),
   );
   await page.route("**/api/admin/auth/me**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
-    })
+    }),
   );
   await mockEntityApi(page);
   await mockSettingsApi(page);
@@ -155,7 +155,7 @@ test("Settings → Appearance：accent 三主色系切换、默认无属性、�
   await page.getByRole("radio", { name: "绿", exact: true }).check();
   await expect(html).toHaveAttribute("data-accent", "green");
   const linkColor = await page.evaluate(() =>
-    getComputedStyle(document.documentElement).getPropertyValue("--tc-link").trim()
+    getComputedStyle(document.documentElement).getPropertyValue("--tc-link").trim(),
   );
   expect(linkColor).toBe("#15803d");
 
@@ -182,6 +182,6 @@ test("暗色档 axe 扫描 Dashboard 无 critical", async ({ page }) => {
   const critical = results.violations.filter((v) => v.impact === "critical");
   expect(
     critical.map((v) => ({ id: v.id, help: v.help, nodes: v.nodes.map((n) => n.target) })),
-    "critical a11y violations on dark dashboard"
+    "critical a11y violations on dark dashboard",
   ).toEqual([]);
 });

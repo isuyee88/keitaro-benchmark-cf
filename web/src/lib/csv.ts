@@ -8,7 +8,7 @@ export function csvCell(v: string | number): string {
 
 /** 解析 CSV 文本（去 BOM，支持引号内逗号/换行、"" 转义、CRLF）；丢弃全空行。 */
 export function parseCsv(text: string): string[][] {
-  const src = text.replace(/^﻿/, "");
+  const src = text.replace(/^\uFEFF/, "");
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";

@@ -62,7 +62,10 @@ export function parseSubId(url: URL): string {
   for (const name of ["sub_id", "subid", "s1", "sub_id_1"]) {
     const v = url.searchParams.get(name);
     if (!v) continue;
-    const clean = v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 128);
+    const clean = v
+      .replace(/[\u0000-\u001f\u007f]/g, "")
+      .trim()
+      .slice(0, 128);
     if (clean) return clean;
   }
   return "";
@@ -73,7 +76,10 @@ export function parseSourceId(url: URL): string {
   for (const name of ["source_id", "source", "utm_source"]) {
     const v = url.searchParams.get(name);
     if (!v) continue;
-    const clean = v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 128);
+    const clean = v
+      .replace(/[\u0000-\u001f\u007f]/g, "")
+      .trim()
+      .slice(0, 128);
     if (clean) return clean;
   }
   return "";

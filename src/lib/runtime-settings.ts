@@ -103,9 +103,13 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
       conversionTypes: parseSection(conversionTypesSchema, parsed.conversionTypes, {
         items: fallback.conversionTypes,
       }).items,
-      customMetrics: parseSection(customMetricsSchema, { items: parsed.customMetrics }, {
-        items: fallback.customMetrics,
-      }).items,
+      customMetrics: parseSection(
+        customMetricsSchema,
+        { items: parsed.customMetrics },
+        {
+          items: fallback.customMetrics,
+        },
+      ).items,
     };
   } catch (e) {
     console.warn("[settings] runtime settings read failed; using defaults", e);
@@ -149,7 +153,10 @@ export function aliasParamNames(settings: RuntimeSettings, key: string): string[
 
 function cleanParam(v: string | null): string {
   if (!v) return "";
-  return v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 128);
+  return v
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, 128);
 }
 
 /** source_id 固定优先，其后按 Global aliases 的 source 配置顺序取值。 */

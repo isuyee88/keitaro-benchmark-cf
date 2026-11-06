@@ -22,7 +22,7 @@ function login(body: unknown, e = env()) {
   return app.request(
     "/api/admin/auth/login",
     { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
-    e
+    e,
   );
 }
 
@@ -47,7 +47,7 @@ describe("POST /api/admin/auth/login", () => {
     const bad = await app.request(
       "/api/admin/auth/login",
       { method: "POST", headers: { "content-type": "application/json" }, body: "{" },
-      env()
+      env(),
     );
     expect(bad.status).toBe(400);
     expect((await login({ username: USER })).status).toBe(400);

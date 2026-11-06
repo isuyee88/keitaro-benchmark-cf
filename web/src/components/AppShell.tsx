@@ -37,7 +37,9 @@ interface Group {
   kind: "group";
   label: string;
   icon: IconName;
-  children: Array<{ label: string; to: string } | { label: string; action: ActionName } | { label: string; disabled: true }>;
+  children: Array<
+    { label: string; to: string } | { label: string; action: ActionName } | { label: string; disabled: true }
+  >;
 }
 
 type TopLevel = Leaf | Group;
@@ -192,7 +194,13 @@ function HeaderMenu({
 function HealthBadge() {
   const { data, error, isLoading } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
   const label = error ? "unreachable" : isLoading ? "checking" : (data?.status ?? "unknown");
-  const tone = error ? "bg-[var(--tc-danger)]" : isLoading ? "bg-[var(--tc-warning-text)]" : data?.status === "ok" ? "bg-[var(--tc-success-strong)]" : "bg-[var(--tc-warning-text)]";
+  const tone = error
+    ? "bg-[var(--tc-danger)]"
+    : isLoading
+      ? "bg-[var(--tc-warning-text)]"
+      : data?.status === "ok"
+        ? "bg-[var(--tc-success-strong)]"
+        : "bg-[var(--tc-warning-text)]";
 
   return (
     <span className="inline-flex items-center gap-2 text-xs text-[var(--tc-muted)]">
@@ -257,7 +265,7 @@ export default function AppShell() {
   const { pathname } = useLocation();
   // 报表金额币种来自 Settings → Main；由报表/列表页的 useDisplayCurrency() 懒加载，entry 不引入。
   const [sidebarOpen, setSidebarOpen] = useState(() =>
-    typeof window === "undefined" ? true : window.innerWidth >= 768
+    typeof window === "undefined" ? true : window.innerWidth >= 768,
   );
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [action, setAction] = useState<ActionName | null>(null);
@@ -281,15 +289,10 @@ export default function AppShell() {
           ? [{ label: node.label, run: () => navigate(node.to) }]
           : node.children.map((child) => ({
               label: child.label,
-              run: () =>
-                "to" in child
-                  ? navigate(child.to)
-                  : "action" in child
-                    ? setAction(child.action)
-                    : undefined,
-            }))
+              run: () => ("to" in child ? navigate(child.to) : "action" in child ? setAction(child.action) : undefined),
+            })),
       ),
-    [navigate]
+    [navigate],
   );
   const results = query.trim()
     ? searchable.filter((r) => r.label.toLowerCase().includes(query.trim().toLowerCase()))
@@ -324,7 +327,7 @@ export default function AppShell() {
           } catch {
             return null;
           }
-        })
+        }),
       );
       if (!alive) return;
       setObjectHits(out.filter((x): x is ObjectHit => x !== null && x.rows.length > 0));
@@ -360,7 +363,10 @@ export default function AppShell() {
         >
           <Icon name="menu" />
         </button>
-        <NavLink to="/" className="ml-3 flex shrink-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)]">
+        <NavLink
+          to="/"
+          className="ml-3 flex shrink-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)]"
+        >
           {branding.logo ? (
             <img
               src={assetSrc(branding.logo)}
@@ -391,7 +397,12 @@ export default function AppShell() {
               setQuery("");
             }}
           >
-            <Icon name="search" width={18} height={18} className="pointer-events-none absolute left-2.5 top-2 text-[var(--tc-text-muted)]" />
+            <Icon
+              name="search"
+              width={18}
+              height={18}
+              className="pointer-events-none absolute left-2.5 top-2 text-[var(--tc-text-muted)]"
+            />
             <input
               aria-label="全局搜索"
               placeholder="Search"
@@ -406,7 +417,11 @@ export default function AppShell() {
             />
           </form>
           {searchOpen && query.trim() && (
-            <div role="listbox" aria-label="搜索结果" className="absolute top-9 w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg">
+            <div
+              role="listbox"
+              aria-label="搜索结果"
+              className="absolute top-9 w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
+            >
               {results.length === 0 && objectHits.length === 0 && (
                 <p className="px-3 py-2 text-[var(--tc-muted)]">{hitsBusy ? "搜索中…" : "无匹配项"}</p>
               )}
@@ -430,7 +445,9 @@ export default function AppShell() {
               {/* #66：对象数据命中——分组渲染实体标签，行点击直达列表页并预填 q。 */}
               {objectHits.map((hit) => (
                 <div key={hit.path} data-testid={`search-object-${hit.entity}`}>
-                  <p className="px-3 pt-2 pb-0.5 text-xs font-medium text-[var(--tc-muted)]">{OBJECT_SEARCH_ENTITIES.find((e) => e.name === hit.entity)?.label}</p>
+                  <p className="px-3 pt-2 pb-0.5 text-xs font-medium text-[var(--tc-muted)]">
+                    {OBJECT_SEARCH_ENTITIES.find((e) => e.name === hit.entity)?.label}
+                  </p>
                   {hit.rows.map((row) => (
                     <button
                       key={`${hit.entity}-${row.id}`}
@@ -517,7 +534,9 @@ export default function AppShell() {
                     className={({ isActive }) =>
                       [
                         "flex h-10 items-center gap-2 rounded-md px-3 text-sm",
-                        isActive ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]" : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
+                        isActive
+                          ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
+                          : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
                       ].join(" ")
                     }
                   >
@@ -566,7 +585,10 @@ export default function AppShell() {
                               {child.label}
                             </NavLink>
                           ) : "disabled" in child ? (
-                            <span aria-disabled="true" className="flex h-10 cursor-not-allowed items-center pl-10 pr-2 text-sm text-[var(--tc-text-faint)]">
+                            <span
+                              aria-disabled="true"
+                              className="flex h-10 cursor-not-allowed items-center pl-10 pr-2 text-sm text-[var(--tc-text-faint)]"
+                            >
                               {child.label}
                             </span>
                           ) : (
@@ -583,7 +605,7 @@ export default function AppShell() {
                     </ul>
                   )}
                 </li>
-              )
+              ),
             )}
           </ul>
         </nav>

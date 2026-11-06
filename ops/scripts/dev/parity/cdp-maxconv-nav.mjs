@@ -3,19 +3,26 @@ import { chromium } from "playwright";
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
 const pages = browser.contexts().flatMap((c) => c.pages());
 const page = pages.find((p) => p.url().includes("app.maxconv.com"));
-if (!page) { console.log("NO_APP_TAB"); await browser.close(); process.exit(1); }
+if (!page) {
+  console.log("NO_APP_TAB");
+  await browser.close();
+  process.exit(1);
+}
 await page.bringToFront();
 await page.waitForTimeout(1500);
 
 const info = await page.evaluate(() => {
   const out = { url: location.href, title: document.title, texts: [], links: [], buttons: [] };
   // 尝试常见的侧栏/导航容器
-  const navSel = ['nav','[class*="sidebar"]','[class*="nav"]','[class*="menu"]','aside'];
+  const navSel = ["nav", '[class*="sidebar"]', '[class*="nav"]', '[class*="menu"]', "aside"];
   const seen = new Set();
   navSel.forEach((sel) => {
     document.querySelectorAll(sel).forEach((el) => {
       const t = (el.innerText || "").trim();
-      if (t && t.length < 3000 && !seen.has(t)) { seen.add(t); out.texts.push({ sel, text: t.slice(0, 1200) }); }
+      if (t && t.length < 3000 && !seen.has(t)) {
+        seen.add(t);
+        out.texts.push({ sel, text: t.slice(0, 1200) });
+      }
     });
   });
   document.querySelectorAll("a[href]").forEach((a) => {

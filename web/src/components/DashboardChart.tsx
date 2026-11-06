@@ -1,13 +1,4 @@
-import {
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import type { Bucket, TimeSeriesPoint } from "../lib/report";
 import { bucketLabel } from "../lib/report";
@@ -27,21 +18,29 @@ const SERIES = [
  * 7 序列双轴图。参考左轴 0–1「Volume or %」，但 7 个指标量纲不同：
  * 每条序列按窗口内自身最大值归一（全 0 保持 0），右轴画每个桶的 CR（-1..1，与参考轴一致）。
  * 归一化只是为了同图可读，原始值仍在 KPI 与表格中展示。
+ * #51 对比序列：comparePoints 同 key 叠加为虚线（"prev" 前缀），图例标注 Comparison；
+ * 对比窗口按自身最大值独立归一（两窗口量级差异不吞曲线），虚线次色取调色板下一位。
  */
 export default function DashboardChart({
   points,
   bucket,
   height = 220,
+  comparePoints,
 }: {
   points: TimeSeriesPoint[];
   bucket: Bucket;
   height?: number;
+  /** #51 对比区间的时序（compare=off 时为 undefined，不画虚线）。 */
+  comparePoints?: TimeSeriesPoint[];
 }) {
   const theme = useChartTheme();
   const palette = CHART_SERIES[theme];
   const chrome = CHART_CHROME[theme];
   const max = Object.fromEntries(
-    SERIES.map((s) => [s.key, Math.max(0, ...points.map((p) => Number(p[s.key]) || 0))])
+    SERIES.map((s) => [s.key, Math.max(0, ...points.map((p) => Number(p[s.key]) || 0))]),
+  ) as Record<(typeof SERIES)[number]["key"], number>;
+  const compareMax = Object.fromEntries(
+    SERIES.map((s) => [s.key, Math.max(0, ...(comparePoints ?? []).map((p) => Number(p[s.key]) || 0))]),
   ) as Record<(typeof SERIES)[number]["key"], number>;
 
   const data = points.map((p) => {
@@ -55,6 +54,18 @@ export default function DashboardChart({
     }
     return row;
   });
+  // 对比序列按主区间桶下标合并（recharts 单 data 数组）；桶 label 对齐主区间时序轴。
+  const hasCompare = !!comparePoints;
+  if (hasCompare) {
+    for (let i = 0; i < data.length; i++) {
+      const cp = comparePoints[i];
+      if (!cp) continue;
+      for (const s of SERIES) {
+        const m = compareMax[s.key];
+        data[i][`prev_${s.key}`] = m > 0 ? (Number(cp[s.key]) || 0) / m : 0;
+      }
+    }
+  }
 
   return (
     <div style={{ height }} className="w-full" data-testid="dashboard-chart">
@@ -99,6 +110,22 @@ export default function DashboardChart({
               isAnimationActive={false}
             />
           ))}
+          {hasCompare &&
+            SERIES.map((s, i) => (
+              <Line
+                key={`prev_${s.key}`}
+                yAxisId="left"
+                type="monotone"
+                dataKey={`prev_${s.key}`}
+                name={`Comparison · ${s.label}`}
+                stroke={palette[i]}
+                strokeDasharray="4 4"
+                strokeOpacity={0.65}
+                dot={false}
+                strokeWidth={1.5}
+                isAnimationActive={false}
+              />
+            ))}
           <Line
             yAxisId="right"
             type="monotone"

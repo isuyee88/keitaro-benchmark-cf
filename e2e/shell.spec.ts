@@ -47,7 +47,7 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
 
 async function mockShell(page: import("@playwright/test").Page) {
   await page.route("**/api/report/over**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
   await page.route("**/api/stats/summary**", (r) =>
     r.fulfill({
@@ -66,23 +66,43 @@ async function mockShell(page: import("@playwright/test").Page) {
         roi: 0,
         conversionRate: 0,
       }),
-    })
+    }),
   );
   await page.route("**/api/admin/clicks**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [], next_before: null }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], next_before: null }),
+    }),
   );
   await page.route("**/api/admin/conversions**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }),
+    }),
   );
   // #34：/reports/exported 首屏拉导出历史；未桩会打真实 Worker 401 并产生 console error。
   await page.route("**/api/admin/exports**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, limit: 100, rows: [] }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    }),
   );
   await page.route("**/api/admin/auth/me**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    }),
   );
   await page.route("**/api/health", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }) })
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }),
+    }),
   );
   await mockSettingsApi(page);
   await mockBrandingApi(page);
@@ -153,7 +173,7 @@ test("侧栏信息架构与二级展开顺序", async ({ page }) => {
   const topLevel = sidebar.locator("nav > ul > li");
   await expect(topLevel).toHaveCount(13);
   const labels = await topLevel.evaluateAll((els) =>
-    els.map((el) => (el.querySelector("a,button")?.textContent ?? "").trim())
+    els.map((el) => (el.querySelector("a,button")?.textContent ?? "").trim()),
   );
   expect(labels).toEqual([
     "Dashboard",

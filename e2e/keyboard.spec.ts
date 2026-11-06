@@ -6,14 +6,14 @@ import { mockEntityApi } from "./helpers";
 test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) => {
   await mockEntityApi(page);
   await page.route("**/api/report/over**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) })
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
   await page.route("**/api/admin/clicks**", (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
-    })
+    }),
   );
   await page.route("**/api/stats/summary**", (r) =>
     r.fulfill({
@@ -32,7 +32,7 @@ test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) 
         roi: 0,
         conversionRate: 0,
       }),
-    })
+    }),
   );
 
   await page.goto("/");

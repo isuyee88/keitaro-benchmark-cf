@@ -39,7 +39,7 @@ adminRollup.post("/", async (c) => {
 adminRollup.get("/status", async (c) => {
   try {
     const res = await c.env.DB.prepare(
-      "SELECT hour_utc AS hour, rows, ok, error, updated_at AS updatedAt FROM rollup_runs ORDER BY hour_utc DESC LIMIT 48"
+      "SELECT hour_utc AS hour, rows, ok, error, updated_at AS updatedAt FROM rollup_runs ORDER BY hour_utc DESC LIMIT 48",
     ).all();
     const runs = (res?.results ?? []).map((r: any) => ({
       hour: String(r.hour),

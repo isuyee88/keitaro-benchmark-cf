@@ -29,7 +29,7 @@ for (const p of PAGES) {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true, dim: "campaignId", since: "", rows: [] }),
-      })
+      }),
     );
     await page.route("**/api/stats/summary**", (route) =>
       route.fulfill({
@@ -48,28 +48,28 @@ for (const p of PAGES) {
           roi: 0,
           conversionRate: 0,
         }),
-      })
+      }),
     );
     await page.route("**/api/admin/clicks**", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true, rows: [], next_before: null }),
-      })
+      }),
     );
     await page.route("**/api/admin/conversions**", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }),
-      })
+      }),
     );
     await page.route("**/api/admin/auth/me**", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
-      })
+      }),
     );
     await mockEntityApi(page);
     await mockSettingsApi(page);
@@ -85,7 +85,7 @@ for (const p of PAGES) {
     const critical = results.violations.filter((v) => v.impact === "critical");
     expect(
       critical.map((v) => ({ id: v.id, help: v.help, nodes: v.nodes.map((n) => n.target) })),
-      `critical a11y violations on ${p.path}`
+      `critical a11y violations on ${p.path}`,
     ).toEqual([]);
   });
 }

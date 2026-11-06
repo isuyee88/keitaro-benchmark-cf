@@ -51,7 +51,7 @@ async function call(method: string, path: string, body?: unknown) {
       headers: { ...AUTH.headers, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
-    env()
+    env(),
   );
 }
 
@@ -107,11 +107,9 @@ describe("offers CRUD 闭环", () => {
   it("offers 写穿 DOMAIN_CONFIG_CACHE（TTL 1h），删除同步失效", async () => {
     const created = await call("POST", "/api/admin/offers", OFFER);
     const row = ((await created.json()) as any).row;
-    expect(KV.put).toHaveBeenCalledWith(
-      `offer:${row.id}`,
-      expect.stringContaining('"url":"https://example.com/a"'),
-      { expirationTtl: 3600 }
-    );
+    expect(KV.put).toHaveBeenCalledWith(`offer:${row.id}`, expect.stringContaining('"url":"https://example.com/a"'), {
+      expirationTtl: 3600,
+    });
 
     await call("PUT", `/api/admin/offers/${row.id}`, { ...OFFER, url: "https://example.com/b" });
     const stored = JSON.parse(KV.__store.get(`offer:${row.id}`));
@@ -127,17 +125,18 @@ describe("offers CRUD 闭环", () => {
     expect(created.status).toBe(201);
     const row = ((await created.json()) as any).row;
     expect(row.default_source_id).toBe("fb-ads");
-    expect(KV.put).toHaveBeenCalledWith(
-      `campaign:${row.id}`,
-      expect.stringContaining('"defaultSourceId":"fb-ads"'),
-      { expirationTtl: 3600 }
-    );
+    expect(KV.put).toHaveBeenCalledWith(`campaign:${row.id}`, expect.stringContaining('"defaultSourceId":"fb-ads"'), {
+      expirationTtl: 3600,
+    });
 
     await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "C", default_source_id: null });
     expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, defaultSourceId: "" });
 
     await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "C", default_source_id: "tt-ads" });
-    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, defaultSourceId: "tt-ads" });
+    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({
+      campaignId: row.id,
+      defaultSourceId: "tt-ads",
+    });
 
     await call("DELETE", `/api/admin/campaigns/${row.id}`);
     // F7 #7：删除 = 归档，键保留为 state=archived 的墓碑（点击侧对缺失键 fail-open）。
@@ -165,7 +164,10 @@ describe("offers CRUD 闭环", () => {
 
     const created = await call("POST", "/api/admin/campaigns", {
       name: "C",
-      blacklist: JSON.stringify([{ type: "ip", value: "1.2.3.0/24" }, { type: "country", value: "CN" }]),
+      blacklist: JSON.stringify([
+        { type: "ip", value: "1.2.3.0/24" },
+        { type: "country", value: "CN" },
+      ]),
       whitelist: JSON.stringify([{ type: "ua", value: "Googlebot" }]),
       list_mode: "whitelist",
       block_redirect: "https://blocked.example/x",
@@ -208,7 +210,12 @@ describe("offers CRUD 闭环", () => {
       filters: '{"country":["US"]}',
     });
 
-    await call("PUT", `/api/admin/flows/${flow.id}`, { name: "F1", campaign_id: "camp-x", offer_id: "o2", state: "inactive" });
+    await call("PUT", `/api/admin/flows/${flow.id}`, {
+      name: "F1",
+      campaign_id: "camp-x",
+      offer_id: "o2",
+      state: "inactive",
+    });
     expect(JSON.parse(KV.__store.get("flows:camp-x"))[0]).toMatchObject({ offerId: "o2", state: "inactive" });
 
     await call("DELETE", `/api/admin/flows/${flow.id}`);
@@ -298,7 +305,9 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       values_json: JSON.stringify([{ name: "payout", value: "3.5" }]),
     });
     expect(offer.status).toBe(201);
-    const oRow = ((await (await call("GET", `/api/admin/offers/${((await offer.json()) as any).row.id}`)).json()) as any).row;
+    const oRow = (
+      (await (await call("GET", `/api/admin/offers/${((await offer.json()) as any).row.id}`)).json()) as any
+    ).row;
     expect(oRow).toMatchObject({
       group_name: "Group O",
       network_id: "net-1",
@@ -318,7 +327,8 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       position: 7,
     });
     expect(flow.status).toBe(201);
-    const fRow = ((await (await call("GET", `/api/admin/flows/${((await flow.json()) as any).row.id}`)).json()) as any).row;
+    const fRow = ((await (await call("GET", `/api/admin/flows/${((await flow.json()) as any).row.id}`)).json()) as any)
+      .row;
     expect(fRow).toMatchObject({
       collect_clicks: 0,
       schema_type: "preload",
@@ -335,7 +345,9 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       api_config: JSON.stringify([{ name: "account", value: "ref-1" }]),
     });
     expect(source.status).toBe(201);
-    const sRow = ((await (await call("GET", `/api/admin/sources/${((await source.json()) as any).row.id}`)).json()) as any).row;
+    const sRow = (
+      (await (await call("GET", `/api/admin/sources/${((await source.json()) as any).row.id}`)).json()) as any
+    ).row;
     expect(sRow).toMatchObject({ template: "facebook", traffic_loss: 12.5, s2s_postback: "https://track.example/s2s" });
     expect(JSON.parse(sRow.api_config)).toEqual([{ name: "account", value: "ref-1" }]);
 
@@ -346,7 +358,9 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       offer_parameters: JSON.stringify([{ name: "aff_sub", value: "{click_id}" }]),
     });
     expect(network.status).toBe(201);
-    const nRow = ((await (await call("GET", `/api/admin/networks/${((await network.json()) as any).row.id}`)).json()) as any).row;
+    const nRow = (
+      (await (await call("GET", `/api/admin/networks/${((await network.json()) as any).row.id}`)).json()) as any
+    ).row;
     expect(nRow).toMatchObject({ template: "affise", postback_url: "https://net.example/postback" });
     expect(JSON.parse(nRow.offer_parameters)).toEqual([{ name: "aff_sub", value: "{click_id}" }]);
 
@@ -356,7 +370,9 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       folder: "promo/2026",
     });
     expect(landing.status).toBe(201);
-    const lRow = ((await (await call("GET", `/api/admin/landings/${((await landing.json()) as any).row.id}`)).json()) as any).row;
+    const lRow = (
+      (await (await call("GET", `/api/admin/landings/${((await landing.json()) as any).row.id}`)).json()) as any
+    ).row;
     expect(lRow).toMatchObject({ group_name: "Group L", folder: "promo/2026" });
 
     const domain = await call("POST", "/api/admin/domains", {
@@ -369,7 +385,9 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       index_page: "redirect",
     });
     expect(domain.status).toBe(201);
-    const dRow = ((await (await call("GET", `/api/admin/domains/${((await domain.json()) as any).row.id}`)).json()) as any).row;
+    const dRow = (
+      (await (await call("GET", `/api/admin/domains/${((await domain.json()) as any).row.id}`)).json()) as any
+    ).row;
     expect(dRow).toMatchObject({
       group_name: "Group D",
       status: "paused",
@@ -409,24 +427,46 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
     const wrongExt = new FormData();
     wrongExt.append("file", new File([zipBytes], "lp.txt", { type: "text/plain" }));
     expect(
-      (await app.request(`/api/admin/landings/${id}/zip`, { method: "POST", headers: AUTH.headers, body: wrongExt }, env())).status
+      (
+        await app.request(
+          `/api/admin/landings/${id}/zip`,
+          { method: "POST", headers: AUTH.headers, body: wrongExt },
+          env(),
+        )
+      ).status,
     ).toBe(400);
 
     const badMagic = new FormData();
     badMagic.append("file", new File([new Uint8Array([1, 2, 3, 4])], "lp.zip", { type: "application/zip" }));
     expect(
-      (await app.request(`/api/admin/landings/${id}/zip`, { method: "POST", headers: AUTH.headers, body: badMagic }, env())).status
+      (
+        await app.request(
+          `/api/admin/landings/${id}/zip`,
+          { method: "POST", headers: AUTH.headers, body: badMagic },
+          env(),
+        )
+      ).status,
     ).toBe(400);
 
     const tooLarge = new FormData();
     tooLarge.append("file", new File([new Uint8Array(5 * 1024 * 1024 + 1)], "big.zip", { type: "application/zip" }));
     expect(
-      (await app.request(`/api/admin/landings/${id}/zip`, { method: "POST", headers: AUTH.headers, body: tooLarge }, env())).status
+      (
+        await app.request(
+          `/api/admin/landings/${id}/zip`,
+          { method: "POST", headers: AUTH.headers, body: tooLarge },
+          env(),
+        )
+      ).status,
     ).toBe(400);
 
     const ok = new FormData();
     ok.append("file", new File([zipBytes], "lp.zip", { type: "application/zip" }));
-    const uploaded = await app.request(`/api/admin/landings/${id}/zip`, { method: "POST", headers: AUTH.headers, body: ok }, env());
+    const uploaded = await app.request(
+      `/api/admin/landings/${id}/zip`,
+      { method: "POST", headers: AUTH.headers, body: ok },
+      env(),
+    );
     expect(uploaded.status).toBe(200);
     const meta = ((await uploaded.json()) as any).zip;
     expect(meta).toMatchObject({ name: "lp.zip", size: zipBytes.length });
@@ -437,7 +477,11 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
     expect(readMeta).toMatchObject({ name: "lp.zip", size: zipBytes.length });
     expect(readMeta.data).toBeUndefined();
 
-    const missing = await app.request(`/api/admin/landings/absent/zip`, { method: "POST", headers: AUTH.headers, body: ok }, env());
+    const missing = await app.request(
+      `/api/admin/landings/absent/zip`,
+      { method: "POST", headers: AUTH.headers, body: ok },
+      env(),
+    );
     expect(missing.status).toBe(404);
   });
 });
@@ -494,10 +538,9 @@ describe("#22 Groups 与对象归属", () => {
     }
     // 改名为已存在的名称 → 409，且原名称保持。
     expect((await call("PUT", `/api/admin/groups/${group.id}`, { name: "Group B" })).status).toBe(409);
-    expect(((await (await call("GET", "/api/admin/groups")).json()) as any).rows.map((r: any) => r.name).sort()).toEqual([
-      "Group B",
-      "Group Z",
-    ]);
+    expect(
+      ((await (await call("GET", "/api/admin/groups")).json()) as any).rows.map((r: any) => r.name).sort(),
+    ).toEqual(["Group B", "Group Z"]);
 
     // 仍被引用 → 409 + 各表引用计数。
     const inUse = await call("DELETE", `/api/admin/groups/${group.id}`);
@@ -517,16 +560,29 @@ describe("#22 Groups 与对象归属", () => {
     const gid = ((await (await call("POST", "/api/admin/groups", { name: "Group C" })).json()) as any).row.id;
     const source = ((await (await call("POST", "/api/admin/sources", { name: "src" })).json()) as any).row;
     const network = ((await (await call("POST", "/api/admin/networks", { name: "net" })).json()) as any).row;
-    const campaign = ((await (
-      await call("POST", "/api/admin/campaigns", { name: "c", default_source_id: source.id, group_name: "Group C" })
-    ).json()) as any).row;
-    const offer = ((await (
-      await call("POST", "/api/admin/offers", { name: "o", url: "https://e.com/o", network_id: network.id, group_name: "Group C" })
-    ).json()) as any).row;
+    const campaign = (
+      (await (
+        await call("POST", "/api/admin/campaigns", { name: "c", default_source_id: source.id, group_name: "Group C" })
+      ).json()) as any
+    ).row;
+    const offer = (
+      (await (
+        await call("POST", "/api/admin/offers", {
+          name: "o",
+          url: "https://e.com/o",
+          network_id: network.id,
+          group_name: "Group C",
+        })
+      ).json()) as any
+    ).row;
 
-    const bySource = (await (await call("GET", `/api/admin/campaigns?source=${encodeURIComponent(source.id)}`)).json()) as any;
+    const bySource = (await (
+      await call("GET", `/api/admin/campaigns?source=${encodeURIComponent(source.id)}`)
+    ).json()) as any;
     expect(bySource.rows.map((r: any) => r.id)).toEqual([campaign.id]);
-    const byNetwork = (await (await call("GET", `/api/admin/offers?network=${encodeURIComponent(network.id)}`)).json()) as any;
+    const byNetwork = (await (
+      await call("GET", `/api/admin/offers?network=${encodeURIComponent(network.id)}`)
+    ).json()) as any;
     expect(byNetwork.rows.map((r: any) => r.id)).toEqual([offer.id]);
 
     // 清空引用（Group 删除只拦截 group_name 引用；source/network 过滤不受影响）。
@@ -535,7 +591,12 @@ describe("#22 Groups 与对象归属", () => {
       default_source_id: source.id,
       group_name: null,
     });
-    await call("PUT", `/api/admin/offers/${offer.id}`, { name: "o", url: "https://e.com/o", network_id: network.id, group_name: null });
+    await call("PUT", `/api/admin/offers/${offer.id}`, {
+      name: "o",
+      url: "https://e.com/o",
+      network_id: network.id,
+      group_name: null,
+    });
     expect((await call("DELETE", `/api/admin/groups/${gid}`)).status).toBe(200);
     expect(((await (await call("GET", "/api/admin/groups")).json()) as any).rows).toHaveLength(0);
     expect(((await (await call("GET", "/api/admin/groups?q=Group")).json()) as any).total).toBe(0);
@@ -576,7 +637,9 @@ describe("#23 批量分配 Group", () => {
 
     // 参数/目标校验。
     expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [], group: "Group Bulk" })).status).toBe(400);
-    expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: "c1", group: "Group Bulk" })).status).toBe(400);
+    expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: "c1", group: "Group Bulk" })).status).toBe(
+      400,
+    );
     expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [c1.id], group: "  " })).status).toBe(400);
     expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [c1.id] })).status).toBe(400);
     expect((await call("PATCH", "/api/admin/campaigns/bulk-group", { ids: [c1.id], group: "nope" })).status).toBe(404);
@@ -590,11 +653,13 @@ describe("#23 批量分配 Group", () => {
     const network = ((await (await call("POST", "/api/admin/networks", { name: "n" })).json()) as any).row;
     const rows: Record<string, string> = {
       campaigns: ((await (await call("POST", "/api/admin/campaigns", { name: "c" })).json()) as any).row.id,
-      offers: ((await (await call("POST", "/api/admin/offers", { name: "o", url: "https://e.com/o" })).json()) as any).row.id,
+      offers: ((await (await call("POST", "/api/admin/offers", { name: "o", url: "https://e.com/o" })).json()) as any)
+        .row.id,
       landings: ((await (await call("POST", "/api/admin/landings", { name: "l" })).json()) as any).row.id,
       sources: source.id,
       networks: network.id,
-      domains: ((await (await call("POST", "/api/admin/domains", { hostname: "bulk.example.com" })).json()) as any).row.id,
+      domains: ((await (await call("POST", "/api/admin/domains", { hostname: "bulk.example.com" })).json()) as any).row
+        .id,
     };
     for (const [name, id] of Object.entries(rows)) {
       const res = await call("PATCH", `/api/admin/${name}/bulk-group`, { ids: [id, id], group: "Group All" });
@@ -631,7 +696,9 @@ describe("列表参数与鉴权", () => {
     expect(first.rows).toHaveLength(200);
     expect(first.rows[0].name).toBe("Offer 001");
 
-    const last = (await (await call("GET", "/api/admin/offers?limit=200&offset=200&sort=name&order=asc")).json()) as any;
+    const last = (await (
+      await call("GET", "/api/admin/offers?limit=200&offset=200&sort=name&order=asc")
+    ).json()) as any;
     expect(last.total).toBe(250);
     expect(last.rows).toHaveLength(50);
     expect(last.rows[0].name).toBe("Offer 201");
@@ -647,7 +714,9 @@ describe("列表参数与鉴权", () => {
     }
 
     // 注入式输入走值绑定：命中 0 行而不是报错或匹配全表。
-    const injected = (await (await call("GET", `/api/admin/offers?q=${encodeURIComponent("' OR 1=1 --")}`)).json()) as any;
+    const injected = (await (
+      await call("GET", `/api/admin/offers?q=${encodeURIComponent("' OR 1=1 --")}`)
+    ).json()) as any;
     expect(injected.total).toBe(0);
   });
 

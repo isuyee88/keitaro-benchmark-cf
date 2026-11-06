@@ -18,13 +18,7 @@ interface Props {
 
 const blankRule = (): ListRule => ({ type: "ip", value: "" });
 
-export default function CampaignLists({
-  blacklist,
-  whitelist,
-  listMode,
-  blockRedirect,
-  onChange,
-}: Props) {
+export default function CampaignLists({ blacklist, whitelist, listMode, blockRedirect, onChange }: Props) {
   const [black, setBlack] = useState<ListRule[]>(() => parseRules(blacklist));
   const [white, setWhite] = useState<ListRule[]>(() => parseRules(whitelist));
   // 记住最近一次由本组件写出的 JSON，避免回写触发的 effect 把编辑中的行重置。
@@ -62,7 +56,7 @@ export default function CampaignLists({
   const updateRule = (key: ListKey, rows: ListRule[], index: number, patch: Partial<ListRule>) => {
     commit(
       key,
-      rows.map((r, i) => (i === index ? { ...r, ...patch } : r))
+      rows.map((r, i) => (i === index ? { ...r, ...patch } : r)),
     );
   };
 
@@ -121,7 +115,11 @@ export default function CampaignLists({
                       onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
                     />
                     {error && (
-                      <p role="alert" data-testid={`${key}-error-${i}`} className="mt-1 text-xs text-[var(--tc-danger)]">
+                      <p
+                        role="alert"
+                        data-testid={`${key}-error-${i}`}
+                        className="mt-1 text-xs text-[var(--tc-danger)]"
+                      >
                         {error}
                       </p>
                     )}
@@ -131,7 +129,12 @@ export default function CampaignLists({
                       type="button"
                       aria-label={`Remove ${label} rule ${i + 1}`}
                       className="p-1 text-[var(--tc-muted)] hover:text-[var(--tc-text)]"
-                      onClick={() => commit(key, rows.filter((_, j) => j !== i))}
+                      onClick={() =>
+                        commit(
+                          key,
+                          rows.filter((_, j) => j !== i),
+                        )
+                      }
                     >
                       <Icon name="close" width={16} height={16} />
                     </button>

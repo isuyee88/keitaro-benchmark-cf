@@ -52,7 +52,13 @@ export default function Trends() {
   const conf = SEGMENTS.find((s) => s.key === segment)!;
   const since = useMemo(() => sinceFromHours(conf.hours), [conf.hours]);
 
-  const { data = [], error, isLoading, refetch, isFetching } = useQuery({
+  const {
+    data = [],
+    error,
+    isLoading,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: ["trends", conf.bucket, since],
     queryFn: () => fetchTimeSeriesReport(conf.bucket, since, { metrics: true }),
   });
@@ -63,7 +69,7 @@ export default function Trends() {
   const exportCsv = () => {
     const head = ["Day", ...shown.map((m) => m.label)].map(csvCell).join(",");
     const body = data.map((r) =>
-      [bucketLabel(r.bucket, conf.bucket), ...shown.map((m) => String(m.render(r)))].map(csvCell).join(",")
+      [bucketLabel(r.bucket, conf.bucket), ...shown.map((m) => String(m.render(r)))].map(csvCell).join(","),
     );
     downloadCsvAndRecord(`trends-${segment.toLowerCase()}.csv`, [head, ...body].join("\r\n"));
   };
@@ -102,9 +108,7 @@ export default function Trends() {
           <ColumnPicker
             columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
             visible={visible}
-            onToggle={(key) =>
-              setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))
-            }
+            onToggle={(key) => setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))}
             onReset={() => setVisible(METRICS.map((m) => m.key))}
           />
         </div>

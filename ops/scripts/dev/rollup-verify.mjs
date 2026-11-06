@@ -66,9 +66,16 @@ async function main() {
   const dayStart = reportDayStart(Date.now());
   const from = new Date(dayStart - 86_400_000).toISOString();
   const until = new Date(dayStart).toISOString();
-  const back = await req(`/api/admin/rollup?hours=24&from_iso=${encodeURIComponent(from)}`, { method: "POST", headers: AUTH });
+  const back = await req(`/api/admin/rollup?hours=24&from_iso=${encodeURIComponent(from)}`, {
+    method: "POST",
+    headers: AUTH,
+  });
   const bb = await back.json().catch(() => null);
-  check("backfill-yesterday", back.status === 200 && bb?.ok === true, `${from} → rows=${bb?.rows} failed=${bb?.failed}`);
+  check(
+    "backfill-yesterday",
+    back.status === 200 && bb?.ok === true,
+    `${from} → rows=${bb?.rows} failed=${bb?.failed}`,
+  );
 
   // 2) 最近 6 个完整小时（今天 + 昨晚）
   const hist = await req("/api/admin/rollup?hours=6", { method: "POST", headers: AUTH });
@@ -79,18 +86,22 @@ async function main() {
   const st = await req("/api/admin/rollup/status", { headers: AUTH });
   const sb = await st.json().catch(() => null);
   const runs = sb?.runs ?? [];
-  check("rollup-status", st.status === 200 && runs.length >= 24 && runs.every((r) => r.ok), `runs=${runs.length} ok=${runs.filter((r) => r.ok).length}`);
+  check(
+    "rollup-status",
+    st.status === 200 && runs.length >= 24 && runs.every((r) => r.ok),
+    `runs=${runs.length} ok=${runs.filter((r) => r.ok).length}`,
+  );
 
   // 4) 昨天一整天（UTC+8 日界）→ D1
   const r = await req(
     `/api/report/range?dim=country&since_iso=${encodeURIComponent(from)}&until_iso=${encodeURIComponent(until)}`,
-    { headers: AUTH }
+    { headers: AUTH },
   );
   const rb = await r.json().catch(() => null);
   check(
     "range-d1-yesterday",
     r.status === 200 && rb?.source === "d1" && rb?.coverage?.complete === true,
-    `source=${rb?.source} coverage=${JSON.stringify(rb?.coverage)} rows=${rb?.rows?.length}`
+    `source=${rb?.source} coverage=${JSON.stringify(rb?.coverage)} rows=${rb?.rows?.length}`,
   );
 
   const pass = results.every(Boolean);

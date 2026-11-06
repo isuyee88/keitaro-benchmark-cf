@@ -21,7 +21,6 @@
 //   推导口径 = 按 token 槽位（cost/src_clid/t1..t10）/ postback 字段的完整结构做签名分组，
 //   组内取首条记录名，重名追加 " (2)"；空记录（token 全空、postback_holder 空且 auto_clickid 未启用）不入库。
 
-
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileSync, mkdirSync } from "node:fs";
@@ -51,7 +50,8 @@ async function fetchAll(collection) {
   while (page <= totalPages) {
     const url = `${BASE}/${collection}?page=${page}&page_size=${pageSize}&workspace_ids=${WS}`;
     const res = await fetch(url, { headers: { "X-Api-Key": KEY } });
-    if (res.status !== 200) throw new Error(`GET ${collection} page ${page} -> HTTP ${res.status}: ${await res.text()}`);
+    if (res.status !== 200)
+      throw new Error(`GET ${collection} page ${page} -> HTTP ${res.status}: ${await res.text()}`);
     const json = await res.json();
     const data = json.data;
     totalPages = data.pagination?.total_page ?? 0;
@@ -98,24 +98,27 @@ function mapNetwork(n, templateId) {
     status: n.status === "archived" ? "archived" : "active",
     notes: n.postback_holder && Object.keys(n.postback_holder).length ? JSON.stringify(n.postback_holder) : null,
     template: templateId,
-    offer_parameters: n.auto_clickid && n.auto_clickid.enable ? JSON.stringify([{ name: n.auto_clickid.clid_param || "", value: n.auto_clickid.suffix || "" }]) : null,
+    offer_parameters:
+      n.auto_clickid && n.auto_clickid.enable
+        ? JSON.stringify([{ name: n.auto_clickid.clid_param || "", value: n.auto_clickid.suffix || "" }])
+        : null,
     postback_url: n.prefer_domain && /^https?:\/\//i.test(n.prefer_domain) ? n.prefer_domain : null,
   };
 }
 
 function buildInserts(rows, entity) {
-  const cols = { sources: ["name", "status", "type", "api_config", "template", "traffic_loss", "s2s_postback"],
-                 networks: ["name", "status", "notes", "template", "offer_parameters", "postback_url"] }[entity];
+  const cols = {
+    sources: ["name", "status", "type", "api_config", "template", "traffic_loss", "s2s_postback"],
+    networks: ["name", "status", "notes", "template", "offer_parameters", "postback_url"],
+  }[entity];
   const stmts = [];
   for (const r of rows) {
     const vals = cols.map((c) => r[c] ?? null);
     // UPSERT：id 冲突时刷新 status/traffic_loss 等（幂等 + 纠正历史默认值）
     stmts.push(
       `INSERT INTO ${entity} (id, ${cols.join(", ")})
-       VALUES ('${r.id}', ${vals
-        .map((v) => (v === null ? "NULL" : `'${String(v).replace(/'/g, "''")}'`))
-        .join(", ")})
-       ON CONFLICT(id) DO UPDATE SET ${cols.map((c) => `${c} = excluded.${c}`).join(", ")};`
+       VALUES ('${r.id}', ${vals.map((v) => (v === null ? "NULL" : `'${String(v).replace(/'/g, "''")}'`)).join(", ")})
+       ON CONFLICT(id) DO UPDATE SET ${cols.map((c) => `${c} = excluded.${c}`).join(", ")};`,
     );
   }
   return stmts;
@@ -127,7 +130,9 @@ const HOLDER_KEYS = ["clid", "payout", "currency", "txid", "event", "status", "u
 
 /** 记录名清洗成模板名：去协议/路径；空名兜底 Unnamed。 */
 function cleanName(raw) {
-  let n = String(raw || "").trim().replace(/^https?:\/\//i, "");
+  let n = String(raw || "")
+    .trim()
+    .replace(/^https?:\/\//i, "");
   n = n.replace(/\/+$/, "");
   const slash = n.indexOf("/");
   if (slash >= 0) n = n.slice(0, slash);
@@ -223,7 +228,9 @@ function deriveNetworkTemplates(networks) {
   for (const n of networks) {
     const ac = n.auto_clickid || {};
     const holder = {};
-    for (const k of HOLDER_KEYS) holder[k] = typeof n.postback_holder?.[k] === "string" && n.postback_holder[k] !== "" ? n.postback_holder[k] : null;
+    for (const k of HOLDER_KEYS)
+      holder[k] =
+        typeof n.postback_holder?.[k] === "string" && n.postback_holder[k] !== "" ? n.postback_holder[k] : null;
     const meaningful = Object.values(holder).some(Boolean) || ac.enable === true;
     if (!meaningful) continue; // 空配置（仅占位名）不入库，否则会产出十几个无意义同名模板
     const payload = {
@@ -269,7 +276,9 @@ console.log(`[sync] pulled ${sources.length} sources, ${networks.length} network
 
 const activeSrc = sources.filter((s) => s.status !== "archived").length;
 const activeNet = networks.filter((n) => n.status !== "archived").length;
-console.log(`[sync] active=${activeSrc} sources / ${activeNet} networks; archived=${sources.length - activeSrc} / ${networks.length - activeNet}`);
+console.log(
+  `[sync] active=${activeSrc} sources / ${activeNet} networks; archived=${sources.length - activeSrc} / ${networks.length - activeNet}`,
+);
 
 // 模板先推导：记录行要写回模板 id，必须先生成 byId 映射。
 const srcTpl = deriveSourceTemplates(sources);
@@ -288,13 +297,19 @@ if (mode === "templates") {
   const stmt = templatesSql(payload);
   writeFileSync(sqlFile, stmt + "\n", "utf8");
   console.log(
-    `[sync] derived ${payload.sources.length} source templates / ${payload.networks.length} network templates -> ${sqlFile}`
+    `[sync] derived ${payload.sources.length} source templates / ${payload.networks.length} network templates -> ${sqlFile}`,
   );
 
   const tmpLocal = resolve(outDir, "maxconv-templates-local.sql");
   writeFileSync(tmpLocal, stmt, "utf8");
-  execFileSync(WRANGLER, ["d1", "execute", D1, "--local", "--file", tmpLocal], { encoding: "utf8", shell: true, stdio: "pipe" });
-  console.log("[sync] 已写入本地 D1 app_settings('templates')。远程 apply 请先人工审阅 SQL 并 dry-run，禁止自动 --remote。");
+  execFileSync(WRANGLER, ["d1", "execute", D1, "--local", "--file", tmpLocal], {
+    encoding: "utf8",
+    shell: true,
+    stdio: "pipe",
+  });
+  console.log(
+    "[sync] 已写入本地 D1 app_settings('templates')。远程 apply 请先人工审阅 SQL 并 dry-run，禁止自动 --remote。",
+  );
   process.exit(0);
 }
 
@@ -316,6 +331,12 @@ for (let i = 0; i < sql.length; i += BATCH) {
   const chunk = sql.slice(i, i + BATCH).join("\n");
   writeFileSync(tmp, chunk, "utf8");
   // Windows：wrangler.cmd 需 shell:true
-  execFileSync(WRANGLER, ["d1", "execute", D1, "--local", "--file", tmp], { encoding: "utf8", shell: true, stdio: "pipe" });
+  execFileSync(WRANGLER, ["d1", "execute", D1, "--local", "--file", tmp], {
+    encoding: "utf8",
+    shell: true,
+    stdio: "pipe",
+  });
 }
-console.log(`[sync] local apply done (${sql.length} stmts). 复核：wrangler d1 execute ${D1} --local --command "SELECT status, COUNT(*) FROM sources GROUP BY status"`);
+console.log(
+  `[sync] local apply done (${sql.length} stmts). 复核：wrangler d1 execute ${D1} --local --command "SELECT status, COUNT(*) FROM sources GROUP BY status"`,
+);

@@ -76,7 +76,10 @@ describe("sourceTemplateOptions", () => {
 
 describe("networkTemplateOptions", () => {
   it("hint 展示 autoClickId 映射", () => {
-    const out = networkTemplateOptions([net("mobipium", "MOBIPIUM", { enable: true, suffix: "trk={mc}", clidParam: "trk" })], "");
+    const out = networkTemplateOptions(
+      [net("mobipium", "MOBIPIUM", { enable: true, suffix: "trk={mc}", clidParam: "trk" })],
+      "",
+    );
     expect(out[0]).toEqual({ id: "mobipium", label: "MOBIPIUM", hint: "trk = trk={mc}", legacy: false });
   });
 
@@ -91,7 +94,7 @@ describe("networkTemplateOptions", () => {
 describe("filterTemplateOptions", () => {
   const opts = sourceTemplateOptions(
     [src("rollerads", "RollerAds"), src("impact", "Impact Radius"), src("zeydoo", "Zeydoo")],
-    ""
+    "",
   );
 
   it("空查询返回全部", () => {
@@ -120,7 +123,7 @@ describe("模板 → 参数行", () => {
       JSON.stringify([
         { name: "cost", value: "cost" },
         { name: "src_clid", value: "src_clid" },
-      ])
+      ]),
     );
   });
 
@@ -130,9 +133,9 @@ describe("模板 → 参数行", () => {
   });
 
   it("联盟模板只取 autoClickId；未启用或缺 clidParam/suffix → null", () => {
-    expect(networkTemplateRows(net("mobipium", "MOBIPIUM", { enable: true, suffix: "trk={mc}", clidParam: "trk" }))).toBe(
-      JSON.stringify([{ name: "trk", value: "trk={mc}" }])
-    );
+    expect(
+      networkTemplateRows(net("mobipium", "MOBIPIUM", { enable: true, suffix: "trk={mc}", clidParam: "trk" })),
+    ).toBe(JSON.stringify([{ name: "trk", value: "trk={mc}" }]));
     expect(networkTemplateRows(net("n", "N", { enable: false, suffix: "trk={mc}", clidParam: "trk" }))).toBeNull();
     expect(networkTemplateRows(net("n", "N", { enable: true, suffix: "", clidParam: "" }))).toBeNull();
     expect(networkTemplateRows(undefined)).toBeNull();
