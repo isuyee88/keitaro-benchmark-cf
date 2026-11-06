@@ -88,14 +88,21 @@ jobs:
       - run: node ops/run.mjs d1 migrate preview
       # 部署 PR Preview；slug=pr-<PR号>（分支名含 / 不合法）。secrets（ADMIN_*/dummy 值）已注入
       # Base 配置（本机实证 `wrangler preview base-config secret put`），新建 Preview 自动继承。
+      # --json 输出混 build 日志（runner 实证：assets 行无时间戳、直接进 JSON），preview.json 前缀
+      # 从首个 "{" 起截取（tail -n +<行号>），否则 jq parse error（第二跑实证 exit 5）。
       - id: preview
         run: >
           npx wrangler preview --name pr-${{ github.event.pull_request.number }} --json
           2> >(tee /dev/stderr >/dev/null) | tee preview.json
-        # --json 输出含 build 日志混流（本机实证），只从 JSON 段取 urls——用 jq 从 "preview" 对象起解析。
       - id: url
+        shell: bash
         run: |
-          URL=$(jq -r '.preview.urls[0]' preview.json)
+          START=$(grep -n '^{$' preview.json | head -1 | cut -d: -f1)
+          test -n "$START" || { echo "::error::preview.json 无 JSON 段"; exit 5; }
+          tail -n +"$START" preview.json > preview.clean.json
+          # 不用 jq（依赖 runner 预装，本地无 jq 无法对等验证）——node 全仓可用。
+          URL=$(node -e "const d=JSON.parse(require('fs').readFileSync('preview.clean.json','utf8'));console.log(d.preview?.urls?.[0]||'')")
+          test -n "$URL" || { echo "::error::preview.urls 为空"; exit 5; }
           echo "preview_url=$URL" >> "$GITHUB_OUTPUT"
           echo "Preview URL: $URL" >> "$GITHUB_STEP_SUMMARY"
       # e2e 全量 @ Preview URL（远程模式：不起本地 webServer，route-mock/storageState 跨 origin，
