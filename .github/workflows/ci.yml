@@ -69,6 +69,11 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 第六跑实证：默认 GITHUB_TOKEN 无 repository.pullRequest 写权限（Resource not accessible
+    # by integration）——回填 PR 评论须显式 permissions（contents:read + pull-requests:write）。
+    permissions:
+      contents: read
+      pull-requests: write
     outputs:
       preview_url: ${{ steps.url.outputs.preview_url }}
     env:
