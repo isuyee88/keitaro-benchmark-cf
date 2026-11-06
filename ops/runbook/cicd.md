@@ -25,8 +25,9 @@ unset AUTH
 
 - 分支 push 若**不改动** workflow 文件（分支上只是携带已有文件副本）不触发该限制；
   只有 push 内容实际新建/修改 workflow 文件时才必须走此通道。
-- 推送后 GitHub 侧 workflow 生效语义：**新 workflow 的引入 push 自身不触发它**（须在
-  push 前的 main 已存在），验证新 workflow 行为需再推一次。
+- 推送后 GitHub 侧 workflow 生效语义：**新 workflow 随引入它的 push 即生效并触发**
+  （2026-11-06 实测，push-main-guard 首跑即由引入 push 触发；先前"引入 push 不自触发"
+  的假设已被该实测推翻）。
 
 ## 2. CI 门禁地图（ci.yml，CI-3 交付）
 
