@@ -226,6 +226,16 @@ test("CSV header matches visible columns and row count", async ({ page }, testIn
   testInfo.setTimeout(45_000);
   const errors = collectErrors(page);
   await mockConversions(page);
+  // #34：导出即记录会 POST /api/admin/exports——远程（CF Preview）下未桩会打真实 Worker
+  // 401 → api.ts clearToken + 跳 /login，页面导航摧毁执行上下文，CSV 抓不到（空串）。
+  // 桩上与 shell.spec 同契约（{ ok, limit, rows }）。
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    }),
+  );
   await page.addInitScript(() => {
     const w = window as unknown as { __csvText: string | null };
     w.__csvText = null;

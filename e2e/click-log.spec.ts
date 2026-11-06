@@ -263,6 +263,16 @@ test("CSV header matches the visible table columns", async ({ page }, testInfo) 
   testInfo.setTimeout(45_000);
   const errors = collectErrors(page);
   await mockClicks(page);
+  // #34：导出即记录会 POST /api/admin/exports——远程（CF Preview）下未桩会打真实 Worker
+  // 401 → api.ts clearToken + 跳 /login，页面导航摧毁执行上下文，CSV 抓不到（空串）。
+  // 桩上与 shell.spec 同契约（{ ok, limit, rows }）。
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    }),
+  );
   // 拦截 Blob 文本，避免依赖文件系统；下载本身仍触发。
   await page.addInitScript(() => {
     const w = window as unknown as { __csvText: string | null };
