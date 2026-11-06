@@ -14,6 +14,7 @@ import {
   countEntityFiltered,
   getEntityById,
   insertEntity,
+  flowRowsSchema,
   listEntityPaged,
   serializeEntityRow,
   serializeEntityRows,
@@ -75,6 +76,21 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
     },
     400,
   );
+}
+
+/** #104-S1：flows 写入时整组替换 flow_schema_rows（DELETE + 批量 INSERT，同一 batch 事务）。
+ *  rows 为空数组 = 清空行（回退单 offer 语义）；body 未带 rows 键 = 不动行（向后兼容旧客户端）。 */
+function flowRowStatements(c: Context<{ Bindings: Env }>, flowId: string, rows: unknown[]): D1PreparedStatement[] {
+  const stmts = [c.env.DB.prepare("DELETE FROM flow_schema_rows WHERE flow_id = ?").bind(flowId)];
+  for (const r of rows) {
+    const row = r as { landing_id?: string | null; offer_id?: string | null; weight?: number; position?: number };
+    stmts.push(
+      c.env.DB.prepare(
+        "INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position) VALUES (?, ?, ?, ?, ?)",
+      ).bind(flowId, row.landing_id ?? null, row.offer_id ?? null, row.weight ?? 100, row.position ?? 0),
+    );
+  }
+  return stmts;
 }
 
 /** 对象写穿 KV：失败只影响缓存新鲜度，不回滚已提交的 D1 写。 */
@@ -211,7 +227,27 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .bind(...q.params)
       .first();
     if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-    return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
+    // #104-S1：flows 单条附带多行 rotation 行（编辑器回显用）；表未建（0025 未 apply）→ 空数组。
+    let schemaRows: Record<string, unknown>[] = [];
+    if (name === "flows") {
+      try {
+        const rr = await c.env.DB.prepare(
+          "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
+        )
+          .bind(String((row as Record<string, unknown>).id ?? ""))
+          .all();
+        schemaRows = (rr.results ?? []) as Record<string, unknown>[];
+      } catch {
+        schemaRows = [];
+      }
+    }
+    return c.json({
+      ok: true,
+      row: {
+        ...serializeEntityRow(row as Record<string, unknown>),
+        ...(name === "flows" ? { schema_rows: schemaRows } : {}),
+      },
+    });
   });
 
   // F7 #20：Landing ZIP 上传。内容存 LANDING_PAGE_CACHE（KV），D1 只保留 landing 元数据；
@@ -303,12 +339,25 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
 
     // #60：id 由 INTEGER AUTOINCREMENT 生成（INSERT 省略 id 列），从 meta.last_row_id 读回。
     const q = insertEntity(def, undefined, parsed.data);
+    // #104-S1：flows 创建时可选携带 rows（行数组）；带键即整组写入。
+    const flowRows = name === "flows" && Array.isArray(body.rows) ? flowRowsSchema.parse(body.rows) : null;
     let newId = 0;
     try {
-      const res = await c.env.DB.prepare(q.sql)
-        .bind(...q.params)
-        .run();
-      newId = Number(res.meta?.last_row_id ?? 0);
+      if (flowRows) {
+        // 行与 flow 主行同一 batch 事务：INSERT flow 取 last_row_id 后按新 id 写行。
+        // D1 batch 无跨语句变量，先单独 INSERT 主行拿 id，再 batch 行（行失败则整体验证失败，主行留存可接受
+        // ——幂等重试路径：同请求再 PUT 覆盖行）。
+        const res = await c.env.DB.prepare(q.sql)
+          .bind(...q.params)
+          .run();
+        newId = Number(res.meta?.last_row_id ?? 0);
+        await c.env.DB.batch(flowRowStatements(c, String(newId), flowRows));
+      } else {
+        const res = await c.env.DB.prepare(q.sql)
+          .bind(...q.params)
+          .run();
+        newId = Number(res.meta?.last_row_id ?? 0);
+      }
     } catch (e) {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;
@@ -368,12 +417,25 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       prevFlowCampaign = prev?.campaign_id ?? null;
     }
     const q = updateEntity(def, id, parsed.data);
+    // #104-S1：flows 更新时 body 带 rows 键（数组）→ 同 batch 整组替换行；不带键不动行。
+    const flowRows =
+      name === "flows" && Object.prototype.hasOwnProperty.call(body, "rows") && Array.isArray(body.rows)
+        ? flowRowsSchema.parse(body.rows)
+        : null;
     let changes = 0;
     try {
-      const res = await c.env.DB.prepare(q.sql)
-        .bind(...q.params)
-        .run();
-      changes = Number(res.meta?.changes ?? 0);
+      if (flowRows) {
+        const results = await c.env.DB.batch([
+          c.env.DB.prepare(q.sql).bind(...q.params),
+          ...flowRowStatements(c, id, flowRows),
+        ]);
+        changes = Number(results[0]?.meta?.changes ?? 0);
+      } else {
+        const res = await c.env.DB.prepare(q.sql)
+          .bind(...q.params)
+          .run();
+        changes = Number(res.meta?.changes ?? 0);
+      }
     } catch (e) {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;

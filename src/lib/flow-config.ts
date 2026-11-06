@@ -17,6 +17,9 @@ export interface FlowConfig {
   /** #107：Collect clicks（streams.html）——false 时该 flow 被选中仍 302/LP，但不写 AE 统计。
    *  旧 KV 快照无该字段 → undefined，点击侧按 true 回退（回归不破）。 */
   collectClicks?: boolean;
+  /** #104-S1：多行 rotation 行（Keitaro streams.html「Schema」）。行 offer/landing 缺省时
+   *  点击侧回退 flow 顶层的 offerId/landingId。旧快照无字段 → undefined，按无行回退。 */
+  rows?: { landingId: string | null; offerId: string | null; weight: number; position: number }[];
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -41,6 +44,27 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
   };
 }
 
+/** #104-S1：读 flow 的多行 rotation 行（D1 flow_schema_rows）。表/行缺失（旧库）→ []。 */
+async function loadFlowRows(db: D1Database, flowId: string): Promise<FlowConfig["rows"]> {
+  try {
+    const res = await db
+      .prepare(
+        "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
+      )
+      .bind(flowId)
+      .all();
+    const rows = (res.results ?? []).map((r: Record<string, unknown>) => ({
+      landingId: (r.landing_id as string | null) ?? null,
+      offerId: (r.offer_id as string | null) ?? null,
+      weight: Number(r.weight ?? 100),
+      position: Number(r.position ?? 0),
+    }));
+    return rows.length > 0 ? rows : undefined;
+  } catch {
+    return undefined; // 表不存在（0025 未 apply 的库）→ 无行，点击侧回退 flow 默认
+  }
+}
+
 /** 按 campaign 重建 flow 快照；campaign 为空或列表为空时删除键。 */
 export async function syncCampaignFlows(
   kv: KVNamespace | undefined,
@@ -52,7 +76,12 @@ export async function syncCampaignFlows(
     .prepare("SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL ORDER BY created_at ASC, id ASC")
     .bind(campaignId)
     .all();
-  const flows = (res.results ?? []).map((r) => toFlowConfig(r as Record<string, unknown>));
+  const flows = await Promise.all(
+    (res.results ?? []).map(async (r) => ({
+      ...toFlowConfig(r as Record<string, unknown>),
+      rows: await loadFlowRows(db, String((r as Record<string, unknown>).id ?? "")),
+    })),
+  );
   const key = campaignFlowsKey(campaignId);
   if (flows.length === 0) {
     await kv.delete(key);
