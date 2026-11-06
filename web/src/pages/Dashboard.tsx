@@ -117,10 +117,13 @@ export default function Dashboard() {
 
   const compareSinceIso = useMemo(() => {
     if (compare === "off") return null;
-    // 对比区间 = [since - hours*factor, since)：同长窗口，终点即主区间起点。
+    // 对比区间 = [since - window*factor, since)：同长窗口，终点即主区间起点。
     const factor = compare === "custom" ? Math.max(1, compareFactor) : 1;
-    const windowHours = rangeHours(range) * factor;
-    return new Date(Date.parse(since) - windowHours * 3600_000).toISOString();
+    // review-gate P2：绝对窗（dayKey/custom，until 非空）窗口长必须取 until-since，
+    // 否则 yesterday/this_month/last_month/custom 全部落 fallback 24h——对比窗口与主区间
+    // 不等长，「前一时段同长」语义破坏（yesterday 恰 24h 对齐属巧合掩盖）。
+    const windowMs = until ? Date.parse(until) - Date.parse(since) : rangeHours(range) * 3600_000;
+    return new Date(Date.parse(since) - windowMs * factor).toISOString();
   }, [compare, since, until, range, compareFactor]);
   const compareSummaryQuery = useQuery({
     queryKey: ["dash", "summary", compareSinceIso],

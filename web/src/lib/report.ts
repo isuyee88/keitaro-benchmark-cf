@@ -258,10 +258,14 @@ export function startOfLocalDay(now = Date.now()): number {
 /** #53：绝对日界窗口 [sinceIso, untilIso)——昨天的今天 00:00 / 本月 1 日 / 上月 1 日..本月 1 日。 */
 export function dayKeyRange(key: string, now = Date.now()): { sinceIso: string; untilIso: string } {
   const todayStart = startOfLocalDay(now);
-  const untilIso = new Date(Math.floor(todayStart / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
-  const sinceMs =
-    key === "yesterday" ? todayStart - 86400_000 : monthStartShift(todayStart, key === "last_month" ? 1 : 0);
-  return { sinceIso: new Date(sinceMs).toISOString(), untilIso };
+  const bucketIso = (ms: number) => new Date(Math.floor(ms / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
+  // last_month 的 until 必须是本月 1 日 00:00（review-gate P0：原实现复用「今天 00:00」，
+  // 把本月已过天数混进上月复盘窗口——跨月对账数字错误）。其余日界预设 until = 今天 00:00。
+  if (key === "last_month") {
+    return { sinceIso: bucketIso(monthStartShift(todayStart, 1)), untilIso: bucketIso(monthStartShift(todayStart, 0)) };
+  }
+  const sinceMs = key === "yesterday" ? todayStart - 86400_000 : monthStartShift(todayStart, 0);
+  return { sinceIso: new Date(sinceMs).toISOString(), untilIso: bucketIso(todayStart) };
 }
 
 /** UTC+8 本地月 1 日 00:00：shiftBack=0 本月，1 上月（往回 shiftBack 个月）。 */
