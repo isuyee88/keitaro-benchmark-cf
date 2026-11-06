@@ -2,6 +2,12 @@ import { defineConfig, devices } from "@playwright/test";
 
 // E2E 冒烟：对构建产物跑 `vite preview`（与生产同源的 Worker + SPA 路由）。
 // FE1 起扩展为 shell/report/CRUD 全矩阵。
+// CI-4（#77）：设 PLAYWRIGHT_BASE_URL 环境变量 → e2e 直打 CF Preview URL（A4：route-mock/storageState
+// 跨 origin 可行性），此时不起本地 webServer；storageState 的 localStorage 注入 origin 跟随该 URL
+// （Playwright 对不匹配 storageState origin 的站点会忽略注入——admin.token 注入须与访问 origin 一致）。
+const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || "http://localhost:8787";
+const REMOTE = !!process.env.PLAYWRIGHT_BASE_URL;
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
@@ -11,7 +17,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   fullyParallel: true,
   use: {
-    baseURL: "http://localhost:8787",
+    baseURL: BASE_URL,
     trace: "on-first-retry",
     // 管理路由有客户端守卫：默认注入本地会话 token（API 层仍由各 spec 的 route mock 承担）。
     // auth.spec.ts 显式清空 storageState 来测未登录分支。
@@ -19,23 +25,27 @@ export default defineConfig({
       cookies: [],
       origins: [
         {
-          origin: "http://localhost:8787",
+          origin: BASE_URL,
           localStorage: [{ name: "admin.token", value: "e2e-token" }],
         },
       ],
     },
   },
-  webServer: {
-    command: "npm run preview -- --port 8787",
-    url: "http://localhost:8787/api/health",
-    reuseExistingServer: true,
-    timeout: 90_000,
-    // preview 会为 Analytics 绑定建立远端连接（本机大陆直连被拦）；显式给代理，
-    // 否则启动卡在 "Establishing remote connection..." 导致健康检查超时。
-    env: {
-      HTTPS_PROXY: "http://127.0.0.1:7897",
-      HTTP_PROXY: "http://127.0.0.1:7897",
-    },
-  },
+  // 远程模式（CF Preview）：跳过本地 webServer；预发 API 由 dummy secrets 承担，
+  // 接口层仍由各 spec 的 route mock 拦截（A4 实测项）。
+  webServer: REMOTE
+    ? undefined
+    : {
+        command: "npm run preview -- --port 8787",
+        url: "http://localhost:8787/api/health",
+        reuseExistingServer: true,
+        timeout: 90_000,
+        // preview 会为 Analytics 绑定建立远端连接（本机大陆直连被拦）；显式给代理，
+        // 否则启动卡在 "Establishing remote connection..." 导致健康检查超时。
+        env: {
+          HTTPS_PROXY: "http://127.0.0.1:7897",
+          HTTP_PROXY: "http://127.0.0.1:7897",
+        },
+      },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

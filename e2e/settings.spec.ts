@@ -189,7 +189,15 @@ test("Postback URL：真实地址、key、别名与保存", async ({ page }) => 
 
   const dialog = page.getByRole("dialog", { name: "Postback URL" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("#postback-url")).toHaveValue("http://localhost:8787/api/postback");
+  // CI-4（#77）：Postback URL 跟随访问 origin（本地 vite preview 与 CF Preview 均然），不写死 localhost。
+  await expect(dialog.locator("#postback-url")).toHaveValue(
+    new RegExp(
+      `^${page
+        .url()
+        .slice(0, page.url().indexOf("/settings"))
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api/postback$`,
+    ),
+  );
   await expect(dialog).toContainText("e2e-postback-key");
   await expect(dialog).toContainText("x-postback-key");
 

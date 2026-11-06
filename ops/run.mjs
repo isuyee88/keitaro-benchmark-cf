@@ -83,6 +83,12 @@ function deployProd() {
 
 function d1Migrate(env) {
   // 单 worker + ENVIRONMENT var 切环境（无 [env.staging] 块），远程 D1 迁移只 apply 一次、无 --env。
+  if (env === "preview") {
+    // CI-4（#77）：Worker Previews 共享预发库，走官方专用迁移配置
+    // （wrangler.preview-migrations.jsonc ↔ wrangler.jsonc previews.d1_databases 同一物理库）。
+    runArgs(["d1", "migrations", "apply", "--remote", "PREVIEW_DB", "--config", "wrangler.preview-migrations.jsonc"]);
+    return;
+  }
   runArgs(["d1", "migrations", "apply", "--remote", "keitaro-benchmark-db"]);
 }
 
@@ -102,8 +108,8 @@ try {
   } else if (cmd === "d1") {
     const d1sub = rest[1]; // "migrate"
     const env = rest[2];
-    if (d1sub !== "migrate" || (env !== "staging" && env !== "prod")) {
-      throw new Error("d1 migrate 用法: node ops/run.mjs d1 migrate <staging|prod>");
+    if (d1sub !== "migrate" || (env !== "staging" && env !== "prod" && env !== "preview")) {
+      throw new Error("d1 migrate 用法: node ops/run.mjs d1 migrate <staging|prod|preview>");
     }
     if (env === "prod") throw new Error("prod D1 迁移需人工确认（settings ask）——请确认后直接 wrangler d1 并审阅结果");
     d1Migrate(env);

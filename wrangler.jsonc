@@ -68,4 +68,50 @@
   "triggers": {
     "crons": ["7 * * * *"],
   },
+  // CI-4（#77）Worker Previews：官方语义为「预发不继承以上生产绑定」，须在 previews 块逐项换绑——
+  // D1/KV×3/AE dataset 各自指向预发资源（物理隔离）；DO 每个 Preview 自动独立 namespace（env 读取须重声明）；
+  // routes/cron 只打生产（官方限制），预发仅经 workers.dev Preview URL 访问。
+  // 预发 secrets（ADMIN_*/POSTBACK_KEY/CLICK_TOKEN_SECRET*，dummy 值）经
+  // `wrangler preview base-config secret put` 注入 Base 配置，新建 Preview 自动继承——不落仓库。
+  "previews": {
+    "vars": {
+      "ENVIRONMENT": "preview",
+    },
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "keitaro-benchmark-preview-db",
+        "database_id": "927e8926-7c41-4ac4-95c3-41c2e2d719bc",
+      },
+    ],
+    "kv_namespaces": [
+      { "binding": "DOMAIN_CONFIG_CACHE", "id": "972ab29ad0e2450d9c5ce83b7758a02e" },
+      { "binding": "LANDING_PAGE_CACHE", "id": "47f0f096d0ac4b0081c8db5c0f188305" },
+      { "binding": "AE_STATS_CACHE", "id": "0837dbb4140747eba483bcc07439eaf6" },
+    ],
+    "analytics_engine_datasets": [
+      {
+        "binding": "CLICK_AE",
+        "dataset": "keitaro_click_events_preview",
+      },
+    ],
+    "analytics": {
+      "binding": "ANALYTICS_SQL",
+    },
+    "durable_objects": {
+      "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }],
+    },
+    "ratelimits": [
+      {
+        "name": "POSTBACK_RATE_LIMITER",
+        "namespace_id": "1001",
+        "simple": { "limit": 600, "period": 60 },
+      },
+      {
+        "name": "ADMIN_RATE_LIMITER",
+        "namespace_id": "1002",
+        "simple": { "limit": 10, "period": 60 },
+      },
+    ],
+  },
 }
