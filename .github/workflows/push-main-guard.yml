@@ -35,7 +35,8 @@ jobs:
             if printf '%s' "$subj" | grep -qE '\(#[0-9]+\)'; then continue; fi
             DIRECT="$DIRECT $sha"
           done
-          echo "direct='$DIRECT' forced='$FORCED'" >> "$GITHUB_OUTPUT"
+          echo "direct=$DIRECT" >> "$GITHUB_OUTPUT"
+          echo "forced=$FORCED" >> "$GITHUB_OUTPUT"
           if [ -n "$DIRECT" ] || [ "$FORCED" = "true" ]; then
             echo "检出直推:$DIRECT forced=$FORCED"
           else
