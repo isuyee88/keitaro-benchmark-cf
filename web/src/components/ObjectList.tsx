@@ -1,13 +1,7 @@
 // ObjectList.tsx —— M6.3 对象线统一列表模板。
 // 对齐参考：两行工具条（Create/Groups/Search/help + 过滤/刷新/齿轮）、
 // 复选框 + ID + Name 表格、底部 prev/next/页大小/区间 + Export 分裂按钮。
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 
@@ -18,7 +12,16 @@ import Pagination from "./Pagination";
 import ToneValue from "./ToneValue";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
-import { createEntity, entityConfig, bulkAssignGroup, listEntities, listEntitiesPage, type EntityName, type EntityRow } from "../lib/entities";
+import {
+  createEntity,
+  entityConfig,
+  bulkAssignGroup,
+  listEntities,
+  listEntitiesPage,
+  updateEntity,
+  type EntityName,
+  type EntityRow,
+} from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
 import {
   fetchDimensionReport,
@@ -87,8 +90,12 @@ function loadPrefs(name: EntityName, allKeys: string[]): ColumnPrefs {
       return { ...fallback, visible: visible.length > 0 ? visible : fallback.visible };
     }
     if (!parsed || typeof parsed !== "object") return fallback;
-    const visibleRaw = Array.isArray(parsed.visible) ? parsed.visible.filter((k: unknown): k is string => allKeys.includes(k as string)) : [];
-    const orderRaw = Array.isArray(parsed.order) ? parsed.order.filter((k: unknown): k is string => allKeys.includes(k as string)) : [];
+    const visibleRaw = Array.isArray(parsed.visible)
+      ? parsed.visible.filter((k: unknown): k is string => allKeys.includes(k as string))
+      : [];
+    const orderRaw = Array.isArray(parsed.order)
+      ? parsed.order.filter((k: unknown): k is string => allKeys.includes(k as string))
+      : [];
     const widths: Record<string, number> = {};
     if (parsed.widths && typeof parsed.widths === "object") {
       for (const key of allKeys) {
@@ -136,7 +143,7 @@ function parseUrlState(
   sp: URLSearchParams,
   sortable: Set<string>,
   stateOptions: string[],
-  defaultSize: number
+  defaultSize: number,
 ): ListUrlState {
   const rawSize = Number(sp.get("size"));
   const rawPage = Number(sp.get("page"));
@@ -237,10 +244,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const ui = ENTITY_UI[name];
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const sortableKeys = useMemo(
-    () => new Set([...AUDIT_SORT_COLUMNS, ...config.fields.map((f) => f.key)]),
-    [config]
-  );
+  const sortableKeys = useMemo(() => new Set([...AUDIT_SORT_COLUMNS, ...config.fields.map((f) => f.key)]), [config]);
   const stateOptions = useMemo(() => ui.filters.find((f) => f.key === "state")?.options ?? [], [ui]);
   // 只在挂载时读 URL：后续输入由本地 state 驱动，避免受控输入被路由回写打断。
   const initial = useRef<ListUrlState | null>(null);
@@ -271,6 +275,13 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // #62：行级 Duplicate——忙碌行 id + 错误提示（409 唯一列冲突）。
   const [dupBusyId, setDupBusyId] = useState<string | null>(null);
   const [dupError, setDupError] = useState<string | null>(null);
+  // #63：Replace Domain——仅 offers（landings 无 url 字段，HTML 内换域不在本期范围）。
+  const supportsReplaceDomain = name === "offers";
+  const [replaceDomain, setReplaceDomain] = useState("");
+  const [replacePreview, setReplacePreview] = useState<null | {
+    applied: number;
+    skipped: Array<{ id: string; reason: string }>;
+  }>(null);
   // #26：列显隐/顺序/宽度共用持久化（挂载时读一次，变更即写回）。
   const allKeys = useMemo(() => ui.columns.map((c) => c.key), [ui]);
   const initialPrefs = useRef<ColumnPrefs | null>(null);
@@ -407,15 +418,15 @@ export default function ObjectList({ name }: { name: EntityName }) {
   });
   const groupOptions = useMemo(
     () => (groupsQ.data ?? []).map((g) => String(g.name ?? "")).filter(Boolean),
-    [groupsQ.data]
+    [groupsQ.data],
   );
   const sourceOptions = useMemo(
     () => (sourcesQ.data ?? []).map((s) => ({ value: String(s.id), label: String(s.name ?? s.id) })),
-    [sourcesQ.data]
+    [sourcesQ.data],
   );
   const networkOptions = useMemo(
     () => (networksQ.data ?? []).map((n) => ({ value: String(n.id), label: String(n.name ?? n.id) })),
-    [networksQ.data]
+    [networksQ.data],
   );
 
   const rows = q.data?.rows ?? [];
@@ -642,8 +653,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   };
 
   /** #62：归档行不可复制（status 或 state === "archived"；campaigns/flows 用 state，其余用 status）。 */
-  const isArchived = (row: EntityRow): boolean =>
-    row.status === "archived" || row.state === "archived";
+  const isArchived = (row: EntityRow): boolean => row.status === "archived" || row.state === "archived";
 
   /** #62：行级 Duplicate——POST 同 payload + name 后缀 " (copy)"；409 唯一列冲突提示；成功后刷新。 */
   const duplicateRow = async (row: EntityRow) => {
@@ -717,7 +727,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     if (!bulkGroup || selected.length === 0) return;
     const count = selected.length;
     const confirmed = window.confirm(
-      `Assign ${count} selected ${count === 1 ? "object" : "objects"} to group "${bulkGroup}"?`
+      `Assign ${count} selected ${count === 1 ? "object" : "objects"} to group "${bulkGroup}"?`,
     );
     if (!confirmed) return;
     setBulkBusy(true);
@@ -745,6 +755,71 @@ export default function ObjectList({ name }: { name: EntityName }) {
     // 成功项从选择中移除；失败项保留，便于修正后重试。
     setSelected(failed.map((f) => f.id));
     if (failed.length === 0) setBulkGroup("");
+  };
+
+  /** #63：把选中行 url 的 host 替换为目标域名；path/query 保留，非法 URL 行跳过。逐行 PUT 计数。 */
+  const replaceHost = (url: string, host: string): string | null => {
+    try {
+      const u = new URL(url);
+      u.host = host;
+      return u.toString();
+    } catch {
+      return null;
+    }
+  };
+  const runReplaceDomain = async () => {
+    const host = replaceDomain.trim().toLowerCase();
+    if (!host || selected.length === 0) return;
+    // 逐行展开 diff：skipped = 非法 URL（新 URL 为 null）或 URL 中 host 已等于目标。
+    let confirmApplied = 0;
+    const skipped: Array<{ id: string; reason: string }> = [];
+    for (const id of selected) {
+      const row = rows.find((r) => r.id === id);
+      const url = typeof row?.url === "string" ? row.url : "";
+      const next = url ? replaceHost(url, host) : null;
+      if (!next) skipped.push({ id, reason: url ? "invalid URL" : "no URL field" });
+      else if (next === url) skipped.push({ id, reason: "host already replaced" });
+      else confirmApplied += 1;
+    }
+    const confirmed = window.confirm(
+      `Replace domain in ${confirmApplied} of ${selected.length} selected offers with "${host}"? ` +
+        `${skipped.length > 0 ? `${skipped.length} skipped (invalid/no URL). ` : ""}` +
+        "Path and query are preserved. Applied rows are saved immediately (no rollback).",
+    );
+    if (!confirmed) return;
+    setBulkBusy(true);
+    setBulkResult(null);
+    let applied = 0;
+    const putFailed: Array<{ id: string; reason: string }> = [];
+    try {
+      for (const id of selected) {
+        if (skipped.some((s) => s.id === id)) continue;
+        const row = rows.find((r) => r.id === id);
+        const url = typeof row?.url === "string" ? row.url : "";
+        const next = replaceHost(url, host);
+        if (!next) {
+          putFailed.push({ id, reason: "invalid URL" });
+          continue;
+        }
+        try {
+          await updateEntity("offers", id, { url: next });
+          applied += 1;
+        } catch (e) {
+          putFailed.push({ id, reason: (e as Error).message });
+        }
+      }
+      // 结果汇总：预览期 skipped（no URL/已替换）与 PUT 失败都入列表，供 alert 展示。
+      setReplacePreview({ applied, skipped: [...skipped, ...putFailed] });
+    } finally {
+      setBulkBusy(false);
+      void qc.invalidateQueries({ queryKey: ["entities", name] });
+    }
+    // 成功项移出选择；结果明细中列出的行（预览 skipped + PUT 失败）保留在选择中，
+    // 与 #62 bulk-assign 部分失败语义一致（结果文本列出的行 = 保留选中）。
+    setSelected([...new Set([...skipped, ...putFailed])].map((f) => f.id));
+    if (putFailed.length === 0) {
+      setReplaceDomain("");
+    }
   };
 
   const refresh = () => {
@@ -867,7 +942,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
           <span className="text-sm font-medium" data-testid="bulk-count">
             {selected.length} selected
           </span>
-          <span className="text-xs text-[var(--tc-muted)]">Selection is kept across pages; changing filters clears it.</span>
+          <span className="text-xs text-[var(--tc-muted)]">
+            Selection is kept across pages; changing filters clears it.
+          </span>
           {selected.length < total && (
             <button
               type="button"
@@ -924,6 +1001,31 @@ export default function ObjectList({ name }: { name: EntityName }) {
               </button>
             </>
           )}
+          {supportsReplaceDomain && (
+            <>
+              <input
+                aria-label="Replace with domain"
+                className="tc-input w-[220px]"
+                placeholder="new-domain.com"
+                data-testid="bulk-replace-domain-input"
+                value={replaceDomain}
+                disabled={bulkBusy}
+                onChange={(e) => {
+                  setReplaceDomain(e.target.value);
+                  setReplacePreview(null);
+                }}
+              />
+              <button
+                type="button"
+                className="tc-btn"
+                data-testid="bulk-replace-domain"
+                disabled={!replaceDomain.trim() || bulkBusy}
+                onClick={() => void runReplaceDomain()}
+              >
+                {bulkBusy ? "Replacing…" : "Replace Domain"}
+              </button>
+            </>
+          )}
         </div>
       )}
       {bulkResult && (
@@ -931,7 +1033,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
           role={bulkResult.error || bulkResult.failed.length > 0 ? "alert" : "status"}
           data-testid="bulk-result"
           className={`mt-2 text-sm ${
-            bulkResult.error || bulkResult.failed.length > 0 ? "text-[var(--tc-warning-text)]" : "text-[var(--tc-success-strong)]"
+            bulkResult.error || bulkResult.failed.length > 0
+              ? "text-[var(--tc-warning-text)]"
+              : "text-[var(--tc-success-strong)]"
           }`}
         >
           {bulkResult.error
@@ -941,6 +1045,24 @@ export default function ObjectList({ name }: { name: EntityName }) {
             : `Assigned ${bulkResult.updated} of ${bulkResult.updated + bulkResult.failed.length}${
                 bulkResult.failed.length > 0 ? `; ${bulkResult.failed.length} failed` : ""
               }`}
+        </p>
+      )}
+      {/* #63：Replace Domain 结果——成功计数 + 失败原因（逐行 PUT，无回滚）。 */}
+      {replacePreview && (
+        <p
+          role={replacePreview.skipped.length > 0 ? "alert" : "status"}
+          data-testid="replace-domain-result"
+          className={`mt-2 text-sm ${
+            replacePreview.skipped.length > 0 ? "text-[var(--tc-warning-text)]" : "text-[var(--tc-success-strong)]"
+          }`}
+        >
+          {`Replaced domain in ${replacePreview.applied} offer(s)${
+            replacePreview.skipped.length > 0
+              ? `; ${replacePreview.skipped.length} failed: ${replacePreview.skipped
+                  .map((s) => `${s.id} (${s.reason})`)
+                  .join(", ")}`
+              : ""
+          }`}
         </p>
       )}
 
@@ -995,7 +1117,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                     checked={allOnPage}
                     onChange={() =>
                       setSelected((cur) =>
-                        allOnPage ? cur.filter((id) => !pageIds.includes(id)) : [...new Set([...cur, ...pageIds])]
+                        allOnPage ? cur.filter((id) => !pageIds.includes(id)) : [...new Set([...cur, ...pageIds])],
                       )
                     }
                   />
@@ -1168,8 +1290,15 @@ export default function ObjectList({ name }: { name: EntityName }) {
                     <span className="sr-only">Totals</span>
                   </td>
                   {visibleColumns.map((c) => (
-                    <td key={c.key} className={c.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}>
-                      {c.metric ? (totalsText(c.metric, Array.from(stats.values())) ?? "—") : c.kind === "name" ? "Σ" : ""}
+                    <td
+                      key={c.key}
+                      className={c.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}
+                    >
+                      {c.metric
+                        ? (totalsText(c.metric, Array.from(stats.values())) ?? "—")
+                        : c.kind === "name"
+                          ? "Σ"
+                          : ""}
                     </td>
                   ))}
                   <td />

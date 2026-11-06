@@ -11,7 +11,7 @@ async function open(page: Page, path: string): Promise<SettingsMockState> {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
-    })
+    }),
   );
   const state = await mockSettingsApi(page);
   await page.goto(path);
@@ -66,11 +66,11 @@ test("Bot lists / System / Privacy 保存到各自键", async ({ page }) => {
   await page.getByLabel("New Bot IP", { exact: true }).fill("1.2.3.4");
   await page.getByRole("button", { name: "Add Bot IP", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Connect additional Bot IP list", exact: true })).toHaveValue(
-    "10.0.0.0/8\n1.2.3.4"
+    "10.0.0.0/8\n1.2.3.4",
   );
   await page.getByRole("button", { name: "Remove Bot IP 1.2.3.4", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Connect additional Bot IP list", exact: true })).toHaveValue(
-    "10.0.0.0/8"
+    "10.0.0.0/8",
   );
   await save(page);
   expect(state.saves.at(-1)?.key).toBe("bots");
@@ -113,7 +113,12 @@ test("Custom metrics：Add new 后即时 PUT 并渲染行", async ({ page }) => 
   const saved = state.saves.at(-1);
   expect(saved?.key).toBe("custom_metrics");
   expect((saved?.value as any).items).toHaveLength(1);
-  expect((saved?.value as any).items[0]).toMatchObject({ name: "EPC", formula: "revenue / clicks", format: "money", decimals: 3 });
+  expect((saved?.value as any).items[0]).toMatchObject({
+    name: "EPC",
+    formula: "revenue / clicks",
+    format: "money",
+    decimals: 3,
+  });
 });
 
 test("#14 自定义指标：非法公式在本地拦下，Save 禁用且不发 PUT", async ({ page }) => {
@@ -275,9 +280,129 @@ test("Logs：System 渲染 rollup，S2S/SSL 如实标注", async ({ page }) => {
 
   await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
   await expect(page.getByTestId("logs-table")).toContainText("outbound postbacks are not implemented yet");
+  // #61：S2S tab 也渲染四卡，空数据为 0。
+  await expect(page.getByTestId("logs-summary")).toBeVisible();
+  await expect(page.getByTestId("logs-summary-total")).toHaveText(/Total\s*0/);
+  await expect(page.getByTestId("logs-summary-unposted")).toHaveText(/Unposted\s*0/);
 
   await page.getByRole("button", { name: "SSL", exact: true }).click();
   await expect(page.getByTestId("logs-table")).toContainText("TLS certificate");
+  // #61：非 postbacks tab 不渲染四卡。
+  await expect(page.getByTestId("logs-summary")).toHaveCount(0);
+});
+
+test("#61 Logs 四卡：Received postbacks Total/Success/Failed 与搜索联动，Unposted 置 0", async ({ page }) => {
+  // 入站回传明细桩：3 approved + 1 rejected；包含一条 "2026" 关键词命中的行。
+  await page.route("**/api/admin/conversions**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        since: "2026-10-29T00:00:00.000Z",
+        limit: 100,
+        rows: [
+          {
+            id: 1,
+            conversionId: "c1",
+            clickId: "k1",
+            status: "approved",
+            conversionType: "sale",
+            statusRaw: "sale",
+            revenue: 10,
+            payout: 8,
+            cost: 0,
+            currency: "USD",
+            isUnique: true,
+            createdAt: "2026-11-04T01:00:00.000Z",
+            attributed: true,
+            campaignId: "camp-1",
+            offerId: "o1",
+            flowId: null,
+            landingId: null,
+            sourceId: null,
+          },
+          {
+            id: 2,
+            conversionId: "c2",
+            clickId: "k2",
+            status: "approved",
+            conversionType: "lead",
+            statusRaw: "lead",
+            revenue: 0,
+            payout: 0,
+            cost: 0,
+            currency: "USD",
+            isUnique: true,
+            createdAt: "2026-11-04T02:00:00.000Z",
+            attributed: true,
+            campaignId: "camp-1",
+            offerId: "o1",
+            flowId: null,
+            landingId: null,
+            sourceId: null,
+          },
+          {
+            id: 3,
+            conversionId: "c3",
+            clickId: "k3",
+            status: "approved",
+            conversionType: "sale",
+            statusRaw: "sale",
+            revenue: 5,
+            payout: 4,
+            cost: 0,
+            currency: "USD",
+            isUnique: true,
+            createdAt: "2026-11-04T03:00:00.000Z",
+            attributed: true,
+            campaignId: "camp-1",
+            offerId: "o1",
+            flowId: null,
+            landingId: null,
+            sourceId: null,
+          },
+          {
+            id: 4,
+            conversionId: "c4",
+            clickId: "k4",
+            status: "rejected",
+            conversionType: "trash",
+            statusRaw: "trash",
+            revenue: 0,
+            payout: 0,
+            cost: 0,
+            currency: "USD",
+            isUnique: true,
+            createdAt: "2026-11-04T04:00:00.000Z",
+            attributed: true,
+            campaignId: "camp-1",
+            offerId: "o1",
+            flowId: null,
+            landingId: null,
+            sourceId: null,
+          },
+        ],
+        next_before: null,
+      }),
+    }),
+  );
+  await open(page, "/maintenance/logs");
+  await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
+
+  const card = (key: string) => page.getByTestId(`logs-summary-${key}`);
+  await expect(card("total")).toHaveText(/Total\s*4/);
+  await expect(card("success")).toHaveText(/Success\s*3/);
+  await expect(card("failed")).toHaveText(/Failed\s*1/);
+  // Unposted：入站无出站回传字段（F7），如实为 0 而非 NaN/—。
+  await expect(card("unposted")).toHaveText(/Unposted\s*0/);
+
+  // 与 tab 内表格同源：搜索过滤后四卡联动。
+  await page.getByLabel("日志搜索").fill("c4");
+  await expect(card("total")).toHaveText(/Total\s*1/);
+  await expect(card("success")).toHaveText(/Success\s*0/);
+  await expect(card("failed")).toHaveText(/Failed\s*1/);
+  await expect(page.getByTestId("logs-table")).toContainText("c4");
 });
 
 test("#14 Logs Clean log：System 二次确认后删除，AE 来源禁用", async ({ page }) => {
@@ -290,7 +415,7 @@ test("#14 Logs Clean log：System 二次确认后删除，AE 来源禁用", asyn
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ ok: true, since: "2026-10-29T00:00:00.000Z", limit: 100, rows: [], next_before: null }),
-      })
+      }),
     );
   }
   const cleanRequests: Array<{ scope: string; before: string }> = [];
@@ -368,7 +493,11 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
       for (const e of entities) store[e] = [];
       return json({ ok: true, purged });
     }
-    return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "bad request" }) });
+    return route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "bad request" }),
+    });
   });
 
   page.on("dialog", (d) => d.accept());
@@ -407,10 +536,10 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
 
 test("Branding：接口失败回退默认品牌，不阻断壳层（F7 #6）", async ({ page }) => {
   await page.route("**/api/admin/branding", (r) =>
-    r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) })
+    r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) }),
   );
   await page.route("**/api/branding", (r) =>
-    r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) })
+    r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) }),
   );
   await open(page, "/settings/branding");
   // 公开元数据失败 → 壳层仍用默认文本品牌；admin 失败 → 页面给错误而不是白屏。
@@ -430,7 +559,7 @@ test("Branding：上传即时预览、非法文件提示、清除后回退（F7 
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
-    })
+    }),
   );
 
   const assets: Record<string, any> = { logo: null, favicon: null };
@@ -443,7 +572,7 @@ test("Branding：上传即时预览、非法文件提示、清除后回退（F7 
   const BufferCtor = (globalThis as any).Buffer;
   const png = BufferCtor.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-    "base64"
+    "base64",
   );
 
   await page.route("**/api/admin/branding", (r) =>
@@ -451,13 +580,17 @@ test("Branding：上传即时预览、非法文件提示、清除后回退（F7 
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, assets, limits }),
-    })
+    }),
   );
   await page.route("**/api/admin/branding/*", async (route) => {
     const kind = new URL(route.request().url()).pathname.split("/").pop()!;
     if (route.request().method() === "DELETE") {
       assets[kind] = null;
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, deleted: true }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, deleted: true }),
+      });
     }
     const body = route.request().postDataBuffer() ?? BufferCtor.alloc(0);
     assets[kind] = {
@@ -479,7 +612,7 @@ test("Branding：上传即时预览、非法文件提示、清除后回退（F7 
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ok: true, logo: assets.logo, favicon: assets.favicon }),
-    })
+    }),
   );
   await page.route("**/api/branding/logo*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
   await page.route("**/api/branding/favicon*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
@@ -501,13 +634,17 @@ test("Branding：上传即时预览、非法文件提示、清除后回退（F7 
   await expect(page.getByTestId("brand-logo")).toHaveAttribute("src", /etag-1/);
 
   // favicon 上传后注入 <link rel=icon>；非法文件保留现有资产。
-  await page.getByTestId("branding-favicon-input").setInputFiles({ name: "fav.png", mimeType: "image/png", buffer: png });
+  await page
+    .getByTestId("branding-favicon-input")
+    .setInputFiles({ name: "fav.png", mimeType: "image/png", buffer: png });
   const faviconLink = page.locator('link[data-branding-favicon="1"]');
   await expect(faviconLink).toHaveCount(1);
   await expect(faviconLink).toHaveAttribute("href", /etag-1/);
 
   // 非法扩展名：客户端直接提示，不发请求
-  await page.getByTestId("branding-favicon-input").setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: BufferCtor.from("x") });
+  await page
+    .getByTestId("branding-favicon-input")
+    .setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: BufferCtor.from("x") });
   await expect(page.getByTestId("branding-favicon-error")).toContainText(".ico");
   await expect(page.getByTestId("branding-favicon-empty")).toHaveCount(0);
 

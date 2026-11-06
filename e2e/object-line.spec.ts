@@ -24,9 +24,7 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     ...Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, (v ?? []).map((r) => ({ ...r }))])),
   };
 
-  await page.route("**/api/admin/auth/me**", (r) =>
-    json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 })
-  );
+  await page.route("**/api/admin/auth/me**", (r) => json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }));
 
   await page.route(ITEM_RE, async (route) => {
     const parts = new URL(route.request().url()).pathname.split("/");
@@ -78,7 +76,13 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     const dir = url.searchParams.get("order") === "asc" ? 1 : -1;
     const searchKey = name === "domains" ? "hostname" : "name";
     const filtered = rows
-      .filter((r) => (text ? String(r[searchKey] ?? "").toLowerCase().includes(text) : true))
+      .filter((r) =>
+        text
+          ? String(r[searchKey] ?? "")
+              .toLowerCase()
+              .includes(text)
+          : true,
+      )
       .filter((r) => (state ? String(r.state ?? r.status ?? "") === state : true))
       .filter((r) => (group ? String(r.group_name ?? "") === group : true))
       .filter((r) => (source ? String(r.default_source_id ?? "") === source : true))
@@ -99,22 +103,25 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
   });
 
   // #23：批量分配 Group；后注册优先于 ITEM_RE（否则 bulk-group 会被当成 id）。
-  await page.route(/\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)\/bulk-group$/, async (route) => {
-    const name = new URL(route.request().url()).pathname.split("/")[3];
-    const body = (await route.request().postDataJSON()) as { ids?: string[]; group?: string | null };
-    const rows = store[name] ?? [];
-    let updated = 0;
-    const failed: Array<{ id: string; reason: string }> = [];
-    for (const id of [...new Set(body.ids ?? [])]) {
-      const row = rows.find((r) => String(r.id) === id);
-      if (!row) failed.push({ id, reason: "not found" });
-      else {
-        row.group_name = body.group ?? null;
-        updated += 1;
+  await page.route(
+    /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)\/bulk-group$/,
+    async (route) => {
+      const name = new URL(route.request().url()).pathname.split("/")[3];
+      const body = (await route.request().postDataJSON()) as { ids?: string[]; group?: string | null };
+      const rows = store[name] ?? [];
+      let updated = 0;
+      const failed: Array<{ id: string; reason: string }> = [];
+      for (const id of [...new Set(body.ids ?? [])]) {
+        const row = rows.find((r) => String(r.id) === id);
+        if (!row) failed.push({ id, reason: "not found" });
+        else {
+          row.group_name = body.group ?? null;
+          updated += 1;
+        }
       }
-    }
-    return json(route, 200, { ok: true, updated, failed });
-  });
+      return json(route, 200, { ok: true, updated, failed });
+    },
+  );
 
   await page.route("**/api/admin/exports**", (route) =>
     route.request().method() === "POST"
@@ -122,7 +129,7 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
           ok: true,
           row: { id: "exp-1", file_name: "export.csv", format: "csv", size_bytes: 1, created_at: "" },
         })
-      : json(route, 200, { ok: true, limit: 100, rows: [] })
+      : json(route, 200, { ok: true, limit: 100, rows: [] }),
   );
 
   await page.route("**/api/report/group**", (route) => {
@@ -248,7 +255,7 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
         offerId: "o1",
         issuedAt: "2026-11-06T00:00:00.000Z",
       }),
-    })
+    }),
   );
   await page.goto("/campaigns/c1");
 
@@ -314,8 +321,24 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
 test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async ({ page }) => {
   await mockObjects(page, {
     offers: [
-      { id: "o1", name: "Offer A", url: "https://a.example", currency: "USD", payout: 2, status: "active", notes: null },
-      { id: "o2", name: "Offer B", url: "https://b.example", currency: "USD", payout: 3, status: "paused", notes: null },
+      {
+        id: "o1",
+        name: "Offer A",
+        url: "https://a.example",
+        currency: "USD",
+        payout: 2,
+        status: "active",
+        notes: null,
+      },
+      {
+        id: "o2",
+        name: "Offer B",
+        url: "https://b.example",
+        currency: "USD",
+        payout: 3,
+        status: "paused",
+        notes: null,
+      },
     ],
   });
   await page.goto("/offers");
@@ -421,7 +444,8 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
 
   const table = page.getByTestId("entity-table");
   await expect(table.locator("thead th[data-col-key]")).toHaveCount(12);
-  const keys = () => table.locator("thead th[data-col-key]").evaluateAll((els) => els.map((e) => e.getAttribute("data-col-key")));
+  const keys = () =>
+    table.locator("thead th[data-col-key]").evaluateAll((els) => els.map((e) => e.getAttribute("data-col-key")));
   expect(await keys()).toEqual([
     "id",
     "name",
@@ -444,25 +468,27 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
   await page.mouse.down();
   await page.mouse.move(dragDst.x + 20, dragDst.y + dragDst.height / 2, { steps: 8 });
   await page.mouse.up();
-  await expect.poll(keys).toEqual([
-    "id",
-    "source",
-    "name",
-    "flows",
-    "clicks",
-    "conversions",
-    "cr",
-    "revenue",
-    "cost",
-    "profit",
-    "roi",
-    "group",
-  ]);
+  await expect
+    .poll(keys)
+    .toEqual([
+      "id",
+      "source",
+      "name",
+      "flows",
+      "clicks",
+      "conversions",
+      "cr",
+      "revenue",
+      "cost",
+      "profit",
+      "roi",
+      "group",
+    ]);
 
   await page.reload();
   await expect(page.getByTestId("entity-table").locator("thead th[data-col-key]").nth(1)).toHaveAttribute(
     "data-col-key",
-    "source"
+    "source",
   );
 
   // 拖拽调宽：Name 列 +80px，刷新后保持。
@@ -480,7 +506,9 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
 
   await page.reload();
   await expect
-    .poll(async () => Math.round((await page.getByTestId("entity-table").locator("th[data-col-key='name']").boundingBox())!.width))
+    .poll(async () =>
+      Math.round((await page.getByTestId("entity-table").locator("th[data-col-key='name']").boundingBox())!.width),
+    )
     .toBeGreaterThanOrEqual(before + 70);
 
   // 键盘替代：Alt+→ 把 Source 移到 Name 之后（回到默认前两列顺序）。
@@ -488,9 +516,10 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
   await page.keyboard.press("Alt+ArrowRight");
   await expect
     .poll(async () =>
-      page.getByTestId("entity-table").locator("thead th[data-col-key]").evaluateAll((els) =>
-        els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))
-      )
+      page
+        .getByTestId("entity-table")
+        .locator("thead th[data-col-key]")
+        .evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))),
     )
     .toEqual(["id", "name", "source"]);
 
@@ -499,9 +528,10 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
   await page.getByRole("button", { name: "Reset" }).click();
   await expect
     .poll(async () =>
-      page.getByTestId("entity-table").locator("thead th[data-col-key]").evaluateAll((els) =>
-        els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))
-      )
+      page
+        .getByTestId("entity-table")
+        .locator("thead th[data-col-key]")
+        .evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))),
     )
     .toEqual(["id", "name", "source"]);
   await expect.poll(async () => Math.round((await nameTh.boundingBox())!.width)).toBeLessThanOrEqual(before + 5);
@@ -509,9 +539,10 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
   await page.reload();
   await expect
     .poll(async () =>
-      page.getByTestId("entity-table").locator("thead th[data-col-key]").evaluateAll((els) =>
-        els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))
-      )
+      page
+        .getByTestId("entity-table")
+        .locator("thead th[data-col-key]")
+        .evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute("data-col-key"))),
     )
     .toEqual(["id", "name", "source"]);
 });
@@ -617,7 +648,7 @@ test("#23 批量分配部分失败：显示成功/失败计数并保留失败项
   });
   // 后注册优先：模拟 c2 已被并发归档，服务端返回部分成功。
   await page.route(/\/api\/admin\/campaigns\/bulk-group$/, (route) =>
-    json(route, 200, { ok: true, updated: 1, failed: [{ id: "c2", reason: "not found" }] })
+    json(route, 200, { ok: true, updated: 1, failed: [{ id: "c2", reason: "not found" }] }),
   );
 
   await page.goto("/campaigns");
@@ -632,6 +663,86 @@ test("#23 批量分配部分失败：显示成功/失败计数并保留失败项
   await expect(page.getByTestId("bulk-count")).toHaveText("1 selected");
   await expect(page.getByRole("checkbox", { name: "选择 c1", exact: true })).not.toBeChecked();
   await expect(page.getByRole("checkbox", { name: "选择 c2", exact: true })).toBeChecked();
+});
+
+test("#63 Replace Domain：批量换 offers.url 的 host，path/query 保留，非法行跳过", async ({ page }) => {
+  const store = await mockObjects(page, {
+    offers: [
+      {
+        id: "o1",
+        name: "Offer A",
+        url: "https://old-domain.com/path?a=1",
+        currency: "USD",
+        payout: 2,
+        status: "active",
+        notes: null,
+      },
+      {
+        id: "o2",
+        name: "Offer B",
+        url: "https://old-domain.com/lander",
+        currency: "USD",
+        payout: 3,
+        status: "active",
+        notes: null,
+      },
+      {
+        id: "o3",
+        name: "Offer C",
+        url: "https://new-domain.com/keep?q=2",
+        currency: "USD",
+        payout: 0,
+        status: "active",
+        notes: null,
+      },
+      { id: "o4", name: "Offer D", url: "not-a-url", currency: "USD", payout: 0, status: "active", notes: null },
+    ],
+  });
+  await page.goto("/offers");
+
+  for (const id of ["o1", "o2", "o3", "o4"]) {
+    await page.getByRole("checkbox", { name: `选择 ${id}`, exact: true }).check();
+  }
+  await expect(page.getByTestId("bulk-count")).toHaveText("4 selected");
+  // bulk-bar 条件渲染：仅 selected.length > 0 时出现，断言必须在勾选之后。
+  await expect(page.getByTestId("bulk-replace-domain-input")).toBeVisible();
+
+  await page.getByTestId("bulk-replace-domain-input").fill("new-domain.com");
+  page.once("dialog", async (d) => {
+    // 预览：4 行中 o1/o2 会替换（2 applied）；o3 host 已是目标、o4 非法 URL → 2 skipped。
+    expect(d.message()).toContain("Replace domain in 2 of 4 selected offers");
+    expect(d.message()).toContain("2 skipped");
+    expect(d.message()).toContain("Path and query are preserved");
+    await d.accept();
+  });
+  await page.getByTestId("bulk-replace-domain").click();
+
+  // 结果含 skipped 明细：o3 host 已是目标、o4 非法 URL。
+  await expect(page.getByTestId("replace-domain-result")).toHaveText(
+    "Replaced domain in 2 offer(s); 2 failed: o3 (host already replaced), o4 (invalid URL)",
+  );
+  // PUT 载荷：仅替换 host，path/query 保留。
+  expect(store.offers.find((r) => r.id === "o1")?.url).toBe("https://new-domain.com/path?a=1");
+  expect(store.offers.find((r) => r.id === "o2")?.url).toBe("https://new-domain.com/lander");
+  // host 已替换/非法 URL 的行不被改动。
+  expect(store.offers.find((r) => r.id === "o3")?.url).toBe("https://new-domain.com/keep?q=2");
+  expect(store.offers.find((r) => r.id === "o4")?.url).toBe("not-a-url");
+  // 成功替换的行移出选择；结果明细列出的行（skipped o3/o4）保留选中，与 #62 部分失败语义一致。
+  await expect(page.getByTestId("bulk-count")).toHaveText("2 selected");
+  await expect(page.getByRole("checkbox", { name: "选择 o1", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "选择 o2", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "选择 o3", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "选择 o4", exact: true })).toBeChecked();
+});
+
+test("#63 Replace Domain：landings 不提供该动作（无 url 字段）", async ({ page }) => {
+  await mockObjects(page, {
+    landings: [{ id: "l1", name: "Landing A", type: "local", campaign_id: null, html: null }],
+  });
+  await page.goto("/landings");
+  await page.getByRole("checkbox", { name: "选择 l1", exact: true }).check();
+  await expect(page.getByTestId("bulk-replace-domain-input")).toHaveCount(0);
+  await expect(page.getByTestId("bulk-replace-domain")).toHaveCount(0);
 });
 
 test("#25 行级 Export 与行级报表入口", async ({ page }) => {
@@ -682,7 +793,15 @@ test("#25 URL 状态刷新复现；非法参数回退默认", async ({ page }) =
 test("#47 时间区间入 URL：刷新保持、非法值回退", async ({ page }) => {
   await mockObjects(page, {
     offers: [
-      { id: "o1", name: "Offer A", url: "https://a.example", currency: "USD", payout: 2, status: "active", notes: null },
+      {
+        id: "o1",
+        name: "Offer A",
+        url: "https://a.example",
+        currency: "USD",
+        payout: 2,
+        status: "active",
+        notes: null,
+      },
     ],
   });
   await page.goto("/offers");
@@ -699,4 +818,3 @@ test("#47 时间区间入 URL：刷新保持、非法值回退", async ({ page }
   await expect(page.getByLabel("时间范围")).toHaveValue("24h");
   await expect.poll(() => new URL(page.url()).search).toBe("");
 });
-

@@ -25,6 +25,16 @@ interface LogRow {
   message: string;
 }
 
+/** #61：postbacks 标签页的四卡汇总；数值与 tab 内表格数据同源（filtered = 搜索联动后的行）。 */
+interface LogSummary {
+  total: number;
+  success: number;
+  failed: number;
+  unposted: number;
+}
+
+const EMPTY_SUMMARY: LogSummary = { total: 0, success: 0, failed: 0, unposted: 0 };
+
 const TABS = ["System", "Received postbacks", "S2S postbacks", "Traffic log", "SSL"] as const;
 type Tab = (typeof TABS)[number];
 
@@ -113,9 +123,34 @@ export default function Logs() {
     return t ? rows.filter((r) => `${r.ts} ${r.level} ${r.context} ${r.message}`.toLowerCase().includes(t)) : rows;
   }, [rows, search]);
 
-  const active = tab === "System" ? rollup : tab === "Received postbacks" ? conversions : tab === "Traffic log" ? clicks : null;
-  const error = tab === "System" ? rollup.error : tab === "Received postbacks" ? conversions.error : tab === "Traffic log" ? clicks.error : null;
-  const loading = tab === "System" ? rollup.isLoading : tab === "Received postbacks" ? conversions.isLoading : tab === "Traffic log" ? clicks.isLoading : false;
+  // #61：四卡与表格同源同口径（搜索联动）。Success/Failed 按 level 计数；
+  // Unposted = 入站未回传给上游的积压量，D1 conversions 无出站回传字段（F7），如实置 0 不伪造。
+  const summary = useMemo<LogSummary>(() => {
+    if (tab !== "Received postbacks" && tab !== "S2S postbacks") return EMPTY_SUMMARY;
+    const success = filtered.filter((r) => r.level === "APPROVED").length;
+    const failed = filtered.filter((r) => r.level === "REJECTED").length;
+    return { total: filtered.length, success, failed, unposted: 0 };
+  }, [tab, filtered]);
+  const showSummary = tab === "Received postbacks" || tab === "S2S postbacks";
+
+  const active =
+    tab === "System" ? rollup : tab === "Received postbacks" ? conversions : tab === "Traffic log" ? clicks : null;
+  const error =
+    tab === "System"
+      ? rollup.error
+      : tab === "Received postbacks"
+        ? conversions.error
+        : tab === "Traffic log"
+          ? clicks.error
+          : null;
+  const loading =
+    tab === "System"
+      ? rollup.isLoading
+      : tab === "Received postbacks"
+        ? conversions.isLoading
+        : tab === "Traffic log"
+          ? clicks.isLoading
+          : false;
 
   const scope = CLEAN_SCOPE[tab];
   // 只有 D1 的 System 日志能真删；其余禁用并给出原因，不假装清理。
@@ -163,13 +198,37 @@ export default function Logs() {
             type="button"
             onClick={() => setTab(t)}
             className={`-mb-px border-b-2 px-1 pb-2 ${
-              tab === t ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
+              tab === t
+                ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
+                : "border-transparent text-[var(--tc-muted)]"
             }`}
           >
             {t}
           </button>
         ))}
       </div>
+
+      {showSummary && (
+        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="logs-summary">
+          {(
+            [
+              { key: "total", label: "Total", value: summary.total },
+              { key: "success", label: "Success", value: summary.success },
+              { key: "failed", label: "Failed", value: summary.failed },
+              { key: "unposted", label: "Unposted", value: summary.unposted },
+            ] as const
+          ).map((c) => (
+            <div
+              key={c.key}
+              className="border border-[var(--tc-border)] px-4 py-3"
+              data-testid={`logs-summary-${c.key}`}
+            >
+              <div className="text-xs text-[var(--tc-muted)]">{c.label}</div>
+              <div className="mt-1 text-xl font-medium">{c.value}</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <input
@@ -273,7 +332,9 @@ export default function Logs() {
                   <td className="align-top">{r.ts ? fmtDateTime(r.ts) : "—"}</td>
                   <td
                     className={`align-top ${
-                      r.level === "ERROR" || r.level === "REJECTED" ? "text-[var(--tc-danger-accent)]" : "text-[var(--tc-muted)]"
+                      r.level === "ERROR" || r.level === "REJECTED"
+                        ? "text-[var(--tc-danger-accent)]"
+                        : "text-[var(--tc-muted)]"
                     }`}
                   >
                     {r.level}
