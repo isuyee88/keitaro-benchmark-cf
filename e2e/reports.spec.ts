@@ -259,6 +259,28 @@ test("#47/#53 range 入 URL：预设选择生效、刷新保持、非法值回�
   await page.goto("/?range=bogus");
   await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
   await expect.poll(() => new URL(page.url()).search).toBe("");
+
+  // #120：custom 区间入 URL（since/until YYYY-MM-DD）——刷新/分享链接可还原。
+  await page.goto("/");
+  await page.getByRole("button", { name: "时间范围" }).click();
+  const customDialog = page.getByRole("dialog", { name: "时间范围" });
+  await customDialog.getByRole("button", { name: "2026-11-02" }).click();
+  await customDialog.getByRole("button", { name: "2026-11-05" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe("2026-11-02");
+  await expect.poll(() => new URL(page.url()).searchParams.get("until")).toBe("2026-11-05");
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("→"); // custom 显示 since → until
+  await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe("2026-11-02");
+
+  // 直接打开分享链接（只带 since/until，无 range）同样还原 custom。
+  await page.goto("/?since=2026-11-01&until=2026-11-03");
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("→");
+
+  // 非法 custom 参数回退默认并被规范化掉（对齐 #47 非法值语义）。
+  await page.goto("/?since=bogus&until=2026-11-05");
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
+  await expect.poll(() => new URL(page.url()).search).toBe("");
 });
 
 test("#53 DateRange 三路径：选预设 / 手选起止 / 取消", async ({ page }) => {

@@ -34,6 +34,8 @@ import {
   type Dim,
   type ReportRow,
 } from "../lib/report";
+// #120：custom 区间 URL 序列化（YYYY-MM-DD，UTC+8 日界）。
+import { customRangeFromDayKeys, customRangeToDayKeys } from "../lib/calendar";
 import { useDisplayCurrency } from "../lib/display-currency";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
@@ -264,7 +266,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [networkFilter, setNetworkFilter] = useState(init.networkFilter);
   const [range, setRange] = useState(init.range);
   // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
-  const [dateValue, setDateValue] = useState<DateRangeValue>({ kind: "preset", key: presetRange(init.range) ?? "24h" });
+  // #120：custom 区间经 URL since/until 参数还原（读一次挂载初值快照，非法回退 24h）。
+  const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
+    const custom = customRangeFromDayKeys(params.get("since"), params.get("until"));
+    if (custom) return { kind: "custom", range: custom };
+    return { kind: "preset", key: presetRange(init.range) ?? "24h" };
+  });
   const [dateOpen, setDateOpen] = useState(false);
   const [page, setPage] = useState(init.page);
   const [pageSize, setPageSize] = useState(init.size);
@@ -326,8 +333,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
     if (pageSize !== (ui.range ? 250 : 25)) next.set("size", String(pageSize));
     if (sort !== "created_at") next.set("sort", sort);
     if (order !== "desc") next.set("order", order);
-    // #53：custom 区间不写 range（无预设 key）；preset 保持 <key>（#47 语义）。
-    if (ui.range && dateValue.kind === "preset" && range !== "24h") next.set("range", range);
+    // #53/#120：preset 写 range=<key>；custom 写 since/until（YYYY-MM-DD）——互斥不并存。
+    if (ui.range && dateValue.kind === "custom") {
+      const k = customRangeToDayKeys(dateValue.range);
+      next.set("since", k.since);
+      next.set("until", k.until);
+    } else if (ui.range && dateValue.kind === "preset" && range !== "24h") next.set("range", range);
     if (next.toString() !== params.toString()) setParams(next, { replace: true });
   }, [
     search,
