@@ -78,7 +78,35 @@ npx wrangler d1 migrations apply keitaro-benchmark-db --remote
 - 本地 dev 库：删 `.wrangler/state/` 下 D1 状态（或 `npx wrangler d1 delete <db> --local`）后
   重新 `d1 migrations apply --local`；本地对象数据按方案 A 语义本就允许重置。
 
-## 5. 已知限制（挂账见对应 Issue）
+## 5. 红路径全量演练（red-path-drill.mjs，CI-7 #80）
+
+```bash
+node ops/scripts/dev/red-path-drill.mjs   # exit 0 = 5/5 被拦；任一 OPEN → exit 1
+```
+
+矩阵与拦截判据（全部无副作用：临时目录 + EOG_MOCK_APPLIED 注入 + workflow 语义断言，不碰源码/不推 git/不调远端）：
+
+| 红路径 | 拦截层 | 判据 |
+|---|---|---|
+| 红1 故意类型错误 | typecheck（tsc --noEmit） | exit 1 + `error TS2322` 原文 |
+| 红2 改坏 vitest 断言 | vitest run | exit 1 + `AssertionError` 原文 |
+| 红3 直推 main | push-main-guard workflow 语义 + docs/cicd-guard-drill.md 实际演练（#82） | 触发 main + 告警 Issue + exit 1 均在 |
+| 红4 禁改迁移（DROP/RENAME） | expand-only-guard（EOG_MOCK_APPLIED 注入） | 禁改用例 exit 1 + 反向 expand-only 用例 exit 0（防恒 fail 假拦截） |
+| 红5 冒烟失败自动回滚 | deploy.yml rollback/issue step 语义 + hook `wrangler rollback` → ask | 真触发需 prod 演练部署，人工闸已实测 |
+
+**红5 真触发挂账**：自动 rollback 的端到端真值需一次 prod 演练部署（失败注入），按 §6 硬信号人工执行；脚本只断言语义 + hook 人工闸，不断言云上 rollback 真值。
+
+## 6. KPI 三件套基线（CI-7 #80，2026-11-06 落档）
+
+| KPI | 基线 | 计时口径 | 数据源 |
+|---|---|---|---|
+| KPI-1 管线时长（ci.yml verify） | 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头） | verify job 起点→check:bundle 完成 | run 日志（#76 评论落档） |
+| KPI-2 e2e 时长 | [未验证] 首次 preview-e2e run 后回填 | playwright 起点→报告回填完成 | preview-e2e run 日志 |
+| KPI-3 回滚耗时 | [未验证] 端到端真值待红5 真触发；语义已落档 | 冒烟开始 → rollback 完成（deploy.yml issue step 已打点） | deploy run 日志 |
+
+KPI-2/KPI-3 待首跑/真触发后回填本表（判据已预注册：KPI-2 < 10m 门禁不阻断；KPI-3 < 5m 判回滚链健康）。
+
+## 7. 已知限制（挂账见对应 Issue）
 
 - 本地 pre-commit 钩子（lint-staged + typecheck + vitest）单批 >~200 文件时命令行撞
   Windows 8191 字符上限（全仓首格场景，日常提交不触发）。

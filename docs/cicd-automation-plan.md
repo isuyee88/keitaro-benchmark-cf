@@ -137,6 +137,14 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 | KPI-2 e2e 套件时长 | ≤5min | Playwright 输出 | e2e job |
 | KPI-3 冒烟失败→回滚完成 | ≤5min | 演练时间戳日志 | deploy.yml |
 
+**KPI 三件套基线落档（CI-7 #80，2026-11-06，runbook cicd.md §6 同表）**：
+
+| KPI | 基线（2026-11-06） | 状态 |
+|---|---|---|
+| KPI-1 | 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头） | ✅已测，阈值 ≤10min 富余 |
+| KPI-2 | e2e 本地全量 197 passed/3 skipped；远端 preview-e2e 首跑后回填 | [未验证] 待 CI-4 云端首跑 |
+| KPI-3 | 端到端真值待红5 真触发（需 prod 演练部署）；deploy.yml issue step 已打点「冒烟开始→rollback 完成」 | [未验证] 语义已落档 |
+
 ## 8. 规则修订记录
 
 | 文件 | 修订 | 状态 |
@@ -178,3 +186,30 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 | CI-5 | #78 | deploy.yml 自动部署链 + 自动回滚 |
 | CI-6 | #79 | claude-code-action 自动修复 |
 | CI-7 | #80 | 红路径全量演练 + runbook 收口 |
+
+## 附录 B：CI-7 交付证据（2026-11-06）
+
+**红路径 5/5 被拦**（`node ops/scripts/dev/red-path-drill.mjs`，exit 0；证据全文 `tmp/red-path-drill-final.txt`）：
+
+```
+✅ BLOCKED 红1  tsc --noEmit exit 1（error TS2322: Type 'string' is not assignable to type 'number'.）
+✅ BLOCKED 红2  vitest exit 1（AssertionError: expected 1 to be 2 // Object.is equality）
+✅ BLOCKED 红3  workflow 语义 OK；docs/cicd-guard-drill.md（#82，2026-11-06）演练记录存在
+✅ BLOCKED 红4  禁改用例 exit 1（检出 DROP/RENAME）=true；expand-only 反向用例 exit 0 =true
+✅ BLOCKED 红5  rollback/issue step 语义 OK；hook 人工闸 wrangler rollback → ask = OK
+=========================================================
+5/5 全部被拦（exit 0）
+```
+
+**绿路径当日复现**：
+
+```
+node ops/run.mjs deploy staging → rc=0（typecheck 双 tsc → vitest → build → wrangler deploy）
+Current Version ID: 854aae5e-0a6a-42fe-a419-2b4ed262391e（CF deployments list 三方可查）
+node ops/scripts/dev/prod-verify.mjs → 7/8（health 判 environment=prod，现值 env=staging——
+  staging 演练部署把 ENVIRONMENT 拉回 staging，deploy.md §1 ⚠️ 已挂警告；其余 7 项全绿）
+```
+
+> health 7/8 判据偏差 = 演练语义（staging 标签拉回），非产品缺陷；CI 自动通道 deploy 后为 prod 标签，判据全绿路径见 deploy.yml verify step。
+
+**runbook 零漂移交叉核对**：deploy.md §10 CI 自动通道（预授权/互斥/直推补偿）与 deploy.yml 实现一致；§11 表增行；cicd.md §5 红路径演练 + §6 KPI 基线落档。
