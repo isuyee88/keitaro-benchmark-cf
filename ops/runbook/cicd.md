@@ -132,6 +132,10 @@ node ops/scripts/dev/preflight-push.mjs          # 按变更文件镜像 CI：mi
 node ops/scripts/dev/preflight-push.mjs --full   # 跳过文件选择跑全部（交付前自证）
 ```
 
+> 注：preview-e2e(local) 依赖外网（AE 绑定强制访问远端 Analytics SQL，wrangler.jsonc 已知项）——
+> 须在代理环境跑（HTTPS_PROXY/HTTP_PROXY；脚本已自动补 NO_PROXY=localhost,127.0.0.1 回环豁免，
+> 否则 wrangler 把 localhost 健康检查也走代理 → webServer 90s 超时，2026-11-07 三跑实证）。
+
 **合并前**（PR 面上）：
 
 1. `gh pr checks <N>` 全 pass（drift / drift-gate / verify / preview-e2e）。
