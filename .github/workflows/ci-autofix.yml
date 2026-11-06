@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6 # TODO(CI-7): SHA pin
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6（SHA pin，升级需人工改）
         with:
           ref: main
 
@@ -84,7 +84,7 @@ jobs:
           echo "::error::同指纹失败超限（第 ${{ steps.guard.outputs.count }} 次），自动修复停触发"
 
       # claude-code-action：开修复 PR（分支 claude/ 前缀；永不自动 merge）。
-      - uses: anthropics/claude-code-action@v1 # TODO(CI-7): SHA pin（v1=f9fffe565bf8…）
+      - uses: anthropics/claude-code-action@c0949c50a78c1ec8ce2647db36629b870e715d0c # anthropics/claude-code-action v1（SHA pin，升级需人工改）
         if: steps.over-limit.outcome == 'skipped'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

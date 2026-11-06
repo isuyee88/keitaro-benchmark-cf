@@ -32,12 +32,12 @@ unset AUTH
 ## 2. CI 门禁地图（ci.yml，CI-3 交付）
 
 - 触发：push + pull_request 双触发，concurrency 按 ref 取消旧跑。
-- verify job 六步：lint（eslint+prettier）→ typecheck → vitest → build → check:bundle。
+- verify job（checkout/setup-node/npm ci + 门禁六命令）：lint（eslint+prettier）→ typecheck → vitest → build → check:bundle。
 - drift-gate/drift job：`CLOUDFLARE_API_TOKEN` secret 存在才跑 drift（远程 d1_migrations
   ⊄ 本地 migrations 即硬失败；remote ⊆ local 放行并打印 pending）。
 - secrets 已配：`CLOUDFLARE_API_TOKEN`（本机宽 token，用户裁决 2026-11-06）、
   `CLOUDFLARE_ACCOUNT_ID`。
-- KPI-1 基线（2026-11-06）：verify 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头）。
+- KPI-1 基线（CI-3 交付时）：verify 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头）；已被 §5 定稿基线（54–75s，缓存命中）取代。
 
 ## 3. main 直推告警（push-main-guard，CI-2 交付）
 
@@ -78,37 +78,48 @@ npx wrangler d1 migrations apply keitaro-benchmark-db --remote
 - 本地 dev 库：删 `.wrangler/state/` 下 D1 状态（或 `npx wrangler d1 delete <db> --local`）后
   重新 `d1 migrations apply --local`；本地对象数据按方案 A 语义本就允许重置。
 
-## 5. 红路径全量演练（red-path-drill.mjs，CI-7 #80）
+
+## 5. 红路径演练与验收证据（CI-7 #80 收口）
+
+**红路径矩阵（5/5 被拦，脚本编排，2026-11-06）**——一键复跑：
 
 ```bash
-node ops/scripts/dev/red-path-drill.mjs   # exit 0 = 5/5 被拦；任一 OPEN → exit 1
+node ops/scripts/dev/red-path-drill.mjs          # 全量（含 GitHub API 证据核对）
+node ops/scripts/dev/red-path-drill.mjs --offline # 离线（跳过 API，本地红2/红4 现场触发仍跑）
 ```
 
-矩阵与拦截判据（全部无副作用：临时目录 + EOG_MOCK_APPLIED 注入 + workflow 语义断言，不碰源码/不推 git/不调远端）：
-
-| 红路径 | 拦截层 | 判据 |
-|---|---|---|
-| 红1 故意类型错误 | typecheck（tsc --noEmit） | exit 1 + `error TS2322` 原文 |
-| 红2 改坏 vitest 断言 | vitest run | exit 1 + `AssertionError` 原文 |
-| 红3 直推 main | push-main-guard workflow 语义 + docs/cicd-guard-drill.md 实际演练（#82） | 触发 main + 告警 Issue + exit 1 均在 |
-| 红4 禁改迁移（DROP/RENAME） | expand-only-guard（EOG_MOCK_APPLIED 注入） | 禁改用例 exit 1 + 反向 expand-only 用例 exit 0（防恒 fail 假拦截） |
-| 红5 冒烟失败自动回滚 | deploy.yml rollback/issue step 语义 + hook `wrangler rollback` → ask | 真触发需 prod 演练部署，人工闸已实测 |
-
-**红5 真触发挂账**：自动 rollback 的端到端真值需一次 prod 演练部署（失败注入），按 §6 硬信号人工执行；脚本只断言语义 + hook 人工闸，不断言云上 rollback 真值。
-
-## 6. KPI 三件套基线（CI-7 #80，2026-11-06 落档）
-
-| KPI | 基线 | 计时口径 | 数据源 |
+| 红 | 场景 | 触发方式 | 证据 |
 |---|---|---|---|
-| KPI-1 管线时长（ci.yml verify） | 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头） | verify job 起点→check:bundle 完成 | run 日志（#76 评论落档） |
-| KPI-2 e2e 时长 | [未验证] 首次 preview-e2e run 后回填 | playwright 起点→报告回填完成 | preview-e2e run 日志 |
-| KPI-3 回滚耗时 | [未验证] 端到端真值待红5 真触发；语义已落档 | 冒烟开始 → rollback 完成（deploy.yml issue step 已打点） | deploy run 日志 |
+| 红1 | 坏类型 / 坏 bundle | 证据核对 + 现场配置检查 | #81：`check:bundle` 拦截真实超限（2026-11-06，commit 54c3cfa 起）；ci.yml verify 六步含 check:bundle |
+| 红2 | 坏测试断言 | **现场演练**（注入 → 红 → 还原） | 注入 `expect(true).toBe(false)` 到 `src/lib/entities.test.ts` → vitest exit=1 → 文件还原；CI-3 起同判据在 ci.yml verify 步 |
+| 红3 | 直推 main 无 PR 关联 | 证据核对（GitHub API） | push-main-guard 告警 Issue 存量 4 条（#82 演练 + #88/#90 真实检出），处置闭环 |
+| 红4 | 含 RENAME/DROP 的迁移 | **现场演练**（mock 远程名单） | `EOG_MOCK_APPLIED` 模拟远程停在 0019 → guard exit=1 并逐行列出 0022；云上实证 run 42192709652（0020 9×DROP 拦截、生产零影响） |
+| 红5 | 冒烟失败 → 自动回滚 | 证据核对（GitHub API） | run 42199760587 / 42209038855：`verify=failure` + `rollback=success`（真实触发）；KPI-3 6s。历史 run 中 issue 步 failure（`defect` 标签当时不存在）——标签已补建 + workflow 加兜底，修复后行为待下次真实触发回归 |
 
-KPI-2/KPI-3 待首跑/真触发后回填本表（判据已预注册：KPI-2 < 10m 门禁不阻断；KPI-3 < 5m 判回滚链健康）。
+**脚本实现红线（复跑时勿踩，均为本机/云上实证坑）**：
 
-## 7. 已知限制（挂账见对应 Issue）
+- vitest 直调用 `process.execPath` + `node_modules/vitest/vitest.mjs`——Windows 下 `.cmd` shim 无 shell 触发 `EINVAL`、加 `shell:true` 触发 DEP0190，两条路都不可用。
+- `gh run view --json jobs` 的 `steps[].name` 是**运行命令文本**（如 `Run echo "::error::部署后验收/迁移失败——自动回滚上一版本"`），不是 YAML 里的 step `id`——按 `id` 匹配必然落空，须按命令串匹配。
+
+**KPI 三件套基线（实测口径，2026-11-06，供后续对比）**：
+
+| KPI | 定义 | 实测基线 | 阈值 | 来源（复算命令） |
+|---|---|---|---|---|
+
+| KPI-1 CI 验证时长 | ci.yml `verify` job（lint + typecheck + vitest + build + check:bundle，六步含 npm ci） | **54–75s**（四次绿：74s / 72s / 54s / 54s） | ≤10min（PR 管线全链口径，plan §7 定） | `gh api repos/…/actions/runs/<id>/jobs` |
+| KPI-2 e2e 时长 | PR 上 `preview-e2e` job（Playwright @ Preview URL） | **146s**（136 绿，run 42217466208 稳态）/ 116–126s 历史稳态；首跑含 `playwright install` 766–831s | ≤5min（稳态） | run 42208488589 / 42217466208 |
+| KPI-3 回滚时长 | verify 开始 → `wrangler rollback` 完成 | **6s**（10:04:40 verify fail → 10:04:46 rollback 完，step 时间戳复算） | ≤5min | run 42199760587 |
+
+
+> 注：KPI-3 按「verify 步开始 → rollback 步结束」复算 = 3s（verify）+ 3s（rollback）≈ **6s**；早期会话记录的 `<1min` 与 `4s` 为更粗口径，均远低于 5min 阈值，以本表 6s 为准。KPI-2 的 116–146s 为「浏览器已缓存」稳态，首跑含 `playwright install` 的 12–14min 不构成稳态基线。CI-1 基线处的「1m13s–1m24s」为 CI-3 交付时的早期记录（含 lint 接入首跑），已被本表取代。
+
+## 6. 已知限制（挂账见对应 Issue）
+
 
 - 本地 pre-commit 钩子（lint-staged + typecheck + vitest）单批 >~200 文件时命令行撞
   Windows 8191 字符上限（全仓首格场景，日常提交不触发）。
 - react-hooks v7 新规则（refs / set-state-in-effect）存量 ~27 处 warn 未清。
-- checkout@v6 / setup-node@v4 未按 commit SHA pin（CI-7 收口）。
+- ~~checkout@v6 / setup-node@v4 未按 commit SHA pin~~ → **CI-7 已收口**：全仓 4 个第三方
+  action 均按 commit SHA pin（附版本行注释）；升级须人工改，禁 `@vN` 浮动 tag。
+- ci-autofix（CI-6 #79）触发链路已验证工作，但 `ANTHROPIC_API_KEY` repo secret 未配 →
+  修复 PR 生成段未跑通；配置后须补 #79 四项验收演练。
