@@ -492,6 +492,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
         return "—";
       case "status":
         return row.status == null ? "—" : String(row.status);
+      case "check_status":
+        // #50 健康列：ok/fail/未探测三分支；文案即语义（不以色为唯一通道），tooltip 带错误摘要。
+        if (row.check_status === "ok") return "OK";
+        if (row.check_status === "fail") return "FAIL";
+        return "未探测";
       case "is_default":
         return Number(row.is_default) === 1 ? "Yes" : "No";
       case "campaign_id":
@@ -1226,6 +1231,18 @@ export default function ObjectList({ name }: { name: EntityName }) {
                           value={metricValue(c.metric, stats.get(String(row.id)))}
                           text={metricText(c.metric, stats.get(String(row.id)))}
                         />
+                      ) : c.key === "check_status" ? (
+                        // #50 健康 tooltip：title 承载错误摘要与探测时刻（fail 时排障入口）。
+                        <span
+                          title={
+                            row.error_note
+                              ? `${row.error_note}${row.last_checked_at ? `（${row.last_checked_at}）` : ""}`
+                              : (row.last_checked_at as string | undefined) || undefined
+                          }
+                          className={row.check_status === "fail" ? "tc-neg" : ""}
+                        >
+                          {cellText(c, row)}
+                        </span>
                       ) : (
                         cellText(c, row)
                       )}

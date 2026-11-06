@@ -24,6 +24,7 @@ import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { removeCampaignFlows, syncCampaignFlows } from "../lib/flow-config";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
+import { checkDomain } from "../lib/domain-check";
 
 const DEFAULT_LIMIT = 100;
 // #55：UI 页大小选项含 250（range 对象默认页大小），上限须与前端对齐，否则默认列表 400。
@@ -271,6 +272,26 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       };
       await c.env.LANDING_PAGE_CACHE.put(zipKey(id), JSON.stringify(envelope));
       return c.json({ ok: true, zip: { name: envelope.name, size: envelope.size, uploadedAt: envelope.uploadedAt } });
+    });
+  }
+
+  // #50 Domains 健康监控：手动探测端点（cron 批量探测之外的运营触发口）。
+  // 健康三列由探测写入、不进 domainSchema 白名单（PUT 全量替换不清空健康列）；
+  // 不存在/已归档 404；探测即刻落库，不碰 updated_at。
+  if (name === "domains") {
+    r.post("/:id/check", async (c) => {
+      const id = c.req.param("id");
+      const row = await c.env.DB.prepare("SELECT id, hostname FROM domains WHERE id = ? AND archived_at IS NULL")
+        .bind(id)
+        .first<{ id: string; hostname: string }>();
+      if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const r = await checkDomain(row.hostname);
+      await c.env.DB.prepare(
+        "UPDATE domains SET check_status = ?, last_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), error_note = ? WHERE id = ?",
+      )
+        .bind(r.check_status, r.error_note, id)
+        .run();
+      return c.json({ ok: true, ...r });
     });
   }
 

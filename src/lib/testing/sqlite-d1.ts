@@ -35,6 +35,7 @@ const MIGRATIONS = [
   // 存量测试不需要改动）；0022 含 RENAME 仅可人工 apply（runbook cicd.md §5），
   // 但单测/新库建链必须包含——否则活表停留在 TEXT 主键 expand 态，对象创建走 NULL-id 路径。
   "0022_int_ids_swap.sql",
+  "0023_domain_health.sql",
 ];
 
 interface SqliteStatement {

@@ -191,6 +191,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "hostname", label: "Domain", kind: "name" },
       { key: "group", label: "Group" },
       { key: "status", label: "Status" },
+      { key: "check_status", label: "Health", kind: "text" },
       { key: "features", label: "Features" },
       { key: "index", label: "Index page" },
     ],
