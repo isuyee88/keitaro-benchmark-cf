@@ -54,7 +54,9 @@ describe("对象列表索引", () => {
     it(`${name} 列表命中 created_at 索引，无 TEMP B-TREE`, () => {
       const q = listEntity(ENTITIES[name], 100, 0);
       const detail = plan(q.sql, ...q.params).join("\n");
-      expect(detail).toContain(`idx_${name}_created`);
+      // #60/#78：0022 收缩换名后活表索引带 _int 后缀（0020 影子期避让旧表索引名）——
+      // 精确断言后缀，防子串误绿（idx_x_created 会误匹配 idx_x_created_int）。
+      expect(detail).toMatch(new RegExp(`idx_${name}_created(_int)?\\b`));
       expect(detail).not.toContain("TEMP B-TREE");
       expect(detail).not.toMatch(new RegExp(`^SCAN ${name}$`, "m"));
     });
@@ -62,9 +64,9 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.19.0（0021 campaign code settings）", () => {
+  it("迁移链最终 schema_version == 1.20.0（0022 int-ids 收缩段收尾）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.19.0");
+    expect(row.value).toBe("1.20.0");
     expect(
       db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='exported_reports'").get(),
     ).toBeTruthy();

@@ -9,7 +9,7 @@
     {
       "binding": "PREVIEW_DB",
       "database_name": "keitaro-benchmark-preview-db",
-      "database_id": "927e8926-7c41-4ac4-95c3-41c2e2d719bc",
+      "database_id": "c3ce21fc-e04f-4e53-aac8-dd9246593b8b",
       "migrations_dir": "migrations",
     },
   ],
