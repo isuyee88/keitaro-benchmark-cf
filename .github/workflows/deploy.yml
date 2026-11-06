@@ -1,0 +1,80 @@
+# .github/workflows/deploy.yml —— CI-5（#78）：merge/push main 自动部署生产链。
+# 用户拍板（2026-11-06，issue #78 背景）：CI 全绿 = 一次性预授权；手动通道
+# `ops/run.mjs deploy prod`（ask 门）保留不变，两通道并存。
+# 链路：CI verify 绿 → expand-only 迁移守卫 → 迁移 apply → build+bundle → deploy prod
+#       → prod-verify（只读 8 项）→ 失败自动回滚 + 自动开 Issue（§14）。
+# 预授权边界（一次性预授权 ≠ 无限授权）：
+#   - 迁移必须 expand-only（守卫 job 硬判，命中禁改语句 deploy 中止转人工）
+#   - 失败必须回滚（KPI-3 ≤5min 实测口径）
+# 部署互斥：concurrency prod-deploy（CI 部署期间手动 deploy 应避开——runbook 记录）。
+# A3：runner 海外直连 CF/生产域，无需本机代理（代理仅本地约束）。
+name: deploy
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v6 # TODO(CI-7 收口): SHA pin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # 迁移前置守卫：查远程 d1_migrations 名单 + 待 apply 文件 grep 禁改语句
+      # （命中 = fail，deploy 中止未部署，转人工——宁可误杀）。远程查询失败也转人工（exit 2）。
+      # 注意 GH runner 无 .cmd shim：expand-only-guard 内按 process.platform 分流（CI-4 实证）。
+      - id: guard
+        run: node ops/scripts/dev/expand-only-guard.mjs
+      # 守卫放行才 apply（当前 pending 全 expand-only 才到这一步；无 pending 幂等跳过——
+      # guard exit 0 时无 pending 输出，用 steps.guard.conclusion 判定 guard 是否实际执行迁移段）。
+      - id: migrate
+        run: node ops/run.mjs d1 migrate staging
+      - run: npm run build
+      - run: npm run check:bundle
+      # 部署生产（runbook 入口；GHA 是预授权通道，run.mjs prod ask 门不适用 GHA——
+      # 直接 wrangler deploy + ENVIRONMENT:prod var，与 run.mjs deployProd 步骤等价）。
+      # 不用 wrangler-action：官方 action 未按 SHA pin 前不入链（CI-7 收口统一处理）。
+      - id: deploy
+        run: node_modules/.bin/wrangler deploy --var ENVIRONMENT:prod
+      # 生产只读验收：health/SPA/静态/401/login/me/conversions/click-302。
+      # 预发 secrets 为 dummy 值（.dev.vars 不在仓库）——鉴权段在 runner 上 SKIP，
+      # 8 项中可跑项必须全绿；KPI-3 计时从冒烟开始。
+      - id: verify
+        run: node ops/scripts/dev/prod-verify.mjs https://p.isuyee.com
+      - id: rollback
+        if: failure() && steps.deploy.outcome == 'success' && (steps.verify.outcome == 'failure' || steps.migrate.outcome == 'failure')
+        run: |
+          echo "::error::部署后验收/迁移失败——自动回滚上一版本"
+          node_modules/.bin/wrangler rollback --yes
+      - id: issue
+        if: failure() && steps.rollback.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse --short HEAD)
+          title="[ci-deploy] 部署失败已回滚：$sha"
+          dup=$(gh issue list --repo "$REPO" --label ops --state open --json number,title \
+            | jq -r --arg t "$title" '.[] | select(.title | startswith($t)) | .number' | head -1)
+          body="run：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"$'\n\n'"触发：CI-5 自动部署链失败（验收或迁移），已 wrangler rollback 上一版本。"$'\n'"处置：核对该 run 日志定位失败段（migrate/build/deploy/verify），修复后走 PR 重合。"$'\n'"KPI-3 计时口径：冒烟开始 → rollback 完成（见 run 日志时间戳）。"
+          if [ -z "$dup" ]; then
+            gh issue create --repo "$REPO" --label ops --label defect --title "$title" --body "$body"
+          else
+            gh issue comment "$dup" --repo "$REPO" --body "再次检出同 commit：$sha（run ${{ github.run_id }}）"
+          fi
