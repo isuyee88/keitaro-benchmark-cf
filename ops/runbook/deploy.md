@@ -123,10 +123,10 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 | 环节 | 约束 |
 |---|---|
 | 迁移 | 必须 expand-only。`expand-only-guard.mjs` 查远程 `d1_migrations` 名单算 pending 后 grep 禁改语句（`DROP TABLE` / `DROP COLUMN` / `RENAME` / `ALTER TABLE … DROP`），命中即 fail 中止，**未部署**转人工 |
-| 迁移失败 | `steps.migrate.outcome == 'failure'` 也触发回滚（部署可能已发生） |
+| 迁移失败 | deploy 未执行（无新版本上线、旧版本原样在跑，**无需回滚**——切版本反而危险）；失败留痕 Issue 开出转人工（run 42209038855 实证：迁移失败路径原版无 Issue 无声红，CI-7 评审修正） |
 | 验收 | `prod-verify.mjs`（BASE = `https://p.isuyee.com`）只读 8 项；runner 海外直连，须置 `PROXY_URL: ""` 显式禁代理 |
-| 失败 | 必须回滚：`wrangler rollback --yes`，KPI-3 口径 = 冒烟失败 → rollback 完成 ≤5min（实测 <1min） |
-| 失败留痕 | 回滚后自动开 `[ci-deploy]` Issue（标签 ops + defect），同 commit 重复失败按标题查重追加评论 |
+| 失败 | 部署后验收失败必须回滚：`wrangler rollback --yes`；部署前失败（guard/migrate/build）不回滚（新版本未上线），开 Issue 转人工。KPI-3 口径 = verify 开始 → rollback 完成（实测 **6s**，run 42199760587；runbook cicd.md §5 为准） |
+| 失败留痕 | 任何失败（guard/migrate/deploy/verify）都开 `[ci-deploy]` Issue（标签 ops + defect；标签兜底防 `--label` 撞不存在标签致整步 exit 1——run 42209038855 历史根因），同 commit 重复失败按标题查重追加评论 |
 | 互斥 | `concurrency: prod-deploy`（`cancel-in-progress: false`）——同一时刻仅一个生产部署；CI 在跑时手动 `run.mjs deploy prod` 排队等待，勿强插 |
 | action 版本 | 全部第三方 action 按 commit SHA pin（附版本行注释供升级）；升级须人工改，禁 `@vN` 浮动 tag |
 | secrets | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`（repo secrets）；`ANTHROPIC_API_KEY` 供 ci-autofix（CI-6 #79） |

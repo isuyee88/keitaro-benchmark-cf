@@ -104,7 +104,7 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 | CI-1 #74 ✅已交付 | ESLint+Prettier+lint-staged；0021 归属处置 | lint 全绿；pre-commit <10s；违例被拦 | — |
 | CI-2 #75 ✅已交付 | workflow 推送通道；直推检测告警 | 首个 workflow 远端绿；直推演练告警开出 | CI-3 骨架（可并行） |
 | CI-3 #76 ✅已交付 | ci.yml 全链 + 漂移对账脚本 + secrets | 红路径1/2 被拦；漂移双态实测；KPI-1 基线 | CI-2 通道 |
-| CI-4 #77 ✅已交付 | Previews 预发资源 + 配置 + e2e@Preview URL | Preview URL 产出；e2e 全绿（134/79s 稳态 116s）；物理隔离验证（PR #86 七跑收敛） | CI-3 |
+| CI-4 #77 ✅已交付 | Previews 预发资源 + 配置 + e2e@Preview URL | Preview URL 产出；e2e 全绿（CI-4 交付时 134 绿 / 用例 79s；用例增至 136 后稳态 116–146s）；物理隔离验证（PR #86 七跑收敛） | CI-3 |
 | CI-5 #78 ✅已交付 | deploy.yml 全链 + 互斥 + 自动 Issue | 绿路径 4 跑收敛（run 42212537775 八步全绿）；红路径4 云上实证；回滚演练 2 次真实触发；KPI-3 6s（PR #87→#89→#94→#95） | CI-3（CI-4 强烈建议先行） |
 | CI-6 #79 🟡部分交付 | claude-code-action + 护栏 | 触发链路已验证（deploy 失败→autofix 收事件）；护栏脚本上线；**四项验收演练阻塞**：repo secret `ANTHROPIC_API_KEY` 用户侧未配（PR #92，run 42209135201 实证 env validation fail） | CI-3 |
 | CI-7 #80 ✅已交付 | red-path-drill.mjs + runbook 更新 + SHA pin 收口 | 红路径 **5/5 被拦**（脚本 exit 0）；KPI 三件套实测落档；4 个第三方 action 全 SHA pin；deploy issue-step 缺陷修复 | CI-1…CI-6 |
@@ -123,7 +123,7 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 | 红2 | 故意改坏 vitest 断言 | ci.yml 红（✅CI-7 现场演练：注入 → vitest exit=1 → 还原，脚本内置断言的禁改测试更严） |
 | 红3 | 直推 main（演练） | 告警 Issue 自动开出（✅2026-11-06 演练 #82 + 修复验证同日；后续 #88/#90 真实直推均被检出） |
 | 红4 | 含 DROP/RENAME 的迁移文件 | deploy job fail，未部署（✅云上实证 run 42192709652 0020 9×DROP 拦截、生产零影响；CI-7 本地 mock 演练命中 0022） |
-| 红5 | 冒烟失败（演练环境） | 自动 rollback + Issue（✅run 42199760587 / 42209038855 真实触发 verify=failure + rollback=success，KPI-3 6s） |
+| 红5 | 冒烟失败（演练环境） | 自动 rollback + Issue（✅run 42199760587 / 42209038855 真实触发 verify=failure + rollback=success，KPI-3 6s；issue 步在历史 run 因 `defect` 标签缺失 failure——已修复+兜底，待下次真实触发回归） |
 
 **绿路径**：PR（ci+preview+e2e 全绿）→ merge → 迁移 → deploy → verify 8/8，一次过。
 
@@ -133,15 +133,15 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 
 | KPI | 阈值（初定） | 实测基线（CI-7 定稿，2026-11-06） | 测量方法 | 对应脚本 |
 |---|---|---|---|---|
-| KPI-1 PR 管线时长 | ≤10min | ci.yml `verify` **54–74s**（三次 main 绿）；全 workflow <2min | `gh run list --json createdAt,updatedAt` / `gh api …/jobs` | ci.yml |
-| KPI-2 e2e 套件时长 | ≤5min | **116s 稳态**（浏览器已装）；首跑含 `playwright install` 766–831s | Playwright 输出 | e2e job |
-| KPI-3 冒烟失败→回滚完成 | ≤5min | **6s**（10:04:40 verify fail → 10:04:44 rollback 完） | 演练时间戳日志 | deploy.yml |
+| KPI-1 PR 管线时长 | ≤10min | ci.yml `verify` **54–75s**（四次绿）；全 workflow <2min | `gh run list --json createdAt,updatedAt` / `gh api …/jobs` | ci.yml |
+| KPI-2 e2e 套件时长 | ≤5min | **146s 稳态**（136 绿，run 42217466208）；首跑含 `playwright install` 766–831s | Playwright 输出 | e2e job |
+| KPI-3 冒烟失败→回滚完成 | ≤5min | **6s**（10:04:40 verify fail → 10:04:46 rollback 完，step 时间戳复算） | 演练时间戳日志 | deploy.yml |
 
 **CI-7 收口补充（#80）**：
 
-- 红路径矩阵 5/5 已由 `ops/scripts/dev/red-path-drill.mjs` 编排并内建断言，`npm run` 无关，直接 `node` 复跑（exit 0 = 全拦；任一未拦 exit 1）。脚本内含两条本机/云上实证的实现红线（vitest 直调绕 `.cmd` shim；`gh run view --jobs` 的 step `name` 是运行命令文本非 YAML `id`），详见 `ops/runbook/cicd.md` §5。
+- 红路径矩阵 5/5 已由 `ops/scripts/dev/red-path-drill.mjs` 编排并内建断言，直接 `node` 复跑（exit 0 = 全拦；任一未拦 exit 1）。脚本内含实证实现红线（vitest 直调绕 `.cmd` shim；`gh run view --jobs` 的 step `name` 是运行命令文本非 YAML `id`），详见 `ops/runbook/cicd.md` §5。局限如实标注：红3/红5 为历史证据核对（检测不了机制本身被删的回归），offline 模式下按"未核对"记 ❌ 而非默认通过。
 - 第三方 action 全部按 commit SHA pin（checkout v6 / setup-node v4 / upload-artifact v4 / claude-code-action v1），附版本行注释；workflow 文件变更走 cicd.md §1 一次性凭据通道。
-- 顺带修复 deploy.yml 的 `issue` 步缺陷（#78 挂账）：原条件 `failure() && steps.rollback.outcome != 'skipped'` 在 job 失败语境下判定为 false，回滚成功后仍跳过开 Issue（run 42209038855 实证）；改为显式 status 语义。
+- deploy.yml 失败留痕链修复（评审 CI-7-a 纠正早期误诊）：历史 run 42209038855 中 issue 步 failure 的根因是仓库不存在 `defect` 标签（`gh issue create --label defect` 整体 exit 1），非步骤被跳过；已补建标签 + workflow 内标签兜底。同时修正回滚语义：迁移失败时 deploy 未执行，无新版本可回滚（不回滚，旧版原样在跑），原"迁移失败也回滚"的写法是文档性错误；该路径改为失败留痕 Issue 转人工。
 
 **KPI 三件套基线落档（CI-7 #80，2026-11-06，runbook cicd.md §6 同表）**：
 

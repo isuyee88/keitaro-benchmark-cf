@@ -32,12 +32,12 @@ unset AUTH
 ## 2. CI 门禁地图（ci.yml，CI-3 交付）
 
 - 触发：push + pull_request 双触发，concurrency 按 ref 取消旧跑。
-- verify job 六步：lint（eslint+prettier）→ typecheck → vitest → build → check:bundle。
+- verify job（checkout/setup-node/npm ci + 门禁六命令）：lint（eslint+prettier）→ typecheck → vitest → build → check:bundle。
 - drift-gate/drift job：`CLOUDFLARE_API_TOKEN` secret 存在才跑 drift（远程 d1_migrations
   ⊄ 本地 migrations 即硬失败；remote ⊆ local 放行并打印 pending）。
 - secrets 已配：`CLOUDFLARE_API_TOKEN`（本机宽 token，用户裁决 2026-11-06）、
   `CLOUDFLARE_ACCOUNT_ID`。
-- KPI-1 基线（2026-11-06）：verify 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头）。
+- KPI-1 基线（CI-3 交付时）：verify 1m13s–1m24s（npm ci 冷缓存 ~40s 占大头）；已被 §5 定稿基线（54–75s，缓存命中）取代。
 
 ## 3. main 直推告警（push-main-guard，CI-2 交付）
 
@@ -105,11 +105,13 @@ node ops/scripts/dev/red-path-drill.mjs --offline # 离线（跳过 API，本地
 
 | KPI | 定义 | 实测基线 | 阈值 | 来源（复算命令） |
 |---|---|---|---|---|
-| KPI-1 CI 验证时长 | ci.yml `verify` job（typecheck + vitest + build + check:bundle） | **54–74s**（三次 main 绿：74s / 72s / 54s） | ≤10min | `gh api repos/…/actions/runs/<id>/jobs` |
-| KPI-2 e2e 时长 | PR 上 `preview-e2e` job（Playwright @ Preview URL） | **146s**（136 绿，run 42217466208 稳态）/ 116–126s 历史稳态；首跑含 `playwright install` 766–831s | ≤5min（稳态） | run 42208488589 / 42217466208 |
-| KPI-3 回滚时长 | 冒烟失败 → `wrangler rollback` 完成 | **6s**（10:04:40 verify fail → 10:04:46 rollback 完，step 时间戳复算） | ≤5min | run 42199760587 |
 
-> 注：KPI-3 口径按「verify 步开始 → rollback 步结束」复算 = 3s + 3s ≈ **6s**（含 step 调度开销）；早前会话记录的 `<1min` 为更粗的观察口径，两者都远低于 5min 阈值。KPI-2 的 116s 为「浏览器已缓存」稳态，首跑含 `playwright install` 的 12–14min 不构成稳态基线。
+| KPI-1 CI 验证时长 | ci.yml `verify` job（lint + typecheck + vitest + build + check:bundle，六步含 npm ci） | **54–75s**（四次绿：74s / 72s / 54s / 54s） | ≤10min（PR 管线全链口径，plan §7 定） | `gh api repos/…/actions/runs/<id>/jobs` |
+| KPI-2 e2e 时长 | PR 上 `preview-e2e` job（Playwright @ Preview URL） | **146s**（136 绿，run 42217466208 稳态）/ 116–126s 历史稳态；首跑含 `playwright install` 766–831s | ≤5min（稳态） | run 42208488589 / 42217466208 |
+| KPI-3 回滚时长 | verify 开始 → `wrangler rollback` 完成 | **6s**（10:04:40 verify fail → 10:04:46 rollback 完，step 时间戳复算） | ≤5min | run 42199760587 |
+
+
+> 注：KPI-3 按「verify 步开始 → rollback 步结束」复算 = 3s（verify）+ 3s（rollback）≈ **6s**；早期会话记录的 `<1min` 与 `4s` 为更粗口径，均远低于 5min 阈值，以本表 6s 为准。KPI-2 的 116–146s 为「浏览器已缓存」稳态，首跑含 `playwright install` 的 12–14min 不构成稳态基线。CI-1 基线处的「1m13s–1m24s」为 CI-3 交付时的早期记录（含 lint 接入首跑），已被本表取代。
 
 ## 6. 已知限制（挂账见对应 Issue）
 

@@ -53,7 +53,7 @@ jobs:
         run: node_modules/.bin/wrangler deploy --var ENVIRONMENT:prod
       # 生产只读验收：health/SPA/静态/401/login/me/conversions/click-302。
       # 预发 secrets 为 dummy 值（.dev.vars 不在仓库）——鉴权段在 runner 上 SKIP，
-      # 8 项中可跑项必须全绿；KPI-3 计时从冒烟开始。
+      # 8 项中可跑项必须全绿；KPI-3 计时从 verify 开始。
       - id: verify
         env:
           # prod-verify 默认走本机代理 127.0.0.1:7897（本地网络约定）；GHA runner 海外直连
@@ -62,28 +62,42 @@ jobs:
           # 本机经代理与 workers.dev 均 200——地域/IP 层拦截，非产品缺陷）。
           PROXY_URL: ""
         run: node ops/scripts/dev/prod-verify.mjs https://keitaro-benchmark-cf.suyee88.workers.dev
+      # 回滚只在"已部署且部署后失败"时触发：deploy 成功后 verify 失败。
+      # 迁移失败时 deploy 未执行（success() 语义自动跳过后续步）——没有新版本上线，
+      # 无可回滚对象，历史生产版本原样在跑，无需回滚（评审 CI-7 纠正：migrate 失败
+      # 列入回滚条件是文档性错误，会误导以为迁移失败也会切版本）。
       - id: rollback
-        if: failure() && steps.deploy.outcome == 'success' && (steps.verify.outcome == 'failure' || steps.migrate.outcome == 'failure')
+        if: failure() && steps.deploy.outcome == 'success' && steps.verify.outcome == 'failure'
         run: |
-          echo "::error::部署后验收/迁移失败——自动回滚上一版本"
+          echo "::error::部署后验收失败——自动回滚上一版本"
           node_modules/.bin/wrangler rollback --yes
-      # 回滚成功后开 Issue（§14）。注意 steps.*.outcome 在 job 失败后仍求值（run 42209038855 实证：
-      # rollback step conclusion=success）；条件用 "rollback 非失败" 覆盖"已执行成功"。
-      # 历史缺陷（#78 挂账，CI-7 复核）：在 job 失败语境下 `steps.rollback.outcome` 取不到成功值 →
-      # 判定 false → issue 步被跳过，run 42209038855 中该步 conclusion=failure（名 "Run set -euo pipefail"）
-      # 即此因。改为按"skip 才算不需要"的显式 status 判定，避免 outcome/status 语义混用。
+      # 失败留痕（§14）：任何 guard/migrate/deploy/verify 失败都开 Issue（迁移失败虽不回滚
+      # 但也须留痕转人工——评审 CI-7 指出原链此路无 Issue，run 只红无声）。覆盖两类：
+      # 回滚已执行（非 skipped，含回滚自身失败）+ 部署前失败（rollback 尚未到，skipped）。
       - id: issue
-        if: ${{ !cancelled() && failure() && steps.rollback.outcome != 'skipped' }}
+        if: ${{ !cancelled() && failure() && (steps.rollback.outcome != 'skipped' || steps.deploy.outcome != 'success') }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse --short HEAD)
-          title="[ci-deploy] 部署失败已回滚：$sha"
+          # 按失败段区分标题/正文（评审 CI-7 第 2 轮：部署前失败时 rollback skipped，
+          # 固定"已回滚"文案会误导运维以为生产版本已切回）。
+          if [ "${{ steps.rollback.outcome }}" = "success" ]; then
+            title="[ci-deploy] 部署失败已回滚：$sha"
+            state="部署后验收失败，已 wrangler rollback 上一版本（KPI-3 口径：verify 开始 → rollback 完成）。"
+          else
+            title="[ci-deploy] 部署链失败（未部署/未回滚）：$sha"
+            state="失败发生在部署前（guard/migrate/build/deploy），新版本未上线、生产仍跑上一版本——无需回滚，须人工核对 run 日志定位失败段（迁移失败走 cicd.md §4 人工通道）。"
+          fi
           dup=$(gh issue list --repo "$REPO" --label ops --state open --json number,title \
-            | jq -r --arg t "$title" '.[] | select(.title | startswith($t)) | .number' | head -1)
-          body="run：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"$'\n\n'"触发：CI-5 自动部署链失败（验收或迁移），已 wrangler rollback 上一版本。"$'\n'"处置：核对该 run 日志定位失败段（migrate/build/deploy/verify），修复后走 PR 重合。"$'\n'"KPI-3 计时口径：冒烟开始 → rollback 完成（见 run 日志时间戳）。"
+            | jq -r --arg t "$title" '[.[] | select((.title // "") | startswith($t)) | .number] | first // ""')
+          body="run：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"$'\n\n'"触发：CI-5 自动部署链失败。$state"$'\n'"处置：核对该 run 日志定位失败段，修复后走 PR 重合。"
+          # 标签兜底：gh issue create --label 遇不存在标签会整体 exit 1（历史缺陷根因）；
+          # --limit 100 防 30 默认分页漏判（评审 CI-7 第 2 轮）。
+          gh label list --repo "$REPO" --limit 100 --json name -q '.[].name' | grep -qx defect || \
+            gh label create defect --repo "$REPO" --color D93F0B --description "缺陷（§14 看板：defect/risk/debt）"
           if [ -z "$dup" ]; then
             gh issue create --repo "$REPO" --label ops --label defect --title "$title" --body "$body"
           else

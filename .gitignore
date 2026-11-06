@@ -2,6 +2,9 @@
 .ccgui/
 .gstack/
 tmp/
+.iptmp/
+.iptmp2/
+.iptmp3/
 shots/
 *.log
 *.jsonl
