@@ -60,16 +60,27 @@ function check(name, ok, detail) {
 }
 
 async function main() {
-  // A. 健康
-  const h = await req("/api/health");
-  const hb = await h.json().catch(() => null);
-  // schema 版本会随迁移递增（0000→0014 对应 1.0.0→1.12.0），不要断言精确值，只要求非空字符串。
-  const dbVer = typeof hb?.db === "string" && hb.db.length > 0;
-  check(
-    "health",
-    h.status === 200 && hb?.status === "ok" && hb?.environment === "prod" && dbVer,
-    `${h.status} env=${hb?.environment} db=${hb?.db}`,
-  );
+  // A. 健康——部署后边缘传播有界重试（#110 rerun#1 误杀实证：部署完成 2.2s 内 health 命中
+  // 旧边缘快照 env=local-dev → 误判回滚）。30s 窗口等边缘收敛；真竞态（僵尸裸部署抢占 prod
+  // 槽位，env=local-dev/unknown 常驻）不受影响，依旧如实 FAIL 回滚。
+  const HEALTH_TRIES = 6;
+  const HEALTH_GAP_MS = 6000;
+  let h,
+    hb,
+    healthOk = false;
+  for (let i = 0; i < HEALTH_TRIES; i++) {
+    h = await req("/api/health");
+    hb = await h.json().catch(() => null);
+    // schema 版本会随迁移递增（0000→0014 对应 1.0.0→1.12.0），不要断言精确值，只要求非空字符串。
+    const dbVer = typeof hb?.db === "string" && hb.db.length > 0;
+    healthOk = h.status === 200 && hb?.status === "ok" && hb?.environment === "prod" && dbVer;
+    if (healthOk || i === HEALTH_TRIES - 1) break;
+    console.log(
+      `[prod-verify] ⏳ health env=${hb?.environment}（边缘可能未收敛），${HEALTH_GAP_MS / 1000}s 后重试 ${i + 1}/${HEALTH_TRIES - 1}`,
+    );
+    await new Promise((r) => setTimeout(r, HEALTH_GAP_MS));
+  }
+  check("health", healthOk, `${h.status} env=${hb?.environment} db=${hb?.db}`);
 
   // B. SPA 深链（非静态、非 /c|/api → 返回 index.html）
   const spa = await req("/reports/conversions");
