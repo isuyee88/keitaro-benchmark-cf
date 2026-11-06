@@ -240,9 +240,9 @@ export const flowSchema = z.object({
   name,
   offer_id: idRef,
   landing_id: idRef,
-  // #73：is_default 三态——0 Regular / 1 Default / 2 Forced（强制 rotation）前端先存配置。
-  // bool01 被多 schema 共用禁全局改，flows 专属扩 literal(2)；点击侧 toFlowConfig
-  // 仍按 ===1 消费 isDefault，Forced 的点击决策语义挂账（flow-config.ts）。
+  // #73：is_default 三态——0 Regular / 1 Default / 2 Forced（强制 rotation）。
+  // bool01 被多 schema 共用禁全局改，flows 专属扩 literal(2)；#101 起 DB CHECK
+  // (0,1,2)（0024）+ 点击侧三层决策接线（click.ts），三态全链路生效。
   is_default: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
   state: z.enum(["active", "inactive"]).default("active"), // F3：inactive 不参与点击决策
   filters: flowFilters, // F3 二期：过滤条件（JSON 文本）

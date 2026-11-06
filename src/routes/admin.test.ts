@@ -205,7 +205,8 @@ describe("offers CRUD 闭环", () => {
       flowId: flow.id,
       campaignId: "camp-x",
       offerId: "o1",
-      isDefault: false,
+      // #101：快照 isDefault 三态数字（0 Regular / 1 Default / 2 Forced）。
+      isDefault: 0,
       state: "active",
       weight: 30,
       filters: '{"country":["US"]}',
