@@ -1,0 +1,47 @@
+# .github/workflows/push-main-guard.yml —— CI-2（#75）：main 直推检测告警（补偿式）。
+# GitHub Free 私仓分支保护/rulesets 实测 403（plan §3 #13），无法服务器端禁直推：
+# 本 workflow 是补偿层——直推 main（commit 无关联 PR）时自动开告警 Issue（label ops）。
+# 正常 PR merge 的 merge-commit 关联 PR ≠ 空集，不误报（plan §8 红3/绿3 判据）。
+name: push-main-guard
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: push-main-guard
+  cancel-in-progress: false
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Detect direct push (no associated PR)
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          count=$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq 'length')
+          echo "associated_prs=${count}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Open alert issue on direct push
+        if: steps.detect.outputs.associated_prs == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ steps.detect.outputs.sha }}
+        run: |
+          subject=$(gh api "repos/${REPO}/commits/${SHA}/commits" --jq '.commit.message' | head -1)
+          gh issue create --repo "${REPO}" \
+            --label "ops" \
+            --title "main 直推告警：${subject}" \
+            --body "commit ${SHA} 被直接推送到 main，无关联 PR（\`/commits/${SHA}/pulls\` = 空集）。
+          违反 main-只走-PR 纪律（plan §10 A5）。push-main-guard 自动开出（#75 补偿式，非误报判据见 workflow 头注释）。
+          正常 PR merge 不触发本告警；红路径演练证据见 #75 关闭评论。"
