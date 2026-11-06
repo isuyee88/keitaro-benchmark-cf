@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 
@@ -74,12 +74,12 @@ export default function Dashboard() {
   const qc = useQueryClient();
   // #47：range 入 URL（读一次挂载初值，变更 replace 写回），刷新/分享可恢复。
   const [params, setParams] = useSearchParams();
-  const initialRange = useRef<string | null>(null);
-  if (initialRange.current === null) {
+  // #84：挂载初值快照不用 useRef 挂载读（refs 规则禁止渲染期访问 ref）——
+  // Dashboard 是 index 路由单例，useState 惰性初始化只在首渲染执行一次，行为等价旧 ref。
+  const [range, setRange] = useState<string>(() => {
     const r = params.get("range") ?? "24h";
-    initialRange.current = RANGES.some((x) => x.key === r) ? r : "24h";
-  }
-  const [range, setRange] = useState(initialRange.current);
+    return RANGES.some((x) => x.key === r) ? r : "24h";
+  });
   const [campaignId, setCampaignId] = useState("");
   const [hiddenKpis, setHiddenKpis] = useState<string[]>([]);
   const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
@@ -87,12 +87,11 @@ export default function Dashboard() {
 
   // #51 对比区间：off=关；prev=前一时段（主区间同长）；custom=自定义倍数（对主区间）。
   // URL 参数 compare=off|prev|custom，刷新/分享可恢复（与 #47 range 入 URL 同模式）。
-  const initialCompare = useRef<string | null>(null);
-  if (initialCompare.current === null) {
+  // #84：挂载初值快照同 range（useState 惰性初始化，替代 useRef 挂载读）。
+  const [compare, setCompare] = useState<string>(() => {
     const c = params.get("compare") ?? "off";
-    initialCompare.current = ["off", "prev", "custom"].includes(c) ? c : "off";
-  }
-  const [compare, setCompare] = useState(initialCompare.current);
+    return ["off", "prev", "custom"].includes(c) ? c : "off";
+  });
   const [compareFactor, setCompareFactor] = useState(1);
   useEffect(() => {
     const next = new URLSearchParams();

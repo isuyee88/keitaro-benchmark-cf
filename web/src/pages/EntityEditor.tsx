@@ -180,9 +180,12 @@ function S2sPostbacksEditor({
 }) {
   const [rows, setRows] = useState<S2sEntry[]>(() => parseS2sRows(value));
   const [expanded, setExpanded] = useState<number[]>([]);
-  useEffect(() => {
+  // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  const [prevValue, setPrevValue] = useState(value);
+  if (prevValue !== value) {
+    setPrevValue(value);
     setRows(parseS2sRows(value));
-  }, [value]);
+  }
   const commit = (next: S2sEntry[]) => {
     setRows(next);
     onChange(s2sRowsToJson(next));
@@ -480,11 +483,14 @@ function flowFiltersToJson(rows: FlowFilterRow[], mode: "AND" | "OR"): string {
 function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next: string) => void }) {
   const [rows, setRows] = useState<FlowFilterRow[]>(() => parseFlowFilters(value).rows);
   const [mode, setMode] = useState<"AND" | "OR">(() => parseFlowFilters(value).mode);
-  useEffect(() => {
+  // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  const [prevValue, setPrevValue] = useState(value);
+  if (prevValue !== value) {
+    setPrevValue(value);
     const parsed = parseFlowFilters(value);
     setRows(parsed.rows);
     setMode(parsed.mode);
-  }, [value]);
+  }
   const commit = (nextRows: FlowFilterRow[], nextMode: "AND" | "OR" = mode) => {
     setRows(nextRows);
     setMode(nextMode);
@@ -603,9 +609,12 @@ function RowsEditor({
 }) {
   // 本地保留空行，避免“点 Add 后尚未命名就被序列化过滤掉”。
   const [rows, setRows] = useState<RowEntry[]>(() => parseRows(value));
-  useEffect(() => {
+  // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  const [prevValue, setPrevValue] = useState(value);
+  if (prevValue !== value) {
+    setPrevValue(value);
     setRows(parseRows(value));
-  }, [value]);
+  }
   const commit = (next: RowEntry[]) => {
     setRows(next);
     onChange(rowsToJson(next));
@@ -768,9 +777,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     failed: Array<{ hostname: string; reason: string }>;
   } | null>(null);
 
-  useEffect(() => {
-    if (q.data) setForm(rowToForm(config, q.data));
-  }, [q.data, config]);
+  // #84：查询返回载入表单——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  // seenQData 初值 null=未捕获：从缓存已加载的列表页打开时首渲染 q.data 即 truthy，
+  // 差异比较须以「捕获状态」为前提（初值捕获则条件恒不成立）。
+  const [seenQData, setSeenQData] = useState<unknown>(null);
+  if (q.data && seenQData === null) {
+    setSeenQData(q.data);
+    setForm(rowToForm(config, q.data));
+  }
 
   const close = () => navigate(config.path);
 

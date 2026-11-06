@@ -1,5 +1,5 @@
 // CustomMetrics.tsx —— Settings → Custom metrics（列表 + Add new 弹层，CRUD 即时保存）。
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import Modal from "../../components/Modal";
 import { newId, type CustomMetric } from "../../lib/settings";
@@ -23,7 +23,12 @@ export default function CustomMetrics({
   const [editing, setEditing] = useState<CustomMetric | null>(null);
   const [draft, setDraft] = useState<CustomMetric>(EMPTY);
 
-  useEffect(() => setItems(initial), [initial]);
+  // #84：props 变化重置列表用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  const [prevInitial, setPrevInitial] = useState(initial);
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setItems(initial);
+  }
 
   // #14：与服务端 PUT 校验同源（shared/custom-metrics.ts），本地先拦，避免白跑一次 400。
   const draftError = draft.formula.trim() ? formulaError(draft.formula) : null;

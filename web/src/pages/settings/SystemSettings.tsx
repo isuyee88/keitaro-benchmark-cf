@@ -1,5 +1,5 @@
 // SystemSettings.tsx —— Settings → System。
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { SystemSettings as SystemValue } from "../../lib/settings";
 import { CheckCard, CheckLine, RadioLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
@@ -17,8 +17,13 @@ export default function SystemSettings({
   saved: boolean;
   error?: string | null;
 }) {
+  // #84：props 变化重置草稿用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [draft, setDraft] = useState<SystemValue>(initial);
-  useEffect(() => setDraft(initial), [initial]);
+  const [prevInitial, setPrevInitial] = useState<SystemValue>(initial);
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setDraft(initial);
+  }
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initial), [draft, initial]);
   const set = <K extends keyof SystemValue>(key: K, value: SystemValue[K]) => setDraft((d) => ({ ...d, [key]: value }));
 

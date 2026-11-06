@@ -1,6 +1,6 @@
 // PostbackModal.tsx —— Settings → Postback URL 弹层（参考 800px，URL/Key/参数别名）。
 // 本仓端点只接受 POST JSON + x-postback-key，因此展示真实地址与 body 模板，而不是参考的 GET query。
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Icon } from "./icons";
@@ -61,9 +61,15 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    if (q.data) setAliases(q.data.settings.postback.aliases);
-  }, [q.data]);
+  // #84：查询返回载入别名——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  // seenQData 初值 null=未捕获：PostbackModal 从已加载 settings 缓存的页面打开时，
+  // 首渲染 q.data 即 truthy（queryKey ["settings"] 与 SettingsPage 共享缓存），
+  // 初值若捕获 q.data 则差异恒不成立——条件须以「未捕获」为前提。
+  const [seenQData, setSeenQData] = useState<unknown>(null);
+  if (q.data && seenQData === null) {
+    setSeenQData(q.data);
+    setAliases(q.data.settings.postback.aliases);
+  }
 
   const url = q.data ? `${window.location.origin}${q.data.postback.path}` : "";
   const key = q.data?.postback.key ?? "";

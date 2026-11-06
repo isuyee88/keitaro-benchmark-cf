@@ -1,5 +1,5 @@
 // GeoProfiles.tsx —— Maintenance → Geo profiles（命名国家组，列表 + Create 弹层）。
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Modal from "../../components/Modal";
@@ -15,9 +15,14 @@ export default function GeoProfiles() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (q.data) setItems(q.data.settings.geo_profiles.items);
-  }, [q.data]);
+  // #84：查询返回载入列表用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  // seenQData 初值 null=未捕获：从缓存已加载的页面打开时首渲染 q.data 即 truthy，
+  // 差异比较须以「捕获状态」为前提（初值捕获则条件恒不成立）。
+  const [seenQData, setSeenQData] = useState<GeoProfile[] | null>(null);
+  if (q.data && seenQData === null) {
+    setSeenQData(q.data.settings.geo_profiles.items);
+    setItems(q.data.settings.geo_profiles.items);
+  }
 
   const persist = async (next: GeoProfile[]) => {
     setSaving(true);

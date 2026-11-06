@@ -1,5 +1,5 @@
 // BotSettings.tsx —— Settings → Bot lists。
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { BotSettings as BotValue } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsShell } from "./SettingsShell";
@@ -103,8 +103,13 @@ export default function BotSettings({
   saved: boolean;
   error?: string | null;
 }) {
+  // #84：props 变化重置草稿用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [draft, setDraft] = useState<BotValue>(initial);
-  useEffect(() => setDraft(initial), [initial]);
+  const [prevInitial, setPrevInitial] = useState<BotValue>(initial);
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setDraft(initial);
+  }
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initial), [draft, initial]);
   const set = <K extends keyof BotValue>(key: K, value: BotValue[K]) => setDraft((d) => ({ ...d, [key]: value }));
 

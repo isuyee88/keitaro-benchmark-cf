@@ -1,7 +1,7 @@
 // BlackWhiteListsModal.tsx —— Reports → Black and White Lists 弹层（reference 500px）。
 // 对标 Keitaro：Campaigns 下拉选作用域 → 直接编辑该 campaign 的 blacklist/whitelist/list_mode/block_redirect，
 // 复用 CampaignLists 组件与既有 entity PUT（/api/admin/campaigns/:id）持久化。
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Modal from "./Modal";
@@ -25,8 +25,11 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // 下拉切换时，把该 campaign 现有规则载入草稿。
-  useEffect(() => {
+  // #84：下拉切换/查询返回时把该 campaign 现有规则载入草稿——渲染期重置模式
+  // （React 官方推荐，替代 effect 内 setState；依赖=selectedId + campaigns.data）。
+  const [prevKey, setPrevKey] = useState<{ id: string; data: typeof campaigns.data }>({ id: "", data: undefined });
+  if (prevKey.id !== selectedId || prevKey.data !== campaigns.data) {
+    setPrevKey({ id: selectedId, data: campaigns.data });
     const row = campaigns.data?.find((c) => c.id === selectedId);
     setDraft(
       row
@@ -38,7 +41,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
           }
         : null,
     );
-  }, [selectedId, campaigns.data]);
+  }
 
   const invalid = useMemo(
     () => (draft ? campaignListsInvalid(draft.blacklist, draft.whitelist, draft.block_redirect) : null),

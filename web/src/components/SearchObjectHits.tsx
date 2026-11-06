@@ -29,8 +29,11 @@ export default function SearchObjectHits({
 }) {
   const [objectHits, setObjectHits] = useState<ObjectHit[]>([]);
 
+  // #84：query 变化发起防抖搜索——同步清空命中属 setState 同步调用，豁免：
+  // 命中列表由 setTimeout 回调（外部系统时序）填充，清空+busy 标记须在 effect 体内先行。
   useEffect(() => {
     if (!query) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setObjectHits([]);
       onState({ first: null, busy: false });
       return;

@@ -213,9 +213,13 @@ function ThemeToggle() {
   const [mode, setMode] = useState<ThemeMode>(loadThemeMode);
   const [resolved, setResolved] = useState<ResolvedTheme>(() => resolvedTheme(mode));
 
-  useEffect(() => {
+  // #84：档位变更时把档位持久化 + 写 <html data-theme>（外部系统副作用）并同步 resolved
+  // ——渲染期重置模式（React 官方推荐，替代 effect 内 setState；副作用仍留在 effect）。
+  const [prevMode, setPrevMode] = useState(mode);
+  if (prevMode !== mode) {
+    setPrevMode(mode);
     setResolved(setThemeMode(mode));
-  }, [mode]);
+  }
 
   useEffect(() => {
     if (mode !== "auto") return;

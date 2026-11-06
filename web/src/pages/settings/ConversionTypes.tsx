@@ -1,5 +1,5 @@
 // ConversionTypes.tsx —— Settings → Conversion types（列表 + Add new 弹层，CRUD 即时保存）。
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import Modal from "../../components/Modal";
 import { newId, type ConversionType } from "../../lib/settings";
@@ -31,7 +31,12 @@ export default function ConversionTypes({
   const [draft, setDraft] = useState<ConversionType>(EMPTY);
   const [valuesText, setValuesText] = useState("");
 
-  useEffect(() => setItems(initial), [initial]);
+  // #84：props 变化重置列表用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  const [prevInitial, setPrevInitial] = useState(initial);
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setItems(initial);
+  }
 
   const openNew = () => {
     setDraft({ ...EMPTY, id: newId("type") });

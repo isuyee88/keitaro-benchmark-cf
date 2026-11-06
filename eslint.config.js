@@ -24,14 +24,14 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     // React hooks 规则（语法级，不依赖类型信息）。
-    // v7 新规则 refs/set-state-in-effect 存量 27 处，降 warn 待专项清理（flat config
-    // 要求规则与插件声明在同一配置对象内）。
+    // #84：v7 新规则 refs/set-state-in-effect 存量已清理（30 处：修 28 + 有意豁免 2，
+    // 豁免逐条注释），两规则收回 error（flat config 要求规则与插件声明在同一配置对象内）。
     files: ["**/*.{ts,tsx}"],
     plugins: { "react-hooks": reactHooks },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      "react-hooks/refs": "warn",
-      "react-hooks/set-state-in-effect": "warn",
+      "react-hooks/refs": "error",
+      "react-hooks/set-state-in-effect": "error",
     },
   },
   {

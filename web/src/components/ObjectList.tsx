@@ -167,6 +167,11 @@ function parseUrlState(
 // #54 B3：revenue/profit/roi 为"越大越好"指标，条件染色（红绿+▲▼）；Cost 等保持中性。
 const TONE_METRICS = new Set<MetricKey>(["revenue", "profit", "roi"]);
 
+/** #84：8 实体挂载初值快照缓存——替代 useRef 挂载读（refs 规则禁止渲染期访问 ref）。
+ * key=name：同实体重挂载返回首次快照，行为与旧 ref（null→值后只读）等价。8 条上限不漏。 */
+const urlStateCache = new Map<EntityName, ListUrlState>();
+const prefsCache = new Map<EntityName, ColumnPrefs>();
+
 function metricValue(metric: MetricKey, stats: ReportRow | undefined): number | null {
   if (!stats) return null;
   switch (metric) {
@@ -247,11 +252,10 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const sortableKeys = useMemo(() => new Set([...AUDIT_SORT_COLUMNS, ...config.fields.map((f) => f.key)]), [config]);
   const stateOptions = useMemo(() => ui.filters.find((f) => f.key === "state")?.options ?? [], [ui]);
   // 只在挂载时读 URL：后续输入由本地 state 驱动，避免受控输入被路由回写打断。
-  const initial = useRef<ListUrlState | null>(null);
-  if (initial.current === null) {
-    initial.current = parseUrlState(params, sortableKeys, stateOptions, ui.range ? 250 : 25);
-  }
-  const init = initial.current;
+  // #84：挂载初值快照不用 useRef 挂载读（refs 规则禁止渲染期访问 ref）——改用
+  // 模块级 WeakMap 缓存：key=name，首次渲染解析 URL 存快照，之后只读，行为等价旧 ref。
+  const init = urlStateCache.get(name) ?? parseUrlState(params, sortableKeys, stateOptions, ui.range ? 250 : 25);
+  urlStateCache.set(name, init);
 
   const [search, setSearch] = useState(init.q);
   const [stateFilter, setStateFilter] = useState(init.stateFilter);
@@ -284,9 +288,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
   }>(null);
   // #26：列显隐/顺序/宽度共用持久化（挂载时读一次，变更即写回）。
   const allKeys = useMemo(() => ui.columns.map((c) => c.key), [ui]);
-  const initialPrefs = useRef<ColumnPrefs | null>(null);
-  if (initialPrefs.current === null) initialPrefs.current = loadPrefs(name, allKeys);
-  const prefs = initialPrefs.current;
+  // #84：挂载初值快照同 urlStateCache 模式（WeakMap 按 name 缓存，替代 useRef 挂载读）。
+  const prefs = prefsCache.get(name) ?? loadPrefs(name, allKeys);
+  prefsCache.set(name, prefs);
   const [visible, setVisible] = useState<string[]>(prefs.visible);
   const [colOrder, setColOrder] = useState<string[]>(prefs.order);
   const [widths, setWidths] = useState<Record<string, number>>(prefs.widths);

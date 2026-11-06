@@ -1,5 +1,5 @@
 // PrivacySettings.tsx —— Settings → Privacy。
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { PrivacySettings as PrivacyValue } from "../../lib/settings";
 import { SettingsShell } from "./SettingsShell";
@@ -17,8 +17,13 @@ export default function PrivacySettings({
   saved: boolean;
   error?: string | null;
 }) {
+  // #84：props 变化重置草稿用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [draft, setDraft] = useState<PrivacyValue>(initial);
-  useEffect(() => setDraft(initial), [initial]);
+  const [prevInitial, setPrevInitial] = useState<PrivacyValue>(initial);
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setDraft(initial);
+  }
   const dirty = draft.allowCollectingData !== initial.allowCollectingData;
 
   return (
