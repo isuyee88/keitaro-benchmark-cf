@@ -191,7 +191,8 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
   const table = page.getByTestId("entity-table");
   await expect(table.locator("thead th")).toHaveCount(14); // 复选框 + 12 列 + 行操作
   await expect(table.locator("thead")).toContainText("ROI (confirmed)");
-  await expect(table.locator("tbody tr")).toHaveCount(25);
+  // #46 起表内含 Σ 聚合尾行（Totals），行计数断言排除它。
+  await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(25);
   await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
   await expect(page.getByTestId("object-create")).toHaveText("Create");
   await expect(page.getByRole("link", { name: "Groups" })).toBeVisible();
@@ -205,7 +206,7 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
 
   const search = page.getByTestId("object-list-campaigns").getByLabel("搜索");
   await search.fill("Campaign 30");
-  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
   await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
 
   await search.fill("");
@@ -268,7 +269,7 @@ test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async
 
   await expect(page.getByTestId("entity-table").locator("thead th")).toHaveCount(12); // 复选框 + 10 列 + 行操作
   await page.getByLabel("All states").selectOption("paused");
-  await expect(page.getByTestId("entity-table").locator("tbody tr")).toHaveCount(1);
+  await expect(page.getByTestId("entity-table").locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
   await expect(page.getByTestId("entity-table")).toContainText("Offer B");
 
   await page.getByTestId("object-create").click();
@@ -493,7 +494,7 @@ test("#22 Groups：创建 Group → 对象分配 → 列表按 Group 过滤", as
   await page.goto("/campaigns");
   await page.getByLabel("All groups").selectOption("VIP");
   const table = page.getByTestId("entity-table");
-  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
   await expect(table).toContainText("Campaign 02");
   await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
   await expect.poll(() => new URL(page.url()).searchParams.get("group")).toBe("VIP");

@@ -125,7 +125,8 @@ function customColumn(metric: CompiledMetric): MetricColumn {
   // #48：Highlighting 规则命中时叠加规则色调（ToneValue 内保持 ▲▼ 符号双通道）。
   const render = (r: GroupedRow): ReactNode => {
     const value = metricValue(metric, r);
-    const tone = value === null ? null : highlightTone(metric.highlighting[0], value);
+    // highlighting 由服务端 zod default([]) 补齐，但调用方可能传未补齐的投影（如 e2e mock）——防御式读取。
+    const tone = value === null ? null : highlightTone(metric.highlighting?.[0], value);
     return (
       <ToneValue value={value} text={text(r)} forcedTone={tone} />
     );

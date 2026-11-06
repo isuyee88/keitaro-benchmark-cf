@@ -52,5 +52,6 @@ test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) 
 
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/offers$/);
-  await expect(page.getByRole("heading", { name: "Offers", exact: true })).toBeVisible();
+  // #44：对象列表页无 h1（参考实现对齐），落页标志改用实体表。
+  await expect(page.getByTestId("entity-table")).toBeVisible();
 });

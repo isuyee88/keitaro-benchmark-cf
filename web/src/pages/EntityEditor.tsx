@@ -311,6 +311,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [copied, setCopied] = useState(false);
   const [flowOpen, setFlowOpen] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
+  // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
+  const [moreHosts, setMoreHosts] = useState<string[]>([]);
+  const [batchResult, setBatchResult] = useState<{ created: string[]; failed: Array<{ hostname: string; reason: string }> } | null>(null);
 
   useEffect(() => {
     if (q.data) setForm(rowToForm(config, q.data));
@@ -355,6 +358,40 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const tracking = useMutation({
     mutationFn: () => createTrackingLink(id!, String(form.default_offer_id ?? "") || undefined),
   });
+
+  // #69：批量提交——首行走 save（带全部字段），余下 hostname 行只带 hostname 循环 POST；
+  // 单条失败不中断其他，结束后给 {created, failed} 明细。
+  const batchSave = async () => {
+    setBatchResult(null);
+    const hosts = moreHosts.map((h) => h.trim()).filter(Boolean);
+    if (hosts.length === 0) {
+      save.mutate();
+      return;
+    }
+    const payload = body();
+    const created: string[] = [];
+    const failed: Array<{ hostname: string; reason: string }> = [];
+    const first = { ...payload, hostname: String(form.hostname ?? "").trim() || hosts[0] };
+    const rest = first.hostname === hosts[0] && hosts.length > 1 ? hosts.slice(1) : hosts;
+    try {
+      await createEntity(name, first);
+      created.push(String(first.hostname));
+    } catch (e) {
+      failed.push({ hostname: String(first.hostname), reason: (e as Error).message });
+    }
+    for (const hostname of rest) {
+      try {
+        await createEntity(name, { ...payload, hostname });
+        created.push(hostname);
+      } catch (e) {
+        failed.push({ hostname, reason: (e as Error).message });
+      }
+    }
+    qc.invalidateQueries({ queryKey: ["entities", name] });
+    setMoreHosts([]);
+    setBatchResult({ created, failed });
+    if (failed.length === 0) setForm((s) => ({ ...s, hostname: "" }));
+  };
 
   const flowsQ = useQuery({
     queryKey: ["entities", "flows"],
@@ -967,6 +1004,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   }
 
   // —— 普通对象：居中 800px 弹层 ——
+  const submit = name === "domains" && isNew ? batchSave : () => save.mutate();
   return (
     <section>
       <h1 className="sr-only">{config.singular} 编辑器</h1>
@@ -1022,7 +1060,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               data-testid="entity-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                save.mutate();
+                void submit();
               }}
             >
               <div className="max-h-[55vh] overflow-y-auto px-6 py-5">
@@ -1031,7 +1069,52 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     {(err as Error).message}
                   </p>
                 )}
+                {batchResult && (name === "domains") && (
+                  <div className="mb-4 space-y-1" data-testid="domain-batch-result" role="status">
+                    {batchResult.created.length > 0 && (
+                      <p className="text-sm text-[var(--tc-pos)]">Created: {batchResult.created.join(", ")}</p>
+                    )}
+                    {batchResult.failed.map((f) => (
+                      <p key={f.hostname} role="alert" className="text-sm text-[var(--tc-neg)]">
+                        Failed: {f.hostname} — {f.reason}
+                      </p>
+                    ))}
+                  </div>
+                )}
                 {formBody(tabKeys)}
+                {name === "domains" && isNew && (
+                  <div className="mt-4 space-y-2" data-testid="domain-add-more">
+                    {moreHosts.map((h, i) => (
+                      <div key={i} className="flex items-center gap-2">
+                        <input
+                          aria-label={`Add more domain ${i + 2}`}
+                          className="tc-input w-full"
+                          placeholder="domain.com"
+                          value={h}
+                          onChange={(e) =>
+                            setMoreHosts((s) => s.map((x, idx) => (idx === i ? e.target.value : x)))
+                          }
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Remove more domain ${i + 2}`}
+                          className="tc-btn"
+                          onClick={() => setMoreHosts((s) => s.filter((_, idx) => idx !== i))}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className="tc-btn"
+                      aria-label="Add more"
+                      onClick={() => setMoreHosts((s) => [...s, ""])}
+                    >
+                      Add more
+                    </button>
+                  </div>
+                )}
                 {name === "landings" && !isNew && (
                   <LandingZipPanel id={id!} html={String(form.html ?? "")} />
                 )}

@@ -182,7 +182,8 @@ test.describe("M6.5 PA-10 用户任务", () => {
     await test.step("只剩匹配行", async () => {
       await expect(page.getByRole("link", { name: "Demo Campaign Two" })).toBeVisible();
       await expect(page.getByRole("link", { name: "Demo Campaign One" })).toHaveCount(0);
-      await expect(page.locator("[data-testid=entity-table] tbody tr")).toHaveCount(1);
+      // #46 起表内含 Σ 聚合尾行，行计数排除它。
+      await expect(page.locator("[data-testid=entity-table] tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
     });
     expect(errors).toEqual([]);
   });

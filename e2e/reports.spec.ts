@@ -155,13 +155,43 @@ test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Click
     ["sourceId", "Source"],
   ] as const) {
     await expect(
-      page.getByTestId(`panel-${dim}`).getByRole("columnheader", { name: title, exact: true })
+      // 手柄 aria-label 并入 th accessible name（"Campaign 调整列宽 Campaign"）。
+      // 非 exact 子串会误中 "UC (campaign)"（含 campaign），改锚定全等 regex。
+      page
+        .getByTestId(`panel-${dim}`)
+        .getByRole("columnheader", { name: new RegExp(`^${title} 调整列宽 ${title}$`) })
     ).toBeVisible();
   }
   await expect(page.getByRole("cell", { name: "camp-a", exact: true })).toBeVisible();
   await expect(page.getByTestId("recent-clicks")).toBeVisible();
 
   expect(errors).toEqual([]);
+});
+
+test("#64 ReportGrid 列宽拖拽生效（与 ObjectList 同交互口径）", async ({ page }) => {
+  await mockReport(page);
+
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "offer-x", exact: true })).toBeVisible();
+
+  // Clicks 列 +80px：宽度随 grid 状态（消费方未传 onWidthsChange，同会话保持即可）。
+  // 手柄 span 是 th 的一部分，columnheader accessible name 含 aria-label（"调整列宽 Clicks"），exact 不匹配。
+  const table = page.getByTestId("report-table");
+  const th = page.getByTestId("col-resize-clicks").locator("xpath=ancestor::th[1]");
+  const before = Math.round((await th.boundingBox())!.width);
+  const hb = (await page.getByTestId("col-resize-clicks").boundingBox())!;
+  await page.mouse.move(hb.x + 3, hb.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + 83, hb.y + 8, { steps: 6 });
+  await page.mouse.up();
+  const widened = Math.round((await th.boundingBox())!.width);
+  expect(widened).toBeGreaterThanOrEqual(before + 70);
+  expect(widened).toBeLessThanOrEqual(before + 90);
+
+  // 同会话再断言一次（拖拽后 colgroup 生效，状态保持；不做 reload 断言——宽度不落 localStorage）。
+  await expect.poll(async () => Math.round((await th.boundingBox())!.width)).toBeGreaterThanOrEqual(before + 70);
 });
 
 test("#47 Dashboard range 入 URL：刷新保持、非法值回退", async ({ page }) => {
@@ -396,12 +426,14 @@ test("Create report: custom metric columns are evaluated per row (#14)", async (
   }
 
   const table = page.getByTestId("report-table");
-  // money：沿用内置列的币种符号与小数位（8 / 50 = 0.160）。
-  await expect(table.getByRole("cell", { name: "$0.160", exact: true })).toHaveCount(1);
-  // percent：按 metric.decimals 输出百分比（7.8 / 8 = 97.5%）。
-  await expect(table.getByRole("cell", { name: "97.5%", exact: true })).toHaveCount(1);
-  // 非法公式列保留但整列显示占位符，不让报表失败。
-  await expect(table.getByRole("cell", { name: "—", exact: true })).toHaveCount(2);
+  // money：沿用内置列的币种符号与小数位（8 / 50 = 0.160）；正值经 ToneValue 带 ▲ 色调符号，非 exact 子串匹配。
+  await expect(table.getByRole("cell", { name: "$0.160" })).toHaveCount(1);
+  // percent：按 metric.decimals 输出百分比（7.8 / 8 = 97.5%），同带 ▲。
+  await expect(table.getByRole("cell", { name: "97.5%" })).toHaveCount(1);
+  // 非法公式列保留但整列显示占位符，不让报表失败（Σ 尾行自定义列也是 "—"，排除 report-totals 后按数据行计数）。
+  await expect(
+    table.locator("tbody tr:not([data-testid=report-totals])").getByRole("cell", { name: "—", exact: true })
+  ).toHaveCount(2);
 
   expect(errors).toEqual([]);
 });

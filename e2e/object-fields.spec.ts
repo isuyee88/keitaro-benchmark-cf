@@ -177,6 +177,14 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
   expect(store.sources[0]).toMatchObject({ template: "rollerads", traffic_loss: 12.5, s2s_postback: "https://track.example/s2s" });
   expect(JSON.parse(String(store.sources[0].api_config))).toHaveLength(4);
 
+  // #68：Source 参数行 reload 读回——再开编辑器，4 行 key-value 还原（含模板带出的 3 行 + 手加 1 行）。
+  await page.goto("/sources/s1");
+  await expect(page.getByLabel("Parameter name 1")).toHaveValue("cost");
+  await expect(page.getByLabel("Parameter name 4")).toHaveValue("account");
+  await expect(page.getByLabel("Parameter value 4")).toHaveValue("ref-1");
+  await expect(page.getByLabel("From template")).toHaveValue("RollerAds");
+  await expect(page.getByLabel("Traffic loss (%)")).toHaveValue("12.5");
+
   await page.goto("/networks/n1");
   await pickTemplate(page, "Template", "mobi", /MOBIPIUM/, "MOBIPIUM");
   // 联盟模板只带出 autoClickId 参数（fixture: trk=trk={mc_click_id}）。
@@ -188,6 +196,14 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/networks$/);
   expect(store.networks[0]).toMatchObject({ template: "mobipium", postback_url: "https://net.example/postback" });
+
+  // #68：Network Offer parameter 行 reload 读回——模板 autoClickId 1 行 + 手加 1 行还原。
+  await page.goto("/networks/n1");
+  await expect(page.getByLabel("Offer parameter name 1")).toHaveValue("trk");
+  await expect(page.getByLabel("Offer parameter name 2")).toHaveValue("aff_sub");
+  await expect(page.getByLabel("Offer parameter value 2")).toHaveValue("{click_id}");
+  await expect(page.getByLabel("Template")).toHaveValue("MOBIPIUM");
+  await expect(page.getByLabel("Postback URL")).toHaveValue("https://net.example/postback");
 
   await page.goto("/networks");
   await expect(page.getByTestId("network-metrics-note")).toBeVisible();
@@ -275,4 +291,45 @@ test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page
   await expect(page.getByTestId("entity-table")).toContainText("paused");
   await expect(page.getByTestId("entity-table")).toContainText("Admin");
   await expect(page.getByTestId("entity-table")).toContainText("redirect");
+});
+
+test("#69 Domains 批量创建：Add more 两 hostname → 两条 POST → 列表两行可见", async ({ page }) => {
+  const store = await mockEntities(page, { groups: [] });
+
+  await page.goto("/domains/new");
+  const dialog = page.getByTestId("entity-modal");
+  await expect(dialog).toBeVisible();
+
+  // 首 hostname 走主表单；Add more 追加第 2 行。
+  await dialog.getByLabel("Domain", { exact: true }).fill("alpha.example.com");
+  await dialog.getByLabel("Add more", { exact: true }).click();
+  await dialog.getByLabel("Add more domain 2").fill("beta.example.com");
+
+  const posts: string[] = [];
+  await page.route("**/api/admin/domains", (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as Row;
+      posts.push(String(body.hostname));
+      const row = { id: `domains-${posts.length}`, ...body };
+      store.domains.push(row);
+      return json(route, 201, { ok: true, row });
+    }
+    return json(route, 200, { ok: true, limit: 200, offset: 0, rows: store.domains });
+  });
+
+  // 普通弹层提交按钮文案 = ui.submitLabel（domains = "Add"），无 entity-form-submit testid（仅 campaign 整页编辑器有）。
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+
+  // 两条 POST（首行 alpha + 第 2 行 beta），批次明细显示两条 created。
+  await expect.poll(() => posts.sort()).toEqual(["alpha.example.com", "beta.example.com"]);
+  await expect(page.getByTestId("domain-batch-result")).toContainText("alpha.example.com");
+  await expect(page.getByTestId("domain-batch-result")).toContainText("beta.example.com");
+  await expect(page.getByTestId("domain-batch-result")).toContainText("Created");
+
+  // 关闭弹层回列表，mock store 两行可见（真实后端由 rows 闭环承载）。
+  await page.getByRole("button", { name: "关闭" }).click();
+  await expect(page).toHaveURL(/\/domains$/);
+  await page.goto("/domains");
+  await expect(page.getByTestId("entity-table")).toContainText("alpha.example.com");
+  await expect(page.getByTestId("entity-table")).toContainText("beta.example.com");
 });

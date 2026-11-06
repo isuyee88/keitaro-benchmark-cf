@@ -218,7 +218,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "template", label: "From template", type: "template" },
       { key: "traffic_loss", label: "Traffic loss (%)", type: "number", defaultValue: 0 },
       { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
-      { key: "api_config", label: "Parameters rows (JSON, reference credentials only)", type: "textarea" },
+      // #68：api_config 由 RowsEditor 渲染为结构化 key-value 行（提交时序列化 JSON 存原字段）。
+      { key: "api_config", label: "Parameters", type: "textarea" },
     ],
   },
   networks: {
@@ -233,7 +234,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "group_name", label: "Group", type: "group" },
       { key: "template", label: "Template", type: "template" },
       { key: "postback_url", label: "Postback URL", type: "text", placeholder: "https://…" },
-      { key: "offer_parameters", label: "Offer parameters rows (JSON)", type: "textarea" },
+      // #68：offer_parameters 由 RowsEditor 渲染为结构化 key-value 行。
+      { key: "offer_parameters", label: "Offer parameters", type: "textarea" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
