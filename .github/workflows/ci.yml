@@ -29,12 +29,25 @@ jobs:
       - run: npm run build
       - run: npm run check:bundle
 
+  # secrets context 不可用于 job 级 if（GitHub 限制，actionlint 实证）：
+  # gate job 先输出 secret 存在性（布尔，不含值），drift 按 needs 输出分流，
+  # 未配 token 时免跑 npm ci。
+  drift-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      has_token: ${{ steps.c.outputs.has_token }}
+    steps:
+      - id: c
+        run: echo "has_token=${{ secrets.CLOUDFLARE_API_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+
   # D1 迁移漂移对账（plan §5 安全包络第 5 层）。
   # CLOUDFLARE_API_TOKEN secret 未配置时跳过（CI-3 允许先绿主线、后补 token）。
   drift:
+    needs: drift-gate
+    if: needs.drift-gate.outputs.has_token == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
