@@ -52,7 +52,33 @@ GitHub Free 私仓无分支保护/rulesets（403），guard 是补偿层：
   2. **未授权**：`git revert <sha>` 走 PR 重新合入，Issue 附 revert PR 链接后关闭。
 - 红路径演练证据与"经 PR merge 不误报"证据见 #75 评论。
 
-## 4. 已知限制（挂账见对应 Issue）
+## 4. int-ids expand/contract 两段式迁移（0020 改写 + 0022 收缩，#60/#78）
+
+背景：原 0020（方案 A，9 表 DROP 重建）含禁改语句被 CI-5 守卫拦截（run 42192709652 云上实证，
+2026-11-06）。用户裁决选项 2 改写为两段式：
+
+- **0020（expand 段，自动通道可 apply）**：`*_int` 影子表（INTEGER 主键终态列集）+
+  `legacy_id` 回填保址；旧表原样保留，应用照常读写。
+- **0022（收缩段，含 RENAME——守卫按设计拦截）**：旧表→`*_legacy`、`*_int`→正名、
+  引用全量重指向（对象间 + conversions/conversion_attribution/click_stats_hourly，悬空原值保留）。
+
+**收缩段人工 apply SOP**（前置：canonical 状态 = 活表 TEXT 主键 + 0020 已回填）：
+
+```bash
+# 1) 备份先行（三契约：回滚演练依赖真实备份）
+npx wrangler d1 export keitaro-benchmark-db --remote --output d1-backup-$(date +%Y%m%d-%H%M).sql
+# 2) 人工审阅 migrations/0022_int_ids_swap.sql 后 apply（守卫拦的就是它，人工通道）
+npx wrangler d1 migrations apply keitaro-benchmark-db --remote
+# 3) 验收：对象行数 live==legacy==回填前；引用列已变整数字符串；health db=1.20.0
+```
+
+**不兼容库处置**（apply 过原 0020 DROP 版的库，无 `*_int` 影子，0022 会撞 `no such table`）：
+
+- CI preview 库：已随改写重建（2026-11-06，新 id 见 wrangler.jsonc previews 块）。
+- 本地 dev 库：删 `.wrangler/state/` 下 D1 状态（或 `npx wrangler d1 delete <db> --local`）后
+  重新 `d1 migrations apply --local`；本地对象数据按方案 A 语义本就允许重置。
+
+## 5. 已知限制（挂账见对应 Issue）
 
 - 本地 pre-commit 钩子（lint-staged + typecheck + vitest）单批 >~200 文件时命令行撞
   Windows 8191 字符上限（全仓首格场景，日常提交不触发）。

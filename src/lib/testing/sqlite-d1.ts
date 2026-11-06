@@ -2,7 +2,7 @@
 // 目的：CRUD 的 SQL（INSERT/UPDATE/DELETE/UNIQUE 约束）在真实 SQLite 上验证，
 // 不用手写 SQL 解析假 DB；migration 文件原样执行，顺带验证建表脚本。
 // 生产代码不 import 本文件。
-/* eslint-disable @typescript-eslint/no-explicit-any */
+
 // @ts-expect-error node:sqlite 为 Node 24 experimental，仓库未安装 @types/node
 const { DatabaseSync } = await import("node:sqlite");
 // @ts-expect-error 同上
@@ -31,6 +31,10 @@ const MIGRATIONS = [
   "0019_settings_audit.sql",
   "0020_int_ids.sql",
   "0021_campaign_code_settings.sql",
+  // #60/#78 收缩段：链尾接全后终态 = INTEGER 主键活表（与原 0020 DROP 版终态等价，
+  // 存量测试不需要改动）；0022 含 RENAME 仅可人工 apply（runbook cicd.md §5），
+  // 但单测/新库建链必须包含——否则活表停留在 TEXT 主键 expand 态，对象创建走 NULL-id 路径。
+  "0022_int_ids_swap.sql",
 ];
 
 interface SqliteStatement {
