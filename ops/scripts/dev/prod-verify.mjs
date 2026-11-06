@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 import { ProxyAgent } from "undici";
 
 const BASE = process.argv[2] || process.env.CLICK_BASE || "https://p.isuyee.com";
-const PROXY = process.env.PROXY_URL || "http://127.0.0.1:7897";
+// PROXY_URL 语义修正（CI-5 绿路径三轮 fetch failed 实证）：空串 = 显式禁用代理（GHA runner
+// 无本机代理），只有 unset 才回落默认 127.0.0.1:7897——`||` 会把空串当 falsy 吞掉，须用 in 检查。
+const PROXY = process.env.PROXY_URL === undefined ? "http://127.0.0.1:7897" : process.env.PROXY_URL;
 const dispatcher = PROXY ? new ProxyAgent(PROXY) : undefined;
 const TXT = dispatcher ? { dispatcher } : {};
 
