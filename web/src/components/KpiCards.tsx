@@ -1,6 +1,8 @@
 import { fmtInt, fmtMoney, fmtPct } from "../lib/report";
+import { deltaText } from "../lib/comparison";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { CHART_SERIES, useChartTheme } from "../lib/chart-palette";
+import type { Delta } from "../lib/comparison";
 import type { Summary } from "../lib/stats";
 
 export interface KpiDef {
@@ -28,9 +30,12 @@ export const DASHBOARD_KPIS: KpiDef[] = [
 export default function KpiCards({
   summary,
   hidden = [],
+  deltas = [],
 }: {
   summary?: Summary;
   hidden?: string[];
+  /** #51 对比区间差值（与 DASHBOARD_KPIS 同 key 对齐）；空 = 不显示差值行。 */
+  deltas?: Delta[];
 }) {
   useDisplayCurrency();
   const palette = CHART_SERIES[useChartTheme()];
@@ -54,17 +59,26 @@ export default function KpiCards({
     <div className="flex gap-2" data-testid="dashboard-kpis">
       {DASHBOARD_KPIS.map((k, i) => ({ k, i }))
         .filter(({ k }) => !hidden.includes(k.key))
-        .map(({ k, i }) => (
-        <article
-          key={k.key}
-          data-testid={`kpi-${k.key}`}
-          className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-[var(--tc-text-invert)]"
-          style={{ backgroundColor: palette[i] }}
-        >
-          <span className="truncate text-[14px] leading-[18px]">{k.label}</span>
-          <span className="mt-1 truncate text-[18px] font-medium leading-[18px] tabular-nums">{k.value(s)}</span>
-        </article>
-        ))}
+        .map(({ k, i }) => {
+          const d = deltas.find((x) => x.key === k.key);
+          const text = d ? deltaText(d) : "";
+          return (
+            <article
+              key={k.key}
+              data-testid={`kpi-${k.key}`}
+              className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-[var(--tc-text-invert)]"
+              style={{ backgroundColor: palette[i] }}
+            >
+              <span className="truncate text-[14px] leading-[18px]">{k.label}</span>
+              <span className="mt-1 truncate text-[18px] font-medium leading-[18px] tabular-nums">{k.value(s)}</span>
+              {text && (
+                <span className="truncate text-[11px] leading-[13px] tabular-nums" data-testid={`kpi-delta-${k.key}`}>
+                  {text}
+                </span>
+              )}
+            </article>
+          );
+        })}
     </div>
   );
 }

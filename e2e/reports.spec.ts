@@ -531,7 +531,8 @@ test("Trends renders segmented time series and day table", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("report API failure shows error state without React errors", async ({ page }) => {  const errors = collectErrors(page);
+test("report API failure shows error state without React errors", async ({ page }) => {
+  const errors = collectErrors(page);
   await mockEntityApi(page);
   await page.route("**/api/stats/summary**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) }),
@@ -575,20 +576,20 @@ test("#51 对比区间：KPI 差值 ▲▼ + 图表虚线叠加 + URL 恢复", a
     conversionRate: 0.04,
   };
   const summaryUrls: string[] = [];
+  let mainSince = "";
   await mockReport(page);
   // 对比区间 since_iso 不同于主区间：按 since_iso 分流两份 summary。
   await page.unroute("**/api/stats/summary**");
   await page.route("**/api/stats/summary**", (route) => {
     const sinceIso = new URL(route.request().url()).searchParams.get("since_iso") ?? "";
     summaryUrls.push(sinceIso);
-    const s = sinceIso.includes("T07") ? COMPARE_SUMMARY : SUMMARY;
-    void s;
-    // 主区间 since = now-24h（5 分钟桶），对比 since = now-48h；用 since 长度差分流不可靠，
-    // 改按出现顺序：第一份主、第二份对比（react-query 串行发起）。
+    // 首份 = 主区间（对比关时唯一请求）。reload 后两请求并行到达、顺序不定，
+    // 顺序分流会错乱；对比区间比主区间早 24h → ISO 字符串必更小，按时间大小分流与顺序无关。
+    if (!mainSince) mainSince = sinceIso;
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(summaryUrls.length === 1 ? SUMMARY : COMPARE_SUMMARY),
+      body: JSON.stringify(sinceIso < mainSince ? COMPARE_SUMMARY : SUMMARY),
     });
   });
 

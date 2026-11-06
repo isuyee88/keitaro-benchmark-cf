@@ -23,6 +23,7 @@ import {
   type TimeSeriesPoint,
 } from "../lib/report";
 import { fetchSummary } from "../lib/stats";
+import { summaryDeltas } from "../lib/comparison";
 
 const PANELS = [
   { dim: "campaignId", title: "Campaign" },
@@ -79,15 +80,47 @@ export default function Dashboard() {
     initialRange.current = RANGES.some((x) => x.key === r) ? r : "24h";
   }
   const [range, setRange] = useState(initialRange.current);
-  useEffect(() => {
-    const next = new URLSearchParams();
-    if (range !== "24h") next.set("range", range);
-    if (next.toString() !== params.toString()) setParams(next, { replace: true });
-  }, [range, params, setParams]);
   const [campaignId, setCampaignId] = useState("");
   const [hiddenKpis, setHiddenKpis] = useState<string[]>([]);
   const since = useMemo(() => sinceFromHours(rangeHours(range)), [range]);
   const bucket: Bucket = range === "24h" ? "hour" : "day";
+
+  // #51 对比区间：off=关；prev=前一时段（主区间同长）；custom=自定义倍数（对主区间）。
+  // URL 参数 compare=off|prev|custom，刷新/分享可恢复（与 #47 range 入 URL 同模式）。
+  const initialCompare = useRef<string | null>(null);
+  if (initialCompare.current === null) {
+    const c = params.get("compare") ?? "off";
+    initialCompare.current = ["off", "prev", "custom"].includes(c) ? c : "off";
+  }
+  const [compare, setCompare] = useState(initialCompare.current);
+  const [compareFactor, setCompareFactor] = useState(1);
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (range !== "24h") next.set("range", range);
+    if (compare !== "off") next.set("compare", compare);
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }, [range, compare, params, setParams]);
+
+  const compareSinceIso = useMemo(() => {
+    if (compare === "off") return null;
+    // 对比区间 = [since - hours*factor, since)：同长窗口，终点即主区间起点。
+    const factor = compare === "custom" ? Math.max(1, compareFactor) : 1;
+    const hours = rangeHours(range) * factor;
+    return new Date(Date.parse(since) - hours * 3600_000).toISOString();
+  }, [compare, since, range, compareFactor]);
+  const compareSummaryQuery = useQuery({
+    queryKey: ["dash", "summary", compareSinceIso],
+    queryFn: () => fetchSummary(compareSinceIso!),
+    retry: false,
+    enabled: !!compareSinceIso,
+  });
+  const compareSeriesQuery = useQuery({
+    queryKey: ["dash", "compare-series", bucket, compareSinceIso, campaignId],
+    queryFn: () =>
+      fetchTimeSeriesReport(bucket, compareSinceIso!, { metrics: true, campaignId: campaignId || undefined }),
+    retry: false,
+    enabled: !!compareSinceIso,
+  });
 
   const campaignsQuery = useQuery({
     queryKey: ["dash", "campaigns"],
@@ -100,6 +133,12 @@ export default function Dashboard() {
     queryFn: () => fetchSummary(since),
     retry: false,
   });
+
+  const deltas = useMemo(
+    () => summaryDeltas(summaryQuery.data, compareSummaryQuery.data),
+    [summaryQuery.data, compareSummaryQuery.data],
+  );
+  const comparePoints: TimeSeriesPoint[] = compareSeriesQuery.data ?? [];
 
   const seriesQuery = useQuery({
     queryKey: ["dash", "series", bucket, since, campaignId],
@@ -139,13 +178,42 @@ export default function Dashboard() {
               </option>
             ))}
           </select>
-          <select aria-label="时间范围" className="tc-select w-[170px]" value={range} onChange={(e) => setRange(e.target.value)}>
+          <select
+            aria-label="时间范围"
+            className="tc-select w-[170px]"
+            value={range}
+            onChange={(e) => setRange(e.target.value)}
+          >
             {RANGES.map((r) => (
               <option key={r.key} value={r.key}>
                 {r.label}
               </option>
             ))}
           </select>
+          <select
+            aria-label="对比区间"
+            className="tc-select w-[170px]"
+            value={compare}
+            onChange={(e) => setCompare(e.target.value)}
+          >
+            <option value="off">No comparison</option>
+            <option value="prev">Previous period</option>
+            <option value="custom">Custom…</option>
+          </select>
+          {compare === "custom" && (
+            <select
+              aria-label="对比区间长度"
+              className="tc-select w-[130px]"
+              value={compareFactor}
+              onChange={(e) => setCompareFactor(Number(e.target.value))}
+            >
+              {[1, 2, 3, 7, 14, 30].map((f) => (
+                <option key={f} value={f}>
+                  {f === 1 ? "Same length" : `${f}x longer`}
+                </option>
+              ))}
+            </select>
+          )}
           <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
             <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
@@ -165,9 +233,7 @@ export default function Dashboard() {
                       type="checkbox"
                       checked={!hiddenKpis.includes(k.key)}
                       onChange={() =>
-                        setHiddenKpis((cur) =>
-                          cur.includes(k.key) ? cur.filter((x) => x !== k.key) : [...cur, k.key]
-                        )
+                        setHiddenKpis((cur) => (cur.includes(k.key) ? cur.filter((x) => x !== k.key) : [...cur, k.key]))
                       }
                     />
                     {k.label}
@@ -179,28 +245,29 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} />
+      <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} deltas={deltas} />
 
       {summaryQuery.error && (
-        <p className="mt-2 text-xs text-[var(--tc-warning-text)]">Summary failed: {(summaryQuery.error as Error).message}</p>
+        <p className="mt-2 text-xs text-[var(--tc-warning-text)]">
+          Summary failed: {(summaryQuery.error as Error).message}
+        </p>
       )}
 
       <div className="mt-[40px]">
-        <DashboardChart points={points} bucket={bucket} />
+        <DashboardChart points={points} bucket={bucket} comparePoints={compare === "off" ? undefined : comparePoints} />
         {seriesQuery.error && (
           <p className="mt-1 text-xs text-[var(--tc-neg)]">Chart failed: {(seriesQuery.error as Error).message}</p>
+        )}
+        {compare !== "off" && compareSeriesQuery.error && (
+          <p className="mt-1 text-xs text-[var(--tc-neg)]">
+            Comparison failed: {(compareSeriesQuery.error as Error).message}
+          </p>
         )}
       </div>
 
       <div className="mt-[14px] grid grid-cols-1 gap-4 lg:grid-cols-2">
         {PANELS.map((p) => (
-          <DashboardPanel
-            key={p.dim}
-            dim={p.dim}
-            title={p.title}
-            since={since}
-            campaignId={campaignId}
-          />
+          <DashboardPanel key={p.dim} dim={p.dim} title={p.title} since={since} campaignId={campaignId} />
         ))}
       </div>
 
