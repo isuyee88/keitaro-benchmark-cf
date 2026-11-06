@@ -892,3 +892,88 @@ describe("#102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标）", (
     expect(await hitsFlow("")).toBe(true);
   });
 });
+
+// ---------- #103 flow_rotation 档位（对齐 Keitaro streams.html「Split-testing」） ----------
+describe("#103 Regular 组按 campaign.flow_rotation 档位抽签", () => {
+  function flowJson(over: Record<string, unknown>): Record<string, unknown> {
+    return {
+      flowId: "f-x",
+      campaignId: "camp-1",
+      offerId: "offer-x",
+      landingId: null,
+      isDefault: 0,
+      state: "active",
+      filters: null,
+      weight: 100,
+      position: 0,
+      ...over,
+    };
+  }
+  function offerJson(id: string): string {
+    return JSON.stringify({ offerId: id, url: `https://offer.example/${id}`, status: "active" });
+  }
+  const tokenFor = async () => ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+  const campaignCfg = (rotation: unknown) =>
+    JSON.stringify({
+      campaignId: "camp-1",
+      state: "active",
+      ...(rotation === undefined ? {} : { flowRotation: rotation }),
+    });
+  const TWO_FLOWS = JSON.stringify([
+    flowJson({ flowId: "f-a", offerId: "offer-a", weight: 100, position: 0 }),
+    flowJson({ flowId: "f-b", offerId: "offer-b", weight: 100, position: 1 }),
+  ]);
+  const OFFERS = {
+    "offer:offer-a": offerJson("offer-a"),
+    "offer:offer-b": offerJson("offer-b"),
+  };
+
+  it("sequential → 多击全落 position 最小者（确定性首位优先，忽略权重）", async () => {
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), campaignCfg("sequential"), TWO_FLOWS, OFFERS);
+    for (let i = 0; i < 20; i++) {
+      const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+      expect(res.status).toBe(302);
+      expect(writeDataPoint.mock.calls[i][0].blobs[2]).toBe("f-a");
+    }
+  });
+
+  it("random → 忽略权重等权分布：100/100 两 flow 各 ~50%（20 击两种都有）", async () => {
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), campaignCfg("random"), TWO_FLOWS, OFFERS);
+    const seen = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+      expect(res.status).toBe(302);
+      seen.add(writeDataPoint.mock.calls[i][0].blobs[2] as string);
+    }
+    // hash 均匀性下 20 击两 flow 均出现（全落一边概率 2^-19，工程上视为不可能）
+    expect(seen.has("f-a")).toBe(true);
+    expect(seen.has("f-b")).toBe(true);
+  });
+
+  it("weighted（默认档）→ 100/0 全落前者；旧 KV 快照无 flowRotation 字段 → 回归不破", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-a", offerId: "offer-a", weight: 100 }),
+      flowJson({ flowId: "f-zero", offerId: "offer-zero", weight: 0 }),
+    ]);
+    const OFFERS2 = { ...OFFERS, "offer:offer-zero": offerJson("offer-zero") };
+    for (const cfg of [campaignCfg("weighted"), campaignCfg(undefined)]) {
+      const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), cfg, flows, OFFERS2);
+      const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+      expect(res.status).toBe(302);
+      expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-a");
+    }
+  });
+
+  it("sequential 首位 filters 不命中 → 取下一个命中者（position 序，非权重）", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-first", offerId: "offer-a", position: 0, filters: '{"country":["US"]}' }),
+      flowJson({ flowId: "f-second", offerId: "offer-b", position: 1 }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), campaignCfg("sequential"), flows, OFFERS);
+    const req = new Request(`http://localhost/c/${await tokenFor()}`, { headers: { "user-agent": "M" } });
+    (req as Request & { cf?: { country?: string } }).cf = { country: "CN" };
+    const res = await app.request(req, undefined, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-second");
+  });
+});

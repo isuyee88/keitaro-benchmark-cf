@@ -228,6 +228,15 @@ function pickWeighted(flows: FlowConfig[], seed: string): FlowConfig | null {
   return candidates[candidates.length - 1];
 }
 
+/** #103：等权随机（flow_rotation=random）——忽略 weight，hash 抽签均匀落组内任一 active flow。 */
+function pickRandom(flows: FlowConfig[], seed: string): FlowConfig | null {
+  const candidates = flows
+    .filter((f) => f.state === "active")
+    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
+  if (candidates.length === 0) return null;
+  return candidates[hash32(seed) % candidates.length];
+}
+
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
 export const click = new Hono<{ Bindings: Env }>();
 
@@ -298,7 +307,7 @@ click.get("/:token", async (c) => {
   // 2.1 Flow 决策（#101，对齐 Keitaro 三层顺序 docs streams.html「How flows work」）：
   //     ① Forced 组：按 position 升序取第一个 filters 命中的 active Forced flow；
   //     ② Regular 组：token 显式绑定优先（绑定失效不拦组），否则在 active 且过滤器命中的
-  //        Regular flow 中按权重抽签（campaign.flow_rotation 档位接线挂账 #103，现恒加权）；
+  //        Regular flow 中按 campaign.flow_rotation 档位抽签（#103：weighted/sequential/random）；
   //     ③ Default 兜底：全组未命中用 Default flow（Default 不过滤——Keitaro 语义
   //        「click isn't suitable for any other flows to don't pass traffic away」）；
   //     ④ 无任何可选项 → selectedFlow 空 → 2.2 段走 token offer / 404（Do Nothing 等价）。
@@ -333,10 +342,21 @@ click.get("/:token", async (c) => {
   const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
   const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");
   const regulars = activeMatching.filter((f) => f.isDefault === 0);
+  // #103：Regular 组抽签按 campaign.flow_rotation 档位（对齐 Keitaro streams.html「Split-testing」）：
+  //   sequential = split-testing off——按 position 从前到后取第一个命中（确定性首位优先）；
+  //   random     = 等权随机（忽略 weight）；
+  //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
+  const rotation = campaignCfg?.flowRotation ?? "weighted";
+  const pickedRegular =
+    rotation === "sequential"
+      ? (regulars[0] ?? null) // activeMatching 已按 position 升序稳定排序
+      : rotation === "random"
+        ? pickRandom(regulars, clickId)
+        : pickWeighted(regulars, clickId);
   const selectedFlow =
     (boundFlow?.state === "active" && boundFlow.isDefault !== 1 ? boundFlow : undefined) ??
     forcedFlow ??
-    pickWeighted(regulars, clickId) ??
+    pickedRegular ??
     defaultFlow;
 
   // 2.2 Offer 决策：flow 绑定 offer 优先，否则用 token 绑定 offer（签发时已含 campaign 默认 offer）。
