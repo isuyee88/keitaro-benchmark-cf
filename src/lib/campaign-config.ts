@@ -14,6 +14,9 @@ export interface CampaignConfig {
   blacklist: ListRule[];
   whitelist: ListRule[];
   blockRedirect: string;
+  // #103：Flow 轮换档位（点击侧 Regular 组抽签策略）。旧缓存/墓碑无该字段 → undefined，
+  // 点击侧按 "weighted" 回退（回归不破）。
+  flowRotation?: "weighted" | "sequential" | "random";
 }
 
 export function campaignConfigKey(campaignId: string): string {
@@ -38,6 +41,8 @@ export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Recor
     blacklist: parseListRules(typeof row.blacklist === "string" ? row.blacklist : null),
     whitelist: parseListRules(typeof row.whitelist === "string" ? row.whitelist : null),
     blockRedirect: typeof row.block_redirect === "string" ? row.block_redirect.trim().slice(0, 2048) : "",
+    // #103：zod 层已校验枚举（entities.ts flow_rotation），此处只做防御性收敛。
+    flowRotation: row.flow_rotation === "sequential" || row.flow_rotation === "random" ? row.flow_rotation : "weighted",
   };
   await kv.put(campaignConfigKey(row.id), JSON.stringify(value), {
     expirationTtl: CACHE_TTL.campaignConfigKv,
@@ -57,6 +62,7 @@ export async function tombstoneCampaignConfig(kv: KVNamespace | undefined, campa
     blacklist: [],
     whitelist: [],
     blockRedirect: "",
+    flowRotation: "weighted",
   };
   await kv.put(campaignConfigKey(campaignId), JSON.stringify(value));
 }
