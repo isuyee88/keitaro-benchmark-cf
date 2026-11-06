@@ -5,7 +5,7 @@ import { mockSettingsApi, type SettingsMockState } from "./helpers";
 // M6.4：Settings / Maintenance / Users / Integrations 主路径。
 // 设置接口用有状态桩（GET 全量 + PUT 单页），断言真实发往 /api/admin/settings/:key 的载荷。
 
-async function open(page: Page, path: string): Promise<SettingsMockState> {
+async function open(page: Page, path: string, overrides: Record<string, unknown> = {}): Promise<SettingsMockState> {
   await page.route("**/api/admin/auth/me**", (r) =>
     r.fulfill({
       status: 200,
@@ -13,7 +13,7 @@ async function open(page: Page, path: string): Promise<SettingsMockState> {
       body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
     }),
   );
-  const state = await mockSettingsApi(page);
+  const state = await mockSettingsApi(page, overrides);
   await page.goto(path);
   return state;
 }
@@ -559,6 +559,27 @@ test("未知 settings 段回落到 Main", async ({ page }) => {
   await open(page, "/settings/nope");
   await expect(page).toHaveURL(/\/settings\/main$/);
   await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
+});
+
+test("#43：白名单外币种显示一致（不回落 USD），切回白名单后走下拉", async ({ page }) => {
+  const state = await open(page, "/settings/main", { main: { currency: "CHF" } });
+  // 白名单外币种：下拉回落 Other…，手动输入框出现且显示真实存储值 CHF（非 USD）。
+  await expect(page.getByLabel("Currency", { exact: true })).toHaveValue("OTHER");
+  const custom = page.getByLabel("Custom currency (ISO-4217)");
+  await expect(custom).toBeVisible();
+  await expect(custom).toHaveValue("CHF");
+
+  // 手动改成白名单外另一合法币种并保存，载荷用真实值。
+  await custom.fill("SEK");
+  await page.getByLabel("Enable campaign autosave").check();
+  await save(page);
+  expect(state.saves[0].value).toMatchObject({ currency: "SEK" });
+
+  // 白名单内币种：手动输入消失，直接下拉选择。
+  await page.getByLabel("Currency", { exact: true }).selectOption("EUR");
+  await expect(page.getByLabel("Custom currency (ISO-4217)")).toHaveCount(0);
+  await save(page);
+  expect(state.saves.at(-1)?.value).toMatchObject({ currency: "EUR" });
 });
 
 test("Branding：上传即时预览、非法文件提示、清除后回退（F7 #6）", async ({ page }) => {

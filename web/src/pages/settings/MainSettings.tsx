@@ -58,18 +58,39 @@ export default function MainSettings({
       </SettingsRow>
 
       <SettingsRow label="Currency" htmlFor="settings-currency">
-        <select
-          id="settings-currency"
-          className="tc-select w-[156px]"
-          value={draft.currency}
-          onChange={(e) => set("currency", e.target.value)}
-        >
-          {CURRENCIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+        <div className="flex w-[156px] flex-col gap-2">
+          {/* #43：白名单外合法币种（服务端 ^[A-Z]{3}$ 无白名单）不能回落到 USD——
+              下拉显示与存储必须一致，白名单外走手动输入。 */}
+          <select
+            id="settings-currency"
+            className="tc-select w-[156px]"
+            value={CURRENCIES.includes(draft.currency) ? draft.currency : "OTHER"}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v !== "OTHER") set("currency", v);
+              else if (!CURRENCIES.includes(draft.currency)) set("currency", draft.currency);
+              else set("currency", "");
+            }}
+          >
+            {CURRENCIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+            <option value="OTHER">Other…</option>
+          </select>
+          {!CURRENCIES.includes(draft.currency) && (
+            <input
+              id="settings-currency-custom"
+              aria-label="Custom currency (ISO-4217)"
+              className="tc-input w-[156px]"
+              placeholder="ISO-4217, e.g. CHF"
+              maxLength={3}
+              value={draft.currency}
+              onChange={(e) => set("currency", e.target.value.toUpperCase())}
+            />
+          )}
+        </div>
       </SettingsRow>
 
       <SettingsRow label="S2S postback timeout" htmlFor="settings-s2s-timeout">
