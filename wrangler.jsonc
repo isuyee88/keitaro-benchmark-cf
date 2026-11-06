@@ -60,9 +60,10 @@
       "simple": { "limit": 10, "period": 60 },
     },
   ],
-  "vars": {
-    "ENVIRONMENT": "local-dev",
-  },
+  // 顶层不设 ENVIRONMENT（#100）：不带 --var 的裸部署（如僵尸 Workers Builds 自动构建）上线时
+  // health 兜底报 unknown（src/routes/health.ts `ENVIRONMENT || "unknown"`），不再伪装 prod；
+  // GHA 部署链 --var ENVIRONMENT:prod、previews 块 ENVIRONMENT=preview 各自显式覆盖不受影响。
+  // 本地 wrangler dev 需要环境标识时走 .dev.vars（gitignored，不进仓库）。
   // M5 汇总：每小时第 7 分钟跑一次，重算最近 3 个完整小时（吸收 AE 迟到数据，UPSERT 幂等）。
   // Cron 表达式按 UTC；重算窗口见 src/cron.ts ROLLUP_LOOKBACK_HOURS。
   "triggers": {
