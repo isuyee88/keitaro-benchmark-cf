@@ -1,6 +1,7 @@
 // report-ranges.test.ts —— #53 日界预设窗口（UTC+8 报表口径）单测。
 // dayKeyRange：Yesterday = [昨天00:00, 今天00:00)、This month = [本月1日, 今天00:00)、
-// Last month = [上月1日, 今天00:00)；untilIso 按 5 分钟取整（SINCE_BUCKET_MS 缓存口径）。
+// Last month = [上月1日, 本月1日)（P0 修复：until 不再是今天00:00，防混入本月数据）；
+// untilIso 按 5 分钟取整（SINCE_BUCKET_MS 缓存口径）。
 import { describe, it, expect } from "vitest";
 
 import { dayKeyRange, startOfLocalDay } from "./report";
@@ -29,14 +30,15 @@ describe("dayKeyRange", () => {
     expect(MS(r.untilIso)).toBe(MS("2026-11-05T16:00:00Z"));
   });
 
-  it("last_month = [上月1日本地00:00, 今天本地00:00)——2026-11 的上月 = 2026-10", () => {
+  it("last_month = [上月1日本地00:00, 本月1日本地00:00)——2026-11 的上月 = 2026-10", () => {
     const r = dayKeyRange("last_month", NOW);
     expect(MS(r.sinceIso)).toBe(MS("2026-09-30T16:00:00Z")); // 本地 2026-11 → 上月 10-01 本地 00:00
-    expect(MS(r.untilIso)).toBe(MS("2026-11-05T16:00:00Z"));
-    // 跨年：UTC+8 本地 2027-03-10 12:00 → 上月 = 2027-02-01 本地 00:00 = UTC 2027-01-31T16:00:00Z
+    expect(MS(r.untilIso)).toBe(MS("2026-10-31T16:00:00Z")); // 本地 11-01 00:00，不混入本月已过天数
+    // 跨年：UTC+8 本地 2027-03-10 12:00 → 上月 = [2027-02-01, 2027-03-01) 本地
     const MAR = Date.parse("2027-03-10T04:00:00Z");
     const feb = dayKeyRange("last_month", MAR);
     expect(MS(feb.sinceIso)).toBe(MS("2027-01-31T16:00:00Z"));
+    expect(MS(feb.untilIso)).toBe(MS("2027-02-28T16:00:00Z"));
   });
 
   it("untilIso 按 5 分钟取整（缓存可命中）", () => {
