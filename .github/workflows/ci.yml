@@ -81,6 +81,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # GH runner 未预装 Playwright 浏览器（第三跑实证：134 failed browserType.launch）——
+      # chromium 即可（projects 仅 chromium；--with-deps 装系统依赖）。
+      - run: npx playwright install chromium --with-deps
       # 前端+Worker 构建：wrangler preview 使用 dist/**/wrangler.json（经 .wrangler/deploy/config.json），
       # stale dist 缺 previews 块会报 "missing a previews block"（本机实证）——必须先 build。
       - run: npm run build
