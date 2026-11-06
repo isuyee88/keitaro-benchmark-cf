@@ -277,7 +277,18 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       cost_model: "cpa",
       cost: 12.5,
       parameters: JSON.stringify([{ name: "utm_source", value: "fb" }]),
-      s2s_postbacks: JSON.stringify([{ name: "approved", value: "https://post.example/cb" }]),
+      s2s_postbacks: JSON.stringify([
+        {
+          name: "approved",
+          value: "https://post.example/cb",
+          method: "POST",
+          statuses: ["sale", "lead"],
+          params: [
+            { name: "keyword", value: "{keyword}" },
+            { name: "cost", value: "{cost}" },
+          ],
+        },
+      ]),
     });
     expect(campaign.status).toBe(201);
     const cId = ((await campaign.json()) as any).row.id;
@@ -292,7 +303,18 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       default_source_id: "src-1",
     });
     expect(JSON.parse(cRow.parameters)).toEqual([{ name: "utm_source", value: "fb" }]);
-    expect(JSON.parse(cRow.s2s_postbacks)).toEqual([{ name: "approved", value: "https://post.example/cb" }]);
+    expect(JSON.parse(cRow.s2s_postbacks)).toEqual([
+      {
+        name: "approved",
+        value: "https://post.example/cb",
+        method: "POST",
+        statuses: ["sale", "lead"],
+        params: [
+          { name: "keyword", value: "{keyword}" },
+          { name: "cost", value: "{cost}" },
+        ],
+      },
+    ]);
 
     const offer = await call("POST", "/api/admin/offers", {
       name: "O-full",
@@ -405,6 +427,16 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       ["campaigns", { name: "c", cost: -1 }],
       ["campaigns", { name: "c", parameters: "{not-json" }],
       ["campaigns", { name: "c", s2s_postbacks: JSON.stringify([{ name: "approved", value: "ftp://x" }]) }],
+      // #72：扩展键校验——method 枚举 / statuses 枚举 / params 行结构。
+      [
+        "campaigns",
+        { name: "c", s2s_postbacks: JSON.stringify([{ name: "p", value: "https://x/cb", method: "PUT" }]) },
+      ],
+      [
+        "campaigns",
+        { name: "c", s2s_postbacks: JSON.stringify([{ name: "p", value: "https://x/cb", statuses: ["confirmed"] }]) },
+      ],
+      ["campaigns", { name: "c", s2s_postbacks: JSON.stringify([{ name: "p", value: "https://x/cb", params: [{}] }]) }],
       ["offers", { name: "o", url: "https://e.com/o", offer_type: "bad" }],
       ["offers", { name: "o", url: "https://e.com/o", redirect_type: "307" }],
       ["flows", { name: "f", schema_type: "bad" }],

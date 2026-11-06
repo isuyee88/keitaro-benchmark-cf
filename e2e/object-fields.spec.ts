@@ -100,10 +100,19 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   await page.getByLabel("Parameter name 1").fill("utm_source");
   await page.getByLabel("Parameter value 1").fill("fb");
 
+  // #72：S2S postbacks 结构化行——URL + Method select + Statuses 多选 + 参数矩阵预置位。
   await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
   await page.getByRole("button", { name: "Add S2S postback" }).click();
   await page.getByLabel("S2S postback name 1").fill("approved");
-  await page.getByLabel("S2S postback value 1").fill("https://post.example/cb");
+  await page.getByLabel("S2S postback URL 1").fill("https://post.example/cb");
+  await page.getByLabel("S2S postback Method 1").selectOption("POST");
+  await page.getByLabel("S2S postback 1 statuses").getByRole("button", { name: "sale", exact: true }).click();
+  await page.getByLabel("S2S postback 1 statuses").getByRole("button", { name: "lead", exact: true }).click();
+  // Add row 已自动展开参数矩阵（对齐 Keitaro：Add a postback 时参数区直接可见），无需再点 Toggle。
+  await page.getByRole("button", { name: "Keyword", exact: true }).click();
+  await page.getByRole("button", { name: "Cost", exact: true }).click();
+  await page.getByLabel("S2S postback param value 1.1").fill("{keyword}");
+  await page.getByLabel("S2S postback param value 1.2").fill("{cost}");
 
   await page.getByTestId("entity-form-submit").click();
   await expect.poll(() => store.campaigns[0]?.alias).toBe("cmp-alias");
@@ -119,13 +128,41 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
     cost: 12.5,
   });
   expect(JSON.parse(String(saved.parameters))).toEqual([{ name: "utm_source", value: "fb" }]);
-  expect(JSON.parse(String(saved.s2s_postbacks))).toEqual([{ name: "approved", value: "https://post.example/cb" }]);
+  // #72：扩展键持久化——GET 默认不写键（省字节），POST/非空 statuses/非空 params 才落 JSON。
+  expect(JSON.parse(String(saved.s2s_postbacks))).toEqual([
+    {
+      name: "approved",
+      value: "https://post.example/cb",
+      method: "POST",
+      statuses: ["sale", "lead"],
+      params: [
+        { name: "Keyword", value: "{keyword}" },
+        { name: "Cost", value: "{cost}" },
+      ],
+    },
+  ]);
 
   await page.reload();
   await expect(page.getByLabel("Domain ID")).toHaveValue("dom-1");
   await expect(page.getByLabel("Alias")).toHaveValue("cmp-alias");
   await expect(page.getByLabel("Flow rotation")).toHaveValue("random");
   await expect(page.getByLabel("Cost", { exact: true })).toHaveValue("12.5");
+
+  // #72：reload 后 Method/Statuses/参数矩阵回读一致。
+  await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
+  await expect(page.getByLabel("S2S postback URL 1")).toHaveValue("https://post.example/cb");
+  await expect(page.getByLabel("S2S postback Method 1")).toHaveValue("POST");
+  await expect(
+    page.getByLabel("S2S postback 1 statuses").getByRole("button", { name: "sale", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByLabel("S2S postback 1 statuses").getByRole("button", { name: "lead", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Toggle S2S postback 1 params" }).click();
+  await expect(page.getByLabel("S2S postback param name 1.1")).toHaveValue("Keyword");
+  await expect(page.getByLabel("S2S postback param value 1.1")).toHaveValue("{keyword}");
+  await expect(page.getByLabel("S2S postback param name 1.2")).toHaveValue("Cost");
+  await expect(page.getByLabel("S2S postback param value 1.2")).toHaveValue("{cost}");
 });
 
 test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回", async ({ page }) => {

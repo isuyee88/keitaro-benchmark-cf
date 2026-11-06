@@ -61,6 +61,67 @@ const jsonRows = (opts: { urlValues?: boolean } = {}) =>
         : "rows must be JSON array of {name, value}",
     );
 
+/** #72：Keitaro Statuses 枚举（7 项，小写 id）。口径说明：与 Settings → Conversion types
+ * 的 6 默认类型（无 new）不同——Statuses 是 Keitaro 回传过滤状态，含 new（未确认）；
+ * postback 落库时仍经 normalizeConversionStatus 归一，此处只约束存值合法。 */
+const POSTBACK_STATUSES = ["new", "sale", "lead", "rejected", "trash", "registration", "deposit"];
+
+const s2sRows = z
+  .string()
+  .trim()
+  .max(20000)
+  .nullable()
+  .default(null)
+  .refine((v) => {
+    if (v == null || v === "") return true;
+    try {
+      const o = JSON.parse(v);
+      return (
+        Array.isArray(o) &&
+        o.length <= 50 &&
+        o.every((r) => {
+          if (!r || typeof r !== "object") return false;
+          if (!(
+            typeof r.name === "string" &&
+            r.name.trim().length > 0 &&
+            r.name.length <= 100 &&
+            typeof r.value === "string" &&
+            r.value.length <= 2048 &&
+            (r.value === "" || /^https?:\/\//i.test(r.value))
+          ))
+            return false;
+          if (r.method !== undefined && r.method !== "GET" && r.method !== "POST") return false;
+          if (r.statuses !== undefined) {
+            if (
+              !Array.isArray(r.statuses) ||
+              r.statuses.length > 7 ||
+              r.statuses.some((s: unknown) => !POSTBACK_STATUSES.includes(String(s)))
+            )
+              return false;
+          }
+          if (r.params !== undefined) {
+            const paramsOk = (p: unknown): boolean => {
+              if (!p || typeof p !== "object") return false;
+              const q = p as { name?: unknown; value?: unknown };
+              return (
+                typeof q.name === "string" &&
+                q.name.trim().length > 0 &&
+                q.name.length <= 100 &&
+                typeof q.value === "string" &&
+                q.value.length <= 256
+              );
+            };
+            if (!Array.isArray(r.params) || r.params.length > 20 || r.params.some((p: unknown) => !paramsOk(p)))
+              return false;
+          }
+          return true;
+        })
+      );
+    } catch {
+      return false;
+    }
+  }, "rows must be JSON array of {name, value: http(s) URL, method?, statuses?, params?}");
+
 export const offerSchema = z.object({
   name,
   url: z
@@ -135,7 +196,11 @@ export const campaignSchema = z.object({
   cost_model: z.enum(["cpc", "cpm", "cpa", "fixed"]).default("cpc"),
   cost: z.number().min(0).max(1_000_000_000).default(0),
   parameters: jsonRows(),
-  s2s_postbacks: jsonRows({ urlValues: true }),
+  // #72：S2S postbacks 结构化行——{name, value: http(s) URL, method?: GET|POST,
+  // statuses?: Keitaro 7 状态枚举, params?: [{name, value}]}。与 issue 正文"后端无需改"
+  // 的妥协：纯 {name,value} 表达不了 Method/Statuses/参数矩阵，schema 扩展是可选键、
+  // 旧数据（[{name,value}]）完全兼容，存量校验/单测（ftp://x → 400）语义不变。
+  s2s_postbacks: s2sRows,
   // #71：Code settings 三开关（Tracking tab 持久化到 campaign 行）。
   send_se_referrer: bool01,
   use_title_as_keyword: bool01,
