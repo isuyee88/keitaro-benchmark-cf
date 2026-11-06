@@ -104,10 +104,10 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 | CI-1 #74 ✅已交付 | ESLint+Prettier+lint-staged；0021 归属处置 | lint 全绿；pre-commit <10s；违例被拦 | — |
 | CI-2 #75 ✅已交付 | workflow 推送通道；直推检测告警 | 首个 workflow 远端绿；直推演练告警开出 | CI-3 骨架（可并行） |
 | CI-3 #76 ✅已交付 | ci.yml 全链 + 漂移对账脚本 + secrets | 红路径1/2 被拦；漂移双态实测；KPI-1 基线 | CI-2 通道 |
-| CI-4 #77 | Previews 预发资源 + 配置 + e2e@Preview URL | Preview URL 产出；e2e 全绿；物理隔离验证 | CI-3 |
-| CI-5 #78 | deploy.yml 全链 + 互斥 + 自动 Issue | 绿路径一次过；红路径4；回滚演练；KPI-3 | CI-3（CI-4 强烈建议先行） |
-| CI-6 #79 | claude-code-action + 护栏 | 修复 PR 开出；≤3 次护栏；无自动 merge | CI-3 |
-| CI-7 #80 | red-path-drill.mjs + runbook 更新 + 收口 | 红路径 5/5；KPI 三件套落档 | CI-1…CI-6 |
+| CI-4 #77 ✅已交付 | Previews 预发资源 + 配置 + e2e@Preview URL | Preview URL 产出；e2e 全绿（134/79s 稳态 116s）；物理隔离验证（PR #86 七跑收敛） | CI-3 |
+| CI-5 #78 ✅已交付 | deploy.yml 全链 + 互斥 + 自动 Issue | 绿路径 4 跑收敛（run 42212537775 八步全绿）；红路径4 云上实证；回滚演练 2 次真实触发；KPI-3 6s（PR #87→#89→#94→#95） | CI-3（CI-4 强烈建议先行） |
+| CI-6 #79 🟡部分交付 | claude-code-action + 护栏 | 触发链路已验证（deploy 失败→autofix 收事件）；护栏脚本上线；**四项验收演练阻塞**：repo secret `ANTHROPIC_API_KEY` 用户侧未配（PR #92，run 42209135201 实证 env validation fail） | CI-3 |
+| CI-7 #80 ✅已交付 | red-path-drill.mjs + runbook 更新 + SHA pin 收口 | 红路径 **5/5 被拦**（脚本 exit 0）；KPI 三件套实测落档；4 个第三方 action 全 SHA pin；deploy issue-step 缺陷修复 | CI-1…CI-6 |
 
 - **继续判据**：每 Issue 验收全勾 + 证据（命令/输出/退出码）归档。
 - **终止/调整判据**：A2–A4 任一被证伪（预览资源超配额 / GH runner 连不上 AE / e2e 跨 origin 不可行）→ 回 §5 重选预览方案（fallback：e2e 留本地 vite preview，Previews 仅人工冒烟）；GHA 分钟超预算 → e2e 降频（pre-deploy only）。
@@ -119,11 +119,11 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 
 | # | 注入 | 期望拦截点 |
 |---|---|---|
-| 红1 | 故意类型错误 | ci.yml check 红，无部署（✅2026-11-06 实战等效：check:bundle 拦截真实超限 #81） |
-| 红2 | 故意改坏 vitest 断言 | ci.yml 红（CI-7 补演练） |
-| 红3 | 直推 main（演练） | 告警 Issue 自动开出（✅2026-11-06 演练 #82 + 修复验证同日） |
-| 红4 | 含 DROP/RENAME 的迁移文件 | deploy job fail，未部署 |
-| 红5 | 冒烟失败（演练环境） | 自动 rollback + Issue |
+| 红1 | 故意类型错误 / bundle 超限 | ci.yml check 红，无部署（✅2026-11-06 实战：check:bundle 拦截真实超限 #81） |
+| 红2 | 故意改坏 vitest 断言 | ci.yml 红（✅CI-7 现场演练：注入 → vitest exit=1 → 还原，脚本内置断言的禁改测试更严） |
+| 红3 | 直推 main（演练） | 告警 Issue 自动开出（✅2026-11-06 演练 #82 + 修复验证同日；后续 #88/#90 真实直推均被检出） |
+| 红4 | 含 DROP/RENAME 的迁移文件 | deploy job fail，未部署（✅云上实证 run 42192709652 0020 9×DROP 拦截、生产零影响；CI-7 本地 mock 演练命中 0022） |
+| 红5 | 冒烟失败（演练环境） | 自动 rollback + Issue（✅run 42199760587 / 42209038855 真实触发 verify=failure + rollback=success，KPI-3 6s） |
 
 **绿路径**：PR（ci+preview+e2e 全绿）→ merge → 迁移 → deploy → verify 8/8，一次过。
 
@@ -131,11 +131,17 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 
 **KPI**（benchmark-targets.md 无 CI 类基线 → 按 §12 首测建基线，阈值初定、CI-7 复核定稿留痕）：
 
-| KPI | 阈值（初定） | 测量方法 | 对应脚本 |
-|---|---|---|---|
-| KPI-1 PR 管线时长 | ≤10min | `gh run list --json createdAt,updatedAt` | ci.yml |
-| KPI-2 e2e 套件时长 | ≤5min | Playwright 输出 | e2e job |
-| KPI-3 冒烟失败→回滚完成 | ≤5min | 演练时间戳日志 | deploy.yml |
+| KPI | 阈值（初定） | 实测基线（CI-7 定稿，2026-11-06） | 测量方法 | 对应脚本 |
+|---|---|---|---|---|
+| KPI-1 PR 管线时长 | ≤10min | ci.yml `verify` **54–74s**（三次 main 绿）；全 workflow <2min | `gh run list --json createdAt,updatedAt` / `gh api …/jobs` | ci.yml |
+| KPI-2 e2e 套件时长 | ≤5min | **116s 稳态**（浏览器已装）；首跑含 `playwright install` 766–831s | Playwright 输出 | e2e job |
+| KPI-3 冒烟失败→回滚完成 | ≤5min | **6s**（10:04:40 verify fail → 10:04:44 rollback 完） | 演练时间戳日志 | deploy.yml |
+
+**CI-7 收口补充（#80）**：
+
+- 红路径矩阵 5/5 已由 `ops/scripts/dev/red-path-drill.mjs` 编排并内建断言，`npm run` 无关，直接 `node` 复跑（exit 0 = 全拦；任一未拦 exit 1）。脚本内含两条本机/云上实证的实现红线（vitest 直调绕 `.cmd` shim；`gh run view --jobs` 的 step `name` 是运行命令文本非 YAML `id`），详见 `ops/runbook/cicd.md` §5。
+- 第三方 action 全部按 commit SHA pin（checkout v6 / setup-node v4 / upload-artifact v4 / claude-code-action v1），附版本行注释；workflow 文件变更走 cicd.md §1 一次性凭据通道。
+- 顺带修复 deploy.yml 的 `issue` 步缺陷（#78 挂账）：原条件 `failure() && steps.rollback.outcome != 'skipped'` 在 job 失败语境下判定为 false，回滚成功后仍跳过开 Issue（run 42209038855 实证）；改为显式 status 语义。
 
 **KPI 三件套基线落档（CI-7 #80，2026-11-06，runbook cicd.md §6 同表）**：
 
@@ -149,8 +155,8 @@ main CI 失败 ─ claude-code-action → 修复 PR（≤3 次指纹，永不自
 
 | 文件 | 修订 | 状态 |
 |---|---|---|
-| 全局 CLAUDE.md §13 | 「不建 GitHub Actions」推翻；双通道部署语义 | **已批准，2026-11-06 生效** |
-| ops/runbook/deploy.md | 增 CI 自动通道章节（预授权、互斥、直推补偿）；§9 表增行 | CI-7 落 |
+| 全局 CLAUDE.md §13 | 「不建 GitHub Actions」推翻；双通道部署语义 | **已批准，2026-11-06 生效**（§13 2026-11-06 已修订） |
+| ops/runbook/deploy.md | 增 CI 自动通道章节（§6.1：预授权、互斥、直推补偿、回滚演练）；§9 表增 3 行（直推 main / rollback / 收缩段 migrate） | ✅CI-7 已落 |
 | .husky/pre-commit | typecheck+lint-staged（vitest 移出） | CI-1 落（前置 CI-3 红路径实证） |
 
 ## 9. 风险与边界

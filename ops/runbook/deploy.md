@@ -116,6 +116,32 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 - 自定义域解除：`wrangler domains delete keitaro-benchmark-cf <domain>`（高风险，人工确认）。
 - workflow 文件变更 SOP（classicPCtoken 一次性凭据通道、直推告警处置）见 `ops/runbook/cicd.md` §1/§3（CI-2 #75）。
 
+### 6.1 CI 自动通道（CI-5 #78 起，双通道之一）
+
+**语义：CI 全绿 = 一次性预授权**——`push main` 由 `.github/workflows/deploy.yml` 自动跑完整链，无需再走 `ops/run.mjs deploy prod` 的交互 prod-ok。手动通道（§5）保留不变，两通道并存。预授权 ≠ 无限授权，边界如下：
+
+| 环节 | 约束 |
+|---|---|
+| 迁移 | 必须 expand-only。`expand-only-guard.mjs` 查远程 `d1_migrations` 名单算 pending 后 grep 禁改语句（`DROP TABLE` / `DROP COLUMN` / `RENAME` / `ALTER TABLE … DROP`），命中即 fail 中止，**未部署**转人工 |
+| 迁移失败 | `steps.migrate.outcome == 'failure'` 也触发回滚（部署可能已发生） |
+| 验收 | `prod-verify.mjs`（BASE = `https://p.isuyee.com`）只读 8 项；runner 海外直连，须置 `PROXY_URL: ""` 显式禁代理 |
+| 失败 | 必须回滚：`wrangler rollback --yes`，KPI-3 口径 = 冒烟失败 → rollback 完成 ≤5min（实测 <1min） |
+| 失败留痕 | 回滚后自动开 `[ci-deploy]` Issue（标签 ops + defect），同 commit 重复失败按标题查重追加评论 |
+| 互斥 | `concurrency: prod-deploy`（`cancel-in-progress: false`）——同一时刻仅一个生产部署；CI 在跑时手动 `run.mjs deploy prod` 排队等待，勿强插 |
+| action 版本 | 全部第三方 action 按 commit SHA pin（附版本行注释供升级）；升级须人工改，禁 `@vN` 浮动 tag |
+| secrets | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`（repo secrets）；`ANTHROPIC_API_KEY` 供 ci-autofix（CI-6 #79） |
+
+**直推 main 的补偿机制**：Free 档私仓无分支保护/rulesets（实测 403），直推 main 无法硬拦。补偿 = `push-main-guard` 直推告警 Issue（cicd.md §3）+ CI 自动部署链的守卫/回滚双保险 + 人工复核。**结论：直推 main 仍属违规路径，仅在明确授权场景使用，且必须走告警 Issue 闭环。**
+
+**回滚演练（三契约：生产系统须有实测回滚路径）**：判据 → ① `prod-verify` 任一可跑项 FAIL（健康/SPA/静态/401 之一）；② `migrate` 步 FAIL；③ 数据正确性硬信号（转化/归因异常）由人工判定后手动通道执行。演练口径：`node ops/scripts/dev/red-path-drill.mjs` 红5 项核对真实触发 run 的 `verify=failure` + `rollback=success`（run 42199760587 / 42209038855 已实测）；CI-7 #80 落档。
+
+```bash
+# 复盘某次自动部署失败（含回滚段与 KPI-3 时间戳）
+gh run view <run-id> --repo isuyee88/keitaro-benchmark-cf --log
+# 只读核对红路径矩阵（离线跳过 GitHub API；不碰远程、不碰生产）
+node ops/scripts/dev/red-path-drill.mjs [--offline]
+```
+
 ## 7. 生产密钥
 
 - `.dev.vars` 是本地密钥（git 忽略）；生产密钥由 `wrangler secret put` 配置（**本会话用户已总授权**，仍逐个执行、不打印值）。
@@ -196,3 +222,6 @@ checkout@v6 → npm ci → expand-only-guard（禁改迁移 exit 1 转人工 / �
 | `node ops/run.mjs deploy prod` | 高 | settings ask + 交互 prod-ok |
 | `node ops/run.mjs d1 migrate prod` | 高 | settings ask |
 | `wrangler secret put` / 自定义域绑定 / `git push` | 高/问询 | 均 ask，需人工确认 |
+| `git push origin main`（触发 CI 自动部署链，§6.1） | 高 | 一次性预授权仅覆盖 CI 全绿路径；仍须 ask + 直推告警闭环，禁在守卫拦截下强行 apply |
+| `wrangler rollback --yes`（CI 失败自动执行 / 手动回退） | 高（生产版本切换） | CI 内为自动；手动执行走 ask |
+| `wrangler d1 migrations apply <db> --remote`（收缩段 0022 等） | 高（含 RENAME/DROP，守卫按设计拦截） | 人工通道：备份先行（`d1 export`）→ 审阅 → apply → 核对，见 cicd.md §4 |

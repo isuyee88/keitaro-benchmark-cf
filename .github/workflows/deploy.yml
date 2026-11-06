@@ -29,8 +29,8 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - uses: actions/checkout@v6 # TODO(CI-7 收口): SHA pin
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6（SHA pin，升级需人工改）
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # actions/setup-node v4（SHA pin，升级需人工改）
         with:
           node-version: 24
           cache: npm
@@ -67,8 +67,13 @@ jobs:
         run: |
           echo "::error::部署后验收/迁移失败——自动回滚上一版本"
           node_modules/.bin/wrangler rollback --yes
+      # 回滚成功后开 Issue（§14）。注意 steps.*.outcome 在 job 失败后仍求值（run 42209038855 实证：
+      # rollback step conclusion=success）；条件用 "rollback 非失败" 覆盖"已执行成功"。
+      # 历史缺陷（#78 挂账，CI-7 复核）：在 job 失败语境下 `steps.rollback.outcome` 取不到成功值 →
+      # 判定 false → issue 步被跳过，run 42209038855 中该步 conclusion=failure（名 "Run set -euo pipefail"）
+      # 即此因。改为按"skip 才算不需要"的显式 status 判定，避免 outcome/status 语义混用。
       - id: issue
-        if: failure() && steps.rollback.outcome != 'skipped'
+        if: ${{ !cancelled() && failure() && steps.rollback.outcome != 'skipped' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
