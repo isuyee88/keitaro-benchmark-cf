@@ -789,3 +789,106 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
     expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-default");
   });
 });
+
+describe("#102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标）", () => {
+  function flowJson(over: Record<string, unknown>): Record<string, unknown> {
+    return {
+      flowId: "f-x",
+      campaignId: "camp-1",
+      offerId: "offer-x",
+      landingId: null,
+      isDefault: 0,
+      state: "active",
+      filters: null,
+      weight: 100,
+      position: 0,
+      ...over,
+    };
+  }
+  const tokenFor = async (over: Partial<Ct3TokenPayload> = {}) =>
+    ct3.sign(makePayload({ flowId: "", landingId: "", ...over }), SECRET);
+
+  /** 单 flow（无竞争）+ 指定 filters，返回点击是否落到该 flow。 */
+  async function hitsFlow(
+    filters: string,
+    opts: { country?: string; keyword?: string; unique?: boolean; subId?: string } = {},
+  ): Promise<boolean> {
+    const flows = JSON.stringify([flowJson({ flowId: "f-t", offerId: "offer-t", filters })]);
+    const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, null, flows, {
+      "offer:offer-t": OFFER_JSON,
+    });
+    if (opts.unique === false) uniqueStub.isUnique.mockResolvedValue({ isUnique: false, dupe: "ip_ua" });
+    const url = new URL(`http://localhost/c/${await tokenFor()}`);
+    if (opts.keyword !== undefined) url.searchParams.set("keyword", opts.keyword);
+    if (opts.subId !== undefined) url.searchParams.set("sub_id", opts.subId);
+    const req = new Request(url, { headers: { "user-agent": "M" } });
+    (req as Request & { cf?: { country?: string } }).cf = { country: opts.country ?? "US" };
+    const res = await app.request(req, undefined, env);
+    return res.status === 302 && writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2] === "f-t";
+  }
+
+  it("__mode=OR：任一条命中即选入（country CN + device mobile，UA mobile 命中其一）", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-t", offerId: "offer-t", filters: '{"__mode":"OR","country":["CN"],"device":["mobile"]}' }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
+    const url = new URL(`http://localhost/c/${await tokenFor()}`);
+    const req = new Request(url, {
+      headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" },
+    });
+    (req as Request & { cf?: { country?: string } }).cf = { country: "US" };
+    const res = await app.request(req, undefined, env);
+    expect(res.status === 302 && writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2] === "f-t").toBe(true);
+  });
+
+  it("__mode=AND（默认）：须全条命中才选入", async () => {
+    expect(await hitsFlow('{"country":["CN"],"device":["mobile"]}', { country: "US" })).toBe(false);
+  });
+
+  it("AND 且全部命中 → 选入（回归：存量 4 维语义不变）", async () => {
+    expect(await hitsFlow('{"country":["US"],"device":["desktop"]}', { country: "US" })).toBe(true);
+  });
+
+  it("OR 且全部不命中 → 不选入", async () => {
+    expect(await hitsFlow('{"__mode":"OR","country":["CN"],"device":["mobile"]}', { country: "US" })).toBe(false);
+  });
+
+  it("keyword 为包含语义：utm_term 命中 → 选入", async () => {
+    expect(await hitsFlow('{"keyword":["shoes"]}', { keyword: "buy-shoes-now" })).toBe(true);
+  });
+
+  it("keyword 不命中 → 不选入（不再静默 fail-open）", async () => {
+    expect(await hitsFlow('{"keyword":["shoes"]}', { keyword: "hats" })).toBe(false);
+  });
+
+  it('uniqueness IS（["true"]）→ 只要新访客', async () => {
+    expect(await hitsFlow('{"uniqueness":["true"]}', { unique: true })).toBe(true);
+    expect(await hitsFlow('{"uniqueness":["true"]}', { unique: false })).toBe(false);
+  });
+
+  it('uniqueness IS NOT（["false"]）→ 只要老访客', async () => {
+    expect(await hitsFlow('{"uniqueness":["false"]}', { unique: false })).toBe(true);
+    expect(await hitsFlow('{"uniqueness":["false"]}', { unique: true })).toBe(false);
+  });
+
+  it("unknown 维度 fail-open 放行 + console.warn 一次（可观测）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await hitsFlow('{"totally_unknown_dim":["x"]}')).toBe(true);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("空值条目（values=[]）不参与求值，不掐死流量", async () => {
+    expect(await hitsFlow('{"country":[]}')).toBe(true);
+    expect(await hitsFlow('{"__mode":"AND","country":[],"device":["desktop"]}')).toBe(true);
+  });
+
+  it("subId 维度走 resolveSubId（?sub_id= 命中）", async () => {
+    expect(await hitsFlow('{"subId":["abc"]}', { subId: "abc" })).toBe(true);
+    expect(await hitsFlow('{"subId":["abc"]}', { subId: "zzz" })).toBe(false);
+  });
+
+  it("存量快照回归：损坏 JSON / 空 filters → 不过滤（fail-open）", async () => {
+    expect(await hitsFlow("{not json")).toBe(true);
+    expect(await hitsFlow("")).toBe(true);
+  });
+});

@@ -12,6 +12,7 @@ export interface ClickDimensions {
   browser: string; // edge|chrome|firefox|safari|opera|other
   sourceId: string; // 流量源 ID（?source_id=/?source=/?utm_source=），未知 ''
   subId: string; // 子渠道 ID（?sub_id=/?subid=/?s1=），未知 ''
+  keyword: string; // #102：关键词（默认别名 keyword/utm_term/utm_kwd，见 runtime-settings），未知 ''
   referrer: string; // 截断 512，未知 ''
 }
 
@@ -72,6 +73,20 @@ export function parseSubId(url: URL): string {
 }
 
 /** 流量源 ID：优先显式 source_id，其次 source / utm_source；限长 128。 */
+/** #102：Keyword（默认别名 keyword/utm_term/utm_kwd）——与 Source/SubId 同口径清洗。 */
+export function parseKeyword(url: URL): string {
+  for (const name of ["keyword", "utm_term", "utm_kwd"]) {
+    const v = url.searchParams.get(name);
+    if (!v) continue;
+    const clean = v
+      .replace(/[\u0000-\u001f\u007f]/g, "")
+      .trim()
+      .slice(0, 128);
+    if (clean) return clean;
+  }
+  return "";
+}
+
 export function parseSourceId(url: URL): string {
   for (const name of ["source_id", "source", "utm_source"]) {
     const v = url.searchParams.get(name);
@@ -94,6 +109,7 @@ export function extractDimensions(ua: string, country: unknown, url: URL, referr
     browser: parseBrowser(ua),
     sourceId: parseSourceId(url),
     subId: parseSubId(url),
+    keyword: parseKeyword(url),
     referrer: (referrer || "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512),
   };
 }
