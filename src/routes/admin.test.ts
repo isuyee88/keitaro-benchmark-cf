@@ -224,6 +224,35 @@ describe("offers CRUD 闭环", () => {
       rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
     });
     expect(mutexPut.status).toBe(400);
+
+    // #153：PUT 不带 rows 键时，DB 存量行仍保留 → 互斥必须照常触发（API 直调绕过路径）。
+    const withRows = await call("POST", "/api/admin/flows", {
+      name: "D4",
+      campaign_id: "camp-d",
+      rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
+    });
+    expect(withRows.status).toBe(201);
+    const rowFlow = ((await withRows.json()) as any).row;
+    const bypassPut = await call("PUT", `/api/admin/flows/${rowFlow.id}`, {
+      name: "D4",
+      campaign_id: "camp-d",
+      direct_url: "https://d.example/lp", // 不带 rows 键
+    });
+    expect(bypassPut.status).toBe(400);
+
+    // 清空行（rows: []）后不再有存量行 → 同一 PUT 可写入 direct_url。
+    const cleared = await call("PUT", `/api/admin/flows/${rowFlow.id}`, {
+      name: "D4",
+      campaign_id: "camp-d",
+      rows: [],
+    });
+    expect(cleared.status).toBe(200);
+    const afterClear = await call("PUT", `/api/admin/flows/${rowFlow.id}`, {
+      name: "D4",
+      campaign_id: "camp-d",
+      direct_url: "https://d.example/lp",
+    });
+    expect(afterClear.status).toBe(200);
   });
 
   it("#104-S3 flows action：合法 type 入库并入快照；界外 type 拒 400；payload 与 404/无 payload 均可", async () => {
