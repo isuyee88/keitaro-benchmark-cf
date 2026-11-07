@@ -25,6 +25,7 @@ import {
   type FieldConfig,
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
+import { fetchGroupedReport } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
 import {
   networkTemplateOptions,
@@ -863,6 +864,13 @@ const EMPTY_FLOW: FlowForm = {
   notes: "",
 };
 
+// #105：Flows 面板运营统计范围 → AE since_iso（与面板下拉选项一一对应）。
+type FlowStatsRange = "24h" | "7d" | "30d";
+function sinceForRange(range: FlowStatsRange): string {
+  const hours = range === "24h" ? 24 : range === "7d" ? 24 * 7 : 24 * 30;
+  return new Date(Date.now() - hours * 3600_000).toISOString();
+}
+
 export default function EntityEditor({ name }: { name: EntityName }) {
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
@@ -885,6 +893,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
+  // #105：Flows 面板运营统计时间范围（AE 按 flowId 聚合）。
+  const [statsRange, setStatsRange] = useState<FlowStatsRange>("24h");
   // #104-S1：多行 rotation 行编辑态（仅 flows 编辑页使用；保存随 body.rows 提交）。
   const [schemaRows, setSchemaRows] = useState<FlowRowEntry[]>([]);
   // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
@@ -944,6 +954,24 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       qc.invalidateQueries({ queryKey: ["entities", name] });
       navigate(config.path);
     },
+  });
+
+  // #105：Flows 面板行级动作——Archive（复用 DELETE = 归档语义）/Clone（POST 复制本行）。
+  const archiveFlow = useMutation({
+    mutationFn: (flowId: string) => deleteEntity("flows", flowId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["entities", "flows"] });
+      flowStatsQ.refetch();
+    },
+  });
+  const cloneFlow = useMutation({
+    mutationFn: (f: Record<string, unknown>) => {
+      // 仅复制可写字段；id/archived_at/created_at/updated_at 由服务端生成。
+      const copy: Record<string, unknown> = { ...f };
+      for (const k of ["id", "archived_at", "created_at", "updated_at", "rows"]) delete copy[k];
+      return createEntity("flows", { ...copy, name: `${String(f.name ?? "Flow")} (copy)` });
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["entities", "flows"] }),
   });
 
   const tracking = useMutation({
@@ -1007,6 +1035,26 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     () => (flowsQ.data ?? []).filter((f) => String(f.campaign_id ?? "") === String(id)),
     [flowsQ.data, id],
   );
+
+  // #105：Flows 面板运营列 Clicks/UC/Bots——AE 按 flowId 聚合本 campaign 的点击（沿用现有范围下拉）。
+  const flowStatsQ = useQuery({
+    queryKey: ["flow-stats", id, statsRange],
+    queryFn: () =>
+      fetchGroupedReport(["flowId"], sinceForRange(statsRange), {
+        filters: { campaignId: String(id) },
+        limit: 2000,
+      }),
+    enabled: name === "campaigns" && !isNew,
+    retry: false,
+  });
+  const flowStats = useMemo(() => {
+    const out = new Map<string, { clicks: number; uniques: number }>();
+    for (const r of flowStatsQ.data?.rows ?? []) {
+      const key = String(r.values?.[0] ?? "");
+      if (key) out.set(key, { clicks: r.clicks, uniques: r.uniques });
+    }
+    return out;
+  }, [flowStatsQ.data]);
 
   // #73：Create Flow 弹层的 Offer/Landing 选择器——选项来自本 campaign 归属的对象（campaign_id 过滤）。
   const offersQ = useQuery({
@@ -1670,14 +1718,24 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 <button type="button" className="tc-btn tc-icon-btn" aria-label="收起" disabled>
                   <Icon name="chevron" width={14} height={14} className="-rotate-90" />
                 </button>
-                <select aria-label="Flows 时间范围" className="tc-select w-[170px]" defaultValue="24h">
+                <select
+                  aria-label="Flows 时间范围"
+                  className="tc-select w-[170px]"
+                  value={statsRange}
+                  onChange={(e) => setStatsRange(e.target.value as FlowStatsRange)}
+                >
                   <option value="24h">Today</option>
+                  <option value="7d">Last 7 days</option>
+                  <option value="30d">Last 30 days</option>
                 </select>
                 <button
                   type="button"
                   aria-label="刷新 Flows"
                   className="tc-btn tc-icon-btn"
-                  onClick={() => flowsQ.refetch()}
+                  onClick={() => {
+                    flowsQ.refetch();
+                    flowStatsQ.refetch();
+                  }}
                 >
                   <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
                 </button>
@@ -1695,19 +1753,73 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     <th>Offer</th>
                     <th>Landing page</th>
                     <th>Type</th>
+                    <th>Weight</th>
+                    <th>Position</th>
+                    <th>Status</th>
+                    <th>Clicks</th>
+                    <th>UC</th>
+                    <th>Bots</th>
+                    <th aria-label="Actions" />
                   </tr>
                 </thead>
                 <tbody>
-                  {campaignFlows.map((f) => (
-                    <tr key={f.id}>
-                      <td>{String(f.name ?? "—")}</td>
-                      <td>{String(f.offer_id ?? "—")}</td>
-                      <td>{String(f.landing_id ?? "—")}</td>
-                      <td>
-                        {Number(f.is_default) === 1 ? "Default" : Number(f.is_default) === 2 ? "Forced" : "Regular"}
-                      </td>
-                    </tr>
-                  ))}
+                  {campaignFlows.map((f) => {
+                    const stats = flowStats.get(String(f.id));
+                    const inactive = String(f.state ?? "active") !== "active";
+                    return (
+                      <tr key={f.id} data-testid={`campaign-flow-row-${f.id}`} className={inactive ? "opacity-50" : ""}>
+                        <td>{String(f.name ?? "—")}</td>
+                        <td>{String(f.offer_id ?? "—")}</td>
+                        <td>{String(f.landing_id ?? "—")}</td>
+                        <td>
+                          {Number(f.is_default) === 1 ? "Default" : Number(f.is_default) === 2 ? "Forced" : "Regular"}
+                        </td>
+                        <td>{String(f.weight ?? "—")}</td>
+                        <td>{String(f.position ?? "—")}</td>
+                        <td data-testid={`campaign-flow-status-${f.id}`}>
+                          {inactive ? <span className="tc-badge">Inactive</span> : "Active"}
+                        </td>
+                        <td data-testid={`campaign-flow-clicks-${f.id}`}>{stats ? stats.clicks : "—"}</td>
+                        <td data-testid={`campaign-flow-uniques-${f.id}`}>{stats ? stats.uniques : "—"}</td>
+                        {/* Bots 维度需 blob10 聚合，分组报表未提供该指标 → 占位「—」，见 #105 评论。 */}
+                        <td data-testid={`campaign-flow-bots-${f.id}`}>—</td>
+                        <td>
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              className="tc-link text-xs"
+                              data-testid={`campaign-flow-edit-${f.id}`}
+                              onClick={() => navigate(`/flows/${f.id}`)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="tc-link text-xs"
+                              data-testid={`campaign-flow-clone-${f.id}`}
+                              disabled={cloneFlow.isPending}
+                              onClick={() => cloneFlow.mutate(f as Record<string, unknown>)}
+                            >
+                              Clone
+                            </button>
+                            <button
+                              type="button"
+                              className="text-xs text-[var(--tc-danger)]"
+                              data-testid={`campaign-flow-archive-${f.id}`}
+                              disabled={archiveFlow.isPending}
+                              onClick={() => {
+                                if (window.confirm(`Archive flow "${String(f.name ?? f.id)}"?`)) {
+                                  archiveFlow.mutate(String(f.id));
+                                }
+                              }}
+                            >
+                              Archive
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}

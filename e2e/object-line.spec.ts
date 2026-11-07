@@ -327,6 +327,78 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await expect(page.getByLabel("Send query params")).toBeChecked();
 });
 
+test("#105 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: [campaign(1)],
+    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
+    landings: [],
+    flows: [
+      {
+        id: "f1",
+        name: "Flow Active",
+        campaign_id: "c1",
+        offer_id: "o1",
+        is_default: 0,
+        weight: 60,
+        position: 1,
+        state: "active",
+      },
+      {
+        id: "f2",
+        name: "Flow Paused",
+        campaign_id: "c1",
+        offer_id: "o1",
+        is_default: 1,
+        weight: 40,
+        position: 2,
+        state: "inactive",
+      },
+    ],
+  });
+  // #105：运营列数据源——AE 按 flowId 聚合（Clicks/UC）。
+  await page.route("**/api/report/group**", (r) =>
+    json(r, 200, {
+      ok: true,
+      dims: ["flowId"],
+      rows: [
+        { values: ["f1"], clicks: 123, uniques: 100, cost: 0 },
+        { values: ["f2"], clicks: 7, uniques: 5, cost: 0 },
+      ],
+      has_more: false,
+    }),
+  );
+  await page.goto("/campaigns/c1");
+
+  const table = page.getByTestId("campaign-flows");
+  await expect(table).toBeVisible();
+  // 运营列：Weight/Position/Status。
+  await expect(table).toContainText("Weight");
+  await expect(table).toContainText("Position");
+  await expect(table).toContainText("Status");
+  await expect(page.getByTestId("campaign-flow-status-f2")).toContainText("Inactive");
+  await expect(page.getByTestId("campaign-flow-status-f1")).toContainText("Active");
+  // Clicks/UC 来自 AE 聚合。
+  await expect(page.getByTestId("campaign-flow-clicks-f1")).toHaveText("123");
+  await expect(page.getByTestId("campaign-flow-uniques-f1")).toHaveText("100");
+  await expect(page.getByTestId("campaign-flow-clicks-f2")).toHaveText("7");
+
+  // Clone：生成副本并刷新列表。
+  await page.getByTestId("campaign-flow-clone-f1").click();
+  await expect(table).toContainText("Flow Active (copy)");
+
+  // Edit：跳 /flows/:id 编辑器。
+  await page.getByTestId("campaign-flow-edit-f1").click();
+  await expect(page).toHaveURL(/\/flows\/f1$/);
+  await expect(page.getByTestId("entity-form")).toBeVisible();
+
+  // Archive：确认后该行消失。
+  page.on("dialog", (d) => d.accept());
+  await page.goto("/campaigns/c1");
+  await expect(page.getByTestId("campaign-flow-row-f1")).toBeVisible();
+  await page.getByTestId("campaign-flow-archive-f1").click();
+  await expect(page.getByTestId("campaign-flow-row-f1")).toHaveCount(0);
+});
+
 test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async ({ page }) => {
   await mockObjects(page, {
     offers: [
