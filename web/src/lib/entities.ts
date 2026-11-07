@@ -170,6 +170,9 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       // #104-S2：Direct URL（Keitaro「Direct Redirect」）。渲染在 rotation_panel 内（互斥 UI），
       // 不进 TAB_FIELDS.tab map（避免通用渲染重复出输入框）；body()/rowToForm 按字段清单携带。
       { key: "direct_url", label: "Direct URL", type: "text" },
+      // #104-S3：Action schema。渲染在 rotation_panel 内；界外值由 zod enum 拒存。
+      { key: "action_type", label: "Action type", type: "text" },
+      { key: "action_payload", label: "Action payload", type: "textarea" },
       { key: "monitoring", label: "Monitoring", type: "checkbox", defaultValue: 0 },
       // #73：Filters tab 结构化编辑（结构化编辑器 + 裸 JSON 兼容读入保存回 JSON）。
       { key: "filters", label: "Filters", type: "textarea" },

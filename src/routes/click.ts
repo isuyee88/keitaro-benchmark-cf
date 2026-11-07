@@ -425,6 +425,62 @@ click.get("/:token", async (c) => {
     }
   }
 
+  // 2.1.3 #104-S3：Action schema（Keitaro「Action」）——actionType 非空时完全取代 offer 决策。
+  //  show_text/show_html → 写 AE（沿 #107 collectClicks）+ 200 返回 payload；
+  //  show_404 → 404（不写 AE）；do_nothing → 200 空体（不写 AE）。优先级在 directUrl 之后
+  //  （写入层允许组合，点击侧确定性 direct → action → offer 链），无写入互斥。
+  //  防御：快照可能来自旧数据/直写 KV（未经 toFlowConfig 归一）——界外 actionType 视为无 action，
+  //  回退 offer 链（不让点击落空；与 toFlowConfig 收敛口径一致，双保险）。
+  const actionType =
+    selectedFlow?.actionType === "show_text" ||
+    selectedFlow?.actionType === "show_html" ||
+    selectedFlow?.actionType === "show_404" ||
+    selectedFlow?.actionType === "do_nothing"
+      ? selectedFlow.actionType
+      : null;
+  // actionType 非空蕴含 selectedFlow 存在（上面条件式全部以 selectedFlow?. 起头）；
+  // 显式再取一次供 TS 收窄（避免闭包内 selectedFlow 被判 possibly undefined）。
+  const actionFlow = actionType ? selectedFlow : null;
+  if (actionType && actionFlow) {
+    if (actionType === "show_404") {
+      return c.json({ ok: false, status: 404 }, 404); // 与现有 404 路径同口径（不写 AE）
+    }
+    if (actionType === "do_nothing") {
+      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
+      c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+      return c.body(null, 200); // 200 空体，不写 AE、不跳转
+    }
+    // show_text / show_html：写 AE（offer/landing 维度空、flow 归因保留）+ 200 返回内容。
+    //  action 分支无跳转（直接回内容），故不签发 clickToken——下游无 302 目标可携带。
+    const tsAction = new Date().toISOString();
+    if (uniqueStub && actionFlow.collectClicks !== false) {
+      writeClickDataPoint(env.CLICK_AE, {
+        campaignId: payload.campaignId,
+        clickId,
+        offerId: "",
+        flowId: actionFlow.flowId,
+        landingId: "",
+        sourceId,
+        subId,
+        country: dims.country,
+        device: isBot ? "bot" : dims.device,
+        os: dims.os,
+        browser: dims.browser,
+        isBot: isBot ? "1" : "0",
+        referrer: dims.referrer,
+        ts: tsAction,
+        isUnique: unique ? 1 : 0,
+        cost: 0,
+        revenue: 0,
+      });
+    }
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
+    c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+    return actionType === "show_html"
+      ? c.html(actionFlow.actionPayload ?? "", 200)
+      : c.text(actionFlow.actionPayload ?? "", 200);
+  }
+
   // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
   const offerId = rowOfferId || selectedFlow?.offerId || payload.offerId;
   const offer = offerId === payload.offerId ? tokenOffer : await loadOffer(env, offerId);

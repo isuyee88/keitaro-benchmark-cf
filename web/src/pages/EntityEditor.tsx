@@ -1337,7 +1337,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             >
               <span className="block text-sm text-[var(--tc-text)]">Landing pages &amp; offers</span>
               {/* #104-S1：多行 rotation。schema_rows 存于编辑器外层 state（q.data 载入）。
-                  #104-S2：Direct URL 实装（https-only，与 rows 互斥）；S3 Action 未实现仍占位。 */}
+                  #104-S2：Direct URL 实装（https-only，与 rows 互斥）；#104-S3：Action 实装。 */}
               <FlowRowsEditor
                 rows={schemaRows}
                 onChange={(next) => setSchemaRows(next)}
@@ -1360,6 +1360,38 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   </p>
                 )}
               </label>
+              {/* #104-S3：Action schema——action_type 下拉 + payload 文本域。非 null 时点击侧
+                  完全取代 offer 决策；与 rows/direct_url 组合时点击侧确定性 direct → action → offer。 */}
+              <label className="block space-y-2 text-sm">
+                <span>Action</span>
+                <select
+                  aria-label="Action type"
+                  data-testid="flow-action-type"
+                  className="tc-select w-full"
+                  value={String(form.action_type ?? "")}
+                  onChange={(e) => setForm((s) => ({ ...s, action_type: e.target.value }))}
+                >
+                  <option value="">—（无，走 offer/direct 链）</option>
+                  {["show_text", "show_html", "show_404", "do_nothing"].map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {Boolean(form.action_type) && ["show_text", "show_html"].includes(String(form.action_type)) && (
+                <label className="block space-y-2 text-sm">
+                  <span>Action payload</span>
+                  <textarea
+                    aria-label="Action payload"
+                    data-testid="flow-action-payload"
+                    rows={4}
+                    className="tc-input h-auto w-full py-2 text-sm"
+                    value={String(form.action_payload ?? "")}
+                    onChange={(e) => setForm((s) => ({ ...s, action_payload: e.target.value }))}
+                  />
+                </label>
+              )}
               <label className="block space-y-2 text-sm">
                 <span>Offer selection</span>
                 <select aria-label="Offer selection" className="tc-select w-full" disabled>

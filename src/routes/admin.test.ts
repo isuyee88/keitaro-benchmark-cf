@@ -226,6 +226,57 @@ describe("offers CRUD 闭环", () => {
     expect(mutexPut.status).toBe(400);
   });
 
+  it("#104-S3 flows action：合法 type 入库并入快照；界外 type 拒 400；payload 与 404/无 payload 均可", async () => {
+    const ok = await call("POST", "/api/admin/flows", {
+      name: "A1",
+      campaign_id: "camp-a3",
+      offer_id: "o1",
+      state: "active",
+      action_type: "show_html",
+      action_payload: "<b>x</b>",
+    });
+    expect(ok.status).toBe(201);
+    const row = ((await ok.json()) as any).row;
+    expect(row.action_type).toBe("show_html");
+    expect(JSON.parse(KV.__store.get("flows:camp-a3"))[0]).toMatchObject({
+      flowId: row.id,
+      actionType: "show_html",
+      actionPayload: "<b>x</b>",
+    });
+
+    const bad = await call("POST", "/api/admin/flows", {
+      name: "A2",
+      campaign_id: "camp-a3",
+      action_type: "bogus",
+    });
+    expect(bad.status).toBe(400);
+
+    const noPayload = await call("POST", "/api/admin/flows", {
+      name: "A3",
+      campaign_id: "camp-a3",
+      action_type: "show_404",
+    });
+    expect(noPayload.status).toBe(201);
+    expect(((await noPayload.json()) as any).row.action_payload).toBeNull();
+
+    // payload 上限按 UTF-8 字节计：ASCII 恰好 64KB 放行；多字节（3 字节/字）超限拒 400。
+    const okAtLimit = await call("POST", "/api/admin/flows", {
+      name: "A4",
+      campaign_id: "camp-a3",
+      action_type: "show_text",
+      action_payload: "a".repeat(65_536),
+    });
+    expect(okAtLimit.status).toBe(201);
+
+    const tooManyBytes = await call("POST", "/api/admin/flows", {
+      name: "A5",
+      campaign_id: "camp-a3",
+      action_type: "show_text",
+      action_payload: "中".repeat(32_768), // 98304 UTF-8 字节，码元仅 32768 → 旧口径会误放行
+    });
+    expect(tooManyBytes.status).toBe(400);
+  });
+
   it("flows 按 campaign 重建快照；删除后移除（F3）", async () => {
     const f = await call("POST", "/api/admin/flows", {
       name: "F1",

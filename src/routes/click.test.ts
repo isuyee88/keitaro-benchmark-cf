@@ -966,6 +966,108 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
     expect(res.headers.get("location")).toContain("https://d.example/dirty");
     expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-dirty");
   });
+
+  // ---------- #104-S3：Action schema（Keitaro「Action」） ----------
+  it("actionType=show_text → 200 返回 payload 且写 AE（offer/landing 空、flow 归属保留）", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-text", offerId: "offer-flow", actionType: "show_text", actionPayload: "hello action" }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("hello action");
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.blobs[1]).toBe(""); // offerId：action 无 offer 维度
+    expect(dp.blobs[2]).toBe("f-text"); // flowId 归属保留
+    expect(dp.blobs[3]).toBe(""); // landingId
+  });
+
+  it("actionType=show_html → 200 text/html 返回 payload 且写 AE", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-html", offerId: "offer-flow", actionType: "show_html", actionPayload: "<b>hi</b>" }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toBe("<b>hi</b>");
+    expect(writeDataPoint.mock.calls.length).toBe(1);
+  });
+
+  it("actionType=show_404 → 404 且不写 AE（与现有 404 不计数口径一致）", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-404", offerId: "offer-flow", actionType: "show_404" })]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(404);
+    expect(writeDataPoint.mock.calls.length).toBe(0);
+  });
+
+  it("actionType=do_nothing → 200 空体，不写 AE、不跳转", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-dn", offerId: "offer-flow", actionType: "do_nothing", actionPayload: "ignored" }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("");
+    expect(res.headers.get("location")).toBeNull();
+    expect(writeDataPoint.mock.calls.length).toBe(0);
+  });
+
+  it("actionType + collect_clicks=false → show_text 仍 200 但零 AE 写（#107 判定沿用）", async () => {
+    const flows = JSON.stringify([
+      flowJson({
+        flowId: "f-nc2",
+        offerId: "offer-flow",
+        actionType: "show_text",
+        actionPayload: "quiet",
+        collectClicks: false,
+      }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("quiet");
+    expect(writeDataPoint.mock.calls.length).toBe(0);
+  });
+
+  it("脏快照 actionType 界外值 → 收敛 null，走 offer 链（回归不破）", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-bad", offerId: "offer-flow", actionType: "bogus" })]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-flow");
+  });
+
+  it("directUrl 与 actionType 并存（脏快照）→ direct 优先（确定性 direct → action → offer）", async () => {
+    const flows = JSON.stringify([
+      flowJson({
+        flowId: "f-da",
+        offerId: "offer-flow",
+        directUrl: "https://d.example/da",
+        actionType: "show_text",
+        actionPayload: "nope",
+      }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("https://d.example/da");
+  });
 });
 
 // ---------- #102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标） ----------

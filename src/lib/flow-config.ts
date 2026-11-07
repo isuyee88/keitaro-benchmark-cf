@@ -23,6 +23,11 @@ export interface FlowConfig {
   /** #104-S2：Direct URL schema——非空时点击侧直接 302 该 URL（带 token），完全取代 offer 决策。
    *  旧快照/旧库无字段 → undefined/null，回退 offer 链（回归不破）。 */
   directUrl?: string | null;
+  /** #104-S3：Action schema——非 null 时完全取代 offer 决策：show_text/show_html → 写 AE +
+   *  200 payload；show_404 → 404；do_nothing → 200 空体。后两者不写 AE（404 不计数口径）。
+   *  旧快照/旧库无字段 → undefined/null，回退 offer 链（回归不破）。 */
+  actionType?: "show_text" | "show_html" | "show_404" | "do_nothing" | null;
+  actionPayload?: string | null;
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -46,6 +51,11 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     collectClicks: Number(row.collect_clicks ?? 1) !== 0,
     // #104-S2：D1 列 0026 direct_url；空串/缺失归一 null（点击侧按无 direct 处理）。
     directUrl: (row.direct_url as string | null) || null,
+    // #104-S3：D1 列 0027；action_payload 透传，界外 action_type 收敛 null（防御脏数据）。
+    actionType: (["show_text", "show_html", "show_404", "do_nothing"] as const).includes(row.action_type as never)
+      ? (row.action_type as FlowConfig["actionType"])
+      : null,
+    actionPayload: (row.action_payload as string | null) ?? null,
   };
 }
 

@@ -44,6 +44,8 @@ describe("toFlowConfig isDefault 三态（#101）", () => {
       position: 3,
       collectClicks: true, // #107：缺失按 1（采集）收敛
       directUrl: null, // #104-S2：缺失归一 null
+      actionType: null, // #104-S3：缺失/界外归一 null
+      actionPayload: null, // #104-S3：缺失归一 null
     });
   });
 });
@@ -55,5 +57,19 @@ describe("toFlowConfig directUrl（#104-S2）", () => {
     expect(toFlowConfig({ id: "1", direct_url: "" }).directUrl).toBeNull();
     expect(toFlowConfig({ id: "1" }).directUrl).toBeNull();
     expect(toFlowConfig({ id: "1", direct_url: null }).directUrl).toBeNull();
+  });
+});
+
+// #104-S3：action 列映射——合法 action_type 透传 + payload 透传；界外/缺失收敛 null（防御脏数据）。
+describe("toFlowConfig action（#104-S3）", () => {
+  it("合法 action_type/payload 透传；界外/缺失收敛 null", () => {
+    expect(toFlowConfig({ id: "1", action_type: "show_html", action_payload: "<b>x</b>" }).actionType).toBe(
+      "show_html",
+    );
+    expect(toFlowConfig({ id: "1", action_type: "do_nothing" }).actionType).toBe("do_nothing");
+    expect(toFlowConfig({ id: "1", action_type: "bogus" }).actionType).toBeNull(); // 界外脏数据
+    expect(toFlowConfig({ id: "1" }).actionType).toBeNull();
+    expect(toFlowConfig({ id: "1" }).actionPayload).toBeNull();
+    expect(toFlowConfig({ id: "1", action_type: null, action_payload: null }).actionPayload).toBeNull();
   });
 });
