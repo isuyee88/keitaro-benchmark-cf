@@ -283,6 +283,60 @@ export const flowSchema = z.object({
   notes,
 });
 
+/** #106-S1：Monitoring 任务（表 monitoring_tasks，挂在 flow 下而非通用对象）。
+ *  四要素：Target（url 字面量 / offer 运行时解析）× Condition × Action（S1 仅存储，S2 执行）× Interval。
+ *  条件值/动作值仅在对应类型下有意义，superRefine 交叉校验；action 与 #104 的 flow action_type
+ *  是两个概念（那是点击内容分支，这是监控响应动作）。 */
+export const monitoringTaskSchema = z
+  .object({
+    target_type: z.enum(["url", "offer"]),
+    // url 时必须是 http(s) URL；offer 时是对象 id（数字化字符串，0020+ 整型主键）。
+    target_value: z.string().trim().min(1).max(2048),
+    condition_type: z.enum(["url_is_down", "contains", "not_contains", "always"]),
+    condition_value: z.string().trim().max(1024).nullable().default(null),
+    action_type: z.enum(["disable_flow", "replace_direct_url", "webhook"]),
+    action_value: z.string().trim().max(2048).nullable().default(null),
+    interval_minutes: z.number().int().min(1).max(1440).default(15),
+    state: z.enum(["active", "paused"]).default("active"),
+  })
+  .superRefine((v, ctx) => {
+    if (v.target_type === "url" && !/^https?:\/\//i.test(v.target_value)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["target_value"],
+        message: "target_value must be an http(s):// URL when target_type=url",
+      });
+    }
+    if ((v.condition_type === "contains" || v.condition_type === "not_contains") && !v.condition_value) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["condition_value"],
+        message: "condition_value is required for contains/not_contains",
+      });
+    }
+    if (v.action_type !== "disable_flow" && !v.action_value) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["action_value"],
+        message: "action_value is required unless action_type=disable_flow",
+      });
+    }
+    if (v.action_type === "replace_direct_url" && v.action_value && !/^https:\/\//i.test(v.action_value)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["action_value"],
+        message: "replace_direct_url action_value must be an https:// URL",
+      });
+    }
+    if (v.action_type === "webhook" && v.action_value && !/^https?:\/\//i.test(v.action_value)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["action_value"],
+        message: "webhook action_value must be an http(s):// URL",
+      });
+    }
+  });
+
 export const landingSchema = z.object({
   campaign_id: idRef,
   name,

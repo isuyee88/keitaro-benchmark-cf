@@ -254,6 +254,27 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  // #106-S1（S2 cron/action 执行待用户裁决后另登记）：任务 CRUD + 执行器求值 + 手动 Run。
+  106: {
+    title: "#106-S1 Flow Monitoring：任务 CRUD + 条件求值 + 手动 Run（S1）",
+    checks: [
+      {
+        name: "执行器：Target 解析 + 四条件求值 + 落库",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/monitoring.test.ts", "-t", "#106-S1"],
+      },
+      {
+        name: "嵌套路由 CRUD/Run + zod 交叉校验",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#106-S1"],
+      },
+      {
+        name: "Monitoring 面板 UI 契约",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "106-S1"],
+      },
+    ],
+  },
   107: {
     title: "flow.collect_clicks=0：跳转照常、不写 AE",
     checks: [

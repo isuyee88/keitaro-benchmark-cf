@@ -62,6 +62,13 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     return json(route, 200, { ok: true, zip: zipMeta[id] ?? null });
   });
 
+  // #106-S1：flows 编辑页 tasksQ 探针（GET …/flows/:id/monitoring-tasks）——
+  // 未 mock 会打真 preview → requireAdmin 401 → clearToken → /login 重定向拖垮既有用例。
+  // 106-S1 专测内后注册的专用 handler 按 Playwright last-wins 覆盖本桩。
+  await page.route("**/api/admin/flows/*/monitoring-tasks**", async (route) => {
+    if (route.request().method() === "GET") return json(route, 200, { ok: true, tasks: [] });
+  });
+
   await page.route(ENTITY_RE, async (route) => {
     const name = new URL(route.request().url()).pathname.split("/")[3];
     const rows = store[name] ?? (store[name] = []);
@@ -629,4 +636,110 @@ test("#69 Domains 批量创建：Add more 两 hostname → 两条 POST → 列�
   await page.goto("/domains");
   await expect(page.getByTestId("entity-table")).toContainText("alpha.example.com");
   await expect(page.getByTestId("entity-table")).toContainText("beta.example.com");
+});
+
+// #106-S1：Flow Monitoring 任务面板——Add task → Create task → Run now（结果回显）→
+// Edit 回读 → Delete。mock 层专设 monitoring-tasks 嵌套路由（通用 ENTITY_RE/ITEM_RE
+// 不覆盖 flows/:id/monitoring-tasks 深路径）；求值语义由 src/lib/monitoring.test.ts 覆盖。
+test("#106-S1 Flow Monitoring 任务 CRUD + 手动 Run", async ({ page }) => {
+  await mockEntities(page, {
+    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
+    landings: [{ id: "l1", name: "Landing A", campaign_id: "c1" }],
+    flows: [
+      {
+        id: "f1",
+        name: "Flow 1",
+        campaign_id: "c1",
+        offer_id: "o1",
+        landing_id: "l1",
+        is_default: 0,
+        state: "active",
+        weight: 100,
+        position: 0,
+        collect_clicks: 1,
+        schema_type: "redirect",
+        monitoring: 1,
+        filters: null,
+        notes: null,
+        schema_rows: [{ landing_id: "l1", offer_id: "o1", weight: 100, position: 0 }],
+      },
+    ],
+  });
+
+  // monitoring-tasks 嵌套路由（store 后端）。
+  const monitoringTasks: Row[] = [];
+  let taskSeq = 0;
+  await page.route("**/api/admin/flows/*/monitoring-tasks", async (route) => {
+    const method = route.request().method();
+    if (method === "POST") {
+      const row = {
+        id: ++taskSeq,
+        last_run_at: null,
+        last_result: null,
+        ...((await route.request().postDataJSON()) as Row),
+      };
+      monitoringTasks.push(row);
+      return json(route, 201, { ok: true, task: row });
+    }
+    return json(route, 200, { ok: true, tasks: monitoringTasks });
+  });
+  // 尾段 ** 兼容 run 端点 …/monitoring-tasks/1/run（多一段，* 只匹配单段会漏接）。
+  await page.route("**/api/admin/flows/*/monitoring-tasks/**", async (route) => {
+    const method = route.request().method();
+    const taskId = Number(new URL(route.request().url()).pathname.split("/")[6]);
+    const idx = monitoringTasks.findIndex((r) => Number(r.id) === taskId);
+    if (idx < 0) return json(route, 404, { ok: false, status: 404, error: "not found" });
+    if (method === "PUT") {
+      monitoringTasks[idx] = { ...monitoringTasks[idx], ...((await route.request().postDataJSON()) as Row) };
+      return json(route, 200, { ok: true, task: monitoringTasks[idx] });
+    }
+    if (method === "DELETE") {
+      monitoringTasks.splice(idx, 1);
+      return json(route, 200, { ok: true, deleted: true });
+    }
+    // POST run：求值回显 last_result（真实求值由 monitoring.test.ts 覆盖）。
+    monitoringTasks[idx] = {
+      ...monitoringTasks[idx],
+      last_run_at: new Date().toISOString(),
+      last_result: "met:http-200:contains",
+    };
+    return json(route, 200, {
+      ok: true,
+      run: { outcome: "met", last_result: "met:http-200:contains" },
+      task: monitoringTasks[idx],
+    });
+  });
+
+  await page.goto("/flows/f1");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await expect(page.getByTestId("flow-monitoring-empty")).toHaveText("There are no tasks for monitoring yet.");
+
+  // Create task：contains 条件 → 条件值输入出现。
+  await page.getByTestId("monitoring-add").click();
+  await page.getByTestId("monitoring-form").getByLabel("Target type").selectOption("url");
+  await page.getByTestId("monitoring-form").getByLabel("Target", { exact: true }).fill("https://target.example/lp");
+  await page.getByTestId("monitoring-form").getByLabel("Condition", { exact: true }).selectOption("contains");
+  await page.getByTestId("monitoring-form").getByLabel("Condition value").fill("healthy");
+  await page.getByTestId("monitoring-save").click();
+  await expect(page.getByTestId("monitoring-task-1")).toBeVisible();
+  await expect(page.getByTestId("monitoring-target-1")).toContainText("https://target.example/lp");
+  await expect(page.getByTestId("monitoring-result-1")).toHaveText("never run");
+  await expect.poll(() => monitoringTasks[0]?.target_value).toBe("https://target.example/lp");
+
+  // Run now → last_result 回显（invalidate 后 refetch）。
+  await page.getByTestId("monitoring-run-1").click();
+  await expect(page.getByTestId("monitoring-result-1")).toContainText("met:http-200:contains");
+
+  // Edit：条件回读。
+  await page.getByTestId("monitoring-edit-1").click();
+  await expect(page.getByTestId("monitoring-form").getByLabel("Target", { exact: true })).toHaveValue(
+    "https://target.example/lp",
+  );
+  await expect(page.getByTestId("monitoring-form").getByLabel("Condition value")).toHaveValue("healthy");
+  await page.getByTestId("monitoring-form").getByRole("button", { name: "Cancel" }).click();
+
+  // Delete → 行消失回空态。
+  await page.getByTestId("monitoring-delete-1").click();
+  await expect(page.getByTestId("monitoring-task-1")).toHaveCount(0);
+  await expect(page.getByTestId("flow-monitoring-empty")).toHaveText("There are no tasks for monitoring yet.");
 });

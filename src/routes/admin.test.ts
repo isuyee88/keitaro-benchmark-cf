@@ -347,6 +347,111 @@ describe("offers CRUD 闭环", () => {
     DB.prepare = origPrepare2;
   });
 
+  it("#106-S1 monitoring tasks：CRUD + 手动 Run（交叉校验 400 / 父 flow 404 / last_result 落库）", async () => {
+    const flow = await call("POST", "/api/admin/flows", { name: "M", campaign_id: "camp-m", state: "active" });
+    expect(flow.status).toBe(201);
+    const fid = String(((await flow.json()) as any).row.id);
+    const taskPath = `/api/admin/flows/${fid}/monitoring-tasks`;
+
+    // 父 flow 缺失 → 404（任务孤儿不暴露）
+    expect((await call("GET", "/api/admin/flows/999999/monitoring-tasks")).status).toBe(404);
+    expect((await call("POST", "/api/admin/flows/999999/monitoring-tasks", {})).status).toBe(404);
+
+    // 交叉校验 400：url 目标非 URL / contains 缺关键词 / webhook 缺 action_value / replace_direct_url 非 https
+    const base = { condition_type: "url_is_down", action_type: "disable_flow" };
+    expect((await call("POST", taskPath, { ...base, target_type: "url", target_value: "not-a-url" })).status).toBe(400);
+    expect(
+      (
+        await call("POST", taskPath, {
+          target_type: "url",
+          target_value: "https://t.example/",
+          condition_type: "contains",
+          action_type: "disable_flow",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await call("POST", taskPath, { ...base, target_type: "offer", target_value: "1", action_type: "webhook" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await call("POST", taskPath, {
+          target_type: "url",
+          target_value: "https://t.example/",
+          condition_type: "url_is_down",
+          action_type: "replace_direct_url",
+          action_value: "http://insecure.example/x",
+        })
+      ).status,
+    ).toBe(400);
+
+    // 创建（默认 interval=15 / state=active；返回完整行）
+    const created = await call("POST", taskPath, {
+      target_type: "url",
+      target_value: "https://t.example/lp",
+      condition_type: "url_is_down",
+      action_type: "disable_flow",
+    });
+    expect(created.status).toBe(201);
+    const task = ((await created.json()) as any).task;
+    expect(task).toMatchObject({
+      flow_id: Number(fid),
+      interval_minutes: 15,
+      state: "active",
+      last_run_at: null,
+      last_result: null,
+    });
+    const tid = String(task.id);
+
+    // 列表 + 更新（condition → contains；interval/state 一并改）
+    expect(((await (await call("GET", taskPath)).json()) as any).tasks).toHaveLength(1);
+    const updated = await call("PUT", `${taskPath}/${tid}`, {
+      target_type: "url",
+      target_value: "https://t.example/lp",
+      condition_type: "contains",
+      condition_value: "healthy",
+      action_type: "webhook",
+      action_value: "https://hook.example/n",
+      interval_minutes: 30,
+      state: "paused",
+    });
+    expect(updated.status).toBe(200);
+    expect(((await updated.json()) as any).task).toMatchObject({
+      condition_type: "contains",
+      condition_value: "healthy",
+      action_type: "webhook",
+      interval_minutes: 30,
+      state: "paused",
+    });
+
+    // 手动 Run：stub fetch 200 且体含关键词 → met；run.outcome 与 task.last_result 一致落库
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("<html>healthy</html>", { status: 200 })) as any;
+    try {
+      const run = await call("POST", `${taskPath}/${tid}/run`);
+      expect(run.status).toBe(200);
+      const body = (await run.json()) as any;
+      expect(body.run.outcome).toBe("met");
+      expect(body.task.last_result).toBe("met:http-200:contains");
+      expect(body.task.last_run_at).toBeTruthy();
+      // 落库断言（列表口径同源）
+      const tasks = ((await (await call("GET", taskPath)).json()) as any).tasks;
+      expect(tasks[0].last_result).toBe("met:http-200:contains");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    // Run 不存在任务 → 404；PUT 不存在 → 404
+    expect((await call("POST", `${taskPath}/999999/run`)).status).toBe(404);
+    expect((await call("PUT", `${taskPath}/999999`, {})).status).toBe(404);
+
+    // 删除 → 再删 404；列表清空
+    expect((await call("DELETE", `${taskPath}/${tid}`)).status).toBe(200);
+    expect((await call("DELETE", `${taskPath}/${tid}`)).status).toBe(404);
+    expect(((await (await call("GET", taskPath)).json()) as any).tasks).toHaveLength(0);
+  });
+
   it("#104-S3 flows action：合法 type 入库并入快照；界外 type 拒 400；payload 与 404/无 payload 均可", async () => {
     const ok = await call("POST", "/api/admin/flows", {
       name: "A1",

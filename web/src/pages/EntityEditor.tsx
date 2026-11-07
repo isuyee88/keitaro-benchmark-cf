@@ -25,6 +25,7 @@ import {
   type FieldConfig,
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
+import { apiFetch } from "../lib/api";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
 import {
@@ -869,6 +870,42 @@ const EMPTY_FLOW: FlowForm = {
 type FlowStatsRange = "24h" | "7d" | "30d";
 const FLOW_STATS_HOURS: Record<FlowStatsRange, number> = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
 
+/** #106-S1：Monitoring 任务（/api/admin/flows/:id/monitoring-tasks；S1=CRUD+手动 Run，只求值）。 */
+interface MonitoringTask {
+  id: number;
+  flow_id: number;
+  target_type: string;
+  target_value: string;
+  condition_type: string;
+  condition_value: string | null;
+  action_type: string;
+  action_value: string | null;
+  interval_minutes: number;
+  state: string;
+  last_run_at: string | null;
+  last_result: string | null;
+}
+const EMPTY_TASK_FORM: Record<string, string> = {
+  target_type: "url",
+  target_value: "",
+  condition_type: "url_is_down",
+  condition_value: "",
+  action_type: "disable_flow",
+  action_value: "",
+  interval_minutes: "15",
+  state: "active",
+};
+const taskToForm = (t: MonitoringTask): Record<string, string> => ({
+  target_type: t.target_type,
+  target_value: t.target_value,
+  condition_type: t.condition_type,
+  condition_value: t.condition_value ?? "",
+  action_type: t.action_type,
+  action_value: t.action_value ?? "",
+  interval_minutes: String(t.interval_minutes),
+  state: t.state,
+});
+
 export default function EntityEditor({ name }: { name: EntityName }) {
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
@@ -897,6 +934,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [flowActionError, setFlowActionError] = useState("");
   // #104-S1：多行 rotation 行编辑态（仅 flows 编辑页使用；保存随 body.rows 提交）。
   const [schemaRows, setSchemaRows] = useState<FlowRowEntry[]>([]);
+  // #106-S1：Monitoring 任务编辑态（即时 CRUD，不随表单 Save；null=表单关闭）。
+  const [taskForm, setTaskForm] = useState<Record<string, string> | null>(null);
+  const [taskEditingId, setTaskEditingId] = useState<string | null>(null);
+  const [monitoringError, setMonitoringError] = useState("");
   // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
   const [moreHosts, setMoreHosts] = useState<string[]>([]);
   const [batchResult, setBatchResult] = useState<{
@@ -1073,6 +1114,46 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     }
     return out;
   }, [flowStatsQ.data]);
+
+  // #106-S1：Monitoring 任务 CRUD + 手动 Run（flows 编辑页 Monitoring tab）。
+  const tasksQ = useQuery({
+    queryKey: ["monitoring-tasks", id],
+    queryFn: () => apiFetch<{ ok: boolean; tasks: MonitoringTask[] }>(`/api/admin/flows/${id}/monitoring-tasks`),
+    enabled: name === "flows" && !isNew,
+    retry: false,
+  });
+  const invalidateTasks = () => qc.invalidateQueries({ queryKey: ["monitoring-tasks", id] });
+  const saveTask = useMutation({
+    mutationFn: (payload: Record<string, unknown>) =>
+      apiFetch(
+        taskEditingId
+          ? `/api/admin/flows/${id}/monitoring-tasks/${taskEditingId}`
+          : `/api/admin/flows/${id}/monitoring-tasks`,
+        {
+          method: taskEditingId ? "PUT" : "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      ),
+    onSuccess: () => {
+      invalidateTasks();
+      setTaskForm(null);
+      setTaskEditingId(null);
+      setMonitoringError("");
+    },
+    onError: (e: unknown) => setMonitoringError(e instanceof Error ? e.message : String(e)),
+  });
+  const runTask = useMutation({
+    mutationFn: (taskId: string) =>
+      apiFetch(`/api/admin/flows/${id}/monitoring-tasks/${taskId}/run`, { method: "POST" }),
+    onSuccess: invalidateTasks,
+    onError: (e: unknown) => setMonitoringError(e instanceof Error ? e.message : String(e)),
+  });
+  const deleteTask = useMutation({
+    mutationFn: (taskId: string) => apiFetch(`/api/admin/flows/${id}/monitoring-tasks/${taskId}`, { method: "DELETE" }),
+    onSuccess: invalidateTasks,
+    onError: (e: unknown) => setMonitoringError(e instanceof Error ? e.message : String(e)),
+  });
 
   // #73：Create Flow 弹层的 Offer/Landing 选择器——选项来自本 campaign 归属的对象（campaign_id 过滤）。
   const offersQ = useQuery({
@@ -1469,14 +1550,232 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           );
         }
         if (name === "flows" && key === "monitoring_panel") {
+          const tasks = tasksQ.data?.tasks ?? [];
+          const needsConditionValue =
+            taskForm?.condition_type === "contains" || taskForm?.condition_type === "not_contains";
           return (
             <div key={key} data-testid="flow-monitoring-panel" className="space-y-3">
-              <button type="button" className="tc-btn" aria-label="Add task" disabled>
-                Add task
-              </button>
-              <p className="text-sm text-[var(--tc-muted)]" data-testid="flow-monitoring-empty">
-                There are no tasks for monitoring yet.
-              </p>
+              {monitoringError && (
+                <p role="alert" data-testid="monitoring-error" className="text-sm text-[var(--tc-danger)]">
+                  {monitoringError}
+                </p>
+              )}
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-[var(--tc-text)]">Tasks</span>
+                <button
+                  type="button"
+                  className="tc-btn"
+                  data-testid="monitoring-add"
+                  onClick={() => {
+                    setTaskForm({ ...EMPTY_TASK_FORM });
+                    setTaskEditingId(null);
+                    setMonitoringError("");
+                  }}
+                >
+                  Add task
+                </button>
+              </div>
+              {tasks.length === 0 && !taskForm && (
+                <p className="text-sm text-[var(--tc-muted)]" data-testid="flow-monitoring-empty">
+                  There are no tasks for monitoring yet.
+                </p>
+              )}
+              <div className="space-y-2">
+                {tasks.map((t) => (
+                  <div
+                    key={t.id}
+                    data-testid={`monitoring-task-${t.id}`}
+                    className="flex flex-wrap items-center gap-2 rounded border border-[var(--tc-border)] px-3 py-2 text-sm"
+                  >
+                    <span className="min-w-0 max-w-[16rem] truncate" data-testid={`monitoring-target-${t.id}`}>
+                      {t.target_type === "url" ? t.target_value : `Offer #${t.target_value}`}
+                    </span>
+                    <span className="text-[var(--tc-muted)]">
+                      {t.condition_type === "contains" || t.condition_type === "not_contains"
+                        ? `${t.condition_type} "${t.condition_value ?? ""}"`
+                        : t.condition_type}
+                    </span>
+                    <span className="text-[var(--tc-muted)]">→ {t.action_type}</span>
+                    <span className="text-[var(--tc-muted)]">every {t.interval_minutes}m</span>
+                    {t.state === "paused" && (
+                      <span className="rounded bg-[var(--tc-border)] px-1.5 py-0.5 text-xs">Paused</span>
+                    )}
+                    <span className="ml-auto text-[var(--tc-muted)]" data-testid={`monitoring-result-${t.id}`}>
+                      {t.last_run_at
+                        ? `${t.last_result ?? ""} · ${t.last_run_at.slice(0, 16).replace("T", " ")}`
+                        : "never run"}
+                    </span>
+                    <button
+                      type="button"
+                      className="tc-btn"
+                      data-testid={`monitoring-run-${t.id}`}
+                      disabled={runTask.isPending}
+                      onClick={() => runTask.mutate(String(t.id))}
+                    >
+                      Run now
+                    </button>
+                    <button
+                      type="button"
+                      className="tc-btn"
+                      data-testid={`monitoring-edit-${t.id}`}
+                      onClick={() => {
+                        setTaskForm(taskToForm(t));
+                        setTaskEditingId(String(t.id));
+                        setMonitoringError("");
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="tc-btn text-[var(--tc-danger)]"
+                      data-testid={`monitoring-delete-${t.id}`}
+                      onClick={() => deleteTask.mutate(String(t.id))}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {taskForm && (
+                // 嵌套在外层 entity-form 内——禁用 <form>/submit（非法嵌套会吞提交事件，trace 实证 0 请求），
+                // 改 div + type="button" 直挂 mutate（LandingZipPanel 同款先例）。
+                <div data-testid="monitoring-form" className="space-y-3 rounded border border-[var(--tc-border)] p-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block space-y-1 text-sm">
+                      <span>Target type</span>
+                      <select
+                        aria-label="Target type"
+                        className="tc-select w-full"
+                        value={taskForm.target_type}
+                        onChange={(e) => setTaskForm((s) => ({ ...s!, target_type: e.target.value }))}
+                      >
+                        <option value="url">URL</option>
+                        <option value="offer">Offer</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1 text-sm">
+                      <span>Target</span>
+                      <input
+                        aria-label="Target"
+                        className="tc-input w-full"
+                        value={taskForm.target_value}
+                        placeholder={taskForm.target_type === "url" ? "https://example.com/lp" : "Offer ID"}
+                        onChange={(e) => setTaskForm((s) => ({ ...s!, target_value: e.target.value }))}
+                      />
+                    </label>
+                    <label className="block space-y-1 text-sm">
+                      <span>Condition</span>
+                      <select
+                        aria-label="Condition"
+                        className="tc-select w-full"
+                        value={taskForm.condition_type}
+                        onChange={(e) => setTaskForm((s) => ({ ...s!, condition_type: e.target.value }))}
+                      >
+                        <option value="url_is_down">URL is down</option>
+                        <option value="contains">Contains</option>
+                        <option value="not_contains">Not contains</option>
+                        <option value="always">Always</option>
+                      </select>
+                    </label>
+                    {needsConditionValue && (
+                      <label className="block space-y-1 text-sm">
+                        <span>Condition value</span>
+                        <input
+                          aria-label="Condition value"
+                          className="tc-input w-full"
+                          value={taskForm.condition_value}
+                          onChange={(e) => setTaskForm((s) => ({ ...s!, condition_value: e.target.value }))}
+                        />
+                      </label>
+                    )}
+                    <label className="block space-y-1 text-sm">
+                      <span>Action</span>
+                      <select
+                        aria-label="Action"
+                        className="tc-select w-full"
+                        value={taskForm.action_type}
+                        onChange={(e) => setTaskForm((s) => ({ ...s!, action_type: e.target.value }))}
+                      >
+                        <option value="disable_flow">Disable flow</option>
+                        <option value="replace_direct_url">Replace to</option>
+                        <option value="webhook">Webhook</option>
+                      </select>
+                    </label>
+                    {taskForm.action_type !== "disable_flow" && (
+                      <label className="block space-y-1 text-sm">
+                        <span>Action value</span>
+                        <input
+                          aria-label="Action value"
+                          className="tc-input w-full"
+                          value={taskForm.action_value}
+                          placeholder={
+                            taskForm.action_type === "replace_direct_url"
+                              ? "https://backup.example/lp"
+                              : "https://hook.example/n"
+                          }
+                          onChange={(e) => setTaskForm((s) => ({ ...s!, action_value: e.target.value }))}
+                        />
+                      </label>
+                    )}
+                    <label className="block space-y-1 text-sm">
+                      <span>Interval (minutes)</span>
+                      <input
+                        aria-label="Interval minutes"
+                        type="number"
+                        min={1}
+                        max={1440}
+                        className="tc-input w-full"
+                        value={taskForm.interval_minutes}
+                        onChange={(e) => setTaskForm((s) => ({ ...s!, interval_minutes: e.target.value }))}
+                      />
+                    </label>
+                    <label className="block space-y-1 text-sm">
+                      <span>State</span>
+                      <select
+                        aria-label="Task state"
+                        className="tc-select w-full"
+                        value={taskForm.state}
+                        onChange={(e) => setTaskForm((s) => ({ ...s!, state: e.target.value }))}
+                      >
+                        <option value="active">Active</option>
+                        <option value="paused">Paused</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      className="tc-btn"
+                      onClick={() => {
+                        setTaskForm(null);
+                        setTaskEditingId(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="tc-btn"
+                      data-testid="monitoring-save"
+                      onClick={() =>
+                        saveTask.mutate({
+                          target_type: taskForm.target_type,
+                          target_value: taskForm.target_value,
+                          condition_type: taskForm.condition_type,
+                          condition_value: taskForm.condition_value ? taskForm.condition_value : null,
+                          action_type: taskForm.action_type,
+                          action_value: taskForm.action_value ? taskForm.action_value : null,
+                          interval_minutes: Number(taskForm.interval_minutes) || 15,
+                          state: taskForm.state,
+                        })
+                      }
+                    >
+                      {taskEditingId ? "Save task" : "Create task"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           );
         }
