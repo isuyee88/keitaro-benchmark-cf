@@ -45,8 +45,10 @@ jobs:
         env:
           ISSUE_INPUT: ${{ inputs.issue }}
         run: |
+          # issue 留空 = 全清单 → 显式翻译为 --all（runner 把「无参数」当用法错误 exit 2；
+          # 首跑 run 42322619180 实证）。
           ARGS=()
-          [ -n "$ISSUE_INPUT" ] && ARGS+=("$ISSUE_INPUT")
+          if [ -n "$ISSUE_INPUT" ]; then ARGS+=("$ISSUE_INPUT"); else ARGS+=("--all"); fi
           node ops/scripts/ci/verify-issue.mjs "${ARGS[@]}" --markdown | tee issue-verify.md
       - name: 报告进 run summary
         if: always()
@@ -73,7 +75,7 @@ jobs:
           ISSUE_INPUT: ${{ inputs.issue }}
         run: |
           ARGS=()
-          [ -n "$ISSUE_INPUT" ] && ARGS+=("$ISSUE_INPUT")
+          if [ -n "$ISSUE_INPUT" ]; then ARGS+=("$ISSUE_INPUT"); else ARGS+=("--all"); fi
           node ops/scripts/ci/verify-issue.mjs "${ARGS[@]}" --e2e --markdown | tee issue-verify-e2e.md
       - name: 报告进 run summary
         if: always()
