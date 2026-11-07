@@ -46,6 +46,7 @@ describe("toFlowConfig isDefault 三态（#101）", () => {
       directUrl: null, // #104-S2：缺失归一 null
       actionType: null, // #104-S3：缺失/界外归一 null
       actionPayload: null, // #104-S3：缺失归一 null
+      offerSelection: "before_click", // #138：0030 列缺失按 before_click 收敛
     });
   });
 });

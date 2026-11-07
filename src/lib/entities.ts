@@ -255,8 +255,8 @@ export const campaignSchema = z.object({
 
 /** #73：flowFilters 校验放宽——键白名单（country/device/sourceId/subId）扩为
  * 小写下划线短键，值一律 string[]（每项 ≤128）；特殊键 __mode（AND|OR）承载
- * Flow 编辑器 Filters tab 的 Logical relation。点击侧 flowMatches（fail-open）
- * 仍只消费认识的 4 维，keyword/uniqueness 等新维的过滤语义挂账（前端先存配置）。 */
+ * Flow 编辑器 Filters tab 的 Logical relation；#138 __negate（string[]，键名形态）承载
+ * per-row IS/IS NOT（Keitaro FilterStreamRequest mode accept|reject 的存储形）。 */
 const flowFilters = z
   .string()
   .trim()
@@ -273,12 +273,14 @@ const flowFilters = z
           /^[a-z_]{1,32}$/.test(k) &&
           (k === "__mode"
             ? val === "AND" || val === "OR"
-            : Array.isArray(val) && val.every((x) => typeof x === "string" && x.length <= 128)),
+            : k === "__negate"
+              ? Array.isArray(val) && val.every((x) => typeof x === "string" && /^[a-z_]{1,32}$/.test(x))
+              : Array.isArray(val) && val.every((x) => typeof x === "string" && x.length <= 128)),
       );
     } catch {
       return false;
     }
-  }, "filters must be JSON {<lowercase_key>?: string[], __mode?: AND|OR}");
+  }, "filters must be JSON {<lowercase_key>?: string[], __mode?: AND|OR, __negate?: string[]}");
 
 /** #104-S1：Flow 多行 rotation 行（新表 flow_schema_rows）。API 传输为行数组，
  * 不落 flows 列；admin flows PUT 事务内整组替换。行 offer 缺省时点击侧回退 flow.offer_id。 */
@@ -306,6 +308,10 @@ export const flowSchema = z.object({
   // F7 #17：Collect clicks / Schema / Monitoring / Notes。
   collect_clicks: bool01On,
   schema_type: z.enum(["redirect", "preload", "action"]).default("redirect"),
+  // #138：Offer selection 时机（Keitaro StreamObject offer_selection，0030 列）——
+  // before_click 签发时绑 offer（现状默认）；after_click 延迟到 LP 出站再选
+  // （引擎接线挂 #108 输出层 PR-2，快照字段先随本批定型）。
+  offer_selection: z.enum(["before_click", "after_click"]).default("before_click"),
   // #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策。
   // 仅 https、可空；与 rows 互斥（admin 写入层拦截）；「非本域」防御性校验在点击侧（zod 层不知部署域）。
   direct_url: z

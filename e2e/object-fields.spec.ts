@@ -339,10 +339,10 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   await expect(page.getByTestId("flow-filters-mode-or")).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("flow-filters-mode-and").click();
 
-  // Uniqueness 行：checkbox = IS NOT。
+  // Uniqueness 行：IS/IS NOT 下拉（#138 per-row mode）选 IS NOT。
   await page.getByTestId("flow-filters-add").click();
   await page.getByLabel("Filter type 3").selectOption("uniqueness");
-  await page.getByLabel("Uniqueness value 3").check();
+  await page.getByLabel("Filter mode 3").selectOption("reject");
 
   // Schema tab：rotation 面板可见，#104-S1 多行编辑器读入存量行。
   await page.getByRole("button", { name: "Schema", exact: true }).click();
@@ -374,6 +374,41 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   await expect(page.getByLabel("Filter type 1")).toHaveValue("country");
   await expect(page.getByLabel("Filter type 3")).toHaveValue("uniqueness");
   await expect(page.getByTestId("flow-filters-mode-and")).toHaveAttribute("aria-pressed", "true");
+});
+
+// #142：Country 过滤器 Insert from a list —— 所选 geo profile 展开进 values（并集），
+// 保存后 filters JSON 含展开集（helpers 种子 usa-canada = ["United States","Canada"]）。
+test("#142 Flow Country 过滤器 Insert from a list（geo profile 展开进 filters JSON）", async ({ page }) => {
+  const store = await mockEntities(page, {
+    flows: [
+      {
+        id: "f2",
+        name: "Flow Geo",
+        campaign_id: "c1",
+        offer_id: "o1",
+        landing_id: null,
+        is_default: 0,
+        state: "active",
+        weight: 100,
+        position: 0,
+        collect_clicks: 1,
+        schema_type: "redirect",
+        monitoring: 0,
+        filters: '{"country":["FR"]}',
+        notes: null,
+      },
+    ],
+  });
+  await page.goto("/flows/f2");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR");
+  // Insert from a list → usa-canada 展开并入（FR 保留，并集去重）。
+  await page.getByLabel("Insert from a list 1").selectOption("usa-canada");
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, United States, Canada");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/flows$/);
+  const saved = JSON.parse(String(store.flows[0].filters));
+  expect(saved.country).toEqual(["FR", "United States", "Canada"]);
 });
 
 // #104-S1：Flow 多行 rotation——编辑器增删行 + Save 提交 rows 键（空数组=清行），

@@ -310,6 +310,41 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  138: {
+    title: "Flow Filters 全量补齐：per-row IS NOT（__negate）+ limit_clicks + offer_selection（批次 2 PR-1）",
+    checks: [
+      {
+        name: "求值器 __negate/limit_clicks/AE 计数/offer_selection 快照",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "#138"],
+      },
+      {
+        name: "flowSchema filters __negate + offer_selection 枚举",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/entities.test.ts", "-t", "#138"],
+      },
+      {
+        name: "Filters 行级 IS/IS NOT UI（reject 路径）",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "Flow 编辑器"],
+      },
+    ],
+  },
+  142: {
+    title: "Country 过滤器 Insert from a list（geo profile 预置展开进 values）",
+    checks: [
+      {
+        name: "geo profiles 预置 14 条 + ISO2 值域",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/settings.test.ts", "-t", "#142"],
+      },
+      {
+        name: "Insert from a list 展开/并集保存",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "#142"],
+      },
+    ],
+  },
   139: {
     title: "Schema/API 对齐 epic（0029）：#139 面一 + #135/#143/#144/#147 存储面——共用层 read-back",
     checks: [
@@ -319,9 +354,9 @@ export const ISSUE_CHECKS = {
         cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#schema-alignment"],
       },
       {
-        name: "迁移链 1.27.0 锚点",
+        name: "迁移链 1.28.0 锚点（0030 追加）",
         kind: "unit",
-        cmd: ["npx", "vitest", "run", "src/lib/indexes.test.ts", "-t", "1.27.0"],
+        cmd: ["npx", "vitest", "run", "src/lib/indexes.test.ts", "-t", "1.28.0"],
       },
       {
         name: "编辑器新字段 UI（提交 body 含新字段）",

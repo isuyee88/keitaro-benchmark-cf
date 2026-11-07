@@ -28,6 +28,9 @@ export interface FlowConfig {
    *  旧快照/旧库无字段 → undefined/null，回退 offer 链（回归不破）。 */
   actionType?: "show_text" | "show_html" | "show_404" | "do_nothing" | null;
   actionPayload?: string | null;
+  /** #138：Offer selection 时机（0030 列）。旧快照无字段 → undefined → before_click
+   *  （现状语义，回归不破）；after_click 引擎接线挂 #108 PR-2（LP 出站时再选 offer）。 */
+  offerSelection?: "before_click" | "after_click";
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -56,6 +59,8 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
       ? (row.action_type as FlowConfig["actionType"])
       : null,
     actionPayload: (row.action_payload as string | null) ?? null,
+    // #138：0030 列；界外值收敛 before_click（防御脏数据，与 zod 口径一致）。
+    offerSelection: row.offer_selection === "after_click" ? "after_click" : "before_click",
   };
 }
 
