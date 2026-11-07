@@ -26,6 +26,11 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
 
   await page.route("**/api/admin/auth/me**", (r) => json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }));
 
+  // #106-S1：flows 编辑页 tasksQ 探针——未 mock 会打真 preview 401 → /login 重定向拖垮既有用例。
+  await page.route("**/api/admin/flows/*/monitoring-tasks**", async (route) => {
+    if (route.request().method() === "GET") return json(route, 200, { ok: true, tasks: [] });
+  });
+
   await page.route(ITEM_RE, async (route) => {
     const parts = new URL(route.request().url()).pathname.split("/");
     const name = parts[3];

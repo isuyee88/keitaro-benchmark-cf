@@ -62,6 +62,13 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     return json(route, 200, { ok: true, zip: zipMeta[id] ?? null });
   });
 
+  // #106-S1：flows 编辑页 tasksQ 探针（GET …/flows/:id/monitoring-tasks）——
+  // 未 mock 会打真 preview → requireAdmin 401 → clearToken → /login 重定向拖垮既有用例。
+  // 106-S1 专测内后注册的专用 handler 按 Playwright last-wins 覆盖本桩。
+  await page.route("**/api/admin/flows/*/monitoring-tasks**", async (route) => {
+    if (route.request().method() === "GET") return json(route, 200, { ok: true, tasks: [] });
+  });
+
   await page.route(ENTITY_RE, async (route) => {
     const name = new URL(route.request().url()).pathname.split("/")[3];
     const rows = store[name] ?? (store[name] = []);
