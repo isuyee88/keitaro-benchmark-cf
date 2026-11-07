@@ -1316,3 +1316,169 @@ describe("#107 关闭采集的 flow 被选中：跳转照常、不写 AE", () =>
     expect(writeDataPoint).not.toHaveBeenCalled();
   });
 });
+
+// ---------- #135 Campaign 配置闭环 runtime（cost 群 + uniqueness 群） ----------
+// 存储半边（0029 列 + read-back）已在 main；本组验证点击热路径运行时消费：
+// cost 四折算 + cost_auto 参数优先 + TTL 可配 + bindVisitors 维度 + 旧快照回退。
+describe("#135 Campaign cost 群：per-click cost 写入 AE d2", () => {
+  const SETTINGS_KEY = "settings:runtime:v1:test";
+  const runtimeJson = (over: Record<string, unknown>): string => JSON.stringify({ version: 1, ...over });
+  const campaignCfg = (over: Record<string, unknown>): string =>
+    JSON.stringify({ campaignId: "camp-1", state: "active", ...over });
+  const tokenFor = async () => ct3.sign(makePayload(), SECRET);
+
+  it("静态 cost cpc：campaign.cost=2.5 → AE d2=2.5（原值 per-click）", async () => {
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignCfg({ cost: 2.5, costModel: "cpc" }));
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([1, 2.5, 0, 1]);
+  });
+
+  it("cpm 折算：campaign.cost=3000 cost_model=cpm → AE d2=3（3000/1000 per-click）", async () => {
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignCfg({ cost: 3000, costModel: "cpm" }));
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(3);
+  });
+
+  it("cpa/fixed：cost 原值不折算（cost=7 → d2=7）", async () => {
+    for (const model of ["cpa", "fixed"]) {
+      const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignCfg({ cost: 7, costModel: model }));
+      const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+      expect(res.status).toBe(302);
+      expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(7);
+    }
+  });
+
+  it("cost_auto=1 且出站 cost 别名参数命中 → 参数值优先于静态值", async () => {
+    const { env, writeDataPoint } = makeEnv(
+      {},
+      OFFER_JSON,
+      campaignCfg({ cost: 2.5, costModel: "cpc", costAuto: 1 }),
+      null,
+      { [SETTINGS_KEY]: runtimeJson({ main: { aliases: { cost: "cost, cpc" } } }) },
+    );
+    const res = await app.request(`/c/${await tokenFor()}?cpc=0.42`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(0.42);
+  });
+
+  it("cost_auto=1 但参数未命中 → 回退静态 cost", async () => {
+    const { env, writeDataPoint } = makeEnv(
+      {},
+      OFFER_JSON,
+      campaignCfg({ cost: 2.5, costModel: "cpc", costAuto: 1 }),
+      null,
+      { [SETTINGS_KEY]: runtimeJson({ main: { aliases: { cost: "cost, cpc" } } }) },
+    );
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(2.5);
+  });
+
+  it("cost_auto=0（默认）参数命中也不用 → 静态 cost", async () => {
+    const { env, writeDataPoint } = makeEnv(
+      {},
+      OFFER_JSON,
+      campaignCfg({ cost: 2.5, costModel: "cpc", costAuto: 0 }),
+      null,
+      {
+        [SETTINGS_KEY]: runtimeJson({ main: { aliases: { cost: "cost, cpc" } } }),
+      },
+    );
+    const res = await app.request(`/c/${await tokenFor()}?cost=99`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(2.5);
+  });
+
+  it("非法参数值（非数字/负数）不消费 → 回退静态 cost", async () => {
+    for (const q of ["?cpc=abc", "?cpc=-5"]) {
+      const { env, writeDataPoint } = makeEnv(
+        {},
+        OFFER_JSON,
+        campaignCfg({ cost: 2.5, costModel: "cpc", costAuto: 1 }),
+        null,
+        { [SETTINGS_KEY]: runtimeJson({ main: { aliases: { cost: "cost, cpc" } } }) },
+      );
+      const res = await app.request(`/c/${await tokenFor()}${q}`, { headers: { "user-agent": "M" } }, env);
+      expect(res.status).toBe(302);
+      expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(2.5);
+    }
+  });
+
+  it("旧 KV 快照无 cost 字段 → d2=0（回归不破）", async () => {
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignCfg({}));
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(0);
+  });
+
+  it("campaign 配置缺失 → d2=0（fail-open 同口径）", async () => {
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null);
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(0);
+  });
+});
+
+describe("#135 uniqueness 群：cookiesTtl/bindVisitors 进判重调用", () => {
+  const campaignCfg = (over: Record<string, unknown>): string =>
+    JSON.stringify({ campaignId: "camp-1", state: "active", ...over });
+  const tokenFor = async () => ct3.sign(makePayload(), SECRET);
+
+  it("campaign.cookies_ttl=7776000 → isUnique 收到 ttlMs=7776000000", async () => {
+    const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({ cookiesTtl: 7776000 }));
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(uniqueStub.isUnique).toHaveBeenCalledWith("0.0.0.0", "M", {
+      ttlMs: 7776000 * 1000,
+      bindVisitors: undefined,
+      landingId: undefined,
+      offerId: undefined,
+    });
+  });
+
+  it("旧快照无 cookiesTtl → ttlMs undefined（DO 回退 30min）", async () => {
+    const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({}));
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(uniqueStub.isUnique.mock.calls[0][2]).toEqual({
+      ttlMs: undefined,
+      bindVisitors: undefined,
+      landingId: undefined,
+      offerId: undefined,
+    });
+  });
+
+  it("bindVisitors=sl → 绑定键 + landingId 进调用（slo 再加 offerId）", async () => {
+    const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({ bindVisitors: "sl" }));
+    await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(uniqueStub.isUnique.mock.calls[0][2]).toEqual({
+      ttlMs: undefined,
+      bindVisitors: "sl",
+      landingId: "landing-1",
+      offerId: undefined,
+    });
+    const { env: env2, uniqueStub: stub2 } = makeEnv({}, OFFER_JSON, campaignCfg({ bindVisitors: "slo" }));
+    await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env2);
+    expect(stub2.isUnique.mock.calls[0][2]).toEqual({
+      ttlMs: undefined,
+      bindVisitors: "slo",
+      landingId: "landing-1",
+      offerId: "offer-1",
+    });
+  });
+
+  it("bindVisitors=s / null / 界外值 → 不进绑定键（仅 ip_ua）", async () => {
+    for (const bind of ["s", null, "x"]) {
+      const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({ bindVisitors: bind }));
+      await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+      expect(uniqueStub.isUnique.mock.calls[0][2]).toEqual({
+        ttlMs: undefined,
+        bindVisitors: undefined,
+        landingId: undefined,
+        offerId: undefined,
+      });
+    }
+  });
+});

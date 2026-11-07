@@ -17,6 +17,13 @@ export interface CampaignConfig {
   // #103：Flow 轮换档位（点击侧 Regular 组抽签策略）。旧缓存/墓碑无该字段 → undefined，
   // 点击侧按 "weighted" 回退（回归不破）。
   flowRotation?: "weighted" | "sequential" | "random";
+  // #135 运行时消费（0029 存储列已上 main）。旧缓存/墓碑无新字段 → undefined，
+  // 点击侧按默认回退（cost 0 / TTL 30min / 绑定仅 ip_ua）。
+  costModel?: "cpc" | "cpm" | "cpa" | "fixed";
+  cost?: number; // 静态成本原值；per-click 折算在点击侧（cpm /1000）
+  costAuto?: boolean; // true = 出站 cost 别名参数命中时优先于静态 cost
+  cookiesTtl?: number | null; // 判重键 TTL 秒（1–31536000）；null = 跟踪默认 30min
+  bindVisitors?: "s" | "sl" | "slo" | null; // visitor 绑定维度；null = 仅 ip_ua
 }
 
 export function campaignConfigKey(campaignId: string): string {
@@ -43,6 +50,18 @@ export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Recor
     blockRedirect: typeof row.block_redirect === "string" ? row.block_redirect.trim().slice(0, 2048) : "",
     // #103：zod 层已校验枚举（entities.ts flow_rotation），此处只做防御性收敛。
     flowRotation: row.flow_rotation === "sequential" || row.flow_rotation === "random" ? row.flow_rotation : "weighted",
+    // #135：0029/0016 列防御性读取（同 flowRotation 判据；zod 已校验，双保险）。
+    costModel:
+      row.cost_model === "cpm" || row.cost_model === "cpa" || row.cost_model === "fixed" ? row.cost_model : "cpc",
+    cost: Number.isFinite(Number(row.cost)) && Number(row.cost) >= 0 ? Number(row.cost) : 0,
+    costAuto: row.cost_auto === 1 || row.cost_auto === true,
+    // cookies_ttl 秒（1–31536000，对齐 entities.ts min/max）；界外/缺省 → null（跟踪默认）。
+    cookiesTtl:
+      Number.isInteger(Number(row.cookies_ttl)) && Number(row.cookies_ttl) >= 1 && Number(row.cookies_ttl) <= 31_536_000
+        ? Number(row.cookies_ttl)
+        : null,
+    bindVisitors:
+      row.bind_visitors === "s" || row.bind_visitors === "sl" || row.bind_visitors === "slo" ? row.bind_visitors : null,
   };
   await kv.put(campaignConfigKey(row.id), JSON.stringify(value), {
     expirationTtl: CACHE_TTL.campaignConfigKv,
@@ -63,6 +82,11 @@ export async function tombstoneCampaignConfig(kv: KVNamespace | undefined, campa
     whitelist: [],
     blockRedirect: "",
     flowRotation: "weighted",
+    costModel: "cpc",
+    cost: 0,
+    costAuto: false,
+    cookiesTtl: null,
+    bindVisitors: null,
   };
   await kv.put(campaignConfigKey(campaignId), JSON.stringify(value));
 }
