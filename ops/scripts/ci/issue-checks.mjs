@@ -3,8 +3,8 @@
 //   1) 只登记「已交付到 main 且测试已存在」的 Issue——没有对应脚本的指标视为未验收能力；
 //   2) check.kind：unit = vitest -t 子串（匹配全名 file > describe > it）；
 //      e2e = playwright --grep（需 --e2e / workflow e2e job，先 build）；script = 仓内 npm script；
-//   3) 未交付 Issue（#105/#106/#108 部分/#134/#135–#148）随其 PR 交付时补 entry；
-//      #133（#104-S2 Direct URL，PR #150 已合 main 0729bef）已登记。
+//   3) 未交付 Issue（#105/#106/#108 部分/#135–#148）随其 PR 交付时补 entry；
+//      #133（#104-S2，PR #150 已合 main 0729bef）与 #134（#104-S3）已登记。
 //   4) cmd 前缀白名单 npx/npm/node（结构自检 verify-issue.test.mjs 强制）。
 
 export const ISSUE_CHECKS = {
@@ -200,6 +200,31 @@ export const ISSUE_CHECKS = {
         name: "保存回读 + rows 互斥 UI",
         kind: "e2e",
         cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "104-S2"],
+      },
+    ],
+  },
+  134: {
+    title: "#104-S3 Flow Action（action_type/action_payload 列 + 点击侧内容分支）",
+    checks: [
+      {
+        name: "内容分支/404/do_nothing/collect_clicks/脏快照界外值",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "action"],
+      },
+      {
+        name: "action_type 入库 + payload 上限",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#104-S3"],
+      },
+      {
+        name: "toFlowConfig actionType 界外收敛",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/flow-config.test.ts", "-t", "action"],
+      },
+      {
+        name: "Action 类型与 payload 保存回读",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "104-S3"],
       },
     ],
   },
