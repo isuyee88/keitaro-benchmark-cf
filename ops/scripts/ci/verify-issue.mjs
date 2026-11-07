@@ -63,6 +63,9 @@ function runCheck(check) {
     encoding: "utf8",
     shell: process.platform === "win32",
     timeout: CHECK_TIMEOUT_MS,
+    // ENOBUFS（run 42323340419 实证）：spawnSync 默认 stdout+stderr 各 1MB；-t "#101"
+    // 匹配整个大 describe，GH runner 多 worker 的 SQLite warning 洪峰超限炸检查。
+    maxBuffer: 32 * 1024 * 1024,
   });
   const ms = Date.now() - t0;
   if (r.error) return { ok: false, ms, cmdStr, detail: String(r.error) };
