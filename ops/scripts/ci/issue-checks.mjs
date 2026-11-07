@@ -238,6 +238,22 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  // #158（PR 待合）：#153 检查/写入分离的 TOCTOU 收口——守卫 UPDATE + 守卫 INSERT 双向原子互斥。
+  158: {
+    title: "direct_url×rows 互斥原子化（并发交错终态不并存；#153/#104-S2 回归）",
+    checks: [
+      {
+        name: "并发交错双向 + 败者 400",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#158"],
+      },
+      {
+        name: "互斥回归（POST+PUT 快路径）",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#104-S2"],
+      },
+    ],
+  },
   107: {
     title: "flow.collect_clicks=0：跳转照常、不写 AE",
     checks: [
