@@ -4,7 +4,7 @@
 //   2) check.kind：unit = vitest -t 子串（匹配全名 file > describe > it）；
 //      e2e = playwright --grep（需 --e2e / workflow e2e job，先 build）；script = 仓内 npm script；
 //   3) 未交付 Issue（#105/#106/#108 部分/#134/#135–#148）随其 PR 交付时补 entry；
-//      #133（#104-S2 Direct URL）在 PR #150 合并后补 entry。
+//      #133（#104-S2 Direct URL，PR #150 已合 main 0729bef）已登记。
 //   4) cmd 前缀白名单 npx/npm/node（结构自检 verify-issue.test.mjs 强制）。
 
 export const ISSUE_CHECKS = {
@@ -173,6 +173,33 @@ export const ISSUE_CHECKS = {
         name: "多行编辑保存回读 UI",
         kind: "e2e",
         cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "104-S1"],
+      },
+    ],
+  },
+  // #133（#104-S2 Direct URL，PR #150 已合 main 0729bef）：P1-3 修复——
+  // #151 验收标准第 1 条点名 `verify-issue.mjs 133` 全绿。
+  133: {
+    title: "#104-S2 Flow Direct URL（direct_url 列 + 点击侧直达 302 + rows 互斥）",
+    checks: [
+      {
+        name: "直达 302/回退/collect_clicks/脏快照",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "directUrl"],
+      },
+      {
+        name: "direct_url 入库/互斥 400（POST+PUT）",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#104-S2"],
+      },
+      {
+        name: "toFlowConfig directUrl 归一",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/flow-config.test.ts", "-t", "directUrl"],
+      },
+      {
+        name: "保存回读 + rows 互斥 UI",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "104-S2"],
       },
     ],
   },

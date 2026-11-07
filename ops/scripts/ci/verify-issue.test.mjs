@@ -73,16 +73,21 @@ check("通过/失败/skipped 三态呈现，失败带命令与输出尾部", () 
         { name: "绿", ok: true, skipped: false, ms: 1200, cmdStr: "npx vitest run a.test.ts", detail: "" },
         { name: "红", ok: false, skipped: false, ms: 800, cmdStr: "npm run x", detail: "boom" },
         { name: "跳", ok: null, skipped: true, ms: 0, cmdStr: "npx playwright test y", detail: "" },
+        { name: "带|竖线", ok: true, skipped: false, ms: 10, cmdStr: "node a|b.mjs", detail: "" },
       ],
     },
   ]);
-  assert.ok(md.includes("1/2 通过"), "计数行（skipped 不进分母）");
+  assert.ok(md.includes("2/3 通过"), "计数行（skipped 不进分母）");
   assert.ok(md.includes("⏭️ 1 skipped"), "skipped 计数行");
   assert.ok(md.includes("❌ 失败 1 项"), "失败汇总");
   assert.ok(md.includes("✅"), "通过标记");
   assert.ok(md.includes("⏭️ skipped"), "跳过标记");
   assert.ok(md.includes("`npm run x`"), "命令入表");
   assert.ok(md.includes("boom"), "失败详情进 details");
+  // P3-1（review #152）：表格列内 | 必须转义为 \|（裸 | 会把一行劈成多列）。
+  assert.ok(md.includes("带\\|竖线"), "name 竖线转义");
+  assert.ok(md.includes("`node a\\|b.mjs`"), "命令竖线转义");
+  assert.ok(!md.includes("带|竖线"), "无裸竖线残留");
 });
 
 console.log(`\n${pass} passed, ${failures.length} failed`);

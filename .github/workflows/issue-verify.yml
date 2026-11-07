@@ -32,12 +32,21 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # P1-2（review #152）：#81 check:bundle 读 dist/client/assets——runner 全新 checkout 无 dist
+      # 必 exit 2 假红；build 后 #81 真实可达（与 ci.yml verify 同序）。
+      - run: npm run build
       - name: 清单结构自检（node 直跑，expand-only-guard.test.mjs 同型）
         run: node ops/scripts/ci/verify-issue.test.mjs
+      # P1-1：显式 shell: bash → GitHub 注入 -eo pipefail——`| tee` 不吞 runner 的失败退出码
+      # （默认 shell 是 bash -e 无 pipefail，实证 pipeline_exit=0，job 会假绿）。
+      # P2-1：inputs 不直接插值进脚本（引号注入面）——经 env 传递。
       - name: verify-issue（unit/script）
+        shell: bash
+        env:
+          ISSUE_INPUT: ${{ inputs.issue }}
         run: |
           ARGS=()
-          [ -n "${{ inputs.issue }}" ] && ARGS+=("${{ inputs.issue }}")
+          [ -n "$ISSUE_INPUT" ] && ARGS+=("$ISSUE_INPUT")
           node ops/scripts/ci/verify-issue.mjs "${ARGS[@]}" --markdown | tee issue-verify.md
       - name: 报告进 run summary
         if: always()
@@ -59,9 +68,12 @@ jobs:
       - run: npx playwright install chromium --with-deps
       - run: npm run build
       - name: verify-issue（含 e2e）
+        shell: bash # P1-1：pipefail；P2-1：inputs 经 env（同 unit job）
+        env:
+          ISSUE_INPUT: ${{ inputs.issue }}
         run: |
           ARGS=()
-          [ -n "${{ inputs.issue }}" ] && ARGS+=("${{ inputs.issue }}")
+          [ -n "$ISSUE_INPUT" ] && ARGS+=("$ISSUE_INPUT")
           node ops/scripts/ci/verify-issue.mjs "${ARGS[@]}" --e2e --markdown | tee issue-verify-e2e.md
       - name: 报告进 run summary
         if: always()

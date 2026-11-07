@@ -87,9 +87,11 @@ export function renderMarkdown(results) {
   for (const r of results) {
     lines.push(`### Issue #${r.issue} — ${r.title}`, "");
     lines.push("| 检查 | 结果 | 耗时 | 命令 |", "|---|---|---|---|");
+    // P3-1（review #152）：表格列内 | 转义，防未来清单 name/命令带竖线破表。
+    const esc = (s) => String(s).replace(/\|/g, "\\|");
     for (const c of r.checks) {
       const mark = c.skipped ? "⏭️ skipped" : c.ok ? "✅" : "❌";
-      lines.push(`| ${c.name} | ${mark} | ${(c.ms / 1000).toFixed(1)}s | \`${c.cmdStr}\` |`);
+      lines.push(`| ${esc(c.name)} | ${mark} | ${(c.ms / 1000).toFixed(1)}s | \`${esc(c.cmdStr)}\` |`);
     }
     lines.push("");
     for (const c of r.checks.filter((x) => !x.ok && !x.skipped)) {
