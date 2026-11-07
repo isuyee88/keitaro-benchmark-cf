@@ -324,9 +324,9 @@ export const ISSUE_CHECKS = {
         cmd: ["npx", "vitest", "run", "src/lib/entities.test.ts", "-t", "#138"],
       },
       {
-        name: "Filters 行级 IS/IS NOT UI（reject 路径）",
+        name: "Filters 行级 IS/IS NOT UI（reject 路径 + 回显）+ 新类型小写键保存",
         kind: "e2e",
-        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "Flow 编辑器"],
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "#138|Flow 编辑器"],
       },
     ],
   },

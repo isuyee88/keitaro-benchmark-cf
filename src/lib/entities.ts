@@ -536,6 +536,9 @@ export const ENTITIES = {
       "position",
       "collect_clicks",
       "schema_type",
+      // #138（0030）：offer_selection 必须入 fields——insertEntity/updateEntity 只按 fields 落列，
+      // 漏登则 zod 接受后静默丢弃（API 200 但值不落库，写链谎报成功）。
+      "offer_selection",
       "direct_url",
       "action_type",
       "action_payload",

@@ -460,13 +460,15 @@ const FLOW_FILTER_TYPE_OPTIONS = [
   { value: "keyword", label: "Keyword" },
   { value: "uniqueness", label: "Uniqueness" },
   // #138：对齐引擎现有 6 维 + Limit clicks（编辑器 3 → 7）。
+  // value 用引擎/服务端同款小写键（sourceid/subid）——camelCase 过不了 flowFilters
+  // zod 键白名单 /^[a-z_]{1,32}$/（保存即 400），引擎 case 本也是小写。
   { value: "device", label: "Device" },
-  { value: "sourceId", label: "Traffic source" },
-  { value: "subId", label: "Sub ID" },
+  { value: "sourceid", label: "Traffic source" },
+  { value: "subid", label: "Sub ID" },
   { value: "limit_clicks", label: "Limit clicks" },
 ];
 
-/** 结构化类型白名单；其余小写宽键（device/sourceId/subId 等）直通行存取。 */
+/** 结构化类型白名单；其余小写宽键（device/sourceid/subid 等）直通行存取。 */
 const STRUCTURED_TYPES = ["country", "keyword", "uniqueness"];
 
 /** 存量 JSON 兼容读入：known 4 维 → 结构化行；其余小写宽键 → 直通行；__mode → AND·OR；
@@ -479,15 +481,17 @@ function parseFlowFilters(value: string): { rows: FlowFilterRow[]; mode: "AND" |
     try {
       const o = JSON.parse(value);
       if (o && typeof o === "object" && !Array.isArray(o)) {
+        // #138：__negate 先预扫描（与引擎 parseFlowFilters 同法）——写侧把 __negate
+        // 追加在 payload 末尾，单次迭代处理维度行时集合还是空的 → reject 回显丢失、
+        // 再保存静默翻回 accept。
+        const rawNegate = (o as Record<string, unknown>)["__negate"];
+        if (Array.isArray(rawNegate)) negates = new Set(rawNegate.map((x) => String(x).toLowerCase()));
         for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
           if (k === "__mode" && (v === "AND" || v === "OR")) {
             mode = v;
             continue;
           }
-          if (k === "__negate" && Array.isArray(v)) {
-            negates = new Set(v.map((x) => String(x).toLowerCase()));
-            continue;
-          }
+          if (k === "__negate") continue; // 已预扫描
           const values = Array.isArray(v) ? v.map((x) => String(x)) : [];
           const lower = k.toLowerCase();
           const negate = negates.has(lower) || (lower === "uniqueness" && values.includes("false"));
@@ -708,15 +712,8 @@ function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next
             value={row.type}
             onChange={(e) => {
               const type = e.target.value;
-              commit(
-                rows.map((r, i) =>
-                  i === idx
-                    ? type === "uniqueness"
-                      ? { type, values: [], negate: false }
-                      : { type, values: [], negate: false }
-                    : r,
-                ),
-              );
+              // 切类型重置该行（值/IS NOT 不跨类型携带）。
+              commit(rows.map((r, i) => (i === idx ? { type, values: [], negate: false } : r)));
             }}
           >
             {FLOW_FILTER_TYPE_OPTIONS.map((o) => (

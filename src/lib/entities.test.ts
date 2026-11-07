@@ -182,4 +182,13 @@ describe("#138 flowSchema：filters __negate + offer_selection（批次 2 PR-1�
     expect(flowSchema.parse({ ...base }).offer_selection).toBe("before_click");
     expect(flowSchema.safeParse({ ...base, offer_selection: "junk" }).success).toBe(false);
   });
+
+  it("#138 flows fields 写链：INSERT/UPDATE 列含 offer_selection（zod 接受即落列）", () => {
+    const row = flowSchema.parse({ ...base, offer_selection: "after_click" });
+    const ins = insertEntity(ENTITIES.flows, "f-1", row);
+    expect(ins.sql).toContain("offer_selection");
+    expect(ins.params).toContain("after_click");
+    const upd = updateEntity(ENTITIES.flows, "f-1", row);
+    expect(upd.sql).toContain("offer_selection");
+  });
 });

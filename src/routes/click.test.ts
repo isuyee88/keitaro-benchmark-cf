@@ -1486,8 +1486,7 @@ describe("#135 uniqueness 群：cookiesTtl/bindVisitors 进判重调用", () => 
 });
 
 describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_selection 快照", () => {
-  // 直测求值器纯函数（flowMatches export）；全请求路径的 fail-open 由 ANALYTICS_SQL 缺失
-  // （makeEnv 未 mock）天然覆盖——catch → null → limit_clicks 不参与。
+  // 直测求值器纯函数（flowMatches export）；请求级接线（预取门控/计数/回退）由末两条用例覆盖。
   const baseFlow = {
     flowId: "f-1",
     campaignId: "camp-1",
@@ -1539,5 +1538,56 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     expect(toFlowConfig({ id: 1 }).offerSelection).toBe("before_click");
     expect(toFlowConfig({ id: 1, offer_selection: "after_click" }).offerSelection).toBe("after_click");
     expect(toFlowConfig({ id: 1, offer_selection: "junk" }).offerSelection).toBe("before_click");
+  });
+
+  it("#138 请求级：limit_clicks 触发预取，无 ANALYTICS_SQL → fail-open 放行 302", async () => {
+    // filters 含 limit_clicks → 预取门控开 → env.ANALYTICS_SQL.query 抛 TypeError →
+    // fetchFlowClicksToday catch → null → 该条不参与 → flow 命中、AE 正常写入。
+    const flows = JSON.stringify([
+      {
+        flowId: "f-lc",
+        campaignId: "camp-1",
+        offerId: "offer-t",
+        landingId: null,
+        isDefault: 0,
+        state: "active",
+        filters: '{"__mode":"AND","limit_clicks":["1000"]}',
+        weight: 100,
+        position: 0,
+      },
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
+    const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2]).toBe("f-lc");
+  });
+
+  it("#138 请求级：AE 当日计数达上限 → flow 失配回退 token offer，AE 不记该 flow", async () => {
+    const flows = JSON.stringify([
+      {
+        flowId: "f-cap",
+        campaignId: "camp-1",
+        offerId: "offer-1",
+        landingId: null,
+        isDefault: 0,
+        state: "active",
+        filters: '{"__mode":"AND","limit_clicks":["5"]}',
+        weight: 100,
+        position: 0,
+      },
+    ]);
+    const analyticsSql = { query: vi.fn().mockResolvedValue({ data: [{ flowId: "f-cap", clicks: 10 }] }) };
+    const { env, writeDataPoint } = makeEnv({ ANALYTICS_SQL: analyticsSql }, OFFER_JSON, null, flows);
+    const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    // 门控触发：按 campaign 维度聚合（blob3=flowId 契约、24h 窗口）。
+    expect(analyticsSql.query).toHaveBeenCalledTimes(1);
+    expect(analyticsSql.query.mock.calls[0][0].params).toMatchObject({ campaign: "camp-1" });
+    // 计数 10 ≥ 上限 5 → 唯一 flow 失配 → 回退 token offer（offer-1）→ b3 不记 flow。
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.blobs[1]).toBe("offer-1");
+    expect(dp.blobs[2]).toBe("");
   });
 });
