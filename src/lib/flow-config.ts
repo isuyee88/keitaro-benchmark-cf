@@ -20,6 +20,9 @@ export interface FlowConfig {
   /** #104-S1：多行 rotation 行（Keitaro streams.html「Schema」）。行 offer/landing 缺省时
    *  点击侧回退 flow 顶层的 offerId/landingId。旧快照无字段 → undefined，按无行回退。 */
   rows?: { landingId: string | null; offerId: string | null; weight: number; position: number }[];
+  /** #104-S2：Direct URL schema——非空时点击侧直接 302 该 URL（带 token），完全取代 offer 决策。
+   *  旧快照/旧库无字段 → undefined/null，回退 offer 链（回归不破）。 */
+  directUrl?: string | null;
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -41,6 +44,8 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     position: Number(row.position ?? 0),
     // #107：D1 列 0016 collect_clicks INTEGER DEFAULT 1；界外/缺失按 1（采集）收敛。
     collectClicks: Number(row.collect_clicks ?? 1) !== 0,
+    // #104-S2：D1 列 0026 direct_url；空串/缺失归一 null（点击侧按无 direct 处理）。
+    directUrl: (row.direct_url as string | null) || null,
   };
 }
 

@@ -421,6 +421,75 @@ test("#104-S1 Flow 多行 rotation 编辑与保存回读", async ({ page }) => {
   expect(store.flows[0].rows).toEqual([{ landing_id: null, offer_id: "o1", weight: 30, position: 1 }]);
 });
 
+// #104-S2：Flow Direct URL——无 rows 时可存 https URL 并随 PUT 提交；与 rows 并存时互斥拦截。
+test("#104-S2 Flow Direct URL 保存与 rows 互斥", async ({ page }) => {
+  // 1) 无 rows 的 flow：填 Direct URL → 保存 → body 携带 direct_url。
+  const store = await mockEntities(page, {
+    flows: [
+      {
+        id: "f1",
+        name: "Flow Direct",
+        campaign_id: "c1",
+        offer_id: "o1",
+        landing_id: null,
+        is_default: 0,
+        state: "active",
+        weight: 100,
+        position: 0,
+        collect_clicks: 1,
+        schema_type: "redirect",
+        direct_url: null,
+        monitoring: 0,
+        filters: null,
+        notes: null,
+      },
+    ],
+  });
+  await page.goto("/flows/f1");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await page.getByTestId("flow-direct-url").fill("https://d.example/x");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/flows$/);
+  expect(store.flows[0].direct_url).toBe("https://d.example/x");
+
+  // 2) 带 rows 的 flow：填 Direct URL → 互斥 hint + Save 禁用；清空后恢复。
+  const store2 = await mockEntities(page, {
+    flows: [
+      {
+        id: "f2",
+        name: "Flow Mutex",
+        campaign_id: "c1",
+        offer_id: "o1",
+        landing_id: null,
+        is_default: 0,
+        state: "active",
+        weight: 100,
+        position: 0,
+        collect_clicks: 1,
+        schema_type: "redirect",
+        direct_url: null,
+        monitoring: 0,
+        filters: null,
+        notes: null,
+        schema_rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
+      },
+    ],
+  });
+  await page.goto("/flows/f2");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  const saveBtn = page.getByRole("button", { name: "Save", exact: true });
+  await expect(saveBtn).toBeEnabled();
+
+  await page.getByTestId("flow-direct-url").fill("https://d.example/y");
+  await expect(page.getByTestId("flow-direct-mutex-hint")).toBeVisible();
+  await expect(saveBtn).toBeDisabled();
+  expect(store2.flows[0].direct_url).toBe(null); // 未保存（mock 种子值原样）
+
+  await page.getByTestId("flow-direct-url").fill("");
+  await expect(page.getByTestId("flow-direct-mutex-hint")).toHaveCount(0);
+  await expect(saveBtn).toBeEnabled();
+});
+
 test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page }) => {
   const store = await mockEntities(page, {
     landings: [{ id: "l1", name: "Landing 1", type: "local", html: "<html><body>LP</body></html>" }],

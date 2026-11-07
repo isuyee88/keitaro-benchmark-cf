@@ -919,6 +919,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const listsInvalid =
     name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
 
+  // #104-S2：Direct URL 与多行 rows 互斥（后端同规则 400）；前端先拦——Save 禁用 + 面板内红字提示。
+  const directMutex = name === "flows" && Boolean(String(form.direct_url ?? "")) && schemaRows.length > 0;
+
   const body = () => {
     const out: Record<string, unknown> = {};
     for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
@@ -1333,8 +1336,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               className="space-y-3 rounded border border-[var(--tc-border)] p-4"
             >
               <span className="block text-sm text-[var(--tc-text)]">Landing pages &amp; offers</span>
-              {/* #104-S1：多行 rotation。schema_rows 存于编辑器外层 state（q.data 载入）；
-                  S2 Direct URL / S3 Action 未实现，暂以禁用骨架占位。 */}
+              {/* #104-S1：多行 rotation。schema_rows 存于编辑器外层 state（q.data 载入）。
+                  #104-S2：Direct URL 实装（https-only，与 rows 互斥）；S3 Action 未实现仍占位。 */}
               <FlowRowsEditor
                 rows={schemaRows}
                 onChange={(next) => setSchemaRows(next)}
@@ -1343,7 +1346,19 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               />
               <label className="block space-y-2 text-sm">
                 <span>Direct URL</span>
-                <input aria-label="Direct URL" className="tc-input w-full" placeholder="https://…" disabled />
+                <input
+                  aria-label="Direct URL"
+                  data-testid="flow-direct-url"
+                  className="tc-input w-full"
+                  placeholder="https://…"
+                  value={String(form.direct_url ?? "")}
+                  onChange={(e) => setForm((s) => ({ ...s, direct_url: e.target.value }))}
+                />
+                {directMutex && (
+                  <p className="text-xs text-[var(--tc-neg)]" data-testid="flow-direct-mutex-hint">
+                    Direct URL 与多行 rotation 互斥：请清空其中之一再保存。
+                  </p>
+                )}
               </label>
               <label className="block space-y-2 text-sm">
                 <span>Offer selection</span>
@@ -1395,7 +1410,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       <button type="button" className="tc-btn" onClick={close}>
         Cancel
       </button>
-      <button type="submit" className="tc-btn tc-btn-primary" disabled={save.isPending} form="entity-form">
+      <button
+        type="submit"
+        className="tc-btn tc-btn-primary"
+        disabled={save.isPending || directMutex}
+        form="entity-form"
+      >
         {save.isPending ? "Saving…" : label}
       </button>
     </div>
