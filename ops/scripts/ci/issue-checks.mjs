@@ -1,0 +1,229 @@
+// issue-checks.mjs —— #151 per-issue 验收清单（数据；runner 见 verify-issue.mjs）。
+// 登记规则（§12「脚本随功能交付」）：
+//   1) 只登记「已交付到 main 且测试已存在」的 Issue——没有对应脚本的指标视为未验收能力；
+//   2) check.kind：unit = vitest -t 子串（匹配全名 file > describe > it）；
+//      e2e = playwright --grep（需 --e2e / workflow e2e job，先 build）；script = 仓内 npm script；
+//   3) 未交付 Issue（#105/#106/#108 部分/#134/#135–#148）随其 PR 交付时补 entry；
+//      #133（#104-S2 Direct URL，PR #150 已合 main 0729bef）已登记。
+//   4) cmd 前缀白名单 npx/npm/node（结构自检 verify-issue.test.mjs 强制）。
+
+export const ISSUE_CHECKS = {
+  9: {
+    title: "Campaign 黑白名单：KV 快照 + 点击侧闸门 + fail-open（F7）",
+    checks: [
+      {
+        name: "点击侧拦截/优先级/fail-open",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "F7 #9"],
+      },
+      {
+        name: "黑白名单校验并入 KV 快照",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "F7 #9"],
+      },
+      {
+        name: "Lists 结构化编辑 UI",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-line.spec.ts", "--grep", "F7 #9"],
+      },
+    ],
+  },
+  14: {
+    title: "自定义指标：公式白名单校验 + 变更审计 + 行级求值",
+    checks: [
+      {
+        name: "公式白名单 400 + 设置审计",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/settings.test.ts", "-t", "#14"],
+      },
+      {
+        name: "非法公式本地拦截 + 行级求值",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/settings.spec.ts", "--grep", "#14"],
+      },
+    ],
+  },
+  22: {
+    title: "Groups：创建/对象分配/列表过滤 + 批量分配（#23）",
+    checks: [
+      {
+        name: "Groups 写入与归属",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#22"],
+      },
+      { name: "批量分配 Group", kind: "unit", cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#23"] },
+      {
+        name: "Groups UI 流 + 批量动作条",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-line.spec.ts", "--grep", "#2[23]"],
+      },
+    ],
+  },
+  24: {
+    title: "服务端分页：白名单排序/过滤/总数同源",
+    checks: [
+      {
+        name: "admin 路由分页/排序 400",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#24"],
+      },
+      {
+        name: "listEntity 分页/过滤/总数",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/entities.test.ts", "-t", "#24"],
+      },
+    ],
+  },
+  30: {
+    title: "点击采集：source/sub_id 别名、bot 判定、隐私开关",
+    checks: [
+      {
+        name: "别名/bot/privacy 7 例",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "#30"],
+      },
+    ],
+  },
+  35: {
+    title: "Clicks 日志：服务端排序/分页/参数校验",
+    checks: [
+      {
+        name: "排序白名单 + until 窗口 + 400",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/clicks.test.ts", "-t", "#35"],
+      },
+      {
+        name: "UI 排序交互（含翻页重置）",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/click-log.spec.ts", "--grep", "#35"],
+      },
+    ],
+  },
+  49: {
+    title: "转化状态机：postback 写库前校验 + 合法流转",
+    checks: [
+      {
+        name: "状态机流转校验",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/postback.test.ts", "-t", "#49"],
+      },
+      {
+        name: "isLegalTransition 纯函数",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/report.test.ts", "-t", "#49"],
+      },
+    ],
+  },
+  60: {
+    title: "对象表 id 整数自增 + 迁移链完整性（schema_version 锚点）",
+    checks: [
+      {
+        name: "insertEntity 省略 id/序列化",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/entities.test.ts", "-t", "#60"],
+      },
+      {
+        name: "迁移链 schema_version/索引",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/indexes.test.ts", "-t", "schema_version"],
+      },
+    ],
+  },
+  81: {
+    title: "前端 bundle 预算（check:bundle 越界即红）",
+    checks: [{ name: "npm run check:bundle", kind: "script", cmd: ["npm", "run", "check:bundle"] }],
+  },
+  101: {
+    title: "Flow Forced/Regular/Default 三层决策 + isDefault 三态收敛",
+    checks: [
+      { name: "三层决策", kind: "unit", cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "#101"] },
+      {
+        name: "toFlowConfig 三态收敛",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/flow-config.test.ts", "-t", "isDefault"],
+      },
+    ],
+  },
+  102: {
+    title: "Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR）+ 结构化编辑 UI",
+    checks: [
+      { name: "求值器语义", kind: "unit", cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "#102"] },
+      {
+        name: "Filters 结构化行编辑",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "#73"],
+      },
+    ],
+  },
+  103: {
+    title: "Regular 组按 campaign.flow_rotation 档位抽签（sequential/random/weighted）",
+    checks: [
+      { name: "三档位抽签语义", kind: "unit", cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "#103"] },
+    ],
+  },
+  104: {
+    title: "#104-S1 Flow 多行 rotation（flow_schema_rows 行级分流）",
+    checks: [
+      {
+        name: "行级加权抽行/回退链",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "104-S1"],
+      },
+      {
+        name: "多行编辑保存回读 UI",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "104-S1"],
+      },
+    ],
+  },
+  // #133（#104-S2 Direct URL，PR #150 已合 main 0729bef）：P1-3 修复——
+  // #151 验收标准第 1 条点名 `verify-issue.mjs 133` 全绿。
+  133: {
+    title: "#104-S2 Flow Direct URL（direct_url 列 + 点击侧直达 302 + rows 互斥）",
+    checks: [
+      {
+        name: "直达 302/回退/collect_clicks/脏快照",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "directUrl"],
+      },
+      {
+        name: "direct_url 入库/互斥 400（POST+PUT）",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#104-S2"],
+      },
+      {
+        name: "toFlowConfig directUrl 归一",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/flow-config.test.ts", "-t", "directUrl"],
+      },
+      {
+        name: "保存回读 + rows 互斥 UI",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "104-S2"],
+      },
+    ],
+  },
+  107: {
+    title: "flow.collect_clicks=0：跳转照常、不写 AE",
+    checks: [
+      {
+        name: "选中不采集 flow",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "#107"],
+      },
+    ],
+  },
+  120: {
+    title: "custom 日期区间入 URL（since/until 持久化；随 #47/#53 range 入 URL 用例回归）",
+    checks: [
+      {
+        name: "range 入 URL：预设/刷新/非法回退",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/reports.spec.ts", "--grep", "range 入 URL"],
+      },
+    ],
+  },
+};
+
+/** 展示顺序（数字升序）；与 ISSUE_CHECKS keys 的一致性由 verify-issue.test.mjs 断言。 */
+export const ISSUE_CHECKS_ORDER = Object.keys(ISSUE_CHECKS).sort((a, b) => Number(a) - Number(b));
