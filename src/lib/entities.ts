@@ -270,6 +270,10 @@ export const flowSchema = z.object({
     .nullable()
     .default(null)
     .refine((v) => v == null || v === "" || /^https:\/\//i.test(v), "direct_url must be an https:// URL"),
+  // #104-S3：Action schema（Keitaro「Action」）——action_type 非空时完全取代 offer 决策。
+  //  界外值拒存（zod enum）；payload 仅内容型 action 使用（show_text/show_html），≤64KB。
+  action_type: z.enum(["show_text", "show_html", "show_404", "do_nothing"]).nullable().default(null),
+  action_payload: z.string().max(65_536).nullable().default(null),
   monitoring: bool01,
   notes,
 });
@@ -402,6 +406,8 @@ export const ENTITIES = {
       "collect_clicks",
       "schema_type",
       "direct_url",
+      "action_type",
+      "action_payload",
       "monitoring",
       "notes",
     ],

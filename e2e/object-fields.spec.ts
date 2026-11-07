@@ -490,6 +490,50 @@ test("#104-S2 Flow Direct URL 保存与 rows 互斥", async ({ page }) => {
   await expect(saveBtn).toBeEnabled();
 });
 
+// #104-S3：Flow Action——选 show_html 出 payload 文本域、保存回读；do_nothing 无 payload 框。
+test("#104-S3 Flow Action 类型与 payload 保存回读", async ({ page }) => {
+  const store = await mockEntities(page, {
+    flows: [
+      {
+        id: "f3",
+        name: "Flow Action",
+        campaign_id: "c1",
+        offer_id: "o1",
+        landing_id: null,
+        is_default: 0,
+        state: "active",
+        weight: 100,
+        position: 0,
+        collect_clicks: 1,
+        schema_type: "redirect",
+        direct_url: null,
+        action_type: null,
+        action_payload: null,
+        monitoring: 0,
+        filters: null,
+        notes: null,
+      },
+    ],
+  });
+  await page.goto("/flows/f3");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+
+  // 默认无 action → payload 框不存在；选 do_nothing 也不出现。
+  const typeSel = page.getByTestId("flow-action-type");
+  await expect(typeSel).toHaveValue("");
+  await expect(page.getByTestId("flow-action-payload")).toHaveCount(0);
+  await typeSel.selectOption("do_nothing");
+  await expect(page.getByTestId("flow-action-payload")).toHaveCount(0);
+
+  // 选 show_html → payload 框出现，填内容保存 → PUT body 携带 action_type/action_payload。
+  await typeSel.selectOption("show_html");
+  await page.getByTestId("flow-action-payload").fill("<b>Action LP</b>");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/flows$/);
+  expect(store.flows[0].action_type).toBe("show_html");
+  expect(store.flows[0].action_payload).toBe("<b>Action LP</b>");
+});
+
 test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page }) => {
   const store = await mockEntities(page, {
     landings: [{ id: "l1", name: "Landing 1", type: "local", html: "<html><body>LP</body></html>" }],

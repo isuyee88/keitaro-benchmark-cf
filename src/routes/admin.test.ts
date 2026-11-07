@@ -226,6 +226,40 @@ describe("offers CRUD 闭环", () => {
     expect(mutexPut.status).toBe(400);
   });
 
+  it("#104-S3 flows action：合法 type 入库并入快照；界外 type 拒 400；payload 与 404/无 payload 均可", async () => {
+    const ok = await call("POST", "/api/admin/flows", {
+      name: "A1",
+      campaign_id: "camp-a3",
+      offer_id: "o1",
+      state: "active",
+      action_type: "show_html",
+      action_payload: "<b>x</b>",
+    });
+    expect(ok.status).toBe(201);
+    const row = ((await ok.json()) as any).row;
+    expect(row.action_type).toBe("show_html");
+    expect(JSON.parse(KV.__store.get("flows:camp-a3"))[0]).toMatchObject({
+      flowId: row.id,
+      actionType: "show_html",
+      actionPayload: "<b>x</b>",
+    });
+
+    const bad = await call("POST", "/api/admin/flows", {
+      name: "A2",
+      campaign_id: "camp-a3",
+      action_type: "bogus",
+    });
+    expect(bad.status).toBe(400);
+
+    const noPayload = await call("POST", "/api/admin/flows", {
+      name: "A3",
+      campaign_id: "camp-a3",
+      action_type: "show_404",
+    });
+    expect(noPayload.status).toBe(201);
+    expect(((await noPayload.json()) as any).row.action_payload).toBeNull();
+  });
+
   it("flows 按 campaign 重建快照；删除后移除（F3）", async () => {
     const f = await call("POST", "/api/admin/flows", {
       name: "F1",
