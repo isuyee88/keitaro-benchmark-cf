@@ -43,6 +43,17 @@ describe("toFlowConfig isDefault 三态（#101）", () => {
       weight: 50,
       position: 3,
       collectClicks: true, // #107：缺失按 1（采集）收敛
+      directUrl: null, // #104-S2：缺失归一 null
     });
+  });
+});
+
+// #104-S2：direct_url 列映射——透传 + 空串/缺失/null 归一 null（点击侧按无 direct 处理）。
+describe("toFlowConfig directUrl（#104-S2）", () => {
+  it("direct_url 透传；空串/缺失/null 归一 null", () => {
+    expect(toFlowConfig({ id: "1", direct_url: "https://d.example/x" }).directUrl).toBe("https://d.example/x");
+    expect(toFlowConfig({ id: "1", direct_url: "" }).directUrl).toBeNull();
+    expect(toFlowConfig({ id: "1" }).directUrl).toBeNull();
+    expect(toFlowConfig({ id: "1", direct_url: null }).directUrl).toBeNull();
   });
 });

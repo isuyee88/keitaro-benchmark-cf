@@ -885,6 +885,87 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
     expect(res.status).toBe(302);
     expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-flow");
   });
+
+  // ---------- #104-S2：Direct URL schema（Keitaro「Direct Redirect」） ----------
+  it("directUrl 命中 → 直接 302 目标 URL（带 subid token）；AE offer/landing 记空、flow 记归属", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-direct", offerId: "offer-flow", directUrl: "https://d.example/x" }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    const loc = res.headers.get("location") ?? "";
+    expect(loc).toContain("https://d.example/x");
+    expect(loc).toContain("subid=");
+    expect(res.headers.get("set-cookie")).toContain("ct=");
+    const dp = writeDataPoint.mock.calls[0][0];
+    expect(dp.blobs[1]).toBe(""); // offerId：Direct URL 无 offer 维度
+    expect(dp.blobs[2]).toBe("f-direct"); // flowId 归属保留
+    expect(dp.blobs[3]).toBe(""); // landingId
+  });
+
+  it("directUrl 非 https → 静默回退 offer 链（不让点击落空）", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-insec", offerId: "offer-flow", directUrl: "http://d.example/x" }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).not.toContain("d.example");
+    expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-flow");
+  });
+
+  it("directUrl 指向本域（回环）→ 静默回退 offer 链", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-loop", offerId: "offer-flow", directUrl: "https://localhost:8787/x" }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(
+      `/c/${await tokenFor()}`,
+      { headers: { "user-agent": "M", host: "localhost:8787" } },
+      env,
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).not.toContain("localhost:8787/x");
+    expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-flow");
+  });
+
+  it("collect_clicks=false + directUrl → 302 直达但零 AE 写（#107 判定沿用）", async () => {
+    const flows = JSON.stringify([
+      flowJson({ flowId: "f-nc", offerId: "offer-flow", directUrl: "https://d.example/nc", collectClicks: false }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("https://d.example/nc");
+    expect(writeDataPoint.mock.calls.length).toBe(0);
+  });
+
+  it("脏快照 directUrl 与 rows 并存 → 点击侧 direct 优先（确定性；写入层已互斥拦截）", async () => {
+    const flows = JSON.stringify([
+      flowJson({
+        flowId: "f-dirty",
+        offerId: "offer-flow",
+        directUrl: "https://d.example/dirty",
+        rows: [{ landingId: null, offerId: "offer-flow", weight: 100, position: 0 }],
+      }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("https://d.example/dirty");
+    expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-dirty");
+  });
 });
 
 // ---------- #102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标） ----------

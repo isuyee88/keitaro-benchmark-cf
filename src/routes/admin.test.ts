@@ -186,6 +186,46 @@ describe("offers CRUD 闭环", () => {
     });
   });
 
+  it("#104-S2 flows direct_url：https 入库并入快照；非 https 拒 400；与 rows 互斥 400（POST+PUT）", async () => {
+    const ok = await call("POST", "/api/admin/flows", {
+      name: "D1",
+      campaign_id: "camp-d",
+      offer_id: "o1",
+      state: "active",
+      direct_url: "https://d.example/lp",
+    });
+    expect(ok.status).toBe(201);
+    const row = ((await ok.json()) as any).row;
+    expect(row.direct_url).toBe("https://d.example/lp");
+    expect(JSON.parse(KV.__store.get("flows:camp-d"))[0]).toMatchObject({
+      flowId: row.id,
+      directUrl: "https://d.example/lp",
+    });
+
+    const bad = await call("POST", "/api/admin/flows", {
+      name: "D2",
+      campaign_id: "camp-d",
+      direct_url: "http://d.example/lp",
+    });
+    expect(bad.status).toBe(400);
+
+    const mutexPost = await call("POST", "/api/admin/flows", {
+      name: "D3",
+      campaign_id: "camp-d",
+      direct_url: "https://d.example/lp",
+      rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
+    });
+    expect(mutexPost.status).toBe(400);
+
+    const mutexPut = await call("PUT", `/api/admin/flows/${row.id}`, {
+      name: "D1",
+      campaign_id: "camp-d",
+      direct_url: "https://d.example/lp",
+      rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
+    });
+    expect(mutexPut.status).toBe(400);
+  });
+
   it("flows 按 campaign 重建快照；删除后移除（F3）", async () => {
     const f = await call("POST", "/api/admin/flows", {
       name: "F1",
