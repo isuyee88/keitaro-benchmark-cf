@@ -16,6 +16,7 @@ import {
   resolveAliasParam,
   resolveSourceId,
   resolveSubId,
+  type RuntimeSettings,
 } from "../lib/runtime-settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
@@ -240,6 +241,29 @@ function pickRandom(flows: FlowConfig[], seed: string): FlowConfig | null {
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
 export const click = new Hono<{ Bindings: Env }>();
 
+/** #135 per-click cost 解析（plan §11 优先级口径，对齐 SourceParameters.cost placeholder 语义）：
+ *  ① costAuto=1 且出站 URL 的 cost 别名参数命中 → 用参数值（原值 per-click）；
+ *  ② 否则 campaign.cost 静态值按 cost_model 折算：cpc/cpa/fixed = 原值；cpm = 原值/1000
+ *     （行业惯例 per-click 折算，Keitaro 官方未明示 [未验证]，plan 已标注妥协）。
+ *  campaignCfg 缺失/旧快照无字段 → 全回退 0（回归不破）。 */
+export function resolveClickCost(
+  campaignCfg: CampaignConfig | null,
+  runtime: RuntimeSettings,
+  requestUrl: URL,
+): number {
+  const model = campaignCfg?.costModel ?? "cpc";
+  if (campaignCfg?.costAuto) {
+    const param = resolveAliasParam(requestUrl, runtime, "cost");
+    if (param !== "") {
+      const n = Number(param);
+      if (Number.isFinite(n) && n >= 0) return n;
+    }
+  }
+  const staticCost =
+    Number.isFinite(Number(campaignCfg?.cost)) && Number(campaignCfg?.cost) >= 0 ? Number(campaignCfg?.cost) : 0;
+  return model === "cpm" ? staticCost / 1000 : staticCost;
+}
+
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
@@ -322,18 +346,38 @@ click.get("/:token", async (c) => {
   // #102：Keyword filter 消费的维度——沿用 settings.main.aliases.keyword（默认
   // `keyword, utm_term, utm_kwd`），与 Source/SubId 同一套 alias 解析口径。
   const keyword = resolveAliasParam(requestUrl, runtime, "keyword") || dims.keyword;
+  // #135：per-click cost 一次解析，三处 AE 写入分支共用（direct/action/offer）。
+  const clickCost = resolveClickCost(campaignCfg, runtime, requestUrl);
   const isBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
   const matchDims = { country: dims.country, device: isBot ? "bot" : dims.device, subId, keyword };
   // #102：Uniqueness filter 需要判重结果——判重本身与 flow 选择无关，故提前到决策前。
   //   privacy.allowCollectingData=false → 不产生统计口径，判重按「新访客」处理（不写 DO 指纹）。
   //   DO 异常时不额外处理：与旧行为一致，由 isUnique 自身语义决定。
-  type UniqueStub = { isUnique(ip: string, ua: string): Promise<{ isUnique: boolean; dupe: string }> };
+  type UniqueStub = {
+    isUnique(
+      ip: string,
+      ua: string,
+      opts?: { ttlMs?: number; bindVisitors?: "s" | "sl" | "slo"; landingId?: string; offerId?: string },
+    ): Promise<{ isUnique: boolean; dupe: string }>;
+  };
   let unique = true;
   let uniqueStub: UniqueStub | null = null;
   if (runtime.privacy.allowCollectingData) {
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub;
     uniqueStub = stub;
-    unique = (await stub.isUnique(ip, ua)).isUnique;
+    // #135：TTL/bindVisitors 按 campaign 快照配置（旧快照无字段 → undefined → DO 回退 30min/仅 ip_ua）。
+    // landing/offer 绑定维度取签发时 payload 值（决策后不回填，与 Keitaro visitor 绑定语义一致）。
+    const bindVisitors =
+      campaignCfg?.bindVisitors === "sl" || campaignCfg?.bindVisitors === "slo" ? campaignCfg.bindVisitors : undefined;
+    const ttlMs = campaignCfg?.cookiesTtl && campaignCfg.cookiesTtl > 0 ? campaignCfg.cookiesTtl * 1000 : undefined;
+    unique = (
+      await stub.isUnique(ip, ua, {
+        ttlMs,
+        bindVisitors,
+        landingId: bindVisitors ? payload.landingId : undefined,
+        offerId: bindVisitors === "slo" ? payload.offerId : undefined,
+      })
+    ).isUnique;
   }
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
   const activeMatching = flows
@@ -415,7 +459,7 @@ click.get("/:token", async (c) => {
           referrer: dims.referrer,
           ts: tsDirect,
           isUnique: unique ? 1 : 0,
-          cost: 0,
+          cost: clickCost,
           revenue: 0,
         });
       }
@@ -470,7 +514,7 @@ click.get("/:token", async (c) => {
         referrer: dims.referrer,
         ts: tsAction,
         isUnique: unique ? 1 : 0,
-        cost: 0,
+        cost: clickCost,
         revenue: 0,
       });
     }
@@ -525,7 +569,7 @@ click.get("/:token", async (c) => {
       referrer: dims.referrer,
       ts,
       isUnique: unique ? 1 : 0,
-      cost: 0,
+      cost: clickCost,
       revenue: 0,
     };
     writeClickDataPoint(env.CLICK_AE, row);

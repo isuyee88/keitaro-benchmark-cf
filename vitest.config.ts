@@ -1,9 +1,16 @@
 import { defineConfig } from "vitest/config";
+import { fileURLToPath } from "node:url";
 
 // 单测独立于 Vite 应用构建：不加载 @cloudflare/vite-plugin（避免把 Node 单测拉进 Workers 运行时）。
 // 现有测试直接 import src/app 并用 app.request() 跑 Hono，node 环境足够。
 // web/src/lib/*.test.ts 仅测纯函数（CSV/格式化），不触达 localStorage 等浏览器 API。
+// #135：node 单测环境没有 cloudflare:workers 模块——stub DurableObject 基类
+// （构造器只存 ctx/env，DO 基类在 workerd 内没有测试所需的其他行为）。
+const cloudflareWorkersStub = fileURLToPath(new URL("./src/lib/testing/cloudflare-workers-stub.ts", import.meta.url));
 export default defineConfig({
+  resolve: {
+    alias: [{ find: /^cloudflare:workers$/, replacement: cloudflareWorkersStub }],
+  },
   test: {
     environment: "node",
     include: ["src/**/*.test.ts", "web/src/lib/**/*.test.ts"],

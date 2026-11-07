@@ -4,7 +4,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
-const DEFAULT_UNIQUE_KEY_TTL_MS = 30 * 60 * 1000; // 判重键有效期 30min（可配）
+const DEFAULT_UNIQUE_KEY_TTL_MS = 30 * 60 * 1000; // 判重键默认有效期 30min（#135 可按 campaign.cookies_ttl 覆盖）
 
 interface UniqueResult {
   isUnique: boolean;
@@ -36,14 +36,17 @@ export class UniqueShard extends DurableObject {
     }
   }
 
-  private lruHit(key: string, now: number): boolean {
+  private lruHit(key: string, now: number, ttlMs: number = DEFAULT_UNIQUE_KEY_TTL_MS): boolean {
     const stored = this.lru.get(key);
     if (stored === undefined) return false;
-    if (now - stored > DEFAULT_UNIQUE_KEY_TTL_MS) {
+    if (now - stored > ttlMs) {
       this.lru.delete(key);
       return false;
     }
-    this.touch(key, now);
+    // 固定窗口：命中仅提升淘汰序，不续期（与下方 storage 分支「从记录时间起算」一致，
+    // 也对齐 cookies_ttl 的 cookie 签发语义——滑动续期会让活跃访客永不判新）。
+    this.lru.delete(key);
+    this.lru.set(key, stored);
     return true;
   }
 
@@ -51,23 +54,48 @@ export class UniqueShard extends DurableObject {
    * 判定该 (ip, ua) 组合是否为新访客。
    * 语义顺序：内存 LRU 命中 → repeat；未命中查 storage → 命中也 repeat；都未命中 → unique 并写回。
    * 单写者内天然串行，第 2 次并发双击必判 repeat。
+   * #135：opts.bindVisitors 进判重键（对齐 Keitaro bind_visitors "'s' for flows. 'sl' for flows
+   * and landing pages. 'slo' for flows, landing pages and offers."）——
+   *   "s"   = 仅 ip_ua（默认，键形态与旧版一致）；
+   *   "sl"  = ip_ua + landing（同访客在不同 landing 维度判新）；
+   *   "slo" = ip_ua + landing + offer。
+   * landingId/offerId 取签发时 payload 值（决策后不回填）。opts.ttlMs 覆盖键有效期
+   * （campaign.cookies_ttl 秒 ×1000；缺省回退 30min）。
    */
-  async isUnique(ip: string, ua: string): Promise<UniqueResult> {
+  async isUnique(
+    ip: string,
+    ua: string,
+    opts?: { ttlMs?: number; bindVisitors?: "s" | "sl" | "slo"; landingId?: string; offerId?: string },
+  ): Promise<UniqueResult> {
+    const bind = opts?.bindVisitors && opts.bindVisitors !== "s" ? opts.bindVisitors : undefined;
+    const ttlMs = opts?.ttlMs && opts.ttlMs > 0 ? opts.ttlMs : DEFAULT_UNIQUE_KEY_TTL_MS;
+    const dim =
+      bind === "slo"
+        ? `${opts?.landingId ?? ""}\0${opts?.offerId ?? ""}`
+        : bind === "sl"
+          ? `${opts?.landingId ?? ""}`
+          : "";
+    const key = bind ? `bind|${bind}\0${ip}\0${ua}\0${dim}` : `ip_ua|${ip}\0${ua}`;
+    const storageKey = bind ? `seen_bind|${bind}\0${ip}\0${ua}\0${dim}` : `seen_ip_ua|${ip}\0${ua}`;
     const now = Date.now();
-    const key = `ip_ua|${ip}\0${ua}`;
-    const storageKey = `seen_ip_ua|${ip}\0${ua}`;
 
-    if (this.lruHit(key, now)) return { isUnique: false, dupe: "ip_ua" };
+    if (this.lruHit(key, now, ttlMs)) return { isUnique: false, dupe: bind ?? "ip_ua" };
 
     // 辅助持久化（重启/冷启动兜底；写稀，低成本）
     const seen = await this.ctx.storage.get<number>(storageKey);
     if (seen !== undefined) {
-      this.touch(key, now);
-      return { isUnique: false, dupe: "ip_ua" };
+      // 旧持久化记录按旧 TTL 判过期；新 TTL 也从记录时间起算
+      if (now - seen > ttlMs) {
+        await this.ctx.storage.put(storageKey, now);
+        this.touch(key, now);
+        return { isUnique: true, dupe: bind ?? "ip_ua" };
+      }
+      this.touch(key, seen); // 固定窗口：LRU 时间对齐 storage 记录值（窗口起点），不用 now 续期
+      return { isUnique: false, dupe: bind ?? "ip_ua" };
     }
     await this.ctx.storage.put(storageKey, now);
     this.touch(key, now);
-    return { isUnique: true, dupe: "ip_ua" };
+    return { isUnique: true, dupe: bind ?? "ip_ua" };
   }
 
   /** 回传/清洗扩展点：显式把某个 ip_ua 标记为已见（预留给 M4 关联，本轮无调用方）。 */

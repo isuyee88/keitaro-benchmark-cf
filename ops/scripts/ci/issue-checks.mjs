@@ -3,7 +3,7 @@
 //   1) 只登记「已交付到 main 且测试已存在」的 Issue——没有对应脚本的指标视为未验收能力；
 //   2) check.kind：unit = vitest -t 子串（匹配全名 file > describe > it）；
 //      e2e = playwright --grep（需 --e2e / workflow e2e job，先 build）；script = 仓内 npm script；
-//   3) 未交付 Issue（#106/#108 部分/#135–#148）随其 PR 交付时补 entry；
+//   3) 未交付 Issue（#106/#108 部分/#136–#148）随其 PR 交付时补 entry；
 //      #133（#104-S2，PR #150 已合 main 0729bef）、#134（#104-S3）与 #105 已登记。
 //   4) cmd 前缀白名单 npx/npm/node（结构自检 verify-issue.test.mjs 强制）。
 
@@ -292,6 +292,21 @@ export const ISSUE_CHECKS = {
         name: "range 入 URL：预设/刷新/非法回退",
         kind: "e2e",
         cmd: ["npx", "playwright", "test", "e2e/reports.spec.ts", "--grep", "range 入 URL"],
+      },
+    ],
+  },
+  135: {
+    title: "#135 Campaign 配置闭环 runtime PR-A：cost 折算 + uniqueness TTL/bind（点击热路径消费 0029 列）",
+    checks: [
+      {
+        name: "cost 折算与快照：cpc/cpa/fixed 原值、cpm /1000、cost_auto 参数优先、KV 旧快照回退默认",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/click.test.ts", "-t", "#135"],
+      },
+      {
+        name: "UniqueShard TTL/bind 维度：cookies_ttl 覆盖默认 30min、bind_visitors s/sl/slo 键隔离",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/UniqueShard.test.ts", "-t", "#135"],
       },
     ],
   },
