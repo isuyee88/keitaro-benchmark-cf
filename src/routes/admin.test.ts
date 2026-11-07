@@ -255,6 +255,98 @@ describe("offers CRUD 闭环", () => {
     expect(afterClear.status).toBe(200);
   });
 
+  it("#158 direct_url×rows 原子互斥：并发交错（预检查后挂起）终态不并存；败者 400 且不落库", async () => {
+    const created = await call("POST", "/api/admin/flows", { name: "R", campaign_id: "camp-r", state: "active" });
+    expect(created.status).toBe(201);
+    const fid = String(((await created.json()) as any).row.id);
+
+    // —— 方向 1（#158 复现路径）：A=direct_url 通过预检查后在 UPDATE 前挂起；B=rows 先提交；
+    //    守卫 UPDATE 看到 B 的行 → 0 行 → 400。旧代码（检查/写入分离）此窗口会 direct_url+行 并存。
+    const origPrepare = DB.prepare.bind(DB);
+    let release1!: () => void;
+    const gate1 = new Promise<void>((r) => (release1 = r));
+    let parked1!: () => void;
+    const parked1P = new Promise<void>((r) => (parked1 = r));
+    DB.prepare = (sql: string) => {
+      const stmt = origPrepare(sql);
+      if (/UPDATE\s+"?flows"?\s+SET/i.test(sql) && sql.includes("NOT EXISTS (SELECT 1 FROM flow_schema_rows")) {
+        return {
+          bind: (...params: unknown[]) => ({
+            run: async () => {
+              parked1();
+              await gate1;
+              return stmt.bind(...params).run();
+            },
+          }),
+        } as any;
+      }
+      return stmt;
+    };
+    const putDirect = call("PUT", `/api/admin/flows/${fid}`, {
+      name: "R",
+      campaign_id: "camp-r",
+      direct_url: "https://r.example/lp",
+    });
+    await parked1P; // A 已过预检查（COUNT=0），停在守卫 UPDATE 上
+    const putRows = await call("PUT", `/api/admin/flows/${fid}`, {
+      name: "R",
+      campaign_id: "camp-r",
+      rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
+    });
+    expect(putRows.status).toBe(200);
+    release1();
+    const a = await putDirect;
+    expect(a.status).toBe(400);
+    let row = await DB.prepare("SELECT direct_url FROM flows WHERE id = ?").bind(fid).first();
+    expect(row?.direct_url).toBeNull();
+    let cnt = await DB.prepare("SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?").bind(fid).first();
+    expect(Number(cnt?.n)).toBe(1);
+    DB.prepare = origPrepare;
+
+    // —— 方向 2：A=rows 在 DELETE 后、INSERT 前挂起；B=direct_url 先提交；守卫 INSERT 0 插入 →
+    //    A 400，终态 direct_url 生效、无行。
+    const origPrepare2 = DB.prepare.bind(DB);
+    let release2!: () => void;
+    const gate2 = new Promise<void>((r) => (release2 = r));
+    let parked2!: () => void;
+    const parked2P = new Promise<void>((r) => (parked2 = r));
+    DB.prepare = (sql: string) => {
+      const stmt = origPrepare2(sql);
+      if (sql.startsWith("INSERT INTO flow_schema_rows")) {
+        return {
+          bind: (...params: unknown[]) => ({
+            run: async () => {
+              parked2();
+              await gate2;
+              return stmt.bind(...params).run();
+            },
+          }),
+        } as any;
+      }
+      return stmt;
+    };
+    const putRows2 = call("PUT", `/api/admin/flows/${fid}`, {
+      name: "R",
+      campaign_id: "camp-r",
+      rows: [{ landing_id: null, offer_id: "o1", weight: 50, position: 0 }],
+    });
+    await parked2P;
+    const putDirect2 = await call("PUT", `/api/admin/flows/${fid}`, {
+      name: "R",
+      campaign_id: "camp-r",
+      direct_url: "https://r.example/lp2",
+    });
+    expect(putDirect2.status).toBe(200);
+    release2();
+    const b = await putRows2;
+    expect(b.status).toBe(400);
+    row = await DB.prepare("SELECT direct_url FROM flows WHERE id = ?").bind(fid).first();
+    expect(row?.direct_url).toBe("https://r.example/lp2");
+    cnt = await DB.prepare("SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?").bind(fid).first();
+    expect(Number(cnt?.n)).toBe(0);
+    DB.prepare = origPrepare2;
+  });
+
   it("#104-S3 flows action：合法 type 入库并入快照；界外 type 拒 400；payload 与 404/无 payload 均可", async () => {
     const ok = await call("POST", "/api/admin/flows", {
       name: "A1",

@@ -79,15 +79,19 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
 }
 
 /** #104-S1：flows 写入时整组替换 flow_schema_rows（DELETE + 批量 INSERT，同一 batch 事务）。
- *  rows 为空数组 = 清空行（回退单 offer 语义）；body 未带 rows 键 = 不动行（向后兼容旧客户端）。 */
+ *  rows 为空数组 = 清空行（回退单 offer 语义）；body 未带 rows 键 = 不动行（向后兼容旧客户端）。
+ *  #158：INSERT 改守卫式（INSERT…SELECT…WHERE NOT EXISTS direct_url）——检查并入同一条语句，
+ *  并发写先落地 direct_url 时本批行 0 插入，终态保持互斥一致；PUT 侧按插入数判 400。 */
 function flowRowStatements(c: Context<{ Bindings: Env }>, flowId: string, rows: unknown[]): D1PreparedStatement[] {
   const stmts = [c.env.DB.prepare("DELETE FROM flow_schema_rows WHERE flow_id = ?").bind(flowId)];
   for (const r of rows) {
     const row = r as { landing_id?: string | null; offer_id?: string | null; weight?: number; position?: number };
     stmts.push(
       c.env.DB.prepare(
-        "INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position) VALUES (?, ?, ?, ?, ?)",
-      ).bind(flowId, row.landing_id ?? null, row.offer_id ?? null, row.weight ?? 100, row.position ?? 0),
+        `INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position)
+SELECT ?, ?, ?, ?, ?
+WHERE NOT EXISTS (SELECT 1 FROM flows WHERE id = ? AND direct_url IS NOT NULL AND direct_url != '')`,
+      ).bind(flowId, row.landing_id ?? null, row.offer_id ?? null, row.weight ?? 100, row.position ?? 0, flowId),
     );
   }
   return stmts;
@@ -441,17 +445,46 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         return c.json({ ok: false, status: 400, error: "direct_url and rows are mutually exclusive" }, 400);
       }
     }
+    // #158：direct_url 写入走守卫 UPDATE（互斥检查并入同一条语句），消除 #153 预检查与
+    // 写入之间的 TOCTOU 窗口；并发窗口内行已落地 → UPDATE 0 行 → 下方区分 400（互斥竞态）与 404。
+    const mutexDirect = name === "flows" && Boolean(parsed.data.direct_url);
+    const updateSql = mutexDirect
+      ? q.sql + " AND NOT EXISTS (SELECT 1 FROM flow_schema_rows WHERE flow_id = ?)"
+      : q.sql;
+    const updateParams = mutexDirect ? [...q.params, id] : q.params;
     let changes = 0;
     try {
       if (flowRows) {
-        const results = await c.env.DB.batch([
-          c.env.DB.prepare(q.sql).bind(...q.params),
-          ...flowRowStatements(c, id, flowRows),
-        ]);
-        changes = Number(results[0]?.meta?.changes ?? 0);
+        if (mutexDirect) {
+          // 走到这里必为 rows:[] + direct_url（合法组合：清行并直达；非空行已被上方快路径 400）。
+          // 同 batch 先删行再守卫更新——守卫在事务内不再看到本批删除的旧行。
+          const results = await c.env.DB.batch([
+            c.env.DB.prepare("DELETE FROM flow_schema_rows WHERE flow_id = ?").bind(id),
+            c.env.DB.prepare(updateSql).bind(...updateParams),
+          ]);
+          changes = Number(results[1]?.meta?.changes ?? 0);
+        } else {
+          const results = await c.env.DB.batch([
+            c.env.DB.prepare(updateSql).bind(...updateParams),
+            ...flowRowStatements(c, id, flowRows),
+          ]);
+          changes = Number(results[0]?.meta?.changes ?? 0);
+          // #158：守卫 INSERT 因并发 direct_url 全部 0 插入 → 400；终态 = direct_url + 无行（互斥一致）。
+          if (flowRows.length > 0) {
+            const inserted = results
+              .slice(2)
+              .reduce((n, r) => n + Number((r as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0), 0);
+            if (inserted === 0) {
+              return c.json(
+                { ok: false, status: 400, error: "direct_url and rows are mutually exclusive (concurrent write)" },
+                400,
+              );
+            }
+          }
+        }
       } else {
-        const res = await c.env.DB.prepare(q.sql)
-          .bind(...q.params)
+        const res = await c.env.DB.prepare(updateSql)
+          .bind(...updateParams)
           .run();
         changes = Number(res.meta?.changes ?? 0);
       }
@@ -459,7 +492,23 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;
     }
-    if (changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    if (changes === 0) {
+      // #158：守卫 UPDATE 0 行——区分「互斥竞态败者（预检查后并发落地了行）」与 404（不存在/已归档）。
+      if (mutexDirect) {
+        const st = await c.env.DB.prepare(
+          "SELECT archived_at, (SELECT COUNT(*) FROM flow_schema_rows WHERE flow_id = ?) AS n FROM flows WHERE id = ?",
+        )
+          .bind(id, id)
+          .first<{ archived_at: string | null; n: number }>();
+        if (st && st.archived_at == null && Number(st.n) > 0) {
+          return c.json(
+            { ok: false, status: 400, error: "direct_url and rows are mutually exclusive (concurrent write)" },
+            400,
+          );
+        }
+      }
+      return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    }
 
     const g = getEntityById(def, id);
     const row = (await c.env.DB.prepare(g.sql)
