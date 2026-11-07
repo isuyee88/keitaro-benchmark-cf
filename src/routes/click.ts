@@ -359,8 +359,29 @@ click.get("/:token", async (c) => {
     pickedRegular ??
     defaultFlow;
 
-  // 2.2 Offer 决策：flow 绑定 offer 优先，否则用 token 绑定 offer（签发时已含 campaign 默认 offer）。
-  const offerId = selectedFlow?.offerId || payload.offerId;
+  // 2.1.1 #104-S1：多行 rotation 二级抽行（Keitaro streams.html「Schema」）。
+  //  行权重为相对权重（行和≠100 允许）；全 0 或无行 → 回退 flow 顶层 offer/landing。
+  //  行 offerId/landingId 缺省 → 回退 flow 顶层值（再往下 2.2 还有 payload.offerId 兜底）。
+  let rowOfferId: string | null = null;
+  let rowLandingId: string | null = null;
+  const rows = (selectedFlow?.rows ?? []).filter((r) => r.weight > 0);
+  if (rows.length > 0) {
+    const total = rows.reduce((sum, r) => sum + r.weight, 0);
+    let r = hash32(`${clickId}:row`) % total;
+    let picked = rows[rows.length - 1];
+    for (const row of rows) {
+      if (r < row.weight) {
+        picked = row;
+        break;
+      }
+      r -= row.weight;
+    }
+    rowOfferId = picked.offerId;
+    rowLandingId = picked.landingId;
+  }
+
+  // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
+  const offerId = rowOfferId || selectedFlow?.offerId || payload.offerId;
   const offer = offerId === payload.offerId ? tokenOffer : await loadOffer(env, offerId);
   if (!offer || !offer.url) {
     return c.json({ ok: false, status: 404 }, 404);
@@ -372,7 +393,9 @@ click.get("/:token", async (c) => {
   // 记录「实际决策」而不是 token 名义值：绑定 flow 被停用时 resolved 为空，
   // 避免 AE/归因把未参与的 flow 记成已使用；flow 快照整体缺失（历史数据）时保留 token 值。
   const resolvedFlowId = selectedFlow?.flowId ?? (boundFlow ? "" : payload.flowId);
-  const resolvedLandingId = selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId;
+  // #104-S1：命中行时 AE 记实际命中的行值；未命中行回退 flow 顶层（与旧行为一致）。
+  const resolvedLandingId =
+    rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
 
   // 3) 写 AE（非阻塞，不 await）。判重已在 2.1 前完成（#102 Uniqueness filter 需要；
   //    privacy.allowCollectingData=false 时不判重也不写 AE，只做跳转）。

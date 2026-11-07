@@ -788,8 +788,106 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
     expect(res.status).toBe(302);
     expect(writeDataPoint.mock.calls[0][0].blobs[2]).toBe("f-default");
   });
+  it("#104-S1 两行 100/0 → 始终落 A 行 offer（0 权重行不参与）", async () => {
+    const flows = JSON.stringify([
+      flowJson({
+        flowId: "f-rows",
+        offerId: "offer-flow",
+        rows: [
+          { landingId: null, offerId: "offer-a", weight: 100, position: 0 },
+          { landingId: null, offerId: "offer-b", weight: 0, position: 1 },
+        ],
+      }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-a": offerJson("offer-a"),
+      "offer:offer-b": offerJson("offer-b"),
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-a");
+  });
+
+  it("两行 50/50 十次 1k 采样（合计 10k）：偏差 <5%", async () => {
+    const flows = JSON.stringify([
+      flowJson({
+        flowId: "f-rows",
+        offerId: "offer-flow",
+        rows: [
+          { landingId: null, offerId: "offer-a", weight: 50, position: 0 },
+          { landingId: null, offerId: "offer-b", weight: 50, position: 1 },
+        ],
+      }),
+    ]);
+    const counts: Record<string, number> = { "offer-a": 0, "offer-b": 0 };
+    for (let i = 0; i < 10; i++) {
+      const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+        "offer:offer-a": offerJson("offer-a"),
+        "offer:offer-b": offerJson("offer-b"),
+        "offer:offer-flow": offerJson("offer-flow"),
+      });
+      for (let j = 0; j < 1000; j++) {
+        const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+        expect(res.status).toBe(302);
+        const offer = writeDataPoint.mock.calls.at(-1)![0].blobs[1] as string; // 每击 1 次调用，取本次（勿读 calls[0]——那是该轮首击）
+        counts[offer] = (counts[offer] ?? 0) + 1;
+      }
+    }
+    // 10k 中各 5k 期望；±6% 容差（4700~5300）
+    expect(counts["offer-a"]).toBeGreaterThan(4700);
+    expect(counts["offer-a"]).toBeLessThan(5300);
+    expect(counts["offer-b"]).toBeGreaterThan(4700);
+    expect(counts["offer-b"]).toBeLessThan(5300);
+  }, 120_000);
+
+  it("行 offer 缺省 → 回退 flow 顶层 offerId；行 landing 命中 → AE 记行 landing", async () => {
+    const flows = JSON.stringify([
+      flowJson({
+        flowId: "f-rows",
+        offerId: "offer-flow",
+        landingId: "landing-flow",
+        rows: [{ landingId: "landing-row", offerId: null, weight: 100, position: 0 }],
+      }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-flow"); // 行 offer 缺省回退顶层
+    expect(writeDataPoint.mock.calls[0][0].blobs[3]).toBe("landing-row"); // 行 landing 命中
+  });
+
+  it("rows 权重全 0 → 跳过行级，回退 flow 顶层 offer（不 404）", async () => {
+    const flows = JSON.stringify([
+      flowJson({
+        flowId: "f-rows",
+        offerId: "offer-flow",
+        rows: [{ landingId: null, offerId: "offer-a", weight: 0, position: 0 }],
+      }),
+    ]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-a": offerJson("offer-a"),
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-flow");
+  });
+
+  it("无 rows 字段（旧快照）→ 行为与 S1 前完全一致", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-plain", offerId: "offer-flow" })]);
+    const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+      "offer:offer-flow": offerJson("offer-flow"),
+    });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("offer-flow");
+  });
 });
 
+// ---------- #102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标） ----------
 describe("#102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标）", () => {
   function flowJson(over: Record<string, unknown>): Record<string, unknown> {
     return {

@@ -235,6 +235,16 @@ const flowFilters = z
     }
   }, "filters must be JSON {<lowercase_key>?: string[], __mode?: AND|OR}");
 
+/** #104-S1：Flow 多行 rotation 行（新表 flow_schema_rows）。API 传输为行数组，
+ * 不落 flows 列；admin flows PUT 事务内整组替换。行 offer 缺省时点击侧回退 flow.offer_id。 */
+export const flowSchemaRow = z.object({
+  landing_id: idRef,
+  offer_id: idRef,
+  weight: z.number().int().min(0).max(10_000).default(100), // 相对权重，行和≠100 允许；全 0 → 点击侧回退 flow 默认
+  position: z.number().int().min(0).max(10_000).default(0),
+});
+export const flowRowsSchema = z.array(flowSchemaRow).max(50).default([]);
+
 export const flowSchema = z.object({
   campaign_id: idRef,
   name,

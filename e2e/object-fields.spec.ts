@@ -305,6 +305,8 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
         // 存量 4 维 JSON：兼容读入结构化行，保存回 JSON。
         filters: '{"country":["US","DE"]}',
         notes: null,
+        // #104-S1：GET /:id 附带 schema_rows（flow_schema_rows 快照）。
+        schema_rows: [{ landing_id: "l1", offer_id: "o1", weight: 100, position: 0 }],
       },
     ],
   });
@@ -335,9 +337,13 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   await page.getByLabel("Filter type 3").selectOption("uniqueness");
   await page.getByLabel("Uniqueness value 3").check();
 
-  // Schema tab：rotation 面板骨架可见。
+  // Schema tab：rotation 面板可见，#104-S1 多行编辑器读入存量行。
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(page.getByTestId("flow-rotation-panel")).toBeVisible();
+  await expect(page.getByTestId("flow-rows-editor")).toBeVisible();
+  await expect(page.getByLabel("Row 1 landing")).toHaveValue("l1");
+  await expect(page.getByLabel("Row 1 offer")).toHaveValue("o1");
+  await expect(page.getByLabel("Row 1 weight")).toHaveValue("100");
   await expect(page.getByTestId("flow-rotation-panel")).toContainText("Direct URL");
 
   // Monitoring tab：任务空态文案。
@@ -361,6 +367,58 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   await expect(page.getByLabel("Filter type 1")).toHaveValue("country");
   await expect(page.getByLabel("Filter type 3")).toHaveValue("uniqueness");
   await expect(page.getByTestId("flow-filters-mode-and")).toHaveAttribute("aria-pressed", "true");
+});
+
+// #104-S1：Flow 多行 rotation——编辑器增删行 + Save 提交 rows 键（空数组=清行），
+// 读回经 schema_rows 回显。分流抽签语义由 click.test.ts 覆盖，此处保 UI 契约。
+test("#104-S1 Flow 多行 rotation 编辑与保存回读", async ({ page }) => {
+  const store = await mockEntities(page, {
+    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
+    landings: [{ id: "l1", name: "Landing A", campaign_id: "c1" }],
+    flows: [
+      {
+        id: "f1",
+        name: "Flow Rows",
+        campaign_id: "c1",
+        offer_id: "o1",
+        landing_id: null,
+        is_default: 0,
+        state: "active",
+        weight: 100,
+        position: 0,
+        collect_clicks: 1,
+        schema_type: "redirect",
+        monitoring: 0,
+        filters: null,
+        notes: null,
+        schema_rows: [{ landing_id: "l1", offer_id: "o1", weight: 70, position: 0 }],
+      },
+    ],
+  });
+  await page.goto("/flows/f1");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+
+  const editor = page.getByTestId("flow-rows-editor");
+  await expect(editor).toBeVisible();
+  await expect(page.getByLabel("Row 1 landing")).toHaveValue("l1");
+  await expect(page.getByLabel("Row 1 weight")).toHaveValue("70");
+
+  // Add rotation row → 第二行（weight 100、position 按行序），改 landing 留空=继承 flow 顶层。
+  await page.getByRole("button", { name: "Add rotation row" }).click();
+  await expect(page.getByLabel("Row 2 weight")).toHaveValue("100");
+  await page.getByLabel("Row 2 offer").selectOption("o1");
+  await page.getByLabel("Row 2 weight").fill("30");
+
+  // Remove row 1 → 剩余行重排为 Row 1（原第 2 行）。
+  await page.getByRole("button", { name: "Remove row 1" }).click();
+  await expect(page.getByLabel("Row 1 offer")).toHaveValue("o1");
+  await expect(page.getByLabel("Row 1 weight")).toHaveValue("30");
+
+  // 保存 → PUT body 含 rows 键（整组替换口径）。position=1 是原行序（删除不重排，后端按 position 排序）。
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/flows$/);
+  expect(Array.isArray(store.flows[0].rows)).toBe(true);
+  expect(store.flows[0].rows).toEqual([{ landing_id: null, offer_id: "o1", weight: 30, position: 1 }]);
 });
 
 test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page }) => {

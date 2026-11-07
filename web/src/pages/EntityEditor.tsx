@@ -480,6 +480,121 @@ function flowFiltersToJson(rows: FlowFilterRow[], mode: "AND" | "OR"): string {
   return JSON.stringify({ __mode: mode, ...out });
 }
 
+// —— #104-S1 Flow 多行 rotation 行编辑器（Keitaro streams.html「Schema」）——
+
+/** 一行 = 一个 landing/offer 组合 + 相对权重；landing/offer 可留空（点击侧回退 flow 顶层）。 */
+interface FlowRowEntry {
+  landing_id: string;
+  offer_id: string;
+  weight: number;
+  position: number;
+}
+
+type RefOption = { value: string; label: string };
+
+function parseFlowRows(value: unknown): FlowRowEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((r: Record<string, unknown>) => ({
+    landing_id: String(r.landing_id ?? ""),
+    offer_id: String(r.offer_id ?? ""),
+    weight: Number(r.weight ?? 100),
+    position: Number(r.position ?? 0),
+  }));
+}
+
+/** 提交形：空串→null（D1 可空引用）；position 缺省按行序补齐。 */
+function flowRowsToJson(rows: FlowRowEntry[]): Array<Record<string, unknown>> {
+  return rows.map((r, i) => ({
+    landing_id: r.landing_id.trim() || null,
+    offer_id: r.offer_id.trim() || null,
+    weight: Number.isFinite(r.weight) && r.weight >= 0 ? Math.floor(r.weight) : 100,
+    position: Number.isFinite(r.position) && r.position >= 0 ? Math.floor(r.position) : i,
+  }));
+}
+
+function FlowRowsEditor({
+  rows,
+  onChange,
+  landingOptions,
+  offerOptions,
+}: {
+  rows: FlowRowEntry[];
+  onChange: (next: FlowRowEntry[]) => void;
+  landingOptions: RefOption[];
+  offerOptions: RefOption[];
+}) {
+  const commit = (next: FlowRowEntry[]) => onChange(next);
+  const refSelect = (ariaLabel: string, value: string, opts: RefOption[], onSet: (v: string) => void) => (
+    <select
+      aria-label={ariaLabel}
+      className="tc-select min-w-0 flex-1"
+      value={value}
+      onChange={(e) => onSet(e.target.value)}
+    >
+      <option value="">— (inherit flow) —</option>
+      {opts.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+      {/* 历史值（已删除对象）保留可回显 */}
+      {value && !opts.some((o) => o.value === value) && <option value={value}>{value}</option>}
+    </select>
+  );
+  return (
+    <div className="space-y-2" data-testid="flow-rows-editor">
+      {rows.map((row, idx) => (
+        <div key={idx} className="flex flex-wrap items-center gap-2">
+          {refSelect(`Row ${idx + 1} landing`, row.landing_id, landingOptions, (v) =>
+            commit(rows.map((r, i) => (i === idx ? { ...r, landing_id: v } : r))),
+          )}
+          {refSelect(`Row ${idx + 1} offer`, row.offer_id, offerOptions, (v) =>
+            commit(rows.map((r, i) => (i === idx ? { ...r, offer_id: v } : r))),
+          )}
+          <input
+            aria-label={`Row ${idx + 1} weight`}
+            type="number"
+            min={0}
+            max={10000}
+            className="tc-input w-20"
+            value={row.weight}
+            onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, weight: Number(e.target.value) } : r)))}
+          />
+          <input
+            aria-label={`Row ${idx + 1} position`}
+            type="number"
+            min={0}
+            max={10000}
+            className="tc-input w-20"
+            value={row.position}
+            onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, position: Number(e.target.value) } : r)))}
+          />
+          <button
+            type="button"
+            aria-label={`Remove row ${idx + 1}`}
+            className="tc-btn"
+            onClick={() => commit(rows.filter((_, i) => i !== idx))}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="tc-btn"
+        aria-label="Add rotation row"
+        onClick={() => commit([...rows, { landing_id: "", offer_id: "", weight: 100, position: rows.length }])}
+      >
+        Add row
+      </button>
+      <p className="text-xs text-[var(--tc-muted)]">
+        Weight is relative (rows need not sum to 100). All-zero weights fall back to the flow's top-level offer /
+        landing.
+      </p>
+    </div>
+  );
+}
+
 function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next: string) => void }) {
   const [rows, setRows] = useState<FlowFilterRow[]>(() => parseFlowFilters(value).rows);
   const [mode, setMode] = useState<"AND" | "OR">(() => parseFlowFilters(value).mode);
@@ -770,6 +885,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
+  // #104-S1：多行 rotation 行编辑态（仅 flows 编辑页使用；保存随 body.rows 提交）。
+  const [schemaRows, setSchemaRows] = useState<FlowRowEntry[]>([]);
   // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
   const [moreHosts, setMoreHosts] = useState<string[]>([]);
   const [batchResult, setBatchResult] = useState<{
@@ -784,6 +901,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   if (q.data && seenQData === null) {
     setSeenQData(q.data);
     setForm(rowToForm(config, q.data));
+    // #104-S1：flows 编辑回显多行 rotation 行（GET /:id 附带 schema_rows）。
+    const rd = q.data as Record<string, unknown>;
+    if (name === "flows" && Array.isArray(rd.schema_rows)) setSchemaRows(parseFlowRows(rd.schema_rows));
   }
 
   const close = () => navigate(config.path);
@@ -802,6 +922,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const body = () => {
     const out: Record<string, unknown> = {};
     for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
+    // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
+    if (name === "flows") out.rows = flowRowsToJson(schemaRows);
     return out;
   };
 
@@ -1211,10 +1333,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               className="space-y-3 rounded border border-[var(--tc-border)] p-4"
             >
               <span className="block text-sm text-[var(--tc-text)]">Landing pages &amp; offers</span>
-              <p className="text-xs text-[var(--tc-muted)]">
-                Rotation engine (multi landing/offer rows with Direct URL and Offer selection Before/After Click) is
-                pending — this panel is the skeleton.
-              </p>
+              {/* #104-S1：多行 rotation。schema_rows 存于编辑器外层 state（q.data 载入）；
+                  S2 Direct URL / S3 Action 未实现，暂以禁用骨架占位。 */}
+              <FlowRowsEditor
+                rows={schemaRows}
+                onChange={(next) => setSchemaRows(next)}
+                landingOptions={refOptions.landings ?? []}
+                offerOptions={refOptions.offers ?? []}
+              />
               <label className="block space-y-2 text-sm">
                 <span>Direct URL</span>
                 <input aria-label="Direct URL" className="tc-input w-full" placeholder="https://…" disabled />
