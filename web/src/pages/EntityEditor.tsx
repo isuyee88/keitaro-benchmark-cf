@@ -459,37 +459,50 @@ const FLOW_FILTER_TYPE_OPTIONS = [
   { value: "country", label: "Country" },
   { value: "keyword", label: "Keyword" },
   { value: "uniqueness", label: "Uniqueness" },
+  // #138：对齐引擎现有 6 维 + Limit clicks（编辑器 3 → 7）。
+  // value 用引擎/服务端同款小写键（sourceid/subid）——camelCase 过不了 flowFilters
+  // zod 键白名单 /^[a-z_]{1,32}$/（保存即 400），引擎 case 本也是小写。
+  { value: "device", label: "Device" },
+  { value: "sourceid", label: "Traffic source" },
+  { value: "subid", label: "Sub ID" },
+  { value: "limit_clicks", label: "Limit clicks" },
 ];
 
-/** 结构化类型白名单；其余小写宽键（device/sourceId/subId 等）直通行存取。 */
+/** 结构化类型白名单；其余小写宽键（device/sourceid/subid 等）直通行存取。 */
 const STRUCTURED_TYPES = ["country", "keyword", "uniqueness"];
 
-/** 存量 JSON 兼容读入：known 4 维 → 结构化行；其余小写宽键 → 直通行；__mode → AND·OR。 */
+/** 存量 JSON 兼容读入：known 4 维 → 结构化行；其余小写宽键 → 直通行；__mode → AND·OR；
+ * #138 __negate（string[]）→ per-row IS NOT（与存量 uniqueness ["false"] hack 统一收敛）。 */
 function parseFlowFilters(value: string): { rows: FlowFilterRow[]; mode: "AND" | "OR" } {
   const rows: FlowFilterRow[] = [];
   let mode: "AND" | "OR" = "AND";
+  let negates = new Set<string>();
   if (value.trim()) {
     try {
       const o = JSON.parse(value);
       if (o && typeof o === "object" && !Array.isArray(o)) {
+        // #138：__negate 先预扫描（与引擎 parseFlowFilters 同法）——写侧把 __negate
+        // 追加在 payload 末尾，单次迭代处理维度行时集合还是空的 → reject 回显丢失、
+        // 再保存静默翻回 accept。
+        const rawNegate = (o as Record<string, unknown>)["__negate"];
+        if (Array.isArray(rawNegate)) negates = new Set(rawNegate.map((x) => String(x).toLowerCase()));
         for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
           if (k === "__mode" && (v === "AND" || v === "OR")) {
             mode = v;
             continue;
           }
+          if (k === "__negate") continue; // 已预扫描
           const values = Array.isArray(v) ? v.map((x) => String(x)) : [];
           const lower = k.toLowerCase();
+          const negate = negates.has(lower) || (lower === "uniqueness" && values.includes("false"));
           if (lower === "country") {
-            rows.push({ type: "country", values });
+            rows.push({ type: "country", values, negate });
           } else if (lower === "keyword") {
-            rows.push({ type: "keyword", values });
+            rows.push({ type: "keyword", values, negate });
           } else if (lower === "uniqueness") {
-            const negate = values.includes("false");
             rows.push({ type: "uniqueness", values: negate ? [] : values, negate });
-          } else if (STRUCTURED_TYPES.includes(lower)) {
-            rows.push({ type: lower, values });
           } else {
-            rows.push({ type: k, values });
+            rows.push({ type: k, values, negate });
           }
         }
       }
@@ -502,17 +515,22 @@ function parseFlowFilters(value: string): { rows: FlowFilterRow[]; mode: "AND" |
 
 function flowFiltersToJson(rows: FlowFilterRow[], mode: "AND" | "OR"): string {
   const out: Record<string, string[]> = {};
+  const negated: string[] = [];
   for (const r of rows) {
     if (r.type === "uniqueness") {
-      out[r.type] = r.negate ? ["false"] : ["true"];
+      out[r.type] = r.negate ? ["false"] : ["true"]; // 存量 hack 形保持（引擎已兼容归一）
       continue;
     }
     // #73：空值行也写入（[] 守卫会让 onChange→useEffect 联动重置丢掉刚加的空行——
     // 用户切完 Filter type 行就消失；[] 过服务端 refine，round-trip parse 保留空行）。
     out[r.type] = r.values.map((v) => v.trim()).filter(Boolean);
+    // #138：per-row IS NOT → __negate 平行键（小写键；引擎/parse 双向消费）。
+    if (r.negate) negated.push(r.type.toLowerCase());
   }
   if (rows.length === 0) return "";
-  return JSON.stringify({ __mode: mode, ...out });
+  const payload: Record<string, unknown> = { __mode: mode, ...out };
+  if (negated.length > 0) payload.__negate = negated;
+  return JSON.stringify(payload);
 }
 
 // —— #104-S1 Flow 多行 rotation 行编辑器（Keitaro streams.html「Schema」）——
@@ -614,14 +632,31 @@ function FlowRowsEditor({
           </button>
         </div>
       ))}
-      <button
-        type="button"
-        className="tc-btn"
-        aria-label="Add rotation row"
-        onClick={() => commit([...rows, { landing_id: "", offer_id: "", weight: 100, position: rows.length }])}
-      >
-        Add row
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          className="tc-btn"
+          aria-label="Add rotation row"
+          onClick={() => commit([...rows, { landing_id: "", offer_id: "", weight: 100, position: rows.length }])}
+        >
+          Add row
+        </button>
+        {/* #138 Equalize：全部行权重均分（floor(100/n)，余数不回填——相对权重语义下无损）。 */}
+        {rows.length > 1 && (
+          <button
+            type="button"
+            className="tc-btn"
+            aria-label="Equalize weights"
+            data-testid="flow-rows-equalize"
+            onClick={() => {
+              const w = Math.floor(100 / rows.length);
+              commit(rows.map((r, i) => ({ ...r, weight: w, position: i })));
+            }}
+          >
+            Equalize
+          </button>
+        )}
+      </div>
       <p className="text-xs text-[var(--tc-muted)]">
         Weight is relative (rows need not sum to 100). All-zero weights fall back to the flow's top-level offer /
         landing.
@@ -631,6 +666,11 @@ function FlowRowsEditor({
 }
 
 function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  // #142：geo_profiles 数据源——仅 Filters 编辑器挂载时拉取（react-query 同 ["settings"] 键去重）。
+  // 不在编辑器外层急查：flows 编辑器挂载 ≠ Filters 面板被使用，省一次 settings 请求，
+  // 也避免未 mock settings 的用例/页面被多余 401 触发全局登出。
+  const settingsQ = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, retry: false });
+  const geoProfiles = settingsQ.data?.settings?.geo_profiles?.items ?? [];
   const [rows, setRows] = useState<FlowFilterRow[]>(() => parseFlowFilters(value).rows);
   const [mode, setMode] = useState<"AND" | "OR">(() => parseFlowFilters(value).mode);
   // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
@@ -672,11 +712,8 @@ function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next
             value={row.type}
             onChange={(e) => {
               const type = e.target.value;
-              commit(
-                rows.map((r, i) =>
-                  i === idx ? (type === "uniqueness" ? { type, values: [], negate: false } : { type, values: [] }) : r,
-                ),
-              );
+              // 切类型重置该行（值/IS NOT 不跨类型携带）。
+              commit(rows.map((r, i) => (i === idx ? { type, values: [], negate: false } : r)));
             }}
           >
             {FLOW_FILTER_TYPE_OPTIONS.map((o) => (
@@ -685,17 +722,40 @@ function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next
               </option>
             ))}
           </select>
-          {row.type === "uniqueness" ? (
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                aria-label={`Uniqueness value ${idx + 1}`}
-                checked={row.negate === true}
-                onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, negate: e.target.checked } : r)))}
-              />
-              <span className="text-[var(--tc-muted)]">IS NOT</span>
-            </label>
-          ) : (
+          {/* #138：per-row IS / IS NOT（全类型，Keitaro FilterStreamRequest mode accept|reject）。 */}
+          <select
+            aria-label={`Filter mode ${idx + 1}`}
+            className="tc-select w-[110px]"
+            value={row.negate ? "reject" : "accept"}
+            onChange={(e) =>
+              commit(rows.map((r, i) => (i === idx ? { ...r, negate: e.target.value === "reject" } : r)))
+            }
+          >
+            <option value="accept">IS</option>
+            <option value="reject">IS NOT</option>
+          </select>
+          {row.type === "limit_clicks" ? (
+            <input
+              aria-label={`Filter values ${idx + 1}`}
+              type="number"
+              min={1}
+              className="tc-input w-32"
+              placeholder="e.g. 1000"
+              value={row.values[0] ?? ""}
+              onChange={(e) =>
+                commit(
+                  rows.map((r, i) =>
+                    i === idx
+                      ? {
+                          ...r,
+                          values: e.target.value ? [String(Math.max(1, Math.floor(Number(e.target.value) || 1)))] : [],
+                        }
+                      : r,
+                  ),
+                )
+              }
+            />
+          ) : row.type === "uniqueness" ? null : (
             <input
               aria-label={`Filter values ${idx + 1}`}
               className="tc-input min-w-0 flex-1"
@@ -717,6 +777,28 @@ function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next
                 )
               }
             />
+          )}
+          {/* #142：Country 行 Insert from a list —— 展开所选 geo profile 的 ISO2 码集（并集去重）。 */}
+          {row.type === "country" && geoProfiles.length > 0 && (
+            <select
+              aria-label={`Insert from a list ${idx + 1}`}
+              className="tc-select"
+              value=""
+              onChange={(e) => {
+                const p = geoProfiles.find((g) => g.id === e.target.value);
+                if (!p) return;
+                commit(
+                  rows.map((r, i) => (i === idx ? { ...r, values: [...new Set([...r.values, ...p.countries])] } : r)),
+                );
+              }}
+            >
+              <option value="">Insert from a list…</option>
+              {geoProfiles.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
           )}
           <button
             type="button"
@@ -1516,6 +1598,54 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               className="space-y-3 rounded border border-[var(--tc-border)] p-4"
             >
               <span className="block text-sm text-[var(--tc-text)]">Landing pages &amp; offers</span>
+              {/* #138 Import/Export flow config（Keitaro Import/Export flows）——导出当前表单+行；
+                  导入按除 id 白名单吸收（Keitaro 同为导入建新语义），坏文件保持表单不动。 */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="tc-btn"
+                  aria-label="Export flow JSON"
+                  data-testid="flow-export-json"
+                  onClick={() => {
+                    const payload = { version: 1, entity: "flows", flow: { ...form, schema_rows: schemaRows } };
+                    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+                    const a = document.createElement("a");
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `flow-${String(form.id ?? "new")}.json`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                  }}
+                >
+                  Export
+                </button>
+                <label className="tc-btn cursor-pointer">
+                  Import
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    aria-label="Import flow JSON"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!f) return;
+                      f.text().then((txt) => {
+                        try {
+                          const o = JSON.parse(txt) as Record<string, unknown>;
+                          const flow = (o?.entity === "flows" ? o.flow : o) as Record<string, unknown> | undefined;
+                          if (!flow || typeof flow !== "object") return;
+                          const { id: _dropId, schema_rows: importRows, ...rest } = flow;
+                          void _dropId;
+                          setForm((s) => ({ ...s, ...rest }) as Record<string, string | number>);
+                          if (Array.isArray(importRows)) setSchemaRows(parseFlowRows(importRows));
+                        } catch {
+                          /* 坏文件：保持当前表单不动 */
+                        }
+                      });
+                    }}
+                  />
+                </label>
+              </div>
               {/* #104-S1：多行 rotation。schema_rows 存于编辑器外层 state（q.data 载入）。
                   #104-S2：Direct URL 实装（https-only，与 rows 互斥）；#104-S3：Action 实装。 */}
               <FlowRowsEditor

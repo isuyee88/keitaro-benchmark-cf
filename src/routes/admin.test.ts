@@ -1181,6 +1181,40 @@ describe("#50 Domains 健康监控", () => {
 
 // Schema/API 对齐 epic（0029，docs/schema-alignment-plan.md）：共用层「打死」read-back——
 // POST 新字段 → GET 断言写真；PUT 更新 → GET 断言更新真；非法值 400 不写。运行时消费挂各自 issue。
+// #138（0030）：offer_selection 写链 read-back——zod 接受后必须真落列（fields 缺列=API 谎报成功）。
+describe("#138 offer_selection read-back（0030）", () => {
+  it("flows：POST 真写 + KV 快照携带 + PUT 更新真 + 界外 400", async () => {
+    const created = await call("POST", "/api/admin/flows", {
+      name: "F-os",
+      campaign_id: "camp-os",
+      state: "active",
+      offer_selection: "after_click",
+    });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.offer_selection).toBe("after_click");
+    expect(JSON.parse(KV.__store.get("flows:camp-os"))[0]).toMatchObject({
+      flowId: row.id,
+      offerSelection: "after_click",
+    });
+
+    const updated = await call("PUT", `/api/admin/flows/${row.id}`, {
+      name: "F-os",
+      campaign_id: "camp-os",
+      offer_selection: "before_click",
+    });
+    expect(updated.status).toBe(200);
+    expect(((await updated.json()) as any).row.offer_selection).toBe("before_click");
+
+    const bad = await call("POST", "/api/admin/flows", {
+      name: "F-os-bad",
+      campaign_id: "camp-os",
+      offer_selection: "junk",
+    });
+    expect(bad.status).toBe(400);
+  });
+});
+
 describe("#schema-alignment 新字段 read-back（0029）", () => {
   it("offers：#139/#143 八字段 POST 真写 + PUT 更新真 + country 非法 400", async () => {
     const created = await call("POST", "/api/admin/offers", {

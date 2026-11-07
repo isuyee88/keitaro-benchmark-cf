@@ -94,6 +94,9 @@ async function loadLandingHtml(env: Env, landingId: string): Promise<string | nu
 interface FlowFilterDef {
   type: string;
   values: string[];
+  /** #138 per-row IS / IS NOT（Keitaro FilterStreamRequest mode accept|reject）——parse 层
+   *  统一收敛：① 新形 __negate 平行键含该维度；② 存量 uniqueness 的 values:["false"] hack。 */
+  negate?: boolean;
 }
 
 interface FlowFilters {
@@ -120,14 +123,19 @@ function parseFlowFilters(raw: string | null | undefined): FlowFilters | null {
   if (!o || typeof o !== "object" || Array.isArray(o)) return null;
   const rec = o as Record<string, unknown>;
   const mode: "AND" | "OR" = rec.__mode === "OR" ? "OR" : "AND";
+  // #138：__negate 平行键（string[]）= 被 IS NOT 的维度集合（键名小写化匹配）。
+  const rawNegate = rec.__negate;
+  const negates = new Set<string>(Array.isArray(rawNegate) ? rawNegate.map((x) => String(x).toLowerCase()) : []);
   const defs: FlowFilterDef[] = [];
   const seen = new Set<string>();
   for (const [k, v] of Object.entries(rec)) {
-    if (k === "__mode") continue;
+    if (k === "__mode" || k === "__negate") continue;
     const key = k.toLowerCase();
     if (seen.has(key)) continue; // JSON 键大小写重名时以首个为准
     seen.add(key);
-    defs.push({ type: k, values: normValues(v) });
+    const values = normValues(v);
+    // 存量 uniqueness hack（values:["false"] 表 IS NOT）与 __negate 统一收敛进 def.negate。
+    defs.push({ type: k, values, negate: negates.has(key) || (key === "uniqueness" && values.includes("false")) });
   }
   return { defs, mode };
 }
@@ -148,9 +156,11 @@ function evalFilter(
   dims: { country: string; device: string; subId: string; keyword: string },
   sourceId: string,
   unique: boolean,
+  flowClicksToday?: number,
 ): boolean | null {
   const key = def.type.toLowerCase();
-  const negate = def.values.includes("false");
+  // #138：per-row IS/IS NOT 由 parse 层收敛进 def.negate（__negate 平行键 / 存量 uniqueness hack）。
+  const negate = def.negate === true;
   const has = (hay: string, needle: string) => hay.toLowerCase() === needle.toLowerCase();
   let hit: boolean | null;
   switch (key) {
@@ -174,6 +184,14 @@ function evalFilter(
     case "uniqueness":
       hit = unique;
       break;
+    case "limit_clicks": {
+      // #138 Limit clicks（Keitaro streams 过滤器）：当日累计点击 < 上限才命中（软限流）。
+      // 值形态 values[0]=上限；非正数 → 该条不参与。计数源 AE 聚合（fetchFlowClicksToday）；
+      // 未预取（null/undefined，含 AE 故障 fail-open）→ 该条不参与组合（不因数据缺失掐流量）。
+      const limit = Number(def.values[0]);
+      hit = Number.isFinite(limit) && limit > 0 ? (flowClicksToday == null ? null : flowClicksToday < limit) : null;
+      break;
+    }
     default:
       if (!warnedFilterTypes.has(key)) {
         warnedFilterTypes.add(key);
@@ -192,16 +210,47 @@ export function flowMatches(
   dims: { country: string; device: string; subId: string; keyword: string },
   sourceId: string,
   unique = true,
+  flowClicksToday: Map<string, number> | null = null,
 ): boolean {
   const f = parseFlowFilters(flow.filters);
   if (!f) return true;
   const results: boolean[] = [];
   for (const def of f.defs) {
-    const r = evalFilter(def, dims, sourceId, unique);
+    const r = evalFilter(def, dims, sourceId, unique, flowClicksToday?.get(flow.flowId));
     if (r !== null) results.push(r);
   }
   if (results.length === 0) return true;
   return f.mode === "OR" ? results.some(Boolean) : results.every(Boolean);
+}
+
+// —— #138 Limit clicks 计数源：AE 当日（滚动 24h）per-flow 点击聚合 ——
+// 口径：Keitaro「Limit clicks」细分口径（日界 vs 滚动窗）官方未明示 [未验证]，取滚动 24h
+// （实现最简且无时区歧义）；AE 采样近实时（秒级延迟）→ 限流存在小幅过冲，与 Keitaro 同为软限流。
+// 进程级 60s 缓存 + fail-open（AE 异常返回 null，该过滤条不参与组合）。
+const flowClicksCache = new Map<string, { at: number; counts: Map<string, number> }>();
+const FLOW_CLICKS_CACHE_MS = 60_000;
+
+async function fetchFlowClicksToday(env: Env, campaignId: string): Promise<Map<string, number> | null> {
+  const cached = flowClicksCache.get(campaignId);
+  if (cached && Date.now() - cached.at < FLOW_CLICKS_CACHE_MS) return cached.counts;
+  try {
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const res = await env.ANALYTICS_SQL.query<{ flowId: string; clicks: number | null }>({
+      query: `SELECT blob3 AS flowId, COUNT() AS clicks
+FROM events.analyticsEngine."keitaro_click_events"
+WHERE index1 = $campaign AND timestamp >= $since
+GROUP BY blob3`,
+      params: { campaign: campaignId, since },
+    });
+    const counts = new Map<string, number>();
+    for (const r of res?.data ?? []) {
+      if (r?.flowId) counts.set(r.flowId, +(r.clicks ?? 0) || 0);
+    }
+    flowClicksCache.set(campaignId, { at: Date.now(), counts });
+    return counts;
+  } catch {
+    return null; // fail-open
+  }
 }
 
 /** FNV-1a 32 位：用 clickId 作稳定种子做加权抽签（无状态、可复现、无需 DO）。 */
@@ -380,8 +429,13 @@ click.get("/:token", async (c) => {
     ).isUnique;
   }
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+  // #138 Limit clicks：仅当该 campaign 任一 flow 配了 limit_clicks 才预取 AE 当日计数
+  //（60s 进程缓存；AE 故障 → null = fail-open 该条不参与）。零配置 campaign 零查询成本。
+  const flowClicksToday = flows.some((f) => (f.filters ?? "").includes("limit_clicks"))
+    ? await fetchFlowClicksToday(env, payload.campaignId)
+    : null;
   const activeMatching = flows
-    .filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId, unique))
+    .filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId, unique, flowClicksToday))
     .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
   const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
   const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");

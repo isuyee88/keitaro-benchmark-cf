@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
+import { geoProfilesSchema } from "../lib/settings";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
@@ -241,5 +242,20 @@ describe("#14 设置变更审计", () => {
     const rows = ((await (await call("GET", "/api/admin/settings/audit")).json()) as any).rows;
     expect(rows).toHaveLength(1);
     expect(rows[0].key).toBe("privacy");
+  });
+});
+
+describe("#142 geo profiles 预置（批次 2 PR-1）", () => {
+  it("default = 14 条 Keitaro 口径，国家值全为 ISO2 码域", () => {
+    const items = geoProfilesSchema.parse({}).items;
+    expect(items).toHaveLength(14);
+    // 新增 8 条在列（id 抽查）；存量 6 条 id 不变（回归）。
+    const ids = items.map((i: { id: string }) => i.id);
+    for (const id of ["exussr", "french-speaking", "portuguese-speaking", "italian-speaking", "north-america"])
+      expect(ids).toContain(id);
+    for (const id of ["usa-canada", "west-europe", "europe", "english-speaking", "german-speaking", "spanish-speaking"])
+      expect(ids).toContain(id);
+    // 值域与 country 过滤器（cf.country ISO2 全等匹配）一致。
+    for (const item of items) for (const c of item.countries) expect(c).toMatch(/^[A-Z]{2}$/);
   });
 });

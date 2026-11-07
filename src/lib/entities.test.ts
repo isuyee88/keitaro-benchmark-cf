@@ -12,6 +12,7 @@ import {
   listArchived,
   listEntity,
   listEntityPaged,
+  flowSchema,
   purgeAllArchived,
   purgeEntity,
   purgeExpired,
@@ -160,5 +161,34 @@ describe("SQL builders", () => {
     });
     // sortableColumns = 审计列 + 可写列；排序标识符只允许来自这里。
     expect(sortableColumns(def)).toEqual(["id", "created_at", "updated_at", ...def.fields]);
+  });
+});
+
+describe("#138 flowSchema：filters __negate + offer_selection（批次 2 PR-1）", () => {
+  const base = { campaign_id: "c1", name: "f1" };
+
+  it("filters 含 __negate（string[] 小写键）接受", () => {
+    expect(flowSchema.safeParse({ ...base, filters: '{"__negate":["country"],"country":["US"]}' }).success).toBe(true);
+  });
+
+  it("__negate 项非小写键形态拒绝（与键白名单同 regex）", () => {
+    expect(flowSchema.safeParse({ ...base, filters: '{"__negate":["NOT VALID"],"country":["US"]}' }).success).toBe(
+      false,
+    );
+  });
+
+  it("offer_selection 枚举：after_click 接受；缺省 before_click；界外拒绝", () => {
+    expect(flowSchema.safeParse({ ...base, offer_selection: "after_click" }).success).toBe(true);
+    expect(flowSchema.parse({ ...base }).offer_selection).toBe("before_click");
+    expect(flowSchema.safeParse({ ...base, offer_selection: "junk" }).success).toBe(false);
+  });
+
+  it("#138 flows fields 写链：INSERT/UPDATE 列含 offer_selection（zod 接受即落列）", () => {
+    const row = flowSchema.parse({ ...base, offer_selection: "after_click" });
+    const ins = insertEntity(ENTITIES.flows, "f-1", row);
+    expect(ins.sql).toContain("offer_selection");
+    expect(ins.params).toContain("after_click");
+    const upd = updateEntity(ENTITIES.flows, "f-1", row);
+    expect(upd.sql).toContain("offer_selection");
   });
 });

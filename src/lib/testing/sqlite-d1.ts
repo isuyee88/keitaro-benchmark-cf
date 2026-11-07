@@ -42,6 +42,7 @@ const MIGRATIONS = [
   "0027_flow_action.sql",
   "0028_monitoring_tasks.sql",
   "0029_schema_alignment.sql",
+  "0030_flow_offer_selection.sql",
 ];
 
 interface SqliteStatement {
