@@ -261,6 +261,15 @@ export const flowSchema = z.object({
   // F7 #17：Collect clicks / Schema / Monitoring / Notes。
   collect_clicks: bool01On,
   schema_type: z.enum(["redirect", "preload", "action"]).default("redirect"),
+  // #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策。
+  // 仅 https、可空；与 rows 互斥（admin 写入层拦截）；「非本域」防御性校验在点击侧（zod 层不知部署域）。
+  direct_url: z
+    .string()
+    .trim()
+    .max(2048)
+    .nullable()
+    .default(null)
+    .refine((v) => v == null || v === "" || /^https:\/\//i.test(v), "direct_url must be an https:// URL"),
   monitoring: bool01,
   notes,
 });
@@ -392,6 +401,7 @@ export const ENTITIES = {
       "position",
       "collect_clicks",
       "schema_type",
+      "direct_url",
       "monitoring",
       "notes",
     ],

@@ -341,6 +341,10 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const q = insertEntity(def, undefined, parsed.data);
     // #104-S1：flows 创建时可选携带 rows（行数组）；带键即整组写入。
     const flowRows = name === "flows" && Array.isArray(body.rows) ? flowRowsSchema.parse(body.rows) : null;
+    // #104-S2：Direct URL 与多行 rows 互斥（Keitaro schema 语义：Direct URL 完全取代 offer 决策）。
+    if (name === "flows" && parsed.data.direct_url && flowRows && flowRows.length > 0) {
+      return c.json({ ok: false, status: 400, error: "direct_url and rows are mutually exclusive" }, 400);
+    }
     let newId = 0;
     try {
       if (flowRows) {
@@ -422,6 +426,10 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       name === "flows" && Object.prototype.hasOwnProperty.call(body, "rows") && Array.isArray(body.rows)
         ? flowRowsSchema.parse(body.rows)
         : null;
+    // #104-S2：Direct URL 与多行 rows 互斥（与 POST 同规则）。
+    if (name === "flows" && parsed.data.direct_url && flowRows && flowRows.length > 0) {
+      return c.json({ ok: false, status: 400, error: "direct_url and rows are mutually exclusive" }, 400);
+    }
     let changes = 0;
     try {
       if (flowRows) {

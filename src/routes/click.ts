@@ -380,6 +380,51 @@ click.get("/:token", async (c) => {
     rowLandingId = picked.landingId;
   }
 
+  // 2.1.2 #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策，
+  //  不走 offer/LP（与 rows 互斥，写入层已拦）。点击侧防御性校验：仅 https 且非本域（防把流量弹回
+  //  自身造成回环）；不合规 → 回退下方 offer 链（不让点击落空）。AE 沿用 #107 collectClicks 判定。
+  if (selectedFlow?.directUrl) {
+    let direct: URL | null = null;
+    try {
+      direct = new URL(selectedFlow.directUrl);
+    } catch {
+      direct = null;
+    }
+    const reqHost = (c.req.header("host") ?? "").toLowerCase();
+    if (direct && direct.protocol === "https:" && direct.host.toLowerCase() !== reqHost) {
+      const tsDirect = new Date().toISOString();
+      // Direct URL 无 offer/landing 维度：token 与 AE 记空串（归因记 flow 级）。
+      const directToken = await ct3.sign(
+        { ...payload, clickId, offerId: "", flowId: selectedFlow.flowId, landingId: "", issuedAt: tsDirect },
+        env.CLICK_TOKEN_SECRET,
+      );
+      if (uniqueStub && selectedFlow.collectClicks !== false) {
+        writeClickDataPoint(env.CLICK_AE, {
+          campaignId: payload.campaignId,
+          clickId,
+          offerId: "",
+          flowId: selectedFlow.flowId,
+          landingId: "",
+          sourceId,
+          subId,
+          country: dims.country,
+          device: isBot ? "bot" : dims.device,
+          os: dims.os,
+          browser: dims.browser,
+          isBot: isBot ? "1" : "0",
+          referrer: dims.referrer,
+          ts: tsDirect,
+          isUnique: unique ? 1 : 0,
+          cost: 0,
+          revenue: 0,
+        });
+      }
+      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
+      c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+      return c.redirect(buildOfferRedirectUrl(selectedFlow.directUrl, directToken), 302);
+    }
+  }
+
   // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
   const offerId = rowOfferId || selectedFlow?.offerId || payload.offerId;
   const offer = offerId === payload.offerId ? tokenOffer : await loadOffer(env, offerId);
