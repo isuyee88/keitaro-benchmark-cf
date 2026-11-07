@@ -451,11 +451,8 @@ click.get("/:token", async (c) => {
       return c.body(null, 200); // 200 空体，不写 AE、不跳转
     }
     // show_text / show_html：写 AE（offer/landing 维度空、flow 归因保留）+ 200 返回内容。
+    //  action 分支无跳转（直接回内容），故不签发 clickToken——下游无 302 目标可携带。
     const tsAction = new Date().toISOString();
-    const actionToken = await ct3.sign(
-      { ...payload, clickId, offerId: "", flowId: actionFlow.flowId, landingId: "", issuedAt: tsAction },
-      env.CLICK_TOKEN_SECRET,
-    );
     if (uniqueStub && actionFlow.collectClicks !== false) {
       writeClickDataPoint(env.CLICK_AE, {
         campaignId: payload.campaignId,

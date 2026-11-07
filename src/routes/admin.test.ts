@@ -258,6 +258,23 @@ describe("offers CRUD 闭环", () => {
     });
     expect(noPayload.status).toBe(201);
     expect(((await noPayload.json()) as any).row.action_payload).toBeNull();
+
+    // payload 上限按 UTF-8 字节计：ASCII 恰好 64KB 放行；多字节（3 字节/字）超限拒 400。
+    const okAtLimit = await call("POST", "/api/admin/flows", {
+      name: "A4",
+      campaign_id: "camp-a3",
+      action_type: "show_text",
+      action_payload: "a".repeat(65_536),
+    });
+    expect(okAtLimit.status).toBe(201);
+
+    const tooManyBytes = await call("POST", "/api/admin/flows", {
+      name: "A5",
+      campaign_id: "camp-a3",
+      action_type: "show_text",
+      action_payload: "中".repeat(32_768), // 98304 UTF-8 字节，码元仅 32768 → 旧口径会误放行
+    });
+    expect(tooManyBytes.status).toBe(400);
   });
 
   it("flows 按 campaign 重建快照；删除后移除（F3）", async () => {
