@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// verify-issue.test.mjs —— #151 清单结构自检 + renderMarkdown 单测（node 直跑，exit 0 = 全绿）。
+// 运行：node ops/scripts/ci/verify-issue.test.mjs
+// 风格：跟 expand-only-guard.test.mjs 同型（自包含脚本，不进 vitest——其 include 仅 src/web）。
+// 防退化：entry 缺字段/危险命令/markdown 丢失败详情，都在这里拦。
+import assert from "node:assert/strict";
+import { ISSUE_CHECKS, ISSUE_CHECKS_ORDER } from "./issue-checks.mjs";
+import { renderMarkdown } from "./verify-issue.mjs";
+
+const KINDS = new Set(["unit", "e2e", "script"]);
+let pass = 0;
+const failures = [];
+function check(name, fn) {
+  try {
+    fn();
+    pass++;
+    console.log(`  ✅ ${name}`);
+  } catch (e) {
+    failures.push(`${name}: ${e.message}`);
+    console.log(`  ❌ ${name}\n     ${e.message}`);
+  }
+}
+
+console.log("#151 issue-checks 清单结构");
+check("登记表非空且 ORDER 与 keys 一致（无孤儿/遗漏）", () => {
+  const keys = Object.keys(ISSUE_CHECKS).sort((a, b) => Number(a) - Number(b));
+  assert.ok(keys.length >= 10, `登记数 ${keys.length} < 10`);
+  assert.deepEqual(
+    [...ISSUE_CHECKS_ORDER].sort((a, b) => Number(a) - Number(b)),
+    keys,
+  );
+});
+check("每条 entry：issue 号数字串、title 非空、checks 字段合法", () => {
+  for (const [issue, entry] of Object.entries(ISSUE_CHECKS)) {
+    assert.match(issue, /^\d+$/, `key ${issue}`);
+    assert.ok(entry.title, `#${issue} title`);
+    assert.ok(entry.checks.length > 0, `#${issue} checks 空`);
+    for (const c of entry.checks) {
+      assert.ok(c.name, `#${issue} check name`);
+      assert.ok(KINDS.has(c.kind), `#${issue} "${c.name}" kind=${c.kind}`);
+      assert.ok(Array.isArray(c.cmd) && c.cmd.length > 0, `#${issue} "${c.name}" cmd`);
+      for (const part of c.cmd) assert.equal(typeof part, "string", `#${issue} cmd part`);
+    }
+  }
+});
+check("命令只允许白名单前缀，禁裸 wrangler deploy / rm 等红线", () => {
+  const ALLOWED = new Set(["npx", "npm", "node"]);
+  for (const [issue, entry] of Object.entries(ISSUE_CHECKS)) {
+    for (const c of entry.checks) {
+      assert.ok(ALLOWED.has(c.cmd[0]), `#${issue} "${c.name}" 前缀 ${c.cmd[0]}`);
+      assert.doesNotMatch(c.cmd.join(" "), /wrangler\s+(deploy|preview\b)/, `#${issue} "${c.name}" 红线`);
+      assert.doesNotMatch(c.cmd.join(" "), /\b(rm|del)\b/, `#${issue} "${c.name}" 破坏性`);
+    }
+  }
+});
+check("unit/e2e 检查引用的测试文件参数形如 *.test.ts / *.spec.ts（防清单指向幽灵文件）", () => {
+  for (const [issue, entry] of Object.entries(ISSUE_CHECKS)) {
+    for (const c of entry.checks) {
+      if (c.kind !== "unit" && c.kind !== "e2e") continue;
+      const file = c.cmd[c.cmd.length - 3]; // [..., <file>, -t/--grep, <pattern>]
+      assert.match(file, /\.(test|spec)\.ts$/, `#${issue} "${c.name}" 文件参数 ${file}`);
+    }
+  }
+});
+
+console.log("#151 renderMarkdown");
+check("通过/失败/skipped 三态呈现，失败带命令与输出尾部", () => {
+  const md = renderMarkdown([
+    {
+      issue: "999",
+      title: "样例",
+      checks: [
+        { name: "绿", ok: true, skipped: false, ms: 1200, cmdStr: "npx vitest run a.test.ts", detail: "" },
+        { name: "红", ok: false, skipped: false, ms: 800, cmdStr: "npm run x", detail: "boom" },
+        { name: "跳", ok: null, skipped: true, ms: 0, cmdStr: "npx playwright test y", detail: "" },
+      ],
+    },
+  ]);
+  assert.ok(md.includes("1/2 通过"), "计数行（skipped 不进分母）");
+  assert.ok(md.includes("⏭️ 1 skipped"), "skipped 计数行");
+  assert.ok(md.includes("❌ 失败 1 项"), "失败汇总");
+  assert.ok(md.includes("✅"), "通过标记");
+  assert.ok(md.includes("⏭️ skipped"), "跳过标记");
+  assert.ok(md.includes("`npm run x`"), "命令入表");
+  assert.ok(md.includes("boom"), "失败详情进 details");
+});
+
+console.log(`\n${pass} passed, ${failures.length} failed`);
+if (failures.length) {
+  for (const f of failures) console.error(` - ${f}`);
+  process.exit(1);
+}
