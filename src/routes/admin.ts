@@ -16,6 +16,7 @@ import {
   insertEntity,
   flowRowsSchema,
   listEntityPaged,
+  monitoringTaskSchema,
   serializeEntityRow,
   serializeEntityRows,
   sortableColumns,
@@ -26,6 +27,7 @@ import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-con
 import { removeCampaignFlows, syncCampaignFlows } from "../lib/flow-config";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain } from "../lib/domain-check";
+import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
 
 const DEFAULT_LIMIT = 100;
 // #55：UI 页大小选项含 250（range 对象默认页大小），上限须与前端对齐，否则默认列表 400。
@@ -332,6 +334,108 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         .bind(r.check_status, r.error_note, id)
         .run();
       return c.json({ ok: true, ...r });
+    });
+  }
+
+  // #106-S1：Flow Monitoring 任务子资源（表 monitoring_tasks，挂 flow 下；S1 = CRUD + 手动 Run，
+  // 只求值落 last_run_at/last_result；action 执行与 cron 消费在 S2）。嵌套路由沿 landings zip /
+  // domains check 先例；父 flow 不存在/已归档 → 404，任务孤儿不暴露。
+  if (name === "flows") {
+    const flowExists = (env: Env, id: string) =>
+      env.DB.prepare("SELECT id FROM flows WHERE id = ? AND archived_at IS NULL").bind(id).first();
+    const taskById = (env: Env, flowId: string, taskId: string) =>
+      env.DB.prepare("SELECT * FROM monitoring_tasks WHERE id = ? AND flow_id = ?")
+        .bind(taskId, flowId)
+        .first<MonitoringTaskRow>();
+
+    r.get("/:id/monitoring-tasks", async (c) => {
+      const id = c.req.param("id");
+      if (!(await flowExists(c.env, id))) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const rr = await c.env.DB.prepare("SELECT * FROM monitoring_tasks WHERE flow_id = ? ORDER BY id ASC")
+        .bind(id)
+        .all();
+      return c.json({ ok: true, tasks: rr.results ?? [] });
+    });
+
+    r.post("/:id/monitoring-tasks", async (c) => {
+      const id = c.req.param("id");
+      if (!(await flowExists(c.env, id))) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const body = await readObject(c);
+      if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
+      const parsed = monitoringTaskSchema.safeParse(body);
+      if (!parsed.success) return validationError(c, parsed.error.issues);
+      const res = await c.env.DB.prepare(
+        `INSERT INTO monitoring_tasks (flow_id, target_type, target_value, condition_type, condition_value,
+           action_type, action_value, interval_minutes, state)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          id,
+          parsed.data.target_type,
+          parsed.data.target_value,
+          parsed.data.condition_type,
+          parsed.data.condition_value,
+          parsed.data.action_type,
+          parsed.data.action_value,
+          parsed.data.interval_minutes,
+          parsed.data.state,
+        )
+        .run();
+      const row = await taskById(c.env, id, String(res.meta?.last_row_id ?? 0));
+      return c.json({ ok: true, task: row }, 201);
+    });
+
+    r.put("/:id/monitoring-tasks/:taskId", async (c) => {
+      const id = c.req.param("id");
+      const taskId = c.req.param("taskId");
+      if (!(await taskById(c.env, id, taskId))) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const body = await readObject(c);
+      if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
+      const parsed = monitoringTaskSchema.safeParse(body);
+      if (!parsed.success) return validationError(c, parsed.error.issues);
+      await c.env.DB.prepare(
+        `UPDATE monitoring_tasks SET target_type = ?, target_value = ?, condition_type = ?, condition_value = ?,
+           action_type = ?, action_value = ?, interval_minutes = ?, state = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ? AND flow_id = ?`,
+      )
+        .bind(
+          parsed.data.target_type,
+          parsed.data.target_value,
+          parsed.data.condition_type,
+          parsed.data.condition_value,
+          parsed.data.action_type,
+          parsed.data.action_value,
+          parsed.data.interval_minutes,
+          parsed.data.state,
+          taskId,
+          id,
+        )
+        .run();
+      const row = await taskById(c.env, id, taskId);
+      return c.json({ ok: true, task: row });
+    });
+
+    r.delete("/:id/monitoring-tasks/:taskId", async (c) => {
+      const id = c.req.param("id");
+      const taskId = c.req.param("taskId");
+      const res = await c.env.DB.prepare("DELETE FROM monitoring_tasks WHERE id = ? AND flow_id = ?")
+        .bind(taskId, id)
+        .run();
+      if (Number(res.meta?.changes ?? 0) === 0) {
+        return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      }
+      return c.json({ ok: true, deleted: true });
+    });
+
+    // 手动 Run（S1 双入口之一；S2 cron 复用 runMonitoringTask）。求值失败不抛（error:* 落 last_result）。
+    r.post("/:id/monitoring-tasks/:taskId/run", async (c) => {
+      const id = c.req.param("id");
+      const taskId = c.req.param("taskId");
+      const task = await taskById(c.env, id, taskId);
+      if (!task) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const outcome = await runMonitoringTask(c.env, task);
+      return c.json({ ok: true, run: outcome, task: await taskById(c.env, id, taskId) });
     });
   }
 

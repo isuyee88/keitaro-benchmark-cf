@@ -40,6 +40,7 @@ const MIGRATIONS = [
   "0025_flow_schema_rows.sql",
   "0026_flow_direct_url.sql",
   "0027_flow_action.sql",
+  "0028_monitoring_tasks.sql",
 ];
 
 interface SqliteStatement {

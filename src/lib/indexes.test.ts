@@ -64,9 +64,9 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.25.0（0027 flow-action 收尾）", () => {
+  it("迁移链最终 schema_version == 1.26.0（0028 monitoring-tasks 收尾）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.25.0");
+    expect(row.value).toBe("1.26.0");
     expect(
       db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='exported_reports'").get(),
     ).toBeTruthy();
