@@ -70,7 +70,7 @@ describe("SQL builders", () => {
     const row = offerSchema.parse({ name: "o", url: "https://e.com", payout: 2.5 });
     const { sql, params } = insertEntity(offers, "offer-1", row);
     expect(sql).toBe(
-      "INSERT INTO offers (id, name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO offers (id, name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, country, payout_type, payout_upsell, payout_auto, conversion_cap_enabled, daily_cap, conversion_timezone, alternative_offer_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     expect(params).toEqual([
       "offer-1",
@@ -85,6 +85,15 @@ describe("SQL builders", () => {
       "302",
       null,
       null,
+      // 0029 alignment defaults (country/payout_type/upsell/auto/cap fields/alt id)
+      null,
+      null,
+      0,
+      0,
+      0,
+      null,
+      null,
+      null,
       null,
     ]);
   });
@@ -93,10 +102,10 @@ describe("SQL builders", () => {
     const row = offerSchema.parse({ name: "o", url: "https://e.com" });
     const { sql, params } = insertEntity(offers, undefined, row);
     expect(sql).toBe(
-      "INSERT INTO offers (name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO offers (name, url, currency, payout, status, group_name, network_id, offer_type, redirect_type, settings, values_json, country, payout_type, payout_upsell, payout_auto, conversion_cap_enabled, daily_cap, conversion_timezone, alternative_offer_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     expect(params[0]).toBe("o");
-    expect(params).toHaveLength(12);
+    expect(params).toHaveLength(20);
   });
 
   it("#60：serializeEntityRow 将 number id 序列化为字符串（KV 守卫/前端契约）", () => {

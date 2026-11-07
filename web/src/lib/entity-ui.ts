@@ -112,7 +112,8 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     dim: "landingId",
     filters: [
       { key: "group", label: "All groups", enabled: true },
-      { key: "state", label: "All states" },
+      // 0029 对齐 epic（#144）：state 字段已存在（active/paused/archived），过滤器启用。
+      { key: "state", label: "All states", enabled: true, options: ["active", "paused", "archived"] },
     ],
     columns: [
       { key: "id", label: "ID", kind: "id" },

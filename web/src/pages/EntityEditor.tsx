@@ -38,7 +38,21 @@ import {
 /** 每个 tab 承载的字段。 */
 const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
   campaigns: {
-    General: ["state", "domain_id", "alias", "group_name", "default_source_id", "flow_rotation", "cost_model", "cost"],
+    General: [
+      "state",
+      "domain_id",
+      "alias",
+      "group_name",
+      "default_source_id",
+      "flow_rotation",
+      "cost_model",
+      "cost",
+      // 0029 对齐 epic（#135 存储面）：tracking cookies / {campaign} token / visitor 绑定 / 自动成本。
+      "cookies_ttl",
+      "token",
+      "bind_visitors",
+      "cost_auto",
+    ],
     Lists: [],
     Tracking: ["default_offer_id", "send_se_referrer", "use_title_as_keyword", "send_query_params"],
     Parameters: ["parameters"],
@@ -46,8 +60,22 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     Notes: ["notes"],
   },
   offers: {
-    Main: ["name", "url", "currency", "payout", "status"],
-    Settings: ["group_name", "network_id", "offer_type", "redirect_type", "settings"],
+    // 0029 对齐 epic（#139/#143）：payout 结算口径 + capacity 进 Main；country note-only 进 Settings。
+    Main: [
+      "name",
+      "url",
+      "currency",
+      "payout",
+      "status",
+      "payout_type",
+      "payout_upsell",
+      "payout_auto",
+      "conversion_cap_enabled",
+      "daily_cap",
+      "conversion_timezone",
+      "alternative_offer_id",
+    ],
+    Settings: ["group_name", "network_id", "offer_type", "redirect_type", "settings", "country"],
     Values: ["values_json"],
     Notes: ["notes"],
   },
@@ -69,7 +97,8 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     Notes: ["notes"],
   },
   landings: {
-    "": ["name", "campaign_id", "group_name", "folder", "type", "html"],
+    // 0029 对齐 epic（#144）：state 三态进表单（默认 active）。
+    "": ["name", "campaign_id", "group_name", "folder", "type", "state", "html"],
   },
   sources: {
     "": ["name", "group_name", "type", "template", "traffic_loss", "s2s_postback", "api_config"],
@@ -88,6 +117,10 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "admin_dashboard",
       "https_only",
       "index_page",
+      // 0029 对齐 epic（#147 面一）：404 兜底成对字段 + 索引卫生。
+      "catch_not_found",
+      "default_campaign_id",
+      "allow_indexing",
     ],
   },
   groups: {

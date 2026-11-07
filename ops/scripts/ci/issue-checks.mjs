@@ -295,6 +295,26 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  139: {
+    title: "Schema/API 对齐 epic（0029）：#139 面一 + #135/#143/#144/#147 存储面——共用层 read-back",
+    checks: [
+      {
+        name: "后端 read-back：offers/campaigns/landings/domains 新字段真写/更新真/400",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#schema-alignment"],
+      },
+      {
+        name: "迁移链 1.27.0 锚点",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/indexes.test.ts", "-t", "1.27.0"],
+      },
+      {
+        name: "编辑器新字段 UI（提交 body 含新字段）",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-fields.spec.ts", "--grep", "schema-alignment"],
+      },
+    ],
+  },
 };
 
 /** 展示顺序（数字升序）；与 ISSUE_CHECKS keys 的一致性由 verify-issue.test.mjs 断言。 */

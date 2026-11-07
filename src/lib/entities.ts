@@ -143,8 +143,47 @@ export const offerSchema = z.object({
   redirect_type: z.enum(["301", "302", "meta", "js"]).default("302"),
   settings: jsonRows(),
   values_json: jsonRows(),
+  // Schema/API 对齐 epic（0029）：#139 payout 结算口径 + #143 capacity 存储半边 +
+  // country（官方文档 note-only 备注——国家定向走 flow country filter，不进点击链）。
+  // daily_cap >0 且 conversion_cap_enabled=0 视为未启用（superRefine 不强绑，运营半配置不报错）。
+  country: countryList(),
+  payout_type: z.enum(["CPA", "CPC"]).nullable().default(null),
+  payout_upsell: bool01,
+  payout_auto: bool01,
+  conversion_cap_enabled: bool01,
+  daily_cap: z.number().min(0).max(1_000_000_000).nullable().default(null),
+  conversion_timezone: z
+    .string()
+    .trim()
+    .max(64)
+    .nullable()
+    .default(null)
+    .refine(
+      (v) => v == null || v === "" || /^[A-Za-z_]+\/[A-Za-z_0-9+-]+$/.test(v),
+      "conversion_timezone must be an IANA zone name",
+    ),
+  alternative_offer_id: idRef,
   notes,
 });
+
+/** 0029：country 备注 JSON string[]——2 字母国家码，≤100 项（官方语义 note-only）。 */
+function countryList() {
+  return z
+    .string()
+    .trim()
+    .max(1200)
+    .nullable()
+    .default(null)
+    .refine((v) => {
+      if (v == null || v === "") return true;
+      try {
+        const o = JSON.parse(v);
+        return Array.isArray(o) && o.length <= 100 && o.every((c) => typeof c === "string" && /^[A-Za-z]{2}$/.test(c));
+      } catch {
+        return false;
+      }
+    }, "country must be JSON array of 2-letter codes (note-only, targeting via flow filters)");
+}
 
 /** F7 #9：黑白名单 JSON 字符串（数组 [{type,value}]），逐条校验类型/IPv4 CIDR/国家码。 */
 const listRulesJson = z
@@ -205,6 +244,12 @@ export const campaignSchema = z.object({
   send_se_referrer: bool01,
   use_title_as_keyword: bool01,
   send_query_params: bool01,
+  // Schema/API 对齐 epic（0029）：#135 存储面——cookies_ttl / {campaign} token /
+  // visitor 绑定维度 / 自动成本。消费（Set-Cookie/TTL 控制、出站 URL 替换）挂 #135 运行时。
+  cookies_ttl: z.number().int().min(1).max(31_536_000).nullable().default(null),
+  token: z.string().trim().max(256).nullable().default(null),
+  bind_visitors: z.enum(["s", "sl", "slo"]).nullable().default(null),
+  cost_auto: bool01,
   notes,
 });
 
@@ -342,6 +387,9 @@ export const landingSchema = z.object({
   name,
   html: optionalText,
   type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
+  // 0029 #144：state 三态对齐 offers（active/paused/archived）——维护期临时下线。
+  // 点击链消费（paused/archived 被 flow 选中时跳过+权重归一）挂 #144 运行时。
+  state: z.enum(["active", "paused", "archived"]).default("active"),
   // F7 #20：Group / Folder（ZIP 内容存 KV，不在此表）。
   group_name: z.string().trim().max(200).nullable().default(null),
   folder: z.string().trim().max(500).nullable().default(null),
@@ -398,6 +446,10 @@ export const domainSchema = z.object({
   admin_dashboard: bool01,
   https_only: bool01On,
   index_page: z.enum(["disabled", "index", "redirect"]).default("disabled"),
+  // 0029 #147 面一：404 兜底成对字段 + 索引卫生（接线/robots 消费挂 #147 运行时）。
+  catch_not_found: bool01,
+  default_campaign_id: idRef,
+  allow_indexing: bool01,
 });
 
 export interface EntityDef {
@@ -423,6 +475,15 @@ export const ENTITIES = {
       "redirect_type",
       "settings",
       "values_json",
+      // 0029 对齐 epic：#139/#143 存储半边 + country 备注。
+      "country",
+      "payout_type",
+      "payout_upsell",
+      "payout_auto",
+      "conversion_cap_enabled",
+      "daily_cap",
+      "conversion_timezone",
+      "alternative_offer_id",
       "notes",
     ],
   },
@@ -446,6 +507,11 @@ export const ENTITIES = {
       "cost",
       "parameters",
       "s2s_postbacks",
+      // 0029 对齐 epic：#135 存储面。
+      "cookies_ttl",
+      "token",
+      "bind_visitors",
+      "cost_auto",
       "notes",
     ],
   },
@@ -474,7 +540,8 @@ export const ENTITIES = {
   landings: {
     table: "landings",
     schema: landingSchema,
-    fields: ["campaign_id", "name", "html", "type", "group_name", "folder"],
+    // 0029 对齐 epic：state（#144）。
+    fields: ["campaign_id", "name", "html", "type", "state", "group_name", "folder"],
   },
   sources: {
     table: "sources",
@@ -499,6 +566,10 @@ export const ENTITIES = {
       "admin_dashboard",
       "https_only",
       "index_page",
+      // 0029 对齐 epic：#147 面一。
+      "catch_not_found",
+      "default_campaign_id",
+      "allow_indexing",
     ],
   },
   // #22：Groups 作为普通对象进入统一 CRUD；顺序/名称唯一由迁移 0018 保证。
