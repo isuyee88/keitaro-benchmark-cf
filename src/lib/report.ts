@@ -257,7 +257,8 @@ SELECT
   ${select},
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
-  SUM(double2)          AS cost
+  SUM(double2)          AS cost,
+  SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${groupBy}
@@ -286,6 +287,8 @@ export interface GroupedRow {
   clicks: number;
   uniques: number;
   cost: number;
+  /** #105：机器人点击数（blob10=is_bot，加权）。分组 SQL 恒返回该列。 */
+  bots: number;
   conversions?: number;
   revenue?: number;
   payout?: number;
@@ -303,6 +306,7 @@ export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: Dim[]):
       clicks: +((r.clicks as number) || 0),
       uniques: +((r.uniques as number) || 0),
       cost: +((r.cost as number) || 0),
+      bots: +((r.bots as number) || 0),
       ...(r.conversions == null ? {} : { conversions: +r.conversions || 0 }),
       ...(r.revenue == null ? {} : { revenue: +r.revenue || 0 }),
       ...(r.payout == null ? {} : { payout: +r.payout || 0 }),

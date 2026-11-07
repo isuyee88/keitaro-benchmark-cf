@@ -25,7 +25,7 @@ import {
   type FieldConfig,
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
-import { fetchGroupedReport } from "../lib/report";
+import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
 import {
   networkTemplateOptions,
@@ -864,12 +864,10 @@ const EMPTY_FLOW: FlowForm = {
   notes: "",
 };
 
-// #105：Flows 面板运营统计范围 → AE since_iso（与面板下拉选项一一对应）。
+// #105：Flows 面板运营统计范围 → 小时数（since 走 report.ts 的 sinceFromHours，
+// PERF1 5 分钟分桶，同一窗口共享后端 KV 缓存键，避免每次 refetch 打穿缓存）。
 type FlowStatsRange = "24h" | "7d" | "30d";
-function sinceForRange(range: FlowStatsRange): string {
-  const hours = range === "24h" ? 24 : range === "7d" ? 24 * 7 : 24 * 30;
-  return new Date(Date.now() - hours * 3600_000).toISOString();
-}
+const FLOW_STATS_HOURS: Record<FlowStatsRange, number> = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
 
 export default function EntityEditor({ name }: { name: EntityName }) {
   const config = entityConfig(name);
@@ -895,6 +893,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   // #105：Flows 面板运营统计时间范围（AE 按 flowId 聚合）。
   const [statsRange, setStatsRange] = useState<FlowStatsRange>("24h");
+  // #105 评审：行级动作（Clone/Archive）失败须有反馈，否则超长名等 400 会静默失败。
+  const [flowActionError, setFlowActionError] = useState("");
   // #104-S1：多行 rotation 行编辑态（仅 flows 编辑页使用；保存随 body.rows 提交）。
   const [schemaRows, setSchemaRows] = useState<FlowRowEntry[]>([]);
   // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
@@ -962,16 +962,34 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["entities", "flows"] });
       flowStatsQ.refetch();
+      setFlowActionError("");
     },
+    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
   });
   const cloneFlow = useMutation({
-    mutationFn: (f: Record<string, unknown>) => {
-      // 仅复制可写字段；id/archived_at/created_at/updated_at 由服务端生成。
+    mutationFn: async (f: Record<string, unknown>) => {
+      // #105 评审：列表 API 不含 rows（SELECT * 无 flow_schema_rows），须读单条详情取 schema_rows，
+      // 否则多行 rotation flow 的副本会丢行、点击行为静默改变（回退顶层 offer/landing）。
+      const detail = await getEntity("flows", String(f.id));
+      const schemaRows = (detail.schema_rows as Array<Record<string, unknown>> | undefined) ?? [];
+      // 仅复制可写字段；id/archived_at/created_at/updated_at/schema_rows 由服务端生成/单独转交。
       const copy: Record<string, unknown> = { ...f };
-      for (const k of ["id", "archived_at", "created_at", "updated_at", "rows"]) delete copy[k];
-      return createEntity("flows", { ...copy, name: `${String(f.name ?? "Flow")} (copy)` });
+      for (const k of ["id", "archived_at", "created_at", "updated_at", "rows", "schema_rows"]) delete copy[k];
+      // 名称截断到 200 字符上限（服务端 name 为 max(200)，超长会 400）。
+      const base = String(f.name ?? "Flow");
+      const suffix = " (copy)";
+      const name = `${base.slice(0, Math.max(0, 200 - suffix.length))}${suffix}`;
+      // 副本降级为 Regular(0)——继承 Default/Forced 会产生重复语义，
+      // 且 Forced 组按 flowId 字符串比较排序（"10" < "9"），副本可能抢走源 flow 的流量。
+      const body: Record<string, unknown> = { ...copy, name, is_default: 0 };
+      if (schemaRows.length > 0) body.rows = schemaRows;
+      return createEntity("flows", body);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["entities", "flows"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["entities", "flows"] });
+      setFlowActionError("");
+    },
+    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
   });
 
   const tracking = useMutation({
@@ -1040,7 +1058,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const flowStatsQ = useQuery({
     queryKey: ["flow-stats", id, statsRange],
     queryFn: () =>
-      fetchGroupedReport(["flowId"], sinceForRange(statsRange), {
+      fetchGroupedReport(["flowId"], sinceFromHours(FLOW_STATS_HOURS[statsRange]), {
         filters: { campaignId: String(id) },
         limit: 2000,
       }),
@@ -1048,10 +1066,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     retry: false,
   });
   const flowStats = useMemo(() => {
-    const out = new Map<string, { clicks: number; uniques: number }>();
+    const out = new Map<string, { clicks: number; uniques: number; bots: number }>();
     for (const r of flowStatsQ.data?.rows ?? []) {
       const key = String(r.values?.[0] ?? "");
-      if (key) out.set(key, { clicks: r.clicks, uniques: r.uniques });
+      if (key) out.set(key, { clicks: r.clicks, uniques: r.uniques, bots: r.bots });
     }
     return out;
   }, [flowStatsQ.data]);
@@ -1741,6 +1759,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 </button>
               </div>
             </div>
+            {flowActionError && (
+              <p role="alert" data-testid="flow-action-error" className="mt-2 text-sm text-[var(--tc-danger)]">
+                {flowActionError}
+              </p>
+            )}
             {isNew ? (
               <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
             ) : campaignFlows.length === 0 ? (
@@ -1781,8 +1804,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         </td>
                         <td data-testid={`campaign-flow-clicks-${f.id}`}>{stats ? stats.clicks : "—"}</td>
                         <td data-testid={`campaign-flow-uniques-${f.id}`}>{stats ? stats.uniques : "—"}</td>
-                        {/* Bots 维度需 blob10 聚合，分组报表未提供该指标 → 占位「—」，见 #105 评论。 */}
-                        <td data-testid={`campaign-flow-bots-${f.id}`}>—</td>
+                        <td data-testid={`campaign-flow-bots-${f.id}`}>{stats ? stats.bots : "—"}</td>
                         <td>
                           <div className="flex items-center justify-end gap-2">
                             <button

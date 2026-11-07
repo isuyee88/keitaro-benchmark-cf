@@ -7,6 +7,7 @@ import {
   groupedDimensionQuery,
   timeSeriesReportQuery,
   mapRows,
+  mapGroupRows,
   DIMS,
 } from "../lib/report";
 const ENV = {
@@ -79,6 +80,20 @@ describe("report.ts SQL 模板（加权口径）", () => {
     expect(paged.sql).toContain("LIMIT 2001");
     expect(paged.sql).toContain("OFFSET 2000");
     expect(paged.sql).toContain("GROUP BY blob6, blob2"); // 白名单列不受分页影响
+  });
+
+  it("#105 groupedDimensionQuery 含 bots 聚合（blob10=is_bot 加权 CASE SUM）；mapGroupRows 归一", () => {
+    const q = groupedDimensionQuery(["flowId"], "2026-11-01T00:00:00Z");
+    expect(q.sql).toContain("SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots");
+    const rows = mapGroupRows(
+      [
+        { d0: "f1", clicks: 10, uniques: 8, cost: 1, bots: 3 },
+        { d0: "f2", clicks: 5, uniques: 5, cost: 0 }, // bots 缺失 → 0 兜底
+      ],
+      ["flowId"],
+    );
+    expect(rows[0]).toMatchObject({ values: ["f1"], clicks: 10, uniques: 8, bots: 3 });
+    expect(rows[1].bots).toBe(0);
   });
 });
 
