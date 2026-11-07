@@ -1178,3 +1178,142 @@ describe("#50 Domains 健康监控", () => {
     expect(cronResult.results.every((r) => !r.hostname.includes("arch.")) || cronResult.total === 2).toBe(true);
   });
 });
+
+// Schema/API 对齐 epic（0029，docs/schema-alignment-plan.md）：共用层「打死」read-back——
+// POST 新字段 → GET 断言写真；PUT 更新 → GET 断言更新真；非法值 400 不写。运行时消费挂各自 issue。
+describe("#schema-alignment 新字段 read-back（0029）", () => {
+  it("offers：#139/#143 八字段 POST 真写 + PUT 更新真 + country 非法 400", async () => {
+    const created = await call("POST", "/api/admin/offers", {
+      name: "O-align",
+      url: "https://e.com/o",
+      country: JSON.stringify(["US", "DE"]),
+      payout_type: "CPA",
+      payout_upsell: 1,
+      payout_auto: 1,
+      conversion_cap_enabled: 1,
+      daily_cap: 500,
+      conversion_timezone: "America/New_York",
+      alternative_offer_id: "42",
+    });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.country).toBe(JSON.stringify(["US", "DE"]));
+    expect(row.payout_type).toBe("CPA");
+    expect(row.payout_upsell).toBe(1);
+    expect(row.payout_auto).toBe(1);
+    expect(row.conversion_cap_enabled).toBe(1);
+    expect(row.daily_cap).toBe(500);
+    expect(row.conversion_timezone).toBe("America/New_York");
+    expect(row.alternative_offer_id).toBe("42");
+
+    const updated = await call("PUT", `/api/admin/offers/${row.id}`, {
+      name: "O-align",
+      url: "https://e.com/o",
+      payout_type: "CPC",
+      daily_cap: 250,
+      country: JSON.stringify(["FR"]),
+    });
+    expect(updated.status).toBe(200);
+    const after = ((await updated.json()) as any).row;
+    expect(after.payout_type).toBe("CPC");
+    expect(after.daily_cap).toBe(250);
+    expect(after.country).toBe(JSON.stringify(["FR"]));
+
+    const bad = await call("POST", "/api/admin/offers", {
+      name: "O-bad",
+      url: "https://e.com/o",
+      country: JSON.stringify(["USA", "1"]),
+    });
+    expect(bad.status).toBe(400);
+    const badPayoutType = await call("POST", "/api/admin/offers", {
+      name: "O-bad2",
+      url: "https://e.com/o",
+      payout_type: "CPM",
+    });
+    expect(badPayoutType.status).toBe(400);
+  });
+
+  it("campaigns：#135 四字段 POST 真写 + PUT 更新真 + cookies_ttl 界外 400", async () => {
+    const created = await call("POST", "/api/admin/campaigns", {
+      name: "C-align",
+      cookies_ttl: 7776000,
+      token: "tok-align",
+      bind_visitors: "slo",
+      cost_auto: 1,
+    });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.cookies_ttl).toBe(7776000);
+    expect(row.token).toBe("tok-align");
+    expect(row.bind_visitors).toBe("slo");
+    expect(row.cost_auto).toBe(1);
+
+    const updated = await call("PUT", `/api/admin/campaigns/${row.id}`, {
+      name: "C-align",
+      cookies_ttl: 3600,
+      token: "tok-2",
+      bind_visitors: "s",
+    });
+    expect(updated.status).toBe(200);
+    const after = ((await updated.json()) as any).row;
+    expect(after.cookies_ttl).toBe(3600);
+    expect(after.token).toBe("tok-2");
+    expect(after.bind_visitors).toBe("s");
+
+    const badTtl = await call("POST", "/api/admin/campaigns", { name: "C-bad", cookies_ttl: 0 });
+    expect(badTtl.status).toBe(400);
+    const badBind = await call("POST", "/api/admin/campaigns", { name: "C-bad2", bind_visitors: "x" });
+    expect(badBind.status).toBe(400);
+  });
+
+  it("landings：#144 state 三态真写/更新真 + 界外 400 + 列表 state 过滤", async () => {
+    const created = await call("POST", "/api/admin/landings", { name: "L-align", state: "paused" });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.state).toBe("paused");
+
+    const updated = await call("PUT", `/api/admin/landings/${row.id}`, { name: "L-align", state: "archived" });
+    expect(updated.status).toBe(200);
+    expect(((await updated.json()) as any).row.state).toBe("archived");
+
+    const bad = await call("POST", "/api/admin/landings", { name: "L-bad", state: "disabled" });
+    expect(bad.status).toBe(400);
+
+    await call("POST", "/api/admin/landings", { name: "L-active", state: "active" });
+    const list = (await (await call("GET", "/api/admin/landings?state=active")).json()) as any;
+    expect(list.rows.some((r: any) => r.name === "L-active")).toBe(true);
+    expect(list.rows.some((r: any) => r.name === "L-align")).toBe(false);
+  });
+
+  it("domains：#147 三字段真写 + 更新真 + catch_not_found 界外 400", async () => {
+    const created = await call("POST", "/api/admin/domains", {
+      hostname: "align.example.com",
+      catch_not_found: 1,
+      default_campaign_id: "7",
+      allow_indexing: 1,
+    });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.catch_not_found).toBe(1);
+    expect(row.default_campaign_id).toBe("7");
+    expect(row.allow_indexing).toBe(1);
+
+    const updated = await call("PUT", `/api/admin/domains/${row.id}`, {
+      hostname: "align.example.com",
+      catch_not_found: 0,
+      allow_indexing: 0,
+    });
+    expect(updated.status).toBe(200);
+    const after = ((await updated.json()) as any).row;
+    expect(after.catch_not_found).toBe(0);
+    expect(after.allow_indexing).toBe(0);
+    // PUT 全量替换：body 未带 default_campaign_id → 被替换为 null（正确语义，非丢字段）。
+    expect(after.default_campaign_id).toBeNull();
+
+    const bad = await call("POST", "/api/admin/domains", {
+      hostname: "bad.example.com",
+      catch_not_found: 2,
+    });
+    expect(bad.status).toBe(400);
+  });
+});

@@ -743,3 +743,86 @@ test("#106-S1 Flow Monitoring 任务 CRUD + 手动 Run", async ({ page }) => {
   await expect(page.getByTestId("monitoring-task-1")).toHaveCount(0);
   await expect(page.getByTestId("flow-monitoring-empty")).toHaveText("There are no tasks for monitoring yet.");
 });
+
+// 0029 Schema/API 对齐 epic（#139/#135/#143/#144/#147 存储面）：编辑器新控件渲染 +
+// 前端 POST body 断言新字段。zod/SQL 语义由 src/routes/admin.test.ts #schema-alignment
+// read-back 覆盖（真 D1 真写/更新真/400），此处只打死「编辑器带新字段出请求」半边。
+test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body 携带", async ({ page }) => {
+  const store = await mockEntities(page, { groups: [] });
+
+  const posts: Array<{ name: string; body: Row }> = [];
+  await page.route(ENTITY_RE, async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/")[3];
+    if (route.request().method() === "POST") {
+      const body = (await route.request().postDataJSON()) as Row;
+      posts.push({ name, body });
+      const row = { id: `${name}-1`, ...body };
+      (store[name] ??= []).push(row);
+      return json(route, 201, { ok: true, row });
+    }
+    return json(route, 200, { ok: true, limit: 200, offset: 0, rows: store[name] ?? [] });
+  });
+
+  // offers：payout 结算口径 + capacity + country。
+  await page.goto("/offers/new");
+  const offerDialog = page.getByTestId("entity-modal");
+  await expect(offerDialog).toBeVisible();
+  await offerDialog.getByLabel("Offer name", { exact: true }).fill("Offer Align");
+  await offerDialog.getByLabel("URL", { exact: true }).fill("https://align.example");
+  await offerDialog.getByLabel("Payout type").selectOption("CPA");
+  await offerDialog.getByLabel("Payout upsell").check();
+  await offerDialog.getByLabel("Conversion cap enabled").check();
+  await offerDialog.getByLabel("Daily cap").fill("500");
+  await offerDialog.getByLabel("Conversion timezone").fill("America/New_York");
+  // country 在 Settings tab（note-only 备注）。
+  await offerDialog.getByRole("button", { name: "Settings", exact: true }).click();
+  await offerDialog.getByLabel("Countries (JSON, note-only)").fill('["US","DE"]');
+  await offerDialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0].body).toMatchObject({
+    country: '["US","DE"]',
+    payout_type: "CPA",
+    payout_upsell: 1,
+    conversion_cap_enabled: 1,
+    daily_cap: 500,
+    conversion_timezone: "America/New_York",
+  });
+
+  // campaigns：tracking cookies / token / visitor 绑定 / 自动成本（整页编辑器）。
+  await page.goto("/campaigns/new");
+  await page.getByLabel("Campaign name", { exact: true }).fill("Campaign Align");
+  await page.getByLabel("Cookies TTL (seconds)").fill("7776000");
+  await page.getByLabel("Token ({campaign})").fill("tok-align");
+  await page.getByLabel("Bind visitors").selectOption("slo");
+  await page.getByLabel("Cost auto").check();
+  await page.getByTestId("entity-form-submit").click();
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1].body).toMatchObject({
+    cookies_ttl: 7776000,
+    token: "tok-align",
+    bind_visitors: "slo",
+    cost_auto: 1,
+  });
+
+  // landings：state 三态（#144）。
+  await page.goto("/landings/new");
+  const landingDialog = page.getByTestId("entity-modal");
+  await expect(landingDialog).toBeVisible();
+  await landingDialog.getByLabel("Name", { exact: true }).fill("Landing Align");
+  await landingDialog.getByLabel("Status").selectOption("paused");
+  await landingDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => posts.length).toBe(3);
+  expect(posts[2].body).toMatchObject({ state: "paused" });
+
+  // domains：404 兜底成对字段 + 索引卫生（#147 面一）。
+  await page.goto("/domains/new");
+  const domainDialog = page.getByTestId("entity-modal");
+  await expect(domainDialog).toBeVisible();
+  await domainDialog.getByLabel("Domain", { exact: true }).fill("align.example.com");
+  await domainDialog.getByLabel("Catch not found").check();
+  await domainDialog.getByLabel("Default campaign ID").fill("7");
+  await domainDialog.getByLabel("Allow indexing").check();
+  await domainDialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect.poll(() => posts.length).toBe(4);
+  expect(posts[3].body).toMatchObject({ catch_not_found: 1, default_campaign_id: "7", allow_indexing: 1 });
+});

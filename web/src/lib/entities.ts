@@ -67,6 +67,24 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       },
       { key: "settings", label: "Settings rows (JSON)", type: "textarea" },
       { key: "values_json", label: "Values rows (JSON)", type: "textarea" },
+      // 0029 对齐 epic（#139 payout 结算口径 + #143 capacity 存储半边 + country 备注）。
+      { key: "country", label: "Countries (JSON, note-only)", type: "textarea", placeholder: '["US","DE"]' },
+      {
+        key: "payout_type",
+        label: "Payout type",
+        type: "select",
+        options: [
+          { value: "", label: "—" },
+          { value: "CPA", label: "CPA" },
+          { value: "CPC", label: "CPC" },
+        ],
+      },
+      { key: "payout_upsell", label: "Payout upsell", type: "checkbox", defaultValue: 0 },
+      { key: "payout_auto", label: "Payout auto", type: "checkbox", defaultValue: 0 },
+      { key: "conversion_cap_enabled", label: "Conversion cap enabled", type: "checkbox", defaultValue: 0 },
+      { key: "daily_cap", label: "Daily cap", type: "number" },
+      { key: "conversion_timezone", label: "Conversion timezone", type: "text", placeholder: "America/New_York" },
+      { key: "alternative_offer_id", label: "Alternative offer ID", type: "text" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
@@ -114,6 +132,21 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "send_se_referrer", label: "Send se_referrer", type: "checkbox", defaultValue: 0 },
       { key: "use_title_as_keyword", label: "Use <title> as keyword", type: "checkbox", defaultValue: 0 },
       { key: "send_query_params", label: "Send query params", type: "checkbox", defaultValue: 0 },
+      // 0029 对齐 epic（#135 存储面）。
+      { key: "cookies_ttl", label: "Cookies TTL (seconds)", type: "number" },
+      { key: "token", label: "Token ({campaign})", type: "text" },
+      {
+        key: "bind_visitors",
+        label: "Bind visitors",
+        type: "select",
+        options: [
+          { value: "", label: "—" },
+          { value: "s", label: "s" },
+          { value: "sl", label: "sl" },
+          { value: "slo", label: "slo" },
+        ],
+      },
+      { key: "cost_auto", label: "Cost auto", type: "checkbox", defaultValue: 0 },
       // F7 #9：Lists tab 由 CampaignLists 结构化渲染，这里只保证加载/提交闭环。
       {
         key: "list_mode",
@@ -201,6 +234,18 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         options: ["local", "redirect", "preload", "action"].map((v) => ({ value: v, label: v })),
         defaultValue: "local",
       },
+      // 0029 对齐 epic（#144）：state 三态对齐 offers。
+      {
+        key: "state",
+        label: "Status",
+        type: "select",
+        options: [
+          { value: "active", label: "active" },
+          { value: "paused", label: "paused" },
+          { value: "archived", label: "archived" },
+        ],
+        defaultValue: "active",
+      },
       { key: "html", label: "HTML", type: "textarea" },
     ],
   },
@@ -283,6 +328,10 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         options: ["disabled", "index", "redirect"].map((v) => ({ value: v, label: v })),
         defaultValue: "disabled",
       },
+      // 0029 对齐 epic（#147 面一）：404 兜底成对字段 + 索引卫生。
+      { key: "catch_not_found", label: "Catch not found", type: "checkbox", defaultValue: 0 },
+      { key: "default_campaign_id", label: "Default campaign ID", type: "text" },
+      { key: "allow_indexing", label: "Allow indexing", type: "checkbox", defaultValue: 0 },
     ],
   },
   // #22：Groups 是一等对象；对象以 group_name 引用，改名时服务端级联。
