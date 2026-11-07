@@ -427,8 +427,19 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         ? flowRowsSchema.parse(body.rows)
         : null;
     // #104-S2：Direct URL 与多行 rows 互斥（与 POST 同规则）。
-    if (name === "flows" && parsed.data.direct_url && flowRows && flowRows.length > 0) {
-      return c.json({ ok: false, status: 400, error: "direct_url and rows are mutually exclusive" }, 400);
+    //  #153：body 不带 rows 键 ≠ 无行——DB 存量行仍会保留（flowRows===null → 不动行）。
+    //  故仅在「本次真正写入行」或「DB 已有行」时判互斥，堵住 API 直调 PUT 仅带 direct_url 的绕过路径。
+    if (name === "flows" && parsed.data.direct_url) {
+      let hasRows = flowRows != null && flowRows.length > 0;
+      if (!hasRows && flowRows == null) {
+        const existing = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?")
+          .bind(id)
+          .first<{ n: number }>();
+        hasRows = Number(existing?.n ?? 0) > 0;
+      }
+      if (hasRows) {
+        return c.json({ ok: false, status: 400, error: "direct_url and rows are mutually exclusive" }, 400);
+      }
     }
     let changes = 0;
     try {
