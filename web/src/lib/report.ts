@@ -158,6 +158,8 @@ export interface GroupedRow {
   clicks: number;
   uniques: number;
   cost: number;
+  /** #105：机器人点击数（blob10=is_bot）。 */
+  bots: number;
   conversions: number;
   revenue: number;
   payout: number;
@@ -200,6 +202,7 @@ export async function fetchGroupedReport(
     clicks: num(r.clicks),
     uniques: num(r.uniques),
     cost: num(r.cost),
+    bots: num(r.bots),
     conversions: num(r.conversions),
     revenue: num(r.revenue),
     payout: num(r.payout),

@@ -35,7 +35,8 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     if (idx < 0) return json(route, 404, { ok: false, status: 404, error: "not found" });
     const method = route.request().method();
     if (method === "DELETE") {
-      rows.splice(idx, 1);
+      // #105：对齐服务端语义——DELETE = 软归档（archived_at 置值），行保留。
+      rows[idx] = { ...rows[idx], archived_at: new Date().toISOString() };
       return json(route, 200, { ok: true, archived: true });
     }
     if (method === "PUT") {
@@ -76,6 +77,8 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     const dir = url.searchParams.get("order") === "asc" ? 1 : -1;
     const searchKey = name === "domains" ? "hostname" : "name";
     const filtered = rows
+      // #105：对齐服务端——归档行不出列表（archived_at IS NULL）。
+      .filter((r) => !r.archived_at)
       .filter((r) =>
         text
           ? String(r[searchKey] ?? "")
@@ -325,6 +328,133 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await expect(page.getByLabel("Send se_referrer")).toBeChecked();
   await expect(page.getByLabel("Use <title> as keyword")).toBeChecked();
   await expect(page.getByLabel("Send query params")).toBeChecked();
+});
+
+test("#105 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: [campaign(1)],
+    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
+    landings: [],
+    flows: [
+      {
+        id: "f1",
+        name: "Flow Active",
+        campaign_id: "c1",
+        offer_id: "o1",
+        is_default: 0,
+        weight: 60,
+        position: 1,
+        state: "active",
+      },
+      {
+        id: "f2",
+        name: "Flow Paused",
+        campaign_id: "c1",
+        offer_id: "o1",
+        is_default: 1,
+        weight: 40,
+        position: 2,
+        state: "inactive",
+      },
+    ],
+  });
+  // #105：运营列数据源——AE 按 flowId 聚合（Clicks/UC/Bots）。
+  await page.route("**/api/report/group**", (r) =>
+    json(r, 200, {
+      ok: true,
+      dims: ["flowId"],
+      rows: [
+        { values: ["f1"], clicks: 123, uniques: 100, bots: 23, cost: 0 },
+        { values: ["f2"], clicks: 7, uniques: 5, bots: 2, cost: 0 },
+      ],
+      has_more: false,
+    }),
+  );
+
+  // 克隆路径取证层（叠在 mockObjects 之上，fallback 回落）：
+  // ① f1 详情注入 schema_rows（验证 Clone 读取单条并随行携带 rows）；
+  // ② 捕获 POST /flows 请求体（验证 rows 携带 + is_default 归零 + 名称截断后缀）。
+  const detailRe = /^https?:\/\/[^/]+\/api\/admin\/flows\/f1(\?.*)?$/;
+  const detailHandler = (route: Route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    return json(route, 200, {
+      ok: true,
+      row: {
+        id: "f1",
+        name: "Flow Active",
+        campaign_id: "c1",
+        offer_id: "o1",
+        is_default: 0,
+        state: "active",
+        schema_rows: [{ landing_id: null, offer_id: "o1", weight: 60, position: 0 }],
+      },
+    });
+  };
+  await page.route(detailRe, detailHandler);
+  const cloneBodies: Array<Record<string, unknown>> = [];
+  const postRe = /^https?:\/\/[^/]+\/api\/admin\/flows(\?.*)?$/;
+  const postHandler = async (route: Route) => {
+    if (route.request().method() === "POST") {
+      cloneBodies.push((await route.request().postDataJSON()) as Record<string, unknown>);
+    }
+    return route.fallback();
+  };
+  await page.route(postRe, postHandler);
+
+  await page.goto("/campaigns/c1");
+
+  const table = page.getByTestId("campaign-flows");
+  await expect(table).toBeVisible();
+  // 运营列：Weight/Position/Status。
+  await expect(table).toContainText("Weight");
+  await expect(table).toContainText("Position");
+  await expect(table).toContainText("Status");
+  await expect(page.getByTestId("campaign-flow-status-f2")).toContainText("Inactive");
+  await expect(page.getByTestId("campaign-flow-status-f1")).toContainText("Active");
+  // Clicks/UC/Bots 来自 AE 聚合。
+  await expect(page.getByTestId("campaign-flow-clicks-f1")).toHaveText("123");
+  await expect(page.getByTestId("campaign-flow-uniques-f1")).toHaveText("100");
+  await expect(page.getByTestId("campaign-flow-bots-f1")).toHaveText("23");
+  await expect(page.getByTestId("campaign-flow-clicks-f2")).toHaveText("7");
+  await expect(page.getByTestId("campaign-flow-bots-f2")).toHaveText("2");
+
+  // Clone f1（带 rotation 行）：请求体随行携带 rows + is_default 归零 + (copy) 后缀。
+  await page.getByTestId("campaign-flow-clone-f1").click();
+  await expect(page.getByTestId("campaign-flow-row-flows-3")).toBeVisible();
+  expect(cloneBodies).toHaveLength(1);
+  expect(cloneBodies[0].name).toBe("Flow Active (copy)");
+  expect(cloneBodies[0].is_default).toBe(0);
+  expect(cloneBodies[0].rows).toHaveLength(1);
+
+  // Clone f2（Default）：副本在面板降级为 Regular（不继承 Default/Forced，防抢流量）。
+  await page.getByTestId("campaign-flow-clone-f2").click();
+  await expect(page.getByTestId("campaign-flow-row-flows-4")).toBeVisible();
+  expect(cloneBodies[1].is_default).toBe(0);
+  await expect(page.getByTestId("campaign-flow-row-flows-4").locator("td").nth(3)).toHaveText("Regular");
+
+  // 取证层退出，后续 PUT/GET 走 mockObjects 原桩。
+  await page.unroute(detailRe, detailHandler);
+  await page.unroute(postRe, postHandler);
+
+  // Edit：跳 /flows/:id 编辑器 → 改名保存 → campaign 列表刷新生效（验收第 1 条）。
+  await page.getByTestId("campaign-flow-edit-f1").click();
+  await expect(page).toHaveURL(/\/flows\/f1$/);
+  await expect(page.getByTestId("entity-form")).toBeVisible();
+  await page.getByLabel("Flow name").fill("Flow Renamed");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.goto("/campaigns/c1");
+  await expect(table).toContainText("Flow Renamed");
+
+  // Archive：确认后行从面板与 /flows 列表消失，但详情仍可读（软删除，验收第 1 条后半）。
+  page.on("dialog", (d) => d.accept());
+  await expect(page.getByTestId("campaign-flow-row-f1")).toBeVisible();
+  await page.getByTestId("campaign-flow-archive-f1").click();
+  await expect(page.getByTestId("campaign-flow-row-f1")).toHaveCount(0);
+  await page.goto("/flows");
+  await expect(page.getByTestId("entity-table")).not.toContainText("Flow Renamed");
+  await expect(page.getByTestId("entity-table")).toContainText("Flow Paused (copy)");
+  await page.goto("/flows/f1");
+  await expect(page.getByLabel("Flow name")).toHaveValue("Flow Renamed");
 });
 
 test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async ({ page }) => {
