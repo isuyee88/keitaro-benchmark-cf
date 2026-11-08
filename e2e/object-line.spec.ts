@@ -545,7 +545,7 @@ test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async
 test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤启用（#39）", async ({ page }) => {
   await mockObjects(page, {
     domains: [{ id: "d1", hostname: "demo.example.com", campaign_id: null, is_primary: 1 }],
-    sources: [{ id: "s1", name: "Source A", type: "manual", api_config: null }],
+    sources: [{ id: "s1", name: "Source A", type: "manual", state: "paused", api_config: null }],
   });
 
   await page.goto("/domains");
