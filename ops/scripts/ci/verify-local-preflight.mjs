@@ -1,11 +1,20 @@
 ﻿#!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { localStatusPasses } from "../dev/preflight-evidence.mjs";
+import { localStatusPasses, baseIsIncluded } from "../dev/preflight-evidence.mjs";
 const head = process.env.PREFLIGHT_SHA;
 const repo = process.env.GITHUB_REPOSITORY;
-if (!/^[0-9a-f]{40}$/.test(head ?? "") || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? "")) {
-  throw new Error("Expected exact PREFLIGHT_SHA and GITHUB_REPOSITORY.");
+const base = process.env.PREFLIGHT_BASE_SHA;
+if (
+  !/^[0-9a-f]{40}$/.test(head ?? "") ||
+  !/^[0-9a-f]{40}$/.test(base ?? "") ||
+  !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? "")
+) {
+  throw new Error("Expected exact PREFLIGHT_SHA, PREFLIGHT_BASE_SHA and GITHUB_REPOSITORY.");
 }
+const compare = spawnSync("gh", ["api", `repos/${repo}/compare/${base}...${head}`], { encoding: "utf8" });
+if (compare.status !== 0) throw new Error("Unable to verify PR base ancestry.");
+if (!baseIsIncluded(JSON.parse(compare.stdout), base))
+  throw new Error("PR branch is behind its base; merge or rebase main, rerun local preflight and publish evidence.");
 let passed = false;
 for (let attempt = 0; attempt < 19; attempt++) {
   const response = spawnSync("gh", ["api", `repos/${repo}/commits/${head}/status`], { encoding: "utf8" });

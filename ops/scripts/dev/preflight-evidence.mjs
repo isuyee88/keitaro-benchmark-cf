@@ -19,13 +19,15 @@ export function localStatusPasses(payload, head) {
   );
 }
 
-export function mergeGatePasses(pr, sha, localStatus) {
+export function mergeGatePasses(pr, sha, localStatus, trees) {
   if (
     pr?.state !== "MERGED" ||
     pr.mergeCommit?.oid !== sha ||
     pr.baseRefName !== "main" ||
     !localStatusPasses(localStatus, pr.headRefOid) ||
-    !Array.isArray(pr.statusCheckRollup)
+    !Array.isArray(pr.statusCheckRollup) ||
+    !/^[0-9a-f]{40}$/.test(trees?.head ?? "") ||
+    trees.head !== trees.merge
   )
     return false;
   return ["verify", "drift", "preview-e2e"].every((name) => {
@@ -34,4 +36,12 @@ export function mergeGatePasses(pr, sha, localStatus) {
     const check = matching.sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))[0];
     return check?.status === "COMPLETED" && check.conclusion === "SUCCESS";
   });
+}
+
+export function baseIsIncluded(comparison, base) {
+  return (
+    /^[0-9a-f]{40}$/.test(base ?? "") &&
+    comparison?.merge_base_commit?.sha === base &&
+    ["ahead", "identical"].includes(comparison.status)
+  );
 }

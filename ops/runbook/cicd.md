@@ -157,3 +157,5 @@ receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HE
   action 均按 commit SHA pin（附版本行注释）；升级须人工改，禁 `@vN` 浮动 tag。
 - ci-autofix（CI-6 #79）触发链路已验证工作，但 `ANTHROPIC_API_KEY` repo secret 未配 →
   修复 PR 生成段未跑通；配置后须补 #79 四项验收演练。
+
+门禁信任边界：receipt/status 是已授权开发者声明；工作流和检查脚本仍可被有写权限的主体修改。缺少分支保护时，仓内门禁只约束定义未被更改的路径，并非不可绕过的外部安全边界。发布前读取生产 commit 与 PR head 的 Git tree SHA，必须完全相同；main 推进造成差异时，应更新 PR 分支并重新验证，不能用旧 head 的绿灯代替。

@@ -24,6 +24,11 @@ const pr = gh([
   "state,mergeCommit,baseRefName,headRefOid,statusCheckRollup",
 ]);
 const local = gh(["api", `repos/${repo}/commits/${pr.headRefOid}/status`]);
-if (!mergeGatePasses(pr, sha, local))
-  throw new Error("Release blocked: local preflight, CI build/bundle, D1 drift, and Preview E2E must pass.");
+const headCommit = gh(["api", `repos/${repo}/git/commits/${pr.headRefOid}`]);
+const releaseCommit = gh(["api", `repos/${repo}/git/commits/${sha}`]);
+const trees = { head: headCommit.tree?.sha, merge: releaseCommit.tree?.sha };
+if (!mergeGatePasses(pr, sha, local, trees))
+  throw new Error(
+    "Release blocked: local preflight, CI build/bundle, D1 drift and Preview E2E must pass, and the production source tree must match the verified PR head.",
+  );
 console.log(`PASS merged PR #${merged.number} local and cloud gates for ${sha}`);

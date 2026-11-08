@@ -20,8 +20,8 @@ mem0 插件在会话边界自动抽取记忆（PreCompact/SessionEnd flush）。
 
 husky pre-commit 仅运行 lint-staged；pre-push 运行一次本地快速检查：lint（含格式）、typecheck、unit 和 ops 脚本自检。仅对干净工作树的确切 HEAD SHA + tree 写入 Git 内部 receipt，同一 HEAD 再推复用，提交变化自动失效；`--full` 强制重跑。
 
-正常推送后运行 `node ops/scripts/dev/preflight-push.mjs --publish`，将该 SHA 的通过凭据发布为 `local/preflight` commit status。CI 仅在 PR 触发，校验该 status，保留 build/bundle、远程 D1 drift、完整 Preview E2E；不重复 lint/typecheck/unit。
+正常推送后运行 `node ops/scripts/dev/preflight-push.mjs --publish`，将该 SHA 的通过凭据发布为 `local/preflight` commit status。CI 仅在 PR 触发，先确认 head 已包含当前 base，再校验该 status，保留 build/bundle、远程 D1 drift、完整 Preview E2E；不重复 lint/typecheck/unit。
 
 生产部署在迁移前验证确切 merge commit 所属 main PR 的本地 status 和云端 verify/preview-e2e 均通过，继续执行 expand-only 迁移守卫与生产验收/回滚。独立审查、staging 和迁移约束仍见 runbook。默认本地不连接远程 D1、不跑完整 Playwright；`--e2e` 仅用于主动调试浏览器问题。
 
-直推 main 仍触发红痕与告警，且缺少已合并 PR 证据时生产发布阻断。`--no-verify` 仅跳过本地 hook，不能生成通过凭据或绕过云端发布门禁。细节见 ops/runbook/cicd.md §6。
+直推 main 仍触发红痕与告警，且缺少已合并 PR 证据时生产发布阻断。`--no-verify` 仅跳过本地 hook，不能生成通过凭据；门禁定义不变时，云端仍拒绝缺证据的发布。细节见 ops/runbook/cicd.md §6。
