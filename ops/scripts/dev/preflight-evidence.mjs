@@ -1,4 +1,4 @@
-﻿export const LOCAL_CHECKS = Object.freeze(["lint", "typecheck", "unit", "scripts"]);
+﻿export const LOCAL_CHECKS = Object.freeze(["lint", "typecheck", "unit", "scripts", "codex"]);
 
 export function validReceipt(receipt, head, tree) {
   return Boolean(

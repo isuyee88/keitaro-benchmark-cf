@@ -13,8 +13,12 @@
     "check:bundle": "node ops/scripts/dev/check-bundle.mjs",
     "lint": "eslint . && prettier --check .",
     "format": "eslint . --fix && prettier --write .",
-    "deploy": "vite build && npm run check:bundle && wrangler deploy",
-    "prepare": "husky"
+    "deploy": "node ops/run.mjs deploy",
+    "prepare": "husky",
+    "check:codex": "node ops/scripts/dev/codex-preflight.mjs",
+    "check:codex:effective": "node ops/scripts/dev/codex-preflight.mjs --effective",
+    "test:codex": "node --test ops/scripts/dev/codex-preflight.test.mjs ops/scripts/dev/codex-mcp-smoke.test.mjs ops/scripts/dev/codex-delivery.test.mjs",
+    "smoke:codex": "node --use-env-proxy ops/scripts/dev/codex-mcp-smoke.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-types": "^5.20261103.1",
@@ -48,6 +52,7 @@
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
     "prettier": "^3.9.10",
+    "smol-toml": "1.9.1",
     "tailwindcss": "^4.3.4",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.72.1",

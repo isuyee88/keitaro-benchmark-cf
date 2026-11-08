@@ -1,0 +1,4 @@
+interface:
+  display_name: "D1 Migrations"
+  short_description: "Review and validate D1 changes safely"
+  default_prompt: "Apply the repository's expand-only D1 migration rules and documented environment gates."

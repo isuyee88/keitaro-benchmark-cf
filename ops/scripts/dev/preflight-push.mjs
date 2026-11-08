@@ -54,7 +54,7 @@ try {
       "-f",
       "context=local/preflight",
       "-f",
-      "description=Local lint, typecheck, unit and script checks passed",
+      "description=Local lint, typecheck, unit, script and Codex policy checks passed",
     ]);
     console.log(`[preflight] Published local/preflight success for ${head}`);
   } else {
@@ -69,6 +69,7 @@ try {
         typecheck: [["npm", ["run", "typecheck"]]],
         unit: [["npm", ["test"]]],
         scripts: [[process.execPath, ["--test", ...scripts]]],
+        codex: [["npm", ["run", "check:codex"]]],
       };
       const checks = LOCAL_CHECKS.map((name) => {
         const start = Date.now();

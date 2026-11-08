@@ -27,4 +27,4 @@ for (let attempt = 0; attempt < 19; attempt++) {
 }
 if (!passed)
   throw new Error(`Missing successful local/preflight status for ${head}. Run local preflight, then --publish.`);
-console.log(`PASS local/preflight for ${head}; lint/typecheck/unit are not rerun on GitHub.`);
+console.log(`PASS local/preflight for ${head}; lint/typecheck/unit/script/Codex checks are not rerun on GitHub.`);
