@@ -17,7 +17,9 @@ export function ghApi(endpoint, { paginate = false } = {}, run = spawnSync) {
   const result = run("gh", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   if (result.status !== 0) {
     throw new Error(
-      "Unable to read release evidence (exit " +
+      "Unable to read release evidence for " +
+        endpoint +
+        " (exit " +
         result.status +
         "): " +
         diagnostic(result.stderr || result.error?.message),
@@ -58,7 +60,8 @@ export function readReleaseEvidence(repo, sha, api = ghApi) {
         name: check.name,
         status: check.status?.toUpperCase(),
         conclusion: check.conclusion?.toUpperCase(),
-        startedAt: check.started_at,
+        // Cancelled-before-start reruns still supersede an older successful check.
+        startedAt: check.started_at ?? check.completed_at,
       })),
   };
   const headCommit = api(prefix + "git/commits/" + head);

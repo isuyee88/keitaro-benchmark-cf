@@ -134,3 +134,16 @@ test("invalid inputs fail before issuing REST requests", () => {
     assert.throws(() => readReleaseEvidence(badRepo, badSha, () => assert.fail("API called")), /Expected/);
   }
 });
+
+test("a cancelled rerun without a start time cannot reuse an older green check", () => {
+  const cancelled = {
+    ...checks[0],
+    id: 9,
+    status: "completed",
+    conclusion: "cancelled",
+    started_at: null,
+    completed_at: "2026-11-08T01:00:00Z",
+  };
+  const { api } = fixture({ [checksUrl]: [{ check_runs: [...checks, cancelled] }] });
+  assert.equal(passes(readReleaseEvidence(repo, sha, api)), false);
+});
