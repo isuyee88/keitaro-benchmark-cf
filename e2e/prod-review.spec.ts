@@ -115,7 +115,7 @@ for (const route of ROUTES) {
 const ACTIONS: Array<{ label: string; group: string; slug: string }> = [
   { label: "Postback URL", group: "Settings", slug: "modal-postback" },
   { label: "Status", group: "Maintenance", slug: "modal-status" },
-  { label: "Black and White Lists", group: "Reports", slug: "modal-blacklist" },
+  { label: "Click filtering lists", group: "Reports", slug: "modal-blacklist" },
 ];
 
 for (const action of ACTIONS) {

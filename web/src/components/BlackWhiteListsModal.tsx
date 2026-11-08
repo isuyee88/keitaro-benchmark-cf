@@ -1,5 +1,6 @@
-// BlackWhiteListsModal.tsx —— Reports → Black and White Lists 弹层（reference 500px）。
-// 对标 Keitaro：Campaigns 下拉选作用域 → 直接编辑该 campaign 的 blacklist/whitelist/list_mode/block_redirect，
+// Legacy component name; Reports → Click filtering lists（#136）。
+// Campaign 级点击过滤入口；与 Keitaro 资源名单收集/导出语义分开。
+// Campaigns 下拉选作用域 → 编辑 blacklist/whitelist/list_mode/block_redirect，
 // 复用 CampaignLists 组件与既有 entity PUT（/api/admin/campaigns/:id）持久化。
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -77,7 +78,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
   const selected = rows.find((c) => c.id === selectedId);
 
   return (
-    <Modal title="Black and White Lists" onClose={onClose} width={500}>
+    <Modal title="Click filtering lists" onClose={onClose} width={500}>
       {campaigns.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {campaigns.error && (
         <p role="alert" className="text-sm text-[var(--tc-neg)]">

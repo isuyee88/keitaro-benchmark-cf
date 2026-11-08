@@ -30,7 +30,7 @@
 | Maintenance | 仅 rollup API | `src/routes/admin-rollup.ts` | 无 UI |
 | Users | 无表/无角色/无 ACL | `src/routes/auth.ts`；`src/lib/auth.ts` | 缺失 |
 | Integrations | 无连接器/无成本同步 | — | 缺失 |
-| Black/White Lists | campaign 级规则 + 点击前置拦截 | `migrations/0013_campaign_lists.sql`；`src/lib/list-rules.ts`；`src/routes/click.ts`；Campaign 编辑器 Lists tab | 已实现（F7 #9） |
+| Click filtering lists | campaign 级规则 + 点击前置拦截；与 Keitaro 资源名单导出语义分叉（#136，见下） | `migrations/0013_campaign_lists.sql`；`src/lib/list-rules.ts`；`src/routes/click.ts`；Campaign 编辑器 Lists tab | 已实现（F7 #9） |
 | Exported reports | 仅即时 CSV | `ClickLog.tsx:88-97` | 缺失 |
 
 ---
@@ -116,6 +116,12 @@
 | F4 维度级转化/收入/成本 | **已实现**（M6.2 `5b60749`） | `src/lib/report.ts:28-35` 返回 cost/conversions/revenue/profit/cr/epc/roi；`src/routes/stats.ts` 汇总 7 KPI | 无（成本依赖 F7 集成同步，当前 AE cost 恒 0） |
 | F5 转化模型 | **已实现**（2026-11-04，migration 0008/0012） | `conversions.currency/cost/conversion_type` + schema 1.10.0；postback 校验 `currency`/`cost`/`isUnique`（非法 400）并按关键词归一出 `status`（计量桶）+ `conversion_type`（sale/lead/registration/deposit/trash/rejected/custom，`status_raw` 留审计）；Conversion log 支持桶/类型筛选与类型列，金额按行币种格式化；`conversion.test.ts`/`postback.test.ts`/`conversions.test.ts` 覆盖 | 跨币种汇总/ROI 换汇（需汇率源）；成本来源（#8 集成同步）；issue #12 未关闭 |
 | F6 多用户/ACL | 开放（用户指示鉴权最后做） | `src/routes/auth.ts` 单管理员 JWT；Users 页只读 | issue #5 |
-| F7 集成/归档/黑白名单/批量导入/日志字段 | 部分 | M6.4 已建 Settings/Maintenance/Users/Integrations UI；**批量导入已实现**（`POST /api/admin/conversions/import` + `/maintenance/import`，200 行分片、dryRun、幂等、错误 CSV）；**黑白名单已实现**（0013 + `click.ts` 前置拦截 + Campaign Lists 编辑器）；**Branding 已实现**（KV `branding:*`、魔数校验 512 KB、公开读取 ETag/304、壳层/登录页即时生效）；**Archive 已实现**（`0014_archive.sql` 软删除、7 对象恢复/永久删除/清空、保留期自动清理）；issue #5–#10。第三方账户连接未实现；issue #10 仅剩超大队列化 |
+| F7 集成/归档/黑白名单/批量导入/日志字段 | 部分 | M6.4 已建 Settings/Maintenance/Users/Integrations UI；**批量导入已实现**（`POST /api/admin/conversions/import` + `/maintenance/import`，200 行分片、dryRun、幂等、错误 CSV）；**点击过滤名单已实现**（0013 + `click.ts` 前置拦截 + Campaign Lists 编辑器）；**Branding 已实现**（KV `branding:*`、魔数校验 512 KB、公开读取 ETag/304、壳层/登录页即时生效）；**Archive 已实现**（`0014_archive.sql` 软删除、7 对象恢复/永久删除/清空、保留期自动清理）；issue #5–#10。第三方账户连接未实现；issue #10 仅剩超大队列化 |
 
 **建议顺序（与 §6 一致）**：F2 补全（Campaign 默认 source + 非法值策略）→ F3 点击决策 → F5 转化模型 → F7 逐项 → F6（鉴权最后）。
+
+## Campaign 点击过滤名单的产品边界（#136，2026-11-08）
+
+本入口保留现有 campaign 级点击过滤能力，并以 **Click filtering lists** 命名：Reports 导航与弹窗使用相同名称，Campaign 编辑器的 Lists tab 复用同一规则编辑器。规则按 IP/CIDR、country、User-Agent、referrer 匹配；非空白名单先作为准入闸门，黑白名单同时命中时按优先级处理，被拦截的点击返回配置的跳转或 404，且不计入 AE 报表。现有 API 字段和存量名单数据保持原契约，无数据迁移。
+
+这是 #136 验收标准中“保留现语义并改名”的明确决策。Keitaro B&W Lists 所指的 creative_id/source/sub_id 等资源收集、聚合和复制/CSV 导出到广告网络，是另一种产品能力；当前入口不提供该能力，也不应以点击过滤已实现作为对标完成的证据。历史参考截图中的 Black and White Lists 名称保留为参考资料，当前功能与差距说明以本节为准。

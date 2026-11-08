@@ -310,6 +310,21 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  136: {
+    title: "Click filtering lists: explicit campaign filtering scope and existing save contract",
+    checks: [
+      {
+        name: "Campaign click filtering rule evaluation",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/list-rules.test.ts", "web/src/lib/lists.test.ts"],
+      },
+      {
+        name: "Navigation, scope explanation and stateful component save/read-back",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-line.spec.ts", "--grep", "#136"],
+      },
+    ],
+  },
   137: {
     title: "Postback inbound and outbound conversion flow",
     checks: [

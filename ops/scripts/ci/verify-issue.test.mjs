@@ -36,8 +36,9 @@ check("登记表非空且 ORDER 与 keys 一致（无孤儿/遗漏）", () => {
     keys,
   );
 });
-check("#161/#163 regressions are in the canonical verifier", () => {
+check("#136/#161/#163 regressions are in the canonical verifier", () => {
   const required = [
+    [136, "e2e/object-line.spec.ts", "e2e"],
     [161, "e2e/object-line.spec.ts", "e2e"],
     [163, "src/routes/admin.test.ts", "unit"],
   ];

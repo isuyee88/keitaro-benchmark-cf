@@ -60,7 +60,7 @@ const NAV: TopLevel[] = [
       { label: "Clicks log", to: "/reports/clicks" },
       { label: "Conversions log", to: "/reports/conversions" },
       { label: "Exported reports", to: "/reports/exported" },
-      { label: "Black and White Lists", action: "blacklist" },
+      { label: "Click filtering lists", action: "blacklist" },
     ],
   },
   { kind: "link", label: "Trends", to: "/trends", icon: "trends" },
@@ -102,9 +102,9 @@ const NAV: TopLevel[] = [
 
 const ACTION_META: Record<ActionName, { title: string; description: string }> = {
   blacklist: {
-    title: "Black and White Lists",
+    title: "Click filtering lists",
     description:
-      "Campaign lists are edited per campaign: open a Campaign and use the Lists tab. This quick dialog is kept as a pointer to that editor.",
+      "Filter incoming campaign clicks by IP/CIDR, country, User-Agent or referrer. These rules are also available in the campaign Lists tab.",
   },
   postback: {
     title: "Postback URL",
