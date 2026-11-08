@@ -468,7 +468,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     // #60：id 由 INTEGER AUTOINCREMENT 生成（INSERT 省略 id 列），从 meta.last_row_id 读回。
     const q = insertEntity(def, undefined, parsed.data);
     // #104-S1：flows 创建时可选携带 rows（行数组）；带键即整组写入。
-    const flowRows = name === "flows" && Array.isArray(body.rows) ? flowRowsSchema.parse(body.rows) : null;
+    const parsedRows =
+      name === "flows" && Object.prototype.hasOwnProperty.call(body, "rows")
+        ? flowRowsSchema.safeParse(body.rows)
+        : null;
+    if (parsedRows && !parsedRows.success) {
+      return validationError(
+        c,
+        parsedRows.error.issues.map((issue) => ({ ...issue, path: ["rows", ...issue.path] })),
+      );
+    }
+    const flowRows = parsedRows?.success ? parsedRows.data : null;
     // #104-S2：Direct URL 与多行 rows 互斥（Keitaro schema 语义：Direct URL 完全取代 offer 决策）。
     if (name === "flows" && parsed.data.direct_url && flowRows && flowRows.length > 0) {
       return c.json({ ok: false, status: 400, error: "direct_url and rows are mutually exclusive" }, 400);
@@ -550,10 +560,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     }
     const q = updateEntity(def, id, parsed.data);
     // #104-S1：flows 更新时 body 带 rows 键（数组）→ 同 batch 整组替换行；不带键不动行。
-    const flowRows =
-      name === "flows" && Object.prototype.hasOwnProperty.call(body, "rows") && Array.isArray(body.rows)
-        ? flowRowsSchema.parse(body.rows)
+    const parsedRows =
+      name === "flows" && Object.prototype.hasOwnProperty.call(body, "rows")
+        ? flowRowsSchema.safeParse(body.rows)
         : null;
+    if (parsedRows && !parsedRows.success) {
+      return validationError(
+        c,
+        parsedRows.error.issues.map((issue) => ({ ...issue, path: ["rows", ...issue.path] })),
+      );
+    }
+    const flowRows = parsedRows?.success ? parsedRows.data : null;
     // #104-S2：Direct URL 与多行 rows 互斥（与 POST 同规则）。
     //  #153：body 不带 rows 键 ≠ 无行——DB 存量行仍会保留（flowRows===null → 不动行）。
     //  故仅在「本次真正写入行」或「DB 已有行」时判互斥，堵住 API 直调 PUT 仅带 direct_url 的绕过路径。
