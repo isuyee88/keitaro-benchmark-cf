@@ -33,6 +33,9 @@ test("receipt accepts only complete checks for the exact commit and tree", () =>
     missing.checks = missing.checks.filter((check) => check.name !== name);
     assert.equal(validReceipt(missing, head, tree), false);
   }
+  const missingCodex = receipt();
+  missingCodex.checks = missingCodex.checks.filter((check) => check.name !== "codex");
+  assert.equal(validReceipt(missingCodex, head, tree), false);
   const failed = receipt();
   failed.checks[0].status = 1;
   assert.equal(validReceipt(failed, head, tree), false);

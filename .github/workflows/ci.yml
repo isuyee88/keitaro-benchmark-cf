@@ -1,4 +1,4 @@
-# 本地 lint/typecheck/unit/脚本自检通过后发布 exact-head local/preflight status。
+# 本地 lint/typecheck/unit/脚本/Codex 离线检查通过后发布 exact-head local/preflight status。
 # PR 只跑一次云端 build/bundle、D1 drift 和 Preview E2E，不重复本地检查。
 # deploy 在任何迁移/部署前验证合并 PR 的本地及云端证据。
 name: ci

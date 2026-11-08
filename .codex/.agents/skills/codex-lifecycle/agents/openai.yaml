@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex Lifecycle"
+  short_description: "Route tools, memory, reviews, and retros"
+  default_prompt: "Use the repository's Codex lifecycle routing rules for tool, MCP, memory, validation, review, and retrospective work."

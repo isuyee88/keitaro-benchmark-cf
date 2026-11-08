@@ -69,6 +69,7 @@ try {
         typecheck: [["npm", ["run", "typecheck"]]],
         unit: [["npm", ["test"]]],
         scripts: [[process.execPath, ["--test", ...scripts]]],
+        codex: [["npm", ["run", "check:codex"]]],
       };
       const checks = LOCAL_CHECKS.map((name) => {
         const start = Date.now();

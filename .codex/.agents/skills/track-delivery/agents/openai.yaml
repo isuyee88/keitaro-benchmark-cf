@@ -1,0 +1,4 @@
+interface:
+  display_name: "Track Delivery"
+  short_description: "Plan, test, review, and release this Workers app"
+  default_prompt: "Use the track-delivery workflow for this repository and follow its existing CI, migration, and deployment gates."
