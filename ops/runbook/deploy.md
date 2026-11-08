@@ -113,9 +113,9 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 ## 6. 回滚路径
 
 - 每次 CI 发布使用 `gh-<完整 commit SHA>` 作为 Cloudflare Worker version tag，version message 写完整 commit SHA 与 GitHub Actions run URL；Cloudflare release details 与 GitHub run 因此可互相定位。
-- 成功上传后，workflow summary 记录 Wrangler 结构化 deploy event 中的 Worker version ID、tag、commit、run URL 和验收结果。`GET /api/health` 的 `cloudflareVersion` 提供当前请求实例的 version ID、tag 和创建时间（不缓存），可用于线上核对。
+- Wrangler 的 deploy JSONL 事件不保证包含已激活的 version ID/tag（4.157.0 的 dry-run 输出两者均为 `null`），不可将其当作发布凭据。部署命令成功后，workflow 读取 active deployment，再用 `wrangler versions view` 获取该版本元数据；仅当 active version ID、`workers/tag` 与 `workers/message` 同时精确匹配本次 commit/run 才通过版本记录。Summary 保存 deployment ID、version ID/tag/message、commit、run URL 与验收结果；`GET /api/health` 的 `cloudflareVersion` 提供当前请求实例的 version ID、tag 和创建时间（不缓存），可用于线上核对。
 - 精确版本回退：`node_modules/.bin/wrangler rollback <version-id> --message "原因；关联 GitHub run URL"`。Cloudflare 会创建新的 rollback deployment；回退目标是原版本 ID，新的 deployment/version ID 应连同原因写入 GitHub Actions run summary。
-- 自动回退会在部署前读取当前 active deployment/version，并在验收失败时将其 version ID 显式传给 rollback；Actions summary 保存回退前 deployment/version 与回退后 deployment/version ID。这样不会误退到同一 Worker 上较新的 Preview 上传版本。
+- 自动回退会在部署前读取当前 active deployment/version，并在验收失败时将其 version ID 显式传给 rollback；回退前再次读取 active deployment，并核对它仍是本次 `gh-<完整 SHA>` 版本，避免误退并发或人工部署；Actions summary 保存回退前 deployment/version 与回退后 deployment/version ID。
 - Wrangler deploy 非零退出不等于没有切换版本：Wrangler 可能已完成版本激活，随后在路由或 Cron 更新阶段失败。此路径先重新读取 active deployment；仍是部署前版本则记录 `none`，只有在当前为单一 100% 版本且 `wrangler versions view` 证明其 `workers/tag` 精确匹配本次 `gh-<完整 SHA>` 时才允许回退。分流、查询失败、版本 ID/tag 不匹配均 fail-closed 转人工，不猜测线上状态。
 - Worker 版本回退只恢复代码与版本配置，不会撤销 D1/KV/AE 的数据写入。D1 恢复须单独评估并使用 Time Travel bookmark（Free 最长 7 天、Paid 最长 30 天）；不得把数据库恢复自动绑到代码回退。迁移继续采用 expand-only，确保旧代码能兼容新 schema。
 - 自定义域解除：`wrangler domains delete keitaro-benchmark-cf <domain>`（高风险，人工确认）。
