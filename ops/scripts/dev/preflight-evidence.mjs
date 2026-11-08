@@ -29,9 +29,9 @@ export function mergeGatePasses(pr, sha, localStatus) {
   )
     return false;
   return ["verify", "drift", "preview-e2e"].every((name) => {
-    const check = pr.statusCheckRollup
-      .filter((item) => item.name === name)
-      .sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))[0];
+    const matching = pr.statusCheckRollup.filter((item) => item.name === name);
+    if (matching.some((item) => item.status !== "COMPLETED")) return false;
+    const check = matching.sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))[0];
     return check?.status === "COMPLETED" && check.conclusion === "SUCCESS";
   });
 }

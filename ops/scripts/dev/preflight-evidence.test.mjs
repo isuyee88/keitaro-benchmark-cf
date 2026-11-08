@@ -71,3 +71,13 @@ test("newer failing cloud checks override old successful runs", () => {
   });
   assert.equal(mergeGatePasses(failed, "c".repeat(40), status()), false);
 });
+
+test("queued or running cloud reruns block release despite an older success", () => {
+  for (const name of ["verify", "drift", "preview-e2e"]) {
+    for (const state of ["QUEUED", "IN_PROGRESS"]) {
+      const pending = pr();
+      pending.statusCheckRollup.push({ name, status: state, conclusion: null, startedAt: null });
+      assert.equal(mergeGatePasses(pending, "c".repeat(40), status()), false);
+    }
+  }
+});
