@@ -23,6 +23,7 @@ permissions:
   pull-requests: read
   statuses: read
   checks: read
+  actions: read
 
 jobs:
   deploy:

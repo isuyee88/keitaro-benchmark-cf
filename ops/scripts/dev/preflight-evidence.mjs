@@ -12,11 +12,10 @@ export function validReceipt(receipt, head, tree) {
 }
 
 export function localStatusPasses(payload, head) {
-  return Boolean(
-    payload?.sha === head &&
-    Array.isArray(payload.statuses) &&
-    payload.statuses.find((status) => status.context === "local/preflight")?.state === "success",
-  );
+  const matching = Array.isArray(payload?.statuses)
+    ? payload.statuses.filter((status) => status.context === "local/preflight")
+    : [];
+  return Boolean(payload?.sha === head && matching.length === 1 && matching[0].state === "success");
 }
 
 export function mergeGatePasses(pr, sha, localStatus, trees) {
@@ -32,9 +31,8 @@ export function mergeGatePasses(pr, sha, localStatus, trees) {
     return false;
   return ["verify", "drift", "preview-e2e"].every((name) => {
     const matching = pr.statusCheckRollup.filter((item) => item.name === name);
-    if (matching.some((item) => item.status !== "COMPLETED")) return false;
-    const check = matching.sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))[0];
-    return check?.status === "COMPLETED" && check.conclusion === "SUCCESS";
+    // The REST adapter provides only the selected workflow run attempt. Ambiguity fails closed.
+    return matching.length === 1 && matching[0].status === "COMPLETED" && matching[0].conclusion === "SUCCESS";
   });
 }
 
