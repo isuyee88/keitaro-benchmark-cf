@@ -68,8 +68,6 @@ jobs:
       # 直接 wrangler deploy + ENVIRONMENT:prod var，与 run.mjs deployProd 步骤等价）。
       # 不用 wrangler-action：官方 action 未按 SHA pin 前不入链（CI-7 收口统一处理）。
       - id: deploy
-        env:
-          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy.jsonl
         run: >
           node_modules/.bin/wrangler deploy --var ENVIRONMENT:prod
           --tag "gh-${{ github.sha }}"
@@ -121,19 +119,29 @@ jobs:
       - id: release
         if: steps.deploy.outcome == 'success'
         env:
-          DEPLOY_EVENT_FILE: ${{ runner.temp }}/wrangler-deploy.jsonl
           RELEASE_SHA: ${{ github.sha }}
+          RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          node_modules/.bin/wrangler deployments status --name keitaro-benchmark-cf --json > "$RUNNER_TEMP/release-deployment.json"
+          node --input-type=module <<'NODE' > "$RUNNER_TEMP/release-version-id"
+          import { readFileSync } from 'node:fs';
+          import { activeDeployment } from './ops/scripts/ci/release-record.mjs';
+          const deployment = activeDeployment(JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/release-deployment.json`, 'utf8')));
+          console.log(deployment.versions[0].version_id);
+          NODE
+          node_modules/.bin/wrangler versions view "$(cat "$RUNNER_TEMP/release-version-id")" --name keitaro-benchmark-cf --json > "$RUNNER_TEMP/release-version.json"
           node --input-type=module <<'NODE' >> "$GITHUB_OUTPUT"
           import { readFileSync } from 'node:fs';
-          import { deployEventFromJsonl } from './ops/scripts/ci/release-record.mjs';
+          import { releaseFromCloudflare } from './ops/scripts/ci/release-record.mjs';
           const tag = `gh-${process.env.RELEASE_SHA}`;
-          const release = deployEventFromJsonl(readFileSync(process.env.DEPLOY_EVENT_FILE, 'utf8'), {
-            workerName: 'keitaro-benchmark-cf',
-            tag,
-          });
+          const message = `commit=${process.env.RELEASE_SHA} run=${process.env.RELEASE_RUN_URL}`;
+          const deployment = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/release-deployment.json`, 'utf8'));
+          const version = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/release-version.json`, 'utf8'));
+          const release = releaseFromCloudflare(deployment, version, { tag, message });
+          console.log(`deployment_id=${release.deployment_id}`);
           console.log(`version_id=${release.version_id}`);
-          console.log(`version_tag=${release.worker_tag}`);
+          console.log(`version_tag=${release.version_tag}`);
+          console.log(`version_message=${release.version_message}`);
           NODE
       - id: deployed
         if: steps.release.outcome == 'success'
@@ -144,7 +152,10 @@ jobs:
           import { activeDeployment } from './ops/scripts/ci/release-record.mjs';
           const deployment = activeDeployment(JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/deployed-status.json`, 'utf8')));
           if (deployment.versions[0].version_id !== '${{ steps.release.outputs.version_id }}') {
-            throw new Error('Active Cloudflare version does not match the uploaded version');
+            throw new Error('Active Cloudflare version changed while the release was being recorded');
+          }
+          if (deployment.id !== '${{ steps.release.outputs.deployment_id }}') {
+            throw new Error('Active Cloudflare deployment changed while the release was being recorded');
           }
           console.log(`deployment_id=${deployment.id}`);
           NODE
@@ -179,6 +190,26 @@ jobs:
             throw new Error('Active deployment changed after reconciliation; automatic rollback refused');
           }
           NODE
+          else
+            node_modules/.bin/wrangler deployments status --name keitaro-benchmark-cf --json > "$RUNNER_TEMP/pre-rollback-deployment.json"
+            node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { spawnSync } from 'node:child_process';
+          import { activeDeployment } from './ops/scripts/ci/release-record.mjs';
+          const deployment = activeDeployment(JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/pre-rollback-deployment.json`, 'utf8')));
+          if (deployment.versions[0].version_id === '${{ steps.previous.outputs.version_id }}') {
+            throw new Error('Previous version is already active; automatic rollback refused');
+          }
+          const viewed = spawnSync('node_modules/.bin/wrangler', [
+            'versions', 'view', deployment.versions[0].version_id, '--name', 'keitaro-benchmark-cf', '--json',
+          ], { encoding: 'utf8' });
+          if (viewed.status !== 0) throw new Error('Unable to verify the active version before automatic rollback');
+          let version;
+          try { version = JSON.parse(viewed.stdout); } catch { throw new Error('Active version metadata is malformed'); }
+          if (version.id !== deployment.versions[0].version_id || version.annotations?.['workers/tag'] !== 'gh-${{ github.sha }}') {
+            throw new Error('Active version is not the exact release; automatic rollback refused');
+          }
+          NODE
           fi
           echo "::error::部署后验收失败——自动回滚上一版本"
           node_modules/.bin/wrangler rollback "${{ steps.previous.outputs.version_id }}" --yes --message "Automatic rollback after prod verification failure; release commit=${{ github.sha }}; run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
@@ -206,6 +237,8 @@ jobs:
           console.log(`- Deploy command outcome: ${{ steps.deploy.outcome }}`);
           console.log(`- Version ID: ${{ steps.release.outputs.version_id || 'unavailable' }}`);
           console.log(`- Version tag: ${{ steps.release.outputs.version_tag || 'unavailable' }}`);
+          console.log(`- Version message: ${{ steps.release.outputs.version_message || 'unavailable' }}`);
+          console.log(`- Deployment ID: ${{ steps.release.outputs.deployment_id || 'unavailable' }}`);
           console.log(`- Commit: ${process.env.RELEASE_SHA}`);
           console.log(`- GitHub run: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`);
           console.log(`- Verify outcome: ${process.env.VERIFY_OUTCOME}`);

@@ -39,42 +39,32 @@ export function activeDeployment(snapshot) {
   };
 }
 
-export function deployEventFromJsonl(text, { workerName, tag } = {}) {
-  if (typeof workerName !== "string" || !workerName.trim() || typeof tag !== "string" || !tag.trim()) {
-    throw new Error("Worker name and version tag are required");
+export function releaseFromCloudflare(deploymentSnapshot, version, { tag, message } = {}) {
+  if (typeof tag !== "string" || !/^gh-[0-9a-f]{40}$/i.test(tag)) {
+    throw new Error("Release requires a complete commit SHA version tag");
   }
-  if (typeof text !== "string" || !text.trim()) throw new Error("Wrangler deploy event output is empty");
+  if (typeof message !== "string" || !message.trim()) throw new Error("Release provenance message is required");
 
-  let deployment;
-  for (const line of text.split(/\r?\n/).filter((item) => item.trim())) {
-    let event;
-    try {
-      event = JSON.parse(line);
-    } catch {
-      throw new Error("Wrangler deploy output contains invalid JSON");
-    }
-    if (
-      event?.type !== "deploy" ||
-      event.worker_name !== workerName ||
-      event.worker_tag !== tag ||
-      typeof event.version_id !== "string" ||
-      !UUID.test(event.version_id)
-    ) {
-      continue;
-    }
-
-    deployment = {
-      worker_name: workerName,
-      worker_tag: tag,
-      version_id: event.version_id,
-      ...(typeof event.timestamp === "string" ? { timestamp: event.timestamp } : {}),
-      ...(Array.isArray(event.targets) && event.targets.every((target) => typeof target === "string")
-        ? { targets: [...event.targets] }
-        : {}),
-    };
+  const deployment = activeDeployment(deploymentSnapshot);
+  const versionId = deployment.versions[0].version_id;
+  if (!version || typeof version !== "object" || Array.isArray(version)) {
+    throw new Error("Cloudflare version details are missing");
   }
-  if (!deployment) throw new Error("No matching Wrangler deploy event found");
-  return deployment;
+  if (requireUuid(version.id, "version id") !== versionId) {
+    throw new Error("Cloudflare version details do not match the active deployment");
+  }
+
+  const annotations = version.annotations;
+  if (annotations?.["workers/tag"] !== tag || annotations?.["workers/message"] !== message) {
+    throw new Error("Cloudflare version tag or provenance message does not match this release");
+  }
+
+  return {
+    deployment_id: deployment.id,
+    version_id: versionId,
+    version_tag: tag,
+    version_message: message,
+  };
 }
 
 export function healthyRelease(body, target) {

@@ -15,21 +15,65 @@ const VERSION = "0fe13790-0d71-4909-a34e-990b5f530757";
 const NEXT = "31093f10-1234-4234-8234-a5e686804488";
 const TIME = "2026-11-09T01:02:03.000Z";
 const snapshot = (extra = {}) => ({ id: DEPLOYMENT, versions: [{ version_id: VERSION, percentage: 100 }], ...extra });
-const options = { workerName: "keitaro-benchmark-cf", tag: "gh-abcdef123456" };
-const event = (extra = {}) => ({
-  type: "deploy",
-  worker_name: options.workerName,
-  worker_tag: options.tag,
-  version_id: VERSION,
-  ...extra,
-});
-const jsonl = (...events) => events.map((value) => JSON.stringify(value)).join("\n");
 const health = (extra = {}) => ({
   status: "ok",
   environment: "prod",
   db: "1.4.0",
-  cloudflareVersion: { id: VERSION, tag: options.tag },
+  cloudflareVersion: { id: VERSION, tag: `gh-${"a".repeat(40)}` },
   ...extra,
+});
+
+describe("releaseFromCloudflare", () => {
+  const tag = `gh-${"a".repeat(40)}`;
+  const message = `commit=${"a".repeat(40)} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`;
+  const deployment = snapshot({ id: DEPLOYMENT, versions: [{ version_id: VERSION, percentage: 100 }] });
+  const version = (extra = {}) => ({
+    id: VERSION,
+    annotations: { "workers/tag": tag, "workers/message": message },
+    ...extra,
+  });
+
+  it("records the exact active Cloudflare version and deployment metadata", () => {
+    assert.deepEqual(call("releaseFromCloudflare", deployment, version(), { tag, message }), {
+      deployment_id: DEPLOYMENT,
+      version_id: VERSION,
+      version_tag: tag,
+      version_message: message,
+    });
+  });
+
+  it("rejects a version that is not the sole active version", () => {
+    for (const current of [
+      snapshot({
+        versions: [
+          { version_id: VERSION, percentage: 50 },
+          { version_id: NEXT, percentage: 50 },
+        ],
+      }),
+      snapshot({ versions: [{ version_id: NEXT, percentage: 100 }] }),
+    ]) {
+      assert.throws(() => call("releaseFromCloudflare", current, version(), { tag, message }));
+    }
+  });
+
+  it("rejects missing, malformed or mismatched version annotations", () => {
+    for (const currentVersion of [
+      undefined,
+      {},
+      version({ id: NEXT }),
+      version({ annotations: { "workers/tag": "other", "workers/message": message } }),
+      version({ annotations: { "workers/tag": tag, "workers/message": "other" } }),
+      version({ annotations: { "workers/tag": tag } }),
+    ]) {
+      assert.throws(() => call("releaseFromCloudflare", deployment, currentVersion, { tag, message }));
+    }
+  });
+
+  it("requires an exact release tag and provenance message", () => {
+    for (const target of [undefined, {}, { tag }, { message }, { tag: "bad", message }]) {
+      assert.throws(() => call("releaseFromCloudflare", deployment, version(), target));
+    }
+  });
 });
 
 describe("activeDeployment", () => {
@@ -115,73 +159,15 @@ describe("activeDeployment", () => {
   });
 });
 
-describe("deployEventFromJsonl", () => {
-  it("selects the last matching deployment and excludes raw session data", () => {
-    const text = jsonl(
-      { type: "wrangler-session", log_file_path: "private", env: { secret: "private" } },
-      event(),
-      event({ version_id: NEXT, timestamp: TIME, targets: ["https://example.workers.dev"], extra: "private" }),
-    );
-    assert.deepEqual(call("deployEventFromJsonl", text, options), {
-      worker_name: options.workerName,
-      worker_tag: options.tag,
-      version_id: NEXT,
-      timestamp: TIME,
-      targets: ["https://example.workers.dev"],
-    });
-  });
-
-  it("ignores unrelated event types, other workers and tags", () => {
-    const text = jsonl(
-      event(),
-      event({ type: "version-upload", version_id: NEXT }),
-      event({ worker_name: "other", version_id: NEXT }),
-      event({ worker_tag: "other", version_id: NEXT }),
-    );
-    assert.equal(call("deployEventFromJsonl", `\n${text}\r\n\n`, options).version_id, VERSION);
-  });
-
-  it("rejects missing or invalid matching deployment events", () => {
-    for (const text of [
-      "",
-      jsonl({ type: "wrangler-session" }),
-      jsonl(event({ worker_tag: "wrong" })),
-      jsonl(event({ version_id: "not-a-uuid" })),
-    ]) {
-      assert.throws(() => call("deployEventFromJsonl", text, options));
-    }
-  });
-
-  it("rejects malformed JSON rather than misreading human CLI output", () => {
-    assert.throws(() => call("deployEventFromJsonl", `${jsonl(event())}\nnot-json`, options));
-  });
-
-  it("requires nonempty worker and version-tag selectors", () => {
-    for (const opts of [
-      undefined,
-      {},
-      { workerName: "", tag: options.tag },
-      { workerName: options.workerName, tag: "" },
-    ]) {
-      assert.throws(() => call("deployEventFromJsonl", jsonl(event()), opts));
-    }
-  });
-
-  it("does not share the source targets array", () => {
-    const result = call("deployEventFromJsonl", jsonl(event({ targets: ["https://example.workers.dev"] })), options);
-    assert.deepEqual(result.targets, ["https://example.workers.dev"]);
-  });
-});
-
 describe("healthyRelease", () => {
-  const expected = { versionId: VERSION, versionTag: options.tag };
+  const expected = { versionId: VERSION, versionTag: `gh-${"a".repeat(40)}` };
 
   it("accepts a healthy response from the exact released version and tag", () => {
     assert.equal(call("healthyRelease", health(), expected), true);
   });
 
   it("rejects a stale edge response or incorrect version tag", () => {
-    for (const metadata of [undefined, {}, { id: NEXT, tag: options.tag }, { id: VERSION, tag: "wrong" }]) {
+    for (const metadata of [undefined, {}, { id: NEXT, tag: expected.versionTag }, { id: VERSION, tag: "wrong" }]) {
       assert.equal(call("healthyRelease", health({ cloudflareVersion: metadata }), expected), false);
     }
   });
@@ -212,9 +198,9 @@ describe("healthyRelease", () => {
   it("fails closed for partial or malformed expected version identities", () => {
     for (const target of [
       { versionId: VERSION },
-      { versionTag: options.tag },
+      { versionTag: expected.versionTag },
       { versionId: "", versionTag: "" },
-      { versionId: "bad", versionTag: options.tag },
+      { versionId: "bad", versionTag: expected.versionTag },
     ]) {
       assert.equal(call("healthyRelease", health(), target), false);
     }
