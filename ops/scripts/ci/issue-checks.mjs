@@ -382,6 +382,26 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  161: {
+    title: "Unicode-safe truncation for cloned campaign flow names",
+    checks: [
+      {
+        name: "Clone payload truncation preserves Unicode code points",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-line.spec.ts", "--grep", "#161"],
+      },
+    ],
+  },
+  163: {
+    title: "Archived flow writes are inert and direct_url conflicts retain their status under row races",
+    checks: [
+      {
+        name: "Archived rows remain unchanged and concurrent row cleanup is classified correctly",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/admin.test.ts", "-t", "#163"],
+      },
+    ],
+  },
   174: {
     title: "UniqueShard concurrent first-hit coordination",
     checks: [

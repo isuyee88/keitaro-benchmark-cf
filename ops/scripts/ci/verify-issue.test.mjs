@@ -36,6 +36,20 @@ check("登记表非空且 ORDER 与 keys 一致（无孤儿/遗漏）", () => {
     keys,
   );
 });
+check("#161/#163 regressions are in the canonical verifier", () => {
+  const required = [
+    [161, "e2e/object-line.spec.ts", "e2e"],
+    [163, "src/routes/admin.test.ts", "unit"],
+  ];
+  for (const [issue, file, kind] of required) {
+    const regression = ISSUE_CHECKS[issue];
+    assert.ok(regression, `#${issue} must be registered`);
+    assert.ok(
+      regression.checks.some((item) => item.kind === kind && item.cmd.includes(file)),
+      `#${issue} missing ${file}`,
+    );
+  }
+});
 check("#137 has executable outbound unit, integration, and Playwright checks", () => {
   const entry = ISSUE_CHECKS[137];
   assert.ok(entry, "#137 must be registered in the verifier's canonical manifest");

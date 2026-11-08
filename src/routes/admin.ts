@@ -85,15 +85,28 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
  *  #158：INSERT 改守卫式（INSERT…SELECT…WHERE NOT EXISTS direct_url）——检查并入同一条语句，
  *  并发写先落地 direct_url 时本批行 0 插入，终态保持互斥一致；PUT 侧按插入数判 400。 */
 function flowRowStatements(c: Context<{ Bindings: Env }>, flowId: string, rows: unknown[]): D1PreparedStatement[] {
-  const stmts = [c.env.DB.prepare("DELETE FROM flow_schema_rows WHERE flow_id = ?").bind(flowId)];
+  const stmts = [
+    c.env.DB.prepare(
+      "DELETE FROM flow_schema_rows WHERE flow_id = ? AND EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL)",
+    ).bind(flowId, flowId),
+  ];
   for (const r of rows) {
     const row = r as { landing_id?: string | null; offer_id?: string | null; weight?: number; position?: number };
     stmts.push(
       c.env.DB.prepare(
         `INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position)
 SELECT ?, ?, ?, ?, ?
-WHERE NOT EXISTS (SELECT 1 FROM flows WHERE id = ? AND direct_url IS NOT NULL AND direct_url != '')`,
-      ).bind(flowId, row.landing_id ?? null, row.offer_id ?? null, row.weight ?? 100, row.position ?? 0, flowId),
+WHERE EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM flows WHERE id = ? AND direct_url IS NOT NULL AND direct_url != '')`,
+      ).bind(
+        flowId,
+        row.landing_id ?? null,
+        row.offer_id ?? null,
+        row.weight ?? 100,
+        row.position ?? 0,
+        flowId,
+        flowId,
+      ),
     );
   }
   return stmts;
@@ -563,7 +576,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           // 走到这里必为 rows:[] + direct_url（合法组合：清行并直达；非空行已被上方快路径 400）。
           // 同 batch 先删行再守卫更新——守卫在事务内不再看到本批删除的旧行。
           const results = await c.env.DB.batch([
-            c.env.DB.prepare("DELETE FROM flow_schema_rows WHERE flow_id = ?").bind(id),
+            c.env.DB.prepare(
+              "DELETE FROM flow_schema_rows WHERE flow_id = ? AND EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL)",
+            ).bind(id, id),
             c.env.DB.prepare(updateSql).bind(...updateParams),
           ]);
           changes = Number(results[1]?.meta?.changes ?? 0);
@@ -578,7 +593,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
             const inserted = results
               .slice(2)
               .reduce((n, r) => n + Number((r as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0), 0);
-            if (inserted === 0) {
+            if (changes > 0 && inserted === 0) {
               return c.json(
                 { ok: false, status: 400, error: "direct_url and rows are mutually exclusive (concurrent write)" },
                 400,
@@ -599,12 +614,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (changes === 0) {
       // #158：守卫 UPDATE 0 行——区分「互斥竞态败者（预检查后并发落地了行）」与 404（不存在/已归档）。
       if (mutexDirect) {
-        const st = await c.env.DB.prepare(
-          "SELECT archived_at, (SELECT COUNT(*) FROM flow_schema_rows WHERE flow_id = ?) AS n FROM flows WHERE id = ?",
-        )
-          .bind(id, id)
-          .first<{ archived_at: string | null; n: number }>();
-        if (st && st.archived_at == null && Number(st.n) > 0) {
+        // Classify by parent liveness only; concurrent row cleanup must not turn a conflict into a false 404.
+        const st = await c.env.DB.prepare("SELECT id FROM flows WHERE id = ? AND archived_at IS NULL")
+          .bind(id)
+          .first<{ id: number }>();
+        if (st) {
           return c.json(
             { ok: false, status: 400, error: "direct_url and rows are mutually exclusive (concurrent write)" },
             400,

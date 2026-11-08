@@ -335,7 +335,8 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await expect(page.getByLabel("Send query params")).toBeChecked();
 });
 
-test("#105 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive", async ({ page }) => {
+test("#105/#161 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive 与 Unicode 名称截断", async ({ page }) => {
+  const longFlowName = `${"a".repeat(192)}😀`;
   await mockObjects(page, {
     campaigns: [campaign(1)],
     offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
@@ -343,7 +344,7 @@ test("#105 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive", async
     flows: [
       {
         id: "f1",
-        name: "Flow Active",
+        name: longFlowName,
         campaign_id: "c1",
         offer_id: "o1",
         is_default: 0,
@@ -386,7 +387,7 @@ test("#105 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive", async
       ok: true,
       row: {
         id: "f1",
-        name: "Flow Active",
+        name: longFlowName,
         campaign_id: "c1",
         offer_id: "o1",
         is_default: 0,
@@ -427,7 +428,8 @@ test("#105 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive", async
   await page.getByTestId("campaign-flow-clone-f1").click();
   await expect(page.getByTestId("campaign-flow-row-flows-3")).toBeVisible();
   expect(cloneBodies).toHaveLength(1);
-  expect(cloneBodies[0].name).toBe("Flow Active (copy)");
+  expect(cloneBodies[0].name).toBe(`${"a".repeat(192)} (copy)`);
+  expect(cloneBodies[0].name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
   expect(cloneBodies[0].is_default).toBe(0);
   expect(cloneBodies[0].rows).toHaveLength(1);
 
