@@ -31,8 +31,8 @@ unset AUTH
 
 ## 2. CI 门禁地图（ci.yml，CI-3 交付）
 
-- 触发：push + pull_request 双触发，concurrency 按 ref 取消旧跑。
-- verify job（checkout/setup-node/npm ci + 门禁六命令）：lint（eslint+prettier）→ typecheck → vitest → build → check:bundle。
+- 触发：仅 pull_request，concurrency 按 ref 取消旧跑，避免分支 push 与 PR 双跑。
+- verify job：先核验确切 PR head 的 local/preflight status，再 setup-node/npm ci/build/check:bundle；lint/typecheck/unit/脚本自检仅在本地运行。
 - drift-gate/drift job：`CLOUDFLARE_API_TOKEN` secret 存在才跑 drift（远程 d1_migrations
   ⊄ 本地 migrations 即硬失败；remote ⊆ local 放行并打印 pending）。
 - secrets 已配：`CLOUDFLARE_API_TOKEN`（本机宽 token，用户裁决 2026-11-06）、
@@ -144,7 +144,7 @@ receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HE
 
 1. `gh pr checks <N>` 全 pass（local/preflight / drift / drift-gate / verify / preview-e2e），并完成独立审查。
 2. 本 PR 含生产迁移 → 须 expand-only，或已走人工通道预案（备份 + Issue 挂账）。
-3. merge 后 deploy 先查确切 merge commit 对应的已合并 main PR：其 head 本地 status 与最新 verify/preview-e2e 必须成功。直推或缺证据在任何迁移/部署前失败。随后守卫/迁移/部署/验收链照常运行。生产 verify 失败先查 run 日志区分「误杀（health env 窗口，rerun 即绿）」
+3. merge 后 deploy 先查确切 merge commit 对应的已合并 main PR：其 head 本地 status 与最新 verify/drift/preview-e2e 必须成功。直推或缺证据在任何迁移/部署前失败。随后守卫/迁移/部署/验收链照常运行。生产 verify 失败先查 run 日志区分「误杀（health env 窗口，rerun 即绿）」
    与「真回归（断言/功能坏，须修）」，勿盲目 rerun 三次以上。
 
 ## 7. 已知限制（挂账见对应 Issue）

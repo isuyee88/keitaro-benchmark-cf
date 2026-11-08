@@ -25,5 +25,5 @@ const pr = gh([
 ]);
 const local = gh(["api", `repos/${repo}/commits/${pr.headRefOid}/status`]);
 if (!mergeGatePasses(pr, sha, local))
-  throw new Error("Release blocked: local preflight, CI build/bundle, and Preview E2E must pass.");
+  throw new Error("Release blocked: local preflight, CI build/bundle, D1 drift, and Preview E2E must pass.");
 console.log(`PASS merged PR #${merged.number} local and cloud gates for ${sha}`);
