@@ -108,6 +108,7 @@ async function mockShell(page: import("@playwright/test").Page) {
   await page.route("**/api/admin/flows/*/monitoring-tasks", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, tasks: [] }) }),
   );
+  await page.route("**/api/admin/landings/*/zip", (r) => r.fulfill({ json: { ok: true, zip: null } }));
   await mockSettingsApi(page);
   await mockBrandingApi(page);
   await mockArchiveApi(page);

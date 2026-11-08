@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Modal from "./Modal";
 import CampaignLists from "./CampaignLists";
-import { listEntities, updateEntity, type EntityRow } from "../lib/entities";
+import { listAllEntities, updateEntity, type EntityRow } from "../lib/entities";
 import { campaignListsInvalid } from "../lib/lists";
 
 type ListKey = "blacklist" | "whitelist" | "list_mode" | "block_redirect";
@@ -17,7 +17,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
   // 下拉作用域：全部未归档 campaigns（listEntity 返回含 blacklist/whitelist/list_mode/block_redirect 列）。
   const campaigns = useQuery({
     queryKey: ["entities", "campaigns"],
-    queryFn: () => listEntities("campaigns"),
+    queryFn: () => listAllEntities("campaigns"),
     retry: false,
   });
 

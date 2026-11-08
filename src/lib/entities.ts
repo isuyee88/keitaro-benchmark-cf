@@ -663,6 +663,7 @@ export interface EntityListFilter {
   /** #22：Campaign 的默认 Source / Offer 的 Affiliate Network。 */
   source?: string;
   network?: string;
+  campaignId?: string;
 }
 
 function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; params: unknown[] } {
@@ -687,6 +688,10 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
   if (filter.network && def.fields.includes("network_id")) {
     clauses.push("network_id = ?");
     params.push(filter.network);
+  }
+  if (filter.campaignId && def.fields.includes("campaign_id")) {
+    clauses.push("campaign_id = ?");
+    params.push(filter.campaignId);
   }
   return { sql: clauses.join(" AND "), params };
 }
