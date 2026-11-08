@@ -1,6 +1,12 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
-import { LOCAL_CHECKS, validReceipt, localStatusPasses, mergeGatePasses } from "./preflight-evidence.mjs";
+import {
+  LOCAL_CHECKS,
+  validReceipt,
+  localStatusPasses,
+  baseIsIncluded,
+  mergeGatePasses as checkMergeGate,
+} from "./preflight-evidence.mjs";
 const head = "a".repeat(40);
 const tree = "b".repeat(40);
 const receipt = () => ({ version: 1, head, tree, checks: LOCAL_CHECKS.map((name) => ({ name, status: 0, ms: 10 })) });
@@ -80,4 +86,27 @@ test("queued or running cloud reruns block release despite an older success", ()
       assert.equal(mergeGatePasses(pending, "c".repeat(40), status()), false);
     }
   }
+});
+
+const sourceTrees = { head: "b".repeat(40), merge: "b".repeat(40) };
+function mergeGatePasses(pr, sha, local) {
+  return checkMergeGate(pr, sha, local, sourceTrees);
+}
+test("release rejects missing or different final source trees", () => {
+  const sha = "c".repeat(40);
+  assert.equal(checkMergeGate(pr(), sha, status()), false);
+  assert.equal(checkMergeGate(pr(), sha, status(), sourceTrees), true);
+  assert.equal(checkMergeGate(pr(), sha, status(), { head: sourceTrees.head, merge: "d".repeat(40) }), false);
+  assert.equal(checkMergeGate(pr(), sha, status(), { head: "bad", merge: "bad" }), false);
+});
+
+test("PR head must include the current base before cloud checks", () => {
+  const base = "e".repeat(40);
+  for (const state of ["ahead", "identical"])
+    assert.equal(baseIsIncluded({ status: state, merge_base_commit: { sha: base } }, base), true);
+  for (const state of ["behind", "diverged"])
+    assert.equal(baseIsIncluded({ status: state, merge_base_commit: { sha: base } }, base), false);
+  assert.equal(baseIsIncluded({ status: "ahead", merge_base_commit: { sha: head } }, base), false);
+  assert.equal(baseIsIncluded(null, base), false);
+  assert.equal(baseIsIncluded({ status: "ahead", merge_base_commit: { sha: "bad" } }, "bad"), false);
 });

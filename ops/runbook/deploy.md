@@ -123,7 +123,7 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 | 环节 | 约束 |
 |---|---|
 | 迁移 | 必须 expand-only。`expand-only-guard.mjs` 查远程 `d1_migrations` 名单算 pending 后 grep 禁改语句（`DROP TABLE` / `DROP COLUMN` / `RENAME` / `ALTER TABLE … DROP`），命中即 fail 中止，**未部署**转人工 |
-| 发布前证据 | exact merge commit 必须关联已合并 main PR，其 head 的 local/preflight 与最新 verify/drift/preview-e2e 均成功；缺失、失败或正在重跑时，在迁移前阻断 |
+| 发布前证据 | exact merge commit 必须关联已合并 main PR，其 head 的 local/preflight 与最新 verify/drift/preview-e2e 均成功；缺失、失败或正在重跑时，在迁移前阻断；另查 Git commit tree，最终生产树必须与已验证 head 树相同 |
 | 迁移失败 | deploy 未执行（无新版本上线、旧版本原样在跑，**无需回滚**——切版本反而危险）；失败留痕 Issue 开出转人工（run 42209038855 实证：迁移失败路径原版无 Issue 无声红，CI-7 评审修正） |
 | 验收 | `prod-verify.mjs`（BASE = `https://p.isuyee.com`）只读 8 项；runner 海外直连，须置 `PROXY_URL: ""` 显式禁代理 |
 | 失败 | 部署后验收失败必须回滚：`wrangler rollback --yes`；部署前失败（guard/migrate/build）不回滚（新版本未上线），开 Issue 转人工。KPI-3 口径 = verify 开始 → rollback 完成（实测 **6s**，run 42199760587；runbook cicd.md §5 为准） |
@@ -132,7 +132,7 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 | action 版本 | 全部第三方 action 按 commit SHA pin（附版本行注释供升级）；升级须人工改，禁 `@vN` 浮动 tag |
 | secrets | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`（repo secrets）；`ANTHROPIC_API_KEY` 供 ci-autofix（CI-6 #79） |
 
-**直推 main 的补偿机制**：Free 档私仓无分支保护/rulesets（实测 403），Git ref 写入无法硬拦。push-main-guard 继续告警；deploy.yml 仍被触发，但缺少确切 merged PR 及本地/云端证据时，在任何迁移或部署前失败并开 Issue。直推仍属违规路径，不能绕过发布证据门禁。
+**直推 main 的补偿机制**：Free 档私仓无分支保护/rulesets（实测 403），Git ref 写入无法硬拦。push-main-guard 继续告警；deploy.yml 仍被触发，但缺少确切 merged PR 及本地/云端证据时，在任何迁移或部署前失败并开 Issue。直推仍属违规路径，在门禁定义不变时会被拒绝；拥有 workflow 写权限的主体仍可修改门禁，仓内脚本不是外部不可变的安全边界。
 
 **回滚演练（三契约：生产系统须有实测回滚路径）**：判据 → ① `prod-verify` 任一可跑项 FAIL（健康/SPA/静态/401 之一）；② `migrate` 步 FAIL；③ 数据正确性硬信号（转化/归因异常）由人工判定后手动通道执行。演练口径：`node ops/scripts/dev/red-path-drill.mjs` 红5 项核对真实触发 run 的 `verify=failure` + `rollback=success`（run 42199760587 / 42209038855 已实测）；CI-7 #80 落档。
 

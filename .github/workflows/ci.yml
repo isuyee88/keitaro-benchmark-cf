@@ -23,6 +23,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PREFLIGHT_SHA: ${{ github.event.pull_request.head.sha }}
+          PREFLIGHT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # actions/setup-node v4（SHA pin，升级需人工改）
         with:
           node-version: 24
