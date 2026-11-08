@@ -402,6 +402,16 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  174: {
+    title: "UniqueShard concurrent first-hit coordination",
+    checks: [
+      {
+        name: "Same-key bursts, expiry, failure recovery, and independent bind keys",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/UniqueShard.test.ts", "-t", "#135 UniqueShard"],
+      },
+    ],
+  },
   138: {
     title: "Flow Filters 全量补齐：per-row IS NOT（__negate）+ limit_clicks + offer_selection（批次 2 PR-1）",
     checks: [

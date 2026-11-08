@@ -21,6 +21,12 @@ function check(name, fn) {
   }
 }
 
+check("#174 retains executable concurrency and serial regression coverage", () => {
+  const checks = ISSUE_CHECKS[174]?.checks;
+  assert.ok(checks?.some((item) => item.kind === "unit" && item.cmd.includes("src/routes/UniqueShard.test.ts")));
+  assert.ok(checks.some((item) => item.cmd.includes("#135 UniqueShard")));
+});
+
 console.log("#151 issue-checks 清单结构");
 check("登记表非空且 ORDER 与 keys 一致（无孤儿/遗漏）", () => {
   const keys = Object.keys(ISSUE_CHECKS).sort((a, b) => Number(a) - Number(b));
