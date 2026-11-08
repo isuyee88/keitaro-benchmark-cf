@@ -18,6 +18,7 @@ jobs:
       statuses: read
       pull-requests: read
       checks: read
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6（SHA pin，升级需人工改）
       - name: Verify local preflight for this PR head

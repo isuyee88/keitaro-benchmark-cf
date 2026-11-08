@@ -162,6 +162,8 @@ receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HE
 
 ### 发布证据 API 契约（#185）
 
-发布门禁通过显式 REST GET 分页读取关联 PR、exact-head check runs、commit statuses 和 Git tree。只接受该 head 上 github-actions 的检查，保留 pending/running 重跑阻断及最终源码树一致性要求。PR verify 使用与 deploy 相同的 contents/statuses/pull-requests/checks 只读权限，对已合并 base commit 执行同一门禁；此步骤不触发迁移、部署或业务写入。
+发布门禁通过显式 REST GET 分页读取关联 PR、exact-head check runs、commit statuses 和 Git tree。只接受指定 ci.yml / pull_request / exact head 的 workflow run：按 run_number 选择最新运行，使用 run_attempt 指定 jobs，再逐项绑定 check_run_url、check suite 与 github-actions app；缺失或歧义身份一律阻断，不依赖时间戳排序。任何 pending/running 重跑仍阻断，并保留最终源码树一致性要求。PR verify 使用与 deploy 相同的 contents/statuses/pull-requests/checks/actions 只读权限，对已合并 base commit 执行同一门禁；此步骤不触发迁移、部署或业务写入。
 
 若读取失败，先看脚本保留的脱敏错误摘要，再核对失败 endpoint 与 workflow 权限；不要用本机广权限 token 的成功结果代替 workflow token 验收。#185 的原失败定位在 gh pr view 路径，原日志未保留 stderr，不能据此认定具体权限错误。
+
+Squash 合并不以 PR head 为 merge parent；发布身份通过关联 PR 的 exact merge_commit_sha、两端 Git commit SHA 及完全一致的 Git tree 绑定。不得增加与 squash 策略矛盾的 parent 守卫。combined status 中 local/preflight 必须唯一且成功；重复上下文不靠响应数组顺序选绿灯。无效 JSON/分页形状仅报 endpoint，不输出原响应正文；最终 local/tree 失败分别报告原因。

@@ -110,3 +110,12 @@ test("PR head must include the current base before cloud checks", () => {
   assert.equal(baseIsIncluded(null, base), false);
   assert.equal(baseIsIncluded({ status: "ahead", merge_base_commit: { sha: "bad" } }, "bad"), false);
 });
+
+test("ambiguous local statuses or duplicate selected-attempt jobs fail closed", () => {
+  const duplicated = status();
+  duplicated.statuses.push({ context: "local/preflight", state: "success" });
+  assert.equal(localStatusPasses(duplicated, head), false);
+  const duplicateJobs = pr();
+  duplicateJobs.statusCheckRollup.push({ ...duplicateJobs.statusCheckRollup[0] });
+  assert.equal(mergeGatePasses(duplicateJobs, "c".repeat(40), status()), false);
+});

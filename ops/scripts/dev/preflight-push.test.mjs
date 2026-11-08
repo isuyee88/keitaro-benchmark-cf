@@ -85,12 +85,14 @@ test("workflow runs cloud-only checks once and blocks release before migration",
   assert.match(ci, /RELEASE_SHA:.*pull_request\.base\.sha/);
   assert.match(ci, /pull-requests: read/);
   assert.match(ci, /checks: read/);
+  assert.match(ci, /actions: read/);
   assert.doesNotMatch(ci, /run: npm (test|run (lint|typecheck))/);
   assert.match(ci, /run: npm run build/);
   assert.match(ci, /run: npm run check:bundle/);
   assert.match(ci, /preview-e2e:/);
   assert.match(ci, /d1-drift-check\.mjs/);
   const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
+  assert.match(deploy, /actions: read/);
   const gate = deploy.indexOf("verify-merge-gate.mjs");
   assert.ok(gate > 0 && gate < deploy.indexOf("expand-only-guard.mjs"));
   assert.ok(gate < deploy.indexOf("d1 migrate staging"));
