@@ -347,6 +347,104 @@ describe("offers CRUD 闭环", () => {
     DB.prepare = origPrepare2;
   });
 
+  it("#163 archived flow PUT returns 404 without changing schema rows", async () => {
+    const created = await call("POST", "/api/admin/flows", {
+      name: "Archived rows",
+      campaign_id: "camp-163",
+      rows: [{ landing_id: null, offer_id: "old-offer", weight: 80, position: 0 }],
+    });
+    expect(created.status).toBe(201);
+    const flowId = String(((await created.json()) as any).row.id);
+    expect((await call("DELETE", `/api/admin/flows/${flowId}`)).status).toBe(200);
+
+    const readRows = async () =>
+      (
+        await DB.prepare(
+          "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position",
+        )
+          .bind(flowId)
+          .all()
+      ).results;
+    const before = await readRows();
+    expect(before).toEqual([{ landing_id: null, offer_id: "old-offer", weight: 80, position: 0 }]);
+
+    const replace = await call("PUT", `/api/admin/flows/${flowId}`, {
+      name: "Archived rows",
+      campaign_id: "camp-163",
+      rows: [{ landing_id: null, offer_id: "new-offer", weight: 20, position: 0 }],
+    });
+    expect(replace.status).toBe(404);
+    expect(await readRows()).toEqual(before);
+
+    const clearAndSetDirect = await call("PUT", `/api/admin/flows/${flowId}`, {
+      name: "Archived rows",
+      campaign_id: "camp-163",
+      rows: [],
+      direct_url: "https://example.com/archived",
+    });
+    expect(clearAndSetDirect.status).toBe(404);
+    expect(await readRows()).toEqual(before);
+  });
+
+  it("#163 a concurrent schema-row cleanup cannot turn a direct_url conflict into 404", async () => {
+    const created = await call("POST", "/api/admin/flows", {
+      name: "Race",
+      campaign_id: "camp-163-race",
+    });
+    expect(created.status).toBe(201);
+    const flowId = String(((await created.json()) as any).row.id);
+    const originalPrepare = DB.prepare.bind(DB);
+
+    DB.prepare = (sql: string) => {
+      const statement = originalPrepare(sql);
+      if (sql === "SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?") {
+        return {
+          bind: (...params: unknown[]) => {
+            const bound = statement.bind(...params);
+            return {
+              first: async () => {
+                const count = await bound.first();
+                await originalPrepare(
+                  "INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position) VALUES (?, NULL, ?, 100, 0)",
+                )
+                  .bind(flowId, "racing-offer")
+                  .run();
+                return count;
+              },
+            };
+          },
+        } as any;
+      }
+      if (sql.includes("FROM flows WHERE id = ?") && sql.includes("archived_at")) {
+        return {
+          bind: (...params: unknown[]) => {
+            const bound = statement.bind(...params);
+            return {
+              first: async () => {
+                await originalPrepare("DELETE FROM flow_schema_rows WHERE flow_id = ?").bind(flowId).run();
+                return bound.first();
+              },
+            };
+          },
+        } as any;
+      }
+      return statement;
+    };
+
+    let result: Response;
+    try {
+      result = await call("PUT", `/api/admin/flows/${flowId}`, {
+        name: "Race",
+        campaign_id: "camp-163-race",
+        direct_url: "https://example.com/race",
+      });
+    } finally {
+      DB.prepare = originalPrepare;
+    }
+
+    expect(result.status).toBe(400);
+  });
+
   it("#106-S1 monitoring tasks：CRUD + 手动 Run（交叉校验 400 / 父 flow 404 / last_result 落库）", async () => {
     const flow = await call("POST", "/api/admin/flows", { name: "M", campaign_id: "camp-m", state: "active" });
     expect(flow.status).toBe(201);
