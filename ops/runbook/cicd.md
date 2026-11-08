@@ -31,8 +31,8 @@ unset AUTH
 
 ## 2. CI 门禁地图（ci.yml，CI-3 交付）
 
-- 触发：push + pull_request 双触发，concurrency 按 ref 取消旧跑。
-- verify job（checkout/setup-node/npm ci + 门禁六命令）：lint（eslint+prettier）→ typecheck → vitest → build → check:bundle。
+- 触发：仅 pull_request，concurrency 按 ref 取消旧跑，避免分支 push 与 PR 双跑。
+- verify job：先核验确切 PR head 的 local/preflight status，再 setup-node/npm ci/build/check:bundle；lint/typecheck/unit/脚本自检仅在本地运行。
 - drift-gate/drift job：`CLOUDFLARE_API_TOKEN` secret 存在才跑 drift（远程 d1_migrations
   ⊄ 本地 migrations 即硬失败；remote ⊆ local 放行并打印 pending）。
 - secrets 已配：`CLOUDFLARE_API_TOKEN`（本机宽 token，用户裁决 2026-11-06）、
@@ -119,37 +119,43 @@ node ops/scripts/dev/red-path-drill.mjs --offline # 离线（跳过 API，本地
 
 | 类 | 失败指纹 | 实例 | 前移措施 |
 |---|---|---|---|
-| A 设计内红/拦 | guard 直推红痕；expand-only 守卫拦 RENAME/DROP | #84/#85/#43 直推红痕；CI-5 0020、#110 0024 | 迁移变更 pre-push hook 自动跑 expand-only-guard 本地预演；非授权不直推 main |
-| B 开发迭代中间态 | PR/push CI 红后收敛 | CI-4 五红线 ×5、#101/#50 分支 CI | pre-commit 已强制 typecheck+vitest；e2e 涉 UI 断言先本地 `npx playwright test` |
+| A 设计内红/拦 | guard 直推红痕；expand-only 守卫拦 RENAME/DROP | #84/#85/#43 直推红痕；CI-5 0020、#110 0024 | 远程迁移守卫在发布端强制执行；本地跑守卫脚本自检；非授权不直推 main |
+| B 开发迭代中间态 | PR/push CI 红后收敛 | CI-4 五红线 ×5、#101/#50 分支 CI | pre-push 一次完成 lint/typecheck/unit，云端跑完整 Preview E2E；本地仅定向调试 |
 | C 链路自举迭代 | `[prod-verify] fatal fetch failed` | CI-5 PROXY_URL/BASE ×5（10:03–11:16） | 已修（5cc9d93）；部署链变更先 `deploy --dry` 或单跑 verify 脚本 |
 | D 环境竞态/传播误杀 | health `env=local-dev` → 自动回滚 | #100、#110 rerun#1（部署后 2.2s 命中旧边缘快照） | prod-verify health 30s 有界重试；根治 = 断开僵尸 Workers Builds（用户侧挂账） |
 | E 挂账空转 | ci-autofix 启动即失败 | ×5 | `ANTHROPIC_API_KEY` secret 配置（#79，用户侧）；未配前 autofix 红可忽略 |
 
-**推送前**（husky pre-push 自动跑，手动补跑同款）：
+**本地**（pre-commit 仅 lint-staged；pre-push 自动跑）：
 
 ```bash
-node ops/scripts/dev/preflight-push.mjs          # 按变更文件镜像 CI：migrations→guard+drift；src/web→build+bundle；web/e2e→本地 playwright
-node ops/scripts/dev/preflight-push.mjs --full   # 跳过文件选择跑全部（交付前自证）
+node ops/scripts/dev/preflight-push.mjs          # lint、typecheck、unit、ops 脚本自检；同 HEAD 复用
+node ops/scripts/dev/preflight-push.mjs --full   # 强制重跑本地快速检查
+git push -u origin <branch>
+node ops/scripts/dev/preflight-push.mjs --publish # 向该 SHA 发布 local/preflight success
 ```
 
-> 注：preview-e2e(local) 依赖外网（AE 绑定强制访问远端 Analytics SQL，wrangler.jsonc 已知项）——
-> 须在代理环境跑（HTTPS_PROXY/HTTP_PROXY；脚本已自动补 NO_PROXY=localhost,127.0.0.1 回环豁免，
-> 否则 wrangler 把 localhost 健康检查也走代理 → webServer 90s 超时，2026-11-07 三跑实证）。
+receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HEAD SHA 与 tree。工作树必须干净；提交变化、缺项、失败均不能发布凭据。`--publish` 与运行检查的参数互斥。receipt 是已授权开发者的本地通过声明，不能代替独立审查。
+
+**GitHub**：ci 仅 PR 触发，读取该 PR head 的 `local/preflight`，允许推送后最多 90 秒发布 status；缺失或失败就阻断，不重新跑 lint/typecheck/unit。云端负责 build/bundle、D1 drift、完整 Preview E2E。分支 push 不再重复跑 ci。
+
+如需本地调试浏览器，显式用 `--e2e` 额外跑 build/bundle/Playwright（排除 prod-review）。远端 AE 可能需要代理；脚本保留 NO_PROXY/no_proxy 回环豁免。默认本地无远程 D1 检查。
 
 **合并前**（PR 面上）：
 
-1. `gh pr checks <N>` 全 pass（drift / drift-gate / verify / preview-e2e）。
+1. `gh pr checks <N>` 全 pass（local/preflight / drift / drift-gate / verify / preview-e2e），并完成独立审查。
 2. 本 PR 含生产迁移 → 须 expand-only，或已走人工通道预案（备份 + Issue 挂账）。
-3. merge 后 deploy 链自动跑：verify 失败先查 run 日志区分「误杀（health env 窗口，rerun 即绿）」
+3. merge 后 deploy 先查确切 merge commit 对应的已合并 main PR：其 head 本地 status 与最新 verify/drift/preview-e2e 必须成功。直推或缺证据在任何迁移/部署前失败。随后守卫/迁移/部署/验收链照常运行。生产 verify 失败先查 run 日志区分「误杀（health env 窗口，rerun 即绿）」
    与「真回归（断言/功能坏，须修）」，勿盲目 rerun 三次以上。
 
 ## 7. 已知限制（挂账见对应 Issue）
 
 
-- 本地 pre-commit 钩子（lint-staged + typecheck + vitest）单批 >~200 文件时命令行撞
+- 本地 lint-staged 批量提交单批 >~200 文件时命令行撞
   Windows 8191 字符上限（全仓首格场景，日常提交不触发）。
 - react-hooks v7 新规则（refs / set-state-in-effect）存量 ~27 处 warn 未清。
 - ~~checkout@v6 / setup-node@v4 未按 commit SHA pin~~ → **CI-7 已收口**：全仓 4 个第三方
   action 均按 commit SHA pin（附版本行注释）；升级须人工改，禁 `@vN` 浮动 tag。
 - ci-autofix（CI-6 #79）触发链路已验证工作，但 `ANTHROPIC_API_KEY` repo secret 未配 →
   修复 PR 生成段未跑通；配置后须补 #79 四项验收演练。
+
+门禁信任边界：receipt/status 是已授权开发者声明；工作流和检查脚本仍可被有写权限的主体修改。缺少分支保护时，仓内门禁只约束定义未被更改的路径，并非不可绕过的外部安全边界。发布前读取生产 commit 与 PR head 的 Git tree SHA，必须完全相同；main 推进造成差异时，应更新 PR 分支并重新验证，不能用旧 head 的绿灯代替。

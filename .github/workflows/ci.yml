@@ -1,11 +1,8 @@
-# .github/workflows/ci.yml —— CI-3（#76）：门禁管线。
-# GitHub Free 私仓无分支保护/rulesets（实测 403，plan §3 #13）：本 job 是服务器端强制的载体，
-# CI-5 的 deploy 将 needs 本 job —— 坏代码到不了生产。
-# 触发说明：所有 push + PR 双触发（分支 push 与 PR merge-ref 各跑一次，merge-ref 那次是合并判据）；
-# 分钟预算评估见 plan §9 R3（~300min/月 << 2000min）。
+# 本地 lint/typecheck/unit/脚本自检通过后发布 exact-head local/preflight status。
+# PR 只跑一次云端 build/bundle、D1 drift 和 Preview E2E，不重复本地检查。
+# deploy 在任何迁移/部署前验证合并 PR 的本地及云端证据。
 name: ci
 on:
-  push:
   pull_request:
 
 concurrency:
@@ -16,16 +13,22 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      statuses: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6（SHA pin，升级需人工改）
+      - name: Verify local preflight for this PR head
+        run: node ops/scripts/ci/verify-local-preflight.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFLIGHT_SHA: ${{ github.event.pull_request.head.sha }}
+          PREFLIGHT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # actions/setup-node v4（SHA pin，升级需人工改）
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
       - run: npm run build
       - run: npm run check:bundle
 
