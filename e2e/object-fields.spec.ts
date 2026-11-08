@@ -922,6 +922,28 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   expect(posts[4].body).toMatchObject({ catch_not_found: 1, default_campaign_id: "7", allow_indexing: 1 });
 });
 
+test("#203 API validation identifies the invalid numeric field and preserves form values", async ({ page }) => {
+  await mockEntities(page, {});
+  await page.route(ENTITY_RE, async (route) => {
+    if (route.request().method() === "POST") {
+      return json(route, 400, {
+        ok: false,
+        error: "validation failed",
+        issues: [{ path: "cookies_ttl", message: "Must be at least 1" }],
+      });
+    }
+    return json(route, 200, { ok: true, rows: [], limit: 200, offset: 0 });
+  });
+
+  await page.goto("/campaigns/new");
+  await page.getByLabel("Campaign name", { exact: true }).fill("Validation feedback");
+  await page.getByLabel("Cookies TTL (seconds)").fill("0");
+  await page.getByTestId("entity-form-submit").click();
+  await expect(page.getByRole("alert")).toContainText("cookies_ttl: Must be at least 1");
+  await expect(page.getByLabel("Campaign name", { exact: true })).toHaveValue("Validation feedback");
+  await expect(page.getByLabel("Cookies TTL (seconds)")).toHaveValue("0");
+});
+
 test("#203 optional numeric fields preserve null when created blank or cleared on edit", async ({ page }) => {
   const store = await mockEntities(page, {});
 
