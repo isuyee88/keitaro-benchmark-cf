@@ -26,7 +26,8 @@ exit 0
 ## 检查清单
 
 - [ ] 关联 Issue 已写 `Closes #N`
-- [ ] `npm run typecheck` / `npm test` / `npm run build` / `npm run test:e2e` 通过
+- [ ] 本地 preflight 通过，已为该 HEAD 发布 `local/preflight` status
+- [ ] PR 云端 build/bundle、D1 drift、完整 Preview E2E 通过（不重复本地检查）
 - [ ] bundle 门禁未退化（如调整，已书面说明）
 - [ ] 未提交 secret / 本机绝对路径 / 真实 token
 - [ ] 未手改 `@generated` 文件

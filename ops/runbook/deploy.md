@@ -118,11 +118,12 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 
 ### 6.1 CI 自动通道（CI-5 #78 起，双通道之一）
 
-**语义：CI 全绿 = 一次性预授权**——`push main` 由 `.github/workflows/deploy.yml` 自动跑完整链，无需再走 `ops/run.mjs deploy prod` 的交互 prod-ok。手动通道（§5）保留不变，两通道并存。预授权 ≠ 无限授权，边界如下：
+**语义：确切 PR 的本地与云端证据全绿 = 一次性预授权**——`push main` 由 `.github/workflows/deploy.yml` 自动跑完整链，无需再走 `ops/run.mjs deploy prod` 的交互 prod-ok。手动通道（§5）保留不变，两通道并存。预授权 ≠ 无限授权，边界如下：
 
 | 环节 | 约束 |
 |---|---|
 | 迁移 | 必须 expand-only。`expand-only-guard.mjs` 查远程 `d1_migrations` 名单算 pending 后 grep 禁改语句（`DROP TABLE` / `DROP COLUMN` / `RENAME` / `ALTER TABLE … DROP`），命中即 fail 中止，**未部署**转人工 |
+| 发布前证据 | exact merge commit 必须关联已合并 main PR，其 head 的 local/preflight 与最新 verify/drift/preview-e2e 均成功；缺失、失败或正在重跑时，在迁移前阻断 |
 | 迁移失败 | deploy 未执行（无新版本上线、旧版本原样在跑，**无需回滚**——切版本反而危险）；失败留痕 Issue 开出转人工（run 42209038855 实证：迁移失败路径原版无 Issue 无声红，CI-7 评审修正） |
 | 验收 | `prod-verify.mjs`（BASE = `https://p.isuyee.com`）只读 8 项；runner 海外直连，须置 `PROXY_URL: ""` 显式禁代理 |
 | 失败 | 部署后验收失败必须回滚：`wrangler rollback --yes`；部署前失败（guard/migrate/build）不回滚（新版本未上线），开 Issue 转人工。KPI-3 口径 = verify 开始 → rollback 完成（实测 **6s**，run 42199760587；runbook cicd.md §5 为准） |
@@ -131,7 +132,7 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 | action 版本 | 全部第三方 action 按 commit SHA pin（附版本行注释供升级）；升级须人工改，禁 `@vN` 浮动 tag |
 | secrets | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`（repo secrets）；`ANTHROPIC_API_KEY` 供 ci-autofix（CI-6 #79） |
 
-**直推 main 的补偿机制**：Free 档私仓无分支保护/rulesets（实测 403），直推 main 无法硬拦。补偿 = `push-main-guard` 直推告警 Issue（cicd.md §3）+ CI 自动部署链的守卫/回滚双保险 + 人工复核。**结论：直推 main 仍属违规路径，仅在明确授权场景使用，且必须走告警 Issue 闭环。**
+**直推 main 的补偿机制**：Free 档私仓无分支保护/rulesets（实测 403），Git ref 写入无法硬拦。push-main-guard 继续告警；deploy.yml 仍被触发，但缺少确切 merged PR 及本地/云端证据时，在任何迁移或部署前失败并开 Issue。直推仍属违规路径，不能绕过发布证据门禁。
 
 **回滚演练（三契约：生产系统须有实测回滚路径）**：判据 → ① `prod-verify` 任一可跑项 FAIL（健康/SPA/静态/401 之一）；② `migrate` 步 FAIL；③ 数据正确性硬信号（转化/归因异常）由人工判定后手动通道执行。演练口径：`node ops/scripts/dev/red-path-drill.mjs` 红5 项核对真实触发 run 的 `verify=failure` + `rollback=success`（run 42199760587 / 42209038855 已实测）；CI-7 #80 落档。
 
@@ -199,17 +200,18 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
 `.github/workflows/deploy.yml`：push main（经 PR merge）→ 自动走完整部署链，与本机 `node ops/run.mjs` 入口等价（runbook 语义同一）：
 
 ```
-checkout@v6 → npm ci → expand-only-guard（禁改迁移 exit 1 转人工 / 远程失败 exit 2）
+checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/drift/preview-e2e）
+→ setup-node → npm ci → expand-only-guard（禁改迁移 exit 1 转人工 / 远程失败 exit 2）
 → d1 migrate staging（远程，经 CLOUDFLARE_API_TOKEN secret）
 → build + check:bundle → wrangler deploy --var ENVIRONMENT:prod
 → prod-verify（8 项冒烟，PROXY_URL 置空走 runner 直连；BASE=workers.dev）
-→ verify/migrate 失败且 deploy 已成功 → wrangler rollback --yes（红5）
-→ rollback 执行 → 自动开 [ci-deploy] 部署失败 Issue（指纹查重）
+→ deploy 成功且 prod-verify 失败 → wrangler rollback --yes（红5）
+→ 部署前失败或回滚路径 → 自动开 [ci-deploy] 部署失败 Issue（指纹查重）
 ```
 
 - **预授权语义**：merge 到 main = 用户已授权该次部署与远程迁移（CI-5 计划裁决）；任何**不经 PR** 的 main 直推由 push-main-guard 告警（cicd.md §3）。
-- **部署互斥**：concurrency `prod-deploy` 同组取消旧跑，防并行 deploy 竞态。
-- **直推补偿**：部署链只信任经 PR merge 的 push；无 PR 关联 push 不触发 deploy.yml（push 到 main 的 deploy 触发同样要求 push 事件，但 guard 会同步告警——两层正交）。
+- **部署互斥**：concurrency `prod-deploy` 同组排队、不取消旧跑，防并行 deploy 竞态。
+- **直推补偿**：push main 仍触发 deploy.yml；verify-merge-gate 拒绝无确切 merged PR 或证据不齐的 push，失败发生在迁移/部署之前；push-main-guard 另行告警。
 - **KPI-3 计时**：deploy run 日志 issue step 打点「冒烟开始 → rollback 完成」；基线表见 cicd.md §6。
 - 本地红线不变：裸 `wrangler deploy` 仍被 hook 硬拦；`node ops/run.mjs deploy prod` 仍 ask。
 
