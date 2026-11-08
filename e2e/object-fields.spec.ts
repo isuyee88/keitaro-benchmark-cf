@@ -877,6 +877,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await page.getByLabel("Token ({campaign})").fill("tok-align");
   await page.getByLabel("Bind visitors").selectOption("slo");
   await page.getByLabel("Cost auto").check();
+  await page.getByRole("button", { name: "Tracking", exact: true }).click();
   await page.getByLabel("Send se_referrer").check();
   await page.getByLabel("Use <title> as keyword").check();
   await page.getByLabel("Send query params").check();

@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { mockSettingsApi } from "./helpers";
 
 // M6.3 对象线：列表模板（工具条/统计列/搜索/分页/Export）+ 编辑器弹层（tabs/800px）
 // + Campaign 整页分栏与 Create Flow 弹层。数据全部为脱敏 fixture。
@@ -25,6 +26,7 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
   };
 
   await page.route("**/api/admin/auth/me**", (r) => json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }));
+  await mockSettingsApi(page);
 
   // #106-S1：flows 编辑页 tasksQ 探针——未 mock 会打真 preview 401 → /login 重定向拖垮既有用例。
   await page.route("**/api/admin/flows/*/monitoring-tasks**", async (route) => {
