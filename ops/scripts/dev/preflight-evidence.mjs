@@ -1,4 +1,37 @@
-﻿export const LOCAL_CHECKS = ['lint', 'typecheck', 'unit', 'scripts'];
-export function validReceipt() { return false; }
-export function localStatusPasses() { return false; }
-export function mergeGatePasses() { return false; }
+﻿export const LOCAL_CHECKS = Object.freeze(["lint", "typecheck", "unit", "scripts"]);
+
+export function validReceipt(receipt, head, tree) {
+  return Boolean(
+    receipt?.version === 1 &&
+    receipt.head === head &&
+    receipt.tree === tree &&
+    Array.isArray(receipt.checks) &&
+    receipt.checks.length === LOCAL_CHECKS.length &&
+    LOCAL_CHECKS.every((name) => receipt.checks.some((check) => check.name === name && check.status === 0)),
+  );
+}
+
+export function localStatusPasses(payload, head) {
+  return Boolean(
+    payload?.sha === head &&
+    Array.isArray(payload.statuses) &&
+    payload.statuses.find((status) => status.context === "local/preflight")?.state === "success",
+  );
+}
+
+export function mergeGatePasses(pr, sha, localStatus) {
+  if (
+    pr?.state !== "MERGED" ||
+    pr.mergeCommit?.oid !== sha ||
+    pr.baseRefName !== "main" ||
+    !localStatusPasses(localStatus, pr.headRefOid) ||
+    !Array.isArray(pr.statusCheckRollup)
+  )
+    return false;
+  return ["verify", "drift", "preview-e2e"].every((name) => {
+    const check = pr.statusCheckRollup
+      .filter((item) => item.name === name)
+      .sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))[0];
+    return check?.status === "COMPLETED" && check.conclusion === "SUCCESS";
+  });
+}
