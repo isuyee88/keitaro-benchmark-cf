@@ -76,7 +76,7 @@ test.describe("M6.5 PA-7 六态", () => {
   test("无权限态：401 清 token 并跳登录页", async ({ page }) => {
     // 登录页会请求公开品牌配置，单独桩掉，避免打真实 preview。
     await mockBrandingApi(page);
-    await page.route("**/api/admin/auth/me**", (r) =>
+    await page.route(collection("campaigns"), (r) =>
       r.fulfill({
         status: 401,
         contentType: "application/json",
