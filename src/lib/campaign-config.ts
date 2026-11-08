@@ -24,6 +24,10 @@ export interface CampaignConfig {
   costAuto?: boolean; // true = 出站 cost 别名参数命中时优先于静态 cost
   cookiesTtl?: number | null; // 判重键 TTL 秒（1–31536000）；null = 跟踪默认 30min
   bindVisitors?: "s" | "sl" | "slo" | null; // visitor 绑定维度；null = 仅 ip_ua
+  sendSeReferrer?: boolean;
+  useTitleAsKeyword?: boolean;
+  sendQueryParams?: boolean;
+  parameters?: Array<{ name: string; value: string }>;
 }
 
 export function campaignConfigKey(campaignId: string): string {
@@ -62,10 +66,37 @@ export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Recor
         : null,
     bindVisitors:
       row.bind_visitors === "s" || row.bind_visitors === "sl" || row.bind_visitors === "slo" ? row.bind_visitors : null,
+    sendSeReferrer: row.send_se_referrer === 1 || row.send_se_referrer === true,
+    useTitleAsKeyword: row.use_title_as_keyword === 1 || row.use_title_as_keyword === true,
+    sendQueryParams: row.send_query_params === 1 || row.send_query_params === true,
+    parameters: parseCampaignParameters(row.parameters),
   };
   await kv.put(campaignConfigKey(row.id), JSON.stringify(value), {
     expirationTtl: CACHE_TTL.campaignConfigKv,
   });
+}
+
+function parseCampaignParameters(raw: unknown): Array<{ name: string; value: string }> {
+  if (typeof raw !== "string" || raw.length > 20_000) return [];
+  try {
+    const rows: unknown = JSON.parse(raw);
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .filter(
+        (row): row is { name: string; value: string } =>
+          !!row &&
+          typeof row === "object" &&
+          typeof row.name === "string" &&
+          typeof row.value === "string" &&
+          row.name.trim().length > 0 &&
+          row.name.length <= 100 &&
+          row.value.length <= 2048,
+      )
+      .slice(0, 50)
+      .map(({ name, value }) => ({ name: name.trim(), value }));
+  } catch {
+    return [];
+  }
 }
 
 /** F7 #7：归档墓碑。点击侧对「键缺失」是 fail-open（兼容存量数据），
@@ -87,6 +118,10 @@ export async function tombstoneCampaignConfig(kv: KVNamespace | undefined, campa
     costAuto: false,
     cookiesTtl: null,
     bindVisitors: null,
+    sendSeReferrer: false,
+    useTitleAsKeyword: false,
+    sendQueryParams: false,
+    parameters: [],
   };
   await kv.put(campaignConfigKey(campaignId), JSON.stringify(value));
 }

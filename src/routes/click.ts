@@ -313,6 +313,59 @@ export function resolveClickCost(
   return model === "cpm" ? staticCost / 1000 : staticCost;
 }
 
+const PARAMETER_TOKEN_RE = /\{([a-z][a-z0-9_]*)\}/gi;
+const RESERVED_OUTBOUND_PARAMS = new Set(["subid", "click_id", "token"]);
+
+function campaignOutboundParams(
+  campaign: CampaignConfig | null,
+  requestUrl: URL,
+  runtime: RuntimeSettings,
+  clickToken: string,
+  referrer: string,
+  sourceId: string,
+  subId: string,
+  keyword: string,
+  cost: number,
+): Record<string, string> {
+  if (!campaign) return {};
+  const values: Record<string, string> = {
+    subid: clickToken,
+    click_id: clickToken,
+    referrer,
+    source: sourceId,
+    sub_id_1: subId,
+    keyword,
+    title: keyword,
+    cost: String(cost),
+  };
+  for (let i = 2; i <= 30; i++) values[`sub_id_${i}`] = resolveAliasParam(requestUrl, runtime, `sub_id_${i}`);
+
+  const params: Record<string, string> = {};
+  for (const row of campaign.parameters ?? []) {
+    const name = row.name.trim();
+    if (!name || name.length > 100 || RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase())) continue;
+    PARAMETER_TOKEN_RE.lastIndex = 0;
+    const value = row.value.replace(PARAMETER_TOKEN_RE, (token, key: string) => values[key.toLowerCase()] ?? token);
+    params[name] = value.slice(0, 2048);
+  }
+  if (campaign.sendSeReferrer && referrer) params.se_referrer = referrer;
+  if (campaign.useTitleAsKeyword && keyword) params.keyword = keyword;
+  if (campaign.sendQueryParams) {
+    for (const [name, value] of requestUrl.searchParams) {
+      if (Object.keys(params).length >= 50) break;
+      if (
+        name.length > 100 ||
+        RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase()) ||
+        name.toLowerCase() === "q_params" ||
+        name in params
+      )
+        continue;
+      params[name] = value.slice(0, 2048);
+    }
+  }
+  return params;
+}
+
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
@@ -519,7 +572,18 @@ click.get("/:token", async (c) => {
       }
       c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
       c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
-      return c.redirect(buildOfferRedirectUrl(selectedFlow.directUrl, directToken), 302);
+      const outboundParams = campaignOutboundParams(
+        campaignCfg,
+        requestUrl,
+        runtime,
+        directToken,
+        c.req.header("referer") || "",
+        sourceId,
+        subId,
+        keyword,
+        clickCost,
+      );
+      return c.redirect(buildOfferRedirectUrl(selectedFlow.directUrl, directToken, "subid", outboundParams), 302);
     }
   }
 
@@ -648,5 +712,16 @@ click.get("/:token", async (c) => {
   //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
   const workerMs = performance.now() - t0;
   c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
-  return c.redirect(buildOfferRedirectUrl(offer.url, clickToken), 302);
+  const outboundParams = campaignOutboundParams(
+    campaignCfg,
+    requestUrl,
+    runtime,
+    clickToken,
+    c.req.header("referer") || "",
+    sourceId,
+    subId,
+    keyword,
+    clickCost,
+  );
+  return c.redirect(buildOfferRedirectUrl(offer.url, clickToken, "subid", outboundParams), 302);
 });

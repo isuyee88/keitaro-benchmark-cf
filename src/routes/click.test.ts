@@ -908,6 +908,17 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
     expect(dp.blobs[3]).toBe(""); // landingId
   });
 
+  it("Campaign send_query_params 同样作用于 Flow Direct URL", async () => {
+    const flows = JSON.stringify([flowJson({ flowId: "f-direct", directUrl: "https://d.example/x" })]);
+    const campaign = JSON.stringify({ campaignId: "camp-1", state: "active", sendQueryParams: true });
+    const { env } = makeEnv({}, offerJson("offer-token"), campaign, flows);
+    const res = await app.request(`/c/${await tokenFor()}?external_id=ext-7`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.get("location")!);
+    expect(location.searchParams.get("external_id")).toBe("ext-7");
+    expect(location.searchParams.get("subid")).toBeTruthy();
+  });
+
   it("directUrl 非 https → 静默回退 offer 链（不让点击落空）", async () => {
     const flows = JSON.stringify([
       flowJson({ flowId: "f-insec", offerId: "offer-flow", directUrl: "http://d.example/x" }),
@@ -1363,6 +1374,42 @@ describe("#135 Campaign cost 群：per-click cost 写入 AE d2", () => {
     const res = await app.request(`/c/${await tokenFor()}?cpc=0.42`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
     expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(0.42);
+  });
+
+  it("Campaign tracking 与 parameters 快照驱动出站参数映射", async () => {
+    const { env } = makeEnv(
+      {},
+      OFFER_JSON,
+      campaignCfg({
+        sendSeReferrer: true,
+        useTitleAsKeyword: true,
+        sendQueryParams: true,
+        parameters: [
+          { name: "aff_sub", value: "{sub_id_1}" },
+          { name: "campaign_ref", value: "{referrer}" },
+          { name: "title_kw", value: "{title}" },
+        ],
+      }),
+      null,
+      {
+        [SETTINGS_KEY]: runtimeJson({ main: { aliases: { keyword: "keyword, utm_term", sub_id_1: "partner_sub" } } }),
+      },
+    );
+    const res = await app.request(
+      `/c/${await tokenFor()}?utm_term=summer&partner_sub=partner-1&extra=kept`,
+      { headers: { referer: "https://source.example/page?x=1", "user-agent": "M" } },
+      env,
+    );
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.get("location")!);
+    expect(location.searchParams.get("subid")).not.toBe("attacker");
+    expect(location.searchParams.get("keyword")).toBe("summer");
+    expect(location.searchParams.get("se_referrer")).toBe("https://source.example/page?x=1");
+    expect(location.searchParams.get("aff_sub")).toBe("partner-1");
+    expect(location.searchParams.get("campaign_ref")).toBe("https://source.example/page?x=1");
+    expect(location.searchParams.get("title_kw")).toBe("summer");
+    expect(location.searchParams.get("extra")).toBe("kept");
+    expect(location.searchParams.get("q_params")).toBeNull();
   });
 
   it("cost_auto=1 但参数未命中 → 回退静态 cost", async () => {

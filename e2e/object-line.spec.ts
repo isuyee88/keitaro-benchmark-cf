@@ -246,7 +246,7 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
 });
 
 test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({ page }) => {
-  await mockObjects(page, {
+  const store = await mockObjects(page, {
     campaigns: [campaign(1)],
     offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
     landings: [{ id: "l1", name: "Landing A", campaign_id: "c1" }],
@@ -278,6 +278,9 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create Flow" });
   await expect(dialog).toBeVisible();
+  for (const tab of ["Main", "Schema", "Filters", "Monitoring", "Notes"]) {
+    await expect(dialog.getByRole("button", { name: tab, exact: true })).toBeVisible();
+  }
   await dialog.getByLabel("Flow name").fill("Flow 1");
   // #73：Offer/Landing 改下拉选择器（选项 = 本 campaign 归属的 offers/landings）。
   const offerSelect = dialog.getByTestId("new-flow-offer-select");
@@ -287,11 +290,35 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await dialog.getByTestId("new-flow-landing-select").selectOption("l1");
   // #73：Forced 三态 radio。
   await dialog.getByTestId("new-flow-type-forced").click();
+
+  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
+  await dialog.getByLabel("Schema").selectOption("preload");
+  await dialog.getByLabel("Add rotation row").click();
+  await dialog.getByLabel("Row 1 landing").selectOption("l1");
+  await dialog.getByLabel("Row 1 offer").selectOption("o1");
+
+  await dialog.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await dialog.getByLabel("Monitoring").check();
+
+  await dialog.getByRole("button", { name: "Filters", exact: true }).click();
+  await dialog.getByTestId("flow-filters-add").click();
+  await dialog.getByLabel("Filter type 1").selectOption("country");
+  await dialog.getByLabel("Filter values 1").fill("US, CA");
+
+  await dialog.getByRole("button", { name: "Notes", exact: true }).click();
+  await dialog.getByLabel("Notes").fill("flow note");
   await dialog.getByRole("button", { name: "Apply" }).click();
 
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("campaign-flows")).toContainText("Flow 1");
   await expect(page.getByTestId("campaign-flows")).toContainText("Forced");
+  expect(store.flows[0]).toMatchObject({
+    schema_type: "preload",
+    filters: expect.stringContaining('"country":["US","CA"]'),
+    notes: "flow note",
+    monitoring: 1,
+    rows: [{ landing_id: "l1", offer_id: "o1", weight: 100, position: 0 }],
+  });
 
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
   await expect(page.getByTestId("tracking-link-button")).toBeVisible();

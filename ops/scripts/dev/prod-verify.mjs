@@ -5,6 +5,7 @@
 // 设计为只读：不发 postback、不写 D1；/c 一次点击会落 AE（正常流量语义）。
 import { readFileSync } from "node:fs";
 import { ProxyAgent } from "undici";
+import { healthyRelease } from "../ci/release-record.mjs";
 
 const BASE = process.argv[2] || process.env.CLICK_BASE || "https://p.isuyee.com";
 // PROXY_URL 语义修正（CI-5 绿路径三轮 fetch failed 实证）：空串 = 显式禁用代理（GHA runner
@@ -12,6 +13,10 @@ const BASE = process.argv[2] || process.env.CLICK_BASE || "https://p.isuyee.com"
 const PROXY = process.env.PROXY_URL === undefined ? "http://127.0.0.1:7897" : process.env.PROXY_URL;
 const dispatcher = PROXY ? new ProxyAgent(PROXY) : undefined;
 const TXT = dispatcher ? { dispatcher } : {};
+const EXPECTED_RELEASE =
+  process.env.EXPECTED_VERSION_ID || process.env.EXPECTED_VERSION_TAG
+    ? { versionId: process.env.EXPECTED_VERSION_ID, versionTag: process.env.EXPECTED_VERSION_TAG }
+    : undefined;
 
 const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
 
@@ -73,7 +78,7 @@ async function main() {
     hb = await h.json().catch(() => null);
     // schema 版本会随迁移递增（0000→0014 对应 1.0.0→1.12.0），不要断言精确值，只要求非空字符串。
     const dbVer = typeof hb?.db === "string" && hb.db.length > 0;
-    healthOk = h.status === 200 && hb?.status === "ok" && hb?.environment === "prod" && dbVer;
+    healthOk = h.status === 200 && dbVer && healthyRelease(hb, EXPECTED_RELEASE);
     if (healthOk || i === HEALTH_TRIES - 1) break;
     console.log(
       `[prod-verify] ⏳ health env=${hb?.environment}（边缘可能未收敛），${HEALTH_GAP_MS / 1000}s 后重试 ${i + 1}/${HEALTH_TRIES - 1}`,

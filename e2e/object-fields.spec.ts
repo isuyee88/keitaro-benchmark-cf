@@ -877,6 +877,9 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await page.getByLabel("Token ({campaign})").fill("tok-align");
   await page.getByLabel("Bind visitors").selectOption("slo");
   await page.getByLabel("Cost auto").check();
+  await page.getByLabel("Send se_referrer").check();
+  await page.getByLabel("Use <title> as keyword").check();
+  await page.getByLabel("Send query params").check();
   await page.getByTestId("entity-form-submit").click();
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1].body).toMatchObject({
@@ -884,6 +887,9 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
     token: "tok-align",
     bind_visitors: "slo",
     cost_auto: 1,
+    send_se_referrer: 1,
+    use_title_as_keyword: 1,
+    send_query_params: 1,
   });
 
   // landings：state 三态（#144）。
