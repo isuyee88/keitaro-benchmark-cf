@@ -316,7 +316,12 @@ export const ISSUE_CHECKS = {
       {
         name: "Campaign click filtering rule evaluation",
         kind: "unit",
-        cmd: ["npx", "vitest", "run", "src/lib/list-rules.test.ts", "web/src/lib/lists.test.ts"],
+        cmd: ["npx", "vitest", "run", "src/lib/list-rules.test.ts"],
+      },
+      {
+        name: "Campaign click filtering editor validation",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/lists.test.ts"],
       },
       {
         name: "Navigation, scope explanation and stateful component save/read-back",
