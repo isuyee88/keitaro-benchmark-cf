@@ -873,7 +873,6 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   // campaigns：tracking cookies / token / visitor 绑定 / 自动成本（整页编辑器）。
   await page.goto("/campaigns/new");
   await page.getByLabel("Campaign name", { exact: true }).fill("Campaign Align");
-  await page.getByLabel("Cookies TTL (seconds)").fill("7776000");
   await page.getByLabel("Token ({campaign})").fill("tok-align");
   await page.getByLabel("Bind visitors").selectOption("slo");
   await page.getByLabel("Cost auto").check();
@@ -884,7 +883,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await page.getByTestId("entity-form-submit").click();
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1].body).toMatchObject({
-    cookies_ttl: 7776000,
+    cookies_ttl: null,
     token: "tok-align",
     bind_visitors: "slo",
     cost_auto: 1,
@@ -893,6 +892,13 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
     send_query_params: 1,
   });
 
+  await page.goto("/campaigns/new");
+  await page.getByLabel("Campaign name", { exact: true }).fill("Campaign TTL");
+  await page.getByLabel("Cookies TTL (seconds)").fill("7776000");
+  await page.getByTestId("entity-form-submit").click();
+  await expect.poll(() => posts.length).toBe(3);
+  expect(posts[2].body).toMatchObject({ cookies_ttl: 7776000 });
+
   // landings：state 三态（#144）。
   await page.goto("/landings/new");
   const landingDialog = page.getByTestId("entity-modal");
@@ -900,8 +906,8 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await landingDialog.getByLabel("Name", { exact: true }).fill("Landing Align");
   await landingDialog.getByLabel("Status").selectOption("paused");
   await landingDialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => posts.length).toBe(3);
-  expect(posts[2].body).toMatchObject({ state: "paused" });
+  await expect.poll(() => posts.length).toBe(4);
+  expect(posts[3].body).toMatchObject({ state: "paused" });
 
   // domains：404 兜底成对字段 + 索引卫生（#147 面一）。
   await page.goto("/domains/new");
@@ -912,6 +918,45 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await domainDialog.getByLabel("Default campaign ID").fill("7");
   await domainDialog.getByLabel("Allow indexing").check();
   await domainDialog.getByRole("button", { name: "Add", exact: true }).click();
-  await expect.poll(() => posts.length).toBe(4);
-  expect(posts[3].body).toMatchObject({ catch_not_found: 1, default_campaign_id: "7", allow_indexing: 1 });
+  await expect.poll(() => posts.length).toBe(5);
+  expect(posts[4].body).toMatchObject({ catch_not_found: 1, default_campaign_id: "7", allow_indexing: 1 });
+});
+
+test("#203 optional numeric fields preserve null when created blank or cleared on edit", async ({ page }) => {
+  const store = await mockEntities(page, {});
+
+  await page.goto("/campaigns/new");
+  await page.getByLabel("Campaign name", { exact: true }).fill("Optional TTL");
+  await page.getByTestId("entity-form-submit").click();
+  await expect.poll(() => store.campaigns.length).toBe(1);
+  const campaign = store.campaigns[0];
+  expect(campaign.cookies_ttl).toBeNull();
+
+  await page.goto(`/campaigns/${campaign.id}`);
+  await expect(page.getByLabel("Cookies TTL (seconds)")).toHaveValue("");
+  await page.getByLabel("Cookies TTL (seconds)").fill("86400");
+  await page.getByTestId("entity-form-submit").click();
+  await expect.poll(() => store.campaigns[0].cookies_ttl).toBe(86400);
+  await page.getByLabel("Cookies TTL (seconds)").fill("");
+  await page.getByTestId("entity-form-submit").click();
+  await expect.poll(() => store.campaigns[0].cookies_ttl).toBeNull();
+
+  await page.goto("/offers/new");
+  await page.getByLabel("Offer name", { exact: true }).fill("Optional cap");
+  await page.getByLabel("URL", { exact: true }).fill("https://optional.example");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => store.offers.length).toBe(1);
+  const offer = store.offers[0];
+  expect(offer.daily_cap).toBeNull();
+
+  await page.goto(`/offers/${offer.id}`);
+  await expect(page.getByLabel("Daily cap")).toHaveValue("");
+  await page.getByLabel("Daily cap").fill("0");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => store.offers[0].daily_cap).toBe(0);
+  await page.goto(`/offers/${offer.id}`);
+  await expect(page.getByLabel("Daily cap")).toHaveValue("0");
+  await page.getByLabel("Daily cap").fill("");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => store.offers[0].daily_cap).toBeNull();
 });
