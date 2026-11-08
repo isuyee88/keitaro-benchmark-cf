@@ -22,6 +22,8 @@ function makeDb(
   firstRow: { conversion_type: string | null } | null = null,
 ) {
   const calls: string[][] = [];
+  let currentStatus: string | null = firstRow?.conversion_type ?? null;
+  let outboundVersion: number | null = firstRow ? 0 : null;
   const db = {
     prepare: (sql: string) => {
       let bound: unknown[] = [];
@@ -32,14 +34,30 @@ function makeDb(
             run: async () => {
               calls.push([sql, ...bound.map((x) => String(x))]);
               const r = runResults.shift() ?? { meta: { changes: 0 } };
+              if (sql.includes("INSERT INTO conversions") && r.meta.changes === 1) {
+                outboundVersion = outboundVersion === null ? 0 : outboundVersion + 1;
+                currentStatus = String(bound[14] ?? "");
+              }
               return r;
             },
             // #49：流转校验用 SELECT ... first()；SELECT 不计入 calls（不影响既有 INSERT 断言）。
-            first: async () => firstRow,
+            first: async () => (sql.includes("SELECT conversion_type") ? firstRow : null),
           };
         },
       };
       return runner;
+    },
+    batch: async (statements: Array<{ run: () => Promise<{ meta: { changes: number } }> }>) => {
+      const results: Array<{ meta: { changes: number }; results?: Array<Record<string, unknown>> }> = [];
+      for (const statement of statements.slice(0, -1)) {
+        results.push(await statement.run());
+      }
+      results.push({
+        meta: { changes: 0 },
+        results:
+          outboundVersion === null ? [] : [{ outbound_version: outboundVersion, conversion_type: currentStatus }],
+      });
+      return results;
     },
     // 测试自省
     __calls: calls,
@@ -177,7 +195,7 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const [sql, convId, boundClickId, , , , , , status, , rev, payout, cost, currency, isUnique, conversionType] =
       calls[0];
     expect(sql).toContain("INSERT INTO conversions");
-    expect(sql).toContain("ON CONFLICT(conversion_id) DO NOTHING");
+    expect(sql).toContain("ON CONFLICT(conversion_id) DO UPDATE SET");
     expect(convId).toBe("conv-1");
     expect(boundClickId).toBe(payload.clickId);
     expect(status).toBe("approved"); // "sale" → approved（含非 reject 关键字）
@@ -197,6 +215,191 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(attrOffer).toBe(payload.offerId);
   });
 
+  it("rejects non-string status values without writing a conversion", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const env = envOver();
+    const res = await postBody({ clickId: clickToken, conversionId: "conv-invalid-status", status: 7 }, env);
+
+    expect(res.status).toBe(400);
+    expect((env as any).DB.__calls).toHaveLength(0);
+  });
+
+  it("GET query aliases authenticate and persist the configured conversion date", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const env = envOver();
+    const query = new URLSearchParams({
+      key: POSTBACK_KEY,
+      subid: clickToken,
+      transaction_id: "conv-get-aliases",
+      type: "approved",
+      revenue: "12.50",
+      date: "2026-11-06T10:11:12.000Z",
+    });
+
+    const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { meta: { inserted: boolean } };
+    expect(body.meta.inserted).toBe(true);
+    const calls = (env as any).DB.__calls as string[][];
+    expect(calls[0][0]).toContain("created_at");
+    expect(calls[0][16]).toBe("2026-11-06T10:11:12.000Z");
+    expect(calls[0][10]).toBe("12.5");
+    expect(calls[0][8]).toBe("approved");
+  });
+
+  it("maps trained statuses and keeps the partner's original status", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
+    const query = new URLSearchParams({
+      key: POSTBACK_KEY,
+      subid: clickToken,
+      tid: "conv-trained-status",
+      status: "Paid-External",
+      sale_status: "pending,paid-external",
+    });
+
+    const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
+
+    expect(res.status).toBe(200);
+    const calls = (env as any).DB.__calls as string[][];
+    expect(calls[0][8]).toBe("approved");
+    expect(calls[0][9]).toBe("Paid-External");
+  });
+
+  it("rejects a status trained into multiple conversion types", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const env = envOver();
+    const query = new URLSearchParams({
+      key: POSTBACK_KEY,
+      subid: clickToken,
+      tid: "conv-ambiguous-status",
+      status: "pending",
+      sale_status: "pending",
+      lead_status: "pending",
+    });
+
+    const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
+
+    expect(res.status).toBe(400);
+    expect((env as any).DB.__calls).toHaveLength(0);
+  });
+
+  it("reads training parameters from urlencoded POST data", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
+    const form = new URLSearchParams({
+      click_id: clickToken,
+      tid: "conv-trained-form",
+      status: "network-approved",
+      sale_status: "network-approved",
+    });
+
+    const res = await app.request(
+      "/api/postback",
+      {
+        method: "POST",
+        headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/x-www-form-urlencoded" },
+        body: form.toString(),
+      },
+      env,
+    );
+
+    expect(res.status).toBe(200);
+    const calls = (env as any).DB.__calls as string[][];
+    expect(calls[0][8]).toBe("approved");
+    expect(calls[0][9]).toBe("network-approved");
+  });
+
+  it("uses configured postback aliases and rejects malformed event dates", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const runtime = await import("../lib/runtime-settings");
+    const base = runtime.defaultRuntimeSettings();
+    const env = envOver({
+      DOMAIN_CONFIG_CACHE: {
+        get: vi.fn().mockResolvedValue(
+          JSON.stringify({
+            ...base,
+            postbackAliases: {
+              ...base.postbackAliases,
+              subid: ["aff_click"],
+              tid: ["txn"],
+              status: ["event"],
+              payout: ["commission"],
+              date: ["event_time"],
+            },
+          }),
+        ),
+      },
+    });
+
+    const query = new URLSearchParams({
+      key: POSTBACK_KEY,
+      aff_click: clickToken,
+      txn: "conv-custom-aliases",
+      event: "approved",
+      commission: "5.25",
+      event_time: "2026-02-30T10:11:12Z",
+    });
+    const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
+
+    expect(res.status).toBe(400);
+    expect((env as any).DB.__calls).toHaveLength(0);
+  });
+
+  it("stores the configured payout alias as payout without inventing revenue", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const runtime = await import("../lib/runtime-settings");
+    const base = runtime.defaultRuntimeSettings();
+    const env = envOver({
+      DOMAIN_CONFIG_CACHE: {
+        get: vi.fn().mockResolvedValue(
+          JSON.stringify({
+            ...base,
+            postbackAliases: {
+              ...base.postbackAliases,
+              subid: ["aff_click"],
+              tid: ["txn"],
+              payout: ["commission"],
+            },
+          }),
+        ),
+      },
+    });
+    const query = new URLSearchParams({
+      key: POSTBACK_KEY,
+      aff_click: clickToken,
+      txn: "conv-payout-alias",
+      commission: "5.25",
+    });
+
+    const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
+
+    expect(res.status).toBe(200);
+    const calls = (env as any).DB.__calls as string[][];
+    expect(calls[0][10]).toBe("0");
+    expect(calls[0][11]).toBe("5.25");
+  });
+
+  it("GET query without a valid key is rejected before conversion writes", async () => {
+    const payload = makePayload();
+    const clickToken = await ct3.sign(payload, SECRET);
+    const env = envOver();
+    const query = new URLSearchParams({ subid: clickToken, transaction_id: "conv-no-key" });
+
+    const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
+
+    expect(res.status).toBe(401);
+    expect((env as any).DB.__calls).toHaveLength(0);
+  });
+
   it("归因写失败 → 转化仍成功（200/inserted:true），meta.attribution=failed", async () => {
     const payload = makePayload();
     const clickToken = await ct3.sign(payload, SECRET);
@@ -213,9 +416,16 @@ describe("POST /api/postback 回传（M4 真写）", () => {
                 if (sql.includes("conversion_attribution")) throw new Error("attribution down");
                 return { meta: { changes: 1 } };
               },
+              first: async () => null,
             };
           },
         };
+      },
+      batch: async (statements: Array<{ run: () => Promise<{ meta: { changes: number } }> }>) => {
+        const results: Array<{ meta: { changes: number }; results?: Array<Record<string, unknown>> }> = [];
+        for (const statement of statements.slice(0, -1)) results.push(await statement.run());
+        results.push({ meta: { changes: 0 }, results: [{ outbound_version: 0 }] });
+        return results;
       },
     };
     const res = await postBody({ clickId: clickToken, conversionId: "conv-attr-fail" }, envOver({ DB: db }));
@@ -281,9 +491,9 @@ describe("POST /api/postback 回传（M4 真写）", () => {
 });
 
 describe("#49 状态机流转校验（postback 写库前）", () => {
-  /** 带既有行 SELECT 结果的 env：firstRow = 既有行 conversion_type。 */
-  function envWithExisting(firstRow: { conversion_type: string | null } | null) {
-    return envOver({ DB: makeDb([{ meta: { changes: 1 } }, { meta: { changes: 1 } }], firstRow) });
+  /** Seed the batch mock with an existing conversion state and the resulting upsert change count. */
+  function envWithExisting(firstRow: { conversion_type: string | null } | null, changes = 1) {
+    return envOver({ DB: makeDb([{ meta: { changes } }, { meta: { changes: 1 } }], firstRow) });
   }
 
   it("既有行 sale → 回传 rejected：流转合法（sale→rejected ∈ nextStatuses）→ 200", async () => {
@@ -297,15 +507,16 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
 
   it("既有行 trash（nextStatuses=[]）→ 回传 sale：非法流转 → 400 + 明确 error，不落库", async () => {
     const clickToken = await ct3.sign(makePayload(), SECRET);
-    const env = envWithExisting({ conversion_type: "trash" });
+    const env = envWithExisting({ conversion_type: "trash" }, 0);
     const res = await postBody({ clickId: clickToken, conversionId: "conv-t2", status: "sale" }, env);
     expect(res.status).toBe(400);
     const body = (await res.json()) as { ok: boolean; status: number; error: string };
     expect(body.ok).toBe(false);
     expect(body.status).toBe(400);
     expect(body.error).toContain("illegal conversion status transition: trash -> sale");
-    // 短路：既有行 SELECT 之后不进入 INSERT/归因写
-    expect(((env as any).DB as any).__calls.length).toBe(0);
+    // The D1 batch runs the conditional upsert but does not change the persisted row.
+    expect(((env as any).DB as any).__calls.length).toBe(1);
+    expect(((env as any).DB as any).__calls[0][0]).toContain("conversion_type NOT IN");
   });
 
   it("同类型重复回传（sale → sale）不拦截 → 200（幂等由唯一键承载）", async () => {

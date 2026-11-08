@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 
 import { importConversions, validateImportRow } from "./import-conversions";
+import { writeConversion } from "./conversions";
 import { createTestD1 } from "./testing/sqlite-d1";
 
 describe("validateImportRow", () => {
@@ -114,5 +115,56 @@ describe("importConversions", () => {
     const r = await importConversions(flaky, rows.slice(0, 2), false);
     expect(r).toMatchObject({ inserted: 1, skipped: 0, failed: 1 });
     expect(r.errors).toEqual([expect.objectContaining({ row: 1, conversionId: "imp-a", message: "d1 hiccup" })]);
+  });
+
+  it("only enqueues outbound callbacks for newly imported conversions", async () => {
+    const db = await createTestD1();
+    const postbackUrl = "https://partner.example/postback?click={click_id}&tid={conversion_id}";
+    await db
+      .prepare("INSERT INTO campaigns (id, name, s2s_postbacks) VALUES (?, ?, ?)")
+      .bind(
+        901,
+        "Postback campaign",
+        JSON.stringify([{ name: "sale", value: postbackUrl, method: "GET", statuses: ["sale"] }]),
+      )
+      .run();
+    const row = {
+      conversionId: "imp-postback",
+      clickId: "click-postback",
+      campaignId: "901",
+      status: "sale",
+    };
+
+    const dryRun = await importConversions(db, [row], true);
+    expect(dryRun.dryRun).toBe(true);
+    expect(await db.prepare("SELECT id FROM postback_outbox").all()).toMatchObject({ results: [] });
+
+    const imported = await importConversions(db, [row], false);
+    expect(imported).toMatchObject({ inserted: 1, skipped: 0, failed: 0 });
+    const replay = await importConversions(db, [row], false);
+    const deliveries = await db
+      .prepare("SELECT conversion_id, target_index, method, url, state FROM postback_outbox")
+      .all();
+
+    expect(replay).toMatchObject({ inserted: 0, skipped: 1, failed: 0 });
+    expect(deliveries.results).toEqual([
+      expect.objectContaining({
+        conversion_id: "imp-postback",
+        target_index: 0,
+        method: "GET",
+        url: "https://partner.example/postback?click=click-postback&tid=imp-postback",
+        state: "pending",
+      }),
+    ]);
+
+    const previouslyImported = { ...row, conversionId: "imp-existing", clickId: "click-existing" };
+    await writeConversion(db, previouslyImported);
+    const duplicateExisting = await importConversions(db, [previouslyImported], false);
+    const priorDeliveries = await db
+      .prepare("SELECT id FROM postback_outbox WHERE conversion_id = ?")
+      .bind(previouslyImported.conversionId)
+      .all();
+    expect(duplicateExisting).toMatchObject({ inserted: 0, skipped: 1, failed: 0 });
+    expect(priorDeliveries.results).toEqual([]);
   });
 });

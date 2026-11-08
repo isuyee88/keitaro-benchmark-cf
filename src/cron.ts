@@ -4,12 +4,43 @@
 import type { Env } from "./types";
 import { recentCompleteHours, runRollup } from "./lib/rollup";
 import { runDomainChecks } from "./lib/domain-check";
+import { drainPostbackOutbox } from "./lib/postback-outbox";
+import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
 
 export async function scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
   const nowMs = controller.scheduledTime || Date.now();
+  try {
+    const outbox = await drainPostbackOutbox(env.DB);
+    if (outbox.attempted > 0) {
+      const logs = postbackResultsToLogs(outbox.results);
+      if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
+      console.log(
+        JSON.stringify({
+          event: "postback-outbox",
+          cron: controller.cron,
+          at: new Date(nowMs).toISOString(),
+          attempted: outbox.attempted,
+          delivered: outbox.delivered,
+          failed: outbox.failed,
+          deferred: outbox.deferred,
+        }),
+      );
+    }
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        event: "postback-outbox",
+        cron: controller.cron,
+        at: new Date(nowMs).toISOString(),
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+
+  if (new Date(nowMs).getUTCMinutes() !== 7) return;
   const hours = recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS);
   const results = await runRollup(env, hours);
   const failed = results.filter((r) => !r.ok);

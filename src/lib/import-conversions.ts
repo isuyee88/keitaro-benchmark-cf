@@ -5,7 +5,8 @@
 import type { D1Database } from "@cloudflare/workers-types";
 
 import { normalizeCurrency, normalizeUnique, parseMoney } from "./conversion-input";
-import { writeConversion, type ConversionRecord } from "./conversions";
+import { writeConversion, type ConversionOutboxRequest, type ConversionRecord } from "./conversions";
+import { buildPostbackRequests, type CampaignEntity, type NetworkEntity, type SourceEntity } from "./postback-outbound";
 
 export interface ImportError {
   /** 文件内数据行号（1 起，不含表头）。 */
@@ -109,6 +110,26 @@ export function validateImportRow(raw: unknown, row: number): { rec: ConversionR
 /** D1 绑定参数上限保守取 50（官方单查询上限 100，留余量）。 */
 const ID_CHUNK = 50;
 
+async function postbackRequestsFor(db: D1Database, rec: ConversionRecord): Promise<ConversionOutboxRequest[]> {
+  const [campaign, source, network] = await Promise.all([
+    rec.campaignId
+      ? db.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?").bind(rec.campaignId).first<CampaignEntity>()
+      : Promise.resolve(null),
+    rec.sourceId
+      ? db.prepare("SELECT id, s2s_postback FROM sources WHERE id = ?").bind(rec.sourceId).first<SourceEntity>()
+      : Promise.resolve(null),
+    rec.offerId
+      ? db
+          .prepare(
+            "SELECT n.id, n.postback_url, n.offer_parameters FROM networks n JOIN offers o ON o.network_id = n.id WHERE o.id = ?",
+          )
+          .bind(rec.offerId)
+          .first<NetworkEntity>()
+      : Promise.resolve(null),
+  ]);
+  return buildPostbackRequests(rec, campaign, source, network);
+}
+
 async function existingIds(db: D1Database, ids: string[]): Promise<Set<string>> {
   const found = new Set<string>();
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
@@ -176,7 +197,8 @@ export async function importConversions(db: D1Database, rows: unknown[], dryRun:
   let writeFailed = 0;
   for (const { rec, row } of valid) {
     try {
-      const res = await writeConversion(db, rec);
+      const requests = await postbackRequestsFor(db, rec);
+      const res = await writeConversion(db, rec, requests);
       if (res.inserted) inserted++;
       else skipped++;
     } catch (e: any) {

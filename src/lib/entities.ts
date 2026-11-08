@@ -4,6 +4,7 @@
 import { z } from "zod";
 
 import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
+import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -14,15 +15,17 @@ const status = z.enum(["active", "paused", "archived"]).default("active");
 const bool01 = z.union([z.literal(0), z.literal(1)]).default(0);
 const bool01On = z.union([z.literal(0), z.literal(1)]).default(1);
 
-/** 可空 http(s) URL；空串与 null 等价（未配置）。 */
-const httpUrl = (max = 2048) =>
+const postbackUrl = () =>
   z
     .string()
     .trim()
-    .max(max)
+    .max(2048)
     .nullable()
     .default(null)
-    .refine((v) => v == null || v === "" || /^https?:\/\//i.test(v), "must be an http(s):// URL");
+    .refine(
+      (v) => v == null || v === "" || isAllowedOutboundPostbackUrlTemplate(v),
+      "must be a public http(s) callback URL without credentials or a custom port",
+    );
 
 /** 结构化多行配置：[{name,value}] 的 JSON 文本；urlValues=true 时 value 必须是 http(s) URL。 */
 const jsonRows = (opts: { urlValues?: boolean } = {}) =>
@@ -49,7 +52,7 @@ const jsonRows = (opts: { urlValues?: boolean } = {}) =>
                 r.name.length <= 100 &&
                 typeof r.value === "string" &&
                 r.value.length <= 2048 &&
-                (!opts.urlValues || r.value === "" || /^https?:\/\//i.test(r.value)),
+                (!opts.urlValues || r.value === "" || isAllowedOutboundPostbackUrlTemplate(r.value)),
             )
           );
         } catch {
@@ -78,7 +81,7 @@ const s2sRows = z
       const o = JSON.parse(v);
       return (
         Array.isArray(o) &&
-        o.length <= 50 &&
+        o.length <= MAX_POSTBACK_TARGETS &&
         o.every((r) => {
           if (!r || typeof r !== "object") return false;
           if (!(
@@ -87,7 +90,7 @@ const s2sRows = z
             r.name.length <= 100 &&
             typeof r.value === "string" &&
             r.value.length <= 2048 &&
-            (r.value === "" || /^https?:\/\//i.test(r.value))
+            (r.value === "" || isAllowedOutboundPostbackUrlTemplate(r.value))
           ))
             return false;
           if (r.method !== undefined && r.method !== "GET" && r.method !== "POST") return false;
@@ -412,7 +415,7 @@ export const sourceSchema = z.object({
   // F7 #18：Template / Traffic loss / S2S postback。
   template: z.string().trim().max(128).nullable().default(null),
   traffic_loss: z.number().min(0).max(100).default(0),
-  s2s_postback: httpUrl(),
+  s2s_postback: postbackUrl(),
 });
 
 export const networkSchema = z.object({
@@ -424,7 +427,7 @@ export const networkSchema = z.object({
   // F7 #19：Template / Offer parameters / Postback URL；统计列无 AE 数据源，UI 显式标注未采集。
   template: z.string().trim().max(128).nullable().default(null),
   offer_parameters: jsonRows(),
-  postback_url: httpUrl(),
+  postback_url: postbackUrl(),
 });
 
 /** #22：Groups 对象本身（仅名称 + 备注；归属关系由各对象的 group_name 引用）。 */

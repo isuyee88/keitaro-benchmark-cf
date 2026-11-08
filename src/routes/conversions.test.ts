@@ -1,5 +1,5 @@
 // conversions.test.ts —— M4.1 转化明细：真实 SQLite 写→读、复合游标、过滤、鉴权。
-import { describe, it, expect, beforeAll } from "vitest";
+import { afterEach, describe, it, expect, beforeAll, vi } from "vitest";
 
 import { app } from "../app";
 import { conversionLogQuery, mapConversionRows } from "../lib/conversion-log";
@@ -9,6 +9,10 @@ import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
 let AUTH: { headers: { authorization: string } };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeAll(async () => {
   const { token } = await signJwt("admin", SECRET);
@@ -298,6 +302,53 @@ describe("POST /api/admin/conversions/import", () => {
     const body = (await (await post({ rows: [rows[0]], dryRun: true }, db)).json()) as any;
     expect(body).toMatchObject({ dryRun: true, valid: 1, inserted: 0, skipped: 0, failed: 0 });
     expect(await db.prepare("SELECT COUNT(*) AS n FROM conversions").first()).toEqual({ n: 0 });
+  });
+
+  it("queues and immediately sends outbound callbacks for imported conversions", async () => {
+    const db = await createTestD1();
+    await db
+      .prepare("INSERT INTO campaigns (id, name, s2s_postbacks) VALUES (?, ?, ?)")
+      .bind(
+        902,
+        "Imported conversion campaign",
+        JSON.stringify([
+          {
+            name: "sale",
+            value: "https://partner.example/postback?tid={conversion_id}&click={click_id}",
+            method: "GET",
+            statuses: ["sale"],
+          },
+        ]),
+      )
+      .run();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await post(
+      {
+        rows: [
+          {
+            conversionId: "bulk-postback",
+            clickId: "click-bulk-postback",
+            campaignId: "902",
+            status: "sale",
+          },
+        ],
+      },
+      db,
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://partner.example/postback?tid=bulk-postback&click=click-bulk-postback",
+    );
+    expect(
+      await db
+        .prepare("SELECT state, attempts FROM postback_outbox WHERE conversion_id = ?")
+        .bind("bulk-postback")
+        .first(),
+    ).toEqual({ state: "delivered", attempts: 1 });
   });
 });
 

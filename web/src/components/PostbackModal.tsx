@@ -73,6 +73,10 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
 
   const url = q.data ? `${window.location.origin}${q.data.postback.path}` : "";
   const key = q.data?.postback.key ?? "";
+  const getTemplate =
+    q.data && aliases
+      ? `${url}?key=<POSTBACK_KEY>&${encodeURIComponent(aliases.subid[0] ?? "subid")}={click_id}&${encodeURIComponent(aliases.tid[0] ?? "transaction_id")}={transaction_id}&${encodeURIComponent(aliases.status[0] ?? "status")}={status}&${encodeURIComponent(aliases.payout[0] ?? "payout")}={payout}&${encodeURIComponent(aliases.date[0] ?? "date")}={date}`
+      : "";
   const template = `POST ${url}\nContent-Type: application/json\nx-postback-key: ${key || "<POSTBACK_KEY>"}\n\n{\n  "clickId": "{{click_id}}",\n  "conversionId": "{{transaction_id}}",\n  "status": "{{status}}",\n  "payout": {{payout}},\n  "revenue": {{revenue}}\n}`;
 
   const save = async () => {
@@ -135,18 +139,23 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
 
           <h3 className="mb-3 text-lg font-medium">Parameters</h3>
           <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
-            Aliases are stored for network-side parameter mapping. The endpoint today expects the JSON body below; GET
-            query ingestion is not implemented (F7).
+            GET query and form postbacks use the configured aliases. ISO-8601 date values are stored as the conversion
+            time.
           </p>
           <div className="mb-4">
             <AliasTags label="subid" values={aliases.subid} onChange={(v) => setAliases({ ...aliases, subid: v })} />
             <AliasTags label="status" values={aliases.status} onChange={(v) => setAliases({ ...aliases, status: v })} />
             <AliasTags label="payout" values={aliases.payout} onChange={(v) => setAliases({ ...aliases, payout: v })} />
             <AliasTags label="tid" values={aliases.tid} onChange={(v) => setAliases({ ...aliases, tid: v })} />
+            <AliasTags label="date" values={aliases.date} onChange={(v) => setAliases({ ...aliases, date: v })} />
           </div>
 
           <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
-            <summary className="cursor-pointer text-sm">Request template</summary>
+            <summary className="cursor-pointer text-sm">GET request template</summary>
+            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{getTemplate}</pre>
+          </details>
+          <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
+            <summary className="cursor-pointer text-sm">JSON POST request template</summary>
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{template}</pre>
           </details>
 

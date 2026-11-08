@@ -67,7 +67,7 @@
   // M5 汇总：每小时第 7 分钟跑一次，重算最近 3 个完整小时（吸收 AE 迟到数据，UPSERT 幂等）。
   // Cron 表达式按 UTC；重算窗口见 src/cron.ts ROLLUP_LOOKBACK_HOURS。
   "triggers": {
-    "crons": ["7 * * * *"],
+    "crons": ["* * * * *"],
   },
   // CI-4（#77）Worker Previews：官方语义为「预发不继承以上生产绑定」，须在 previews 块逐项换绑——
   // D1/KV×3/AE dataset 各自指向预发资源（物理隔离）；DO 每个 Preview 自动独立 namespace（env 读取须重声明）；

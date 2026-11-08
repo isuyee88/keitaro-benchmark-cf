@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { ISSUE_CHECKS, ISSUE_CHECKS_ORDER } from "./issue-checks.mjs";
 import { renderMarkdown } from "./verify-issue.mjs";
 
-const KINDS = new Set(["unit", "e2e", "script"]);
+const KINDS = new Set(["unit", "integration", "e2e", "script"]);
 let pass = 0;
 const failures = [];
 function check(name, fn) {
@@ -29,6 +29,16 @@ check("登记表非空且 ORDER 与 keys 一致（无孤儿/遗漏）", () => {
     [...ISSUE_CHECKS_ORDER].sort((a, b) => Number(a) - Number(b)),
     keys,
   );
+});
+check("#137 has executable outbound unit, integration, and Playwright checks", () => {
+  const entry = ISSUE_CHECKS[137];
+  assert.ok(entry, "#137 must be registered in the verifier's canonical manifest");
+  const kinds = new Set(entry.checks.map((item) => item.kind));
+  for (const kind of ["unit", "integration", "e2e"]) assert.ok(kinds.has(kind), `#137 missing ${kind}`);
+  assert.ok(entry.checks.some((item) => item.cmd.includes("src/lib/postback-outbound.test.ts")));
+  assert.ok(entry.checks.some((item) => item.cmd.includes("src/routes/postback.integration.test.ts")));
+  assert.ok(entry.checks.some((item) => item.cmd.includes("trained statuses")));
+  assert.ok(entry.checks.some((item) => item.cmd.includes("e2e/settings.spec.ts")));
 });
 check("每条 entry：issue 号数字串、title 非空、checks 字段合法", () => {
   for (const [issue, entry] of Object.entries(ISSUE_CHECKS)) {
@@ -56,7 +66,7 @@ check("命令只允许白名单前缀，禁裸 wrangler deploy / rm 等红线", 
 check("unit/e2e 检查引用的测试文件参数形如 *.test.ts / *.spec.ts（防清单指向幽灵文件）", () => {
   for (const [issue, entry] of Object.entries(ISSUE_CHECKS)) {
     for (const c of entry.checks) {
-      if (c.kind !== "unit" && c.kind !== "e2e") continue;
+      if (c.kind !== "unit" && c.kind !== "integration" && c.kind !== "e2e") continue;
       const file = c.cmd[c.cmd.length - 3]; // [..., <file>, -t/--grep, <pattern>]
       assert.match(file, /\.(test|spec)\.ts$/, `#${issue} "${c.name}" 文件参数 ${file}`);
     }

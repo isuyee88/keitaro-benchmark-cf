@@ -11,12 +11,14 @@ import {
   defaultSettings,
   mainSettingsSchema,
   mergeStoredSettings,
+  postbackSettingsSchema,
   privacySettingsSchema,
   systemSettingsSchema,
   type BotSettings,
   type ConversionType,
   type ConversionTypes,
   type MainSettings,
+  type PostbackAliases,
   type SystemSettings,
 } from "./settings";
 import type { z } from "zod";
@@ -39,6 +41,7 @@ export interface RuntimeCustomMetric {
 export interface RuntimeSettings {
   version: 1;
   main: MainSettings;
+  postbackAliases: PostbackAliases;
   bots: BotSettings;
   system: SystemSettings;
   privacy: PrivacySettings;
@@ -55,6 +58,7 @@ export function defaultRuntimeSettings(): RuntimeSettings {
   return {
     version: 1,
     main: defaultSettings("main") as MainSettings,
+    postbackAliases: (defaultSettings("postback") as { aliases: PostbackAliases }).aliases,
     bots: defaultSettings("bots") as BotSettings,
     system: defaultSettings("system") as SystemSettings,
     privacy: defaultSettings("privacy") as PrivacySettings,
@@ -75,6 +79,9 @@ export function buildRuntimeSettings(rows: Array<{ key: string; value: string }>
   return {
     version: 1,
     main: parseSection(mainSettingsSchema, merged.main, fallback.main),
+    postbackAliases: parseSection(postbackSettingsSchema, merged.postback, {
+      aliases: fallback.postbackAliases,
+    }).aliases,
     bots: parseSection(botSettingsSchema, merged.bots, fallback.bots),
     system: parseSection(systemSettingsSchema, merged.system, fallback.system),
     privacy: parseSection(privacySettingsSchema, merged.privacy, fallback.privacy),
@@ -97,6 +104,13 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
     return {
       version: 1,
       main: parseSection(mainSettingsSchema, parsed.main, fallback.main),
+      postbackAliases: parseSection(
+        postbackSettingsSchema,
+        { aliases: parsed.postbackAliases },
+        {
+          aliases: fallback.postbackAliases,
+        },
+      ).aliases,
       bots: parseSection(botSettingsSchema, parsed.bots, fallback.bots),
       system: parseSection(systemSettingsSchema, parsed.system, fallback.system),
       privacy: parseSection(privacySettingsSchema, parsed.privacy, fallback.privacy),

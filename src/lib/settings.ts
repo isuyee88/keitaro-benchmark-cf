@@ -104,7 +104,14 @@ export const postbackAliasesSchema = z.object({
       "affiliateCommission",
       "value",
     ]),
-  tid: z.array(z.string().trim().min(1).max(50)).max(20).default(["transaction_id", "txid", "trans_id", "receipt"]),
+  tid: z
+    .array(z.string().trim().min(1).max(50))
+    .max(20)
+    .default(["tid", "transaction_id", "txid", "trans_id", "receipt"]),
+  date: z
+    .array(z.string().trim().min(1).max(50))
+    .max(20)
+    .default(["date", "created_at", "conversion_date", "datetime", "timestamp"]),
 });
 
 export type PostbackAliases = z.infer<typeof postbackAliasesSchema>;
