@@ -1372,6 +1372,18 @@ describe("#schema-alignment 新字段 read-back（0029）", () => {
     expect(after.daily_cap).toBe(250);
     expect(after.country).toBe(JSON.stringify(["FR"]));
 
+    const cleared = await call("PUT", `/api/admin/offers/${row.id}`, {
+      name: "O-align",
+      url: "https://e.com/o",
+      daily_cap: null,
+    });
+    expect(cleared.status).toBe(200);
+    expect(((await cleared.json()) as any).row.daily_cap).toBeNull();
+
+    const blankCap = await call("POST", "/api/admin/offers", { name: "O-empty", url: "https://e.com/empty" });
+    expect(blankCap.status).toBe(201);
+    expect(((await blankCap.json()) as any).row.daily_cap).toBeNull();
+
     const bad = await call("POST", "/api/admin/offers", {
       name: "O-bad",
       url: "https://e.com/o",
@@ -1412,6 +1424,17 @@ describe("#schema-alignment 新字段 read-back（0029）", () => {
     expect(after.cookies_ttl).toBe(3600);
     expect(after.token).toBe("tok-2");
     expect(after.bind_visitors).toBe("s");
+
+    const cleared = await call("PUT", `/api/admin/campaigns/${row.id}`, {
+      name: "C-align",
+      cookies_ttl: null,
+    });
+    expect(cleared.status).toBe(200);
+    expect(((await cleared.json()) as any).row.cookies_ttl).toBeNull();
+
+    const blankTtl = await call("POST", "/api/admin/campaigns", { name: "C-empty" });
+    expect(blankTtl.status).toBe(201);
+    expect(((await blankTtl.json()) as any).row.cookies_ttl).toBeNull();
 
     const badTtl = await call("POST", "/api/admin/campaigns", { name: "C-bad", cookies_ttl: 0 });
     expect(badTtl.status).toBe(400);
