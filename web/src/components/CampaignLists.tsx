@@ -150,6 +150,10 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
 
   return (
     <div data-testid="campaign-lists" className="space-y-6">
+      <p data-testid="click-filtering-help" className="text-sm text-[var(--tc-muted)]">
+        Filter incoming campaign clicks by IP/CIDR, country, User-Agent or referrer. These rules do not collect or
+        export resource lists for advertising networks.
+      </p>
       <section className="space-y-4">
         <div className="space-y-2">
           <label className="block space-y-2 text-sm">
@@ -166,7 +170,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
             </select>
           </label>
           <p className="text-xs text-[var(--tc-muted)]">
-            A non-empty whitelist always gates traffic: visitors not listed are blocked. Matching traffic is never
+            A non-empty whitelist always gates traffic: visitors not listed are blocked. Blocked clicks are never
             counted in reports.
           </p>
         </div>

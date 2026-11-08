@@ -585,6 +585,68 @@ test("Campaign Lists：结构化编辑黑/白名单、前端校验、保存提�
   expect(JSON.parse(String(store.campaigns[0].whitelist))).toEqual([{ type: "ua", value: "Googlebot" }]);
 });
 
+// #136: Browser component regression with stateful API interception, not a real-backend write test.
+test("#136 Click filtering lists：命名、作用域与保存回读", async ({ page }) => {
+  const store = await mockObjects(page, {
+    campaigns: [
+      {
+        ...campaign(1),
+        list_mode: "blacklist",
+        blacklist: JSON.stringify([{ type: "country", value: "CN" }]),
+        whitelist: null,
+        block_redirect: null,
+      },
+      { ...campaign(2), list_mode: "blacklist", blacklist: null, whitelist: null, block_redirect: null },
+    ],
+  });
+  await page.goto("/campaigns");
+  const sidebar = page.getByLabel("主导航");
+  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
+  await expect(sidebar.getByRole("button", { name: "Black and White Lists", exact: true })).toHaveCount(0);
+  await sidebar.getByRole("button", { name: "Click filtering lists", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Click filtering lists", exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Campaign", { exact: true }).selectOption("c1");
+  await expect(dialog.getByTestId("click-filtering-help")).toContainText(
+    "Filter incoming campaign clicks by IP/CIDR, country, User-Agent or referrer.",
+  );
+  await expect(dialog.getByTestId("click-filtering-help")).toContainText(
+    "These rules do not collect or export resource lists for advertising networks.",
+  );
+  await expect(dialog.getByText(/Blocked clicks are never counted in reports/)).toBeVisible();
+  await expect(dialog.getByLabel("Blacklist rule 1 value")).toHaveValue("CN");
+  await dialog.getByLabel("Blacklist rule 1 value").fill("DE");
+  const request = page.waitForRequest(
+    (r) => new URL(r.url()).pathname === "/api/admin/campaigns/c1" && r.method() === "PUT",
+  );
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await request).postDataJSON()).toMatchObject({
+    name: "Campaign 01",
+    blacklist: JSON.stringify([{ type: "country", value: "DE" }]),
+    whitelist: null,
+    list_mode: "blacklist",
+    block_redirect: null,
+  });
+  await expect(dialog).toBeHidden();
+
+  // The renamed action remains discoverable through global search.
+  const search = page.getByLabel("全局搜索");
+  await search.fill("Click filtering lists");
+  await search.press("Enter");
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Campaign", { exact: true }).selectOption("c1");
+  await expect(dialog.getByLabel("Blacklist rule 1 value")).toHaveValue("DE");
+  await dialog.getByLabel("Campaign", { exact: true }).selectOption("c2");
+  await expect(dialog.getByText("No rules.", { exact: true })).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(store.campaigns[1].blacklist).toBeNull();
+
+  await page.goto("/campaigns/c1");
+  await page.getByRole("button", { name: "Lists", exact: true }).click();
+  await expect(page.getByTestId("click-filtering-help")).toContainText("Filter incoming campaign clicks");
+  await expect(page.getByLabel("Blacklist rule 1 value")).toHaveValue("DE");
+});
+
 test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ page }) => {
   await mockObjects(page, { campaigns: Array.from({ length: 5 }, (_, i) => campaign(i + 1)) });
   await page.goto("/campaigns");
