@@ -1,6 +1,6 @@
 # ops/runbook/deploy.md —— track 仓（keitaro-benchmark-cf）部署/运维手册
 
-> 生产部署唯一入口 = `node ops/run.mjs`（staging 先行 → prod promote 仅当 staging 全绿）。
+> 生产发布入口有两条：经 main CI 成功后触发的 GitHub Actions 自动链，以及 `node ops/run.mjs deploy prod` 手动链。
 > 裸 `wrangler deploy` 被 `.claude/hooks/pre-tool-use.js` 硬拦；`wrangler.jsonc` 里的资源 id 必须在下方 §3 填真实值后才能 deploy。
 
 ---
@@ -112,7 +112,12 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 
 ## 6. 回滚路径
 
-- 版本回退：`wrangler rollback <version-id>`（hook 会 ask；按数据/流量异常硬信号判定后人工执行）。
+- 每次 CI 发布使用 `gh-<完整 commit SHA>` 作为 Cloudflare Worker version tag，version message 写完整 commit SHA 与 GitHub Actions run URL；Cloudflare release details 与 GitHub run 因此可互相定位。
+- 成功上传后，workflow summary 记录 Wrangler 结构化 deploy event 中的 Worker version ID、tag、commit、run URL 和验收结果。`GET /api/health` 的 `cloudflareVersion` 提供当前请求实例的 version ID、tag 和创建时间（不缓存），可用于线上核对。
+- 精确版本回退：`node_modules/.bin/wrangler rollback <version-id> --message "原因；关联 GitHub run URL"`。Cloudflare 会创建新的 rollback deployment；回退目标是原版本 ID，新的 deployment/version ID 应连同原因写入 GitHub Actions run summary。
+- 自动回退会在部署前读取当前 active deployment/version，并在验收失败时将其 version ID 显式传给 rollback；Actions summary 保存回退前 deployment/version 与回退后 deployment/version ID。这样不会误退到同一 Worker 上较新的 Preview 上传版本。
+- Wrangler deploy 非零退出不等于没有切换版本：Wrangler 可能已完成版本激活，随后在路由或 Cron 更新阶段失败。此路径先重新读取 active deployment；仍是部署前版本则记录 `none`，只有在当前为单一 100% 版本且 `wrangler versions view` 证明其 `workers/tag` 精确匹配本次 `gh-<完整 SHA>` 时才允许回退。分流、查询失败、版本 ID/tag 不匹配均 fail-closed 转人工，不猜测线上状态。
+- Worker 版本回退只恢复代码与版本配置，不会撤销 D1/KV/AE 的数据写入。D1 恢复须单独评估并使用 Time Travel bookmark（Free 最长 7 天、Paid 最长 30 天）；不得把数据库恢复自动绑到代码回退。迁移继续采用 expand-only，确保旧代码能兼容新 schema。
 - 自定义域解除：`wrangler domains delete keitaro-benchmark-cf <domain>`（高风险，人工确认）。
 - workflow 文件变更 SOP（classicPCtoken 一次性凭据通道、直推告警处置）见 `ops/runbook/cicd.md` §1/§3（CI-2 #75）。
 
@@ -126,13 +131,75 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 | 发布前证据 | exact merge commit 必须关联已合并 main PR，其 head 的 local/preflight 与最新 verify/drift/preview-e2e 均成功；缺失、失败或正在重跑时，在迁移前阻断；另查 Git commit tree，最终生产树必须与已验证 head 树相同 |
 | 迁移失败 | deploy 未执行（无新版本上线、旧版本原样在跑，**无需回滚**——切版本反而危险）；失败留痕 Issue 开出转人工（run 42209038855 实证：迁移失败路径原版无 Issue 无声红，CI-7 评审修正） |
 | 验收 | `prod-verify.mjs`（BASE = `https://p.isuyee.com`）只读 8 项；runner 海外直连，须置 `PROXY_URL: ""` 显式禁代理 |
-| 失败 | 部署后验收失败必须回滚：`wrangler rollback --yes`；部署前失败（guard/migrate/build）不回滚（新版本未上线），开 Issue 转人工。KPI-3 口径 = verify 开始 → rollback 完成（实测 **6s**，run 42199760587；runbook cicd.md §5 为准） |
+| 失败 | 上传后版本记录、active deployment 核验或生产验收失败时，回滚到部署前捕获的 active version ID，并核对回退后 100% active version 与目标一致；deploy 非零退出则先执行 reconcile，只有版本归属和 tag 可证明时才回退，否则转人工。迁移/构建等部署前失败不回滚，开 Issue 转人工。KPI-3 口径 = verify 开始 → rollback 完成（历史实测 **6s**，run 42199760587；runbook cicd.md §5 为准） |
 | 失败留痕 | 任何失败（guard/migrate/deploy/verify）都开 `[ci-deploy]` Issue（标签 ops + defect；标签兜底防 `--label` 撞不存在标签致整步 exit 1——run 42209038855 历史根因），同 commit 重复失败按标题查重追加评论 |
 | 互斥 | `concurrency: prod-deploy`（`cancel-in-progress: false`）——同一时刻仅一个生产部署；CI 在跑时手动 `run.mjs deploy prod` 排队等待，勿强插 |
 | action 版本 | 全部第三方 action 按 commit SHA pin（附版本行注释供升级）；升级须人工改，禁 `@vN` 浮动 tag |
 | secrets | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`（repo secrets）；`ANTHROPIC_API_KEY` 供 ci-autofix（CI-6 #79） |
 
 **直推 main 的补偿机制**：Free 档私仓无分支保护/rulesets（实测 403），Git ref 写入无法硬拦。push-main-guard 继续告警；deploy.yml 仍被触发，但缺少确切 merged PR 及本地/云端证据时，在任何迁移或部署前失败并开 Issue。直推仍属违规路径，在门禁定义不变时会被拒绝；拥有 workflow 写权限的主体仍可修改门禁，仓内脚本不是外部不可变的安全边界。
+### 6.2 可观测性与诊断
+
+`wrangler.jsonc` 为 Worker 与 Preview 分别开启 Workers Logs、invocation logs、Traces 与 Issues。生产日志 head sampling 配置为 100%，生产自动 trace 为 10%；Preview 两者均为 100%，便于关联分析。实际留存仍受账户配额、平台限制和投递情况影响，全采样不等于无损审计。配置需要随版本部署后才生效；本地 dry-run 通过不能证明远端已开启。`redact_query_string: true` 会遮蔽平台请求 URL 元数据的 query string，不会自动清理应用 `console.*`。`/c/<token>` 的 token 位于 path，仍可能出现在 invocation 元数据中；应用日志只记录路由模板、状态与耗时，不写原始 URL、token、请求头或完整 body。
+
+| 需求 | 工具 | 用法与限制 |
+|---|---|---|
+| 实时看请求、状态、console 与异常 | `npx wrangler tail keitaro-benchmark-cf --format json` | 当前实时流，不持久化；可用 `--status error --version-id <id>` 缩小范围。高流量可能掉样，最多 10 个并发 tail 客户端；Wrangler tail 当前不支持 Preview。 |
+| 事后搜索成功/失败 invocation、日志、异常与 CPU 时间 | Cloudflare Dashboard → Worker → Observability / Logs，或 Workers Observability Query Builder / REST API | 持久化 Workers Logs；Free 当前上限 200,000 events/day、保留 3 天；Paid 当前包含 20 million/month、保留 7 天，超额 `$0.60/million`。Cloudflare 文档说明 2026-12-01 起转用统一 Observability 用量计价，上线前复核实际账户配额与费用。 |
+| 按请求检查 D1/KV/DO 调用耗时与错误 | Worker Observability → Traces | 自动关联 handler 与 bindings；生产 10% 抽样、Preview 全采样。Cloudflare 当前标注 early beta，持久化 trace 保留 7 天，2026-12-01 起计入统一 Observability 用量。 |
+| 聚合新出现的 Worker 故障 | Worker → Issues | 自动归组 uncaught exception、失败 invocation、5xx 与 `console.error`；只处理启用后的流量，不回溯旧故障。对捕获后返回 fallback 的故障，应显式记录脱敏的错误事件；不要直接输出可能含 SQL、URL 或用户输入的原始 error/message/stack。 |
+| 排查 CPU 超限 | Dashboard → Metrics → Errors → Invocation Statuses，或 Workers Logs 按 `$workers.cpuTimeMs` / outcome 筛选 | CPU 超限对应 Error 1102，invocation outcome 为 `exceededCpu`；需要定位 CPU 热点时用 Workers DevTools CPU profiling。 |
+| 查看远端 D1 慢查询与读写量 | `npx wrangler d1 insights keitaro-benchmark-db --sort-by time --json` | Wrangler 当前标记为 experimental，需 Account Analytics Read 权限；D1 Dashboard/GraphQL 指标另提供 query volume、latency、storage。 |
+| 查看 D1/KV/AE 资源级指标 | Cloudflare Dashboard → Analytics / D1 / KV / Analytics Engine | D1 与 KV 有操作、延迟、存储指标；D1 Audit Logs 记录配置变更。AE 有业务事件数据集与查询配额，不需要额外“Workers Logs”开关。 |
+
+Workers Logs 与实时 tail 是两套能力：前者持久化便于事后查证，后者只看当下。当前 Wrangler 4.157 与 Cloudflare Vite plugin 1.67 已支持 Worker source map 生成/上传；配置显式保留 `upload_source_maps: true`，让异常堆栈可还原到源文件。Preview 的日志/trace 独立显示在各 Preview 的 Observability 页面。
+
+官方文档：[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)、[Real-time logs](https://developers.cloudflare.com/workers/observability/logs/real-time-logs/)、[Traces](https://developers.cloudflare.com/workers/observability/traces/)、[Workers Issues](https://developers.cloudflare.com/workers/observability/issues/)、[Preview test and debug](https://developers.cloudflare.com/workers/previews/test-and-debug/)、[D1 Insights](https://developers.cloudflare.com/d1/observability/find-expensive-queries/)、[D1 metrics](https://developers.cloudflare.com/d1/observability/metrics-analytics/)、[KV metrics](https://developers.cloudflare.com/kv/observability/metrics-analytics/)、[CPU limits](https://developers.cloudflare.com/workers/platform/limits/)。
+
+#### 6.2.1 本地联调先查看 Local Explorer
+
+当前 Wrangler 4.157 / Cloudflare Vite plugin 1.67 支持自动采集本地调用 trace、console 日志和 binding spans，无需额外开关。启动 `npm run dev` 后，在终端显示的实际开发地址打开 `/cdn-cgi/local/explorer`；断点、CPU profiling 与内存调试使用 `/__debug`。单个 binding 的 `remote: true` 表示本地执行代码、连接远端资源；Explorer 可以追踪这些调用，但资源管理界面不能据此视作远端数据库控制台。
+
+Local Explorer 的 `/cdn-cgi/local/explorer/api/local/observability/query` 接受只读 SQL，可供 agent 验证实际请求与 D1/KV/DO 调用。以实际端口替换下面的 `5173`：
+
+```powershell
+$diagnosticQuery = @{ sql = 'SELECT service, name, outcome, duration_ms FROM spans WHERE parent_id IS NULL LIMIT 20' } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:5173/cdn-cgi/local/explorer/api/local/observability/query' -ContentType 'application/json' -Body $diagnosticQuery
+```
+
+不要仅用 `outcome != ok` 判断 HTTP 故障。应用正常返回的 401，甚至显式返回的 500，都可能对应 `outcome = ok`。本地可同时按状态与 outcome 汇总（以下 SQL 已在当前依赖版本实测）：
+
+```sql
+SELECT json_extract(json(attributes), '$."http.response.status_code"') AS status,
+       outcome, COUNT(*) AS requests
+FROM spans WHERE parent_id IS NULL
+GROUP BY status, outcome;
+
+SELECT name, COUNT(*) AS calls
+FROM spans WHERE parent_id IS NOT NULL GROUP BY name;
+
+SELECT level, COUNT(*) AS count FROM logs GROUP BY level;
+```
+
+本地诊断接口仅用于回环开发服务。日志或 span 属性仍可能含敏感信息，只查询定位问题必需的列；不要把完整 telemetry、凭据或数据库内容贴入 Issue。不要调用清空日志、清空资源等删除接口，除非已获得该次删除批准。
+
+#### 6.2.2 其他观测入口与上线验收
+
+| 范围 | 是否需要额外开启 | 验证方式 |
+|---|---|---|
+| D1 / KV | 资源级 Metrics 通常自动提供；D1 Insights 单独查询 | 对照请求 trace 检查 binding 错误和耗时，再查慢查询、rows read/written、存储与缓存指标；不把配置审计日志当作逐行数据写入审计。 |
+| Analytics Engine | 业务事件需应用实际写入，不存在统一的“开启 Workers 日志即可入账”开关 | 造一条可识别的测试点击，查询 AE 及后续 D1 汇总确认入账；接收请求成功不能单独证明业务数据已入库。 |
+| Cron / 汇总任务 | 云端已有 Cron trigger；本地不会按表达式自动触发 | 云端查看最近 100 次 Cron Events 和结构化 `event=rollup` 日志；对照 `rollup_runs` / 管理侧 rollup status，捕获后的局部失败也要检查。本地通过 Explorer Cron Triggers 主动触发，使用测试绑定。 |
+| Durable Objects | Metrics 自动提供；持久化日志依赖定义类的 Worker observability | 查看 namespace Metrics / Observability，按 `$workers.durableObjectId` 关联实例与版本。内存图是 isolate 级，不能直接视为单个对象的精确占用。 |
+| WAF / 边缘拦截 | Security Events 无需另开 Worker 日志开关 | 403 / challenge 未到达 Worker 时查 WAF Security Events；它不是全站访问日志，也可能采样。 |
+| 浏览器页面 | Workers Logs 不会自动采集 React 异常；RUM beacon 需单独确认 | 浏览器 Console / Network 验证页面和 API；Web Analytics / RUM 用于性能，不能替代 `error` / `unhandledrejection` / ErrorBoundary 的异常采集。 |
+| 告警 / 长期留存 | Monitors、Issues automation、通知目的地以及 Logpush / OTel 导出需单独配置 | 开日志不等于开告警；先核实账户计划、权限、支持的数据集和目的地，再验证规则。此次仅配置采集，不创建通知或外发日志。 |
+
+每次发布验收应记录 commit、Worker version ID/tag、deployment ID、验收时间窗口及失败请求的 request/trace ID（不记录跟踪 token）。先核对 `/api/health` 的版本，再在该版本的 Observability 查询成功请求、HTTP 5xx、异常和 CPU 时间；CPU 超限查 `exceededCpu`，并结合 CPU / wall time 区分计算热点与外部等待。必要时使用 DevTools profiling。检查近期 Cron / D1 / AE 结果，避免仅凭 HTTP 冒烟通过就认定汇总链路健康。账户配额、费用和日志保留期须按实际上线时的 Dashboard 复核。
+
+官方依据：[Local Explorer](https://developers.cloudflare.com/workers/local-development/local-explorer/)、[DevTools](https://developers.cloudflare.com/workers/observability/dev-tools/)、[Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)、[DO metrics](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/)、[WAF Security Events](https://developers.cloudflare.com/waf/analytics/security-events/)、[Issues automations](https://developers.cloudflare.com/workers/observability/issues/automations/)、[Monitors](https://developers.cloudflare.com/notifications/monitors/)、[Web Analytics](https://developers.cloudflare.com/web-analytics/about/)。
+
+**直推 main 的补偿机制**：Free 档私仓无分支保护/rulesets（实测 403），直推 main 无法硬拦。补偿 = `push-main-guard` 直推告警 Issue（cicd.md §3）+ CI 自动部署链的守卫/回滚双保险 + 人工复核。**结论：直推 main 仍属违规路径，仅在明确授权场景使用，且必须走告警 Issue 闭环。**
 
 **回滚演练（三契约：生产系统须有实测回滚路径）**：判据 → ① `prod-verify` 任一可跑项 FAIL（健康/SPA/静态/401 之一）；② `migrate` 步 FAIL；③ 数据正确性硬信号（转化/归因异常）由人工判定后手动通道执行。演练口径：`node ops/scripts/dev/red-path-drill.mjs` 红5 项核对真实触发 run 的 `verify=failure` + `rollback=success`（run 42199760587 / 42209038855 已实测）；CI-7 #80 落档。
 
@@ -197,21 +264,21 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
 
 ## 10. CI 自动部署通道（CI-5 #78 / CI-7 #80）
 
-`.github/workflows/deploy.yml`：push main（经 PR merge）→ 自动走完整部署链，与本机 `node ops/run.mjs` 入口等价（runbook 语义同一）：
+`.github/workflows/deploy.yml`：main push 触发后，必须找到该 commit 对应的已合并 PR，并验证其 local/preflight 与最新 cloud verify/drift/preview-e2e 证据；checkout 同一 SHA 并确认仍是最新 main 后才进入部署链：
 
 ```
 checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/drift/preview-e2e）
-→ setup-node → npm ci → expand-only-guard（禁改迁移 exit 1 转人工 / 远程失败 exit 2）
-→ d1 migrate staging（远程，经 CLOUDFLARE_API_TOKEN secret）
-→ build + check:bundle → wrangler deploy --var ENVIRONMENT:prod
-→ prod-verify（8 项冒烟，PROXY_URL 置空走 runner 直连；BASE=workers.dev）
-→ deploy 成功且 prod-verify 失败 → wrangler rollback --yes（红5）
-→ 部署前失败或回滚路径 → 自动开 [ci-deploy] 部署失败 Issue（指纹查重）
+→ setup-node → npm ci → active deployment snapshot（split traffic fail-closed）
+→ expand-only-guard → d1 migrate staging（远程，经 CLOUDFLARE_API_TOKEN secret）
+→ build + check:bundle → wrangler deploy --var ENVIRONMENT:prod --tag gh-<full-sha> --message commit/run-url
+→ parse Wrangler version event + verify active deployment version ID → prod-verify（8 项冒烟 + health version ID/tag match）
+→ upload/active-version/verify failure → rollback <captured-prior-version-id> + assert restored deployment (红5)
+→ deploy/reconcile/verify 失败 → 自动开 [ci-deploy] 部署失败 Issue（指纹查重）
 ```
 
 - **预授权语义**：merge 到 main = 用户已授权该次部署与远程迁移（CI-5 计划裁决）；任何**不经 PR** 的 main 直推由 push-main-guard 告警（cicd.md §3）。
-- **部署互斥**：concurrency `prod-deploy` 同组排队、不取消旧跑，防并行 deploy 竞态。
-- **直推补偿**：push main 仍触发 deploy.yml；verify-merge-gate 拒绝无确切 merged PR 或证据不齐的 push，失败发生在迁移/部署之前；push-main-guard 另行告警。
+- **部署互斥**：concurrency `prod-deploy` 不取消同组运行；部署前的 exact-PR gate 核对该提交及对应 CI 证据。
+- **直推补偿**：main push 仍会触发 workflow，但 `verify-merge-gate` 会在迁移前拒绝无确切 merged PR 或证据不齐的提交；`push-main-guard` 另行告警（cicd.md §3）。
 - **KPI-3 计时**：deploy run 日志 issue step 打点「冒烟开始 → rollback 完成」；基线表见 cicd.md §6。
 - 本地红线不变：裸 `wrangler deploy` 仍被 hook 硬拦；`node ops/run.mjs deploy prod` 仍 ask。
 
@@ -225,5 +292,5 @@ checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/
 | `node ops/run.mjs d1 migrate prod` | 高 | settings ask |
 | `wrangler secret put` / 自定义域绑定 / `git push` | 高/问询 | 均 ask，需人工确认 |
 | `git push origin main`（触发 CI 自动部署链，§6.1） | 高 | 一次性预授权仅覆盖 CI 全绿路径；仍须 ask + 直推告警闭环，禁在守卫拦截下强行 apply |
-| `wrangler rollback --yes`（CI 失败自动执行 / 手动回退） | 高（生产版本切换） | CI 内为自动；手动执行走 ask |
+| `wrangler rollback <version-id> --yes`（CI 失败自动执行 / 手动回退） | 高（生产版本切换） | CI 内回退到 deployment snapshot 的明确 version ID 并验收；手动执行走 ask |
 | `wrangler d1 migrations apply <db> --remote`（收缩段 0022 等） | 高（含 RENAME/DROP，守卫按设计拦截） | 人工通道：备份先行（`d1 export`）→ 审阅 → apply → 核对，见 cicd.md §4 |

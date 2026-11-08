@@ -6,19 +6,31 @@ import type { Env } from "../types";
 export const health = new Hono<{ Bindings: Env }>();
 
 health.get("/", async (c) => {
+  const metadata = c.env.CF_VERSION_METADATA;
   const base = {
     status: "ok",
     version: "0.1.0",
     ts: new Date().toISOString(),
     environment: c.env.ENVIRONMENT || "unknown",
   } as Record<string, string>;
+  const cloudflareVersion = metadata
+    ? { id: metadata.id, tag: metadata.tag, timestamp: metadata.timestamp }
+    : undefined;
 
   try {
     const row = await c.env.DB.prepare("SELECT value FROM app_meta WHERE key = ?")
       .bind("schema_version")
       .first<{ value: string }>();
-    return c.json({ ...base, db: row ? row.value : "missing-schema-version" });
+    return c.json(
+      { ...base, ...(cloudflareVersion ? { cloudflareVersion } : {}), db: row ? row.value : "missing-schema-version" },
+      200,
+      { "Cache-Control": "no-store" },
+    );
   } catch {
-    return c.json({ status: "degraded", ...base, db: "unreachable" }, 200);
+    return c.json(
+      { ...base, status: "degraded", ...(cloudflareVersion ? { cloudflareVersion } : {}), db: "unreachable" },
+      200,
+      { "Cache-Control": "no-store" },
+    );
   }
 });

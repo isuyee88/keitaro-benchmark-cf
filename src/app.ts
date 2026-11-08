@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { logger } from "hono/logger";
 import { timing } from "hono/timing";
 
 import type { Env } from "./types";
@@ -25,18 +24,13 @@ import { exports } from "./routes/exports";
 import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
+import { requestLogger } from "./lib/request-log";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
 // M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
 export const app = new Hono<{ Bindings: Env }>();
 
-app.use(
-  "*",
-  logger((message) => {
-    // Query strings may carry postback credentials and click tokens.
-    console.log(message.replace(/(https?:\/\/[^?\s]+|\/[^?\s]+)\?[^\s]*/g, "$1"));
-  }),
-);
+app.use("*", requestLogger);
 app.use("*", timing());
 
 // PERF1 分层缓存兜底：/api/* 与 /c/* 默认 no-store。

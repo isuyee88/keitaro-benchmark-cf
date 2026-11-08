@@ -255,6 +255,27 @@ describe("offers CRUD 闭环", () => {
     expect(afterClear.status).toBe(200);
   });
 
+  it("#104 Flow 创建 rows 后，详情 GET 回读 Schema 行", async () => {
+    const created = await call("POST", "/api/admin/flows", {
+      name: "Multi landing",
+      campaign_id: "camp-rows",
+      state: "active",
+      rows: [
+        { landing_id: "l1", offer_id: "o1", weight: 50, position: 0 },
+        { landing_id: "l2", offer_id: "o2", weight: 50, position: 1 },
+      ],
+    });
+
+    expect(created.status).toBe(201);
+    const flow = ((await created.json()) as any).row;
+    const detail = await call("GET", `/api/admin/flows/${flow.id}`);
+    expect(detail.status).toBe(200);
+    expect(((await detail.json()) as any).row.schema_rows).toEqual([
+      { landing_id: "l1", offer_id: "o1", weight: 50, position: 0 },
+      { landing_id: "l2", offer_id: "o2", weight: 50, position: 1 },
+    ]);
+  });
+
   it("#158 direct_url×rows 原子互斥：并发交错（预检查后挂起）终态不并存；败者 400 且不落库", async () => {
     const created = await call("POST", "/api/admin/flows", { name: "R", campaign_id: "camp-r", state: "active" });
     expect(created.status).toBe(201);
