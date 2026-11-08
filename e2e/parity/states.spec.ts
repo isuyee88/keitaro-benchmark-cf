@@ -6,6 +6,7 @@ import { hideMotion, mockParityApi, stabilize } from "./fixtures";
 // M6.5 PA-7：六态证据（空 / 载 / 错 / 无权限 / 禁用 / 保存中）。
 // 每态都断言可见文本或角色，不靠“截图看起来没白屏”。
 const SHOT = { maxDiffPixelRatio: 0.015, animations: "disabled" as const, caret: "hide" as const };
+const REMOTE = !!process.env.PLAYWRIGHT_BASE_URL;
 
 function collection(name: string) {
   return new RegExp(`/api/admin/${name}(\\?.*)?$`);
@@ -33,7 +34,7 @@ test.describe("M6.5 PA-7 六态", () => {
       await expect(page.getByTestId(`object-list-${name}`)).toBeVisible();
       await expect(page.getByTestId("entity-empty")).toHaveText("No data");
       await expect(page.getByTestId("entity-empty")).toBeVisible();
-      await expect(page).toHaveScreenshot(`state-empty-${name}.png`, { ...SHOT, fullPage: true });
+      if (!REMOTE) await expect(page).toHaveScreenshot(`state-empty-${name}.png`, { ...SHOT, fullPage: true });
     });
 
     test(`载入态：${name} 请求挂起时显示 Loading…`, async ({ page }) => {
@@ -50,7 +51,7 @@ test.describe("M6.5 PA-7 六态", () => {
       await page.goto(`/${name}`);
       await hideMotion(page);
       await expect(page.getByText("Loading…")).toBeVisible();
-      await expect(page).toHaveScreenshot(`state-loading-${name}.png`, { ...SHOT, fullPage: true });
+      if (!REMOTE) await expect(page).toHaveScreenshot(`state-loading-${name}.png`, { ...SHOT, fullPage: true });
       release();
     });
 
@@ -69,7 +70,7 @@ test.describe("M6.5 PA-7 六态", () => {
       const alert = page.getByRole("alert").filter({ hasText: "Load failed" });
       await expect(alert).toBeVisible();
       await expect(alert).toContainText("d1 unavailable");
-      await expect(page).toHaveScreenshot(`state-error-${name}.png`, { ...SHOT, fullPage: true });
+      if (!REMOTE) await expect(page).toHaveScreenshot(`state-error-${name}.png`, { ...SHOT, fullPage: true });
     });
   }
 
@@ -89,7 +90,7 @@ test.describe("M6.5 PA-7 六态", () => {
     await expect(page).toHaveURL(/\/login/);
     await expect(page.getByRole("heading", { name: "管理员登录", exact: true })).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBeNull();
-    await expect(page).toHaveScreenshot("state-unauthorized-login.png", { ...SHOT, fullPage: true });
+    if (!REMOTE) await expect(page).toHaveScreenshot("state-unauthorized-login.png", { ...SHOT, fullPage: true });
   });
 
   test("禁用态：Integrations Add account 禁用且给出原因", async ({ page }) => {
@@ -101,7 +102,7 @@ test.describe("M6.5 PA-7 六态", () => {
     await expect(add).toBeDisabled();
     await expect(add).toHaveAttribute("title", /not implemented/);
     await expect(page.locator("input[aria-label='Search account']")).toBeDisabled();
-    await expect(page).toHaveScreenshot("state-disabled-integration.png", { ...SHOT, fullPage: true });
+    if (!REMOTE) await expect(page).toHaveScreenshot("state-disabled-integration.png", { ...SHOT, fullPage: true });
   });
 
   test("保存中态：PUT 挂起时 Save 变 Saving… 且禁用", async ({ page }) => {
@@ -129,7 +130,7 @@ test.describe("M6.5 PA-7 六态", () => {
     const saving = page.getByRole("button", { name: "Saving…", exact: true });
     await expect(saving).toBeVisible();
     await expect(saving).toBeDisabled();
-    await expect(page).toHaveScreenshot("state-saving-settings.png", { ...SHOT, fullPage: true });
+    if (!REMOTE) await expect(page).toHaveScreenshot("state-saving-settings.png", { ...SHOT, fullPage: true });
     release();
   });
 });

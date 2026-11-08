@@ -107,7 +107,7 @@ node ops/scripts/dev/red-path-drill.mjs --offline # 离线（跳过 API，本地
 |---|---|---|---|---|
 
 | KPI-1 CI 验证时长 | ci.yml `verify` job（lint + typecheck + vitest + build + check:bundle，六步含 npm ci） | **54–75s**（四次绿：74s / 72s / 54s / 54s） | ≤10min（PR 管线全链口径，plan §7 定） | `gh api repos/…/actions/runs/<id>/jobs` |
-| KPI-2 e2e 时长 | PR 上 `preview-e2e` job（Playwright @ Preview URL） | **146s**（136 绿，run 42217466208 稳态）/ 116–126s 历史稳态；首跑含 `playwright install` 766–831s | ≤5min（稳态） | run 42208488589 / 42217466208 |
+| KPI-2 e2e 时长 | PR 上 `preview-e2e` job（Playwright @ Preview URL；完整发现嵌套业务态与用户任务，不含 Windows-only visual snapshots） | **146s**（136 绿，run 42217466208 为旧根目录 glob 基线；完整套件基线待本 PR CI 记录）/ 首跑含 `playwright install` 766–831s | ≤5min（稳态） | run 42208488589 / 42217466208 |
 | KPI-3 回滚时长 | verify 开始 → `wrangler rollback` 完成 | **6s**（10:04:40 verify fail → 10:04:46 rollback 完，step 时间戳复算） | ≤5min | run 42199760587 |
 
 
@@ -136,7 +136,7 @@ node ops/scripts/dev/preflight-push.mjs --publish # 向该 SHA 发布 local/pref
 
 receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HEAD SHA 与 tree。工作树必须干净；提交变化、缺项、失败均不能发布凭据。`--publish` 与运行检查的参数互斥。receipt 是已授权开发者的本地通过声明，不能代替独立审查。
 
-**GitHub**：ci 仅 PR 触发，读取该 PR head 的 `local/preflight`，允许推送后最多 90 秒发布 status；缺失或失败就阻断，不重新跑 lint/typecheck/unit。云端负责 build/bundle、D1 drift、完整 Preview E2E。分支 push 不再重复跑 ci。
+**GitHub**：ci 仅 PR 触发，读取该 PR head 的 `local/preflight`，允许推送后最多 90 秒发布 status；缺失或失败就阻断，不重新跑 lint/typecheck/unit。云端负责 build/bundle、D1 drift、完整 Preview E2E。Preview E2E 使用 Playwright 的配置发现，不再使用顶层文件 glob；manifest gate 要求 object fields/line 与嵌套 parity states/user tasks 均进入发现清单。Win32 visual snapshots 不跨平台比较；Preview/Linux 排除该套件，本地仍运行。分支 push 不再重复跑 ci。
 
 如需本地调试浏览器，显式用 `--e2e` 额外跑 build/bundle/Playwright（排除 prod-review）。远端 AE 可能需要代理；脚本保留 NO_PROXY/no_proxy 回环豁免。默认本地无远程 D1 检查。
 

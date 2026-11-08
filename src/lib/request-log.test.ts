@@ -1,0 +1,84 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Env } from "../types";
+
+const log = vi.spyOn(console, "log").mockImplementation(() => {});
+let app: typeof import("../app").app;
+
+beforeAll(async () => {
+  // Import after installing the spy: Hono's default logger captures console.log at construction.
+  app = (await import("../app")).app;
+});
+beforeEach(() => log.mockClear());
+afterAll(() => log.mockRestore());
+
+function requestLog() {
+  expect(log).toHaveBeenCalledTimes(1);
+  const record = log.mock.calls[0][0] as Record<string, unknown>;
+  expect(Object.keys(record).sort()).toEqual(["durationMs", "event", "method", "route", "status"]);
+  expect(record).toMatchObject({ event: "request", durationMs: expect.any(Number) });
+  expect(Number.isFinite(record.durationMs)).toBe(true);
+  expect(record.durationMs).toBeGreaterThanOrEqual(0);
+  return record;
+}
+
+describe("application request logs", () => {
+  it("keeps successful request diagnostics without query strings", async () => {
+    const res = await app.request("/api/health?postback_key=query-secret-sentinel", {}, { ENVIRONMENT: "test" });
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("query-secret-sentinel");
+    expect(requestLog()).toMatchObject({ method: "GET", route: "/api/health", status: 200 });
+  });
+
+  it("does not log click tokens or attribution query values", async () => {
+    const res = await app.request("/c/click-token-sentinel?sub_id_1=attribution-sentinel", {}, {});
+    expect(res.status).toBe(422);
+    const output = JSON.stringify(log.mock.calls);
+    expect(output).not.toContain("click-token-sentinel");
+    expect(output).not.toContain("attribution-sentinel");
+    expect(requestLog()).toMatchObject({ method: "GET", route: "/c/:token", status: 422 });
+  });
+
+  it("never logs postback keys, authorization headers or body", async () => {
+    const env = {
+      POSTBACK_KEY: "configured-postback-sentinel",
+      POSTBACK_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+    } as unknown as Env;
+    const res = await app.request(
+      "/api/postback?key=query-key-sentinel",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer header-secret-sentinel", "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "body-secret-sentinel" }),
+      },
+      env,
+    );
+    expect(res.status).toBe(401);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("sentinel");
+    expect(requestLog()).toMatchObject({ method: "POST", route: "/api/postback", status: 401 });
+  });
+
+  it("uses the registered template when authentication stops before the handler", async () => {
+    const res = await app.request("/api/admin/flows/private-id-sentinel?key=private-query-sentinel", {}, {});
+    expect(res.status).toBe(401);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("sentinel");
+    expect(requestLog()).toMatchObject({ route: "/api/admin/flows/:id", status: 401 });
+  });
+
+  it("does not expose unmatched paths", async () => {
+    const res = await app.request("/unknown/private-path-sentinel?key=private-query-sentinel", {}, {});
+    expect(res.status).toBe(404);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("sentinel");
+    expect(requestLog()).toMatchObject({ route: "unmatched", status: 404 });
+  });
+
+  it("preserves handled server failures without logging credentials", async () => {
+    const res = await app.request(
+      "/api/admin/flows/private-id-sentinel",
+      { headers: { authorization: "Bearer header-secret-sentinel" } },
+      {},
+    );
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("sentinel");
+    expect(requestLog()).toMatchObject({ route: "/api/admin/flows/:id", status: 500 });
+  });
+});

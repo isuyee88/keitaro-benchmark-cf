@@ -296,7 +296,7 @@ export const ISSUE_CHECKS = {
     ],
   },
   135: {
-    title: "#135 Campaign 配置闭环 runtime PR-A：cost 折算 + uniqueness TTL/bind（点击热路径消费 0029 列）",
+    title: "#135 Campaign 配置→点击→出站闭环：cost/uniqueness + tracking 开关与 parameters 映射",
     checks: [
       {
         name: "cost 折算与快照：cpc/cpa/fixed 原值、cpm /1000、cost_auto 参数优先、KV 旧快照回退默认",
@@ -307,6 +307,20 @@ export const ISSUE_CHECKS = {
         name: "UniqueShard TTL/bind 维度：cookies_ttl 覆盖默认 30min、bind_visitors s/sl/slo 键隔离",
         kind: "unit",
         cmd: ["npx", "vitest", "run", "src/routes/UniqueShard.test.ts", "-t", "#135"],
+      },
+      {
+        name: "Campaign 配置快照与 tracking/parameters 出站 URL 映射",
+        kind: "unit",
+        cmd: [
+          "npx",
+          "vitest",
+          "run",
+          "src/lib/campaign-config.test.ts",
+          "src/lib/click-url.test.ts",
+          "src/routes/click.test.ts",
+          "-t",
+          "tracking|参数映射",
+        ],
       },
     ],
   },

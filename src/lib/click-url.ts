@@ -5,14 +5,34 @@
 // 安全：只接受 http(s) offer URL（offers 表已校验）；不把用户输入拼进目标，token 只含引用。
 const PLACEHOLDER_RE = /\{(subid|click_id)\}/gi;
 
-export function buildOfferRedirectUrl(offerUrl: string, clickToken: string, param = "subid"): string {
-  if (PLACEHOLDER_RE.test(offerUrl)) {
-    PLACEHOLDER_RE.lastIndex = 0;
-    return offerUrl.replace(PLACEHOLDER_RE, clickToken);
+export function buildOfferRedirectUrl(
+  offerUrl: string,
+  clickToken: string,
+  param = "subid",
+  outboundParams: Record<string, string> = {},
+): string {
+  const hasTokenPlaceholder = PLACEHOLDER_RE.test(offerUrl);
+  PLACEHOLDER_RE.lastIndex = 0;
+  const protectedParams = new Set<string>();
+  if (hasTokenPlaceholder) {
+    try {
+      for (const [name, value] of new URL(offerUrl).searchParams) {
+        PLACEHOLDER_RE.lastIndex = 0;
+        if (PLACEHOLDER_RE.test(value)) protectedParams.add(name);
+      }
+    } catch {
+      // A malformed URL is returned after replacing only the supported token placeholders below.
+    }
+    offerUrl = offerUrl.replace(PLACEHOLDER_RE, clickToken);
   }
   try {
     const u = new URL(offerUrl);
-    u.searchParams.set(param, clickToken);
+    for (const [name, value] of Object.entries(outboundParams)) {
+      if (name && name !== param && name !== "token" && !protectedParams.has(name) && value !== "") {
+        u.searchParams.set(name, value);
+      }
+    }
+    if (!hasTokenPlaceholder) u.searchParams.set(param, clickToken);
     return u.toString();
   } catch {
     return offerUrl;

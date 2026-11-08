@@ -23,6 +23,7 @@ export interface Env {
   LANDING_PAGE_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;
   ANALYTICS_SQL: AnalyticsSQLBinding;
+  CF_VERSION_METADATA: WorkerVersionMetadata;
   UNIQUE_DO: DurableObjectNamespace;
   AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）

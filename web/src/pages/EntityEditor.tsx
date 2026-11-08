@@ -965,6 +965,11 @@ interface FlowForm {
   position: number;
   collect_clicks: number;
   schema_type: string;
+  offer_selection: string;
+  direct_url: string;
+  action_type: string;
+  action_payload: string;
+  filters: string;
   monitoring: number;
   notes: string;
 }
@@ -976,6 +981,11 @@ const EMPTY_FLOW: FlowForm = {
   position: 0,
   collect_clicks: 1,
   schema_type: "redirect",
+  offer_selection: "before_click",
+  direct_url: "",
+  action_type: "",
+  action_payload: "",
+  filters: "",
   monitoring: 0,
   notes: "",
 };
@@ -1043,6 +1053,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
+  const [flowTab, setFlowTab] = useState("Main");
+  const [newFlowRows, setNewFlowRows] = useState<FlowRowEntry[]>([]);
   // #105：Flows 面板运营统计时间范围（AE 按 flowId 聚合）。
   const [statsRange, setStatsRange] = useState<FlowStatsRange>("24h");
   // #105 评审：行级动作（Clone/Archive）失败须有反馈，否则超长名等 400 会静默失败。
@@ -1364,13 +1376,21 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         position: flowForm.position,
         collect_clicks: flowForm.collect_clicks,
         schema_type: flowForm.schema_type,
+        offer_selection: flowForm.offer_selection,
+        direct_url: flowForm.direct_url || null,
+        action_type: flowForm.action_type || null,
+        action_payload: flowForm.action_payload || null,
+        filters: flowForm.filters || null,
         monitoring: flowForm.monitoring,
         notes: flowForm.notes || null,
+        rows: flowRowsToJson(newFlowRows),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["entities", "flows"] });
       setFlowOpen(false);
       setFlowForm(EMPTY_FLOW);
+      setNewFlowRows([]);
+      setFlowTab("Main");
     },
   });
 
@@ -2252,7 +2272,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 className="tc-btn tc-btn-primary"
                 disabled={isNew}
                 title={isNew ? "Save the campaign first" : undefined}
-                onClick={() => setFlowOpen(true)}
+                onClick={() => {
+                  setFlowForm(EMPTY_FLOW);
+                  setNewFlowRows([]);
+                  setFlowTab("Main");
+                  setFlowOpen(true);
+                }}
               >
                 Create Flow
               </button>
@@ -2402,158 +2427,256 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   <Icon name="close" width={18} height={18} />
                 </button>
               </header>
+              <div className="flex flex-wrap gap-x-4 border-b border-[var(--tc-border)] px-6">
+                {["Main", "Schema", "Filters", "Monitoring", "Notes"].map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    aria-pressed={flowTab === tab}
+                    className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
+                      flowTab === tab
+                        ? "border-[var(--tc-text)] text-[var(--tc-text)]"
+                        : "border-transparent text-[var(--tc-muted)]"
+                    }`}
+                    onClick={() => setFlowTab(tab)}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
               <div className="max-h-[60vh] space-y-5 overflow-y-auto px-6 py-4">
-                <label className="block space-y-2 text-sm">
-                  <span>Flow name</span>
-                  <input
-                    aria-label="Flow name"
-                    className="tc-input w-full"
-                    autoFocus
-                    value={flowForm.name}
-                    onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
-                  />
-                </label>
-                <fieldset className="space-y-2 text-sm">
-                  <legend>Flow type</legend>
-                  <label className="mr-5 inline-flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="new-flow-type"
-                      checked={flowForm.is_default === 0}
-                      onChange={() => setFlowForm((s) => ({ ...s, is_default: 0 }))}
+                {flowTab === "Main" && (
+                  <>
+                    <label className="block space-y-2 text-sm">
+                      <span>Flow name</span>
+                      <input
+                        aria-label="Flow name"
+                        className="tc-input w-full"
+                        autoFocus
+                        value={flowForm.name}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
+                      />
+                    </label>
+                    <fieldset className="space-y-2 text-sm">
+                      <legend>Flow type</legend>
+                      <label className="mr-5 inline-flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="new-flow-type"
+                          checked={flowForm.is_default === 0}
+                          onChange={() => setFlowForm((s) => ({ ...s, is_default: 0 }))}
+                        />
+                        Regular
+                      </label>
+                      <label className="mr-5 inline-flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="new-flow-type"
+                          checked={flowForm.is_default === 1}
+                          onChange={() => setFlowForm((s) => ({ ...s, is_default: 1 }))}
+                        />
+                        Default
+                      </label>
+                      <label className="inline-flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="new-flow-type"
+                          data-testid="new-flow-type-forced"
+                          checked={flowForm.is_default === 2}
+                          onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
+                        />
+                        Forced
+                      </label>
+                      <p className="text-xs text-[var(--tc-muted)]">
+                        Forced flows take priority by position before regular rotation.
+                      </p>
+                    </fieldset>
+                    <label className="block space-y-2 text-sm">
+                      <span>Offer</span>
+                      {offersQ.isLoading && <p role="status">Loading offers…</p>}
+                      {offersQ.isError && (
+                        <p role="alert" className="text-[var(--tc-danger)]">
+                          Offers unavailable: {(offersQ.error as Error).message}{" "}
+                          <button type="button" className="tc-link" onClick={() => void offersQ.refetch()}>
+                            Retry offers
+                          </button>
+                        </p>
+                      )}
+                      <select
+                        aria-label="Offer"
+                        data-testid="new-flow-offer-select"
+                        className="tc-select w-full"
+                        disabled={offersQ.isLoading || offersQ.isError}
+                        value={flowForm.offer_id}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, offer_id: e.target.value }))}
+                      >
+                        <option value="">—</option>
+                        {(campaignOffers ?? []).map((o) => (
+                          <option key={o.id} value={String(o.id)}>
+                            {String(o.name ?? o.id)} ({String(o.id)})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-2 text-sm">
+                      <span>Landing</span>
+                      {landingsQ.isLoading && <p role="status">Loading landings…</p>}
+                      {landingsQ.isError && (
+                        <p role="alert" className="text-[var(--tc-danger)]">
+                          Landings unavailable: {(landingsQ.error as Error).message}{" "}
+                          <button type="button" className="tc-link" onClick={() => void landingsQ.refetch()}>
+                            Retry landings
+                          </button>
+                        </p>
+                      )}
+                      <select
+                        aria-label="Landing"
+                        data-testid="new-flow-landing-select"
+                        className="tc-select w-full"
+                        disabled={landingsQ.isLoading || landingsQ.isError}
+                        value={flowForm.landing_id}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, landing_id: e.target.value }))}
+                      >
+                        <option value="">—</option>
+                        {(campaignLandings ?? []).map((l) => (
+                          <option key={l.id} value={String(l.id)}>
+                            {String(l.name ?? l.id)} ({String(l.id)})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-2 text-sm">
+                      <span>Position</span>
+                      <input
+                        aria-label="Position"
+                        type="number"
+                        min={0}
+                        className="tc-input w-full"
+                        value={flowForm.position}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        aria-label="Collect clicks"
+                        checked={flowForm.collect_clicks === 1}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
+                      />
+                      Collect clicks
+                    </label>
+                  </>
+                )}
+                {flowTab === "Schema" && (
+                  <>
+                    <label className="block space-y-2 text-sm">
+                      <span>Schema</span>
+                      <select
+                        aria-label="Schema"
+                        className="tc-select w-full"
+                        value={flowForm.schema_type}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, schema_type: e.target.value }))}
+                      >
+                        {["redirect", "preload", "action"].map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-2 text-sm">
+                      <span>Offer selection</span>
+                      <select
+                        aria-label="Offer selection"
+                        className="tc-select w-full"
+                        value={flowForm.offer_selection}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, offer_selection: e.target.value }))}
+                      >
+                        <option value="before_click">Before click</option>
+                        <option value="after_click">After click</option>
+                      </select>
+                    </label>
+                    <FlowRowsEditor
+                      rows={newFlowRows}
+                      onChange={setNewFlowRows}
+                      landingOptions={(campaignLandings ?? []).map((l) => ({
+                        value: String(l.id),
+                        label: String(l.name ?? l.id),
+                      }))}
+                      offerOptions={(campaignOffers ?? []).map((o) => ({
+                        value: String(o.id),
+                        label: String(o.name ?? o.id),
+                      }))}
                     />
-                    Regular
-                  </label>
-                  <label className="mr-5 inline-flex items-center gap-2">
+                    <label className="block space-y-2 text-sm">
+                      <span>Direct URL</span>
+                      <input
+                        aria-label="Direct URL"
+                        className="tc-input w-full"
+                        placeholder="https://…"
+                        value={flowForm.direct_url}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, direct_url: e.target.value }))}
+                      />
+                    </label>
+                    <label className="block space-y-2 text-sm">
+                      <span>Action type</span>
+                      <select
+                        aria-label="Action type"
+                        className="tc-select w-full"
+                        value={flowForm.action_type}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, action_type: e.target.value }))}
+                      >
+                        <option value="">—</option>
+                        {["show_text", "show_html", "show_404", "do_nothing"].map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {Boolean(flowForm.action_type) && ["show_text", "show_html"].includes(flowForm.action_type) && (
+                      <label className="block space-y-2 text-sm">
+                        <span>Action payload</span>
+                        <textarea
+                          aria-label="Action payload"
+                          rows={4}
+                          className="tc-input h-auto w-full py-2 text-sm"
+                          value={flowForm.action_payload}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, action_payload: e.target.value }))}
+                        />
+                      </label>
+                    )}
+                  </>
+                )}
+                {flowTab === "Filters" && (
+                  <FlowFiltersEditor
+                    value={flowForm.filters}
+                    onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
+                  />
+                )}
+                {flowTab === "Monitoring" && (
+                  <label className="flex items-center gap-2 text-sm">
                     <input
-                      type="radio"
-                      name="new-flow-type"
-                      checked={flowForm.is_default === 1}
-                      onChange={() => setFlowForm((s) => ({ ...s, is_default: 1 }))}
+                      type="checkbox"
+                      aria-label="Monitoring"
+                      checked={flowForm.monitoring === 1}
+                      onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
                     />
-                    Default
+                    Monitoring
                   </label>
-                  <label className="inline-flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="new-flow-type"
-                      data-testid="new-flow-type-forced"
-                      checked={flowForm.is_default === 2}
-                      onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
+                )}
+                {flowTab === "Notes" && (
+                  <label className="block space-y-2 text-sm">
+                    <span>Notes</span>
+                    <textarea
+                      aria-label="Notes"
+                      rows={5}
+                      className="tc-input h-auto w-full py-2 text-sm"
+                      value={flowForm.notes}
+                      onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
                     />
-                    Forced
                   </label>
-                  <p className="text-xs text-[var(--tc-muted)]">
-                    Forced = 强制 rotation（Forced 组按 position 优先拦截点击，#101 已接线）。
-                  </p>
-                </fieldset>
-                <label className="block space-y-2 text-sm">
-                  <span>Offer</span>
-                  {offersQ.isLoading && <p role="status">Loading offers…</p>}
-                  {offersQ.isError && (
-                    <p role="alert" className="text-[var(--tc-danger)]">
-                      Offers unavailable: {(offersQ.error as Error).message}{" "}
-                      <button type="button" className="tc-link" onClick={() => void offersQ.refetch()}>
-                        Retry offers
-                      </button>
-                    </p>
-                  )}
-                  <select
-                    aria-label="Offer"
-                    data-testid="new-flow-offer-select"
-                    className="tc-select w-full"
-                    disabled={offersQ.isLoading || offersQ.isError}
-                    value={flowForm.offer_id}
-                    onChange={(e) => setFlowForm((s) => ({ ...s, offer_id: e.target.value }))}
-                  >
-                    <option value="">—</option>
-                    {(campaignOffers ?? []).map((o) => (
-                      <option key={o.id} value={String(o.id)}>
-                        {String(o.name ?? o.id)} ({String(o.id)})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block space-y-2 text-sm">
-                  <span>Landing</span>
-                  {landingsQ.isLoading && <p role="status">Loading landings…</p>}
-                  {landingsQ.isError && (
-                    <p role="alert" className="text-[var(--tc-danger)]">
-                      Landings unavailable: {(landingsQ.error as Error).message}{" "}
-                      <button type="button" className="tc-link" onClick={() => void landingsQ.refetch()}>
-                        Retry landings
-                      </button>
-                    </p>
-                  )}
-                  <select
-                    aria-label="Landing"
-                    data-testid="new-flow-landing-select"
-                    className="tc-select w-full"
-                    disabled={landingsQ.isLoading || landingsQ.isError}
-                    value={flowForm.landing_id}
-                    onChange={(e) => setFlowForm((s) => ({ ...s, landing_id: e.target.value }))}
-                  >
-                    <option value="">—</option>
-                    {(campaignLandings ?? []).map((l) => (
-                      <option key={l.id} value={String(l.id)}>
-                        {String(l.name ?? l.id)} ({String(l.id)})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block space-y-2 text-sm">
-                  <span>Position</span>
-                  <input
-                    aria-label="Position"
-                    type="number"
-                    className="tc-input w-full"
-                    value={flowForm.position}
-                    onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
-                  />
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    aria-label="Collect clicks"
-                    checked={flowForm.collect_clicks === 1}
-                    onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
-                  />
-                  Collect clicks
-                </label>
-                <label className="block space-y-2 text-sm">
-                  <span>Schema</span>
-                  <select
-                    aria-label="Schema"
-                    className="tc-select w-full"
-                    value={flowForm.schema_type}
-                    onChange={(e) => setFlowForm((s) => ({ ...s, schema_type: e.target.value }))}
-                  >
-                    {["redirect", "preload", "action"].map((v) => (
-                      <option key={v} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    aria-label="Monitoring"
-                    checked={flowForm.monitoring === 1}
-                    onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
-                  />
-                  Monitoring
-                </label>
-                <label className="block space-y-2 text-sm">
-                  <span>Notes</span>
-                  <textarea
-                    aria-label="Notes"
-                    rows={3}
-                    className="tc-input h-auto w-full py-2 text-sm"
-                    value={flowForm.notes}
-                    onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
-                  />
-                </label>
+                )}
                 {createFlow.error && (
                   <p role="alert" className="text-sm text-[var(--tc-neg)]">
                     {(createFlow.error as Error).message}

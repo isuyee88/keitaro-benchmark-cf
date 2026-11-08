@@ -124,9 +124,8 @@ jobs:
           test -n "$URL" || { echo "::error::preview.urls 为空"; exit 5; }
           echo "preview_url=$URL" >> "$GITHUB_OUTPUT"
           echo "Preview URL: $URL" >> "$GITHUB_STEP_SUMMARY"
-      # e2e 全量 @ Preview URL（远程模式：不起本地 webServer，route-mock/storageState 跨 origin，
-      # A4 本机三远程轮次 134 绿实证）。显式文件列表排除 prod-review.spec.ts（另一会话在写，
-      # 当前有收集期语法错误会炸全量——合并后其归属者修复即可去掉排除）。
+      # Playwright 按配置发现全量 Preview E2E，包含嵌套 parity state/user-task suites；
+      # prod-review/capture 由 testIgnore 排除，Windows screenshot baseline 只在本地运行。
       # #122 探活：Preview 刚部署存在冷启动/传播窗口（#97 a11y、#113 shell-route-landings
       # 两例假红签名均为页面渲染不出），登录页 HTML 可取才开跑；最长 120s 等待。
       - id: preview-ready
@@ -142,7 +141,8 @@ jobs:
       # #122：环境类假红单次重试（playwright.config retries=1 仅远程模式），重试现场走 trace。
       - id: e2e
         run: |
-          ls e2e/*.spec.ts | grep -v prod-review | xargs npx playwright test
+          node ops/scripts/ci/verify-preview-e2e-manifest.mjs
+          npx playwright test
         env:
           PLAYWRIGHT_BASE_URL: ${{ steps.url.outputs.preview_url }}
       - if: failure()
