@@ -64,25 +64,21 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
   };
 }
 
-/** #104-S1：读 flow 的多行 rotation 行（D1 flow_schema_rows）。表/行缺失（旧库）→ []。 */
+/** Read the complete schema before publishing a new snapshot; read failures keep the old KV value. */
 async function loadFlowRows(db: D1Database, flowId: string): Promise<FlowConfig["rows"]> {
-  try {
-    const res = await db
-      .prepare(
-        "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
-      )
-      .bind(flowId)
-      .all();
-    const rows = (res.results ?? []).map((r: Record<string, unknown>) => ({
-      landingId: (r.landing_id as string | null) ?? null,
-      offerId: (r.offer_id as string | null) ?? null,
-      weight: Number(r.weight ?? 100),
-      position: Number(r.position ?? 0),
-    }));
-    return rows.length > 0 ? rows : undefined;
-  } catch {
-    return undefined; // 表不存在（0025 未 apply 的库）→ 无行，点击侧回退 flow 默认
-  }
+  const res = await db
+    .prepare(
+      "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
+    )
+    .bind(flowId)
+    .all();
+  const rows = (res.results ?? []).map((r: Record<string, unknown>) => ({
+    landingId: (r.landing_id as string | null) ?? null,
+    offerId: (r.offer_id as string | null) ?? null,
+    weight: Number(r.weight ?? 100),
+    position: Number(r.position ?? 0),
+  }));
+  return rows.length > 0 ? rows : undefined;
 }
 
 /** 按 campaign 重建 flow 快照；campaign 为空或列表为空时删除键。 */

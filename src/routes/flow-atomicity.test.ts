@@ -132,4 +132,34 @@ describe("Flow persistence failure boundaries (#195)", () => {
     expect(response.status).toBe(400);
     expect(DB.raw.prepare("SELECT id FROM flows").all()).toEqual([]);
   });
+
+  it("keeps omitted rows, clears explicit empty rows, and preserves children when archived", async () => {
+    const created = await request("POST", "", {
+      name: "Lifecycle",
+      campaign_id: "1",
+      rows: [{ offer_id: "7", weight: 75 }],
+    });
+    const { row } = (await created.json()) as { row: { id: string } };
+    expect((await request("PUT", `/${row.id}`, { name: "Renamed" })).status).toBe(200);
+    const detail = await request("GET", `/${row.id}`);
+    expect(((await detail.json()) as { row: { schema_rows: unknown[] } }).row.schema_rows).toHaveLength(1);
+    expect((await request("PUT", `/${row.id}`, { name: "Renamed", rows: [] })).status).toBe(200);
+    expect(DB.raw.prepare("SELECT id FROM flow_schema_rows WHERE flow_id = ?").all(row.id)).toEqual([]);
+    expect((await request("PUT", `/${row.id}`, { name: "Renamed", rows: [{ weight: 75 }] })).status).toBe(200);
+    expect((await request("DELETE", `/${row.id}`)).status).toBe(200);
+    expect((await request("GET", `/${row.id}`)).status).toBe(404);
+    expect(DB.raw.prepare("SELECT weight FROM flow_schema_rows WHERE flow_id = ?").all(row.id)).toEqual([
+      { weight: 75 },
+    ]);
+  });
+
+  it("keeps consecutive creates and their children distinct", async () => {
+    for (const weight of [25, 75]) {
+      const response = await request("POST", "", { name: `Flow ${weight}`, rows: [{ weight }] });
+      expect(response.status).toBe(201);
+      const { row } = (await response.json()) as { row: { id: string } };
+      expect(DB.raw.prepare("SELECT weight FROM flow_schema_rows WHERE flow_id = ?").all(row.id)).toEqual([{ weight }]);
+    }
+    expect(DB.raw.prepare("SELECT id FROM flows").all()).toHaveLength(2);
+  });
 });

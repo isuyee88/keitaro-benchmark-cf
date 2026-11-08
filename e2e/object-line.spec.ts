@@ -364,6 +364,60 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await expect(page.getByLabel("Send query params")).toBeChecked();
 });
 
+for (const name of ["campaigns", "offers", "domains"] as const) {
+  test(`#195 ${name} detail failure blocks shared editor writes`, async ({ page }) => {
+    await mockObjects(page, {});
+    const writes: string[] = [];
+    await page.route(new RegExp(`/api/admin/${name}/protected$`), (route) => {
+      if (route.request().method() !== "GET") writes.push(route.request().method());
+      return json(route, 500, { ok: false, error: "detail unavailable" });
+    });
+    await page.goto(`/${name}/protected`);
+    await expect(page.getByRole("alert")).toContainText("detail unavailable");
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await expect(page.getByTestId("entity-form")).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+}
+
+test("#195 failed Flow detail blocks editor saves and cloning", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: [campaign(1)],
+    flows: [{ id: "f1", name: "Protected Flow", campaign_id: "c1", state: "active" }],
+  });
+  let failed = true;
+  const writes: string[] = [];
+  await page.route(/\/api\/admin\/flows\/f1$/, async (route) => {
+    if (route.request().method() !== "GET") {
+      writes.push(route.request().method());
+      return route.fallback();
+    }
+    if (failed) return json(route, 500, { ok: false, error: "schema read failed" });
+    return json(route, 200, {
+      ok: true,
+      row: { id: "f1", name: "Protected Flow", campaign_id: "c1", state: "active", schema_rows: [] },
+    });
+  });
+  await page.route(/\/api\/admin\/flows(?:\?.*)?$/, (route) => {
+    if (route.request().method() === "POST") writes.push("POST");
+    return route.fallback();
+  });
+  await page.goto("/flows/f1");
+  await expect(page.getByRole("alert")).toContainText("schema read failed");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("entity-form")).toHaveCount(0);
+  expect(writes).toEqual([]);
+  failed = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByLabel("Flow name")).toHaveValue("Protected Flow");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  failed = true;
+  await page.goto("/campaigns/c1");
+  await page.getByTestId("campaign-flow-clone-f1").click();
+  await expect(page.getByRole("alert")).toContainText("schema read failed");
+  expect(writes).toEqual([]);
+});
+
 test("#105/#161 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive 与 Unicode 名称截断", async ({ page }) => {
   const longFlowName = `${"a".repeat(192)}😀`;
   await mockObjects(page, {

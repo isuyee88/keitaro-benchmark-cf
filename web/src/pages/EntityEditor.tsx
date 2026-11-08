@@ -1109,7 +1109,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   };
 
   const save = useMutation({
-    mutationFn: () => (isNew ? createEntity(name, body()) : updateEntity(name, id!, body())),
+    mutationFn: () => {
+      if (!isNew && !q.isSuccess) throw new Error("Load the object before saving");
+      return isNew ? createEntity(name, body()) : updateEntity(name, id!, body());
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["entities", name] });
       if (isNew || ui.editor === "modal") navigate(config.path);
@@ -1384,6 +1387,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   });
 
   const err = q.error ?? save.error ?? remove.error;
+  const detailBlocked = !isNew && !q.isSuccess;
+  const detailError = (
+    <div className="px-6 py-5" role="alert">
+      <p className="mb-3 text-sm text-[var(--tc-neg)]">{(q.error as Error | null)?.message}</p>
+      <button type="button" className="tc-btn" onClick={() => void q.refetch()}>
+        Retry
+      </button>
+    </div>
+  );
 
   const renderField = (f: FieldConfig, autoFocus = false) => {
     const common = {
@@ -2001,7 +2013,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       <button
         type="submit"
         className="tc-btn tc-btn-primary"
-        disabled={save.isPending || directMutex}
+        disabled={save.isPending || directMutex || detailBlocked}
         form="entity-form"
       >
         {save.isPending ? "Saving…" : label}
@@ -2014,7 +2026,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     return (
       <section data-testid="campaign-editor">
         <h1 className="sr-only">{config.singular} 编辑器</h1>
-        {err && (
+        {err && !q.isError && (
           <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
             {(err as Error).message}
           </p>
@@ -2031,7 +2043,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             <button
               type="button"
               className="tc-btn tc-btn-primary"
-              disabled={save.isPending || listsInvalid || !String(form.name ?? "").trim()}
+              disabled={save.isPending || detailBlocked || listsInvalid || !String(form.name ?? "").trim()}
               onClick={() => save.mutate()}
             >
               {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
@@ -2049,6 +2061,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           <div className="w-full border-r border-[var(--tc-border)] px-4 py-4 lg:w-[400px]">
             {!isNew && q.isLoading ? (
               <p className="text-sm text-[var(--tc-muted)]">Loading…</p>
+            ) : q.isError ? (
+              detailError
             ) : (
               <form
                 id="entity-form"
@@ -2680,6 +2694,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
 
           {!isNew && q.isLoading ? (
             <p className="px-6 py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
+          ) : q.isError ? (
+            <>
+              {detailError}
+              {footer("Save")}
+            </>
           ) : (
             <form
               id="entity-form"
