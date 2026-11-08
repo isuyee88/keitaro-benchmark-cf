@@ -16,6 +16,8 @@ jobs:
     permissions:
       contents: read
       statuses: read
+      pull-requests: read
+      checks: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6（SHA pin，升级需人工改）
       - name: Verify local preflight for this PR head
@@ -24,6 +26,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFLIGHT_SHA: ${{ github.event.pull_request.head.sha }}
           PREFLIGHT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - name: Verify release evidence API contract with workflow token
+        run: node ops/scripts/ci/verify-merge-gate.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.pull_request.base.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # actions/setup-node v4（SHA pin，升级需人工改）
         with:
           node-version: 24

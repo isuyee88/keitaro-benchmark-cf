@@ -159,3 +159,9 @@ receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HE
   修复 PR 生成段未跑通；配置后须补 #79 四项验收演练。
 
 门禁信任边界：receipt/status 是已授权开发者声明；工作流和检查脚本仍可被有写权限的主体修改。缺少分支保护时，仓内门禁只约束定义未被更改的路径，并非不可绕过的外部安全边界。发布前读取生产 commit 与 PR head 的 Git tree SHA，必须完全相同；main 推进造成差异时，应更新 PR 分支并重新验证，不能用旧 head 的绿灯代替。
+
+### 发布证据 API 契约（#185）
+
+发布门禁通过显式 REST GET 分页读取关联 PR、exact-head check runs、commit statuses 和 Git tree。只接受该 head 上 github-actions 的检查，保留 pending/running 重跑阻断及最终源码树一致性要求。PR verify 使用与 deploy 相同的 contents/statuses/pull-requests/checks 只读权限，对已合并 base commit 执行同一门禁；此步骤不触发迁移、部署或业务写入。
+
+若读取失败，先看脚本保留的脱敏错误摘要，再核对失败 endpoint 与 workflow 权限；不要用本机广权限 token 的成功结果代替 workflow token 验收。#185 的原失败定位在 gh pr view 路径，原日志未保留 stderr，不能据此认定具体权限错误。

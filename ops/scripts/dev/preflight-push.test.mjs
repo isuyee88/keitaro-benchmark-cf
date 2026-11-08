@@ -81,6 +81,10 @@ test("workflow runs cloud-only checks once and blocks release before migration",
   assert.match(ci, /on:\s*pull_request:/);
   assert.doesNotMatch(ci, /^ {2}push:/m);
   assert.match(ci, /verify-local-preflight\.mjs/);
+  assert.match(ci, /Verify release evidence API contract with workflow token/);
+  assert.match(ci, /RELEASE_SHA:.*pull_request\.base\.sha/);
+  assert.match(ci, /pull-requests: read/);
+  assert.match(ci, /checks: read/);
   assert.doesNotMatch(ci, /run: npm (test|run (lint|typecheck))/);
   assert.match(ci, /run: npm run build/);
   assert.match(ci, /run: npm run check:bundle/);
