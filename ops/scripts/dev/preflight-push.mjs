@@ -54,7 +54,7 @@ try {
       "-f",
       "context=local/preflight",
       "-f",
-      "description=Local lint, typecheck, unit and script checks passed",
+      "description=Local lint, typecheck, unit, script and Codex policy checks passed",
     ]);
     console.log(`[preflight] Published local/preflight success for ${head}`);
   } else {
