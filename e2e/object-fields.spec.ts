@@ -80,6 +80,7 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     return json(route, 200, { ok: true, limit: 200, offset: 0, rows });
   });
 
+  await page.route("**/api/report/networks**", (route) => json(route, 200, { ok: true, rows: [] }));
   await page.route("**/api/report/over**", (route) => json(route, 200, { ok: true, rows: [] }));
   // Source/Network 的 template 字段是就地搜索下拉，选项来自 settings 模板库。
   await mockSettingsApi(page);

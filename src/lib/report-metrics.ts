@@ -1,5 +1,5 @@
 // report-metrics.ts —— 维度/时间桶的转化与收入合并（F4）。
-// 点击与成本来自 AE；转化/收入/payout 只来自 D1 conversions（approved）。
+// 点击与成本来自 AE；已确认转化/收入/payout 来自 D1 approved；类型计数分别聚合。
 // 维度白名单只覆盖 D1 真实拥有的 5 个归因列；其余维度没有转化数据，不伪造 0 之外的映射。
 import type { Bucket, Dim, GroupedRow, ReportFilters, ReportRow } from "./report";
 
@@ -12,14 +12,20 @@ export const CONVERSION_DIM_COL: Partial<Record<Dim, string>> = {
   sourceId: "source_id",
 };
 
-export interface ConversionMetricRow {
+export interface ConversionCounts {
+  sales?: number;
+  leads?: number;
+  rejected?: number;
+}
+
+export interface ConversionMetricRow extends ConversionCounts {
   value: string;
   conversions: number;
   revenue: number;
   payout: number;
 }
 
-export interface ConversionBucketRow {
+export interface ConversionBucketRow extends ConversionCounts {
   bucket: string;
   conversions: number;
   revenue: number;
@@ -39,7 +45,7 @@ export function conversionDimensionQuery(
 ): MetricQuery | null {
   const col = CONVERSION_DIM_COL[dim];
   if (!col) return null;
-  const where = ["created_at >= ?", "status = 'approved'"];
+  const where = ["created_at >= ?"];
   const params = [sinceISO];
   if (untilISO) {
     where.push("created_at < ?");
@@ -53,9 +59,12 @@ export function conversionDimensionQuery(
     sql: `
 SELECT
   COALESCE(${col}, '') AS dim_value,
-  COUNT(*)             AS conversions,
-  COALESCE(SUM(revenue), 0) AS revenue,
-  COALESCE(SUM(payout), 0)  AS payout
+  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
+  SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}`,
@@ -72,7 +81,7 @@ const BUCKET_EXPR: Record<Bucket, string> = {
 };
 
 export function conversionBucketQuery(bucket: Bucket, sinceISO: string, untilISO?: string): MetricQuery {
-  const where = ["created_at >= ?", "status = 'approved'"];
+  const where = ["created_at >= ?"];
   const params = [sinceISO];
   if (untilISO) {
     where.push("created_at < ?");
@@ -82,9 +91,12 @@ export function conversionBucketQuery(bucket: Bucket, sinceISO: string, untilISO
     sql: `
 SELECT
   ${BUCKET_EXPR[bucket]} AS bucket,
-  COUNT(*)             AS conversions,
-  COALESCE(SUM(revenue), 0) AS revenue,
-  COALESCE(SUM(payout), 0)  AS payout
+  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
+  SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY bucket
@@ -109,6 +121,9 @@ export async function queryConversionDimension(
   return (res?.results ?? []).map((r) => ({
     value: r.dim_value == null ? "" : String(r.dim_value),
     conversions: Number(r.conversions) || 0,
+    sales: Number(r.sales) || 0,
+    leads: Number(r.leads) || 0,
+    rejected: Number(r.rejected) || 0,
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,
   }));
@@ -128,13 +143,24 @@ export async function queryConversionBuckets(
   return (res?.results ?? []).map((r) => ({
     bucket: r.bucket == null ? "" : String(r.bucket),
     conversions: Number(r.conversions) || 0,
+    sales: Number(r.sales) || 0,
+    leads: Number(r.leads) || 0,
+    rejected: Number(r.rejected) || 0,
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,
   }));
 }
 
 /** 由点击/成本 + 转化/收入推导 Keitaro 口径的 7 指标（缺失值按 0）。 */
-export function withDerivedMetrics(row: ReportRow): ReportRow {
+export function withDerivedMetrics<
+  T extends {
+    clicks: number;
+    cost?: number;
+    conversions?: number;
+    revenue?: number;
+    payout?: number;
+  } & ConversionCounts,
+>(row: T) {
   const clicks = row.clicks || 0;
   const cost = row.cost || 0;
   const conversions = row.conversions || 0;
@@ -143,6 +169,10 @@ export function withDerivedMetrics(row: ReportRow): ReportRow {
   return {
     ...row,
     cost,
+    cpc: clicks > 0 ? cost / clicks : 0,
+    sales: row.sales || 0,
+    leads: row.leads || 0,
+    rejected: row.rejected || 0,
     conversions,
     revenue,
     payout: row.payout || 0,
@@ -155,12 +185,34 @@ export function withDerivedMetrics(row: ReportRow): ReportRow {
 
 export function mergeDimensionMetrics(rows: ReportRow[], metrics: ConversionMetricRow[], dim: Dim): ReportRow[] {
   const byValue = new Map(metrics.map((m) => [m.value, m]));
-  return rows.map((row) => {
+  const present = new Set(rows.map((row) => String(row[dim] ?? "")));
+  const empty: ReportRow = {
+    campaignId: "",
+    offerId: "",
+    flowId: null,
+    landingId: null,
+    sourceId: null,
+    subId: null,
+    country: null,
+    device: null,
+    os: null,
+    browser: null,
+    clicks: 0,
+    uniques: 0,
+  };
+  const complete = [
+    ...rows,
+    ...metrics.filter((m) => !present.has(m.value)).map((m) => ({ ...empty, [dim]: m.value })),
+  ];
+  return complete.map((row) => {
     const value = row[dim] == null ? "" : String(row[dim]);
     const m = byValue.get(value);
     return withDerivedMetrics({
       ...row,
       conversions: m?.conversions ?? 0,
+      sales: m?.sales ?? 0,
+      leads: m?.leads ?? 0,
+      rejected: m?.rejected ?? 0,
       revenue: m?.revenue ?? 0,
       payout: m?.payout ?? 0,
     });
@@ -169,15 +221,41 @@ export function mergeDimensionMetrics(rows: ReportRow[], metrics: ConversionMetr
 
 export function mergeBucketMetrics(rows: ReportRow[], metrics: ConversionBucketRow[]): ReportRow[] {
   const byBucket = new Map(metrics.map((m) => [m.bucket, m]));
-  return rows.map((row) => {
-    const m = byBucket.get(String(row.bucket ?? ""));
-    return withDerivedMetrics({
-      ...row,
-      conversions: m?.conversions ?? 0,
-      revenue: m?.revenue ?? 0,
-      payout: m?.payout ?? 0,
+  const present = new Set(rows.map((row) => String(row.bucket ?? "")));
+  const complete = [
+    ...rows,
+    ...metrics
+      .filter((m) => !present.has(m.bucket))
+      .map((m) => ({
+        campaignId: "",
+        offerId: "",
+        flowId: null,
+        landingId: null,
+        sourceId: null,
+        subId: null,
+        country: null,
+        device: null,
+        os: null,
+        browser: null,
+        clicks: 0,
+        uniques: 0,
+        bucket: m.bucket,
+      })),
+  ];
+  return complete
+    .sort((a, b) => String(a.bucket).localeCompare(String(b.bucket)))
+    .map((row) => {
+      const m = byBucket.get(String(row.bucket ?? ""));
+      return withDerivedMetrics({
+        ...row,
+        conversions: m?.conversions ?? 0,
+        sales: m?.sales ?? 0,
+        leads: m?.leads ?? 0,
+        rejected: m?.rejected ?? 0,
+        revenue: m?.revenue ?? 0,
+        payout: m?.payout ?? 0,
+      });
     });
-  });
 }
 
 /** 多维度分组的 D1 转化查询；任一维度/过滤条件不在 D1 归因列内 → null（不伪造）。 */
@@ -194,7 +272,7 @@ export function groupedConversionQuery(
       if (value && !CONVERSION_DIM_COL[dim as Dim]) return null;
     }
   }
-  const where = ["created_at >= ?", "status = 'approved'"];
+  const where = ["created_at >= ?"];
   const params: string[] = [sinceISO];
   if (untilISO) {
     where.push("created_at < ?");
@@ -215,9 +293,12 @@ export function groupedConversionQuery(
     sql: `
 SELECT
   ${select},
-  COUNT(*)                  AS conversions,
-  COALESCE(SUM(revenue), 0) AS revenue,
-  COALESCE(SUM(payout), 0)  AS payout
+  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
+  SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${groupBy}`,
@@ -225,7 +306,7 @@ GROUP BY ${groupBy}`,
   };
 }
 
-export interface GroupedConversionRow {
+export interface GroupedConversionRow extends ConversionCounts {
   values: string[];
   conversions: number;
   revenue: number;
@@ -248,6 +329,9 @@ export async function queryGroupedConversions(
   return (res?.results ?? []).map((r) => ({
     values: dims.map((_, i) => (r[`d${i}`] == null ? "" : String(r[`d${i}`]))),
     conversions: Number(r.conversions) || 0,
+    sales: Number(r.sales) || 0,
+    leads: Number(r.leads) || 0,
+    rejected: Number(r.rejected) || 0,
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,
   }));
@@ -255,24 +339,25 @@ export async function queryGroupedConversions(
 
 /** 合并多维度点击数/成本与 D1 approved 转化，并推导 CR/EPC/ROI。 */
 export function mergeGroupedMetrics(rows: GroupedRow[], metrics: GroupedConversionRow[]): GroupedRow[] {
-  const byKey = new Map(metrics.map((m) => [m.values.join("\u0001"), m]));
-  return rows.map((row) => {
-    const m = byKey.get(row.values.join("\u0001"));
-    const clicks = row.clicks || 0;
-    const cost = row.cost || 0;
-    const conversions = m?.conversions ?? 0;
-    const revenue = m?.revenue ?? 0;
-    const payout = m?.payout ?? 0;
-    const profit = revenue - cost;
-    return {
+  const key = (values: string[]) => JSON.stringify(values);
+  const byKey = new Map(metrics.map((m) => [key(m.values), m]));
+  const present = new Set(rows.map((row) => key(row.values)));
+  const complete = [
+    ...rows,
+    ...metrics
+      .filter((m) => !present.has(key(m.values)))
+      .map((m) => ({ values: m.values, clicks: 0, uniques: 0, cost: 0, bots: 0 })),
+  ];
+  return complete.map((row) => {
+    const m = byKey.get(key(row.values));
+    return withDerivedMetrics({
       ...row,
-      conversions,
-      revenue,
-      payout,
-      profit,
-      cr: clicks > 0 ? conversions / clicks : 0,
-      epc: clicks > 0 ? revenue / clicks : 0,
-      roi: cost > 0 ? profit / cost : 0,
-    };
+      conversions: m?.conversions ?? 0,
+      sales: m?.sales ?? 0,
+      leads: m?.leads ?? 0,
+      rejected: m?.rejected ?? 0,
+      revenue: m?.revenue ?? 0,
+      payout: m?.payout ?? 0,
+    });
   });
 }

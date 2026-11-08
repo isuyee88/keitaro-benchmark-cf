@@ -44,6 +44,9 @@ const url = (path: string) => "/api/report/" + path + "&since_iso=" + since + "&
 describe("#140 object report real SQLite integration", () => {
   it("separates sale/lead/rejected from approved totals and keeps conversion-only sources", async () => {
     const db = await fixture();
+    db.exec(
+      "INSERT INTO conversions(conversion_id,click_id,source_id,campaign_id,conversion_type,status,revenue,created_at) VALUES ('other-campaign','c2','s1','c2','sale','approved',999,'2026-11-02T12:00:00Z')",
+    );
     const query = vi.fn().mockResolvedValue({ data: [{ sourceId: "s1", clicks: 10, uniques: 4, cost: 5 }] });
     const res = await app.request(
       url("over?dim=sourceId&metrics=1&campaign_id=c1"),
