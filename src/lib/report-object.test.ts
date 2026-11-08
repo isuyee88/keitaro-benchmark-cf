@@ -5,14 +5,9 @@ import { mergeGroupedMetrics } from "./report-metrics";
 describe("#140 complete click group collection", () => {
   it("reads every page with stable group ordering and a half-open campaign window", async () => {
     const data = Array.from({ length: 2002 }, (_, i) => ({ d0: String(i), clicks: 1, uniques: 1, cost: 0.1 }));
-    const query = vi
-      .fn()
-      .mockImplementation(async ({ query: sql }: { query: string }) => ({
-        data: data.slice(
-          Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0),
-          Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0) + 2001,
-        ),
-      }));
+    const query = vi.fn().mockImplementation(async ({ query: sql }: { query: string }) => ({
+      data: data.slice(Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0), Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0) + 2001),
+    }));
     const rows = await queryAllClickGroups(
       { query } as any,
       ["offerId"],
@@ -28,14 +23,9 @@ describe("#140 complete click group collection", () => {
   });
   it("collects a single dimension beyond the old 200-row limit", async () => {
     const data = Array.from({ length: 2002 }, (_, i) => ({ sourceId: String(i), clicks: 1 }));
-    const query = vi
-      .fn()
-      .mockImplementation(async ({ query: sql }: { query: string }) => ({
-        data: data.slice(
-          Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0),
-          Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0) + 2001,
-        ),
-      }));
+    const query = vi.fn().mockImplementation(async ({ query: sql }: { query: string }) => ({
+      data: data.slice(Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0), Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0) + 2001),
+    }));
     expect(await queryAllDimensionClicks({ query } as any, "sourceId", "2026-11-01", "2026-11-03", "c1")).toHaveLength(
       2002,
     );
