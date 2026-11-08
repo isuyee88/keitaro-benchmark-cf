@@ -10,7 +10,12 @@ const REMOTE = !!process.env.PLAYWRIGHT_BASE_URL;
 
 export default defineConfig({
   testDir: "./e2e",
-  testIgnore: ["**/prod-review.spec.ts", "**/_capture-*.spec.ts"],
+  testIgnore: [
+    "**/prod-review.spec.ts",
+    "**/_capture-*.spec.ts",
+    // Screenshot baselines are generated on Windows and are not portable to Ubuntu Preview runners.
+    ...(REMOTE ? ["**/parity/visual.spec.ts"] : []),
+  ],
   timeout: 30_000,
   // preview 是单进程，11 个浏览器并行时 chunk/接口会被饿死（页面 5s 内渲染不出来）。
   // 限到 4 个 worker，并给断言 10s 冷启动余量；全量套件仍 <3min。
