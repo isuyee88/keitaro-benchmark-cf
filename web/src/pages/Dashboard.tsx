@@ -8,7 +8,7 @@ import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
 import ReportGrid from "../components/ReportGrid";
 import { Icon } from "../components/icons";
 import { fetchClicks } from "../lib/clicks";
-import { listEntities } from "../lib/entities";
+import { listAllEntities } from "../lib/entities";
 import {
   DIM_LABEL,
   RANGES,
@@ -158,7 +158,7 @@ export default function Dashboard() {
 
   const campaignsQuery = useQuery({
     queryKey: ["dash", "campaigns"],
-    queryFn: () => listEntities("campaigns", 200, 0),
+    queryFn: () => listAllEntities("campaigns"),
     retry: false,
   });
 

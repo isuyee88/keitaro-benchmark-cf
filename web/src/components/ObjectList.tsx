@@ -17,7 +17,7 @@ import {
   createEntity,
   entityConfig,
   bulkAssignGroup,
-  listEntities,
+  listAllEntities,
   listEntitiesPage,
   updateEntity,
   type EntityName,
@@ -405,7 +405,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // Campaign 列表的 Flows 列来自 flows 表（参考为每 campaign 的 flow 数）。
   const flowsQ = useQuery({
     queryKey: ["entities", "flows"],
-    queryFn: () => listEntities("flows", 200),
+    queryFn: () => listAllEntities("flows"),
     enabled: name === "campaigns",
     retry: false,
   });
@@ -422,19 +422,19 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const usesGroupFilter = ui.filters.some((f) => f.key === "group");
   const groupsQ = useQuery({
     queryKey: ["entities", "groups"],
-    queryFn: () => listEntities("groups", 200),
+    queryFn: () => listAllEntities("groups"),
     enabled: usesGroupFilter || supportsGroup,
     retry: false,
   });
   const sourcesQ = useQuery({
     queryKey: ["entities", "sources"],
-    queryFn: () => listEntities("sources", 200),
+    queryFn: () => listAllEntities("sources"),
     enabled: name === "campaigns",
     retry: false,
   });
   const networksQ = useQuery({
     queryKey: ["entities", "networks"],
-    queryFn: () => listEntities("networks", 200),
+    queryFn: () => listAllEntities("networks"),
     enabled: name === "offers",
     retry: false,
   });

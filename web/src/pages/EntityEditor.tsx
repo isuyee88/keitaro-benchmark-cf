@@ -17,7 +17,7 @@ import {
   fieldValue,
   getEntity,
   getLandingZip,
-  listEntities,
+  listAllEntities,
   rowToForm,
   updateEntity,
   uploadLandingZip,
@@ -1220,8 +1220,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   };
 
   const flowsQ = useQuery({
-    queryKey: ["entities", "flows"],
-    queryFn: () => listEntities("flows", 200),
+    queryKey: ["entities", "flows", "campaign", id],
+    queryFn: () => listAllEntities("flows", { campaignId: id, sort: "position", order: "asc" }),
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
@@ -1293,20 +1293,17 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #73：Create Flow 弹层的 Offer/Landing 选择器——选项来自本 campaign 归属的对象（campaign_id 过滤）。
   const offersQ = useQuery({
     queryKey: ["entities", "offers"],
-    queryFn: () => listEntities("offers", 200),
+    queryFn: () => listAllEntities("offers"),
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
   const landingsQ = useQuery({
     queryKey: ["entities", "landings"],
-    queryFn: () => listEntities("landings", 200),
+    queryFn: () => listAllEntities("landings"),
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
-  const campaignOffers = useMemo(
-    () => (offersQ.data ?? []).filter((o) => String(o.campaign_id ?? "") === String(id)),
-    [offersQ.data, id],
-  );
+  const campaignOffers = offersQ.data ?? [];
   const campaignLandings = useMemo(
     () => (landingsQ.data ?? []).filter((l) => String(l.campaign_id ?? "") === String(id)),
     [landingsQ.data, id],
@@ -1315,7 +1312,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #22：Group 字段的下拉选项来自 Groups 对象；历史值不在列表时仍保留为可选项。
   const groupsQ = useQuery({
     queryKey: ["entities", "groups"],
-    queryFn: () => listEntities("groups", 200),
+    queryFn: () => listAllEntities("groups"),
     enabled: config.fields.some((f) => f.type === "group"),
     retry: false,
   });
@@ -1338,7 +1335,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const refQs = useQueries({
     queries: entityRefEntities.map((ent) => ({
       queryKey: ["entities", ent],
-      queryFn: () => listEntities(ent, 200),
+      queryFn: () => listAllEntities(ent),
       retry: false,
       enabled: entityRefEntities.length > 0,
     })),
@@ -1353,6 +1350,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     });
     return out;
   }, [entityRefEntities, refQs]);
+
+  const hasGroupField = config.fields.some((f) => f.type === "group");
+  const hasTemplateField = config.fields.some((f) => f.type === "template");
+  const selectorCatalogLoading =
+    (hasGroupField && groupsQ.isLoading) ||
+    (hasTemplateField && templatesQ.isLoading) ||
+    refQs.some((query) => query.isLoading);
+  const selectorCatalogError =
+    (hasGroupField && groupsQ.isError) ||
+    (hasTemplateField && templatesQ.isError) ||
+    refQs.some((query) => query.isError);
+  const selectorCatalogBlocked = selectorCatalogLoading || selectorCatalogError;
+  const flowDestinationCatalogLoading = offersQ.isLoading || landingsQ.isLoading;
+  const flowDestinationCatalogError = offersQ.isError || landingsQ.isError;
 
   const createFlow = useMutation({
     mutationFn: () =>
@@ -1422,19 +1433,31 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       const names = (groupsQ.data ?? []).map((g) => String(g.name ?? "")).filter(Boolean);
       if (current && !names.includes(current)) names.push(current);
       return (
-        <select
-          aria-label={f.label}
-          className="tc-select w-full"
-          value={current}
-          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
-        >
-          <option value="">—</option>
-          {names.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
+        <>
+          {groupsQ.isLoading && <p role="status">Loading groups…</p>}
+          {groupsQ.isError && (
+            <p role="alert" className="text-[var(--tc-danger)]">
+              Groups unavailable: {(groupsQ.error as Error).message}{" "}
+              <button type="button" className="tc-link" onClick={() => void groupsQ.refetch()}>
+                Retry groups
+              </button>
+            </p>
+          )}
+          <select
+            aria-label={f.label}
+            className="tc-select w-full"
+            value={current}
+            disabled={groupsQ.isLoading || groupsQ.isError}
+            onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+          >
+            <option value="">—</option>
+            {names.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </>
       );
     }
     if (f.type === "template") {
@@ -1458,33 +1481,57 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         });
       };
       return (
-        <TemplateCombobox
-          label={f.label}
-          value={current}
-          options={opts}
-          onChange={applyRows}
-          testId={`template-combobox-${name}`}
-        />
+        <>
+          {templatesQ.isLoading && <p role="status">Loading templates…</p>}
+          {templatesQ.isError && (
+            <p role="alert" className="text-[var(--tc-danger)]">
+              Templates unavailable: {(templatesQ.error as Error).message}{" "}
+              <button type="button" className="tc-link" onClick={() => void templatesQ.refetch()}>
+                Retry templates
+              </button>
+            </p>
+          )}
+          <TemplateCombobox
+            label={f.label}
+            value={current}
+            options={opts}
+            onChange={applyRows}
+            testId={`template-combobox-${name}`}
+          />
+        </>
       );
     }
     if (f.type === "entityRef") {
       const current = String(form[f.key] ?? "");
       const opts = [...(refOptions[f.refEntity ?? "offers"] ?? [])];
       if (current && !opts.some((o) => o.value === current)) opts.push({ value: current, label: current });
+      const query = refQs[entityRefEntities.indexOf(f.refEntity ?? "offers")];
       return (
-        <select
-          aria-label={f.label}
-          className="tc-select w-full"
-          value={current}
-          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
-        >
-          <option value="">—</option>
-          {opts.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+        <>
+          {query?.isLoading && <p role="status">Loading {f.refEntity}…</p>}
+          {query?.isError && (
+            <p role="alert" className="text-[var(--tc-danger)]">
+              {f.refEntity} unavailable: {(query.error as Error).message}{" "}
+              <button type="button" className="tc-link" onClick={() => void query.refetch()}>
+                Retry {f.refEntity}
+              </button>
+            </p>
+          )}
+          <select
+            aria-label={f.label}
+            className="tc-select w-full"
+            value={current}
+            disabled={query?.isLoading || query?.isError}
+            onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+          >
+            <option value="">—</option>
+            {opts.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </>
       );
     }
     if (f.type === "checkbox") {
@@ -2001,7 +2048,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       <button
         type="submit"
         className="tc-btn tc-btn-primary"
-        disabled={save.isPending || directMutex}
+        disabled={save.isPending || directMutex || selectorCatalogBlocked}
         form="entity-form"
       >
         {save.isPending ? "Saving…" : label}
@@ -2031,8 +2078,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             <button
               type="button"
               className="tc-btn tc-btn-primary"
-              disabled={save.isPending || listsInvalid || !String(form.name ?? "").trim()}
-              onClick={() => save.mutate()}
+              disabled={save.isPending || listsInvalid || selectorCatalogBlocked || !String(form.name ?? "").trim()}
+              onClick={() => {
+                if (!selectorCatalogBlocked) save.mutate();
+              }}
             >
               {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
             </button>
@@ -2055,7 +2104,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 data-testid="entity-form"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  save.mutate();
+                  if (!selectorCatalogBlocked) save.mutate();
                 }}
               >
                 <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--tc-border)]">
@@ -2076,6 +2125,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   ))}
                 </div>
                 <div className="py-5">
+                  {selectorCatalogBlocked && (
+                    <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                      A selector catalog is still loading or unavailable. Retry it before saving.
+                    </p>
+                  )}
                   {listsInvalid && tab !== "Lists" && (
                     <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
                       Fix the invalid entries in the{" "}
@@ -2261,6 +2315,17 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             )}
             {isNew ? (
               <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
+            ) : flowsQ.isLoading ? (
+              <p role="status" className="mt-8 text-sm text-[var(--tc-muted)]">
+                Loading flows...
+              </p>
+            ) : flowsQ.isError ? (
+              <div role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
+                <p>{flowsQ.error.message}</p>
+                <button type="button" className="tc-btn mt-2" onClick={() => void flowsQ.refetch()}>
+                  Retry flows
+                </button>
+              </div>
             ) : campaignFlows.length === 0 ? (
               <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
             ) : (
@@ -2428,10 +2493,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     </fieldset>
                     <label className="block space-y-2 text-sm">
                       <span>Offer</span>
+                      {offersQ.isLoading && <p role="status">Loading offers…</p>}
+                      {offersQ.isError && (
+                        <p role="alert" className="text-[var(--tc-danger)]">
+                          Offers unavailable: {(offersQ.error as Error).message}{" "}
+                          <button type="button" className="tc-link" onClick={() => void offersQ.refetch()}>
+                            Retry offers
+                          </button>
+                        </p>
+                      )}
                       <select
                         aria-label="Offer"
                         data-testid="new-flow-offer-select"
                         className="tc-select w-full"
+                        disabled={offersQ.isLoading || offersQ.isError}
                         value={flowForm.offer_id}
                         onChange={(e) => setFlowForm((s) => ({ ...s, offer_id: e.target.value }))}
                       >
@@ -2445,10 +2520,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     </label>
                     <label className="block space-y-2 text-sm">
                       <span>Landing</span>
+                      {landingsQ.isLoading && <p role="status">Loading landings…</p>}
+                      {landingsQ.isError && (
+                        <p role="alert" className="text-[var(--tc-danger)]">
+                          Landings unavailable: {(landingsQ.error as Error).message}{" "}
+                          <button type="button" className="tc-link" onClick={() => void landingsQ.refetch()}>
+                            Retry landings
+                          </button>
+                        </p>
+                      )}
                       <select
                         aria-label="Landing"
                         data-testid="new-flow-landing-select"
                         className="tc-select w-full"
+                        disabled={landingsQ.isLoading || landingsQ.isError}
                         value={flowForm.landing_id}
                         onChange={(e) => setFlowForm((s) => ({ ...s, landing_id: e.target.value }))}
                       >
@@ -2597,6 +2682,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     {(createFlow.error as Error).message}
                   </p>
                 )}
+                {flowDestinationCatalogLoading && <p role="status">Loading Flow destinations…</p>}
+                {flowDestinationCatalogError && (
+                  <p role="alert" className="text-sm text-[var(--tc-danger)]">
+                    Flow destinations are incomplete. Retry the failed catalog before creating this Flow.
+                  </p>
+                )}
               </div>
               <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
                 <button type="button" className="tc-btn" onClick={() => setFlowOpen(false)}>
@@ -2605,8 +2696,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 <button
                   type="button"
                   className="tc-btn tc-btn-primary"
-                  disabled={createFlow.isPending || !flowForm.name.trim()}
-                  onClick={() => createFlow.mutate()}
+                  disabled={
+                    createFlow.isPending ||
+                    flowDestinationCatalogLoading ||
+                    flowDestinationCatalogError ||
+                    !flowForm.name.trim()
+                  }
+                  onClick={() => {
+                    if (!flowDestinationCatalogLoading && !flowDestinationCatalogError) createFlow.mutate();
+                  }}
                 >
                   {createFlow.isPending ? "Applying…" : "Apply"}
                 </button>
@@ -2686,10 +2784,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               data-testid="entity-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                void submit();
+                if (!selectorCatalogBlocked) void submit();
               }}
             >
               <div className="max-h-[55vh] overflow-y-auto px-6 py-5">
+                {selectorCatalogBlocked && (
+                  <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                    A selector catalog is still loading or unavailable. Retry it before saving.
+                  </p>
+                )}
                 {err && (
                   <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
                     {(err as Error).message}
