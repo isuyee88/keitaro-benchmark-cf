@@ -310,6 +310,78 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  137: {
+    title: "Postback inbound and outbound conversion flow",
+    checks: [
+      {
+        name: "outbound URL construction, statuses, and target precedence",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/postback-outbound.test.ts", "-t", "buildPostbackRequests"],
+      },
+      {
+        name: "inbound alias and conversion persistence",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/postback.test.ts", "-t", "payout alias"],
+      },
+      {
+        name: "GET query aliases and conversion date",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/postback.test.ts", "-t", "GET query aliases"],
+      },
+      {
+        name: "form-encoded inbound status training",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/postback.test.ts", "-t", "reads training parameters"],
+      },
+      {
+        name: "configured aliases reject invalid dates",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/postback.test.ts", "-t", "configured postback aliases"],
+      },
+      {
+        name: "trained status mapping preserves the original partner value",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/postback.test.ts", "-t", "trained statuses"],
+      },
+      {
+        name: "route integration, retries, and outbound audit records",
+        kind: "integration",
+        cmd: ["npx", "vitest", "run", "src/routes/postback.integration.test.ts", "-t", "Postback outbound integration"],
+      },
+      {
+        name: "conversion import queues callbacks only for new rows",
+        kind: "integration",
+        cmd: [
+          "npx",
+          "vitest",
+          "run",
+          "src/routes/conversions.test.ts",
+          "-t",
+          "queues and immediately sends outbound callbacks",
+        ],
+      },
+      {
+        name: "durable queue transaction, retries, and lease recovery",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/postback-outbox.test.ts", "-t", "durable postback outbox"],
+      },
+      {
+        name: "atomic status transition guard rejects stale callbacks",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/lib/postback-outbox.test.ts", "-t", "status transition that became illegal"],
+      },
+      {
+        name: "minute queue consumer preserves the hourly rollup schedule",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/cron.test.ts", "-t", "scheduled worker tasks"],
+      },
+      {
+        name: "Postback aliases UI saves to settings",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/settings.spec.ts", "--grep", "#137"],
+      },
+    ],
+  },
   138: {
     title: "Flow Filters 全量补齐：per-row IS NOT（__negate）+ limit_clicks + offer_selection（批次 2 PR-1）",
     checks: [

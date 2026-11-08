@@ -43,6 +43,7 @@ export interface PostbackAliases {
   status: string[];
   payout: string[];
   tid: string[];
+  date: string[];
 }
 
 export interface PostbackSettings {

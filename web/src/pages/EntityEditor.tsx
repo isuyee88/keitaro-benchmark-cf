@@ -1134,7 +1134,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       // 名称截断到 200 字符上限（服务端 name 为 max(200)，超长会 400）。
       const base = String(f.name ?? "Flow");
       const suffix = " (copy)";
-      const name = `${base.slice(0, Math.max(0, 200 - suffix.length))}${suffix}`;
+      const maxBaseLength = Math.max(0, 200 - suffix.length);
+      const baseParts: string[] = [];
+      let baseLength = 0;
+      for (const character of base) {
+        if (baseLength + character.length > maxBaseLength) break;
+        baseParts.push(character);
+        baseLength += character.length;
+      }
+      const name = `${baseParts.join("")}${suffix}`;
       // 副本降级为 Regular(0)——继承 Default/Forced 会产生重复语义，
       // 且 Forced 组按 flowId 字符串比较排序（"10" < "9"），副本可能抢走源 flow 的流量。
       const body: Record<string, unknown> = { ...copy, name, is_default: 0 };

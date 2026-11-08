@@ -7,9 +7,17 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
-import { writeConversion, type ConversionRecord } from "../lib/conversions";
+import { writePostbackConversion, type ConversionRecord } from "../lib/conversions";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
-import { isLegalTransition, normalizeConversionStatus } from "../lib/settings";
+import { normalizePostbackStatus } from "../lib/postback-status";
+import {
+  buildPostbackRequests,
+  type CampaignEntity,
+  type NetworkEntity,
+  type SourceEntity,
+} from "../lib/postback-outbound";
+import { drainPostbackOutbox } from "../lib/postback-outbox";
+import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 
 const ct3 = createCt3();
 
@@ -17,8 +25,8 @@ export const postback = new Hono<{ Bindings: Env }>();
 
 // 回传规范载荷（与 conversions 表对齐；conversionId = 幂等事务键）
 interface PostbackBody {
-  clickId: string;
-  conversionId: string;
+  clickId?: string;
+  conversionId?: string;
   revenue?: number | string;
   payout?: number | string;
   cost?: number | string;
@@ -30,10 +38,75 @@ interface PostbackBody {
   landingId?: string;
   sourceId?: string;
   campaignId?: string;
+  createdAt?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function firstAliasValue(params: URLSearchParams, aliases: string[]): string | undefined {
+  for (const alias of aliases) {
+    const value = params.get(alias)?.trim();
+    if (value) return value;
+  }
+  return undefined;
+}
+
+function asMoneyInput(value: unknown): string | number | undefined {
+  return typeof value === "string" || typeof value === "number" ? value : undefined;
+}
+
+function normalizedBody(raw: unknown, params: URLSearchParams, aliases: Record<string, string[]>): PostbackBody {
+  const input = asRecord(raw);
+  const field = (name: string, queryNames: string[] = []): unknown => {
+    if (input[name] !== undefined && input[name] !== null && input[name] !== "") return input[name];
+    return firstAliasValue(params, [name, ...queryNames]);
+  };
+  const aliasedPayout = firstAliasValue(params, aliases.payout ?? []);
+  return {
+    clickId: field("clickId", ["click_id", ...(aliases.subid ?? [])]) as string | undefined,
+    conversionId: field("conversionId", ["conversion_id", ...(aliases.tid ?? [])]) as string | undefined,
+    status: field("status", aliases.status ?? []) as string | undefined,
+    revenue: asMoneyInput(input.revenue) ?? firstAliasValue(params, ["revenue"]),
+    payout: asMoneyInput(input.payout) ?? aliasedPayout,
+    cost: input.cost as number | string | undefined,
+    currency: input.currency as string | undefined,
+    isUnique: input.isUnique as boolean | undefined,
+    offerId: input.offerId as string | undefined,
+    flowId: input.flowId as string | undefined,
+    landingId: input.landingId as string | undefined,
+    sourceId: input.sourceId as string | undefined,
+    campaignId: input.campaignId as string | undefined,
+    createdAt: field("createdAt", ["created_at", ...(aliases.date ?? [])]) as string | undefined,
+  };
+}
+
+function normalizeConversionDate(value: unknown): string | null | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string") return null;
+  if (
+    value.length > 64 ||
+    !/^\d{4}-\d{2}-\d{2}(?:[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(value)
+  ) {
+    return null;
+  }
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarDate.getUTCFullYear() !== year ||
+    calendarDate.getUTCMonth() !== month - 1 ||
+    calendarDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const date = new Date(hasTimezone ? value : `${value}Z`);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 /** 金额/币种校验与批量导入共用（conversion-input.ts），避免两套口径漂移。 */
-postback.post("/", async (c) => {
+postback.on(["GET", "POST"], "/", async (c) => {
   const env = c.env;
   // 0) 限流护栏：写/敏感端点，按 affiliate 维度 key（M4/B 方案后按网络隔离配额）。
   //    统一 429 信封 + Retry-After（api-plan §4.2）。本地 dev 不连远端限流，逻辑由 mock 层单测。
@@ -44,21 +117,51 @@ postback.post("/", async (c) => {
   }
 
   // 1) POSTBACK_KEY 鉴权（fail → 401）
-  const auth = c.req.header("x-postback-key") || c.req.header("authorization");
+  const requestUrl = new URL(c.req.url);
+  const auth = c.req.header("x-postback-key") || c.req.header("authorization") || requestUrl.searchParams.get("key");
   if (!auth || auth !== env.POSTBACK_KEY) {
     return c.json({ ok: false, status: 401 }, 401);
   }
 
   // 2) body 校验（结构非法 → 400）
-  let body: PostbackBody;
+  const runtime = await loadRuntimeSettings(env);
+  const aliasConfig = runtime.postbackAliases as unknown as Record<string, string[]>;
+  let rawBody: unknown;
+  const queryParams = new URLSearchParams(requestUrl.search);
+  let params = queryParams;
   try {
-    body = (await c.req.json()) as PostbackBody;
+    if (c.req.method === "GET") {
+      rawBody = undefined;
+    } else if (c.req.header("content-type")?.includes("application/json")) {
+      rawBody = await c.req.json();
+    } else if (c.req.header("content-type")?.includes("application/x-www-form-urlencoded")) {
+      params = new URLSearchParams(await c.req.text());
+      for (const [key, value] of queryParams) params.append(key, value);
+      rawBody = undefined;
+    } else {
+      return c.json({ ok: false, status: 400 }, 400);
+    }
   } catch {
     return c.json({ ok: false, status: 400 }, 400);
   }
-  if (!body.clickId || !body.conversionId) {
+  const body = normalizedBody(rawBody, params, aliasConfig);
+  const normalizedStatus = normalizePostbackStatus(body.status, params, runtime.conversionTypes);
+  if (!normalizedStatus.ok) {
+    return c.json({ ok: false, status: 400, error: normalizedStatus.error }, 400);
+  }
+  if (
+    typeof body.clickId !== "string" ||
+    body.clickId.length === 0 ||
+    body.clickId.length > 2048 ||
+    typeof body.conversionId !== "string" ||
+    body.conversionId.trim().length === 0 ||
+    body.conversionId.length > 128
+  ) {
     return c.json({ ok: false, status: 400 }, 400);
   }
+  body.conversionId = body.conversionId.trim();
+  const createdAt = normalizeConversionDate(body.createdAt);
+  if (createdAt === null) return c.json({ ok: false, status: 400, error: "date must be ISO-8601" }, 400);
   // F5：金额/币种/唯一标记严格校验；非法值明确 400，不静默落 0。
   const revenue = parseMoney(body.revenue);
   const payout = parseMoney(body.payout);
@@ -80,11 +183,10 @@ postback.post("/", async (c) => {
     return c.json({ ok: false, status: 422 }, 422);
   }
 
-  // 4) 幂等真写：conversions 表（conversion_id 唯一，ON CONFLICT DO NOTHING）
+  // 4) 以 tid 幂等写入：相同 payload 不变更；新 payload 更新原转化。
   //    + conversion_attribution upsert（click_id 主键，派生读模型）。
   //    冗余快照优先用 postback body 显式字段，缺失回落 ct3 token 的引用位（无需回查 AE）。
   //    状态按 Settings → Conversion types 归一（如 approved → sale）；未命中保留原值。
-  const runtime = await loadRuntimeSettings(env);
   const rec: ConversionRecord = {
     conversionId: body.conversionId,
     clickId: clickPayload.clickId,
@@ -92,37 +194,70 @@ postback.post("/", async (c) => {
     offerId: body.offerId ?? clickPayload.offerId,
     flowId: body.flowId ?? clickPayload.flowId,
     landingId: body.landingId ?? clickPayload.landingId,
-    sourceId: body.sourceId,
+    sourceId: body.sourceId ?? clickPayload.sourceId,
     revenue,
     payout,
     cost,
     currency,
     isUnique: body.isUnique === true,
-    status: normalizeConversionStatus(body.status, runtime.conversionTypes),
+    status: normalizedStatus.status,
+    statusRaw: normalizedStatus.statusRaw,
+    createdAt,
   };
-  // #49 状态机：写库前查既有行的 conversion_type，非法流转明确 400
-  //（同类型重复回传不查不拦，由 conversion_id 唯一键幂等承载 200）。
-  // 既有行查询失败/驱动不支持 first() 不阻断主流程：写库幂等 + 归因 upsert 兜底。
-  let existing: { conversion_type: string | null } | null = null;
+  let campaign: CampaignEntity | null;
+  let source: SourceEntity | null;
+  let network: NetworkEntity | null;
   try {
-    existing = await env.DB.prepare("SELECT conversion_type FROM conversions WHERE conversion_id = ?")
-      .bind(rec.conversionId)
-      .first<{ conversion_type: string | null }>();
+    [campaign, source, network] = await Promise.all([
+      rec.campaignId
+        ? env.DB.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?")
+            .bind(rec.campaignId)
+            .first<CampaignEntity>()
+        : Promise.resolve(null),
+      rec.sourceId
+        ? env.DB.prepare("SELECT id, s2s_postback FROM sources WHERE id = ?").bind(rec.sourceId).first<SourceEntity>()
+        : Promise.resolve(null),
+      rec.offerId
+        ? env.DB.prepare(
+            "SELECT n.id, n.postback_url, n.offer_parameters FROM networks n JOIN offers o ON o.network_id = n.id WHERE o.id = ?",
+          )
+            .bind(rec.offerId)
+            .first<NetworkEntity>()
+        : Promise.resolve(null),
+    ]);
   } catch {
-    existing = null;
+    return c.json({ ok: false, status: 503, error: "outbound configuration lookup unavailable" }, 503);
   }
-  if (existing && isLegalTransition(runtime.conversionTypes, existing.conversion_type, rec.status ?? "") === false) {
-    return c.json(
-      {
-        ok: false,
-        status: 400,
-        error: `illegal conversion status transition: ${existing.conversion_type} -> ${rec.status}`,
-      },
-      400,
-    );
-  }
+  const requests = buildPostbackRequests(rec, campaign, source, network);
+
   try {
-    const { inserted, changes, attribution } = await writeConversion(env.DB, rec);
+    const { inserted, changes, attribution, transitionRejected, currentStatus } = await writePostbackConversion(
+      env.DB,
+      rec,
+      requests,
+      runtime.conversionTypes,
+    );
+    if (transitionRejected) {
+      return c.json(
+        {
+          ok: false,
+          status: 400,
+          error: `illegal conversion status transition: ${currentStatus} -> ${rec.status}`,
+        },
+        400,
+      );
+    }
+
+    try {
+      const drained = await drainPostbackOutbox(env.DB, {
+        timeoutMs: runtime.main.s2sTimeoutSeconds * 1000,
+      });
+      const logs = postbackResultsToLogs(drained.results);
+      if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
+    } catch {
+      // Outbox rows remain durable for the next request or scheduled delivery attempt.
+    }
+
     return c.json({
       ok: true,
       status: 200,

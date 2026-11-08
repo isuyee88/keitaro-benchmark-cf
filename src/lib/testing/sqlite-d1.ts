@@ -43,6 +43,8 @@ const MIGRATIONS = [
   "0028_monitoring_tasks.sql",
   "0029_schema_alignment.sql",
   "0030_flow_offer_selection.sql",
+  "0031_admin_logs.sql",
+  "0032_postback_outbox.sql",
 ];
 
 interface SqliteStatement {
@@ -80,6 +82,10 @@ class TestStatement {
     const r = this.db.prepare(this.sql).run(...this.params);
     return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
   }
+
+  isSelect(): boolean {
+    return /^\s*SELECT\b/i.test(this.sql);
+  }
 }
 
 /** 建一个已跑完全部 migration 的内存库；接口形状只覆盖 CRUD 路由用到的 D1 子集。 */
@@ -93,7 +99,9 @@ export async function createTestD1(): Promise<any> {
       db.exec("BEGIN");
       try {
         const out: unknown[] = [];
-        for (const s of stmts) out.push(await s.run());
+        for (const s of stmts) {
+          out.push(typeof s.isSelect === "function" && s.isSelect() ? await s.all() : await s.run());
+        }
         db.exec("COMMIT");
         return out;
       } catch (e) {

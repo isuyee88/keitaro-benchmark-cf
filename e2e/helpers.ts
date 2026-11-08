@@ -134,6 +134,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
             status: ["type"],
             payout: ["revenue", "payout"],
             tid: ["transaction_id"],
+            date: ["date", "created_at"],
           },
         },
         custom_metrics: { items: [] },

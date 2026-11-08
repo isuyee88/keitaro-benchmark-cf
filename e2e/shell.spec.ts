@@ -104,6 +104,10 @@ async function mockShell(page: import("@playwright/test").Page) {
       body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }),
     }),
   );
+  // #106-S1: Flow editors preload monitoring tasks; keep route smoke tests off the real Worker.
+  await page.route("**/api/admin/flows/*/monitoring-tasks", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, tasks: [] }) }),
+  );
   await mockSettingsApi(page);
   await mockBrandingApi(page);
   await mockArchiveApi(page);

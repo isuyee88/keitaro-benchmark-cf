@@ -181,7 +181,7 @@ test("Templates 独立页已下线：/settings/templates 重定向到 Main", asy
   await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
 });
 
-test("Postback URL：真实地址、key、别名与保存", async ({ page }) => {
+test("#137 Postback URL：真实地址、key、别名与保存", async ({ page }) => {
   const state = await open(page, "/settings/main");
   const sidebar = page.getByLabel("主导航");
   await sidebar.getByRole("button", { name: "Settings", exact: true }).click();
@@ -203,6 +203,8 @@ test("Postback URL：真实地址、key、别名与保存", async ({ page }) => 
 
   await dialog.getByLabel("添加 subid 别名").fill("click_id");
   await dialog.getByLabel("添加 subid 别名").press("Enter");
+  await dialog.getByLabel("添加 date 别名").fill("event_time");
+  await dialog.getByLabel("添加 date 别名").press("Enter");
   await expect(dialog).toContainText("click_id");
   await dialog.getByTestId("postback-save").click();
 
@@ -210,6 +212,7 @@ test("Postback URL：真实地址、key、别名与保存", async ({ page }) => 
   const saved = state.saves.at(-1);
   expect(saved?.key).toBe("postback");
   expect((saved?.value as any).aliases.subid).toContain("click_id");
+  expect((saved?.value as any).aliases.date).toContain("event_time");
 });
 
 test("Status：展示真实运行时计数与组件表", async ({ page }) => {

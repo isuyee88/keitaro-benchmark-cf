@@ -8,6 +8,9 @@ import type { Env } from "../types";
 import { conversionLogQuery, mapConversionRows, type ConversionStatusFilter } from "../lib/conversion-log";
 import { importConversions } from "../lib/import-conversions";
 import { isValidSince, sinceFromQuery } from "../lib/time";
+import { drainPostbackOutbox } from "../lib/postback-outbox";
+import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
+import { loadRuntimeSettings } from "../lib/runtime-settings";
 
 export const conversions = new Hono<{ Bindings: Env }>();
 
@@ -41,7 +44,20 @@ conversions.post("/import", async (c) => {
     return c.json({ ok: false, status: 400, error: `too many rows, max ${IMPORT_MAX_ROWS} per request` }, 400);
   }
   try {
-    const result = await importConversions(c.env.DB, body.rows, body.dryRun === true);
+    const dryRun = body.dryRun === true;
+    const result = await importConversions(c.env.DB, body.rows, dryRun);
+    if (!dryRun && result.inserted > 0) {
+      try {
+        const runtime = await loadRuntimeSettings(c.env);
+        const drained = await drainPostbackOutbox(c.env.DB, {
+          timeoutMs: runtime.main.s2sTimeoutSeconds * 1000,
+        });
+        const logs = postbackResultsToLogs(drained.results);
+        if (logs.length > 0) await batchInsertAdminLogs(c.env.DB, logs);
+      } catch {
+        // Imported conversions and their pending outbox rows remain durable if delivery is unavailable.
+      }
+    }
     return c.json({ ok: true, ...result });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "import failed" }, 502);

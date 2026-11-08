@@ -306,6 +306,10 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
   await page.route("**/api/admin/landings/*/zip", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, zip: null }) }),
   );
+  // #106-S1：Flow 编辑页会预拉 Monitoring 任务；视觉基线保持空任务，不引入时间态。
+  await page.route("**/api/admin/flows/*/monitoring-tasks", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, tasks: [] }) }),
+  );
   await page.route(ENTITY_DETAIL_RE, (r) => {
     const parts = new URL(r.request().url()).pathname.split("/");
     const key = `${parts[parts.length - 2]}/${decodeURIComponent(parts[parts.length - 1])}`;
