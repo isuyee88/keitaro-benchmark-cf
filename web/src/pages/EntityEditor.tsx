@@ -17,7 +17,7 @@ import {
   fieldValue,
   getEntity,
   getLandingZip,
-  listEntities,
+  listAllEntities,
   rowToForm,
   updateEntity,
   uploadLandingZip,
@@ -1208,8 +1208,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   };
 
   const flowsQ = useQuery({
-    queryKey: ["entities", "flows"],
-    queryFn: () => listEntities("flows", 200),
+    queryKey: ["entities", "flows", "campaign", id],
+    queryFn: () => listAllEntities("flows", { campaignId: id, sort: "position", order: "asc" }),
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
@@ -1281,20 +1281,17 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #73：Create Flow 弹层的 Offer/Landing 选择器——选项来自本 campaign 归属的对象（campaign_id 过滤）。
   const offersQ = useQuery({
     queryKey: ["entities", "offers"],
-    queryFn: () => listEntities("offers", 200),
+    queryFn: () => listAllEntities("offers"),
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
   const landingsQ = useQuery({
     queryKey: ["entities", "landings"],
-    queryFn: () => listEntities("landings", 200),
+    queryFn: () => listAllEntities("landings"),
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
-  const campaignOffers = useMemo(
-    () => (offersQ.data ?? []).filter((o) => String(o.campaign_id ?? "") === String(id)),
-    [offersQ.data, id],
-  );
+  const campaignOffers = offersQ.data ?? [];
   const campaignLandings = useMemo(
     () => (landingsQ.data ?? []).filter((l) => String(l.campaign_id ?? "") === String(id)),
     [landingsQ.data, id],
@@ -1303,7 +1300,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #22：Group 字段的下拉选项来自 Groups 对象；历史值不在列表时仍保留为可选项。
   const groupsQ = useQuery({
     queryKey: ["entities", "groups"],
-    queryFn: () => listEntities("groups", 200),
+    queryFn: () => listAllEntities("groups"),
     enabled: config.fields.some((f) => f.type === "group"),
     retry: false,
   });
@@ -1326,7 +1323,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const refQs = useQueries({
     queries: entityRefEntities.map((ent) => ({
       queryKey: ["entities", ent],
-      queryFn: () => listEntities(ent, 200),
+      queryFn: () => listAllEntities(ent),
       retry: false,
       enabled: entityRefEntities.length > 0,
     })),
@@ -2236,6 +2233,17 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             )}
             {isNew ? (
               <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
+            ) : flowsQ.isLoading ? (
+              <p role="status" className="mt-8 text-sm text-[var(--tc-muted)]">
+                Loading flows...
+              </p>
+            ) : flowsQ.isError ? (
+              <div role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
+                <p>{flowsQ.error.message}</p>
+                <button type="button" className="tc-btn mt-2" onClick={() => void flowsQ.refetch()}>
+                  Retry flows
+                </button>
+              </div>
             ) : campaignFlows.length === 0 ? (
               <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
             ) : (

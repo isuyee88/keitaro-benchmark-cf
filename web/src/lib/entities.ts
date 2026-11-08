@@ -382,6 +382,7 @@ export interface EntityListQuery {
   group?: string;
   source?: string;
   network?: string;
+  campaignId?: string;
   sort?: string;
   order?: "asc" | "desc";
 }
@@ -402,11 +403,29 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.group) qs.set("group", params.group);
   if (params.source) qs.set("source", params.source);
   if (params.network) qs.set("network", params.network);
+  if (params.campaignId) qs.set("campaign_id", params.campaignId);
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
   const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`);
   const rows = data.rows ?? [];
   return { rows, total: Number(data.total ?? rows.length) };
+}
+
+/** Complete catalogs for relation selectors; reject partial responses instead of dropping options. */
+export async function listAllEntities(
+  name: EntityName,
+  params: Omit<EntityListQuery, "limit" | "offset"> = {},
+): Promise<EntityRow[]> {
+  const limit = 250;
+  let rows: EntityRow[] = [];
+  for (let offset = 0; offset <= 100_000; offset += limit) {
+    const page = await listEntitiesPage(name, { sort: "id", order: "asc", ...params, limit, offset });
+    const next = [...rows, ...page.rows];
+    if (next.length >= page.total) return next;
+    if (page.rows.length < limit) throw new Error("Incomplete entity catalog; refresh to retry.");
+    rows = next;
+  }
+  throw new Error("Entity catalog exceeds the supported pagination range.");
 }
 
 export async function getEntity(name: EntityName, id: string): Promise<EntityRow> {

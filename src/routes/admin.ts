@@ -159,7 +159,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const group = (c.req.query("group") ?? "").trim().slice(0, 200) || undefined;
     const source = (c.req.query("source") ?? "").trim().slice(0, 128) || undefined;
     const network = (c.req.query("network") ?? "").trim().slice(0, 128) || undefined;
-    const filter = { search, state, group, source, network };
+    const campaignId = c.req.query("campaign_id");
+    if (
+      campaignId !== undefined &&
+      (!def.fields.includes("campaign_id") || !campaignId.trim() || campaignId.length > 128)
+    ) {
+      return c.json({ ok: false, status: 400, error: "bad ?campaign_id=" }, 400);
+    }
+    const filter = { search, state, group, source, network, campaignId };
     const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
