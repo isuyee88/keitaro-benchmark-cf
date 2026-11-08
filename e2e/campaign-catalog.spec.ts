@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function mockCatalog(page: Page, failFlows = false) {
-  let failing = failFlows;
+async function mockCatalog(page: Page, options: { failFlows?: boolean; failOffers?: boolean } = {}) {
+  let failingFlows = options.failFlows ?? false;
+  let failingOffers = options.failOffers ?? false;
   const flowScopes: string[] = [];
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -11,7 +12,7 @@ async function mockCatalog(page: Page, failFlows = false) {
     }
     if (path === "/api/admin/flows") {
       flowScopes.push(url.searchParams.get("campaign_id") ?? "");
-      if (failing) return route.fulfill({ status: 503, json: { ok: false, error: "Flow catalog unavailable" } });
+      if (failingFlows) return route.fulfill({ status: 503, json: { ok: false, error: "Flow catalog unavailable" } });
       const offset = Number(url.searchParams.get("offset"));
       const rows = Array.from({ length: 251 }, (_, i) => ({
         id: String(i + 1),
@@ -22,6 +23,7 @@ async function mockCatalog(page: Page, failFlows = false) {
       return route.fulfill({ json: { ok: true, total: rows.length, rows: rows.slice(offset, offset + 250) } });
     }
     if (path === "/api/admin/offers") {
+      if (failingOffers) return route.fulfill({ status: 503, json: { ok: false, error: "Offer catalog unavailable" } });
       const offset = Number(url.searchParams.get("offset"));
       const rows = Array.from({ length: 251 }, (_, i) => ({ id: String(i + 1), name: `Shared offer ${i + 1}` }));
       return route.fulfill({ json: { ok: true, total: rows.length, rows: rows.slice(offset, offset + 250) } });
@@ -30,8 +32,11 @@ async function mockCatalog(page: Page, failFlows = false) {
   });
   return {
     flowScopes,
-    recover: () => {
-      failing = false;
+    recoverFlows: () => {
+      failingFlows = false;
+    },
+    recoverOffers: () => {
+      failingOffers = false;
     },
   };
 }
@@ -47,11 +52,25 @@ test("Campaign displays scoped flows after page one and shared offer catalog", a
 });
 
 test("Campaign distinguishes flow query failure from empty state and can retry", async ({ page }) => {
-  const catalog = await mockCatalog(page, true);
+  const catalog = await mockCatalog(page, { failFlows: true });
   await page.goto("/campaigns/c1");
   await expect(page.getByRole("alert")).toContainText("Flow catalog unavailable");
   await expect(page.getByText("There are no flows yet.")).toHaveCount(0);
-  catalog.recover();
+  catalog.recoverFlows();
   await page.getByRole("button", { name: "Retry flows" }).click();
   await expect(page.getByTestId("campaign-flow-row-251")).toBeVisible();
+});
+
+test("Create Flow blocks an incomplete Offer catalog and retries it", async ({ page }) => {
+  const catalog = await mockCatalog(page, { failOffers: true });
+  await page.goto("/campaigns/c1");
+  await expect(page.getByTestId("campaign-flow-row-251")).toBeVisible();
+  await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Offer catalog unavailable" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Apply" })).toBeDisabled();
+  catalog.recoverOffers();
+  await page.getByRole("alert").filter({ hasText: "Offers unavailable" }).getByRole("button").click();
+  await expect(page.getByTestId("new-flow-offer-select")).toContainText("Shared offer 251 (251)");
+  await page.getByRole("textbox", { name: "Flow name" }).fill("Recovered Flow");
+  await expect(page.getByRole("button", { name: "Apply" })).toBeEnabled();
 });
