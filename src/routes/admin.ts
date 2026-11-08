@@ -253,19 +253,15 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .bind(...q.params)
       .first();
     if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-    // #104-S1：flows 单条附带多行 rotation 行（编辑器回显用）；表未建（0025 未 apply）→ 空数组。
+    // Failed child reads must fail the detail load; an empty schema would allow destructive saves.
     let schemaRows: Record<string, unknown>[] = [];
     if (name === "flows") {
-      try {
-        const rr = await c.env.DB.prepare(
-          "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
-        )
-          .bind(String((row as Record<string, unknown>).id ?? ""))
-          .all();
-        schemaRows = (rr.results ?? []) as Record<string, unknown>[];
-      } catch {
-        schemaRows = [];
-      }
+      const rr = await c.env.DB.prepare(
+        "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
+      )
+        .bind(String((row as Record<string, unknown>).id ?? ""))
+        .all();
+      schemaRows = (rr.results ?? []) as Record<string, unknown>[];
     }
     return c.json({
       ok: true,
@@ -486,14 +482,19 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     let newId = 0;
     try {
       if (flowRows) {
-        // 行与 flow 主行同一 batch 事务：INSERT flow 取 last_row_id 后按新 id 写行。
-        // D1 batch 无跨语句变量，先单独 INSERT 主行拿 id，再 batch 行（行失败则整体验证失败，主行留存可接受
-        // ——幂等重试路径：同请求再 PUT 覆盖行）。
-        const res = await c.env.DB.prepare(q.sql)
-          .bind(...q.params)
-          .run();
-        newId = Number(res.meta?.last_row_id ?? 0);
-        await c.env.DB.batch(flowRowStatements(c, String(newId), flowRows));
+        // D1 batches do not interleave. The first statement creates exactly one AUTOINCREMENT
+        // parent, so its ID is the largest Flow ID throughout this transaction, including after
+        // child inserts. Do not use connection-scoped last_insert_rowid() for the child IDs.
+        const results = await c.env.DB.batch([
+          c.env.DB.prepare(q.sql).bind(...q.params),
+          ...flowRows.map((row) =>
+            c.env.DB.prepare(
+              `INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position)
+SELECT id, ?, ?, ?, ? FROM flows ORDER BY id DESC LIMIT 1`,
+            ).bind(row.landing_id ?? null, row.offer_id ?? null, row.weight, row.position),
+          ),
+        ]);
+        newId = Number(results[0].meta?.last_row_id ?? 0);
       } else {
         const res = await c.env.DB.prepare(q.sql)
           .bind(...q.params)
