@@ -19,7 +19,23 @@ interface ApiEnvelope {
   status?: number;
   error?: string;
   code?: string;
+  issues?: unknown;
   [key: string]: unknown;
+}
+
+interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
+function validationDetails(value: unknown): ValidationIssue[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((issue): ValidationIssue[] => {
+    if (!issue || typeof issue !== "object") return [];
+    const { path, message } = issue as Record<string, unknown>;
+    if (typeof path !== "string" || !path || typeof message !== "string" || !message) return [];
+    return [{ path, message }];
+  });
 }
 
 export interface ApiFetchOptions extends RequestInit {
@@ -71,7 +87,10 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
         window.location.assign(`/login?next=${next}`);
       }
     }
-    throw new ApiError(body?.error ?? `HTTP ${res.status}`, res.status, body?.code);
+    const message = body?.error ?? `HTTP ${res.status}`;
+    const details = validationDetails(body?.issues);
+    const detailText = details.map(({ path, message: detail }) => `${path}: ${detail}`).join("; ");
+    throw new ApiError(detailText ? `${message}: ${detailText}` : message, res.status, body?.code);
   }
 
   return body as T;
