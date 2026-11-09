@@ -25,6 +25,7 @@ import {
   type FieldConfig,
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
+import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
 import { apiFetch } from "../lib/api";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
@@ -1140,32 +1141,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
   });
   const cloneFlow = useMutation({
-    mutationFn: async (f: Record<string, unknown>) => {
-      // #105 评审：列表 API 不含 rows（SELECT * 无 flow_schema_rows），须读单条详情取 schema_rows，
-      // 否则多行 rotation flow 的副本会丢行、点击行为静默改变（回退顶层 offer/landing）。
-      const detail = await getEntity("flows", String(f.id));
-      const schemaRows = (detail.schema_rows as Array<Record<string, unknown>> | undefined) ?? [];
-      // 仅复制可写字段；id/archived_at/created_at/updated_at/schema_rows 由服务端生成/单独转交。
-      const copy: Record<string, unknown> = { ...f };
-      for (const k of ["id", "archived_at", "created_at", "updated_at", "rows", "schema_rows"]) delete copy[k];
-      // 名称截断到 200 字符上限（服务端 name 为 max(200)，超长会 400）。
-      const base = String(f.name ?? "Flow");
-      const suffix = " (copy)";
-      const maxBaseLength = Math.max(0, 200 - suffix.length);
-      const baseParts: string[] = [];
-      let baseLength = 0;
-      for (const character of base) {
-        if (baseLength + character.length > maxBaseLength) break;
-        baseParts.push(character);
-        baseLength += character.length;
-      }
-      const name = `${baseParts.join("")}${suffix}`;
-      // 副本降级为 Regular(0)——继承 Default/Forced 会产生重复语义，
-      // 且 Forced 组按 flowId 字符串比较排序（"10" < "9"），副本可能抢走源 flow 的流量。
-      const body: Record<string, unknown> = { ...copy, name, is_default: 0 };
-      if (schemaRows.length > 0) body.rows = schemaRows;
-      return createEntity("flows", body);
-    },
+    mutationFn: (f: Record<string, unknown>) => duplicateFlow(String(f.id)),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["entities", "flows"] });
       setFlowActionError("");
