@@ -1,5 +1,7 @@
 import { isRouteErrorResponse, useRouteError } from "react-router";
 
+import { Icon } from "./icons";
+
 function isChunkLoadError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return /failed to fetch dynamically imported module|importing a module script failed|loading chunk \d+ failed|failed to fetch module script/i.test(
@@ -13,18 +15,18 @@ export default function RouteErrorBoundary() {
 
   if (chunkFailure) {
     return (
-      <main className="grid min-h-screen place-items-center bg-slate-50 p-6 text-slate-900" role="alert">
-        <section className="w-full max-w-lg rounded border border-slate-200 bg-white p-6 shadow-sm">
+      <main className="grid min-h-screen place-items-center p-6 text-[var(--tc-text)]" role="alert">
+        <section className="w-full max-w-lg border border-[var(--tc-border)] bg-[var(--tc-surface)] p-6 shadow-sm">
           <h1 className="text-lg font-semibold">This page could not be loaded</h1>
-          <p className="mt-2 text-sm text-slate-600">
+          <p className="mt-2 text-sm text-[var(--tc-text-muted)]">
             The page files may have changed or the connection may have been interrupted. Reload to try again.
           </p>
           <button
-            className="mt-5 inline-flex min-h-10 items-center gap-2 rounded bg-blue-700 px-4 text-sm font-medium text-white hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            className="tc-btn tc-btn-primary mt-5 inline-flex items-center gap-2"
             onClick={() => window.location.reload()}
             type="button"
           >
-            <span aria-hidden="true">↻</span>
+            <Icon name="refresh" width={18} height={18} />
             Reload page
           </button>
         </section>
@@ -39,10 +41,10 @@ export default function RouteErrorBoundary() {
       : "An unexpected error occurred.";
 
   return (
-    <main className="grid min-h-screen place-items-center bg-slate-50 p-6 text-slate-900" role="alert">
-      <section className="w-full max-w-lg rounded border border-slate-200 bg-white p-6 shadow-sm">
+    <main className="grid min-h-screen place-items-center p-6 text-[var(--tc-text)]" role="alert">
+      <section className="w-full max-w-lg border border-[var(--tc-border)] bg-[var(--tc-surface)] p-6 shadow-sm">
         <h1 className="text-lg font-semibold">Unable to display this page</h1>
-        <p className="mt-2 break-words text-sm text-slate-600">{message}</p>
+        <p className="mt-2 break-words text-sm text-[var(--tc-text-muted)]">{message}</p>
       </section>
     </main>
   );
