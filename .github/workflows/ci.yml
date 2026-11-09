@@ -1,6 +1,6 @@
 # 本地 lint/typecheck/unit/脚本/Codex 离线检查通过后发布 exact-head local/preflight status。
 # PR 只跑一次云端 build/bundle、D1 drift 和 Preview E2E，不重复本地检查。
-# deploy 在任何迁移/部署前验证合并 PR 的本地及云端证据。
+# deploy 在任何迁移/部署前验证合并 PR 的本地及云端证据；PR 检查只验证当前 PR。
 name: ci
 on:
   pull_request:
@@ -16,9 +16,6 @@ jobs:
     permissions:
       contents: read
       statuses: read
-      pull-requests: read
-      checks: read
-      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6（SHA pin，升级需人工改）
       - name: Verify local preflight for this PR head
@@ -27,11 +24,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFLIGHT_SHA: ${{ github.event.pull_request.head.sha }}
           PREFLIGHT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      - name: Verify release evidence API contract with workflow token
-        run: node ops/scripts/ci/verify-merge-gate.mjs
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ github.event.pull_request.base.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # actions/setup-node v4（SHA pin，升级需人工改）
         with:
           node-version: 24
