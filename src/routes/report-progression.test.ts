@@ -40,6 +40,22 @@ const request = (e: ReturnType<typeof env>, url = `${path}?${search}`, headers: 
   app.request(url, { headers }, e as never);
 
 describe("#250 single Flow reader boundary", () => {
+  it("does not accept a malformed or wrong-scope resource result as known disabled capture", async () => {
+    for (const row of [{}, { id: "3", campaign_id: "1" }, { id: "2", campaign_id: "9" }]) {
+      const e = env();
+      e.first.mockResolvedValue(row as never);
+      const response = await request(e);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ ok: false, code: "scope_unavailable" });
+      expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+    }
+  });
+  it("treats a malformed limiter result as unavailable, not a valid denial", async () => {
+    const e = env();
+    e.ADMIN_RATE_LIMITER.limit.mockResolvedValue({} as never);
+    expect((await request(e)).status).toBe(503);
+    expect(e.DB.prepare).not.toHaveBeenCalled();
+  });
   it("authenticates before parsing or touching resources", async () => {
     const e = env();
     const response = await request(e, `${path}?sql=SELECT`, {});

@@ -65,6 +65,15 @@ async function fixtureApi(page: Page) {
 }
 const toggle = (page: Page, id = 2) => page.getByTestId(`campaign-flow-progression-${id}`);
 const summary = (page: Page) => page.getByTestId("flow-progression-summary");
+test("#250 inner refresh advances the selected range end rather than rereading an old snapshot", async ({ page }) => {
+  const control = await fixtureApi(page);
+  await open(page);
+  await expect(summary(page)).toHaveAttribute("data-state", "not_enabled");
+  const first = control.calls[0];
+  await summary(page).getByRole("button", { name: "刷新 LP/Offer 指标" }).click();
+  await expect.poll(() => control.calls.length).toBe(2);
+  expect(Date.parse(control.calls[1].until)).toBeGreaterThan(Date.parse(first.until));
+});
 async function open(page: Page) {
   await page.goto("/campaigns/1");
   await toggle(page).click();

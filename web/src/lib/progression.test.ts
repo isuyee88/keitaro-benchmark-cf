@@ -13,6 +13,25 @@ import {
 const request = { campaignId: "1", flowId: "2", since: "2026-11-09T00:00:00.000Z", until: "2026-11-10T00:00:00.000Z" };
 afterEach(() => vi.unstubAllGlobals());
 describe("#250 independent nullable progression decoder", () => {
+  it("rejects a JSON array queryState instead of coercing it to a valid partial state", () => {
+    const fixture = progressionReportFixture(request, "partial");
+    const malformed = { ...fixture, summary: { ...fixture.summary, queryState: ["not_queried"] } };
+    expect(progressionResponseSchema.safeParse(malformed).success).toBe(false);
+    expect(() => parseProgressionResponse(malformed, request)).toThrow();
+  });
+  it("never describes an unavailable failure as capture_not_enabled", () => {
+    const fixture = progressionReportFixture(request, "unavailable");
+    const metric = { value: null, state: "unavailable", reason: "capture_not_enabled" };
+    const malformed = {
+      ...fixture,
+      summary: {
+        ...fixture.summary,
+        metrics: { lpViews: metric, lpClicks: metric, lpCtr: metric, offerVisits: metric },
+      },
+    };
+    expect(progressionResponseSchema.safeParse(malformed).success).toBe(false);
+    expect(() => parseProgressionResponse(malformed, request)).toThrow();
+  });
   it.each(["not_enabled", "pending", "partial", "unavailable", "available"] as const)(
     "accepts cross-validated %s fixtures without converting nulls to0",
     (state) => {
