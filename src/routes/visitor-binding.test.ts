@@ -1,0 +1,310 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { app } from "../app";
+import { UniqueShard } from "../durable/UniqueShard";
+import { createCt3 } from "../lib/ct3";
+import { toFlowConfig, type FlowConfig } from "../lib/flow-config";
+
+const SECRET = "visitor-binding-test";
+const ct3 = createCt3();
+
+function fixture(campaignId = "camp-1") {
+  const records = new Map<string, unknown>();
+  const storage = {
+    get: async (key: string) => records.get(key),
+    put: async (key: string, value: unknown) => {
+      records.set(key, value);
+    },
+    delete: async (key: string) => records.delete(key),
+    list: async ({
+      prefix = "",
+      startAfter = "",
+      limit = 100,
+    }: { prefix?: string; startAfter?: string; limit?: number } = {}) =>
+      new Map(
+        [...records]
+          .filter(([key]) => key.startsWith(prefix) && key > startAfter)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(0, limit),
+      ),
+    transaction: async <T>(operation: (txn: DurableObjectTransaction) => Promise<T>): Promise<T> =>
+      operation(storage as unknown as DurableObjectTransaction),
+  };
+  const shard = new UniqueShard({ storage, id: { name: campaignId } } as never, {} as never);
+  const campaign: Record<string, unknown> = {
+    campaignId,
+    state: "active",
+    bindVisitors: "s",
+    flowRotation: "weighted",
+    bindingGeneration: "2026-11-10T00:00:00.000Z",
+  };
+  let flows: FlowConfig[] = [flow("A", 100, { campaignId }), flow("B", 0, { campaignId })];
+  const runtime: Record<string, unknown> = { version: 1 };
+  const env = {
+    ENVIRONMENT: "test",
+    CLICK_TOKEN_SECRET: SECRET,
+    CLICK_TOKEN_SECRET_PREVIOUS: "old-secret",
+    CLICK_AE: { writeDataPoint: vi.fn() },
+    DOMAIN_CONFIG_CACHE: {
+      get: vi.fn(async (key: string) =>
+        key === `campaign:${campaignId}`
+          ? JSON.stringify(campaign)
+          : key === `flows:${campaignId}`
+            ? JSON.stringify(flows)
+            : key.startsWith("settings:")
+              ? JSON.stringify(runtime)
+              : null,
+      ),
+    },
+    UNIQUE_DO: { idFromName: vi.fn(() => ({})), get: vi.fn(() => shard) },
+  };
+  const hit = async (cookie = "", explicitFlow = "", url = "") => {
+    const token = await ct3.sign(
+      {
+        clickId: "seed",
+        campaignId,
+        offerId: "",
+        landingId: "",
+        flowId: explicitFlow,
+        variant: "v1",
+        issuedAt: new Date().toISOString(),
+      },
+      SECRET,
+    );
+    return app.request(
+      `https://track.example/c/${token}${url}`,
+      { headers: { cookie, "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
+  };
+  return {
+    campaign,
+    runtime,
+    shard,
+    env,
+    records,
+    hit,
+    setFlows: (value: FlowConfig[]) => {
+      flows = value;
+    },
+  };
+}
+
+function flow(id: string, weight: number, extra: Partial<FlowConfig> = {}): FlowConfig {
+  return {
+    ...toFlowConfig({ id, campaign_id: "camp-1", state: "active", weight, position: 0 }),
+    actionType: "show_text",
+    actionPayload: id,
+    ...extra,
+  };
+}
+
+function visitorCookie(response: Response): string {
+  return (
+    response.headers
+      .getSetCookie()
+      .find((value) => value.startsWith("__Host-cvb="))
+      ?.split(";")[0] ?? ""
+  );
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("#135 real browser visitor Regular Flow binding", () => {
+  it("keeps the same browser on its Regular Flow when new traffic moves to another flow", async () => {
+    const f = fixture();
+    const first = await f.hit();
+    expect(await first.text()).toBe("A");
+    const cookie = visitorCookie(first);
+    expect(cookie).toMatch(/^__Host-cvb=v1\./);
+    f.setFlows([flow("A", 0), flow("B", 100)]);
+    const repeat = await f.hit(cookie);
+    expect(await repeat.text()).toBe("A");
+    expect(visitorCookie(repeat)).toBe(cookie);
+    expect(await (await f.hit()).text()).toBe("B");
+    const cookies = repeat.headers.getSetCookie();
+    expect(cookies).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^ct=/),
+        expect.stringMatching(/__Host-cvb=.*Secure; HttpOnly; SameSite=Lax/),
+      ]),
+    );
+  });
+
+  it("uses sliding seconds TTL independently of fixed-window uniqueness", async () => {
+    const f = fixture();
+    f.campaign.cookiesTtl = 10;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    const start = Date.now();
+    const first = await f.hit();
+    const cookie = visitorCookie(first);
+    f.setFlows([flow("A", 0), flow("B", 100)]);
+    clock.mockReturnValue(start + 9_000);
+    expect(await (await f.hit(cookie)).text()).toBe("A");
+    clock.mockReturnValue(start + 18_000);
+    expect(await (await f.hit(cookie)).text()).toBe("A");
+    clock.mockReturnValue(start + 28_001);
+    expect(await (await f.hit(cookie)).text()).toBe("B");
+  });
+
+  it("checks Forced before binding and leaves the Regular binding intact", async () => {
+    const f = fixture();
+    const cookie = visitorCookie(await f.hit());
+    f.setFlows([flow("A", 0), flow("B", 100), flow("forced", 100, { isDefault: 2 })]);
+    const forced = await f.hit(cookie);
+    expect(await forced.text()).toBe("forced");
+    expect(visitorCookie(forced)).toBe("");
+    f.setFlows([flow("A", 0), flow("B", 100)]);
+    expect(await (await f.hit(cookie)).text()).toBe("A");
+  });
+
+  it("explicit Flow links neither create nor use visitor binding", async () => {
+    const f = fixture();
+    const explicit = await f.hit("", "B");
+    expect(await explicit.text()).toBe("B");
+    expect(visitorCookie(explicit)).toBe("");
+    const cookie = visitorCookie(await f.hit());
+    expect(await (await f.hit(cookie, "B")).text()).toBe("B");
+    expect(await (await f.hit(cookie)).text()).toBe("A");
+  });
+
+  it.each(["direct", "offer", "landing", "do_nothing"])(
+    "retains both cookies for the %s response path",
+    async (path) => {
+      const f = fixture();
+      const target = flow(
+        "A",
+        100,
+        path === "direct"
+          ? { actionType: null, directUrl: "https://destination.example/path" }
+          : path === "do_nothing"
+            ? { actionType: "do_nothing" }
+            : { actionType: null, offerId: "offer", landingId: path === "landing" ? "landing" : null },
+      );
+      f.setFlows([target]);
+      const originalGet = f.env.DOMAIN_CONFIG_CACHE.get.getMockImplementation()!;
+      f.env.DOMAIN_CONFIG_CACHE.get.mockImplementation(async (key: string) =>
+        key === "offer:offer"
+          ? JSON.stringify({ offerId: "offer", url: "https://destination.example/path", campaignId: "camp-1" })
+          : key === "landing:landing"
+            ? "<p>Landing</p>"
+            : originalGet(key),
+      );
+      const response = await f.hit();
+      expect(response.status).toBe(path === "landing" || path === "do_nothing" ? 200 : 302);
+      expect(visitorCookie(response)).not.toBe("");
+      expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith("ct="))).toBe(true);
+    },
+  );
+
+  it("defaults to 24 hours and continues a valid browser binding after 30 minutes", async () => {
+    const f = fixture();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    const first = await f.hit();
+    expect([...f.records].find(([key]) => key.startsWith("visitor_binding:v1:"))?.[1]).toMatchObject({
+      expiresAt: start + 86_400_000,
+    });
+    const cookie = visitorCookie(first);
+    f.setFlows([flow("A", 0), flow("B", 100)]);
+    clock.mockReturnValue(start + 60 * 60 * 1000);
+    expect(await (await f.hit(cookie)).text()).toBe("A");
+  });
+
+  it("a short-TTL Campaign cannot shorten the shared browser identity or another Campaign binding", async () => {
+    const long = fixture();
+    const short = fixture("camp-short");
+    short.campaign.cookiesTtl = 1;
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    const cookie = visitorCookie(await long.hit());
+    const shortResponse = await short.hit(cookie);
+    const header = shortResponse.headers.getSetCookie().find((value) => value.startsWith("__Host-cvb="))!;
+    const maxAge = Number(/Max-Age=(\d+)/.exec(header)?.[1]);
+    expect(maxAge).toBe(31_536_000);
+    clock.mockReturnValue(start + 2_000);
+    long.setFlows([flow("A", 0), flow("B", 100)]);
+    expect(await (await long.hit(maxAge > 2 ? visitorCookie(shortResponse) : "")).text()).toBe("A");
+  });
+
+  it.each(["inactive", "archived", "wrong-campaign", "removed", "default"])(
+    "does not reuse %s bound flows",
+    async (invalid) => {
+      const f = fixture();
+      const cookie = visitorCookie(await f.hit());
+      const invalidA = flow(
+        "A",
+        0,
+        invalid === "wrong-campaign"
+          ? { campaignId: "other" }
+          : invalid === "default"
+            ? { isDefault: 1 }
+            : { state: invalid },
+      );
+      f.setFlows(invalid === "removed" ? [flow("B", 100)] : [invalidA, flow("B", 100)]);
+      expect(await (await f.hit(cookie)).text()).toBe("B");
+    },
+  );
+
+  it("resets binding on a Campaign generation change and preserves filter bypass for an existing binding", async () => {
+    const f = fixture();
+    const cookie = visitorCookie(await f.hit());
+    f.setFlows([flow("A", 0, { filters: JSON.stringify({ keyword: ["never"] }) }), flow("B", 100)]);
+    expect(await (await f.hit(cookie)).text()).toBe("A");
+    f.campaign.bindingGeneration = "2026-11-10T00:00:01.000Z";
+    expect(await (await f.hit(cookie)).text()).toBe("B");
+  });
+
+  it.each(["privacy", "cookies", "sl", "slo", "random", "sequential", "old-snapshot"])(
+    "does not bind under %s",
+    async (disabled) => {
+      const f = fixture();
+      const cookie = visitorCookie(await f.hit());
+      const binding = vi.spyOn(f.shard, "selectVisitorFlow");
+      if (disabled === "privacy") f.runtime.privacy = { allowCollectingData: false };
+      if (disabled === "cookies") f.runtime.main = { trackingCookies: false };
+      if (disabled === "sl" || disabled === "slo") f.campaign.bindVisitors = disabled;
+      if (disabled === "random" || disabled === "sequential") f.campaign.flowRotation = disabled;
+      if (disabled === "old-snapshot") delete f.campaign.bindingGeneration;
+      const response = await f.hit(cookie);
+      expect(response.status).toBe(200);
+      expect(visitorCookie(response)).toBe("");
+      expect(binding).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects forged browser identity and keeps DO failure behavior", async () => {
+    const f = fixture();
+    const first = await f.hit();
+    const cookie = visitorCookie(first);
+    expect(cookie).not.toBe("");
+    f.setFlows([flow("A", 0), flow("B", 100)]);
+    expect(await (await f.hit(`${cookie.slice(0, -1)}!`)).text()).toBe("B");
+    const spy = vi.spyOn(f.shard, "isUnique").mockRejectedValue(new Error("storage unavailable"));
+    expect((await f.hit(cookie)).status).toBe(500);
+    spy.mockRestore();
+  });
+
+  it("binding RPC failure follows the existing DO 500 response without issuing identity cookies", async () => {
+    const f = fixture();
+    vi.spyOn(f.shard, "selectVisitorFlow").mockRejectedValue(new Error("binding storage unavailable"));
+    const response = await f.hit();
+    expect(response.status).toBe(500);
+    expect(visitorCookie(response)).toBe("");
+    expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("does not create a binding when no Regular Flow is eligible", async () => {
+    const f = fixture();
+    f.setFlows([flow("default", 100, { isDefault: 1 })]);
+    const response = await f.hit();
+    expect(await response.text()).toBe("default");
+    expect(visitorCookie(response)).toBe("");
+    expect([...f.records.keys()].some((key) => key.startsWith("visitor_binding:v1:"))).toBe(false);
+  });
+
+  it("excludes wrong-Campaign candidates from new weighted binding", async () => {
+    const f = fixture();
+    f.setFlows([flow("outside", 1000, { campaignId: "other" }), flow("B", 100)]);
+    expect(await (await f.hit()).text()).toBe("B");
+  });
+});

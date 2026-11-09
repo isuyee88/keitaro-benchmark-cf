@@ -8,20 +8,42 @@ import { UniqueShard } from "../durable/UniqueShard";
 function makeShard(getOverride?: (key: string, map: Map<string, unknown>) => Promise<unknown>): {
   shard: UniqueShard;
   map: Map<string, unknown>;
+  list: ReturnType<typeof vi.fn>;
 } {
   const map = new Map<string, unknown>();
-  const ctx = {
-    storage: {
-      map,
-      get: async <T>(key: string): Promise<T | undefined> =>
-        (getOverride ? await getOverride(key, map) : map.get(key)) as T | undefined,
-      put: async (key: string, value: unknown): Promise<void> => {
-        map.set(key, value);
-      },
+  const list = vi.fn(
+    async (opts: { prefix: string; startAfter?: string; limit: number }) =>
+      new Map(
+        [...map]
+          .filter(([key]) => key.startsWith(opts.prefix) && key > (opts.startAfter ?? ""))
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(0, opts.limit),
+      ),
+  );
+  const storage = {
+    get: async <T>(key: string): Promise<T | undefined> =>
+      (getOverride ? await getOverride(key, map) : map.get(key)) as T | undefined,
+    put: async (key: string, value: unknown): Promise<void> => {
+      map.set(key, value);
     },
+    delete: async (key: string): Promise<boolean> => map.delete(key),
+    list,
+    transaction: async <T>(operation: (txn: DurableObjectTransaction) => Promise<T>): Promise<T> => {
+      const before = new Map(map);
+      try {
+        return await operation(storage as unknown as DurableObjectTransaction);
+      } catch (error) {
+        map.clear();
+        for (const [key, value] of before) map.set(key, value);
+        throw error;
+      }
+    },
+  };
+  const ctx = {
+    storage,
     id: { name: "test-shard" },
   };
-  return { shard: new UniqueShard(ctx as never, {} as never), map };
+  return { shard: new UniqueShard(ctx as never, {} as never), map, list };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -169,5 +191,132 @@ describe("#135 UniqueShard TTL/bind（对齐 campaign.cookies_ttl / bind_visitor
     const { shard, map } = makeShard();
     await shard.isUnique("1.2.3.4", "UA", { bindVisitors: "sl", landingId: "L1" });
     expect([...map.keys()].some((k) => k.startsWith("seen_bind|sl"))).toBe(true);
+  });
+});
+
+describe("#135 atomic Regular Flow visitor binding", () => {
+  const request = (over: Record<string, unknown> = {}) => ({
+    visitorKey: "a".repeat(64),
+    generation: "save-1",
+    eligibleFlowIds: ["A", "B"],
+    newFlowId: "A",
+    ttlSeconds: 10,
+    ...over,
+  });
+
+  it("concurrent requests agree on the first selection and keep binding separate from uniqueness", async () => {
+    const { shard, map } = makeShard();
+    const results = await Promise.all([
+      shard.selectVisitorFlow(request()),
+      shard.selectVisitorFlow(request({ newFlowId: "B" })),
+    ]);
+    expect(results).toEqual([{ flowId: "A" }, { flowId: "A" }]);
+    expect((await shard.isUnique("ip", "ua")).isUnique).toBe(true);
+    expect([...map.keys()].filter((key) => key.startsWith("visitor_binding:v1:"))).toHaveLength(1);
+  });
+
+  it("renews sliding expiry, survives a new shard instance and expires to a fresh selection", async () => {
+    const { shard, map } = makeShard();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    await shard.selectVisitorFlow(request());
+    clock.mockReturnValue(10_000);
+    expect(await shard.selectVisitorFlow(request({ newFlowId: "B" }))).toEqual({ flowId: "A" });
+    const storage = {
+      get: async (key: string) => map.get(key),
+      put: async (key: string, value: unknown) => {
+        map.set(key, value);
+      },
+      list: async () => new Map(),
+      delete: async (key: string) => map.delete(key),
+      transaction: async <T>(fn: (txn: DurableObjectTransaction) => Promise<T>): Promise<T> =>
+        fn(storage as unknown as DurableObjectTransaction),
+    };
+    const cold = new UniqueShard({ storage, id: { name: "test-shard" } } as never, {} as never);
+    clock.mockReturnValue(19_000);
+    expect(await cold.selectVisitorFlow(request({ newFlowId: "B" }))).toEqual({ flowId: "A" });
+    clock.mockReturnValue(29_000);
+    expect(await cold.selectVisitorFlow(request({ newFlowId: "B" }))).toEqual({ flowId: "B" });
+  });
+
+  it("does not manufacture a binding without a valid new candidate", async () => {
+    const { shard, map } = makeShard();
+    expect(await shard.selectVisitorFlow(request({ newFlowId: null }))).toEqual({ flowId: null });
+    expect([...map.keys()].filter((key) => key.startsWith("visitor_binding:v1:"))).toHaveLength(0);
+  });
+
+  it("invalidates generations and forbidden flows, accepting weight-zero existing flows supplied by the route", async () => {
+    const { shard } = makeShard();
+    await shard.selectVisitorFlow(request());
+    expect(await shard.selectVisitorFlow(request({ newFlowId: null }))).toEqual({ flowId: "A" });
+    expect(await shard.selectVisitorFlow(request({ generation: "save-2", newFlowId: "B" }))).toEqual({ flowId: "B" });
+    expect(await shard.selectVisitorFlow(request({ generation: "save-2", eligibleFlowIds: ["A"] }))).toEqual({
+      flowId: "A",
+    });
+  });
+
+  it("cleans at most 32 expired records per request and never touches uniqueness keys", async () => {
+    const { shard, map, list } = makeShard();
+    map.set("visitor_binding_meta:v1", { count: 40, cursor: "" });
+    for (let i = 0; i < 40; i++)
+      map.set(`visitor_binding:v1:${i.toString().padStart(64, "0")}`, {
+        flowId: "A",
+        generation: "save-1",
+        expiresAt: 0,
+      });
+    map.set("seen_ip_ua|ip\0ua", 1);
+    await shard.selectVisitorFlow(request());
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ prefix: "visitor_binding:v1:", limit: 32 }));
+    expect([...map.keys()].filter((key) => key.startsWith("visitor_binding:v1:"))).toHaveLength(9);
+    expect(map.get("seen_ip_ua|ip\0ua")).toBe(1);
+  });
+
+  it("enforces the record cap without evicting active browser bindings", async () => {
+    const { shard, map } = makeShard();
+    map.set("visitor_binding_meta:v1", { count: 50_000, cursor: "" });
+    await expect(shard.selectVisitorFlow(request())).rejects.toThrow("Visitor binding capacity exceeded");
+    expect([...map.keys()].filter((key) => key.startsWith("visitor_binding:v1:"))).toHaveLength(0);
+  });
+
+  it("advances cleanup when capacity rejects a new browser so later expired pages remain reclaimable", async () => {
+    const { shard, map } = makeShard();
+    map.set("visitor_binding_meta:v1", { count: 50_000, cursor: "" });
+    for (let i = 0; i < 33; i++)
+      map.set(`visitor_binding:v1:${i.toString().padStart(64, "0")}`, {
+        flowId: "A",
+        generation: "save-1",
+        expiresAt: i < 32 ? Date.now() + 60_000 : 0,
+      });
+    await expect(shard.selectVisitorFlow(request())).rejects.toThrow("Visitor binding capacity exceeded");
+    expect(map.get("visitor_binding_meta:v1")).toMatchObject({
+      count: 50_000,
+      cursor: `visitor_binding:v1:${"31".padStart(64, "0")}`,
+    });
+    await expect(shard.selectVisitorFlow(request())).resolves.toEqual({ flowId: "A" });
+  });
+
+  it("rejects malformed RPC input before accessing storage", async () => {
+    const { shard, list } = makeShard();
+    await expect(shard.selectVisitorFlow(request({ visitorKey: "raw browser ID" }))).rejects.toThrow(
+      "Invalid visitor binding request",
+    );
+    await expect(shard.selectVisitorFlow(request({ newFlowId: "outside" }))).rejects.toThrow(
+      "Invalid visitor binding request",
+    );
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("releases the binding queue after storage failure", async () => {
+    let fail = true;
+    const { shard } = makeShard(async (key, map) => {
+      if (fail) {
+        fail = false;
+        throw new Error("unavailable");
+      }
+      return map.get(key);
+    });
+    const first = shard.selectVisitorFlow(request());
+    const second = shard.selectVisitorFlow(request({ newFlowId: "B" }));
+    await expect(first).rejects.toThrow("unavailable");
+    await expect(second).resolves.toEqual({ flowId: "B" });
   });
 });

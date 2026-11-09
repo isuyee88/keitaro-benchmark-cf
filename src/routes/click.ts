@@ -11,6 +11,13 @@ import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../li
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { landingConfigKey } from "../lib/landing-config";
 import { resolveFlowTarget } from "../../shared/flow-schema";
+import {
+  bindingTtlSeconds,
+  visitorIdentity,
+  visitorCookie,
+  type VisitorBindingRequest,
+  type VisitorBindingResult,
+} from "../lib/visitor-binding";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
 import {
   isConfiguredBot,
@@ -460,6 +467,7 @@ click.get("/:token", async (c) => {
   //   privacy.allowCollectingData=false → 不产生统计口径，判重按「新访客」处理（不写 DO 指纹）。
   //   DO 异常时不额外处理：与旧行为一致，由 isUnique 自身语义决定。
   type UniqueStub = {
+    selectVisitorFlow(input: VisitorBindingRequest): Promise<VisitorBindingResult>;
     isUnique(
       ip: string,
       ua: string,
@@ -472,7 +480,7 @@ click.get("/:token", async (c) => {
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub;
     uniqueStub = stub;
     // #135：TTL/bindVisitors 按 campaign 快照配置（旧快照无字段 → undefined → DO 回退 30min/仅 ip_ua）。
-    // landing/offer 绑定维度取签发时 payload 值（决策后不回填，与 Keitaro visitor 绑定语义一致）。
+    // sl/slo 的旧判重维度仍取签发时 payload 值；这不是 visitor 目标绑定。
     const bindVisitors =
       campaignCfg?.bindVisitors === "sl" || campaignCfg?.bindVisitors === "slo" ? campaignCfg.bindVisitors : undefined;
     const ttlMs = campaignCfg?.cookiesTtl && campaignCfg.cookiesTtl > 0 ? campaignCfg.cookiesTtl * 1000 : undefined;
@@ -502,14 +510,46 @@ click.get("/:token", async (c) => {
   //   random     = 等权随机（忽略 weight）；
   //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
   const rotation = campaignCfg?.flowRotation ?? "weighted";
+  const bindingEnabled =
+    !payload.flowId &&
+    !forcedFlow &&
+    uniqueStub &&
+    runtime.main.trackingCookies &&
+    campaignCfg?.bindVisitors === "s" &&
+    rotation === "weighted" &&
+    campaignCfg.bindingGeneration &&
+    campaignCfg.campaignId === payload.campaignId;
+  const rotationPool = bindingEnabled ? regulars.filter((flow) => flow.campaignId === payload.campaignId) : regulars;
   const pickedRegular =
     rotation === "sequential"
-      ? (regulars[0] ?? null) // activeMatching 已按 position 升序稳定排序
+      ? (rotationPool[0] ?? null) // activeMatching 已按 position 升序稳定排序
       : rotation === "random"
-        ? pickRandom(regulars, clickId)
-        : pickWeighted(regulars, clickId);
+        ? pickRandom(rotationPool, clickId)
+        : pickWeighted(rotationPool, clickId);
+  let selectedRegular = pickedRegular;
+  if (bindingEnabled && uniqueStub && campaignCfg?.bindingGeneration) {
+    const identity = await visitorIdentity(
+      c.req.header("cookie") ?? "",
+      env.CLICK_TOKEN_SECRET,
+      env.CLICK_TOKEN_SECRET_PREVIOUS,
+    );
+    const ttlSeconds = bindingTtlSeconds(campaignCfg.cookiesTtl);
+    // Existing bindings bypass Regular filters and weight changes, but never state/type/ownership checks.
+    const eligible = flows.filter(
+      (flow) => flow.campaignId === payload.campaignId && flow.state === "active" && flow.isDefault === 0,
+    );
+    const result = await uniqueStub.selectVisitorFlow({
+      visitorKey: identity.visitorKey,
+      generation: campaignCfg.bindingGeneration,
+      eligibleFlowIds: eligible.map((flow) => flow.flowId),
+      newFlowId: pickedRegular?.flowId ?? null,
+      ttlSeconds,
+    });
+    selectedRegular = eligible.find((flow) => flow.flowId === result.flowId) ?? null;
+    if (selectedRegular) c.header("Set-Cookie", visitorCookie(identity.token), { append: true });
+  }
   const selectedFlow =
-    (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? pickedRegular ?? defaultFlow;
+    (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
 
   // 2.1.1 #104-S1：多行 rotation 二级抽行（Keitaro streams.html「Schema」）。
   //  行权重为相对权重（行和≠100 允许）；全 0 或无行 → 回退 flow 顶层 offer/landing。
@@ -564,7 +604,7 @@ click.get("/:token", async (c) => {
         revenue: 0,
       });
     }
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
     const outboundParams = campaignOutboundParams(
       campaignCfg,
@@ -595,7 +635,7 @@ click.get("/:token", async (c) => {
       return c.json({ ok: false, status: 404 }, 404); // 与现有 404 路径同口径（不写 AE）
     }
     if (actionType === "do_nothing") {
-      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
+      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
       return c.body(null, 200); // 200 空体，不写 AE、不跳转
     }
@@ -623,7 +663,7 @@ click.get("/:token", async (c) => {
         revenue: 0,
       });
     }
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
     return actionType === "show_html"
       ? c.html(actionFlow.actionPayload ?? "", 200)
@@ -683,7 +723,7 @@ click.get("/:token", async (c) => {
   // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
   // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
   const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
-  c.header("Set-Cookie", cookieVal);
+  c.header("Set-Cookie", cookieVal, { append: true });
 
   // 5.1 LP 路由（F3）：flow 绑定 landing 且 KV 有预渲染 HTML → 200 HTML；
   //     缺失时回退下面的 offer 302（不让点击落空）。
