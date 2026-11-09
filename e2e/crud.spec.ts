@@ -23,6 +23,8 @@ async function mockOffers(page: import("@playwright/test").Page) {
   const fulfill = (route: Route, status: number, body: unknown) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
+  await page.route("**/api/report/over**", (route) => fulfill(route, 200, { ok: true, rows: [] }));
+
   await page.route(item, async (route) => {
     const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop()!);
     const idx = store.findIndex((o) => o.id === id);

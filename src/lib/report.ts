@@ -26,6 +26,10 @@ export interface ReportRow {
   clicks: number; // 加权点击数（SUM _sample_interval）
   uniques: number; // 加权唯一访客（SUM _sample_interval * double1）
   cost?: number; // 投流成本（d2，当前写入恒 0；接入成本回拉后生效）
+  sales?: number;
+  leads?: number;
+  rejected?: number;
+  cpc?: number;
   conversions?: number; // 已确认转化（D1 approved；metrics=1 时返回）
   revenue?: number; // 已确认收入（D1 approved）
   payout?: number; // 已确认 payout（D1 approved）
@@ -60,7 +64,12 @@ LIMIT 100`;
 }
 
 // M3.5 报表维度定价：按任意单值维度聚合（offer/campaign/flow/landing/source/country/device/os/browser）。
-export function dimensionReportQuery(dimension: Dim, sinceISO: string, campaignId?: string): ReportQuery {
+export function dimensionReportQuery(
+  dimension: Dim,
+  sinceISO: string,
+  campaignId?: string,
+  opts?: GroupQueryOptions,
+): ReportQuery {
   const col = DIM_COL[dimension]; // 列名已在枚举白名单内，防注入
   const where = ["timestamp >= $since"];
   const params: Record<string, string> = { since: sinceISO };
@@ -77,13 +86,19 @@ SELECT
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}
-ORDER BY clicks DESC
-LIMIT 200`;
+ORDER BY clicks DESC, ${col}
+LIMIT ${opts ? (opts.limit ?? 2000) + 1 : 200}${opts?.offset ? "\nOFFSET " + opts.offset : ""}`;
   return { sql, params };
 }
 
 /** M5 范围查询（AE 侧）：[from, until) 的单维度聚合，供「今天」实时段与 D1 历史段拼接。 */
-export function dimensionRangeQuery(dimension: Dim, fromISO: string, toISO: string): ReportQuery {
+export function dimensionRangeQuery(
+  dimension: Dim,
+  fromISO: string,
+  toISO: string,
+  campaignId?: string,
+  opts?: GroupQueryOptions,
+): ReportQuery {
   const col = DIM_COL[dimension];
   const sql = `
 SELECT
@@ -93,11 +108,11 @@ SELECT
   SUM(double2)          AS cost
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE timestamp >= $from
-  AND timestamp < $until
+  AND timestamp < $until${campaignId ? "\n  AND index1 = $campaign" : ""}
 GROUP BY ${col}
-ORDER BY clicks DESC
-LIMIT 200`;
-  return { sql, params: { from: fromISO, until: toISO } };
+ORDER BY clicks DESC, ${col}
+LIMIT ${opts ? (opts.limit ?? 2000) + 1 : 200}${opts?.offset ? "\nOFFSET " + opts.offset : ""}`;
+  return { sql, params: { from: fromISO, until: toISO, ...(campaignId ? { campaign: campaignId } : {}) } };
 }
 
 export type Bucket = "hour" | "day" | "month" | "weekday";
@@ -262,7 +277,7 @@ SELECT
 FROM events.analyticsEngine."keitaro_click_events"
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${groupBy}
-ORDER BY clicks DESC
+ORDER BY clicks DESC, ${groupBy}
 LIMIT ${limit + 1}${offset > 0 ? `\nOFFSET ${offset}` : ""}`;
   return { sql, params };
 }
@@ -289,6 +304,10 @@ export interface GroupedRow {
   cost: number;
   /** #105：机器人点击数（blob10=is_bot，加权）。分组 SQL 恒返回该列。 */
   bots: number;
+  sales?: number;
+  leads?: number;
+  rejected?: number;
+  cpc?: number;
   conversions?: number;
   revenue?: number;
   payout?: number;
@@ -307,6 +326,7 @@ export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: Dim[]):
       uniques: +((r.uniques as number) || 0),
       cost: +((r.cost as number) || 0),
       bots: +((r.bots as number) || 0),
+      ...optionalTypeMetrics(r),
       ...(r.conversions == null ? {} : { conversions: +r.conversions || 0 }),
       ...(r.revenue == null ? {} : { revenue: +r.revenue || 0 }),
       ...(r.payout == null ? {} : { payout: +r.payout || 0 }),
@@ -340,6 +360,7 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     clicks: +r.clicks || 0,
     uniques: +r.uniques || 0,
     cost: +r.cost || 0,
+    ...optionalTypeMetrics(r),
     ...(r.conversions == null ? {} : { conversions: +r.conversions || 0 }),
     ...(r.revenue == null ? {} : { revenue: +r.revenue || 0 }),
     ...(r.payout == null ? {} : { payout: +r.payout || 0 }),
@@ -349,4 +370,10 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
     ...(r.bucket == null ? {} : { bucket: String(r.bucket) }),
   }));
+}
+
+function optionalTypeMetrics(r: Record<string, unknown>) {
+  return Object.fromEntries(
+    ["sales", "leads", "rejected", "cpc"].filter((key) => r[key] != null).map((key) => [key, Number(r[key]) || 0]),
+  );
 }

@@ -46,6 +46,13 @@ const BASE_METRICS: MetricColumn[] = [
   { key: "clicks", label: "Clicks", text: (r) => fmtInt(r.clicks), render: (r) => fmtInt(r.clicks) },
   { key: "uniques", label: "UC (campaign)", text: (r) => fmtInt(r.uniques), render: (r) => fmtInt(r.uniques) },
   { key: "conversions", label: "Conv.", text: (r) => fmtInt(r.conversions), render: (r) => fmtInt(r.conversions) },
+  ...(["sales", "leads", "rejected"] as const).map((key) => ({
+    key,
+    label: key[0].toUpperCase() + key.slice(1),
+    text: (r: GroupedRow) => fmtInt(r[key]),
+    render: (r: GroupedRow) => fmtInt(r[key]),
+  })),
+  { key: "cpc", label: "CPC", text: (r: GroupedRow) => fmtMoney(r.cpc), render: (r: GroupedRow) => fmtMoney(r.cpc) },
   { key: "cost", label: "Cost", text: (r) => fmtMoney(r.cost), render: (r) => fmtMoney(r.cost) },
   {
     key: "revenue",
@@ -66,17 +73,27 @@ const BASE_METRICS: MetricColumn[] = [
     render: (r) => <ToneValue value={r.roi} text={fmtPct(r.roi)} />,
   },
   { key: "cr", label: "CR", text: (r) => fmtPct(r.cr), render: (r) => fmtPct(r.cr) },
-  { key: "epc", label: "EPC (all)", text: (r) => fmtMoney(r.epc), render: (r) => fmtMoney(r.epc) },
+  { key: "epc", label: "EPC (confirmed)", text: (r) => fmtMoney(r.epc), render: (r) => fmtMoney(r.epc) },
 ];
 
 // #46：报表 Σ 聚合尾行。计数/金额 = 逐行求和；比率列不能加总——由分子分母重算：
 // CR = Σ 转化/Σ 点击、ROI = Σ profit/Σ cost、EPC = Σ revenue/Σ 点击（口径注释留档）。
 // 自定义指标列公式各异，无法安全聚合，Σ 显示 "—"。
-const REPORT_SUM_KEYS = new Set(["clicks", "uniques", "conversions", "cost", "revenue", "profit"]);
+const REPORT_SUM_KEYS = new Set([
+  "sales",
+  "leads",
+  "rejected",
+  "clicks",
+  "uniques",
+  "conversions",
+  "cost",
+  "revenue",
+  "profit",
+]);
 
 function reportTotals(key: string, rows: GroupedRow[]): string {
   if (rows.length === 0) return "—";
-  if (!REPORT_SUM_KEYS.has(key) && key !== "roi" && key !== "cr" && key !== "epc") return "—";
+  if (!REPORT_SUM_KEYS.has(key) && key !== "roi" && key !== "cr" && key !== "epc" && key !== "cpc") return "—";
   const sum = (pick: (r: GroupedRow) => number) => rows.reduce((acc, r) => acc + pick(r), 0);
   const clicks = sum((r) => r.clicks);
   const conversions = sum((r) => r.conversions);
@@ -88,6 +105,10 @@ function reportTotals(key: string, rows: GroupedRow[]): string {
       return fmtInt(clicks);
     case "uniques":
       return fmtInt(sum((r) => r.uniques));
+    case "sales":
+    case "leads":
+    case "rejected":
+      return fmtInt(sum((r) => r[key]));
     case "conversions":
       return fmtInt(conversions);
     case "cost":
@@ -100,6 +121,8 @@ function reportTotals(key: string, rows: GroupedRow[]): string {
       return clicks > 0 ? fmtPct(conversions / clicks) : "—";
     case "roi":
       return cost > 0 ? fmtPct(profit / cost) : "—";
+    case "cpc":
+      return clicks > 0 ? fmtMoney(cost / clicks) : "—";
     case "epc":
       return clicks > 0 ? fmtMoney(revenue / clicks) : "—";
     default:

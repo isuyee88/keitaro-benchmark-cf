@@ -7,6 +7,9 @@ const ENTITY_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networ
 const ENTITY_ITEM_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)\/([^/?]+)$/;
 
 export async function mockEntityApi(page: Page): Promise<void> {
+  await page.route("**/api/report/networks**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
+  );
   await page.route(ENTITY_ITEM_RE, async (route) => {
     const url = new URL(route.request().url());
     const parts = url.pathname.split("/");
