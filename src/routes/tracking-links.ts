@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
-import { FLOW_ACTION_TYPES } from "../lib/flow-config";
+import { resolveFlowTarget } from "../../shared/flow-schema";
 
 const ct3 = createCt3();
 
@@ -28,18 +28,15 @@ interface CampaignRow {
 interface FlowTargetRow {
   direct_url: string | null;
   action_type: string | null;
+  has_offer_target: number;
 }
 
-function hasStandaloneTarget(flow: FlowTargetRow, requestHost: string): boolean {
-  if (FLOW_ACTION_TYPES.some((type) => type === flow.action_type)) return true;
-  if (!flow.direct_url) return false;
-  try {
-    const target = new URL(flow.direct_url);
-    return target.protocol === "https:" && target.host.toLowerCase() !== requestHost;
-  } catch {
-    return false;
-  }
-}
+// Discover runnable targets without picking a weighted Flow or schema row at signing time.
+const FLOW_TARGET_SELECT = `SELECT f.direct_url, f.action_type,
+  (EXISTS (SELECT 1 FROM offers o WHERE o.id = f.offer_id AND o.archived_at IS NULL AND o.status = 'active')
+   OR EXISTS (SELECT 1 FROM flow_schema_rows r JOIN offers o ON o.id = r.offer_id
+     WHERE r.flow_id = f.id AND r.weight > 0 AND o.archived_at IS NULL AND o.status = 'active')) AS has_offer_target
+  FROM flows f`;
 
 export const trackingLinks = new Hono<{ Bindings: Env }>();
 
@@ -75,38 +72,44 @@ trackingLinks.post("/", async (c) => {
   const flowId = parsed.data.flowId;
   const boundFlow = flowId
     ? await c.env.DB.prepare(
-        "SELECT direct_url, action_type FROM flows WHERE id = ? AND campaign_id = ? AND state = 'active' AND archived_at IS NULL",
+        FLOW_TARGET_SELECT + " WHERE f.id = ? AND f.campaign_id = ? AND f.state = 'active' AND f.archived_at IS NULL",
       )
         .bind(flowId, campaignId)
         .first<FlowTargetRow>()
     : null;
   if (flowId && !boundFlow) return c.json({ ok: false, status: 404, error: "flow not found or inactive" }, 404);
 
-  const offerId = parsed.data.offerId ?? campaign.default_offer_id ?? "";
+  let offerId = parsed.data.offerId ?? campaign.default_offer_id ?? "";
+  if (offerId) {
+    const offer = await c.env.DB.prepare("SELECT id FROM offers WHERE id = ? AND archived_at IS NULL")
+      .bind(offerId)
+      .first<{ id: string }>();
+    if (!offer && parsed.data.offerId) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
+    if (!offer) offerId = "";
+  }
   if (!offerId) {
-    // Direct URL and Action terminate the click without an Offer. Keep selection at click time;
-    // signing a Campaign link must not pin its first Flow and bypass filters or rotation.
+    // Direct/Action and Flow-owned Offers need no Campaign default. Preserve click-time selection.
     const candidates = boundFlow
       ? [boundFlow]
       : (
           await c.env.DB.prepare(
-            "SELECT direct_url, action_type FROM flows WHERE campaign_id = ? AND state = 'active' AND archived_at IS NULL",
+            FLOW_TARGET_SELECT + " WHERE f.campaign_id = ? AND f.state = 'active' AND f.archived_at IS NULL",
           )
             .bind(campaignId)
             .all<FlowTargetRow>()
         ).results;
-    const requestHost = new URL(c.req.url).host.toLowerCase();
-    if (!candidates.some((flow) => hasStandaloneTarget(flow, requestHost))) {
+    if (
+      !candidates.some(
+        (flow) =>
+          resolveFlowTarget({ directUrl: flow.direct_url, actionType: flow.action_type }, c.req.url).mode !==
+            "landings" || Number(flow.has_offer_target) > 0,
+      )
+    ) {
       return c.json(
-        { ok: false, status: 400, error: "offerId required unless an active Flow has a Direct URL or Action" },
+        { ok: false, status: 400, error: "offerId required unless an active Flow has a runnable target" },
         400,
       );
     }
-  } else {
-    const offer = await c.env.DB.prepare("SELECT id FROM offers WHERE id = ? AND archived_at IS NULL")
-      .bind(offerId)
-      .first<{ id: string }>();
-    if (!offer) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
   }
 
   const issuedAt = new Date().toISOString();

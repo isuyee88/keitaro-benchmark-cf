@@ -489,7 +489,8 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await dialog.getByTestId("new-flow-type-forced").click();
 
   await dialog.getByRole("button", { name: "Schema", exact: true }).click();
-  await dialog.getByLabel("Schema").selectOption("preload");
+  await dialog.getByText("Advanced legacy delivery", { exact: true }).click();
+  await dialog.getByLabel("Legacy delivery").selectOption("preload");
   await dialog.getByLabel("Add rotation row").click();
   await dialog.getByLabel("Row 1 landing").selectOption("l1");
   await dialog.getByLabel("Row 1 offer").selectOption("o1");

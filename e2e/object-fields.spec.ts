@@ -46,7 +46,12 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     if (idx < 0) return json(route, 404, { ok: false, status: 404, error: "not found" });
     const method = route.request().method();
     if (method === "PUT") {
-      rows[idx] = { ...rows[idx], ...((await route.request().postDataJSON()) as Row) };
+      const body = (await route.request().postDataJSON()) as Row;
+      rows[idx] = {
+        ...rows[idx],
+        ...body,
+        ...(name === "flows" && Array.isArray(body.rows) ? { schema_rows: body.rows } : {}),
+      };
       return json(route, 200, { ok: true, row: rows[idx] });
     }
     return json(route, 200, { ok: true, row: rows[idx] });
@@ -362,7 +367,8 @@ test("#17 Flow Schema/Monitoring/Notes 保存后读回", async ({ page }) => {
   await page.getByLabel("Collect clicks").uncheck();
   await page.getByLabel("Position").fill("7");
   await page.getByRole("button", { name: "Schema", exact: true }).click();
-  await page.getByLabel("Schema").selectOption("preload");
+  await page.getByText("Advanced legacy delivery", { exact: true }).click();
+  await page.getByLabel("Legacy delivery").selectOption("preload");
   await page.getByRole("button", { name: "Monitoring", exact: true }).click();
   await page.getByLabel("Monitoring").check();
   await page.getByRole("button", { name: "Notes", exact: true }).click();
@@ -605,7 +611,7 @@ test("#104-S1 Flow 多行 rotation 编辑与保存回读", async ({ page }) => {
 });
 
 // #104-S2：Flow Direct URL——无 rows 时可存 https URL 并随 PUT 提交；与 rows 并存时互斥拦截。
-test("#104-S2 Flow Direct URL 保存与 rows 互斥", async ({ page }) => {
+test("#104-S2 Flow Schema 显式切换 Direct URL 后清空 inactive targets", async ({ page }) => {
   // 1) 无 rows 的 flow：填 Direct URL → 保存 → body 携带 direct_url。
   const store = await mockEntities(page, {
     flows: [
@@ -630,12 +636,15 @@ test("#104-S2 Flow Direct URL 保存与 rows 互斥", async ({ page }) => {
   });
   await page.goto("/flows/f1");
   await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await page.getByRole("radio", { name: "Direct URL", exact: true }).check();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await page.getByTestId("flow-direct-url").fill("https://d.example/x");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/flows$/);
   expect(store.flows[0].direct_url).toBe("https://d.example/x");
+  expect(store.flows[0]).toMatchObject({ rows: [], action_type: null, offer_id: null, landing_id: null });
 
-  // 2) 带 rows 的 flow：填 Direct URL → 互斥 hint + Save 禁用；清空后恢复。
+  // Switching modes preserves the unsaved row draft; committing Direct explicitly clears inactive rows.
   const store2 = await mockEntities(page, {
     flows: [
       {
@@ -663,14 +672,22 @@ test("#104-S2 Flow Direct URL 保存与 rows 互斥", async ({ page }) => {
   const saveBtn = page.getByRole("button", { name: "Save", exact: true });
   await expect(saveBtn).toBeEnabled();
 
-  await page.getByTestId("flow-direct-url").fill("https://d.example/y");
-  await expect(page.getByTestId("flow-direct-mutex-hint")).toBeVisible();
+  await page.getByRole("radio", { name: "Direct URL", exact: true }).check();
   await expect(saveBtn).toBeDisabled();
-  expect(store2.flows[0].direct_url).toBe(null); // 未保存（mock 种子值原样）
-
-  await page.getByTestId("flow-direct-url").fill("");
-  await expect(page.getByTestId("flow-direct-mutex-hint")).toHaveCount(0);
+  await page.getByTestId("flow-direct-url").fill("https://d.example/y");
+  await page.getByRole("radio", { name: "Landing pages & offers", exact: true }).check();
+  await expect(page.getByLabel("Row 1 offer")).toHaveValue("o1");
+  expect(store2.flows[0].direct_url).toBe(null);
+  await page.getByRole("radio", { name: "Direct URL", exact: true }).check();
+  await expect(page.getByTestId("flow-direct-url")).toHaveValue("https://d.example/y");
   await expect(saveBtn).toBeEnabled();
+  await saveBtn.click();
+  await expect(page).toHaveURL(/\/flows$/);
+  expect(store2.flows[0]).toMatchObject({ rows: [], direct_url: "https://d.example/y", action_type: null });
+  await page.goto("/flows/f2");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Direct URL", exact: true })).toBeChecked();
+  await expect(page.getByTestId("flow-rows-editor")).toHaveCount(0);
 });
 
 // #104-S3：Flow Action——选 show_html 出 payload 文本域、保存回读；do_nothing 无 payload 框。
@@ -700,7 +717,8 @@ test("#104-S3 Flow Action 类型与 payload 保存回读", async ({ page }) => {
   });
   await page.goto("/flows/f3");
   await page.getByRole("button", { name: "Schema", exact: true }).click();
-
+  await page.getByRole("radio", { name: "Action", exact: true }).check();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   // 默认无 action → payload 框不存在；选 do_nothing 也不出现。
   const typeSel = page.getByTestId("flow-action-type");
   await expect(typeSel).toHaveValue("");
@@ -715,7 +733,115 @@ test("#104-S3 Flow Action 类型与 payload 保存回读", async ({ page }) => {
   await expect(page).toHaveURL(/\/flows$/);
   expect(store.flows[0].action_type).toBe("show_html");
   expect(store.flows[0].action_payload).toBe("<b>Action LP</b>");
+  expect(store.flows[0]).toMatchObject({ direct_url: null, rows: [], offer_id: null, landing_id: null });
+  await page.goto("/flows/f3");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Action", exact: true })).toBeChecked();
+  await expect(page.getByTestId("flow-action-payload")).toHaveValue("<b>Action LP</b>");
 });
+
+test("#104 legacy and imported Schema conflicts retain every target until an explicit mode choice", async ({
+  page,
+}) => {
+  const store = await mockEntities(page, {
+    flows: [
+      {
+        id: "legacy",
+        name: "Legacy schema",
+        state: "inactive",
+        direct_url: "https://",
+        action_type: "show_text",
+        action_payload: "old action",
+        offer_selection: "after_click",
+        schema_type: "preload",
+        schema_rows: [{ offer_id: "o1", weight: 70, position: 0 }],
+      },
+    ],
+  });
+  await page.goto("/flows/legacy");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(page.getByTestId("flow-schema-error")).toContainText("Existing click behavior: Action (show_text)");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("flow-direct-url")).toHaveValue("https://");
+  await expect(page.getByTestId("flow-action-payload")).toHaveValue("old action");
+  await expect(page.getByLabel("Row 1 weight")).toHaveValue("70");
+  await expect(page.getByLabel("Offer selection")).toHaveValue("after_click");
+  await expect(page.getByLabel("Offer selection").locator('option[value="after_click"]')).toHaveAttribute(
+    "disabled",
+    "",
+  );
+  const imported = {
+    entity: "flows",
+    flow: {
+      name: "Imported conflict",
+      direct_url: "https://new.example/path",
+      action_type: "show_html",
+      action_payload: "<p>imported</p>",
+      schema_type: "preload",
+      schema_rows: [{ offer_id: "o2", weight: 33, position: 2 }],
+    },
+  };
+  await page
+    .getByLabel("Import flow JSON")
+    .setInputFiles({ name: "flow.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(imported)) });
+  await expect(page.getByTestId("flow-schema-error")).toContainText("Existing click behavior: Direct URL");
+  await expect(page.getByTestId("flow-direct-url")).toHaveValue("https://new.example/path");
+  await expect(page.getByTestId("flow-action-payload")).toHaveValue("<p>imported</p>");
+  await expect(page.getByLabel("Row 1 weight")).toHaveValue("33");
+  expect(store.flows[0].name).toBe("Legacy schema");
+  await page.getByRole("radio", { name: "Action", exact: true }).check();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/flows$/);
+  expect(store.flows[0]).toMatchObject({
+    name: "Imported conflict",
+    direct_url: null,
+    action_type: "show_html",
+    action_payload: "<p>imported</p>",
+    rows: [],
+    schema_type: "preload",
+    offer_selection: "after_click",
+  });
+  await page.goto("/flows/legacy");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Action", exact: true })).toBeChecked();
+  await expect(page.getByTestId("flow-schema-error")).toHaveCount(0);
+});
+
+for (const mode of ["Direct URL", "Action"] as const) {
+  test(`#104 Campaign inline Schema ${mode} uses the same mode validation and target payload`, async ({ page }) => {
+    const store = await mockEntities(page, { campaigns: [{ id: "c1", name: "Schema campaign", state: "inactive" }] });
+    await page.goto("/campaigns/c1");
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Flow name", { exact: true }).fill(`Inline ${mode}`);
+    await dialog.getByRole("button", { name: "Schema", exact: true }).click();
+    await expect(dialog.getByRole("radio", { name: "Landing pages & offers", exact: true })).toBeChecked();
+    await expect(dialog.getByLabel("Offer selection").locator('option[value="after_click"]')).toHaveAttribute(
+      "disabled",
+      "",
+    );
+    await dialog.getByRole("button", { name: "Add rotation row", exact: true }).click();
+    await dialog.getByRole("radio", { name: mode, exact: true }).check();
+    const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+    await expect(apply).toBeDisabled();
+    await expect(dialog.getByTestId("flow-rows-editor")).toHaveCount(0);
+    if (mode === "Direct URL") await dialog.getByTestId("flow-direct-url").fill("https://inline.example/path");
+    else await dialog.getByLabel("Action type", { exact: true }).selectOption("do_nothing");
+    await expect(apply).toBeEnabled();
+    await apply.click();
+    await expect(dialog).toBeHidden();
+    expect(store.flows[0]).toMatchObject({
+      campaign_id: "c1",
+      rows: [],
+      offer_id: null,
+      landing_id: null,
+      offer_selection: "before_click",
+      direct_url: mode === "Direct URL" ? "https://inline.example/path" : null,
+      action_type: mode === "Action" ? "do_nothing" : null,
+      action_payload: null,
+    });
+  });
+}
 
 test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page }) => {
   const store = await mockEntities(page, {

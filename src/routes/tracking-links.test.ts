@@ -248,4 +248,57 @@ describe("POST /api/admin/tracking-links", () => {
     const issued = await call("/api/admin/tracking-links", { campaignId: "1", offerId: "missing" });
     expect(issued.status).toBe(404);
   });
+
+  it.each(["top", "row"])(
+    "Flow's %s Offer permits signing without a Campaign default, with selection at click time",
+    async (target) => {
+      await seedCampaignAndOffer({ defaultOffer: false });
+      await seedFlow();
+      if (target === "top") await DB.prepare("UPDATE flows SET offer_id = '1' WHERE id = 1").run();
+      else await DB.prepare("INSERT INTO flow_schema_rows (flow_id, offer_id, weight) VALUES ('1', '1', 100)").run();
+      await KV.put("offer:1", JSON.stringify({ offerId: "1", url: "https://offer.example/landing" }));
+      await publishCampaign();
+      for (const flowId of ["", "1"]) {
+        const issued = await call("/api/admin/tracking-links", { campaignId: "1", flowId });
+        expect(issued.status).toBe(200);
+        const body = (await issued.json()) as { token: string; url: string };
+        expect(await createCt3().verify(body.token, CLICK_SECRET, "")).toMatchObject({ offerId: "", flowId });
+        const clicked = await app.request(body.url, {}, env());
+        expect(clicked.status).toBe(302);
+        expect(new URL(clicked.headers.get("location")!).host).toBe("offer.example");
+      }
+    },
+  );
+
+  it("same-origin legacy Direct falls through to a legal Action consistently in signing and clicks", async () => {
+    await seedCampaignAndOffer({ defaultOffer: false });
+    await seedFlow({ directUrl: "https://tracker.test/loop", actionType: "show_text" });
+    await publishCampaign();
+    const issued = await call("https://tracker.test/api/admin/tracking-links", { campaignId: "1", flowId: "1" });
+    expect(issued.status).toBe(200);
+    const { url } = (await issued.json()) as { url: string };
+    const clicked = await app.request(url, {}, env());
+    expect(clicked.status).toBe(200);
+    expect(await clicked.text()).toBe("Campaign action");
+  });
+
+  it("a stale Campaign default does not block its standalone Flow, while an explicit missing Offer still fails", async () => {
+    await seedCampaignAndOffer({ defaultOffer: false });
+    await DB.prepare("UPDATE campaigns SET default_offer_id = 'missing' WHERE id = 1").run();
+    await seedFlow({ directUrl: "https://direct.example/entry" });
+    expect((await call("/api/admin/tracking-links", { campaignId: "1", flowId: "1" })).status).toBe(200);
+    expect((await call("/api/admin/tracking-links", { campaignId: "1", flowId: "1", offerId: "missing" })).status).toBe(
+      404,
+    );
+  });
+
+  it.each([0, 100])("does not use unrunnable row Offers to permit signing (weight=%s)", async (weight) => {
+    await seedCampaignAndOffer({ defaultOffer: false });
+    await seedFlow();
+    await DB.prepare("UPDATE offers SET status = 'paused' WHERE id = 1").run();
+    await DB.prepare("INSERT INTO flow_schema_rows (flow_id, offer_id, weight) VALUES ('1', '1', ?)")
+      .bind(weight)
+      .run();
+    expect((await call("/api/admin/tracking-links", { campaignId: "1" })).status).toBe(400);
+  });
 });

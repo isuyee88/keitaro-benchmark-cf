@@ -2,6 +2,8 @@
 // D1 是唯一真源；点击热路径一次读 `flows:<campaignId>` 拿到该 campaign 的 flow 列表，
 // 避免逐 flow 读 KV。flow CRUD 后按 campaign 重建整份快照（admin 低频写）。
 import { CACHE_TTL } from "./cache";
+import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
+export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
   flowId: string;
@@ -32,10 +34,6 @@ export interface FlowConfig {
    *  （现状语义，回归不破）；after_click 引擎接线挂 #108 PR-2（LP 出站时再选 offer）。 */
   offerSelection?: "before_click" | "after_click";
 }
-
-export type FlowActionType = NonNullable<FlowConfig["actionType"]>;
-
-export const FLOW_ACTION_TYPES: readonly FlowActionType[] = ["show_text", "show_html", "show_404", "do_nothing"];
 
 export function campaignFlowsKey(campaignId: string): string {
   return `flows:${campaignId}`;

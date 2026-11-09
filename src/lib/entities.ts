@@ -2,6 +2,7 @@
 // 字段名 API/DB 统一 snake_case（与 /api/admin/clicks 的 query 参数风格一致）。
 // 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
 import { z } from "zod";
+import { validFlowDirectUrl } from "../../shared/flow-schema";
 
 import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
 import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
@@ -323,7 +324,10 @@ export const flowSchema = z.object({
     .max(2048)
     .nullable()
     .default(null)
-    .refine((v) => v == null || v === "" || /^https:\/\//i.test(v), "direct_url must be an https:// URL"),
+    .refine(
+      (v) => v == null || v === "" || validFlowDirectUrl(v),
+      "direct_url must be an external https:// URL without credentials",
+    ),
   // #104-S3：Action schema（Keitaro「Action」）——action_type 非空时完全取代 offer 决策。
   //  界外值拒存（zod enum）；payload 仅内容型 action 使用（show_text/show_html），≤64KB（按 UTF-8 字节计，
   //  避免多字节内容以码元计数绕过上限）。

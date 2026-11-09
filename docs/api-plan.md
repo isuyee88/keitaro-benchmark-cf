@@ -3,6 +3,7 @@
 > 用途：补足 90-PLAN / m2/m3-plan 里缺失的 **接口层设计**——盘点已上线公网端点、规划管理侧（admin/CRUD）预留端点、统一错误/鉴权/限流语义，并对标 Keitaro 的 Click API / Admin API / postback 语义，产出「采纳 / 豁免」清单。
 > 状态：**规划文档**。本轮只做规划，不建/不改任何云资源（不 deploy、不建 KV/D1/AE、不写 D1）。落地以各 M 里程碑为准。
 > **2026-11-09，#230 访问契约更新**：报表、统计、归因、自定义指标公式改为管理员 Bearer 读取，HTTP 一律 `no-store`；内部 KV 聚合缓存保留。下列现行契约覆盖原规划中的匿名公开读取与 HTTP 短缓存策略。
+> **2026-11-10，Flow/Offer 输出契约更新**：Schema 三种模式互斥；Flow 自有 Offer 可在 Campaign 无默认 Offer 时签发链接。Offer 点击响应支持 301/302/Meta/JavaScript，细节与旧 KV 升级边界见 [现行契约](parity/flow-schema-contract.md)。
 > 生成方式：fork subagent 自我迭代 ≥3 轮（rubric 自评，记录见文末「迭代日志」）。
 
 ---
@@ -42,7 +43,7 @@
 
 **统一约定**：
 - 前缀 `api` 之后的路径为语义路由（`report`/`attribution`/`postback`/`admin/...`）；点击热路径走 `/c/`（短路径压低 TTFB、避开 JSON 解析）。
-- 所有 `/api/*` 响应为统一 JSON 信封（§2.1）；`/c/` 为 302 重定向（无 JSON）。
+- 所有 `/api/*` 响应为统一 JSON 信封（§2.1）；`/c/` 按 Flow/Offer 配置返回跳转、Landing HTML 或 Action 内容。
 - 只读端点默认 `GET`；写端点分语义（`POST` 创建、`PATCH` 部分更新、`DELETE` 删除）。
 
 **#230 调用方与旧 HTTP 缓存收敛**：上述管理数据端点的匿名/坏/过期 Bearer 请求返回 401，且在读取内部缓存或查询 AE/D1 前停止；鉴权配置错误按既有规则 fail-closed。运维脚本通过 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 调用真实登录端点，或显式注入已有 `ADMIN_TOKEN`；不得用 JWT secret 在本地签发管理员 token。六个报表/归因验收脚本共用 `ops/scripts/dev/admin-session.mjs`，校验响应 `Cache-Control: no-store`，只输出状态、行数和形状判据，不打印 token、clickId、出站 URL、公式、财务值或归因明细。
@@ -54,10 +55,10 @@
 #### GET /c/:token — 点击跳转（M2，已冻结）
 | 项 | 值 |
 |---|---|
-| 目的 | 验签→去重(DO)→写 AE→302 到 offer URL |
+| 目的 | 验签→去重(DO)→写 AE→按 Flow/Offer 配置输出 |
 | 入参 | path `token`（ct3 签名 token） |
-| Content-Type | 无请求体（GET）；响应 `text/html` 302 |
-| 成功 | **302** + `Location: <offer.url>` + `Set-Cookie: ct=...` + `Server-Timing: worker;dur=` |
+| Content-Type | 无请求体（GET）；HTTP 301/302 无响应体，Meta/JS 与 Landing/HTML Action 使用 `text/html; charset=utf-8` |
+| 成功 | Offer **301/302** + `Location` 或 **200** Meta/JS；Landing/Action 按配置输出；归因 Cookie/Server-Timing 沿用 |
 | 错误 | 验签失败 **422**；offer 无映射/空 URL **404** |
 | 鉴权 | 无（token 自身 = 信任根） |
 | 幂等 | 每次点击写 1 条 AE datapoint（clickId 每次动态生成），不幂等（有意） |

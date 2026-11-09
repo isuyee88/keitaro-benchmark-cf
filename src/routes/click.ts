@@ -4,11 +4,13 @@ import { Hono } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { buildOfferRedirectUrl } from "../lib/click-url";
+import { createOfferResponse } from "../lib/click-response";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { landingConfigKey } from "../lib/landing-config";
+import { resolveFlowTarget } from "../../shared/flow-schema";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
 import {
   isConfiguredBot,
@@ -28,6 +30,7 @@ interface OfferRecord {
   url: string;
   campaignId: string;
   status?: string; // active | paused | archived；旧缓存缺省视为 active
+  redirectType?: string; // 旧 KV/界外值按 HTTP 302 处理
 }
 
 // KV 缓存键：全量 offer 配置（alias→{url, offerId, campaignId}）。M2 由 seed 脚本预置。
@@ -532,72 +535,58 @@ click.get("/:token", async (c) => {
   // 2.1.2 #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策，
   //  不走 offer/LP（与 rows 互斥，写入层已拦）。点击侧防御性校验：仅 https 且非本域（防把流量弹回
   //  自身造成回环）；不合规 → 回退下方 offer 链（不让点击落空）。AE 沿用 #107 collectClicks 判定。
-  if (selectedFlow?.directUrl) {
-    let direct: URL | null = null;
-    try {
-      direct = new URL(selectedFlow.directUrl);
-    } catch {
-      direct = null;
-    }
-    const reqHost = (c.req.header("host") ?? "").toLowerCase();
-    if (direct && direct.protocol === "https:" && direct.host.toLowerCase() !== reqHost) {
-      const tsDirect = new Date().toISOString();
-      // Direct URL 无 offer/landing 维度：token 与 AE 记空串（归因记 flow 级）。
-      const directToken = await ct3.sign(
-        { ...payload, clickId, offerId: "", flowId: selectedFlow.flowId, landingId: "", issuedAt: tsDirect },
-        env.CLICK_TOKEN_SECRET,
-      );
-      if (uniqueStub && selectedFlow.collectClicks !== false) {
-        writeClickDataPoint(env.CLICK_AE, {
-          campaignId: payload.campaignId,
-          clickId,
-          offerId: "",
-          flowId: selectedFlow.flowId,
-          landingId: "",
-          sourceId,
-          subId,
-          country: dims.country,
-          device: isBot ? "bot" : dims.device,
-          os: dims.os,
-          browser: dims.browser,
-          isBot: isBot ? "1" : "0",
-          referrer: dims.referrer,
-          ts: tsDirect,
-          isUnique: unique ? 1 : 0,
-          cost: clickCost,
-          revenue: 0,
-        });
-      }
-      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
-      c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
-      const outboundParams = campaignOutboundParams(
-        campaignCfg,
-        requestUrl,
-        runtime,
-        directToken,
-        c.req.header("referer") || "",
+  const schemaTarget = resolveFlowTarget(selectedFlow ?? {}, c.req.url);
+  if (selectedFlow && schemaTarget.mode === "direct") {
+    const tsDirect = new Date().toISOString();
+    // Direct URL 无 offer/landing 维度：token 与 AE 记空串（归因记 flow 级）。
+    const directToken = await ct3.sign(
+      { ...payload, clickId, offerId: "", flowId: selectedFlow.flowId, landingId: "", issuedAt: tsDirect },
+      env.CLICK_TOKEN_SECRET,
+    );
+    if (uniqueStub && selectedFlow.collectClicks !== false) {
+      writeClickDataPoint(env.CLICK_AE, {
+        campaignId: payload.campaignId,
+        clickId,
+        offerId: "",
+        flowId: selectedFlow.flowId,
+        landingId: "",
         sourceId,
         subId,
-        keyword,
-        clickCost,
-      );
-      return c.redirect(buildOfferRedirectUrl(selectedFlow.directUrl, directToken, "subid", outboundParams), 302);
+        country: dims.country,
+        device: isBot ? "bot" : dims.device,
+        os: dims.os,
+        browser: dims.browser,
+        isBot: isBot ? "1" : "0",
+        referrer: dims.referrer,
+        ts: tsDirect,
+        isUnique: unique ? 1 : 0,
+        cost: clickCost,
+        revenue: 0,
+      });
     }
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`);
+    c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+    const outboundParams = campaignOutboundParams(
+      campaignCfg,
+      requestUrl,
+      runtime,
+      directToken,
+      c.req.header("referer") || "",
+      sourceId,
+      subId,
+      keyword,
+      clickCost,
+    );
+    return c.redirect(buildOfferRedirectUrl(schemaTarget.directUrl, directToken, "subid", outboundParams), 302);
   }
 
   // 2.1.3 #104-S3：Action schema（Keitaro「Action」）——actionType 非空时完全取代 offer 决策。
   //  show_text/show_html → 写 AE（沿 #107 collectClicks）+ 200 返回 payload；
   //  show_404 → 404（不写 AE）；do_nothing → 200 空体（不写 AE）。优先级在 directUrl 之后
-  //  （写入层允许组合，点击侧确定性 direct → action → offer 链），无写入互斥。
+  //  （旧配置保留 direct → action → offer 优先级；新写入三类互斥）。
   //  防御：快照可能来自旧数据/直写 KV（未经 toFlowConfig 归一）——界外 actionType 视为无 action，
   //  回退 offer 链（不让点击落空；与 toFlowConfig 收敛口径一致，双保险）。
-  const actionType =
-    selectedFlow?.actionType === "show_text" ||
-    selectedFlow?.actionType === "show_html" ||
-    selectedFlow?.actionType === "show_404" ||
-    selectedFlow?.actionType === "do_nothing"
-      ? selectedFlow.actionType
-      : null;
+  const actionType = schemaTarget.mode === "action" ? schemaTarget.actionType : null;
   // actionType 非空蕴含 selectedFlow 存在（上面条件式全部以 selectedFlow?. 起头）；
   // 显式再取一次供 TS 收窄（避免闭包内 selectedFlow 被判 possibly undefined）。
   const actionFlow = actionType ? selectedFlow : null;
@@ -706,7 +695,7 @@ click.get("/:token", async (c) => {
     return c.html(landingHtml, 200);
   }
 
-  // 6) 302 到目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
+  // 6) 按 Offer 跳转方式返回目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
   //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
   const workerMs = performance.now() - t0;
   c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
@@ -721,5 +710,7 @@ click.get("/:token", async (c) => {
     keyword,
     clickCost,
   );
-  return c.redirect(buildOfferRedirectUrl(offer.url, clickToken, "subid", outboundParams), 302);
+  const targetUrl = buildOfferRedirectUrl(offer.url, clickToken, "subid", outboundParams);
+  const response = createOfferResponse(targetUrl, offer.redirectType);
+  return c.newResponse(response.body, response);
 });

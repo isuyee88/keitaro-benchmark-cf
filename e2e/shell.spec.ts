@@ -46,6 +46,7 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
 ];
 
 async function mockShell(page: import("@playwright/test").Page) {
+  await page.route("**/api/runtime/custom-metrics**", (r) => r.fulfill({ json: { ok: true, items: [] } }));
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );

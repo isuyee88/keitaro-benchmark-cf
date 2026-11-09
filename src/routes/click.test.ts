@@ -940,8 +940,8 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
       "offer:offer-flow": offerJson("offer-flow"),
     });
     const res = await app.request(
-      `/c/${await tokenFor()}`,
-      { headers: { "user-agent": "M", host: "localhost:8787" } },
+      `https://localhost:8787/c/${await tokenFor()}`,
+      { headers: { "user-agent": "M" } },
       env,
     );
     expect(res.status).toBe(302);

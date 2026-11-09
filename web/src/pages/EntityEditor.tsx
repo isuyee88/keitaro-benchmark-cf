@@ -1,7 +1,7 @@
 // EntityEditor.tsx —— M6.3 对象编辑器。
 // 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router";
 
@@ -26,6 +26,8 @@ import {
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
 import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
+import { flowSchemaFormError, flowSchemaFormMode, flowSchemaPayload } from "../lib/flow-schema-form";
+import { resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { apiFetch } from "../lib/api";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
@@ -93,7 +95,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "campaign_id",
       "collect_clicks",
     ],
-    Schema: ["schema_type", "rotation_panel"],
+    Schema: ["rotation_panel"],
     Filters: ["filters"],
     Monitoring: ["monitoring", "monitoring_panel"],
     Notes: ["notes"],
@@ -959,6 +961,163 @@ function LandingZipPanel({ id, html }: { id: string; html: string }) {
   );
 }
 
+function FlowSchemaFields({
+  form,
+  mode,
+  onModeChange,
+  onChange,
+  rows,
+  onRowsChange,
+  landingOptions,
+  offerOptions,
+}: {
+  form: Record<string, string | number>;
+  mode: FlowSchemaMode | null;
+  onModeChange: (mode: FlowSchemaMode) => void;
+  onChange: (patch: Record<string, string | number>) => void;
+  rows: FlowRowEntry[];
+  onRowsChange: (rows: FlowRowEntry[]) => void;
+  landingOptions: Array<{ value: string; label: string }>;
+  offerOptions: Array<{ value: string; label: string }>;
+}) {
+  const group = useId();
+  const error = flowSchemaFormError(mode, form, window.location.href);
+  const runtime = resolveFlowTarget(
+    { directUrl: String(form.direct_url ?? ""), actionType: String(form.action_type ?? "") },
+    window.location.href,
+  );
+  return (
+    <div className="space-y-4">
+      <fieldset className="space-y-2" aria-label="Schema mode">
+        <legend className="text-sm font-medium">Schema</legend>
+        {(
+          [
+            ["landings", "Landing pages & offers"],
+            ["direct", "Direct URL"],
+            ["action", "Action"],
+          ] as const
+        ).map(([value, label]) => (
+          <label key={value} className="flex items-center gap-2 text-sm">
+            <input
+              type="radio"
+              name={group}
+              value={value}
+              checked={mode === value}
+              onChange={() => onModeChange(value)}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      {error && (
+        <p role="alert" data-testid="flow-schema-error" className="text-sm text-[var(--tc-neg)]">
+          {error}
+          {mode === null &&
+            ` Existing click behavior: ${runtime.mode === "direct" ? "Direct URL" : runtime.mode === "action" ? `Action (${runtime.actionType})` : "Landing pages & offers"}. All configured targets are shown below; saving a selected mode removes its inactive targets.`}
+        </p>
+      )}
+      {(mode === "landings" || mode === null) && (
+        <>
+          <FlowRowsEditor
+            rows={rows}
+            onChange={onRowsChange}
+            landingOptions={landingOptions}
+            offerOptions={offerOptions}
+          />
+          <label className="block space-y-2 text-sm">
+            <span>Offer selection</span>
+            <select
+              aria-label="Offer selection"
+              className="tc-select w-full"
+              value={String(form.offer_selection ?? "before_click")}
+              onChange={(e) => onChange({ offer_selection: e.target.value })}
+            >
+              <option value="before_click">Before Click</option>
+              <option value="after_click" disabled>
+                After Click (legacy value; not implemented)
+              </option>
+            </select>
+          </label>
+          {form.offer_selection === "after_click" && (
+            <p className="text-xs text-[var(--tc-muted)]">
+              This legacy value is preserved. Offer selection currently happens before the landing page; After Click is
+              not implemented.
+            </p>
+          )}
+        </>
+      )}
+      {(mode === "direct" || mode === null) && (
+        <label className="block space-y-2 text-sm">
+          <span>Direct URL</span>
+          <input
+            aria-label="Direct URL"
+            data-testid="flow-direct-url"
+            className="tc-input w-full"
+            placeholder="https://…"
+            value={String(form.direct_url ?? "")}
+            onChange={(e) => onChange({ direct_url: e.target.value })}
+          />
+        </label>
+      )}
+      {(mode === "action" || mode === null) && (
+        <>
+          <label className="block space-y-2 text-sm">
+            <span>Action type</span>
+            <select
+              aria-label="Action type"
+              data-testid="flow-action-type"
+              className="tc-select w-full"
+              value={String(form.action_type ?? "")}
+              onChange={(e) => onChange({ action_type: e.target.value })}
+            >
+              <option value="">Choose an Action</option>
+              {["show_text", "show_html", "show_404", "do_nothing"].map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+          {["show_text", "show_html"].includes(String(form.action_type)) && (
+            <label className="block space-y-2 text-sm">
+              <span>Action payload</span>
+              <textarea
+                aria-label="Action payload"
+                data-testid="flow-action-payload"
+                rows={4}
+                className="tc-input h-auto w-full py-2 text-sm"
+                value={String(form.action_payload ?? "")}
+                onChange={(e) => onChange({ action_payload: e.target.value })}
+              />
+            </label>
+          )}
+        </>
+      )}
+      <details className="text-sm">
+        <summary className="cursor-pointer">Advanced legacy delivery</summary>
+        <p className="my-2 text-xs text-[var(--tc-muted)]">
+          Historical delivery metadata is preserved separately from the Schema mode.
+        </p>
+        <label className="block space-y-2">
+          <span>Legacy delivery</span>
+          <select
+            aria-label="Legacy delivery"
+            className="tc-select w-full"
+            value={String(form.schema_type ?? "redirect")}
+            onChange={(e) => onChange({ schema_type: e.target.value })}
+          >
+            {["redirect", "preload", "action"].map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+        </label>
+      </details>
+    </div>
+  );
+}
+
 interface FlowForm {
   name: string;
   is_default: number;
@@ -1056,6 +1215,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [flowOpen, setFlowOpen] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   const [flowTab, setFlowTab] = useState("Main");
+  const [newFlowMode, setNewFlowMode] = useState<FlowSchemaMode>("landings");
   const [newFlowRows, setNewFlowRows] = useState<FlowRowEntry[]>([]);
   // #105：Flows 面板运营统计时间范围（AE 按 flowId 聚合）。
   const [statsRange, setStatsRange] = useState<FlowStatsRange>("24h");
@@ -1063,6 +1223,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [flowActionError, setFlowActionError] = useState("");
   // #104-S1：多行 rotation 行编辑态（仅 flows 编辑页使用；保存随 body.rows 提交）。
   const [schemaRows, setSchemaRows] = useState<FlowRowEntry[]>([]);
+  const [schemaMode, setSchemaMode] = useState<FlowSchemaMode | null>("landings");
   // #106-S1：Monitoring 任务编辑态（即时 CRUD，不随表单 Save；null=表单关闭）。
   const [taskForm, setTaskForm] = useState<Record<string, string> | null>(null);
   const [taskEditingId, setTaskEditingId] = useState<string | null>(null);
@@ -1083,7 +1244,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     setForm(rowToForm(config, q.data));
     // #104-S1：flows 编辑回显多行 rotation 行（GET /:id 附带 schema_rows）。
     const rd = q.data as Record<string, unknown>;
-    if (name === "flows" && Array.isArray(rd.schema_rows)) setSchemaRows(parseFlowRows(rd.schema_rows));
+    if (name === "flows") {
+      const rows = Array.isArray(rd.schema_rows) ? parseFlowRows(rd.schema_rows) : [];
+      setSchemaRows(rows);
+      setSchemaMode(flowSchemaFormMode(rd, rows));
+    }
   }
 
   const close = () => navigate(config.path);
@@ -1099,14 +1264,13 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const listsInvalid =
     name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
 
-  // #104-S2：Direct URL 与多行 rows 互斥（后端同规则 400）；前端先拦——Save 禁用 + 面板内红字提示。
-  const directMutex = name === "flows" && Boolean(String(form.direct_url ?? "")) && schemaRows.length > 0;
+  const schemaError = name === "flows" ? flowSchemaFormError(schemaMode, form, window.location.href) : "";
 
   const body = () => {
     const out: Record<string, unknown> = {};
     for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
-    if (name === "flows") out.rows = flowRowsToJson(schemaRows);
+    if (name === "flows") return { ...out, ...flowSchemaPayload(form, flowRowsToJson(schemaRows), schemaMode) };
     return out;
   };
 
@@ -1351,25 +1515,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         campaign_id: id,
         name: flowForm.name,
         is_default: flowForm.is_default,
-        offer_id: flowForm.offer_id || null,
-        landing_id: flowForm.landing_id || null,
         position: flowForm.position,
         collect_clicks: flowForm.collect_clicks,
         schema_type: flowForm.schema_type,
-        offer_selection: flowForm.offer_selection,
-        direct_url: flowForm.direct_url || null,
-        action_type: flowForm.action_type || null,
-        action_payload: flowForm.action_payload || null,
         filters: flowForm.filters || null,
         monitoring: flowForm.monitoring,
         notes: flowForm.notes || null,
-        rows: flowRowsToJson(newFlowRows),
+        ...flowSchemaPayload({ ...flowForm }, flowRowsToJson(newFlowRows), newFlowMode),
       }),
     onSuccess: () => {
       void refreshEntityCache(qc, "flows");
       setFlowOpen(false);
       setFlowForm(EMPTY_FLOW);
       setNewFlowRows([]);
+      setNewFlowMode("landings");
       setFlowTab("Main");
     },
   });
@@ -1661,7 +1820,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               data-testid="flow-rotation-panel"
               className="space-y-3 rounded border border-[var(--tc-border)] p-4"
             >
-              <span className="block text-sm text-[var(--tc-text)]">Landing pages &amp; offers</span>
               {/* #138 Import/Export flow config（Keitaro Import/Export flows）——导出当前表单+行；
                   导入按除 id 白名单吸收（Keitaro 同为导入建新语义），坏文件保持表单不动。 */}
               <div className="flex items-center gap-2">
@@ -1700,8 +1858,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                           if (!flow || typeof flow !== "object") return;
                           const { id: _dropId, schema_rows: importRows, ...rest } = flow;
                           void _dropId;
-                          setForm((s) => ({ ...s, ...rest }) as Record<string, string | number>);
-                          if (Array.isArray(importRows)) setSchemaRows(parseFlowRows(importRows));
+                          const next = { ...form, ...rest } as Record<string, string | number>;
+                          const nextRows = Array.isArray(importRows) ? parseFlowRows(importRows) : schemaRows;
+                          setForm(next);
+                          setSchemaRows(nextRows);
+                          setSchemaMode(flowSchemaFormMode(next, nextRows));
                         } catch {
                           /* 坏文件：保持当前表单不动 */
                         }
@@ -1710,69 +1871,16 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   />
                 </label>
               </div>
-              {/* #104-S1：多行 rotation。schema_rows 存于编辑器外层 state（q.data 载入）。
-                  #104-S2：Direct URL 实装（https-only，与 rows 互斥）；#104-S3：Action 实装。 */}
-              <FlowRowsEditor
+              <FlowSchemaFields
+                form={form}
+                mode={schemaMode}
+                onModeChange={setSchemaMode}
+                onChange={(patch) => setForm((s) => ({ ...s, ...patch }))}
                 rows={schemaRows}
-                onChange={(next) => setSchemaRows(next)}
+                onRowsChange={setSchemaRows}
                 landingOptions={refOptions.landings ?? []}
                 offerOptions={refOptions.offers ?? []}
               />
-              <label className="block space-y-2 text-sm">
-                <span>Direct URL</span>
-                <input
-                  aria-label="Direct URL"
-                  data-testid="flow-direct-url"
-                  className="tc-input w-full"
-                  placeholder="https://…"
-                  value={String(form.direct_url ?? "")}
-                  onChange={(e) => setForm((s) => ({ ...s, direct_url: e.target.value }))}
-                />
-                {directMutex && (
-                  <p className="text-xs text-[var(--tc-neg)]" data-testid="flow-direct-mutex-hint">
-                    Direct URL 与多行 rotation 互斥：请清空其中之一再保存。
-                  </p>
-                )}
-              </label>
-              {/* #104-S3：Action schema——action_type 下拉 + payload 文本域。非 null 时点击侧
-                  完全取代 offer 决策；与 rows/direct_url 组合时点击侧确定性 direct → action → offer。 */}
-              <label className="block space-y-2 text-sm">
-                <span>Action</span>
-                <select
-                  aria-label="Action type"
-                  data-testid="flow-action-type"
-                  className="tc-select w-full"
-                  value={String(form.action_type ?? "")}
-                  onChange={(e) => setForm((s) => ({ ...s, action_type: e.target.value }))}
-                >
-                  <option value="">—（无，走 offer/direct 链）</option>
-                  {["show_text", "show_html", "show_404", "do_nothing"].map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {Boolean(form.action_type) && ["show_text", "show_html"].includes(String(form.action_type)) && (
-                <label className="block space-y-2 text-sm">
-                  <span>Action payload</span>
-                  <textarea
-                    aria-label="Action payload"
-                    data-testid="flow-action-payload"
-                    rows={4}
-                    className="tc-input h-auto w-full py-2 text-sm"
-                    value={String(form.action_payload ?? "")}
-                    onChange={(e) => setForm((s) => ({ ...s, action_payload: e.target.value }))}
-                  />
-                </label>
-              )}
-              <label className="block space-y-2 text-sm">
-                <span>Offer selection</span>
-                <select aria-label="Offer selection" className="tc-select w-full" disabled>
-                  <option>Before Click</option>
-                  <option>After Click</option>
-                </select>
-              </label>
             </div>
           );
         }
@@ -2037,7 +2145,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       <button
         type="submit"
         className="tc-btn tc-btn-primary"
-        disabled={save.isPending || directMutex || detailBlocked || selectorCatalogBlocked}
+        disabled={save.isPending || Boolean(schemaError) || detailBlocked || selectorCatalogBlocked}
         form="entity-form"
       >
         {save.isPending ? "Saving…" : label}
@@ -2272,6 +2380,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 onClick={() => {
                   setFlowForm(EMPTY_FLOW);
                   setNewFlowRows([]);
+                  setNewFlowMode("landings");
                   setFlowTab("Main");
                   setFlowOpen(true);
                 }}
@@ -2565,85 +2674,22 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   </>
                 )}
                 {flowTab === "Schema" && (
-                  <>
-                    <label className="block space-y-2 text-sm">
-                      <span>Schema</span>
-                      <select
-                        aria-label="Schema"
-                        className="tc-select w-full"
-                        value={flowForm.schema_type}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, schema_type: e.target.value }))}
-                      >
-                        {["redirect", "preload", "action"].map((v) => (
-                          <option key={v} value={v}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block space-y-2 text-sm">
-                      <span>Offer selection</span>
-                      <select
-                        aria-label="Offer selection"
-                        className="tc-select w-full"
-                        value={flowForm.offer_selection}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, offer_selection: e.target.value }))}
-                      >
-                        <option value="before_click">Before click</option>
-                        <option value="after_click">After click</option>
-                      </select>
-                    </label>
-                    <FlowRowsEditor
-                      rows={newFlowRows}
-                      onChange={setNewFlowRows}
-                      landingOptions={(campaignLandings ?? []).map((l) => ({
-                        value: String(l.id),
-                        label: String(l.name ?? l.id),
-                      }))}
-                      offerOptions={(campaignOffers ?? []).map((o) => ({
-                        value: String(o.id),
-                        label: String(o.name ?? o.id),
-                      }))}
-                    />
-                    <label className="block space-y-2 text-sm">
-                      <span>Direct URL</span>
-                      <input
-                        aria-label="Direct URL"
-                        className="tc-input w-full"
-                        placeholder="https://…"
-                        value={flowForm.direct_url}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, direct_url: e.target.value }))}
-                      />
-                    </label>
-                    <label className="block space-y-2 text-sm">
-                      <span>Action type</span>
-                      <select
-                        aria-label="Action type"
-                        className="tc-select w-full"
-                        value={flowForm.action_type}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, action_type: e.target.value }))}
-                      >
-                        <option value="">—</option>
-                        {["show_text", "show_html", "show_404", "do_nothing"].map((v) => (
-                          <option key={v} value={v}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {Boolean(flowForm.action_type) && ["show_text", "show_html"].includes(flowForm.action_type) && (
-                      <label className="block space-y-2 text-sm">
-                        <span>Action payload</span>
-                        <textarea
-                          aria-label="Action payload"
-                          rows={4}
-                          className="tc-input h-auto w-full py-2 text-sm"
-                          value={flowForm.action_payload}
-                          onChange={(e) => setFlowForm((s) => ({ ...s, action_payload: e.target.value }))}
-                        />
-                      </label>
-                    )}
-                  </>
+                  <FlowSchemaFields
+                    form={{ ...flowForm }}
+                    mode={newFlowMode}
+                    onModeChange={setNewFlowMode}
+                    onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
+                    rows={newFlowRows}
+                    onRowsChange={setNewFlowRows}
+                    landingOptions={(campaignLandings ?? []).map((l) => ({
+                      value: String(l.id),
+                      label: String(l.name ?? l.id),
+                    }))}
+                    offerOptions={(campaignOffers ?? []).map((o) => ({
+                      value: String(o.id),
+                      label: String(o.name ?? o.id),
+                    }))}
+                  />
                 )}
                 {flowTab === "Filters" && (
                   <FlowFiltersEditor
@@ -2697,6 +2743,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     createFlow.isPending ||
                     flowDestinationCatalogLoading ||
                     flowDestinationCatalogError ||
+                    Boolean(flowSchemaFormError(newFlowMode, { ...flowForm }, window.location.href)) ||
                     !flowForm.name.trim()
                   }
                   onClick={() => {
@@ -2798,6 +2845,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 {err && (
                   <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
                     {(err as Error).message}
+                  </p>
+                )}
+                {schemaError && tab !== "Schema" && (
+                  <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
+                    {schemaError} Open the Schema tab to review its targets.
                   </p>
                 )}
                 {batchResult && name === "domains" && (
