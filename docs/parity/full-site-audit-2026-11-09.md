@@ -92,6 +92,24 @@ Evidence:
 
 Coverage percentage was not measured. Full local/Preview E2E and live acceptance evidence are separate. This audit did not merge or deploy; PRs 202, 204 and 206 were merged by other workflows.
 
+## Landing, Network And Group Follow-Up
+
+Built-in browser evidence on November 9, 2026:
+
+- Landing1 (`Codex Audit 20261109 Landing Edited`) was restored from Archive. Reopening the editor confirmed the paused state and HTML v2 were retained. It was archived again and appeared with Restore at 12:26:33 Asia/Tokyo. Screenshot: `shots/full-site-2026-11-09/landing-restored-rearchived.png`. ZIP upload, preview and Flow linkage remain pending.
+- Network49 (`Codex Audit 20261109 Network Edited`) was archived at 12:31:14 and restored through Archive. The editor retained its postback URL, `subid={campaign_name}` parameter and Notes `Codex Audit v2`. Changing the status selector to archived is a business-state update, not soft archive; the Delete action and Archive list establish the latter.
+- Group1 was created, edited and reloaded with its name and Notes retained. Network49 was assigned to it; renaming the Group to `Codex Audit 20261109 Group Renamed` appeared on the Network after reload. A separate tab initially retained the old name; cross-tab cache behavior requires separate acceptance and is not evidence of a failed database cascade.
+- The Group Delete confirmation caused browser-control timeouts. The Group remained reachable afterward, but no captured response proves the in-use 409 guard. A subsequent attempt to clear Network49's Group did not persist after reload; its cause remains unconfirmed. Network49 and Group1 cleanup is pending and neither is claimed archived.
+- Production Archive has no Groups tab although both entity registries and the archive API support groups. Issue #220 tracks this reachability defect. The frontend adds Groups; the browser regression checks every configured entity tab, Group count, row, restore request path and empty state. A real SQLite integration test separately verifies Group archive counts, hidden detail, restore and preserved fields.
+
+Validation for #220: the expanded Archive browser test failed at the missing Groups tab before the fix; afterward it passed. The affected settings/maintenance suite passed 21/21, and `src/routes/archive.test.ts` passed 16/16 (exit 0). These are local tests, not production acceptance. Independent review, exact-HEAD preflight and Preview evidence are recorded on the PR. No coverage percentage was measured.
+
+## Live Analytics Ordering Follow-Up
+
+Issue #216 records production failures in single and grouped report dimensions. Read-only Analytics SQL probes returned 422 when aliased dimensions were combined with physical-column tie-break ordering, and 200 when selecting and ordering the physical columns. The Worker maps those columns back to public dimension fields. A separate workflow merged single-dimension repair #217; production build `ce7ebb5e763bee2c3b7a492ffe4b708d6ec49dda` returned 200 for Source while grouped reports still returned 502 for `d0`.
+
+Draft PR #218 passed cloud verification, drift and full Preview E2E (run 42561817558). A real Preview grouped request with `dims=offerId,country` returned 200 and values `["offer-1","HK"]`, clicks 3, uniques 2 and bots 0. Network metrics returned 200 with no rows in the Preview database; populated network attribution remains unverified. Duplicate PR #219 was closed in favor of #218. Issue #216 remains open for production acceptance. This audit did not merge or deploy either change.
+
 ## Shared Editor Cache Regression
 
 Issue 207 records the production Offer reproduction. The shared editor fix discards the exact detail cache only after successful update; a later open must fetch the complete record. Partial mutation rows are not promoted to complete Flow detail.

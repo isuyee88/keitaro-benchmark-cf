@@ -15,6 +15,7 @@ const TABS: Array<{ key: EntityName | "users"; label: string }> = [
   { key: "sources", label: "Traffic Sources" },
   { key: "networks", label: "Affiliate Networks" },
   { key: "domains", label: "Domains" },
+  { key: "groups", label: "Groups" },
   { key: "users", label: "Users" },
 ];
 
