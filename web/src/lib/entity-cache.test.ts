@@ -1,11 +1,34 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { refreshEntityCache } from "./entity-cache";
 
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, gcTime: Infinity } } });
 afterEach(() => client.clear());
 
 describe("entity mutation cache contract", () => {
+  it("keeps mounted detail data stale without requesting an archived record", async () => {
+    const key = ["entity", "offers", "mounted"];
+    const detail = { id: "mounted", name: "Offer" };
+    client.setQueryData(key, detail);
+    let requests = 0;
+    const observer = new QueryObserver(client, {
+      queryKey: key,
+      queryFn: async () => {
+        requests += 1;
+        throw new Error("archived");
+      },
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      await refreshEntityCache(client, "offers", ["mounted"]);
+      expect(client.getQueryData(key)).toEqual(detail);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(requests).toBe(0);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("evicts only successful details and refreshes lists, catalogs and archive counts", async () => {
     const keys = [
       ["entity", "offers", "saved"],
