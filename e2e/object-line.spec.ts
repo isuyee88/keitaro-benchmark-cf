@@ -50,7 +50,8 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
       rows[idx] = { ...rows[idx], ...((await route.request().postDataJSON()) as Row) };
       return json(route, 200, { ok: true, row: rows[idx] });
     }
-    return json(route, 200, { ok: true, row: rows[idx] });
+    const row = name === "flows" ? { schema_rows: [], ...rows[idx] } : rows[idx];
+    return json(route, 200, { ok: true, row });
   });
 
   await page.route(ENTITY_RE, async (route) => {
@@ -204,9 +205,12 @@ test("#211 global Flow duplication reads complete schema and safe priority from 
     { landing_id: null, offer_id: "o2", weight: 30, position: 1 },
   ];
   const name = "😀".repeat(100);
-  await page.route("**/api/admin/flows/f-clone", (route) => json(route, 200, {
-    ok: true, row: { ...original, name, notes: "Fresh detail", schema_rows: rows },
-  }));
+  await page.route("**/api/admin/flows/f-clone", (route) =>
+    json(route, 200, {
+      ok: true,
+      row: { ...original, name, notes: "Fresh detail", schema_rows: rows },
+    }),
+  );
   await page.goto("/flows");
   await page.getByTestId("row-duplicate-f-clone").click();
   await expect.poll(() => store.flows.length).toBe(2);
@@ -222,7 +226,9 @@ test("#211 failed global Flow detail read blocks duplicate creation", async ({ p
   const store = await mockObjects(page, {
     flows: [{ id: "f-failed", name: "Flow", campaign_id: "c1", state: "inactive" }],
   });
-  await page.route("**/api/admin/flows/f-failed", (route) => json(route, 500, { ok: false, error: "schema unavailable" }));
+  await page.route("**/api/admin/flows/f-failed", (route) =>
+    json(route, 500, { ok: false, error: "schema unavailable" }),
+  );
   await page.goto("/flows");
   await page.getByTestId("row-duplicate-f-failed").click();
   await expect(page.getByTestId("duplicate-error")).toContainText("schema unavailable");

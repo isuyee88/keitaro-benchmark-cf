@@ -13,6 +13,7 @@ import Pagination from "./Pagination";
 import ToneValue from "./ToneValue";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
+import { cloneFlow } from "../lib/flow-clone";
 import {
   createEntity,
   entityConfig,
@@ -747,7 +748,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
       delete payload.created_at;
       delete payload.updated_at;
       if (typeof payload[nameKey] === "string") payload[nameKey] = `${payload[nameKey]} (copy)`;
-      await createEntity(name, payload);
+      if (name === "flows") await cloneFlow(String(row.id));
+      else await createEntity(name, payload);
       refresh();
     } catch (e) {
       // 唯一列冲突（offers.url / domains.hostname / groups.name）→ 409；前端只提示不重试。
