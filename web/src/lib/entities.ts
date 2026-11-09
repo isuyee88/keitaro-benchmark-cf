@@ -517,12 +517,13 @@ export async function createTrackingLink(campaignId: string, offerId?: string): 
   });
 }
 
-/** 把表单字符串值转成提交值：数字字段转 number，checkbox 转 0/1，空字符串 → null。 */
+/** 把表单字符串值转成提交值：数字字段转 number，checkbox 转 0/1，空值保留可选/默认语义。 */
 export function fieldValue(field: FieldConfig, raw: string | number | boolean): unknown {
   if (field.type === "checkbox") return raw ? 1 : 0;
   if (field.type === "number") {
+    if (raw === "") return field.defaultValue ?? null;
     const n = Number(raw);
-    return Number.isFinite(n) ? n : 0;
+    return Number.isFinite(n) ? n : (field.defaultValue ?? null);
   }
   const s = String(raw);
   return s === "" ? null : s;
