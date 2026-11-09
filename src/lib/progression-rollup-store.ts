@@ -22,6 +22,22 @@ const EXPIRES = "strftime('%Y-%m-%dT%H:%M:%fZ','now','+30 seconds')";
 const IDENTITY =
   "namespace=? AND resource_role=? AND event_schema=? AND time_axis=? AND campaign_id=? AND capture_generation=? AND hour_start_utc=?";
 const CHUNK_SIZE = 50;
+const SAFE_FAILURES: ReadonlySet<RollupFailure> = new Set([
+  "lease_busy",
+  "quota_exhausted",
+  "source_binding_missing",
+  "source_timeout",
+  "source_query_failed",
+  "source_invalid_response",
+  "group_overflow",
+  "write_failed",
+  "row_count_mismatch",
+  "lease_lost",
+  "lease_expired",
+  "deadline_exceeded",
+  "publication_unknown",
+  "invalid_snapshot",
+]);
 const failure = (code: RollupFailure): { ok: false; code: RollupFailure } => ({ ok: false, code });
 const id = (value: unknown) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
 const numeric = (value: unknown): value is number =>
@@ -56,6 +72,11 @@ function changed(result: D1Result | undefined): boolean {
 }
 function rows(result: D1Result | undefined): Record<string, unknown>[] {
   return result?.success === true && Array.isArray(result.results) ? (result.results as Record<string, unknown>[]) : [];
+}
+
+function consistentCounts(events: number, lpViews: number, lpClicks: number, offerVisits: number): boolean {
+  const tolerance = Math.max(Number.MIN_VALUE, events * Number.EPSILON * 8);
+  return Math.abs(events - lpViews - offerVisits) <= tolerance && lpClicks - offerVisits <= tolerance;
 }
 
 /** The two slots are durable per full identity; a failed invocation never refunds one. */
@@ -400,7 +421,8 @@ export async function readRollup(db: D1Database, scope: RollupIdentity, flowId: 
       if (
         row.valid_attempt_id !== row.latest_attempt_id ||
         !Number.isSafeInteger(row.attempt_fence) ||
-        !["building", "published", "failed", "lost_lease"].includes(row.attempt_state as string)
+        !["building", "published", "failed", "lost_lease"].includes(row.attempt_state as string) ||
+        (row.failure_code !== null && !SAFE_FAILURES.has(row.failure_code as RollupFailure))
       )
         return emptyRead("unavailable", "invalid_snapshot");
       result.latestAttempt = {
@@ -449,6 +471,21 @@ export async function readRollup(db: D1Database, scope: RollupIdentity, flowId: 
         row.total_lp_clicks,
         row.total_offer_visits,
       ].every(numeric)
+    )
+      return emptyRead("unavailable", "invalid_snapshot");
+    if (
+      !consistentCounts(
+        row.events as number,
+        row.lp_views as number,
+        row.lp_clicks as number,
+        row.offer_visits as number,
+      ) ||
+      !consistentCounts(
+        row.total_events as number,
+        row.total_lp_views as number,
+        row.total_lp_clicks as number,
+        row.total_offer_visits as number,
+      )
     )
       return emptyRead("unavailable", "invalid_snapshot");
     const lpViews = row.lp_views as number,
