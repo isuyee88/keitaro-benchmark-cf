@@ -42,6 +42,7 @@ export interface EntityUi {
   searchPlaceholder: string;
   groups?: boolean;
   range?: boolean;
+  defaultPageSize?: number;
   dim?: Dim;
   filters: ToolbarFilter[];
   columns: ListColumn[];
@@ -94,6 +95,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     searchPlaceholder: "Search...",
     groups: true,
     range: true,
+    defaultPageSize: 250,
     dim: "offerId",
     filters: [
       { key: "group", label: "All groups", enabled: true },
@@ -124,6 +126,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     searchPlaceholder: "Search...",
     groups: true,
     range: true,
+    defaultPageSize: 250,
     dim: "landingId",
     filters: [
       { key: "group", label: "All groups", enabled: true },

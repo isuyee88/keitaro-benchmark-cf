@@ -273,7 +273,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // 只在挂载时读 URL：后续输入由本地 state 驱动，避免受控输入被路由回写打断。
   // #84：挂载初值快照不用 useRef 挂载读（refs 规则禁止渲染期访问 ref）——改用
   // 模块级 WeakMap 缓存：key=name，首次渲染解析 URL 存快照，之后只读，行为等价旧 ref。
-  const init = urlStateCache.get(name) ?? parseUrlState(params, sortableKeys, stateOptions, ui.range ? 250 : 25);
+  const defaultPageSize = ui.defaultPageSize ?? 25;
+  const init = urlStateCache.get(name) ?? parseUrlState(params, sortableKeys, stateOptions, defaultPageSize);
   urlStateCache.set(name, init);
 
   const [search, setSearch] = useState(init.q);
@@ -347,7 +348,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     if (sourceFilter) next.set("source", sourceFilter);
     if (networkFilter) next.set("network", networkFilter);
     if (page > 0) next.set("page", String(page));
-    if (pageSize !== (ui.range ? 250 : 25)) next.set("size", String(pageSize));
+    if (pageSize !== defaultPageSize) next.set("size", String(pageSize));
     if (sort !== "created_at") next.set("sort", sort);
     if (order !== "desc") next.set("order", order);
     // #53/#120：preset 写 range=<key>；custom 写 since/until（YYYY-MM-DD）——互斥不并存。
@@ -372,6 +373,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     params,
     setParams,
     ui.range,
+    defaultPageSize,
   ]);
 
   const q = useQuery({
