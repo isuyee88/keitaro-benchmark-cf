@@ -42,7 +42,7 @@ const MAX_CAMPAIGN_ID = 128;
 // F4：metrics=1 的富化结果单独缓存，避免与旧的精简 rows 互撞。
 // 读密集、容忍陈旧款（90-PLAN §4.1 红线：不缓存点击 302/postback/鉴权——聚合缓存不在其列）。
 function statsCacheKey(dim: string, since: string, bucket?: string, metrics = false): string {
-  return `stats:v2:dim:${dim}:${bucket ?? "raw"}:${since}${metrics ? ":m1" : ""}`;
+  return `stats:v3:dim:${dim}:${bucket ?? "raw"}:${since}${metrics ? ":m1" : ""}`;
 }
 
 // 分层缓存 L3：KV 命中直接回（容忍陈旧 ≤ttl），miss 回源后回填；KV 故障不阻报表。
@@ -127,7 +127,7 @@ report.get("/over", async (c) => {
     try {
       const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        `stats:v2:dim:__timeseries__:${bucket}:${since}:${until ?? ""}${metrics ? ":m1" : ""}`,
+        `stats:v3:dim:__timeseries__:${bucket}:${since}:${until ?? ""}${metrics ? ":m1" : ""}`,
         CACHE_TTL.reportKv,
         async () => {
           const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, timeSeriesReportQuery(since, bucket, until));
@@ -154,7 +154,7 @@ report.get("/over", async (c) => {
     try {
       const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        `stats:v2:dim:${dim}:range:${since}:${until}:${campaignId ?? ""}:${metrics ? "m1" : ""}`,
+        `stats:v3:dim:${dim}:range:${since}:${until}:${campaignId ?? ""}:${metrics ? "m1" : ""}`,
         CACHE_TTL.reportKv,
         async () => {
           const ae = metrics
@@ -255,7 +255,7 @@ report.get("/group", async (c) => {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${v}`)
     .join("&");
-  const key = `stats:v2:group:${dims.join(",")}:${since}:${until ?? ""}:${metrics ? "m1" : "raw"}:${sortedFilters}:${limit}:${offset}`;
+  const key = `stats:v3:group:${dims.join(",")}:${since}:${until ?? ""}:${metrics ? "m1" : "raw"}:${sortedFilters}:${limit}:${offset}`;
 
   try {
     // 缓存整页 + has_more 探测位；分组数 ≤ limit 时 hasMore=false（真实末页）。
@@ -314,7 +314,7 @@ report.get("/networks", async (c) => {
   try {
     const rows = await cachedRows(
       c.env.AE_STATS_CACHE,
-      "stats:v2:networks:" + since + ":" + (rawUntil ?? ""),
+      "stats:v3:networks:" + since + ":" + (rawUntil ?? ""),
       CACHE_TTL.reportKv,
       () => networkReport(c.env.DB, c.env.ANALYTICS_SQL, since, rawUntil || undefined),
     );

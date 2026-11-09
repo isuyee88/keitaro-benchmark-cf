@@ -1,9 +1,18 @@
 // report.test.ts —— #49 / #48 报表口径与条件格式纯函数矩阵。
 import { describe, it, expect } from "vitest";
 
-import { conversionsSummarySql } from "./report";
+import { conversionsSummarySql, dimensionReportQuery } from "./report";
 import { isLegalTransition, type ConversionType } from "./settings";
 import { highlightTone, type HighlightRule } from "../../shared/custom-metrics";
+
+describe("dimensionReportQuery", () => {
+  it("uses the AE blob column for source dimensions", () => {
+    const query = dimensionReportQuery("sourceId", "2026-11-08T00:00:00.000Z");
+    expect(query.sql).toContain("blob5                 AS sourceId");
+    expect(query.sql).toContain("GROUP BY blob5");
+    expect(query.sql).not.toContain("sourceId                 AS sourceId");
+  });
+});
 
 // —— #49 conversionsSummarySql 口径矩阵 ——
 
