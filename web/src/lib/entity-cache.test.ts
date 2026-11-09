@@ -6,6 +6,41 @@ const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000,
 afterEach(() => client.clear());
 
 describe("entity mutation cache contract", () => {
+  it("retires an old detail read before marking a mounted snapshot stale", async () => {
+    const key = ["entity", "offers", "racing"];
+    const original = { id: "racing", name: "Original" };
+    client.setQueryData(key, original);
+    let finishRead!: (value: typeof original) => void;
+    const observer = new QueryObserver(client, {
+      queryKey: key,
+      queryFn: () => new Promise<typeof original>((resolve) => (finishRead = resolve)),
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      const oldRead = observer.refetch();
+      await refreshEntityCache(client, "offers", ["racing"]);
+      finishRead(original);
+      await oldRead;
+      expect(client.getQueryData(key)).toEqual(original);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(key)?.fetchStatus).toBe("idle");
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("refreshes filtered membership after mutations and cascading Group changes", async () => {
+    const sources = ["entity-total-ids", "sources", "", "active", "VIP"];
+    const networks = ["entity-total-ids", "networks", "", "active", "VIP"];
+    client.setQueryData(sources, ["1"]);
+    client.setQueryData(networks, ["2"]);
+    await refreshEntityCache(client, "sources", ["1"]);
+    expect(client.getQueryState(sources)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(networks)?.isInvalidated).toBe(false);
+    await refreshEntityCache(client, "groups", ["vip"]);
+    expect(client.getQueryState(networks)?.isInvalidated).toBe(true);
+  });
+
   it("keeps mounted detail data stale without requesting an archived record", async () => {
     const key = ["entity", "offers", "mounted"];
     const detail = { id: "mounted", name: "Offer" };
