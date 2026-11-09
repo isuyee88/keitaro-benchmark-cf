@@ -50,7 +50,8 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
       rows[idx] = { ...rows[idx], ...((await route.request().postDataJSON()) as Row) };
       return json(route, 200, { ok: true, row: rows[idx] });
     }
-    return json(route, 200, { ok: true, row: rows[idx] });
+    const row = name === "flows" ? { schema_rows: [], ...rows[idx] } : rows[idx];
+    return json(route, 200, { ok: true, row });
   });
 
   await page.route(ENTITY_RE, async (route) => {
@@ -194,6 +195,44 @@ const campaign = (i: number): Row => ({
   notes: null,
   created_at: "",
   updated_at: "",
+});
+
+test("#211 global Flow duplication reads complete schema and safe priority from detail", async ({ page }) => {
+  const original = { id: "f-clone", name: "Flow", campaign_id: "c1", state: "inactive", is_default: 1 };
+  const store = await mockObjects(page, { flows: [original] });
+  const rows = [
+    { landing_id: "l1", offer_id: "o1", weight: 70, position: 0 },
+    { landing_id: null, offer_id: "o2", weight: 30, position: 1 },
+  ];
+  const name = "😀".repeat(100);
+  await page.route("**/api/admin/flows/f-clone", (route) =>
+    json(route, 200, {
+      ok: true,
+      row: { ...original, name, notes: "Fresh detail", schema_rows: rows },
+    }),
+  );
+  await page.goto("/flows");
+  await page.getByTestId("row-duplicate-f-clone").click();
+  await expect.poll(() => store.flows.length).toBe(2);
+  const clone = store.flows[1];
+  expect(clone.rows).toEqual(rows);
+  expect(clone.notes).toBe("Fresh detail");
+  expect(clone.name).toBe(`${"😀".repeat(96)} (copy)`);
+  expect(clone.is_default).toBe(0);
+  expect(clone.schema_rows).toBeUndefined();
+});
+
+test("#211 failed global Flow detail read blocks duplicate creation", async ({ page }) => {
+  const store = await mockObjects(page, {
+    flows: [{ id: "f-failed", name: "Flow", campaign_id: "c1", state: "inactive" }],
+  });
+  await page.route("**/api/admin/flows/f-failed", (route) =>
+    json(route, 500, { ok: false, error: "schema unavailable" }),
+  );
+  await page.goto("/flows");
+  await page.getByTestId("row-duplicate-f-failed").click();
+  await expect(page.getByTestId("duplicate-error")).toContainText("schema unavailable");
+  expect(store.flows).toHaveLength(1);
 });
 
 test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ page }) => {
