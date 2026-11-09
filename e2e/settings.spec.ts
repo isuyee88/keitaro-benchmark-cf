@@ -460,7 +460,7 @@ test("#14 Logs Clean log：System 二次确认后删除，AE 来源禁用", asyn
 });
 
 test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7）", async ({ page }) => {
-  const entities = ["offers", "campaigns", "flows", "landings", "sources", "networks", "domains"];
+  const entities = ["offers", "campaigns", "flows", "landings", "sources", "networks", "domains", "groups"];
   const row = (id: string, name: string) => ({
     id,
     name,
@@ -471,6 +471,7 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
   const store: Record<string, any[]> = {
     campaigns: [row("c-1", "Archived Campaign")],
     offers: [row("o-1", "Archived Offer 1"), row("o-2", "Archived Offer 2")],
+    groups: [row("g-1", "Archived Group")],
   };
   const counts = () => Object.fromEntries(entities.map((e) => [e, store[e]?.length ?? 0]));
   let archiveGets = 0;
@@ -529,6 +530,14 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
   await expect(page.getByTestId("archive-row-o-1")).toHaveCount(0);
   await expect(page.getByTestId("archive-row-o-2")).toBeVisible();
 
+  // Groups are archived by the backend and must remain reachable for recovery.
+  await page.getByTestId("archive-tab-groups").click();
+  await expect(page.getByTestId("archive-row-g-1")).toContainText("Archived Group");
+  await page.getByTestId("archive-restore-g-1").click();
+  await expect(page.getByTestId("archive-row-g-1")).toHaveCount(0);
+  await expect(page.getByTestId("archive-empty")).toBeVisible();
+
+  await page.getByTestId("archive-tab-offers").click();
   await page.getByTestId("archive-delete-all").click();
   await expect(page.getByTestId("archive-empty")).toBeVisible();
   await expect(page.getByTestId("archive-delete-all")).toBeDisabled();
