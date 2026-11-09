@@ -145,7 +145,7 @@ export default function Dashboard() {
     enabled: !!compareSinceIso,
   });
   const compareSeriesQuery = useQuery({
-    queryKey: ["dash", "compare-series", bucket, compareSinceIso, campaignId],
+    queryKey: ["dash", "compare-series", bucket, compareSinceIso, since, campaignId],
     queryFn: () =>
       fetchTimeSeriesReport(bucket, compareSinceIso!, {
         metrics: true,

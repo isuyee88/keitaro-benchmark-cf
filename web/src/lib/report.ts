@@ -235,8 +235,8 @@ export async function fetchGroupedReport(
 }
 
 // #53：日界预设与 Keitaro 报表口径一致（REPORT_TZ_OFFSET_MS = UTC+8，见 src/lib/time.ts）。
-// Today/This week/Yesterday/Month 语义预设走 UTC+8 日界；Last N days 走相对窗口；
-// dayKey 语义预设走本地（UTC+8）日界；当前周期的 until 取当前 5 分钟桶。
+// Today/This week/Yesterday/Month 语义预设走 UTC+8 日界；Last N days 走固定长度相对窗口；
+// 当前周期和滚动窗口都固定在当前 5 分钟桶，完整历史周期使用日历边界。
 export const RANGES = [
   { key: "24h", dayKey: "today", label: "Today" },
   { key: "yesterday", dayKey: "yesterday", label: "Yesterday" },
@@ -288,21 +288,25 @@ export function startOfLocalDay(now = Date.now()): number {
 export function dayKeyRange(key: string, now = Date.now()): { sinceIso: string; untilIso: string } {
   const todayStart = startOfLocalDay(now);
   const bucketIso = (ms: number) => new Date(Math.floor(ms / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
+  const currentBucket = Math.floor(now / SINCE_BUCKET_MS) * SINCE_BUCKET_MS;
+  const nonEmptyUntil = (since: number) => new Date(Math.max(currentBucket, since + 1)).toISOString();
   if (key === "today") {
-    return { sinceIso: new Date(todayStart).toISOString(), untilIso: bucketIso(now) };
+    return { sinceIso: new Date(todayStart).toISOString(), untilIso: nonEmptyUntil(todayStart) };
   }
   if (key === "this_week") {
     const local = todayStart + REPORT_TZ_OFFSET_MS;
     const daysSinceMonday = (new Date(local).getUTCDay() + 6) % 7;
+    const since = todayStart - daysSinceMonday * 86400_000;
     return {
-      sinceIso: new Date(todayStart - daysSinceMonday * 86400_000).toISOString(),
-      untilIso: bucketIso(now),
+      sinceIso: new Date(since).toISOString(),
+      untilIso: nonEmptyUntil(since),
     };
   }
   if (key === "this_month") {
+    const since = monthStartShift(todayStart, 0);
     return {
-      sinceIso: new Date(monthStartShift(todayStart, 0)).toISOString(),
-      untilIso: bucketIso(now),
+      sinceIso: new Date(since).toISOString(),
+      untilIso: nonEmptyUntil(since),
     };
   }
   // last_month 的 until 必须是本月 1 日 00:00（review-gate P0：原实现复用「今天 00:00」，

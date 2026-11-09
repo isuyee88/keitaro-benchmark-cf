@@ -423,13 +423,12 @@ test("Dashboard refetches comparison series when the selected window changes", a
   await selectRange("2026-11-09T09:31", "2026-11-09T10:32");
   await expect
     .poll(() =>
-      requests.slice(before).some(
-        (url) =>
-          url.searchParams.get("since_iso") === "2026-11-09T00:30:00.000Z" &&
-          url.searchParams.get("until_iso") === "2026-11-09T01:31:00.000Z",
-      ),
+      requests.slice(before).map((url) => ({
+        since: url.searchParams.get("since_iso"),
+        until: url.searchParams.get("until_iso"),
+      })),
     )
-    .toBe(true);
+    .toContainEqual({ since: "2026-11-09T00:30:00.000Z", until: "2026-11-09T01:31:00.000Z" });
 });
 
 test("relative date presets send an exact bounded reporting window", async ({ page }) => {
@@ -441,11 +440,12 @@ test("relative date presets send an exact bounded reporting window", async ({ pa
   });
   await page.goto("/");
   await page.getByRole("button", { name: "时间范围" }).click();
+  const initialCount = requests.length;
   await page.getByRole("button", { name: "Last 7 days" }).click();
   await expect
-    .poll(() => requests.some((url) => url.searchParams.has("until_iso")))
+    .poll(() => requests.slice(initialCount).some((url) => url.searchParams.has("until_iso")))
     .toBe(true);
-  const request = requests.find((url) => url.searchParams.has("until_iso"))!;
+  const request = requests.slice(initialCount).find((url) => url.searchParams.has("until_iso"))!;
   expect(Date.parse(request.searchParams.get("until_iso")!) - Date.parse(request.searchParams.get("since_iso")!)).toBe(
     7 * 24 * 60 * 60_000,
   );

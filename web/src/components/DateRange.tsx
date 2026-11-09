@@ -38,7 +38,10 @@ export function rangeSinceIso(value: DateRangeValue, now = Date.now()): string {
 export function rangeUntilIso(value: DateRangeValue, now = Date.now()): string | undefined {
   if (value.kind === "custom") return value.range.untilIso;
   const r = RANGES.find((x) => x.key === value.key)!;
-  if ("hours" in r) return undefined; // 相对窗口无上界（与旧行为一致）
+  if ("hours" in r) {
+    const SINCE_BUCKET_MS = 5 * 60_000;
+    return new Date(Math.floor(now / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
+  }
   return dayKeyRange(r.dayKey, now).untilIso; // 日界预设 = 今天 00:00 上界（左闭右开）
 }
 
