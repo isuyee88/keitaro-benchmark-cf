@@ -8,6 +8,8 @@ export async function refreshEntityCache(client: QueryClient, name?: EntityName,
   // Mounted editors must retain their snapshot until they leave: eviction can
   // otherwise request a just-archived record during the mutation rerender.
   const discardDetail = (queryKey: readonly string[], exact = false) => {
+    // Retire pre-mutation reads first: a late response would otherwise clear invalidation.
+    void client.cancelQueries({ queryKey, exact });
     void client.invalidateQueries({ queryKey, exact, refetchType: "none" });
     client.removeQueries({ queryKey, exact, type: "inactive" });
   };
@@ -17,6 +19,7 @@ export async function refreshEntityCache(client: QueryClient, name?: EntityName,
   }
   await Promise.all([
     client.invalidateQueries({ queryKey: affectsAll ? ["entities"] : ["entities", name] }),
+    client.invalidateQueries({ queryKey: affectsAll ? ["entity-total-ids"] : ["entity-total-ids", name] }),
     client.invalidateQueries({ queryKey: ["archive"] }),
     ...(affectsAll || name === "campaigns" ? [client.invalidateQueries({ queryKey: ["dash", "campaigns"] })] : []),
   ]);
