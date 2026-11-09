@@ -4,6 +4,7 @@ import AppShell from "./components/AppShell";
 import RequireAuth from "./components/RequireAuth";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
+import RouteErrorBoundary from "./components/RouteErrorBoundary";
 import { ENTITY_CONFIGS, type EntityName } from "./lib/entities";
 
 // 路由级 lazy 的首次水合兜底：避免 React Router 在入口 chunk 加载期间报
@@ -162,6 +163,7 @@ export const router = createBrowserRouter([
   {
     path: "/",
     hydrateFallbackElement: <RouteFallback />,
+    errorElement: <RouteErrorBoundary />,
     element: (
       <RequireAuth>
         <AppShell />
