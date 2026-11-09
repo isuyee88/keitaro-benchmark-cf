@@ -195,6 +195,123 @@ const campaign = (i: number): Row => ({
   updated_at: "",
 });
 
+test("#209 replacing an Offer domain refreshes its previously opened detail", async ({ page }) => {
+  await mockObjects(page, {
+    offers: [{ id: "cache-offer", name: "Cached offer", url: "https://old.example/path?q=1", status: "paused" }],
+  });
+  await page.goto("/offers/cache-offer");
+  await expect(page.getByLabel("URL", { exact: true })).toHaveValue("https://old.example/path?q=1");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("checkbox", { name: "选择 cache-offer", exact: true }).check();
+  await page.getByTestId("bulk-replace-domain-input").fill("new.example");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("bulk-replace-domain").click();
+  await expect(page.getByTestId("replace-domain-result")).toContainText("Replaced domain in 1 offer");
+  await page.getByRole("link", { name: "Cached offer", exact: true }).click();
+  await expect(page.getByLabel("URL", { exact: true })).toHaveValue("https://new.example/path?q=1");
+});
+
+test("#209 filtering-list writes refresh a previously opened Campaign detail", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: [{ ...campaign(1), blacklist: JSON.stringify([{ type: "country", value: "CN" }]) }],
+  });
+  await page.goto("/campaigns/c1");
+  await page.getByRole("button", { name: "Lists", exact: true }).click();
+  await expect(page.getByLabel("Blacklist rule 1 value")).toHaveValue("CN");
+  const sidebar = page.getByLabel("主导航");
+  await sidebar.getByRole("link", { name: "Campaigns", exact: true }).click();
+  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
+  await sidebar.getByRole("button", { name: "Click filtering lists", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Click filtering lists", exact: true });
+  await dialog.getByLabel("Campaign", { exact: true }).selectOption("c1");
+  await dialog.getByLabel("Blacklist rule 1 value").fill("DE");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("link", { name: "Campaign 01", exact: true }).click();
+  await page.getByRole("button", { name: "Lists", exact: true }).click();
+  await expect(page.getByLabel("Blacklist rule 1 value")).toHaveValue("DE");
+});
+
+test("#209 archived detail cannot be reopened as an editable cached record", async ({ page }) => {
+  const store = await mockObjects(page, {
+    offers: [{ id: "archive-cache", name: "Archive cache", url: "https://example.test", status: "paused" }],
+  });
+  let detailGets = 0;
+  await page.route("**/api/admin/offers/archive-cache", (route) => {
+    const row = store.offers[0];
+    if (route.request().method() === "DELETE") {
+      store.offers[0] = { ...row, archived_at: "2026-11-09T00:00:00Z" };
+      return json(route, 200, { ok: true, archived: true });
+    }
+    detailGets += 1;
+    return row.archived_at ? json(route, 404, { ok: false, error: "not found" }) : json(route, 200, { ok: true, row });
+  });
+  await page.route("**/api/admin/archive**", (route) => {
+    if (route.request().method() === "POST") {
+      store.offers[0] = { ...store.offers[0], archived_at: null, name: "Restored offer" };
+      return json(route, 200, { ok: true, row: store.offers[0] });
+    }
+    const rows = store.offers.filter((row) => row.archived_at);
+    return json(route, 200, { ok: true, entity: "offers", retentionDays: 60, counts: { offers: rows.length }, rows });
+  });
+  await page.goto("/offers/archive-cache");
+  await expect(page.getByLabel("Offer name", { exact: true })).toHaveValue("Archive cache");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByTestId("object-list-offers")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("alert")).toContainText("not found");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  expect(detailGets).toBeGreaterThanOrEqual(2);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  const sidebar = page.getByLabel("主导航");
+  await sidebar.getByRole("button", { name: "Maintenance", exact: true }).click();
+  await sidebar.getByRole("link", { name: "Archive", exact: true }).click();
+  await page.getByTestId("archive-tab-offers").click();
+  await page.getByTestId("archive-restore-archive-cache").click();
+  await expect(page.getByTestId("archive-row-archive-cache")).toHaveCount(0);
+  await sidebar.getByRole("link", { name: "Offers", exact: true }).click();
+  await page.getByRole("link", { name: "Restored offer", exact: true }).click();
+  await expect(page.getByLabel("Offer name", { exact: true })).toHaveValue("Restored offer");
+});
+
+test("#209 partial group assignment refreshes only successfully changed details", async ({ page }) => {
+  const store = await mockObjects(page, {
+    offers: ["saved", "failed"].map((id) => ({ id, name: id, url: "https://example.test", status: "paused" })),
+    groups: [{ id: "vip", name: "VIP" }],
+  });
+  const gets: Record<string, number> = { saved: 0, failed: 0 };
+  await page.route(/\/api\/admin\/offers\/(saved|failed)$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop()!;
+    gets[id] += 1;
+    return json(route, 200, { ok: true, row: store.offers.find((row) => row.id === id) });
+  });
+  await page.route("**/api/admin/offers/bulk-group", (route) => {
+    store.offers = store.offers.map((row) => (row.id === "saved" ? { ...row, group_name: "VIP" } : row));
+    return json(route, 200, { ok: true, updated: 1, failed: [{ id: "failed", reason: "request failed" }] });
+  });
+  await page.goto("/offers/saved");
+  await expect(page.getByLabel("Offer name", { exact: true })).toHaveValue("saved");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("link", { name: "failed", exact: true }).click();
+  await expect(page.getByLabel("Offer name", { exact: true })).toHaveValue("failed");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  for (const id of ["saved", "failed"]) await page.getByRole("checkbox", { name: `选择 ${id}`, exact: true }).check();
+  await page.getByTestId("bulk-group-select").selectOption("VIP");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("bulk-assign").click();
+  await expect(page.getByTestId("bulk-count")).toHaveText("1 selected");
+  await page.getByRole("link", { name: "saved", exact: true }).click();
+  await expect(page.getByLabel("Offer name", { exact: true })).toHaveValue("saved");
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Group", { exact: true })).toHaveValue("VIP");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("link", { name: "failed", exact: true }).click();
+  await expect(page.getByLabel("Offer name", { exact: true })).toHaveValue("failed");
+  expect(gets.saved).toBeGreaterThanOrEqual(2);
+  expect(gets.failed).toBe(1);
+});
+
 test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ page }) => {
   const store = await mockObjects(page, {
     campaigns: Array.from({ length: 30 }, (_, i) => campaign(i + 1)),

@@ -112,6 +112,41 @@ for (const target of [
   });
 }
 
+test("#209 Flow reopens complete schema after a partial mutation response", async ({ page }) => {
+  const store = await mockEntities(page, {
+    campaigns: [{ id: "c1", name: "Campaign" }],
+    offers: [{ id: "o1", name: "Offer", url: "https://example.test" }],
+    flows: [
+      {
+        id: "f-cache",
+        name: "Flow schema",
+        campaign_id: "c1",
+        state: "inactive",
+        schema_rows: [{ landing_id: null, offer_id: "o1", weight: 70, position: 0 }],
+      },
+    ],
+  });
+  await page.route("**/api/admin/flows/f-cache", async (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as Row;
+      const { schema_rows: _oldRows, ...previous } = store.flows[0];
+      const row = { ...previous, ...body };
+      store.flows[0] = { ...row, schema_rows: body.rows };
+      return json(route, 200, { ok: true, row });
+    }
+    return json(route, 200, { ok: true, row: store.flows[0] });
+  });
+  await page.goto("/flows/f-cache");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(page.getByLabel("Row 1 weight")).toHaveValue("70");
+  await page.getByLabel("Row 1 weight").fill("30");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("link", { name: "Flow schema", exact: true }).click();
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(page.getByLabel("Row 1 weight")).toHaveValue("30");
+  await expect(page.getByLabel("Row 1 offer")).toHaveValue("o1");
+});
+
 test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page }) => {
   const store = await mockEntities(page, {
     campaigns: [{ id: "c1", name: "Campaign 1", state: "active", default_offer_id: null }],

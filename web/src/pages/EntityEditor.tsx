@@ -25,6 +25,7 @@ import {
   type FieldConfig,
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
+import { refreshEntityCache } from "../lib/entity-cache";
 import { apiFetch } from "../lib/api";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
@@ -1114,9 +1115,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       return isNew ? createEntity(name, body()) : updateEntity(name, id!, body());
     },
     onSuccess: () => {
-      // Mutation rows may omit Flow schema children; the next editor must fetch a complete detail.
-      if (!isNew) qc.removeQueries({ queryKey: ["entity", name, id], exact: true });
-      qc.invalidateQueries({ queryKey: ["entities", name] });
+      void refreshEntityCache(qc, name, isNew ? [] : [id!]);
       if (isNew || ui.editor === "modal") navigate(config.path);
     },
   });
@@ -1124,7 +1123,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const remove = useMutation({
     mutationFn: () => deleteEntity(name, id!),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["entities", name] });
+      void refreshEntityCache(qc, name, [id!]);
       navigate(config.path);
     },
   });
@@ -1132,8 +1131,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #105：Flows 面板行级动作——Archive（复用 DELETE = 归档语义）/Clone（POST 复制本行）。
   const archiveFlow = useMutation({
     mutationFn: (flowId: string) => deleteEntity("flows", flowId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["entities", "flows"] });
+    onSuccess: (_, flowId) => {
+      void refreshEntityCache(qc, "flows", [flowId]);
       flowStatsQ.refetch();
       setFlowActionError("");
     },
@@ -1167,7 +1166,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       return createEntity("flows", body);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["entities", "flows"] });
+      void refreshEntityCache(qc, "flows");
       setFlowActionError("");
     },
     onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
@@ -1218,7 +1217,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         failed.push({ hostname, reason: (e as Error).message });
       }
     }
-    qc.invalidateQueries({ queryKey: ["entities", name] });
+    void refreshEntityCache(qc, name);
     setMoreHosts([]);
     setBatchResult({ created, failed });
     if (failed.length === 0) setForm((s) => ({ ...s, hostname: "" }));
@@ -1391,7 +1390,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         rows: flowRowsToJson(newFlowRows),
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["entities", "flows"] });
+      void refreshEntityCache(qc, "flows");
       setFlowOpen(false);
       setFlowForm(EMPTY_FLOW);
       setNewFlowRows([]);

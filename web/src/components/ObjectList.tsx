@@ -13,6 +13,7 @@ import Pagination from "./Pagination";
 import ToneValue from "./ToneValue";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
+import { refreshEntityCache } from "../lib/entity-cache";
 import {
   createEntity,
   entityConfig,
@@ -696,6 +697,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       delete payload.updated_at;
       if (typeof payload[nameKey] === "string") payload[nameKey] = `${payload[nameKey]} (copy)`;
       await createEntity(name, payload);
+      void refreshEntityCache(qc, name);
       refresh();
     } catch (e) {
       // 唯一列冲突（offers.url / domains.hostname / groups.name）→ 409；前端只提示不重试。
@@ -761,11 +763,14 @@ export default function ObjectList({ name }: { name: EntityName }) {
     setBulkResult(null);
     let updated = 0;
     let processed = 0;
+    const succeeded: string[] = [];
     const failed: Array<{ id: string; reason: string }> = [];
     try {
       for (let i = 0; i < selected.length; i += BULK_PAGE_SIZE) {
         const ids = selected.slice(i, i + BULK_PAGE_SIZE);
         const res = await bulkAssignGroup(name, ids, bulkGroup);
+        const failedIds = new Set(res.failed.map((failure) => failure.id));
+        succeeded.push(...ids.filter((id) => !failedIds.has(id)));
         updated += res.updated;
         failed.push(...res.failed);
         processed += ids.length;
@@ -777,7 +782,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       setBulkResult({ updated, failed, error: (e as Error).message });
     } finally {
       setBulkBusy(false);
-      void qc.invalidateQueries({ queryKey: ["entities", name] });
+      void refreshEntityCache(qc, name, succeeded);
     }
     // 成功项从选择中移除；失败项保留，便于修正后重试。
     setSelected(failed.map((f) => f.id));
@@ -817,6 +822,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     setBulkBusy(true);
     setBulkResult(null);
     let applied = 0;
+    const succeeded: string[] = [];
     const putFailed: Array<{ id: string; reason: string }> = [];
     try {
       for (const id of selected) {
@@ -830,6 +836,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         }
         try {
           await updateEntity("offers", id, { url: next });
+          succeeded.push(id);
           applied += 1;
         } catch (e) {
           putFailed.push({ id, reason: (e as Error).message });
@@ -839,7 +846,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       setReplacePreview({ applied, skipped: [...skipped, ...putFailed] });
     } finally {
       setBulkBusy(false);
-      void qc.invalidateQueries({ queryKey: ["entities", name] });
+      void refreshEntityCache(qc, name, succeeded);
     }
     // 成功项移出选择；结果明细中列出的行（预览 skipped + PUT 失败）保留在选择中，
     // 与 #62 bulk-assign 部分失败语义一致（结果文本列出的行 = 保留选中）。

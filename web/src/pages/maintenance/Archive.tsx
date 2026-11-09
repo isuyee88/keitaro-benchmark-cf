@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { EntityName } from "../../lib/entities";
 import { listArchive, purgeAllArchive, purgeArchived, restoreArchived, type ArchivedRow } from "../../lib/archive";
+import { refreshEntityCache } from "../../lib/entity-cache";
 
 const TABS: Array<{ key: EntityName | "users"; label: string }> = [
   { key: "campaigns", label: "Campaigns" },
@@ -43,20 +44,23 @@ export default function Archive() {
     enabled: tab !== "users",
   });
 
-  const invalidate = async () => {
-    await qc.invalidateQueries({ queryKey: ["archive"] });
-    await qc.invalidateQueries({ queryKey: ["entities"] });
-  };
-
   const restore = useMutation({
-    mutationFn: (row: ArchivedRow) => restoreArchived(queryEntity, row.id),
-    onSuccess: invalidate,
+    mutationFn: async (row: ArchivedRow) => {
+      const entity = queryEntity;
+      await restoreArchived(entity, row.id);
+      return entity;
+    },
+    onSuccess: (entity, row) => refreshEntityCache(qc, entity, [row.id]),
   });
   const purge = useMutation({
-    mutationFn: (row: ArchivedRow) => purgeArchived(queryEntity, row.id),
-    onSuccess: invalidate,
+    mutationFn: async (row: ArchivedRow) => {
+      const entity = queryEntity;
+      await purgeArchived(entity, row.id);
+      return entity;
+    },
+    onSuccess: (entity, row) => refreshEntityCache(qc, entity, [row.id]),
   });
-  const purgeAll = useMutation({ mutationFn: purgeAllArchive, onSuccess: invalidate });
+  const purgeAll = useMutation({ mutationFn: purgeAllArchive, onSuccess: () => refreshEntityCache(qc) });
 
   // Users 无归档能力：不展示其他 tab 缓存的 counts/retention，也不提供 Delete all。
   const counts = tab === "users" ? undefined : q.data?.counts;
