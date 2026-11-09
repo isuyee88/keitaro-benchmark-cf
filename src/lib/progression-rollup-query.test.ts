@@ -400,6 +400,38 @@ describe("#255 strict all-or-nothing group decoder", () => {
     ];
     expect(decodeRollupGroups(envelope(rows))).toEqual(invalid);
   });
+  it.each([false, true])("does not lose sampled fractions near the aggregate ceiling; sameFlow=%j", (sameFlow) => {
+    const rows = [
+      landing({ events: Number.MAX_SAFE_INTEGER - 5, lpViews: Number.MAX_SAFE_INTEGER - 5 }),
+      ...Array.from({ length: 999 }, (_, i) =>
+        offer({
+          flowId: sameFlow ? flowId : "2",
+          sourceId: String(i + 1),
+          events: 0.01,
+          lpClicks: 0.01,
+          offerVisits: 0.01,
+        }),
+      ),
+    ];
+    expect(decodeRollupGroups(envelope(rows))).toEqual(invalid);
+  });
+  it("rejects an exact sum just above the ceiling even if its rounded double equals the ceiling", () => {
+    expect(Number.MAX_SAFE_INTEGER + 0.01).toBe(Number.MAX_SAFE_INTEGER);
+    expect(
+      decodeRollupGroups(
+        envelope([
+          landing({ events: Number.MAX_SAFE_INTEGER, lpViews: Number.MAX_SAFE_INTEGER }),
+          offer({ events: 0.01, lpClicks: 0.01, offerVisits: 0.01 }),
+        ]),
+      ),
+    ).toEqual(invalid);
+  });
+  it("keeps the exact safe integer boundary and representable subnormal counts valid", () => {
+    expect(
+      decodeRollupGroups(envelope([landing({ events: Number.MAX_SAFE_INTEGER, lpViews: Number.MAX_SAFE_INTEGER })])).ok,
+    ).toBe(true);
+    expect(decodeRollupGroups(envelope([landing({ events: Number.MIN_VALUE, lpViews: Number.MIN_VALUE })])).ok).toBe(true);
+  });
 });
 
 describe("#255 one bounded source read without retries or writes", () => {
