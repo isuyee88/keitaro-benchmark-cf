@@ -1163,10 +1163,14 @@ for (const entity of ["sources", "networks"] as const) {
     );
     await page.goto("/" + entity);
     const table = page.getByTestId("entity-table");
-    const index = async (label: string) =>
-      await table
+    const index = async (label: string) => {
+      await expect(table.getByRole("columnheader").filter({ hasText: label })).toBeVisible();
+      const columnIndex = await table
         .locator("thead th")
         .evaluateAll((ths, text) => ths.findIndex((th) => th.textContent?.trim() === text), label);
+      expect(columnIndex, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
+      return columnIndex;
+    };
     const alpha = table
       .locator("tbody tr")
       .filter({ has: page.getByRole("cell", { name: "Metric Alpha", exact: true }) });
@@ -1182,7 +1186,10 @@ for (const entity of ["sources", "networks"] as const) {
     await expect(totals.locator("td").nth(await index("Sales"))).toHaveText("3");
     await expect(totals.locator("td").nth(await index("ROI (confirmed)"))).toHaveText("50.00%");
     if (entity === "networks") await expect(totals.locator("td").nth(await index("Offers"))).toHaveText("3");
-    await page.getByLabel("搜索").fill("Metric Alpha");
+    await page
+      .getByTestId(`object-list-${entity}`)
+      .getByRole("textbox", { name: "搜索", exact: true })
+      .fill("Metric Alpha");
     await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
     await expect(totals.locator("td").nth(await index("Clicks"))).toHaveText("10");
     await expect(totals.locator("td").nth(await index("ROI (confirmed)"))).toHaveText("300.00%");

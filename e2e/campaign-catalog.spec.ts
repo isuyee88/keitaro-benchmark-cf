@@ -54,7 +54,7 @@ test("Campaign displays scoped flows after page one and shared offer catalog", a
 test("Campaign distinguishes flow query failure from empty state and can retry", async ({ page }) => {
   const catalog = await mockCatalog(page, { failFlows: true });
   await page.goto("/campaigns/c1");
-  await expect(page.getByRole("alert")).toContainText("Flow catalog unavailable");
+  await expect(page.getByRole("alert").filter({ hasText: "Flow catalog unavailable" })).toBeVisible();
   await expect(page.getByText("There are no flows yet.")).toHaveCount(0);
   catalog.recoverFlows();
   await page.getByRole("button", { name: "Retry flows" }).click();
