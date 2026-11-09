@@ -5,9 +5,15 @@ import type { EntityName } from "./entities";
 export async function refreshEntityCache(client: QueryClient, name?: EntityName, ids: readonly string[] = []) {
   // Group renames cascade to object references; purge-all can affect any cached detail.
   const affectsAll = !name || (name === "groups" && ids.length > 0);
-  if (affectsAll) client.removeQueries({ queryKey: ["entity"] });
+  // Mounted editors must retain their snapshot until they leave: eviction can
+  // otherwise request a just-archived record during the mutation rerender.
+  const discardDetail = (queryKey: readonly string[], exact = false) => {
+    void client.invalidateQueries({ queryKey, exact, refetchType: "none" });
+    client.removeQueries({ queryKey, exact, type: "inactive" });
+  };
+  if (affectsAll) discardDetail(["entity"]);
   else {
-    for (const id of ids) client.removeQueries({ queryKey: ["entity", name, id], exact: true });
+    for (const id of ids) discardDetail(["entity", name, id], true);
   }
   await Promise.all([
     client.invalidateQueries({ queryKey: affectsAll ? ["entities"] : ["entities", name] }),

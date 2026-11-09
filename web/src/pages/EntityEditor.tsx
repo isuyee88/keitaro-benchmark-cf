@@ -1077,7 +1077,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // seenQData 初值 null=未捕获：从缓存已加载的列表页打开时首渲染 q.data 即 truthy，
   // 差异比较须以「捕获状态」为前提（初值捕获则条件恒不成立）。
   const [seenQData, setSeenQData] = useState<unknown>(null);
-  if (q.data && seenQData === null) {
+  if (q.isSuccess && !q.isFetching && q.data && seenQData === null) {
     setSeenQData(q.data);
     setForm(rowToForm(config, q.data));
     // #104-S1：flows 编辑回显多行 rotation 行（GET /:id 附带 schema_rows）。
@@ -1111,7 +1111,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
 
   const save = useMutation({
     mutationFn: () => {
-      if (!isNew && !q.isSuccess) throw new Error("Load the object before saving");
+      if (!isNew && (!q.isSuccess || seenQData === null)) throw new Error("Load the object before saving");
       return isNew ? createEntity(name, body()) : updateEntity(name, id!, body());
     },
     onSuccess: () => {
@@ -1399,7 +1399,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   });
 
   const err = q.error ?? save.error ?? remove.error;
-  const detailBlocked = !isNew && !q.isSuccess;
+  const detailBlocked = !isNew && (!q.isSuccess || seenQData === null);
   const detailError = (
     <div className="px-6 py-5" role="alert">
       <p className="mb-3 text-sm text-[var(--tc-neg)]">{(q.error as Error | null)?.message}</p>
@@ -2115,7 +2115,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
 
         <div className="flex min-h-[560px] flex-col lg:flex-row">
           <div className="w-full border-r border-[var(--tc-border)] px-4 py-4 lg:w-[400px]">
-            {!isNew && q.isLoading ? (
+            {!isNew && !q.isError && seenQData === null ? (
               <p className="text-sm text-[var(--tc-muted)]">Loading…</p>
             ) : q.isError ? (
               detailError
@@ -2797,7 +2797,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             </div>
           )}
 
-          {!isNew && q.isLoading ? (
+          {!isNew && !q.isError && seenQData === null ? (
             <p className="px-6 py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
           ) : q.isError ? (
             <>

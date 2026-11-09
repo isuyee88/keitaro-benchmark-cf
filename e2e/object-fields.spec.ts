@@ -147,6 +147,38 @@ test("#209 Flow reopens complete schema after a partial mutation response", asyn
   await expect(page.getByLabel("Row 1 offer")).toHaveValue("o1");
 });
 
+test("#209 reopening stale detail waits for refresh before allowing edits", async ({ page }) => {
+  const store = await mockEntities(page, {
+    offers: [{ id: "delayed", name: "Before edit", url: "https://example.test", status: "paused" }],
+  });
+  let releaseDetail: (() => void) | undefined;
+  await page.route("**/api/admin/offers/delayed", async (route) => {
+    if (route.request().method() === "PUT") {
+      store.offers[0] = { ...store.offers[0], ...route.request().postDataJSON() };
+      return json(route, 200, { ok: true, row: store.offers[0] });
+    }
+    if (store.offers[0].name === "After edit") {
+      await new Promise<void>((resolve) => {
+        releaseDetail = resolve;
+      });
+    }
+    return json(route, 200, { ok: true, row: store.offers[0] });
+  });
+  await page.goto("/offers/delayed");
+  await page.getByLabel("Offer name", { exact: true }).fill("After edit");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("link", { name: "After edit", exact: true }).click();
+  try {
+    await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("Offer name", { exact: true })).toHaveCount(0);
+  } finally {
+    releaseDetail?.();
+  }
+  await expect(page.getByLabel("Offer name", { exact: true })).toHaveValue("After edit");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+});
+
 test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page }) => {
   const store = await mockEntities(page, {
     campaigns: [{ id: "c1", name: "Campaign 1", state: "active", default_offer_id: null }],
