@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { ENTITY_CONFIGS } from "../web/src/lib/entities";
 import { mockSettingsApi, type SettingsMockState } from "./helpers";
 
 // M6.4：Settings / Maintenance / Users / Integrations 主路径。
@@ -460,7 +461,7 @@ test("#14 Logs Clean log：System 二次确认后删除，AE 来源禁用", asyn
 });
 
 test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7）", async ({ page }) => {
-  const entities = ["offers", "campaigns", "flows", "landings", "sources", "networks", "domains"];
+  const entities = Object.keys(ENTITY_CONFIGS);
   const row = (id: string, name: string) => ({
     id,
     name,
@@ -471,8 +472,10 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
   const store: Record<string, any[]> = {
     campaigns: [row("c-1", "Archived Campaign")],
     offers: [row("o-1", "Archived Offer 1"), row("o-2", "Archived Offer 2")],
+    groups: [row("g-1", "Archived Group")],
   };
   const counts = () => Object.fromEntries(entities.map((e) => [e, store[e]?.length ?? 0]));
+  const restorePaths: string[] = [];
   let archiveGets = 0;
 
   await page.route("**/api/admin/archive**", (route) => {
@@ -489,6 +492,7 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
       return json({ ok: true, entity, retentionDays: 60, purged: 0, counts: counts(), rows: store[entity] ?? [] });
     }
     if (seg.length === 6 && seg[5] === "restore" && method === "POST") {
+      restorePaths.push(url.pathname);
       const [entity, id] = [seg[3], seg[4]];
       const restored = (store[entity] ?? []).find((r) => r.id === id) ?? null;
       store[entity] = (store[entity] ?? []).filter((r) => r.id !== id);
@@ -515,6 +519,17 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
   await open(page, "/maintenance/archive");
   await expect(page.getByTestId("archive-retention")).toContainText("60 day");
   await expect(page.getByTestId("archive-row-c-1")).toContainText("Archived Campaign");
+  for (const entity of entities) await expect(page.getByTestId(`archive-tab-${entity}`)).toBeVisible();
+
+  await page.getByTestId("archive-tab-groups").click();
+  await expect(page.getByTestId("archive-tab-groups")).toContainText("(1)");
+  await expect(page.getByTestId("archive-row-g-1")).toContainText("Archived Group");
+  await page.getByTestId("archive-restore-g-1").click();
+  await expect(page.getByTestId("archive-row-g-1")).toHaveCount(0);
+  await expect(page.getByTestId("archive-empty")).toContainText("Groups");
+  await expect(page.getByTestId("archive-tab-groups")).not.toContainText("(");
+  expect(restorePaths).toEqual(["/api/admin/archive/groups/g-1/restore"]);
+  await page.getByTestId("archive-tab-campaigns").click();
 
   // 恢复后从归档消失
   await page.getByTestId("archive-restore-c-1").click();

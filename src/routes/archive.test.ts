@@ -69,6 +69,24 @@ async function archived(name: string): Promise<any[]> {
 }
 
 describe("归档生命周期", () => {
+  it("Groups: archive counts, hidden detail, and restore preserve name and notes", async () => {
+    const group = await create("groups", { name: "Audit Group", notes: "Preserve this note" });
+    expect((await call("DELETE", `/api/admin/groups/${group.id}`)).status).toBe(200);
+    expect((await call("GET", `/api/admin/groups/${group.id}`)).status).toBe(404);
+
+    const response = await call("GET", "/api/admin/archive?entity=groups");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      entity: "groups",
+      counts: { groups: 1 },
+      rows: [{ id: group.id, name: "Audit Group", notes: "Preserve this note" }],
+    });
+
+    expect((await call("POST", `/api/admin/archive/groups/${group.id}/restore`)).status).toBe(200);
+    expect(await archived("groups")).toHaveLength(0);
+    expect(await list("groups")).toMatchObject([{ id: group.id, name: "Audit Group", notes: "Preserve this note" }]);
+  });
+
   it("DELETE = 归档：默认列表/详情隐藏，Archive 可见；恢复后回到列表", async () => {
     const row = await create("offers", OFFER);
 
