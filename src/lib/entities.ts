@@ -516,6 +516,9 @@ export const ENTITIES = {
       "cost",
       "parameters",
       "s2s_postbacks",
+      "send_se_referrer",
+      "use_title_as_keyword",
+      "send_query_params",
       // 0029 对齐 epic：#135 存储面。
       "cookies_ttl",
       "token",

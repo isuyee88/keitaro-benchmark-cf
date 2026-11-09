@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
+import { FLOW_ACTION_TYPES } from "../lib/flow-config";
 
 const ct3 = createCt3();
 
@@ -22,6 +23,22 @@ interface CampaignRow {
   id: number; // #60：INTEGER 自增；出 API/token 前统一 String() 归一。
   default_offer_id: string | null;
   state: string;
+}
+
+interface FlowTargetRow {
+  direct_url: string | null;
+  action_type: string | null;
+}
+
+function hasStandaloneTarget(flow: FlowTargetRow, requestHost: string): boolean {
+  if (FLOW_ACTION_TYPES.some((type) => type === flow.action_type)) return true;
+  if (!flow.direct_url) return false;
+  try {
+    const target = new URL(flow.direct_url);
+    return target.protocol === "https:" && target.host.toLowerCase() !== requestHost;
+  } catch {
+    return false;
+  }
 }
 
 export const trackingLinks = new Hono<{ Bindings: Env }>();
@@ -54,14 +71,43 @@ trackingLinks.post("/", async (c) => {
   if (!campaign) return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
   const campaignId = String(campaign.id);
 
+  // An explicit Flow must resolve inside this Campaign, rather than silently falling back to its Offer.
+  const flowId = parsed.data.flowId;
+  const boundFlow = flowId
+    ? await c.env.DB.prepare(
+        "SELECT direct_url, action_type FROM flows WHERE id = ? AND campaign_id = ? AND state = 'active' AND archived_at IS NULL",
+      )
+        .bind(flowId, campaignId)
+        .first<FlowTargetRow>()
+    : null;
+  if (flowId && !boundFlow) return c.json({ ok: false, status: 404, error: "flow not found or inactive" }, 404);
+
   const offerId = parsed.data.offerId ?? campaign.default_offer_id ?? "";
   if (!offerId) {
-    return c.json({ ok: false, status: 400, error: "offerId required (campaign has no default_offer_id)" }, 400);
+    // Direct URL and Action terminate the click without an Offer. Keep selection at click time;
+    // signing a Campaign link must not pin its first Flow and bypass filters or rotation.
+    const candidates = boundFlow
+      ? [boundFlow]
+      : (
+          await c.env.DB.prepare(
+            "SELECT direct_url, action_type FROM flows WHERE campaign_id = ? AND state = 'active' AND archived_at IS NULL",
+          )
+            .bind(campaignId)
+            .all<FlowTargetRow>()
+        ).results;
+    const requestHost = new URL(c.req.url).host.toLowerCase();
+    if (!candidates.some((flow) => hasStandaloneTarget(flow, requestHost))) {
+      return c.json(
+        { ok: false, status: 400, error: "offerId required unless an active Flow has a Direct URL or Action" },
+        400,
+      );
+    }
+  } else {
+    const offer = await c.env.DB.prepare("SELECT id FROM offers WHERE id = ? AND archived_at IS NULL")
+      .bind(offerId)
+      .first<{ id: string }>();
+    if (!offer) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
   }
-  const offer = await c.env.DB.prepare("SELECT id FROM offers WHERE id = ? AND archived_at IS NULL")
-    .bind(offerId)
-    .first<{ id: string }>();
-  if (!offer) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
 
   const issuedAt = new Date().toISOString();
   const token = await ct3.sign(
@@ -70,7 +116,7 @@ trackingLinks.post("/", async (c) => {
       clickId: crypto.randomUUID(),
       campaignId,
       offerId,
-      flowId: parsed.data.flowId,
+      flowId,
       landingId: parsed.data.landingId,
       variant: parsed.data.variant,
       sourceId: parsed.data.sourceId,
