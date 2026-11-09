@@ -9,6 +9,7 @@ import Modal from "./Modal";
 import CampaignLists from "./CampaignLists";
 import { listAllEntities, updateEntity, type EntityRow } from "../lib/entities";
 import { campaignListsInvalid } from "../lib/lists";
+import { refreshEntityCache } from "../lib/entity-cache";
 
 type ListKey = "blacklist" | "whitelist" | "list_mode" | "block_redirect";
 
@@ -65,7 +66,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
         list_mode: draft.list_mode,
         block_redirect: draft.block_redirect || null,
       });
-      await qc.invalidateQueries({ queryKey: ["entities", "campaigns"] });
+      await refreshEntityCache(qc, "campaigns", [selectedId]);
       onClose();
     } catch (e) {
       setError((e as Error).message);
