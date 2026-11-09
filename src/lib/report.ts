@@ -79,7 +79,7 @@ export function dimensionReportQuery(
   }
   const sql = `
 SELECT
-  ${col}                 AS dim_value,
+  ${col},
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
@@ -102,7 +102,7 @@ export function dimensionRangeQuery(
   const col = DIM_COL[dimension];
   const sql = `
 SELECT
-  ${col}                 AS dim_value,
+  ${col},
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
@@ -377,7 +377,7 @@ export function mapDimensionRows(rows: unknown[], dimension: Dim): ReportRow[] {
   return mapRows(
     rows.map((row) => {
       const value = row as Record<string, unknown>;
-      return { ...value, [dimension]: value.dim_value ?? value[dimension] };
+      return { ...value, [dimension]: value[DIM_COL[dimension]] ?? value[dimension] };
     }),
   );
 }
