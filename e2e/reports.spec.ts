@@ -397,6 +397,60 @@ test("#229 Trends keeps aggregation granularity separate from its custom time ra
   await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe("2026-11-09T01:30:00.000Z");
 });
 
+test("Dashboard refetches comparison series when the selected window changes", async ({ page }) => {
+  await mockReport(page);
+  const requests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/report/over" && url.searchParams.has("bucket")) requests.push(url);
+  });
+  await page.goto("/");
+  await page.getByLabel("对比区间").selectOption("custom");
+
+  const selectRange = async (since: string, until: string) => {
+    await page.getByRole("button", { name: "时间范围" }).click();
+    const dialog = page.getByRole("dialog", { name: "时间范围" });
+    await dialog.getByLabel("Custom start time").fill(since);
+    await dialog.getByLabel("Custom end time").fill(until);
+    await dialog.getByRole("button", { name: "Apply custom range" }).click();
+  };
+
+  await selectRange("2026-11-09T09:30", "2026-11-09T10:30");
+  await expect
+    .poll(() => requests.some((url) => url.searchParams.get("since_iso") === "2026-11-09T00:30:00.000Z"))
+    .toBe(true);
+  const before = requests.length;
+  await selectRange("2026-11-09T09:31", "2026-11-09T10:32");
+  await expect
+    .poll(() =>
+      requests.slice(before).some(
+        (url) =>
+          url.searchParams.get("since_iso") === "2026-11-09T00:30:00.000Z" &&
+          url.searchParams.get("until_iso") === "2026-11-09T01:31:00.000Z",
+      ),
+    )
+    .toBe(true);
+});
+
+test("relative date presets send an exact bounded reporting window", async ({ page }) => {
+  await mockReport(page);
+  const requests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/report/over" && url.searchParams.get("dim") === "campaignId") requests.push(url);
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("button", { name: "Last 7 days" }).click();
+  await expect
+    .poll(() => requests.some((url) => url.searchParams.has("until_iso")))
+    .toBe(true);
+  const request = requests.find((url) => url.searchParams.has("until_iso"))!;
+  expect(Date.parse(request.searchParams.get("until_iso")!) - Date.parse(request.searchParams.get("since_iso")!)).toBe(
+    7 * 24 * 60 * 60_000,
+  );
+});
+
 test("#229 DateRange remains usable on a narrow viewport", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await mockReport(page);

@@ -58,4 +58,14 @@ describe("dayKeyRange", () => {
     const r = dayKeyRange("yesterday", NOW);
     expect(MS(r.untilIso) % (5 * 60_000)).toBe(0);
   });
+
+  it.each([
+    ["today", "2026-11-02T16:00:00.000Z"],
+    ["this_week", "2026-11-01T16:00:00.000Z"],
+    ["this_month", "2026-10-31T16:00:00.000Z"],
+  ])("%s begins with a non-empty window at the exact UTC+8 boundary", (key, boundary) => {
+    const r = dayKeyRange(key, MS(boundary));
+    expect(MS(r.sinceIso)).toBe(MS(boundary));
+    expect(MS(r.untilIso)).toBe(MS(boundary) + 1);
+  });
 });
