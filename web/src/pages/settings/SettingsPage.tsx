@@ -46,6 +46,7 @@ export default function SettingsPage() {
       await saveSettings(key, value);
       if (key === "main") setDisplayCurrency((value as { currency?: string }).currency);
       await qc.invalidateQueries({ queryKey: ["settings"] });
+      if (key === "custom_metrics") await qc.invalidateQueries({ queryKey: ["custom-metrics"] });
       setSavedKey(key);
     } catch (e) {
       setError((e as Error).message);
