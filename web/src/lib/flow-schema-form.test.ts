@@ -20,8 +20,19 @@ describe("Flow Schema form contract", () => {
     expect(conflicting.action_type).toBe("show_text");
   });
 
+  it("requires repair for invalid independent or unknown modes without dropping targets", () => {
+    expect(flowSchemaFormMode({ landing_offer_mode: "future-mode" }, [])).toBeNull();
+    expect(flowSchemaFormMode({ landing_offer_mode: "independent", offer_id: "o1" }, [])).toBeNull();
+    expect(flowSchemaFormMode({ landing_offer_mode: "independent" }, rows)).toBeNull();
+    expect(flowSchemaFormMode({ landing_offer_mode: "paired", landing_pool: [{ landing_id: "l1" }] }, [])).toBeNull();
+    expect(flowSchemaFormMode({ landing_offer_mode: "independent" }, [])).toBe("landings");
+  });
+
   it("clears inactive targets only in the submitted payload after a mode choice", () => {
     expect(flowSchemaPayload(conflicting, rows, "direct")).toEqual({
+      landing_offer_mode: "paired",
+      landing_pool: [],
+      offer_pool: [],
       direct_url: "https://target.test",
       action_type: null,
       action_payload: null,
@@ -31,6 +42,9 @@ describe("Flow Schema form contract", () => {
       rows: [],
     });
     expect(flowSchemaPayload(conflicting, rows, "action")).toEqual({
+      landing_offer_mode: "paired",
+      landing_pool: [],
+      offer_pool: [],
       direct_url: null,
       action_type: "show_text",
       action_payload: "text",
@@ -40,6 +54,9 @@ describe("Flow Schema form contract", () => {
       rows: [],
     });
     expect(flowSchemaPayload(conflicting, rows, "landings")).toEqual({
+      landing_offer_mode: "paired",
+      landing_pool: [],
+      offer_pool: [],
       direct_url: null,
       action_type: null,
       action_payload: null,
@@ -62,5 +79,69 @@ describe("Flow Schema form contract", () => {
     expect(flowSchemaFormError("landings", {})).toBe("");
     expect(flowSchemaFormMode({ schema_type: "preload" }, [])).toBe("landings");
     expect(flowSchemaPayload({}, [], "landings").offer_selection).toBe("before_click");
+  });
+
+  it("saves inactive independent pools without converting old paired relationships", () => {
+    const pools = {
+      landingPool: [{ target: "l1", weight: 30, position: 2 }],
+      offerPool: [
+        { target: "o1", weight: 0, position: 1 },
+        { target: "o2", weight: 70, position: 0 },
+      ],
+      revision: "current-revision",
+    };
+    const form = {
+      ...conflicting,
+      landing_offer_mode: "independent",
+      state: "inactive",
+      offer_selection: "before_click",
+    };
+    expect(flowSchemaPayload(form, rows, "landings", pools)).toMatchObject({
+      landing_offer_mode: "independent",
+      schema_revision: "current-revision",
+      rows: [],
+      direct_url: null,
+      action_type: null,
+      action_payload: null,
+      offer_id: null,
+      landing_id: null,
+      landing_pool: [{ landing_id: "l1", weight: 30, position: 2 }],
+      offer_pool: [
+        { offer_id: "o1", weight: 0, position: 1 },
+        { offer_id: "o2", weight: 70, position: 0 },
+      ],
+    });
+    expect(flowSchemaFormError("landings", { ...form, state: "active" }, undefined, pools)).toContain("inactive");
+    expect(flowSchemaFormError("landings", { ...form, offer_selection: "after_click" }, undefined, pools)).toContain(
+      "After Click",
+    );
+    expect(flowSchemaPayload(form, rows, "direct", pools)).toMatchObject({
+      landing_offer_mode: "paired",
+      landing_pool: [],
+      offer_pool: [],
+    });
+    expect(pools.landingPool).toHaveLength(1);
+    expect(rows).toHaveLength(1);
+  });
+
+  it.each(
+    [
+      [{ target: "", weight: 100, position: 0 }],
+      [{ target: "l1", weight: 1.5, position: 0 }],
+      [{ target: "l1", weight: 10001, position: 0 }],
+      [{ target: "l1", weight: 1, position: -1 }],
+      [
+        { target: "l1", weight: 1, position: 0 },
+        { target: "l1", weight: 2, position: 1 },
+      ],
+      Array.from({ length: 51 }, (_, index) => ({ target: `l${index}`, weight: 1, position: index })),
+    ].map((landingPool) => ({ landingPool })),
+  )("rejects invalid independent pool %j", ({ landingPool }) => {
+    expect(
+      flowSchemaFormError("landings", { landing_offer_mode: "independent", state: "inactive" }, undefined, {
+        landingPool,
+        offerPool: [],
+      }),
+    ).not.toBe("");
   });
 });

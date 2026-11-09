@@ -1,5 +1,6 @@
 import { createEntity, getEntity } from "./entities";
 import { flowSchemaFormMode } from "./flow-schema-form";
+import { exportFlowSchema } from "./flow-schema-transfer";
 
 /** Both clone entrypoints need a complete detail; list rows omit rotation children. */
 export async function cloneFlow(id: string) {
@@ -8,11 +9,7 @@ export async function cloneFlow(id: string) {
   if (flowSchemaFormMode(detail, detail.schema_rows) === null) {
     throw new Error("Open the source Flow and repair its conflicting Schema targets before cloning.");
   }
-  const copy = Object.fromEntries(
-    Object.entries(detail).filter(
-      ([key]) => !["id", "archived_at", "created_at", "updated_at", "rows", "schema_rows"].includes(key),
-    ),
-  );
+  const { schema_rows, ...copy } = exportFlowSchema(detail).flow;
   const suffix = " (copy)";
   let base = "";
   for (const character of String(detail.name ?? "Flow")) {
@@ -24,11 +21,7 @@ export async function cloneFlow(id: string) {
     ...copy,
     name: `${base}${suffix}`,
     is_default: 0,
-    rows: detail.schema_rows.map(({ landing_id, offer_id, weight, position }) => ({
-      landing_id,
-      offer_id,
-      weight,
-      position,
-    })),
+    state: "inactive",
+    rows: schema_rows,
   });
 }

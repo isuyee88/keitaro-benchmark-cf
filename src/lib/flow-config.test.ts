@@ -47,6 +47,8 @@ describe("toFlowConfig isDefault 三态（#101）", () => {
       actionType: null, // #104-S3：缺失/界外归一 null
       actionPayload: null, // #104-S3：缺失归一 null
       offerSelection: "before_click", // #138：0030 列缺失按 before_click 收敛
+      landingOfferMode: "paired",
+      schemaRevision: "legacy",
     });
   });
 });
@@ -58,6 +60,15 @@ describe("toFlowConfig directUrl（#104-S2）", () => {
     expect(toFlowConfig({ id: "1", direct_url: "" }).directUrl).toBeNull();
     expect(toFlowConfig({ id: "1" }).directUrl).toBeNull();
     expect(toFlowConfig({ id: "1", direct_url: null }).directUrl).toBeNull();
+  });
+});
+
+describe("toFlowConfig draft mode safety (#242)", () => {
+  it("defaults missing historical mode to paired and preserves unavailable modes for runtime rejection", () => {
+    expect(toFlowConfig({ id: "1" }).landingOfferMode).toBe("paired");
+    for (const mode of ["paired", "independent", "unknown", "", null]) {
+      expect(toFlowConfig({ id: "1", landing_offer_mode: mode }).landingOfferMode).toBe(mode);
+    }
   });
 });
 

@@ -19,7 +19,8 @@ function makePayload(over: Partial<Ct3TokenPayload> = {}): Ct3TokenPayload {
     clickId: `click-${Math.random().toString(36).slice(2)}`,
     campaignId: "camp-1",
     offerId: "offer-1",
-    flowId: "flow-1",
+    // Generic Campaign links have no explicit Flow. Missing explicit Flow links fail closed (#242).
+    flowId: "",
     landingId: "landing-1",
     variant: "v1",
     issuedAt: new Date().toISOString(),
@@ -119,7 +120,7 @@ describe("GET /c/:token 点击热路径", () => {
     expect(dp.doubles).toEqual([1, 0, 0, 1]); // d1 isUnique=1, d2 cost=0, d3 revenue=0, d4 _sample_interval=1
     expect(dp.blobs[0]).not.toBe(payload.clickId); // 每击新 clickId，不复用 token 占位
     expect(dp.blobs[1]).toBe("offer-1"); // b2
-    expect(dp.blobs[2]).toBe("flow-1"); // b3
+    expect(dp.blobs[2]).toBe(""); // b3: no configured Flow for this Campaign-level link
     expect(dp.blobs[3]).toBe("landing-1"); // b4
     expect(dp.blobs[4]).toBe(""); // b5 渠道空串
     expect(dp.blobs[11]).toBeTruthy(); // b12 ts
@@ -400,7 +401,7 @@ describe("GET /c/:token 点击热路径", () => {
   ]);
 
   it("flow 绑定 landing 且 KV 有 HTML → 200 HTML（F3 LP 路由）", async () => {
-    const token = await ct3.sign(makePayload(), SECRET);
+    const token = await ct3.sign(makePayload({ flowId: "flow-1" }), SECRET);
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, FLOW_JSON, {
       "landing:landing-1": "<html><body>LP</body></html>",
     });
@@ -416,7 +417,7 @@ describe("GET /c/:token 点击热路径", () => {
   });
 
   it("flow 绑定 landing 但 KV 无 HTML → 回退 offer 302（F3）", async () => {
-    const token = await ct3.sign(makePayload(), SECRET);
+    const token = await ct3.sign(makePayload({ flowId: "flow-1" }), SECRET);
     const { env } = makeEnv({}, OFFER_JSON, null, FLOW_JSON);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
@@ -424,7 +425,7 @@ describe("GET /c/:token 点击热路径", () => {
   });
 
   it("inactive flow 不参与决策 → 回退 token offer，AE 不记该 flow（F3）", async () => {
-    const token = await ct3.sign(makePayload(), SECRET);
+    const token = await ct3.sign(makePayload({ flowId: "flow-1" }), SECRET);
     const inactive = JSON.stringify([
       {
         flowId: "flow-1",

@@ -276,96 +276,52 @@ describe("offers CRUD 闭环", () => {
     ]);
   });
 
-  it("#158 standalone UPDATE guards race with rows, while child batches serialize atomically", async () => {
-    const created = await call("POST", "/api/admin/flows", { name: "R", campaign_id: "camp-r", state: "active" });
-    expect(created.status).toBe(201);
+  it("#158 concurrent Schema writers use CAS and preserve the complete winning parent/children", async () => {
+    const created = await call("POST", "/api/admin/flows", { name: "R", campaign_id: "camp-r" });
     const fid = String(((await created.json()) as any).row.id);
-
-    // —— 方向 1（#158 复现路径）：A=direct_url 通过预检查后在 UPDATE 前挂起；B=rows 先提交；
-    //    守卫 UPDATE 看到 B 的行 → 0 行 → 400。旧代码（检查/写入分离）此窗口会 direct_url+行 并存。
-    const origPrepare = DB.prepare.bind(DB);
-    let release1!: () => void;
-    const gate1 = new Promise<void>((r) => (release1 = r));
-    let parked1!: () => void;
-    const parked1P = new Promise<void>((r) => (parked1 = r));
-    DB.prepare = (sql: string) => {
-      const stmt = origPrepare(sql);
-      if (/UPDATE\s+"?flows"?\s+SET/i.test(sql) && sql.includes("NOT EXISTS (SELECT 1 FROM flow_schema_rows")) {
-        return {
-          bind: (...params: unknown[]) => ({
-            run: async () => {
-              parked1();
-              await gate1;
-              return stmt.bind(...params).run();
-            },
-          }),
-        } as any;
-      }
-      return stmt;
-    };
-    const putDirect = call("PUT", `/api/admin/flows/${fid}`, {
-      name: "R",
-      campaign_id: "camp-r",
-      direct_url: "https://r.example/lp",
-    });
-    await parked1P; // A 已过预检查（COUNT=0），停在守卫 UPDATE 上
-    const putRows = await call("PUT", `/api/admin/flows/${fid}`, {
-      name: "R",
-      campaign_id: "camp-r",
-      rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
-    });
-    expect(putRows.status).toBe(200);
-    release1();
-    const a = await putDirect;
-    expect(a.status).toBe(400);
-    let row = await DB.prepare("SELECT direct_url FROM flows WHERE id = ?").bind(fid).first();
-    expect(row?.direct_url).toBeNull();
-    let cnt = await DB.prepare("SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?").bind(fid).first();
-    expect(Number(cnt?.n)).toBe(1);
-    DB.prepare = origPrepare;
-
-    // Direction 2 pauses BEFORE the D1 batch, since real batches cannot interleave.
-    // B clears rows and commits Direct; A then atomically replaces the parent and its rows.
-    const origBatch = DB.batch.bind(DB);
-    let release2!: () => void;
-    const gate2 = new Promise<void>((r) => (release2 = r));
-    let parked2!: () => void;
-    const parked2P = new Promise<void>((r) => (parked2 = r));
-    let pauseNext = true;
-    DB.batch = async (statements: D1PreparedStatement[]) => {
-      if (pauseNext) {
-        pauseNext = false;
-        parked2();
-        await gate2;
-      }
-      return origBatch(statements);
-    };
-    const putRows2 = call("PUT", `/api/admin/flows/${fid}`, {
-      name: "R",
-      campaign_id: "camp-r",
-      rows: [{ landing_id: null, offer_id: "o1", weight: 50, position: 0 }],
-    });
-    await parked2P;
-    const putDirect2 = await call("PUT", `/api/admin/flows/${fid}`, {
-      name: "R",
-      campaign_id: "camp-r",
-      direct_url: "https://r.example/lp2",
-      rows: [],
-    });
-    expect(putDirect2.status).toBe(200);
-    release2();
-    const b = await putRows2;
-    expect(b.status).toBe(200);
-    row = await DB.prepare("SELECT direct_url FROM flows WHERE id = ?").bind(fid).first();
-    expect(row?.direct_url).toBeNull();
-    cnt = await DB.prepare("SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?").bind(fid).first();
-    expect(Number(cnt?.n)).toBe(1);
-    expect(await DB.prepare("SELECT weight FROM flow_schema_rows WHERE flow_id = ?").bind(fid).first()).toMatchObject({
-      weight: 50,
-    });
-    DB.batch = origBatch;
+    const batch = DB.batch.bind(DB);
+    async function race(first: unknown, second: unknown) {
+      let release!: () => void;
+      let parked!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const ready = new Promise<void>((r) => {
+        parked = r;
+      });
+      let pause = true;
+      DB.batch = async (statements: any[]) => {
+        if (pause && statements.some((s) => s.sql?.startsWith("UPDATE flows"))) {
+          pause = false;
+          parked();
+          await gate;
+        }
+        return batch(statements);
+      };
+      const pending = call("PUT", `/api/admin/flows/${fid}`, first);
+      await ready;
+      expect((await call("PUT", `/api/admin/flows/${fid}`, second)).status).toBe(200);
+      release();
+      expect((await pending).status).toBe(409);
+      DB.batch = batch;
+    }
+    await race(
+      { name: "R", direct_url: "https://r.example/a" },
+      { name: "R", rows: [{ offer_id: "o1", weight: 100 }] },
+    );
+    expect((await DB.prepare("SELECT direct_url FROM flows WHERE id=?").bind(fid).first()).direct_url).toBeNull();
+    expect((await DB.prepare("SELECT weight FROM flow_schema_rows WHERE flow_id=?").bind(fid).first()).weight).toBe(
+      100,
+    );
+    await race(
+      { name: "R", rows: [{ offer_id: "o1", weight: 50 }] },
+      { name: "R", direct_url: "https://r.example/b", rows: [] },
+    );
+    expect((await DB.prepare("SELECT direct_url FROM flows WHERE id=?").bind(fid).first()).direct_url).toBe(
+      "https://r.example/b",
+    );
+    expect((await DB.prepare("SELECT id FROM flow_schema_rows WHERE flow_id=?").bind(fid).all()).results).toEqual([]);
   });
-
   it("#163 archived flow PUT returns 404 without changing schema rows", async () => {
     const created = await call("POST", "/api/admin/flows", {
       name: "Archived rows",
@@ -405,65 +361,30 @@ describe("offers CRUD 闭环", () => {
     expect(await readRows()).toEqual(before);
   });
 
-  it("#163 a concurrent schema-row cleanup cannot turn a direct_url conflict into 404", async () => {
-    const created = await call("POST", "/api/admin/flows", {
-      name: "Race",
-      campaign_id: "camp-163-race",
-    });
-    expect(created.status).toBe(201);
-    const flowId = String(((await created.json()) as any).row.id);
-    const originalPrepare = DB.prepare.bind(DB);
-
-    DB.prepare = (sql: string) => {
-      const statement = originalPrepare(sql);
-      if (sql === "SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?") {
-        return {
-          bind: (...params: unknown[]) => {
-            const bound = statement.bind(...params);
-            return {
-              first: async () => {
-                const count = await bound.first();
-                await originalPrepare(
-                  "INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position) VALUES (?, NULL, ?, 100, 0)",
-                )
-                  .bind(flowId, "racing-offer")
-                  .run();
-                return count;
-              },
-            };
-          },
-        } as any;
-      }
-      if (sql.includes("FROM flows WHERE id = ?") && sql.includes("archived_at")) {
-        return {
-          bind: (...params: unknown[]) => {
-            const bound = statement.bind(...params);
-            return {
-              first: async () => {
-                await originalPrepare("DELETE FROM flow_schema_rows WHERE flow_id = ?").bind(flowId).run();
-                return bound.first();
-              },
-            };
-          },
-        } as any;
-      }
-      return statement;
+  it("#163 raw child insertion followed by cleanup remains a conflict, not a false 404", async () => {
+    const created = await call("POST", "/api/admin/flows", { name: "Race" });
+    const fid = String(((await created.json()) as any).row.id);
+    const batch = DB.batch.bind(DB);
+    const prepare = DB.prepare.bind(DB);
+    DB.batch = async (statements: any[]) => {
+      if (statements.some((s) => s.sql?.startsWith("UPDATE flows")))
+        DB.raw.prepare("INSERT INTO flow_schema_rows(flow_id,weight) VALUES (?,75)").run(fid);
+      return batch(statements);
     };
-
-    let result: Response;
-    try {
-      result = await call("PUT", `/api/admin/flows/${flowId}`, {
-        name: "Race",
-        campaign_id: "camp-163-race",
-        direct_url: "https://example.com/race",
-      });
-    } finally {
-      DB.prepare = originalPrepare;
-    }
-
+    DB.prepare = (sql: string) => {
+      if (sql === "SELECT id, schema_revision FROM flows WHERE id = ? AND archived_at IS NULL")
+        DB.raw.prepare("DELETE FROM flow_schema_rows WHERE flow_id=?").run(fid);
+      return prepare(sql);
+    };
+    const result = await call("PUT", `/api/admin/flows/${fid}`, {
+      name: "Race",
+      direct_url: "https://example.com/race",
+    });
     expect(result.status).toBe(400);
+    expect((await prepare("SELECT direct_url FROM flows WHERE id=?").bind(fid).first()).direct_url).toBeNull();
+    DB.batch = batch;
+    DB.prepare = prepare;
   });
-
   it("#106-S1 monitoring tasks：CRUD + 手动 Run（交叉校验 400 / 父 flow 404 / last_result 落库）", async () => {
     const flow = await call("POST", "/api/admin/flows", { name: "M", campaign_id: "camp-m", state: "active" });
     expect(flow.status).toBe(201);

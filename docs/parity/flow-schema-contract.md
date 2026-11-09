@@ -3,8 +3,9 @@
 ## Schema configuration
 
 The global Flow editor and Campaign inline form share three choices: Landing
-pages & offers, Direct URL, and Action. The mode is derived from the target
-fields, without a new database column or migration. Historical `schema_type`
+pages & offers, Direct URL, and Action. These three choices are derived from the
+target fields. Within Landing pages & offers, migration 0033 adds an explicit
+`landing_offer_mode` (`paired` by default, or `independent`). Historical `schema_type`
 (`redirect`, `preload`, `action`) remains separate legacy delivery metadata.
 
 Saving Direct or Action explicitly clears schema rows and inactive target fields.
@@ -16,8 +17,10 @@ compatible legacy fallbacks, rather than being treated as conflicting rows.
 On PUT, omitted `rows` retains the existing children; `rows: []` clears them;
 an array replaces them in the same D1 transaction as the parent update. Switching
 to a standalone target with omitted, existing children is rejected. An atomic
-UPDATE guard also covers child insertion after the preflight read. D1 batches
-cannot interleave, so the validated parent and replacement children commit or
+UPDATE guard also covers child insertion after the preflight read. A concurrent
+schema writer now returns 409 when its revision loses the compare-and-swap;
+the winning parent and children remain intact. D1 batches cannot interleave,
+so the validated parent and replacement children commit or
 roll back together; no error response is returned after partially committing
 a parent because a child INSERT was skipped.
 
@@ -30,6 +33,72 @@ resolver and use the request URL for loop prevention, including DNS trailing dot
 An active Flow with its own Offer or positive-weight Offer row can issue a link
 without a Campaign default. Signing does not choose a Flow/row or consume a
 rotation decision. An explicitly supplied missing Offer still returns 404.
+
+## Independent pool drafts
+
+Independent pools are configuration drafts. They must remain `inactive`; both
+the API and editor reject activation. They do not yet distribute traffic or
+create a Landing CTA. Existing paired rows are retained as pairs: L1/O1 and
+L2/O2 must never be silently expanded to include L1/O2 and L2/O1.
+
+The Flow detail response includes `schema_rows`, `landing_pool`, `offer_pool`,
+`landing_offer_mode`, and the server-generated opaque `schema_revision`.
+
+| Field | Contract |
+| --- | --- |
+| `landing_pool` | Up to 50 `{landing_id, weight, position}` entries |
+| `offer_pool` | Up to 50 `{offer_id, weight, position}` entries |
+| Pool target IDs | Required positive object-ID strings, distinct within each pool; target exists and is not archived |
+| `weight`, `position` | Integers 0–10000; omitted values default to 100 and 0 respectively |
+| Omitted mode or collection on PUT | Preserve the current value |
+| Explicit `[]` on PUT | Clear that collection |
+| `schema_revision` on POST | Forbidden; generated for the new object |
+| `schema_revision` on PUT when the existing or requested mode is independent | Required and must match the current revision; otherwise 409 |
+
+Paused Landing/Offer targets can be stored in an inactive draft. Independent
+mode conflicts with nonempty paired rows, top-level Landing/Offer references,
+Direct URL, and Action fields. Changing modes requires clearing those conflicts
+explicitly. The editor explains the clearing before the allocation choice.
+
+Schema, pool, Offer-selection, or Campaign changes generate a new revision;
+renaming alone preserves it. Supplied revisions are checked for paired updates
+too. All parent and child changes use one D1 batch. Child replacement is tied
+to the successful new revision, so a failed concurrent update cannot delete or
+insert children. Pool target eligibility is checked again inside that transaction.
+Archiving/restoring a Flow preserves its pools; permanent Flow deletion cleans
+all three child collections. This cleanup is part of the existing deletion
+operation, not an additional production acceptance step.
+
+KV publication reads the parents and all three child collections in one D1
+batch, then publishes a complete Campaign snapshot. A read failure preserves
+the prior complete value. This prevents mixed revisions within a snapshot; it
+does not guarantee immediate KV visibility or ordering of concurrent publishers.
+Snapshots with no mode retain paired behavior; unknown modes fail closed.
+Explicit independent Flow links are refused even when an explicit or Campaign
+default Offer could otherwise bypass Flow discovery. Selected independent
+Flows also fail closed at runtime. Weighted visitor binding refuses an
+unavailable new candidate before persisting a binding. Existing bindings to
+unavailable modes expire through the normal eligibility check and can select
+an eligible paired Flow. Ordinary Campaign selection may perform uniqueness
+checking before refusing a selected unavailable Flow; this is not a zero-write
+guarantee for rejected traffic.
+
+Compatibility change: a signed link containing an explicit Flow ID that is
+missing from the Campaign snapshot now returns 404 instead of falling back to
+the token Offer. Ct3 has no historical mode claim, so a missing Flow cannot be
+safely classified as paired. Campaign links without an explicit Flow retain
+their legacy selection and fallback behavior.
+
+Flow JSON export uses version 2 and carries both pools; version 1 imports as
+paired. Import/clone strips source IDs and revisions. Editing an existing object
+keeps that destination object's revision for CAS. Clones start inactive and
+Regular. A 409 leaves the editor draft available for review before reloading.
+
+Once an independent draft is first persisted, rollback must retain code that
+understands the mode and refuses activation/execution. Inactive state alone
+does not make a pre-0033 application safe: an older editor can default it to
+active while ignoring the new mode. Keep the expanded schema; see the deployment
+runbook's rollback boundary.
 
 ## Offer delivery
 
@@ -55,11 +124,11 @@ also distinguishes split targets, Direct Redirect and Action. The separate
 [redirect documentation](https://docs.keitaro.io/en/campaigns-and-streams/redirects.html)
 is the reference for response types.
 
-This change does not implement independent Landing/Offer pools, After Click
-selection, Send to Campaign, or Offer/Landing type-specific preload/action
-engines. Existing `after_click` values are preserved and honestly labelled;
-new selection is disabled until the engine supports that behavior. Issues #104
-and #108 therefore remain open with the exact residual scope.
+Independent pools can be saved as inactive drafts. Their execution, After Click
+selection, Send to Campaign, and Offer/Landing type-specific preload/action
+engines remain incomplete. Existing `after_click` values are preserved and
+honestly labelled; new selection is disabled until the engine supports that
+behavior. Issues #104 and #108 therefore remain open with the residual scope.
 
 Verification includes real SQLite transaction/failure tests, signed link-to-click
 tests, browser form payload/save/reopen/import tests, and real local Chromium

@@ -7,6 +7,7 @@ import { useNavigate, useParams } from "react-router";
 
 import CampaignLists from "../components/CampaignLists";
 import TemplateCombobox from "../components/TemplateCombobox";
+import FlowPoolEditor from "../components/FlowPoolEditor";
 import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
 import {
@@ -27,6 +28,8 @@ import {
 import { ENTITY_UI } from "../lib/entity-ui";
 import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
 import { flowSchemaFormError, flowSchemaFormMode, flowSchemaPayload } from "../lib/flow-schema-form";
+import { flowPoolPayload, parseFlowPool, type FlowPoolEntry } from "../lib/flow-pools";
+import { exportFlowSchema, importFlowSchema } from "../lib/flow-schema-transfer";
 import { resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { apiFetch } from "../lib/api";
@@ -968,6 +971,11 @@ function FlowSchemaFields({
   onChange,
   rows,
   onRowsChange,
+  landingPool,
+  offerPool,
+  onLandingPoolChange,
+  onOfferPoolChange,
+  allowLegacyAfter,
   landingOptions,
   offerOptions,
 }: {
@@ -977,11 +985,17 @@ function FlowSchemaFields({
   onChange: (patch: Record<string, string | number>) => void;
   rows: FlowRowEntry[];
   onRowsChange: (rows: FlowRowEntry[]) => void;
+  landingPool: FlowPoolEntry[];
+  offerPool: FlowPoolEntry[];
+  onLandingPoolChange: (rows: FlowPoolEntry[]) => void;
+  onOfferPoolChange: (rows: FlowPoolEntry[]) => void;
+  allowLegacyAfter?: boolean;
   landingOptions: Array<{ value: string; label: string }>;
   offerOptions: Array<{ value: string; label: string }>;
 }) {
   const group = useId();
-  const error = flowSchemaFormError(mode, form, window.location.href);
+  const independent = form.landing_offer_mode === "independent";
+  const error = flowSchemaFormError(mode, form, window.location.href, { landingPool, offerPool, allowLegacyAfter });
   const runtime = resolveFlowTarget(
     { directUrl: String(form.direct_url ?? ""), actionType: String(form.action_type ?? "") },
     window.location.href,
@@ -1003,7 +1017,17 @@ function FlowSchemaFields({
               name={group}
               value={value}
               checked={mode === value}
-              onChange={() => onModeChange(value)}
+              onChange={() => {
+                onModeChange(value);
+                if (value !== "landings") {
+                  onChange({ landing_offer_mode: "paired" });
+                  onLandingPoolChange([]);
+                  onOfferPoolChange([]);
+                } else if (independent) {
+                  onChange({ offer_id: "", landing_id: "", direct_url: "", action_type: "", action_payload: "" });
+                  onRowsChange([]);
+                }
+              }}
             />
             {label}
           </label>
@@ -1018,12 +1042,62 @@ function FlowSchemaFields({
       )}
       {(mode === "landings" || mode === null) && (
         <>
-          <FlowRowsEditor
-            rows={rows}
-            onChange={onRowsChange}
-            landingOptions={landingOptions}
-            offerOptions={offerOptions}
-          />
+          <label className="block space-y-2 text-sm">
+            <span>Landing and Offer allocation</span>
+            <select
+              aria-label="Landing and Offer allocation"
+              className="tc-select w-full"
+              value={independent ? "independent" : "paired"}
+              onChange={(event) => {
+                const next = event.target.value;
+                onChange({
+                  landing_offer_mode: next,
+                  ...(next === "independent"
+                    ? {
+                        state: "inactive",
+                        offer_id: "",
+                        landing_id: "",
+                        direct_url: "",
+                        action_type: "",
+                        action_payload: "",
+                      }
+                    : {}),
+                });
+                if (next === "independent") onRowsChange([]);
+                else {
+                  onLandingPoolChange([]);
+                  onOfferPoolChange([]);
+                }
+              }}
+            >
+              <option value="paired">Paired rows (existing behavior)</option>
+              <option value="independent">Independent pools (inactive draft)</option>
+            </select>
+          </label>
+          <p className="text-xs text-[var(--tc-muted)]">
+            Changing allocation clears conflicting targets. Paired rows are never split into independent pools.
+          </p>
+          {independent ? (
+            <>
+              <p role="status" className="text-sm text-[var(--tc-muted)]">
+                Independent pools are draft only. Traffic and landing-page CTA are not available.
+              </p>
+              <FlowPoolEditor
+                label="Landing"
+                rows={landingPool}
+                onChange={onLandingPoolChange}
+                options={landingOptions}
+              />
+              <FlowPoolEditor label="Offer" rows={offerPool} onChange={onOfferPoolChange} options={offerOptions} />
+            </>
+          ) : (
+            <FlowRowsEditor
+              rows={rows}
+              onChange={onRowsChange}
+              landingOptions={landingOptions}
+              offerOptions={offerOptions}
+            />
+          )}
           <label className="block space-y-2 text-sm">
             <span>Offer selection</span>
             <select
@@ -1038,7 +1112,7 @@ function FlowSchemaFields({
               </option>
             </select>
           </label>
-          {form.offer_selection === "after_click" && (
+          {form.offer_selection === "after_click" && !independent && (
             <p className="text-xs text-[var(--tc-muted)]">
               This legacy value is preserved. Offer selection currently happens before the landing page; After Click is
               not implemented.
@@ -1120,6 +1194,8 @@ function FlowSchemaFields({
 
 interface FlowForm {
   name: string;
+  state: string;
+  landing_offer_mode: string;
   is_default: number;
   offer_id: string;
   landing_id: string;
@@ -1136,6 +1212,8 @@ interface FlowForm {
 }
 const EMPTY_FLOW: FlowForm = {
   name: "",
+  state: "active",
+  landing_offer_mode: "paired",
   is_default: 0,
   offer_id: "",
   landing_id: "",
@@ -1217,6 +1295,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [flowTab, setFlowTab] = useState("Main");
   const [newFlowMode, setNewFlowMode] = useState<FlowSchemaMode>("landings");
   const [newFlowRows, setNewFlowRows] = useState<FlowRowEntry[]>([]);
+  const [newLandingPool, setNewLandingPool] = useState<FlowPoolEntry[]>([]);
+  const [newOfferPool, setNewOfferPool] = useState<FlowPoolEntry[]>([]);
   // #105：Flows 面板运营统计时间范围（AE 按 flowId 聚合）。
   const [statsRange, setStatsRange] = useState<FlowStatsRange>("24h");
   // #105 评审：行级动作（Clone/Archive）失败须有反馈，否则超长名等 400 会静默失败。
@@ -1224,6 +1304,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #104-S1：多行 rotation 行编辑态（仅 flows 编辑页使用；保存随 body.rows 提交）。
   const [schemaRows, setSchemaRows] = useState<FlowRowEntry[]>([]);
   const [schemaMode, setSchemaMode] = useState<FlowSchemaMode | null>("landings");
+  const [landingPool, setLandingPool] = useState<FlowPoolEntry[]>([]);
+  const [offerPool, setOfferPool] = useState<FlowPoolEntry[]>([]);
+  const [schemaRevision, setSchemaRevision] = useState<string>();
+  const [schemaLoadError, setSchemaLoadError] = useState("");
+  const [schemaTransferError, setSchemaTransferError] = useState("");
   // #106-S1：Monitoring 任务编辑态（即时 CRUD，不随表单 Save；null=表单关闭）。
   const [taskForm, setTaskForm] = useState<Record<string, string> | null>(null);
   const [taskEditingId, setTaskEditingId] = useState<string | null>(null);
@@ -1245,6 +1330,23 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     // #104-S1：flows 编辑回显多行 rotation 行（GET /:id 附带 schema_rows）。
     const rd = q.data as Record<string, unknown>;
     if (name === "flows") {
+      setSchemaLoadError("");
+      setForm({ ...rowToForm(config, q.data), landing_offer_mode: String(rd.landing_offer_mode ?? "paired") });
+      if (rd.landing_offer_mode != null && !["paired", "independent"].includes(String(rd.landing_offer_mode)))
+        setSchemaLoadError("Unknown Landing and Offer allocation. Reload the Flow before saving.");
+      setSchemaRevision(typeof rd.schema_revision === "string" ? rd.schema_revision : undefined);
+      if (rd.landing_offer_mode === "independent" && (typeof rd.schema_revision !== "string" || !rd.schema_revision))
+        setSchemaLoadError("The Flow schema revision is unavailable. Reopen the latest Flow before saving.");
+      try {
+        setLandingPool(
+          parseFlowPool(rd.landing_pool ?? (rd.landing_offer_mode === "independent" ? undefined : []), "landing_id"),
+        );
+        setOfferPool(
+          parseFlowPool(rd.offer_pool ?? (rd.landing_offer_mode === "independent" ? undefined : []), "offer_id"),
+        );
+      } catch (error) {
+        setSchemaLoadError((error as Error).message);
+      }
       const rows = Array.isArray(rd.schema_rows) ? parseFlowRows(rd.schema_rows) : [];
       setSchemaRows(rows);
       setSchemaMode(flowSchemaFormMode(rd, rows));
@@ -1264,13 +1366,24 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const listsInvalid =
     name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
 
-  const schemaError = name === "flows" ? flowSchemaFormError(schemaMode, form, window.location.href) : "";
+  const poolDraft = {
+    landingPool,
+    offerPool,
+    revision: isNew ? undefined : schemaRevision,
+    allowLegacyAfter: q.data?.offer_selection === "after_click",
+  };
+  const inlinePoolDraft = { landingPool: newLandingPool, offerPool: newOfferPool };
+  const schemaError =
+    name === "flows" ? schemaLoadError || flowSchemaFormError(schemaMode, form, window.location.href, poolDraft) : "";
 
   const body = () => {
     const out: Record<string, unknown> = {};
     for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
-    if (name === "flows") return { ...out, ...flowSchemaPayload(form, flowRowsToJson(schemaRows), schemaMode) };
+    if (name === "flows") {
+      if (schemaLoadError) throw new Error(schemaLoadError);
+      return { ...out, ...flowSchemaPayload(form, flowRowsToJson(schemaRows), schemaMode, poolDraft) };
+    }
     return out;
   };
 
@@ -1514,6 +1627,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       createEntity("flows", {
         campaign_id: id,
         name: flowForm.name,
+        state: flowForm.state,
         is_default: flowForm.is_default,
         position: flowForm.position,
         collect_clicks: flowForm.collect_clicks,
@@ -1521,13 +1635,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         filters: flowForm.filters || null,
         monitoring: flowForm.monitoring,
         notes: flowForm.notes || null,
-        ...flowSchemaPayload({ ...flowForm }, flowRowsToJson(newFlowRows), newFlowMode),
+        ...flowSchemaPayload({ ...flowForm }, flowRowsToJson(newFlowRows), newFlowMode, inlinePoolDraft),
       }),
     onSuccess: () => {
       void refreshEntityCache(qc, "flows");
       setFlowOpen(false);
       setFlowForm(EMPTY_FLOW);
       setNewFlowRows([]);
+      setNewLandingPool([]);
+      setNewOfferPool([]);
       setNewFlowMode("landings");
       setFlowTab("Main");
     },
@@ -1569,7 +1685,17 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
         >
           {(f.options ?? []).map((o) => (
-            <option key={o.value} value={o.value}>
+            <option
+              key={o.value}
+              value={o.value}
+              disabled={
+                name === "flows" &&
+                f.key === "state" &&
+                schemaMode === "landings" &&
+                form.landing_offer_mode === "independent" &&
+                o.value === "active"
+              }
+            >
               {o.label}
             </option>
           ))}
@@ -1669,7 +1795,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             aria-label={f.label}
             className="tc-select w-full"
             value={current}
-            disabled={query?.isLoading || query?.isError}
+            disabled={
+              query?.isLoading ||
+              query?.isError ||
+              (name === "flows" &&
+                schemaMode === "landings" &&
+                form.landing_offer_mode === "independent" &&
+                ["offer_id", "landing_id"].includes(f.key))
+            }
             onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
           >
             <option value="">—</option>
@@ -1820,8 +1953,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               data-testid="flow-rotation-panel"
               className="space-y-3 rounded border border-[var(--tc-border)] p-4"
             >
-              {/* #138 Import/Export flow config（Keitaro Import/Export flows）——导出当前表单+行；
-                  导入按除 id 白名单吸收（Keitaro 同为导入建新语义），坏文件保持表单不动。 */}
+              {/* Transfer format v2 carries both pools. The edited object's CAS revision stays local. */}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1829,7 +1961,19 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   aria-label="Export flow JSON"
                   data-testid="flow-export-json"
                   onClick={() => {
-                    const payload = { version: 1, entity: "flows", flow: { ...form, schema_rows: schemaRows } };
+                    let payload;
+                    try {
+                      payload = exportFlowSchema({
+                        ...form,
+                        schema_rows: flowRowsToJson(schemaRows),
+                        landing_pool: flowPoolPayload(landingPool, "landing_id"),
+                        offer_pool: flowPoolPayload(offerPool, "offer_id"),
+                      });
+                    } catch (error) {
+                      setSchemaTransferError((error as Error).message);
+                      return;
+                    }
+                    setSchemaTransferError("");
                     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
                     const a = document.createElement("a");
                     a.href = URL.createObjectURL(blob);
@@ -1851,26 +1995,44 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       const f = e.target.files?.[0];
                       e.target.value = "";
                       if (!f) return;
-                      f.text().then((txt) => {
-                        try {
-                          const o = JSON.parse(txt) as Record<string, unknown>;
-                          const flow = (o?.entity === "flows" ? o.flow : o) as Record<string, unknown> | undefined;
-                          if (!flow || typeof flow !== "object") return;
-                          const { id: _dropId, schema_rows: importRows, ...rest } = flow;
-                          void _dropId;
-                          const next = { ...form, ...rest } as Record<string, string | number>;
-                          const nextRows = Array.isArray(importRows) ? parseFlowRows(importRows) : schemaRows;
-                          setForm(next);
-                          setSchemaRows(nextRows);
-                          setSchemaMode(flowSchemaFormMode(next, nextRows));
-                        } catch {
-                          /* 坏文件：保持当前表单不动 */
-                        }
-                      });
+                      f.text()
+                        .then((txt) => {
+                          try {
+                            const imported = importFlowSchema(JSON.parse(txt));
+                            const next = { ...form, ...imported.form };
+                            const nextRows = imported.rows ? parseFlowRows(imported.rows) : schemaRows;
+                            setForm(next);
+                            setSchemaRows(nextRows);
+                            setLandingPool(imported.landingPool);
+                            setOfferPool(imported.offerPool);
+                            setSchemaMode(flowSchemaFormMode(next, nextRows));
+                            setSchemaTransferError("");
+                          } catch (error) {
+                            setSchemaTransferError((error as Error).message);
+                          }
+                        })
+                        .catch(() => setSchemaTransferError("Unable to read Flow JSON. Your draft has been kept."));
                     }}
                   />
                 </label>
               </div>
+              {(schemaTransferError || schemaLoadError) && (
+                <p role="alert" className="text-sm text-[var(--tc-neg)]">
+                  {schemaTransferError || schemaLoadError}
+                </p>
+              )}
+              {schemaLoadError && (
+                <button
+                  type="button"
+                  className="tc-btn"
+                  onClick={() => {
+                    setSeenQData(null);
+                    void q.refetch();
+                  }}
+                >
+                  Reload Flow schema
+                </button>
+              )}
               <FlowSchemaFields
                 form={form}
                 mode={schemaMode}
@@ -1878,6 +2040,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 onChange={(patch) => setForm((s) => ({ ...s, ...patch }))}
                 rows={schemaRows}
                 onRowsChange={setSchemaRows}
+                landingPool={landingPool}
+                offerPool={offerPool}
+                onLandingPoolChange={setLandingPool}
+                onOfferPoolChange={setOfferPool}
+                allowLegacyAfter={poolDraft.allowLegacyAfter}
                 landingOptions={refOptions.landings ?? []}
                 offerOptions={refOptions.offers ?? []}
               />
@@ -2381,6 +2548,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 onClick={() => {
                   setFlowForm(EMPTY_FLOW);
                   setNewFlowRows([]);
+                  setNewLandingPool([]);
+                  setNewOfferPool([]);
                   setNewFlowMode("landings");
                   setFlowTab("Main");
                   setFlowOpen(true);
@@ -2564,6 +2733,23 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
                       />
                     </label>
+                    <label className="block space-y-2 text-sm">
+                      <span>Status</span>
+                      <select
+                        aria-label="Status"
+                        className="tc-select w-full"
+                        value={flowForm.state}
+                        onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
+                      >
+                        <option
+                          value="active"
+                          disabled={newFlowMode === "landings" && flowForm.landing_offer_mode === "independent"}
+                        >
+                          active
+                        </option>
+                        <option value="inactive">inactive</option>
+                      </select>
+                    </label>
                     <fieldset className="space-y-2 text-sm">
                       <legend>Flow type</legend>
                       <label className="mr-5 inline-flex items-center gap-2">
@@ -2613,7 +2799,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         aria-label="Offer"
                         data-testid="new-flow-offer-select"
                         className="tc-select w-full"
-                        disabled={offersQ.isLoading || offersQ.isError}
+                        disabled={
+                          offersQ.isLoading ||
+                          offersQ.isError ||
+                          (newFlowMode === "landings" && flowForm.landing_offer_mode === "independent")
+                        }
                         value={flowForm.offer_id}
                         onChange={(e) => setFlowForm((s) => ({ ...s, offer_id: e.target.value }))}
                       >
@@ -2640,7 +2830,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         aria-label="Landing"
                         data-testid="new-flow-landing-select"
                         className="tc-select w-full"
-                        disabled={landingsQ.isLoading || landingsQ.isError}
+                        disabled={
+                          landingsQ.isLoading ||
+                          landingsQ.isError ||
+                          (newFlowMode === "landings" && flowForm.landing_offer_mode === "independent")
+                        }
                         value={flowForm.landing_id}
                         onChange={(e) => setFlowForm((s) => ({ ...s, landing_id: e.target.value }))}
                       >
@@ -2682,7 +2876,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
                     rows={newFlowRows}
                     onRowsChange={setNewFlowRows}
-                    landingOptions={(campaignLandings ?? []).map((l) => ({
+                    landingPool={newLandingPool}
+                    offerPool={newOfferPool}
+                    onLandingPoolChange={setNewLandingPool}
+                    onOfferPoolChange={setNewOfferPool}
+                    landingOptions={(flowForm.landing_offer_mode === "independent"
+                      ? (landingsQ.data ?? [])
+                      : campaignLandings
+                    ).map((l) => ({
                       value: String(l.id),
                       label: String(l.name ?? l.id),
                     }))}
@@ -2744,7 +2945,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     createFlow.isPending ||
                     flowDestinationCatalogLoading ||
                     flowDestinationCatalogError ||
-                    Boolean(flowSchemaFormError(newFlowMode, { ...flowForm }, window.location.href)) ||
+                    Boolean(flowSchemaFormError(newFlowMode, { ...flowForm }, window.location.href, inlinePoolDraft)) ||
                     !flowForm.name.trim()
                   }
                   onClick={() => {

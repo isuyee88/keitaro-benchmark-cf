@@ -61,22 +61,13 @@ describe("Flow Schema writes are exclusive and atomic", () => {
 
   it("a concurrent row insertion blocks an Action write without changing the parent or KV", async () => {
     DB.raw.exec("DELETE FROM flow_schema_rows");
-    const prepare = DB.prepare.bind(DB);
+    const batch = DB.batch.bind(DB);
     const db = {
       ...DB,
-      prepare: (sql: string) => {
-        const statement = prepare(sql);
-        if (sql === "SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?")
-          return {
-            bind: (...params: unknown[]) => ({
-              first: async () => {
-                const result = await statement.bind(...params).first();
-                DB.raw.exec("INSERT INTO flow_schema_rows (flow_id, weight) VALUES ('1', 75)");
-                return result;
-              },
-            }),
-          };
-        return statement;
+      batch: async (statements: any[]) => {
+        if (statements.some((s) => s.sql?.startsWith("UPDATE flows")))
+          DB.raw.exec("INSERT INTO flow_schema_rows(flow_id,weight) VALUES (1,75)");
+        return batch(statements);
       },
     };
     expect((await write("PUT", { action_type: "show_404" }, db)).status).toBe(400);

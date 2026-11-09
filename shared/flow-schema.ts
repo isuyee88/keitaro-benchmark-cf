@@ -2,6 +2,7 @@
 export type FlowSchemaMode = "landings" | "direct" | "action";
 export const FLOW_ACTION_TYPES = ["show_text", "show_html", "show_404", "do_nothing"] as const;
 export type FlowActionType = (typeof FLOW_ACTION_TYPES)[number];
+export type LandingOfferMode = "paired" | "independent";
 
 export interface FlowSchemaInput {
   directUrl?: string | null;
@@ -9,16 +10,29 @@ export interface FlowSchemaInput {
   rows?: readonly unknown[] | null;
   offerId?: string | null;
   landingId?: string | null;
+  landingOfferMode?: string | null;
+  landingPool?: readonly unknown[] | null;
+  offerPool?: readonly unknown[] | null;
 }
 
 export function inspectFlowSchema(input: FlowSchemaInput): { mode: FlowSchemaMode; conflicts: boolean } {
   const direct = Boolean(input.directUrl?.trim());
   const action = Boolean(input.actionType?.trim());
   const rows = Boolean(input.rows?.length);
+  const pools = Boolean(input.landingPool?.length || input.offerPool?.length);
+  const independent = input.landingOfferMode === "independent";
   return {
     mode: direct ? "direct" : action ? "action" : "landings",
-    conflicts: Number(direct) + Number(action) + Number(rows) > 1,
+    conflicts:
+      Number(direct) + Number(action) + Number(rows) > 1 ||
+      (independent && Boolean(direct || action || rows || input.offerId || input.landingId)) ||
+      (!independent && pools),
   };
+}
+
+/** Missing mode is the historical paired contract; unknown modes are never executable. */
+export function flowModeUnavailable(mode: unknown): boolean {
+  return mode !== undefined && mode !== "paired";
 }
 
 export function validFlowDirectUrl(value: string, requestUrl?: string): boolean {

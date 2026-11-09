@@ -14,7 +14,6 @@ import {
   countEntityFiltered,
   getEntityById,
   insertEntity,
-  flowRowsSchema,
   listEntityPaged,
   monitoringTaskSchema,
   serializeEntityRow,
@@ -24,11 +23,11 @@ import {
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
-import { removeCampaignFlows, syncCampaignFlows } from "../lib/flow-config";
+import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows } from "../lib/flow-config";
+import { writeFlow } from "../lib/flow-drafts";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain } from "../lib/domain-check";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
-import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
 
 const DEFAULT_LIMIT = 100;
 // #55：UI 页大小选项含 250（range 对象默认页大小），上限须与前端对齐，否则默认列表 400。
@@ -79,27 +78,6 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
     },
     400,
   );
-}
-
-/** Replace children after the validated parent UPDATE in the same non-interleaving D1 transaction.
- * Omitted rows preserve children; [] clears them. Never report a rejected write after committing its parent. */
-function flowRowStatements(c: Context<{ Bindings: Env }>, flowId: string, rows: unknown[]): D1PreparedStatement[] {
-  const stmts = [
-    c.env.DB.prepare(
-      "DELETE FROM flow_schema_rows WHERE flow_id = ? AND EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL)",
-    ).bind(flowId, flowId),
-  ];
-  for (const r of rows) {
-    const row = r as { landing_id?: string | null; offer_id?: string | null; weight?: number; position?: number };
-    stmts.push(
-      c.env.DB.prepare(
-        `INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position)
-SELECT ?, ?, ?, ?, ?
-WHERE EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL)`,
-      ).bind(flowId, row.landing_id ?? null, row.offer_id ?? null, row.weight ?? 100, row.position ?? 0, flowId),
-    );
-  }
-  return stmts;
 }
 
 /** 对象写穿 KV：失败只影响缓存新鲜度，不回滚已提交的 D1 写。 */
@@ -238,28 +216,16 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   });
 
   r.get("/:id", async (c) => {
+    if (name === "flows") {
+      const row = await loadFlowDetail(c.env.DB, c.req.param("id"));
+      return row ? c.json({ ok: true, row }) : c.json({ ok: false, status: 404, error: "not found" }, 404);
+    }
     const q = getEntityById(def, c.req.param("id"));
     const row = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .first();
     if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-    // Failed child reads must fail the detail load; an empty schema would allow destructive saves.
-    let schemaRows: Record<string, unknown>[] = [];
-    if (name === "flows") {
-      const rr = await c.env.DB.prepare(
-        "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
-      )
-        .bind(String((row as Record<string, unknown>).id ?? ""))
-        .all();
-      schemaRows = (rr.results ?? []) as Record<string, unknown>[];
-    }
-    return c.json({
-      ok: true,
-      row: {
-        ...serializeEntityRow(row as Record<string, unknown>),
-        ...(name === "flows" ? { schema_rows: schemaRows } : {}),
-      },
-    });
+    return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
   });
 
   // F7 #20：Landing ZIP 上传。内容存 LANDING_PAGE_CACHE（KV），D1 只保留 landing 元数据；
@@ -448,81 +414,32 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   r.post("/", async (c) => {
     const body = await readObject(c);
     if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
+    if (name === "flows") return writeFlow(c, body);
     const parsed = def.schema.safeParse(body);
     if (!parsed.success) return validationError(c, parsed.error.issues);
-
-    // #60：id 由 INTEGER AUTOINCREMENT 生成（INSERT 省略 id 列），从 meta.last_row_id 读回。
     const q = insertEntity(def, undefined, parsed.data);
-    // #104-S1：flows 创建时可选携带 rows（行数组）；带键即整组写入。
-    const parsedRows =
-      name === "flows" && Object.prototype.hasOwnProperty.call(body, "rows")
-        ? flowRowsSchema.safeParse(body.rows)
-        : null;
-    if (parsedRows && !parsedRows.success) {
-      return validationError(
-        c,
-        parsedRows.error.issues.map((issue) => ({ ...issue, path: ["rows", ...issue.path] })),
-      );
-    }
-    const flowRows = parsedRows?.success ? parsedRows.data : null;
-    if (name === "flows") {
-      if (parsed.data.direct_url && !validFlowDirectUrl(String(parsed.data.direct_url), c.req.url)) {
-        return c.json(
-          { ok: false, status: 400, error: "direct_url must be an external HTTPS URL without credentials" },
-          400,
-        );
-      }
-      if (
-        inspectFlowSchema({
-          directUrl: parsed.data.direct_url as string | null,
-          actionType: parsed.data.action_type as string | null,
-          rows: flowRows,
-        }).conflicts
-      ) {
-        return c.json(
-          { ok: false, status: 400, error: "direct_url, action_type and rows are mutually exclusive" },
-          400,
-        );
-      }
-    }
-    let newId = 0;
+    let newId: number;
     try {
-      if (flowRows) {
-        // D1 batches do not interleave. The first statement creates exactly one AUTOINCREMENT
-        // parent, so its ID is the largest Flow ID throughout this transaction, including after
-        // child inserts. Do not use connection-scoped last_insert_rowid() for the child IDs.
-        const results = await c.env.DB.batch([
-          c.env.DB.prepare(q.sql).bind(...q.params),
-          ...flowRows.map((row) =>
-            c.env.DB.prepare(
-              `INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position)
-SELECT id, ?, ?, ?, ? FROM flows ORDER BY id DESC LIMIT 1`,
-            ).bind(row.landing_id ?? null, row.offer_id ?? null, row.weight, row.position),
-          ),
-        ]);
-        newId = Number(results[0].meta?.last_row_id ?? 0);
-      } else {
-        const res = await c.env.DB.prepare(q.sql)
-          .bind(...q.params)
-          .run();
-        newId = Number(res.meta?.last_row_id ?? 0);
-      }
+      const result = await c.env.DB.prepare(q.sql)
+        .bind(...q.params)
+        .run();
+      newId = Number(result.meta?.last_row_id ?? 0);
     } catch (e) {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;
     }
     const g = getEntityById(def, String(newId));
-    const row = (await c.env.DB.prepare(g.sql)
+    const row = await c.env.DB.prepare(g.sql)
       .bind(...g.params)
-      .first()) as Record<string, unknown> | null;
-    const serialized = row ? serializeEntityRow(row) : null;
+      .first();
+    const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
     await syncOfferCache(c, name, serialized);
     return c.json({ ok: true, row: serialized }, 201);
   });
-
   r.put("/:id", async (c) => {
     const body = await readObject(c);
     if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
+    if (name === "flows") return writeFlow(c, body, c.req.param("id"));
     const parsed = def.schema.safeParse(body);
     if (!parsed.success) return validationError(c, parsed.error.issues);
 
@@ -557,127 +474,26 @@ SELECT id, ?, ?, ?, ? FROM flows ORDER BY id DESC LIMIT 1`,
         .first();
       return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
     }
-    // flow 改挂 campaign 时，旧 campaign 的快照也要重建（否则旧列表残留该 flow）。
-    let prevFlowCampaign: string | null = null;
-    if (name === "flows") {
-      const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?")
-        .bind(id)
-        .first<{ campaign_id: string | null }>();
-      prevFlowCampaign = prev?.campaign_id ?? null;
-    }
     const q = updateEntity(def, id, parsed.data);
-    // #104-S1：flows 更新时 body 带 rows 键（数组）→ 同 batch 整组替换行；不带键不动行。
-    const parsedRows =
-      name === "flows" && Object.prototype.hasOwnProperty.call(body, "rows")
-        ? flowRowsSchema.safeParse(body.rows)
-        : null;
-    if (parsedRows && !parsedRows.success) {
-      return validationError(
-        c,
-        parsedRows.error.issues.map((issue) => ({ ...issue, path: ["rows", ...issue.path] })),
-      );
-    }
-    const flowRows = parsedRows?.success ? parsedRows.data : null;
-    if (name === "flows" && parsed.data.direct_url && !validFlowDirectUrl(String(parsed.data.direct_url), c.req.url)) {
-      return c.json(
-        { ok: false, status: 400, error: "direct_url must be an external HTTPS URL without credentials" },
-        400,
-      );
-    }
-    if (
-      name === "flows" &&
-      inspectFlowSchema({
-        directUrl: parsed.data.direct_url as string | null,
-        actionType: parsed.data.action_type as string | null,
-        rows: flowRows,
-      }).conflicts
-    ) {
-      return c.json({ ok: false, status: 400, error: "direct_url, action_type and rows are mutually exclusive" }, 400);
-    }
-    const standalone = name === "flows" && Boolean(parsed.data.direct_url || parsed.data.action_type);
-    // Omitted rows are retained, so Direct and Action must also check the existing children.
-    if (standalone) {
-      let hasRows = flowRows != null && flowRows.length > 0;
-      if (!hasRows && flowRows == null) {
-        const existing = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?")
-          .bind(id)
-          .first<{ n: number }>();
-        hasRows = Number(existing?.n ?? 0) > 0;
-      }
-      if (hasRows) {
-        return c.json({ ok: false, status: 400, error: "direct_url/action_type and rows are mutually exclusive" }, 400);
-      }
-    }
-    // Keep the check in the UPDATE as well, covering a row insertion after the preflight read.
-    const updateSql = standalone ? q.sql + " AND NOT EXISTS (SELECT 1 FROM flow_schema_rows WHERE flow_id = ?)" : q.sql;
-    const updateParams = standalone ? [...q.params, id] : q.params;
-    let changes = 0;
+    let changes: number;
     try {
-      if (flowRows) {
-        if (standalone) {
-          // Explicit [] clears children before switching to Direct or Action.
-          // 同 batch 先删行再守卫更新——守卫在事务内不再看到本批删除的旧行。
-          const results = await c.env.DB.batch([
-            c.env.DB.prepare(
-              "DELETE FROM flow_schema_rows WHERE flow_id = ? AND EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL)",
-            ).bind(id, id),
-            c.env.DB.prepare(updateSql).bind(...updateParams),
-          ]);
-          changes = Number(results[1]?.meta?.changes ?? 0);
-        } else {
-          const results = await c.env.DB.batch([
-            c.env.DB.prepare(updateSql).bind(...updateParams),
-            ...flowRowStatements(c, id, flowRows),
-          ]);
-          changes = Number(results[0]?.meta?.changes ?? 0);
-        }
-      } else {
-        const res = await c.env.DB.prepare(updateSql)
-          .bind(...updateParams)
-          .run();
-        changes = Number(res.meta?.changes ?? 0);
-      }
+      const result = await c.env.DB.prepare(q.sql)
+        .bind(...q.params)
+        .run();
+      changes = Number(result.meta?.changes ?? 0);
     } catch (e) {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;
     }
-    if (changes === 0) {
-      // #158：守卫 UPDATE 0 行——区分「互斥竞态败者（预检查后并发落地了行）」与 404（不存在/已归档）。
-      if (standalone) {
-        // Classify by parent liveness only; concurrent row cleanup must not turn a conflict into a false 404.
-        const st = await c.env.DB.prepare("SELECT id FROM flows WHERE id = ? AND archived_at IS NULL")
-          .bind(id)
-          .first<{ id: number }>();
-        if (st) {
-          return c.json(
-            {
-              ok: false,
-              status: 400,
-              error: "direct_url/action_type and rows are mutually exclusive (concurrent write)",
-            },
-            400,
-          );
-        }
-      }
-      return c.json({ ok: false, status: 404, error: "not found" }, 404);
-    }
-
+    if (!changes) return c.json({ ok: false, status: 404, error: "not found" }, 404);
     const g = getEntityById(def, id);
-    const row = (await c.env.DB.prepare(g.sql)
+    const row = await c.env.DB.prepare(g.sql)
       .bind(...g.params)
-      .first()) as Record<string, unknown> | null;
-    const serialized = row ? serializeEntityRow(row) : null;
+      .first();
+    const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
     await syncOfferCache(c, name, serialized);
-    if (name === "flows" && prevFlowCampaign && prevFlowCampaign !== row?.campaign_id) {
-      try {
-        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, prevFlowCampaign);
-      } catch {
-        /* KV 故障：TTL 或下次保存重试 */
-      }
-    }
     return c.json({ ok: true, row: serialized });
   });
-
   r.delete("/:id", async (c) => {
     const id = c.req.param("id");
     // #22：仍被对象引用的 Group 不允许归档，返回各表引用计数供 UI 提示。
