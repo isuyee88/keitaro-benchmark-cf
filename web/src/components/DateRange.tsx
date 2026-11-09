@@ -1,14 +1,24 @@
-// DateRange.tsx —— #53 统一日期区间组件。
-// 8 预设（Today/Yesterday/Last 3·7·14·30 days/This month/Last month）+ 手选起止（日历两月并排）。
+// DateRange.tsx —— #53 统一日期时间区间组件。
+// 9 预设 + UTC+8 自定义日期和时间；窄屏日历纵向排列，桌面双月并排。
 // 选择预设 = onChange(key)（range=<key> 写 URL，#47 语义保持）；手选起止 = onChange(null, {since, until})。
 // 键盘可达：预设按钮原生 focus、日历单元格为 <button>、Esc 关闭（Modal 契约同源）。
 // 明暗主题：tc-btn/tc-select/--tc-* var，与 ObjectList/Filters 同源。
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Icon } from "./icons";
 import { RANGES, dayKeyRange, startOfLocalDay, type RangeKey } from "../lib/report";
 // #117：日历纯函数抽到 lib/calendar.ts（可单测）。
-import { TZ_OFFSET_MS, dayOrdinal, monthAnchorUtc, monthGrid, nextMonth, type DayCell } from "../lib/calendar";
+import {
+  TZ_OFFSET_MS,
+  dateTimeLocalToIso,
+  dayOrdinal,
+  isoToDateTimeLocal,
+  monthAnchorUtc,
+  monthGrid,
+  nextMonth,
+  type DayCell,
+} from "../lib/calendar";
 
 export interface CustomRange {
   sinceIso: string;
@@ -74,9 +84,23 @@ export default function DateRange({
   });
   // 手选状态：null = 未开始；[start] = 已选起点等终点；[start, end] = 完成。
   const [pick, setPick] = useState<[number, number | null] | null>(null);
+  const initialSince = value.kind === "custom" ? value.range.sinceIso : rangeSinceIso(value);
+  const initialUntil =
+    value.kind === "custom" ? value.range.untilIso : (rangeUntilIso(value) ?? new Date().toISOString());
+  const [customSince, setCustomSince] = useState(() => isoToDateTimeLocal(initialSince));
+  const [customUntil, setCustomUntil] = useState(() => isoToDateTimeLocal(initialUntil));
+  const [customError, setCustomError] = useState("");
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 639px)").matches);
   const grid = useMemo(() => monthGrid(cursor), [cursor]);
   const grid2 = useMemo(() => monthGrid(nextMonth(cursor)), [cursor]);
   const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 639px)");
+    const update = () => setIsMobile(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -142,6 +166,21 @@ export default function DateRange({
     onClose();
   };
 
+  const applyCustom = () => {
+    const sinceIso = dateTimeLocalToIso(customSince);
+    const untilIso = dateTimeLocalToIso(customUntil);
+    if (!sinceIso || !untilIso || Date.parse(sinceIso) >= Date.parse(untilIso)) {
+      setCustomError("Enter a valid start and end time; the end must be later.");
+      return;
+    }
+    if (Date.parse(untilIso) > Date.now()) {
+      setCustomError("The end time cannot be in the future.");
+      return;
+    }
+    onChange({ kind: "custom", range: { sinceIso, untilIso } });
+    onClose();
+  };
+
   const dayState = (dayMs: number): "selected" | "in-range" | "today" | "future" | "normal" => {
     const ord = dayOrdinal(dayMs);
     if (ord > todayOrdinal) return "future";
@@ -158,13 +197,17 @@ export default function DateRange({
 
   const cls = "tc-btn h-[32px] px-3 text-sm";
 
-  return (
+  const dialog = (
     <div
       ref={dialogRef}
       role="dialog"
       aria-modal="false"
       aria-label={ariaLabel}
-      className="absolute right-0 top-10 z-40 w-[680px] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4 shadow-lg"
+      className={
+        isMobile
+          ? "fixed left-3 right-3 top-[120px] z-40 max-h-[calc(100dvh-140px)] overflow-y-auto rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4 shadow-lg"
+          : "absolute right-0 top-10 z-40 max-h-[calc(100dvh-24px)] w-[min(680px,calc(100vw-24px))] overflow-y-auto rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4 shadow-lg"
+      }
     >
       <div className="mb-3 flex flex-wrap gap-2">
         {RANGES.map((r) => (
@@ -182,7 +225,7 @@ export default function DateRange({
         ))}
       </div>
 
-      <div className="flex items-start gap-4">
+      <div className="flex flex-col items-start gap-4 sm:flex-row">
         <div className="flex-1">
           <div className="mb-2 flex items-center justify-between">
             <button
@@ -212,6 +255,45 @@ export default function DateRange({
         </div>
       </div>
 
+      <div className="mt-3 grid grid-cols-1 items-end gap-3 border-t border-[var(--tc-border-divider)] pt-3 sm:grid-cols-[1fr_1fr_auto]">
+        <label className="space-y-1 text-xs text-[var(--tc-muted)]">
+          <span className="block">Start (UTC+8)</span>
+          <input
+            aria-label="Custom start time"
+            className="tc-input h-[32px] w-full"
+            type="datetime-local"
+            value={customSince}
+            max={isoToDateTimeLocal(new Date().toISOString())}
+            onChange={(event) => {
+              setCustomSince(event.target.value);
+              setCustomError("");
+            }}
+          />
+        </label>
+        <label className="space-y-1 text-xs text-[var(--tc-muted)]">
+          <span className="block">End (UTC+8)</span>
+          <input
+            aria-label="Custom end time"
+            className="tc-input h-[32px] w-full"
+            type="datetime-local"
+            value={customUntil}
+            max={isoToDateTimeLocal(new Date().toISOString())}
+            onChange={(event) => {
+              setCustomUntil(event.target.value);
+              setCustomError("");
+            }}
+          />
+        </label>
+        <button type="button" className="tc-btn h-[32px] bg-[var(--tc-active)]" onClick={applyCustom}>
+          Apply custom range
+        </button>
+        {customError && (
+          <p className="text-xs text-[var(--tc-neg)] sm:col-span-3" role="alert">
+            {customError}
+          </p>
+        )}
+      </div>
+
       <div className="mt-3 flex items-center justify-between border-t border-[var(--tc-border-divider)] pt-3">
         <span className="text-xs text-[var(--tc-muted)]">
           {pick ? (pick[1] == null ? "Select end date" : "Range selected") : "Pick dates for a custom range"}
@@ -229,6 +311,7 @@ export default function DateRange({
       </div>
     </div>
   );
+  return isMobile ? createPortal(dialog, document.body) : dialog;
 
   /** 跨月选择：第二月选终点也归一 [start, end]（起点可能在第一月）。 */
   function applyPickCursor(dayMs: number, cells: DayCell[]) {

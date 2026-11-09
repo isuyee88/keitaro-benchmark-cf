@@ -1,5 +1,5 @@
 // clicks.test.ts（web）—— CSV 导出纯函数：表头/转义/公式注入防护。
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 import { CLICK_COLUMNS, clicksToCsv, type ClickRow } from "./clicks";
 
@@ -45,5 +45,22 @@ describe("clicksToCsv", () => {
     expect(col("ip").missing).toBe(true);
     expect(col("ip").value(ROW)).toBe("—");
     expect(CLICK_COLUMNS).toHaveLength(20);
+  });
+});
+
+describe("fetchClicks time bounds", () => {
+  it("sends until_iso in cursor mode as well as sorted pagination", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true, rows: [], next_before: null }), { status: 200 }));
+    try {
+      const { fetchClicks } = await import("./clicks");
+      await fetchClicks({ sinceIso: "2026-11-09T01:30:00.000Z", untilIso: "2026-11-09T02:30:00.000Z" });
+      expect(new URL(String(fetchMock.mock.calls[0][0]), "https://example.test").searchParams.get("until_iso")).toBe(
+        "2026-11-09T02:30:00.000Z",
+      );
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 });

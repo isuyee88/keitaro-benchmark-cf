@@ -1,5 +1,5 @@
 // report-ranges.test.ts —— #53 日界预设窗口（UTC+8 报表口径）单测。
-// dayKeyRange：Yesterday = [昨天00:00, 今天00:00)、This month = [本月1日, 今天00:00)、
+// dayKeyRange：Yesterday = [昨天00:00, 今天00:00)、This month = [本月1日, now)、
 // Last month = [上月1日, 本月1日)（P0 修复：until 不再是今天00:00，防混入本月数据）；
 // untilIso 按 5 分钟取整（SINCE_BUCKET_MS 缓存口径）。
 import { describe, it, expect } from "vitest";
@@ -18,16 +18,28 @@ describe("startOfLocalDay", () => {
 });
 
 describe("dayKeyRange", () => {
+  it("today = [今天 UTC+8 00:00, now 按 5 分钟取整)", () => {
+    const r = dayKeyRange("today", NOW);
+    expect(MS(r.sinceIso)).toBe(MS("2026-11-05T16:00:00Z"));
+    expect(MS(r.untilIso)).toBe(MS("2026-11-06T04:30:00Z"));
+  });
+
+  it("this_week = [本周一 UTC+8 00:00, now 按 5 分钟取整)", () => {
+    const r = dayKeyRange("this_week", NOW);
+    expect(MS(r.sinceIso)).toBe(MS("2026-11-01T16:00:00Z"));
+    expect(MS(r.untilIso)).toBe(MS("2026-11-06T04:30:00Z"));
+  });
+
   it("yesterday = [昨天本地00:00, 今天本地00:00)", () => {
     const r = dayKeyRange("yesterday", NOW);
     expect(MS(r.sinceIso)).toBe(MS("2026-11-04T16:00:00Z"));
     expect(MS(r.untilIso)).toBe(MS("2026-11-05T16:00:00Z"));
   });
 
-  it("this_month = [本月1日本地00:00, 今天本地00:00)", () => {
+  it("this_month = [本月1日本地00:00, now 按 5 分钟取整)", () => {
     const r = dayKeyRange("this_month", NOW);
     expect(MS(r.sinceIso)).toBe(MS("2026-10-31T16:00:00Z"));
-    expect(MS(r.untilIso)).toBe(MS("2026-11-05T16:00:00Z"));
+    expect(MS(r.untilIso)).toBe(MS("2026-11-06T04:30:00Z"));
   });
 
   it("last_month = [上月1日本地00:00, 本月1日本地00:00)——2026-11 的上月 = 2026-10", () => {

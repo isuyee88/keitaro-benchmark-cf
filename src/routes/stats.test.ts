@@ -83,6 +83,31 @@ describe("GET /api/stats/summary", () => {
     expect(r.status).toBe(502);
   });
 
+  it("bounds Dashboard summary in both AE and D1 for a custom interval", async () => {
+    const since = "2026-11-09T01:30:00.000Z";
+    const until = "2026-11-09T04:45:00.000Z";
+    const db = mockDb({ conversions: 1, rejected: 0, revenue: 2, payout: 0 });
+    const query = vi.fn().mockResolvedValue({ data: [{ clicks: "10", uniques: "4", cost: "1" }] });
+    const r = await app.request(
+      `/api/stats/summary?since_iso=${encodeURIComponent(since)}&until_iso=${encodeURIComponent(until)}`,
+      {},
+      { ANALYTICS_SQL: { query }, DB: db },
+    );
+    expect(r.status).toBe(200);
+    expect(query.mock.calls[0][0].params).toEqual({ since, until });
+    expect(db.bind).toHaveBeenCalledWith(since, until);
+    expect(await r.json()).toMatchObject({ since, until });
+  });
+
+  it("rejects an end time that is not after the start", async () => {
+    const r = await app.request(
+      "/api/stats/summary?since_iso=2026-11-09T04%3A45%3A00.000Z&until_iso=2026-11-09T01%3A30%3A00.000Z",
+      {},
+      {},
+    );
+    expect(r.status).toBe(400);
+  });
+
   it("KV 命中 → 不查 AE/D1，不重复回填", async () => {
     const cached = { ok: true, since: "2026-11-01T00:00:00Z", clicks: 9, conversionRate: 0.1 };
     const kv = { get: vi.fn().mockResolvedValue(cached), put: vi.fn() };

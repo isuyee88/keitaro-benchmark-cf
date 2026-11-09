@@ -5,6 +5,10 @@ import {
   TZ_OFFSET_MS,
   customRangeFromDayKeys,
   customRangeToDayKeys,
+  customRangeFromQueryValues,
+  customRangeToQueryValues,
+  dateTimeLocalToIso,
+  isoToDateTimeLocal,
   dayOrdinal,
   monthAnchorUtc,
   monthGrid,
@@ -114,5 +118,38 @@ describe("#120 custom 区间 URL 序列化", () => {
   it("同日区间合法：since == until", () => {
     const r = customRangeFromDayKeys("2026-11-05", "2026-11-05")!;
     expect(new Date(Date.parse(r.untilIso) + TZ_OFFSET_MS).toISOString()).toBe("2026-11-06T00:00:00.000Z");
+  });
+});
+
+describe("custom date-time ranges", () => {
+  it("converts datetime-local values in the reporting UTC+8 timezone", () => {
+    const iso = dateTimeLocalToIso("2026-11-09T09:30");
+    expect(iso).toBe("2026-11-09T01:30:00.000Z");
+    expect(isoToDateTimeLocal(iso!)).toBe("2026-11-09T09:30");
+  });
+
+  it("rejects malformed local date-time values", () => {
+    expect(dateTimeLocalToIso("not-a-date")).toBeNull();
+    expect(dateTimeLocalToIso("2026-02-31T09:30")).toBeNull();
+  });
+
+  it("roundtrips precise custom times through URL query values", () => {
+    const range = {
+      sinceIso: "2026-11-09T01:30:00.000Z",
+      untilIso: "2026-11-09T04:45:00.000Z",
+    };
+    const query = customRangeToQueryValues(range);
+    expect(query).toEqual({ since: range.sinceIso, until: range.untilIso });
+    expect(customRangeFromQueryValues(query.since, query.until)).toEqual(range);
+  });
+
+  it("keeps whole-day ranges on the compact day-key URL format", () => {
+    const range = customRangeFromDayKeys("2026-11-02", "2026-11-05")!;
+    expect(customRangeToQueryValues(range)).toEqual({ since: "2026-11-02", until: "2026-11-05" });
+  });
+
+  it("rejects invalid ordering and malformed query values", () => {
+    expect(customRangeFromQueryValues("2026-11-09T04:45:00.000Z", "2026-11-09T01:30:00.000Z")).toBeNull();
+    expect(customRangeFromQueryValues("invalid", "2026-11-09T04:45:00.000Z")).toBeNull();
   });
 });

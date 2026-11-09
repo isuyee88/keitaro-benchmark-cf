@@ -30,7 +30,15 @@ stats.get("/summary", async (c) => {
   const rawSince = c.req.query("since_iso");
   if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
   const since = sinceFromQuery(rawSince);
-  const cacheKey = `stats:summary:${since}`;
+  const rawUntil = c.req.query("until_iso");
+  if (rawUntil && !isValidSince(rawUntil)) {
+    return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
+  }
+  const until = rawUntil ? sinceFromQuery(rawUntil) : undefined;
+  if (until && Date.parse(until) <= Date.parse(since)) {
+    return c.json({ ok: false, error: "?until_iso= must be after ?since_iso=" }, 400);
+  }
+  const cacheKey = `stats:summary:${since}${until ? `:${until}` : ""}`;
   const kv = c.env.AE_STATS_CACHE;
 
   // 分层缓存 L3：汇总卡 TTL 比报表更短（60s），浏览器/边缘更短。
@@ -51,11 +59,13 @@ stats.get("/summary", async (c) => {
     // 设置读失败回落默认（全 true）→ SQL 与旧 approved 口径等价，不阻汇总。
     // DOMAIN_CONFIG_CACHE 缺失（纯单测环境）时用旧 SQL，indexes.test 的覆盖索引断言不受影响。
     const SUMMARY_SQL = c.env.DOMAIN_CONFIG_CACHE
-      ? conversionsSummarySql((await loadRuntimeSettings(c.env)).conversionTypes)
-      : SUMMARY_CONVERSIONS_SQL;
+      ? conversionsSummarySql((await loadRuntimeSettings(c.env)).conversionTypes, !!until)
+      : `${SUMMARY_CONVERSIONS_SQL}${until ? "\n  AND created_at < ?" : ""}`;
     const [clickRows, conv] = await Promise.all([
-      queryReport<ClickRow>(c.env.ANALYTICS_SQL, summaryClicksQuery(since)),
-      c.env.DB.prepare(SUMMARY_SQL).bind(since).first<ConversionRow>(),
+      queryReport<ClickRow>(c.env.ANALYTICS_SQL, summaryClicksQuery(since, until)),
+      c.env.DB.prepare(SUMMARY_SQL)
+        .bind(...(until ? [since, until] : [since]))
+        .first<ConversionRow>(),
     ]);
     const click = clickRows[0];
     const clicks = Number(click?.clicks) || 0;
@@ -69,6 +79,7 @@ stats.get("/summary", async (c) => {
     const body = {
       ok: true,
       since,
+      ...(until ? { until } : {}),
       clicks,
       uniques,
       conversions,

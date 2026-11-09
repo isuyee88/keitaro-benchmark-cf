@@ -61,6 +61,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     help: "How to work with campaigns?",
     searchPlaceholder: "Search...",
     groups: true,
+    range: true,
     dim: "campaignId",
     filters: [
       { key: "source", label: "All sources", enabled: true },
@@ -150,6 +151,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     editTitle: "Source",
     help: "How to work with traffic sources?",
     searchPlaceholder: "Search...",
+    range: true,
     dim: "sourceId",
     filters: [{ key: "state", label: "All states", enabled: true, options: STATE_OPTIONS }],
     columns: [
@@ -177,6 +179,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     editTitle: "Affiliate Network",
     help: "How to work with affiliate networks?",
     searchPlaceholder: "Search...",
+    range: true,
     filters: [{ key: "state", label: "All states", enabled: true, options: STATE_OPTIONS }],
     columns: [
       { key: "id", label: "ID", kind: "id" },

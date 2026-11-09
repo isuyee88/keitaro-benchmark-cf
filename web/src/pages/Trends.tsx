@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
+import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import Pagination from "../components/Pagination";
 import ReportGrid from "../components/ReportGrid";
 import DashboardChart from "../components/DashboardChart";
@@ -14,19 +16,21 @@ import {
   fmtInt,
   fmtMoney,
   fmtPct,
-  sinceFromHours,
+  presetRange,
+  RANGES,
   type Bucket,
   type TimeSeriesPoint,
 } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
+import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 
 type Segment = "Months" | "Weekdays" | "Days" | "Hours";
 
-const SEGMENTS: Array<{ key: Segment; bucket: Bucket; hours: number }> = [
-  { key: "Months", bucket: "month", hours: 24 * 365 },
-  { key: "Weekdays", bucket: "weekday", hours: 24 * 30 },
-  { key: "Days", bucket: "day", hours: 24 * 30 },
-  { key: "Hours", bucket: "hour", hours: 24 },
+const SEGMENTS: Array<{ key: Segment; bucket: Bucket }> = [
+  { key: "Months", bucket: "month" },
+  { key: "Weekdays", bucket: "weekday" },
+  { key: "Days", bucket: "day" },
+  { key: "Hours", bucket: "hour" },
 ];
 
 const METRICS = [
@@ -49,8 +53,28 @@ export default function Trends() {
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState<MetricKey[]>(METRICS.map((m) => m.key));
+  const [params, setParams] = useSearchParams();
+  const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
+    const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
+    if (custom) return { kind: "custom", range: custom };
+    return { kind: "preset", key: presetRange(params.get("range")) ?? "30d" };
+  });
+  const [dateOpen, setDateOpen] = useState(false);
   const conf = SEGMENTS.find((s) => s.key === segment)!;
-  const since = useMemo(() => sinceFromHours(conf.hours), [conf.hours]);
+  const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
+  const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (dateValue.kind === "custom") {
+      const values = customRangeToQueryValues(dateValue.range);
+      next.set("since", values.since);
+      next.set("until", values.until);
+    } else if (dateValue.key !== "30d") {
+      next.set("range", dateValue.key);
+    }
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }, [dateValue, params, setParams]);
 
   const {
     data = [],
@@ -59,8 +83,8 @@ export default function Trends() {
     refetch,
     isFetching,
   } = useQuery({
-    queryKey: ["trends", conf.bucket, since],
-    queryFn: () => fetchTimeSeriesReport(conf.bucket, since, { metrics: true }),
+    queryKey: ["trends", conf.bucket, since, until],
+    queryFn: () => fetchTimeSeriesReport(conf.bucket, since, { metrics: true, untilIso: until }),
   });
 
   const pageRows = data.slice(page * pageSize, (page + 1) * pageSize);
@@ -94,6 +118,22 @@ export default function Trends() {
           ))}
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="时间范围"
+              className="tc-select flex h-[36px] w-[190px] items-center justify-between px-3 text-left"
+              aria-expanded={dateOpen}
+              onClick={() => setDateOpen((open) => !open)}
+            >
+              <span className="truncate">
+                {dateValue.kind === "custom"
+                  ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
+                  : RANGES.find((range) => range.key === dateValue.key)?.label}
+              </span>
+            </button>
+            {dateOpen && <DateRange value={dateValue} onChange={setDateValue} onClose={() => setDateOpen(false)} />}
+          </div>
           <button type="button" className="tc-btn" disabled title="Advanced filters (F7)">
             Filters
           </button>
