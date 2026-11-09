@@ -202,7 +202,9 @@ SELECT level, COUNT(*) AS count FROM logs GROUP BY level;
 
 **直推 main 的补偿机制**：Free 档私仓无分支保护/rulesets（实测 403），直推 main 无法硬拦。补偿 = `push-main-guard` 直推告警 Issue（cicd.md §3）+ CI 自动部署链的守卫/回滚双保险 + 人工复核。**结论：直推 main 仍属违规路径，仅在明确授权场景使用，且必须走告警 Issue 闭环。**
 
-**回滚演练（三契约：生产系统须有实测回滚路径）**：判据 → ① `prod-verify` 任一可跑项 FAIL（健康/SPA/静态/401 之一）；② `migrate` 步 FAIL；③ 数据正确性硬信号（转化/归因异常）由人工判定后手动通道执行。演练口径：`node ops/scripts/dev/red-path-drill.mjs` 红5 项核对真实触发 run 的 `verify=failure` + `rollback=success`（run 42199760587 / 42209038855 已实测）；CI-7 #80 落档。
+**回滚演练（三契约：生产系统须有实测回滚路径）**：自动回滚覆盖 `deploy` 成功后的版本记录、active deployment 核验或 `prod-verify` 失败，以及 `deploy` 非零退出后 reconciliation 证明可安全回退的路径；回退目标与版本归属核验遵循 §6。数据正确性硬信号（转化/归因异常）由人工判定后走手动通道。`guard`、`migrate`、`build` 等部署前失败会中止发布，`deploy` 尚未执行，不触发代码回滚；失败留痕 Issue 转人工处理，迁移失败按 cicd.md §4 核实已执行的数据变更。
+
+演练口径：`node ops/scripts/dev/red-path-drill.mjs` 红5 项核对真实触发 run 的 `verify=failure` + `rollback=success`（run 42199760587 历史证据核对）；CI-7 #80 落档。部署前失败与部署后回滚分开核对。
 
 ```bash
 # 复盘某次自动部署失败（含回滚段与 KPI-3 时间戳）
@@ -265,7 +267,7 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
 
 ## 10. CI 自动部署通道（CI-5 #78 / CI-7 #80）
 
-`.github/workflows/deploy.yml`：main push 触发后，必须找到该 commit 对应的已合并 PR，并验证其 local/preflight 与最新 cloud verify/drift/preview-e2e 证据；checkout 同一 SHA 并确认仍是最新 main 后才进入部署链：
+`.github/workflows/deploy.yml`：main push 触发后，checkout 该次运行的 `github.sha`；`verify-merge-gate` 必须找到以该 SHA 合并到本仓 main 的确切 PR，验证其 head 的 local/preflight 与最新 cloud verify/drift/preview-e2e 证据，并确认 merge commit 的 tree 与已验证 PR head 的 tree 一致，才进入部署链：
 
 ```
 checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/drift/preview-e2e）
@@ -278,7 +280,7 @@ checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/
 ```
 
 - **预授权语义**：merge 到 main = 用户已授权该次部署与远程迁移（CI-5 计划裁决）；任何**不经 PR** 的 main 直推由 push-main-guard 告警（cicd.md §3）。
-- **部署互斥**：concurrency `prod-deploy` 不取消同组运行；部署前的 exact-PR gate 核对该提交及对应 CI 证据。
+- **部署互斥与边界**：concurrency `prod-deploy` 使同组 workflow 部署串行执行，`cancel-in-progress: false` 保留正在运行的部署；手动通道按 §6.1 避免与 CI 并发。发布门禁核对本次 `github.sha` 及其确切 PR/head/tree 证据，不查询运行时 main ref；串行执行不保证该 SHA 在部署前仍是最新 main。
 - **直推补偿**：main push 仍会触发 workflow，但 `verify-merge-gate` 会在迁移前拒绝无确切 merged PR 或证据不齐的提交；`push-main-guard` 另行告警（cicd.md §3）。
 - **KPI-3 计时**：deploy run 日志 issue step 打点「冒烟开始 → rollback 完成」；基线表见 cicd.md §6。
 - 本地红线不变：裸 `wrangler deploy` 仍被 hook 硬拦；`node ops/run.mjs deploy prod` 仍 ask。
