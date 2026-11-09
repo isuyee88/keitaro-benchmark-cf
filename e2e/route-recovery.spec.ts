@@ -1,25 +1,31 @@
 import { expect, test } from "@playwright/test";
 
-test("failed Users and report chunks offer explicit reload recovery", async ({ page }) => {
-  const failedChunks = new Set<string>();
-  await page.route(/\/assets\/(Users|Trends)-.*\.js/, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (!failedChunks.has(path)) {
-      failedChunks.add(path);
-      await route.abort("failed");
-      return;
+for (const target of [
+  { path: "/users", chunk: "Users" },
+  { path: "/trends", chunk: "Trends" },
+  { path: "/campaigns", chunk: "EntityList" },
+]) {
+  test(`failed ${target.chunk} chunk offers explicit reload recovery`, async ({ page }) => {
+    let failed = false;
+    await page.route(new RegExp(`/assets/${target.chunk}-.*\\.js`), async (route) => {
+      if (!failed) {
+        failed = true;
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(target.path);
+    await expect(page.getByRole("alert")).toContainText(/could not be loaded/i);
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: /reload/i }).click()]);
+    if (target.chunk === "Users") {
+      await expect(page.getByTestId("users-page")).toBeVisible();
+    } else if (target.chunk === "Trends") {
+      await expect(page.getByRole("heading", { name: "Trends", exact: true })).toBeVisible();
+    } else {
+      await expect(page.getByRole("link", { name: "Create", exact: true })).toBeVisible();
     }
-    await route.continue();
+    await expect(page.getByRole("heading", { name: "This page could not be loaded", exact: true })).toHaveCount(0);
   });
-
-  await page.goto("/users");
-  await expect(page.getByRole("alert")).toContainText(/could not be loaded/i);
-  await expect(page.getByRole("button", { name: /reload/i })).toBeVisible();
-  await page.getByRole("button", { name: /reload/i }).click();
-  await expect(page.getByTestId("users-page")).toBeVisible();
-
-  await page.goto("/reports/trends");
-  await expect(page.getByRole("alert")).toContainText(/could not be loaded/i);
-  await page.getByRole("button", { name: /reload/i }).click();
-  await expect(page.getByRole("heading", { name: "Trends", exact: true })).toBeVisible();
-});
+}
