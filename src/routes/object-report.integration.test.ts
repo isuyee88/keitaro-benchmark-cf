@@ -111,7 +111,12 @@ describe("#140 object report real SQLite integration", () => {
   });
   it("networks use current D1 offer membership, all click groups and conversion-only offers", async () => {
     const db = await fixture();
-    const clickRows = Array.from({ length: 202 }, (_, i) => ({ blob2: String(i + 1), clicks: 1, uniques: 1, cost: 0.5 }));
+    const clickRows = Array.from({ length: 202 }, (_, i) => ({
+      blob2: String(i + 1),
+      clicks: 1,
+      uniques: 1,
+      cost: 0.5,
+    }));
     for (let i = 3; i <= 202; i++)
       db.exec(
         "INSERT INTO offers(id,name,url,network_id) VALUES (" + i + ",'o" + i + "','https://o" + i + ".test','1')",
