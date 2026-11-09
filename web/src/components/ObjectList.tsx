@@ -26,6 +26,7 @@ import {
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
 import {
   fetchDimensionReport,
+  fetchNetworkReport,
   fmtInt,
   fmtMoney,
   fmtPct,
@@ -192,8 +193,14 @@ function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined)
   if (!stats) return "0";
   switch (metric) {
     case "clicks":
-    case "uniques":
       return fmtInt(stats.clicks);
+    case "uniques":
+      return fmtInt(stats.uniques);
+    case "sales":
+    case "leads":
+    case "rejected":
+    case "offers":
+      return fmtInt(stats[metric]);
     case "conversions":
       return fmtInt(stats.conversions);
     case "cost":
@@ -206,6 +213,8 @@ function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined)
       return fmtPct(stats.cr);
     case "roi":
       return fmtPct(stats.roi);
+    case "cpc":
+      return fmtMoney(stats.cpc);
     case "epc":
       return fmtMoney(stats.epc);
     default:
@@ -226,6 +235,11 @@ function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
   switch (metric) {
     case "clicks":
       return fmtInt(clicks);
+    case "sales":
+    case "leads":
+    case "rejected":
+    case "offers":
+      return fmtInt(all.reduce((sum, r) => sum + r[metric], 0));
     case "conversions":
       return fmtInt(conversions);
     case "cost":
@@ -238,6 +252,8 @@ function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return clicks > 0 ? fmtPct(conversions / clicks) : "—";
     case "roi":
       return cost > 0 ? fmtPct(profit / cost) : "—";
+    case "cpc":
+      return clicks > 0 ? fmtMoney(cost / clicks) : "—";
     case "epc":
       return clicks > 0 ? fmtMoney(revenue / clicks) : "—";
     default:
@@ -390,10 +406,14 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // #53：since/until 统一走 DateRangeValue；until 设了上界（日界预设/custom），hours 预设无上界（旧行为）。
   const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
   const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);
+  const hasMetrics = !!ui.dim || name === "networks";
   const statsQ = useQuery({
     queryKey: ["entity-stats", name, ui.dim, since, until],
-    queryFn: () => fetchDimensionReport(ui.dim!, since, { metrics: true, untilIso: until }),
-    enabled: !!ui.dim,
+    queryFn: () =>
+      name === "networks"
+        ? fetchNetworkReport(since, until)
+        : fetchDimensionReport(ui.dim!, since, { metrics: true, untilIso: until }),
+    enabled: hasMetrics,
     retry: false,
   });
   const stats = useMemo(() => {
@@ -401,6 +421,40 @@ export default function ObjectList({ name }: { name: EntityName }) {
     for (const r of statsQ.data ?? []) m.set(r.name, r);
     return m;
   }, [statsQ.data]);
+
+  const scopedTotals = name === "sources" || name === "networks";
+  const totalIdsQ = useQuery({
+    queryKey: ["entity-total-ids", name, search.trim(), stateFilter, groupFilter, sourceFilter, networkFilter],
+    enabled: scopedTotals,
+    retry: false,
+    queryFn: async () => {
+      const ids: string[] = [];
+      for (let offset = 0; offset < EXPORT_MAX_ROWS; offset += EXPORT_PAGE_SIZE) {
+        const result = await listEntitiesPage(name, {
+          limit: EXPORT_PAGE_SIZE,
+          offset,
+          search: search.trim() || undefined,
+          state: stateFilter || undefined,
+          group: groupFilter || undefined,
+          source: sourceFilter || undefined,
+          network: networkFilter || undefined,
+          sort: "id",
+          order: "asc",
+        });
+        if (result.total > EXPORT_MAX_ROWS) throw new Error("Totals exceed 5000 objects; narrow the filters");
+        ids.push(...result.rows.map((row) => String(row.id)));
+        if (offset + result.rows.length >= result.total) return ids;
+        if (result.rows.length === 0) throw new Error("Object list changed; refresh totals");
+      }
+      return ids;
+    },
+  });
+  const totalRows = useMemo(() => {
+    if (!scopedTotals) return Array.from(stats.values());
+    if (!totalIdsQ.data) return [];
+    const ids = new Set(totalIdsQ.data);
+    return Array.from(stats.values()).filter((row) => ids.has(row.name));
+  }, [stats, scopedTotals, totalIdsQ.data]);
 
   // Campaign 列表的 Flows 列来自 flows 表（参考为每 campaign 的 flow 数）。
   const flowsQ = useQuery({
@@ -491,7 +545,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       default:
         break;
     }
-    if (col.metric) return metricText(col.metric, stats.get(String(row.id)));
+    if (col.metric) return statsQ.error ? "—" : metricText(col.metric, stats.get(String(row.id)));
     switch (col.key) {
       case "source":
         return row.default_source_id == null ? "—" : String(row.default_source_id);
@@ -508,8 +562,6 @@ export default function ObjectList({ name }: { name: EntityName }) {
       }
       case "index":
         return row.index_page == null ? "—" : String(row.index_page);
-      case "rejected":
-        return "—";
       case "status":
         return row.status == null ? "—" : String(row.status);
       case "check_status":
@@ -851,7 +903,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["entities", name] });
-    if (ui.dim) void qc.invalidateQueries({ queryKey: ["entity-stats", name, ui.dim] });
+    if (hasMetrics) void qc.invalidateQueries({ queryKey: ["entity-stats", name, ui.dim] });
+    if (scopedTotals) void qc.invalidateQueries({ queryKey: ["entity-total-ids", name] });
     if (name === "campaigns") void qc.invalidateQueries({ queryKey: ["entities", "flows"] });
   };
 
@@ -1115,6 +1168,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
           Load failed: {(q.error as Error).message}
         </p>
       )}
+      {totalIdsQ.error && (
+        <p role="alert" className="mt-2 text-sm text-[var(--tc-warning-text)]">
+          Totals failed: {(totalIdsQ.error as Error).message}
+        </p>
+      )}
       {statsQ.error && (
         <p role="alert" className="mt-2 text-sm text-[var(--tc-warning-text)]">
           Metrics failed: {(statsQ.error as Error).message}
@@ -1129,7 +1187,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
 
       {name === "networks" && (
         <p className="mt-2 text-xs text-[var(--tc-muted)]" data-testid="network-metrics-note">
-          Click and conversion metrics are not collected for affiliate networks yet.
+          Metrics group offers by their current network. Moving an offer reassigns its historical totals. Offers
+          includes archived offers.
         </p>
       )}
 
@@ -1339,7 +1398,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                 </tr>
               )}
               {/* #46：参考网格的 Σ 聚合尾行——基于当前过滤下 dimension report 全行；无指标列时不渲染。 */}
-              {ui.dim && visibleColumns.some((c) => c.metric) && (
+              {hasMetrics && visibleColumns.some((c) => c.metric) && (
                 <tr data-testid="entity-totals">
                   <td>
                     <span className="sr-only">Totals</span>
@@ -1350,7 +1409,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
                       className={c.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}
                     >
                       {c.metric
-                        ? (totalsText(c.metric, Array.from(stats.values())) ?? "—")
+                        ? statsQ.error
+                          ? "—"
+                          : (totalsText(c.metric, totalRows) ?? "—")
                         : c.kind === "name"
                           ? "Σ"
                           : ""}

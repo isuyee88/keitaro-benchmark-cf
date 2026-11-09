@@ -8,6 +8,31 @@
 //   4) cmd 前缀白名单 npx/npm/node（结构自检 verify-issue.test.mjs 强制）。
 
 export const ISSUE_CHECKS = {
+  140: {
+    title: "对象指标：Network 聚合与 sale/lead/rejected 真值化",
+    checks: [
+      {
+        name: "真实 SQLite 报表与 Network 归属集成",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "src/routes/object-report.integration.test.ts", "-t", "#140"],
+      },
+      {
+        name: "前端计数归一与列契约",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/report-metrics.test.ts", "-t", "#140"],
+      },
+      {
+        name: "对象列与过滤汇总",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/object-line.spec.ts", "--grep", "#140"],
+      },
+      {
+        name: "Create report 类型计数",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "e2e/reports.spec.ts", "--grep", "#140"],
+      },
+    ],
+  },
   9: {
     title: "Campaign 黑白名单：KV 快照 + 点击侧闸门 + fail-open（F7）",
     checks: [

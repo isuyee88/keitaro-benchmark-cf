@@ -37,6 +37,11 @@ export interface ReportRow {
   clicks: number;
   uniques: number;
   cost: number;
+  sales: number;
+  leads: number;
+  rejected: number;
+  cpc: number;
+  offers: number;
   conversions: number;
   revenue: number;
   payout: number;
@@ -91,13 +96,18 @@ function num(v: unknown): number {
 }
 
 /** 把后端 rows 归一成带完整指标的 ReportRow（缺失指标按 0，不在前端猜口径）。 */
-export function normalizeReportRow(r: Record<string, unknown>, dim: Dim): ReportRow {
+export function normalizeReportRow(r: Record<string, unknown>, dim: Dim | "networkId"): ReportRow {
   return {
     name: r[dim] == null || r[dim] === "" ? "(unknown)" : String(r[dim]),
     clicks: num(r.clicks),
     uniques: num(r.uniques),
     cost: num(r.cost),
     conversions: num(r.conversions),
+    sales: num(r.sales),
+    leads: num(r.leads),
+    rejected: num(r.rejected),
+    cpc: num(r.cpc),
+    offers: num(r.offers),
     revenue: num(r.revenue),
     payout: num(r.payout),
     profit: num(r.profit),
@@ -160,6 +170,11 @@ export interface GroupedRow {
   cost: number;
   /** #105：机器人点击数（blob10=is_bot）。 */
   bots: number;
+  sales: number;
+  leads: number;
+  rejected: number;
+  cpc: number;
+  offers: number;
   conversions: number;
   revenue: number;
   payout: number;
@@ -204,6 +219,11 @@ export async function fetchGroupedReport(
     cost: num(r.cost),
     bots: num(r.bots),
     conversions: num(r.conversions),
+    sales: num(r.sales),
+    leads: num(r.leads),
+    rejected: num(r.rejected),
+    cpc: num(r.cpc),
+    offers: num(r.offers),
     revenue: num(r.revenue),
     payout: num(r.payout),
     profit: num(r.profit),
@@ -340,4 +360,11 @@ export function fmtDateTime(v: string): string {
   if (!v) return "";
   const [date, time = ""] = v.split("T");
   return `${date} ${time.slice(0, 8)}`.trim();
+}
+
+/** Networks deliberately report by current D1 offer membership, including archived offers. */
+export async function fetchNetworkReport(sinceIso: string, untilIso?: string): Promise<ReportRow[]> {
+  const qs = buildQs({ since_iso: sinceIso, until_iso: untilIso });
+  const data = await apiFetch<RawReport>("/api/report/networks?" + qs);
+  return (data.rows ?? []).map((r) => normalizeReportRow(r, "networkId"));
 }

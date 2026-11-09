@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { CACHE_TTL, publicCache } from "../lib/cache";
 import { isValidSince, sinceFromQuery, startOfReportDay } from "../lib/time";
+import { networkReport, queryAllClickGroups, queryAllDimensionClicks } from "../lib/report-object";
 import { dimensionRange } from "../lib/stats-range";
 import {
   campaignReportQuery,
@@ -41,7 +42,7 @@ const MAX_CAMPAIGN_ID = 128;
 // F4：metrics=1 的富化结果单独缓存，避免与旧的精简 rows 互撞。
 // 读密集、容忍陈旧款（90-PLAN §4.1 红线：不缓存点击 302/postback/鉴权——聚合缓存不在其列）。
 function statsCacheKey(dim: string, since: string, bucket?: string, metrics = false): string {
-  return `stats:dim:${dim}:${bucket ?? "raw"}:${since}${metrics ? ":m1" : ""}`;
+  return `stats:v2:dim:${dim}:${bucket ?? "raw"}:${since}${metrics ? ":m1" : ""}`;
 }
 
 // 分层缓存 L3：KV 命中直接回（容忍陈旧 ≤ttl），miss 回源后回填；KV 故障不阻报表。
@@ -126,7 +127,7 @@ report.get("/over", async (c) => {
     try {
       const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        `stats:dim:__timeseries__:${bucket}:${since}:${until ?? ""}${metrics ? ":m1" : ""}`,
+        `stats:v2:dim:__timeseries__:${bucket}:${since}:${until ?? ""}${metrics ? ":m1" : ""}`,
         CACHE_TTL.reportKv,
         async () => {
           const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, timeSeriesReportQuery(since, bucket, until));
@@ -153,12 +154,14 @@ report.get("/over", async (c) => {
     try {
       const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        `stats:dim:${dim}:range:${since}:${until}:${metrics ? "m1" : ""}`,
+        `stats:v2:dim:${dim}:range:${since}:${until}:${campaignId ?? ""}:${metrics ? "m1" : ""}`,
         CACHE_TTL.reportKv,
         async () => {
-          const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionRangeQuery(dim, since, until));
+          const ae = metrics
+            ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, since, until, campaignId)
+            : await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionRangeQuery(dim, since, until, campaignId));
           if (!metrics || !c.env.DB) return ae;
-          const conv = await queryConversionDimension(c.env.DB, dim, since, until);
+          const conv = await queryConversionDimension(c.env.DB, dim, since, until, campaignId);
           return mergeDimensionMetrics(ae, conv, dim);
         },
       );
@@ -175,10 +178,9 @@ report.get("/over", async (c) => {
       campaignId ? `${dim}@${campaignId}` : dim,
       since,
       async () => {
-        const ae = await queryReport<ReportRow>(
-          c.env.ANALYTICS_SQL,
-          dimensionReportQuery(dim as Dim, since, campaignId as string),
-        );
+        const ae = metrics
+          ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, since, undefined, campaignId)
+          : await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionReportQuery(dim, since, campaignId));
         if (!metrics || !c.env.DB) return ae;
         const conv = await queryConversionDimension(c.env.DB, dim as Dim, since, undefined, campaignId);
         return mergeDimensionMetrics(ae, conv, dim as Dim);
@@ -253,7 +255,7 @@ report.get("/group", async (c) => {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${v}`)
     .join("&");
-  const key = `stats:group:${dims.join(",")}:${since}:${until ?? ""}:${metrics ? "m1" : "raw"}:${sortedFilters}:${limit}:${offset}`;
+  const key = `stats:v2:group:${dims.join(",")}:${since}:${until ?? ""}:${metrics ? "m1" : "raw"}:${sortedFilters}:${limit}:${offset}`;
 
   try {
     // 缓存整页 + has_more 探测位；分组数 ≤ limit 时 hasMore=false（真实末页）。
@@ -262,6 +264,15 @@ report.get("/group", async (c) => {
       key,
       CACHE_TTL.reportKv,
       async () => {
+        const conv =
+          metrics && c.env.DB ? await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters, until) : null;
+        if (conv) {
+          const clicks = await queryAllClickGroups(c.env.ANALYTICS_SQL, dims as Dim[], since, filters, until);
+          const merged = mergeGroupedMetrics(clicks, conv).sort(
+            (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
+          );
+          return { page: merged.slice(offset, offset + limit), hasMore: merged.length > offset + limit };
+        }
         const ae = await queryReport<Record<string, unknown>>(
           c.env.ANALYTICS_SQL,
           groupedDimensionQuery(dims as Dim[], since, filters, { limit, offset }, until),
@@ -269,9 +280,7 @@ report.get("/group", async (c) => {
         const hasMore = ae.length > limit;
         const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as Dim[]);
         if (!metrics || !c.env.DB) return { page: base, hasMore };
-        const conv = await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters, until);
-        const merged = conv ? mergeGroupedMetrics(base, conv) : base;
-        return { page: merged, hasMore };
+        return { page: base, hasMore };
       },
     );
     publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
@@ -287,6 +296,30 @@ report.get("/group", async (c) => {
       has_more: hasMore,
       rows: page,
     });
+  } catch (e: any) {
+    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  }
+});
+
+// D1 membership aggregation is intentionally separate from AE/rollup dimensions.
+report.get("/networks", async (c) => {
+  const rawSince = c.req.query("since_iso");
+  const rawUntil = c.req.query("until_iso");
+  if (!isValidSince(rawSince) || !isValidSince(rawUntil))
+    return c.json({ ok: false, error: "ISO-8601 date required" }, 400);
+  const since = sinceFromQuery(rawSince);
+  if (rawUntil && Date.parse(rawUntil) <= Date.parse(since))
+    return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
+  if (!c.env.DB) return c.json({ ok: false, error: "D1 unavailable" }, 503);
+  try {
+    const rows = await cachedRows(
+      c.env.AE_STATS_CACHE,
+      "stats:v2:networks:" + since + ":" + (rawUntil ?? ""),
+      CACHE_TTL.reportKv,
+      () => networkReport(c.env.DB, c.env.ANALYTICS_SQL, since, rawUntil || undefined),
+    );
+    publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
+    return c.json({ ok: true, since, until: rawUntil ?? null, attribution: "current-offer-membership", rows });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
   }

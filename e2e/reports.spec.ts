@@ -681,3 +681,52 @@ test("#51 对比区间：KPI 差值 ▲▼ + 图表虚线叠加 + URL 恢复", a
   await page.reload();
   await expect(page.getByTestId("kpi-delta-clicks")).toHaveText("▲ 60%");
 });
+
+test("#140 Create report exposes distinct sales/leads/rejected and CPC", async ({ page }) => {
+  await mockReport(page);
+  await page.route("**/api/report/group**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        dims: ["sourceId"],
+        has_more: false,
+        rows: [
+          {
+            values: ["source-a"],
+            clicks: 10,
+            uniques: 5,
+            cost: 5,
+            conversions: 7,
+            sales: 2,
+            leads: 3,
+            rejected: 4,
+            cpc: 0.5,
+            roi: 1,
+          },
+        ],
+      }),
+    }),
+  );
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("sourceId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "source-a", exact: true })).toBeVisible();
+  await page.getByTestId("column-picker").click();
+  for (const label of ["Sales", "Leads", "Rejected", "CPC"])
+    await page.getByRole("checkbox", { name: label, exact: true }).check();
+  const table = page.getByTestId("report-table");
+  const row = table.locator("tbody tr").filter({ has: page.getByRole("cell", { name: "source-a", exact: true }) });
+  for (const [label, value] of [
+    ["Sales", "2"],
+    ["Leads", "3"],
+    ["Rejected", "4"],
+    ["CPC", "$0.50"],
+  ]) {
+    const col = await table
+      .locator("thead th")
+      .evaluateAll((ths, text) => ths.findIndex((th) => th.textContent?.trim() === text), label);
+    await expect(row.locator("td").nth(col)).toHaveText(value);
+  }
+});

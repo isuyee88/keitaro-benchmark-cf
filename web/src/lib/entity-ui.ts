@@ -3,7 +3,21 @@
 import type { EntityName } from "./entities";
 import type { Dim } from "./report";
 
-export type MetricKey = "clicks" | "uniques" | "conversions" | "cr" | "revenue" | "cost" | "profit" | "roi" | "epc";
+export type MetricKey =
+  | "sales"
+  | "leads"
+  | "rejected"
+  | "cpc"
+  | "offers"
+  | "clicks"
+  | "uniques"
+  | "conversions"
+  | "cr"
+  | "revenue"
+  | "cost"
+  | "profit"
+  | "roi"
+  | "epc";
 
 export interface ListColumn {
   key: string;
@@ -90,9 +104,9 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "name", label: "Name", kind: "name" },
       { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
       { key: "cost", label: "Cost", metric: "cost", align: "right" },
-      { key: "leads", label: "Leads" },
-      { key: "sales", label: "Sales", metric: "conversions", align: "right" },
-      { key: "rejected", label: "Rejected" },
+      { key: "leads", label: "Leads", metric: "leads", align: "right" },
+      { key: "sales", label: "Sales", metric: "sales", align: "right" },
+      { key: "rejected", label: "Rejected", metric: "rejected", align: "right" },
       { key: "revenue", label: "Revenue", metric: "revenue", align: "right" },
       { key: "profit", label: "Profit/Loss", metric: "profit", align: "right" },
       { key: "cr", label: "CR", metric: "cr", align: "right" },
@@ -143,12 +157,16 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "name", label: "Name", kind: "name" },
       { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
       { key: "cost", label: "Cost", metric: "cost", align: "right" },
-      { key: "leads", label: "Leads" },
-      { key: "sales", label: "Sales", metric: "conversions", align: "right" },
-      { key: "rejected", label: "Rejected" },
+      { key: "leads", label: "Leads", metric: "leads", align: "right" },
+      { key: "sales", label: "Sales", metric: "sales", align: "right" },
+      { key: "rejected", label: "Rejected", metric: "rejected", align: "right" },
       { key: "revenue", label: "Revenue", metric: "revenue", align: "right" },
       { key: "profit", label: "Profit/Loss", metric: "profit", align: "right" },
+      { key: "conversions", label: "Conv.", metric: "conversions", align: "right" },
       { key: "cr", label: "CR", metric: "cr", align: "right" },
+      { key: "roi", label: "ROI (confirmed)", metric: "roi", align: "right" },
+      { key: "epc", label: "EPC (confirmed)", metric: "epc", align: "right" },
+      { key: "cpc", label: "CPC", metric: "cpc", align: "right" },
     ],
     editor: "modal",
     submitLabel: "Create",
@@ -163,14 +181,19 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     columns: [
       { key: "id", label: "ID", kind: "id" },
       { key: "name", label: "Name", kind: "name" },
-      { key: "clicks", label: "Clicks" },
-      { key: "cost", label: "Cost" },
-      { key: "conversions", label: "Leads" },
-      { key: "sales", label: "Sales" },
-      { key: "rejected", label: "Rejected" },
-      { key: "revenue", label: "Revenue" },
-      { key: "profit", label: "Profit/Loss" },
-      { key: "cr", label: "CR" },
+      { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
+      { key: "cost", label: "Cost", metric: "cost", align: "right" },
+      { key: "leads", label: "Leads", metric: "leads", align: "right" },
+      { key: "sales", label: "Sales", metric: "sales", align: "right" },
+      { key: "rejected", label: "Rejected", metric: "rejected", align: "right" },
+      { key: "revenue", label: "Revenue", metric: "revenue", align: "right" },
+      { key: "profit", label: "Profit/Loss", metric: "profit", align: "right" },
+      { key: "conversions", label: "Conv.", metric: "conversions", align: "right" },
+      { key: "cr", label: "CR", metric: "cr", align: "right" },
+      { key: "roi", label: "ROI (confirmed)", metric: "roi", align: "right" },
+      { key: "epc", label: "EPC (confirmed)", metric: "epc", align: "right" },
+      { key: "cpc", label: "CPC", metric: "cpc", align: "right" },
+      { key: "offers", label: "Offers", metric: "offers", align: "right" },
     ],
     editor: "modal",
     submitLabel: "Create",

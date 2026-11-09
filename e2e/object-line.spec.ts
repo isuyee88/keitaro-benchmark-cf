@@ -165,6 +165,7 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     });
   });
 
+  await page.route("**/api/report/networks**", (route) => json(route, 200, { ok: true, rows: [] }));
   await page.route("**/api/report/over**", (route) => {
     const dim = new URL(route.request().url()).searchParams.get("dim");
     const metric = (id: string) => ({
@@ -1112,3 +1113,85 @@ test("#47 时间区间入 URL：刷新保持、非法值回退", async ({ page }
   await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
   await expect.poll(() => new URL(page.url()).search).toBe("");
 });
+
+// #140 component regression: API fixtures only; SQL/AE contracts have separate integration coverage.
+for (const entity of ["sources", "networks"] as const) {
+  test("#140 " + entity + ": type counters, ratios and filter-linked totals", async ({ page }) => {
+    await mockObjects(page, {
+      [entity]: [
+        { id: "1", name: "Metric Alpha", status: "active" },
+        { id: "2", name: "Metric Beta", status: "active" },
+      ],
+    });
+    const dim = entity === "sources" ? "sourceId" : "networkId";
+    const rows = [
+      {
+        [dim]: "1",
+        clicks: 10,
+        uniques: 5,
+        conversions: 4,
+        sales: 1,
+        leads: 2,
+        rejected: 3,
+        cost: 5,
+        revenue: 20,
+        profit: 15,
+        roi: 3,
+        epc: 2,
+        cpc: 0.5,
+        offers: 2,
+      },
+      {
+        [dim]: "2",
+        clicks: 20,
+        uniques: 8,
+        conversions: 2,
+        sales: 2,
+        leads: 0,
+        rejected: 1,
+        cost: 15,
+        revenue: 10,
+        profit: -5,
+        roi: -1 / 3,
+        epc: 0.5,
+        cpc: 0.75,
+        offers: 1,
+      },
+    ];
+    await page.route(entity === "sources" ? "**/api/report/over**" : "**/api/report/networks**", (r) =>
+      json(r, 200, { ok: true, rows }),
+    );
+    await page.goto("/" + entity);
+    const table = page.getByTestId("entity-table");
+    const index = async (label: string) => {
+      await expect(table.getByRole("columnheader").filter({ hasText: label })).toBeVisible();
+      const columnIndex = await table
+        .locator("thead th")
+        .evaluateAll((ths, text) => ths.findIndex((th) => th.textContent?.trim() === text), label);
+      expect(columnIndex, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
+      return columnIndex;
+    };
+    const alpha = table
+      .locator("tbody tr")
+      .filter({ has: page.getByRole("cell", { name: "Metric Alpha", exact: true }) });
+    for (const [label, value] of [
+      ["Sales", "1"],
+      ["Leads", "2"],
+      ["Rejected", "3"],
+      ["CPC", "$0.50"],
+    ])
+      await expect(alpha.locator("td").nth(await index(label))).toHaveText(value);
+    const totals = page.getByTestId("entity-totals");
+    await expect(totals.locator("td").nth(await index("Clicks"))).toHaveText("30");
+    await expect(totals.locator("td").nth(await index("Sales"))).toHaveText("3");
+    await expect(totals.locator("td").nth(await index("ROI (confirmed)"))).toHaveText("50.00%");
+    if (entity === "networks") await expect(totals.locator("td").nth(await index("Offers"))).toHaveText("3");
+    await page
+      .getByTestId(`object-list-${entity}`)
+      .getByRole("textbox", { name: "搜索", exact: true })
+      .fill("Metric Alpha");
+    await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
+    await expect(totals.locator("td").nth(await index("Clicks"))).toHaveText("10");
+    await expect(totals.locator("td").nth(await index("ROI (confirmed)"))).toHaveText("300.00%");
+  });
+}
