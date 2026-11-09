@@ -41,4 +41,11 @@ describe("signJwt / verifyJwt", () => {
     expect(await verifyJwt("a.b", SECRET, NOW)).toBeNull();
     expect(await verifyJwt("a.b.c", SECRET, NOW)).toBeNull();
   });
+
+  it("非法 base64 签名与 null header → null，不抛异常", async () => {
+    const { token } = await signJwt("admin", SECRET, NOW);
+    const [head, body] = token.split(".");
+    await expect(verifyJwt(`${head}.${body}.%%%`, SECRET, NOW)).resolves.toBeNull();
+    await expect(verifyJwt("bnVsbA.e30.a", SECRET, NOW)).resolves.toBeNull();
+  });
 });
