@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { app } from "../app";
+import { adminRequest } from "../lib/testing/admin-request";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const since = "2026-11-01T00:00:00Z";
@@ -48,7 +48,7 @@ describe("#140 object report real SQLite integration", () => {
       "INSERT INTO conversions(conversion_id,click_id,source_id,campaign_id,conversion_type,status,revenue,created_at) VALUES ('other-campaign','c2','s1','c2','sale','approved',999,'2026-11-02T12:00:00Z')",
     );
     const query = vi.fn().mockResolvedValue({ data: [{ sourceId: "s1", clicks: 10, uniques: 4, cost: 5 }] });
-    const res = await app.request(
+    const res = await adminRequest(
       url("over?dim=sourceId&metrics=1&campaign_id=c1"),
       {},
       { DB: db, ANALYTICS_SQL: { query } },
@@ -77,7 +77,7 @@ describe("#140 object report real SQLite integration", () => {
   });
   it("preserves a conversion-only time bucket", async () => {
     const db = await fixture();
-    const res = await app.request(
+    const res = await adminRequest(
       url("over?bucket=day&metrics=1"),
       {},
       { DB: db, ANALYTICS_SQL: { query: vi.fn().mockResolvedValue({ data: [] }) } },
@@ -100,9 +100,9 @@ describe("#140 object report real SQLite integration", () => {
     const db = await fixture();
     const query = vi.fn().mockResolvedValue({ data: [{ blob5: "s1", clicks: 10, uniques: 4, cost: 5 }] });
     const env = { DB: db, ANALYTICS_SQL: { query } };
-    const first: any = await (await app.request(url("group?dims=sourceId&metrics=1&limit=1"), {}, env)).json();
+    const first: any = await (await adminRequest(url("group?dims=sourceId&metrics=1&limit=1"), {}, env)).json();
     const second: any = await (
-      await app.request(url("group?dims=sourceId&metrics=1&limit=1&offset=1"), {}, env)
+      await adminRequest(url("group?dims=sourceId&metrics=1&limit=1&offset=1"), {}, env)
     ).json();
     expect(first.rows).toEqual([expect.objectContaining({ values: ["s1"], sales: 1, leads: 1, rejected: 2 })]);
     expect(first.has_more).toBe(true);
@@ -126,7 +126,7 @@ describe("#140 object report real SQLite integration", () => {
       const limit = Number(sql.match(/LIMIT (\d+)/)?.[1] ?? 200);
       return { data: clickRows.slice(offset, offset + limit) };
     });
-    const response = await app.request(url("networks?metrics=1"), {}, { DB: db, ANALYTICS_SQL: { query } });
+    const response = await adminRequest(url("networks?metrics=1"), {}, { DB: db, ANALYTICS_SQL: { query } });
     expect(response.status).toBe(200);
     const body: any = await response.json();
     expect(body.attribution).toBe("current-offer-membership");
@@ -151,7 +151,7 @@ describe("#140 object report real SQLite integration", () => {
     });
     db.exec("UPDATE offers SET network_id='2' WHERE id=2");
     const moved: any = await (
-      await app.request(url("networks?metrics=1"), {}, { DB: db, ANALYTICS_SQL: { query } })
+      await adminRequest(url("networks?metrics=1"), {}, { DB: db, ANALYTICS_SQL: { query } })
     ).json();
     expect(moved.rows.find((r: any) => r.networkId === "2")).toMatchObject({
       clicks: 1,
@@ -161,7 +161,7 @@ describe("#140 object report real SQLite integration", () => {
     });
   });
   it("networks reject malformed windows and fail visibly without D1", async () => {
-    expect((await app.request("/api/report/networks?since_iso=oops", {}, {})).status).toBe(400);
-    expect((await app.request(url("networks?metrics=1"), {}, {})).status).toBe(503);
+    expect((await adminRequest("/api/report/networks?since_iso=oops", {}, {})).status).toBe(400);
+    expect((await adminRequest(url("networks?metrics=1"), {}, {})).status).toBe(503);
   });
 });

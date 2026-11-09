@@ -1,6 +1,6 @@
 // attribution.test.ts —— M3.4 归因读模型：SQL 模板 + D1 读封装(mock) + 路由。
 import { describe, it, expect, vi } from "vitest";
-import { app } from "../app";
+import { adminRequest } from "../lib/testing/admin-request";
 import { clickMatchQuery, mapClickRows, readConversionAttribution } from "../lib/attribution";
 import { writeConversion } from "../lib/conversions";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
@@ -105,7 +105,7 @@ describe("readConversionAttribution（M4-gate，无写）", () => {
 // —— 路由 ——
 describe("GET /api/attribution 路由", () => {
   it("缺 clickId → 400", async () => {
-    const r = await app.request("/api/attribution", {}, { ANALYTICS_SQL: {}, DB: {} });
+    const r = await adminRequest("/api/attribution", {}, { ANALYTICS_SQL: {}, DB: {} });
     expect(r.status).toBe(400);
   });
 
@@ -126,7 +126,7 @@ describe("GET /api/attribution 路由", () => {
     });
     const db = { prepare: vi.fn().mockReturnThis(), first: vi.fn().mockResolvedValue(undefined) };
     const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db } as any;
-    const r = await app.request("/api/attribution?clickId=ck-1", {}, env);
+    const r = await adminRequest("/api/attribution?clickId=ck-1", {}, env);
     expect(r.status).toBe(200);
     const body: { ok: boolean; matched: boolean; attribution: { offerId: string; landingId: string } } = await r.json();
     expect(body.ok).toBe(true);
@@ -139,7 +139,7 @@ describe("GET /api/attribution 路由", () => {
   it("AE 未命中 → 200 matched=false attribution=null", async () => {
     const mockQuery = vi.fn().mockResolvedValue({ data: [] });
     const db = { prepare: vi.fn().mockReturnThis(), first: vi.fn().mockResolvedValue(undefined) };
-    const r = await app.request("/api/attribution?clickId=nope", {}, {
+    const r = await adminRequest("/api/attribution?clickId=nope", {}, {
       ANALYTICS_SQL: { query: mockQuery },
       DB: db,
     } as any);
@@ -151,7 +151,7 @@ describe("GET /api/attribution 路由", () => {
 
   it("AE 查询抛错 → 502", async () => {
     const mockQuery = vi.fn().mockRejectedValue(new Error("ae down"));
-    const r = await app.request("/api/attribution?clickId=ck-1", {}, {
+    const r = await adminRequest("/api/attribution?clickId=ck-1", {}, {
       ANALYTICS_SQL: { query: mockQuery },
       DB: {},
     } as any);

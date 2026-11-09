@@ -236,11 +236,11 @@ ADMIN_JWT_SECRET=...
 
 ## 8. 分层缓存与 Tiered Cache（PERF1）
 
-**现状（2026-11-04）**：代码已按 `docs/perf-ssr-plan.md` §6.1 输出分层缓存头，但**边缘缓存未启用**——`wrangler.jsonc` 无 `cache.enabled`，`workers.dev` 也没有 zone 可配 Tiered Cache。不要把 `s-maxage` 当成已生效收益。
+**当前契约（2026-11-09，#230）**：管理 report/stats/attribution 与自定义公式先验证管理员 Bearer，HTTP 一律 `no-store`，聚合缓存仅保留在鉴权之后的内部 KV。`wrangler.jsonc` 未开启 Workers Caching；账户级规则需另行只读核实，不能仅从响应头推断。下面的边缘缓存评估只适用于有意公开的内容与静态资源。
 
 **启用前置**
 1. Worker 绑定自定义域（高风险操作，需人工确认）：`wrangler.jsonc` 的 `routes` 加 `{ "pattern": "track.example.com", "custom_domain": true }`，部署后验证 HTTPS 与静态资源头。
-2. 用 staging 先跑 7 天，记录：边缘命中率、KV 读次数、AE 查询次数、Worker 请求数、账单。
+2. 在隔离 Preview/独立环境记录 7 天：边缘命中率、KV 读次数、Worker 请求数、账单。当前 staging 与生产共享资源，不作隔离演练。
 3. 成本门：若静态资源开始按 Worker 请求计费且增幅 > 10%，不开启 Workers Caching。
 
 **启用 Tiered Cache（zone 级；大陆需代理）**
@@ -256,9 +256,9 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
   -d '{"value":"on"}'
 ```
 
-**验证**：`curl -sSI https://track.example.com/api/stats/summary | grep -i 'cf-cache-status\|cache-control'`（首次 MISS，重复请求观察 HIT；鉴权/点击路径必须始终 `no-store`）。
+**验证**：只对公开静态资产观察 MISS/HIT。管理 summary/report 的原始 URL 必须匿名 401、有效 Bearer 200，均 `no-store`，不得作为公开缓存命中样本。上线时记录 `Age`、`CF-Cache-Status`、`Cache-Control` 和实际版本；旧 report 的共享新鲜期/SWR 观察窗可达 90s，summary 可达 45s，过窗再复测原 URL，不能只测 cache-buster。浏览器可能仍有已保存的旧响应，需验收原 URL。若共享副本仍返回匿名 200，调查并失效对应 HTTP 缓存；无需清空鉴权后的内部 KV。具体策略见 `docs/api-plan.md` §1.0。
 
-**回滚**：同 API 置 `{"value":"off"}`，或 dashboard → Caching → Tiered Cache 关闭。关闭后 `s-maxage` 仅作为无效头，不影响源站正确性。
+**回滚**：同 API 置 `{"value":"off"}`，或 dashboard → Caching → Tiered Cache 关闭；管理数据仍必须 `no-store`，不能恢复旧公开报表访问策略。
 
 **注意**：Cache API（`caches.default`）与 Tiered Cache 的 `cache.put` 不兼容，本仓不使用 Cache API；报表合并回源由 KV `AE_STATS_CACHE` 承担。
 

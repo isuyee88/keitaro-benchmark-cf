@@ -38,6 +38,13 @@ test("未登录访问管理路由 → /login?next=…", async ({ page }) => {
 test("登录成功 → 写入 token 并回到 next 页", async ({ page }) => {
   await mockStats(page);
   await mockEntityApi(page);
+  await page.route("**/api/report/over**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [] }),
+    }),
+  );
   await page.route("**/api/admin/auth/login", (r) =>
     r.fulfill({
       status: 200,

@@ -126,6 +126,42 @@ describe("#230 report access boundary", () => {
     expect((await app.request("/api/report/over?dim=bad", {}, {})).status).toBe(401);
   });
 
+  it("admin validation and source failures remain no-store", async () => {
+    const cases = [
+      ["/api/report/over?dim=invalid", 400],
+      ["/api/stats/summary?since_iso=bad", 400],
+      ["/api/report/networks", 503],
+      ["/api/report?campaign=1", 502],
+      ["/api/stats/summary", 502],
+    ] as const;
+    for (const [path, status] of cases) {
+      const response = await app.request(path, { headers: { authorization: `Bearer ${token}` } }, {
+        ADMIN_JWT_SECRET: SECRET,
+        ANALYTICS_SQL: { query: vi.fn().mockRejectedValue(new Error("test source unavailable")) },
+        DB: path === "/api/report/networks" ? undefined : database,
+      } as any);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
+  for (const path of [endpoints[0], endpoints[7], endpoints[8]]) {
+    it(`admin can read ${path} when internal KV fails without enabling HTTP caches`, async () => {
+      const get = vi.fn().mockRejectedValue(new Error("test KV unavailable"));
+      const put = vi.fn().mockRejectedValue(new Error("test KV unavailable"));
+      const response = await app.request(path, { headers: { authorization: `Bearer ${token}` } }, {
+        ADMIN_JWT_SECRET: SECRET,
+        ANALYTICS_SQL: { query: vi.fn().mockResolvedValue({ data: [] }) },
+        DB: database,
+        AE_STATS_CACHE: { get, put },
+      } as any);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(get).toHaveBeenCalled();
+      expect(put).toHaveBeenCalled();
+    });
+  }
+
   it("currency and branding metadata remain intentionally public", async () => {
     const env = { DOMAIN_CONFIG_CACHE: { get: vi.fn().mockResolvedValue(null) } } as any;
     expect((await app.request("/api/runtime/currency", {}, env)).status).toBe(200);

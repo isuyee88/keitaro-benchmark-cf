@@ -4,26 +4,27 @@
 // 记录各维 rows 数到 stdout，人工可核「维度缺失→补槽或豁免，不造假」。
 // 纯读；经代理达 workers.dev（大陆直连被拦）。
 import { ProxyAgent } from "undici";
+import { adminErrorMessage, createAdminSession } from "./admin-session.mjs";
 
 const BASE = process.env.CLICK_BASE || process.argv[2] || "https://keitaro-benchmark-cf.suyee88.workers.dev";
-const PROXY = process.env.PROXY_URL || "http://127.0.0.1:7897";
+const PROXY = process.env.PROXY_URL ?? "http://127.0.0.1:7897";
 const dispatcher = PROXY ? new ProxyAgent(PROXY) : undefined;
 const TXT = dispatcher ? { dispatcher } : {};
 
 const DIMS = ["offerId", "campaignId", "flowId", "landingId", "sourceId"];
 
 async function main() {
+  const admin = await createAdminSession({ base: BASE, transport: TXT });
   const all = [];
   for (const dim of DIMS) {
-    const u = `${BASE}/api/report/over?dim=${dim}&since_iso=2026-11-01T00:00:00Z`;
-    const r = await fetch(u, { signal: AbortSignal.timeout(20000), ...TXT });
+    const r = await admin.fetch(`/api/report/over?dim=${dim}&since_iso=2026-11-01T00:00:00Z`);
     const b = await r.json();
     const rows = b.rows || [];
     const anyPositive = rows.length > 0 && rows.some((x) => Number(x.clicks) > 0);
-    all.push({ dim, status: r.status, rows: rows.length, clicks: rows.map((x) => Number(x.clicks)).slice(0, 5) });
-    console.log(`[ae-dim-report] ${dim} → ${r.status} rows=${rows.length} sample=${JSON.stringify(rows.slice(0, 3))}`);
+    all.push({ dim, status: r.status, rows: rows.length, anyPositive });
+    console.log(`[ae-dim-report] ${dim} → ${r.status} rows=${rows.length} cache=no-store`);
   }
-  const passes = all.every((r) => r.status === 200 && r.rows > 0 && r.rows >= 1);
+  const passes = all.every((r) => r.status === 200 && r.anyPositive);
   console.log(
     `[ae-dim-report] ${passes ? "PASS" : "FAIL"} → 五维真实加权汇总 ${JSON.stringify(all.map((x) => ({ [x.dim]: x.rows })))}`,
   );
@@ -31,6 +32,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error("[ae-dim-report] fatal", e.message);
-  process.exit(2);
+  console.error("[ae-dim-report] fatal", adminErrorMessage(e));
+  process.exitCode = 2;
 });

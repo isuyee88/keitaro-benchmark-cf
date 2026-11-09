@@ -43,7 +43,7 @@ stats.get("/summary", async (c) => {
   const cacheKey = `stats:summary:${since}${until ? `:${until}` : ""}`;
   const kv = c.env.AE_STATS_CACHE;
 
-  // 分层缓存 L3：汇总卡 TTL 比报表更短（60s），浏览器/边缘更短。
+  // 内部 KV 汇总 TTL 60s；HTTP no-store，且鉴权先于本次缓存读取。
   if (kv) {
     try {
       const hit = await kv.get(cacheKey, "json");

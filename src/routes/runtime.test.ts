@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 
 import { app } from "../app";
+import { adminRequest } from "../lib/testing/admin-request";
 import { signJwt } from "../lib/jwt";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
@@ -71,7 +72,7 @@ describe("GET /api/runtime/currency", () => {
 
 describe("GET /api/runtime/custom-metrics", () => {
   it("无快照 → 空列表，且不保留可能过期的 HTTP 投影", async () => {
-    const res = await app.request("/api/runtime/custom-metrics", {}, envWith(null));
+    const res = await adminRequest("/api/runtime/custom-metrics", {}, envWith(null));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, items: [] });
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -85,7 +86,7 @@ describe("GET /api/runtime/custom-metrics", () => {
         { id: "m2", name: "Profit%", formula: "profit / revenue", format: "percent", decimals: 1 },
       ],
     });
-    const res = await app.request("/api/runtime/custom-metrics", {}, envWith(cached));
+    const res = await adminRequest("/api/runtime/custom-metrics", {}, envWith(cached));
     expect(await res.json()).toEqual({
       ok: true,
       items: [
@@ -104,13 +105,13 @@ describe("GET /api/runtime/custom-metrics", () => {
         { id: "m3", name: "Legacy", formula: "clicks; DROP TABLE offers", format: "number", decimals: 0 },
       ],
     });
-    const res = await app.request("/api/runtime/custom-metrics", {}, envWith(cached));
+    const res = await adminRequest("/api/runtime/custom-metrics", {}, envWith(cached));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, items: [] });
   });
 
   it("坏 JSON → 空列表（不 5xx）", async () => {
-    const res = await app.request("/api/runtime/custom-metrics", {}, envWith("{bad"));
+    const res = await adminRequest("/api/runtime/custom-metrics", {}, envWith("{bad"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, items: [] });
   });
@@ -145,7 +146,7 @@ describe("GET /api/runtime/custom-metrics", () => {
     );
     expect(put.status).toBe(200);
 
-    const body = (await (await app.request("/api/runtime/custom-metrics", {}, env)).json()) as any;
+    const body = (await (await adminRequest("/api/runtime/custom-metrics", {}, env)).json()) as any;
     // #48：运行时投影含 highlighting 默认 []（schema default 补齐）。
     expect(body.items).toEqual([
       { id: "m1", name: "EPC", formula: "revenue / clicks", format: "money", decimals: 2, highlighting: [] },

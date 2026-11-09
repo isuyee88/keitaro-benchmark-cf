@@ -1,4 +1,4 @@
-// routes/report.ts —— M3.3 AE 报表读引擎 HTTP 路由（只读，外部/投流查询用）。
+// routes/report.ts —— 管理员 AE 报表读引擎 HTTP 路由（只读）。
 // GET /api/report?campaign=<campaignId>   → 单 campaign 按 offer 聚合
 // GET /api/report/over      ?dim=campaignId|offerId|... → 全局某维度聚合
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。

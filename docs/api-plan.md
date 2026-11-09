@@ -2,6 +2,7 @@
 
 > 用途：补足 90-PLAN / m2/m3-plan 里缺失的 **接口层设计**——盘点已上线公网端点、规划管理侧（admin/CRUD）预留端点、统一错误/鉴权/限流语义，并对标 Keitaro 的 Click API / Admin API / postback 语义，产出「采纳 / 豁免」清单。
 > 状态：**规划文档**。本轮只做规划，不建/不改任何云资源（不 deploy、不建 KV/D1/AE、不写 D1）。落地以各 M 里程碑为准。
+> **2026-11-09，#230 访问契约更新**：报表、统计、归因、自定义指标公式改为管理员 Bearer 读取，HTTP 一律 `no-store`；内部 KV 聚合缓存保留。下列现行契约覆盖原规划中的匿名公开读取与 HTTP 短缓存策略。
 > 生成方式：fork subagent 自我迭代 ≥3 轮（rubric 自评，记录见文末「迭代日志」）。
 
 ---
@@ -30,9 +31,11 @@
 | `/c/:token` | 点击热路径（公网） | ct3 验签（无状态） | **不缓存** | ✅ M2 |
 | `/api/postback` | 转化回传（S2S，公网→网络方） | `POSTBACK_KEY`（当前）/ M4 强化 | **不缓存** | ✅ M2 占位（M4 真写） |
 | `/api/health` | 健康探针（公网只读） | 无 | **不缓存**（探针需反映实时 DB 状态） | ✅ M1 |
-| `/api/report` | 报表读查询（外部只读） | 预留 admin | **聚合缓存可缓存**（KV 120s；浏览器 30s/边缘 60s） | ✅ M3.3/3.5 |
-| `/api/attribution` | 归因读回查（外部只读） | 预留 admin | 不缓存 | ✅ M3.4 |
-| `/api/stats/summary` | 点击+转化/收入汇总（只读） | 预留 admin | **短缓存**（KV 60s；浏览器 15s/边缘 30s） | ✅ G7 |
+| `/api/report` 及全部子路径 | 报表读查询（管理员只读） | 管理员 JWT；先鉴权再访问 KV/AE/D1 | HTTP `no-store`；内部 KV 沿用既有 TTL（普通 120s，range 300s/历史 3600s） | ✅ M3.3/3.5、#230 |
+| `/api/attribution` | 归因读回查（管理员只读） | 管理员 JWT | `no-store` | ✅ M3.4、#230 |
+| `/api/stats/summary` | 点击+转化/收入汇总（管理员只读） | 管理员 JWT；先鉴权再访问 KV/AE/D1 | HTTP `no-store`；内部 KV 60s | ✅ G7、#230 |
+| `/api/runtime/custom-metrics` | 自定义指标与公式只读投影 | 管理员 JWT | `no-store` | ✅ #14、#230 |
+| `/api/runtime/currency` | 展示币种公开投影 | 无（有意公开） | `no-store` | ✅ #30 |
 | `/api/admin/*` | 管理侧登录 + CRUD + 点击明细 + 品牌资产写 | JWT（FE4 已挂载） | 不缓存（CRUD/明细） | ✅ FE4 |
 | `/api/branding` | 品牌资产公开读取（Logo/Favicon，F7 #6） | 无（只读） | 元数据不缓存；二进制 `max-age=300` + ETag | ✅ F7 |
 | `/api/batch/*` | 批量/导入（M4 预留） | JWT | — | ⬜ M4 |
@@ -41,6 +44,10 @@
 - 前缀 `api` 之后的路径为语义路由（`report`/`attribution`/`postback`/`admin/...`）；点击热路径走 `/c/`（短路径压低 TTFB、避开 JSON 解析）。
 - 所有 `/api/*` 响应为统一 JSON 信封（§2.1）；`/c/` 为 302 重定向（无 JSON）。
 - 只读端点默认 `GET`；写端点分语义（`POST` 创建、`PATCH` 部分更新、`DELETE` 删除）。
+
+**#230 调用方与旧 HTTP 缓存收敛**：上述管理数据端点的匿名/坏/过期 Bearer 请求返回 401，且在读取内部缓存或查询 AE/D1 前停止；鉴权配置错误按既有规则 fail-closed。运维脚本通过 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 调用真实登录端点，或显式注入已有 `ADMIN_TOKEN`；不得用 JWT secret 在本地签发管理员 token。六个报表/归因验收脚本共用 `ops/scripts/dev/admin-session.mjs`，校验响应 `Cache-Control: no-store`，只输出状态、行数和形状判据，不打印 token、clickId、出站 URL、公式、财务值或归因明细。
+
+部署后先复查曾被公开缓存的**原始完整 URL**（保留原 query），记录版本、时间、状态码、`Cache-Control`、`Age`、`CF-Cache-Status`；匿名应 401，合法 Bearer 应 200，均为 `no-store`。旧 report 全部分支曾使用 `max-age=30, s-maxage=60, stale-while-revalidate=30`，summary 曾用 `15/30/15`：按旧副本的 `Age` 与对应新鲜期/SWR 窗口复查，report 的共享缓存观察窗可达 90s，summary 可达 45s。不得宣称部署已自动清除旧副本，也不能只测新增 cache-buster URL 就宣告修复；超过原策略窗口仍返回匿名 200 时继续调查实际边缘缓存规则。浏览器侧也应验证原 URL 不再从旧副本读取。此处处理 HTTP 缓存暴露，**不清空 `AE_STATS_CACHE` 或其他业务 KV**；内部缓存仍由鉴权后的查询复用。
 
 ### 1.1 已上线公网端点（锁定契约）
 
@@ -73,18 +80,18 @@
 ### 1.2 报表读查询端点（M3.3/3.4/3.5，已上线，只读）
 
 #### GET /api/report?campaign=<campaignId>[&since_iso=]
-单 campaign 按 offer 聚合报表。缺 `campaign` → 400；查询异常 → 502。数值走 AE 采样加权口径（`COUNT()` / `SUM(double1)`）。**缓存**：KV `ae-stats-cache` 120s（键含 campaign+since）；响应 `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=30`。
+单 campaign 按 offer 聚合报表。管理员 Bearer 必需；匿名先返回 401。鉴权后缺 `campaign` → 400；查询异常 → 502。数值走 AE 采样加权口径（`COUNT()` / `SUM(double1)`）。**缓存**：内部 KV `ae-stats-cache` 120s（键含 campaign+since）；HTTP 响应 `Cache-Control: no-store`，成功与错误均不进入浏览器/共享缓存。
 
 #### GET /api/report/over?dim=<offerId|campaignId|flowId|landingId|sourceId|country|device|os|browser>[&since_iso=][&bucket=hour|day]
-全局单维度聚合（五维 + 四维扩充，白名单 `DIMS`）。未知维度 → 400；后端异常 → 502。**聚合结果可缓存**（ae-stats-cache，TTL 120s，命中回陈旧）；响应同 campaign 报表头（浏览器 30s/边缘 60s）。`since_iso` 缺省近 24h。
+全局单维度聚合（五维 + 四维扩充，白名单 `DIMS`）。管理员 Bearer 必需。鉴权后未知维度 → 400；后端异常 → 502。**内部聚合结果可缓存**（ae-stats-cache，TTL 120s，命中回陈旧），HTTP 一律 `no-store`。`since_iso` 缺省近 24h。`/group`、`/networks`、`/range` 等 report 子路径使用同一前置鉴权和 HTTP 策略；range 的内部 KV 仍为实时 300s/纯历史 3600s。
 **G7b 时间桶**：带 `bucket=hour|day` 时返回**全局时间序列**（`toStartOfInterval` 分组，`dim` 可省略且不参与分组），行含 `bucket`；未知 bucket → 400。缓存键含 bucket。
 **缓存键稳定化（PERF1）**：缺省 `since_iso` 按 5 分钟向下取整（`src/lib/time.ts`），同一窗口的请求共享 KV 键；显式 `since_iso` 必须可解析且 ≤64 字符，campaign ≤128 字符，否则 400。
 
 #### GET /api/attribution?clickId=<clickId>[&since_iso=]
-单点击归因回查（AE 主路 + D1 `conversion_attribution` 读封装，M4-gate 表未建返回 `null` 不报错）。缺 `clickId` → 400；AE 失败 → 502。只读，无写。
+单点击归因回查（AE 主路 + D1 `conversion_attribution` 读封装，M4-gate 表未建返回 `null` 不报错）。管理员 Bearer 必需；鉴权后缺 `clickId` → 400，AE 失败 → 502。只读，无写，HTTP `no-store`。
 
 #### GET /api/stats/summary[?since_iso=]
-点击 + 转化/收入汇总（只读）。点击侧 AE 加权 `COUNT()`/`SUM(double1)`；转化侧 D1 `conversions`（仅 `status='approved'` 计入 conversions/revenue/payout，`rejected` 单列）。返回 `{clicks, uniques, conversions, rejected, revenue, payout, conversionRate}`；`conversionRate = conversions/clicks`（clicks=0 时为 0）。任一后端失败 → 502。`since_iso` 缺省近 24h。**缓存**：KV 60s（键含 since）；响应 `Cache-Control: public, max-age=15, s-maxage=30, stale-while-revalidate=15`。
+点击 + 转化/收入汇总（只读，管理员 Bearer 必需）。点击侧 AE 加权 `COUNT()`/`SUM(double1)`；转化侧 D1 `conversions`（仅 `status='approved'` 计入 conversions/revenue/payout，`rejected` 单列）。返回 `{clicks, uniques, conversions, rejected, revenue, payout, conversionRate}`；`conversionRate = conversions/clicks`（clicks=0 时为 0）。任一后端失败 → 502。`since_iso` 缺省近 24h。**缓存**：内部 KV 60s（键含 since）；HTTP `Cache-Control: no-store`。
 
 
 #### GET /api/admin/clicks?since_iso=&limit=&before=&before_id=&campaign_id=&offer_id=&country=
@@ -217,7 +224,7 @@
 - 登录：`POST /api/admin/auth/login`，契约见 §1.3；凭据来自 Worker secret/var `ADMIN_USERNAME` / `ADMIN_PASSWORD`（不入库），登录页只负责提交。
 - 签名：HMAC-SHA256（`HS256`），WebCrypto `crypto.subtle.sign/verify`，零第三方依赖；载荷 `{sub, iat, exp}`，TTL **12h**（`JWT_TTL_SECONDS = 43200`）。未实现 `role`/`requireRole`——当前单管理员模型，多角色在需要时扩载荷并加中间件（不改 token 格式）。
 - 校验：`verifyJwt` 检查三段结构、`alg === "HS256"`、`crypto.subtle.verify` 恒定时间验签、`exp/iat` 数值且未过期；失败统一 null → 401。
-- 挂载：`src/app.ts` 在挂载 login 路由后 `app.use("/api/admin/*", requireAdmin)`；login 路径在中间件内显式放行。
+- 挂载：`/api/admin/*` 使用 `requireAdmin`，login 路径在中间件内显式放行；#230 将同一守卫前置到 report/stats/attribution 路由组，并保护 `/api/runtime/custom-metrics`。先鉴权后读取 KV/AE/D1；公开的 currency/branding 不受此扩展影响。当前仍为单管理员认证，不代表已完成 #70 的多用户、角色与对象 ACL。
 - 配置护栏：`ADMIN_JWT_SECRET` 缺失或长度 <32 → **500 fail-closed**（不签发、不放行）；生产用 `wrangler secret put ADMIN_JWT_SECRET`（≥32 字节随机串）。
 - 头：`Authorization: Bearer <jwt>`；前端收到 401 即清 token 并跳 `/login?next=…`。
 
@@ -329,14 +336,15 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 | GET /c/:token | `ops/scripts/dev/hit-click.mjs`（已有） | 302 + `Location` + `Set-Cookie` + 错误率 0 |
 | POST /api/postback | `ops/scripts/dev/postback-twice.mjs`（已有） | 好 key→200；坏 key→401；坏 conversionId→400/422；M4 幂等（第 2 次 changes=0）在 vitest mock 层 |
 | GET /api/health | `curl /api/health` | 200 + degraded 兜底 |
-| GET /api/report | `ops/scripts/dev/ae-report.mjs`（已有） | 200 + rows>0 + 加权口径 SQL（`COUNT()`/`SUM(double1)`） |
-| GET /api/report/over | `ops/scripts/dev/ae-dim-report.mjs`（已有） | 5 维全 200 + rows>0；缓存命中/miss 断言见 report.test.ts |
-| GET /api/report/over?bucket= | `ops/scripts/dev/ae-timeseries.mjs`（G7b） | hour/day 各 200 + rows>0 + 行含 bucket |
-| GET /api/stats/summary | `ops/scripts/dev/stats-summary.mjs`（G7） | 200 + 7 个数值字段齐全 |
+| GET /api/report | `ops/scripts/dev/ae-report.mjs`（已有） | 真登录/显式 Bearer → 200 + rows>0 + 加权口径 SQL；HTTP `no-store`，不打印业务行 |
+| GET /api/report/over | `ops/scripts/dev/ae-dim-report.mjs`（已有） | Bearer → 5 维全 200 + rows>0；HTTP `no-store`；内部缓存命中/miss 断言见 report.test.ts |
+| GET /api/report/over?bucket= | `ops/scripts/dev/ae-timeseries.mjs`（G7b） | Bearer → hour/day 各 200 + rows>0 + 行含 bucket；HTTP `no-store` |
+| GET /api/stats/summary | `ops/scripts/dev/stats-summary.mjs`（G7） | Bearer → 200 + 7 个有限数值字段齐全；HTTP `no-store`，不打印财务值 |
 | GET /api/admin/clicks | `ops/scripts/dev/click-detail.mjs`（G6） | 200 + 白名单字段齐全；次页游标 clickId 不重叠；limit 越界 → 400 |
 | GET /api/admin/conversions | `src/routes/conversions.test.ts`（✅ M4.1，真实 SQLite） | 复合游标同毫秒不重不漏；筛选透传；limit 越界/坏 ISO/坏 status → 400；无 token → 401；D1 失败 → 502；`no-store` |
 | GET /api/admin/auth/me | `src/routes/auth.test.ts`（✅ M4.1） | 有效 token → 200 + `sub/iat/exp`；缺失/坏 token → 401；`no-store` |
-| GET /api/attribution | `ops/scripts/dev/ae-match-click.mjs`（已有） | 200 + matched + conversion null/映射 |
+| GET /api/attribution | `ops/scripts/dev/ae-match-click.mjs`（已有） | Bearer → 200 + matched + conversion null/映射；HTTP `no-store`，不打印 clickId/归因行 |
+| 运维脚本鉴权与脱敏 | `node --test ops/scripts/dev/admin-session.test.mjs` | 本地 HTTP fixture 实际执行六脚本：真登录、显式 token、缺凭据/坏登录前置失败、拒绝重定向、`no-store` 与输出脱敏；不访问生产 |
 | /api/admin/* CRUD | `ops/scripts/dev/admin-crud.mjs`（✅ FE4 已交付） | 7 资源各自 create→read→list→update→delete→再查 404；失败清理已建行 |
 | /api/admin/auth | `ops/scripts/dev/admin-auth.mjs`（✅ FE4 已交付） | login→Bearer→受保护 GET 200；坏口令/无 token/伪造 token→401 |
 | rate-limit | `src/routes/auth.test.ts`（✅ mock binding）：`limit()` success=false→429 | 429 + `Retry-After`；本地不连远端限流（mock 层测） |
@@ -364,7 +372,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
   - §7 admin 验收加具体断言：「create 返回 201 + Location；重复 POST 同 id 不创建重复（幂等断言）；delete 幂等 204」。
   - §5.3 补「兼容适配层复测」备注，把 [未验证] 从"静态标注"升级为"动态待办"。
 - 扣分点：
-  - ③ 一致性：report/over 的缓存红线表述需与 90-PLAN §4.1 完全对齐（已对齐：「不缓存点击 302/postback/鉴权」，聚合不在其列）——确认。
+  - ③ 一致性（历史规划）：当时仅限制点击 302/postback/鉴权响应；#230 已将 report/stats 的 HTTP 策略收紧为 `no-store`，只保留鉴权后的内部 KV 聚合缓存，现行契约以 §1 为准。
   - ④ 可执行性：rate-limit 数值仍未定（$6 待决 #6），但**不硬阻断**原则已写明（先测基线）——接受。
 - **轮 2 评分：27/30**（①5 ②4.5 ③5 ④4 ⑤5 ⑥4）
 

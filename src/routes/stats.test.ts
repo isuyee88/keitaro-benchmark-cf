@@ -1,7 +1,7 @@
 // stats.test.ts —— G7 汇总读端点：AE 点击 + D1 转化/收入合并口径。
 import { describe, it, expect, vi } from "vitest";
 
-import { app } from "../app";
+import { adminRequest } from "../lib/testing/admin-request";
 
 function mockDb(row: unknown) {
   const first = vi.fn().mockResolvedValue(row);
@@ -16,10 +16,10 @@ describe("GET /api/stats/summary", () => {
     const query = vi.fn().mockResolvedValue({ data: [{ clicks: "100", uniques: "50", cost: "5" }] });
     const env = { ANALYTICS_SQL: { query }, DB: db };
 
-    const r = await app.request("/api/stats/summary?since_iso=2026-11-01T00:00:00Z", {}, env);
+    const r = await adminRequest("/api/stats/summary?since_iso=2026-11-01T00:00:00Z", {}, env);
     expect(r.status).toBe(200);
-    // PERF1：汇总卡浏览器 15s / 边缘 30s（比报表更短）
-    expect(r.headers.get("cache-control")).toBe("public, max-age=15, s-maxage=30, stale-while-revalidate=15");
+    // #230：财务汇总 HTTP 不缓存，内部 KV TTL 保留。
+    expect(r.headers.get("cache-control")).toBe("no-store");
     const body = await r.json();
     expect(body).toMatchObject({
       ok: true,
@@ -45,7 +45,7 @@ describe("GET /api/stats/summary", () => {
     const db = mockDb({ conversions: 0, rejected: 0, revenue: 0, payout: 0 });
     const query = vi.fn().mockResolvedValue({ data: [] });
     const env = { ANALYTICS_SQL: { query }, DB: db };
-    const r = await app.request("/api/stats/summary", {}, env);
+    const r = await adminRequest("/api/stats/summary", {}, env);
     expect(r.status).toBe(200);
     const body = (await r.json()) as {
       clicks: number;
@@ -63,7 +63,7 @@ describe("GET /api/stats/summary", () => {
   });
 
   it("since_iso 非法 → 400", async () => {
-    const r = await app.request("/api/stats/summary?since_iso=not-a-date", {}, {});
+    const r = await adminRequest("/api/stats/summary?since_iso=not-a-date", {}, {});
     expect(r.status).toBe(400);
     expect(r.headers.get("cache-control")).toBe("no-store");
   });
@@ -72,14 +72,14 @@ describe("GET /api/stats/summary", () => {
     const first = vi.fn().mockRejectedValue(new Error("d1 down"));
     const db = { prepare: vi.fn().mockReturnValue({ bind: vi.fn().mockReturnValue({ first }) }) };
     const query = vi.fn().mockResolvedValue({ data: [] });
-    const r = await app.request("/api/stats/summary", {}, { ANALYTICS_SQL: { query }, DB: db });
+    const r = await adminRequest("/api/stats/summary", {}, { ANALYTICS_SQL: { query }, DB: db });
     expect(r.status).toBe(502);
   });
 
   it("AE 查询失败 → 502", async () => {
     const db = mockDb({});
     const query = vi.fn().mockRejectedValue(new Error("ae down"));
-    const r = await app.request("/api/stats/summary", {}, { ANALYTICS_SQL: { query }, DB: db });
+    const r = await adminRequest("/api/stats/summary", {}, { ANALYTICS_SQL: { query }, DB: db });
     expect(r.status).toBe(502);
   });
 
@@ -88,7 +88,7 @@ describe("GET /api/stats/summary", () => {
     const until = "2026-11-09T04:45:00.000Z";
     const db = mockDb({ conversions: 1, rejected: 0, revenue: 2, payout: 0 });
     const query = vi.fn().mockResolvedValue({ data: [{ clicks: "10", uniques: "4", cost: "1" }] });
-    const r = await app.request(
+    const r = await adminRequest(
       `/api/stats/summary?since_iso=${encodeURIComponent(since)}&until_iso=${encodeURIComponent(until)}`,
       {},
       { ANALYTICS_SQL: { query }, DB: db },
@@ -100,7 +100,7 @@ describe("GET /api/stats/summary", () => {
   });
 
   it("rejects an end time that is not after the start", async () => {
-    const r = await app.request(
+    const r = await adminRequest(
       "/api/stats/summary?since_iso=2026-11-09T04%3A45%3A00.000Z&until_iso=2026-11-09T01%3A30%3A00.000Z",
       {},
       {},
@@ -112,7 +112,7 @@ describe("GET /api/stats/summary", () => {
     const cached = { ok: true, since: "2026-11-01T00:00:00Z", clicks: 9, conversionRate: 0.1 };
     const kv = { get: vi.fn().mockResolvedValue(cached), put: vi.fn() };
     const query = vi.fn();
-    const r = await app.request(
+    const r = await adminRequest(
       "/api/stats/summary?since_iso=2026-11-01T00:00:00Z",
       {},
       { ANALYTICS_SQL: { query }, DB: mockDb({}), AE_STATS_CACHE: kv },
@@ -127,7 +127,7 @@ describe("GET /api/stats/summary", () => {
     const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
     const db = mockDb({ conversions: 1, rejected: 0, revenue: 2, payout: 0 });
     const query = vi.fn().mockResolvedValue({ data: [{ clicks: "10", uniques: "4" }] });
-    const r = await app.request(
+    const r = await adminRequest(
       "/api/stats/summary?since_iso=2026-11-01T00:00:00Z",
       {},
       { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv },

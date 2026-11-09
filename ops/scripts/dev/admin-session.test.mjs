@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { adminErrorMessage, createAdminSession } from "./admin-session.mjs";
 
 const SCRIPTS = [
   "ae-report.mjs",
@@ -215,6 +216,140 @@ function assertRedacted(output) {
   for (const value of FORBIDDEN_OUTPUT)
     assert.equal(output.includes(value), false, "diagnostics must omit credentials, tokens and business values");
 }
+
+const jsonResponse = (body, status = 200, cache = "no-store") =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "cache-control": cache, "content-type": "application/json" },
+  });
+
+test("admin session confines Bearer requests to normalized API paths on the configured origin", async () => {
+  const requests = [];
+  const session = await createAdminSession({
+    base: "https://fixture.invalid",
+    env: { ADMIN_TOKEN: TOKEN },
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      return jsonResponse({ ok: true });
+    },
+  });
+  for (const path of [
+    "https://example.invalid/api/report",
+    "//example.invalid/api/report",
+    "/outside",
+    "/api/../../outside",
+    "/api/%2e%2e/../outside",
+    "/api/report#fragment",
+    "/api/..\\..\\outside",
+    "/api/\n/report",
+    null,
+  ]) {
+    await assert.rejects(() => session.fetch(path), /API path/);
+  }
+  assert.equal(requests.length, 0, "invalid paths must never send the token");
+  await session.fetch("/api/./report?next=https://example.invalid");
+  assert.equal(requests[0].url, "https://fixture.invalid/api/report?next=https://example.invalid");
+  assert.equal(requests[0].init.headers.authorization, `Bearer ${TOKEN}`);
+  assert.equal(requests[0].init.redirect, "error");
+  assert.equal(requests[0].init.cache, "no-store");
+});
+
+test("admin session rejects unsafe base URLs and invalid tokens before login or reads", async () => {
+  const fetchImpl = () => {
+    throw new Error("unexpected request");
+  };
+  for (const base of [
+    "invalid",
+    "ftp://fixture.invalid",
+    "http://fixture.invalid",
+    "https://user:password@fixture.invalid",
+    "https://fixture.invalid/api/",
+    "https://fixture.invalid?token=secret",
+    "https://fixture.invalid#fragment",
+  ]) {
+    await assert.rejects(() => createAdminSession({ base, env: { ADMIN_TOKEN: TOKEN }, fetchImpl }), /HTTPS origin/);
+  }
+  for (const token of ["Bearer token", "bad\r\ntoken", " ", 123]) {
+    await assert.rejects(
+      () => createAdminSession({ base: "https://fixture.invalid", env: { ADMIN_TOKEN: token }, fetchImpl }),
+      /token is missing or invalid/,
+    );
+  }
+  await assert.rejects(
+    () => createAdminSession({ base: "https://fixture.invalid", env: {}, fetchImpl }),
+    /provide ADMIN_TOKEN/,
+  );
+});
+
+test("admin session uses the login contract and rejects unsuccessful or malformed sessions safely", async () => {
+  const env = { ADMIN_USERNAME: USER, ADMIN_PASSWORD: PASSWORD };
+  const requests = [];
+  const session = await createAdminSession({
+    base: "https://fixture.invalid",
+    env,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      return url.endsWith("/login") ? jsonResponse({ ok: true, token: TOKEN }) : jsonResponse({ ok: true });
+    },
+  });
+  await session.fetch("/api/report");
+  assert.equal(requests[0].url, "https://fixture.invalid/api/admin/auth/login");
+  assert.equal(requests[0].init.method, "POST");
+  assert.equal(requests[0].init.body, JSON.stringify({ username: USER, password: PASSWORD }));
+  assert.equal(requests[0].init.redirect, "error");
+  assert.equal(requests[0].init.cache, "no-store");
+  assert.equal(requests[1].init.headers.authorization, `Bearer ${TOKEN}`);
+  for (const response of [
+    jsonResponse({ token: TOKEN }, 401),
+    jsonResponse({ ok: false, token: TOKEN }),
+    jsonResponse({ ok: true }),
+    new Response(PRIVATE_ID),
+  ]) {
+    await assert.rejects(
+      () => createAdminSession({ base: "https://fixture.invalid", env, fetchImpl: async () => response }),
+      (error) => !adminErrorMessage(error).includes(PRIVATE_ID),
+    );
+  }
+});
+
+test("admin session sanitizes network failures and unsafe protected responses", async () => {
+  const failingFetch = async () => {
+    throw new Error(PRIVATE_ID);
+  };
+  await assert.rejects(
+    () =>
+      createAdminSession({
+        base: "https://fixture.invalid",
+        env: { ADMIN_USERNAME: USER, ADMIN_PASSWORD: PASSWORD },
+        fetchImpl: failingFetch,
+      }),
+    /network, redirect or timeout/,
+  );
+  const session = await createAdminSession({
+    base: "https://fixture.invalid",
+    env: { ADMIN_TOKEN: TOKEN },
+    fetchImpl: failingFetch,
+  });
+  await assert.rejects(
+    () => session.fetch("/api/report"),
+    (error) => adminErrorMessage(error).includes("network") && !adminErrorMessage(error).includes(PRIVATE_ID),
+  );
+  assert.equal(adminErrorMessage(new Error(PRIVATE_ID)), "request or response validation failed");
+  for (const response of [
+    jsonResponse({ error: PRIVATE_ID }, 401),
+    jsonResponse({ ok: true }, 200, "public, max-age=30"),
+  ]) {
+    const rejected = await createAdminSession({
+      base: "http://127.0.0.1",
+      env: { ADMIN_TOKEN: TOKEN },
+      fetchImpl: async () => response,
+    });
+    await assert.rejects(
+      () => rejected.fetch("/api/report"),
+      (error) => !adminErrorMessage(error).includes(PRIVATE_ID),
+    );
+  }
+});
 
 for (const script of SCRIPTS) {
   test(`reports use login Bearer: ${script}`, async () => {
