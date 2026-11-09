@@ -26,6 +26,7 @@ import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
 import { requestLogger } from "./lib/request-log";
 import { analyticsProgression } from "./routes/analytics-progression";
+import { reportProgression, reportProgressionDiagnostic } from "./routes/report-progression";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
 // M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
@@ -50,6 +51,7 @@ app.route("/api/health", health);
 app.route("/c", click);
 app.route("/api/postback", postback);
 app.route("/api/report", report);
+app.route("/api/report/progression", reportProgression);
 app.route("/api/attribution", attribution);
 app.route("/api/stats", stats);
 app.route("/api/branding", branding);
@@ -59,6 +61,7 @@ app.route("/api/runtime", runtime);
 app.use("/api/admin/*", requireAdmin);
 app.route("/api/admin/auth", auth);
 app.route("/api/admin/analytics/progression", analyticsProgression);
+app.route("/api/admin/analytics/progression/read-diagnostic", reportProgressionDiagnostic);
 app.route("/api/admin/clicks", clicks);
 app.route("/api/admin/conversions", conversions);
 app.route("/api/admin/rollup", adminRollup);
