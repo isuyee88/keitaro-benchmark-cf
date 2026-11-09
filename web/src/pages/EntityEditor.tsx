@@ -1114,6 +1114,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       return isNew ? createEntity(name, body()) : updateEntity(name, id!, body());
     },
     onSuccess: () => {
+      // Mutation rows may omit Flow schema children; the next editor must fetch a complete detail.
+      if (!isNew) qc.removeQueries({ queryKey: ["entity", name, id], exact: true });
       qc.invalidateQueries({ queryKey: ["entities", name] });
       if (isNew || ui.editor === "modal") navigate(config.path);
     },
