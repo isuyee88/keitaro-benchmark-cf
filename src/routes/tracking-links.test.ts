@@ -74,10 +74,11 @@ async function seedFlow(
     archivedAt?: string | null;
     directUrl?: string | null;
     actionType?: string | null;
+    flowType?: 0 | 1 | 2;
   } = {},
 ) {
   await DB.prepare(
-    "INSERT INTO flows (id, campaign_id, name, state, archived_at, direct_url, action_type, action_payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO flows (id, campaign_id, name, state, archived_at, direct_url, action_type, action_payload, is_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   )
     .bind(
       1,
@@ -88,6 +89,7 @@ async function seedFlow(
       opts.directUrl ?? null,
       opts.actionType ?? null,
       "Campaign action",
+      opts.flowType ?? 0,
     )
     .run();
 }
@@ -179,6 +181,36 @@ describe("POST /api/admin/tracking-links", () => {
     expect(click.status).toBe(200);
     expect(await click.text()).toBe("Campaign action");
   });
+
+  it.each([{ directUrl: "https://direct.example/default" }, { actionType: "show_text" }])(
+    "显式 Default Flow 链接不被竞争 Regular Flow 改写：%j",
+    async (target) => {
+      await seedCampaignAndOffer({ defaultOffer: false });
+      await seedFlow({ ...target, flowType: 1 });
+      await DB.prepare("INSERT INTO flows (id, campaign_id, name, direct_url) VALUES (2, '1', 'Regular', ?)")
+        .bind("https://regular.example/entry")
+        .run();
+      await publishCampaign();
+
+      const issued = await call("/api/admin/tracking-links", { campaignId: "1", flowId: "1" });
+      expect(issued.status).toBe(200);
+      const body = (await issued.json()) as any;
+      const click = await app.request(body.url, { headers: { "user-agent": "Mozilla/5.0" } }, env());
+      if (target.directUrl) {
+        expect(click.status).toBe(302);
+        const destination = new URL(click.headers.get("location")!);
+        expect(`${destination.origin}${destination.pathname}`).toBe(target.directUrl);
+      } else {
+        expect(click.status).toBe(200);
+        expect(await click.text()).toBe("Campaign action");
+      }
+
+      const campaignLink = await call("/api/admin/tracking-links", { campaignId: "1" });
+      const campaignClick = await app.request(((await campaignLink.json()) as any).url, {}, env());
+      expect(campaignClick.status).toBe(302);
+      expect(new URL(campaignClick.headers.get("location")!).host).toBe("regular.example");
+    },
+  );
 
   it.each([{ campaignId: "2" }, { state: "inactive" }, { archivedAt: "2026-11-09T00:00:00Z" }])(
     "显式 Flow 不属于当前 Campaign 或不可用时拒绝签发：%j",
