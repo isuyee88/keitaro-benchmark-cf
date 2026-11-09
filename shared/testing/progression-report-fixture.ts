@@ -1,4 +1,9 @@
-import type { ProgressionReportRequest, ProgressionState, ProgressionSummary } from "../progression-report-contract";
+import type {
+  ProgressionReportRequest,
+  ProgressionState,
+  ProgressionSummary,
+  ProgressionReason,
+} from "../progression-report-contract";
 
 /** UI/decoder fixture only: this is never evidence of business capture availability. */
 export function progressionReportFixture(
@@ -8,7 +13,7 @@ export function progressionReportFixture(
 ): { ok: true; summary: ProgressionSummary } {
   const range = { since: request.since, until: request.until };
   const midpoint = new Date((Date.parse(range.since) + Date.parse(range.until)) / 2).toISOString();
-  const reason =
+  const reason: ProgressionReason | null =
     state === "not_enabled"
       ? "capture_not_enabled"
       : state === "pending"
@@ -18,7 +23,7 @@ export function progressionReportFixture(
           : state === "unavailable"
             ? "query_failed"
             : null;
-  const metric = (value: number | null, ctr = false) => ({
+  const metric = (value: number | null, ctr = false): ProgressionSummary["metrics"]["lpViews"] => ({
     value: state === "available" ? value : null,
     state,
     reason: state === "available" ? (ctr && value === null ? ("zero_denominator" as const) : null) : reason,

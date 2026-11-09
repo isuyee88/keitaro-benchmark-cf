@@ -1,8 +1,18 @@
 import { z } from "zod";
 import { PROGRESSION_SCHEMA } from "./progression-contract";
+import {
+  PROGRESSION_REPORT_VERSION,
+  PROGRESSION_MAX_RANGE_MS,
+  PROGRESSION_SAMPLING,
+  PROGRESSION_REASONS,
+  PROGRESSION_STATES,
+} from "./progression-report-metadata";
+export {
+  PROGRESSION_REPORT_VERSION,
+  PROGRESSION_MAX_RANGE_MS,
+  PROGRESSION_SAMPLING,
+} from "./progression-report-metadata";
 
-export const PROGRESSION_REPORT_VERSION = "progression-report.v1";
-export const PROGRESSION_MAX_RANGE_MS = 31 * 86_400_000;
 export const progressionReportId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 export const progressionReportTime = z.string().refine((value) => {
   const ms = Date.parse(value);
@@ -35,23 +45,9 @@ export type ProgressionScope = z.infer<typeof progressionScopeSchema>;
 export type ProgressionRange = z.infer<typeof progressionRangeSchema>;
 export type ProgressionReportRequest = z.infer<typeof progressionReportRequestSchema>;
 
-export const progressionReasonSchema = z.enum([
-  "capture_not_enabled",
-  "awaiting_data",
-  "coverage_incomplete",
-  "coverage_unknown",
-  "environment_unknown",
-  "binding_missing",
-  "scope_unavailable",
-  "limiter_unavailable",
-  "rate_limited",
-  "query_failed",
-  "invalid_response",
-  "timeout",
-  "zero_denominator",
-]);
+export const progressionReasonSchema = z.enum(PROGRESSION_REASONS);
 export type ProgressionReason = z.infer<typeof progressionReasonSchema>;
-export const progressionStateSchema = z.enum(["not_enabled", "pending", "available", "partial", "unavailable"]);
+export const progressionStateSchema = z.enum(PROGRESSION_STATES);
 export type ProgressionState = z.infer<typeof progressionStateSchema>;
 const metricSchema = z
   .object({
@@ -60,6 +56,9 @@ const metricSchema = z
     reason: progressionReasonSchema.nullable(),
   })
   .strict();
+const countMetricSchema = metricSchema.refine(
+  (metric) => metric.value === null || metric.value <= Number.MAX_SAFE_INTEGER,
+);
 const missingIntervalSchema = z
   .object({ since: progressionReportTime, until: progressionReportTime, reason: progressionReasonSchema })
   .strict();
@@ -69,7 +68,6 @@ const generationSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9:_-]+$/)
   .refine((value) => !value.startsWith("probe:"));
-export const PROGRESSION_SAMPLING = { mode: "adaptive", weighting: "automatic", exact: false } as const;
 
 /** Business report contract. Synthetic diagnostics never satisfy capture authority. */
 export const progressionSummarySchema = z
@@ -82,7 +80,12 @@ export const progressionSummarySchema = z
     requestedRange: progressionRangeSchema,
     timeAxis: z.literal("analytics-engine-timestamp"),
     metrics: z
-      .object({ lpViews: metricSchema, lpClicks: metricSchema, lpCtr: metricSchema, offerVisits: metricSchema })
+      .object({
+        lpViews: countMetricSchema,
+        lpClicks: countMetricSchema,
+        lpCtr: metricSchema,
+        offerVisits: countMetricSchema,
+      })
       .strict(),
     capture: z
       .object({
