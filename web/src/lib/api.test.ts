@@ -5,6 +5,23 @@ import { apiFetch } from "./api";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("API validation errors", () => {
+  it("forwards caller cancellation so a replaced Flow query stops without a timeout error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        (_path: string, options: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            options.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+              once: true,
+            });
+          }),
+      ),
+    );
+    const controller = new AbortController();
+    const pending = apiFetch("/api/report/progression", { signal: controller.signal, timeoutMs: 25 });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
   it("includes field paths and messages from the server validation envelope", async () => {
     vi.stubGlobal(
       "fetch",
