@@ -29,7 +29,7 @@ export interface CompiledMetric extends RuntimeMetric {
 
 export async function fetchCustomMetrics(signal?: AbortSignal): Promise<RuntimeMetric[]> {
   try {
-    const res = await fetch("/api/runtime/custom-metrics", { signal });
+    const res = await fetch("/api/runtime/custom-metrics", { signal, cache: "no-store" });
     if (!res.ok) return [];
     const data = (await res.json()) as { ok?: boolean; items?: RuntimeMetric[] };
     return Array.isArray(data?.items) ? data.items : [];

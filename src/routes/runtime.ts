@@ -9,13 +9,13 @@ export const runtime = new Hono<{ Bindings: Env }>();
 
 runtime.get("/currency", async (c) => {
   const settings = await loadRuntimeSettings(c.env);
-  c.header("Cache-Control", "public, max-age=60");
+  c.header("Cache-Control", "no-store");
   return c.json({ ok: true, currency: settings.main.currency });
 });
 
 // #14：自定义指标公式的只读投影（名称/公式/格式/小数位，无其他设置内容）。
 runtime.get("/custom-metrics", async (c) => {
   const settings = await loadRuntimeSettings(c.env);
-  c.header("Cache-Control", "public, max-age=60");
+  c.header("Cache-Control", "no-store");
   return c.json({ ok: true, items: settings.customMetrics });
 });
