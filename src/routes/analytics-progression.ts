@@ -77,7 +77,7 @@ analyticsProgression.post("/probe", async (c) => {
     landingId: "24600000000000000003",
     sourceId: "",
     occurredAt: new Date().toISOString(),
-    flowSchemaRevision: "1",
+    flowSchemaRevision: crypto.randomUUID(),
     selectionStage: "before",
     captureGeneration: `${PROGRESSION_PROBE_PREFIX}${probeId}`,
     country: "",

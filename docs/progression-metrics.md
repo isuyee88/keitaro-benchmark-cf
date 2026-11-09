@@ -45,7 +45,8 @@ Unknown properties reject the whole event with the generic message
 | `kind` | `landing_view` or `offer_visit` |
 | `eventId` | UUID identifying an observation; not an Analytics Engine deduplication key |
 | `clickId` | Internal entry UUID; never the signed Ct3 token |
-| `campaignId`, `flowId`, `flowSchemaRevision` | Positive decimal string, at most 20 digits, no leading zero |
+| `campaignId`, `flowId` | Positive decimal string, at most 20 digits, no leading zero |
+| `flowSchemaRevision` | Published Flow schema UUID, or the exact historical sentinel `legacy`; never a Flow ID or numeric revision |
 | `landingId`, `actualOfferId`, `sourceId` | Same bounded internal ID or empty string where allowed |
 | `occurredAt` | Canonical UTC `Date.toISOString()` string; server response preparation time |
 | `selectionStage` | `before` or `after`, from the decision snapshot |
@@ -55,6 +56,17 @@ Unknown properties reject the whole event with the generic message
 | `device` | Empty, `unknown`, `desktop`, `mobile`, `tablet` or `bot` |
 | `os`, `browser` | At most 64 ASCII characters, matching `[A-Za-z0-9 ._-]`; normalized machine labels |
 | `fromLanding` | Boolean indicating whether an actual outbound was reached through a Landing |
+
+Flow schema writes in `src/lib/flow-drafts.ts` generate `crypto.randomUUID()` when
+the schema changes. `src/lib/flow-config.ts` publishes that revision unchanged.
+Migration `0033_flow_independent_drafts.sql` and historical snapshot mapping use
+the exact sentinel `legacy` for flows without a versioned schema. Preserve this
+sentinel as an explicitly unknown historical revision: it cannot identify a
+particular immutable schema or distinguish successive historical configurations.
+Do not replace it with a Flow ID, a counter or a newly invented UUID. The encoder
+requires an explicit UUID or `legacy`; missing, numeric and arbitrary values fail
+before a write. A future producer must use the revision from its decision
+snapshot, with separate acceptance for stale or missing snapshot handling.
 
 A `landing_view` requires a Landing ID, empty actual Offer ID, `html`, and
 `fromLanding: false`. An `offer_visit` requires an actual Offer ID and an outbound
@@ -172,9 +184,10 @@ the scan period; neither promises a fixed scan cost.
 `POST /api/admin/analytics/progression/probe`
 
 The authenticated Preview endpoint accepts no query string and no body, even an
-empty JSON object. It generates one probe UUID and shared synthetic click UUID,
-then submits one `landing_view` and one `offer_visit` with different event UUIDs.
-All other fields are fixed reserved synthetic values:
+empty JSON object. It generates separate probe, shared synthetic click and shared
+synthetic Flow schema revision UUIDs, then submits one `landing_view` and one
+`offer_visit` with different event UUIDs. Both points preserve that same revision;
+it is independent of their Flow ID and capture generation. Reserved references:
 
 | Reference | Reserved value |
 | --- | --- |
@@ -182,6 +195,7 @@ All other fields are fixed reserved synthetic values:
 | Flow | `24600000000000000002` |
 | Landing | `24600000000000000003` |
 | Offer | `24600000000000000004` |
+| Flow schema revision | Generated UUID shared by the two synthetic events |
 | Capture generation | `probe:<generated UUID>` |
 
 These are not real Campaign/Flow decisions. The probe never writes `CLICK_AE`, D1

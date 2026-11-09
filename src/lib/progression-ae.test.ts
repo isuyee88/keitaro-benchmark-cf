@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { encodeProgressionEvent, writeProgressionEvent } from "./progression-ae";
 import { PROGRESSION_SCHEMA } from "../../shared/progression-contract";
+import { toFlowConfig } from "./flow-config";
 
 export const landingEvent = {
   schema: "progression.v1",
@@ -13,7 +14,7 @@ export const landingEvent = {
   actualOfferId: "",
   sourceId: "",
   occurredAt: "2026-11-10T00:00:00.000Z",
-  flowSchemaRevision: "1",
+  flowSchemaRevision: "e7de8692-1367-4eeb-b6e8-0b718aefc5bf",
   selectionStage: "before",
   captureGeneration: "probe:63bbce50-868b-4a2b-b02f-a44b9ddedbd0",
   responseKind: "html",
@@ -25,6 +26,16 @@ export const landingEvent = {
 } as const;
 
 describe("progression.v1 isolated event encoding", () => {
+  it.each(["e7de8692-1367-4eeb-b6e8-0b718aefc5bf", "legacy", undefined, null])(
+    "preserves the published Flow snapshot revision %s without substituting the Flow ID",
+    (schema_revision) => {
+      const flow = toFlowConfig({ id: "2", schema_revision });
+      const point = encodeProgressionEvent({ ...landingEvent, flowSchemaRevision: flow.schemaRevision });
+      expect(point.blobs?.[9]).toBe(schema_revision ?? "legacy");
+      expect(point.blobs?.[9]).not.toBe(flow.flowId);
+    },
+  );
+
   it("freezes the independent slots and never stores entry money or unique", () => {
     const event = Object.freeze({ ...landingEvent });
     const point = encodeProgressionEvent(event);
@@ -41,7 +52,7 @@ describe("progression.v1 isolated event encoding", () => {
         "",
         "",
         event.occurredAt,
-        "1",
+        event.flowSchemaRevision,
         "before",
         event.captureGeneration,
         "html",
@@ -109,6 +120,15 @@ describe("progression.v1 isolated event encoding", () => {
     { flowId: "01" },
     { sourceId: "https://secret.invalid" },
     { flowSchemaRevision: "" },
+    { flowSchemaRevision: undefined },
+    { flowSchemaRevision: null },
+    { flowSchemaRevision: 1 },
+    { flowSchemaRevision: "1" },
+    { flowSchemaRevision: "24600000000000000002" },
+    { flowSchemaRevision: "Legacy" },
+    { flowSchemaRevision: "legacy:2" },
+    { flowSchemaRevision: "e7de8692-1367-4eeb-b6e8-0b718aefc5bg" },
+    { flowSchemaRevision: "https://secret.invalid" },
     { captureGeneration: "g".repeat(129) },
     { captureGeneration: "person@example.com" },
     { occurredAt: "2026-11-10T00:00:00Z" },

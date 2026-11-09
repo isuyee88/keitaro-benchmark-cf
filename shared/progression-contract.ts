@@ -33,7 +33,8 @@ export const progressionEventSchema = z
     actualOfferId: optionalId,
     sourceId: optionalId,
     occurredAt: isoUtc,
-    flowSchemaRevision: id,
+    // Flow writes generate UUIDs; migration 0033 and old snapshots use this sentinel.
+    flowSchemaRevision: z.union([z.uuid(), z.literal("legacy")]),
     selectionStage: z.enum(["before", "after"]),
     captureGeneration: z
       .string()

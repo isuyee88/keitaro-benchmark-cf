@@ -89,6 +89,9 @@ describe("#246 authenticated progression foundation", () => {
     expect(points.map((point) => point.blobs[11])).toEqual([`probe:${body.probeId}`, `probe:${body.probeId}`]);
     expect(points[0].blobs[2]).not.toBe(points[1].blobs[2]);
     expect(points[0].blobs[3]).toBe(points[1].blobs[3]);
+    expect(points[0].blobs[9]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(points[0].blobs[9]).toBe(points[1].blobs[9]);
+    expect([points[0].blobs[4], points[0].blobs[3], body.probeId]).not.toContain(points[0].blobs[9]);
     expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
     expect(e.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
     const status = await request(`/status?probe_id=${body.probeId}`, e);
