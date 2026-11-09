@@ -4,7 +4,7 @@ import { mergeGroupedMetrics } from "./report-metrics";
 
 describe("#140 complete click group collection", () => {
   it("reads every page with stable group ordering and a half-open campaign window", async () => {
-    const data = Array.from({ length: 2002 }, (_, i) => ({ d0: String(i), clicks: 1, uniques: 1, cost: 0.1 }));
+    const data = Array.from({ length: 2002 }, (_, i) => ({ blob2: String(i), clicks: 1, uniques: 1, cost: 0.1 }));
     const query = vi.fn().mockImplementation(async ({ query: sql }: { query: string }) => ({
       data: data.slice(Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0), Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0) + 2001),
     }));
@@ -17,6 +17,7 @@ describe("#140 complete click group collection", () => {
     );
     expect(rows).toHaveLength(2002);
     expect(new Set(rows.map((r) => r.values[0])).size).toBe(2002);
+    expect(rows[0].values).toEqual(["0"]);
     expect(query).toHaveBeenCalledTimes(2);
     expect(query.mock.calls[0][0].query).toContain("ORDER BY clicks DESC, blob2");
     expect(query.mock.calls[0][0].params).toEqual({ since: "2026-11-01", until: "2026-11-03", f_campaignId: "c1" });

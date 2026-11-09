@@ -98,7 +98,7 @@ describe("#140 object report real SQLite integration", () => {
   });
   it("paginates the union of clicks and conversions without dropping or repeating conversion-only groups", async () => {
     const db = await fixture();
-    const query = vi.fn().mockResolvedValue({ data: [{ d0: "s1", clicks: 10, uniques: 4, cost: 5 }] });
+    const query = vi.fn().mockResolvedValue({ data: [{ blob5: "s1", clicks: 10, uniques: 4, cost: 5 }] });
     const env = { DB: db, ANALYTICS_SQL: { query } };
     const first: any = await (await app.request(url("group?dims=sourceId&metrics=1&limit=1"), {}, env)).json();
     const second: any = await (
@@ -111,7 +111,12 @@ describe("#140 object report real SQLite integration", () => {
   });
   it("networks use current D1 offer membership, all click groups and conversion-only offers", async () => {
     const db = await fixture();
-    const clickRows = Array.from({ length: 202 }, (_, i) => ({ d0: String(i + 1), clicks: 1, uniques: 1, cost: 0.5 }));
+    const clickRows = Array.from({ length: 202 }, (_, i) => ({
+      blob2: String(i + 1),
+      clicks: 1,
+      uniques: 1,
+      cost: 0.5,
+    }));
     for (let i = 3; i <= 202; i++)
       db.exec(
         "INSERT INTO offers(id,name,url,network_id) VALUES (" + i + ",'o" + i + "','https://o" + i + ".test','1')",

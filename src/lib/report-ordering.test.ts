@@ -32,9 +32,6 @@ describe("#216 Analytics SQL grouped ordering compatibility", () => {
   });
 
   it("retains compatibility with older aliased rows and null dimensions", () => {
-    expect(mapGroupRows([{ d0: "legacy", d1: null }], ["offerId", "country"])[0].values).toEqual([
-      "legacy",
-      "",
-    ]);
+    expect(mapGroupRows([{ d0: "legacy", d1: null }], ["offerId", "country"])[0].values).toEqual(["legacy", ""]);
   });
 });

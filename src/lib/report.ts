@@ -247,7 +247,7 @@ export interface GroupQueryOptions {
 }
 
 /**
- * 多维度分组查询（Create report）。列别名 d0..dN 与 dims 顺序一一对应；
+ * 多维度分组查询（Create report）。返回物理列，由 mapGroupRows 按 dims 映射；
  * GROUP BY 使用白名单列名，不接受用户输入拼接。
  */
 export function groupedDimensionQuery(
@@ -263,7 +263,8 @@ export function groupedDimensionQuery(
     where.push("timestamp < $until");
     params.until = untilISO;
   }
-  const select = dims.map((d, i) => `${DIM_COL[d]} AS d${i}`).join(",\n  ");
+  // Analytics SQL rejects ordered dimension aliases; keep physical columns for stable paging.
+  const select = dims.map((d) => DIM_COL[d]).join(",\n  ");
   const groupBy = dims.map((d) => DIM_COL[d]).join(", ");
   const limit = opts?.limit ?? 500;
   const offset = opts?.offset ?? 0;
@@ -319,7 +320,10 @@ export interface GroupedRow {
 
 export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: Dim[]): GroupedRow[] {
   return rows.map((r) => {
-    const values = dims.map((_, i) => (r[`d${i}`] == null ? "" : String(r[`d${i}`])));
+    const values = dims.map((dim, i) => {
+      const value = r[DIM_COL[dim]] ?? r[`d${i}`];
+      return value == null ? "" : String(value);
+    });
     return {
       values,
       clicks: +((r.clicks as number) || 0),
