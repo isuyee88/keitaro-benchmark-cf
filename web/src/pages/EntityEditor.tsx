@@ -8,6 +8,8 @@ import { useNavigate, useParams } from "react-router";
 import CampaignLists from "../components/CampaignLists";
 import TemplateCombobox from "../components/TemplateCombobox";
 import FlowPoolEditor from "../components/FlowPoolEditor";
+import FlowProgressionSummary from "../components/FlowProgressionSummary";
+import { progressionRequestRange } from "../lib/progression";
 import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
 import {
@@ -1299,6 +1301,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [newOfferPool, setNewOfferPool] = useState<FlowPoolEntry[]>([]);
   // #105：Flows 面板运营统计时间范围（AE 按 flowId 聚合）。
   const [statsRange, setStatsRange] = useState<FlowStatsRange>("24h");
+  const [progressionFlowId, setProgressionFlowId] = useState<string | null>(null);
+  const [progressionMoment, setProgressionMoment] = useState(() => Date.now());
   // #105 评审：行级动作（Clone/Archive）失败须有反馈，否则超长名等 400 会静默失败。
   const [flowActionError, setFlowActionError] = useState("");
   // #104-S1：多行 rotation 行编辑态（仅 flows 编辑页使用；保存随 body.rows 提交）。
@@ -1485,6 +1489,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const campaignFlows = useMemo(
     () => (flowsQ.data ?? []).filter((f) => String(f.campaign_id ?? "") === String(id)),
     [flowsQ.data, id],
+  );
+  const progressionFlow = campaignFlows.find((flow) => String(flow.id) === progressionFlowId);
+  const progressionRange = useMemo(
+    () => progressionRequestRange(statsRange, progressionMoment),
+    [statsRange, progressionMoment],
   );
 
   // #105：Flows 面板运营列 Clicks/UC/Bots——AE 按 flowId 聚合本 campaign 的点击（沿用现有范围下拉）。
@@ -2565,7 +2574,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   aria-label="Flows 时间范围"
                   className="tc-select w-[170px]"
                   value={statsRange}
-                  onChange={(e) => setStatsRange(e.target.value as FlowStatsRange)}
+                  onChange={(e) => {
+                    setStatsRange(e.target.value as FlowStatsRange);
+                    setProgressionMoment(Date.now());
+                  }}
                 >
                   <option value="24h">Today</option>
                   <option value="7d">Last 7 days</option>
@@ -2578,6 +2590,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   onClick={() => {
                     flowsQ.refetch();
                     flowStatsQ.refetch();
+                    setProgressionMoment(Date.now());
                   }}
                 >
                   <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
@@ -2646,6 +2659,19 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                             <button
                               type="button"
                               className="tc-link text-xs"
+                              aria-label={`Progression for ${String(f.name ?? f.id)}`}
+                              aria-expanded={progressionFlowId === String(f.id)}
+                              data-testid={`campaign-flow-progression-${f.id}`}
+                              onClick={() => {
+                                setProgressionFlowId((current) => (current === String(f.id) ? null : String(f.id)));
+                                setProgressionMoment(Date.now());
+                              }}
+                            >
+                              LP/Offer
+                            </button>
+                            <button
+                              type="button"
+                              className="tc-link text-xs"
                               data-testid={`campaign-flow-edit-${f.id}`}
                               onClick={() => navigate(`/flows/${f.id}`)}
                             >
@@ -2680,6 +2706,13 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   })}
                 </tbody>
               </table>
+            )}
+            {progressionFlow && (
+              <FlowProgressionSummary
+                request={{ campaignId: String(id), flowId: String(progressionFlow.id), ...progressionRange }}
+                flowName={String(progressionFlow.name ?? progressionFlow.id)}
+                onRefresh={() => setProgressionMoment(Date.now())}
+              />
             )}
           </div>
         </div>

@@ -58,7 +58,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...headers,
       },
-      signal: controller.signal,
+      signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
     });
   } catch (e) {
     if (controller.signal.aborted) throw new ApiError(`请求超时（${timeoutMs}ms）`, 0, "timeout");
