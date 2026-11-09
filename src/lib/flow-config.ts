@@ -33,6 +33,10 @@ export interface FlowConfig {
   offerSelection?: "before_click" | "after_click";
 }
 
+export type FlowActionType = NonNullable<FlowConfig["actionType"]>;
+
+export const FLOW_ACTION_TYPES: readonly FlowActionType[] = ["show_text", "show_html", "show_404", "do_nothing"];
+
 export function campaignFlowsKey(campaignId: string): string {
   return `flows:${campaignId}`;
 }
@@ -55,7 +59,7 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     // #104-S2：D1 列 0026 direct_url；空串/缺失归一 null（点击侧按无 direct 处理）。
     directUrl: (row.direct_url as string | null) || null,
     // #104-S3：D1 列 0027；action_payload 透传，界外 action_type 收敛 null（防御脏数据）。
-    actionType: (["show_text", "show_html", "show_404", "do_nothing"] as const).includes(row.action_type as never)
+    actionType: FLOW_ACTION_TYPES.includes(row.action_type as FlowActionType)
       ? (row.action_type as FlowConfig["actionType"])
       : null,
     actionPayload: (row.action_payload as string | null) ?? null,
