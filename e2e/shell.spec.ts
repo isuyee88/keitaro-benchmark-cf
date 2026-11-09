@@ -50,6 +50,10 @@ async function mockShell(page: import("@playwright/test").Page) {
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
+  // #245: Campaign Flow stats must not send the synthetic session token to the real Worker.
+  await page.route("**/api/report/group**", (r) =>
+    r.fulfill({ json: { ok: true, dims: ["flowId"], rows: [], has_more: false } }),
+  );
   await page.route("**/api/stats/summary**", (r) =>
     r.fulfill({
       status: 200,
@@ -134,6 +138,31 @@ for (const route of ROUTES) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Campaign shell preserves its session after grouped Flow stats finish", async ({ page }) => {
+  let escapedGroupRequests: string[] = [];
+  // Register first: a missing shell fixture must hit a deterministic 401, never the real Worker.
+  await page.route("**/api/report/group**", async (route) => {
+    escapedGroupRequests = [...escapedGroupRequests, route.request().url()];
+    await route.fulfill({ status: 401, json: { ok: false, status: 401, error: "unmocked grouped report" } });
+  });
+  await mockShell(page);
+
+  const groupedStats = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/report/group" && response.request().method() === "GET",
+  );
+  await page.goto("/campaigns/demo");
+  const response = await groupedStats;
+  expect(await response.finished()).toBeNull();
+  expect({ status: response.status(), escapedGroupRequests }).toEqual({ status: 200, escapedGroupRequests: [] });
+  expect(await response.json()).toEqual({ ok: true, dims: ["flowId"], rows: [], has_more: false });
+  const query = new URL(response.url()).searchParams;
+  expect(query.get("dims")).toBe("flowId");
+  expect(query.get("filter_campaignId")).toBe("demo");
+  await expect(page).toHaveURL(/\/campaigns\/demo$/);
+  expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBe("e2e-token");
+  await expect(page.getByTestId("campaign-editor")).toBeVisible();
+});
 
 test("壳层几何与 token 对齐参考基线", async ({ page }) => {
   await mockShell(page);
