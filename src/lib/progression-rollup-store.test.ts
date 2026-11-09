@@ -405,4 +405,43 @@ describe("#255 migrated immutable D1 snapshot store", () => {
     expect(await recordRollupSource(DB, badLease, source())).toMatchObject({ ok: false, code: "lease_lost" });
     expect(await writeRollupGroups(DB, badLease, source().groups)).toMatchObject({ ok: false, code: "lease_lost" });
   });
+
+  it("stops before a chunk after the soft deadline without claiming an in-flight write was canceled", async () => {
+    const l = await lease();
+    await recordRollupSource(DB, l, source());
+    const batch = vi.fn(DB.batch);
+    expect(await writeRollupGroups({ ...DB, batch }, l, source().groups, Date.now() - 1)).toMatchObject({
+      ok: false,
+      code: "deadline_exceeded",
+    });
+    expect(batch).not.toHaveBeenCalled();
+    expect(count("progression_stats_hourly")).toBe(0);
+  });
+
+  it("does not return an unrecognized stored failure string as a public safe code", async () => {
+    const l = await lease();
+    await failRollup(DB, l, "source_query_failed");
+    DB.raw
+      .prepare("UPDATE progression_rollup_snapshots SET failure_code='unsafe-storage-detail' WHERE id=?")
+      .run(l.snapshotId);
+    expect(await readRollup(DB, identity, flowId)).toMatchObject({
+      state: "unavailable",
+      reason: "invalid_snapshot",
+      counts: null,
+      latestAttempt: null,
+    });
+  });
+
+  it("rejects inconsistent published counters even when row count and every scalar remain valid", async () => {
+    const l = await published();
+    DB.raw
+      .prepare("UPDATE progression_stats_hourly SET events=999 WHERE snapshot_id=? AND actual_offer_id='' ")
+      .run(l.snapshotId);
+    expect(await readRollup(DB, identity, flowId)).toMatchObject({
+      state: "unavailable",
+      reason: "invalid_snapshot",
+      counts: null,
+      published: null,
+    });
+  });
 });
