@@ -125,15 +125,21 @@ const BUCKET_EXPR: Record<Bucket, string> = {
 };
 
 // G7 汇总：点击侧走 AE 加权口径（与维度报表一致）；转化侧走 D1 conversions（转化只进 D1）。
-export function summaryClicksQuery(sinceISO: string): ReportQuery {
+export function summaryClicksQuery(sinceISO: string, untilISO?: string): ReportQuery {
+  const where = ["timestamp >= $since"];
+  const params: Record<string, string> = { since: sinceISO };
+  if (untilISO) {
+    where.push("timestamp < $until");
+    params.until = untilISO;
+  }
   const sql = `
 SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
 FROM events.analyticsEngine."keitaro_click_events"
-WHERE timestamp >= $since`;
-  return { sql, params: { since: sinceISO } };
+WHERE ${where.join("\n  AND ")}`;
+  return { sql, params };
 }
 
 // D1 位置参数（?），与 AE 的命名参数分开维护。
@@ -154,6 +160,7 @@ WHERE created_at >= ?`;
 // 覆盖索引（回表读 conversion_type）；汇总查询限定 since 范围，实测走范围扫描可接受。
 export function conversionsSummarySql(
   types: Array<{ id: string; includeInConversions: boolean; includeInRevenue: boolean }>,
+  withUntil = false,
 ): string {
   const countTypes = types.filter((t) => t.includeInConversions).map((t) => `'${t.id.replace(/'/g, "''")}'`);
   const revTypes = types.filter((t) => t.includeInRevenue).map((t) => `'${t.id.replace(/'/g, "''")}'`);
@@ -168,7 +175,7 @@ SELECT
   COALESCE(SUM(CASE WHEN ${revCase} THEN revenue ELSE 0 END), 0)  AS revenue,
   COALESCE(SUM(CASE WHEN ${revCase} THEN payout  ELSE 0 END), 0)  AS payout
 FROM conversions
-WHERE created_at >= ?`;
+WHERE created_at >= ?${withUntil ? "\n  AND created_at < ?" : ""}`;
 }
 
 // G7b 全局时间序列：按时间桶聚合 clicks/uniques/cost（不按维度拆分，避免高基数行被 LIMIT 截断）。

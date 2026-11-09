@@ -248,6 +248,10 @@ test("#47/#53 range 入 URL：预设选择生效、刷新保持、非法值回�
   await page.goto("/");
   // #53：触发按钮 → 弹层预设按钮（DateRange 组件替代裸 select）。
   await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("button", { name: "This week" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("this_week");
+
+  await page.getByRole("button", { name: "时间范围" }).click();
   await page.getByRole("button", { name: "Last 7 days" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
 
@@ -324,6 +328,140 @@ test("#53 DateRange 三路径：选预设 / 手选起止 / 取消", async ({ pag
   await expect(page.getByRole("dialog", { name: "时间范围" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
+});
+
+test("#229 custom date-time range reaches Dashboard KPIs, chart, and recent clicks", async ({ page }) => {
+  await mockReport(page);
+  const requests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/")) requests.push(url);
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "时间范围" }).click();
+  const dialog = page.getByRole("dialog", { name: "时间范围" });
+  await dialog.getByLabel("Custom start time").fill("2026-11-09T09:30");
+  await dialog.getByLabel("Custom end time").fill("2026-11-09T10:30");
+  await dialog.getByRole("button", { name: "Apply custom range" }).click();
+
+  const since = "2026-11-09T01:30:00.000Z";
+  const until = "2026-11-09T02:30:00.000Z";
+  await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe(since);
+  await expect.poll(() => new URL(page.url()).searchParams.get("until")).toBe(until);
+  await expect
+    .poll(() =>
+      requests.some((url) => url.pathname === "/api/stats/summary" && url.searchParams.get("until_iso") === until),
+    )
+    .toBe(true);
+  await expect
+    .poll(() =>
+      requests.some((url) => url.pathname === "/api/report/over" && url.searchParams.get("until_iso") === until),
+    )
+    .toBe(true);
+  await expect
+    .poll(() =>
+      requests.some((url) => url.pathname === "/api/admin/clicks" && url.searchParams.get("until_iso") === until),
+    )
+    .toBe(true);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("→");
+  await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe(since);
+});
+
+test("#229 Trends keeps aggregation granularity separate from its custom time range", async ({ page }) => {
+  await mockReport(page);
+  const requests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/report/over") requests.push(url);
+  });
+  await page.goto("/trends");
+  await page.getByRole("button", { name: "时间范围" }).click();
+  const dialog = page.getByRole("dialog", { name: "时间范围" });
+  await dialog.getByLabel("Custom start time").fill("2026-11-09T09:30");
+  await dialog.getByLabel("Custom end time").fill("2026-11-09T10:30");
+  await dialog.getByRole("button", { name: "Apply custom range" }).click();
+  await page.getByRole("button", { name: "Hours", exact: true }).click();
+
+  await expect
+    .poll(() =>
+      requests.some(
+        (url) =>
+          url.searchParams.get("since_iso") === "2026-11-09T01:30:00.000Z" &&
+          url.searchParams.get("bucket") === "hour" &&
+          url.searchParams.get("until_iso") === "2026-11-09T02:30:00.000Z",
+      ),
+    )
+    .toBe(true);
+  await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe("2026-11-09T01:30:00.000Z");
+});
+
+test("Dashboard refetches comparison series when the selected window changes", async ({ page }) => {
+  await mockReport(page);
+  const requests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/report/over" && url.searchParams.has("bucket")) requests.push(url);
+  });
+  await page.goto("/");
+  await page.getByLabel("对比区间").selectOption("custom");
+
+  const selectRange = async (since: string, until: string) => {
+    await page.getByRole("button", { name: "时间范围" }).click();
+    const dialog = page.getByRole("dialog", { name: "时间范围" });
+    await dialog.getByLabel("Custom start time").fill(since);
+    await dialog.getByLabel("Custom end time").fill(until);
+    await dialog.getByRole("button", { name: "Apply custom range" }).click();
+  };
+
+  await selectRange("2026-11-09T09:30", "2026-11-09T10:30");
+  await expect
+    .poll(() => requests.some((url) => url.searchParams.get("since_iso") === "2026-11-09T00:30:00.000Z"))
+    .toBe(true);
+  const before = requests.length;
+  await selectRange("2026-11-09T09:31", "2026-11-09T10:32");
+  await expect
+    .poll(() =>
+      requests.slice(before).map((url) => ({
+        since: url.searchParams.get("since_iso"),
+        until: url.searchParams.get("until_iso"),
+      })),
+    )
+    .toContainEqual({ since: "2026-11-09T00:30:00.000Z", until: "2026-11-09T01:31:00.000Z" });
+});
+
+test("relative date presets send an exact bounded reporting window", async ({ page }) => {
+  await mockReport(page);
+  const requests: URL[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/report/over" && url.searchParams.get("dim") === "campaignId") requests.push(url);
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "时间范围" }).click();
+  const initialCount = requests.length;
+  await page.getByRole("button", { name: "Last 7 days" }).click();
+  await expect.poll(() => requests.slice(initialCount).some((url) => url.searchParams.has("until_iso"))).toBe(true);
+  const request = requests.slice(initialCount).find((url) => url.searchParams.has("until_iso"))!;
+  expect(Date.parse(request.searchParams.get("until_iso")!) - Date.parse(request.searchParams.get("since_iso")!)).toBe(
+    7 * 24 * 60 * 60_000,
+  );
+});
+
+test("#229 DateRange remains usable on a narrow viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await mockReport(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "时间范围" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "时间范围" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("Custom start time")).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(375);
 });
 
 test("#30 Settings currency drives report money formatting", async ({ page }) => {

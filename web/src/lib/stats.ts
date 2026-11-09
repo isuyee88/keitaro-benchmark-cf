@@ -19,7 +19,8 @@ interface RawSummary extends Summary {
   ok: true;
 }
 
-export async function fetchSummary(sinceIso: string): Promise<Summary> {
+export async function fetchSummary(sinceIso: string, untilIso?: string): Promise<Summary> {
   const qs = new URLSearchParams({ since_iso: sinceIso });
+  if (untilIso) qs.set("until_iso", untilIso);
   return apiFetch<RawSummary>(`/api/stats/summary?${qs.toString()}`);
 }

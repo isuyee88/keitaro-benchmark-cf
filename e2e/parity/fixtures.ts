@@ -258,6 +258,29 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
         : DIM_ROWS;
     return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows }) });
   });
+  await page.route(/\/api\/report\/networks\?/, (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        rows: [
+          {
+            name: "network-demo-1",
+            clicks: 900,
+            uniques: 740,
+            conversions: 18,
+            cost: 90,
+            revenue: 270,
+            profit: 180,
+            cr: 2.43,
+            roi: 200,
+            epc: 0.3,
+          },
+        ],
+      }),
+    }),
+  );
   await page.route(/\/api\/report\/group\?/, (r) =>
     r.fulfill({
       status: 200,

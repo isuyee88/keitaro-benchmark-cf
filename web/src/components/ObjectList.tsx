@@ -37,7 +37,7 @@ import {
   type ReportRow,
 } from "../lib/report";
 // #120：custom 区间 URL 序列化（YYYY-MM-DD，UTC+8 日界）。
-import { customRangeFromDayKeys, customRangeToDayKeys } from "../lib/calendar";
+import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 import { useDisplayCurrency } from "../lib/display-currency";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
@@ -273,7 +273,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // 只在挂载时读 URL：后续输入由本地 state 驱动，避免受控输入被路由回写打断。
   // #84：挂载初值快照不用 useRef 挂载读（refs 规则禁止渲染期访问 ref）——改用
   // 模块级 WeakMap 缓存：key=name，首次渲染解析 URL 存快照，之后只读，行为等价旧 ref。
-  const init = urlStateCache.get(name) ?? parseUrlState(params, sortableKeys, stateOptions, ui.range ? 250 : 25);
+  const defaultPageSize = ui.defaultPageSize ?? 25;
+  const init = urlStateCache.get(name) ?? parseUrlState(params, sortableKeys, stateOptions, defaultPageSize);
   urlStateCache.set(name, init);
 
   const [search, setSearch] = useState(init.q);
@@ -285,7 +286,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
   // #120：custom 区间经 URL since/until 参数还原（读一次挂载初值快照，非法回退 24h）。
   const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
-    const custom = customRangeFromDayKeys(params.get("since"), params.get("until"));
+    const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
     if (custom) return { kind: "custom", range: custom };
     return { kind: "preset", key: presetRange(init.range) ?? "24h" };
   });
@@ -347,12 +348,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
     if (sourceFilter) next.set("source", sourceFilter);
     if (networkFilter) next.set("network", networkFilter);
     if (page > 0) next.set("page", String(page));
-    if (pageSize !== (ui.range ? 250 : 25)) next.set("size", String(pageSize));
+    if (pageSize !== defaultPageSize) next.set("size", String(pageSize));
     if (sort !== "created_at") next.set("sort", sort);
     if (order !== "desc") next.set("order", order);
     // #53/#120：preset 写 range=<key>；custom 写 since/until（YYYY-MM-DD）——互斥不并存。
     if (ui.range && dateValue.kind === "custom") {
-      const k = customRangeToDayKeys(dateValue.range);
+      const k = customRangeToQueryValues(dateValue.range);
       next.set("since", k.since);
       next.set("until", k.until);
     } else if (ui.range && dateValue.kind === "preset" && range !== "24h") next.set("range", range);
@@ -372,6 +373,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     params,
     setParams,
     ui.range,
+    defaultPageSize,
   ]);
 
   const q = useQuery({
@@ -997,7 +999,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
             >
               <span className="truncate">
                 {dateValue.kind === "custom"
-                  ? `${dateValue.range.sinceIso.slice(0, 10)} → ${dateValue.range.untilIso.slice(0, 10)}`
+                  ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
                   : (RANGES.find((r) => r.key === range)?.label ?? "Today")}
               </span>
               <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />

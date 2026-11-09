@@ -198,6 +198,43 @@ const campaign = (i: number): Row => ({
   updated_at: "",
 });
 
+test("#229 Campaign, Source, and Network metrics share precise custom time filters", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockObjects(page, {
+    campaigns: [campaign(1)],
+    sources: [{ id: "s1", name: "Source", status: "active" }],
+    networks: [{ id: "n1", name: "Network", status: "active" }],
+  });
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/")) requests.push(url);
+  });
+
+  for (const [path, endpoint] of [
+    ["/campaigns", "/api/report/over"],
+    ["/sources", "/api/report/over"],
+    ["/networks", "/api/report/networks"],
+  ]) {
+    await page.goto(path);
+    const previousRequests = requests.filter(
+      (url) => url.pathname === endpoint && url.searchParams.get("until_iso") === "2026-11-09T02:30:00.000Z",
+    ).length;
+    await page.getByRole("button", { name: "时间范围" }).click();
+    const dialog = page.getByRole("dialog", { name: "时间范围" });
+    await dialog.getByLabel("Custom start time").fill("2026-11-09T09:30");
+    await dialog.getByLabel("Custom end time").fill("2026-11-09T10:30");
+    await dialog.getByRole("button", { name: "Apply custom range" }).click();
+    await expect
+      .poll(
+        () =>
+          requests.filter(
+            (url) => url.pathname === endpoint && url.searchParams.get("until_iso") === "2026-11-09T02:30:00.000Z",
+          ).length,
+      )
+      .toBeGreaterThan(previousRequests);
+  }
+});
+
 test("#211 global Flow duplication reads complete schema and safe priority from detail", async ({ page }) => {
   const original = { id: "f-clone", name: "Flow", campaign_id: "c1", state: "inactive", is_default: 1 };
   const store = await mockObjects(page, { flows: [original] });

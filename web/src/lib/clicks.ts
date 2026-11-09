@@ -66,8 +66,8 @@ export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
     qs.set("sort", args.sort);
     if (args.order) qs.set("order", args.order);
     if (typeof args.offset === "number") qs.set("offset", String(args.offset)); // 0 也是合法偏移，显式携带
-    if (args.untilIso) qs.set("until_iso", args.untilIso);
   }
+  if (args.untilIso) qs.set("until_iso", args.untilIso);
   if (args.campaignId) qs.set("campaign_id", args.campaignId);
   if (args.offerId) qs.set("offer_id", args.offerId);
   if (args.country) qs.set("country", args.country);

@@ -18,6 +18,33 @@ export function monthAnchorUtc(year: number, month: number): number {
 // #120：custom 区间 URL 序列化。since/until 存 UTC+8 日界日期（YYYY-MM-DD），
 // 与 #47 的 range=<key> 共存（custom 写 since/until、preset 写 range，二者互斥不并存）。
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const LOCAL_DATE_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+
+/** Convert a datetime-local value to an ISO instant using the reporting UTC+8 timezone. */
+export function dateTimeLocalToIso(value: string): string | null {
+  const match = LOCAL_DATE_TIME_RE.exec(value);
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match.map(Number);
+  const ms = Date.UTC(year, month - 1, day, hour, minute) - TZ_OFFSET_MS;
+  const local = new Date(ms + TZ_OFFSET_MS);
+  if (
+    local.getUTCFullYear() !== year ||
+    local.getUTCMonth() !== month - 1 ||
+    local.getUTCDate() !== day ||
+    local.getUTCHours() !== hour ||
+    local.getUTCMinutes() !== minute
+  ) {
+    return null;
+  }
+  return new Date(ms).toISOString();
+}
+
+/** Format an ISO instant for a datetime-local input in the reporting UTC+8 timezone. */
+export function isoToDateTimeLocal(value: string): string {
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 16);
+}
 
 /** URL since/until 参数还原 custom 区间；格式非法或 until < since 返回 null（回退默认，对齐 #47 语义）。 */
 export function customRangeFromDayKeys(
@@ -32,6 +59,37 @@ export function customRangeFromDayKeys(
     sinceIso: new Date(sinceMs).toISOString(),
     untilIso: new Date(untilMs + 86400_000).toISOString(), // 左闭右开：until = end+1 天 00:00
   };
+}
+
+/** Restore either the legacy day keys or exact ISO timestamps from URL parameters. */
+export function customRangeFromQueryValues(
+  since: string | null,
+  until: string | null,
+): { sinceIso: string; untilIso: string } | null {
+  if (!since || !until) return null;
+  if (DAY_RE.test(since) && DAY_RE.test(until)) return customRangeFromDayKeys(since, until);
+  const sinceMs = Date.parse(since);
+  const untilMs = Date.parse(until);
+  if (!Number.isFinite(sinceMs) || !Number.isFinite(untilMs) || sinceMs >= untilMs) return null;
+  return { sinceIso: new Date(sinceMs).toISOString(), untilIso: new Date(untilMs).toISOString() };
+}
+
+/** Preserve compact day keys for whole-day ranges; exact custom times remain ISO instants. */
+export function customRangeToQueryValues(r: { sinceIso: string; untilIso: string }): {
+  since: string;
+  until: string;
+} {
+  const sinceMs = Date.parse(r.sinceIso);
+  const untilMs = Date.parse(r.untilIso);
+  if (
+    Number.isFinite(sinceMs) &&
+    Number.isFinite(untilMs) &&
+    (sinceMs + TZ_OFFSET_MS) % 86400_000 === 0 &&
+    (untilMs + TZ_OFFSET_MS) % 86400_000 === 0
+  ) {
+    return customRangeToDayKeys(r);
+  }
+  return { since: new Date(sinceMs).toISOString(), until: new Date(untilMs).toISOString() };
 }
 
 /** custom 区间编码为 URL 参数（DateRange 的 untilIso = end+1 天，编码时减回 end 日）。 */

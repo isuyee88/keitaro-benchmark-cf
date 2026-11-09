@@ -235,11 +235,12 @@ export async function fetchGroupedReport(
 }
 
 // #53：日界预设与 Keitaro 报表口径一致（REPORT_TZ_OFFSET_MS = UTC+8，见 src/lib/time.ts）。
-// hours 语义预设（Today/Last N days）走 sinceFromHours 相对窗口；
-// dayKey 语义预设（Yesterday/This month/Last month）走本地（UTC+8）日界绝对窗口。
+// Today/This week/Yesterday/Month 语义预设走 UTC+8 日界；Last N days 走固定长度相对窗口；
+// 当前周期和滚动窗口都固定在当前 5 分钟桶，完整历史周期使用日历边界。
 export const RANGES = [
-  { key: "24h", hours: 24, label: "Today" },
+  { key: "24h", dayKey: "today", label: "Today" },
   { key: "yesterday", dayKey: "yesterday", label: "Yesterday" },
+  { key: "this_week", dayKey: "this_week", label: "This week" },
   { key: "3d", hours: 24 * 3, label: "Last 3 days" },
   { key: "7d", hours: 24 * 7, label: "Last 7 days" },
   { key: "14d", hours: 24 * 14, label: "Last 14 days" },
@@ -283,16 +284,37 @@ export function startOfLocalDay(now = Date.now()): number {
   return dayStartLocal - REPORT_TZ_OFFSET_MS;
 }
 
-/** #53：绝对日界窗口 [sinceIso, untilIso)——昨天的今天 00:00 / 本月 1 日 / 上月 1 日..本月 1 日。 */
+/** #53：绝对日界窗口 [sinceIso, untilIso)——今天、昨天、本周、本月或上月。 */
 export function dayKeyRange(key: string, now = Date.now()): { sinceIso: string; untilIso: string } {
   const todayStart = startOfLocalDay(now);
   const bucketIso = (ms: number) => new Date(Math.floor(ms / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
+  const currentBucket = Math.floor(now / SINCE_BUCKET_MS) * SINCE_BUCKET_MS;
+  const nonEmptyUntil = (since: number) => new Date(Math.max(currentBucket, since + 1)).toISOString();
+  if (key === "today") {
+    return { sinceIso: new Date(todayStart).toISOString(), untilIso: nonEmptyUntil(todayStart) };
+  }
+  if (key === "this_week") {
+    const local = todayStart + REPORT_TZ_OFFSET_MS;
+    const daysSinceMonday = (new Date(local).getUTCDay() + 6) % 7;
+    const since = todayStart - daysSinceMonday * 86400_000;
+    return {
+      sinceIso: new Date(since).toISOString(),
+      untilIso: nonEmptyUntil(since),
+    };
+  }
+  if (key === "this_month") {
+    const since = monthStartShift(todayStart, 0);
+    return {
+      sinceIso: new Date(since).toISOString(),
+      untilIso: nonEmptyUntil(since),
+    };
+  }
   // last_month 的 until 必须是本月 1 日 00:00（review-gate P0：原实现复用「今天 00:00」，
-  // 把本月已过天数混进上月复盘窗口——跨月对账数字错误）。其余日界预设 until = 今天 00:00。
+  // 把本月已过天数混进上月复盘窗口——跨月对账数字错误）。
   if (key === "last_month") {
     return { sinceIso: bucketIso(monthStartShift(todayStart, 1)), untilIso: bucketIso(monthStartShift(todayStart, 0)) };
   }
-  const sinceMs = key === "yesterday" ? todayStart - 86400_000 : monthStartShift(todayStart, 0);
+  const sinceMs = todayStart - 86400_000;
   return { sinceIso: new Date(sinceMs).toISOString(), untilIso: bucketIso(todayStart) };
 }
 
