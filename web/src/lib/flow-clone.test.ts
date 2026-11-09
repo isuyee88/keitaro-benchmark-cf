@@ -57,3 +57,13 @@ it("does not create a copy when a complete schema cannot be read", async () => {
   await expect(cloneFlow("f1")).rejects.toThrow("Flow schema unavailable");
   expect(createEntity).not.toHaveBeenCalled();
 });
+
+it.each([
+  { direct_url: "https://example.test", action_type: "show_text", schema_rows: [] },
+  { direct_url: "https://example.test", schema_rows: [{ weight: 100 }] },
+  { action_type: "show_text", schema_rows: [{ weight: 100 }] },
+])("requires repair before cloning conflicting targets %j", async (target) => {
+  vi.mocked(getEntity).mockResolvedValue({ id: "f1", name: "Legacy", created_at: "", updated_at: "", ...target });
+  await expect(cloneFlow("f1")).rejects.toThrow("repair");
+  expect(createEntity).not.toHaveBeenCalled();
+});

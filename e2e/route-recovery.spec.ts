@@ -6,6 +6,8 @@ for (const target of [
   { path: "/campaigns", chunk: "EntityList" },
 ]) {
   test(`failed ${target.chunk} chunk offers explicit reload recovery`, async ({ page }) => {
+    // Route recovery uses the synthetic E2E session, so authenticated report reads need fixtures.
+    await page.route("**/api/report/**", (route) => route.fulfill({ json: { ok: true, rows: [] } }));
     let failed = false;
     await page.route(new RegExp(`/assets/${target.chunk}-.*\\.js`), async (route) => {
       if (!failed) {

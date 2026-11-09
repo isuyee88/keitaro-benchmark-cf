@@ -276,7 +276,7 @@ describe("offers CRUD 闭环", () => {
     ]);
   });
 
-  it("#158 direct_url×rows 原子互斥：并发交错（预检查后挂起）终态不并存；败者 400 且不落库", async () => {
+  it("#158 standalone UPDATE guards race with rows, while child batches serialize atomically", async () => {
     const created = await call("POST", "/api/admin/flows", { name: "R", campaign_id: "camp-r", state: "active" });
     expect(created.status).toBe(201);
     const fid = String(((await created.json()) as any).row.id);
@@ -324,27 +324,21 @@ describe("offers CRUD 闭环", () => {
     expect(Number(cnt?.n)).toBe(1);
     DB.prepare = origPrepare;
 
-    // —— 方向 2：A=rows 在 DELETE 后、INSERT 前挂起；B=direct_url 先提交；守卫 INSERT 0 插入 →
-    //    A 400，终态 direct_url 生效、无行。
-    const origPrepare2 = DB.prepare.bind(DB);
+    // Direction 2 pauses BEFORE the D1 batch, since real batches cannot interleave.
+    // B clears rows and commits Direct; A then atomically replaces the parent and its rows.
+    const origBatch = DB.batch.bind(DB);
     let release2!: () => void;
     const gate2 = new Promise<void>((r) => (release2 = r));
     let parked2!: () => void;
     const parked2P = new Promise<void>((r) => (parked2 = r));
-    DB.prepare = (sql: string) => {
-      const stmt = origPrepare2(sql);
-      if (sql.startsWith("INSERT INTO flow_schema_rows")) {
-        return {
-          bind: (...params: unknown[]) => ({
-            run: async () => {
-              parked2();
-              await gate2;
-              return stmt.bind(...params).run();
-            },
-          }),
-        } as any;
+    let pauseNext = true;
+    DB.batch = async (statements: D1PreparedStatement[]) => {
+      if (pauseNext) {
+        pauseNext = false;
+        parked2();
+        await gate2;
       }
-      return stmt;
+      return origBatch(statements);
     };
     const putRows2 = call("PUT", `/api/admin/flows/${fid}`, {
       name: "R",
@@ -356,16 +350,20 @@ describe("offers CRUD 闭环", () => {
       name: "R",
       campaign_id: "camp-r",
       direct_url: "https://r.example/lp2",
+      rows: [],
     });
     expect(putDirect2.status).toBe(200);
     release2();
     const b = await putRows2;
-    expect(b.status).toBe(400);
+    expect(b.status).toBe(200);
     row = await DB.prepare("SELECT direct_url FROM flows WHERE id = ?").bind(fid).first();
-    expect(row?.direct_url).toBe("https://r.example/lp2");
+    expect(row?.direct_url).toBeNull();
     cnt = await DB.prepare("SELECT COUNT(*) AS n FROM flow_schema_rows WHERE flow_id = ?").bind(fid).first();
-    expect(Number(cnt?.n)).toBe(0);
-    DB.prepare = origPrepare2;
+    expect(Number(cnt?.n)).toBe(1);
+    expect(await DB.prepare("SELECT weight FROM flow_schema_rows WHERE flow_id = ?").bind(fid).first()).toMatchObject({
+      weight: 50,
+    });
+    DB.batch = origBatch;
   });
 
   it("#163 archived flow PUT returns 404 without changing schema rows", async () => {

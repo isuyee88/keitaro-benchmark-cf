@@ -195,10 +195,20 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "collect_clicks", label: "Collect clicks", type: "checkbox", defaultValue: 1 },
       {
         key: "schema_type",
-        label: "Schema",
+        label: "Legacy delivery",
         type: "select",
         options: ["redirect", "preload", "action"].map((v) => ({ value: v, label: v })),
         defaultValue: "redirect",
+      },
+      {
+        key: "offer_selection",
+        label: "Offer selection",
+        type: "select",
+        options: [
+          { value: "before_click", label: "Before Click" },
+          { value: "after_click", label: "After Click (legacy value; not implemented)" },
+        ],
+        defaultValue: "before_click",
       },
       // #104-S2：Direct URL（Keitaro「Direct Redirect」）。渲染在 rotation_panel 内（互斥 UI），
       // 不进 TAB_FIELDS.tab map（避免通用渲染重复出输入框）；body()/rowToForm 按字段清单携带。
