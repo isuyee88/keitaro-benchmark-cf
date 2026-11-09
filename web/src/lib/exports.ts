@@ -1,6 +1,7 @@
 // exports.ts —— 导出共享助手：前端把 CSV 落本地下载 + 记录到 D1（/api/admin/exports）。
 // BOM + CRLF 在此统一：Excel 打开中文不乱码、跨平台换行稳定；记录条目供 Exported reports 页重下载/删除。
 import { apiFetch } from "./api";
+import { queryClient } from "./query";
 
 export interface ExportRecord {
   id: string;
@@ -44,6 +45,7 @@ export async function recordExport(fileName: string, content: string): Promise<E
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ fileName, format: "csv", content }),
   });
+  await queryClient.invalidateQueries({ queryKey: ["exports"] });
   return data.row;
 }
 

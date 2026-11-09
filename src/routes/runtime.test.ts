@@ -17,11 +17,11 @@ function envWith(cached?: string | null) {
 }
 
 describe("GET /api/runtime/currency", () => {
-  it("无快照 → USD，且可公开缓存", async () => {
+  it("无快照 → USD，且不保留可能过期的 HTTP 投影", async () => {
     const res = await app.request("/api/runtime/currency", {}, envWith(null));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, currency: "USD" });
-    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
   it("KV 快照 → 返回设置币种", async () => {
@@ -70,11 +70,11 @@ describe("GET /api/runtime/currency", () => {
 });
 
 describe("GET /api/runtime/custom-metrics", () => {
-  it("无快照 → 空列表，且可公开缓存", async () => {
+  it("无快照 → 空列表，且不保留可能过期的 HTTP 投影", async () => {
     const res = await app.request("/api/runtime/custom-metrics", {}, envWith(null));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, items: [] });
-    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
   it("KV 快照 → 返回指标定义（只投影报表需要的字段）", async () => {

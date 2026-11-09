@@ -10,7 +10,7 @@ let loadStarted = false;
 function ensureLoaded(): void {
   if (loadStarted) return;
   loadStarted = true;
-  fetch("/api/runtime/currency")
+  fetch("/api/runtime/currency", { cache: "no-store" })
     .then(async (res) => (res.ok ? ((await res.json()) as { currency?: string }) : null))
     .then((data) => setDisplayCurrency(data?.currency))
     .catch(() => {
