@@ -620,6 +620,7 @@ test("#253 saving Geo profiles invalidates the narrow projection within the same
   await expect(page.getByLabel("Insert from a list 1")).toContainText("USA and Canada");
   expect(control.calls).toBe(1);
   expect(control.settingsReads).toHaveLength(0);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: "Maintenance", exact: true }).first().click();
   await page.getByRole("link", { name: "Geo profiles", exact: true }).first().click();
   await page.getByTestId("geo-profile-create").click();
@@ -630,6 +631,7 @@ test("#253 saving Geo profiles invalidates the narrow projection within the same
   await expect(dialog).toHaveCount(0);
   const beforeReturn = control.settingsReads.length;
   await page.goBack();
+  await page.getByRole("link", { name: "Geo filter fixture", exact: true }).click();
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.getByLabel("Insert from a list 1")).toContainText("Fresh DACH");
   expect(control.calls).toBe(2);

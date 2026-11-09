@@ -4,8 +4,18 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { requireAdmin } from "../lib/auth";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
+import { readGeoProfileOptions } from "../lib/geo-profiles";
 
 export const runtime = new Hono<{ Bindings: Env }>();
+
+// #253: Filters only needs a validated profile projection, never whole Settings.
+runtime.get("/geo-profiles", requireAdmin, async (c) => {
+  try {
+    return c.json({ ok: true, items: await readGeoProfileOptions(c.env) });
+  } catch {
+    return c.json({ ok: false, code: "geo_profiles_unavailable", error: "Geo profiles unavailable" }, 503);
+  }
+});
 
 runtime.get("/currency", async (c) => {
   const settings = await loadRuntimeSettings(c.env);

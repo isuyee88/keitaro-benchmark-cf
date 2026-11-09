@@ -10,6 +10,7 @@ const env = (row: unknown = null) => {
   const first = vi.fn().mockResolvedValue(row);
   const bind = vi.fn().mockReturnValue({ first });
   return {
+    ADMIN_JWT_SECRET: "test-admin-secret-0123456789abcdef",
     DB: { prepare: vi.fn().mockReturnValue({ bind }) },
     DOMAIN_CONFIG_CACHE: { get: vi.fn(), put: vi.fn() },
     POSTBACK_KEY: "private-postback-fixture",

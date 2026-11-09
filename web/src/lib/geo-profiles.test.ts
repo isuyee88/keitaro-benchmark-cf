@@ -54,4 +54,20 @@ describe("#253 independent strict bounded Geo profile decoder", () => {
     expect(client.getQueryState(["unrelated"])?.isInvalidated).toBe(false);
     client.clear();
   });
+  it("forwards cancellation without retrying or requesting whole Settings", async () => {
+    const fetch = vi.fn().mockImplementation(
+      (_path: string, options: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          options.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+            once: true,
+          });
+        }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const caller = new AbortController();
+    const pending = fetchGeoProfiles(caller.signal);
+    caller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/runtime/geo-profiles", expect.anything());
+  });
 });

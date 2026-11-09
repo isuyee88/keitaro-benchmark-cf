@@ -19,6 +19,7 @@ const endpoints = [
   `/api/stats/summary?since_iso=${since}`,
   "/api/attribution?clickId=nonexistent-test-click",
   "/api/runtime/custom-metrics",
+  "/api/runtime/geo-profiles",
 ];
 
 describe("#230 report access boundary", () => {

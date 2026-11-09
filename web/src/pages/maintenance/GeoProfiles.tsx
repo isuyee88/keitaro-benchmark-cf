@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Modal from "../../components/Modal";
 import { fetchSettings, newId, saveSettings, type GeoProfile } from "../../lib/settings";
+import { invalidateGeoProfiles } from "../../lib/geo-profiles";
 
 export default function GeoProfiles() {
   const qc = useQueryClient();
@@ -30,6 +31,7 @@ export default function GeoProfiles() {
     try {
       await saveSettings("geo_profiles", { items: next });
       setItems(next);
+      await invalidateGeoProfiles(qc);
       await qc.invalidateQueries({ queryKey: ["settings"] });
       setEditing(null);
     } catch (e) {
