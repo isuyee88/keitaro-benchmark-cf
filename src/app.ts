@@ -25,6 +25,7 @@ import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
 import { requestLogger } from "./lib/request-log";
+import { analyticsProgression } from "./routes/analytics-progression";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
 // M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
@@ -57,6 +58,7 @@ app.route("/api/runtime", runtime);
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
 app.use("/api/admin/*", requireAdmin);
 app.route("/api/admin/auth", auth);
+app.route("/api/admin/analytics/progression", analyticsProgression);
 app.route("/api/admin/clicks", clicks);
 app.route("/api/admin/conversions", conversions);
 app.route("/api/admin/rollup", adminRollup);

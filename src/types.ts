@@ -22,6 +22,7 @@ export interface Env {
   DOMAIN_CONFIG_CACHE: KVNamespace;
   LANDING_PAGE_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;
+  PROGRESSION_AE: AnalyticsEngineDataset; // #246: isolated foundation, no production producer
   ANALYTICS_SQL: AnalyticsSQLBinding;
   CF_VERSION_METADATA: WorkerVersionMetadata;
   UNIQUE_DO: DurableObjectNamespace;

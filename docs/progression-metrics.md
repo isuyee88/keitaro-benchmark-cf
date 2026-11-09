@@ -1,0 +1,263 @@
+# Progression metrics foundation
+
+Issue #246 B1 establishes the `progression.v1` contract, isolated Analytics Engine
+bindings, a bounded query health check and a Preview-only synthetic probe. It does
+not enable business event capture. Every successful status/probe response says
+`captureState: "not_enabled"`.
+
+There are no new production producers, browser events, report columns, historical
+backfills, migrations, Cron jobs or changes to Ct3/postback, `CLICK_AE`, rollups,
+cost, revenue or unique counting. Issue #104 remains open for the later runtime and
+reporting work. A successful probe is infrastructure evidence, not completion of
+Landing/Offer business metrics.
+
+## Dataset and environment boundaries
+
+| Worker `ENVIRONMENT` | `PROGRESSION_AE` dataset | Status GET | Probe POST |
+| --- | --- | --- | --- |
+| `prod` | `keitaro_progression_events` | Read-only SQL | Authenticated 404 before binding access |
+| `staging` | `keitaro_progression_events` | Read-only SQL | Authenticated 404 before binding access |
+| `preview` | `keitaro_progression_events_preview` | Read-only SQL; optional `probe_id` | Exactly two fixed synthetic points |
+| Missing or any other value | None selected | 503 `environment_unknown` | Authenticated 404 before binding access |
+
+Staging and production share the existing Worker and resources. Staging is not an
+isolated experiment environment. Preview redeclares both Analytics Engine bindings;
+`CLICK_AE` remains `keitaro_click_events` / `keitaro_click_events_preview`.
+`ANALYTICS_SQL` keeps its existing account-scoped Worker binding. No account token,
+account identifier or browser input chooses a dataset. The two progression names
+are compile-time constants shared by the configuration tests and query helper.
+
+The configuration test proves the declared separation. A real Preview probe and
+query are still required to prove deployed binding access, account entitlement,
+dataset materialization and eventual visibility.
+
+## Versioned contract
+
+`shared/progression-contract.ts` is the strict source schema. Changing a physical
+slot's meaning requires a new schema version. `encodeProgressionEvent()` validates
+the complete object and returns new arrays without truncating or mutating input.
+Unknown properties reject the whole event with the generic message
+`invalid progression event`; no rejected values are included in the error.
+
+| Field | Allowed value / meaning |
+| --- | --- |
+| `schema` | Literal `progression.v1` |
+| `kind` | `landing_view` or `offer_visit` |
+| `eventId` | UUID identifying an observation; not an Analytics Engine deduplication key |
+| `clickId` | Internal entry UUID; never the signed Ct3 token |
+| `campaignId`, `flowId`, `flowSchemaRevision` | Positive decimal string, at most 20 digits, no leading zero |
+| `landingId`, `actualOfferId`, `sourceId` | Same bounded internal ID or empty string where allowed |
+| `occurredAt` | Canonical UTC `Date.toISOString()` string; server response preparation time |
+| `selectionStage` | `before` or `after`, from the decision snapshot |
+| `captureGeneration` | 1–128 ASCII characters matching `[A-Za-z0-9:_-]`; separate from flow revision |
+| `responseKind` | `html`, `http301`, `http302`, `meta` or `js` |
+| `country` | Empty or two uppercase ASCII letters |
+| `device` | Empty, `unknown`, `desktop`, `mobile`, `tablet` or `bot` |
+| `os`, `browser` | At most 64 ASCII characters, matching `[A-Za-z0-9 ._-]`; normalized machine labels |
+| `fromLanding` | Boolean indicating whether an actual outbound was reached through a Landing |
+
+A `landing_view` requires a Landing ID, empty actual Offer ID, `html`, and
+`fromLanding: false`. An `offer_visit` requires an actual Offer ID and an outbound
+response kind. Its `fromLanding` must match whether a Landing ID is present.
+For future runtime producers, Before selection alone is not an Offer visit; a
+Landing event's Offer slot stays empty even if selection has already happened.
+
+This contract describes server observations of prepared responses. It does not
+prove browser rendering, target receipt or completed navigation. Source/dimension
+values must come from normalized server context, not arbitrary sub-ID fields.
+No URL, destination, token, cookie, IP, raw user-agent, arbitrary metadata, money
+or unique flag is accepted. Later producers need a separate implementation and
+acceptance review before any business capture is enabled.
+
+## Physical Analytics Engine layout
+
+| Slot | Value |
+| --- | --- |
+| `index1` | `campaignId` |
+| `blob1` | `schema` |
+| `blob2` | `kind` |
+| `blob3` | `eventId` |
+| `blob4` | `clickId` |
+| `blob5` | `flowId` |
+| `blob6` | `landingId` |
+| `blob7` | `actualOfferId` |
+| `blob8` | `sourceId` |
+| `blob9` | `occurredAt` |
+| `blob10` | `flowSchemaRevision` |
+| `blob11` | `selectionStage` |
+| `blob12` | `captureGeneration` |
+| `blob13` | `responseKind` |
+| `blob14` | `country` |
+| `blob15` | `device` |
+| `blob16` | `os` |
+| `blob17` | `browser` |
+| `blob18`–`blob20` | Reserved, not emitted |
+| `double1` | Constant 1 |
+| `double2` | `fromLanding` as 0 or 1 |
+| `double3`–`double20` | Reserved, not emitted |
+
+The bounded ASCII fields keep this payload below 4 KiB and the index at most 20
+bytes. Cloudflare currently permits 20 blobs, 20 doubles, one index, 16 KiB total
+blobs and a 96-byte index. One writer call submits one point without waiting or
+retrying. `writeDataPoint()` returns `void`; returning from it is not an ingestion
+receipt. Analytics Engine may sample events; event IDs do not establish exactly-once
+delivery, and absence from a query does not prove loss. Retention is currently
+three months; this foundation adds no persistent audit ledger.
+
+## Authenticated status endpoint
+
+`GET /api/admin/analytics/progression/status`
+
+Use the existing administrator Bearer authentication. No request body is needed.
+All responses use `Cache-Control: no-store`. The only allowed query parameter is
+one `probe_id=<UUID>`, and only in Preview. Unknown keys, duplicate IDs, invalid
+UUIDs and any prod/staging probe ID return 400 `invalid_query` before SQL or AE
+access. Do not put credentials into the URL.
+
+Each accepted request uses the existing admin rate limiter with the dedicated
+`analytics-progression` key, at the configured 10 requests per 60 seconds. This key
+is separate from login; it is shared by status/probe requests. Rate limiting is an
+operational bound, not a globally exact quota. Denial returns 429
+`rate_limited` and `Retry-After: 60`; limiter failure returns 503
+`limiter_unavailable`, with no query/write.
+
+The helper requires both progression and SQL binding shapes, then performs one
+parameterized aggregate SELECT over the fixed five-minute interval
+`[checkedAt - 5 minutes, checkedAt)`. It filters `blob1=progression.v1` and the two
+known event kinds, and returns at most one aggregate row. Optional Preview probing
+adds `blob12=probe:<UUID>`. No caller time range, SQL, dataset, dimensions or
+pagination is accepted. Normal status returns readiness metadata without counts
+or individual event rows.
+
+The schema-qualified table is `events.analyticsEngine."<fixed dataset>"`.
+The Worker SQL binding supplies account scope; the query has no `accountTag`,
+`scope` or `FORMAT`. Analytics SQL applies sample weights to COUNT/SUM itself, so
+this query does not multiply `_sample_interval`. This differs from the separate
+native Analytics Engine HTTP SQL API.
+
+Example of an actual successful empty query:
+
+```json
+{
+  "ok": true,
+  "captureState": "not_enabled",
+  "datasetRole": "production",
+  "schema": "progression.v1",
+  "checkedAt": "2026-11-10T00:05:00.000Z",
+  "window": {
+    "since": "2026-11-10T00:00:00.000Z",
+    "until": "2026-11-10T00:05:00.000Z"
+  },
+  "queryState": "ready",
+  "reason": null,
+  "workerVersion": { "id": "deployed-version-id", "tag": "release-tag", "timestamp": "deployment-time" }
+}
+```
+
+`workerVersion` is `null` if version metadata is absent; otherwise only the
+platform's `id`, `tag` and `timestamp` are projected. `ready` always follows a real
+successful query and valid response envelope, including a genuine zero aggregate.
+A missing/empty envelope never becomes a fabricated zero. Validation requires
+exactly one data row, `rows=1`, finite nonnegative statistics and aggregate values,
+and consistency between the total and the two kind aggregates. SQL null sums
+become zero only when COUNT explicitly equals zero.
+
+The helper waits at most 4 seconds and never retries or caches success. Its timeout
+bounds the HTTP wait; the binding has no cancellation API, so the in-flight query
+may finish later. `LIMIT 1` bounds output rows, while the fixed time window bounds
+the scan period; neither promises a fixed scan cost.
+
+## Preview-only probe
+
+`POST /api/admin/analytics/progression/probe`
+
+The authenticated Preview endpoint accepts no query string and no body, even an
+empty JSON object. It generates one probe UUID and shared synthetic click UUID,
+then submits one `landing_view` and one `offer_visit` with different event UUIDs.
+All other fields are fixed reserved synthetic values:
+
+| Reference | Reserved value |
+| --- | --- |
+| Campaign | `24600000000000000001` |
+| Flow | `24600000000000000002` |
+| Landing | `24600000000000000003` |
+| Offer | `24600000000000000004` |
+| Capture generation | `probe:<generated UUID>` |
+
+These are not real Campaign/Flow decisions. The probe never writes `CLICK_AE`, D1
+or KV and never performs an SQL query. Its 202 response includes:
+
+```json
+{
+  "ok": true,
+  "probeId": "63bbce50-868b-4a2b-b02f-a44b9ddedbd0",
+  "pointsSubmitted": 2,
+  "ingestion": "unconfirmed",
+  "captureState": "not_enabled",
+  "workerVersion": null
+}
+```
+
+After 202, a bounded acceptance harness may read
+`GET /api/admin/analytics/progression/status?probe_id=<returned UUID>`. Successful
+queries include `probe: { id, state, landingViews, offerVisits }`. The probe is
+`visible` only when both kinds have positive aggregates; zero or one visible kind
+stays `pending`. Visibility does not require aggregates to equal exactly two and
+does not promise exactly-once delivery. Ingestion delay, sampling and the rolling
+five-minute window limit this evidence. A later query can be pending again after
+the observation leaves the window. Do not retry POST automatically when pending.
+
+Future business queries must exclude the entire reserved `probe:` generation
+prefix, not just one known UUID. B1 status intentionally includes v1 synthetic
+observations when no probe filter is supplied because it reports query readiness,
+not a business count.
+
+## Failure and acceptance semantics
+
+| Result | HTTP | Interpretation |
+| --- | --- | --- |
+| Unauthenticated / forged token | 401 | Auth runs before any query, writer or limiter |
+| Invalid query/body | 400 | No query or write |
+| Probe outside explicit Preview | 404 | No writer, SQL or limiter access after auth |
+| Rate-limited | 429 | No query or write; wait at least Retry-After |
+| `environment_unknown` | 503 | No dataset selected |
+| `binding_missing` | 503 | Required binding shape is unavailable |
+| `query_failed` | 503 | Binding rejected; no raw platform error is exposed |
+| `invalid_response` | 503 | Result envelope/aggregate validation failed |
+| `timeout` | 503 | HTTP wait exceeded 4 seconds; no retry |
+| `write_failed` | 503 | Synchronous probe write failed; one point may already have been submitted |
+
+Failures never enable capture. The helper's defensive `invalid_probe` reason is
+also unavailable; HTTP validation rejects the same invalid inputs with 400 first.
+A synchronous second-write failure is not transactional: it can leave one point,
+returns no `pointsSubmitted` success claim and performs no repair/retry.
+
+Cloudflare creates an Analytics Engine dataset on its first write. Merely adding
+the production binding does not prove that the dataset exists or is queryable.
+Missing/unmaterialized datasets, entitlement/permission failures and other SQL
+errors therefore remain 503 `query_failed`; the implementation does not guess a
+cause by matching error-message text and never converts failure to `ready/0`.
+
+Release evidence must separately show: exact local test/type/build results, real
+isolated Preview probe visibility, production/staging authenticated read-only status,
+and capture remaining `not_enabled`. Do not create a production/staging sample to
+force readiness. If production query readiness is unavailable after release,
+#246 stays open with `needs-verification`, and #104 stays open. Local mocks,
+configuration assertions and published documentation cannot replace that cloud
+acceptance evidence.
+
+## Official references checked 2026-11-10
+
+- [Analytics SQL Workers binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/): account scope, query request, default response and error/retry behavior.
+- [Analytics SQL datasets](https://developers.cloudflare.com/analytics/sql-api/datasets/): schema-qualified Analytics Engine names and automatic aggregate sampling weights.
+- [Analytics Engine get started](https://developers.cloudflare.com/analytics/analytics-engine/get-started/): first-write dataset creation and nonblocking event writing.
+- [Analytics Engine limits](https://developers.cloudflare.com/analytics/analytics-engine/limits/): slots, byte limits, invocation limit and retention.
+- [Analytics Engine native SQL API](https://developers.cloudflare.com/analytics/analytics-engine/sql-api/): separate native HTTP API and its sampling semantics.
+
+Locked tooling remains Wrangler 4.157.0 / workerd 1.20261103.1. The latest published
+Workers types checked during implementation were 5.20261109.1; its
+`AnalyticsEngineDataset.writeDataPoint(): void` and `AnalyticsSQLBinding.query()`
+request/result shapes agree with the locked types. No dependency version changed.
+`worker-configuration.d.ts` is regenerated by locked `wrangler types`, not edited
+by hand. Local secret-variable declarations disappear when no `.dev.vars` file is
+present; business `Env` keeps the existing required secret types in `src/types.ts`.
