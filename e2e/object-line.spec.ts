@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { mockSettingsApi } from "./helpers";
 
 // M6.3 对象线：列表模板（工具条/统计列/搜索/分页/Export）+ 编辑器弹层（tabs/800px）
@@ -1234,3 +1235,91 @@ for (const entity of ["sources", "networks"] as const) {
     await expect(totals.locator("td").nth(await index("ROI (confirmed)"))).toHaveText("300.00%");
   });
 }
+
+async function showSourceToneMetrics(page: Page) {
+  await page.getByTestId("column-picker").click();
+  for (const label of ["Revenue", "Profit/Loss", "ROI (confirmed)"]) {
+    await page.getByRole("checkbox", { name: label, exact: true }).check();
+  }
+}
+
+test("#223 tone metrics and row export show unavailable on initial report failure", async ({ page }) => {
+  await mockObjects(page, { sources: [{ id: "s1", name: "Source Alpha", status: "active" }] });
+  await page.route("**/api/report/over**", (route) => json(route, 502, { ok: false, error: "metrics unavailable" }));
+  await page.goto("/sources");
+  await showSourceToneMetrics(page);
+
+  const table = page.getByTestId("entity-table");
+  const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
+  await expect(page.getByRole("alert")).toContainText("Metrics failed");
+  for (const label of ["Revenue", "Profit/Loss", "ROI (confirmed)"]) {
+    const index = await table
+      .locator("thead th")
+      .evaluateAll((ths, value) => ths.findIndex((th) => th.textContent?.trim() === value), label);
+    expect(index, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
+    await expect(alpha.locator("td").nth(index)).toHaveText("—");
+    await expect(page.getByTestId("entity-totals").locator("td").nth(index)).toHaveText("—");
+  }
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("row-export-s1").click();
+  const download = await downloadPromise;
+  const exported = readFileSync(await download.path(), "utf8");
+  const [headerLine, valueLine] = exported.trim().split(/\r?\n/);
+  const headers = headerLine.split(",");
+  const values = valueLine.split(",");
+  for (const label of ["Revenue", "Profit/Loss", "ROI (confirmed)"]) {
+    const index = headers.indexOf(label);
+    expect(index, `Missing exported metric column: ${label}`).toBeGreaterThanOrEqual(0);
+    expect(values[index], `Unexpected exported value for ${label}`).toBe("—");
+  }
+});
+
+test("#223 tone metrics clear prior values after a failed report refetch", async ({ page }) => {
+  await mockObjects(page, { sources: [{ id: "s1", name: "Source Alpha", status: "active" }] });
+  let requests = 0;
+  await page.route("**/api/report/over**", (route) => {
+    requests += 1;
+    return requests === 1
+      ? json(route, 200, {
+          ok: true,
+          rows: [{ sourceId: "s1", clicks: 10, conversions: 2, cost: 5, revenue: 20, profit: 15, roi: 3 }],
+        })
+      : json(route, 502, { ok: false, error: "metrics unavailable" });
+  });
+  await page.goto("/sources");
+  await showSourceToneMetrics(page);
+
+  const table = page.getByTestId("entity-table");
+  const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
+  const revenueIndex = await table
+    .locator("thead th")
+    .evaluateAll((ths) => ths.findIndex((th) => th.textContent?.trim() === "Revenue"));
+  expect(revenueIndex, "Missing revenue metric column").toBeGreaterThanOrEqual(0);
+  await expect(alpha.locator("td").nth(revenueIndex)).toHaveText("▲ $20.00");
+  await page.getByRole("button", { name: "刷新" }).click();
+  await expect(page.getByRole("alert")).toContainText("Metrics failed");
+  await expect(alpha.locator("td").nth(revenueIndex)).toHaveText("—");
+  await expect(page.getByTestId("entity-totals").locator("td").nth(revenueIndex)).toHaveText("—");
+});
+
+test("#223 successful empty metric report keeps genuine zero values", async ({ page }) => {
+  await mockObjects(page, { sources: [{ id: "s1", name: "Source Alpha", status: "active" }] });
+  await page.route("**/api/report/over**", (route) => json(route, 200, { ok: true, rows: [] }));
+  await page.goto("/sources");
+  await showSourceToneMetrics(page);
+
+  const table = page.getByTestId("entity-table");
+  const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
+  for (const [label, expected] of [
+    ["Revenue", "0"],
+    ["Profit/Loss", "0"],
+    ["ROI (confirmed)", "0"],
+  ]) {
+    const index = await table
+      .locator("thead th")
+      .evaluateAll((ths, value) => ths.findIndex((th) => th.textContent?.trim() === value), label);
+    expect(index, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
+    await expect(alpha.locator("td").nth(index)).toHaveText(expected);
+  }
+});

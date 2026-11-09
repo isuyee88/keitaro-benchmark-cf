@@ -1308,10 +1308,14 @@ export default function ObjectList({ name }: { name: EntityName }) {
                           {cellText(c, row)}
                         </Link>
                       ) : c.metric && TONE_METRICS.has(c.metric) ? (
-                        <ToneValue
-                          value={metricValue(c.metric, stats.get(String(row.id)))}
-                          text={metricText(c.metric, stats.get(String(row.id)))}
-                        />
+                        statsQ.error ? (
+                          "—"
+                        ) : (
+                          <ToneValue
+                            value={metricValue(c.metric, stats.get(String(row.id)))}
+                            text={metricText(c.metric, stats.get(String(row.id)))}
+                          />
+                        )
                       ) : c.key === "check_status" ? (
                         // #50 健康 tooltip：title 承载错误摘要与探测时刻（fail 时排障入口）。
                         <span
