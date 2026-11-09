@@ -84,11 +84,13 @@ describe("report.ts SQL 模板（加权口径）", () => {
 
   it("#105 groupedDimensionQuery 含 bots 聚合（blob10=is_bot 加权 CASE SUM）；mapGroupRows 归一", () => {
     const q = groupedDimensionQuery(["flowId"], "2026-11-01T00:00:00Z");
+    expect(q.sql).toContain("blob3,");
+    expect(q.sql).not.toContain("AS d0");
     expect(q.sql).toContain("SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots");
     const rows = mapGroupRows(
       [
-        { d0: "f1", clicks: 10, uniques: 8, cost: 1, bots: 3 },
-        { d0: "f2", clicks: 5, uniques: 5, cost: 0 }, // bots 缺失 → 0 兜底
+        { blob3: "f1", clicks: 10, uniques: 8, cost: 1, bots: 3 },
+        { blob3: "f2", clicks: 5, uniques: 5, cost: 0 }, // bots 缺失 → 0 兜底
       ],
       ["flowId"],
     );
@@ -130,7 +132,7 @@ describe("GET /api/report 路由", () => {
   });
 
   it("#36 /report/group 分页：limit+1 截断 + has_more，非法 limit/offset → 400", async () => {
-    const row = (i: number) => ({ d0: `offer-${i}`, clicks: String(100 - i), uniques: "1", cost: "0" });
+    const row = (i: number) => ({ blob2: `offer-${i}`, clicks: String(100 - i), uniques: "1", cost: "0" });
     // AE 返回 limit+1 = 3 行 → has_more=true，rows 截到 2
     const mockQuery = vi.fn().mockResolvedValue({ data: [row(1), row(2), row(3)] });
     const env = { ANALYTICS_SQL: { query: mockQuery } };
