@@ -1,6 +1,6 @@
 // report.test.ts —— M3.3 报表读引擎：SQL 模板 + 维度白名单 + 路由。
 import { describe, it, expect, vi } from "vitest";
-import { app } from "../app";
+import { adminRequest } from "../lib/testing/admin-request";
 import {
   campaignReportQuery,
   dimensionReportQuery,
@@ -102,14 +102,14 @@ describe("report.ts SQL 模板（加权口径）", () => {
 // —— 路由（mock binding）——
 describe("GET /api/report 路由", () => {
   it("缺 campaign → 400", async () => {
-    const r = await app.request("/api/report", {}, ENV);
+    const r = await adminRequest("/api/report", {}, ENV);
     expect(r.status).toBe(400);
   });
 
   it("campaign 超长 / since_iso 非法 → 400（防超长缓存键）", async () => {
-    expect((await app.request(`/api/report?campaign=${"x".repeat(129)}`, {}, ENV)).status).toBe(400);
-    expect((await app.request("/api/report?campaign=c&since_iso=not-a-date", {}, ENV)).status).toBe(400);
-    expect((await app.request("/api/report/over?dim=offerId&since_iso=not-a-date", {}, ENV)).status).toBe(400);
+    expect((await adminRequest(`/api/report?campaign=${"x".repeat(129)}`, {}, ENV)).status).toBe(400);
+    expect((await adminRequest("/api/report?campaign=c&since_iso=not-a-date", {}, ENV)).status).toBe(400);
+    expect((await adminRequest("/api/report/over?dim=offerId&since_iso=not-a-date", {}, ENV)).status).toBe(400);
   });
 
   it("campaign 路径 mock 数据 → 200 加权报告", async () => {
@@ -117,10 +117,10 @@ describe("GET /api/report 路由", () => {
       data: [{ campaignId: "camp-1", offerId: "offer-1", clicks: "120", uniques: "30" }],
     });
     const env = { ANALYTICS_SQL: { query: mockQuery } };
-    const r = await app.request("/api/report?campaign=camp-1", {}, env);
+    const r = await adminRequest("/api/report?campaign=camp-1", {}, env);
     expect(r.status).toBe(200);
-    // PERF1 分层缓存：公开聚合读 → 浏览器 30s / 边缘 60s
-    expect(r.headers.get("cache-control")).toBe("public, max-age=30, s-maxage=60, stale-while-revalidate=30");
+    // #230：管理聚合读只保留内部 KV 缓存，HTTP 不缓存。
+    expect(r.headers.get("cache-control")).toBe("no-store");
     const body: { ok: boolean; rows: Array<{ offerId: string; clicks: number }> } = await r.json();
     expect(body.ok).toBe(true);
     expect(body.rows[0].offerId).toBe("offer-1");
@@ -136,7 +136,7 @@ describe("GET /api/report 路由", () => {
     // AE 返回 limit+1 = 3 行 → has_more=true，rows 截到 2
     const mockQuery = vi.fn().mockResolvedValue({ data: [row(1), row(2), row(3)] });
     const env = { ANALYTICS_SQL: { query: mockQuery } };
-    const r = await app.request(
+    const r = await adminRequest(
       "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2&offset=100",
       {},
       env,
@@ -153,7 +153,7 @@ describe("GET /api/report 路由", () => {
 
     // 恰好不足一页 → has_more=false
     const q2 = vi.fn().mockResolvedValue({ data: [row(1)] });
-    const r2 = await app.request(
+    const r2 = await adminRequest(
       "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2",
       {},
       {
@@ -167,16 +167,16 @@ describe("GET /api/report 路由", () => {
     // 非法分页参数
     const bad = { ANALYTICS_SQL: { query: vi.fn() } };
     expect(
-      (await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=0", {}, bad)).status,
+      (await adminRequest("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=0", {}, bad)).status,
     ).toBe(400);
     expect(
-      (await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2001", {}, bad)).status,
+      (await adminRequest("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&limit=2001", {}, bad)).status,
     ).toBe(400);
     expect(
-      (await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=-1", {}, bad)).status,
+      (await adminRequest("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=-1", {}, bad)).status,
     ).toBe(400);
     expect(
-      (await app.request("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=abc", {}, bad)).status,
+      (await adminRequest("/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&offset=abc", {}, bad)).status,
     ).toBe(400);
   });
 
@@ -192,8 +192,8 @@ describe("GET /api/report 路由", () => {
     const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
     const url = "/api/report?campaign=camp-1&since_iso=2026-11-01T00:00:00Z";
 
-    expect((await app.request(url, {}, env)).status).toBe(200);
-    expect((await app.request(url, {}, env)).status).toBe(200);
+    expect((await adminRequest(url, {}, env)).status).toBe(200);
+    expect((await adminRequest(url, {}, env)).status).toBe(200);
     expect(mockQuery).toHaveBeenCalledTimes(1);
     expect(kv.put).toHaveBeenCalledWith("stats:campaign:camp-1:2026-11-01T00:00:00Z", expect.any(String), {
       expirationTtl: 120,
@@ -201,14 +201,14 @@ describe("GET /api/report 路由", () => {
   });
 
   it("/over 未知 dim → 400", async () => {
-    const r = await app.request("/api/report/over?dim=nope", {}, ENV);
+    const r = await adminRequest("/api/report/over?dim=nope", {}, ENV);
     expect(r.status).toBe(400);
     // 错误响应不缓存（/api/* 兜底 no-store）
     expect(r.headers.get("cache-control")).toBe("no-store");
   });
 
   it("/over 非法 bucket → 400（白名单）", async () => {
-    const r = await app.request("/api/report/over?bucket=minute", {}, ENV);
+    const r = await adminRequest("/api/report/over?bucket=minute", {}, ENV);
     expect(r.status).toBe(400);
     const body: { error: string } = await r.json();
     expect(body.error).toContain("bucket");
@@ -223,7 +223,7 @@ describe("GET /api/report 路由", () => {
     });
     const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
     const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
-    const r = await app.request("/api/report/over?bucket=day", {}, env);
+    const r = await adminRequest("/api/report/over?bucket=day", {}, env);
     expect(r.status).toBe(200);
     const body: { bucket: string; rows: Array<{ bucket?: string; clicks: number }> } = await r.json();
     expect(body.bucket).toBe("day");
@@ -240,9 +240,9 @@ describe("GET /api/report 路由", () => {
     });
     const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
     const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
-    const r = await app.request("/api/report/over?dim=offerId", {}, env);
+    const r = await adminRequest("/api/report/over?dim=offerId", {}, env);
     expect(r.status).toBe(200);
-    expect(r.headers.get("cache-control")).toBe("public, max-age=30, s-maxage=60, stale-while-revalidate=30");
+    expect(r.headers.get("cache-control")).toBe("no-store");
     expect(mockQuery).toHaveBeenCalled();
     expect(kv.put).toHaveBeenCalled(); // miss → 回填 ae-stats-cache
   });
@@ -252,7 +252,7 @@ describe("GET /api/report 路由", () => {
     const cachedRows = [{ offerId: "offer-1", clicks: 5, uniques: 2 }];
     const kv = { get: vi.fn().mockResolvedValue(cachedRows), put: vi.fn() };
     const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
-    const r = await app.request("/api/report/over?dim=offerId", {}, env);
+    const r = await adminRequest("/api/report/over?dim=offerId", {}, env);
     expect(r.status).toBe(200);
     expect(mockQuery).not.toHaveBeenCalled(); // 命中即回，不查 AE
     const body: { rows: Array<{ offerId: string }> } = await r.json();
@@ -261,7 +261,7 @@ describe("GET /api/report 路由", () => {
 
   it("后端查询抛错 → 502", async () => {
     const env = { ANALYTICS_SQL: { query: vi.fn().mockRejectedValue(new Error("ae down")) }, AE_STATS_CACHE: {} };
-    const r = await app.request("/api/report?campaign=camp-1", {}, env);
+    const r = await adminRequest("/api/report?campaign=camp-1", {}, env);
     expect(r.status).toBe(502);
   });
 
@@ -275,7 +275,7 @@ describe("GET /api/report 路由", () => {
     const db = { prepare: vi.fn().mockReturnValue({ bind: vi.fn().mockReturnValue({ all }) }) };
     const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
     const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db, AE_STATS_CACHE: kv };
-    const r = await app.request("/api/report/over?dim=offerId&metrics=1", {}, env);
+    const r = await adminRequest("/api/report/over?dim=offerId&metrics=1", {}, env);
     expect(r.status).toBe(200);
     const body: any = await r.json();
     expect(body.metrics).toBe(true);
@@ -303,7 +303,7 @@ describe("GET /api/report 路由", () => {
     });
     const db = { prepare: vi.fn().mockReturnValue({ bind: vi.fn().mockReturnValue({ all }) }) };
     const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db };
-    const r = await app.request("/api/report/over?bucket=hour&metrics=1", {}, env);
+    const r = await adminRequest("/api/report/over?bucket=hour&metrics=1", {}, env);
     expect(r.status).toBe(200);
     const body: any = await r.json();
     expect(body.metrics).toBe(true);
@@ -316,7 +316,7 @@ describe("GET /api/report 路由", () => {
     });
     const db = { prepare: vi.fn() };
     const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db };
-    const r = await app.request("/api/report/over?dim=country&metrics=1", {}, env);
+    const r = await adminRequest("/api/report/over?dim=country&metrics=1", {}, env);
     expect(r.status).toBe(200);
     const body: any = await r.json();
     expect(body.rows[0]).toMatchObject({ country: "US", conversions: 0, revenue: 0, roi: 0 });
@@ -326,7 +326,7 @@ describe("GET /api/report 路由", () => {
   it("/over campaign_id 过滤透传到 AE 查询", async () => {
     const mockQuery = vi.fn().mockResolvedValue({ data: [] });
     const env = { ANALYTICS_SQL: { query: mockQuery } };
-    const r = await app.request("/api/report/over?dim=offerId&campaign_id=camp-1", {}, env);
+    const r = await adminRequest("/api/report/over?dim=offerId&campaign_id=camp-1", {}, env);
     expect(r.status).toBe(200);
     expect(mockQuery.mock.calls[0][0].params.campaign).toBe("camp-1");
   });
@@ -334,7 +334,7 @@ describe("GET /api/report 路由", () => {
   it("/over 带 until_iso → 只查 AE 的固定窗口（对账口径）", async () => {
     const mockQuery = vi.fn().mockResolvedValue({ data: [{ country: "US", clicks: "3", uniques: "1" }] });
     const env = { ANALYTICS_SQL: { query: mockQuery } };
-    const r = await app.request(
+    const r = await adminRequest(
       "/api/report/over?dim=country&since_iso=2026-11-03T00:00:00Z&until_iso=2026-11-04T00:00:00Z",
       {},
       env,

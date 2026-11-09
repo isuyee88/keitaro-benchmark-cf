@@ -115,9 +115,9 @@ track/
 
 | 路由 | 页面 | 数据来源 | 鉴权（最终态） | 优先级 |
 |---|---|---|---|---|
-| `/` | Dashboard：KPI 卡 + Landing/Offer/Source 面板 + Recent Clicks | `/api/report/over`、新增 `/api/stats/summary` | 读公开（暂） | P0 |
-| `/reports/trends` | Trends：时间序列 + 维度/度量切换 | `/api/report/over`（扩展时间桶） | 读公开（暂） | P0 |
-| `/reports/create` | Create report：维度×度量构建器 + 表格/导出 | `/api/report/over` | 读公开（暂） | P0 |
+| `/` | Dashboard：KPI 卡 + Landing/Offer/Source 面板 + Recent Clicks | `/api/report/over`、`/api/stats/summary` | 管理员 Bearer；HTTP `no-store`（#230） | P0 |
+| `/trends` | Trends：时间序列 + 维度/度量切换 | `/api/report/over` | 管理员 Bearer；HTTP `no-store`（#230） | P0 |
+| `/reports/create` | Create report：维度×度量构建器 + 表格/导出 | `/api/report/group` | 管理员 Bearer；HTTP `no-store`（#230） | P0 |
 | `/reports/clicks` | Click log：逐事件明细 + 过滤/分页/列配置 | **新增 `/api/admin/clicks`** | JWT（落地后） | P1 |
 | `/campaigns`、`/campaigns/:id` | Campaign 列表 + 编辑器（内嵌报表） | CRUD（未实现） | JWT | P2（与鉴权同批） |
 | `/flows/:id` | Flow 编辑器（归属 campaign） | CRUD（未实现） | JWT | P2 |
@@ -152,7 +152,7 @@ track/
 | G8 | `/api/admin/auth/login` + JWT | 用户拍板延后 | 管理页不可用 | 后端（最后） |
 
 **分流原则（遵守「鉴权最后」）：**
-- **P0/P1 只读面**只依赖已上线或新增的**只读**接口，先做；Click log 明细接口暂按公开只读上线，并在 api-plan 标注「鉴权落地后立即加 JWT + rate-limit」，作为显式接受的临时风险。
+- **P0/P1 只读面**依赖管理员接口；只读不授予匿名数据访问权。Click log 已由 FE4 加 JWT；#230 将报告、财务汇总、归因与自定义公式纳入同一管理员边界。
 - **P2 写侧 CRUD 与 G8 鉴权同批交付**，避免出现「无鉴权可写」的既成事实。
 
 ---
@@ -263,7 +263,7 @@ npm run test:e2e  → 33 passed（Dashboard 断言 kpi-conversions=5、kpi-reven
 - E2E `e2e/click-log.spec.ts` 5 例：分页（含同秒边界）不重不漏、过滤透传、列开关跨 reload 持久化、CSV 表头一致、排序不丢行。
 - 冒烟脚本 `ops/scripts/dev/click-detail.mjs`（首/次页不重叠 + 非法 limit 400）。
 **实测**：`npm run typecheck` exit 0；`npm test` 8 files / 55 tests passed；`npm run build` exit 0；`check:bundle` PASS（entry gzip 115.84 kB / 120 kB）；`npm run test:e2e` 40 passed。
-**已知风险**：`/api/admin/clicks` 当前为公开只读（「鉴权最后」约定），FE4 必须同批加 JWT + rate-limit 并回归本端点。
+**当前边界**：`/api/admin/clicks` 已由管理员 JWT 保护。#230 起所有报告与汇总先验签再查内部 KV/AE/D1；HTTP 成功和错误均为 `no-store`。
 
 ### FE4 · CRUD 面板 + 鉴权同批（P2，需 G3/G4/G5/G8）— ✅ 完成 2026-11-04
 **任务**：7 个实体列表/编辑器；zod schema；JWT 登录、路由守卫、401 跳转；后端 CRUD + `0003_objects.sql` + networks/domains 表。

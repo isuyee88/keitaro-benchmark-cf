@@ -5,12 +5,14 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { CACHE_TTL, publicCache } from "../lib/cache";
+import { CACHE_TTL } from "../lib/cache";
+import { requireAdmin } from "../lib/auth";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 import { SUMMARY_CONVERSIONS_SQL, conversionsSummarySql, queryReport, summaryClicksQuery } from "../lib/report";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 
 export const stats = new Hono<{ Bindings: Env }>();
+stats.use("*", requireAdmin);
 
 interface ClickRow {
   clicks: number | string;
@@ -41,12 +43,11 @@ stats.get("/summary", async (c) => {
   const cacheKey = `stats:summary:${since}${until ? `:${until}` : ""}`;
   const kv = c.env.AE_STATS_CACHE;
 
-  // 分层缓存 L3：汇总卡 TTL 比报表更短（60s），浏览器/边缘更短。
+  // 内部 KV 汇总 TTL 60s；HTTP no-store，且鉴权先于本次缓存读取。
   if (kv) {
     try {
       const hit = await kv.get(cacheKey, "json");
       if (hit) {
-        publicCache(c, CACHE_TTL.statsBrowser, CACHE_TTL.statsEdge);
         return c.json(hit);
       }
     } catch {
@@ -98,7 +99,6 @@ stats.get("/summary", async (c) => {
         /* 缓存写失败不阻汇总返回 */
       }
     }
-    publicCache(c, CACHE_TTL.statsBrowser, CACHE_TTL.statsEdge);
     return c.json(body);
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);

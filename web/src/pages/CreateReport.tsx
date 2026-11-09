@@ -226,7 +226,7 @@ export default function CreateReport() {
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState<string[]>(DEFAULT_VISIBLE);
 
-  // #14：自定义指标来自公开运行时投影；失败静默空列表（报表本身照常可用）。
+  // #14/#230：自定义指标来自管理员投影；可选列失败回退空列表。
   const customMetrics = useQuery({
     queryKey: ["custom-metrics"],
     queryFn: ({ signal }) => fetchCustomMetrics(signal),

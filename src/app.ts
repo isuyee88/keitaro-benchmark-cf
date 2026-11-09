@@ -34,8 +34,8 @@ app.use("*", requestLogger);
 app.use("*", timing());
 
 // PERF1 分层缓存兜底：/api/* 与 /c/* 默认 no-store。
-// 可公开聚合读（report/stats）在路由内先写 public Cache-Control，本中间件不覆盖；
-// 鉴权、CRUD、明细、postback、归因、健康探针与点击 302 全部落在默认 no-store。
+// 报表/财务/归因与管理侧先鉴权，HTTP 一律 no-store；内部 KV 聚合缓存不授予访问权限。
+// 公开品牌资产在路由内单独声明缓存策略。
 app.use("/api/*", async (c, next) => {
   await next();
   noStoreIfAbsent(c);

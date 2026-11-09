@@ -1,6 +1,6 @@
-// custom-metrics.ts —— 报表页消费自定义指标的公开运行时投影（#14）。
-// 走 /api/runtime/custom-metrics（公开只读，与 /api/runtime/currency 同源同缓存语义），
-// 不走 /api/admin/settings：报表页无需 admin token，失败时静默返回空列表而不是跳登录。
+// custom-metrics.ts —— 报表页读取受管理员鉴权保护的自定义指标投影（#14、#230）。
+// 可选列读取失败时回退空列表，保留调用方取消信号；报表主请求负责会话失效导航。
+import { getToken } from "./auth";
 import {
   evaluateFormula,
   formatMetricValue,
@@ -29,7 +29,12 @@ export interface CompiledMetric extends RuntimeMetric {
 
 export async function fetchCustomMetrics(signal?: AbortSignal): Promise<RuntimeMetric[]> {
   try {
-    const res = await fetch("/api/runtime/custom-metrics", { signal, cache: "no-store" });
+    const token = getToken();
+    const res = await fetch("/api/runtime/custom-metrics", {
+      signal,
+      cache: "no-store",
+      ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+    });
     if (!res.ok) return [];
     const data = (await res.json()) as { ok?: boolean; items?: RuntimeMetric[] };
     return Array.isArray(data?.items) ? data.items : [];

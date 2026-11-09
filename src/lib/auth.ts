@@ -4,6 +4,7 @@ import type { MiddlewareHandler } from "hono";
 
 import type { Env } from "../types";
 import { verifyJwt } from "./jwt";
+import { noStore } from "./cache";
 
 export function bearerToken(header: string | undefined): string | null {
   if (!header) return null;
@@ -22,6 +23,7 @@ export function safeEqual(a: string, b: string): boolean {
 }
 
 export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
+  noStore(c);
   // 登录端点自身放行（它负责换取 token）；其余 /api/admin/* 一律要求有效 JWT。
   if (c.req.path === "/api/admin/auth/login") return next();
 

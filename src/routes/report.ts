@@ -1,10 +1,11 @@
-// routes/report.ts —— M3.3 AE 报表读引擎 HTTP 路由（只读，外部/投流查询用）。
+// routes/report.ts —— 管理员 AE 报表读引擎 HTTP 路由（只读）。
 // GET /api/report?campaign=<campaignId>   → 单 campaign 按 offer 聚合
 // GET /api/report/over      ?dim=campaignId|offerId|... → 全局某维度聚合
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
 import type { Env } from "../types";
-import { CACHE_TTL, publicCache } from "../lib/cache";
+import { CACHE_TTL } from "../lib/cache";
+import { requireAdmin } from "../lib/auth";
 import { isValidSince, sinceFromQuery, startOfReportDay } from "../lib/time";
 import { networkReport, queryAllClickGroups, queryAllDimensionClicks } from "../lib/report-object";
 import { dimensionRange } from "../lib/stats-range";
@@ -36,6 +37,7 @@ import {
 } from "../lib/report-metrics";
 
 export const report = new Hono<{ Bindings: Env }>();
+report.use("*", requireAdmin);
 
 const MAX_CAMPAIGN_ID = 128;
 
@@ -97,7 +99,6 @@ report.get("/", async (c) => {
     const rows = await cachedRows(c.env.AE_STATS_CACHE, `stats:campaign:${campaign}:${since}`, CACHE_TTL.reportKv, () =>
       queryReport<ReportRow>(c.env.ANALYTICS_SQL, campaignReportQuery(campaign, since)),
     );
-    publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
     return c.json({ ok: true, campaign, since, rows: mapRows(rows) });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
@@ -137,7 +138,6 @@ report.get("/over", async (c) => {
           return mergeBucketMetrics(ae, conv);
         },
       );
-      publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
       return c.json({ ok: true, bucket, since, until: until ?? null, metrics, rows: mapRows(rows) });
     } catch (e: any) {
       return c.json({ ok: false, error: e?.message || "query failed" }, 502);
@@ -172,7 +172,6 @@ report.get("/over", async (c) => {
           return mergeDimensionMetrics(ae, conv, dim);
         },
       );
-      publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
       return c.json({ ok: true, dim, since, until, metrics, rows: mapRows(rows) });
     } catch (e: any) {
       return c.json({ ok: false, error: e?.message || "query failed" }, 502);
@@ -201,7 +200,6 @@ report.get("/over", async (c) => {
       undefined,
       metrics,
     );
-    publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
     return c.json({ ok: true, dim, since, metrics, rows: mapRows(rows) });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
@@ -296,7 +294,6 @@ report.get("/group", async (c) => {
         return { page: base, hasMore };
       },
     );
-    publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
     return c.json({
       ok: true,
       dims,
@@ -331,7 +328,6 @@ report.get("/networks", async (c) => {
       CACHE_TTL.reportKv,
       () => networkReport(c.env.DB, c.env.ANALYTICS_SQL, since, rawUntil || undefined),
     );
-    publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
     return c.json({ ok: true, since, until: rawUntil ?? null, attribution: "current-offer-membership", rows });
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
@@ -372,7 +368,6 @@ report.get("/range", async (c) => {
     try {
       const hit = await kv.get(cacheKey, "json");
       if (hit) {
-        publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
         return c.json(hit);
       }
     } catch {
@@ -390,7 +385,6 @@ report.get("/range", async (c) => {
         /* 缓存写失败不阻返回 */
       }
     }
-    publicCache(c, CACHE_TTL.reportBrowser, CACHE_TTL.reportEdge);
     return c.json(body);
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);

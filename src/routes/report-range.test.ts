@@ -1,7 +1,7 @@
 // report-range.test.ts —— M5 分层范围报表路由（D1 历史 / AE 今天 / 合并）。
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 
-import { app } from "../app";
+import { adminRequest } from "../lib/testing/admin-request";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { startOfReportDay } from "../lib/time";
 
@@ -18,15 +18,16 @@ afterAll(() => vi.useRealTimers());
 describe("GET /api/report/range", () => {
   it("dim 缺失/非法、since/until 非法、until<=since → 400", async () => {
     const env = { ANALYTICS_SQL: ae([]) } as any;
-    expect((await app.request("/api/report/range", {}, env)).status).toBe(400);
-    expect((await app.request("/api/report/range?dim=nope", {}, env)).status).toBe(400);
-    expect((await app.request("/api/report/range?dim=country&since_iso=bad", {}, env)).status).toBe(400);
+    expect((await adminRequest("/api/report/range", {}, env)).status).toBe(400);
+    expect((await adminRequest("/api/report/range?dim=nope", {}, env)).status).toBe(400);
+    expect((await adminRequest("/api/report/range?dim=country&since_iso=bad", {}, env)).status).toBe(400);
     expect(
-      (await app.request("/api/report/range?dim=country&since_iso=2026-11-04T00:00:00Z&until_iso=bad", {}, env)).status,
+      (await adminRequest("/api/report/range?dim=country&since_iso=2026-11-04T00:00:00Z&until_iso=bad", {}, env))
+        .status,
     ).toBe(400);
     expect(
       (
-        await app.request(
+        await adminRequest(
           "/api/report/range?dim=country&since_iso=2026-11-04T02:00:00Z&until_iso=2026-11-04T01:00:00Z",
           {},
           env,
@@ -38,11 +39,11 @@ describe("GET /api/report/range", () => {
   it("今天 → AE 实时段（200，source=ae，_no-store 不成立，公开短缓存）", async () => {
     const q = ae([{ country: "US", clicks: "9", uniques: "4" }]);
     const since = new Date(Date.now() - 3600_000).toISOString();
-    const r = await app.request(`/api/report/range?dim=country&since_iso=${encodeURIComponent(since)}`, {}, {
+    const r = await adminRequest(`/api/report/range?dim=country&since_iso=${encodeURIComponent(since)}`, {}, {
       ANALYTICS_SQL: q,
     } as any);
     expect(r.status).toBe(200);
-    expect(r.headers.get("cache-control")).toBe("public, max-age=30, s-maxage=60, stale-while-revalidate=30");
+    expect(r.headers.get("cache-control")).toBe("no-store");
     const body: any = await r.json();
     expect(body).toMatchObject({ ok: true, dim: "country", source: "ae" });
     expect(body.rows).toEqual([{ value: "US", clicks: 9, uniques: 4 }]);
@@ -68,7 +69,7 @@ describe("GET /api/report/range", () => {
       .bind(from, from)
       .run();
 
-    const r = await app.request(
+    const r = await adminRequest(
       `/api/report/range?dim=country&since_iso=${encodeURIComponent(from)}&until_iso=${encodeURIComponent(to)}`,
       {},
       { DB: db, ANALYTICS_SQL: ae([]) } as any,
@@ -95,7 +96,7 @@ describe("GET /api/report/range", () => {
       .bind(from, from)
       .run();
     const q = ae([{ country: "US", clicks: "3", uniques: "1" }]);
-    const r = await app.request(
+    const r = await adminRequest(
       `/api/report/range?dim=country&since_iso=${encodeURIComponent(from)}&until_iso=${encodeURIComponent(to)}`,
       {},
       { DB: db, ANALYTICS_SQL: q } as any,

@@ -4,16 +4,17 @@
 //   E2 POST /api/postback → 200 且 meta.attribution=updated（同步背填 conversion_attribution）
 //   E3 GET /api/attribution?clickId= → conversion 非 null 且 campaign/offer/flow/landing 与 token 一致
 // 经代理达 workers.dev（大陆直连被拦）。密钥从环境注入，不落仓库：
-//   CLICK_TOKEN_SECRET=<staging ct3 secret> POSTBACK_KEY=<staging key> node ops/scripts/dev/attribution-e2e-cloud.mjs
+//   需 CLICK_TOKEN_SECRET、POSTBACK_KEY，加 ADMIN_TOKEN 或 ADMIN_USERNAME/ADMIN_PASSWORD。
 // 注意：AE 入库有秒级延迟，E3 轮询最多 60s；超时如实 FAIL，不掩盖。
-// staging 冒烟会留下 conv-e2e-* / e2e-attr-* 行（不自动删，避免误伤）；
-// 手工清理：npx wrangler d1 execute keitaro-benchmark-db --remote --command "DELETE FROM conversions WHERE conversion_id LIKE 'conv-e2e-%'; DELETE FROM conversion_attribution WHERE click_id LIKE 'e2e-attr-%';"
+// staging 与生产共享 Worker/D1：此脚本会写点击/转化，仅在明确授权写入时运行。
+// 冒烟会留下 conv-e2e-* 行（不自动清理）；缺少管理员会话时在写入前退出。
 import { ProxyAgent } from "undici";
+import { adminErrorMessage, createAdminSession } from "./admin-session.mjs";
 
 const BASE = process.env.CLICK_BASE || process.argv[2] || "https://keitaro-benchmark-cf.suyee88.workers.dev";
 const SECRET = process.env.CLICK_SECRET || process.env.CLICK_TOKEN_SECRET || "";
 const KEY = process.env.POSTBACK_KEY || "";
-const PROXY = process.env.PROXY_URL || "http://127.0.0.1:7897";
+const PROXY = process.env.PROXY_URL ?? "http://127.0.0.1:7897";
 const dispatcher = PROXY ? new ProxyAgent(PROXY) : undefined;
 const TXT = dispatcher ? { dispatcher } : {};
 
@@ -33,14 +34,16 @@ async function signToken(payload, secret) {
   return `${b64url(sig)}.${b64url(enc.encode(canonical))}`;
 }
 
-/** 代理偶发 TLS reset：读请求重试 3 次，写请求不重试（避免重复 postback 干扰计数断言）。 */
-async function getJson(path, tries = 3) {
+/** 公开探针遇网络失败重试 3 次；受保护读取失败即停止，写请求不重试。 */
+async function getJson(path, admin, tries = 3) {
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(`${BASE}${path}`, { signal: AbortSignal.timeout(20000), ...TXT });
+      const r = admin
+        ? await admin.fetch(path)
+        : await fetch(`${BASE}${path}`, { signal: AbortSignal.timeout(20000), ...TXT });
       return { status: r.status, body: await r.json() };
     } catch (e) {
-      if (i === tries - 1) throw e;
+      if (admin || i === tries - 1) throw e;
       await new Promise((res) => setTimeout(res, 1500));
     }
   }
@@ -51,8 +54,11 @@ async function main() {
     console.error("[attr-e2e] 需 CLICK_TOKEN_SECRET + POSTBACK_KEY（staging secrets）");
     process.exit(2);
   }
+  const admin = await createAdminSession({ base: BASE, transport: TXT });
+  // An explicitly supplied token may have expired; validate it before creating any traffic or conversions.
+  await admin.fetch("/api/admin/auth/me");
   const health = await getJson("/api/health");
-  console.log(`[attr-e2e] health → ${health.status} ${JSON.stringify(health.body)}`);
+  console.log(`[attr-e2e] health → ${health.status}`);
   if (health.status !== 200) {
     process.exitCode = 1;
     return;
@@ -99,7 +105,7 @@ async function main() {
   const clickId = outboundPayload?.clickId || "";
   const e1 = click.status === 302 && Boolean(location) && Boolean(outboundToken) && Boolean(clickId);
   console.log(
-    `[attr-e2e] E1 /c → ${click.status} loc=${location || "-"} clickId=${clickId || "-"} ${e1 ? "✅" : "❌"}`,
+    `[attr-e2e] E1 /c → ${click.status} outboundToken=${Boolean(outboundToken)} clickIdPresent=${Boolean(clickId)} ${e1 ? "✅" : "❌"}`,
   );
   if (!e1) {
     console.error("[attr-e2e] 出站 subid 缺失，无法继续 postback");
@@ -118,7 +124,9 @@ async function main() {
   });
   const pbBody = await pb.json().catch(() => null);
   const e2 = pb.status === 200 && pbBody?.meta?.inserted === true && pbBody?.meta?.attribution === "updated";
-  console.log(`[attr-e2e] E2 postback → ${pb.status} ${JSON.stringify(pbBody?.meta)} ${e2 ? "✅" : "❌"}`);
+  console.log(
+    `[attr-e2e] E2 postback → ${pb.status} inserted=${pbBody?.meta?.inserted === true} attributionUpdated=${pbBody?.meta?.attribution === "updated"} ${e2 ? "✅" : "❌"}`,
+  );
 
   // E3 归因回查：AE 主路 + D1 背填附路都要命中
   const since = new Date(stamp - 3600_000).toISOString();
@@ -127,6 +135,7 @@ async function main() {
   for (let i = 0; i < 12; i++) {
     const r = await getJson(
       `/api/attribution?clickId=${encodeURIComponent(clickId)}&since_iso=${encodeURIComponent(since)}`,
+      admin,
     );
     if (r.status !== 200) {
       console.log(`[attr-e2e] E3 轮询 ${i}: HTTP ${r.status}`);
@@ -145,7 +154,7 @@ async function main() {
     conversion?.flowId === "flow-1" &&
     conversion?.landingId === "landing-1";
   console.log(
-    `[attr-e2e] E3 attribution matched=${matched} conversion=${JSON.stringify(conversion)} ${e3 ? "✅" : "❌"}`,
+    `[attr-e2e] E3 attribution matched=${matched} conversionPresent=${Boolean(conversion)} cache=no-store ${e3 ? "✅" : "❌"}`,
   );
 
   const pass = e1 && e2 && e3;
@@ -154,6 +163,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error("[attr-e2e] fatal", e.message);
-  process.exit(2);
+  console.error("[attr-e2e] fatal", adminErrorMessage(e));
+  process.exitCode = 2;
 });

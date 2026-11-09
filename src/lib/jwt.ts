@@ -56,24 +56,18 @@ export async function verifyJwt(token: string, secret: string, nowMs = Date.now(
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [head, body, sig] = parts;
-  let header: { alg?: string; typ?: string };
   try {
-    header = JSON.parse(new TextDecoder().decode(b64urlDecode(head))) as { alg?: string; typ?: string };
+    const header = JSON.parse(new TextDecoder().decode(b64urlDecode(head))) as { alg?: string; typ?: string } | null;
+    if (header?.alg !== "HS256") return null;
+    const ok = await crypto.subtle.verify("HMAC", await key(secret), b64urlDecode(sig), enc.encode(`${head}.${body}`));
+    if (!ok) return null;
+
+    const claims = JSON.parse(new TextDecoder().decode(b64urlDecode(body))) as AdminClaims | null;
+    if (!claims || typeof claims.sub !== "string" || typeof claims.exp !== "number" || typeof claims.iat !== "number")
+      return null;
+    if (claims.exp * 1000 <= nowMs) return null;
+    return claims;
   } catch {
     return null;
   }
-  if (header.alg !== "HS256") return null;
-
-  const ok = await crypto.subtle.verify("HMAC", await key(secret), b64urlDecode(sig), enc.encode(`${head}.${body}`));
-  if (!ok) return null;
-
-  let claims: AdminClaims;
-  try {
-    claims = JSON.parse(new TextDecoder().decode(b64urlDecode(body))) as AdminClaims;
-  } catch {
-    return null;
-  }
-  if (typeof claims.sub !== "string" || typeof claims.exp !== "number" || typeof claims.iat !== "number") return null;
-  if (claims.exp * 1000 <= nowMs) return null;
-  return claims;
 }

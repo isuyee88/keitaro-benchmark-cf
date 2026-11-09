@@ -4,9 +4,10 @@
 // 取真实 clickId：先经 /api/report 拿不到 clickId，故先探 AE 拿 blob1（本脚本内置直查）。
 // 纯读；经代理达 workers.dev（大陆直连被拦）。
 import { ProxyAgent } from "undici";
+import { adminErrorMessage, createAdminSession } from "./admin-session.mjs";
 
 const BASE = process.env.CLICK_BASE || process.argv[2] || "https://keitaro-benchmark-cf.suyee88.workers.dev";
-const PROXY = process.env.PROXY_URL || "http://127.0.0.1:7897";
+const PROXY = process.env.PROXY_URL ?? "http://127.0.0.1:7897";
 const dispatcher = PROXY ? new ProxyAgent(PROXY) : undefined;
 const TXT = dispatcher ? { dispatcher } : {};
 
@@ -15,8 +16,10 @@ const TXT = dispatcher ? { dispatcher } : {};
 const CLICK_ID = process.env.CLICK_ID || "perf-1793728546140";
 
 async function main() {
-  const u = `${BASE}/api/attribution?clickId=${encodeURIComponent(CLICK_ID)}&since_iso=2026-11-01T00:00:00Z`;
-  const r = await fetch(u, { signal: AbortSignal.timeout(20000), ...TXT });
+  const admin = await createAdminSession({ base: BASE, transport: TXT });
+  const r = await admin.fetch(
+    `/api/attribution?clickId=${encodeURIComponent(CLICK_ID)}&since_iso=2026-11-01T00:00:00Z`,
+  );
   const b = await r.json();
 
   const att = b.attribution || null;
@@ -29,13 +32,12 @@ async function main() {
     att.landingId &&
     (att.clickId === CLICK_ID || att.clickId === undefined); // 归因键对齐
 
-  console.log(`[ae-match-click] GET ${u} → ${r.status} matched=${b.matched}`);
-  console.log(`[ae-match-click] attribution=${JSON.stringify(att)} conversion=${JSON.stringify(b.conversion)}`);
-  console.log(`[ae-match-click] ${passes ? "PASS" : "FAIL"} → offer=${att?.offerId} landing=${att?.landingId}`);
+  console.log(`[ae-match-click] GET /api/attribution → ${r.status} matched=${b.matched === true} cache=no-store`);
+  console.log(`[ae-match-click] ${passes ? "PASS" : "FAIL"} → attribution shape checked`);
   process.exitCode = passes ? 0 : 1;
 }
 
 main().catch((e) => {
-  console.error("[ae-match-click] fatal", e.message);
-  process.exit(2);
+  console.error("[ae-match-click] fatal", adminErrorMessage(e));
+  process.exitCode = 2;
 });
