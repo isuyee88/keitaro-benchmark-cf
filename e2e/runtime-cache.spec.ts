@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-for (const projection of ["currency", "custom-metrics"]) {
+for (const projection of ["currency", "custom-metrics", "geo-profiles"]) {
   test(`#210 real HTTP ${projection} projection cannot remain fresh in browser cache`, async ({ page }) => {
     const response = await page.goto(`/api/runtime/${projection}`);
     // Page navigation carries no Bearer: formulas are private, display currency is public.

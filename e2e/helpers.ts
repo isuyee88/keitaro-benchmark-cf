@@ -222,6 +222,12 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
     templates: "templates",
   };
 
+  await page.route("**/api/runtime/geo-profiles", (route) =>
+    route.fulfill({
+      json: { ok: true, items: state.data.settings.geo_profiles.items },
+    }),
+  );
+
   await page.route("**/api/admin/settings**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());

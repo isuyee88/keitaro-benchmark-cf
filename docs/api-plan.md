@@ -37,6 +37,7 @@
 | `/api/attribution` | 归因读回查（管理员只读） | 管理员 JWT | `no-store` | ✅ M3.4、#230 |
 | `/api/stats/summary` | 点击+转化/收入汇总（管理员只读） | 管理员 JWT；先鉴权再访问 KV/AE/D1 | HTTP `no-store`；内部 KV 60s | ✅ G7、#230 |
 | `/api/runtime/custom-metrics` | 自定义指标与公式只读投影 | 管理员 JWT | `no-store` | ✅ #14、#230 |
+| `/api/runtime/geo-profiles` | Flow Filters 使用的国家组只读投影 | 管理员 JWT；先鉴权后读取固定 D1 设置 | `no-store`（含 401/503）；不访问 KV | ✅ #253 |
 | `/api/runtime/currency` | 展示币种公开投影 | 无（有意公开） | `no-store` | ✅ #30 |
 | `/api/admin/*` | 管理侧登录 + CRUD + 点击明细 + 品牌资产写 | JWT（FE4 已挂载） | 不缓存（CRUD/明细） | ✅ FE4 |
 | `/api/branding` | 品牌资产公开读取（Logo/Favicon，F7 #6） | 无（只读） | 元数据不缓存；二进制 `max-age=300` + ETag | ✅ F7 |
@@ -46,6 +47,17 @@
 - 前缀 `api` 之后的路径为语义路由（`report`/`attribution`/`postback`/`admin/...`）；点击热路径走 `/c/`（短路径压低 TTFB、避开 JSON 解析）。
 - 所有 `/api/*` 响应为统一 JSON 信封（§2.1）；`/c/` 按 Flow/Offer 配置返回跳转、Landing HTML 或 Action 内容。
 - 只读端点默认 `GET`；写端点分语义（`POST` 创建、`PATCH` 部分更新、`DELETE` 删除）。
+
+**#253 Flow Filters 国家组边界**：`GET /api/runtime/geo-profiles` 只读取
+`app_settings` 的 `geo_profiles` 行，返回 `{ok:true,items:[{id,name,countries}]}`。
+只有行确实不存在时才使用现有预置值；`items:[]` 保持为空。已存行缺少 `items`、
+坏 JSON、超界数据、绑定或数据库故障均返回安全的 503 `geo_profiles_unavailable`，
+不回落到默认值。读取前限制 JSON 文本大小，再按现有 schema 校验；省略
+`countries` 兼容规范化为 `[]`，国家值继续允许原有 1–80 字符规则，不新增 ISO2
+限制。该端点不读取全量 Settings、不返回 postback key，也不读取或回填 runtime KV
+快照。Filters 使用独立的严格有界解析器与查询键，携带取消信号和 `no-store`，
+加载／失败／空态不影响手工编辑；Geo profiles 保存后失效该查询键。现有 Settings
+GET 与其他消费者的行为不在本次变更范围。
 
 **#230 调用方与旧 HTTP 缓存收敛**：上述管理数据端点的匿名/坏/过期 Bearer 请求返回 401，且在读取内部缓存或查询 AE/D1 前停止；鉴权配置错误按既有规则 fail-closed。运维脚本通过 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 调用真实登录端点，或显式注入已有 `ADMIN_TOKEN`；不得用 JWT secret 在本地签发管理员 token。六个报表/归因验收脚本共用 `ops/scripts/dev/admin-session.mjs`，校验响应 `Cache-Control: no-store`，只输出状态、行数和形状判据，不打印 token、clickId、出站 URL、公式、财务值或归因明细。
 

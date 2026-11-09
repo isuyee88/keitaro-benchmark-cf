@@ -37,6 +37,7 @@ import { refreshEntityCache } from "../lib/entity-cache";
 import { apiFetch } from "../lib/api";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
+import { fetchGeoProfiles, geoProfilesQueryKey } from "../lib/geo-profiles";
 import {
   networkTemplateOptions,
   networkTemplateRows,
@@ -675,11 +676,15 @@ function FlowRowsEditor({
 }
 
 function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next: string) => void }) {
-  // #142：geo_profiles 数据源——仅 Filters 编辑器挂载时拉取（react-query 同 ["settings"] 键去重）。
-  // 不在编辑器外层急查：flows 编辑器挂载 ≠ Filters 面板被使用，省一次 settings 请求，
-  // 也避免未 mock settings 的用例/页面被多余 401 触发全局登出。
-  const settingsQ = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, retry: false });
-  const geoProfiles = settingsQ.data?.settings?.geo_profiles?.items ?? [];
+  const profilesQ = useQuery({
+    queryKey: geoProfilesQueryKey,
+    queryFn: ({ signal }) => fetchGeoProfiles(signal),
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const geoProfiles = profilesQ.isError ? [] : (profilesQ.data ?? []);
   const [rows, setRows] = useState<FlowFilterRow[]>(() => parseFlowFilters(value).rows);
   const [mode, setMode] = useState<"AND" | "OR">(() => parseFlowFilters(value).mode);
   // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
@@ -697,6 +702,27 @@ function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next
   };
   return (
     <div className="space-y-3" data-testid="flow-filters-editor">
+      {profilesQ.isPending ? (
+        <p role="status" className="text-sm text-[var(--tc-muted)]">
+          Loading Geo profiles… Manual filters remain available.
+        </p>
+      ) : profilesQ.isError ? (
+        <div role="alert" className="text-sm text-[var(--tc-neg)]">
+          Geo profiles could not be loaded. Manual filters remain available.
+          <button
+            type="button"
+            className="tc-btn ml-2"
+            disabled={profilesQ.isFetching}
+            onClick={() => void profilesQ.refetch()}
+          >
+            Reload Geo profiles
+          </button>
+        </div>
+      ) : geoProfiles.length === 0 ? (
+        <p role="status" className="text-sm text-[var(--tc-muted)]">
+          No Geo profiles available. Enter countries manually.
+        </p>
+      ) : null}
       <div className="flex items-center gap-2 text-sm">
         <span className="text-[var(--tc-muted)]">Logical relation</span>
         <div className="tc-seg" role="group" aria-label="Logical relation">

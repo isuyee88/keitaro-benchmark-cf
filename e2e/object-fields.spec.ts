@@ -479,6 +479,10 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
 // #142：Country 过滤器 Insert from a list —— 所选 geo profile 展开进 values（并集），
 // 保存后 filters JSON 含展开集（helpers 种子 usa-canada = ["United States","Canada"]）。
 test("#142 Flow Country 过滤器 Insert from a list（geo profile 展开进 filters JSON）", async ({ page }) => {
+  const settingsReads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/admin/settings") settingsReads.push(request.url());
+  });
   const store = await mockEntities(page, {
     flows: [
       {
@@ -505,6 +509,7 @@ test("#142 Flow Country 过滤器 Insert from a list（geo profile 展开进 fil
   // Insert from a list → usa-canada 展开并入（FR 保留，并集去重）。
   await page.getByLabel("Insert from a list 1").selectOption("usa-canada");
   await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, United States, Canada");
+  expect(settingsReads).toHaveLength(0);
   // #138：per-row IS NOT（非 uniqueness 维）→ __negate 平行键。
   await page.getByLabel("Filter mode 1").selectOption("reject");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -517,6 +522,120 @@ test("#142 Flow Country 过滤器 Insert from a list（geo profile 展开进 fil
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, United States, Canada");
   await expect(page.getByLabel("Filter mode 1")).toHaveValue("reject");
+});
+
+async function mockGeoProfileFlow(page: Page) {
+  await mockEntities(page, {
+    flows: [
+      {
+        id: "253",
+        name: "Geo filter fixture",
+        campaign_id: "1",
+        state: "inactive",
+        schema_type: "redirect",
+        filters: '{"country":["FR"],"__mode":"OR","__negate":["country"]}',
+      },
+    ],
+  });
+  const settings = await mockSettingsApi(page);
+  const control = {
+    status: 200,
+    body: undefined as unknown,
+    hold: false,
+    held: [] as Route[],
+    calls: 0,
+    settingsReads: [] as string[],
+  };
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/admin/settings") control.settingsReads.push(request.url());
+  });
+  await page.route("**/api/runtime/geo-profiles", async (route) => {
+    control.calls++;
+    if (control.hold) {
+      control.held.push(route);
+      return;
+    }
+    return json(
+      route,
+      control.status,
+      control.body === undefined ? { ok: true, items: settings.data.settings.geo_profiles.items } : control.body,
+    );
+  });
+  return { control, settings };
+}
+
+test("#253 Geo profile loading is explicit and leaves manual filters intact", async ({ page }) => {
+  const { control } = await mockGeoProfileFlow(page);
+  control.hold = true;
+  await page.goto("/flows/253");
+  expect(control.calls).toBe(0);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByTestId("flow-filters-editor").getByRole("status")).toContainText("Loading Geo profiles");
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR");
+  await page.getByLabel("Filter values 1").fill("FR, DE");
+  await expect.poll(() => control.held.length).toBe(1);
+  await control.held[0].fulfill({ json: { ok: true, items: [] } });
+  await expect(page.getByTestId("flow-filters-editor").getByRole("status")).toContainText("No Geo profiles available");
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, DE");
+  await expect(page.getByLabel("Filter mode 1")).toHaveValue("reject");
+  expect(control.settingsReads).toHaveLength(0);
+});
+
+for (const failure of ["service", "null", "empty"] as const) {
+  test(`#253 Geo profile ${failure} state preserves manual country editing without Settings fallback`, async ({
+    page,
+  }) => {
+    const { control } = await mockGeoProfileFlow(page);
+    control.status = failure === "service" ? 503 : 200;
+    control.body =
+      failure === "service"
+        ? { ok: false, error: "Unavailable" }
+        : { ok: true, items: failure === "empty" ? [] : null };
+    await page.goto("/flows/253");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    const editor = page.getByTestId("flow-filters-editor");
+    if (failure === "empty") await expect(editor.getByRole("status")).toContainText("No Geo profiles available");
+    else await expect(editor.getByRole("alert")).toContainText("Geo profiles could not be loaded");
+    await expect(page.getByLabel("Insert from a list 1")).toHaveCount(0);
+    await page.getByLabel("Filter values 1").fill("FR, CH");
+    await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, CH");
+    await expect(page.getByLabel("Filter mode 1")).toHaveValue("reject");
+    expect(control.calls).toBe(1);
+    expect(control.settingsReads).toHaveLength(0);
+    if (failure === "service") {
+      control.status = 200;
+      control.body = { ok: true, items: [{ id: "ch", name: "Swiss", countries: ["CH", "DE"] }] };
+      await editor.getByRole("button", { name: "Reload Geo profiles" }).click();
+      await page.getByLabel("Insert from a list 1").selectOption("ch");
+      await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, CH, DE");
+      expect(control.calls).toBe(2);
+    }
+  });
+}
+
+test("#253 saving Geo profiles invalidates the narrow projection within the same SPA session", async ({ page }) => {
+  const { control } = await mockGeoProfileFlow(page);
+  await page.goto("/flows/253");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByLabel("Insert from a list 1")).toContainText("USA and Canada");
+  expect(control.calls).toBe(1);
+  expect(control.settingsReads).toHaveLength(0);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Maintenance", exact: true }).first().click();
+  await page.getByRole("link", { name: "Geo profiles", exact: true }).first().click();
+  await page.getByTestId("geo-profile-create").click();
+  const dialog = page.getByRole("dialog", { name: "Geo profile" });
+  await dialog.getByLabel("Name", { exact: true }).fill("Fresh DACH");
+  await dialog.getByLabel("Countries", { exact: true }).fill("DE, AT, CH");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const beforeReturn = control.settingsReads.length;
+  await page.goBack();
+  await page.getByRole("link", { name: "Geo filter fixture", exact: true }).click();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByLabel("Insert from a list 1")).toContainText("Fresh DACH");
+  expect(control.calls).toBe(2);
+  expect(control.settingsReads.length).toBe(beforeReturn);
 });
 
 // #138：新增过滤器类型可保存——sourceid/subid 键须过服务端小写白名单（camelCase 即 400）。

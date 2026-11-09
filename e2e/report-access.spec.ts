@@ -13,6 +13,7 @@ const protectedPaths = [
   "/api/stats/summary",
   "/api/attribution?clickId=nonexistent-test-click",
   "/api/runtime/custom-metrics",
+  "/api/runtime/geo-profiles",
 ];
 
 test("#230 real Worker rejects anonymous and malformed report reads before accessing data", async ({ request }) => {
