@@ -81,11 +81,9 @@ test("workflow runs cloud-only checks once and blocks release before migration",
   assert.match(ci, /on:\s*pull_request:/);
   assert.doesNotMatch(ci, /^ {2}push:/m);
   assert.match(ci, /verify-local-preflight\.mjs/);
-  assert.match(ci, /Verify release evidence API contract with workflow token/);
-  assert.match(ci, /RELEASE_SHA:.*pull_request\.base\.sha/);
-  assert.match(ci, /pull-requests: read/);
-  assert.match(ci, /checks: read/);
-  assert.match(ci, /actions: read/);
+  assert.doesNotMatch(ci, /verify-merge-gate\.mjs/);
+  assert.doesNotMatch(ci, /RELEASE_SHA:.*pull_request\.base\.sha/);
+  assert.doesNotMatch(ci, /pull-requests: read|checks: read|actions: read/);
   assert.doesNotMatch(ci, /run: npm (test|run (lint|typecheck))/);
   assert.match(ci, /run: npm run build/);
   assert.match(ci, /run: npm run check:bundle/);
@@ -94,6 +92,7 @@ test("workflow runs cloud-only checks once and blocks release before migration",
   const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
   assert.match(deploy, /actions: read/);
   const gate = deploy.indexOf("verify-merge-gate.mjs");
+  assert.ok(gate > 0, "production deployment must retain merged-PR release evidence validation");
   assert.ok(gate > 0 && gate < deploy.indexOf("expand-only-guard.mjs"));
   assert.ok(gate < deploy.indexOf("d1 migrate staging"));
 });
