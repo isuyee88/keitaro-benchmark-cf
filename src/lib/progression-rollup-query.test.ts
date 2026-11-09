@@ -194,7 +194,7 @@ describe("#255 bounded identity and complete group keys", () => {
     { timeAxis: "event-time" },
     { campaignId: "01" },
     { campaignId: "0" },
-    { campaignId: 24600000000000000001 },
+    { campaignId: Number("24600000000000000001") },
     { campaignId: "1".repeat(21) },
     { campaignId: "1' OR 1=1" },
     { captureGeneration: "" },
@@ -286,15 +286,10 @@ describe("#255 strict all-or-nothing group decoder", () => {
     expect(decodeRollupGroups({ data: [], rows: 0 })).toEqual(invalid);
   });
   it("rejects finite sampled counts whose derived Flow CTR would be infinite", () => {
-    expect(decodeRollupGroups(envelope([
-      landing({ events: 1e-320, lpViews: 1e-320 }),
-      offer(),
-    ]))).toEqual(invalid);
+    expect(decodeRollupGroups(envelope([landing({ events: 1e-320, lpViews: 1e-320 }), offer()]))).toEqual(invalid);
   });
   it("does not hide inconsistent tiny sampled counts behind an absolute tolerance", () => {
-    expect(decodeRollupGroups(envelope([
-      landing({ events: 1e-320, lpViews: 1e-321 }),
-    ]))).toEqual(invalid);
+    expect(decodeRollupGroups(envelope([landing({ events: 1e-320, lpViews: 1e-321 })]))).toEqual(invalid);
   });
   it("keeps direct offers and an absent optional source valid", () => {
     expect(decodeRollupGroups(envelope([offer({ landingId: "", fromLanding: 0, lpClicks: 0 })]))).toMatchObject({

@@ -46,6 +46,7 @@ const MIGRATIONS = [
   "0031_admin_logs.sql",
   "0032_postback_outbox.sql",
   "0033_flow_independent_drafts.sql",
+  "0034_progression_rollup_snapshots.sql",
 ];
 
 interface SqliteStatement {
@@ -85,7 +86,7 @@ class TestStatement {
   }
 
   isSelect(): boolean {
-    return /^\s*SELECT\b/i.test(this.sql);
+    return /^\s*(?:SELECT|WITH)\b/i.test(this.sql);
   }
 }
 
