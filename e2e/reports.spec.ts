@@ -442,9 +442,7 @@ test("relative date presets send an exact bounded reporting window", async ({ pa
   await page.getByRole("button", { name: "时间范围" }).click();
   const initialCount = requests.length;
   await page.getByRole("button", { name: "Last 7 days" }).click();
-  await expect
-    .poll(() => requests.slice(initialCount).some((url) => url.searchParams.has("until_iso")))
-    .toBe(true);
+  await expect.poll(() => requests.slice(initialCount).some((url) => url.searchParams.has("until_iso"))).toBe(true);
   const request = requests.slice(initialCount).find((url) => url.searchParams.has("until_iso"))!;
   expect(Date.parse(request.searchParams.get("until_iso")!) - Date.parse(request.searchParams.get("since_iso")!)).toBe(
     7 * 24 * 60 * 60_000,
