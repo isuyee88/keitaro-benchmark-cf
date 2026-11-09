@@ -5,7 +5,15 @@
 //   - 跨今天 → D1 [from, 今天起点) + AE [今天起点, to) 按维度键合并求和。
 // 「今天」= Asia/Shanghai 的 00:00（UTC+8）。D1 侧只覆盖已汇总的完整小时，coverage 字段如实暴露缺口。
 import type { Env } from "../types";
-import { DIM_D1_COL, DIMS, dimensionRangeQuery, queryReport, type Dim, type ReportRow } from "./report";
+import {
+  DIM_D1_COL,
+  DIMS,
+  dimensionRangeQuery,
+  mapDimensionRows,
+  queryReport,
+  type Dim,
+  type ReportRow,
+} from "./report";
 import { startOfReportDay } from "./time";
 
 export interface RangeTotals {
@@ -119,15 +127,18 @@ export async function dimensionRange(
 
   // 完全在今天之内：AE only（实时，外层 KV 5 分钟缓存）
   if (from >= dayStartMs) {
-    const rows = await queryReport<ReportRow>(env.ANALYTICS_SQL, dimensionRangeQuery(dim, fromISO, toISO));
+    const rows = mapDimensionRows(
+      await queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, dimensionRangeQuery(dim, fromISO, toISO)),
+      dim,
+    );
     return { rows: mapAeTotals(rows, dim), source: "ae", coverage: { hours: 0, rolled: 0, complete: true } };
   }
 
   // 跨今天：D1 历史段 + AE 今天段
   const [d1, aeRows] = await Promise.all([
     queryD1Totals(env.DB, dim, fromISO, dayStart),
-    queryReport<ReportRow>(env.ANALYTICS_SQL, dimensionRangeQuery(dim, dayStart, toISO)),
+    queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, dimensionRangeQuery(dim, dayStart, toISO)),
   ]);
   const coverage = await rangeCoverage(env.DB, fromISO, dayStart);
-  return { rows: mergeTotals(d1, mapAeTotals(aeRows, dim)), source: "d1+ae", coverage };
+  return { rows: mergeTotals(d1, mapAeTotals(mapDimensionRows(aeRows, dim), dim)), source: "d1+ae", coverage };
 }

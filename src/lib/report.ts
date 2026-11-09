@@ -79,7 +79,7 @@ export function dimensionReportQuery(
   }
   const sql = `
 SELECT
-  ${col}                 AS ${dimension},
+  ${col}                 AS dim_value,
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
@@ -102,7 +102,7 @@ export function dimensionRangeQuery(
   const col = DIM_COL[dimension];
   const sql = `
 SELECT
-  ${col}                 AS ${dimension},
+  ${col}                 AS dim_value,
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
@@ -370,6 +370,16 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
     ...(r.bucket == null ? {} : { bucket: String(r.bucket) }),
   }));
+}
+
+/** Keep Analytics SQL's result alias neutral; map it to the public dimension after execution. */
+export function mapDimensionRows(rows: unknown[], dimension: Dim): ReportRow[] {
+  return mapRows(
+    rows.map((row) => {
+      const value = row as Record<string, unknown>;
+      return { ...value, [dimension]: value.dim_value ?? value[dimension] };
+    }),
+  );
 }
 
 function optionalTypeMetrics(r: Record<string, unknown>) {
