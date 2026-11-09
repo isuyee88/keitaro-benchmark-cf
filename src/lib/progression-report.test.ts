@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// @ts-expect-error The Worker typecheck excludes Node globals; this import runs only in Node unit tests.
+const { DatabaseSync } = await import("node:sqlite");
 import {
   buildProgressionAggregateQuery,
   decodeProgressionAggregate,
@@ -17,6 +19,80 @@ const valid = (events: unknown = 3, lpViews: unknown = 1, lpClicks: unknown = 1,
 afterEach(() => vi.useRealTimers());
 
 describe("#250 actual single aggregate reader", () => {
+  it("executes the generated WHERE/CASE semantics for scope, half-open time, direct offers and every probe prefix", () => {
+    // SQLite exercises the generated relational expressions locally. Only the
+    // platform-specific table reference changes; this is not cloud acceptance.
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(`CREATE TABLE progression_events (
+        timestamp TEXT, index1 TEXT, blob5 TEXT, blob1 TEXT, blob2 TEXT, blob12 TEXT, double2 INTEGER
+      )`);
+      const insert = db.prepare("INSERT INTO progression_events VALUES (?, ?, ?, ?, ?, ?, ?)");
+      const row = {
+        timestamp: range.since,
+        campaign: scope.campaignId,
+        flow: scope.flowId,
+        schema: "progression.v1",
+        kind: "offer_visit",
+        generation: "trusted-generation",
+        fromLanding: 1,
+      };
+      const add = (changes: Partial<typeof row> = {}) => {
+        const event = { ...row, ...changes };
+        insert.run(
+          event.timestamp,
+          event.campaign,
+          event.flow,
+          event.schema,
+          event.kind,
+          event.generation,
+          event.fromLanding,
+        );
+      };
+      add({ kind: "landing_view", fromLanding: 0 });
+      add();
+      add(); // A repeated CTA observation is still a separate server event.
+      add({ fromLanding: 0 }); // Direct Offer visits do not increment LP clicks.
+      for (const changes of [
+        { timestamp: range.until },
+        { timestamp: "2026-11-08T23:59:59.999Z" },
+        { campaign: "13" },
+        { flow: "35" },
+        { schema: "progression.v2" },
+        { kind: "unknown" },
+        { generation: "other-generation" },
+      ])
+        add(changes);
+      const probeGenerations = ["probe:accepted-uuid", "probe:another-uuid"];
+      for (const generation of probeGenerations) {
+        add({ generation, kind: "landing_view", fromLanding: 0 });
+        add({ generation });
+      }
+      const execute = (generation: string, policy: "business" | "probe_include" | "probe_exclude" = "business") => {
+        const built = buildProgressionAggregateQuery("preview", scope, range, generation, policy);
+        const sql = built.query.replace(/FROM events\.analyticsEngine\."[^"]+"/, "FROM progression_events");
+        return db.prepare(sql).get(built.params);
+      };
+      expect(execute("trusted-generation")).toMatchObject({ events: 4, lpViews: 1, lpClicks: 2, offerVisits: 3 });
+      for (const generation of probeGenerations) {
+        expect(execute(generation)).toMatchObject({ events: 0, lpViews: null, lpClicks: null, offerVisits: null });
+        expect(execute(generation, "probe_include")).toMatchObject({
+          events: 2,
+          lpViews: 1,
+          lpClicks: 1,
+          offerVisits: 1,
+        });
+        expect(execute(generation, "probe_exclude")).toMatchObject({
+          events: 0,
+          lpViews: null,
+          lpClicks: null,
+          offerVisits: null,
+        });
+      }
+    } finally {
+      db.close();
+    }
+  });
   it("uses one fixed-schema/time/scope parameterized aggregate and excludes all probe generations before aggregation", () => {
     const query = buildProgressionAggregateQuery("production", scope, range, "trusted-generation");
     expect(query.params).toEqual({

@@ -268,6 +268,71 @@ force readiness. If production query readiness is unavailable after release,
 configuration assertions and published documentation cannot replace that cloud
 acceptance evidence.
 
+## Single saved Flow reader (#250 / #104 B2-read)
+
+`GET /api/report/progression` requires administrator Bearer authentication and
+exactly one each of `campaign_id`, `flow_id`, `since_iso` and `until_iso`. Unknown
+or duplicate keys are rejected. IDs are positive canonical decimal strings of at
+most 20 digits; timestamps are canonical UTC with milliseconds. The half-open
+range `[since, until)` must be positive, at most 31 days and not in the future.
+The environment, dataset, schema and generation are server-owned. After input
+validation, the independent `report-progression` limiter and one bounded D1 read
+verify that the nonarchived Flow belongs to the nonarchived Campaign. Missing or
+malformed bindings, limiter results and membership results remain safe failures.
+All responses use `Cache-Control: no-store`; this route performs no writes.
+
+The strict `progression-report.v1` envelope contains requested scope/range,
+capture/coverage/query state, source, sampling, timestamps and four nullable
+metrics. LP views count `landing_view`; Offer visits count `offer_visit`; LP clicks
+count only `offer_visit` with `fromLanding=true`. LP CTR is `100 * clicks / views`.
+A known zero remains zero, a zero denominator yields null CTR, and repeat CTA
+observations can legitimately produce CTR above 100%. Unknown, unavailable,
+pending or partially covered values remain null, with a reason; none becomes zero.
+Counts may be fractional sampled estimates. These are server-prepared-response
+observations, not browser loads, unique visitors or an entry-click cohort.
+
+The actual read engine issues one parameterized COUNT/SUM/CASE aggregate over the
+fixed dataset/schema and requested Campaign/Flow/time/generation. Business SQL
+excludes the entire `probe:` generation prefix before aggregation. Its strict
+decoder requires one row, valid finite nonnegative aggregate/statistics values,
+consistent kind totals and clicks no greater than Offer visits. SQL-null sums
+normalize to zero only after an explicit successful zero COUNT. Analytics SQL
+applies sampling weights automatically; the engine neither multiplies weights nor
+rounds counts. It waits at most four seconds without retry; this bounds HTTP wait,
+not cancellation or scan cost. Filtering uses Analytics Engine `timestamp`
+(`timeAxis: analytics-engine-timestamp`), rather than event `occurredAt` in `blob9`.
+
+No business producer or trustworthy coverage authority is enabled. Therefore a
+valid saved Flow currently returns `not_enabled`, four null values, unknown
+coverage and `queryState: not_queried`, with no Analytics Engine business query.
+Dataset readiness, existing entry clicks, deployment time and synthetic probe
+visibility cannot enable business capture. The Campaign Flows tab expands one
+saved Flow summary at a time. Scope, schema, range and report version identify the
+query; selection, range changes and manual refresh replace the frozen range.
+There is no row-wide N+1 querying, polling, automatic retry or old-scope placeholder.
+Loading, failure and null states hide prior successful values. Browser fixtures
+exercise all states independently of real production availability.
+
+The authenticated Preview-only
+`GET /api/admin/analytics/progression/read-diagnostic` exercises that same engine
+against the already accepted historical #246 probe. It accepts only `probe_id`,
+`since_iso` and `until_iso`, pins the accepted probe UUID and reserved scope, and
+restricts the interval to at most 15 minutes inside
+`2026-11-09T20:35:00.000Z..20:50:00.000Z`, containing the accepted observation at
+`20:38:47Z`. Production/staging reject 404 before parameters, limiter or resources.
+An independent diagnostic limiter permits at most two sequential SQL reads;
+failure stops the comparison. The include and exclude queries have identical
+parameters, with exclusion adding only the full-prefix predicate. Results are
+explicitly synthetic and retain `captureState: not_enabled`. This diagnostic adds
+no event-submission authorization: #246's write budget is exhausted. Actual cloud
+acceptance must be recorded separately with exact source/version and a finite
+GET-only request budget; local fixtures are not that evidence.
+
+This reader can close only #250. Parent #104 remains open for trustworthy
+coverage/control, atomic hourly snapshots, signed local-LP CTA, actual Before/After
+producers and real business available/partial/pending acceptance. This change adds
+no capture epoch migration, producer, CTA, Cron, `CLICK_AE` or attribution changes.
+
 ## Official references checked 2026-11-10
 
 - [Analytics SQL Workers binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/): account scope, query request, default response and error/retry behavior.

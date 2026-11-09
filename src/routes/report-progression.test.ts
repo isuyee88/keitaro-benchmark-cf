@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const secret = "test-reader-admin-secret-250-000000";
 const path = "/api/report/progression";
@@ -40,6 +41,33 @@ const request = (e: ReturnType<typeof env>, url = `${path}?${search}`, headers: 
   app.request(url, { headers }, e as never);
 
 describe("#250 single Flow reader boundary", () => {
+  it("verifies real integer D1 membership and rejects archived or mismatched resources", async () => {
+    const DB = await createTestD1();
+    const e = env();
+    try {
+      DB.raw.prepare("INSERT INTO campaigns (id, name) VALUES (1, 'Reader campaign'), (3, 'Other campaign')").run();
+      DB.raw.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (2, '1', 'Reader Flow')").run();
+      const read = (query = search) =>
+        app.request(`${path}?${query}`, { headers: { authorization } }, { ...e, DB } as never);
+      const success = await read();
+      expect(success.status).toBe(200);
+      expect(await success.json()).toMatchObject({
+        ok: true,
+        summary: { scope: { campaignId: "1", flowId: "2" }, capture: { state: "not_enabled" } },
+      });
+      expect((await read(search.replace("campaign_id=1", "campaign_id=3"))).status).toBe(404);
+      DB.raw.prepare("UPDATE flows SET archived_at = '2026-11-10' WHERE id = 2").run();
+      expect((await read()).status).toBe(404);
+      DB.raw.prepare("UPDATE flows SET archived_at = NULL WHERE id = 2").run();
+      DB.raw.prepare("UPDATE campaigns SET archived_at = '2026-11-10' WHERE id = 1").run();
+      expect((await read()).status).toBe(404);
+      expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+      expect(e.PROGRESSION_AE.writeDataPoint).not.toHaveBeenCalled();
+      expect(e.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+    } finally {
+      DB.close();
+    }
+  });
   it("does not accept a malformed or wrong-scope resource result as known disabled capture", async () => {
     for (const row of [{}, { id: "3", campaign_id: "1" }, { id: "2", campaign_id: "9" }]) {
       const e = env();

@@ -6,9 +6,9 @@ import {
   PROGRESSION_SAMPLING,
   progressionRangeSchema,
   progressionReportRequestSchema,
-  type ProgressionReason,
   type ProgressionReportRequest,
 } from "../../shared/progression-report-contract";
+import type { ProgressionUnavailableReason } from "../../shared/progression-report-metadata";
 import { requireAdmin } from "../lib/auth";
 import { progressionDataset } from "../lib/progression-query";
 import { readProgressionAggregate } from "../lib/progression-report";
@@ -26,7 +26,9 @@ function exactParameters(params: URLSearchParams, names: string[]): boolean {
 }
 async function limited(env: Env, key: string): Promise<"allowed" | "rate_limited" | "limiter_unavailable"> {
   try {
-    return (await env.ADMIN_RATE_LIMITER.limit({ key })).success === true ? "allowed" : "rate_limited";
+    const result = await env.ADMIN_RATE_LIMITER.limit({ key });
+    if (typeof result?.success !== "boolean") return "limiter_unavailable";
+    return result.success ? "allowed" : "rate_limited";
   } catch {
     return "limiter_unavailable";
   }
@@ -50,7 +52,7 @@ reportProgression.get("/", async (c) => {
   });
   if (!parsed.success || Date.parse(parsed.data.until) > now) return c.json({ ok: false, code: "invalid_query" }, 400);
   const request: ProgressionReportRequest = parsed.data;
-  const unavailable = (reason: ProgressionReason) => ({
+  const unavailable = (reason: ProgressionUnavailableReason) => ({
     ok: false,
     code: reason,
     summary: disabledProgressionSummary(request, checkedAt, reason),
@@ -65,13 +67,15 @@ reportProgression.get("/", async (c) => {
   }
   try {
     const flow = await c.env.DB.prepare(
-      `SELECT f.id, f.campaign_id FROM flows f
+      `SELECT CAST(f.id AS TEXT) AS id, CAST(f.campaign_id AS TEXT) AS campaign_id FROM flows f
 JOIN campaigns c ON c.id = f.campaign_id
 WHERE f.id = ? AND f.campaign_id = ? AND f.archived_at IS NULL AND c.archived_at IS NULL LIMIT 1`,
     )
       .bind(request.flowId, request.campaignId)
-      .first();
+      .first<{ id: string; campaign_id: string }>();
     if (!flow) return c.json({ ok: false, code: "scope_not_found" }, 404);
+    if (flow.id !== request.flowId || flow.campaign_id !== request.campaignId)
+      return c.json(unavailable("scope_unavailable"), 503);
   } catch {
     return c.json(unavailable("scope_unavailable"), 503);
   }

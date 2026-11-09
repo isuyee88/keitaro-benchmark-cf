@@ -6,6 +6,8 @@ import {
   PROGRESSION_SAMPLING,
   PROGRESSION_REASONS,
   PROGRESSION_STATES,
+  PROGRESSION_UNAVAILABLE_REASONS,
+  type ProgressionUnavailableReason,
 } from "./progression-report-metadata";
 export {
   PROGRESSION_REPORT_VERSION,
@@ -187,7 +189,13 @@ export const progressionSummarySchema = z
         Object.values(metrics).every((metric) => metric.reason === "capture_not_enabled") &&
         coverage.missingIntervals.every((interval) => interval.reason === "capture_not_enabled")
       );
-    if (capture.state === "unavailable") return summary.queryState === "unavailable";
+    if (capture.state === "unavailable")
+      return (
+        summary.queryState === "unavailable" &&
+        Object.values(metrics).every((metric) =>
+          PROGRESSION_UNAVAILABLE_REASONS.some((reason) => reason === metric.reason),
+        )
+      );
     if (capture.generation === null || capture.evidence === null) return false;
     if (capture.state === "pending")
       return (
@@ -208,7 +216,7 @@ export const progressionResponseSchema = z.object({ ok: z.literal(true), summary
 export function disabledProgressionSummary(
   request: ProgressionReportRequest,
   checkedAt: string,
-  reason: ProgressionReason = "capture_not_enabled",
+  reason: "capture_not_enabled" | ProgressionUnavailableReason = "capture_not_enabled",
 ): ProgressionSummary {
   const state = reason === "capture_not_enabled" ? "not_enabled" : "unavailable";
   const metric = () => ({ value: null, state, reason }) as const;

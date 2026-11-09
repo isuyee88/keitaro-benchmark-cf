@@ -2,9 +2,42 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { apiFetch } from "./api";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe("API validation errors", () => {
+  it("retains the API deadline with a caller signal without aborting that caller", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn().mockImplementation(
+      (_path: string, options: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          options.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+            once: true,
+          });
+        }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const caller = new AbortController();
+    const expected = expect(
+      apiFetch("/api/report/progression", { signal: caller.signal, timeoutMs: 25 }),
+    ).rejects.toMatchObject({
+      status: 0,
+      code: "timeout",
+    });
+    await vi.advanceTimersByTimeAsync(25);
+    await expected;
+    expect(caller.signal.aborted).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("handles an invalid JSON error safely and leaves login401 handling to its form", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not-json", { status: 401 })));
+    const assign = vi.fn();
+    vi.stubGlobal("window", { location: { pathname: "/login", search: "", assign } });
+    await expect(apiFetch("/api/admin/auth/login")).rejects.toMatchObject({ status: 401, message: "HTTP 401" });
+    expect(assign).not.toHaveBeenCalled();
+  });
   it("forwards caller cancellation so a replaced Flow query stops without a timeout error", async () => {
     vi.stubGlobal(
       "fetch",

@@ -16,9 +16,11 @@ const metrics = [
 export default function FlowProgressionSummary({
   request,
   flowName,
+  onRefresh,
 }: {
   request: ProgressionReportRequest;
   flowName: string;
+  onRefresh: () => void;
 }) {
   const query = useQuery({
     queryKey: progressionQueryKey(request),
@@ -43,17 +45,12 @@ export default function FlowProgressionSummary({
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-medium">LP/Offer progression · {flowName}</h3>
-        <button
-          type="button"
-          className="tc-btn ml-auto text-xs"
-          disabled={query.isFetching}
-          onClick={() => void query.refetch()}
-        >
+        <button type="button" className="tc-btn ml-auto text-xs" disabled={query.isFetching} onClick={onRefresh}>
           刷新 LP/Offer 指标
         </button>
       </div>
       <p className="mt-1 text-xs text-[var(--tc-muted)]">
-        {request.since} — {request.until}（UTC，按事件时间）
+        {request.since} — {request.until}（UTC，按采集记录时间）
       </p>
       {query.isFetching ? (
         <p role="status" className="mt-3 text-sm">

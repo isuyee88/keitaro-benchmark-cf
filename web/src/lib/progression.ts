@@ -11,6 +11,7 @@ import {
   PROGRESSION_REPORT_VERSION,
   PROGRESSION_SCHEMA,
   PROGRESSION_STATES,
+  PROGRESSION_UNAVAILABLE_REASONS,
 } from "../../../shared/progression-report-metadata";
 import { ApiError, apiFetch } from "./api";
 
@@ -149,7 +150,8 @@ function summary(value: unknown): value is ProgressionSummary {
     value.coverage.complete !== (absent.length === 0)
   )
     return false;
-  if (!["ready", "not_queried", "unavailable"].includes(String(value.queryState))) return false;
+  if (typeof value.queryState !== "string" || !["ready", "not_queried", "unavailable"].includes(value.queryState))
+    return false;
   if (
     value.queryState === "ready"
       ? value.source !== "ae" || value.dataAsOf === null
@@ -189,7 +191,11 @@ function summary(value: unknown): value is ProgressionSummary {
       metrics.every((item) => item.reason === "capture_not_enabled") &&
       absent.every((interval) => interval.reason === "capture_not_enabled")
     );
-  if (value.capture.state === "unavailable") return value.queryState === "unavailable";
+  if (value.capture.state === "unavailable")
+    return (
+      value.queryState === "unavailable" &&
+      metrics.every((item) => PROGRESSION_UNAVAILABLE_REASONS.some((reason) => reason === item.reason))
+    );
   if (value.capture.generation === null || value.capture.evidence === null) return false;
   if (value.capture.state === "pending")
     return (

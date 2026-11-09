@@ -2711,6 +2711,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               <FlowProgressionSummary
                 request={{ campaignId: String(id), flowId: String(progressionFlow.id), ...progressionRange }}
                 flowName={String(progressionFlow.name ?? progressionFlow.id)}
+                onRefresh={() => setProgressionMoment(Date.now())}
               />
             )}
           </div>
