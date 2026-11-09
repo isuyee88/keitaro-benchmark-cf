@@ -5,12 +5,14 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { CACHE_TTL, publicCache } from "../lib/cache";
+import { CACHE_TTL } from "../lib/cache";
+import { requireAdmin } from "../lib/auth";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 import { SUMMARY_CONVERSIONS_SQL, conversionsSummarySql, queryReport, summaryClicksQuery } from "../lib/report";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 
 export const stats = new Hono<{ Bindings: Env }>();
+stats.use("*", requireAdmin);
 
 interface ClickRow {
   clicks: number | string;
@@ -46,7 +48,6 @@ stats.get("/summary", async (c) => {
     try {
       const hit = await kv.get(cacheKey, "json");
       if (hit) {
-        publicCache(c, CACHE_TTL.statsBrowser, CACHE_TTL.statsEdge);
         return c.json(hit);
       }
     } catch {
@@ -98,7 +99,6 @@ stats.get("/summary", async (c) => {
         /* 缓存写失败不阻汇总返回 */
       }
     }
-    publicCache(c, CACHE_TTL.statsBrowser, CACHE_TTL.statsEdge);
     return c.json(body);
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);

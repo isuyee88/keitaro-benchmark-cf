@@ -5,6 +5,7 @@
 // 无写；postback 维持 M2 占位（M4 才真写 conversions）。
 import { Hono } from "hono";
 import type { Env } from "../types";
+import { requireAdmin } from "../lib/auth";
 import {
   clickMatchQuery,
   queryClickMatch,
@@ -14,6 +15,7 @@ import {
 } from "../lib/attribution";
 
 export const attribution = new Hono<{ Bindings: Env }>();
+attribution.use("*", requireAdmin);
 
 function sinceDefault(): string {
   // 归因回查需时间下界（Analytics SQL 强制）；默认近 24h，可 ?since_iso= 覆盖。
