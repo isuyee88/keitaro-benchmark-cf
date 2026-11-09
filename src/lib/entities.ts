@@ -677,8 +677,10 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
   const clauses = ["archived_at IS NULL"];
   const params: unknown[] = [];
   if (filter.search) {
-    clauses.push(`${searchColumn(def)} LIKE ?`);
-    params.push(`%${filter.search}%`);
+    // D1 limits LIKE patterns to 50 bytes. instr avoids that limit and treats
+    // %/_ literally; SQLite lower preserves LIKE's default ASCII case folding.
+    clauses.push(`instr(lower(${searchColumn(def)}), lower(?)) > 0`);
+    params.push(filter.search);
   }
   if (filter.state && stateColumn(def)) {
     clauses.push(`${stateColumn(def)} = ?`);

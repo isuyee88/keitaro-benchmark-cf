@@ -146,18 +146,18 @@ describe("SQL builders", () => {
 
     const filtered = listEntityPaged(def, 25, 50, { search: "a", state: "paused" }, "name", "asc");
     expect(filtered.sql).toBe(
-      "SELECT * FROM offers WHERE archived_at IS NULL AND name LIKE ? AND status = ? ORDER BY name ASC, id DESC LIMIT ? OFFSET ?",
+      "SELECT * FROM offers WHERE archived_at IS NULL AND instr(lower(name), lower(?)) > 0 AND status = ? ORDER BY name ASC, id DESC LIMIT ? OFFSET ?",
     );
-    expect(filtered.params).toEqual(["%a%", "paused", 25, 50]);
+    expect(filtered.params).toEqual(["a", "paused", 25, 50]);
 
     // domains 没有 name 列：搜索走 hostname；状态列仍是 status。
     expect(listEntityPaged(domains, 25, 0, { search: "x", state: "active" }, "hostname", "asc").sql).toContain(
-      "hostname LIKE ? AND status = ?",
+      "instr(lower(hostname), lower(?)) > 0 AND status = ?",
     );
 
     expect(countEntityFiltered(def, { search: "a" })).toEqual({
-      sql: "SELECT COUNT(*) AS n FROM offers WHERE archived_at IS NULL AND name LIKE ?",
-      params: ["%a%"],
+      sql: "SELECT COUNT(*) AS n FROM offers WHERE archived_at IS NULL AND instr(lower(name), lower(?)) > 0",
+      params: ["a"],
     });
     // sortableColumns = 审计列 + 可写列；排序标识符只允许来自这里。
     expect(sortableColumns(def)).toEqual(["id", "created_at", "updated_at", ...def.fields]);
