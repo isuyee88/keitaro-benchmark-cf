@@ -432,7 +432,8 @@ click.get("/:token", async (c) => {
 
   // 2.1 Flow 决策（#101，对齐 Keitaro 三层顺序 docs streams.html「How flows work」）：
   //     ① Forced 组：按 position 升序取第一个 filters 命中的 active Forced flow；
-  //     ② Regular 组：token 显式绑定优先（绑定失效不拦组），否则在 active 且过滤器命中的
+  //     token 显式绑定任何 active Flow 时直接选择该 Flow（绑定失效不拦组）。
+  //     ② Regular 组：否则在 active 且过滤器命中的
   //        Regular flow 中按 campaign.flow_rotation 档位抽签（#103：weighted/sequential/random）；
   //     ③ Default 兜底：全组未命中用 Default flow（Default 不过滤——Keitaro 语义
   //        「click isn't suitable for any other flows to don't pass traffic away」）；
@@ -505,10 +506,7 @@ click.get("/:token", async (c) => {
         ? pickRandom(regulars, clickId)
         : pickWeighted(regulars, clickId);
   const selectedFlow =
-    (boundFlow?.state === "active" && boundFlow.isDefault !== 1 ? boundFlow : undefined) ??
-    forcedFlow ??
-    pickedRegular ??
-    defaultFlow;
+    (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? pickedRegular ?? defaultFlow;
 
   // 2.1.1 #104-S1：多行 rotation 二级抽行（Keitaro streams.html「Schema」）。
   //  行权重为相对权重（行和≠100 允许）；全 0 或无行 → 回退 flow 顶层 offer/landing。

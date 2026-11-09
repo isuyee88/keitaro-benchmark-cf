@@ -31,7 +31,7 @@ interface FlowTargetRow {
 }
 
 function hasStandaloneTarget(flow: FlowTargetRow, requestHost: string): boolean {
-  if (FLOW_ACTION_TYPES.includes(flow.action_type as never)) return true;
+  if (FLOW_ACTION_TYPES.some((type) => type === flow.action_type)) return true;
   if (!flow.direct_url) return false;
   try {
     const target = new URL(flow.direct_url);
