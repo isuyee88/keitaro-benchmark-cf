@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-import { mockEntityApi } from "./helpers";
+import { mockEntityApi, mockSettingsApi } from "./helpers";
 
 // M6.2 报表线 UI：参考 Keitaro 的 Dashboard / Trends / Create report 布局与指标口径。
 // 用路由拦截喂固定 fixture，断言确定性渲染与空/错三态；后端加权口径由单测覆盖。
@@ -518,6 +518,67 @@ test("#36 Create report: grouped results beyond one page are loop-fetched until 
   expect(second.searchParams.get("limit")).toBe("2000");
 
   expect(errors).toEqual([]);
+});
+
+test("#210 export history refreshes after an export from another page", async ({ page }) => {
+  await mockReport(page);
+  await mockSettingsApi(page);
+  const exports: Array<Record<string, unknown>> = [];
+  await page.route("**/api/admin/exports**", async (route) => {
+    if (route.request().method() === "POST") {
+      const data = route.request().postDataJSON();
+      const row = { id: "fresh-export", file_name: data.fileName, format: "csv", size_bytes: 12, created_at: "" };
+      exports.push(row);
+      return route.fulfill({ json: { ok: true, row } });
+    }
+    return route.fulfill({ json: { ok: true, rows: exports } });
+  });
+  await page.goto("/reports/exported");
+  await expect(page.getByTestId("exports-empty")).toBeVisible();
+  const sidebar = page.getByLabel("主导航");
+  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
+  await sidebar.getByRole("link", { name: "Create report", exact: true }).click();
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByTestId("report-table")).toBeVisible();
+  const recorded = page.waitForResponse(
+    (response) => response.url().endsWith("/api/admin/exports") && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await recorded;
+  await sidebar.getByRole("link", { name: "Exported reports", exact: true }).click();
+  await expect(page.getByTestId("exports-row-fresh-export")).toBeVisible();
+});
+
+test("#210 report builder refreshes runtime metrics after settings save", async ({ page }) => {
+  await mockReport(page);
+  const state = await mockSettingsApi(page, { custom_metrics: { items: [] } });
+  await page.route("**/api/runtime/custom-metrics**", (route) =>
+    route.fulfill({ json: { ok: true, items: state.data.settings.custom_metrics.items } }),
+  );
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByTestId("report-table")).toBeVisible();
+  const sidebar = page.getByLabel("主导航");
+  await sidebar.getByRole("button", { name: "Settings", exact: true }).click();
+  await sidebar.getByRole("link", { name: "Custom metrics", exact: true }).click();
+  await page.getByTestId("custom-metric-add").click();
+  const dialog = page.getByRole("dialog", { name: "Custom metric", exact: true });
+  await dialog.getByLabel("Name", { exact: true }).fill("Fresh metric");
+  await dialog.getByLabel("Formula", { exact: true }).fill("clicks * 2");
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/admin/settings/custom_metrics") && response.request().method() === "PUT",
+  );
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await saved;
+  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
+  await sidebar.getByRole("link", { name: "Create report", exact: true }).click();
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByTestId("column-picker").click();
+  await expect(page.getByRole("checkbox", { name: "Fresh metric", exact: true })).toBeVisible();
 });
 
 test("Create report: custom metric columns are evaluated per row (#14)", async ({ page }) => {
