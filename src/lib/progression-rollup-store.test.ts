@@ -444,4 +444,102 @@ describe("#255 migrated immutable D1 snapshot store", () => {
       published: null,
     });
   });
+
+  const unsafeSources = [
+    ["relative-tolerance mismatch", () => [group({ events: 1e-9, lpViews: 1e-12 })]],
+    [
+      "two individually safe LP groups overflow the hour",
+      () => {
+        const n = Math.floor(Number.MAX_SAFE_INTEGER / 2) + 1;
+        return [group({ events: n, lpViews: n }), group({ sourceId: "2", events: n, lpViews: n })];
+      },
+    ],
+    [
+      "small groups cannot disappear from safe-integer admission",
+      () => [
+        group({ events: Number.MAX_SAFE_INTEGER - 5, lpViews: Number.MAX_SAFE_INTEGER - 5 }),
+        ...Array.from({ length: 999 }, (_, i) => ({
+          ...offer(0.01),
+          sourceId: String(i + 1),
+          groupKey: JSON.stringify([
+            flowId,
+            "24600000000000000003",
+            "24600000000000000004",
+            String(i + 1),
+            revision,
+            "before",
+            true,
+          ]),
+        })),
+      ],
+    ],
+  ] as const;
+
+  it.each(unsafeSources)(
+    "rejects %s before a count chunk and retains the complete slot1 publication",
+    async (_name, makeGroups) => {
+      const first = await published();
+      const before = await readRollup(DB, identity, flowId);
+      const second = await lease(2);
+      const groups = makeGroups();
+      expect(await recordRollupSource(DB, second, source(groups))).toEqual({ ok: true });
+      const batch = vi.fn(DB.batch);
+      expect(await writeRollupGroups({ ...DB, batch }, second, groups)).toMatchObject({
+        ok: false,
+        code: "source_invalid_response",
+      });
+      expect(batch).not.toHaveBeenCalled();
+      expect(
+        DB.raw.prepare("SELECT COUNT(*) AS n FROM progression_stats_hourly WHERE snapshot_id=?").get(second.snapshotId)
+          .n,
+      ).toBe(0);
+      expect(await publishRollup(DB, second)).toMatchObject({ ok: false });
+      const after = await readRollup(DB, identity, flowId);
+      expect(after.state).toBe("published");
+      expect(after.published).toEqual(before.published);
+      expect(after.counts).toEqual(before.counts);
+      expect(after.published?.snapshotId).toBe(first.snapshotId);
+    },
+  );
+
+  it.each(unsafeSources)(
+    "rejects persisted %s before final pointer CAS and retains slot1",
+    async (_name, makeGroups) => {
+      const first = await published();
+      const before = await readRollup(DB, identity, flowId);
+      const second = await lease(2);
+      const groups = makeGroups();
+      expect(await recordRollupSource(DB, second, source(groups))).toEqual({ ok: true });
+      // Local corruption/fault injection bypasses the public writer to prove the
+      // final publication guard validates actual stored rows as well.
+      const insert = DB.raw.prepare(`INSERT INTO progression_stats_hourly
+      (snapshot_id,group_key,flow_id,landing_id,actual_offer_id,source_id,flow_schema_revision,selection_stage,from_landing,events,lp_views,lp_clicks,offer_visits)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      for (const row of groups)
+        insert.run(
+          second.snapshotId,
+          row.groupKey,
+          row.flowId,
+          row.landingId,
+          row.actualOfferId,
+          row.sourceId,
+          row.flowSchemaRevision,
+          row.selectionStage,
+          row.fromLanding ? 1 : 0,
+          row.events,
+          row.lpViews,
+          row.lpClicks,
+          row.offerVisits,
+        );
+      expect(await publishRollup(DB, second)).toMatchObject({ ok: false, code: "source_invalid_response" });
+      const after = await readRollup(DB, identity, flowId);
+      expect(after.state).toBe("published");
+      expect(after.published).toEqual(before.published);
+      expect(after.counts).toEqual(before.counts);
+      expect(after.published?.snapshotId).toBe(first.snapshotId);
+      expect(
+        DB.raw.prepare("SELECT state FROM progression_rollup_snapshots WHERE id=?").get(second.snapshotId).state,
+      ).toBe("building");
+    },
+  );
 });
