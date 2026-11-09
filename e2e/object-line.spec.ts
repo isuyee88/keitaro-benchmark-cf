@@ -1214,8 +1214,9 @@ test("#223 tone metrics and row export show unavailable on initial report failur
   const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
   await expect(page.getByRole("alert")).toContainText("Metrics failed");
   for (const label of ["Revenue", "Profit/Loss", "ROI (confirmed)"]) {
-    const index = await table.locator("thead th").evaluateAll((ths, value) =>
-      ths.findIndex((th) => th.textContent?.trim() === value), label);
+    const index = await table
+      .locator("thead th")
+      .evaluateAll((ths, value) => ths.findIndex((th) => th.textContent?.trim() === value), label);
     expect(index, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
     await expect(alpha.locator("td").nth(index)).toHaveText("—");
     await expect(page.getByTestId("entity-totals").locator("td").nth(index)).toHaveText("—");
@@ -1241,7 +1242,10 @@ test("#223 tone metrics clear prior values after a failed report refetch", async
   await page.route("**/api/report/over**", (route) => {
     requests += 1;
     return requests === 1
-      ? json(route, 200, { ok: true, rows: [{ sourceId: "s1", clicks: 10, conversions: 2, cost: 5, revenue: 20, profit: 15, roi: 3 }] })
+      ? json(route, 200, {
+          ok: true,
+          rows: [{ sourceId: "s1", clicks: 10, conversions: 2, cost: 5, revenue: 20, profit: 15, roi: 3 }],
+        })
       : json(route, 502, { ok: false, error: "metrics unavailable" });
   });
   await page.goto("/sources");
@@ -1249,8 +1253,9 @@ test("#223 tone metrics clear prior values after a failed report refetch", async
 
   const table = page.getByTestId("entity-table");
   const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
-  const revenueIndex = await table.locator("thead th").evaluateAll((ths) =>
-    ths.findIndex((th) => th.textContent?.trim() === "Revenue"));
+  const revenueIndex = await table
+    .locator("thead th")
+    .evaluateAll((ths) => ths.findIndex((th) => th.textContent?.trim() === "Revenue"));
   expect(revenueIndex, "Missing revenue metric column").toBeGreaterThanOrEqual(0);
   await expect(alpha.locator("td").nth(revenueIndex)).toHaveText("▲ $20.00");
   await page.getByRole("button", { name: "刷新" }).click();
@@ -1267,9 +1272,14 @@ test("#223 successful empty metric report keeps genuine zero values", async ({ p
 
   const table = page.getByTestId("entity-table");
   const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
-  for (const [label, expected] of [["Revenue", "0"], ["Profit/Loss", "0"], ["ROI (confirmed)", "0"]]) {
-    const index = await table.locator("thead th").evaluateAll((ths, value) =>
-      ths.findIndex((th) => th.textContent?.trim() === value), label);
+  for (const [label, expected] of [
+    ["Revenue", "0"],
+    ["Profit/Loss", "0"],
+    ["ROI (confirmed)", "0"],
+  ]) {
+    const index = await table
+      .locator("thead th")
+      .evaluateAll((ths, value) => ths.findIndex((th) => th.textContent?.trim() === value), label);
     expect(index, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
     await expect(alpha.locator("td").nth(index)).toHaveText(expected);
   }
