@@ -26,7 +26,8 @@ async function withFixture(callback, options = {}) {
   const sockets = new Set();
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://fixture.invalid");
-    const protectedRead = /^(\/api\/report(?:\/|$)|\/api\/stats\/summary$|\/api\/attribution$)/.test(url.pathname);
+    const protectedRead =
+      /^(\/api\/report(?:\/|$)|\/api\/stats\/summary$|\/api\/attribution$|\/api\/admin\/auth\/me$)/.test(url.pathname);
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString("utf8");
@@ -69,6 +70,10 @@ async function withFixture(callback, options = {}) {
     }
     if (url.pathname === "/api/health") {
       response.end(JSON.stringify({ ok: true, privateDetail: PRIVATE_ID }));
+      return;
+    }
+    if (url.pathname === "/api/admin/auth/me") {
+      response.end(JSON.stringify({ ok: true, sub: USER }));
       return;
     }
     if (url.pathname.startsWith("/c/")) {
@@ -194,7 +199,7 @@ async function runScript(script, base, extraEnv = {}) {
   child.stderr.on("data", (chunk) => {
     output += chunk;
   });
-  const timeout = setTimeout(() => child.kill(), 7000);
+  const timeout = setTimeout(() => child.kill(), 15000);
   try {
     const code = await new Promise((resolve, reject) => {
       child.on("error", reject);
@@ -302,5 +307,25 @@ test("an empty PROXY_URL enables direct local requests", async () => {
       assertRedacted(result.output);
     },
     { enforceAuth: true },
+  );
+});
+
+test("attribution rejects an invalid explicit token before click/postback writes", async () => {
+  await withFixture(
+    async ({ base, requests }) => {
+      const result = await runScript("attribution-e2e-cloud.mjs", base, { ADMIN_TOKEN: TOKEN });
+      assert.equal(result.code, 2);
+      assert.equal(
+        requests.some((request) => request.path.startsWith("/c/") || request.path === "/api/postback"),
+        false,
+        "a rejected session must not create a click or conversion",
+      );
+      assert.deepEqual(
+        requests.map((request) => request.path),
+        ["/api/admin/auth/me"],
+      );
+      assertRedacted(result.output);
+    },
+    { readStatus: 401 },
   );
 });

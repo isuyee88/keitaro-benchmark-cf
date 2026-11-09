@@ -1,6 +1,7 @@
 # PERF1：性能与成本优化 + SSR 规划（2026-11-04）
 
 > 状态：**已交付（2026-11-04，commit `5dc87b1`）**。目标 = 在 FE4 收尾后，先做「可量化、可回滚」的性能/成本优化，并给出 SSR 的可执行规划与决策门。
+> **2026-11-09，#230 更新**：报表/汇总/归因与自定义公式只允许管理员读取，HTTP 统一 `no-store`；保留原有内部 KV TTL。本文的现行矩阵已修订，迭代日志中的旧 HTTP 缓存描述仅为历史。
 > 里程碑判据：D1 查询计划全部走索引（无全表扫描/临时排序）+ 首屏 JS 下降 + 静态资源强缓存生效 + 分层缓存 TTL 矩阵落地 + 全量回归通过。
 > 红线：不改业务语义；不缓存点击 302 / postback / 鉴权 API；不引入新依赖（SSR 迁移另立里程碑）。
 
@@ -59,14 +60,14 @@ A：四层，从外到内：
 **Q10：哪些数据给长 TTL、哪些短 TTL、哪些不缓存？**
 A：按「可容忍陈旧度」分三档，而不是按接口猜：
 - **很少更新（长 TTL）**：指纹静态资源（1 年 immutable）、offer 配置（KV 1h，CRUD 写穿立即刷新）、落地页 HTML（KV 10min，预留）。
-- **需要及时更新（短 TTL）**：报表聚合（浏览器 30s / 边缘 60s / KV 120s）、汇总卡（15s / 30s / 60s）。
+- **需要及时更新（仅内部短 TTL）**：报表聚合 KV 120s、汇总卡 KV 60s；range 沿用实时 300s/纯历史 3600s。所有请求先验证管理员 Bearer，HTTP `no-store`，不复用浏览器或共享缓存中的业务响应。
 - **实时（不缓存）**：点击 302、postback、登录/鉴权、admin CRUD 与点击明细、归因回查、健康探针。
 
 **Q11：缓存的「立即生效」有多立即？**
 A：KV 是最终一致：跨 PoP 的写入传播官方口径最长约 60s。因此 offer 配置写穿后，**最坏情况 = 60s 传播 + 1h TTL 上限**；不能承诺全球瞬时一致。报表本身就是容忍陈旧的聚合，不存在强一致诉求。需要强一致的数据（余额/配额）不应放 KV。
 
 **Q12：为什么不用 Cache API（`caches.default`）？**
-A：官方文档：Cache API 不读穿、不合并并发请求、内容不跨数据中心复制，且 `cache.put` 与 Tiered Cache 不兼容；每条请求仍执行 Worker。当前报表已有 KV 合并回源，引入 Cache API 只会多一层不可控缓存。改用「Cache-Control + Workers Caching（待门禁）」路径，边缘缓存可被统一观测与清除。
+A：官方文档：Cache API 不读穿、不合并并发请求、内容不跨数据中心复制，且 `cache.put` 与 Tiered Cache 不兼容；每条请求仍执行 Worker。当前报表已有 KV 合并回源，引入 Cache API 只会多一层不可控缓存。#230 后管理数据的 HTTP 响应统一 `no-store`；未来 Workers Caching/Tiered Cache 的启用评估仅面向有意公开的数据与静态资源。
 
 ---
 
@@ -132,11 +133,11 @@ A：官方文档：Cache API 不读穿、不合并并发请求、内容不跨数
 3. 前端路由懒加载：Dashboard/Trends/CreateReport/ClickLog 改为 `lazy`；Login/AppShell 保留在入口。
 4. `public/_headers`：`/assets/*` 一年 immutable。
 5. 报表 Query `staleTime: 60_000`（仅报表/统计，不动实体 CRUD）。
-6. `src/lib/cache.ts`：TTL 单一真源 + `publicCache` / `noStore` 助手；`/api/*`、`/c/*` 兜底 `no-store`，公开聚合路由显式覆盖。
+6. `src/lib/cache.ts`：TTL 单一真源 + `noStore` 助手；`/api/*`、`/c/*` 兜底 `no-store`，#230 起管理报表不再覆盖为 `public`。
 7. 报表 KV：`/api/report`（campaign）新增 120s KV 缓存；`/over` 维度/时间桶沿用并接入统一 TTL。
 8. 汇总卡 KV：`/api/stats/summary` 新增 60s KV 缓存。
 9. offer 配置写穿：`offers` CRUD 成功后同步/删除 `DOMAIN_CONFIG_CACHE`（1h TTL），解决长 TTL 与配置更新的矛盾。
-10. 时间窗稳定化：前后端「近 N 小时」起点统一按 5 分钟向下取整（`src/lib/time.ts` / `web/src/lib/report.ts`），否则每次进入页面 `since` 都不同，KV 与浏览器缓存键永远命中不了；显式 `since_iso` 校验 ISO + ≤64 字符，campaign 参数 ≤128 字符。
+10. 时间窗稳定化：前后端「近 N 小时」起点统一按 5 分钟向下取整（`src/lib/time.ts` / `web/src/lib/report.ts`），避免每次进入页面生成不同的 KV 缓存键；显式 `since_iso` 校验 ISO + ≤64 字符，campaign 参数 ≤128 字符。HTTP `no-store` 不影响内部 KV 键复用。
 
 ### 6.1 分层缓存规划（TTL 矩阵）
 
@@ -144,9 +145,11 @@ A：官方文档：Cache API 不读穿、不合并并发请求、内容不跨数
 
 ```text
 浏览器
-  │ L1  Cache-Control: max-age（命中则 0 次 Worker 请求）
+  │ L1  静态/有意公开内容依各自策略；管理数据 no-store
 Cloudflare PoP
-  │ L2  s-maxage（Workers Caching 启用后生效；Tiered Cache 汇聚回源）
+  │ L2  管理数据不缓存；公开内容的 Workers Caching/Tiered Cache 另走门禁
+管理员 Bearer 校验（报表/汇总/归因/自定义公式）
+  │ 未授权 401，不能访问内部缓存或后端
 KV（AE_STATS_CACHE / DOMAIN_CONFIG_CACHE / LANDING_PAGE_CACHE）
   │ L3  expirationTtl（跨 PoP 最终一致，传播上限约 60s）
 AE / D1
@@ -159,40 +162,45 @@ AE / D1
 |---|---|---|---|---|---|---|
 | `/assets/*` 指纹资源 | 仅发版（文件名变） | `31556952s, immutable` | 静态资源免费自动缓存 | — | 发版换 hash；HTML 保持重验证 | ✅ |
 | HTML 壳（`/`、深链） | 发版 | `max-age=0, must-revalidate`（默认） | 跟随默认 | — | 发版立即生效优先于缓存 | ✅ |
-| 报表聚合 `/api/report*` | 分钟级 | 30s + SWR 30s | 60s | 120s | 键含 `dim/bucket/since`；仅 TTL | ✅ |
-| 汇总卡 `/api/stats/summary` | 秒~分钟级 | 15s + SWR 15s | 30s | 60s | 键含 `since`；仅 TTL | ✅ |
+| 报表聚合 `/api/report*`（range 除外） | 分钟级 | `no-store` | 禁止 | 120s | 先鉴权；键含 `dim/bucket/since`；仅内部 TTL | ✅ #230 |
+| 范围报表 `/api/report/range` | 实时/纯历史 | `no-store` | 禁止 | 300s / 3600s | 先鉴权；保留时间窗/维度缓存键 | ✅ #230 |
+| 汇总卡 `/api/stats/summary` | 秒~分钟级 | `no-store` | 禁止 | 60s | 先鉴权；键含 `since`；仅内部 TTL | ✅ #230 |
 | offer 配置（点击读） | 低频 | —（点击响应 no-store） | — | 3600s | CRUD 写穿 + 删除失效；其余靠 TTL | ✅ |
 | 落地页 HTML | 低频 | 跟随页面策略 | — | 600s | 更新时 `delete` 键（预留） | ⏸ 无读取路由 |
 | 点击 302 `/c/:token` | 实时 | `no-store` | 禁止 | 仅读 offer 配置 | 不缓存响应 | ✅ |
 | postback / 登录 / 鉴权 | 实时 | `no-store` | 禁止 | — | 不缓存 | ✅ |
 | admin CRUD / 点击明细 | 实时 | `no-store` | 禁止 | — | 不缓存 | ✅ |
 | 归因回查 `/api/attribution` | 实时 | `no-store` | 禁止 | — | 不缓存 | ✅ |
+| 自定义公式 `/api/runtime/custom-metrics` | 设置变更 | `no-store` | 禁止 | 设置快照沿既有策略 | 管理员 Bearer；不能匿名读取公式 | ✅ #230 |
+| 币种 `/api/runtime/currency` | 设置变更 | `no-store` | 禁止 | 设置快照沿既有策略 | 有意公开的展示投影 | ✅ |
+| 品牌 `/api/branding`、`/:kind` | 品牌变更 | 元数据 `no-store`；资产 `max-age=300` + ETag | 依资产公开策略 | 品牌资产存储 | 有意公开，登录页需要读取 | ✅ |
 | 健康探针 `/api/health` | 实时 | `no-store` | 禁止 | — | 探针必须反映当下 DB 状态 | ✅ |
 
-> SWR = `stale-while-revalidate`：浏览器可先回陈旧副本并在后台重验证；报表类可接受，实时类不使用。
+> SWR = `stale-while-revalidate`。管理报表、汇总与公式现不再使用该 HTTP 策略；上线时仍须核查旧公开副本的过渡窗口，见下文。
 
 **三档策略落点**
 
 1. **很少更新 → 长 TTL**：静态指纹 1 年；offer 配置 1h；落地页 10min。长 TTL 的前提是**有失效路径**（offer CRUD 写穿），否则不改长。
-2. **需要及时更新 → 短 TTL**：报表 30/60/120s；汇总 15/30/60s。短 TTL 叠加 KV 合并回源，避免高并发穿透到 AE。
+2. **需要及时更新 → 内部短 TTL**：报表 KV 120s；汇总 KV 60s；range KV 300s/3600s。每次先鉴权，之后复用内部聚合，HTTP 统一 `no-store`。
 3. **实时 → 不缓存**：`no-store` 覆盖所有鉴权/写/点击/回传/探针路径；由 `app.ts` 中间件兜底，新增 `/api/*` 路由默认安全。
 
 **边缘层启用门（未启用，不宣称已生效）**
 
-- 当前 `s-maxage` 已写入响应，但 `wrangler.jsonc` **未开启 Workers Caching**（`cache.enabled`）。原因：静态资源请求免费不限量；开启后若把静态资源纳入 Worker 计费口径，会抵消降成本目标。需先用 staging 实测账单与命中率再决定。
+- #230 已从管理报表/汇总响应移除 `s-maxage`；这些端点不得纳入未来的公开缓存规则。`wrangler.jsonc` **未开启 Workers Caching**（`cache.enabled`）；公开内容若需启用，应先测账单与命中率。当前 staging 与生产共享资源，不得作隔离写入演练。
 - **Tiered Cache 是 zone 级设置**，`workers.dev` 无 zone。前置条件：M3/M4 绑定自定义域（如 `track.example.com`）。
 - 启用步骤（运维，非代码）：
   1. 自定义域绑定并验证 HTTPS/HSTS。
   2. `PATCH /zones/{zone_id}/argo/tiered_caching` `{"value":"on"}`。
   3. `PATCH /zones/{zone_id}/cache/tiered_cache_smart_topology_enable` `{"value":"on"}`。
   4. 观察 7 天：边缘命中率、KV 读次数、AE 查询次数、Worker 请求数、账单。
-- 回滚：同 API 置 `off`；或在 dashboard 关闭。关闭后 `s-maxage` 退化为无效头，不影响源站正确性。
+- 回滚：同 API 置 `off`；或在 dashboard 关闭。不得为回滚边缘功能而恢复管理数据的 `public` 响应。
 - 与 Cache API 的关系：`cache.put` 与 Tiered Cache 不兼容（官方），本方案不使用 Cache API。
 
 **失效与观测**
 
 - offer CRUD → KV 写穿/删除（`src/lib/offer-config.ts`）；KV 故障不回滚 D1，靠 1h TTL 收敛。
-- 报表/汇总不做主动 purge：键含时间窗，TTL 到期自然更新；需要强制刷新时改 `since_iso` 或等待 TTL。
+- 报表/汇总的**内部 KV**不做主动 purge：键含时间窗，TTL 到期自然更新。#230 不清空业务 KV，也不靠修改 `since_iso` 证明旧 HTTP 副本已消失。
+- 旧 HTTP 公开响应须复查原始完整 URL：部署后记录版本、时间、状态、`Age`/`CF-Cache-Status`/`Cache-Control`，匿名应 401、合法 Bearer 应 200，均 `no-store`。原 report 策略为浏览器 30s、共享 60s、SWR 30s；summary 为 15s/30s/15s。结合副本 `Age` 在相应窗口后重测原 URL（共享观察窗分别可达 90s/45s），并检查浏览器原 URL；不能仅以 cache-buster 新 URL 通过收尾。过窗后匿名仍 200 时调查实际边缘规则，另行处理 HTTP 副本，不误清 KV。
 - 新增缓存层必须先回答三问：数据可容忍多久陈旧？失效路径是什么？失败时是否回源？答不全不进入矩阵。
 - 观测指标：`cf-cache-status`（边缘）、KV `get` 命中率、AE `query` 次数、D1 `rows_read`、Worker 请求数。
 
@@ -206,9 +214,9 @@ AE / D1
 | P4 | 构建/类型 | `npm run build` / `npm run typecheck` | exit 0 |
 | P5 | 回归 | `npm test` / `npm run test:e2e` | 全绿，E2E 不减少 |
 | P6 | D1 行读（可选） | `wrangler d1 execute --local "EXPLAIN QUERY PLAN ..."` | 与 P1 一致 |
-| P7 | 缓存策略矩阵 | `npx vitest run src/routes/report.test.ts src/routes/stats.test.ts src/routes/click.test.ts src/routes/admin.test.ts src/app.test.ts` | 公开读 `public, max-age=…, s-maxage=…`；实时/鉴权 `no-store`；KV TTL 120/60/3600 |
-| P8 | API 缓存头实测 | `npm run preview` + `curl -i /api/health`、`/api/report` | health `no-store`；report 200 `public, max-age=30, s-maxage=60`；400 `no-store` |
-| P9 | 边缘层状态不误报 | 检查 `wrangler.jsonc` 无 `cache.enabled` | 文档明确「Tiered Cache 待自定义域后启用」 |
+| P7 | 缓存策略矩阵 | `npx vitest run src/routes/report.test.ts src/routes/stats.test.ts src/routes/click.test.ts src/routes/admin.test.ts src/app.test.ts` | report 全分支/summary/attribution 无 token 401 且不读 KV/AE/D1；合法 token 的成功/错误均 `no-store`；内部 KV TTL 保留 |
+| P8 | API 缓存头实测 | `npm run preview`，按 `docs/api-plan.md` §1.0 用真登录 token 复测原始 URL | health `no-store`；report 匿名 401、合法 Bearer 200、鉴权后的坏参数 400，均 `no-store`；旧公开副本按原 TTL/SWR 复查 |
+| P9 | 边缘层状态不误报 | 检查 `wrangler.jsonc` 无 `cache.enabled` | 不宣称已启用；未来启用也排除管理数据 |
 | P10 | 时间窗缓存键稳定 | `npx vitest run src/lib/time.test.ts` | 同 5 分钟窗口内 `since` 相同；非法/超长参数 400 |
 
 ## 8. 成本模型（官方计费）
@@ -216,12 +224,12 @@ AE / D1
 | 项 | 当前 | 优化后 |
 |---|---|---|
 | 静态资源 | 免费 | 免费，且重复访问不再下载（浏览器缓存 1 年） |
-| Worker 请求 | 仅 `/api/*`、`/c/*` | 不变（不引入 SSR）；报表/汇总的浏览器缓存减少重复请求 |
+| Worker 请求 | 仅 `/api/*`、`/c/*` | 不引入 SSR；#230 后管理数据每次请求均过鉴权，不再计算浏览器 HTTP 缓存节省 |
 | D1 行读 | 汇总全表扫描、列表全表+排序 | 覆盖索引/有序索引，行读随数据量线性增长变缓 |
 | D1 写 | conversions 每行 3 索引 | 每行 4 索引（+1），低频转化可接受；删除 1 个被替换索引抵消部分 |
 | AE 读 | 报表 30s 陈旧 | 报表 KV 120s、汇总 KV 60s；campaign 报表也进 KV，重复刷新显著减少 |
 | KV 读 | 仅 `/over` | 报表/汇总命中增加；KV 读计价远低于 AE 查询 CPU |
-| 边缘缓存 | 无 | **当前未启用**；自定义域 + staging 账单实测后再开，开启前不记收益 |
+| 边缘缓存 | 无 | **当前未启用**；仅评估公开内容，管理数据 `no-store` 不记边缘缓存收益 |
 
 ## 9. 风险与红线
 
@@ -232,8 +240,8 @@ AE / D1
 | 强缓存导致旧 HTML 引用旧资源 | 仅对 `/assets/*`（内容哈希文件名）设置；HTML 保持默认重验证 |
 | 长 TTL 导致 offer 改价/换链不生效 | CRUD 写穿 + 删除失效；KV 传播最坏约 60s，1h TTL 兜底 |
 | 错误地缓存鉴权/点击响应 | `/api/*`、`/c/*` 中间件默认 `no-store`；路由测试断言头 |
-| 未来给报表加鉴权后仍沿用 `public` | 上鉴权时必须把 report/stats 改为 `private` 或 `no-store`；列入鉴权里程碑验收项 |
-| 把「边缘缓存」写成已生效 | 文档与验收 P9 明确：仅写入 `s-maxage`，Workers Caching / Tiered Cache 待自定义域与账单门禁 |
+| 报表鉴权后仍存在旧公开 HTTP 副本 | #230 统一 `no-store`；按旧 TTL/SWR 重测原始 URL、核查浏览器与实际边缘规则；不清空内部 KV |
+| 把「边缘缓存」写成已生效 | 文档与验收 P9 明确未启用；管理数据移除 `s-maxage`，公开内容另走账单门禁 |
 | 索引 migration 在远程失败 | 只增索引 + `IF NOT EXISTS`；远程 apply 仍走 M4 dry-run 门禁 |
 | SSR 规划被误读为已实现 | 文档明确「未实现，触发门后执行」 |
 
