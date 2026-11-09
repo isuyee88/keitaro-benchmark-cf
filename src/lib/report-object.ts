@@ -4,6 +4,7 @@ import {
   dimensionReportQuery,
   dimensionRangeQuery,
   mapRows,
+  mapDimensionRows,
   type ReportRow,
   mapGroupRows,
   queryReport,
@@ -104,7 +105,7 @@ export async function queryAllDimensionClicks(
     const page = await queryReport<ReportRow>(ai, query);
     if (offset + page.length > MAX_GROUPS)
       throw new Error("report exceeds 20000 groups; narrow the date range or filters");
-    rows.push(...mapRows(page.slice(0, PAGE_SIZE)));
+    rows.push(...mapDimensionRows(page.slice(0, PAGE_SIZE), dim));
     if (page.length <= PAGE_SIZE) return rows;
   }
   throw new Error("report exceeds 20000 groups; narrow the date range or filters");

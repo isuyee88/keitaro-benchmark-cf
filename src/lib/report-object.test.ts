@@ -22,13 +22,17 @@ describe("#140 complete click group collection", () => {
     expect(query.mock.calls[0][0].params).toEqual({ since: "2026-11-01", until: "2026-11-03", f_campaignId: "c1" });
   });
   it("collects a single dimension beyond the old 200-row limit", async () => {
-    const data = Array.from({ length: 2002 }, (_, i) => ({ sourceId: String(i), clicks: 1 }));
+    const data = Array.from({ length: 2002 }, (_, i) => ({ dim_value: String(i), clicks: 1 }));
     const query = vi.fn().mockImplementation(async ({ query: sql }: { query: string }) => ({
       data: data.slice(Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0), Number(sql.match(/OFFSET (\d+)/)?.[1] ?? 0) + 2001),
     }));
-    expect(await queryAllDimensionClicks({ query } as any, "sourceId", "2026-11-01", "2026-11-03", "c1")).toHaveLength(
-      2002,
-    );
+    const rows = await queryAllDimensionClicks({ query } as any, "sourceId", "2026-11-01", "2026-11-03", "c1");
+    expect(rows).toHaveLength(2002);
+    expect(rows[0].sourceId).toBe("0");
+    expect(query.mock.calls[0][0].query).toContain("blob5                 AS dim_value");
+    expect(query.mock.calls[0][0].query).not.toContain("AS sourceId");
+    expect(query.mock.calls[0][0].query).toContain("GROUP BY blob5");
+    expect(query.mock.calls[1][0].query).toContain("OFFSET 2000");
     expect(query.mock.calls[1][0].params).toMatchObject({ campaign: "c1", from: "2026-11-01", until: "2026-11-03" });
   });
   it("fails instead of silently returning a 20000-group partial total", async () => {

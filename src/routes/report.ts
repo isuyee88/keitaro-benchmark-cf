@@ -16,6 +16,7 @@ import {
   timeSeriesReportQuery,
   queryReport,
   mapRows,
+  mapDimensionRows,
   mapGroupRows,
   type GroupedRow,
   type ReportFilters,
@@ -159,7 +160,13 @@ report.get("/over", async (c) => {
         async () => {
           const ae = metrics
             ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, since, until, campaignId)
-            : await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionRangeQuery(dim, since, until, campaignId));
+            : mapDimensionRows(
+                await queryReport<Record<string, unknown>>(
+                  c.env.ANALYTICS_SQL,
+                  dimensionRangeQuery(dim, since, until, campaignId),
+                ),
+                dim,
+              );
           if (!metrics || !c.env.DB) return ae;
           const conv = await queryConversionDimension(c.env.DB, dim, since, until, campaignId);
           return mergeDimensionMetrics(ae, conv, dim);
@@ -180,7 +187,13 @@ report.get("/over", async (c) => {
       async () => {
         const ae = metrics
           ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, since, undefined, campaignId)
-          : await queryReport<ReportRow>(c.env.ANALYTICS_SQL, dimensionReportQuery(dim, since, campaignId));
+          : mapDimensionRows(
+              await queryReport<Record<string, unknown>>(
+                c.env.ANALYTICS_SQL,
+                dimensionReportQuery(dim, since, campaignId),
+              ),
+              dim,
+            );
         if (!metrics || !c.env.DB) return ae;
         const conv = await queryConversionDimension(c.env.DB, dim as Dim, since, undefined, campaignId);
         return mergeDimensionMetrics(ae, conv, dim as Dim);
