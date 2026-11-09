@@ -37,7 +37,7 @@ describe("Flow persistence failure boundaries (#195)", () => {
     return {
       ...DB,
       prepare: (sql: string) => {
-        if (/^SELECT landing_id, offer_id, weight, position FROM flow_schema_rows/.test(sql)) {
+        if (sql.includes("FROM flow_schema_rows")) {
           throw new Error("injected schema read failure");
         }
         return DB.prepare(sql);

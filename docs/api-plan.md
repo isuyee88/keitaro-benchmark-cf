@@ -4,6 +4,7 @@
 > 状态：**规划文档**。本轮只做规划，不建/不改任何云资源（不 deploy、不建 KV/D1/AE、不写 D1）。落地以各 M 里程碑为准。
 > **2026-11-09，#230 访问契约更新**：报表、统计、归因、自定义指标公式改为管理员 Bearer 读取，HTTP 一律 `no-store`；内部 KV 聚合缓存保留。下列现行契约覆盖原规划中的匿名公开读取与 HTTP 短缓存策略。
 > **2026-11-10，Flow/Offer 输出契约更新**：Schema 三种模式互斥；Flow 自有 Offer 可在 Campaign 无默认 Offer 时签发链接。Offer 点击响应支持 301/302/Meta/JavaScript，细节与旧 KV 升级边界见 [现行契约](parity/flow-schema-contract.md)。
+> **2026-11-10，#242 独立池草稿契约**：0033 扩展 `landing_offer_mode`、服务端 `schema_revision` 与两个池表；默认 paired，independent 只允许 inactive 草稿，尚不执行流量。PUT 的省略/清空、CAS、JSON v2、显式缺失 Flow 的 404 与回滚底线均以同一份 [现行契约](parity/flow-schema-contract.md#independent-pool-drafts) 为准。
 > 生成方式：fork subagent 自我迭代 ≥3 轮（rubric 自评，记录见文末「迭代日志」）。
 
 ---

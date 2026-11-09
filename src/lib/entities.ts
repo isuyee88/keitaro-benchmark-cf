@@ -296,7 +296,38 @@ export const flowSchemaRow = z.object({
 });
 export const flowRowsSchema = z.array(flowSchemaRow).max(50).default([]);
 
+const poolTarget = z
+  .string()
+  .trim()
+  .regex(/^[1-9]\d{0,18}$/, "target must be a positive object ID");
+const poolWeight = z.number().int().min(0).max(10_000).default(100);
+const poolPosition = z.number().int().min(0).max(10_000).default(0);
+export const flowLandingPoolSchema = z
+  .array(
+    z
+      .object({
+        landing_id: poolTarget,
+        weight: poolWeight,
+        position: poolPosition,
+      })
+      .strict(),
+  )
+  .max(50);
+export const flowOfferPoolSchema = z
+  .array(
+    z
+      .object({
+        offer_id: poolTarget,
+        weight: poolWeight,
+        position: poolPosition,
+      })
+      .strict(),
+  )
+  .max(50);
+
 export const flowSchema = z.object({
+  landing_offer_mode: z.enum(["paired", "independent"]).default("paired"),
+  schema_revision: z.string().min(1).max(128).default("legacy"),
   campaign_id: idRef,
   name,
   offer_id: idRef,
@@ -549,6 +580,8 @@ export const ENTITIES = {
       // #138（0030）：offer_selection 必须入 fields——insertEntity/updateEntity 只按 fields 落列，
       // 漏登则 zod 接受后静默丢弃（API 200 但值不落库，写链谎报成功）。
       "offer_selection",
+      "landing_offer_mode",
+      "schema_revision",
       "direct_url",
       "action_type",
       "action_payload",

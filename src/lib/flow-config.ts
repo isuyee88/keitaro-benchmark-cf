@@ -33,6 +33,11 @@ export interface FlowConfig {
   /** #138：Offer selection 时机（0030 列）。旧快照无字段 → undefined → before_click
    *  （现状语义，回归不破）；after_click 引擎接线挂 #108 PR-2（LP 出站时再选 offer）。 */
   offerSelection?: "before_click" | "after_click";
+  /** Missing historical mode is paired; preserve invalid modes so runtime can fail closed. */
+  landingOfferMode?: string | null;
+  schemaRevision?: string;
+  landingPool?: { landingId: string; weight: number; position: number }[];
+  offerPool?: { offerId: string; weight: number; position: number }[];
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -63,24 +68,43 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     actionPayload: (row.action_payload as string | null) ?? null,
     // #138：0030 列；界外值收敛 before_click（防御脏数据，与 zod 口径一致）。
     offerSelection: row.offer_selection === "after_click" ? "after_click" : "before_click",
+    landingOfferMode:
+      row.landing_offer_mode === undefined
+        ? "paired"
+        : row.landing_offer_mode === null
+          ? null
+          : String(row.landing_offer_mode),
+    schemaRevision: String(row.schema_revision ?? "legacy"),
   };
 }
 
 /** Read the complete schema before publishing a new snapshot; read failures keep the old KV value. */
-async function loadFlowRows(db: D1Database, flowId: string): Promise<FlowConfig["rows"]> {
-  const res = await db
-    .prepare(
-      "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
-    )
-    .bind(flowId)
-    .all();
-  const rows = (res.results ?? []).map((r: Record<string, unknown>) => ({
-    landingId: (r.landing_id as string | null) ?? null,
-    offerId: (r.offer_id as string | null) ?? null,
-    weight: Number(r.weight ?? 100),
-    position: Number(r.position ?? 0),
-  }));
-  return rows.length > 0 ? rows : undefined;
+export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Record<string, unknown> | null> {
+  const results = await db.batch<Record<string, unknown>>([
+    db.prepare("SELECT * FROM flows WHERE id = ? AND archived_at IS NULL").bind(flowId),
+    db
+      .prepare(
+        "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
+      )
+      .bind(flowId),
+    db
+      .prepare(
+        "SELECT landing_id, weight, position FROM flow_landing_pool WHERE flow_id = ? ORDER BY position ASC, id ASC",
+      )
+      .bind(flowId),
+    db
+      .prepare("SELECT offer_id, weight, position FROM flow_offer_pool WHERE flow_id = ? ORDER BY position ASC, id ASC")
+      .bind(flowId),
+  ]);
+  const row = results[0].results?.[0];
+  if (!row) return null;
+  return {
+    ...row,
+    id: String(row.id),
+    schema_rows: results[1].results ?? [],
+    landing_pool: (results[2].results ?? []).map((r) => ({ ...r, landing_id: String(r.landing_id) })),
+    offer_pool: (results[3].results ?? []).map((r) => ({ ...r, offer_id: String(r.offer_id) })),
+  };
 }
 
 /** 按 campaign 重建 flow 快照；campaign 为空或列表为空时删除键。 */
@@ -90,16 +114,50 @@ export async function syncCampaignFlows(
   campaignId: string | null | undefined,
 ): Promise<void> {
   if (!kv || !db || !campaignId) return;
-  const res = await db
-    .prepare("SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL ORDER BY created_at ASC, id ASC")
-    .bind(campaignId)
-    .all();
-  const flows = await Promise.all(
-    (res.results ?? []).map(async (r) => ({
-      ...toFlowConfig(r as Record<string, unknown>),
-      rows: await loadFlowRows(db, String((r as Record<string, unknown>).id ?? "")),
-    })),
-  );
+  // One D1 read transaction prevents old parent revisions from being paired with new children.
+  const scope = "flow_id IN (SELECT id FROM flows WHERE campaign_id = ? AND archived_at IS NULL)";
+  const results = await db.batch<Record<string, unknown>>([
+    db
+      .prepare("SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL ORDER BY created_at ASC, id ASC")
+      .bind(campaignId),
+    db
+      .prepare(
+        `SELECT flow_id, landing_id, offer_id, weight, position FROM flow_schema_rows WHERE ${scope} ORDER BY position, id`,
+      )
+      .bind(campaignId),
+    db
+      .prepare(
+        `SELECT flow_id, landing_id, weight, position FROM flow_landing_pool WHERE ${scope} ORDER BY position, id`,
+      )
+      .bind(campaignId),
+    db
+      .prepare(`SELECT flow_id, offer_id, weight, position FROM flow_offer_pool WHERE ${scope} ORDER BY position, id`)
+      .bind(campaignId),
+  ]);
+  const children = (i: number, id: string) => (results[i].results ?? []).filter((r) => String(r.flow_id) === id);
+  const flows = (results[0].results ?? []).map((r) => {
+    const id = String(r.id);
+    const rows = children(1, id).map((row) => ({
+      landingId: (row.landing_id as string | null) ?? null,
+      offerId: (row.offer_id as string | null) ?? null,
+      weight: Number(row.weight),
+      position: Number(row.position),
+    }));
+    return {
+      ...toFlowConfig(r),
+      rows: rows.length ? rows : undefined,
+      landingPool: children(2, id).map((row) => ({
+        landingId: String(row.landing_id),
+        weight: Number(row.weight),
+        position: Number(row.position),
+      })),
+      offerPool: children(3, id).map((row) => ({
+        offerId: String(row.offer_id),
+        weight: Number(row.weight),
+        position: Number(row.position),
+      })),
+    };
+  });
   const key = campaignFlowsKey(campaignId);
   if (flows.length === 0) {
     await kv.delete(key);

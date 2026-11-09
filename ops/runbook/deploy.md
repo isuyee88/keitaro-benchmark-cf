@@ -118,6 +118,7 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 - 自动回退会在部署前读取当前 active deployment/version，并在验收失败时将其 version ID 显式传给 rollback；回退前再次读取 active deployment，并核对它仍是本次 `gh-<完整 SHA>` 版本，避免误退并发或人工部署；Actions summary 保存回退前 deployment/version 与回退后 deployment/version ID。
 - Wrangler deploy 非零退出不等于没有切换版本：Wrangler 可能已完成版本激活，随后在路由或 Cron 更新阶段失败。此路径先重新读取 active deployment；仍是部署前版本则记录 `none`，只有在当前为单一 100% 版本且 `wrangler versions view` 证明其 `workers/tag` 精确匹配本次 `gh-<完整 SHA>` 时才允许回退。分流、查询失败、版本 ID/tag 不匹配均 fail-closed 转人工，不猜测线上状态。
 - Worker 版本回退只恢复代码与版本配置，不会撤销 D1/KV/AE 的数据写入。D1 恢复须单独评估并使用 Time Travel bookmark（Free 最长 7 天、Paid 最长 30 天）；不得把数据库恢复自动绑到代码回退。迁移继续采用 expand-only，确保旧代码能兼容新 schema。
+- **0033 独立池的回滚底线（#242）**：首次写入 independent Flow 后，最低兼容版本必须识别 `landing_offer_mode` 并拒绝其激活和执行。仅保持 inactive 不足以允许回退到完全忽略 mode 的旧版本，旧编辑器可能按默认 active 保存它。保留新列/池表，使用保留 mode/CAS/fail-closed 门禁的修复或回退 PR；生产回退前只读核实 independent 数据及目标版本能力。首次发布的自动回滚仍可能指向旧版本，因此必须在发布链成功后才创建 independent 验收草稿；一旦存在该数据，后续版本与其捕获的前一版本都必须满足此底线。
 - 自定义域解除：`wrangler domains delete keitaro-benchmark-cf <domain>`（高风险，人工确认）。
 - workflow 文件变更 SOP（classicPCtoken 一次性凭据通道、直推告警处置）见 `ops/runbook/cicd.md` §1/§3（CI-2 #75）。
 

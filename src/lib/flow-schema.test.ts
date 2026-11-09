@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { inspectFlowSchema, resolveFlowTarget, validFlowDirectUrl } from "../../shared/flow-schema";
+import {
+  flowModeUnavailable,
+  inspectFlowSchema,
+  resolveFlowTarget,
+  validFlowDirectUrl,
+} from "../../shared/flow-schema";
 
 describe("shared Flow Schema contract", () => {
   it("derives modes from targets, independently of the legacy schema_type", () => {
@@ -15,6 +20,30 @@ describe("shared Flow Schema contract", () => {
     { actionType: "show_text", rows: [{}] },
   ])("reports conflicting persisted targets without dropping them: %j", (input) => {
     expect(inspectFlowSchema(input).conflicts).toBe(true);
+  });
+
+  it.each([
+    { landingOfferMode: "independent", rows: [{}] },
+    { landingOfferMode: "independent", offerId: "1" },
+    { landingOfferMode: "independent", landingId: "1" },
+    { landingOfferMode: "independent", directUrl: "https://target.test" },
+    { landingOfferMode: "independent", actionType: "do_nothing" },
+    { landingOfferMode: "paired", landingPool: [{}] },
+    { offerPool: [{}] },
+  ])("rejects cross-mode targets: %j", (input) => {
+    expect(inspectFlowSchema(input).conflicts).toBe(true);
+  });
+
+  it("allows independent draft pools without inventing legacy row correlations", () => {
+    expect(inspectFlowSchema({ landingOfferMode: "independent", landingPool: [{}], offerPool: [{}] })).toEqual({
+      mode: "landings",
+      conflicts: false,
+    });
+  });
+
+  it("executes only paired and historical missing modes", () => {
+    for (const mode of [undefined, "paired"]) expect(flowModeUnavailable(mode)).toBe(false);
+    for (const mode of [null, "", "independent", "unknown", 0]) expect(flowModeUnavailable(mode)).toBe(true);
   });
 
   it("preserves legacy runtime priority: valid Direct, legal Action, then rows", () => {

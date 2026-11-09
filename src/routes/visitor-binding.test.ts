@@ -307,4 +307,113 @@ describe("#135 real browser visitor Regular Flow binding", () => {
     f.setFlows([flow("outside", 1000, { campaignId: "other" }), flow("B", 100)]);
     expect(await (await f.hit()).text()).toBe("B");
   });
+
+  it.each(["independent", "unknown", null])(
+    "rejects a new weighted %j Flow before visitor binding or cookies",
+    async (landingOfferMode) => {
+      const f = fixture();
+      f.setFlows([flow("A", 100, { landingOfferMode }), flow("B", 0)]);
+      const binding = vi.spyOn(f.shard, "selectVisitorFlow");
+      const uniqueness = vi.spyOn(f.shard, "isUnique");
+      const response = await f.hit();
+      expect(response.status).toBe(404);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(binding).not.toHaveBeenCalled();
+      expect(uniqueness).toHaveBeenCalledOnce();
+      expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+      expect([...f.records.keys()].filter((key) => key.startsWith("visitor_binding:v1:"))).toEqual([]);
+    },
+  );
+
+  it.each(["independent", "unknown", null])(
+    "invalidates an existing %j browser binding and reselects only a runnable paired Flow",
+    async (landingOfferMode) => {
+      const f = fixture();
+      const cookie = visitorCookie(await f.hit());
+      f.env.CLICK_AE.writeDataPoint.mockClear();
+      f.setFlows([flow("A", 0, { landingOfferMode }), flow("B", 100)]);
+      const response = await f.hit(cookie);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("B");
+      expect(visitorCookie(response)).toBe(cookie);
+      expect(f.env.CLICK_AE.writeDataPoint).toHaveBeenCalledOnce();
+      const bindings = [...f.records.entries()].filter(([key]) => key.startsWith("visitor_binding:v1:"));
+      expect(bindings).toHaveLength(1);
+      expect(bindings[0][1]).toMatchObject({ flowId: "B" });
+    },
+  );
+
+  it("removes an unavailable existing binding when no runnable replacement can be chosen", async () => {
+    const f = fixture();
+    const cookie = visitorCookie(await f.hit());
+    f.env.CLICK_AE.writeDataPoint.mockClear();
+    f.setFlows([flow("A", 0, { landingOfferMode: "independent" })]);
+    const response = await f.hit(cookie);
+    expect(response.status).toBe(404);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+    expect([...f.records.keys()].filter((key) => key.startsWith("visitor_binding:v1:"))).toEqual([]);
+  });
+
+  it("keeps ordinary paired binding alongside an inactive independent draft", async () => {
+    const f = fixture();
+    f.setFlows([flow("A", 100), flow("draft", 100, { landingOfferMode: "independent", state: "inactive" })]);
+    const response = await f.hit();
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("A");
+    expect(visitorCookie(response)).not.toBe("");
+    expect([...f.records.entries()].find(([key]) => key.startsWith("visitor_binding:v1:"))?.[1]).toMatchObject({
+      flowId: "A",
+    });
+  });
+
+  it("allows a runnable paired selection alongside an active unavailable weight-zero Flow", async () => {
+    const f = fixture();
+    f.setFlows([flow("A", 100), flow("unused", 0, { landingOfferMode: "independent" })]);
+    const response = await f.hit();
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("A");
+    expect(visitorCookie(response)).not.toBe("");
+    expect([...f.records.entries()].find(([key]) => key.startsWith("visitor_binding:v1:"))?.[1]).toMatchObject({
+      flowId: "A",
+    });
+  });
+
+  it.each([{ isDefault: 2 as const }, { isDefault: 1 as const }])(
+    "rejects an unavailable Forced/Default Flow with type $isDefault without binding or cookies",
+    async ({ isDefault }) => {
+      const f = fixture();
+      f.setFlows([flow("unavailable", 100, { landingOfferMode: "independent", isDefault })]);
+      const response = await f.hit();
+      expect(response.status).toBe(404);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+      expect([...f.records.keys()].filter((key) => key.startsWith("visitor_binding:v1:"))).toEqual([]);
+    },
+  );
+
+  it("keeps Forced priority ahead of an unavailable weighted Regular candidate", async () => {
+    const f = fixture();
+    f.setFlows([flow("unavailable", 100, { landingOfferMode: "independent" }), flow("forced", 100, { isDefault: 2 })]);
+    const binding = vi.spyOn(f.shard, "selectVisitorFlow");
+    const response = await f.hit();
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("forced");
+    expect(visitorCookie(response)).toBe("");
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  it("rejects a missing explicit Flow before uniqueness or existing visitor binding", async () => {
+    const f = fixture();
+    const cookie = visitorCookie(await f.hit());
+    f.env.CLICK_AE.writeDataPoint.mockClear();
+    const binding = vi.spyOn(f.shard, "selectVisitorFlow");
+    const uniqueness = vi.spyOn(f.shard, "isUnique");
+    const response = await f.hit(cookie, "removed");
+    expect(response.status).toBe(404);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(binding).not.toHaveBeenCalled();
+    expect(uniqueness).not.toHaveBeenCalled();
+    expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+  });
 });

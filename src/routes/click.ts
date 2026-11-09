@@ -10,7 +10,7 @@ import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { landingConfigKey } from "../lib/landing-config";
-import { resolveFlowTarget } from "../../shared/flow-schema";
+import { flowModeUnavailable, resolveFlowTarget } from "../../shared/flow-schema";
 import {
   bindingTtlSeconds,
   visitorIdentity,
@@ -415,6 +415,11 @@ click.get("/:token", async (c) => {
     loadCampaignFlows(env, payload.campaignId),
     loadRuntimeSettings(env),
   ]);
+  // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
+  const explicitFlow = payload.flowId ? flows.find((flow) => flow.flowId === payload.flowId) : undefined;
+  if (payload.flowId && (!explicitFlow || flowModeUnavailable(explicitFlow.landingOfferMode))) {
+    return c.json({ ok: false, status: 404 }, 404);
+  }
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
   if (campaignCfg?.state && campaignCfg.state !== "active") {
     return c.json({ ok: false, status: 404 }, 404);
@@ -528,15 +533,22 @@ click.get("/:token", async (c) => {
         : pickWeighted(rotationPool, clickId);
   let selectedRegular = pickedRegular;
   if (bindingEnabled && uniqueStub && campaignCfg?.bindingGeneration) {
+    // Refuse an unavailable new weighted candidate before the RPC can persist a browser binding.
+    if (pickedRegular && flowModeUnavailable(pickedRegular.landingOfferMode))
+      return c.json({ ok: false, status: 404 }, 404);
     const identity = await visitorIdentity(
       c.req.header("cookie") ?? "",
       env.CLICK_TOKEN_SECRET,
       env.CLICK_TOKEN_SECRET_PREVIOUS,
     );
     const ttlSeconds = bindingTtlSeconds(campaignCfg.cookiesTtl);
-    // Existing bindings bypass Regular filters and weight changes, but never state/type/ownership checks.
+    // Existing bindings bypass filters/weights, but never state/type/ownership or executable-mode checks.
     const eligible = flows.filter(
-      (flow) => flow.campaignId === payload.campaignId && flow.state === "active" && flow.isDefault === 0,
+      (flow) =>
+        flow.campaignId === payload.campaignId &&
+        flow.state === "active" &&
+        flow.isDefault === 0 &&
+        !flowModeUnavailable(flow.landingOfferMode),
     );
     const result = await uniqueStub.selectVisitorFlow({
       visitorKey: identity.visitorKey,
@@ -550,6 +562,8 @@ click.get("/:token", async (c) => {
   }
   const selectedFlow =
     (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
+  if (selectedFlow && flowModeUnavailable(selectedFlow.landingOfferMode))
+    return c.json({ ok: false, status: 404 }, 404);
 
   // 2.1.1 #104-S1：多行 rotation 二级抽行（Keitaro streams.html「Schema」）。
   //  行权重为相对权重（行和≠100 允许）；全 0 或无行 → 回退 flow 顶层 offer/landing。

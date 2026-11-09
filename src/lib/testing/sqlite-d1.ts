@@ -45,6 +45,7 @@ const MIGRATIONS = [
   "0030_flow_offer_selection.sql",
   "0031_admin_logs.sql",
   "0032_postback_outbox.sql",
+  "0033_flow_independent_drafts.sql",
 ];
 
 interface SqliteStatement {
