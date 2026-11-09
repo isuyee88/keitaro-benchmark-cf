@@ -49,6 +49,10 @@
       "binding": "CLICK_AE",
       "dataset": "keitaro_click_events",
     },
+    {
+      "binding": "PROGRESSION_AE",
+      "dataset": "keitaro_progression_events",
+    },
   ],
   "analytics": {
     "binding": "ANALYTICS_SQL",
@@ -129,6 +133,10 @@
       {
         "binding": "CLICK_AE",
         "dataset": "keitaro_click_events_preview",
+      },
+      {
+        "binding": "PROGRESSION_AE",
+        "dataset": "keitaro_progression_events_preview",
       },
     ],
     "analytics": {
