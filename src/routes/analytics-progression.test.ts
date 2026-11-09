@@ -99,6 +99,68 @@ describe("#246 authenticated progression foundation", () => {
     expect(e.PROGRESSION_AE.writeDataPoint).toHaveBeenCalledTimes(2);
   });
 
+  it("accepts a closed zero-byte HTTP stream and still submits only the two server-fixed points", async () => {
+    const e = env();
+    const body = new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+    const r = new Request(`http://localhost${path}/probe`, {
+      method: "POST",
+      headers: { authorization, "content-length": "0" },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    const response = await app.fetch(r, e as never);
+    expect(response.status).toBe(202);
+    expect(e.PROGRESSION_AE.writeDataPoint).toHaveBeenCalledTimes(2);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it.each(["prod", "staging", "unknown"])("%s returns 404 before reading any stream body", async (name) => {
+    const e = env(name);
+    const r = new Request(`http://localhost${path}/probe`, {
+      method: "POST",
+      headers: { authorization },
+      body: new ReadableStream<Uint8Array>({ pull() {} }),
+      duplex: "half",
+    } as RequestInit);
+    const body = vi.spyOn(r, "body", "get");
+    const response = await app.fetch(r, e as never);
+    expect(response.status).toBe(404);
+    expect(body).not.toHaveBeenCalled();
+    expect(e.ADMIN_RATE_LIMITER.limit).not.toHaveBeenCalled();
+    expect(e.PROGRESSION_AE.writeDataPoint).not.toHaveBeenCalled();
+    expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+  });
+
+  it.each(["nonempty", "empty-then-content", "error"])(
+    "rejects a %s HTTP body before limiter, writer or query access",
+    async (bodyKind) => {
+      const e = env();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (bodyKind === "error") controller.error(new Error("private transport error"));
+          else {
+            if (bodyKind === "empty-then-content") controller.enqueue(new Uint8Array());
+            controller.enqueue(new Uint8Array([1]));
+            controller.close();
+          }
+        },
+      });
+      const r = new Request(`http://localhost${path}/probe`, {
+        method: "POST",
+        headers: { authorization, "transfer-encoding": "chunked" },
+        body,
+        duplex: "half",
+      } as RequestInit);
+      const response = await app.fetch(r, e as never);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ ok: false, reason: "invalid_probe_request" });
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(e.ADMIN_RATE_LIMITER.limit).not.toHaveBeenCalled();
+      expect(e.PROGRESSION_AE.writeDataPoint).not.toHaveBeenCalled();
+      expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["prod", "staging", "production", "unknown", "", "local-dev"])(
     "authenticated %s probe returns 404 before any write or query",
     async (name) => {

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { PROGRESSION_PROBE_PREFIX, PROGRESSION_SCHEMA, progressionProbeId } from "../../shared/progression-contract";
 import { requireAdmin } from "../lib/auth";
 import { writeProgressionEvent } from "../lib/progression-ae";
+import { emptyProgressionProbeBody } from "../lib/progression-probe-body";
 import { inspectProgression, progressionDataset } from "../lib/progression-query";
 import type { Env } from "../types";
 
@@ -55,7 +56,7 @@ analyticsProgression.post("/probe", async (c) => {
   // Authentication middleware runs first. No writer/SQL/limiter in any other env.
   if (c.env.ENVIRONMENT !== "preview" || progressionDataset(c.env.ENVIRONMENT) !== "preview")
     return c.json({ ok: false, status: 404 }, 404);
-  if (new URL(c.req.url).search !== "" || c.req.raw.body !== null)
+  if (new URL(c.req.url).search !== "" || !(await emptyProgressionProbeBody(c.req.raw)))
     return c.json({ ok: false, reason: "invalid_probe_request" }, 400);
   const limit = await limited(c.env);
   if (limit !== "allowed") {

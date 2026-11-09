@@ -184,7 +184,15 @@ the scan period; neither promises a fixed scan cost.
 `POST /api/admin/analytics/progression/probe`
 
 The authenticated Preview endpoint accepts no query string and no body, even an
-empty JSON object. It generates separate probe, shared synthetic click and shared
+empty JSON object. A transport-created zero-byte stream is allowed only after
+confirmed EOF. Positive or invalid `Content-Length` rejects before body access;
+declared zero, missing length and chunked transfer still validate actual bytes.
+Verification permits at most eight reads and one second total, with no whole-body
+buffering. Any content, invalid chunk, read failure, missing EOF or timeout returns
+400 before limiter/writer/query access. Reader cancellation is not awaited. The
+prod/staging/unknown-environment 404 occurs before body access.
+
+It generates separate probe, shared synthetic click and shared
 synthetic Flow schema revision UUIDs, then submits one `landing_view` and one
 `offer_visit` with different event UUIDs. Both points preserve that same revision;
 it is independent of their Flow ID and capture generation. Reserved references:
