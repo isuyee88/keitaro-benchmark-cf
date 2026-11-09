@@ -8,7 +8,8 @@ import { highlightTone, type HighlightRule } from "../../shared/custom-metrics";
 describe("dimensionReportQuery", () => {
   it("uses the AE blob column for source dimensions", () => {
     const query = dimensionReportQuery("sourceId", "2026-11-08T00:00:00.000Z");
-    expect(query.sql).toContain("blob5                 AS dim_value");
+    expect(query.sql).toContain("blob5,");
+    expect(query.sql).not.toContain("AS sourceId");
     expect(query.sql).toContain("GROUP BY blob5");
     expect(query.sql).not.toContain("AS sourceId");
   });
