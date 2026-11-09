@@ -1335,6 +1335,38 @@ describe("#138 offer_selection read-back（0030）", () => {
 });
 
 describe("#schema-alignment 新字段 read-back（0029）", () => {
+  it("campaign Tracking switches survive create/update, fresh GET and runtime projection", async () => {
+    const switches = { send_se_referrer: 1, use_title_as_keyword: 1, send_query_params: 1 };
+    const created = await call("POST", "/api/admin/campaigns", { name: "Tracking contract", ...switches });
+    expect(created.status).toBe(201);
+    const { row } = (await created.json()) as any;
+    expect(row).toMatchObject(switches);
+
+    const read = await call("GET", `/api/admin/campaigns/${row.id}`);
+    expect(read.status).toBe(200);
+    expect(((await read.json()) as any).row).toMatchObject(switches);
+    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({
+      sendSeReferrer: true,
+      useTitleAsKeyword: true,
+      sendQueryParams: true,
+    });
+
+    const updatedSwitches = { send_se_referrer: 0, use_title_as_keyword: 1, send_query_params: 0 };
+    const updated = await call("PUT", `/api/admin/campaigns/${row.id}`, {
+      name: "Tracking contract edited",
+      ...updatedSwitches,
+    });
+    expect(updated.status).toBe(200);
+    expect(((await updated.json()) as any).row).toMatchObject(updatedSwitches);
+    const reread = await call("GET", `/api/admin/campaigns/${row.id}`);
+    expect(((await reread.json()) as any).row).toMatchObject(updatedSwitches);
+    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({
+      sendSeReferrer: false,
+      useTitleAsKeyword: true,
+      sendQueryParams: false,
+    });
+  });
+
   it("offers：#139/#143 八字段 POST 真写 + PUT 更新真 + country 非法 400", async () => {
     const created = await call("POST", "/api/admin/offers", {
       name: "O-align",
