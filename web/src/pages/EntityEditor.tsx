@@ -2119,6 +2119,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           <label key={key} className="block space-y-2 text-sm">
             <span className="block text-[var(--tc-text)]">{f.label}</span>
             {renderField(f, first)}
+            {f.helpText && <span className="block text-xs text-[var(--tc-muted)]">{f.helpText}</span>}
           </label>
         );
       })}

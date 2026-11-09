@@ -18,12 +18,13 @@ export interface CampaignConfig {
   // 点击侧按 "weighted" 回退（回归不破）。
   flowRotation?: "weighted" | "sequential" | "random";
   // #135 运行时消费（0029 存储列已上 main）。旧缓存/墓碑无新字段 → undefined，
-  // 点击侧按默认回退（cost 0 / TTL 30min / 绑定仅 ip_ua）。
+  // 点击侧按默认回退（cost 0 / 判重 TTL 30min / 无真实 visitor 绑定）。
   costModel?: "cpc" | "cpm" | "cpa" | "fixed";
   cost?: number; // 静态成本原值；per-click 折算在点击侧（cpm /1000）
   costAuto?: boolean; // true = 出站 cost 别名参数命中时优先于静态 cost
-  cookiesTtl?: number | null; // 判重键 TTL 秒（1–31536000）；null = 跟踪默认 30min
-  bindVisitors?: "s" | "sl" | "slo" | null; // visitor 绑定维度；null = 仅 ip_ua
+  cookiesTtl?: number | null; // 秒（1–31536000）；null = 判重 30min / 独立 visitor 绑定 24h
+  bindVisitors?: "s" | "sl" | "slo" | null; // s = Regular Flow 绑定；sl/slo 暂只保留旧判重维度
+  bindingGeneration?: string | null; // updated_at: any Campaign save resets Regular Flow binding; old snapshots do not bind.
   sendSeReferrer?: boolean;
   useTitleAsKeyword?: boolean;
   sendQueryParams?: boolean;
@@ -66,6 +67,10 @@ export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Recor
         : null,
     bindVisitors:
       row.bind_visitors === "s" || row.bind_visitors === "sl" || row.bind_visitors === "slo" ? row.bind_visitors : null,
+    bindingGeneration:
+      typeof row.updated_at === "string" && row.updated_at.length > 0 && row.updated_at.length <= 128
+        ? row.updated_at
+        : null,
     sendSeReferrer: row.send_se_referrer === 1 || row.send_se_referrer === true,
     useTitleAsKeyword: row.use_title_as_keyword === 1 || row.use_title_as_keyword === true,
     sendQueryParams: row.send_query_params === 1 || row.send_query_params === true,
@@ -118,6 +123,7 @@ export async function tombstoneCampaignConfig(kv: KVNamespace | undefined, campa
     costAuto: false,
     cookiesTtl: null,
     bindVisitors: null,
+    bindingGeneration: null,
     sendSeReferrer: false,
     useTitleAsKeyword: false,
     sendQueryParams: false,

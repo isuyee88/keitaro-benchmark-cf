@@ -1,7 +1,33 @@
 import { describe, expect, it, vi } from "vitest";
-import { campaignConfigKey, syncCampaignConfig } from "./campaign-config";
+import { campaignConfigKey, syncCampaignConfig, tombstoneCampaignConfig } from "./campaign-config";
 
 describe("Campaign tracking outbound settings snapshot", () => {
+  it("projects updated_at as the binding generation and keeps seconds unchanged", async () => {
+    const put = vi.fn();
+    await syncCampaignConfig({ put } as unknown as KVNamespace, {
+      id: "campaign",
+      updated_at: "2026-11-10T01:02:03.456Z",
+      cookies_ttl: 3600,
+      bind_visitors: "s",
+    });
+    expect(JSON.parse(put.mock.calls[0][1])).toMatchObject({
+      bindingGeneration: "2026-11-10T01:02:03.456Z",
+      cookiesTtl: 3600,
+      bindVisitors: "s",
+    });
+  });
+
+  it("does not invent a binding generation for old snapshots or tombstones", async () => {
+    const put = vi.fn();
+    await syncCampaignConfig({ put } as unknown as KVNamespace, { id: "campaign" });
+    expect(JSON.parse(put.mock.calls[0][1]).bindingGeneration).toBeNull();
+    await tombstoneCampaignConfig({ put } as unknown as KVNamespace, "campaign");
+    expect(JSON.parse(put.mock.calls[1][1])).toMatchObject({
+      state: "archived",
+      bindingGeneration: null,
+      bindVisitors: null,
+    });
+  });
   it("converts Campaign flags and bounded parameter rows into the click snapshot", async () => {
     const put = vi.fn();
     await syncCampaignConfig({ put } as unknown as KVNamespace, {

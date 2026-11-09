@@ -21,6 +21,7 @@ export interface FieldConfig {
   options?: Array<{ value: string; label: string }>;
   defaultValue?: string | number;
   placeholder?: string;
+  helpText?: string;
   /** #73：entityRef 字段的选项来源（offers/landings/campaigns）。 */
   refEntity?: EntityName;
 }
@@ -133,17 +134,24 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "use_title_as_keyword", label: "Use <title> as keyword", type: "checkbox", defaultValue: 0 },
       { key: "send_query_params", label: "Send query params", type: "checkbox", defaultValue: 0 },
       // 0029 对齐 epic（#135 存储面）。
-      { key: "cookies_ttl", label: "Cookies TTL (seconds)", type: "number" },
+      {
+        key: "cookies_ttl",
+        label: "Cookies TTL (seconds)",
+        type: "number",
+        helpText: "Visitor binding uses a sliding expiry. Leave blank for 24 hours. Values are stored in seconds.",
+      },
       { key: "token", label: "Token ({campaign})", type: "text" },
       {
         key: "bind_visitors",
         label: "Bind visitors",
         type: "select",
+        helpText:
+          "Flow binding (s) works with weighted Regular flows when tracking cookies and data collection are enabled. A signed browser identity cookie lasts one year; this Campaign's binding uses the TTL above. Disabling tracking cookies stops reading and renewing the identity. Saving this Campaign resets its bindings. Landing and Offer binding (sl/slo) is not implemented; existing values are preserved.",
         options: [
           { value: "", label: "—" },
-          { value: "s", label: "s" },
-          { value: "sl", label: "sl" },
-          { value: "slo", label: "slo" },
+          { value: "s", label: "Flow (s)" },
+          { value: "sl", label: "Flow + Landing (sl) — incomplete" },
+          { value: "slo", label: "Flow + Landing + Offer (slo) — incomplete" },
         ],
       },
       { key: "cost_auto", label: "Cost auto", type: "checkbox", defaultValue: 0 },

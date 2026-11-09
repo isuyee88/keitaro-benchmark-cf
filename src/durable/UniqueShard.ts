@@ -2,9 +2,34 @@
 // Same-key decisions and writes are queued. SQLite-backed (new_sqlite_classes).
 // 判据：拆主走 ip_ua（行业默认），cookie 命中仅作 repeat 佐证、不进判重内存。
 import { DurableObject } from "cloudflare:workers";
+import { bindingTtlSeconds, type VisitorBindingRequest, type VisitorBindingResult } from "../lib/visitor-binding";
 
 const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
 const DEFAULT_UNIQUE_KEY_TTL_MS = 30 * 60 * 1000; // 判重键默认有效期 30min（#135 可按 campaign.cookies_ttl 覆盖）
+const BINDING_PREFIX = "visitor_binding:v1:";
+const BINDING_META = "visitor_binding_meta:v1";
+const MAX_BINDINGS = 50_000;
+const CLEANUP_BATCH = 32;
+interface BindingRecord {
+  flowId: string;
+  generation: string;
+  expiresAt: number;
+}
+interface BindingMeta {
+  count: number;
+  cursor: string;
+}
+
+function validRecord(value: unknown): value is BindingRecord {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Partial<BindingRecord>;
+  return (
+    typeof record.flowId === "string" &&
+    typeof record.generation === "string" &&
+    typeof record.expiresAt === "number" &&
+    Number.isFinite(record.expiresAt)
+  );
+}
 
 interface UniqueResult {
   isUnique: boolean;
@@ -71,8 +96,8 @@ export class UniqueShard extends DurableObject {
    * 判定该 (ip, ua) 组合是否为新访客。
    * 语义顺序：内存 LRU 命中 → repeat；未命中查 storage → 命中也 repeat；都未命中 → unique 并写回。
    * Same-key calls share a queue so only one starts each unique window.
-   * #135：opts.bindVisitors 进判重键（对齐 Keitaro bind_visitors "'s' for flows. 'sl' for flows
-   * and landing pages. 'slo' for flows, landing pages and offers."）——
+   * Legacy #135：opts.bindVisitors 只进判重键，不代表真实 Flow/Landing/Offer 绑定。
+   * 真实 s 档 Flow 绑定由 selectVisitorFlow 独立处理；旧配置保持原判重口径：
    *   "s"   = 仅 ip_ua（默认，键形态与旧版一致）；
    *   "sl"  = ip_ua + landing（同访客在不同 landing 维度判新）；
    *   "slo" = ip_ua + landing + offer。
@@ -125,6 +150,80 @@ export class UniqueShard extends DurableObject {
     const storageKey = `seen_ip_ua|${ip}\0${ua}`;
     await this.ctx.storage.put(storageKey, now);
     this.touch(key, now);
+  }
+
+  /** One RPC + one transaction: validate/reuse/select/renew, including bounded expiry cleanup. */
+  async selectVisitorFlow(input: VisitorBindingRequest): Promise<VisitorBindingResult> {
+    const validId = (value: unknown): value is string =>
+      typeof value === "string" && value.length > 0 && value.length <= 128;
+    if (
+      !input ||
+      !/^[a-f0-9]{64}$/.test(input.visitorKey) ||
+      !validId(input.generation) ||
+      !Array.isArray(input.eligibleFlowIds) ||
+      input.eligibleFlowIds.length > 10_000 ||
+      !input.eligibleFlowIds.every(validId) ||
+      (input.newFlowId !== null && !input.eligibleFlowIds.includes(input.newFlowId)) ||
+      input.ttlSeconds !== bindingTtlSeconds(input.ttlSeconds)
+    ) {
+      throw new Error("Invalid visitor binding request");
+    }
+    // The shared count/cursor also belongs to this queue; uniqueness retains its independent per-key queues.
+    return this.withKeyQueue(BINDING_META, async () => {
+      const result = await this.ctx.storage.transaction(async (txn) => {
+        const now = Date.now();
+        const storageKey = `${BINDING_PREFIX}${input.visitorKey}`;
+        const storedMeta = await txn.get<BindingMeta>(BINDING_META);
+        const meta = storedMeta ?? { count: 0, cursor: "" };
+        if (
+          !Number.isInteger(meta.count) ||
+          meta.count < 0 ||
+          meta.count > MAX_BINDINGS ||
+          typeof meta.cursor !== "string"
+        ) {
+          throw new Error("Invalid visitor binding metadata");
+        }
+        const stored = await txn.get<unknown>(storageKey);
+        const expired = await txn.list<unknown>({
+          prefix: BINDING_PREFIX,
+          startAfter: meta.cursor || undefined,
+          limit: CLEANUP_BATCH,
+        });
+        const deletions = [...expired]
+          .filter(([, value]) => !validRecord(value) || value.expiresAt <= now)
+          .map(([key]) => key);
+        const removedCurrent = deletions.includes(storageKey);
+        const count = Math.max(0, meta.count - deletions.length);
+        const cursor = expired.size < CLEANUP_BATCH ? "" : [...expired.keys()][expired.size - 1];
+        const reusable =
+          validRecord(stored) &&
+          stored.expiresAt > now &&
+          stored.generation === input.generation &&
+          input.eligibleFlowIds.includes(stored.flowId);
+        const flowId = reusable ? stored.flowId : input.newFlowId;
+        const existed = stored !== undefined && !removedCurrent;
+        const capacityExceeded = !!flowId && !existed && count >= MAX_BINDINGS;
+        // All related writes are in the same storage transaction. An error cannot leave count and records apart.
+        for (const key of deletions) await txn.delete(key);
+        if (flowId && !capacityExceeded) {
+          await txn.put(storageKey, {
+            flowId,
+            generation: input.generation,
+            expiresAt: now + input.ttlSeconds * 1000,
+          } satisfies BindingRecord);
+        } else if (!flowId && existed) {
+          await txn.delete(storageKey);
+        }
+        await txn.put(BINDING_META, {
+          count: count + (flowId && !existed && !capacityExceeded ? 1 : !flowId && existed ? -1 : 0),
+          cursor,
+        } satisfies BindingMeta);
+        return { flowId, capacityExceeded };
+      });
+      // Commit cleanup/cursor even when full, so later pages can free expired capacity.
+      if (result.capacityExceeded) throw new Error("Visitor binding capacity exceeded");
+      return { flowId: result.flowId };
+    });
   }
 
   get campaignId(): string {
