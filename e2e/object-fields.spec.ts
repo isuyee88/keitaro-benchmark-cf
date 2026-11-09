@@ -87,6 +87,31 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
   return store;
 }
 
+for (const target of [
+  { entity: "offers", label: "Offer name", extra: { url: "https://example.test", daily_cap: null } },
+  { entity: "sources", label: "Name", extra: { type: "manual" } },
+]) {
+  test(`#207 ${target.entity} reopens saved detail without reverting the previous edit`, async ({ page }) => {
+    const store = await mockEntities(page, {
+      [target.entity]: [{ id: "cache-1", name: "Before edit", status: "paused", ...target.extra }],
+    });
+    await page.goto(`/${target.entity}/cache-1`);
+    await expect(page.getByLabel(target.label, { exact: true })).toHaveValue("Before edit");
+    await page.getByLabel(target.label, { exact: true }).fill("After edit");
+    if (target.entity === "offers") await page.getByLabel("Daily cap").fill("0");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("link", { name: "After edit", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "After edit", exact: true }).click();
+    await expect(page.getByLabel(target.label, { exact: true })).toHaveValue("After edit");
+    if (target.entity === "offers") await expect(page.getByLabel("Daily cap")).toHaveValue("0");
+    await page.getByLabel(target.label, { exact: true }).fill("Second edit");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Second edit", exact: true })).toBeVisible();
+    expect(store[target.entity][0].name).toBe("Second edit");
+    if (target.entity === "offers") expect(store.offers[0].daily_cap).toBe(0);
+  });
+}
+
 test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page }) => {
   const store = await mockEntities(page, {
     campaigns: [{ id: "c1", name: "Campaign 1", state: "active", default_offer_id: null }],
