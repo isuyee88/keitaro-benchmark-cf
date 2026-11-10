@@ -24,7 +24,9 @@ test("requires the fixed SELECT 1 LIMIT 1 response rather than any row-shaped en
     { meta: [{ name: "readable" }, { name: "other" }], data: [], rows: 0 },
   ]) {
     const result = await runDoctor({
-      config, env, cfEntry: "/tools/cf/bin/cf",
+      config,
+      env,
+      cfEntry: "/tools/cf/bin/cf",
       run: async (args) => ok(args[0] === "d1" ? d1 : JSON.stringify(response)),
     });
     assert.equal(result.exitCode, 2);

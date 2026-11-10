@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
+    "dev:local": "vite dev --mode offline",
     "dev:remote": "vite dev --mode remote",
+    "doctor:cloudflare": "node ops/scripts/dev/cloudflare-doctor.mjs",
+    "test:cloudflare": "node --test ops/scripts/dev/cloudflare-dev.test.mjs ops/scripts/dev/cloudflare-doctor.test.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json --noEmit",

@@ -21,8 +21,9 @@ async function bindingOptions(command: "serve" | "build", mode: string, isPrevie
 }
 
 describe("local remote bindings stay within development sessions", () => {
-  it("uses the production role for both remote analytics datasets", () => {
-    const remote = JSON.parse(readFileSync(new URL("./wrangler.dev-remote.jsonc", import.meta.url), "utf8"));
+  it("uses the production role for both remote analytics datasets", async () => {
+    await bindingOptions("serve", "remote");
+    const remote = JSON.parse(readFileSync(new URL("./.wrangler.dev-remote.jsonc", import.meta.url), "utf8"));
     expect(progressionDataset(remote.vars.ENVIRONMENT)).toBe("production");
     expect(clickAeDataset(remote.vars.ENVIRONMENT)).toBe("keitaro_click_events");
     expect(remote.analytics_engine_datasets).toEqual(

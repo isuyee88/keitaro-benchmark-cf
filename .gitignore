@@ -9,6 +9,7 @@ shots/
 *.log
 *.jsonl
 .wrangler/
+.wrangler.dev-remote.jsonc
 .dev.vars
 dist/
 
