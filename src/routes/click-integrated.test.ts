@@ -148,6 +148,32 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     },
   );
 
+  it("Click API treats the origin Landing as metadata when no Flow matches", async () => {
+    fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare });
+    await fixture.DB.prepare("UPDATE campaigns SET default_offer_id='4' WHERE id=1").run();
+    await fixture.DB.prepare("UPDATE flows SET state='disabled' WHERE id=2").run();
+    await syncCampaignFlows(fixture.env.DOMAIN_CONFIG_CACHE, fixture.DB, "1");
+    values.set("landing:3", "<h1>Origin Landing must not be served</h1>");
+    const credentials = await mutateCampaignClickApiToken(fixture.env.DB, "1", "rotate");
+    const response = await app.request(
+      `${runtimeOrigin}/click_api/v3?info=1&landing_id=3`,
+      { headers: { authorization: `Bearer ${credentials!.token}` } },
+      fixture.env,
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      body: string;
+      status: string;
+      info: { token: string; origin_landing_id: number; landing_id: number | null; offer_id: number[] };
+    };
+    expect(body.status).toBe("302");
+    expect(body.body).not.toContain("Origin Landing must not be served");
+    expect(body.info).toMatchObject({ origin_landing_id: 3, landing_id: null, offer_id: [4] });
+    expect(await ct3.verify(body.info.token, runtimeSecret, "")).toMatchObject({ landingId: "", offerId: "4" });
+    expect(fixture.writeClick).toHaveBeenCalledTimes(1);
+    expect(fixture.writeClick.mock.calls[0][0].blobs[3]).toBe("");
+  });
+
   it("Click API preserves the paired Offer failure when its saved URL is malformed", async () => {
     fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare });
     await fixture.DB.prepare("UPDATE offers SET url='https://' WHERE id=4").run();

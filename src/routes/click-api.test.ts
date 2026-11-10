@@ -27,6 +27,7 @@ interface ClickApiResponse {
     campaign_id: number;
     stream_id: number;
     landing_id: number;
+    origin_landing_id?: number;
     offer_id: number[];
     type: string;
     url?: string;
@@ -106,7 +107,7 @@ describe("Click API v3", () => {
     expect(runClick).toHaveBeenCalledTimes(1);
     const [context, payload, options] = vi.mocked(runClick).mock.calls[0];
     if (!options?.input) throw new Error("Click API did not pass an execution input");
-    expect(payload).toMatchObject({ campaignId: "1", offerId: "" });
+    expect(payload).toMatchObject({ campaignId: "1", offerId: "", landingId: "" });
     expect(options.input).toMatchObject({
       ip: "198.51.100.8",
       headers: expect.any(Headers),
@@ -147,6 +148,7 @@ describe("Click API v3", () => {
         campaign_id: 1,
         stream_id: 3,
         landing_id: 4,
+        origin_landing_id: 4,
         offer_id: [5],
         type: "location",
         url: DECISION.url,
@@ -169,6 +171,23 @@ describe("Click API v3", () => {
     expect(body).not.toHaveProperty("info");
     expect(body).not.toHaveProperty("log");
     expect(body.body).toBe("original response body");
+  });
+
+  it.each([false, true])("keeps edge metadata only without an explicit visitor IP (override=%s)", async (override) => {
+    const cf = { country: "US", city: "Chicago", asn: 64500 };
+    const input = new Request(`https://tracker.example/click_api/v3${override ? "?ip=198.51.100.8" : ""}`, {
+      headers: { authorization, "cf-connecting-ip": "203.0.113.10" },
+    });
+    Object.defineProperty(input, "cf", { value: cf });
+    expect((await app.request(input, undefined, { DB } as Env)).status).toBe(200);
+    const options = vi.mocked(runClick).mock.calls[0][2];
+    expect(options?.input?.cf).toEqual(override ? undefined : cf);
+    expect(options?.input?.ip).toBe(override ? "198.51.100.8" : undefined);
+  });
+
+  it("omits an origin landing declaration when the caller did not supply it", async () => {
+    const body = (await (await request("info=1", { authorization })).json()) as ClickApiResponse;
+    expect(body.info).not.toHaveProperty("origin_landing_id");
   });
 
   it.each(["meta", "js"])(
