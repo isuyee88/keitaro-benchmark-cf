@@ -110,7 +110,7 @@ function capacityFromUsage(usage: UsageRow, window: ReturnType<typeof offerCapac
   };
 }
 
-/** One batched read for a list page; each UNION stays within D1's 100 bound-variable limit. */
+/** One batched read for a list page; each VALUES block stays within D1's 100 bound-variable limit. */
 export async function readOfferCapacities(
   db: D1Database,
   rows: readonly Record<string, unknown>[],
@@ -118,10 +118,17 @@ export async function readOfferCapacities(
 ) {
   if (rows.length > 500) throw new Error("Offer capacity page too large");
   const windows = new Map<string, ReturnType<typeof offerCapacityDay>>();
+  const ids = new Set<string>();
   const subjects = rows.map((row) => {
     const id = String(row.id ?? "");
-    if (!id || id.length > 128 || (row.conversion_timezone != null && typeof row.conversion_timezone !== "string"))
+    if (
+      !id ||
+      id.length > 128 ||
+      ids.has(id) ||
+      (row.conversion_timezone != null && typeof row.conversion_timezone !== "string")
+    )
       throw new Error("Invalid Offer capacity target");
+    ids.add(id);
     const timezone = (row.conversion_timezone as string | null) || "UTC";
     const window = windows.get(timezone) ?? offerCapacityDay(timezone, nowMs);
     windows.set(timezone, window);
@@ -133,7 +140,14 @@ export async function readOfferCapacities(
     const chunk = subjects.slice(offset, offset + 25);
     statements.push(
       session
-        .prepare(chunk.map(() => USAGE_SQL).join(" UNION ALL "))
+        .prepare(
+          `WITH requested(since,until,id,timezone) AS (VALUES ${chunk.map(() => "(?,?,?,?)").join(",")})
+          SELECT o.*, COUNT(c.id) AS total_used,
+          COALESCE(SUM(CASE WHEN c.created_at >= r.since AND c.created_at < r.until THEN 1 ELSE 0 END),0) AS day_used
+          FROM requested r JOIN offers o ON o.id = r.id AND o.conversion_timezone IS r.timezone
+          LEFT JOIN conversions c ON c.offer_id = CAST(o.id AS TEXT) AND c.capacity_counted = 1
+          WHERE o.archived_at IS NULL GROUP BY o.id`,
+        )
         .bind(
           ...chunk.flatMap((subject) => [subject.window.since, subject.window.until, subject.id, subject.timezone]),
         ),
