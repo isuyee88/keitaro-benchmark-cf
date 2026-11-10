@@ -145,6 +145,21 @@ GET 与其他消费者的行为不在本次变更范围。
 - 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除原为硬删，F7 #7 起改为 `archived_at` 软删（恢复/永久删除见 §1.6）；POST 不返回 `Location` 头（body 内含 `row.id`）。**KV 失效已接入（PERF1）**：点击链路读 `DOMAIN_CONFIG_CACHE`，`offers` 创建/更新写穿 KV（1h TTL）、删除同步移除键；KV 写失败不回滚 D1。
 - 校验：`src/lib/entities.ts` 的 zod schema；URL 仅 http(s)、currency ISO-4217 三位、枚举字段走 `CHECK` + zod 双层。
 
+#### Favourite Flow 共享与插入（#259）
+
+| 方法+路径 | 契约 |
+|---|---|
+| `GET /api/admin/flows/favourites/catalog?q=&page=1&page_size=20` | 返回全局未归档收藏及源 Campaign 名称、`schema_type`、`landing_offer_mode`、`schema_mode`（paired/independent/direct/action）；源 Campaign 也必须未归档。`q` 按 Flow/Campaign 名作字面量子串搜索，最多 200 字符；页大小 1..100，稳定名称/ID 排序。响应 `{ok,rows,total,page,page_size}`。 |
+| `POST /api/admin/flows/favourites/insert` | strict JSON `{source_flow_id,target_campaign_id}`，两个 ID 均为字符串；服务端重读完整源配置。成功 **201** `{ok,row,monitoring_tasks_copied}`；配置非法 **400**、来源/目标不可用 **404**、并发变更 **409**。 |
+
+两端点沿用管理员鉴权及 `no-store`；收藏在现有管理员范围共享，逐对象权限矩阵仍由 #70 跟踪。当前 Campaign 的收藏筛选与全局插入目录是两个入口。
+
+插入在一次 D1 batch 内创建新的 inactive/Regular、非默认、非收藏 Flow，生成新 schema/runtime revision 及子行身份。配对行、独立池、Direct/Action、Filters、Notes 和全部 Monitoring 配置一起复制；任务生成新身份及 revision，统一 paused，不复制执行历史、结果或 lease。引用按目标 Campaign 重验，拒绝 Send to Campaign 自跳转。写事务再次核对源配置、子集合、任务版本集合和引用状态；冲突或 SQL 失败不会留下部分副本。不复制统计或 progression capture 授权。
+
+应用对一次原子插入设置 1000 个 Monitoring 任务、单份序列化任务配置 1 MB 的预算，超出明确返回 400；不会截断或分批留下部分副本。这是应用预算，D1 自身限制单独遵守。
+
+网络/服务端异常可能无法确认写入结果，响应使用安全错误码 `insert_outcome_unknown`。客户端不自动重试创建，保留选择并提示先检查 Campaign。正常成功后刷新列表并提供新 Flow 编辑入口。生产验收保留新增测试对象，删除仍须另行批准。
+
 ### 1.4 批量/导入端点
 
 | 方法+路径 | 语义 | 说明 |
