@@ -188,7 +188,8 @@ export function createClickApiRouter(runClick: ClickRunner = executeClick) {
       campaignId: authentication.campaign.id,
       offerId: authentication.campaign.default_offer_id ?? "",
       flowId: "",
-      landingId: originLandingId ?? "",
+      // landing_id describes the caller's origin, never a destination selected by this Campaign.
+      landingId: "",
       sourceId: authentication.campaign.default_source_id ?? undefined,
       variant: "",
       issuedAt: new Date().toISOString(),
@@ -198,7 +199,8 @@ export function createClickApiRouter(runClick: ClickRunner = executeClick) {
       input: {
         url: requestUrl,
         headers,
-        cf: (c.req.raw as Request & { cf?: Record<string, unknown> }).cf,
+        // Edge metadata belongs to the calling server when a different visitor IP is supplied.
+        cf: ip === null ? (c.req.raw as Request & { cf?: Record<string, unknown> }).cf : undefined,
         ...(ip === null ? {} : { ip }),
       },
       onDecision: (value) => {
@@ -230,7 +232,12 @@ export function createClickApiRouter(runClick: ClickRunner = executeClick) {
       uniqueness_cookie: findIdentityCookie(original, uniquenessCookie),
       cookies_ttl: Math.ceil((authentication.campaign.cookies_ttl ?? 86_400) / 3600),
     };
-    if (value("info") === "1" && decision) response.info = clickInfo({ ...decision, url: destination });
+    if (value("info") === "1" && decision) {
+      response.info = {
+        ...clickInfo({ ...decision, url: destination }),
+        ...(originLandingId === null ? {} : { origin_landing_id: numericId(originLandingId) }),
+      };
+    }
     if (value("log") === "1") response.log = clickLog(decision, original.status);
     return c.json(response, 200);
   });

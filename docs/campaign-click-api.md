@@ -40,6 +40,17 @@ Supported controls are `version=3`, `info=0|1`, `log=0|1`,
 are removed from the click input before Campaign/Source parameter processing.
 Other query parameters enter the existing inbound mapping and outbound rules.
 
+When `ip` is explicitly supplied, the caller's Cloudflare edge metadata is omitted
+from visitor processing. Country, city and ASN are unknown; they are not inferred
+from the calling server. Without an IP override, the original edge metadata is retained.
+
+`landing_id` declares the caller's origin Landing. It never selects the page to
+serve or changes the actual Landing attribution. With `info=1`,
+`info.origin_landing_id` echoes this caller-declared ID, whose resource ownership
+has **not** been verified. `info.landing_id` and Analytics Engine's actual Landing
+field continue to describe the selected destination. Origin Landing statistics
+and geographic enrichment for an overridden IP remain unimplemented under #135.
+
 The JSON fields `headers`, `status`, `body` and `contentType` describe the browser
 response. Browser redirects and cookies stay inside that envelope; the outer
 response is JSON with `Cache-Control: no-store`. `cookies_ttl` uses hours, rounded
