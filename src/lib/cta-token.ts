@@ -11,6 +11,10 @@ const internalId = z
   .min(1)
   .max(128)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+const sourceId = z
+  .string()
+  .max(128)
+  .refine((value) => value === "" || internalId.safeParse(value).success);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const timestamp = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const macroNames = [
@@ -26,7 +30,7 @@ const macroNames = [
 const macroNameSet = new Set(macroNames);
 // Check original own keys before Zod builds a new record; special prototype
 // keys must be rejected, rather than silently discarded during normalization.
-const macroInput = z.custom<Record<string, string>>(
+const macroInput = z.custom<Partial<Record<string, string>>>(
   (value) =>
     value !== null &&
     typeof value === "object" &&
@@ -63,7 +67,7 @@ const payloadSchema = z
     nonce: z.uuid(),
     stage: z.enum(["before_click", "after_click"]),
     chosenOfferId: internalId.optional(),
-    sourceId: internalId,
+    sourceId,
     macros: macroInput.pipe(z.partialRecord(z.enum(macroNames), z.string().max(512))).refine((values) => {
       if (encoder.encode(JSON.stringify(values)).length > 4096) return false;
       const cost = values.cost;

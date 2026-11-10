@@ -66,8 +66,26 @@ function hasCta(html: string): boolean {
     "iframe",
     "noembed",
     "noframes",
+    "noscript",
     "plaintext",
   ]);
+  const voidElements = new Set([
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+  ]);
+  const stack: string[] = [];
   while (offset < html.length) {
     const start = html.indexOf("<", offset);
     if (start < 0) return false;
@@ -75,6 +93,36 @@ function hasCta(html: string): boolean {
       const end = html.indexOf("-->", start + 4);
       if (end < 0) return false;
       offset = end + 3;
+      continue;
+    }
+    if (html[start + 1] === "!" || html[start + 1] === "?") {
+      let cursor = start + 2;
+      let quote = "";
+      while (cursor < html.length) {
+        const char = html[cursor];
+        if (quote) {
+          if (char === quote) quote = "";
+        } else if (char === "'" || char === '"') {
+          quote = char;
+        } else if (char === ">") {
+          cursor++;
+          break;
+        }
+        cursor++;
+      }
+      if (cursor > html.length || html[cursor - 1] !== ">") return false;
+      offset = cursor;
+      continue;
+    }
+    if (html[start + 1] === "/") {
+      let cursor = start + 2;
+      while (/[A-Za-z0-9:-]/.test(html[cursor] ?? "")) cursor++;
+      const closingName = html.slice(start + 2, cursor).toLowerCase();
+      const end = html.indexOf(">", cursor);
+      if (!closingName || end < 0) return false;
+      const stackIndex = stack.lastIndexOf(closingName);
+      if (stackIndex >= 0) stack.splice(stackIndex);
+      offset = end + 1;
       continue;
     }
     let cursor = start + 1;
@@ -122,7 +170,8 @@ function hasCta(html: string): boolean {
     if (!closed) return false;
     if (name === "a") {
       const hrefs = attributes.filter((attribute) => attribute.name === "href");
-      if (hrefs.length === 1 && hrefs[0].value === "{offer}") return true;
+      if (hrefs.length === 1 && hrefs[0].value === "{offer}" && !stack.includes("select") && !stack.includes("option"))
+        return true;
     }
     offset = cursor;
     if (rawText.has(name)) {
@@ -134,7 +183,9 @@ function hasCta(html: string): boolean {
       const end = html.indexOf(">", match.index);
       if (end < 0) return false;
       offset = end + 1;
+      continue;
     }
+    if (!voidElements.has(name)) stack.push(name);
   }
   return false;
 }
