@@ -11,6 +11,7 @@ import { isValidSince, sinceFromQuery } from "../lib/time";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
+import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 
 export const conversions = new Hono<{ Bindings: Env }>();
 
@@ -130,6 +131,12 @@ conversions.get("/", async (c) => {
     status = rawStatus;
   }
 
+  let filters: FilterRule[];
+  try {
+    filters = parseFilterRules(c.req.query("filters"), "conversions");
+  } catch (error) {
+    return c.json({ ok: false, status: 400, error: error instanceof Error ? error.message : "Invalid filters" }, 400);
+  }
   try {
     const q = conversionLogQuery({
       sinceISO: since,
@@ -140,6 +147,7 @@ conversions.get("/", async (c) => {
       offerId,
       status,
       conversionId,
+      filters,
       limit,
     });
     const res = await c.env.DB.prepare(q.sql)

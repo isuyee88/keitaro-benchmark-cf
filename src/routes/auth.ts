@@ -36,7 +36,15 @@ auth.post("/login", async (c) => {
   } catch {
     return c.json({ ok: false, status: 400, error: "JSON body required" }, 400);
   }
-  if (typeof body.username !== "string" || typeof body.password !== "string" || !body.username || !body.password) {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    typeof body.username !== "string" ||
+    typeof body.password !== "string" ||
+    !body.username ||
+    !body.password
+  ) {
     return c.json({ ok: false, status: 400, error: "username/password required" }, 400);
   }
 

@@ -1,5 +1,7 @@
 # M2 里程碑实施方案 —— 点击热路径 + 去重 + 回传
 
+> 2026-11-11 契约补充：当前 b13 已用于旧单值 subId，并非 cookie 证据；原 cookie 落预留 blob 的设想未实现。Sub ID 目标为十槽、至少五槽可筛选，见 `docs/db-plan.md` §2.2 / Issue #276；下文为 M2 历史阶段规划。d4 常量 1 不等于平台采样控制。
+
 - 关联：`docs/90-PLAN.md` M2 → §4.3 AE 列合约、§5 ct3、T02/T03/T04 验收；`docs/m1-plan.md` M1 冻结的 token 字段名 / KV binding 名 / AE 槽位预分配。
 - 范围：**自动化验收以本地可重复验证为主**。`--local` 仍是 M2 历史验收路径；人工联调可通过 `npm run dev:remote` 访问已授权的模拟生产 D1/AE 数据，不要求切换 Preview。部署与生产资源变更仍按发布门禁执行。
 - 验收挂钩：T02 点击 TTFB < 300ms（硬门槛）、T03 去重 1 真 1 假、T04 回传幂等（第 2 次 `meta.changes = 0`）。

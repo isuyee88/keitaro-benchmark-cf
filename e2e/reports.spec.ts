@@ -588,7 +588,7 @@ test("Create report: filter chips travel to the grouped API", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
-test("#37 Create report: Filters 独立语义——无分组时禁用并给提示，不静默吞点击", async ({ page }) => {
+test("Create report: Filters can be edited before grouping and reach the grouped API", async ({ page }) => {
   const errors = collectErrors(page);
   await mockReport(page);
   const requests: URL[] = [];
@@ -603,18 +603,203 @@ test("#37 Create report: Filters 独立语义——无分组时禁用并给提�
 
   await page.goto("/reports/create");
 
-  // 只设过滤 chip、未选任何 Grouping：Filters 按钮禁用（title 提示必选分组，不静默吞点击）。
-  await page.getByRole("button", { name: "Source", exact: true }).click();
-  await page.getByLabel("Source", { exact: true }).fill("src-a");
-  await page.getByRole("button", { name: "Apply", exact: true }).click();
   const filtersBtn = page.getByRole("button", { name: "Filters", exact: true });
-  await expect(filtersBtn).toBeDisabled();
-
-  // 选分组后恢复启用，点击重新应用（不发起新请求也行——applied 未变时不强求，只验证可点）。
-  await page.getByLabel("Grouping 1").selectOption("offerId");
   await expect(filtersBtn).toBeEnabled();
+  await filtersBtn.click();
+  const dialog = page.getByRole("dialog", { name: "Filters" });
+  await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+  const field = dialog.getByLabel("Filter field 1", { exact: true });
+  await expect(field.locator("option[value]:not([value=''])")).toHaveCount(10);
+  for (const value of ["campaignId", "offerId", "landingId", "os", "browser"]) {
+    await expect(field.locator(`option[value='${value}']`)).toHaveCount(1);
+  }
+  await field.selectOption("os");
+  await dialog.getByLabel("Filter value 1", { exact: true }).fill("iOS");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  expect(requests).toHaveLength(0);
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("filter_os")).toBe("iOS");
+
+  await filtersBtn.click();
+  await dialog.getByRole("button", { name: "Reset filters", exact: true }).click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("filter_os")).toBeNull();
 
   expect(errors).toEqual([]);
+});
+
+test("Trends Filters apply, cancel, reset, and persist across time segments", async ({ page }) => {
+  await mockReport(page);
+  const requests: URL[] = [];
+  await page.route("**/api/report/over**", (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        rows: url.searchParams.has("filter_browser") ? TIME_SERIES.slice(0, 1) : TIME_SERIES,
+      }),
+    });
+  });
+  await page.goto("/reports/trends");
+  const filtersBtn = page.getByRole("button", { name: /^Filters/ });
+  await filtersBtn.click();
+  const dialog = page.getByRole("dialog", { name: "Filters" });
+  await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+  await dialog.getByLabel("Filter field 1", { exact: true }).selectOption("browser");
+  await dialog.getByLabel("Filter value 1", { exact: true }).fill("Safari");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("filter_browser")).toBe("Safari");
+  await expect(page.getByTestId("trends-table").locator("tbody tr")).toHaveCount(1);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
+  ).toBeVisible();
+  const chart = page.getByTestId("dashboard-chart");
+  await expect(chart.locator(".recharts-legend-item")).toHaveCount(3);
+  await expect(chart.locator(".recharts-label").filter({ hasText: /^CR$/ })).toHaveCount(0);
+  await expect(chart.getByText("Revenue (confirmed)", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("trends-table").locator("tbody tr").first().locator("td").nth(3)).toHaveText("—");
+  await page.getByRole("button", { name: "Hours", exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("bucket")).toBe("hour");
+  expect(requests.at(-1)?.searchParams.get("filter_browser")).toBe("Safari");
+
+  await filtersBtn.click();
+  await dialog.getByLabel("Filter value 1", { exact: true }).fill("Chrome");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await filtersBtn.click();
+  await expect(dialog.getByLabel("Filter value 1", { exact: true })).toHaveValue("Safari");
+  await dialog.getByRole("button", { name: "Reset filters", exact: true }).click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("filter_browser")).toBeNull();
+  await expect(page.getByTestId("trends-table").locator("tbody tr")).toHaveCount(2);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
+  ).toHaveCount(0);
+  await expect(chart.locator(".recharts-legend-item")).toHaveCount(7);
+  await expect(chart.locator(".recharts-label").filter({ hasText: /^CR$/ })).toHaveCount(1);
+});
+
+test("Trends preserves response-level unavailable-metrics notice even with no rows", async ({ page }) => {
+  await mockReport(page);
+  const requests: URL[] = [];
+  await page.route("**/api/report/over**", async (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    await route.fulfill({
+      json: {
+        ok: true,
+        bucket: url.searchParams.get("bucket"),
+        since: url.searchParams.get("since_iso"),
+        rows: [],
+        conversion_metrics_available: false,
+      },
+    });
+  });
+  await page.goto("/reports/trends");
+  await expect(page.getByTestId("trends-table").locator("tbody tr")).toContainText("No data");
+  // No filter is set yet: only response metadata can explain this unavailable state.
+  await expect(
+    page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("dashboard-chart").locator(".recharts-legend-item")).toHaveCount(3);
+  const filters = page.getByRole("button", { name: /^Filters/ });
+  await filters.click();
+  const dialog = page.getByRole("dialog", { name: "Filters" });
+  await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+  await dialog.getByLabel("Filter field 1", { exact: true }).selectOption("country");
+  await dialog.getByLabel("Filter value 1", { exact: true }).fill("US");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("filter_country")).toBe("US");
+  await expect(page.getByTestId("trends-table").locator("tbody tr")).toContainText("No data");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("dashboard-chart").locator(".recharts-legend-item")).toHaveCount(3);
+});
+
+test("unsupported conversion dimensions show unavailable cells, totals and CSV without hiding click metrics", async ({
+  page,
+}) => {
+  await mockReport(page);
+  await page.route("**/api/admin/exports**", (route) => route.fulfill({ json: { ok: true, rows: [] } }));
+  await page.route("**/api/runtime/custom-metrics**", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        items: [{ id: "m-epc", name: "Rev per click", formula: "revenue / clicks", format: "money", decimals: 3 }],
+      },
+    }),
+  );
+  await page.addInitScript(() => {
+    const target = window as unknown as { filterCsv: string | null };
+    target.filterCsv = null;
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob) => {
+      void blob.text().then((csv) => {
+        target.filterCsv = csv;
+      });
+      return create(blob);
+    };
+  });
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("country");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
+  ).toBeVisible();
+  await page.getByTestId("column-picker").click();
+  for (const name of [
+    "Cost",
+    "Revenue (confirmed)",
+    "Profit/Loss (confirmed)",
+    "CR",
+    "EPC (confirmed)",
+    "Payout",
+    "Bots",
+    "Rev per click",
+  ]) {
+    await page.getByRole("checkbox", { name, exact: true }).check();
+  }
+  await page.getByTestId("column-picker").click();
+  const table = page.getByTestId("report-table");
+  const headers = (await table.locator("thead th").allTextContents()).map((s) => s.trim());
+  const unavailable = [
+    "Conv.",
+    "Revenue (confirmed)",
+    "Profit/Loss (confirmed)",
+    "ROI (confirmed)",
+    "CR",
+    "EPC (confirmed)",
+    "Payout",
+    "Rev per click",
+  ];
+  for (const name of unavailable) {
+    const column = headers.indexOf(name);
+    expect(column, name).toBeGreaterThanOrEqual(0);
+    await expect(table.locator("tbody tr").first().locator("td").nth(column)).toHaveText("—");
+    await expect(table.getByTestId("report-totals").locator("td").nth(column)).toHaveText("—");
+  }
+  for (const name of ["Clicks", "UC (campaign)", "Cost", "Bots"]) {
+    await expect(table.locator("tbody tr").first().locator("td").nth(headers.indexOf(name))).not.toHaveText("—");
+  }
+  await page.getByTestId("export").click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { filterCsv: string | null }).filterCsv))
+    .not.toBeNull();
+  const csv = await page.evaluate(() => (window as unknown as { filterCsv: string }).filterCsv);
+  const [csvHeader, csvRow] = csv.split(/\r?\n/).map((line) => line.split(","));
+  for (const name of unavailable) expect(csvRow[csvHeader.indexOf(name)], name).toBe("—");
+
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
+  ).toHaveCount(0);
+  await expect(table.locator("tbody tr").first().locator("td").nth(headers.indexOf("Conv."))).toHaveText("2");
+  await expect(table.getByRole("cell", { name: "$0.160" })).toHaveCount(1);
 });
 
 test("#36 Create report: grouped results beyond one page are loop-fetched until complete", async ({ page }) => {

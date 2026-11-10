@@ -5,6 +5,8 @@
 // 只读、参数化，不拼接用户输入。
 
 import type { ConversionType } from "./conversion";
+import type { FilterRule } from "../../shared/table-filters";
+import { conversionFilterSql } from "./table-filters";
 
 export type ConversionStatus = "approved" | "rejected";
 export type { ConversionType };
@@ -19,6 +21,7 @@ export interface ConversionLogFilters {
   offerId?: string;
   status?: ConversionStatusFilter;
   conversionId?: string;
+  filters?: readonly FilterRule[];
   limit: number;
 }
 
@@ -89,6 +92,9 @@ export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery 
     }
   }
 
+  const compiled = conversionFilterSql(f.filters ?? []);
+  where.push(...compiled.where);
+  params.push(...compiled.params);
   const sql = `
 SELECT
   c.id            AS id,

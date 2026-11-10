@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import type { FilterRule } from "../../../shared/table-filters";
 import { csvCell } from "./csv";
 import { fmtDateTime, fmtMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
@@ -21,6 +22,15 @@ export interface ClickRow {
   isUnique: boolean;
   referrer?: string | null;
   cost?: number;
+  requestContext?: Record<string, string | number | boolean>;
+  context?: Record<string, unknown>;
+  subIds?: string[];
+  subId1?: string;
+  subId2?: string;
+  subId3?: string;
+  subId4?: string;
+  subId5?: string;
+  schemaVersion?: number;
 }
 
 export interface ClickCursor {
@@ -37,6 +47,7 @@ export interface ClickPage {
 }
 
 export interface ClickQueryArgs {
+  filters?: FilterRule[];
   sinceIso: string;
   cursor?: ClickCursor;
   /** #35 服务端排序：sort=白名单键；order 默认 asc；offset 与 untilIso 仅排序模式使用。 */
@@ -63,6 +74,8 @@ interface RawClickPage {
 
 export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
   const qs = new URLSearchParams({ since_iso: args.sinceIso });
+  if (args.filters?.length) qs.set("filters", JSON.stringify(args.filters));
+  if (args.untilIso) qs.set("until_iso", args.untilIso);
   if (args.cursor?.before) qs.set("before", args.cursor.before);
   if (args.cursor?.beforeId) qs.set("before_id", args.cursor.beforeId);
   if (args.sort) {
@@ -88,6 +101,18 @@ export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
 /** 参考 Click log 默认 20 列；AE 未采集的列显式标记 missing，不伪造值。 */
 export type ClickColumnKey =
   | LogDimensionKey
+  | "asn"
+  | "asOrganization"
+  | "colo"
+  | "timezone"
+  | "continent"
+  | "postalCode"
+  | "httpProtocol"
+  | "tlsVersion"
+  | "tlsCipher"
+  | "clientTcpRtt"
+  | "clientQuicRtt"
+  | "edgeDeliveryRate"
   | "browserLogo"
   | "clickId"
   | "subId"
@@ -119,12 +144,24 @@ export interface ClickColumn {
 }
 
 const DASH = "—";
+const capturedText = (value: unknown): string =>
+  typeof value === "string" && value !== ""
+    ? value
+    : typeof value === "number" && Number.isFinite(value)
+      ? String(value)
+      : DASH;
+const network = (row: ClickRow, key: string) => capturedText(row.requestContext?.[key]);
+const context = (row: ClickRow, key: string) => capturedText(row.context?.[key] ?? row.requestContext?.[key]);
+const subIdValue = (row: ClickRow, index: number) => {
+  const values = row.subIds ?? (Array.isArray(row.context?.subIds) ? row.context.subIds : []);
+  return capturedText(values[index]);
+};
 
 const DEFAULT_COLUMNS: ClickColumn[] = [
   { key: "clickId", label: "Event id", value: (r) => r.clickId },
   { key: "subId", label: "Subid", value: (r) => r.subId ?? "" },
   { key: "ts", label: "Date and time", value: (r) => fmtDateTime(r.ts) },
-  { key: "ip", label: "IP", missing: true, value: () => DASH },
+  { key: "ip", label: "IP", value: (r) => network(r, "ip") },
   { key: "campaignId", label: "Camp. ID", value: (r) => r.campaignId },
   { key: "flowId", label: "Flow ID", value: (r) => r.flowId ?? "" },
   { key: "landingId", label: "Landing page", value: (r) => r.landingId ?? "" },
@@ -132,13 +169,13 @@ const DEFAULT_COLUMNS: ClickColumn[] = [
   { key: "sourceId", label: "Source", value: (r) => r.sourceId ?? "" },
   { key: "networkId", label: "Affiliate Network", missing: true, value: () => DASH },
   { key: "country", label: "Country flag", value: (r) => r.country ?? "" },
-  { key: "state", label: "State/region", missing: true, value: () => DASH },
-  { key: "city", label: "City", missing: true, value: () => DASH },
+  { key: "state", label: "State/region", value: (r) => network(r, "region") },
+  { key: "city", label: "City", value: (r) => network(r, "city") },
   { key: "os", label: "OS Logo", value: (r) => r.os ?? "" },
   { key: "browser", label: "Browser", value: (r) => r.browser ?? "" },
   { key: "connection", label: "Connection type", missing: true, value: () => DASH },
   { key: "device", label: "Device type", value: (r) => r.device ?? "" },
-  { key: "deviceModel", label: "Device model", missing: true, value: () => DASH },
+  { key: "deviceModel", label: "Device model", value: (r) => network(r, "deviceModel") },
   { key: "isBot", label: "Bot", value: (r) => (r.isBot ? "Yes" : "No") },
   { key: "isUnique", label: "UC (campaign)", value: (r) => (r.isUnique ? "1" : "0") },
 ];
@@ -147,6 +184,14 @@ export const DEFAULT_CLICK_COLUMNS: ClickColumnKey[] = DEFAULT_COLUMNS.map((c) =
 export const CLICK_COLUMNS: ClickColumn[] = [
   ...DEFAULT_COLUMNS,
   ...optionalLogColumns<ClickRow>(DEFAULT_COLUMNS, {
+    ...Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => [`subId${index + 1}`, (r: ClickRow) => subIdValue(r, index)]),
+    ),
+    requestedWith: (r) => context(r, "xRequestedWith"),
+    searchEngine: (r) => context(r, "searchEngine"),
+    keyword: (r) => context(r, "keyword"),
+    userAgent: (r) => context(r, "userAgent"),
+    language: (r) => network(r, "acceptLanguage"),
     eventType: () => "Click",
     landingPageId: (r) => r.landingId ?? "—",
     offerEntityId: (r) => r.offerId || "—",
@@ -160,13 +205,36 @@ export const CLICK_COLUMNS: ClickColumn[] = [
     day: (r) => logDatePart(r.ts, "day"),
     hour: (r) => logDatePart(r.ts, "hour"),
   }),
+  ...(
+    [
+      ["asn", "ASN"],
+      ["asOrganization", "AS organization"],
+      ["colo", "Cloudflare edge"],
+      ["timezone", "IP timezone"],
+      ["continent", "Continent"],
+      ["postalCode", "Postal code"],
+      ["httpProtocol", "HTTP protocol"],
+      ["tlsVersion", "TLS version"],
+      ["tlsCipher", "TLS cipher"],
+      ["clientTcpRtt", "Client TCP RTT"],
+      ["clientQuicRtt", "Client QUIC RTT"],
+      ["edgeDeliveryRate", "Edge delivery rate"],
+    ] as const
+  ).map(([key, label]) => ({ key, label, value: (r: ClickRow) => network(r, key) })),
   { key: "browserLogo", label: "Browser logo", value: (r) => r.browser ?? "—" },
 ];
 export const ALL_COLUMN_KEYS = CLICK_COLUMNS.map((c) => c.key);
 
 /** #35 服务端可排序列（= 非 missing 列，与后端 CLICK_SORT_COLUMNS 一一对应；missing 列无值不可排序）。 */
 export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = [
-  ...DEFAULT_COLUMNS.filter((c) => !c.missing).map((c) => c.key),
+  ...DEFAULT_COLUMNS.filter((c) => !c.missing && !["ip", "state", "city", "deviceModel"].includes(c.key)).map(
+    (c) => c.key,
+  ),
+  "subId1",
+  "subId2",
+  "subId3",
+  "subId4",
+  "subId5",
   "referrer",
   "cost",
 ];

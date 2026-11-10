@@ -2,6 +2,38 @@ import { describe, expect, it } from "vitest";
 import { normalizeClickInput } from "./click-input";
 
 describe("one normalized click input", () => {
+  it("uses search Referrer keyword only when no keyword alias is present", () => {
+    const headers = new Headers({ referer: "https://www.google.com/search?q=shoes" });
+    const inferred = normalizeClickInput({ url: new URL("https://track.test/c/t"), headers });
+    expect(inferred.canonical.keyword).toBe("shoes");
+    expect(inferred.values.keyword).toEqual({ state: "available", value: "shoes" });
+    for (const [query, aliases] of [
+      ["?keyword=", undefined],
+      ["?kw=", { keyword: ["kw"] }],
+    ] as const) {
+      const explicit = normalizeClickInput({
+        url: new URL(`https://track.test/c/t${query}`),
+        headers,
+        campaignAliases: aliases ? { keyword: [...aliases.keyword] } : undefined,
+      });
+      expect(explicit.canonical.keyword).toBe("");
+    }
+  });
+
+  it("uses the same maintained search domains as click log inference", () => {
+    for (const [host, expected] of [
+      ["google.zz", ""],
+      ["search.yahoo.co.jp", "yahoo"],
+      ["search.brave.com", "brave"],
+    ]) {
+      const input = normalizeClickInput({
+        url: new URL("https://track.test/c/t"),
+        headers: new Headers({ referer: `https://${host}/search?q=shoes` }),
+      });
+      expect(input.values.search_engine).toEqual({ state: "available", value: expected });
+    }
+  });
+
   it("resolves Campaign, Source, canonical and Global aliases in a fixed order", () => {
     const input = normalizeClickInput({
       url: new URL(

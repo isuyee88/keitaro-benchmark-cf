@@ -190,45 +190,34 @@ describe("writeConversion", () => {
     status: "sale",
   };
 
-  it("归因写失败后，重复回传可重建归因（conversions 不重复计数）", async () => {
+  it("归因写失败回滚转化，重试后两表原子恢复", async () => {
     const db = await createTestD1();
-    // 首次：归因语句抛错，转化本身已落库。
-    const flaky = {
-      prepare(sql: string) {
-        if (!sql.includes("conversion_attribution")) return db.prepare(sql);
-        return {
-          bind: () => ({
-            run: async () => {
-              throw new Error("attribution down");
-            },
-          }),
-        };
-      },
-    } as any;
-    const first = await writeConversion(flaky, rec);
-    expect(first).toEqual({ inserted: true, changes: 1, attribution: "failed" });
+    db.raw.exec(
+      "CREATE TRIGGER fail_attribution BEFORE INSERT ON conversion_attribution BEGIN SELECT RAISE(ABORT, 'attribution down'); END;",
+    );
+    await expect(writeConversion(db, rec)).rejects.toThrow("attribution down");
+    expect(
+      await db.prepare("SELECT click_id FROM conversions WHERE conversion_id = ?").bind(rec.conversionId).first(),
+    ).toBeNull();
     expect(
       await db.prepare("SELECT click_id FROM conversion_attribution WHERE click_id = ?").bind(rec.clickId).first(),
     ).toBeNull();
-
-    // 重复回传：conversions 幂等命中，归因补写成功。
-    const second = await writeConversion(db, rec);
-    expect(second).toEqual({ inserted: false, changes: 0, attribution: "updated" });
+    db.raw.exec("DROP TRIGGER fail_attribution");
+    expect(await writeConversion(db, rec)).toEqual({ inserted: true, changes: 1, attribution: "updated" });
     expect(
       await db
         .prepare("SELECT campaign_id, offer_id FROM conversion_attribution WHERE click_id = ?")
         .bind(rec.clickId)
         .first(),
-    ).toEqual({
-      campaign_id: "camp-1",
-      offer_id: "offer-a",
-    });
+    ).toEqual({ campaign_id: "camp-1", offer_id: "offer-a" });
   });
 
   it("重复回传不覆盖首写的 campaign/offer（与 conversions DO NOTHING 一致）", async () => {
     const db = await createTestD1();
     await writeConversion(db, rec);
-    await writeConversion(db, { ...rec, campaignId: "camp-2", offerId: "offer-b", flowId: undefined });
+    await expect(
+      writeConversion(db, { ...rec, campaignId: "camp-2", offerId: "offer-b", flowId: undefined }),
+    ).rejects.toThrow("attribution conflict");
 
     expect(
       await db

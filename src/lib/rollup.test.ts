@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { isHourISO, mapRollupRows, recentCompleteHours, rollupHour, rollupQuery, runRollup } from "./rollup";
 import { CLICK_AE_DATASETS } from "./ae-dataset";
+import { rangeCoverage } from "./stats-range";
 
 const HOUR = "2026-11-04T05:00:00.000Z";
 
@@ -71,6 +72,89 @@ describe("rollup SQL 契约", () => {
 });
 
 describe("rollupHour", () => {
+  it("publishes a complete replacement at one commit boundary, including its success marker", async () => {
+    const db = await createTestD1();
+    try {
+      const rows = Array.from({ length: 60 }, (_, i) => row({ subId: String(i), clicks: 1 }));
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv(rows) as any }, HOUR);
+      const observations: { clicks: number; complete: boolean }[] = [];
+      const inspect = async () =>
+        observations.push({
+          clicks: (await db.prepare("SELECT SUM(clicks) n FROM click_stats_hourly").first()).n,
+          complete: (await rangeCoverage(db, HOUR, "2026-11-04T06:00:00.000Z")).complete,
+        });
+      await inspect();
+      const batch = vi.fn(async (statements: any[]) => {
+        const result = await db.batch(statements);
+        // Simulate a concurrent report between independently committed D1 calls.
+        await inspect();
+        return result;
+      });
+      await rollupHour(
+        { DB: { ...db, batch }, ANALYTICS_SQL: aeEnv(rows.map((r) => ({ ...r, clicks: 2 }))) as any },
+        HOUR,
+      );
+      expect(observations).toEqual([
+        { clicks: 60, complete: true },
+        { clicks: 120, complete: true },
+      ]);
+      expect(batch).toHaveBeenCalledTimes(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("retains the complete old hour when an insert after the former 50-row commit boundary fails", async () => {
+    const db = await createTestD1();
+    try {
+      const rows = Array.from({ length: 60 }, (_, i) => row({ subId: String(i), clicks: 1 }));
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv(rows) as any }, HOUR);
+      db.raw.exec(
+        "CREATE TRIGGER fail_late_rollup BEFORE INSERT ON click_stats_hourly WHEN NEW.sub_id = '50' AND NEW.clicks = 2 BEGIN SELECT RAISE(ABORT, 'late rollup failure'); END;",
+      );
+      await expect(
+        rollupHour({ DB: db, ANALYTICS_SQL: aeEnv(rows.map((r) => ({ ...r, clicks: 2 }))) as any }, HOUR),
+      ).rejects.toThrow("late rollup failure");
+      expect(await db.prepare("SELECT COUNT(*) n,SUM(clicks) clicks FROM click_stats_hourly").first()).toEqual({
+        n: 60,
+        clicks: 60,
+      });
+      expect((await rangeCoverage(db, HOUR, "2026-11-04T06:00:00.000Z")).complete).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rolls back changed counts when writing the success marker fails", async () => {
+    const db = await createTestD1();
+    try {
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv([row({ clicks: 1 })]) as any }, HOUR);
+      db.raw.exec(
+        "CREATE TRIGGER fail_rollup_marker BEFORE INSERT ON rollup_runs WHEN NEW.ok = 1 BEGIN SELECT RAISE(ABORT, 'marker failure'); END;",
+      );
+      await expect(rollupHour({ DB: db, ANALYTICS_SQL: aeEnv([row({ clicks: 2 })]) as any }, HOUR)).rejects.toThrow(
+        "marker failure",
+      );
+      expect((await db.prepare("SELECT SUM(clicks) clicks FROM click_stats_hourly").first()).clicks).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("removes vanished dimensions and publishes an empty corrected hour", async () => {
+    const db = await createTestD1();
+    try {
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv([row(), row({ subId: "removed" })]) as any }, HOUR);
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv([row()]) as any }, HOUR);
+      expect((await db.prepare("SELECT COUNT(*) n FROM click_stats_hourly").first()).n).toBe(1);
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv([]) as any }, HOUR);
+      expect((await db.prepare("SELECT COUNT(*) n FROM click_stats_hourly").first()).n).toBe(0);
+      expect(await db.prepare("SELECT rows,ok FROM rollup_runs").first()).toEqual({ rows: 0, ok: 1 });
+    } finally {
+      db.close();
+    }
+  });
+
   it("写入 10 维行；重跑同小时覆盖计数（幂等）", async () => {
     const db = await createTestD1();
     const query = vi.fn().mockResolvedValueOnce({ data: [row({ clicks: "3", uniques: "2" })] });
@@ -132,4 +216,29 @@ describe("rollupHour", () => {
       rollupHour({ DB: db, ANALYTICS_SQL: { query: vi.fn() } as any }, "2026-11-04T05:10:00.000Z"),
     ).rejects.toThrow(/整点/);
   });
+});
+
+it("does not certify a truncated hour with more than 10000 dimension groups", async () => {
+  const db = await createTestD1();
+  const groups = Array.from({ length: 10001 }, (_, i) => row({ subId: String(i) }));
+  const query = vi.fn().mockResolvedValue({ data: groups.slice(0, 10000) });
+  await expect(rollupHour({ DB: db, ANALYTICS_SQL: { query } as any }, HOUR)).rejects.toThrow("incomplete");
+  expect((await db.prepare("SELECT ok FROM rollup_runs").first()).ok).toBe(0);
+  expect((await db.prepare("SELECT count(*) AS n FROM click_stats_hourly").first()).n).toBe(0);
+});
+
+it("splits a >10000-group hour and merges repeated tuples before recording success", async () => {
+  const db = await createTestD1();
+  const left = Array.from({ length: 6000 }, (_, i) => row({ subId: String(i) }));
+  const right = Array.from({ length: 6000 }, (_, i) => row({ subId: String(i + 5000) }));
+  const query = vi
+    .fn()
+    .mockResolvedValueOnce({ data: [...left, ...right].slice(0, 10000) })
+    .mockResolvedValueOnce({ data: left })
+    .mockResolvedValueOnce({ data: right });
+  const result = await rollupHour({ DB: db, ANALYTICS_SQL: { query } as any }, HOUR);
+  expect(result).toEqual({ hour: HOUR, rows: 11000, ok: true });
+  expect(query).toHaveBeenCalledTimes(3);
+  expect(query.mock.calls[1][0].params.until).toBe(query.mock.calls[2][0].params.from);
+  expect((await db.prepare("SELECT clicks FROM click_stats_hourly WHERE sub_id = '5000'").first()).clicks).toBe(6);
 });

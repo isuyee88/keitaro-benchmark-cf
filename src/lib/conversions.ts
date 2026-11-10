@@ -1,8 +1,6 @@
-// conversions 真写器（M4）：postback 幂等落库——唯一写者。
-// 幂等键 = conversion_id（网络侧唯一事务 id）：`INSERT ... ON CONFLICT(conversion_id) DO NOTHING`。
-// 重复 postback 命中既有行 → changes=0 → 返回 inserted:false（T04 幂等口径）。
-// M4.1：同一次回传顺带 upsert `conversion_attribution`（click_id 主键），
-//       归因是派生读模型，失败不回滚主写；重复回传可重建。
+// conversions 真写器：导入保留幂等插入；postback 允许相同 tid 更新状态/金额等可变值。
+// tid/click 的既有归因不可重绑；完全相同的 postback 重放 changes=0。
+// 转化、归因与出站 outbox 在同一 D1 batch 提交，写入失败全部回滚。
 // 表结构见 docs/db-plan.md §3.7 / §3.8 / migrations/0002_conversions.sql。
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { normalizeStatus } from "./conversion";
@@ -31,15 +29,53 @@ export interface ConversionRecord {
 export interface WriteResult {
   inserted: boolean; // true=新行落库；false=幂等命中（重复 postback）
   changes: number;
-  attribution: "updated" | "skipped" | "failed";
+  attribution: "updated" | "skipped";
 }
 
+export class AttributionConflictError extends Error {
+  constructor() {
+    super("conversion attribution conflict");
+    this.name = "AttributionConflictError";
+  }
+}
+const ATTRIBUTION_FIELDS = {
+  campaignId: "campaign_id",
+  offerId: "offer_id",
+  flowId: "flow_id",
+  landingId: "landing_id",
+  sourceId: "source_id",
+} as const;
+/** Evaluated inside the same D1 batch as both writes: a pre-read alone would race. */
+function attributionConflict(rec: ConversionRecord): { sql: string; bindings: (string | null)[] } {
+  const populated = Object.entries(ATTRIBUTION_FIELDS).filter(([field]) =>
+    Boolean(rec[field as keyof typeof ATTRIBUTION_FIELDS]),
+  );
+  const mismatch =
+    populated.map(([, column]) => `(${column} IS NOT NULL AND ${column} != '' AND ${column} != ?)`).join(" OR ") ||
+    "0 = 1";
+  const values = populated.map(([field]) => rec[field as keyof typeof ATTRIBUTION_FIELDS] ?? null);
+  return {
+    sql: `EXISTS (SELECT 1 FROM conversions WHERE (conversion_id = ? AND click_id != ?) OR ((conversion_id = ? OR click_id = ?) AND (${mismatch}))) OR EXISTS (SELECT 1 FROM conversion_attribution WHERE click_id = ? AND (${mismatch}))`,
+    bindings: [rec.conversionId, rec.clickId, rec.conversionId, rec.clickId, ...values, rec.clickId, ...values],
+  };
+}
+function persistedStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
+  const conflict = attributionConflict(rec);
+  return db
+    .prepare(
+      `SELECT (SELECT outbound_version FROM conversions WHERE conversion_id = ?) AS outbound_version,
+    (SELECT conversion_type FROM conversions WHERE conversion_id = ?) AS conversion_type,
+    (${conflict.sql}) AS attribution_conflict`,
+    )
+    .bind(rec.conversionId, rec.conversionId, ...conflict.bindings);
+}
 /** conversions 幂等插入语句（供 insertConversion / 后续 Queues consumer 复用）。 */
 export function conversionInsertStatement(
   db: D1Database,
   rec: ConversionRecord,
   conversionTypes: ConversionType[] = [],
 ): D1PreparedStatement {
+  const conflict = attributionConflict(rec);
   const mappedStatus = conversionTypes.some((item) => item.id === rec.status)
     ? rec.status
     : normalizeConversionStatus(rec.status, conversionTypes);
@@ -50,13 +86,14 @@ export function conversionInsertStatement(
     : normalized.conversion_type;
   const originalStatus = rec.statusRaw ?? rec.status?.trim() ?? normalized.status_raw;
   const currency = (rec.currency ?? "USD").toUpperCase();
-  // created_at 由表 DEFAULT 生成，不用客户端时间（避免多实例漂移）
+  // Validated imported timestamps are retained; otherwise use the database clock.
   return db
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
          status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?
+       WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO NOTHING`,
     )
     .bind(
@@ -79,6 +116,7 @@ export function conversionInsertStatement(
       offerCapacityEffect(mappedStatus === "approved" ? "approved" : conversion_type, conversionTypes) === "increase"
         ? 1
         : 0,
+      ...conflict.bindings,
     );
 }
 
@@ -95,25 +133,50 @@ export interface ConversionOutboxRequest {
   entityId?: string;
 }
 
-/** 归因 upsert 语句；campaign/offer 是表 NOT NULL 字段，缺失则跳过归因（不伪造）。 */
-export function attributionUpsertStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement | null {
-  if (!rec.campaignId || !rec.offerId) return null;
-  // 归因是 click 级读模型：campaign/offer 以首写为准（与 conversions 的 DO NOTHING 对齐，
-  // 避免重复回传把两表维度写成不一致）；可选维度用 COALESCE 补齐，不用空值抹掉已有值。
+/** Gate the whole target set on the conversion write, not on the preceding target's changes(). */
+function conversionOutboxStatement(
+  db: D1Database,
+  conversionId: string,
+  requests: ConversionOutboxRequest[],
+): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO conversion_attribution
-        (click_id, campaign_id, offer_id, flow_id, landing_id, source_id, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-       ON CONFLICT(click_id) DO UPDATE SET
-         campaign_id = COALESCE(conversion_attribution.campaign_id, excluded.campaign_id),
-         offer_id    = COALESCE(conversion_attribution.offer_id, excluded.offer_id),
-         flow_id     = COALESCE(excluded.flow_id, conversion_attribution.flow_id),
-         landing_id  = COALESCE(excluded.landing_id, conversion_attribution.landing_id),
-         source_id   = COALESCE(excluded.source_id, conversion_attribution.source_id),
-         updated_at  = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+      `INSERT INTO postback_outbox
+    (conversion_id, target_index, method, url, body, entity_type, entity_id, state, available_at, updated_at)
+    SELECT c.conversion_id, c.outbound_version * ? + CAST(target.key AS INTEGER),
+      json_extract(target.value, '$.method'), json_extract(target.value, '$.url'),
+      json_extract(target.value, '$.body'), json_extract(target.value, '$.entityType'),
+      json_extract(target.value, '$.entityId'), 'pending',
+      strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    FROM conversions c CROSS JOIN json_each(?) target
+    WHERE c.conversion_id = ? AND changes() = 1
+    ON CONFLICT(conversion_id, target_index) DO NOTHING`,
     )
-    .bind(rec.clickId, rec.campaignId, rec.offerId, rec.flowId ?? null, rec.landingId ?? null, rec.sourceId ?? null);
+    .bind(MAX_POSTBACK_TARGETS, JSON.stringify(requests), conversionId);
+}
+
+/** 归因 upsert 语句；campaign/offer 是表 NOT NULL 字段，缺失则跳过归因（不伪造）。 */
+export function attributionUpsertStatement(
+  db: D1Database,
+  rec: ConversionRecord,
+  acceptedStatus?: string,
+): D1PreparedStatement {
+  const conflict = attributionConflict(rec);
+  return db
+    .prepare(
+      `INSERT INTO conversion_attribution (click_id,campaign_id,offer_id,flow_id,landing_id,source_id,updated_at)
+    SELECT click_id,campaign_id,offer_id,flow_id,landing_id,source_id,strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    FROM conversions WHERE conversion_id = ? AND campaign_id IS NOT NULL AND campaign_id != '' AND offer_id IS NOT NULL AND offer_id != ''
+      AND (? IS NULL OR conversion_type = ?) AND NOT (${conflict.sql})
+    ON CONFLICT(click_id) DO UPDATE SET
+      campaign_id = COALESCE(NULLIF(conversion_attribution.campaign_id, ''), excluded.campaign_id),
+      offer_id = COALESCE(NULLIF(conversion_attribution.offer_id, ''), excluded.offer_id),
+      flow_id = COALESCE(NULLIF(conversion_attribution.flow_id, ''), excluded.flow_id),
+      landing_id = COALESCE(NULLIF(conversion_attribution.landing_id, ''), excluded.landing_id),
+      source_id = COALESCE(NULLIF(conversion_attribution.source_id, ''), excluded.source_id),
+      updated_at = excluded.updated_at`,
+    )
+    .bind(rec.conversionId, acceptedStatus ?? null, acceptedStatus ?? null, ...conflict.bindings);
 }
 
 /** 原子幂等写：一条 postback → 一行 conversions。重复 conversion_id 不覆盖（api-plan §5 Keitaro 覆盖语义不采纳）。
@@ -129,55 +192,25 @@ export async function insertConversion(
   return { inserted: changes === 1, changes, attribution: "skipped" };
 }
 
-/** M4.1 写侧闭环：先幂等写 conversions（唯一真源），再 upsert 归因读模型。
- *  归因失败只标记 failed，不把已成功的转化回滚/伪装成失败；下一次重复回传会重试。
- */
+/** Conversion, immutable attribution and outbox commit atomically. */
 export async function writeConversion(
   db: D1Database,
   rec: ConversionRecord,
   outboxRequests: ConversionOutboxRequest[] = [],
   conversionTypes: ConversionType[] = [],
 ): Promise<WriteResult> {
-  let result: WriteResult;
-  if (outboxRequests.length === 0) {
-    result = await insertConversion(db, rec, conversionTypes);
-  } else {
-    const statements: D1PreparedStatement[] = [conversionInsertStatement(db, rec, conversionTypes)];
-    for (const [targetIndex, request] of outboxRequests.entries()) {
-      statements.push(
-        db
-          .prepare(
-            `INSERT INTO postback_outbox
-              (conversion_id, target_index, method, url, body, entity_type, entity_id, state, available_at, updated_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-             WHERE changes() = 1
-             ON CONFLICT(conversion_id, target_index) DO NOTHING`,
-          )
-          .bind(
-            rec.conversionId,
-            targetIndex,
-            request.method,
-            request.url,
-            request.body ?? null,
-            request.entityType ?? null,
-            request.entityId ?? null,
-          ),
-      );
-    }
-    const batch = await db.batch(statements);
-    const changes = Number(batch[0]?.meta?.changes ?? 0);
-    result = { inserted: changes === 1, changes, attribution: "skipped" };
-  }
-
-  const attribution = attributionUpsertStatement(db, rec);
-  if (!attribution) return { ...result, attribution: "skipped" };
-
-  try {
-    await attribution.run();
-    return { ...result, attribution: "updated" };
-  } catch {
-    return { ...result, attribution: "failed" };
-  }
+  const statements: D1PreparedStatement[] = [conversionInsertStatement(db, rec, conversionTypes)];
+  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
+  statements.push(attributionUpsertStatement(db, rec), persistedStatement(db, rec));
+  const batch = await db.batch(statements);
+  const persisted = batch.at(-1)?.results?.[0] as { attribution_conflict?: number } | undefined;
+  if (persisted?.attribution_conflict) throw new AttributionConflictError();
+  const changes = Number(batch[0]?.meta?.changes ?? 0);
+  return {
+    inserted: changes === 1,
+    changes,
+    attribution: Number(batch.at(-2)?.meta?.changes ?? 0) ? "updated" : "skipped",
+  };
 }
 
 function postbackTransitionCondition(
@@ -207,6 +240,7 @@ function postbackConversionUpsertStatement(
   rec: ConversionRecord,
   conversionTypes: ConversionType[],
 ): D1PreparedStatement {
+  const conflict = attributionConflict(rec);
   const normalized = normalizeStatus(rec.status);
   const { status, status_raw } = normalized;
   const conversion_type = conversionTypes.some((item) => item.id === rec.status)
@@ -222,14 +256,15 @@ function postbackConversionUpsertStatement(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
          status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?
+       WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO UPDATE SET
-         click_id = excluded.click_id,
-         campaign_id = excluded.campaign_id,
-         offer_id = excluded.offer_id,
-         flow_id = excluded.flow_id,
-         landing_id = excluded.landing_id,
-         source_id = excluded.source_id,
+         click_id = conversions.click_id,
+         campaign_id = COALESCE(NULLIF(conversions.campaign_id, ''), excluded.campaign_id),
+         offer_id = COALESCE(NULLIF(conversions.offer_id, ''), excluded.offer_id),
+         flow_id = COALESCE(NULLIF(conversions.flow_id, ''), excluded.flow_id),
+         landing_id = COALESCE(NULLIF(conversions.landing_id, ''), excluded.landing_id),
+         source_id = COALESCE(NULLIF(conversions.source_id, ''), excluded.source_id),
          status = excluded.status,
          status_raw = excluded.status_raw,
          revenue = excluded.revenue,
@@ -244,11 +279,11 @@ function postbackConversionUpsertStatement(
          created_at = CASE WHEN ? IS NOT NULL THEN excluded.created_at ELSE conversions.created_at END,
          outbound_version = conversions.outbound_version + 1
        WHERE (conversions.click_id IS NOT excluded.click_id
-          OR conversions.campaign_id IS NOT excluded.campaign_id
-          OR conversions.offer_id IS NOT excluded.offer_id
-          OR conversions.flow_id IS NOT excluded.flow_id
-          OR conversions.landing_id IS NOT excluded.landing_id
-          OR conversions.source_id IS NOT excluded.source_id
+          OR conversions.campaign_id IS NOT COALESCE(NULLIF(conversions.campaign_id, ''), excluded.campaign_id)
+          OR conversions.offer_id IS NOT COALESCE(NULLIF(conversions.offer_id, ''), excluded.offer_id)
+          OR conversions.flow_id IS NOT COALESCE(NULLIF(conversions.flow_id, ''), excluded.flow_id)
+          OR conversions.landing_id IS NOT COALESCE(NULLIF(conversions.landing_id, ''), excluded.landing_id)
+          OR conversions.source_id IS NOT COALESCE(NULLIF(conversions.source_id, ''), excluded.source_id)
           OR conversions.status IS NOT excluded.status
           OR conversions.status_raw IS NOT excluded.status_raw
           OR conversions.revenue IS NOT excluded.revenue
@@ -278,6 +313,7 @@ function postbackConversionUpsertStatement(
       conversion_type,
       createdAt,
       capacityEffect === "increase" ? 1 : 0,
+      ...conflict.bindings,
       capacityEffect,
       createdAt,
       createdAt,
@@ -294,40 +330,19 @@ export async function writePostbackConversion(
   conversionTypes: ConversionType[] = [],
 ): Promise<PostbackWriteResult> {
   const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, rec, conversionTypes)];
-  for (const [targetIndex, request] of outboxRequests.entries()) {
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO postback_outbox
-            (conversion_id, target_index, method, url, body, entity_type, entity_id, state, available_at, updated_at)
-           SELECT conversion_id, outbound_version * ? + ?, ?, ?, ?, ?, ?, 'pending',
-                  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           FROM conversions
-           WHERE conversion_id = ? AND changes() = 1
-           ON CONFLICT(conversion_id, target_index) DO NOTHING`,
-        )
-        .bind(
-          MAX_POSTBACK_TARGETS,
-          targetIndex,
-          request.method,
-          request.url,
-          request.body ?? null,
-          request.entityType ?? null,
-          request.entityId ?? null,
-          rec.conversionId,
-        ),
-    );
-  }
-  statements.push(
-    db
-      .prepare("SELECT outbound_version, conversion_type FROM conversions WHERE conversion_id = ?")
-      .bind(rec.conversionId),
-  );
+  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
+  const acceptedStatus = conversionTypes.some((type) => type.id === rec.status)
+    ? rec.status!
+    : normalizeStatus(rec.status).conversion_type;
+  const attribution = attributionUpsertStatement(db, rec, acceptedStatus);
+  if (attribution) statements.push(attribution);
+  statements.push(persistedStatement(db, rec));
 
   const batch = await db.batch(statements);
   const changes = Number(batch[0]?.meta?.changes ?? 0);
   const persisted = batch.at(-1)?.results?.[0] as
-    { outbound_version?: number; conversion_type?: string | null } | undefined;
+    { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
+  if (persisted?.attribution_conflict) throw new AttributionConflictError();
   const currentStatus = persisted?.conversion_type ?? null;
   const transitionRejected =
     changes === 0 &&
@@ -341,13 +356,8 @@ export async function writePostbackConversion(
     transitionRejected,
     currentStatus,
   };
-  if (transitionRejected) return result;
-  const attribution = attributionUpsertStatement(db, rec);
-  if (!attribution) return result;
-  try {
-    await attribution.run();
-    return { ...result, attribution: "updated" };
-  } catch {
-    return { ...result, attribution: "failed" };
-  }
+  return {
+    ...result,
+    attribution: !transitionRejected && Number(batch.at(-2)?.meta?.changes ?? 0) ? "updated" : "skipped",
+  };
 }

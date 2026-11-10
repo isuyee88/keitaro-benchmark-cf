@@ -1,7 +1,6 @@
 // flow-config.ts —— Campaign 下全部 Flow 的 KV 快照（F3 点击决策）。
 // D1 是唯一真源；点击热路径一次读 `flows:<campaignId>` 拿到该 campaign 的 flow 列表，
 // 避免逐 flow 读 KV。flow CRUD 后按 campaign 重建整份快照（admin 低频写）。
-import { CACHE_TTL } from "./cache";
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
 import { attachIndependentRuntimeVersions } from "./runtime-publication";
@@ -182,7 +181,7 @@ async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campai
     flows,
     (results[4].results ?? []) as { id: unknown; html: unknown }[],
   );
-  await kv.put(key, JSON.stringify(published), { expirationTtl: CACHE_TTL.campaignConfigKv });
+  await kv.put(key, JSON.stringify(published));
 }
 
 /** Landing edits change content hashes even when the Flow edit revision stays the same. */

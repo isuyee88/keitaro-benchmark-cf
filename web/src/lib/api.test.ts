@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { apiFetch } from "./api";
+import { ApiError, apiFetch } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -97,5 +97,64 @@ describe("API validation errors", () => {
       code: "missing",
       message: "not found",
     });
+  });
+});
+
+describe("apiFetch cancellation and timeout", () => {
+  it("keeps timeout active until the response body is read", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        return {
+          ok: true,
+          status: 200,
+          text: () =>
+            new Promise<string>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+                once: true,
+              });
+            }),
+        } as Response;
+      }),
+    );
+
+    const pending = apiFetch("/slow-body", { timeoutMs: 25 });
+    const rejected = expect(pending).rejects.toMatchObject({ code: "timeout" });
+    await vi.advanceTimersByTimeAsync(25);
+    await rejected;
+  });
+
+  it("propagates caller cancellation and supports HeadersInit forms", async () => {
+    const caller = new AbortController();
+    let request: RequestInit | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        request = init;
+        return new Response(JSON.stringify({ ok: true }));
+      }),
+    );
+    await apiFetch("/headers", {
+      signal: caller.signal,
+      headers: new Headers([["x-test", "yes"]]),
+    });
+    expect(new Headers(request?.headers).get("x-test")).toBe("yes");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+              once: true,
+            });
+          }),
+      ),
+    );
+    const pending = apiFetch("/cancel", { signal: caller.signal });
+    caller.abort();
+    await expect(pending).rejects.toBeInstanceOf(DOMException);
+    expect((await pending.catch((error) => error)) as unknown).not.toBeInstanceOf(ApiError);
   });
 });

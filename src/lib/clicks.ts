@@ -1,6 +1,8 @@
+import { CLICK_FIELDS } from "../../shared/click-field-registry";
+import { parseClickRequestContext, type ClickRequestContext } from "./click-request-context";
 // clicks.ts —— G6 点击明细读模型（只读，AE 明细查询）。
 // 列布局见 src/lib/ae.ts：index1=campaignId，blob1=clickId，blob2=offerId，…
-// 只暴露白名单字段（AE 无 IP/PII 槽位；未知列一律不查）。
+// 只暴露版本化白名单字段；未知列一律不查，旧事件缺失扩展字段按空上下文返回。
 // 分页两种模式（#35）：
 // - 默认（无 sort）：复合游标 (before timestamp, beforeId clickId) → timestamp DESC, blob1 DESC。
 //   只用 timestamp 做游标会在同一秒 >1 行时漏行（timestamp 精度到秒）；clickId 兜底同秒并列。
@@ -10,7 +12,19 @@
 // 一次多取 1 行判断还有没有下一页。
 import { CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 
+import type { FilterRule } from "../../shared/table-filters";
+import { clickFilterSql, type NetworkFilterMatch } from "./table-filters";
+
 export interface ClickDetailRow {
+  requestContext: ClickRequestContext;
+  context: Record<string, unknown>;
+  subIds: string[];
+  subId1: string;
+  subId2: string;
+  subId3: string;
+  subId4: string;
+  subId5: string;
+  schemaVersion: number;
   ts: string;
   clickId: string;
   campaignId: string;
@@ -31,12 +45,17 @@ export interface ClickDetailRow {
 
 export interface ClickQuery {
   sql: string;
-  params: Record<string, string>;
+  params: Record<string, string | number>;
 }
 
 // #35 服务端排序白名单：API sort key → AE 列。与 SELECT 白名单同源（未知列一律拒绝），
 // 排序方向只允许 asc/desc；拼 SQL 前必须经此映射，禁止把用户输入带进 ORDER BY。
 export const CLICK_SORT_COLUMNS = {
+  subId1: "blob14",
+  subId2: "blob15",
+  subId3: "blob16",
+  subId4: "blob17",
+  subId5: "blob18",
   ts: "timestamp",
   clickId: "blob1",
   campaignId: "index1",
@@ -64,6 +83,8 @@ export interface ClickDetailOptions {
   offerId?: string;
   country?: string;
   subId?: string;
+  filters?: readonly FilterRule[];
+  networkFilters?: readonly NetworkFilterMatch[];
   limit: number; // 已校验 1..200
   /** #35：排序列（白名单键）。给出即进入 OFFSET 分页模式（before 游标仅对固定 ts 排序有效）。 */
   sortCol?: ClickSortKey;
@@ -77,7 +98,7 @@ export interface ClickDetailOptions {
 
 export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
   const where = ["timestamp >= $since"];
-  const params: Record<string, string> = { since: o.sinceISO };
+  const params: Record<string, string | number> = { since: o.sinceISO };
   if (o.untilISO) {
     // #118：统一左闭右开（[since, until)）。此前 `<=` 闭区间在 #53 日界语义下会把恰落上界
     // 整点的 click 计入本窗口，而 D1 转化链 `created_at < until` 排除——同刻对账差 1 行。
@@ -109,6 +130,9 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
     where.push("blob13 = $subId");
     params.subId = o.subId;
   }
+  const compiled = clickFilterSql(o.filters ?? [], o.networkFilters);
+  where.push(...compiled.where);
+  Object.assign(params, compiled.params);
   // #35：排序模式用白名单列 + 同方向 (timestamp, blob1) 兜底，构成全序（clickId 唯一），
   // OFFSET 翻页在不重不漏的前提下结果稳定；AE SQL 不支持 NULLS FIRST/LAST，NULL 归组后仍由兜底键定序。
   const orderBy = o.sortCol
@@ -132,7 +156,11 @@ SELECT
   blob11     AS referrer,
   double2    AS cost,
   blob10     AS isBot,
-  double1    AS isUnique
+  double1    AS isUnique,
+  ${Object.entries(CLICK_FIELDS)
+    .map(([key, value]) => `blob${value.slot} AS ${key}`)
+    .join(",\n  ")},
+  double8 AS schemaVersion
 FROM ${clickAeTable(o.dataset ?? CLICK_AE_DATASETS.production)}
 WHERE ${where.join("\n  AND ")}
 ${orderBy}
@@ -141,22 +169,47 @@ LIMIT ${o.limit + 1}${offsetSql}`;
 }
 
 export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailRow[] {
-  return rows.map((r) => ({
-    ts: String(r.ts ?? ""),
-    clickId: String(r.clickId ?? ""),
-    campaignId: String(r.campaignId ?? ""),
-    offerId: String(r.offerId ?? ""),
-    flowId: r.flowId == null ? null : String(r.flowId),
-    landingId: r.landingId == null ? null : String(r.landingId),
-    sourceId: r.sourceId == null ? null : String(r.sourceId),
-    subId: r.subId == null ? null : String(r.subId),
-    country: r.country == null ? null : String(r.country),
-    device: r.device == null ? null : String(r.device),
-    os: r.os == null ? null : String(r.os),
-    browser: r.browser == null ? null : String(r.browser),
-    referrer: r.referrer == null ? null : String(r.referrer),
-    cost: Number(r.cost) || 0,
-    isBot: Number(r.isBot) === 1,
-    isUnique: Number(r.isUnique) === 1,
-  }));
+  return rows.map((r) => {
+    const context = parseContext(r.context);
+    return {
+      requestContext: parseClickRequestContext(r.requestContext),
+      context,
+      subIds: Array.from({ length: 10 }, (_, i) => {
+        const stored = context.subIds;
+        return String(r[`subId${i + 1}`] ?? (Array.isArray(stored) ? (stored[i] ?? "") : ""));
+      }),
+      subId1: String(r.subId1 ?? ""),
+      subId2: String(r.subId2 ?? ""),
+      subId3: String(r.subId3 ?? ""),
+      subId4: String(r.subId4 ?? ""),
+      subId5: String(r.subId5 ?? ""),
+      schemaVersion: Number(r.schemaVersion) || 1,
+      ts: String(r.ts ?? ""),
+      clickId: String(r.clickId ?? ""),
+      campaignId: String(r.campaignId ?? ""),
+      offerId: String(r.offerId ?? ""),
+      flowId: r.flowId == null ? null : String(r.flowId),
+      landingId: r.landingId == null ? null : String(r.landingId),
+      sourceId: r.sourceId == null ? null : String(r.sourceId),
+      subId: r.subId == null ? null : String(r.subId),
+      country: r.country == null ? null : String(r.country),
+      device: r.device == null ? null : String(r.device),
+      os: r.os == null ? null : String(r.os),
+      browser: r.browser == null ? null : String(r.browser),
+      referrer: r.referrer == null ? null : String(r.referrer),
+      cost: Number(r.cost) || 0,
+      isBot: Number(r.isBot) === 1,
+      isUnique: Number(r.isUnique) === 1,
+    };
+  });
+}
+
+function parseContext(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "string" || new TextEncoder().encode(raw).byteLength > 4096) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }

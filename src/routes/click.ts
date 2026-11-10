@@ -1,3 +1,4 @@
+import { extractClickRequestContext } from "../lib/click-request-context";
 // 点击热路径：GET /c/:token —— 验签 → 去重(DO) → 写 AE → 302 到 offer URL。
 // token 只携 offerId 引用；目标 URL 仅从 offers 表（KV 缓存）alias→URL 映射解析。
 import { Hono, type Context } from "hono";
@@ -367,6 +368,28 @@ export async function executeClick(
     console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
   const sourceId = normalizeSourceId(normalizedInput.canonical.source);
   const subId = normalizedInput.canonical.sub_id_1;
+  const collection = {
+    subIds: Array.from(
+      { length: 10 },
+      (_, i) => normalizedInput.canonical[`sub_id_${i + 1}` as keyof typeof normalizedInput.canonical] ?? "",
+    ),
+    requestContext: {
+      ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
+      ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
+    },
+    context: {
+      userAgent: ua.slice(0, 512),
+      keyword: normalizedInput.canonical.keyword,
+      searchEngine: dims.searchEngine,
+      searchEngineSource:
+        requestUrl.searchParams.has("se") ||
+        requestUrl.searchParams.has("search_engine") ||
+        requestUrl.searchParams.has("se_referrer")
+          ? "client_asserted"
+          : "referrer",
+      xRequestedWith: header("x-requested-with").slice(0, 256),
+    },
+  };
   const keyword = normalizedInput.canonical.keyword;
   const clickCost = resolveClickCost(entryCampaignCfg, runtime, requestUrl, normalizedInput);
   // #102：Uniqueness filter 需要判重结果——判重本身与 flow 选择无关，故提前到决策前。
@@ -591,6 +614,7 @@ export async function executeClick(
     for (const [index, parent] of parents.entries()) {
       if (parent.selectedFlow?.collectClicks === false) continue;
       writeClickDataPoint(env.CLICK_AE, {
+        ...collection,
         campaignId: parent.payload.campaignId,
         clickId,
         offerId: "",
@@ -664,6 +688,7 @@ export async function executeClick(
       if (!result.ok) return c.json({ ok: false, status: 404 }, 404);
       if (uniqueStub && selectedFlow.collectClicks !== false) {
         writeClickDataPoint(env.CLICK_AE, {
+          ...collection,
           campaignId: payload.campaignId,
           clickId,
           offerId: result.actualOfferId,
@@ -769,6 +794,7 @@ export async function executeClick(
     );
     if (uniqueStub && selectedFlow.collectClicks !== false) {
       writeClickDataPoint(env.CLICK_AE, {
+        ...collection,
         campaignId: payload.campaignId,
         clickId,
         offerId: "",
@@ -855,6 +881,7 @@ export async function executeClick(
     const tsAction = new Date().toISOString();
     if (uniqueStub && actionFlow.collectClicks !== false) {
       writeClickDataPoint(env.CLICK_AE, {
+        ...collection,
         campaignId: payload.campaignId,
         clickId,
         offerId: "",
@@ -939,6 +966,7 @@ export async function executeClick(
   if (uniqueStub && selectedFlow?.collectClicks !== false) {
     // 4) 写 AE（非阻塞，不 await）。
     const row: ClickAnalyticsRow = {
+      ...collection,
       campaignId: payload.campaignId,
       clickId,
       offerId: offerId,

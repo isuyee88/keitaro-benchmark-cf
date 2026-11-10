@@ -5,6 +5,7 @@
 // 明暗主题：tc-btn/tc-select/--tc-* var，与 ObjectList/Filters 同源。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useDialogLayer } from "../lib/dialog-layer";
 
 import { Icon } from "./icons";
 import { RANGES, dayKeyRange, startOfLocalDay, type RangeKey } from "../lib/report";
@@ -45,6 +46,11 @@ export function rangeUntilIso(value: DateRangeValue, now = Date.now()): string |
   return dayKeyRange(r.dayKey, now).untilIso; // 日界预设 = 今天 00:00 上界（左闭右开）
 }
 
+/** Resolve both bounds against one instant, including calls across midnight. */
+export function rangeBounds(value: DateRangeValue, now = Date.now()): { since: string; until: string | undefined } {
+  return { since: rangeSinceIso(value, now), until: rangeUntilIso(value, now) };
+}
+
 function sinceFromHoursBucketed(hours: number, now = Date.now()): string {
   const SINCE_BUCKET_MS = 5 * 60_000;
   const start = now - hours * 3600_000;
@@ -77,8 +83,9 @@ export default function DateRange({
   onClose: () => void;
   ariaLabel?: string;
 }) {
-  const todayOrdinal = dayOrdinal(startOfLocalDay());
-  const todayAnchor = startOfLocalDay();
+  const [now] = useState(() => Date.now());
+  const todayOrdinal = dayOrdinal(startOfLocalDay(now));
+  const todayAnchor = startOfLocalDay(now);
   const [cursor, setCursor] = useState(() => {
     // 初始月份 = 当前值的起点月（custom 用 since；preset 日界用起点；否则今天）。
     const base = value?.kind === "custom" ? Date.parse(value.range.sinceIso) : todayAnchor;
@@ -87,9 +94,9 @@ export default function DateRange({
   });
   // 手选状态：null = 未开始；[start] = 已选起点等终点；[start, end] = 完成。
   const [pick, setPick] = useState<[number, number | null] | null>(null);
-  const initialSince = value.kind === "custom" ? value.range.sinceIso : rangeSinceIso(value);
+  const initialSince = value.kind === "custom" ? value.range.sinceIso : rangeSinceIso(value, now);
   const initialUntil =
-    value.kind === "custom" ? value.range.untilIso : (rangeUntilIso(value) ?? new Date().toISOString());
+    value.kind === "custom" ? value.range.untilIso : (rangeUntilIso(value, now) ?? new Date(now).toISOString());
   const [customSince, setCustomSince] = useState(() => isoToDateTimeLocal(initialSince));
   const [customUntil, setCustomUntil] = useState(() => isoToDateTimeLocal(initialUntil));
   const [customError, setCustomError] = useState("");
@@ -97,6 +104,7 @@ export default function DateRange({
   const grid = useMemo(() => monthGrid(cursor), [cursor]);
   const grid2 = useMemo(() => monthGrid(nextMonth(cursor)), [cursor]);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { zIndex } = useDialogLayer(dialogRef, onClose);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 639px)");
@@ -104,14 +112,6 @@ export default function DateRange({
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   // 点弹层外关闭（与 Modal 遮罩关闭同义，但 DateRange 是内联弹层）。
   // #119：排除触发按钮——否则 mousedown 先 onClose 卸载弹层，随后 click 到按钮的
@@ -204,7 +204,9 @@ export default function DateRange({
     <div
       ref={dialogRef}
       role="dialog"
-      aria-modal="false"
+      aria-modal="true"
+      tabIndex={-1}
+      style={{ zIndex }}
       aria-label={ariaLabel}
       className={
         isMobile
@@ -249,7 +251,7 @@ export default function DateRange({
         <div className="flex-1">
           <div className="mb-2 flex items-center justify-between">
             <span className="w-[28px]" />
-            <span className="text-sm font-medium text-[var(--tc-text)]">{monthLabel(grid2[0].dayMs)}</span>
+            <span className="text-sm font-medium text-[var(--tc-text)]">{monthLabel(nextMonth(cursor))}</span>
             <button type="button" aria-label="下一月" className="tc-btn tc-icon-btn h-[28px]" onClick={goNext}>
               <Icon name="chevron" width={14} height={14} />
             </button>

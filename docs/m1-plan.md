@@ -1,5 +1,7 @@
 # M1 里程碑实施方案（骨架 + 本地可跑，阶段1）
 
+> 2026-11-11 Sub ID 范围更新：目标仅 10 个独立值、至少 5 个单独筛选；旧单值实现与物理布局边界以 `docs/db-plan.md` §2.2 / Issue #276 为准。本次不实施。
+
 > 依据：`docs/90-PLAN.md` M1 里程碑 + /expert-plan 双体系规划（架构侧 architect-planner + 业务侧 offer-scout 两专员会签）。
 > 范围：**只建可信装配套 + 本地闭环**，零业务副作用、零生产部署、single 资源（本地 D1 SQLite）。真正业务（click/postback/CRUD）在 M2-M4。
 > 前置（本次已确）：Workers Paid 已购置；生产域名 `p.isuyee.com`；Cloudflare API MCP 已修通。

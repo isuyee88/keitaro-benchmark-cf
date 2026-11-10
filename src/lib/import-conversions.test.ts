@@ -128,19 +128,15 @@ describe("importConversions", () => {
   it("单行写失败不中断其余行，failed 计数含写失败", async () => {
     const real = await createTestD1();
     const flaky = {
+      batch: real.batch,
       prepare(sql: string) {
-        if (sql.includes("INSERT INTO conversions") && sql.length > 0) {
-          const stmt = real.prepare(sql);
-          return {
-            bind: (...args: unknown[]) => ({
-              run: async () => {
-                if (String(args[0]) === "imp-a") throw new Error("d1 hiccup");
-                return stmt.bind(...args).run();
-              },
-            }),
-          };
-        }
-        return real.prepare(sql);
+        const statement = real.prepare(sql);
+        return {
+          bind: (...args: unknown[]) => {
+            if (sql.includes("INSERT INTO conversions") && args[0] === "imp-a") throw new Error("d1 hiccup");
+            return statement.bind(...args);
+          },
+        };
       },
     } as any;
     const r = await importConversions(flaky, rows.slice(0, 2), false);

@@ -1,10 +1,15 @@
+import { CLICK_SCHEMA_VERSION, CLICK_BLOB_SOFT_LIMIT, utf8Length } from "../../shared/click-field-registry";
+import { boundedJson, serializeClickRequestContext, type ClickRequestContext } from "./click-request-context";
 // AE 槽位工厂：把一次「点击事件」映射到 AE 40 列布局契约（append-only）。
 // 槽位布局冻结见 docs/90-PLAN.md §4.3 与 docs/m2-plan.md §2。
 // - index = campaignId（宇内查询主键）
-// - d4 _sample_interval 恒 1（不加权失真）
+// - d4 为历史自定义常量 1；不等于 AE 平台生成的 _sample_interval，不控制采样。
 // - b13 = subId（M5 启用；此前为预留空槽，只追加不改写既有列）
-// - b14+ / d5+ 仍预留，留空。
+// - b14–18=Sub1–5, b19=network, b20=context; d8=schema version.
 export interface ClickAnalyticsRow {
+  subIds?: readonly string[];
+  requestContext?: ClickRequestContext;
+  context?: Record<string, unknown>;
   campaignId: string;
   clickId: string;
   offerId: string;
@@ -20,22 +25,55 @@ export interface ClickAnalyticsRow {
   referrer: string;
   ts: string; // ISO8601
   isUnique: number; // 1 = unique / 0 = repeat（DO 判定结果）
-  cost: number; // M2 恒 0（M4 投流结算）
-  revenue: number; // M2 恒 0（回传归属）
+  cost: number; // 点击时解析的投流成本。
+  revenue: number; // 点击事件占位；转化收入由 D1 转化记录读取。
 }
 
 /**
  * 按 AE 契约写入一个 datapoint。writeDataPoint 非阻塞，**不得 await**（避免拖慢热路径）。
- * 返回相同的 row 以便调用方在事件里携带（可选）。
+ * 返回 void；调用方自行保留 row。
  */
 export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyticsRow): void {
-  ae.writeDataPoint({
+  // A legacy flattened subId has no reliable ordinal; never infer Sub ID 1 from it.
+  const rawSubIds = Array.from({ length: 10 }, (_, i) => row.subIds?.[i]);
+  const subIdStates = rawSubIds.map((value) =>
+    value === undefined
+      ? "not_collected"
+      : utf8Length(JSON.stringify(value)) > 258
+        ? "not_projected"
+        : value === ""
+          ? "empty"
+          : "present",
+  );
+  const subIds = rawSubIds.map((value, i) =>
+    subIdStates[i] === "not_projected" || value === undefined ? null : value,
+  );
+  const oversizeFields = rawSubIds.flatMap((_, i) => (subIdStates[i] === "not_projected" ? [`subId${i + 1}`] : []));
+  const extra = Object.fromEntries(
+    Object.entries(row.context ?? {}).filter(
+      ([key]) => !["subIds", "subIdStates", "oversizeFields", "projectionTruncated", "truncatedFields"].includes(key),
+    ),
+  );
+  const context = boundedJson(
+    {
+      subIds,
+      subIdStates,
+      ...(oversizeFields.length ? { oversizeFields } : {}),
+      ...extra,
+    },
+    4096,
+  );
+  const point = {
     indexes: [row.campaignId],
     doubles: [
       row.isUnique, // d1
       row.cost, // d2
       row.revenue, // d3
-      1, // d4 _sample_interval 恒 1
+      1, // d4 historical constant
+      0,
+      0,
+      0,
+      CLICK_SCHEMA_VERSION, // d5–7 reserved; d8 schema version
     ],
     blobs: [
       row.clickId, // b1
@@ -51,7 +89,26 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
       row.referrer, // b11
       row.ts, // b12
       row.subId, // b13（M5 启用：子渠道 ID）
-      // b14+ 预留（本轮不写，留空槽）
+      ...subIds.slice(0, 5).map((value) => value ?? ""),
+      serializeClickRequestContext(row.requestContext ?? {}),
+      context,
     ],
-  });
+  };
+  // Keep the legacy equality/attribution contract intact. Optional JSON is bounded above;
+  // an unrepresentable event must never become a different ID or interrupt the redirect.
+  const bytes = point.blobs.reduce((sum, value) => sum + utf8Length(value), 0);
+  const indexBytes = utf8Length(row.campaignId);
+  if (bytes > CLICK_BLOB_SOFT_LIMIT || indexBytes > 96) {
+    console.warn({
+      event: "click_ae_projection_skipped",
+      reason: indexBytes > 96 ? "index_budget" : "blob_budget",
+      blobBytes: bytes,
+      indexBytes,
+      blobLimit: CLICK_BLOB_SOFT_LIMIT,
+      indexLimit: 96,
+      schemaVersion: CLICK_SCHEMA_VERSION,
+    });
+    return;
+  }
+  ae.writeDataPoint(point);
 }

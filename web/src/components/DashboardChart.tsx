@@ -1,8 +1,10 @@
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import type { Bucket, TimeSeriesPoint } from "../lib/report";
+import { fillChartBuckets } from "../lib/chart-series";
 import { bucketLabel } from "../lib/report";
 import { CHART_CHROME, CHART_SERIES, useChartTheme } from "../lib/chart-palette";
+import { isReportMetricAvailable } from "../../../shared/report-capabilities";
 
 const SERIES = [
   { key: "clicks", label: "Clicks" },
@@ -16,7 +18,7 @@ const SERIES = [
 
 /**
  * 7 序列双轴图。参考左轴 0–1「Volume or %」，但 7 个指标量纲不同：
- * 每条序列按窗口内自身最大值归一（全 0 保持 0），右轴画每个桶的 CR（-1..1，与参考轴一致）。
+ * 每条序列按窗口内最大绝对值归一（保留负值）（全 0 保持 0），右轴画每个桶的 CR（-1..1，与参考轴一致）。
  * 归一化只是为了同图可读，原始值仍在 KPI 与表格中展示。
  * #51 对比序列：comparePoints 同 key 叠加为虚线（"prev" 前缀），图例标注 Comparison；
  * 对比窗口按自身最大值独立归一（两窗口量级差异不吞曲线），虚线次色取调色板下一位。
@@ -26,41 +28,54 @@ export default function DashboardChart({
   bucket,
   height = 220,
   comparePoints,
+  conversionsAvailable = true,
+  sinceIso,
+  untilIso,
+  compareSinceIso,
+  compareUntilIso,
 }: {
   points: TimeSeriesPoint[];
   bucket: Bucket;
   height?: number;
   /** #51 对比区间的时序（compare=off 时为 undefined，不画虚线）。 */
   comparePoints?: TimeSeriesPoint[];
+  conversionsAvailable?: boolean;
+  sinceIso?: string;
+  untilIso?: string;
+  compareSinceIso?: string;
+  compareUntilIso?: string;
 }) {
   const theme = useChartTheme();
   const palette = CHART_SERIES[theme];
   const chrome = CHART_CHROME[theme];
+  const series = SERIES.filter((series) => isReportMetricAvailable(series.key, conversionsAvailable));
+  const filled = fillChartBuckets(points, bucket, sinceIso, untilIso);
+  const comparison = comparePoints ? fillChartBuckets(comparePoints, bucket, compareSinceIso, compareUntilIso) : [];
   const max = Object.fromEntries(
-    SERIES.map((s) => [s.key, Math.max(0, ...points.map((p) => Number(p[s.key]) || 0))]),
+    series.map((s) => [s.key, filled.reduce((max, p) => Math.max(max, Math.abs(Number(p[s.key]) || 0)), 0)]),
   ) as Record<(typeof SERIES)[number]["key"], number>;
   const compareMax = Object.fromEntries(
-    SERIES.map((s) => [s.key, Math.max(0, ...(comparePoints ?? []).map((p) => Number(p[s.key]) || 0))]),
+    series.map((s) => [s.key, comparison.reduce((max, p) => Math.max(max, Math.abs(Number(p[s.key]) || 0)), 0)]),
   ) as Record<(typeof SERIES)[number]["key"], number>;
 
-  const data = points.map((p) => {
+  const data = filled.map((p) => {
     const row: Record<string, string | number> = {
       bucket: bucketLabel(p.bucket, bucket),
-      cr: p.clicks > 0 ? p.conversions / p.clicks : 0,
+      ...(conversionsAvailable ? { cr: p.clicks > 0 ? p.conversions / p.clicks : 0 } : {}),
     };
-    for (const s of SERIES) {
+    for (const s of series) {
       const m = max[s.key];
       row[s.key] = m > 0 ? (Number(p[s.key]) || 0) / m : 0;
     }
     return row;
   });
-  // 对比序列按主区间桶下标合并（recharts 单 data 数组）；桶 label 对齐主区间时序轴。
+  // 先补齐时间桶，再按各窗口相对桶下标合并（recharts 单 data 数组）；桶 label 对齐主区间时序轴。
   const hasCompare = !!comparePoints;
   if (hasCompare) {
     for (let i = 0; i < data.length; i++) {
-      const cp = comparePoints[i];
+      const cp = comparison[i];
       if (!cp) continue;
-      for (const s of SERIES) {
+      for (const s of series) {
         const m = compareMax[s.key];
         data[i][`prev_${s.key}`] = m > 0 ? (Number(cp[s.key]) || 0) / m : 0;
       }
@@ -81,44 +96,46 @@ export default function DashboardChart({
           />
           <YAxis
             yAxisId="left"
-            domain={[0, 1]}
-            ticks={[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]}
+            domain={[-1, 1]}
+            ticks={[-1, -0.5, 0, 0.5, 1]}
             tick={{ fontSize: 10, fill: chrome.tick }}
             width={44}
             label={{ value: "Volume or %", angle: -90, position: "insideLeft", fontSize: 11, fill: chrome.tick }}
           />
-          <YAxis
-            yAxisId="right"
-            orientation="right"
-            domain={[-1, 1]}
-            tick={{ fontSize: 10, fill: chrome.tick }}
-            width={32}
-            label={{ value: "CR", angle: -90, position: "insideRight", fontSize: 11, fill: chrome.tick }}
-          />
+          {conversionsAvailable && (
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              domain={[-1, 1]}
+              tick={{ fontSize: 10, fill: chrome.tick }}
+              width={32}
+              label={{ value: "CR", angle: -90, position: "insideRight", fontSize: 11, fill: chrome.tick }}
+            />
+          )}
           <Tooltip />
           <Legend verticalAlign="bottom" iconType="square" wrapperStyle={{ fontSize: 13 }} itemSorter={null} />
-          {SERIES.map((s, i) => (
+          {series.map((s) => (
             <Line
               key={s.key}
               yAxisId="left"
               type="monotone"
               dataKey={s.key}
               name={s.label}
-              stroke={palette[i]}
+              stroke={palette[SERIES.indexOf(s)]}
               dot={false}
               strokeWidth={2}
               isAnimationActive={false}
             />
           ))}
           {hasCompare &&
-            SERIES.map((s, i) => (
+            series.map((s) => (
               <Line
                 key={`prev_${s.key}`}
                 yAxisId="left"
                 type="monotone"
                 dataKey={`prev_${s.key}`}
                 name={`Comparison · ${s.label}`}
-                stroke={palette[i]}
+                stroke={palette[SERIES.indexOf(s)]}
                 strokeDasharray="4 4"
                 strokeOpacity={0.65}
                 dot={false}
@@ -126,16 +143,18 @@ export default function DashboardChart({
                 isAnimationActive={false}
               />
             ))}
-          <Line
-            yAxisId="right"
-            type="monotone"
-            dataKey="cr"
-            name="CR"
-            stroke="transparent"
-            dot={false}
-            legendType="none"
-            isAnimationActive={false}
-          />
+          {conversionsAvailable && (
+            <Line
+              yAxisId="right"
+              type="monotone"
+              dataKey="cr"
+              name="CR"
+              stroke="transparent"
+              dot={false}
+              legendType="none"
+              isAnimationActive={false}
+            />
+          )}
         </LineChart>
       </ResponsiveContainer>
     </div>

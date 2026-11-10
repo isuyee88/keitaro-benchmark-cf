@@ -13,6 +13,7 @@ export default function Pagination({
   onNext,
   onExport,
   exportDisabled,
+  exportLabel = "Export",
 }: {
   pageSize: number;
   pageSizeOptions?: number[];
@@ -27,10 +28,11 @@ export default function Pagination({
   onNext: () => void;
   onExport: () => void;
   exportDisabled?: boolean;
+  exportLabel?: string;
 }) {
   const rangeText = total != null ? (total === 0 ? "" : `${from} - ${to} of ${total}`) : to > 0 ? `${from}–${to}` : "";
   return (
-    <div className="mt-3 flex h-[36.8px] items-center" data-testid="pagination">
+    <div className="mt-3 flex min-h-[36.8px] flex-wrap items-center gap-y-2" data-testid="pagination">
       <div className="flex items-center gap-1">
         <button type="button" aria-label="上一页" className="tc-btn tc-icon-btn" disabled={!hasPrev} onClick={onPrev}>
           <Icon name="chevron" width={14} height={14} className="rotate-180" />
@@ -61,10 +63,7 @@ export default function Pagination({
         className="tc-btn ml-auto gap-2"
         data-testid="export"
       >
-        Export
-        <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
-          ▾
-        </span>
+        {exportLabel}
       </button>
     </div>
   );

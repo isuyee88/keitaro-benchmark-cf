@@ -10,17 +10,15 @@ import type { Env } from "../types";
 import { CLICK_SORT_COLUMNS, clickDetailQuery, mapClickRows, type ClickSortKey } from "../lib/clicks";
 import { queryReport } from "../lib/report";
 import { clickAeDataset } from "../lib/ae-dataset";
+import { isValidSince, sinceFromQuery } from "../lib/time";
+import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
+import { FilterExpansionError, resolveClickNetworkFilters } from "../lib/table-filters";
 
 export const clicks = new Hono<{ Bindings: Env }>();
 
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
 const MAX_OFFSET = 1_000_000;
-
-function sinceFromQuery(q: string | undefined, defH = 24): string {
-  if (q) return q;
-  return new Date(Date.now() - defH * 3600_000).toISOString();
-}
 
 clicks.get("/", async (c) => {
   const rawLimit = c.req.query("limit");
@@ -37,7 +35,7 @@ clicks.get("/", async (c) => {
   // #35：服务端排序参数。sort 必须命中白名单键；order 只允许 asc/desc（默认 asc）；
   // offset 为非负整数字面量（AE SQL 限制，不能走绑定参数）；until_iso 为可选 ISO 上界。
   const sortParam = c.req.query("sort") || undefined;
-  const sortCol = sortParam && sortParam in CLICK_SORT_COLUMNS ? (sortParam as ClickSortKey) : undefined;
+  const sortCol = sortParam && Object.hasOwn(CLICK_SORT_COLUMNS, sortParam) ? (sortParam as ClickSortKey) : undefined;
   if (sortParam && !sortCol) {
     return c.json({ ok: false, error: `bad ?sort=, allowed: ${Object.keys(CLICK_SORT_COLUMNS).join(",")}` }, 400);
   }
@@ -53,7 +51,7 @@ clicks.get("/", async (c) => {
     }
   }
   const until = c.req.query("until_iso");
-  if (until && Number.isNaN(Date.parse(until))) {
+  if (!isValidSince(until)) {
     return c.json({ ok: false, error: "bad ?until_iso=, ISO timestamp required" }, 400);
   }
   const campaignId = c.req.query("campaign_id") || undefined;
@@ -64,8 +62,19 @@ clicks.get("/", async (c) => {
     if (v && v.length > 128) return c.json({ ok: false, error: "filter too long" }, 400);
   }
 
-  const since = sinceFromQuery(c.req.query("since_iso"));
+  const rawSince = c.req.query("since_iso");
+  if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso=, ISO timestamp required" }, 400);
+  const since = sinceFromQuery(rawSince);
+  if (until && Date.parse(until) <= Date.parse(since))
+    return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
+  let filters: FilterRule[];
   try {
+    filters = parseFilterRules(c.req.query("filters"), "clicks");
+  } catch (error) {
+    return c.json({ ok: false, error: error instanceof Error ? error.message : "Invalid filters" }, 400);
+  }
+  try {
+    const networkFilters = await resolveClickNetworkFilters(c.env.DB, filters);
     const rows = await queryReport<Record<string, unknown>>(
       c.env.ANALYTICS_SQL,
       clickDetailQuery({
@@ -78,6 +87,8 @@ clicks.get("/", async (c) => {
         offerId,
         country,
         subId,
+        filters,
+        networkFilters,
         limit,
         sortCol,
         sortDir,
@@ -98,6 +109,7 @@ clicks.get("/", async (c) => {
       next_before_id: !sortActive && hasMore ? (tail?.clickId ?? null) : null,
     });
   } catch (e: any) {
+    if (e instanceof FilterExpansionError) return c.json({ ok: false, error: e.message }, 400);
     return c.json({ ok: false, error: e?.message || "query failed" }, 502);
   }
 });

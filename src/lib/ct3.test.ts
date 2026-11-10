@@ -17,6 +17,24 @@ const payload: Ct3TokenPayload = {
 const ct3 = createCt3();
 
 describe("ct3 sign/verify", () => {
+  it("malformed signature encoding returns null instead of throwing", async () => {
+    await expect(ct3.verify("%.e30", SECRET_A, SECRET_B)).resolves.toBeNull();
+    await expect(ct3.verify("a.e30", SECRET_A, SECRET_B)).resolves.toBeNull();
+    await expect(ct3.verify("AAAA.e30", SECRET_A, SECRET_B)).resolves.toBeNull();
+  });
+
+  it("an unset rotation key is skipped for invalid and valid tokens", async () => {
+    const token = await ct3.sign(payload, SECRET_A);
+    await expect(ct3.verify(token, "wrong-secret", "")).resolves.toBeNull();
+    await expect(ct3.verify(token, SECRET_A, "")).resolves.toMatchObject(payload);
+    await expect(ct3.verify(token, "", SECRET_A)).resolves.toMatchObject(payload);
+  });
+
+  it("signed payloads with invalid field types are rejected", async () => {
+    const token = await ct3.sign({ ...payload, campaignId: 42 } as unknown as Ct3TokenPayload, SECRET_A);
+    await expect(ct3.verify(token, SECRET_A, SECRET_B)).resolves.toBeNull();
+  });
+
   it("sign then verify returns same payload", async () => {
     const token = await ct3.sign(payload, SECRET_A);
     const v = await ct3.verify(token, SECRET_A, SECRET_B);

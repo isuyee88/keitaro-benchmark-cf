@@ -240,7 +240,7 @@ describe("Favourite Flow catalog and atomic insertion (#259)", () => {
     expect(
       DB.raw.prepare("SELECT * FROM monitoring_tasks WHERE flow_id=? AND state='active'").all(result.row.id),
     ).toEqual([]);
-    expect(put).toHaveBeenCalledWith("flows:2", expect.any(String), { expirationTtl: 3600 });
+    expect(put).toHaveBeenCalledWith("flows:2", expect.any(String));
     expect(put.mock.calls.some(([key]) => key === "flows:1")).toBe(false);
   });
 

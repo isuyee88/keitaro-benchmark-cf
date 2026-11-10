@@ -1,9 +1,8 @@
 // runtime-settings.ts —— 设置运行时读取层（#30）。
-// 写入：settings 路由 GET/PUT 后把「D1 合并结果」写穿到 KV（短 TTL）。
+// 写入：settings 路由 GET/PUT 后把「D1 合并结果」发布为持久 KV 快照。
 // 读取：点击热路径只读 KV，不查 D1；缺失/损坏/读取失败一律回落代码默认值并告警（fail-open）。
-// 说明：KV 未命中时不会回源 D1——保证热路径无 D1 依赖；管理员打开一次 Settings 即完成回填。
+// KV 未命中时不会回源 D1；管理保存和有界 Cron 修复负责回填。
 import type { Env } from "../types";
-import { CACHE_TTL } from "./cache";
 import {
   botSettingsSchema,
   conversionTypesSchema,
@@ -135,12 +134,10 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
   }
 }
 
-/** 写穿缓存；写失败只告警，不影响设置保存结果。 */
+/** D1 remains committed on publication failure; bounded Cron reconciliation repairs stale as well as missing snapshots. */
 export async function putRuntimeSettings(env: Env, settings: RuntimeSettings): Promise<void> {
   try {
-    await env.DOMAIN_CONFIG_CACHE.put(runtimeSettingsKey(env), JSON.stringify(settings), {
-      expirationTtl: CACHE_TTL.settingsRuntimeKv,
-    });
+    await env.DOMAIN_CONFIG_CACHE.put(runtimeSettingsKey(env), JSON.stringify(settings));
   } catch (e) {
     console.warn("[settings] runtime settings cache write failed", e);
   }

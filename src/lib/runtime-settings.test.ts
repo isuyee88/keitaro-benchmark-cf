@@ -42,6 +42,33 @@ function fakeEnv(
 }
 
 describe("runtime settings 读取层", () => {
+  it("custom conversion types survive the KV write/read round trip", async () => {
+    const settings = buildRuntimeSettings([
+      {
+        key: "conversion_types",
+        value: JSON.stringify({
+          items: [
+            {
+              id: "sale",
+              name: "Custom sale",
+              values: ["paid"],
+              includeInConversions: false,
+              includeInRevenue: false,
+              sendPostback: true,
+              nextStatuses: [],
+            },
+          ],
+        }),
+      },
+    ]);
+    const { env, get, put } = fakeEnv();
+    await putRuntimeSettings(env, settings);
+    get.mockResolvedValue(String((put.mock.calls as unknown[][])[0][1]));
+    const loaded = await loadRuntimeSettings(env);
+    expect(loaded.conversionTypes).toEqual(settings.conversionTypes);
+    expect(normalizeConversionStatus("paid", loaded.conversionTypes)).toBe("sale");
+  });
+
   it("KV 未命中 → 默认值（currency USD / 采集开启 / 非 bot）", async () => {
     const { env } = fakeEnv();
     const s = await loadRuntimeSettings(env);
@@ -88,12 +115,12 @@ describe("runtime settings 读取层", () => {
     expect(s.bots.extraIpList).toBe("");
   });
 
-  it("写穿缓存 key 含 ENVIRONMENT，TTL=300", async () => {
+  it("写穿快照 key 含 ENVIRONMENT，配置不会因 TTL 到期丢失", async () => {
     const { env, put } = fakeEnv();
     const s = defaultRuntimeSettings();
     await putRuntimeSettings(env, s);
     expect(runtimeSettingsKey(env as any)).toBe("settings:runtime:v1:test");
-    expect(put).toHaveBeenCalledWith("settings:runtime:v1:test", JSON.stringify(s), { expirationTtl: 300 });
+    expect(put).toHaveBeenCalledWith("settings:runtime:v1:test", JSON.stringify(s));
   });
 
   it("round-trips configured conversion types, transitions and capacity effects through runtime KV", async () => {
@@ -131,9 +158,7 @@ describe("runtime settings 读取层", () => {
     const s = await refreshRuntimeSettings(env);
     expect(s.main.currency).toBe("JPY");
     expect(all).toHaveBeenCalled();
-    expect(put).toHaveBeenCalledWith("settings:runtime:v1:test", expect.stringContaining('"currency":"JPY"'), {
-      expirationTtl: 300,
-    });
+    expect(put).toHaveBeenCalledWith("settings:runtime:v1:test", expect.stringContaining('"currency":"JPY"'));
   });
 });
 

@@ -46,28 +46,38 @@ export interface ApiFetchOptions extends RequestInit {
 export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
   const { timeoutMs = 15_000, headers, ...rest } = options;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    if (controller.signal.aborted) return;
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const callerSignal = rest.signal;
+  const abortFromCaller = () => controller.abort(callerSignal?.reason);
+  callerSignal?.addEventListener("abort", abortFromCaller, { once: true });
+  if (callerSignal?.aborted) abortFromCaller();
   const token = getToken();
 
   let res: Response;
+  let text: string;
   try {
+    const requestHeaders = new Headers(headers);
+    requestHeaders.set("accept", requestHeaders.get("accept") ?? "application/json");
+    if (token && !requestHeaders.has("authorization")) requestHeaders.set("authorization", `Bearer ${token}`);
     res = await fetch(path, {
       ...rest,
-      headers: {
-        accept: "application/json",
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...headers,
-      },
-      signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+      headers: requestHeaders,
+      signal: controller.signal,
     });
+    text = await res.text();
   } catch (e) {
-    if (controller.signal.aborted) throw new ApiError(`请求超时（${timeoutMs}ms）`, 0, "timeout");
+    if (timedOut) throw new ApiError(`请求超时（${timeoutMs}ms）`, 0, "timeout");
     throw e;
   } finally {
     clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", abortFromCaller);
   }
 
-  const text = await res.text();
   let body: ApiEnvelope | null = null;
   if (text) {
     try {

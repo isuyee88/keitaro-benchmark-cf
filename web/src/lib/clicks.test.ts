@@ -42,7 +42,7 @@ describe("clicksToCsv", () => {
   });
 
   it("未采集列导出 —，不伪造空值", () => {
-    expect(col("ip").missing).toBe(true);
+    expect(col("ip").missing).not.toBe(true);
     expect(col("ip").value(ROW)).toBe("—");
     expect(DEFAULT_CLICK_COLUMNS).toHaveLength(20);
   });
@@ -63,4 +63,31 @@ describe("fetchClicks time bounds", () => {
       fetchMock.mockRestore();
     }
   });
+});
+
+it("shows and exports complete IPv6, network metadata and all ten Sub IDs", () => {
+  const row: ClickRow = {
+    ...ROW,
+    requestContext: {
+      ip: "2001:db8:1234:5678:9abc:def0:1234:5678",
+      asn: "1234",
+      asOrganization: "Example network",
+      city: "Taipei",
+      region: "Taiwan",
+    },
+    context: {
+      subIds: ["first", "", "", "", "fifth", "", "", "", "", "tenth"],
+      searchEngine: "Google",
+      xRequestedWith: "com.example.app",
+      userAgent: "example ua",
+    },
+  };
+  expect(col("ip").value(row)).toBe(row.requestContext!.ip);
+  expect(col("asn").value(row)).toBe("1234");
+  expect(col("subId1").value(row)).toBe("first");
+  expect(col("subId5").value(row)).toBe("fifth");
+  expect(col("subId10").value(row)).toBe("tenth");
+  expect(col("searchEngine").value(row)).toBe("Google");
+  expect(col("requestedWith").value(row)).toBe("com.example.app");
+  expect(clicksToCsv([row], [col("ip"), col("subId10")])).toContain("2001:db8:1234:5678:9abc:def0:1234:5678,tenth");
 });

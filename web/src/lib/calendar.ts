@@ -46,12 +46,22 @@ export function isoToDateTimeLocal(value: string): string {
   return new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 16);
 }
 
+/** Show exact bounds in the same timezone as the custom range inputs. */
+export function formatCustomRange(sinceIso: string, untilIso: string): string {
+  return `${isoToDateTimeLocal(sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(untilIso).replace("T", " ")} (UTC+8; end exclusive)`;
+}
+
 /** URL since/until 参数还原 custom 区间；格式非法或 until < since 返回 null（回退默认，对齐 #47 语义）。 */
 export function customRangeFromDayKeys(
   since: string | null,
   until: string | null,
 ): { sinceIso: string; untilIso: string } | null {
   if (!since || !until || !DAY_RE.test(since) || !DAY_RE.test(until)) return null;
+  const isRealDay = (day: string) => {
+    const timestamp = Date.parse(`${day}T00:00:00.000Z`);
+    return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === day;
+  };
+  if (!isRealDay(since) || !isRealDay(until)) return null;
   if (until < since) return null;
   const sinceMs = Date.parse(since) - TZ_OFFSET_MS; // 该日 00:00 UTC+8（DateRange applyPick 的 dayMs 同构）
   const untilMs = Date.parse(until) - TZ_OFFSET_MS;

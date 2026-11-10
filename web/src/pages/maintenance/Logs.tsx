@@ -242,7 +242,7 @@ export default function Logs() {
             <input
               aria-label="日志搜索"
               className="tc-input w-[464px]"
-              placeholder="Search"
+              placeholder="Search loaded records"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />

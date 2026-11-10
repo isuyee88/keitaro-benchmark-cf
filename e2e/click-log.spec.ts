@@ -91,6 +91,14 @@ async function mockClicks(page: Page, opts: MockOpts = {}) {
     let rows = data;
     if (country) rows = rows.filter((r) => r.country === country);
     if (subId) rows = rows.filter((r) => r.subId === subId);
+    const filters = JSON.parse(url.searchParams.get("filters") ?? "[]") as Array<{
+      field: keyof FixtureRow;
+      operator: string;
+      values: string[];
+    }>;
+    for (const filter of filters) {
+      if (filter.operator === "EQUALS") rows = rows.filter((r) => String(r[filter.field]) === filter.values[0]);
+    }
     let slice: FixtureRow[];
     let hasMore: boolean;
     if (sort) {
@@ -215,19 +223,28 @@ test("Filters modal sends country and sub id to the API", async ({ page }) => {
   await page.getByTestId("filters").click();
   const dialog = page.getByRole("dialog", { name: "Filters" });
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel("Country", { exact: true }).fill("US");
+  await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+  await dialog.getByLabel("Filter field 1", { exact: true }).selectOption("country");
+  await dialog.getByLabel("Filter value 1", { exact: true }).fill("US");
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
 
   await expect(page.getByTestId("page-range")).toHaveText("1–3");
   await expect(page.getByRole("cell", { name: "JP", exact: true })).toHaveCount(0);
   const last = requests[requests.length - 1];
-  expect(last.searchParams.get("country")).toBe("US");
+  expect(JSON.parse(last.searchParams.get("filters")!)).toEqual([
+    { field: "country", operator: "EQUALS", values: ["US"] },
+  ]);
 
   await page.getByTestId("filters").click();
-  await page.getByRole("dialog", { name: "Filters" }).getByLabel("Sub ID").fill("s1");
+  await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+  await dialog.getByLabel("Filter field 2", { exact: true }).selectOption("subId");
+  await dialog.getByLabel("Filter value 2", { exact: true }).fill("s1");
   await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–1");
-  expect(requests[requests.length - 1].searchParams.get("sub_id")).toBe("s1");
+  expect(JSON.parse(requests[requests.length - 1].searchParams.get("filters")!)).toEqual([
+    { field: "country", operator: "EQUALS", values: ["US"] },
+    { field: "subId", operator: "EQUALS", values: ["s1"] },
+  ]);
 
   // Reset 只清草稿，Apply 后才生效。
   await page.getByTestId("filters").click();
@@ -257,22 +274,45 @@ test("column toggle persists in localStorage across reloads", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test("applying filters resets a later cursor page and preserves the rule on following pages", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await page.getByTestId("filters").click();
+  const dialog = page.getByRole("dialog", { name: "Filters" });
+  await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+  await dialog.getByLabel("Filter field 1", { exact: true }).selectOption("country");
+  await dialog.getByLabel("Filter value 1", { exact: true }).fill("JP");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  expect(requests[requests.length - 1].searchParams.get("before")).toBeNull();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–40");
+  expect(JSON.parse(requests[requests.length - 1].searchParams.get("filters")!)).toEqual([
+    { field: "country", operator: "EQUALS", values: ["JP"] },
+  ]);
+  await expect(page.getByRole("cell", { name: "US", exact: true })).toHaveCount(0);
+});
+
 test("optional columns are searchable, selectable and retained after reload", async ({ page }) => {
   await mockClicks(page);
   await page.goto("/reports/clicks");
   await page.getByTestId("column-picker").click();
   const search = page.getByRole("searchbox", { name: "Search columns" });
-  await search.fill("Sub ID 30");
-  await page.getByRole("checkbox", { name: "Sub ID 30", exact: true }).check();
+  await search.fill("Sub ID 10");
+  await page.getByRole("checkbox", { name: "Sub ID 10", exact: true }).check();
   await expect(
-    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 30", exact: true }),
+    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 10", exact: true }),
   ).toBeVisible();
   await search.fill("year");
   await page.getByRole("checkbox", { name: "Select All", exact: true }).check();
   await expect(page.getByTestId("click-table").getByRole("columnheader", { name: "Year", exact: true })).toBeVisible();
   await page.reload();
   await expect(
-    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 30", exact: true }),
+    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 10", exact: true }),
   ).toBeVisible();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("2026");
   await page.getByTestId("column-picker").click();
@@ -458,4 +498,29 @@ test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)"
   expect(paged.searchParams.get("before")).toBeNull();
 
   expect(errors).toEqual([]);
+});
+
+test("refresh rebuilds the sorted snapshot and returns to page one", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-03T12:00:00Z"));
+  const requests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  await page.goto("/reports/clicks");
+  await page.getByRole("button", { name: "按 Event id 排序", exact: true }).click();
+  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  const previous = requests.at(-1)!.searchParams.get("until_iso")!;
+  await page.clock.setFixedTime(new Date("2026-11-03T12:10:00Z"));
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  expect(requests.at(-1)!.searchParams.get("offset")).toBe("0");
+  expect(Date.parse(requests.at(-1)!.searchParams.get("until_iso")!)).toBeGreaterThan(Date.parse(previous));
+});
+
+test("click IP cells retain the full IPv6 address", async ({ page }) => {
+  const ip = "2001:db8:1234:5678:9abc:def0:1234:5678";
+  await mockClicks(page, { rows: [{ ...ROWS[0], requestContext: { ip } } as FixtureRow] });
+  await page.goto("/reports/clicks");
+  const cell = page.getByTestId("click-table").locator("tbody tr").first().locator("td").nth(3);
+  await expect(cell).toHaveText(ip);
+  expect(await cell.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 });

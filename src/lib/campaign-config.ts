@@ -2,7 +2,6 @@
 // D1 是唯一真源；DOMAIN_CONFIG_CACHE 只是点击热路径的 L3 读缓存。
 // 每次 campaign CRUD 都写键（含 state），点击侧据此拒绝 inactive campaign；
 // 键缺失视为历史数据（fail-open，不阻断点击），避免未回填的存量 campaign 全部 404。
-import { CACHE_TTL } from "./cache";
 import { listModeOf, parseListRules, type ListRule } from "./list-rules";
 import { storedInboundAliases } from "./source-config";
 import type { InboundAliases } from "../../shared/flow-filters";
@@ -48,7 +47,14 @@ export function normalizeSourceId(raw: unknown): string {
 
 export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Record<string, unknown>): Promise<void> {
   if (!kv || typeof row.id !== "string") return;
-  const value: CampaignConfig = {
+  const value = buildCampaignConfig(row);
+  if (value) await kv.put(campaignConfigKey(row.id), JSON.stringify(value));
+}
+
+/** Shared projection prevents reconciliation from drifting from management writes. */
+export function buildCampaignConfig(row: Record<string, unknown>): CampaignConfig | null {
+  if (typeof row.id !== "string") return null;
+  return {
     campaignId: row.id,
     state: typeof row.state === "string" ? row.state : "active",
     defaultSourceId: normalizeSourceId(row.default_source_id),
@@ -82,9 +88,6 @@ export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Recor
     parameters: parseCampaignParameters(row.parameters),
     inboundAliases: storedInboundAliases(row.inbound_parameters),
   };
-  await kv.put(campaignConfigKey(row.id), JSON.stringify(value), {
-    expirationTtl: CACHE_TTL.campaignConfigKv,
-  });
 }
 
 function parseCampaignParameters(raw: unknown): Array<{ name: string; value: string }> {
@@ -115,7 +118,11 @@ function parseCampaignParameters(raw: unknown): Array<{ name: string; value: str
  *  墓碑**不设 TTL**；恢复时由 syncCampaignConfig 覆盖为真实配置。 */
 export async function tombstoneCampaignConfig(kv: KVNamespace | undefined, campaignId: string): Promise<void> {
   if (!kv) return;
-  const value: CampaignConfig = {
+  await kv.put(campaignConfigKey(campaignId), JSON.stringify(buildCampaignTombstone(campaignId)));
+}
+
+export function buildCampaignTombstone(campaignId: string): CampaignConfig {
+  return {
     campaignId,
     state: "archived",
     defaultSourceId: "",
@@ -135,5 +142,4 @@ export async function tombstoneCampaignConfig(kv: KVNamespace | undefined, campa
     sendQueryParams: false,
     parameters: [],
   };
-  await kv.put(campaignConfigKey(campaignId), JSON.stringify(value));
 }

@@ -98,6 +98,38 @@ describe("click test environment isolation", () => {
 });
 
 describe("GET /c/:token 点击热路径", () => {
+  it.each([
+    { query: "", keyword: "shoes", source: "referrer", searchEngine: "Google" },
+    { query: "?keyword=", keyword: "", source: "referrer", searchEngine: "Google" },
+    { query: "?kw=campaign", keyword: "campaign", source: "referrer", searchEngine: "Google" },
+    { query: "?kw=", keyword: "", source: "referrer", searchEngine: "Google" },
+    {
+      query: "?se_referrer=https%3A%2F%2Fwww.bing.com%2Fsearch%3Fq%3Dhats",
+      keyword: "hats",
+      source: "client_asserted",
+      searchEngine: "Bing",
+    },
+  ])("persists shared search input and provenance for $query", async ({ query, keyword, source, searchEngine }) => {
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv(
+      {},
+      OFFER_JSON,
+      JSON.stringify({ campaignId: "camp-1", inboundAliases: { keyword: ["kw"] } }),
+    );
+    const response = await app.request(
+      `/c/${token}${query}`,
+      { headers: { referer: "https://www.google.com/search?q=shoes" } },
+      env,
+    );
+    expect(response.status).toBe(302);
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(writeDataPoint.mock.calls[0][0].blobs[19])).toMatchObject({
+      keyword,
+      searchEngine,
+      searchEngineSource: source,
+    });
+  });
+
   it("valid token → KV read once → 302 + AE datapoint slots match contract", async () => {
     const payload = makePayload();
     const token = await ct3.sign(payload, SECRET);
@@ -130,7 +162,7 @@ describe("GET /c/:token 点击热路径", () => {
     expect(writeDataPoint).toHaveBeenCalledTimes(1);
     const dp = writeDataPoint.mock.calls[0][0];
     expect(dp.indexes).toEqual(["camp-1"]);
-    expect(dp.doubles).toEqual([1, 0, 0, 1]); // d1 isUnique=1, d2 cost=0, d3 revenue=0, d4 _sample_interval=1
+    expect(dp.doubles).toEqual([1, 0, 0, 1, 0, 0, 0, 2]); // d1 unique; d4 historical constant; d8 schema v2
     expect(dp.blobs[0]).not.toBe(payload.clickId); // 每击新 clickId，不复用 token 占位
     expect(dp.blobs[1]).toBe("offer-1"); // b2
     expect(dp.blobs[2]).toBe(""); // b3: no configured Flow for this Campaign-level link
@@ -138,11 +170,27 @@ describe("GET /c/:token 点击热路径", () => {
     expect(dp.blobs[4]).toBe(""); // b5 渠道空串
     expect(dp.blobs[11]).toBeTruthy(); // b12 ts
     expect(dp.blobs[12]).toBe(""); // b13 subId（无 ?sub_id=）
-    expect(dp.blobs.length).toBe(13); // b14+ 预留不写
+    expect(dp.blobs.length).toBe(20);
+    expect(JSON.parse(dp.blobs[18])).toMatchObject({ ip: "1.2.3.4", ipSource: "cloudflare_header" });
+    expect(JSON.parse(dp.blobs[19]).subIds).toHaveLength(10);
 
     // 出站 token 的 clickId 必须与 AE b1 对齐，postback 才能回查。
     const outbound = await ct3.verify(outboundToken!, SECRET, PREV);
     expect(outbound?.clickId).toBe(dp.blobs[0]);
+  });
+
+  it("continues the redirect when the campaign exceeds the AE index byte budget", async () => {
+    const campaignId = "活动".repeat(17);
+    const token = await ct3.sign(makePayload({ campaignId }), SECRET);
+    const { env, writeDataPoint } = makeEnv({}, JSON.stringify({ ...JSON.parse(OFFER_JSON), campaignId }));
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const res = await app.request(`/c/${token}`, {}, env);
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get("location")!).origin).toBe("https://offer.example");
+    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "click_ae_projection_skipped", reason: "index_budget", indexBytes: 102 }),
+    );
   });
 
   it("invalid/tampered token → 422, no AE write, no KV read, no redirect", async () => {
@@ -1370,7 +1418,7 @@ describe("#135 Campaign cost 群：per-click cost 写入 AE d2", () => {
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignCfg({ cost: 2.5, costModel: "cpc" }));
     const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
-    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([1, 2.5, 0, 1]);
+    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([1, 2.5, 0, 1, 0, 0, 0, 2]);
   });
 
   it("cpm 折算：campaign.cost=3000 cost_model=cpm → AE d2=3（3000/1000 per-click）", async () => {
@@ -1662,5 +1710,30 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     const dp = writeDataPoint.mock.calls[0][0];
     expect(dp.blobs[1]).toBe("offer-1");
     expect(dp.blobs[2]).toBe("");
+  });
+});
+
+it("projects normalized Sub IDs independently and stores actual request headers", async () => {
+  const token = await ct3.sign(makePayload(), SECRET);
+  const { env, writeDataPoint } = makeEnv({}, OFFER_JSON);
+  const response = await app.request(
+    `/c/${token}?sub_id_1=one&sub_id_2=two&sub_id_5=five&sub_id_10=ten&se=claimed`,
+    {
+      headers: {
+        "user-agent": "Mozilla/5.0",
+        "cf-connecting-ip": "2001:db8::1234",
+        "x-requested-with": "XMLHttpRequest",
+      },
+    },
+    env,
+  );
+  expect(response.status).toBe(302);
+  const point = writeDataPoint.mock.calls[0][0];
+  expect(point.blobs.slice(13, 18)).toEqual(["one", "two", "", "", "five"]);
+  expect(JSON.parse(point.blobs[18])).toMatchObject({ ip: "2001:db8::1234", xRequestedWith: "XMLHttpRequest" });
+  expect(JSON.parse(point.blobs[19])).toMatchObject({
+    subIds: ["one", "two", "", "", "five", "", "", "", "", "ten"],
+    searchEngine: "claimed",
+    searchEngineSource: "client_asserted",
   });
 });

@@ -115,6 +115,12 @@ describe("#120 custom 区间 URL 序列化", () => {
     expect(customRangeFromDayKeys(null, "2026-11-05")).toBeNull();
     expect(customRangeFromDayKeys("2026-11-02", null)).toBeNull();
   });
+  it("rejects impossible calendar dates instead of normalizing or throwing", () => {
+    expect(customRangeFromDayKeys("2026-11-01", "2026-99-01")).toBeNull();
+    expect(customRangeFromDayKeys("2026-02-30", "2026-03-02")).toBeNull();
+    expect(customRangeFromDayKeys("2024-02-29", "2024-02-29")).not.toBeNull();
+    expect(customRangeFromDayKeys("2025-02-29", "2025-03-01")).toBeNull();
+  });
   it("同日区间合法：since == until", () => {
     const r = customRangeFromDayKeys("2026-11-05", "2026-11-05")!;
     expect(new Date(Date.parse(r.untilIso) + TZ_OFFSET_MS).toISOString()).toBe("2026-11-06T00:00:00.000Z");

@@ -138,3 +138,28 @@ describe("withDerivedMetrics / merge", () => {
     expect(out[1].profit).toBe(0);
   });
 });
+
+it("honors disabled count/revenue settings in dimension, bucket and grouped report queries", async () => {
+  const { createTestD1 } = await import("./testing/sqlite-d1");
+  const db = await createTestD1();
+  await db
+    .prepare(
+      "INSERT INTO conversions(conversion_id,click_id,campaign_id,status,conversion_type,revenue,payout,created_at) VALUES ('1','c','camp','approved','sale',9,2,'2026-11-02T00:00:00Z')",
+    )
+    .run();
+  const disabled = [{ id: "sale", includeInConversions: false, includeInRevenue: false }];
+  for (const types of [disabled, []]) {
+    const queries = [
+      conversionDimensionQuery("campaignId", "2026-11-01T00:00:00Z", undefined, undefined, types)!,
+      conversionBucketQuery("day", "2026-11-01T00:00:00Z", undefined, undefined, types),
+      groupedConversionQuery(["campaignId"], "2026-11-01T00:00:00Z", undefined, undefined, types)!,
+    ];
+    for (const query of queries)
+      expect(
+        await db
+          .prepare(query.sql)
+          .bind(...query.params)
+          .first(),
+      ).toMatchObject({ conversions: 0, revenue: 0, payout: 0 });
+  }
+});

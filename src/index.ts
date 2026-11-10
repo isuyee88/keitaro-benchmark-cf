@@ -15,7 +15,7 @@ export default {
 export { UniqueShard };
 
 // dev 辅助：wrangler dev 下打印注册路由（仅本地开发可见）。
-// import.meta.env 在纯 CF Worker 下不存在，运行时用 typeof 守卫避免类型错误。
-if (typeof (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === "boolean") {
+// 仅 DEV=true 时打印；生产构建 DEV=false 也属于 boolean，不能只检查类型。
+if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true) {
   showRoutes(app);
 }

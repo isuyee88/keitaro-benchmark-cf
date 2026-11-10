@@ -7,6 +7,28 @@ const SECRET = "test-secret-0123456789";
 const NOW = Date.UTC(2026, 10, 4, 12, 0, 0);
 
 describe("signJwt / verifyJwt", () => {
+  it.each(["null", '{"sub":"admin","iat":1,"exp":1e999}'])("signed malformed claims %s return null", async (raw) => {
+    const head = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+    const body = Buffer.from(raw).toString("base64url");
+    const data = `${head}.${body}`;
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(SECRET),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const sig = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data))).toString(
+      "base64url",
+    );
+    await expect(verifyJwt(`${data}.${sig}`, SECRET, NOW)).resolves.toBeNull();
+  });
+
+  it("null headers and malformed signature encoding return null instead of throwing", async () => {
+    await expect(verifyJwt("bnVsbA.e30.AA", SECRET, NOW)).resolves.toBeNull();
+    await expect(verifyJwt("eyJhbGciOiJIUzI1NiJ9.e30.%", SECRET, NOW)).resolves.toBeNull();
+  });
+
   it("签发后可验，claims 与 TTL 正确", async () => {
     const { token, expiresIn } = await signJwt("admin", SECRET, NOW);
     expect(expiresIn).toBe(JWT_TTL_SECONDS);

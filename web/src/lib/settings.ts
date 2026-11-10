@@ -148,7 +148,7 @@ export function saveSettings(
   });
 }
 
-/** 别名键顺序与参考 Main → Global aliases 一致（7 通用 + 30 sub_id）。 */
+/** 别名键顺序与参考 Main → Global aliases 一致（7 通用 + 10 sub_id）。 */
 export const ALIAS_KEYS = [
   "keyword",
   "cost",
@@ -157,7 +157,7 @@ export const ALIAS_KEYS = [
   "creative_id",
   "ad_campaign_id",
   "source",
-  ...Array.from({ length: 30 }, (_, i) => `sub_id_${i + 1}`),
+  ...Array.from({ length: 10 }, (_, i) => `sub_id_${i + 1}`),
 ];
 
 export function newId(prefix: string): string {

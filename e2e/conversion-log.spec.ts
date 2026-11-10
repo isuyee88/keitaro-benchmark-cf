@@ -100,6 +100,14 @@ async function mockConversions(page: Page, opts: MockOpts = {}) {
     if (offer) rows = rows.filter((r) => r.offerId === offer);
     if (status) rows = rows.filter((r) => r.status === status);
     if (conversionId) rows = rows.filter((r) => r.conversionId === conversionId);
+    const filters = JSON.parse(url.searchParams.get("filters") ?? "[]") as Array<{
+      field: keyof FixtureRow;
+      operator: string;
+      values: string[];
+    }>;
+    for (const filter of filters) {
+      if (filter.operator === "EQUALS") rows = rows.filter((r) => String(r[filter.field]) === filter.values[0]);
+    }
     const before = url.searchParams.get("before");
     const beforeId = Number(url.searchParams.get("before_id"));
     if (before && Number.isFinite(beforeId)) {
@@ -195,6 +203,9 @@ test("Filters modal sends status and campaign to the API", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];
   await mockConversions(page, { requests });
+  await page.route("**/api/admin/campaigns?**", (route) =>
+    route.fulfill({ json: { ok: true, rows: [{ id: "camp-1", name: "Campaign One" }], total: 1 } }),
+  );
 
   await page.goto("/reports/conversions");
   await expect(page.getByTestId("page-range")).toHaveText("1–5");
@@ -202,15 +213,21 @@ test("Filters modal sends status and campaign to the API", async ({ page }) => {
   await page.getByTestId("filters").click();
   const dialog = page.getByRole("dialog", { name: "Filters" });
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel("Status").selectOption("rejected");
-  await dialog.getByLabel("Campaign ID").fill("camp-1");
+  await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+  await dialog.getByLabel("Filter field 1", { exact: true }).selectOption("status");
+  await dialog.getByLabel("Filter value 1", { exact: true }).selectOption("rejected");
+  await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+  await dialog.getByLabel("Filter field 2", { exact: true }).selectOption("campaignId");
+  await dialog.getByLabel("Filter value 2", { exact: true }).selectOption("camp-1");
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
 
   await expect(page.getByTestId("page-range")).toHaveText("1–2");
   await expect(page.getByRole("cell", { name: "cv5", exact: true })).toHaveCount(0);
   const last = requests[requests.length - 1];
-  expect(last.searchParams.get("status")).toBe("rejected");
-  expect(last.searchParams.get("campaign_id")).toBe("camp-1");
+  expect(JSON.parse(last.searchParams.get("filters")!)).toEqual([
+    { field: "status", operator: "EQUALS", values: ["rejected"] },
+    { field: "campaignId", operator: "EQUALS", values: ["camp-1"] },
+  ]);
 
   // Reset 只清草稿，Apply 后才生效。
   await page.getByTestId("filters").click();
@@ -226,13 +243,13 @@ test("conversion selector includes shared dimensions and persists optional colum
   await page.goto("/reports/conversions");
   await page.getByTestId("column-picker").click();
   const search = page.getByRole("searchbox", { name: "Search columns" });
-  await search.fill("Sub ID 30");
-  await page.getByRole("checkbox", { name: "Sub ID 30", exact: true }).check();
+  await search.fill("Sub ID 10");
+  await page.getByRole("checkbox", { name: "Sub ID 10", exact: true }).check();
   await search.fill("Flow ID");
   await page.getByRole("checkbox", { name: "Flow ID", exact: true }).check();
   await page.reload();
   const table = page.getByTestId("conversion-table");
-  await expect(table.getByRole("columnheader", { name: "Sub ID 30", exact: true })).toBeVisible();
+  await expect(table.getByRole("columnheader", { name: "Sub ID 10", exact: true })).toBeVisible();
   await expect(table.getByRole("columnheader", { name: "Flow ID", exact: true })).toBeVisible();
   await expect(table.locator("tbody tr").first()).toContainText("flow-5");
   await page.getByTestId("column-picker").click();

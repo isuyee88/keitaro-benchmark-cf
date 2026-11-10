@@ -16,6 +16,7 @@ function makeShard(
   list: ReturnType<typeof vi.fn>;
 } {
   const map = new Map<string, unknown>();
+  let scheduledAlarm: number | null = null;
   const list = vi.fn(
     async (opts: { prefix: string; startAfter?: string; limit: number }) =>
       new Map(
@@ -26,6 +27,10 @@ function makeShard(
       ),
   );
   const storage = {
+    getAlarm: async () => scheduledAlarm,
+    setAlarm: async (time: number) => {
+      scheduledAlarm = time;
+    },
     get: async <T>(key: string): Promise<T | undefined> =>
       (getOverride ? await getOverride(key, map) : map.get(key)) as T | undefined,
     put: async (key: string, value: unknown): Promise<void> => {
@@ -54,6 +59,77 @@ function makeShard(
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("hashed fixed-window unique records", () => {
+  it("bounds expiry cleanup and never removes independent visitor bindings", async () => {
+    const { shard, map, list } = makeShard();
+    vi.spyOn(Date, "now").mockReturnValue(5_000);
+    for (let i = 0; i < 70; i++) map.set(`seen:v2:${String(i).padStart(64, "0")}`, { firstSeen: 0, expiresAt: 100 });
+    map.set("visitor_binding:v1:keep", { expiresAt: 1 });
+    map.set("visitor_bundle:v1:keep", { expiresAt: 1 });
+    await shard.alarm();
+    expect([...map.keys()].filter((key) => key.startsWith("seen:v2:"))).toHaveLength(38);
+    expect(map.has("visitor_binding:v1:keep")).toBe(true);
+    expect(map.has("visitor_bundle:v1:keep")).toBe(true);
+    expect(list.mock.calls.every(([options]) => options.limit === 32 && options.prefix.startsWith("seen"))).toBe(true);
+    await shard.alarm();
+    await shard.alarm();
+    expect([...map.keys()].some((key) => key.startsWith("seen:v2:"))).toBe(false);
+  });
+
+  it("retains legacy timestamps for the longest supported TTL during background cleanup", async () => {
+    const { shard, map } = makeShard();
+    const year = 31_536_000_000;
+    vi.spyOn(Date, "now").mockReturnValue(year + 500);
+    map.set("seen_ip_ua|old", 0);
+    map.set("seen_ip_ua|live", 1_000);
+    map.set("seen_bind|live", year);
+    await shard.alarm();
+    expect(map.has("seen_ip_ua|old")).toBe(false);
+    expect(map.has("seen_ip_ua|live")).toBe(true);
+    expect(map.has("seen_bind|live")).toBe(true);
+  });
+
+  it("keeps the raw fallback if the durable migration write fails", async () => {
+    const { shard, map } = makeShard(undefined, async () => {
+      throw new Error("write failed");
+    });
+    vi.spyOn(Date, "now").mockReturnValue(1_050);
+    map.set("seen_ip_ua|1.2.3.4\0UA", 1_000);
+    await expect(shard.isUnique("1.2.3.4", "UA")).rejects.toThrow("write failed");
+    expect(map.get("seen_ip_ua|1.2.3.4\0UA")).toBe(1_000);
+  });
+  it("stores an opaque scoped key and the original expiry across restarts", async () => {
+    const { shard, map, reopen } = makeShard();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    await shard.isUnique("1.2.3.4", "private-UA", { ttlMs: 100 });
+    const records = [...map].filter(([key]) => key.startsWith("seen:v2:"));
+    expect(records).toHaveLength(1);
+    expect(records[0][0]).toMatch(/^seen:v2:[a-f0-9]{64}$/);
+    expect(records[0][1]).toEqual({ firstSeen: 1_000, expiresAt: 1_100 });
+    expect(JSON.stringify([...map.keys()])).not.toContain("private-UA");
+    clock.mockReturnValue(1_050);
+    expect((await reopen().isUnique("1.2.3.4", "private-UA", { ttlMs: 5_000 })).isUnique).toBe(false);
+    clock.mockReturnValue(1_101);
+    expect((await reopen().isUnique("1.2.3.4", "private-UA", { ttlMs: 5_000 })).isUnique).toBe(true);
+  });
+
+  it("migrates an accessed raw legacy key without counting a repeat as new", async () => {
+    const { shard, map } = makeShard();
+    vi.spyOn(Date, "now").mockReturnValue(1_050);
+    map.set("seen_ip_ua|1.2.3.4\0UA", 1_000);
+    expect((await shard.isUnique("1.2.3.4", "UA", { ttlMs: 100 })).isUnique).toBe(false);
+    expect(map.has("seen_ip_ua|1.2.3.4\0UA")).toBe(false);
+    expect([...map].find(([key]) => key.startsWith("seen:v2:"))?.[1]).toEqual({ firstSeen: 1_000, expiresAt: 1_100 });
+  });
+
+  it("markSeen uses the same opaque record and fixed expiry", async () => {
+    const { shard, map, reopen } = makeShard();
+    await shard.markSeen("1.2.3.4", "UA");
+    expect([...map.keys()].some((key) => key.startsWith("seen:v2:"))).toBe(true);
+    expect((await reopen().isUnique("1.2.3.4", "UA")).isUnique).toBe(false);
+  });
+});
 
 describe("paired original-row visitor bundles", () => {
   const pairs = [
@@ -213,7 +289,7 @@ describe("#135 UniqueShard TTL/bind（对齐 campaign.cookies_ttl / bind_visitor
 
     const results = await Promise.all([first, second]);
     expect(results.map((result) => result.isUnique).sort()).toEqual([false, true]);
-    expect(reads).toBe(1);
+    expect(reads).toBe(2); // opaque lookup plus one-time legacy lookup
     expect(map.size).toBe(1);
   });
 
@@ -242,7 +318,7 @@ describe("#135 UniqueShard TTL/bind（对齐 campaign.cookies_ttl / bind_visitor
     release();
     await expect(first).rejects.toThrow("temporary storage failure");
     await expect(second).resolves.toMatchObject({ isUnique: true });
-    expect(reads).toBe(2);
+    expect(reads).toBe(3);
   });
 
   it("#174 expired keys start exactly one new window for a concurrent burst", async () => {
@@ -331,10 +407,10 @@ describe("#135 UniqueShard TTL/bind（对齐 campaign.cookies_ttl / bind_visitor
     expect((await shard.isUnique("1.2.3.4", "UA")).isUnique).toBe(false);
   });
 
-  it("bind 持久化键带维度：storage 写入 seen_bind 前缀（重启兜底语义）", async () => {
+  it("bind 持久化键带维度且使用 opaque v2 前缀（重启兜底语义）", async () => {
     const { shard, map } = makeShard();
     await shard.isUnique("1.2.3.4", "UA", { bindVisitors: "sl", landingId: "L1" });
-    expect([...map.keys()].some((k) => k.startsWith("seen_bind|sl"))).toBe(true);
+    expect([...map.keys()].some((k) => k.startsWith("seen:v2:"))).toBe(true);
   });
 });
 

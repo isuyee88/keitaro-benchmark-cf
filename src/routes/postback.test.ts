@@ -211,7 +211,7 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(body.meta.changes).toBe(1);
     expect(body.meta.conversionId).toBe("conv-1");
     expect(body.meta.clickId).toBe(payload.clickId);
-    expect(body.meta.attribution).toBe("updated");
+    expect(body.meta.attribution).toBe("skipped");
 
     // 断言 sql 确实落到 conversions 且绑定首列(conversion_id)+次列是 ct3 clickId（非原始 token）
     const calls = (env as any).DB.__calls as unknown as string[][];
@@ -232,12 +232,12 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(conversionType).toBe("sale"); // F5：status=sale → conversion_type=sale
 
     // M4.1：同一次回传 upsert 归因（click_id 主键），不额外回查 AE。
-    const [attrSql, attrClickId, attrCampaign, attrOffer] = calls[1];
+    const [attrSql, attrConversionId, ...attributionBindings] = calls[1];
     expect(attrSql).toContain("INSERT INTO conversion_attribution");
     expect(attrSql).toContain("ON CONFLICT(click_id) DO UPDATE");
-    expect(attrClickId).toBe(payload.clickId);
-    expect(attrCampaign).toBe(payload.campaignId);
-    expect(attrOffer).toBe(payload.offerId);
+    expect(attrSql).toContain("FROM conversions WHERE conversion_id = ?");
+    expect(attrConversionId).toBe("conv-1");
+    expect(attributionBindings).toContain(payload.clickId);
   });
 
   it("rejects non-string status values without writing a conversion", async () => {
@@ -425,7 +425,7 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect((env as any).DB.__calls).toHaveLength(0);
   });
 
-  it("归因写失败 → 转化仍成功（200/inserted:true），meta.attribution=failed", async () => {
+  it("归因写失败 → 原子批次失败且返回稳定错误", async () => {
     const payload = makePayload();
     const clickToken = await ct3.sign(payload, SECRET);
     const calls: string[][] = [];
@@ -454,10 +454,8 @@ describe("POST /api/postback 回传（M4 真写）", () => {
       },
     };
     const res = await postBody({ clickId: clickToken, conversionId: "conv-attr-fail" }, envOver({ DB: db }));
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { meta: { inserted: boolean; attribution: string } };
-    expect(body.meta.inserted).toBe(true);
-    expect(body.meta.attribution).toBe("failed");
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ ok: false, status: 502, error: "conversion write unavailable" });
     expect(calls.some(([sql]) => sql.includes("conversion_attribution"))).toBe(true);
   });
 
@@ -540,7 +538,9 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
     expect(body.status).toBe(400);
     expect(body.error).toContain("illegal conversion status transition: trash -> sale");
     // The D1 batch runs the conditional upsert but does not change the persisted row.
-    expect(((env as any).DB as any).__calls.length).toBe(1);
+    expect(
+      ((env as any).DB as any).__calls.filter((call: string[]) => call[0].includes("INSERT INTO conversions")),
+    ).toHaveLength(1);
     expect(((env as any).DB as any).__calls[0][0]).toContain("conversion_type NOT IN");
   });
 
@@ -607,4 +607,41 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
     // 限流短路：不进入鉴权/写库
     expect((env as any).DB.__calls.length).toBe(0);
   });
+});
+
+it.each([{}, [], 1, true, "x".repeat(129)])("rejects malformed attribution field before storage: %j", async (value) => {
+  const payload = makePayload();
+  const token = await ct3.sign(payload, SECRET);
+  const env = envOver();
+  const response = await postBody({ clickId: token, conversionId: "bad-type", offerId: value }, env);
+  expect(response.status).toBe(400);
+  expect((env.DB as any).__calls).toEqual([]);
+});
+it("protects signed attribution in legacy tokens too", async () => {
+  const token = await ct3.sign(makePayload(), SECRET);
+  const response = await postBody(
+    { clickId: token, conversionId: "legacy-override", campaignId: "different" },
+    envOver(),
+  );
+  expect(response.status).toBe(400);
+});
+it.each([{}, [], true])("rejects invalid revenue types instead of silently dropping them: %j", async (revenue) => {
+  const token = await ct3.sign(makePayload(), SECRET);
+  expect((await postBody({ clickId: token, conversionId: "invalid-money", revenue }, envOver())).status).toBe(400);
+});
+
+it("returns 409 for a tid replay with different signed click attribution", async () => {
+  const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+  const db = await createTestD1();
+  const env = envOver({ DB: db });
+  const first = makePayload();
+  const token = await ct3.sign(first, SECRET);
+  expect((await postBody({ clickId: token, conversionId: "immutable-tid", revenue: 10 }, env)).status).toBe(200);
+  const other = await ct3.sign({ ...first, clickId: "another-click" }, SECRET);
+  const response = await postBody({ clickId: other, conversionId: "immutable-tid", revenue: 99 }, env);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ ok: false, status: 409, error: "conversion attribution conflict" });
+  expect(
+    (await db.prepare("SELECT revenue FROM conversions WHERE conversion_id='immutable-tid'").first()).revenue,
+  ).toBe(10);
 });

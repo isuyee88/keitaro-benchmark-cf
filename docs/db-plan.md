@@ -1,5 +1,7 @@
 # 数据库规划：AE 字段契约 + D1 全量建表（对表 Keitaro）
 
+> 2026-11-11 修订：Sub ID 当前仅单值落库；目标十槽、至少五槽可筛选见 §2.2 / Issue #276。下方里程碑日期为历史记录，不代表本次已部署。
+
 > 状态：**契约冻结 + 本地已落库（2026-11-04）**。交付物 = 本文件（契约）+ `migrations/*.sql`（真表）。
 > 实况：`0000_init` → `0001_meta_evolve`（1.1.0）→ `0002_conversions` → `0003_objects`（1.2.0）→ `0004_indexes`（1.3.0）→ `0005_click_stats` → `0006_schema_version`（1.4.0）→ `0007_settings`（1.5.0）→ `0008_conversion_currency`（1.6.0）→ `0009_campaign_default_source`（1.7.0）→ `0010_flow_state`（1.8.0）→ `0011_flow_filters`（1.9.0）→ `0012_conversion_type`（1.10.0）→ `0013_campaign_lists`（1.11.0）→ `0014_archive`（**1.12.0**）已在**本地测试 SQLite 顺序 apply 成功**；远程 D1 已 apply 0000–0006，0007–0014 待部署时 apply。
 > 前置：M1 `0000_init.sql`；M3.3/3.4/3.5（AE 报表引擎 / 归因读模型 / 报表维度定价）；FE4（JWT + 7 对象 CRUD + `0003_objects.sql`）。
@@ -28,7 +30,7 @@ AE 数据集 `keitaro_click_events`，单 index + 20 doubles + 20 blobs 布局�
 | d1 | `double1` | isUnique | 1/0；DO 去重判定结果 | `ae.ts` |
 | d2 | `double2` | cost | M2 恒 0；M4 投流结算 | `ae.ts` |
 | d3 | `double3` | revenue | M2 恒 0；M4 回传归属 | `ae.ts` |
-| d4 | `double4` | **_sample_interval** | **恒 1**（本仓不用自适应采样，避免加权失真） | `ae.ts` |
+| d4 | `double4` | 旧占位常量 | 恒 1；不是平台 `_sample_interval`，不能关闭 AE 采样 | `ae.ts` |
 | d5–d20 | — | **预留** | 本轮不写，留空槽 | — |
 | b1 | `blob1` | **clickId** | ct3 token 引用位；归因关联键（attribution.ts WHERE blob1=） | `ae.ts` |
 | b2 | `blob2` | **offerId** | 报表维度 `blob2` | `ae.ts` |
@@ -42,22 +44,28 @@ AE 数据集 `keitaro_click_events`，单 index + 20 doubles + 20 blobs 布局�
 | b10 | `blob10` | is_bot | "1"/"0" | `ae.ts` |
 | b11 | `blob11` | referrer | 来源 referrer | `ae.ts` |
 | b12 | `blob12` | ts | ISO8601 点击时间戳（读侧 ORDER BY timestamp 用隐式列，b12 存 ISO 字符串供展示/导出） | `ae.ts` |
-| b13–b20 | — | **预留** | 本轮不写，留空槽 | — |
+| b13 | `blob13` | subId | 当前仅单值，不能认定为十槽实现 | `ae.ts` |
+| b14–b20 | — | **预留** | 当前未写；后续布局见 §2.2 | — |
 
-### 2.2 预留位规划（M4 投流结算/子渠道，追加不重排）
+### 2.2 Sub ID 业务契约（2026-11-11 修订，待实现）
 
-> **用户定档（2026-11-04）**：AE 子槽最低 **10 槽**（非 Keitaro 30），即 `sub_id_1..10` ↔ AE **b13–b21** 共 10 个 blob；b22+ 保留作 M4 后续按需扩展（如每网络细分子槽），append-only、不预占满。
+用户确认：仅保留 `sub_id_1..sub_id_10` 共 10 个独立业务字段，至少 5 个可单独筛选；实施基线为 `sub_id_1..sub_id_5`。`sub_id_6..10` 同样必须保留编号和值，支持详情和导出，首期不要求独立筛选。后续实施跟踪 [Issue #276](https://github.com/isuyee88/keitaro-benchmark-cf/issues/276)。本次只修正规划，不改变运行时代码或已存数据。
 
-| 预留槽 | 拟承载 | 触发里程碑 |
+| 层次 | 当前实现 | 目标与约束 |
 |---|---|---|
-| b13 | `sub_id_1`（Keitaro 主子渠道槽） | **M5 已启用**（`?sub_id=`/`?subid=`/`?s1=`/`?sub_id_1=` → b13） |
-| b14–b21 | `sub_id_2..sub_id_10`（Keitaro 30×sub_id 收敛为 10 槽） | M4 集成 |
-| d5 | `cost_adjusted`（广告平台回拉成本） | M4 成本同步 cron |
-| d6 | `revenue_attributed`（转化归属金额，经 D1 conversion 回填） | M4 转化后处理 |
-| d7 | `conversionCount`（该 clickId 累计转化数） | M4 后处理 |
-| b22+ / d8–d20 | 仍空闲，**禁止提前挪用**（占位即冻结，改布局=迁移）；M4 业务实测若需再扩 b22+ | — |
+| 设置 | 7 个通用别名 + 30 个 Sub ID 别名，配置存在 D1 `app_settings`，运行时读 KV 快照 | 7 + 10；已有 11–30 配置须有迁移/兼容和回滚方案，不静默删除或重映射 |
+| 参数解析 | `resolveSubId()` 把 30 组别名合并查找，返回首个非空值 | 每个槽独立解析，不串槽，不折叠成单值；定义参数优先级、清洗和大小限制 |
+| 点击存储 | `ae.ts` 写 b1–b13、d1–d4、index1；b13 只存旧单值 `subId` | 10 个值均有可追溯存储位置；业务字段不等同 AE 物理列 |
+| 筛选 | 只有旧 `subId → blob13` | 至少 sub_id_1..5 在 Clicks log / 关联后的 Conversions log 服务端独立筛选和组合，分页与导出口径一致 |
+| 历史兼容 | 旧单值未保存原槽位编号 | 不把旧 subId 自动当成已知 sub_id_1；缺失/无法恢复如实表达，clickId 继续作为转化关联键 |
 
-> **契约硬化**：表格写入由 `src/lib/ae.ts` 独家写（单写者，QA 红线）；任何新增/重排槽位**必须先改本表**再动代码，且走 `docs/90-PLAN.md §4.3` 迁移评审。
+**物理容量**：现有契约仅有 b1–b20 / d1–d20。当前剩 b14–b20 七个文本槽及 d5–d20 十六个数字槽；后者不能用于有损保存字符串参数。旧版把十个业务字段直接映射到越界 blob 的规划已撤销。已有列含义不得原地重排；版本化投影、有界扩展 JSON 或明细存储的具体布局须在实施前评审。JSON 打包不等于自动支持逐属性筛选，也不能把 AE 分页结果拉回后再过滤。
+
+原成本扩展意图仍保留：d5 `cost_adjusted`、d6 `revenue_attributed`、d7 `conversionCount` 为待实现规划，不代表可 UPDATE 已写 AE 行；须明确后续事件/投影与聚合口径。其他空槽不因本次修订自动分配。
+
+**验收基线**：十个不同值同次进入后仍可逐槽查看/导出；前五槽逐槽及组合筛选有真实 API、分页、计数和转化关联证据；旧数据与旧配置迁移可回滚；完整字段血缘、字节预算、采样/保留边界与布局版本明确。Issue 为实施状态唯一事实源。
+
+> 槽位写入仍由 `src/lib/ae.ts` 独家负责；新增/重排必须先更新契约并走 `docs/90-PLAN.md` §4.3 迁移评审。采集更多字段、完整逐点击存储及 BOT 方案不因本节自动获准实施。
 
 ---
 
@@ -419,7 +427,7 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
 | flows.name / campaigns.state | campaign `state` | 状态枚举一致 |
 | sources.type cost_pull | Integrations（Facebook/TikTok/Google Ads 拉成本） | 集成态一致 |
 
-> **对标缺口（记 Issue）**：Keitaro 30×sub_id 我仓按用户定档**收敛为 b13–b21 共 10 槽**（`sub_id_1..10`）+ conversions 关联，未逐位复刻 30 维 —— 有意简化（业务轴不足够支撑 30 维）；M4 业务实测若需再扩 b22+（append-only）。
+> **对标范围（2026-11-11）**：本仓仅规划 10 个独立 Sub ID 值，至少 5 个单独筛选；当前仅存一个旧 subId。实施见 §2.2 与 Issue #276，不以配置项数量代表采集能力。
 
 ---
 
@@ -441,7 +449,7 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
 
 ## 7. 遗留与待决清单
 
-- [x] **已闭（用户定档 2026-11-04）**：Keitaro 30×sub_id 收敛为 **b13–b21 共 10 槽**（`sub_id_1..10`）——够投流子渠道级归因；M4 业务实测若需再扩 b22+（append-only）。
+- [ ] **Sub ID 后续实施**：十槽保存、至少五槽独立筛选；业务范围已确认，运行时未完成，见 §2.2 / Issue #276。
 - [x] **已闭（官方文档核证 2026-11-04）**：conversions.status 分桶枚举对齐 Keitaro 官方转化类型 **Lead/Sale/Rejected/Registration/Deposit/Trash/Custom**——归一为 2 桶 approved/rejected；未知 status → `status_raw` + approved 默认，reject/trash/refund 关键词 → rejected（映射执行见 api-plan §5.4）。
 - [ ] **Debt**：AE 3 月保留期 → R2 归档判据未触发不开（沿用 90-PLAN §7）。
 - [ ] **Debt**：D1 硬失败（write满）降级路径 —— 现由「点击不进 D1」规避，转化后处理 Queues 死信兜底待 M4 实测。
@@ -462,9 +470,9 @@ CREATE INDEX IF NOT EXISTS idx_attribution_offer ON conversion_attribution(offer
 ### 轮次 4：用户拍板 + 官方文档核证对齐（2026-11-04）
 - **触发**：用户拍板 sub_id 槽「最低 10 个即可」+ Keitaro 官方文档经本地代理实测可达。
 - **修订**：
-  - §2.2 子槽从「b13/b14 两槽」改为 **b13–b21 共 10 槽**（`sub_id_1..10`）对齐用户定档；b22+ 留作 M4 按需扩展。
+  - 历史记录：曾把十个业务字段错误地等同于后续 AE 列；该物理映射已于 2026-11-11 撤销，现以 §2.2 为准。
   - §5 对标依据补官方文档核证（不再 [未验证]）；conversions.status 分桶枚举对齐官方类型 Lead/Sale/Rejected/…
-  - §7 两条 Open 收敛为已闭（10 槽定档 + status 分桶核证）。
+  - 历史记录：当时将 Sub ID 范围确认列为已闭；这不代表实现完成，2026-11-11 已纠正为后续 Issue 跟踪。
 - **评分保持 5/5**（本轮不改变 rubric 总分，仅对齐外部决定/证据）。
 
 ---

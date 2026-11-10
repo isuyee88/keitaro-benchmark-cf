@@ -37,6 +37,16 @@ async function responseJson(response: Response): Promise<PostbackResponse> {
   return (await response.json()) as PostbackResponse;
 }
 
+async function requestWithBackground(path: string, init: RequestInit, env: any): Promise<Response> {
+  const pending: Promise<unknown>[] = [];
+  const response = await postback.request(path, init, env, {
+    waitUntil: (promise: Promise<unknown>) => pending.push(promise),
+    passThroughOnException() {},
+  } as any);
+  await Promise.all(pending);
+  return response;
+}
+
 // Spy on modules
 describe("Postback outbound integration", () => {
   let mockEnv: any;
@@ -141,7 +151,7 @@ describe("Postback outbound integration", () => {
     const logsSpy = vi.spyOn(adminLogs, "batchInsertAdminLogs");
     const writeSpy = vi.spyOn(conversions, "writePostbackConversion");
 
-    const res = await postback.request(
+    const res = await requestWithBackground(
       "/",
       {
         method: "POST",
@@ -191,7 +201,12 @@ describe("Postback outbound integration", () => {
       expect.arrayContaining([expect.objectContaining({ url: "https://campaign.example.com/pb?cid=conv123" })]),
       expect.any(Array),
     );
-    expect(drainSpy).toHaveBeenCalledWith(mockDb, { timeoutMs: 5000 });
+    expect(drainSpy).toHaveBeenCalledWith(mockDb, {
+      timeoutMs: 5000,
+      maxItems: 3,
+      budgetMs: 10000,
+      conversionId: "conv123",
+    });
 
     // 验证 batchInsertAdminLogs 被调用
     expect(logsSpy).toHaveBeenCalled();
@@ -205,7 +220,7 @@ describe("Postback outbound integration", () => {
     });
     const buildSpy = vi.spyOn(postbackOutbound, "buildPostbackRequests");
 
-    const res = await postback.request(
+    const res = await requestWithBackground(
       "/",
       {
         method: "POST",
@@ -227,11 +242,11 @@ describe("Postback outbound integration", () => {
     ]);
   });
 
-  it("uses the configured S2S timeout from runtime settings", async () => {
+  it("caps the configured S2S timeout within the background request budget", async () => {
     mockEnv.DOMAIN_CONFIG_CACHE.get.mockResolvedValueOnce(JSON.stringify({ main: { s2sTimeoutSeconds: 9 } }));
     const drainSpy = vi.spyOn(postbackOutbox, "drainPostbackOutbox");
 
-    await postback.request(
+    await requestWithBackground(
       "/",
       {
         method: "POST",
@@ -241,7 +256,38 @@ describe("Postback outbound integration", () => {
       mockEnv,
     );
 
-    expect(drainSpy).toHaveBeenCalledWith(mockDb, { timeoutMs: 9000 });
+    expect(drainSpy).toHaveBeenCalledWith(mockDb, {
+      timeoutMs: 5000,
+      maxItems: 3,
+      budgetMs: 10000,
+      conversionId: "conv-timeout",
+    });
+  });
+
+  it("returns the durable success response before slow outbound delivery completes", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(postbackOutbox, "drainPostbackOutbox").mockImplementationOnce(async () => {
+      await gate;
+      return { attempted: 0, delivered: 0, failed: 0, deferred: 0, results: [] };
+    });
+    const pending: Promise<unknown>[] = [];
+    const response = await postback.request(
+      "/",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-postback-key": "test-key" },
+        body: JSON.stringify({ clickId: "valid-ct3-token", conversionId: "slow-outbound" }),
+      },
+      mockEnv,
+      { waitUntil: (promise: Promise<unknown>) => pending.push(promise), passThroughOnException() {} } as any,
+    );
+    expect(response.status).toBe(200);
+    expect(pending).toHaveLength(1);
+    release!();
+    await Promise.all(pending);
   });
 
   it("drains pending deliveries on an idempotent conversion replay", async () => {
@@ -254,7 +300,7 @@ describe("Postback outbound integration", () => {
     });
     const drainSpy = vi.spyOn(postbackOutbox, "drainPostbackOutbox");
 
-    const res = await postback.request(
+    const res = await requestWithBackground(
       "/",
       {
         method: "POST",
@@ -278,7 +324,7 @@ describe("Postback outbound integration", () => {
     });
     const drainSpy = vi.spyOn(postbackOutbox, "drainPostbackOutbox");
 
-    const response = await postback.request(
+    const response = await requestWithBackground(
       "/",
       {
         method: "POST",
@@ -304,7 +350,7 @@ describe("Postback outbound integration", () => {
   it("keeps the conversion accepted when the durable dispatcher is temporarily unavailable", async () => {
     vi.spyOn(postbackOutbox, "drainPostbackOutbox").mockRejectedValueOnce(new Error("D1 unavailable"));
 
-    const res = await postback.request(
+    const res = await requestWithBackground(
       "/",
       {
         method: "POST",
@@ -358,7 +404,7 @@ describe("Postback outbound integration", () => {
 
     const buildSpy = vi.spyOn(postbackOutbound, "buildPostbackRequests");
 
-    const res = await postback.request(
+    const res = await requestWithBackground(
       "/",
       {
         method: "POST",
@@ -390,7 +436,7 @@ describe("Postback outbound integration", () => {
     // Mock batchInsertAdminLogs to throw
     vi.spyOn(adminLogs, "batchInsertAdminLogs").mockRejectedValueOnce(new Error("admin_logs write failed"));
 
-    const res = await postback.request(
+    const res = await requestWithBackground(
       "/",
       {
         method: "POST",
@@ -421,7 +467,7 @@ describe("Postback outbound integration", () => {
   it("should call postbackResultsToLogs with correct entity_type and entity_id", async () => {
     const logsToLogsSpy = vi.spyOn(adminLogs, "postbackResultsToLogs");
 
-    await postback.request(
+    await requestWithBackground(
       "/",
       {
         method: "POST",

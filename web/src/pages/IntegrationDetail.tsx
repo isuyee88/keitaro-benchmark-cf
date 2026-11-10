@@ -50,8 +50,8 @@ export default function IntegrationDetail() {
       </div>
 
       <p className="mt-4 text-sm text-[var(--tc-muted)]">
-        Account linking, cost pulls and conversion push are not implemented yet. Until then, costs stay at 0 and
-        conversions can be sent via <code>POST /api/postback</code>.
+        Automatic account linking, cost pulls and conversion push for this integration are not implemented yet. Campaign
+        costs can be configured separately; conversions can be sent via <code>POST /api/postback</code>.
       </p>
       <Link className="tc-link mt-4 inline-block" to="/integrations">
         ← All integrations

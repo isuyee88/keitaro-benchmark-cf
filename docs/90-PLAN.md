@@ -1,5 +1,7 @@
 # keitaro-benchmark-cf 项目规划（阶段 0 → 2）
 
+> 2026-11-11 Sub ID 决策：仅保留十个独立业务字段，至少五个可服务端独立筛选；实施见 `docs/db-plan.md` §2.2 / Issue #276。AE 物理列边界不扩展，旧单值数据和新槽位须版本化兼容。
+
 > 对表 Keitaro，部署在 Cloudflare 的流量跟踪 + 落地页平台。目标：**不以更大、而以更深**——复刻 Keitaro 的页面布局/功能/交互 + 在 CF 原子原语（AE/D1/DO/KV/Workers Safe Assets）上落地最快响应、最低成本、稳定安全。
 > 关联：`docs/cloudflare-architecture-research.md`（架构研究）、`docs/keitaro-recon-settings.md`（recon 走查）、`docs/industry-benchmark.md`（行业对标）。
 > 依赖：CF 各原语官方最佳实践（见各节「官方依据」）。

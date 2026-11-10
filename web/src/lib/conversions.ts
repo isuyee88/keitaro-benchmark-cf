@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import type { FilterRule } from "../../../shared/table-filters";
 import { csvCell } from "./csv";
 import { fmtDateTime, fmtMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
@@ -37,6 +38,7 @@ export interface ConversionPage {
 }
 
 export interface ConversionQueryArgs {
+  filters?: FilterRule[];
   sinceIso: string;
   untilIso?: string; // #53 可选窗口上界（左闭右开）
   cursor?: ConversionCursor;
@@ -58,6 +60,7 @@ interface RawConversionPage {
 
 export async function fetchConversions(args: ConversionQueryArgs): Promise<ConversionPage> {
   const qs = new URLSearchParams({ since_iso: args.sinceIso });
+  if (args.filters?.length) qs.set("filters", JSON.stringify(args.filters));
   if (args.untilIso) qs.set("until_iso", args.untilIso);
   if (args.cursor?.before) qs.set("before", args.cursor.before);
   if (args.cursor?.beforeId != null) qs.set("before_id", String(args.cursor.beforeId));

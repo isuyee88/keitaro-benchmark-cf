@@ -41,3 +41,15 @@ describe("complete entity option lists", () => {
     expect(await listAllEntities("offers")).toEqual([{ id: "1", name: "Offer" }]);
   });
 });
+
+it("rejects exports above the explicit cap before returning any rows", async () => {
+  vi.mocked(apiFetch).mockResolvedValue({ total: 5001, rows: [{ id: "1" }] });
+  await expect(listAllEntities("offers", {}, { maxRows: 5000 })).rejects.toThrow(/5000/);
+});
+
+it("forwards the query cancellation signal through catalog requests", async () => {
+  const controller = new AbortController();
+  vi.mocked(apiFetch).mockResolvedValue({ total: 0, rows: [] });
+  await listAllEntities("offers", { signal: controller.signal });
+  expect(apiFetch).toHaveBeenLastCalledWith(expect.any(String), { signal: controller.signal });
+});

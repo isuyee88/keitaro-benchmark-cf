@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { CACHE_TTL } from "./cache";
 import { offerConfigKey, removeOfferConfig, syncOfferConfig } from "./offer-config";
 
 function makeKv(existing: Record<string, unknown> | null = null) {
@@ -24,7 +23,7 @@ describe("Offer click configuration", () => {
       await syncOfferConfig(kv, row);
       expect(get).toHaveBeenCalledWith(offerConfigKey("offer"), "json");
       expect(put).toHaveBeenCalledOnce();
-      expect(put).toHaveBeenCalledWith("offer:offer", expect.any(String), { expirationTtl: CACHE_TTL.offerConfigKv });
+      expect(put).toHaveBeenCalledWith("offer:offer", expect.any(String));
       expect(JSON.parse(put.mock.calls[0][1])).toEqual({
         alias: "alias",
         campaignId: "campaign",

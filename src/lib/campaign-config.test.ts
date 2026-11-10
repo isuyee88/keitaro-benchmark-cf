@@ -44,7 +44,7 @@ describe("Campaign tracking outbound settings snapshot", () => {
     });
 
     const snapshot = JSON.parse(put.mock.calls[0][1]);
-    expect(put).toHaveBeenCalledWith(campaignConfigKey("campaign-1"), expect.any(String), expect.any(Object));
+    expect(put).toHaveBeenCalledWith(campaignConfigKey("campaign-1"), expect.any(String));
     expect(snapshot).toMatchObject({
       sendSeReferrer: true,
       useTitleAsKeyword: false,

@@ -1,0 +1,49 @@
+/** Versioned contract consumed by collection, API, filters and export adapters. */
+export const CLICK_SCHEMA_VERSION = 2;
+export const CLICK_BLOB_SOFT_LIMIT = 14 * 1024;
+export const CLICK_BLOB_HARD_LIMIT = 16 * 1024;
+export const CLICK_FIELDS = {
+  subId1: { slot: 14, label: "Sub ID 1", filter: true },
+  subId2: { slot: 15, label: "Sub ID 2", filter: true },
+  subId3: { slot: 16, label: "Sub ID 3", filter: true },
+  subId4: { slot: 17, label: "Sub ID 4", filter: true },
+  subId5: { slot: 18, label: "Sub ID 5", filter: true },
+  requestContext: { slot: 19, label: "Network context", filter: false },
+  context: { slot: 20, label: "Client context", filter: false },
+} as const;
+export const CLICK_NETWORK_FILTERS = [
+  "ip",
+  "asn",
+  "asOrganization",
+  "colo",
+  "region",
+  "city",
+  "timezone",
+  "xRequestedWith",
+] as const;
+export const CLICK_CONTEXT_FILTERS = ["keyword", "searchEngine"] as const;
+export const utf8Length = (value: string): number => new TextEncoder().encode(value).byteLength;
+export function truncateUtf8(value: string, maximum: number): string {
+  if (utf8Length(value) <= maximum) return value;
+  let result = "";
+  let bytes = 0;
+  for (const char of value) {
+    bytes += utf8Length(char);
+    if (bytes > maximum) break;
+    result += char;
+  }
+  return result;
+}
+
+export const CLICK_FIELD_LABELS: Record<string, string> = {
+  ip: "IP address",
+  asn: "ASN",
+  asOrganization: "AS organization",
+  colo: "Cloudflare node",
+  region: "Region",
+  city: "City",
+  timezone: "IP timezone",
+  xRequestedWith: "X-Requested-With",
+  keyword: "Keyword",
+  searchEngine: "Search engine",
+};

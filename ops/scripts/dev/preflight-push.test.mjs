@@ -8,11 +8,15 @@ import { fileURLToPath } from "node:url";
 import { LOCAL_CHECKS } from "./preflight-evidence.mjs";
 const script = fileURLToPath(new URL("./preflight-push.mjs", import.meta.url));
 const root = fileURLToPath(new URL("../../../", import.meta.url));
+// Hooks export GIT_DIR and related variables for the caller's repository.
+// Fixture commands must discover their own repository from cwd, including when
+// this suite is launched by the real pre-push hook.
+const fixtureEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), "preflight-test-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => {
-    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+    const result = spawnSync("git", args, { cwd, encoding: "utf8", env: fixtureEnv });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
@@ -40,28 +44,28 @@ function repository(t) {
 }
 test("CLI reuses only exact clean HEAD receipts without running npm", (t) => {
   const { cwd } = repository(t);
-  const result = spawnSync(process.execPath, [script], { cwd, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: fixtureEnv });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Reusing successful local checks/);
 });
 test("CLI rejects dirty tree even with a previously valid receipt", (t) => {
   const { cwd } = repository(t);
   writeFileSync(join(cwd, "tracked.txt"), "changed");
-  const result = spawnSync(process.execPath, [script, "--publish"], { cwd, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [script, "--publish"], { cwd, encoding: "utf8", env: fixtureEnv });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /worktree changes/);
 });
 test("CLI cannot publish missing or stale evidence", (t) => {
   const { cwd, receiptPath } = repository(t);
   writeFileSync(receiptPath, JSON.stringify({ version: 1, head: "0".repeat(40) }));
-  const result = spawnSync(process.execPath, [script, "--publish"], { cwd, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [script, "--publish"], { cwd, encoding: "utf8", env: fixtureEnv });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Missing or stale/);
 });
 test("publish does not silently ignore requested checks", (t) => {
   const { cwd } = repository(t);
   for (const flag of ["--full", "--e2e"]) {
-    const result = spawnSync(process.execPath, [script, "--publish", flag], { cwd, encoding: "utf8" });
+    const result = spawnSync(process.execPath, [script, "--publish", flag], { cwd, encoding: "utf8", env: fixtureEnv });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /--publish cannot be combined/);
   }

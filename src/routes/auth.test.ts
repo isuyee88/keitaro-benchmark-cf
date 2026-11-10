@@ -27,6 +27,13 @@ function login(body: unknown, e = env()) {
 }
 
 describe("POST /api/admin/auth/login", () => {
+  it.each([{ body: null }, { body: [] }, { body: "credentials" }, { body: 42 }])(
+    "non-object JSON body $body returns 400",
+    async ({ body }) => {
+      expect((await login(body)).status).toBe(400);
+    },
+  );
+
   it("正确凭据 → 200 + 可验证 token", async () => {
     const r = await login({ username: USER, password: PASS });
     expect(r.status).toBe(200);
@@ -72,6 +79,11 @@ describe("POST /api/admin/auth/login", () => {
 });
 
 describe("/api/admin/* guard", () => {
+  it.each(["bnVsbA.e30.AA", "eyJhbGciOiJIUzI1NiJ9.e30.%"])("malformed token %s returns 401", async (token) => {
+    const response = await app.request("/api/admin/auth/me", { headers: { authorization: `Bearer ${token}` } }, env());
+    expect(response.status).toBe(401);
+  });
+
   it("无 token → 401；坏 token → 401；有效 token → 放行到路由", async () => {
     const e = env({ ANALYTICS_SQL: { query: vi.fn().mockResolvedValue({ data: [] }) } });
     expect((await app.request("/api/admin/clicks", {}, e)).status).toBe(401);

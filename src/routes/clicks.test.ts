@@ -117,6 +117,20 @@ describe("clickDetailQuery", () => {
     expect(row.isUnique).toBe(true);
     expect(row.country).toBeNull();
   });
+
+  it("maps the request context blob, preserving the complete IPv6 address", () => {
+    const [row] = mapClickRows([
+      {
+        requestContext: JSON.stringify({ ip: "2001:db8:0:1::1234", asn: "64512", colo: "HKG", region: "Hong Kong" }),
+      },
+    ]);
+    expect(row.requestContext).toMatchObject({
+      ip: "2001:db8:0:1::1234",
+      asn: "64512",
+      colo: "HKG",
+      region: "Hong Kong",
+    });
+  });
 });
 
 describe("GET /api/admin/clicks", () => {
@@ -257,7 +271,7 @@ describe("GET /api/admin/clicks", () => {
       ],
     });
     const r = await app.request(
-      "/api/admin/clicks?sort=country&order=desc&offset=50&until_iso=2026-11-03T12:00:00Z&limit=2",
+      "/api/admin/clicks?sort=country&order=desc&offset=50&since_iso=2026-11-01T00:00:00Z&until_iso=2026-11-03T12:00:00Z&limit=2",
       AUTH,
       env({ ANALYTICS_SQL: { query } }),
     );

@@ -9,6 +9,7 @@ import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
 import { runDueMonitoringTasks } from "./lib/monitoring";
 import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
 import { runFlowClickLedger } from "./lib/flow-click-ledger-schedule";
+import { repairRuntimeSnapshots } from "./lib/runtime-snapshot-repair";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -60,6 +61,19 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   } catch {
     console.log(
       JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, error: "publication-unavailable" }),
+    );
+  }
+
+  try {
+    const repair = await repairRuntimeSnapshots(env, { limit: 10 });
+    if (repair.failed > 0) {
+      console.warn(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+    } else if (repair.repaired > 0) {
+      console.log(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+    }
+  } catch {
+    console.warn(
+      JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, error: "snapshot-repair-unavailable" }),
     );
   }
 

@@ -259,11 +259,7 @@ describe("durable publication shared by admin and Monitoring", () => {
     await DB.prepare("UPDATE flows SET campaign_id='2' WHERE id=1").run();
     await drainCampaignFlowPublications(kv(), DB);
     expect(snapshot).toBeNull();
-    expect(put).toHaveBeenCalledWith(
-      "flows:2",
-      expect.stringContaining("https://committed.example/"),
-      expect.any(Object),
-    );
+    expect(put).toHaveBeenCalledWith("flows:2", expect.stringContaining("https://committed.example/"));
     await DB.prepare("DELETE FROM flows WHERE id=1").run();
     await drainCampaignFlowPublications(kv(), DB);
     expect(remove).toHaveBeenCalledWith("flows:2");

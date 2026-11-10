@@ -13,6 +13,26 @@ import {
 
 const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
 const DEFAULT_UNIQUE_KEY_TTL_MS = 30 * 60 * 1000; // 判重键默认有效期 30min（#135 可按 campaign.cookies_ttl 覆盖）
+const MAX_UNIQUE_KEY_TTL_MS = 31_536_000 * 1000;
+const SEEN_PREFIX = "seen:v2:";
+const SEEN_CLEANUP_META = "seen_cleanup:v2";
+const SEEN_CLEANUP_INTERVAL_MS = 60_000;
+const SEEN_CLEANUP_PREFIXES = [SEEN_PREFIX, "seen_ip_ua|", "seen_bind|"] as const;
+interface SeenRecord {
+  firstSeen: number;
+  expiresAt: number;
+}
+function validSeenRecord(value: unknown): value is SeenRecord {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Partial<SeenRecord>;
+  return (
+    typeof record.firstSeen === "number" &&
+    Number.isFinite(record.firstSeen) &&
+    typeof record.expiresAt === "number" &&
+    Number.isFinite(record.expiresAt) &&
+    record.expiresAt > record.firstSeen
+  );
+}
 const BINDING_PREFIX = "visitor_binding:v1:";
 const BINDING_META = "visitor_binding_meta:v1";
 const MAX_BINDINGS = 50_000;
@@ -136,8 +156,8 @@ interface ShardState {
 
 export class UniqueShard extends DurableObject {
   private state: ShardState;
-  // LRU（Map 自带插入序，超上限淘汰最旧）：key = `ip_ua|<ip>\0<ua>` 等
-  private lru: Map<string, number> = new Map();
+  // Only opaque keys live in memory or new durable records.
+  private lru: Map<string, SeenRecord> = new Map();
   // Same-key calls wait; unrelated visitor/bind keys run independently.
   private keyQueues: Map<string, Promise<void>> = new Map();
 
@@ -147,19 +167,19 @@ export class UniqueShard extends DurableObject {
     this.state = { campaignId: (ctx.id as unknown as { name?: string }).name || "" };
   }
 
-  private touch(key: string, now: number): void {
+  private touch(key: string, record: SeenRecord): void {
     this.lru.delete(key);
-    this.lru.set(key, now);
+    this.lru.set(key, record);
     if (this.lru.size > MAX_LRU) {
       const oldest = this.lru.keys().next().value;
       if (oldest !== undefined) this.lru.delete(oldest);
     }
   }
 
-  private lruHit(key: string, now: number, ttlMs: number = DEFAULT_UNIQUE_KEY_TTL_MS): boolean {
+  private lruHit(key: string, now: number): boolean {
     const stored = this.lru.get(key);
     if (stored === undefined) return false;
-    if (now - stored > ttlMs) {
+    if (now >= stored.expiresAt) {
       this.lru.delete(key);
       return false;
     }
@@ -168,6 +188,52 @@ export class UniqueShard extends DurableObject {
     this.lru.delete(key);
     this.lru.set(key, stored);
     return true;
+  }
+
+  private async seenKey(tuple: string[]): Promise<string> {
+    const data = new TextEncoder().encode(JSON.stringify([this.state.campaignId || this.ctx.id.toString(), ...tuple]));
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    return SEEN_PREFIX + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  private async scheduleSeenCleanup(): Promise<void> {
+    if ((await this.ctx.storage.getAlarm()) === null)
+      await this.ctx.storage.setAlarm(Date.now() + SEEN_CLEANUP_INTERVAL_MS);
+  }
+
+  /** Bounded pages only; unrelated visitor affinity records are never scanned or deleted. */
+  async alarm(): Promise<void> {
+    const hasRecords = await this.ctx.storage.transaction(async (txn) => {
+      const meta = (await txn.get<Record<string, string>>(SEEN_CLEANUP_META)) ?? {};
+      const next: Record<string, string> = {};
+      let remaining = false;
+      for (const prefix of SEEN_CLEANUP_PREFIXES) {
+        const cursor = typeof meta[prefix] === "string" && meta[prefix].startsWith(prefix) ? meta[prefix] : undefined;
+        const page = await txn.list<unknown>({ prefix, startAfter: cursor, limit: CLEANUP_BATCH });
+        for (const [key, value] of page) {
+          // Legacy records did not snapshot TTL; retain them for the maximum supported year.
+          const expiresAt =
+            prefix === SEEN_PREFIX
+              ? validSeenRecord(value)
+                ? value.expiresAt
+                : 0
+              : typeof value === "number" && Number.isFinite(value)
+                ? value + MAX_UNIQUE_KEY_TTL_MS
+                : 0;
+          if (expiresAt <= Date.now()) {
+            await txn.delete(key);
+            this.lru.delete(key);
+          } else remaining = true;
+        }
+        next[prefix] = page.size === CLEANUP_BATCH ? [...page.keys()][page.size - 1] : "";
+        // An exhausted cursor still needs a wrapping pass before stopping.
+        remaining ||= page.size === CLEANUP_BATCH || !!cursor;
+      }
+      if (remaining) await txn.put(SEEN_CLEANUP_META, next);
+      else await txn.delete(SEEN_CLEANUP_META);
+      return remaining;
+    });
+    if (hasRecords) await this.ctx.storage.setAlarm(Date.now() + SEEN_CLEANUP_INTERVAL_MS);
   }
 
   private async withKeyQueue<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -191,7 +257,7 @@ export class UniqueShard extends DurableObject {
    * Same-key calls share a queue so only one starts each unique window.
    * Legacy #135：opts.bindVisitors 只进判重键，不代表真实 Flow/Landing/Offer 绑定。
    * 真实 s 档 Flow 绑定由 selectVisitorFlow 独立处理；旧配置保持原判重口径：
-   *   "s"   = 仅 ip_ua（默认，键形态与旧版一致）；
+   *   "s"   = 仅 ip_ua（默认，判定维度与旧版一致）；
    *   "sl"  = ip_ua + landing（同访客在不同 landing 维度判新）；
    *   "slo" = ip_ua + landing + offer。
    * landingId/offerId 取签发时 payload 值（决策后不回填）。opts.ttlMs 覆盖键有效期
@@ -203,46 +269,46 @@ export class UniqueShard extends DurableObject {
     opts?: { ttlMs?: number; bindVisitors?: "s" | "sl" | "slo"; landingId?: string; offerId?: string },
   ): Promise<UniqueResult> {
     const bind = opts?.bindVisitors && opts.bindVisitors !== "s" ? opts.bindVisitors : undefined;
-    const ttlMs = opts?.ttlMs && opts.ttlMs > 0 ? opts.ttlMs : DEFAULT_UNIQUE_KEY_TTL_MS;
+    const ttlMs =
+      Number.isFinite(opts?.ttlMs) && opts!.ttlMs! > 0
+        ? Math.min(Math.max(1, Math.trunc(opts!.ttlMs!)), MAX_UNIQUE_KEY_TTL_MS)
+        : DEFAULT_UNIQUE_KEY_TTL_MS;
     const dim =
       bind === "slo"
         ? `${opts?.landingId ?? ""}\0${opts?.offerId ?? ""}`
         : bind === "sl"
           ? `${opts?.landingId ?? ""}`
           : "";
-    const key = bind ? `bind|${bind}\0${ip}\0${ua}\0${dim}` : `ip_ua|${ip}\0${ua}`;
-    const storageKey = bind ? `seen_bind|${bind}\0${ip}\0${ua}\0${dim}` : `seen_ip_ua|${ip}\0${ua}`;
+    const legacyKey = bind ? `seen_bind|${bind}\0${ip}\0${ua}\0${dim}` : `seen_ip_ua|${ip}\0${ua}`;
+    const tuple = bind
+      ? [bind, ip, ua, opts?.landingId ?? "", ...(bind === "slo" ? [opts?.offerId ?? ""] : [])]
+      : ["s", ip, ua];
+    const storageKey = await this.seenKey(tuple);
     return this.withKeyQueue(storageKey, async () => {
       const now = Date.now();
 
-      if (this.lruHit(key, now, ttlMs)) return { isUnique: false, dupe: bind ?? "ip_ua" };
-
-      // 辅助持久化（重启/冷启动兜底；写稀，低成本）
-      const seen = await this.ctx.storage.get<number>(storageKey);
-      if (seen !== undefined) {
-        // 旧持久化记录按旧 TTL 判过期；新 TTL 也从记录时间起算
-        if (now - seen > ttlMs) {
-          await this.ctx.storage.put(storageKey, now);
-          this.touch(key, now);
-          return { isUnique: true, dupe: bind ?? "ip_ua" };
-        }
-        this.touch(key, seen); // 固定窗口：LRU 时间对齐 storage 记录值（窗口起点），不用 now 续期
+      if (this.lruHit(storageKey, now)) return { isUnique: false, dupe: bind ?? "ip_ua" };
+      const seen = await this.ctx.storage.get<unknown>(storageKey);
+      if (validSeenRecord(seen) && seen.expiresAt > now) {
+        await this.scheduleSeenCleanup();
+        this.touch(storageKey, seen);
         return { isUnique: false, dupe: bind ?? "ip_ua" };
       }
-
-      await this.ctx.storage.put(storageKey, now);
-      this.touch(key, now);
-      return { isUnique: true, dupe: bind ?? "ip_ua" };
+      const legacy = seen === undefined ? await this.ctx.storage.get<unknown>(legacyKey) : undefined;
+      const reusable = typeof legacy === "number" && Number.isFinite(legacy) && legacy + ttlMs > now;
+      const firstSeen = reusable ? legacy : now;
+      const record = { firstSeen, expiresAt: firstSeen + ttlMs };
+      await this.scheduleSeenCleanup();
+      await this.ctx.storage.put(storageKey, record);
+      if (legacy !== undefined) await this.ctx.storage.delete(legacyKey);
+      this.touch(storageKey, record);
+      return { isUnique: !reusable, dupe: bind ?? "ip_ua" };
     });
   }
 
   /** 回传/清洗扩展点：显式把某个 ip_ua 标记为已见（预留给 M4 关联，本轮无调用方）。 */
   async markSeen(ip: string, ua: string): Promise<void> {
-    const now = Date.now();
-    const key = `ip_ua|${ip}\0${ua}`;
-    const storageKey = `seen_ip_ua|${ip}\0${ua}`;
-    await this.ctx.storage.put(storageKey, now);
-    this.touch(key, now);
+    await this.isUnique(ip, ua);
   }
 
   /** One RPC + one transaction: validate/reuse/select/renew, including bounded expiry cleanup. */

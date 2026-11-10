@@ -1,8 +1,11 @@
+import { reportCacheKey, stableJsonHash } from "../lib/report-cache-key";
+import { loadRuntimeSettings } from "../lib/runtime-settings";
 // routes/report.ts —— 管理员 AE 报表读引擎 HTTP 路由（只读）。
 // GET /api/report?campaign=<campaignId>   → 单 campaign 按 offer 聚合
 // GET /api/report/over      ?dim=campaignId|offerId|... → 全局某维度聚合
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
+import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
 import { CACHE_TTL } from "../lib/cache";
 import { requireAdmin } from "../lib/auth";
@@ -45,10 +48,6 @@ const MAX_CAMPAIGN_ID = 128;
 // M3.5：把一次聚合结果缓存进 ae-stats-cache。键含 dim+bucket+since（不同时间窗/桶各自缓存）。
 // F4：metrics=1 的富化结果单独缓存，避免与旧的精简 rows 互撞。
 // 读密集、容忍陈旧款（90-PLAN §4.1 红线：不缓存点击 302/postback/鉴权——聚合缓存不在其列）。
-function statsCacheKey(dim: string, since: string, bucket?: string, metrics = false): string {
-  return `stats:v3:dim:${dim}:${bucket ?? "raw"}:${since}${metrics ? ":m1" : ""}`;
-}
-
 // 分层缓存 L3：KV 命中直接回（容忍陈旧 ≤ttl），miss 回源后回填；KV 故障不阻报表。
 // #36：泛型放宽为 T（group 端点缓存 { page, hasMore } 对象，其余调用方仍是行数组）。
 async function cachedRows<T>(
@@ -83,8 +82,14 @@ async function cachedDimension(
   compute: () => Promise<ReportRow[]>,
   bucket?: string,
   metrics = false,
+  environment?: string,
 ): Promise<ReportRow[]> {
-  return cachedRows(kv, statsCacheKey(dim, since, bucket, metrics), CACHE_TTL.reportKv, compute);
+  return cachedRows(
+    kv,
+    await reportCacheKey("dimension", environment, [dim, since, bucket, metrics]),
+    CACHE_TTL.reportKv,
+    compute,
+  );
 }
 
 report.get("/", async (c) => {
@@ -98,8 +103,11 @@ report.get("/", async (c) => {
   const since = sinceFromQuery(rawSince);
   try {
     // campaign 报表也走 KV：键独立命名空间，避免与 /over 维度缓存互撞。
-    const rows = await cachedRows(c.env.AE_STATS_CACHE, `stats:campaign:${campaign}:${since}`, CACHE_TTL.reportKv, () =>
-      queryReport<ReportRow>(c.env.ANALYTICS_SQL, campaignReportQuery(campaign, since, dataset)),
+    const rows = await cachedRows(
+      c.env.AE_STATS_CACHE,
+      await reportCacheKey("campaign", c.env.ENVIRONMENT, [campaign, since]),
+      CACHE_TTL.reportKv,
+      () => queryReport<ReportRow>(c.env.ANALYTICS_SQL, campaignReportQuery(campaign, since, dataset)),
     );
     return c.json({ ok: true, campaign, since, rows: mapRows(rows) });
   } catch (e: any) {
@@ -129,22 +137,53 @@ report.get("/over", async (c) => {
   // G7b 时间序列模式：?bucket=hour|day|month|weekday，返回全局时间桶序列（dim 不参与分组，可省略）。
   // F4：metrics=1 时并行读 D1 conversions（approved），按桶合并 revenue/conversions。
   if (bucket) {
+    const filters = parseFilters(c);
+    if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
+    const campaignId = c.req.query("campaign_id");
+    if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
+      return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);
+    }
+    if (campaignId && filters.campaignId && campaignId !== filters.campaignId) {
+      return c.json({ ok: false, error: "conflicting campaign filters" }, 400);
+    }
+    const selectedFilters = campaignId ? { ...filters, campaignId } : filters;
     try {
       const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        `stats:v3:dim:__timeseries__:${bucket}:${since}:${until ?? ""}${metrics ? ":m1" : ""}`,
+        await reportCacheKey("timeseries", c.env.ENVIRONMENT, [
+          bucket,
+          since,
+          until,
+          metrics,
+          await filterCacheKey(selectedFilters),
+        ]),
         CACHE_TTL.reportKv,
         async () => {
           const ae = await queryReport<ReportRow>(
             c.env.ANALYTICS_SQL,
-            timeSeriesReportQuery(since, bucket, until, dataset),
+            timeSeriesReportQuery(since, bucket, until, selectedFilters, dataset),
           );
           if (!metrics || !c.env.DB) return ae;
-          const conv = await queryConversionBuckets(c.env.DB, bucket, since, until);
+          const conv = await queryConversionBuckets(
+            c.env.DB,
+            bucket,
+            since,
+            until,
+            selectedFilters,
+            c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
+          );
           return mergeBucketMetrics(ae, conv);
         },
       );
-      return c.json({ ok: true, bucket, since, until: until ?? null, metrics, rows: mapRows(rows) });
+      return c.json({
+        ok: true,
+        bucket,
+        since,
+        until: until ?? null,
+        metrics,
+        conversion_metrics_available: metrics && Boolean(c.env.DB) && hasConversionMetrics([], selectedFilters),
+        rows: mapRows(rows),
+      });
     } catch (e: any) {
       return c.json({ ok: false, error: e?.message || "query failed" }, 502);
     }
@@ -161,7 +200,7 @@ report.get("/over", async (c) => {
     try {
       const rows = await cachedRows(
         c.env.AE_STATS_CACHE,
-        `stats:v3:dim:${dim}:range:${since}:${until}:${campaignId ?? ""}:${metrics ? "m1" : ""}`,
+        await reportCacheKey("dimension-range", c.env.ENVIRONMENT, [dim, since, until, campaignId, metrics]),
         CACHE_TTL.reportKv,
         async () => {
           const ae = metrics
@@ -174,7 +213,14 @@ report.get("/over", async (c) => {
                 dim,
               );
           if (!metrics || !c.env.DB) return ae;
-          const conv = await queryConversionDimension(c.env.DB, dim, since, until, campaignId);
+          const conv = await queryConversionDimension(
+            c.env.DB,
+            dim,
+            since,
+            until,
+            campaignId,
+            c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
+          );
           return mergeDimensionMetrics(ae, conv, dim);
         },
       );
@@ -200,11 +246,19 @@ report.get("/over", async (c) => {
               dim,
             );
         if (!metrics || !c.env.DB) return ae;
-        const conv = await queryConversionDimension(c.env.DB, dim as Dim, since, undefined, campaignId);
+        const conv = await queryConversionDimension(
+          c.env.DB,
+          dim as Dim,
+          since,
+          undefined,
+          campaignId,
+          c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
+        );
         return mergeDimensionMetrics(ae, conv, dim as Dim);
       },
       undefined,
       metrics,
+      c.env.ENVIRONMENT,
     );
     return c.json({ ok: true, dim, since, metrics, rows: mapRows(rows) });
   } catch (e: any) {
@@ -222,6 +276,10 @@ function parseFilters(c: { req: { query: (k: string) => string | undefined } }):
     out[dim] = v;
   }
   return out;
+}
+
+async function filterCacheKey(filters: ReportFilters): Promise<string> {
+  return stableJsonHash(Object.entries(filters).sort(([a], [b]) => a.localeCompare(b)));
 }
 
 // Create report：多维度分组 + 可选过滤 + F4 指标。
@@ -269,11 +327,16 @@ report.get("/group", async (c) => {
     return c.json({ ok: false, error: "bad ?offset=, 0..100000" }, 400);
   }
 
-  const sortedFilters = Object.entries(filters)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}=${v}`)
-    .join("&");
-  const key = `stats:v3:group:${dims.join(",")}:${since}:${until ?? ""}:${metrics ? "m1" : "raw"}:${sortedFilters}:${limit}:${offset}`;
+  const sortedFilters = await filterCacheKey(filters);
+  const key = await reportCacheKey("group", c.env.ENVIRONMENT, [
+    dims,
+    since,
+    until,
+    metrics,
+    sortedFilters,
+    limit,
+    offset,
+  ]);
 
   try {
     // 缓存整页 + has_more 探测位；分组数 ≤ limit 时 hasMore=false（真实末页）。
@@ -283,7 +346,16 @@ report.get("/group", async (c) => {
       CACHE_TTL.reportKv,
       async () => {
         const conv =
-          metrics && c.env.DB ? await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters, until) : null;
+          metrics && c.env.DB
+            ? await queryGroupedConversions(
+                c.env.DB,
+                dims as Dim[],
+                since,
+                filters,
+                until,
+                c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
+              )
+            : null;
         if (conv) {
           const clicks = await queryAllClickGroups(c.env.ANALYTICS_SQL, dims as Dim[], since, filters, until, dataset);
           const merged = mergeGroupedMetrics(clicks, conv).sort(
@@ -308,6 +380,7 @@ report.get("/group", async (c) => {
       until: until ?? null,
       metrics,
       filters,
+      conversion_metrics_available: metrics && Boolean(c.env.DB) && hasConversionMetrics(dims, filters),
       limit,
       offset,
       has_more: hasMore,
@@ -332,9 +405,17 @@ report.get("/networks", async (c) => {
   try {
     const rows = await cachedRows(
       c.env.AE_STATS_CACHE,
-      "stats:v3:networks:" + since + ":" + (rawUntil ?? ""),
+      await reportCacheKey("networks", c.env.ENVIRONMENT, [since, rawUntil]),
       CACHE_TTL.reportKv,
-      () => networkReport(c.env.DB, c.env.ANALYTICS_SQL, since, rawUntil || undefined, dataset),
+      async () =>
+        networkReport(
+          c.env.DB,
+          c.env.ANALYTICS_SQL,
+          since,
+          rawUntil || undefined,
+          dataset,
+          c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
+        ),
     );
     return c.json({ ok: true, since, until: rawUntil ?? null, attribution: "current-offer-membership", rows });
   } catch (e: any) {
@@ -369,7 +450,7 @@ report.get("/range", async (c) => {
 
   const historical = Date.parse(until) <= Date.parse(startOfReportDay(now));
   const ttl = historical ? CACHE_TTL.rangeHistoricalKv : CACHE_TTL.rangeKv;
-  const cacheKey = `stats:range:${dim}:${since}:${until}`;
+  const cacheKey = await reportCacheKey("historical-range", c.env.ENVIRONMENT, [dim, since, until]);
   const kv = c.env.AE_STATS_CACHE;
 
   if (kv) {

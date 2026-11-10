@@ -78,7 +78,7 @@ async function purgeExpiredAll(env: Env, days: number): Promise<number> {
   return purged;
 }
 
-/** 归档行恢复后重建点击/配置缓存（失败只影响缓存新鲜度）。 */
+/** Restore publication failures are recovered by bounded D1/KV reconciliation. */
 async function resync(env: Env, name: EntityName, row: Record<string, unknown>): Promise<void> {
   try {
     if (name === "offers") await syncOfferConfig(env.DOMAIN_CONFIG_CACHE, row);
@@ -91,11 +91,11 @@ async function resync(env: Env, name: EntityName, row: Record<string, unknown>):
     else if (name === "landings") await syncLandingConfig(env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "sources") await syncSourceConfig(env.DOMAIN_CONFIG_CACHE, row);
   } catch {
-    /* KV 故障：TTL 或下次保存重试 */
+    console.warn("[runtime] restore publication deferred", { entity: name, id: String(row.id) });
   }
 }
 
-/** 永久删除前确保缓存不再引用该对象（归档时已处理过，这里幂等兜底）。 */
+/** Remove runtime references after deletion; the published-key sweep also reconciles orphaned snapshots. */
 async function dropCache(env: Env, name: EntityName, row: Record<string, unknown>): Promise<void> {
   try {
     if (name === "offers") await removeOfferConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
@@ -109,7 +109,7 @@ async function dropCache(env: Env, name: EntityName, row: Record<string, unknown
     else if (name === "sources")
       await syncSourceConfig(env.DOMAIN_CONFIG_CACHE, { id: String(row.id), archived_at: "archived" });
   } catch {
-    /* KV 故障：TTL 到期后自然失效 */
+    console.warn("[runtime] deletion publication deferred", { entity: name, id: String(row.id) });
   }
 }
 

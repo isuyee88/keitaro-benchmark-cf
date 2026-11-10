@@ -1,8 +1,8 @@
 // rollup.ts —— AE 点击 → D1 多维小时汇总（M5）。
 // 设计要点（见 docs/m5-rollup-plan.md）：
 //   - 计算发生在 Worker（同时持有 ANALYTICS_SQL 与 DB binding），不存「D 侧单独算」的可能；
-//   - 每次只汇总**完整小时**，按 10 维 GROUP BY，UPSERT 到 click_stats_hourly（键=小时+全维度，幂等）；
-//   - 重跑同一小时只覆盖计数，因此可以每小时重算最近 N 小时以吸收 AE 迟到数据；
+//   - 每次只汇总**完整小时**，按 10 维 GROUP BY，原子替换该小时的全部维度及成功标记；
+//   - 重跑同一小时替换完整快照，因此可以每小时重算最近 N 小时以吸收 AE 迟到数据；
 //   - AE 读取尽量避免：仅汇总任务 + 今天的实时查询走 AE，历史读取全部走 D1。
 import type { Env } from "../types";
 import { CLICK_AE_DATASETS, clickAeDataset, clickAeTable, type ClickAeDataset } from "./ae-dataset";
@@ -106,8 +106,6 @@ const RUN_SQL = `
 INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at) VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(hour_utc) DO UPDATE SET rows = excluded.rows, ok = excluded.ok, error = excluded.error, updated_at = excluded.updated_at`;
 
-const BATCH_SIZE = 50;
-
 /** 整点 ISO 校验：只接受 `...:00:00.000Z`，避免汇总半个小时的窗口。 */
 export function isHourISO(v: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/.test(v) && !Number.isNaN(Date.parse(v));
@@ -128,7 +126,42 @@ async function writeRun(db: D1Database, result: RollupResult): Promise<void> {
   }
 }
 
-/** 汇总一个完整小时：查 AE → 批量 UPSERT D1 → 记录运行结果。失败时记录 ok=0 后继续抛给调用方。 */
+const MAX_ROLLUP_QUERIES = 31;
+const MIN_ROLLUP_WINDOW_MS = 1000;
+/** Split overflowing windows, then merge complete tuples before publishing any hour rows. */
+async function completeHourRows(
+  env: Pick<Env, "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
+  from: string,
+  to: string,
+): Promise<RollupRow[]> {
+  let queries = 0;
+  const merged = new Map<string, RollupRow>();
+  const visit = async (start: number, end: number): Promise<void> => {
+    if (++queries > MAX_ROLLUP_QUERIES) throw new Error("rollup incomplete: query budget exhausted");
+    const q = rollupQuery(new Date(start).toISOString(), new Date(end).toISOString(), clickAeDataset(env.ENVIRONMENT));
+    const res = await env.ANALYTICS_SQL.query<Record<string, unknown>>({ query: q.sql, params: q.params });
+    if (!Array.isArray(res?.data)) throw new Error("rollup incomplete: missing Analytics SQL data");
+    if (res.data.length >= 10000) {
+      if (end - start <= MIN_ROLLUP_WINDOW_MS) throw new Error("rollup incomplete: saturated minimum time window");
+      const middle = start + Math.floor((end - start) / 2);
+      await visit(start, middle);
+      await visit(middle, end);
+      return;
+    }
+    for (const row of mapRollupRows(res.data)) {
+      const key = JSON.stringify(ROLLUP_DIMS.map((dim) => row[dim]));
+      const previous = merged.get(key);
+      merged.set(
+        key,
+        previous ? { ...row, clicks: previous.clicks + row.clicks, uniques: previous.uniques + row.uniques } : row,
+      );
+    }
+  };
+  await visit(Date.parse(from), Date.parse(to));
+  return [...merged.values()];
+}
+
+/** 查完 AE 后在一个 D1 事务发布整小时。失败保留旧快照并记录 ok=0，交由调用方重试。 */
 export async function rollupHour(
   env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
   hourISO: string,
@@ -137,17 +170,18 @@ export async function rollupHour(
   const { from, to } = hourRange(hourISO);
   const now = new Date().toISOString();
   try {
-    const q = rollupQuery(from, to, clickAeDataset(env.ENVIRONMENT));
-    const res = await env.ANALYTICS_SQL.query<Record<string, unknown>>({ query: q.sql, params: q.params });
-    const rows = mapRollupRows(res?.data ?? []);
-    const stmts = rows.map((r) =>
-      env.DB.prepare(INSERT_SQL).bind(hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now),
-    );
-    for (let i = 0; i < stmts.length; i += BATCH_SIZE) {
-      await env.DB.batch(stmts.slice(i, i + BATCH_SIZE));
-    }
+    const rows = await completeHourRows(env, from, to);
+    // D1 batch is one transaction: a later insert or the success marker failing
+    // rolls back the deletion and every replacement row. Never split this commit.
+    // Each row statement has 14 bindings (< D1's 100); the entire batch is subject
+    // to D1's 30-second timeout, which must fail the whole hour rather than publish part.
+    const insert = env.DB.prepare(INSERT_SQL);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM click_stats_hourly WHERE hour_utc = ?").bind(hourISO),
+      ...rows.map((r) => insert.bind(hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now)),
+      env.DB.prepare(RUN_SQL).bind(hourISO, rows.length, 1, null, now),
+    ]);
     const result: RollupResult = { hour: hourISO, rows: rows.length, ok: true };
-    await writeRun(env.DB, result);
     return result;
   } catch (e: any) {
     const result: RollupResult = { hour: hourISO, rows: 0, ok: false, error: String(e?.message || e).slice(0, 500) };
