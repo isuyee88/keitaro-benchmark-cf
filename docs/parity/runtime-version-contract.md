@@ -1,10 +1,10 @@
 # Immutable Landing/Flow runtime versions and CTA capabilities
 
-These modules implement configuration history, signed CTA references and
-independent Landing/Offer runtime helpers for the Campaign/Flow batch. Publishing
-the current Flow version, mounting the CTA route, visitor Durable Object wiring
-and enabling trusted capture authority are integration responsibilities. Local,
-Preview and production acceptance remain separate evidence.
+The Campaign/Flow integration publishes immutable configuration history, mounts
+the signed CTA route, connects visitor Durable Objects and checks current primary
+D1 capture authority at both entry and CTA. Deployment admission and explicit
+scope enablement are separate steps. Local, Preview and production acceptance
+remain separate evidence.
 
 ## Configuration history
 
@@ -138,8 +138,18 @@ Progression observes only prepared Landing views and Offer visits. It requires
 privacy and collection permission plus a supplied valid business generation;
 missing authority, `probe:` generations and unavailable capture bindings skip
 the producer. Observation failures do not retry or change navigation. The
-router's default authority is `null`; a mounted route alone does not claim
-business capture availability.
+router's default authority is `null`. The application supplies `readTrustedCapture`
+with the actual immutable schema revision. A current admitted Worker version,
+active scope epoch, privacy and collection permission are all required; an old
+KV snapshot or CTA cannot enter a new schema's capture epoch. Missing authority
+or a primary read deadline skips observations while navigation continues.
+
+The application also supplies `ctaVisitorBinding`, which revalidates the existing
+signed visitor cookie and primary Campaign policy/epoch/TTL. Independent `sl`
+binds the Landing; `slo` also binds the original pool Offer, at entry for Before
+and at CTA for After. Capacity fallback remains an actual outbound decision and
+does not replace the stored original pool choice. CTA does not create a visitor
+identity, issue a cookie or rerun uniqueness.
 
 ## Local verification
 
@@ -158,6 +168,7 @@ deployment acceptance. No remote writes, migrations or cleanup were performed.
 src/lib/landing-cta.test.ts --silent --maxWorkers=2` passed 56 tests locally on
 2026-11-10. Coverage includes real SQLite and actual workerd HTMLRewriter through
 the installed Miniflare runtime. Focused V8 coverage for the runtime and route
-was 98.06% lines, 96.15% branches and 100% functions. Application mounting, real
-visitor binding, capture control, Preview E2E and live deployment acceptance
-must be verified independently.
+was 98.06% lines, 96.15% branches and 100% functions. Application route integration
+additionally has real SQLite entry/CTA tests for affinity, explicit capture
+enablement, current privacy, exact serving version and stale revisions. Preview
+E2E and live deployment acceptance must be verified independently.

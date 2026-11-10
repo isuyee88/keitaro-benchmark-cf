@@ -34,11 +34,12 @@ An active Flow with its own Offer or positive-weight Offer row can issue a link
 without a Campaign default. Signing does not choose a Flow/row or consume a
 rotation decision. An explicitly supplied missing Offer still returns 404.
 
-## Independent pool drafts
+## Independent pools and activation
 
-Independent pools are configuration drafts. They must remain `inactive`; both
-the API and editor reject activation. They do not yet distribute traffic or
-create a Landing CTA. Existing paired rows are retained as pairs: L1/O1 and
+Independent pools can be activated when their Campaign exists, at least one
+positive-weight active Offer is eligible, and selected Landings have controlled
+local HTML with an explicit supported CTA. Inactive drafts may retain paused
+targets. Existing paired rows are retained as pairs: L1/O1 and
 L2/O2 must never be silently expanded to include L1/O2 and L2/O1.
 
 The Flow detail response includes `schema_rows`, `landing_pool`, `offer_pool`,
@@ -74,12 +75,12 @@ batch, then publishes a complete Campaign snapshot. A read failure preserves
 the prior complete value. This prevents mixed revisions within a snapshot; it
 does not guarantee immediate KV visibility or ordering of concurrent publishers.
 Snapshots with no mode retain paired behavior; unknown modes fail closed.
-Explicit independent Flow links are refused even when an explicit or Campaign
-default Offer could otherwise bypass Flow discovery. Selected independent
-Flows also fail closed at runtime. Weighted visitor binding refuses an
-unavailable new candidate before persisting a binding. Existing bindings to
-unavailable modes expire through the normal eligibility check and can select
-an eligible paired Flow. Ordinary Campaign selection may perform uniqueness
+Independent snapshots carry an immutable content-hash runtime pointer; publication
+persists all referenced Landing/Flow versions before changing the KV snapshot.
+Signing accepts runnable independent Flows without a Campaign default Offer.
+Missing or corrupt pointers fail closed, without using the token Offer as a
+fallback. Visitor binding checks current eligibility before persisting a new
+choice; stale bindings can select another eligible Flow. Campaign selection may perform uniqueness
 checking before refusing a selected unavailable Flow; this is not a zero-write
 guarantee for rejected traffic.
 
@@ -95,7 +96,7 @@ keeps that destination object's revision for CAS. Clones start inactive and
 Regular. A 409 leaves the editor draft available for review before reloading.
 
 Once an independent draft is first persisted, rollback must retain code that
-understands the mode and refuses activation/execution. Inactive state alone
+understands the mode and fails closed if it cannot execute it. Inactive state alone
 does not make a pre-0033 application safe: an older editor can default it to
 active while ignoring the new mode. Keep the expanded schema; see the deployment
 runbook's rollback boundary.
@@ -111,7 +112,9 @@ HTML attributes and JavaScript strings use separate escaping, and invalid or
 non-HTTP(S) legacy KV destinations are rejected.
 
 Old snapshots without a recognized redirect type retain 302 behavior. The click
-path reads KV without a D1 fallback: expiry alone does not populate new fields.
+path uses primary D1 capacity/eligibility resolution for the final Offer; an
+alternative Offer supplies its own response type and destination. KV expiry
+alone does not republish changed configuration fields.
 Historic non-302 Offers need a normal save or a separately controlled snapshot
 rebuild before their new response behavior can be accepted.
 
@@ -124,11 +127,18 @@ also distinguishes split targets, Direct Redirect and Action. The separate
 [redirect documentation](https://docs.keitaro.io/en/campaigns-and-streams/redirects.html)
 is the reference for response types.
 
-Independent pools can be saved as inactive drafts. Their execution, After Click
-selection, Send to Campaign, and Offer/Landing type-specific preload/action
-engines remain incomplete. Existing `after_click` values are preserved and
-honestly labelled; new selection is disabled until the engine supports that
-behavior. Issues #104 and #108 therefore remain open with the residual scope.
+Independent execution, Before/After Click and bounded Send to Campaign are
+implemented in this integration branch. Before retains its original pool Offer
+choice in a signed CTA; After chooses at CTA time. Both resolve current capacity
+and attribute the actual final Offer. CTA preserves the entry root and adds no
+entry clicks, cost or uniqueness checks. Send follows at most eight internal
+transfers, checks current target eligibility, rejects cycles and shares the root.
+Its accounting contract is in [campaign-transfer-contract.md](campaign-transfer-contract.md).
+
+Paired After Click, Offer/Landing type-specific preload/action engines and
+permanent business progression rollups remain incomplete. Issues #104 and #108
+retain those residual scopes. Implementation tests do not complete cloud or
+production acceptance; issue closure requires the corresponding live evidence.
 
 Verification includes real SQLite transaction/failure tests, signed link-to-click
 tests, browser form payload/save/reopen/import tests, and real local Chromium

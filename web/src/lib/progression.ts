@@ -200,7 +200,7 @@ function summary(value: unknown): value is ProgressionSummary {
   if (value.capture.state === "pending")
     return (
       value.coverage.complete &&
-      value.queryState === "not_queried" &&
+      (value.queryState === "not_queried" || value.queryState === "ready") &&
       metrics.every((item) => item.reason === "awaiting_data")
     );
   return (
