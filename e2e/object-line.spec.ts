@@ -773,7 +773,9 @@ test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async
   });
   await page.goto("/offers");
 
-  await expect(page.getByTestId("entity-table").locator("thead th")).toHaveCount(12); // 复选框 + 10 列 + 行操作
+  const table = page.getByTestId("entity-table");
+  await expect(table.locator("thead th")).toHaveCount(13); // 复选框 + 11 列（含 Capacity）+ 行操作
+  await expect(table.locator("thead th[data-col-key='capacity']").getByText("Capacity", { exact: true })).toBeVisible();
   await page.getByLabel("All states").selectOption("paused");
   await expect(page.getByTestId("entity-table").locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
   await expect(page.getByTestId("entity-table")).toContainText("Offer B");
