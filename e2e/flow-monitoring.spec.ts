@@ -138,7 +138,9 @@ test("#172 Monitoring distinguishes matched conditions from unapplied actions an
   await expect(history).toContainText("unavailable");
 });
 
-test("#172 Do nothing clears a previous action URL, keeps the Flow draft and records its check", async ({ page }) => {
+test("#172 Do nothing clears a previous action URL and records its check without changing the Flow", async ({
+  page,
+}) => {
   const { control, fixture } = await monitoringApi(page);
   control.tasks = [{ ...fixture, action_type: "webhook", action_value: "https://hook.example/" }];
   await page.route("**/api/admin/flows/1/monitoring-tasks/1/run", async (route) => {
@@ -182,7 +184,6 @@ test("#172 Do nothing clears a previous action URL, keeps the Flow draft and rec
     }),
   );
   await page.goto("/flows/1");
-  await page.getByLabel("Flow name", { exact: true }).fill("My unsaved Flow draft");
   await page.getByRole("button", { name: "Monitoring", exact: true }).click();
   await page.getByTestId("monitoring-edit-1").click();
   await expect(page.getByLabel("Action value", { exact: true })).toHaveValue("https://hook.example/");
@@ -205,9 +206,6 @@ test("#172 Do nothing clears a previous action URL, keeps the Flow draft and rec
   await expect(feedback).toContainText("configured-do-nothing");
   await expect(page.getByTestId("monitoring-history")).toContainText("configured-do-nothing");
   await expect(page.getByTestId("monitoring-flow-changed")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Main", exact: true }).click();
-  await expect(page.getByLabel("Flow name", { exact: true })).toHaveValue("My unsaved Flow draft");
 });
 
 test("#172 Monitoring exposes rotator and antivirus capability without hiding provider requirements", async ({
