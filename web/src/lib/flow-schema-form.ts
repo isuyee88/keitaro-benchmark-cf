@@ -1,5 +1,7 @@
 import {
   FLOW_ACTION_TYPES,
+  campaignTransferTargetError,
+  campaignTransferTargetId,
   inspectFlowSchema,
   validFlowDirectUrl,
   type FlowSchemaMode,
@@ -35,12 +37,21 @@ export function flowSchemaFormError(
     return "Enter a valid HTTPS Direct URL on another host, without credentials.";
   if (mode === "action" && !FLOW_ACTION_TYPES.some((type) => type === form.action_type))
     return "Choose an Action before saving.";
+  if (mode === "action" && form.action_type === "send_to_campaign") {
+    const error = campaignTransferTargetError(form.action_payload, String(form.campaign_id ?? ""));
+    if (error) return error;
+  }
   if (mode === "landings" && form.landing_offer_mode === "independent") {
-    if (form.state !== "inactive") return "Independent pools are draft only. Set Status to inactive before saving.";
-    if (form.offer_selection === "after_click" && !pools?.allowLegacyAfter)
-      return "After Click is not available for new independent drafts.";
     if (!pools) return "Complete Landing and Offer pools are required. Reload the Flow.";
-    return flowPoolError(pools.landingPool, "Landing") || flowPoolError(pools.offerPool, "Offer");
+    const error = flowPoolError(pools.landingPool, "Landing") || flowPoolError(pools.offerPool, "Offer");
+    if (error) return error;
+    if (form.state === "active") {
+      if (!pools.offerPool.some((row) => row.weight > 0))
+        return "Active independent Flows require a positive-weight Offer.";
+      if (pools.landingPool.length && !pools.landingPool.some((row) => row.weight > 0))
+        return "Use a positive-weight Landing or leave the Landing pool empty.";
+    }
+    return "";
   }
   return "";
 }
@@ -61,9 +72,11 @@ export function flowSchemaPayload(
     direct_url: mode === "direct" ? String(form.direct_url).trim() : null,
     action_type: action ? String(form.action_type) : null,
     action_payload:
-      action && ["show_text", "show_html"].includes(String(form.action_type))
-        ? String(form.action_payload ?? "")
-        : null,
+      action && form.action_type === "send_to_campaign"
+        ? campaignTransferTargetId(form.action_payload)
+        : action && ["show_text", "show_html"].includes(String(form.action_type))
+          ? String(form.action_payload ?? "")
+          : null,
     offer_id: landings ? form.offer_id || null : null,
     landing_id: landings ? form.landing_id || null : null,
     offer_selection: form.offer_selection === "after_click" ? "after_click" : "before_click",
@@ -72,5 +85,6 @@ export function flowSchemaPayload(
     landing_pool: independent ? flowPoolPayload(pools!.landingPool, "landing_id") : [],
     offer_pool: independent ? flowPoolPayload(pools!.offerPool, "offer_id") : [],
     ...(pools?.revision ? { schema_revision: pools.revision } : {}),
+    ...(pools?.runtimeRevision ? { runtime_revision: pools.runtimeRevision } : {}),
   };
 }

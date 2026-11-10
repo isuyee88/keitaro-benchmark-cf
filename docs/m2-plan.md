@@ -1,7 +1,7 @@
 # M2 里程碑实施方案 —— 点击热路径 + 去重 + 回传
 
 - 关联：`docs/90-PLAN.md` M2 → §4.3 AE 列合约、§5 ct3、T02/T03/T04 验收；`docs/m1-plan.md` M1 冻结的 token 字段名 / KV binding 名 / AE 槽位预分配。
-- 范围：**全部本地可验证**。`--local` 为主，不 `wrangler deploy`，生产资源创建/部署统一延后到 M4。
+- 范围：**自动化验收以本地可重复验证为主**。`--local` 仍是 M2 历史验收路径；人工联调可通过 `npm run dev:remote` 访问已授权的模拟生产 D1/AE 数据，不要求切换 Preview。部署与生产资源变更仍按发布门禁执行。
 - 验收挂钩：T02 点击 TTFB < 300ms（硬门槛）、T03 去重 1 真 1 假、T04 回传幂等（第 2 次 `meta.changes = 0`）。
 - 状态：**待 review-gate 评审**（未 APPROVED 前不进入执行）。
 
@@ -182,13 +182,13 @@ AE `writeDataPoint` 单次 ≤20 blobs / ≤20 doubles / 1 index（≤96B），�
 
 ## 8. 范围红线（违反即停）
 
-1. **不 `wrangler deploy`、不建生产资源**（DO/KV/AE dataset/secret/domain 全延后 M4）。所有验证 `--local`。hook 硬拦 deploy 属预期。
+1. **M2 历史验收不 `wrangler deploy`、不建生产资源**（DO/KV/AE dataset/secret/domain 全延后 M4），自动化验证使用 `--local`。人工 remote-binding 联调可读写现有模拟生产数据；删除、purge、清理等不可逆操作仍需单独批准。
 2. **不改 `@generated`**（`worker-configuration.d.ts`、`wrangler types` 产物）——手写类型只在 `src/types.ts`。
 3. **不手造密钥/真实 secret 入库**：`.dev.vars` 走 gitignore；真实生产密钥由 `wrangler secret put`（M4）。
 4. **开放重定向约束**：token 只携 offerId 引用、**绝不带目标 URL**；目标 URL 只从 offers 表 alias→URL 映射出。
 5. **AE 槽位 append-only**：已占槽位不动；M3 仍在预留区加，不改本轮 d1–d4 / b1–b12 语义。
 6. **最小变更**：只加 M2 所需文件与绑定；不重构 M1 已冻结的 `src/app.ts` / `src/types.ts` 存量字段；不引入新依赖。
-7. **D1 写/rm / `git push` 需上级确认**——M2 不新增 conversions 表（回传幂等这里只做到「插入去重语义预留」，真实 `conversions` 表在 M4 建表脚本落地），回传端点本轮只做校验 + `meta.changes` 语义验证。
+7. **M2 不新增 conversions 表**（回传幂等这里只做到「插入去重语义预留」，真实 `conversions` 表在 M4 建表脚本落地），回传端点本轮只做校验 + `meta.changes` 语义验证；remote-binding 联调的普通测试写入已获授权，删除/清理仍需单独批准。
 
 ---
 

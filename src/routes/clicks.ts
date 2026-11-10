@@ -9,6 +9,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { CLICK_SORT_COLUMNS, clickDetailQuery, mapClickRows, type ClickSortKey } from "../lib/clicks";
 import { queryReport } from "../lib/report";
+import { clickAeDataset } from "../lib/ae-dataset";
 
 export const clicks = new Hono<{ Bindings: Env }>();
 
@@ -68,6 +69,7 @@ clicks.get("/", async (c) => {
     const rows = await queryReport<Record<string, unknown>>(
       c.env.ANALYTICS_SQL,
       clickDetailQuery({
+        dataset: clickAeDataset(c.env.ENVIRONMENT),
         sinceISO: since,
         // sort 模式走 OFFSET 分页，before 游标只对固定 ts 排序有效，忽略之。
         beforeISO: sortActive ? undefined : before,

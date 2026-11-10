@@ -10,6 +10,8 @@ export interface Ct3TokenPayload {
   variant: string;
   sourceId?: string; // 签发时绑定的流量源（可选）；点击时查询参数优先，见 click.ts
   issuedAt: string; // ISO8601
+  /** Runtime-issued tokens keep actual destination attribution immutable at postback. */
+  attributionLocked?: boolean;
 }
 
 // Env 冻结：M1 骨架期先预留 KV binding 名（本地 mock 空实现即可）。
@@ -36,6 +38,7 @@ export interface Env {
   ADMIN_JWT_SECRET: string;
   // 普通 vars + secrets（.dev.vars 本地 / wrangler secret M4 生产）
   ENVIRONMENT: string;
+  TRACKER_ORIGIN?: string;
   CLICK_TOKEN_SECRET: string;
   CLICK_TOKEN_SECRET_PREVIOUS: string;
   POSTBACK_KEY: string;

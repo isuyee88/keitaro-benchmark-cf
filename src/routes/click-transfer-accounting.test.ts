@@ -1,0 +1,156 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { app } from "../app";
+import { createCt3 } from "../lib/ct3";
+import { syncCampaignConfig } from "../lib/campaign-config";
+import { syncCampaignFlows } from "../lib/flow-config";
+import { defaultRuntimeSettings, runtimeSettingsKey } from "../lib/runtime-settings";
+import { independentFixture, runtimeOrigin, runtimeSecret } from "../lib/testing/independent-runtime-fixture";
+
+describe("Campaign transfer observations and single-entry cost", () => {
+  let fixture: Awaited<ReturnType<typeof independentFixture>>;
+  let values: Map<string, string>;
+  const unique = vi.fn();
+  const idFromName = vi.fn((name: string) => name);
+  const getShard = vi.fn(() => ({ isUnique: unique }));
+  const ct3 = createCt3();
+  const parameters = JSON.stringify([
+    { name: "cost", value: "{cost}" },
+    { name: "source", value: "{source}" },
+    { name: "keyword", value: "{keyword}" },
+    { name: "sub_id_1", value: "{sub_id_1}" },
+  ]);
+
+  beforeEach(async () => {
+    fixture = await independentFixture("before_click", true);
+    fixture.DB.raw.exec(`
+      UPDATE campaigns SET cost=1.25 WHERE id=1;
+      UPDATE flows SET landing_offer_mode='paired',action_type='send_to_campaign',action_payload='6' WHERE id=2;
+      INSERT INTO campaigns(id,name,cost,default_offer_id,default_source_id) VALUES(6,'Child',99,'4','88');
+      INSERT INTO flows(id,campaign_id,name,offer_id) VALUES(7,'6','Child flow','4');
+    `);
+    await fixture.DB.prepare("UPDATE campaigns SET parameters=? WHERE id=6").bind(parameters).run();
+    values = new Map();
+    fixture.env.DOMAIN_CONFIG_CACHE = {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string) => {
+        values.set(key, value);
+      },
+    } as unknown as KVNamespace;
+    unique.mockReset().mockResolvedValue({ isUnique: true });
+    idFromName.mockClear();
+    getShard.mockClear();
+    fixture.env.UNIQUE_DO = { idFromName, get: getShard } as unknown as DurableObjectNamespace;
+    await publish();
+  });
+  afterEach(() => fixture.DB.close());
+
+  async function publish(ids = ["1", "6"]) {
+    for (const id of ids) {
+      const row = await fixture.DB.prepare("SELECT * FROM campaigns WHERE id=?").bind(id).first();
+      await syncCampaignConfig(fixture.env.DOMAIN_CONFIG_CACHE, { ...row, id });
+      await syncCampaignFlows(fixture.env.DOMAIN_CONFIG_CACHE, fixture.DB, id);
+    }
+  }
+  async function click() {
+    const token = await ct3.sign({ ...fixture.root, sourceId: "9" }, runtimeSecret);
+    return app.request(
+      `${runtimeOrigin}/c/${token}?keyword=root-keyword&sub_id_1=root-sub`,
+      {
+        headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" },
+      },
+      fixture.env,
+    );
+  }
+  const points = () => fixture.writeClick.mock.calls.map(([point]) => point);
+  async function delivered(response: Response) {
+    expect(response.status).toBe(302);
+    const url = new URL(response.headers.get("location")!);
+    const token = await ct3.verify(url.searchParams.get("subid")!, runtimeSecret, "");
+    expect(token).toMatchObject({ sourceId: "9", offerId: "4", attributionLocked: true });
+    expect(url.searchParams.get("cost")).toBe("1.25");
+    expect(url.searchParams.get("source")).toBe("9");
+    expect(url.searchParams.get("keyword")).toBe("root-keyword");
+    expect(url.searchParams.get("sub_id_1")).toBe("root-sub");
+    return token!;
+  }
+
+  it("does not transfer suppressed original cost to the terminal Campaign", async () => {
+    await fixture.DB.prepare("UPDATE flows SET collect_clicks=0 WHERE id=2").run();
+    await publish();
+    const token = await delivered(await click());
+    expect(token).toMatchObject({ campaignId: "6", flowId: "7" });
+    expect(points()).toHaveLength(1);
+    expect(points()[0].indexes).toEqual(["6"]);
+    expect(points()[0].doubles).toEqual([1, 0, 0, 1]);
+    expect(points()[0].blobs[0]).toBe(token.clickId);
+    expect(unique).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the parent entry observation when a valid terminal Campaign cannot deliver capacity", async () => {
+    await fixture.DB.prepare(
+      "UPDATE offers SET conversion_cap_enabled=1,daily_cap=0,alternative_offer_id=NULL WHERE id=4",
+    ).run();
+    const response = await click();
+    expect(response.status).toBe(404);
+    expect(response.headers.get("location")).toBeNull();
+    expect(points()).toHaveLength(1);
+    expect(points()[0].indexes).toEqual(["1"]);
+    expect(points()[0].doubles).toEqual([1, 1.25, 0, 1]);
+    expect(points()[0].blobs[2]).toBe("2");
+    expect(points()[0].blobs[4]).toBe("9");
+    expect(points()[0].blobs[12]).toBe("root-sub");
+    expect(points()[0].blobs[1]).toBe("");
+    expect(points()[0].blobs[0]).not.toBe(fixture.root.clickId);
+    expect(unique).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps one root/source through three Campaigns and charges only the original observation", async () => {
+    fixture.DB.raw.exec(`
+      UPDATE flows SET offer_id=NULL,action_type='send_to_campaign',action_payload='8' WHERE id=7;
+      INSERT INTO campaigns(id,name,cost,default_offer_id,default_source_id) VALUES(8,'Terminal',123,'4','77');
+      INSERT INTO flows(id,campaign_id,name,offer_id) VALUES(9,'8','Terminal flow','4');
+    `);
+    await fixture.DB.prepare("UPDATE campaigns SET parameters=? WHERE id=8").bind(parameters).run();
+    await publish(["1", "6", "8"]);
+    const token = await delivered(await click());
+    expect(token).toMatchObject({ campaignId: "8", flowId: "9" });
+    expect(points()).toHaveLength(3);
+    expect(points().map((point) => point.indexes[0])).toEqual(["1", "6", "8"]);
+    expect(points().map((point) => point.doubles[1])).toEqual([1.25, 0, 0]);
+    expect(points().map((point) => point.blobs[2])).toEqual(["2", "7", "9"]);
+    expect(points().map((point) => point.blobs[0])).toEqual([token.clickId, token.clickId, token.clickId]);
+    expect(points().map((point) => point.blobs[4])).toEqual(["9", "9", "9"]);
+    expect(points().map((point) => point.blobs[12])).toEqual(["root-sub", "root-sub", "root-sub"]);
+    expect(points().map((point) => point.doubles[0])).toEqual([1, 1, 1]);
+    expect(unique).toHaveBeenCalledTimes(1);
+    expect(idFromName.mock.calls).toEqual([["1"]]);
+    expect(getShard).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not publish parent or terminal observations when the target blacklist rejects the request", async () => {
+    await fixture.DB.prepare("UPDATE campaigns SET blacklist=? WHERE id=6")
+      .bind(JSON.stringify([{ type: "ip", value: "1.2.3.4" }]))
+      .run();
+    await publish();
+    expect((await click()).status).toBe(404);
+    expect(fixture.writeClick).not.toHaveBeenCalled();
+    expect(fixture.writeProgression).not.toHaveBeenCalled();
+  });
+
+  it("continues navigation without any DO or AE access when collection privacy is disabled", async () => {
+    const runtime = defaultRuntimeSettings();
+    values.set(
+      runtimeSettingsKey(fixture.env),
+      JSON.stringify({
+        ...runtime,
+        privacy: { ...runtime.privacy, allowCollectingData: false },
+      }),
+    );
+    await delivered(await click());
+    expect(idFromName).not.toHaveBeenCalled();
+    expect(getShard).not.toHaveBeenCalled();
+    expect(unique).not.toHaveBeenCalled();
+    expect(fixture.writeClick).not.toHaveBeenCalled();
+    expect(fixture.writeProgression).not.toHaveBeenCalled();
+  });
+});

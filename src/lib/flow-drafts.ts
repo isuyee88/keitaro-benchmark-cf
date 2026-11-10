@@ -11,6 +11,8 @@ import {
 } from "./entities";
 import { loadFlowDetail, syncCampaignFlows } from "./flow-config";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
+import { independentActivationError } from "./independent-activation";
+import { validateCampaignTransferTarget } from "./campaign-transfer";
 
 type C = Context<{ Bindings: Env }>;
 type Row = Record<string, unknown>;
@@ -78,6 +80,9 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const before = id ? await loadFlowDetail(c.env.DB, id) : null;
   if (id && !before) return invalid(c, "not found", 404);
   if (!id && owns(body, "schema_revision")) return invalid(c, "schema_revision is generated for each new Flow");
+  if (!id && owns(body, "runtime_revision")) return invalid(c, "runtime_revision is generated for each new Flow");
+  if (before && owns(body, "runtime_revision") && body.runtime_revision !== before.runtime_revision)
+    return invalid(c, "runtime_revision is stale; reload the Flow", 409);
   if (
     before &&
     (before.landing_offer_mode === "independent" ||
@@ -112,19 +117,31 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     }).conflicts
   )
     return invalid(c, "paired targets, independent pools, direct_url and action_type are mutually exclusive");
-  if (next.landing_offer_mode === "independent" && next.state !== "inactive")
-    return invalid(c, "independent Flow drafts must remain inactive");
   if (next.landing_offer_mode === "independent" && next.action_payload)
     return invalid(c, "independent pools cannot contain an Action payload");
+  if (next.action_type === "send_to_campaign") {
+    const target = await validateCampaignTransferTarget(
+      c.env.DB,
+      next.action_payload,
+      next.campaign_id as string | null,
+    );
+    if (!target.ok) return invalid(c, "Send to Campaign requires a different, active, unarchived Campaign");
+  }
   for (const key of ["landing_pool", "offer_pool"] as const)
     if (!(await validTargets(c, key, children[key])))
       return invalid(c, `${key} targets must be distinct, exist and not be archived`);
+  if (next.landing_offer_mode === "independent" && next.state === "active") {
+    if (!next.campaign_id) return invalid(c, "active independent Flows require a Campaign");
+    const error = await independentActivationError(c.env.DB, children.landing_pool, children.offer_pool);
+    if (error) return invalid(c, error);
+  }
   const changed =
     !before ||
     schemaFields.some((k) => !equal(before[k], next[k])) ||
     collections.some((x) => !equal(before[x.result] ?? [], children[x.key]));
   const revision = changed ? crypto.randomUUID() : String(before!.schema_revision);
-  const data = { ...next, schema_revision: revision };
+  const runtimeRevision = crypto.randomUUID();
+  const data = { ...next, schema_revision: revision, runtime_revision: runtimeRevision };
   const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, undefined, data);
   const guards: string[] = [];
   if (id) {
@@ -138,8 +155,10 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         if (equal(before![collection.result] ?? [], children[collection.key]))
           guards.push(`NOT EXISTS (SELECT 1 FROM ${collection.table} WHERE flow_id = flows.id)`);
   }
-  const parentSql = id ? q.sql + " AND schema_revision = ?" + guards.map((g) => ` AND ${g}`).join("") : q.sql;
-  const parentParams = id ? [...q.params, before!.schema_revision] : q.params;
+  const parentSql = id
+    ? q.sql + " AND schema_revision = ? AND runtime_revision = ?" + guards.map((g) => ` AND ${g}`).join("")
+    : q.sql;
+  const parentParams = id ? [...q.params, before!.schema_revision, before!.runtime_revision] : q.params;
   const statements = [c.env.DB.prepare(parentSql).bind(...parentParams)];
   for (const collection of collections) {
     if (before && equal(before[collection.result] ?? [], children[collection.key])) continue;
@@ -170,12 +189,14 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     throw error;
   }
   if (id && Number(results[0].meta.changes) === 0) {
-    const live = await c.env.DB.prepare("SELECT id, schema_revision FROM flows WHERE id = ? AND archived_at IS NULL")
+    const live = await c.env.DB.prepare(
+      "SELECT id, schema_revision, runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL",
+    )
       .bind(id)
-      .first<{ id: number; schema_revision: string }>();
-    if (live?.schema_revision === before!.schema_revision)
+      .first<{ id: number; schema_revision: string; runtime_revision: string }>();
+    if (live && live.schema_revision === before!.schema_revision && live.runtime_revision === before!.runtime_revision)
       return invalid(c, "schema children changed during save; reload the Flow");
-    return invalid(c, live ? "schema_revision changed during save; reload the Flow" : "not found", live ? 409 : 404);
+    return invalid(c, live ? "Flow revision changed during save; reload the Flow" : "not found", live ? 409 : 404);
   }
   const flowId = id ?? String(results[0].meta.last_row_id);
   const row = await loadFlowDetail(c.env.DB, flowId);

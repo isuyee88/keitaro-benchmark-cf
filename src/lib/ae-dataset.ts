@@ -1,0 +1,26 @@
+/**
+ * Click Analytics Engine dataset selection is explicit so local hybrid development
+ * reads and writes the same simulated-production dataset as the Worker.
+ */
+export const CLICK_AE_DATASETS = {
+  production: "keitaro_click_events",
+  preview: "keitaro_click_events_preview",
+} as const;
+
+export type ClickAeDataset = (typeof CLICK_AE_DATASETS)[keyof typeof CLICK_AE_DATASETS];
+
+/**
+ * The Worker environment is the only input accepted from runtime configuration.
+ * Unknown and unset values default to production for backwards compatibility;
+ * local remote development uses the production environment explicitly because the
+ * account data is a simulated production fixture approved for read/write testing.
+ */
+export function clickAeDataset(environment: string | undefined): ClickAeDataset {
+  return environment === "preview" ? CLICK_AE_DATASETS.preview : CLICK_AE_DATASETS.production;
+}
+
+export function clickAeTable(dataset: ClickAeDataset = CLICK_AE_DATASETS.production): string {
+  if (dataset !== CLICK_AE_DATASETS.production && dataset !== CLICK_AE_DATASETS.preview)
+    throw new Error("unknown click Analytics Engine dataset");
+  return `events.analyticsEngine."${dataset}"`;
+}

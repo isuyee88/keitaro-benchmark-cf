@@ -6,7 +6,7 @@
 // 经代理达 workers.dev（大陆直连被拦）。密钥从环境注入，不落仓库：
 //   需 CLICK_TOKEN_SECRET、POSTBACK_KEY，加 ADMIN_TOKEN 或 ADMIN_USERNAME/ADMIN_PASSWORD。
 // 注意：AE 入库有秒级延迟，E3 轮询最多 60s；超时如实 FAIL，不掩盖。
-// staging 与生产共享 Worker/D1：此脚本会写点击/转化，仅在明确授权写入时运行。
+// staging 与生产共享模拟生产 Worker/D1：用户已授权联调写入点击/转化；删除需单独批准。
 // 冒烟会留下 conv-e2e-* 行（不自动清理）；缺少管理员会话时在写入前退出。
 import { ProxyAgent } from "undici";
 import { adminErrorMessage, createAdminSession } from "./admin-session.mjs";

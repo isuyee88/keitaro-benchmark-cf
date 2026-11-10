@@ -8,6 +8,7 @@
 //   (timestamp, blob1) 兜底成全序。AE SQL 官方文档：ORDER BY 需配 LIMIT（AENG 数据集豁免）、
 //   OFFSET 为非负整数字面量、不支持 NULLS FIRST/LAST（developers.cloudflare.com/analytics/sql-api）。
 // 一次多取 1 行判断还有没有下一页。
+import { CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 
 export interface ClickDetailRow {
   ts: string;
@@ -67,6 +68,7 @@ export interface ClickDetailOptions {
   offset?: number;
   /** #35：排序模式的上界（ISO）。冻结窗口防翻页期间新数据插入造成 OFFSET 漂移。 */
   untilISO?: string;
+  dataset?: ClickAeDataset;
 }
 
 export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
@@ -125,7 +127,7 @@ SELECT
   blob9      AS browser,
   blob10     AS isBot,
   double1    AS isUnique
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(o.dataset ?? CLICK_AE_DATASETS.production)}
 WHERE ${where.join("\n  AND ")}
 ${orderBy}
 LIMIT ${o.limit + 1}${offsetSql}`;

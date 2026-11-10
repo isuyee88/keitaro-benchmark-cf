@@ -12,12 +12,28 @@ import type { ProgressionUnavailableReason } from "../../shared/progression-repo
 import { requireAdmin } from "../lib/auth";
 import { progressionDataset } from "../lib/progression-query";
 import { readProgressionAggregate } from "../lib/progression-report";
+import { readCapturedProgressionSummary } from "../lib/progression-capture-report";
 import type { Env } from "../types";
 
 export const reportProgression = new Hono<{ Bindings: Env }>();
 export const reportProgressionDiagnostic = new Hono<{ Bindings: Env }>();
 reportProgression.use("*", requireAdmin);
 reportProgressionDiagnostic.use("*", requireAdmin);
+const MEMBERSHIP_READ_TIMEOUT_MS = 1000;
+
+async function boundedMembership<T>(read: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("Progression membership deadline")), MEMBERSHIP_READ_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 function exactParameters(params: URLSearchParams, names: string[]): boolean {
   return (
@@ -66,21 +82,25 @@ reportProgression.get("/", async (c) => {
     return c.json(unavailable(limit), limit === "rate_limited" ? 429 : 503);
   }
   try {
-    const flow = await c.env.DB.prepare(
-      `SELECT CAST(f.id AS TEXT) AS id, CAST(f.campaign_id AS TEXT) AS campaign_id FROM flows f
+    const flow = await boundedMembership(
+      c.env.DB.prepare(
+        `SELECT CAST(f.id AS TEXT) AS id, CAST(f.campaign_id AS TEXT) AS campaign_id FROM flows f
 JOIN campaigns c ON c.id = f.campaign_id
 WHERE f.id = ? AND f.campaign_id = ? AND f.archived_at IS NULL AND c.archived_at IS NULL LIMIT 1`,
-    )
-      .bind(request.flowId, request.campaignId)
-      .first<{ id: string; campaign_id: string }>();
+      )
+        .bind(request.flowId, request.campaignId)
+        .first<{ id: string; campaign_id: string }>(),
+    );
     if (!flow) return c.json({ ok: false, code: "scope_not_found" }, 404);
     if (flow.id !== request.flowId || flow.campaign_id !== request.campaignId)
       return c.json(unavailable("scope_unavailable"), 503);
   } catch {
     return c.json(unavailable("scope_unavailable"), 503);
   }
-  // No producer or trustworthy capture epochs exist. Never query AE to infer enablement.
-  return c.json({ ok: true, summary: disabledProgressionSummary(request, checkedAt) });
+  const summary = await readCapturedProgressionSummary(c.env, request, checkedAt);
+  if (summary.capture.state === "unavailable")
+    return c.json({ ok: false, code: summary.metrics.lpViews.reason, summary }, 503);
+  return c.json({ ok: true, summary });
 });
 
 const ACCEPTED_PROBE = "def17dce-eff5-46c9-86d2-1fd9f50da6e9";

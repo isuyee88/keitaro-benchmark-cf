@@ -182,6 +182,14 @@ postback.on(["GET", "POST"], "/", async (c) => {
   if (!clickPayload) {
     return c.json({ ok: false, status: 422 }, 422);
   }
+  if (
+    clickPayload.attributionLocked === true &&
+    (["campaignId", "offerId", "flowId", "landingId", "sourceId"] as const).some(
+      (field) => body[field] !== undefined && body[field] !== (clickPayload[field] ?? ""),
+    )
+  ) {
+    return c.json({ ok: false, status: 400, error: "signed attribution cannot be overridden" }, 400);
+  }
 
   // 4) 以 tid 幂等写入：相同 payload 不变更；新 payload 更新原转化。
   //    + conversion_attribution upsert（click_id 主键，派生读模型）。

@@ -1,0 +1,101 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
+import type { Env } from "../types";
+import { createCtaRouter } from "./cta";
+import { signCtaToken } from "../lib/cta-token";
+import { createCt3 } from "../lib/ct3";
+import {
+  independentFixture,
+  runtimeClick,
+  runtimeOrigin,
+  runtimeSecret,
+} from "../lib/testing/independent-runtime-fixture";
+
+let fixture: Awaited<ReturnType<typeof independentFixture>> | undefined;
+afterEach(() => {
+  fixture?.DB.close();
+  fixture = undefined;
+});
+async function setup(stage: "before_click" | "after_click" = "after_click") {
+  fixture = await independentFixture(stage);
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const token = await signCtaToken(
+    {
+      v: 1,
+      purpose: "landing-cta",
+      aud: runtimeOrigin,
+      campaignId: "1",
+      flowId: "2",
+      schemaRevision: fixture.version.schemaRevision,
+      flowVersionId: fixture.version.flowVersionId,
+      landingId: "3",
+      landingVersionId: fixture.landing.contentHash,
+      rootClickId: runtimeClick,
+      nonce: crypto.randomUUID(),
+      stage,
+      ...(stage === "before_click" ? { chosenOfferId: "4" } : {}),
+      sourceId: "",
+      macros: { cost: "1.25", keyword: "signed-entry" },
+      privacy: true,
+      collectClicks: true,
+      issuedAt,
+      expiresAt: issuedAt + 3600,
+    },
+    runtimeSecret,
+  );
+  const gate = vi.fn().mockResolvedValue("business:runtime-v1");
+  const app = new Hono<{ Bindings: Env }>().route("/cta", createCtaRouter({ captureGeneration: gate }));
+  return { f: fixture, token, app, gate };
+}
+describe("GET /cta/:capability", () => {
+  it.each(["before_click", "after_click"] as const)(
+    "continues %s once per request without entry or uniqueness writes",
+    async (stage) => {
+      const { f, token, app } = await setup(stage);
+      const response = await app.request(
+        `${runtimeOrigin}/cta/${token}?cost=900&keyword=untrusted`,
+        { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537.36" } },
+        f.env,
+      );
+      expect(response.status).toBe(302);
+      const url = new URL(response.headers.get("Location")!);
+      expect(url.searchParams.get("cost")).toBe("1.25");
+      expect(url.searchParams.get("keyword")).toBe("signed-entry");
+      const final = await createCt3().verify(url.searchParams.get("subid")!, runtimeSecret, "");
+      expect(final).toMatchObject({ clickId: runtimeClick, offerId: "4", landingId: "3", attributionLocked: true });
+      expect(f.writeClick).not.toHaveBeenCalled();
+      expect(f.unique).not.toHaveBeenCalled();
+      expect(f.writeProgression).toHaveBeenCalledTimes(1);
+      expect(f.writeProgression.mock.calls[0][0].blobs[1]).toBe("offer_visit");
+    },
+  );
+  it("rejects tampering, wrong origin and malformed/duplicate capability without D1 or producer access", async () => {
+    const { f, token, app } = await setup();
+    const prepare = vi.spyOn(f.DB, "prepare");
+    for (const url of [
+      `${runtimeOrigin}/cta/bogus`,
+      `${runtimeOrigin}/cta/${token}x`,
+      `https://other.example/cta/${token}`,
+    ]) {
+      expect((await app.request(url, {}, f.env)).status).toBe(422);
+    }
+    expect(prepare).not.toHaveBeenCalled();
+    expect(f.writeProgression).not.toHaveBeenCalled();
+  });
+  it("fails closed when bindings/query are unavailable, without exposing storage detail", async () => {
+    const { f, token, app } = await setup();
+    vi.spyOn(f.DB, "prepare").mockImplementation(() => {
+      throw new Error("secret storage SQL");
+    });
+    const response = await app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env);
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain("secret storage");
+    expect(f.writeProgression).not.toHaveBeenCalled();
+  });
+  it("default missing capture authority still navigates without producing business events", async () => {
+    const { f, token } = await setup();
+    const app = new Hono<{ Bindings: Env }>().route("/cta", createCtaRouter());
+    expect((await app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env)).status).toBe(302);
+    expect(f.writeProgression).not.toHaveBeenCalled();
+  });
+});

@@ -41,9 +41,9 @@ describe("shared Flow Schema contract", () => {
     });
   });
 
-  it("executes only paired and historical missing modes", () => {
-    for (const mode of [undefined, "paired"]) expect(flowModeUnavailable(mode)).toBe(false);
-    for (const mode of [null, "", "independent", "unknown", 0]) expect(flowModeUnavailable(mode)).toBe(true);
+  it("recognizes both runtime modes and historical missing mode", () => {
+    for (const mode of [undefined, "paired", "independent"]) expect(flowModeUnavailable(mode)).toBe(false);
+    for (const mode of [null, "", "unknown", 0]) expect(flowModeUnavailable(mode)).toBe(true);
   });
 
   it("preserves legacy runtime priority: valid Direct, legal Action, then rows", () => {

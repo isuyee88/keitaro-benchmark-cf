@@ -11,6 +11,11 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import readline from "node:readline";
+import {
+  captureReleaseTarget,
+  createCaptureWrangler,
+  revokeCaptureRelease,
+} from "./scripts/ci/progression-capture-release.mjs";
 
 // Windows .cmd shim 经 shell true；GH runner（Linux）无 .cmd——按平台分流（R6，CI-4 首跑实证 #77）。
 // Linux: node_modules/.bin/wrangler 是 POSIX 脚本，经 shell true 亦可，但直接走 npx 更稳（无 shim 差异）。
@@ -37,7 +42,7 @@ function runArgs(args) {
   }
 }
 
-function deployStaging() {
+async function deployStaging() {
   // ① 部署前自检：确保 wrangler.jsonc 已填真实资源 id（无 PLACEHOLDER）
   const cfg = readFileSync("wrangler.jsonc", "utf8");
   if (/PLACEHOLDER/i.test(cfg)) {
@@ -55,6 +60,11 @@ function deployStaging() {
   // ③b F05 包体门禁：entry JS gzip 超预算直接中止（不靠人肉看构建输出）
   console.log("> npm run check:bundle");
   execFileSync("npm", ["run", "check:bundle"], { stdio: "inherit", shell: true });
+  // Staging changes the same Worker/D1 as production; old business capture must close before either deploy.
+  const { unstable_readConfig } = await import("wrangler");
+  const target = captureReleaseTarget(unstable_readConfig({ config: resolve("wrangler.jsonc") }));
+  const runCapture = createCaptureWrangler();
+  await revokeCaptureRelease(target, runCapture);
   // ④ 部署到 workers.dev（ENVIRONMENT=staging）
   runArgs(["deploy", "--var", "ENVIRONMENT:staging"]);
   console.log(
@@ -62,26 +72,39 @@ function deployStaging() {
   );
 }
 
-function deployProd() {
+async function deployProd() {
   // prod 是高风险：要求 staging 先部署过（至少提示确认），且不自动绑域，留交人工。
   // 本入口只负责 deploy --var ENVIRONMENT:prod；自定义域绑定由 runbook 显式命令完成。
   console.warn(
     "[deploy] prod 部署为高风险操作。请确认已满足：\n  - staging 全绿（health 200 + /c 302 + AE 入账）\n  - 已人工审阅变更\n  继续请输入 'prod-ok'",
   );
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  rl.question("确认输入 prod-ok > ", (ans) => {
-    if (ans.trim() !== "prod-ok") {
-      console.error("[deploy] 未确认，中止 prod 部署");
-      process.exit(3);
-    }
-    rl.close();
-    console.log("> npm run build");
-    execFileSync("npm", ["run", "build"], { stdio: "inherit", shell: true });
-    console.log("> npm run check:bundle");
-    execFileSync("npm", ["run", "check:bundle"], { stdio: "inherit", shell: true });
-    runArgs(["deploy", "--var", "ENVIRONMENT:prod"]);
-    console.log("[deploy] prod worker 已更新。自定义域绑定另按 ops/runbook/deploy.md §6 人工执行。");
-  });
+  await new Promise((resolveAnswer, rejectAnswer) =>
+    rl.question("确认输入 prod-ok > ", async (ans) => {
+      if (ans.trim() !== "prod-ok") {
+        console.error("[deploy] 未确认，中止 prod 部署");
+        process.exit(3);
+      }
+      rl.close();
+      try {
+        console.log("> npm run build");
+        execFileSync("npm", ["run", "build"], { stdio: "inherit", shell: true });
+        console.log("> npm run check:bundle");
+        execFileSync("npm", ["run", "check:bundle"], { stdio: "inherit", shell: true });
+        const { unstable_readConfig } = await import("wrangler");
+        const target = captureReleaseTarget(unstable_readConfig({ config: resolve("wrangler.jsonc") }));
+        const runCapture = createCaptureWrangler();
+        await revokeCaptureRelease(target, runCapture);
+        runArgs(["deploy", "--var", "ENVIRONMENT:prod"]);
+        console.log(
+          "[deploy] prod worker 已更新；业务采集保持关闭，须由精确版本发布验收登记后再显式启用。自定义域绑定另按 ops/runbook/deploy.md §6 人工执行。",
+        );
+        resolveAnswer();
+      } catch (error) {
+        rejectAnswer(error);
+      }
+    }),
+  );
 }
 
 function d1Migrate(env) {
@@ -105,8 +128,8 @@ async function health(base) {
 try {
   if (cmd === "deploy") {
     if (!arg) throw new Error("deploy 需指定环境 staging|prod");
-    if (arg === "staging") deployStaging();
-    else if (arg === "prod") deployProd();
+    if (arg === "staging") await deployStaging();
+    else if (arg === "prod") await deployProd();
     else throw new Error("deploy 环境须为 staging 或 prod，got: " + arg);
   } else if (cmd === "d1") {
     const d1sub = rest[1]; // "migrate"

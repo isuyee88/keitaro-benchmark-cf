@@ -1,0 +1,51 @@
+# 本地代码 + 模拟生产远端数据联调
+
+本仓库提供两个明确的本地开发模式：
+
+- `npm run dev` / `npm run dev:local` 使用 `wrangler.jsonc` 的本地模拟资源。
+- `npm run dev:remote` 从根 `wrangler.jsonc` 生成被 Git 忽略的 `.wrangler.dev-remote.jsonc`。Worker 和 Vite HMR 仍在本机运行，D1、三个 KV、CLICK_AE、PROGRESSION_AE 和 Analytics SQL 连接模拟生产远端资源；Durable Object 与限流仍在本机模拟。
+
+远程模式把 `ENVIRONMENT` 固定为项目规范值 `prod`，因此点击报表、明细、归因和小时汇总查询都使用 `keitaro_click_events`，progression 查询使用 `keitaro_progression_events`，各自与写入数据集一致。资源内是用于联调的模拟生产数据，允许本地代码读写；删除、purge 或清理操作仍需单独批准。
+
+完整切换、配置生成和 `cf` 只读诊断说明见 [Cloudflare 联调手册](../ops/runbook/cloudflare-dev.md)。资源 ID、dataset、迁移目录和相对路径以根配置为唯一来源；改绑定后重启开发进程，普通源码继续热更新。构建与 preview 不启用开发覆盖，即使继承 `CF_REMOTE_BINDINGS=1` 或传入 `--mode remote`。
+
+启动前将本地开发密钥写入被 `.gitignore` 忽略的 `.dev.vars`。远程模式的 D1/AE 操作是真实写入模拟生产数据，测试前记录对象 ID、预期写入和回滚方式；不得执行未获批准的删除或 purge。
+
+```powershell
+npm run dev:remote
+```
+
+网络受限时可以先让 Wrangler/Vite 的外部请求走本机代理 `7897`，同时保留本地回环直连：
+
+```powershell
+$env:HTTP_PROXY = "http://127.0.0.1:7897"
+$env:HTTPS_PROXY = "http://127.0.0.1:7897"
+$env:ALL_PROXY = "http://127.0.0.1:7897"
+$env:NO_PROXY = "localhost,127.0.0.1,::1"
+npm run dev:remote -- --host 127.0.0.1
+```
+
+代理验证必须同时检查启动耗时和 `/api/health` 的内容。`HTTP 200` 只表示健康路由可响应；只有返回 `status: "ok"` 且 `db` 为实际 `schema_version` 才表示 D1 已连通。
+
+当前工具链的 remote binding 桥接包含由 `workerd` 原生 `fetch()` 发出的远端请求；上面的 Node 代理环境变量没有覆盖这段出站。因此，CLI 能通过 `7897` 查询 D1，并不证明本地 remote binding 的传输链路已经连通。遇到此情况，可使用同一代理运行以下只读查询，区分 D1 API 与本地 binding 链路：
+
+```powershell
+npx wrangler d1 execute keitaro-benchmark-db --remote --command "SELECT value FROM app_meta WHERE key = 'schema_version'" --json
+```
+
+若代理支持 TUN/透明路由，需要让它覆盖 `workerd.exe` 的远端出站，继续保留本地回环直连。TUN 会影响本机网络路由；本次用户仅授权临时验证并恢复，开发脚本不会自动修改系统代理或 TUN 设置。
+
+2026-11-10 在同一运行中的 Vite 会话完成以下只读对照；版本为 Node 24.13.1、Wrangler 4.157.0、Miniflare 5.20261103.0-beta、Cloudflare Vite plugin 1.67.0：
+
+| 链路 | 网络配置 | 实测结果 |
+| --- | --- | --- |
+| 生产 `/api/health` | 显式使用 `127.0.0.1:7897` | 665 ms，`status=ok`，`db=1.30.0` |
+| Wrangler D1 CLI | 设置代理环境变量 | 5.521 s，exit 0，`schema_version=1.30.0`，SQL 服务端耗时 0.332 ms |
+| 本地 `/api/health` | 代理环境变量 + `NODE_USE_ENV_PROXY=1`，TUN 关闭 | 42.631 s，HTTP 200，但 `status=degraded`、`db=unreachable` |
+| 同一本地 `/api/health` | 保持规则模式，临时开启 TUN | 连续三次 1579 / 271 / 256 ms，均为 `status=ok`、`db=1.30.0` |
+
+验证结束已通过代理的实时控制 API 确认恢复为规则模式、TUN 关闭。应读取实时状态确认代理模式；本次磁盘缓存曾显示 Direct，与运行中的规则模式不同。
+
+官方 [D1 本地开发文档](https://developers.cloudflare.com/d1/best-practices/local-development/) 明确支持通过 D1 binding 的 `remote: true` 访问远程数据库；[Workers remote bindings](https://developers.cloudflare.com/workers/local-development/#remote-bindings) 适用于 Wrangler 和 Cloudflare Vite plugin。[D1 Remote development](https://developers.cloudflare.com/d1/best-practices/remote-development/) 介绍的是 Dashboard 在线编辑器，不能替代本地 remote binding 的连通性验证。
+
+如需查看当前 Vite/Worker 绑定状态，启动后打开 Wrangler Inspector；先访问 `/api/health`，再用受控 Campaign 验证 CRUD、点击采集、AE 查询和报表展示。自动化测试继续使用固定 fixture，避免把远端数据当成稳定断言。

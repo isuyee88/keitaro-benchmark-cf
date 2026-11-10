@@ -6,6 +6,9 @@ import { recentCompleteHours, runRollup } from "./lib/rollup";
 import { runDomainChecks } from "./lib/domain-check";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
+import { runDueMonitoringTasks } from "./lib/monitoring";
+import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
+import { runFlowClickLedger } from "./lib/flow-click-ledger-schedule";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -40,7 +43,29 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     );
   }
 
+  try {
+    const monitoring = await runDueMonitoringTasks(env, { now: nowMs });
+    if (monitoring.attempted > 0) {
+      console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, attempted: monitoring.attempted }));
+    }
+  } catch {
+    console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, error: "monitoring-unavailable" }));
+  }
+
+  try {
+    const publication = await drainFlowRuntimePublications(env);
+    if (publication.attempted > 0) {
+      console.log(JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, ...publication }));
+    }
+  } catch {
+    console.log(
+      JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, error: "publication-unavailable" }),
+    );
+  }
+
   if (new Date(nowMs).getUTCMinutes() !== 7) return;
+  const ledger = await runFlowClickLedger(env, { nowMs });
+  console.log(JSON.stringify({ event: "flow-click-ledger", cron: controller.cron, ...ledger }));
   const hours = recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS);
   const results = await runRollup(env, hours);
   const failed = results.filter((r) => !r.ok);

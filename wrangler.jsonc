@@ -28,13 +28,14 @@
   "routes": [{ "pattern": "p.isuyee.com", "custom_domain": true }],
   // 保留 workers.dev 入口用于 staging 冒烟/回滚对照；绑定自定义域后 wrangler 默认会关掉它。
   "workers_dev": true,
+  "vars": { "TRACKER_ORIGIN": "https://p.isuyee.com" },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
-  // not_found_handling=SPA：非静态、非 /c|/api 的深链返回 index.html，供 React Router 接管。
-  // run_worker_first：/c/* 点击与 /api/* 接口始终先走 Worker，不被静态 fallback 吞掉。
+  // not_found_handling=SPA：非静态、非 /c|/cta|/api 的深链返回 index.html，供 React Router 接管。
+  // run_worker_first：/c/* 点击、/cta/* 跳转与 /api/* 接口始终先走 Worker，不被静态 fallback 吞掉。
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/c/*", "/api/*"],
+    "run_worker_first": ["/c/*", "/cta/*", "/api/*"],
   },
   "d1_databases": [
     {
@@ -56,8 +57,9 @@
   ],
   "analytics": {
     "binding": "ANALYTICS_SQL",
-    // 注意：勿设 remote:true——会让 vite preview 启动时强制连远端，离线 E2E 健康检查超时。
-    // Wrangler 的 "Analytics SQL bindings always access remote resources" 提示属信息级，记录为已知项。
+    // 默认开发配置保持本地模拟，供离线 E2E 使用；本地热联调通过
+    // `npm run dev:remote` 生成 .wrangler.dev-remote.jsonc 启用远端模拟生产资源。
+    // Analytics SQL binding 始终访问远端，Wrangler 的提示属于信息级。
   },
   "durable_objects": {
     "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }],
@@ -116,6 +118,7 @@
     },
     "vars": {
       "ENVIRONMENT": "preview",
+      "TRACKER_ORIGIN": "https://p.isuyee.com",
     },
     "d1_databases": [
       {

@@ -68,5 +68,5 @@
 
 ## E. M1 范围红线
 - 不 `wrangler deploy`（资源 ID 未填禁部署，§3.3）
-- 无业务副作用；health 纯只读；不碰真实 D1/AE/DO
+- 这是 M1 离线验收口径：无业务副作用、health 纯只读、使用本地模拟 D1/AE/DO。当前人工联调可通过 `npm run dev:remote` 访问已授权的模拟生产数据；该 remote-binding 路径不改变 M1 的历史验收结果。
 - 不带 secret / 不写本地绝对路径入库

@@ -1,0 +1,386 @@
+import type { Env } from "../types";
+import {
+  progressionScopeSchema,
+  progressionRangeSchema,
+  progressionReportTime,
+  type ProgressionScope,
+  type ProgressionRange,
+} from "../../shared/progression-report-contract";
+import { progressionDataset } from "./progression-query";
+
+export interface TrustedCapture {
+  generation: string;
+  evidence: string;
+  enabledAt: string;
+}
+export interface CaptureEpoch extends TrustedCapture {
+  disabledAt: string | null;
+  ingestionUntil: string | null;
+  ingestionEvidence: string | null;
+}
+type CaptureEnv = Pick<Env, "DB" | "ENVIRONMENT" | "CF_VERSION_METADATA">;
+type ControlResult = { ok: true } | { ok: false; code: "invalid_evidence" | "capture_unavailable" };
+const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const TAG = /^gh-[0-9a-f]{40}$/i;
+const validGeneration = (value: unknown): value is string =>
+  typeof value === "string" && value.startsWith("business:") && UUID.test(value.slice(9));
+const validEvidence = (value: unknown): value is string =>
+  typeof value === "string" && value.startsWith("deployment:") && UUID.test(value.slice(11));
+export const CAPTURE_READ_TIMEOUT_MS = 1000;
+const failed = (): ControlResult => ({ ok: false, code: "capture_unavailable" });
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const validTime = (value: unknown): value is string => progressionReportTime.safeParse(value).success;
+
+function primary(env: CaptureEnv): D1DatabaseSession {
+  // Missing session support is an unknown authority, never a replica/fallback decision.
+  if (typeof env.DB?.withSession !== "function") throw new Error("Capture primary unavailable");
+  return env.DB.withSession("first-primary");
+}
+function servingVersion(env: CaptureEnv): { id: string; tag: string } | null {
+  const version = env.CF_VERSION_METADATA;
+  return version && UUID.test(version.id ?? "") && TAG.test(version.tag ?? "")
+    ? { id: version.id, tag: version.tag! }
+    : null;
+}
+async function boundedRead<T>(operation: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("Capture authority deadline")), CAPTURE_READ_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+function privacyAllowed(value: unknown): boolean {
+  if (typeof value !== "string" || value.length > 4096) return false;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return record(parsed) && parsed.allowCollectingData === true;
+  } catch {
+    return false;
+  }
+}
+const PRIVACY = `CASE WHEN json_valid(p.value) THEN json_type(p.value)='object'
+  AND json_type(p.value,'$.allowCollectingData')='true' ELSE 0 END`;
+const ELIGIBILITY = `f.campaign_id=c.id AND f.state='active' AND c.state='active'
+  AND f.archived_at IS NULL AND c.archived_at IS NULL
+  AND f.landing_offer_mode='independent' AND f.collect_clicks=1 AND f.schema_revision<>'legacy'
+  AND (${PRIVACY})`;
+
+/** This proof comes only from the trusted release workflow, never from an HTTP enable request. */
+function releaseProof(value: unknown, environment: string) {
+  if (!record(value) || !record(value.deployment) || !record(value.version) || !record(value.health)) return null;
+  const deployment = value.deployment,
+    version = value.version,
+    health = value.health;
+  if (
+    typeof value.expectedTag !== "string" ||
+    !TAG.test(value.expectedTag) ||
+    typeof value.expectedMessage !== "string" ||
+    !value.expectedMessage.trim() ||
+    value.expectedMessage.length > 2048 ||
+    typeof deployment.id !== "string" ||
+    !UUID.test(deployment.id) ||
+    !Array.isArray(deployment.versions) ||
+    deployment.versions.length < 1 ||
+    deployment.versions.length > 2
+  )
+    return null;
+  const versions = deployment.versions;
+  if (
+    versions.some(
+      (entry: unknown) =>
+        !record(entry) ||
+        typeof entry.version_id !== "string" ||
+        !UUID.test(entry.version_id) ||
+        typeof entry.percentage !== "number" ||
+        !Number.isFinite(entry.percentage) ||
+        entry.percentage < 0 ||
+        entry.percentage > 100,
+    )
+  )
+    return null;
+  const active = versions.filter((entry) => entry.percentage > 0);
+  if (
+    active.length !== 1 ||
+    active[0].percentage !== 100 ||
+    version.id !== active[0].version_id ||
+    !record(version.annotations) ||
+    version.annotations["workers/tag"] !== value.expectedTag ||
+    version.annotations["workers/message"] !== value.expectedMessage ||
+    health.status !== "ok" ||
+    health.environment !== environment ||
+    !record(health.cloudflareVersion) ||
+    health.cloudflareVersion.id !== version.id ||
+    health.cloudflareVersion.tag !== value.expectedTag ||
+    typeof health.db !== "string" ||
+    !health.db.trim() ||
+    ["unreachable", "missing-schema-version"].includes(health.db.trim())
+  )
+    return null;
+  return {
+    deploymentId: deployment.id,
+    versionId: version.id as string,
+    tag: value.expectedTag,
+    message: value.expectedMessage,
+    evidence: `deployment:${deployment.id}`,
+  };
+}
+
+/** Called after exact release verification; enrollment never enables any scope. */
+export async function registerVerifiedCaptureDeployment(env: CaptureEnv, proof: unknown): Promise<ControlResult> {
+  const role = progressionDataset(env.ENVIRONMENT),
+    verified = releaseProof(proof, env.ENVIRONMENT);
+  if (!role || !verified) return { ok: false, code: "invalid_evidence" };
+  try {
+    const db = primary(env);
+    const existing = await db
+      .prepare(
+        "SELECT worker_version_id,worker_version_tag,release_message,resource_role,revoked_at FROM progression_capture_deployments WHERE id=?",
+      )
+      .bind(verified.deploymentId)
+      .first<Record<string, unknown>>();
+    if (existing)
+      return existing.worker_version_id === verified.versionId &&
+        existing.worker_version_tag === verified.tag &&
+        existing.release_message === verified.message &&
+        existing.resource_role === role &&
+        existing.revoked_at === null
+        ? { ok: true }
+        : { ok: false, code: "invalid_evidence" };
+    const results = await db.batch([
+      db
+        .prepare(
+          `UPDATE progression_capture_deployments SET revoked_at=MAX(verified_at,${NOW}) WHERE resource_role=? AND revoked_at IS NULL`,
+        )
+        .bind(role),
+      db
+        .prepare(
+          `INSERT INTO progression_capture_deployments(id,resource_role,worker_version_id,worker_version_tag,release_message,evidence)
+        VALUES(?,?,?,?,?,?)`,
+        )
+        .bind(verified.deploymentId, role, verified.versionId, verified.tag, verified.message, verified.evidence),
+    ]);
+    return results.every((result) => result.success === true) && results[1]?.meta.changes === 1
+      ? { ok: true }
+      : failed();
+  } catch {
+    return failed();
+  }
+}
+
+/** Invoke before any deployment/rollback, including a deployment whose command may fail. */
+export async function closeCaptureDeployment(env: CaptureEnv): Promise<ControlResult> {
+  const role = progressionDataset(env.ENVIRONMENT);
+  if (!role) return failed();
+  try {
+    const result = await primary(env)
+      .prepare(
+        `UPDATE progression_capture_deployments SET revoked_at=MAX(verified_at,${NOW})
+      WHERE resource_role=? AND revoked_at IS NULL`,
+      )
+      .bind(role)
+      .run();
+    return result.success === true ? { ok: true } : failed();
+  } catch {
+    return failed();
+  }
+}
+
+/** Primary current privacy/collect/state and the exact admitted serving version; callers preserve navigation on null. */
+export async function readTrustedCapture(
+  env: CaptureEnv,
+  scope: ProgressionScope & { schemaRevision?: string },
+): Promise<TrustedCapture | null> {
+  const version = servingVersion(env),
+    role = progressionDataset(env.ENVIRONMENT);
+  const { schemaRevision, ...baseScope } = scope;
+  if (
+    !version ||
+    !role ||
+    !progressionScopeSchema.safeParse(baseScope).success ||
+    (schemaRevision !== undefined && !UUID.test(schemaRevision))
+  )
+    return null;
+  try {
+    const row = await boundedRead(
+      primary(env)
+        .prepare(
+          `SELECT e.generation,e.enabled_at,d.evidence,p.value AS privacy_value,f.schema_revision
+      FROM progression_capture_epochs e JOIN progression_capture_deployments d ON d.id=e.deployment_id
+      JOIN flows f ON CAST(f.id AS TEXT)=e.flow_id JOIN campaigns c ON CAST(c.id AS TEXT)=e.campaign_id
+      JOIN app_settings p ON p.key='privacy'
+      WHERE e.resource_role=? AND e.campaign_id=? AND e.flow_id=? AND e.disabled_at IS NULL AND e.enabled_at<=${NOW}
+      AND d.resource_role=e.resource_role AND d.revoked_at IS NULL AND d.verified_at<=e.enabled_at
+      AND d.worker_version_id=? AND d.worker_version_tag=? AND (${ELIGIBILITY}) LIMIT 1`,
+        )
+        .bind(role, scope.campaignId, scope.flowId, version.id, version.tag)
+        .first<Record<string, unknown>>(),
+    );
+    if (
+      !row ||
+      !validGeneration(row.generation) ||
+      !validTime(row.enabled_at) ||
+      !validEvidence(row.evidence) ||
+      typeof row.schema_revision !== "string" ||
+      !UUID.test(row.schema_revision) ||
+      (schemaRevision !== undefined && row.schema_revision !== schemaRevision) ||
+      !privacyAllowed(row.privacy_value)
+    )
+      return null;
+    return { generation: row.generation, evidence: row.evidence, enabledAt: row.enabled_at };
+  } catch {
+    return null;
+  }
+}
+
+/** No caller timestamp is accepted; the D1 insert establishes the earliest possible coverage boundary. */
+export async function enableProgressionCapture(env: CaptureEnv, scope: ProgressionScope): Promise<ControlResult> {
+  const role = progressionDataset(env.ENVIRONMENT),
+    version = servingVersion(env);
+  if (!role || !version || !progressionScopeSchema.safeParse(scope).success) return failed();
+  try {
+    const db = primary(env);
+    const candidate = await db
+      .prepare(
+        `SELECT p.value AS privacy_value,f.schema_revision FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+      JOIN app_settings p ON p.key='privacy' WHERE CAST(f.id AS TEXT)=? AND CAST(c.id AS TEXT)=? AND (${ELIGIBILITY})`,
+      )
+      .bind(scope.flowId, scope.campaignId)
+      .first<Record<string, unknown>>();
+    if (
+      !candidate ||
+      !privacyAllowed(candidate.privacy_value) ||
+      typeof candidate.schema_revision !== "string" ||
+      !UUID.test(candidate.schema_revision)
+    )
+      return failed();
+    const generation = `business:${crypto.randomUUID()}`;
+    const result = await db
+      .prepare(
+        `INSERT INTO progression_capture_epochs(generation,resource_role,campaign_id,flow_id,deployment_id)
+      SELECT ?,?,CAST(c.id AS TEXT),CAST(f.id AS TEXT),d.id FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+      JOIN app_settings p ON p.key='privacy' JOIN progression_capture_deployments d ON d.resource_role=? AND d.revoked_at IS NULL
+      WHERE CAST(f.id AS TEXT)=? AND CAST(c.id AS TEXT)=? AND d.worker_version_id=? AND d.worker_version_tag=?
+      AND d.verified_at<=${NOW} AND (${ELIGIBILITY})
+      AND NOT EXISTS(SELECT 1 FROM progression_capture_epochs old WHERE old.resource_role=? AND old.campaign_id=? AND old.flow_id=? AND old.disabled_at IS NULL)`,
+      )
+      .bind(
+        generation,
+        role,
+        role,
+        scope.flowId,
+        scope.campaignId,
+        version.id,
+        version.tag,
+        role,
+        scope.campaignId,
+        scope.flowId,
+      )
+      .run();
+    return result.success === true && result.meta.changes === 1 ? { ok: true } : failed();
+  } catch {
+    return failed();
+  }
+}
+export async function disableProgressionCapture(env: CaptureEnv, scope: ProgressionScope): Promise<ControlResult> {
+  const role = progressionDataset(env.ENVIRONMENT);
+  if (!role || !progressionScopeSchema.safeParse(scope).success) return failed();
+  try {
+    const result = await primary(env)
+      .prepare(
+        `UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,${NOW})
+      WHERE resource_role=? AND campaign_id=? AND flow_id=? AND disabled_at IS NULL`,
+      )
+      .bind(role, scope.campaignId, scope.flowId)
+      .run();
+    return result.success === true ? { ok: true } : failed();
+  } catch {
+    return failed();
+  }
+}
+export async function readCaptureEpochs(
+  env: CaptureEnv,
+  scope: ProgressionScope,
+  range?: ProgressionRange,
+): Promise<{ ok: true; epochs: CaptureEpoch[] } | { ok: false }> {
+  const role = progressionDataset(env.ENVIRONMENT),
+    version = servingVersion(env);
+  if (
+    !role ||
+    !version ||
+    !progressionScopeSchema.safeParse(scope).success ||
+    (range && !progressionRangeSchema.safeParse(range).success)
+  )
+    return { ok: false };
+  try {
+    const result = await boundedRead(
+      primary(env)
+        .prepare(
+          `SELECT e.generation,e.enabled_at,e.disabled_at,e.ingestion_until,e.ingestion_evidence,
+      d.evidence,d.verified_at,d.revoked_at,d.worker_version_id,d.worker_version_tag
+      FROM progression_capture_epochs e JOIN progression_capture_deployments d ON d.id=e.deployment_id AND d.resource_role=e.resource_role
+      WHERE e.resource_role=? AND e.campaign_id=? AND e.flow_id=?${range ? " AND e.enabled_at<? AND (e.disabled_at IS NULL OR e.disabled_at>?)" : ""}
+      ORDER BY e.enabled_at,e.generation LIMIT 65`,
+        )
+        .bind(role, scope.campaignId, scope.flowId, ...(range ? [range.until, range.since] : []))
+        .all<Record<string, unknown>>(),
+    );
+    if (result.success !== true || !Array.isArray(result.results) || result.results.length > 64) return { ok: false };
+    let epochs: CaptureEpoch[] = [];
+    for (const row of result.results) {
+      if (
+        !validGeneration(row.generation) ||
+        !validTime(row.enabled_at) ||
+        !validTime(row.verified_at) ||
+        row.enabled_at < row.verified_at ||
+        (row.disabled_at !== null && (!validTime(row.disabled_at) || row.disabled_at < row.enabled_at)) ||
+        !validEvidence(row.evidence) ||
+        typeof row.worker_version_id !== "string" ||
+        !UUID.test(row.worker_version_id) ||
+        typeof row.worker_version_tag !== "string" ||
+        !TAG.test(row.worker_version_tag) ||
+        (row.revoked_at !== null &&
+          (!validTime(row.revoked_at) || row.disabled_at === null || row.disabled_at > row.revoked_at)) ||
+        (row.ingestion_until !== null &&
+          (!validTime(row.ingestion_until) ||
+            row.ingestion_until < row.enabled_at ||
+            (row.disabled_at !== null && row.ingestion_until > row.disabled_at))) ||
+        (row.ingestion_until === null
+          ? row.ingestion_evidence !== null
+          : typeof row.ingestion_evidence !== "string" || !/^[A-Za-z0-9:_-]{1,128}$/.test(row.ingestion_evidence)) ||
+        (row.disabled_at === null &&
+          (row.revoked_at !== null || row.worker_version_id !== version.id || row.worker_version_tag !== version.tag))
+      )
+        return { ok: false };
+      // D1 timestamps have millisecond precision. An immediate close records history, not covered time.
+      if (range && row.disabled_at === row.enabled_at) continue;
+      epochs = [
+        ...epochs,
+        {
+          generation: row.generation,
+          evidence: row.evidence,
+          enabledAt: row.enabled_at,
+          disabledAt: row.disabled_at as string | null,
+          ingestionUntil: row.ingestion_until as string | null,
+          ingestionEvidence: row.ingestion_evidence as string | null,
+        },
+      ];
+    }
+    if (
+      epochs.some(
+        (epoch, i) => i > 0 && (epochs[i - 1].disabledAt === null || epochs[i - 1].disabledAt! > epoch.enabledAt),
+      )
+    )
+      return { ok: false };
+    return { ok: true, epochs };
+  } catch {
+    return { ok: false };
+  }
+}

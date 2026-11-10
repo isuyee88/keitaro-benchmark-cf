@@ -49,6 +49,7 @@ describe("toFlowConfig isDefault 三态（#101）", () => {
       offerSelection: "before_click", // #138：0030 列缺失按 before_click 收敛
       landingOfferMode: "paired",
       schemaRevision: "legacy",
+      runtimeRevision: "legacy",
     });
   });
 });

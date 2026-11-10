@@ -69,6 +69,7 @@ export interface ConversionType {
   sendPostback: boolean;
   /** #49：Next statuses——有向合法流转（类型 id 清单）。 */
   nextStatuses: string[];
+  offerCapacity?: "increase" | "decrease" | "ignore";
 }
 
 export interface GeoProfile {

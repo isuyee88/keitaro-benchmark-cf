@@ -2,10 +2,12 @@
 // 字段名 API/DB 统一 snake_case（与 /api/admin/clicks 的 query 参数风格一致）。
 // 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
 import { z } from "zod";
-import { validFlowDirectUrl } from "../../shared/flow-schema";
+import { campaignTransferTargetError, FLOW_ACTION_TYPES, validFlowDirectUrl } from "../../shared/flow-schema";
+import { flowFilterRowError, parseFlowFilters, parseInboundAliases } from "../../shared/flow-filters";
 
 import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
 import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
+import { safeMonitoringUrl } from "./monitoring-network";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -15,6 +17,24 @@ const name = z.string().trim().min(1).max(200);
 const status = z.enum(["active", "paused", "archived"]).default("active");
 const bool01 = z.union([z.literal(0), z.literal(1)]).default(0);
 const bool01On = z.union([z.literal(0), z.literal(1)]).default(1);
+
+const inboundParameters = z.preprocess(
+  (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? JSON.stringify(value) : value),
+  z
+    .string()
+    .trim()
+    .max(20000)
+    .nullable()
+    .default(null)
+    .refine((value) => {
+      if (!value) return true;
+      try {
+        return parseInboundAliases(JSON.parse(value)).ok;
+      } catch {
+        return false;
+      }
+    }, "inbound_parameters must map canonical parameter names to safe query parameter aliases"),
+);
 
 const postbackUrl = () =>
   z
@@ -155,17 +175,23 @@ export const offerSchema = z.object({
   payout_upsell: bool01,
   payout_auto: bool01,
   conversion_cap_enabled: bool01,
-  daily_cap: z.number().min(0).max(1_000_000_000).nullable().default(null),
+  daily_cap: z.number().int().min(0).max(1_000_000_000).nullable().default(null),
+  total_cap: z.number().int().min(0).max(1_000_000_000).nullable().default(null),
   conversion_timezone: z
     .string()
     .trim()
     .max(64)
     .nullable()
     .default(null)
-    .refine(
-      (v) => v == null || v === "" || /^[A-Za-z_]+\/[A-Za-z_0-9+-]+$/.test(v),
-      "conversion_timezone must be an IANA zone name",
-    ),
+    .refine((v) => {
+      if (v == null || v === "") return true;
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: v }).format(0);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "conversion_timezone must be an IANA zone name"),
   alternative_offer_id: idRef,
   notes,
 });
@@ -239,6 +265,7 @@ export const campaignSchema = z.object({
   cost_model: z.enum(["cpc", "cpm", "cpa", "fixed"]).default("cpc"),
   cost: z.number().min(0).max(1_000_000_000).default(0),
   parameters: jsonRows(),
+  inbound_parameters: inboundParameters,
   // #72：S2S postbacks 结构化行——{name, value: http(s) URL, method?: GET|POST,
   // statuses?: Keitaro 7 状态枚举, params?: [{name, value}]}。与 issue 正文"后端无需改"
   // 的妥协：纯 {name,value} 表达不了 Method/Statuses/参数矩阵，schema 扩展是可选键、
@@ -257,34 +284,17 @@ export const campaignSchema = z.object({
   notes,
 });
 
-/** #73：flowFilters 校验放宽——键白名单（country/device/sourceId/subId）扩为
- * 小写下划线短键，值一律 string[]（每项 ≤128）；特殊键 __mode（AND|OR）承载
- * Flow 编辑器 Filters tab 的 Logical relation；#138 __negate（string[]，键名形态）承载
- * per-row IS/IS NOT（Keitaro FilterStreamRequest mode accept|reject 的存储形）。 */
+/** Shared parser accepts v2 and known legacy rows. Unknown or invalid rows cannot be saved as executable rules. */
 const flowFilters = z
   .string()
   .trim()
-  .max(4000)
+  .max(32768)
   .nullable()
   .default(null)
   .refine((v) => {
-    if (v == null || v === "") return true;
-    try {
-      const o = JSON.parse(v);
-      if (!o || typeof o !== "object" || Array.isArray(o)) return false;
-      return Object.entries(o).every(
-        ([k, val]) =>
-          /^[a-z_]{1,32}$/.test(k) &&
-          (k === "__mode"
-            ? val === "AND" || val === "OR"
-            : k === "__negate"
-              ? Array.isArray(val) && val.every((x) => typeof x === "string" && /^[a-z_]{1,32}$/.test(x))
-              : Array.isArray(val) && val.every((x) => typeof x === "string" && x.length <= 128)),
-      );
-    } catch {
-      return false;
-    }
-  }, "filters must be JSON {<lowercase_key>?: string[], __mode?: AND|OR, __negate?: string[]}");
+    const parsed = parseFlowFilters(v);
+    return parsed.ok && parsed.config.rows.every((row) => flowFilterRowError(row) === null);
+  }, "filters must satisfy the shared Flow filter contract");
 
 /** #104-S1：Flow 多行 rotation 行（新表 flow_schema_rows）。API 传输为行数组，
  * 不落 flows 列；admin flows PUT 事务内整组替换。行 offer 缺省时点击侧回退 flow.offer_id。 */
@@ -325,75 +335,99 @@ export const flowOfferPoolSchema = z
   )
   .max(50);
 
-export const flowSchema = z.object({
-  landing_offer_mode: z.enum(["paired", "independent"]).default("paired"),
-  schema_revision: z.string().min(1).max(128).default("legacy"),
-  campaign_id: idRef,
-  name,
-  offer_id: idRef,
-  landing_id: idRef,
-  // #73：is_default 三态——0 Regular / 1 Default / 2 Forced（强制 rotation）。
-  // bool01 被多 schema 共用禁全局改，flows 专属扩 literal(2)；#101 起 DB CHECK
-  // (0,1,2)（0024）+ 点击侧三层决策接线（click.ts），三态全链路生效。
-  is_default: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
-  state: z.enum(["active", "inactive"]).default("active"), // F3：inactive 不参与点击决策
-  filters: flowFilters, // F3 二期：过滤条件（JSON 文本）
-  weight: z.number().int().min(0).max(10_000).default(100), // 相对权重，0 = 不参与轮换
-  position: z.number().int().min(0).max(10_000).default(0),
-  // F7 #17：Collect clicks / Schema / Monitoring / Notes。
-  collect_clicks: bool01On,
-  schema_type: z.enum(["redirect", "preload", "action"]).default("redirect"),
-  // #138：Offer selection 时机（Keitaro StreamObject offer_selection，0030 列）——
-  // before_click 签发时绑 offer（现状默认）；after_click 延迟到 LP 出站再选
-  // （引擎接线挂 #108 输出层 PR-2，快照字段先随本批定型）。
-  offer_selection: z.enum(["before_click", "after_click"]).default("before_click"),
-  // #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策。
-  // 仅 https、可空；与 rows 互斥（admin 写入层拦截）；「非本域」防御性校验在点击侧（zod 层不知部署域）。
-  direct_url: z
-    .string()
-    .trim()
-    .max(2048)
-    .nullable()
-    .default(null)
-    .refine(
-      (v) => v == null || v === "" || validFlowDirectUrl(v),
-      "direct_url must be an external https:// URL without credentials",
-    ),
-  // #104-S3：Action schema（Keitaro「Action」）——action_type 非空时完全取代 offer 决策。
-  //  界外值拒存（zod enum）；payload 仅内容型 action 使用（show_text/show_html），≤64KB（按 UTF-8 字节计，
-  //  避免多字节内容以码元计数绕过上限）。
-  action_type: z.enum(["show_text", "show_html", "show_404", "do_nothing"]).nullable().default(null),
-  action_payload: z
-    .string()
-    .refine((v) => v == null || new TextEncoder().encode(v).length <= 65_536, "action_payload must be <= 64KB (UTF-8)")
-    .nullable()
-    .default(null),
-  monitoring: bool01,
-  notes,
-});
+export const flowSchema = z
+  .object({
+    landing_offer_mode: z.enum(["paired", "independent"]).default("paired"),
+    schema_revision: z.string().min(1).max(128).default("legacy"),
+    campaign_id: idRef,
+    name,
+    offer_id: idRef,
+    landing_id: idRef,
+    // #73：is_default 三态——0 Regular / 1 Default / 2 Forced（强制 rotation）。
+    // bool01 被多 schema 共用禁全局改，flows 专属扩 literal(2)；#101 起 DB CHECK
+    // (0,1,2)（0024）+ 点击侧三层决策接线（click.ts），三态全链路生效。
+    is_default: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
+    state: z.enum(["active", "inactive"]).default("active"), // F3：inactive 不参与点击决策
+    filters: flowFilters, // F3 二期：过滤条件（JSON 文本）
+    weight: z.number().int().min(0).max(10_000).default(100), // 相对权重，0 = 不参与轮换
+    position: z.number().int().min(0).max(10_000).default(0),
+    // F7 #17：Collect clicks / Schema / Monitoring / Notes。
+    collect_clicks: bool01On,
+    schema_type: z.enum(["redirect", "preload", "action"]).default("redirect"),
+    // #138：Offer selection 时机（Keitaro StreamObject offer_selection，0030 列）——
+    // before_click 签发时绑 offer（现状默认）；after_click 延迟到 LP 出站再选
+    // （引擎接线挂 #108 输出层 PR-2，快照字段先随本批定型）。
+    offer_selection: z.enum(["before_click", "after_click"]).default("before_click"),
+    // #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策。
+    // 仅 https、可空；与 rows 互斥（admin 写入层拦截）；「非本域」防御性校验在点击侧（zod 层不知部署域）。
+    direct_url: z
+      .string()
+      .trim()
+      .max(2048)
+      .nullable()
+      .default(null)
+      .refine(
+        (v) => v == null || v === "" || validFlowDirectUrl(v),
+        "direct_url must be an external https:// URL without credentials",
+      ),
+    // #104-S3：Action schema（Keitaro「Action」）——action_type 非空时完全取代 offer 决策。
+    // Content payloads retain exact bytes; transfer payloads are validated as a Campaign ID below.
+    action_type: z.enum(FLOW_ACTION_TYPES).nullable().default(null),
+    action_payload: z
+      .string()
+      .refine(
+        (v) => v == null || new TextEncoder().encode(v).length <= 65_536,
+        "action_payload must be <= 64KB (UTF-8)",
+      )
+      .nullable()
+      .default(null),
+    monitoring: bool01,
+    notes,
+  })
+  .superRefine((value, ctx) => {
+    if (value.action_type !== "send_to_campaign") return;
+    const error = campaignTransferTargetError(value.action_payload, value.campaign_id);
+    if (error) ctx.addIssue({ code: "custom", path: ["action_payload"], message: error });
+  });
 
-/** #106-S1：Monitoring 任务（表 monitoring_tasks，挂在 flow 下而非通用对象）。
- *  四要素：Target（url 字面量 / offer 运行时解析）× Condition × Action（S1 仅存储，S2 执行）× Interval。
- *  条件值/动作值仅在对应类型下有意义，superRefine 交叉校验；action 与 #104 的 flow action_type
- *  是两个概念（那是点击内容分支，这是监控响应动作）。 */
+/** Monitoring 的配置与运行时共用具体公共 URL 契约，不接受宏或内部网络目的地。 */
 export const monitoringTaskSchema = z
   .object({
     target_type: z.enum(["url", "offer"]),
-    // url 时必须是 http(s) URL；offer 时是对象 id（数字化字符串，0020+ 整型主键）。
     target_value: z.string().trim().min(1).max(2048),
-    condition_type: z.enum(["url_is_down", "contains", "not_contains", "always"]),
+    condition_type: z.enum(["url_is_down", "not_respond", "contains", "not_contains", "always", "av_detected"]),
     condition_value: z.string().trim().max(1024).nullable().default(null),
-    action_type: z.enum(["disable_flow", "replace_direct_url", "webhook"]),
+    action_type: z.enum(["disable_flow", "replace_direct_url", "webhook", "grab_from_page"]),
     action_value: z.string().trim().max(2048).nullable().default(null),
+    alternative_urls: z
+      .string()
+      .max(32768)
+      .default("")
+      .transform((value) =>
+        value
+          .split(/\r?\n/)
+          .map((url) => url.trim())
+          .filter(Boolean)
+          .join("\n"),
+      ),
+    scan_page: bool01,
     interval_minutes: z.number().int().min(1).max(1440).default(15),
     state: z.enum(["active", "paused"]).default("active"),
+    task_revision: z.string().trim().min(1).max(128).optional(),
   })
   .superRefine((v, ctx) => {
-    if (v.target_type === "url" && !/^https?:\/\//i.test(v.target_value)) {
+    if (v.target_type === "url" && !safeMonitoringUrl(v.target_value)) {
       ctx.addIssue({
         code: "custom",
         path: ["target_value"],
-        message: "target_value must be an http(s):// URL when target_type=url",
+        message: "target_value must be a concrete public http(s):// URL when target_type=url",
+      });
+    }
+    if (v.target_type === "offer" && !/^[1-9]\d{0,14}$/.test(v.target_value)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["target_value"],
+        message: "target_value must be a positive integer offer ID when target_type=offer",
       });
     }
     if ((v.condition_type === "contains" || v.condition_type === "not_contains") && !v.condition_value) {
@@ -403,25 +437,42 @@ export const monitoringTaskSchema = z
         message: "condition_value is required for contains/not_contains",
       });
     }
-    if (v.action_type !== "disable_flow" && !v.action_value) {
+    if (
+      v.action_type !== "disable_flow" &&
+      !v.action_value &&
+      !(v.action_type === "replace_direct_url" && v.alternative_urls)
+    ) {
       ctx.addIssue({
         code: "custom",
         path: ["action_value"],
-        message: "action_value is required unless action_type=disable_flow",
+        message: "action_value is required; replacement may instead use alternative_urls",
       });
     }
-    if (v.action_type === "replace_direct_url" && v.action_value && !/^https:\/\//i.test(v.action_value)) {
+    if (v.action_type === "replace_direct_url" && v.action_value && !safeMonitoringUrl(v.action_value, true)) {
       ctx.addIssue({
         code: "custom",
         path: ["action_value"],
-        message: "replace_direct_url action_value must be an https:// URL",
+        message: "replace_direct_url action_value must be a concrete public https:// URL",
       });
     }
-    if (v.action_type === "webhook" && v.action_value && !/^https?:\/\//i.test(v.action_value)) {
+    if (
+      (v.action_type === "webhook" || v.action_type === "grab_from_page") &&
+      v.action_value &&
+      !safeMonitoringUrl(v.action_value)
+    ) {
       ctx.addIssue({
         code: "custom",
         path: ["action_value"],
-        message: "webhook action_value must be an http(s):// URL",
+        message: "action_value must be a concrete public http(s):// URL",
+      });
+    }
+    const alternatives = v.alternative_urls ? v.alternative_urls.split("\n") : [];
+    const primaryCount = v.action_type === "replace_direct_url" && v.action_value ? 1 : 0;
+    if (alternatives.length + primaryCount > 16 || alternatives.some((url) => !safeMonitoringUrl(url, true))) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["alternative_urls"],
+        message: "replacement candidates must contain at most 16 concrete public https:// URLs",
       });
     }
   });
@@ -447,6 +498,7 @@ export const sourceSchema = z.object({
   type: z.enum(["manual", "api", "cost_pull"]).default("manual"),
   // Parameters 行：[{name,value}] JSON；凭据只存引用，不存明文 secret。
   api_config: jsonRows(),
+  inbound_parameters: inboundParameters,
   // F7 #18：Template / Traffic loss / S2S postback。
   template: z.string().trim().max(128).nullable().default(null),
   traffic_loss: z.number().min(0).max(100).default(0),
@@ -526,6 +578,7 @@ export const ENTITIES = {
       "payout_auto",
       "conversion_cap_enabled",
       "daily_cap",
+      "total_cap",
       "conversion_timezone",
       "alternative_offer_id",
       "notes",
@@ -550,6 +603,7 @@ export const ENTITIES = {
       "cost_model",
       "cost",
       "parameters",
+      "inbound_parameters",
       "s2s_postbacks",
       "send_se_referrer",
       "use_title_as_keyword",
@@ -582,6 +636,7 @@ export const ENTITIES = {
       "offer_selection",
       "landing_offer_mode",
       "schema_revision",
+      "runtime_revision",
       "direct_url",
       "action_type",
       "action_payload",
@@ -598,7 +653,17 @@ export const ENTITIES = {
   sources: {
     table: "sources",
     schema: sourceSchema,
-    fields: ["name", "status", "group_name", "type", "api_config", "template", "traffic_loss", "s2s_postback"],
+    fields: [
+      "name",
+      "status",
+      "group_name",
+      "type",
+      "api_config",
+      "inbound_parameters",
+      "template",
+      "traffic_loss",
+      "s2s_postback",
+    ],
   },
   networks: {
     table: "networks",
@@ -704,6 +769,7 @@ export interface EntityListFilter {
   source?: string;
   network?: string;
   campaignId?: string;
+  favourite?: boolean;
 }
 
 function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; params: unknown[] } {
@@ -734,6 +800,10 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
   if (filter.campaignId && def.fields.includes("campaign_id")) {
     clauses.push("campaign_id = ?");
     params.push(filter.campaignId);
+  }
+  if (def.table === "flows" && filter.favourite !== undefined) {
+    clauses.push("is_favourite = ?");
+    params.push(filter.favourite ? 1 : 0);
   }
   return { sql: clauses.join(" AND "), params };
 }

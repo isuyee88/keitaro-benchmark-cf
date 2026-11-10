@@ -37,7 +37,9 @@ interface FlowTargetRow {
 const FLOW_TARGET_SELECT = `SELECT f.landing_offer_mode, f.state, f.direct_url, f.action_type,
   (EXISTS (SELECT 1 FROM offers o WHERE o.id = f.offer_id AND o.archived_at IS NULL AND o.status = 'active')
    OR EXISTS (SELECT 1 FROM flow_schema_rows r JOIN offers o ON o.id = r.offer_id
-     WHERE r.flow_id = f.id AND r.weight > 0 AND o.archived_at IS NULL AND o.status = 'active')) AS has_offer_target
+     WHERE r.flow_id = f.id AND r.weight > 0 AND o.archived_at IS NULL AND o.status = 'active')
+   OR EXISTS (SELECT 1 FROM flow_offer_pool p JOIN offers o ON o.id = p.offer_id
+     WHERE p.flow_id = f.id AND p.weight > 0 AND o.archived_at IS NULL AND o.status = 'active')) AS has_offer_target
   FROM flows f`;
 
 export const trackingLinks = new Hono<{ Bindings: Env }>();
@@ -77,8 +79,8 @@ trackingLinks.post("/", async (c) => {
         .bind(flowId, campaignId)
         .first<FlowTargetRow>()
     : null;
-  if (boundFlow && boundFlow.landing_offer_mode !== "paired")
-    return c.json({ ok: false, status: 400, error: "independent Flow drafts have no tracking runtime" }, 400);
+  if (boundFlow && !["paired", "independent"].includes(boundFlow.landing_offer_mode))
+    return c.json({ ok: false, status: 400, error: "unsupported Flow mode" }, 400);
   if (flowId && (!boundFlow || boundFlow.state !== "active"))
     return c.json({ ok: false, status: 404, error: "flow not found or inactive" }, 404);
 
@@ -97,7 +99,7 @@ trackingLinks.post("/", async (c) => {
       : (
           await c.env.DB.prepare(
             FLOW_TARGET_SELECT +
-              " WHERE f.campaign_id = ? AND f.landing_offer_mode = 'paired' AND f.state = 'active' AND f.archived_at IS NULL",
+              " WHERE f.campaign_id = ? AND f.landing_offer_mode IN ('paired','independent') AND f.state = 'active' AND f.archived_at IS NULL",
           )
             .bind(campaignId)
             .all<FlowTargetRow>()

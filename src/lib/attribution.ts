@@ -6,6 +6,7 @@
 //      读封装对「表尚不存在」返回 null 并把 read 能力留到 M4（红线：M3 不建 conversions 真表）。
 // 归因规则（docs/m3-plan.md §5）：click↔conversion 以 clickId 为关联键；clickId 是点击唯一真源。
 // 两个查询 mapRows 归一化自 binding 返回的扁平行。
+import { CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 
 export interface AttributionRow {
   clickId: string;
@@ -25,7 +26,11 @@ export interface AttributionQuery {
 
 // 1) AE 回查单条：b1=clickId，取最早一条（该点击的首次记录）。
 // Analytics SQL 方言：自动带账户 scope（无 accountTag），必须给时间下界。
-export function clickMatchQuery(clickId: string, sinceISO: string): AttributionQuery {
+export function clickMatchQuery(
+  clickId: string,
+  sinceISO: string,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+): AttributionQuery {
   const sql = `
 SELECT
   blob1                       AS clickId,
@@ -36,7 +41,7 @@ SELECT
   blob5                       AS sourceId,
   double1                     AS isUnique,
   blob12                      AS ts
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(dataset)}
 WHERE blob1 = $clickId
   AND timestamp >= $since
 ORDER BY timestamp ASC

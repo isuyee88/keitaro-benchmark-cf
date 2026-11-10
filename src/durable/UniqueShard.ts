@@ -2,7 +2,14 @@
 // Same-key decisions and writes are queued. SQLite-backed (new_sqlite_classes).
 // 判据：拆主走 ip_ua（行业默认），cookie 命中仅作 repeat 佐证、不进判重内存。
 import { DurableObject } from "cloudflare:workers";
-import { bindingTtlSeconds, type VisitorBindingRequest, type VisitorBindingResult } from "../lib/visitor-binding";
+import { pickPairedRow } from "../lib/paired-visitor-binding";
+import {
+  bindingTtlSeconds,
+  type VisitorBindingRequest,
+  type VisitorBindingResult,
+  type VisitorBundleBindingRequest,
+  type VisitorBundleBindingResult,
+} from "../lib/visitor-binding";
 
 const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
 const DEFAULT_UNIQUE_KEY_TTL_MS = 30 * 60 * 1000; // 判重键默认有效期 30min（#135 可按 campaign.cookies_ttl 覆盖）
@@ -10,6 +17,16 @@ const BINDING_PREFIX = "visitor_binding:v1:";
 const BINDING_META = "visitor_binding_meta:v1";
 const MAX_BINDINGS = 50_000;
 const CLEANUP_BATCH = 32;
+const BUNDLE_PREFIX = "visitor_bundle:v1:";
+const BUNDLE_META = "visitor_bundle_meta:v1";
+interface BundleRecord {
+  generation: string;
+  flowVersionId: string;
+  policy: "sl" | "slo";
+  landingId: string;
+  offerId: string;
+  expiresAt: number;
+}
 interface BindingRecord {
   flowId: string;
   generation: string;
@@ -28,6 +45,82 @@ function validRecord(value: unknown): value is BindingRecord {
     typeof record.generation === "string" &&
     typeof record.expiresAt === "number" &&
     Number.isFinite(record.expiresAt)
+  );
+}
+
+const bundleId = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 128;
+const bundleHash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+function validBundleRecord(value: unknown): value is BundleRecord {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Partial<BundleRecord>;
+  return (
+    bundleId(record.generation) &&
+    bundleHash(record.flowVersionId) &&
+    (record.policy === "sl" || record.policy === "slo") &&
+    (record.landingId === "" || bundleId(record.landingId)) &&
+    (record.offerId === "" || bundleId(record.offerId)) &&
+    typeof record.expiresAt === "number" &&
+    Number.isFinite(record.expiresAt)
+  );
+}
+
+function validBundleRequest(input: VisitorBundleBindingRequest): boolean {
+  const ids = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.length <= 50 && value.every(bundleId) && new Set(value).size === value.length;
+  if (
+    !input ||
+    !bundleHash(input.visitorKey) ||
+    !bundleId(input.generation) ||
+    !bundleId(input.flowId) ||
+    !bundleHash(input.flowVersionId) ||
+    (input.policy !== "sl" && input.policy !== "slo") ||
+    (input.stage !== "entry" && input.stage !== "cta") ||
+    (input.selectionStage !== "before" && input.selectionStage !== "after") ||
+    !ids(input.eligibleLandingIds) ||
+    !ids(input.eligibleOfferIds) ||
+    input.ttlSeconds !== bindingTtlSeconds(input.ttlSeconds)
+  )
+    return false;
+  if (input.pairedRows !== undefined || input.rowSeed !== undefined) {
+    if (
+      input.stage !== "entry" ||
+      input.selectionStage !== "before" ||
+      !Number.isInteger(input.rowSeed) ||
+      input.rowSeed! < 0 ||
+      input.rowSeed! > 0xffff_ffff ||
+      !Array.isArray(input.pairedRows) ||
+      input.pairedRows.length < 1 ||
+      input.pairedRows.length > 50 ||
+      !input.pairedRows.every(
+        (row) =>
+          row &&
+          (row.landingId === "" || input.eligibleLandingIds.includes(row.landingId)) &&
+          input.eligibleOfferIds.includes(row.offerId) &&
+          Number.isInteger(row.weight) &&
+          row.weight > 0 &&
+          row.weight <= 10_000,
+      )
+    )
+      return false;
+    const proposed = pickPairedRow(input.pairedRows, input.rowSeed!);
+    return proposed.landingId === input.proposedLandingId && proposed.offerId === input.proposedOfferId;
+  }
+  if (
+    input.eligibleLandingIds.length
+      ? !input.eligibleLandingIds.includes(input.proposedLandingId)
+      : input.proposedLandingId !== ""
+  )
+    return false;
+  const deferred = input.stage === "entry" && input.selectionStage === "after" && input.proposedLandingId !== "";
+  if (deferred) {
+    if (input.eligibleOfferIds.length !== 0 || input.proposedOfferId !== "") return false;
+  } else if (!input.eligibleOfferIds.length || !input.eligibleOfferIds.includes(input.proposedOfferId)) return false;
+  return (
+    input.stage !== "cta" ||
+    (input.eligibleLandingIds.length === 1 &&
+      input.proposedLandingId !== "" &&
+      (input.selectionStage !== "before" || input.eligibleOfferIds.length === 1))
   );
 }
 
@@ -223,6 +316,96 @@ export class UniqueShard extends DurableObject {
       // Commit cleanup/cursor even when full, so later pages can free expired capacity.
       if (result.capacityExceeded) throw new Error("Visitor binding capacity exceeded");
       return { flowId: result.flowId };
+    });
+  }
+
+  /** Only eligible pool IDs are sticky. Historical CTA requests cannot replace a newer entry's bundle. */
+  async selectVisitorBundle(input: VisitorBundleBindingRequest): Promise<VisitorBundleBindingResult> {
+    if (!validBundleRequest(input)) throw new Error("Invalid visitor bundle request");
+    const proposed = { landingId: input.proposedLandingId, offerId: input.proposedOfferId };
+    // sl has no target to retain when this Flow has no eligible Landing.
+    if (
+      input.policy === "sl" &&
+      (input.pairedRows ? !input.pairedRows.some((row) => row.landingId) : input.proposedLandingId === "")
+    )
+      return proposed;
+    // A Before capability already fixes its Offer; sl never binds Offers at CTA.
+    if (input.stage === "cta" && (input.selectionStage === "before" || input.policy === "sl")) return proposed;
+    return this.withKeyQueue(BUNDLE_META, async () => {
+      const result = await this.ctx.storage.transaction(async (txn) => {
+        const now = Date.now();
+        const storageKey = `${BUNDLE_PREFIX}${input.visitorKey}:${encodeURIComponent(input.flowId)}`;
+        const stored = await txn.get<unknown>(storageKey);
+        const reusable =
+          validBundleRecord(stored) &&
+          stored.expiresAt > now &&
+          stored.generation === input.generation &&
+          stored.policy === input.policy &&
+          stored.flowVersionId === input.flowVersionId;
+        if (input.stage === "cta" && (!reusable || stored.landingId !== input.proposedLandingId))
+          return { ...proposed, capacityExceeded: false };
+        const meta = (await txn.get<BindingMeta>(BUNDLE_META)) ?? { count: 0, cursor: "" };
+        if (
+          !Number.isInteger(meta.count) ||
+          meta.count < 0 ||
+          meta.count > MAX_BINDINGS ||
+          typeof meta.cursor !== "string" ||
+          meta.cursor.length > 1024 ||
+          (meta.cursor !== "" && !meta.cursor.startsWith(BUNDLE_PREFIX))
+        )
+          throw new Error("Invalid visitor bundle metadata");
+        const page = await txn.list<unknown>({
+          prefix: BUNDLE_PREFIX,
+          startAfter: meta.cursor || undefined,
+          limit: CLEANUP_BATCH,
+        });
+        const deletions = [...page]
+          .filter(([, value]) => !validBundleRecord(value) || value.expiresAt <= now)
+          .map(([key]) => key);
+        const existed = stored !== undefined && !deletions.includes(storageKey);
+        const count = Math.max(0, meta.count - deletions.length);
+        const cursor = page.size < CLEANUP_BATCH ? "" : [...page.keys()][page.size - 1];
+        const ordinaryLandingId =
+          reusable && input.eligibleLandingIds.includes(stored.landingId) ? stored.landingId : input.proposedLandingId;
+        const selectingOffer = input.proposedOfferId !== "";
+        const ordinaryOfferId =
+          selectingOffer && input.policy === "slo" && reusable && input.eligibleOfferIds.includes(stored.offerId)
+            ? stored.offerId
+            : input.proposedOfferId;
+        const paired = input.pairedRows
+          ? ((reusable && input.policy === "slo"
+              ? input.pairedRows.find((row) => row.landingId === stored.landingId && row.offerId === stored.offerId)
+              : undefined) ??
+            pickPairedRow(
+              reusable && input.policy === "sl" && input.pairedRows.some((row) => row.landingId === stored.landingId)
+                ? input.pairedRows.filter((row) => row.landingId === stored.landingId)
+                : input.pairedRows,
+              input.rowSeed!,
+            ))
+          : null;
+        const landingId = paired?.landingId ?? ordinaryLandingId;
+        const offerId = paired?.offerId ?? ordinaryOfferId;
+        const deferredOffer = reusable && stored.landingId === landingId ? stored.offerId : "";
+        const record: BundleRecord = {
+          generation: input.generation,
+          flowVersionId: input.flowVersionId,
+          policy: input.policy,
+          landingId,
+          offerId: input.policy === "sl" ? "" : selectingOffer ? offerId : deferredOffer,
+          expiresAt: now + input.ttlSeconds * 1000,
+        };
+        const capacityExceeded = !existed && count >= MAX_BINDINGS;
+        for (const key of deletions) await txn.delete(key);
+        if (!capacityExceeded) await txn.put(storageKey, record);
+        await txn.put(BUNDLE_META, {
+          count: count + (!existed && !capacityExceeded ? 1 : 0),
+          cursor,
+        } satisfies BindingMeta);
+        return { landingId, offerId, capacityExceeded };
+      });
+      // Expiry cursor progress is durable even when a new record cannot fit.
+      if (result.capacityExceeded) throw new Error("Visitor bundle capacity exceeded");
+      return { landingId: result.landingId, offerId: result.offerId };
     });
   }
 

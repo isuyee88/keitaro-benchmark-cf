@@ -101,6 +101,6 @@ node "$env:USERPROFILE/.codex/tools/verify-codex-runtime-calls.mjs" memory
 
 恢复使用已保留的 config/profile/Terminal/PATH 备份复制回原位置，再新开终端验证；记忆回退前保存当前数据，不用删除或清缓存作为常规修复。
 
-npm run deploy 必须显式传 staging 或 prod 并经 ops/run.mjs。**当前 staging 与生产共享 Worker/D1，不能将 staging 作为隔离演练环境。** 缺失环境与生产确认拒绝由负向测试验证，不实际部署。远程迁移、发布、push/merge按现有明确授权与 runbook 运行，工具配置授权不代替生产操作授权。
+npm run deploy 必须显式传 staging 或 prod 并经 ops/run.mjs。**本地混合联调可直接使用模拟生产 Worker/D1/AE 资源并读写测试数据；删除、purge 和其他不可逆清理由用户单独批准。** 缺失环境与生产确认拒绝由负向测试验证，不实际部署。远程迁移、发布、push/merge按现有明确授权与 runbook 运行，工具配置授权不代替生产操作授权。
 
 本轮运行态证据与未通过项回填 Issue #181。特别是官方 OpenAI 文档端点在当前网络返回403时，保留该缺口，使用已获取的官方源码/schema和本地 help 佐证具体行为；不能关闭检查或声称全链路全绿。

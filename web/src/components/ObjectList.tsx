@@ -11,6 +11,9 @@ import DragHandle from "./DragHandle";
 import { Icon } from "./icons";
 import Pagination from "./Pagination";
 import ToneValue from "./ToneValue";
+import FlowFavouriteButton from "./FlowFavouriteButton";
+import FlowFavouriteFilter from "./FlowFavouriteFilter";
+import { offerCapacityText } from "../lib/offer-capacity";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
 import { cloneFlow } from "../lib/flow-clone";
@@ -283,6 +286,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [groupFilter, setGroupFilter] = useState(init.groupFilter);
   const [sourceFilter, setSourceFilter] = useState(init.sourceFilter);
   const [networkFilter, setNetworkFilter] = useState(init.networkFilter);
+  const [favouriteOnly, setFavouriteOnly] = useState(name === "flows" && params.get("favourite") === "1");
   const [range, setRange] = useState(init.range);
   // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
   // #120：custom 区间经 URL since/until 参数还原（读一次挂载初值快照，非法回退 24h）。
@@ -338,7 +342,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     setSelected([]);
     setBulkResult(null);
     setBulkGroup("");
-  }, [search, stateFilter, groupFilter, sourceFilter, networkFilter, pageSize, sort, order, name]);
+  }, [search, stateFilter, groupFilter, sourceFilter, networkFilter, favouriteOnly, pageSize, sort, order, name]);
 
   // 筛选/分页/排序写回 URL（replace，不污染 history）；与当前 URL 相同则跳过，避免循环。
   useEffect(() => {
@@ -348,6 +352,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     if (groupFilter) next.set("group", groupFilter);
     if (sourceFilter) next.set("source", sourceFilter);
     if (networkFilter) next.set("network", networkFilter);
+    if (name === "flows" && favouriteOnly) next.set("favourite", "1");
     if (page > 0) next.set("page", String(page));
     if (pageSize !== defaultPageSize) next.set("size", String(pageSize));
     if (sort !== "created_at") next.set("sort", sort);
@@ -365,6 +370,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
     groupFilter,
     sourceFilter,
     networkFilter,
+    favouriteOnly,
+    name,
     page,
     pageSize,
     sort,
@@ -388,6 +395,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       groupFilter,
       sourceFilter,
       networkFilter,
+      favouriteOnly,
       sort,
       order,
     ],
@@ -400,6 +408,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
         group: groupFilter || undefined,
         source: sourceFilter || undefined,
         network: networkFilter || undefined,
+        favourite: name === "flows" && favouriteOnly ? true : undefined,
+        includeCapacity: name === "offers" ? true : undefined,
         sort,
         order,
       }),
@@ -551,6 +561,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
     if (col.metric) return statsQ.error ? "—" : metricText(col.metric, stats.get(String(row.id)));
     switch (col.key) {
+      case "capacity":
+        return offerCapacityText(row.capacity);
       case "source":
         return row.default_source_id == null ? "—" : String(row.default_source_id);
       case "group":
@@ -599,6 +611,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
             group: groupFilter || undefined,
             source: sourceFilter || undefined,
             network: networkFilter || undefined,
+            favourite: name === "flows" && favouriteOnly ? true : undefined,
             sort,
             order,
           });
@@ -793,6 +806,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           group: groupFilter || undefined,
           source: sourceFilter || undefined,
           network: networkFilter || undefined,
+          favourite: name === "flows" && favouriteOnly ? true : undefined,
           sort,
           order,
         });
@@ -946,6 +960,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
+        {name === "flows" && <FlowFavouriteFilter value={favouriteOnly} onChange={setFavouriteOnly} />}
         {ui.filters.map((f) => {
           const enabled = !!f.enabled;
           // #22：group/source/network 的选项来自真实对象；其余用静态枚举。
@@ -1313,9 +1328,18 @@ export default function ObjectList({ name }: { name: EntityName }) {
                   {visibleColumns.map((c) => (
                     <td key={c.key} className={c.align === "right" ? "text-right" : ""}>
                       {c.kind === "name" ? (
-                        <Link className="tc-link" to={`${config.path}/${row.id}`}>
-                          {cellText(c, row)}
-                        </Link>
+                        <span className="inline-flex items-center gap-1">
+                          {name === "flows" && (
+                            <FlowFavouriteButton
+                              flowId={String(row.id)}
+                              flowName={String(row.name ?? row.id)}
+                              isFavourite={Number(row.is_favourite) === 1}
+                            />
+                          )}
+                          <Link className="tc-link" to={`${config.path}/${row.id}`}>
+                            {cellText(c, row)}
+                          </Link>
+                        </span>
                       ) : c.metric && TONE_METRICS.has(c.metric) ? (
                         statsQ.error ? (
                           "—"

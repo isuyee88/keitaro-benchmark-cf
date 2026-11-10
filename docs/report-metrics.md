@@ -30,4 +30,4 @@ Custom metric formulas already have their own #14 implementation and tests. The 
 
 - Real SQLite integration executes the migrated schema and report SQL for sale/lead/rejected, approved money, windows, campaign constraints, conversion-only groups, network membership and pagination. Only the external AE transport is substituted.
 - Browser route fixtures verify presentation, column selection and filtered totals; they are component regressions, not evidence of a real Cloudflare/D1 endpoint.
-- Cloud Preview runs full Playwright and real endpoint read checks. Production verification is read-only after the normal reviewed PR/CI deployment; never seed shared staging/production data.
+- Cloud Preview runs full Playwright and real endpoint read checks. Local integration and post-deployment verification may read, insert, and update the simulated production data under the user's standing authorization. Use the existing production bindings directly; record created object IDs and retain test data. Deletion, purge, and irreversible cleanup, including test teardown, require separate explicit approval. Reviewed PR/CI deployment gates remain in force.

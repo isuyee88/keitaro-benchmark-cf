@@ -35,6 +35,7 @@ import {
   queryConversionDimension,
   queryGroupedConversions,
 } from "../lib/report-metrics";
+import { clickAeDataset } from "../lib/ae-dataset";
 
 export const report = new Hono<{ Bindings: Env }>();
 report.use("*", requireAdmin);
@@ -87,6 +88,7 @@ async function cachedDimension(
 }
 
 report.get("/", async (c) => {
+  const dataset = clickAeDataset(c.env.ENVIRONMENT);
   const campaign = c.req.query("campaign");
   if (!campaign) return c.json({ ok: false, error: "need ?campaign=" }, 400);
   if (campaign.length > MAX_CAMPAIGN_ID)
@@ -97,7 +99,7 @@ report.get("/", async (c) => {
   try {
     // campaign 报表也走 KV：键独立命名空间，避免与 /over 维度缓存互撞。
     const rows = await cachedRows(c.env.AE_STATS_CACHE, `stats:campaign:${campaign}:${since}`, CACHE_TTL.reportKv, () =>
-      queryReport<ReportRow>(c.env.ANALYTICS_SQL, campaignReportQuery(campaign, since)),
+      queryReport<ReportRow>(c.env.ANALYTICS_SQL, campaignReportQuery(campaign, since, dataset)),
     );
     return c.json({ ok: true, campaign, since, rows: mapRows(rows) });
   } catch (e: any) {
@@ -106,6 +108,7 @@ report.get("/", async (c) => {
 });
 
 report.get("/over", async (c) => {
+  const dataset = clickAeDataset(c.env.ENVIRONMENT);
   const bucketRaw = c.req.query("bucket");
   const bucket = bucketRaw as Bucket | undefined;
   if (bucketRaw && !BUCKETS.includes(bucket!)) {
@@ -132,7 +135,10 @@ report.get("/over", async (c) => {
         `stats:v3:dim:__timeseries__:${bucket}:${since}:${until ?? ""}${metrics ? ":m1" : ""}`,
         CACHE_TTL.reportKv,
         async () => {
-          const ae = await queryReport<ReportRow>(c.env.ANALYTICS_SQL, timeSeriesReportQuery(since, bucket, until));
+          const ae = await queryReport<ReportRow>(
+            c.env.ANALYTICS_SQL,
+            timeSeriesReportQuery(since, bucket, until, dataset),
+          );
           if (!metrics || !c.env.DB) return ae;
           const conv = await queryConversionBuckets(c.env.DB, bucket, since, until);
           return mergeBucketMetrics(ae, conv);
@@ -159,11 +165,11 @@ report.get("/over", async (c) => {
         CACHE_TTL.reportKv,
         async () => {
           const ae = metrics
-            ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, since, until, campaignId)
+            ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, since, until, campaignId, dataset)
             : mapDimensionRows(
                 await queryReport<Record<string, unknown>>(
                   c.env.ANALYTICS_SQL,
-                  dimensionRangeQuery(dim, since, until, campaignId),
+                  dimensionRangeQuery(dim, since, until, campaignId, undefined, dataset),
                 ),
                 dim,
               );
@@ -185,11 +191,11 @@ report.get("/over", async (c) => {
       since,
       async () => {
         const ae = metrics
-          ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, since, undefined, campaignId)
+          ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, since, undefined, campaignId, dataset)
           : mapDimensionRows(
               await queryReport<Record<string, unknown>>(
                 c.env.ANALYTICS_SQL,
-                dimensionReportQuery(dim, since, campaignId),
+                dimensionReportQuery(dim, since, campaignId, undefined, dataset),
               ),
               dim,
             );
@@ -222,6 +228,7 @@ function parseFilters(c: { req: { query: (k: string) => string | undefined } }):
 // GET /api/report/group?dims=offerId,campaignId&since_iso=&metrics=1&filter_country=US
 //                        &limit=2000&offset=0   ← #36 分页（默认 limit 500 保持旧行为）
 report.get("/group", async (c) => {
+  const dataset = clickAeDataset(c.env.ENVIRONMENT);
   const rawDims = c.req.query("dims");
   const dims = [
     ...new Set(
@@ -278,7 +285,7 @@ report.get("/group", async (c) => {
         const conv =
           metrics && c.env.DB ? await queryGroupedConversions(c.env.DB, dims as Dim[], since, filters, until) : null;
         if (conv) {
-          const clicks = await queryAllClickGroups(c.env.ANALYTICS_SQL, dims as Dim[], since, filters, until);
+          const clicks = await queryAllClickGroups(c.env.ANALYTICS_SQL, dims as Dim[], since, filters, until, dataset);
           const merged = mergeGroupedMetrics(clicks, conv).sort(
             (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
           );
@@ -286,7 +293,7 @@ report.get("/group", async (c) => {
         }
         const ae = await queryReport<Record<string, unknown>>(
           c.env.ANALYTICS_SQL,
-          groupedDimensionQuery(dims as Dim[], since, filters, { limit, offset }, until),
+          groupedDimensionQuery(dims as Dim[], since, filters, { limit, offset }, until, dataset),
         );
         const hasMore = ae.length > limit;
         const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as Dim[]);
@@ -313,6 +320,7 @@ report.get("/group", async (c) => {
 
 // D1 membership aggregation is intentionally separate from AE/rollup dimensions.
 report.get("/networks", async (c) => {
+  const dataset = clickAeDataset(c.env.ENVIRONMENT);
   const rawSince = c.req.query("since_iso");
   const rawUntil = c.req.query("until_iso");
   if (!isValidSince(rawSince) || !isValidSince(rawUntil))
@@ -326,7 +334,7 @@ report.get("/networks", async (c) => {
       c.env.AE_STATS_CACHE,
       "stats:v3:networks:" + since + ":" + (rawUntil ?? ""),
       CACHE_TTL.reportKv,
-      () => networkReport(c.env.DB, c.env.ANALYTICS_SQL, since, rawUntil || undefined),
+      () => networkReport(c.env.DB, c.env.ANALYTICS_SQL, since, rawUntil || undefined, dataset),
     );
     return c.json({ ok: true, since, until: rawUntil ?? null, attribution: "current-offer-membership", rows });
   } catch (e: any) {

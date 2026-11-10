@@ -1,0 +1,26 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch } from "../lib/api";
+import { offerCapacityText, type OfferCapacityState } from "../lib/offer-capacity";
+
+export default function OfferCapacityStatus({ offerId, enabled }: { offerId: string; enabled: boolean }) {
+  const query = useQuery({
+    queryKey: ["entity", "offers", offerId, "capacity"],
+    queryFn: () =>
+      apiFetch<{ capacity: OfferCapacityState["value"] }>(`/api/admin/offers/${encodeURIComponent(offerId)}/capacity`),
+    enabled,
+    retry: false,
+    refetchOnMount: "always",
+  });
+  const label = !enabled
+    ? "Disabled"
+    : query.isFetching
+      ? "Loading…"
+      : query.isError
+        ? "Unavailable"
+        : offerCapacityText({ status: "available", value: query.data?.capacity });
+  return (
+    <p role="status" aria-label="Offer capacity" className="mb-4 text-sm text-[var(--tc-text-muted)]">
+      Capacity: {label}
+    </p>
+  );
+}

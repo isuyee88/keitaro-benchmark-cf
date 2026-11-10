@@ -13,6 +13,32 @@ import {
 const request = { campaignId: "1", flowId: "2", since: "2026-11-09T00:00:00.000Z", until: "2026-11-10T00:00:00.000Z" };
 afterEach(() => vi.unstubAllGlobals());
 describe("#250 independent nullable progression decoder", () => {
+  it("accepts a successful empty business query awaiting ingestion evidence without turning nulls into zero", () => {
+    const fixture = progressionReportFixture(request, "pending");
+    const response = {
+      ...fixture,
+      summary: {
+        ...fixture.summary,
+        queryState: "ready",
+        source: "ae",
+        dataAsOf: request.until,
+      },
+    };
+    expect(progressionResponseSchema.safeParse(response).success).toBe(true);
+    const decoded = parseProgressionResponse(response, request);
+    expect(decoded.capture.state).toBe("pending");
+    expect(decoded.metrics.lpViews.value).toBeNull();
+    expect(formatProgressionMetric(decoded.metrics.lpViews)).toBe("—");
+  });
+  it("rejects counts beyond the safe aggregate range in both server and client decoders", () => {
+    const response = progressionReportFixture(request, "available", {
+      lpViews: Number.MAX_SAFE_INTEGER + 1,
+      lpClicks: 0,
+      offerVisits: 0,
+    });
+    expect(progressionResponseSchema.safeParse(response).success).toBe(false);
+    expect(() => parseProgressionResponse(response, request)).toThrow();
+  });
   it("rejects a JSON array queryState instead of coercing it to a valid partial state", () => {
     const fixture = progressionReportFixture(request, "partial");
     const malformed = { ...fixture, summary: { ...fixture.summary, queryState: ["not_queried"] } };

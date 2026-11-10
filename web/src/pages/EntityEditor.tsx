@@ -8,7 +8,13 @@ import { useNavigate, useParams } from "react-router";
 import CampaignLists from "../components/CampaignLists";
 import TemplateCombobox from "../components/TemplateCombobox";
 import FlowPoolEditor from "../components/FlowPoolEditor";
+import FlowMonitoringPanel from "../components/FlowMonitoringPanel";
+import FlowFiltersEditor from "../components/FlowFiltersEditor";
+import InboundParametersEditor from "../components/InboundParametersEditor";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
+import FlowFavouriteButton from "../components/FlowFavouriteButton";
+import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
+import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
@@ -32,12 +38,11 @@ import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
 import { flowSchemaFormError, flowSchemaFormMode, flowSchemaPayload } from "../lib/flow-schema-form";
 import { flowPoolPayload, parseFlowPool, type FlowPoolEntry } from "../lib/flow-pools";
 import { exportFlowSchema, importFlowSchema } from "../lib/flow-schema-transfer";
-import { resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
+import { FLOW_ACTION_TYPES, resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
 import { refreshEntityCache } from "../lib/entity-cache";
-import { apiFetch } from "../lib/api";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
-import { fetchGeoProfiles, geoProfilesQueryKey } from "../lib/geo-profiles";
+import { flowFiltersFormError, inboundAliasesFormError } from "../lib/flow-filter-form";
 import {
   networkTemplateOptions,
   networkTemplateRows,
@@ -65,7 +70,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     ],
     Lists: [],
     Tracking: ["default_offer_id", "send_se_referrer", "use_title_as_keyword", "send_query_params"],
-    Parameters: ["parameters"],
+    Parameters: ["inbound_parameters", "parameters"],
     "S2S postbacks": ["s2s_postbacks"],
     Notes: ["notes"],
   },
@@ -82,6 +87,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "payout_auto",
       "conversion_cap_enabled",
       "daily_cap",
+      "total_cap",
       "conversion_timezone",
       "alternative_offer_id",
     ],
@@ -111,7 +117,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     "": ["name", "campaign_id", "group_name", "folder", "type", "state", "html"],
   },
   sources: {
-    "": ["name", "group_name", "type", "template", "traffic_loss", "s2s_postback", "api_config"],
+    "": ["name", "group_name", "type", "template", "traffic_loss", "s2s_postback", "inbound_parameters", "api_config"],
   },
   networks: {
     "": ["name", "status", "group_name", "template", "postback_url", "offer_parameters", "notes"],
@@ -454,95 +460,6 @@ function rowsToJson(rows: RowEntry[]): string {
   return clean.length === 0 ? "" : JSON.stringify(clean.map((r) => ({ name: r.name.trim(), value: r.value })));
 }
 
-// —— #73 Flow Filters 结构化编辑器 ——
-
-/** 结构化 filter 行类型（对标 Keitaro Filters tab；63 类型枚举先落 3 代表 + 宽键兼容）。 */
-interface FlowFilterRow {
-  type: string;
-  /** 值列表：Country 多选 / Keyword 逗号切分文本 / Uniqueness 布尔均存 string[]。 */
-  values: string[];
-  /** Uniqueness 等布尔型：checked 表达 IS NOT（negate）。 */
-  negate?: boolean;
-}
-
-const FLOW_FILTER_TYPE_OPTIONS = [
-  { value: "country", label: "Country" },
-  { value: "keyword", label: "Keyword" },
-  { value: "uniqueness", label: "Uniqueness" },
-  // #138：对齐引擎现有 6 维 + Limit clicks（编辑器 3 → 7）。
-  // value 用引擎/服务端同款小写键（sourceid/subid）——camelCase 过不了 flowFilters
-  // zod 键白名单 /^[a-z_]{1,32}$/（保存即 400），引擎 case 本也是小写。
-  { value: "device", label: "Device" },
-  { value: "sourceid", label: "Traffic source" },
-  { value: "subid", label: "Sub ID" },
-  { value: "limit_clicks", label: "Limit clicks" },
-];
-
-/** 结构化类型白名单；其余小写宽键（device/sourceid/subid 等）直通行存取。 */
-const STRUCTURED_TYPES = ["country", "keyword", "uniqueness"];
-
-/** 存量 JSON 兼容读入：known 4 维 → 结构化行；其余小写宽键 → 直通行；__mode → AND·OR；
- * #138 __negate（string[]）→ per-row IS NOT（与存量 uniqueness ["false"] hack 统一收敛）。 */
-function parseFlowFilters(value: string): { rows: FlowFilterRow[]; mode: "AND" | "OR" } {
-  const rows: FlowFilterRow[] = [];
-  let mode: "AND" | "OR" = "AND";
-  let negates = new Set<string>();
-  if (value.trim()) {
-    try {
-      const o = JSON.parse(value);
-      if (o && typeof o === "object" && !Array.isArray(o)) {
-        // #138：__negate 先预扫描（与引擎 parseFlowFilters 同法）——写侧把 __negate
-        // 追加在 payload 末尾，单次迭代处理维度行时集合还是空的 → reject 回显丢失、
-        // 再保存静默翻回 accept。
-        const rawNegate = (o as Record<string, unknown>)["__negate"];
-        if (Array.isArray(rawNegate)) negates = new Set(rawNegate.map((x) => String(x).toLowerCase()));
-        for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-          if (k === "__mode" && (v === "AND" || v === "OR")) {
-            mode = v;
-            continue;
-          }
-          if (k === "__negate") continue; // 已预扫描
-          const values = Array.isArray(v) ? v.map((x) => String(x)) : [];
-          const lower = k.toLowerCase();
-          const negate = negates.has(lower) || (lower === "uniqueness" && values.includes("false"));
-          if (lower === "country") {
-            rows.push({ type: "country", values, negate });
-          } else if (lower === "keyword") {
-            rows.push({ type: "keyword", values, negate });
-          } else if (lower === "uniqueness") {
-            rows.push({ type: "uniqueness", values: negate ? [] : values, negate });
-          } else {
-            rows.push({ type: k, values, negate });
-          }
-        }
-      }
-    } catch {
-      /* 损坏 JSON：编辑器置空；保存走服务端校验兜底（fail-open 不过滤） */
-    }
-  }
-  return { rows, mode };
-}
-
-function flowFiltersToJson(rows: FlowFilterRow[], mode: "AND" | "OR"): string {
-  const out: Record<string, string[]> = {};
-  const negated: string[] = [];
-  for (const r of rows) {
-    if (r.type === "uniqueness") {
-      out[r.type] = r.negate ? ["false"] : ["true"]; // 存量 hack 形保持（引擎已兼容归一）
-      continue;
-    }
-    // #73：空值行也写入（[] 守卫会让 onChange→useEffect 联动重置丢掉刚加的空行——
-    // 用户切完 Filter type 行就消失；[] 过服务端 refine，round-trip parse 保留空行）。
-    out[r.type] = r.values.map((v) => v.trim()).filter(Boolean);
-    // #138：per-row IS NOT → __negate 平行键（小写键；引擎/parse 双向消费）。
-    if (r.negate) negated.push(r.type.toLowerCase());
-  }
-  if (rows.length === 0) return "";
-  const payload: Record<string, unknown> = { __mode: mode, ...out };
-  if (negated.length > 0) payload.__negate = negated;
-  return JSON.stringify(payload);
-}
-
 // —— #104-S1 Flow 多行 rotation 行编辑器（Keitaro streams.html「Schema」）——
 
 /** 一行 = 一个 landing/offer 组合 + 相对权重；landing/offer 可留空（点击侧回退 flow 顶层）。 */
@@ -671,194 +588,6 @@ function FlowRowsEditor({
         Weight is relative (rows need not sum to 100). All-zero weights fall back to the flow's top-level offer /
         landing.
       </p>
-    </div>
-  );
-}
-
-function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next: string) => void }) {
-  const profilesQ = useQuery({
-    queryKey: geoProfilesQueryKey,
-    queryFn: ({ signal }) => fetchGeoProfiles(signal),
-    staleTime: 60_000,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const geoProfiles = profilesQ.isError ? [] : (profilesQ.data ?? []);
-  const [rows, setRows] = useState<FlowFilterRow[]>(() => parseFlowFilters(value).rows);
-  const [mode, setMode] = useState<"AND" | "OR">(() => parseFlowFilters(value).mode);
-  // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
-  const [prevValue, setPrevValue] = useState(value);
-  if (prevValue !== value) {
-    setPrevValue(value);
-    const parsed = parseFlowFilters(value);
-    setRows(parsed.rows);
-    setMode(parsed.mode);
-  }
-  const commit = (nextRows: FlowFilterRow[], nextMode: "AND" | "OR" = mode) => {
-    setRows(nextRows);
-    setMode(nextMode);
-    onChange(flowFiltersToJson(nextRows, nextMode));
-  };
-  return (
-    <div className="space-y-3" data-testid="flow-filters-editor">
-      {profilesQ.isPending ? (
-        <p role="status" className="text-sm text-[var(--tc-muted)]">
-          Loading Geo profiles… Manual filters remain available.
-        </p>
-      ) : profilesQ.isError ? (
-        <div role="alert" className="text-sm text-[var(--tc-neg)]">
-          Geo profiles could not be loaded. Manual filters remain available.
-          <button
-            type="button"
-            className="tc-btn ml-2"
-            disabled={profilesQ.isFetching}
-            onClick={() => void profilesQ.refetch()}
-          >
-            Reload Geo profiles
-          </button>
-        </div>
-      ) : geoProfiles.length === 0 ? (
-        <p role="status" className="text-sm text-[var(--tc-muted)]">
-          No Geo profiles available. Enter countries manually.
-        </p>
-      ) : null}
-      <div className="flex items-center gap-2 text-sm">
-        <span className="text-[var(--tc-muted)]">Logical relation</span>
-        <div className="tc-seg" role="group" aria-label="Logical relation">
-          {(["AND", "OR"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={mode === m}
-              data-testid={`flow-filters-mode-${m.toLowerCase()}`}
-              onClick={() => commit(rows, m)}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-      </div>
-      {rows.map((row, idx) => (
-        <div key={idx} className="flex items-center gap-2" data-testid={`flow-filter-row-${idx + 1}`}>
-          <select
-            aria-label={`Filter type ${idx + 1}`}
-            className="tc-select w-[140px]"
-            value={row.type}
-            onChange={(e) => {
-              const type = e.target.value;
-              // 切类型重置该行（值/IS NOT 不跨类型携带）。
-              commit(rows.map((r, i) => (i === idx ? { type, values: [], negate: false } : r)));
-            }}
-          >
-            {FLOW_FILTER_TYPE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          {/* #138：per-row IS / IS NOT（全类型，Keitaro FilterStreamRequest mode accept|reject）。 */}
-          <select
-            aria-label={`Filter mode ${idx + 1}`}
-            className="tc-select w-[110px]"
-            value={row.negate ? "reject" : "accept"}
-            onChange={(e) =>
-              commit(rows.map((r, i) => (i === idx ? { ...r, negate: e.target.value === "reject" } : r)))
-            }
-          >
-            <option value="accept">IS</option>
-            <option value="reject">IS NOT</option>
-          </select>
-          {row.type === "limit_clicks" ? (
-            <input
-              aria-label={`Filter values ${idx + 1}`}
-              type="number"
-              min={1}
-              className="tc-input w-32"
-              placeholder="e.g. 1000"
-              value={row.values[0] ?? ""}
-              onChange={(e) =>
-                commit(
-                  rows.map((r, i) =>
-                    i === idx
-                      ? {
-                          ...r,
-                          values: e.target.value ? [String(Math.max(1, Math.floor(Number(e.target.value) || 1)))] : [],
-                        }
-                      : r,
-                  ),
-                )
-              }
-            />
-          ) : row.type === "uniqueness" ? null : (
-            <input
-              aria-label={`Filter values ${idx + 1}`}
-              className="tc-input min-w-0 flex-1"
-              placeholder={row.type === "country" ? "US, DE, … (comma separated)" : "value1, value2, …"}
-              value={row.values.join(", ")}
-              onChange={(e) =>
-                commit(
-                  rows.map((r, i) =>
-                    i === idx
-                      ? {
-                          ...r,
-                          values: e.target.value
-                            .split(",")
-                            .map((x) => x.trim())
-                            .filter(Boolean),
-                        }
-                      : r,
-                  ),
-                )
-              }
-            />
-          )}
-          {/* #142：Country 行 Insert from a list —— 展开所选 geo profile 的 ISO2 码集（并集去重）。 */}
-          {row.type === "country" && geoProfiles.length > 0 && (
-            <select
-              aria-label={`Insert from a list ${idx + 1}`}
-              className="tc-select"
-              value=""
-              onChange={(e) => {
-                const p = geoProfiles.find((g) => g.id === e.target.value);
-                if (!p) return;
-                commit(
-                  rows.map((r, i) => (i === idx ? { ...r, values: [...new Set([...r.values, ...p.countries])] } : r)),
-                );
-              }}
-            >
-              <option value="">Insert from a list…</option>
-              {geoProfiles.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            aria-label={`Remove filter ${idx + 1}`}
-            className="tc-btn"
-            onClick={() => commit(rows.filter((_, i) => i !== idx))}
-          >
-            Remove
-          </button>
-        </div>
-      ))}
-      <button
-        type="button"
-        className="tc-btn"
-        aria-label="Add filter"
-        data-testid="flow-filters-add"
-        onClick={() => setRows([...rows, { type: "country", values: [] }])}
-      >
-        Add filter
-      </button>
-      {rows.some((r) => !STRUCTURED_TYPES.includes(r.type)) && (
-        <p className="text-xs text-[var(--tc-muted)]">
-          Untyped rows are stored as-is; their click-time filtering semantics are pending.
-        </p>
-      )}
     </div>
   );
 }
@@ -1006,6 +735,10 @@ function FlowSchemaFields({
   allowLegacyAfter,
   landingOptions,
   offerOptions,
+  campaignOptions,
+  campaignsLoading,
+  campaignsError,
+  onReloadCampaigns,
 }: {
   form: Record<string, string | number>;
   mode: FlowSchemaMode | null;
@@ -1020,9 +753,14 @@ function FlowSchemaFields({
   allowLegacyAfter?: boolean;
   landingOptions: Array<{ value: string; label: string }>;
   offerOptions: Array<{ value: string; label: string }>;
+  campaignOptions: Array<{ value: string; label: string }>;
+  campaignsLoading: boolean;
+  campaignsError: boolean;
+  onReloadCampaigns: () => void;
 }) {
   const group = useId();
   const independent = form.landing_offer_mode === "independent";
+  const availableCampaigns = campaignOptions.filter((campaign) => campaign.value !== String(form.campaign_id ?? ""));
   const error = flowSchemaFormError(mode, form, window.location.href, { landingPool, offerPool, allowLegacyAfter });
   const runtime = resolveFlowTarget(
     { directUrl: String(form.direct_url ?? ""), actionType: String(form.action_type ?? "") },
@@ -1099,7 +837,7 @@ function FlowSchemaFields({
               }}
             >
               <option value="paired">Paired rows (existing behavior)</option>
-              <option value="independent">Independent pools (inactive draft)</option>
+              <option value="independent">Independent pools</option>
             </select>
           </label>
           <p className="text-xs text-[var(--tc-muted)]">
@@ -1108,7 +846,8 @@ function FlowSchemaFields({
           {independent ? (
             <>
               <p role="status" className="text-sm text-[var(--tc-muted)]">
-                Independent pools are draft only. Traffic and landing-page CTA are not available.
+                Landing pages require local HTML with an explicit {`<a href="{offer}">`} link. Leave the Landing pool
+                empty to go directly to an Offer.
               </p>
               <FlowPoolEditor
                 label="Landing"
@@ -1135,15 +874,15 @@ function FlowSchemaFields({
               onChange={(e) => onChange({ offer_selection: e.target.value })}
             >
               <option value="before_click">Before Click</option>
-              <option value="after_click" disabled>
-                After Click (legacy value; not implemented)
+              <option value="after_click" disabled={!independent}>
+                After Click{independent ? "" : " (requires independent pools)"}
               </option>
             </select>
           </label>
           {form.offer_selection === "after_click" && !independent && (
             <p className="text-xs text-[var(--tc-muted)]">
-              This legacy value is preserved. Offer selection currently happens before the landing page; After Click is
-              not implemented.
+              This paired configuration selects the Offer before the landing page. Use independent pools for After Click
+              selection.
             </p>
           )}
         </>
@@ -1170,16 +909,55 @@ function FlowSchemaFields({
               data-testid="flow-action-type"
               className="tc-select w-full"
               value={String(form.action_type ?? "")}
-              onChange={(e) => onChange({ action_type: e.target.value })}
+              onChange={(e) => onChange({ action_type: e.target.value, action_payload: "" })}
             >
               <option value="">Choose an Action</option>
-              {["show_text", "show_html", "show_404", "do_nothing"].map((value) => (
+              {FLOW_ACTION_TYPES.map((value) => (
                 <option key={value} value={value}>
-                  {value}
+                  {value === "send_to_campaign" ? "Send to Campaign" : value}
                 </option>
               ))}
             </select>
           </label>
+          {form.action_type === "send_to_campaign" && (
+            <div className="space-y-2 text-sm">
+              <label className="block space-y-2">
+                <span>Target Campaign</span>
+                <select
+                  aria-label="Target Campaign"
+                  data-testid="flow-target-campaign"
+                  className="tc-select w-full"
+                  value={String(form.action_payload ?? "").trim()}
+                  disabled={campaignsLoading || campaignsError}
+                  onChange={(event) => onChange({ action_payload: event.target.value })}
+                >
+                  <option value="">{campaignsLoading ? "Loading Campaigns…" : "Choose a target Campaign"}</option>
+                  {String(form.action_payload ?? "").trim() &&
+                    !availableCampaigns.some((campaign) => campaign.value === String(form.action_payload).trim()) && (
+                      <option value={String(form.action_payload).trim()} disabled>
+                        Unavailable Campaign ({String(form.action_payload).trim()})
+                      </option>
+                    )}
+                  {availableCampaigns.map((campaign) => (
+                    <option key={campaign.value} value={campaign.value}>
+                      {campaign.label} (#{campaign.value})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {campaignsError && (
+                <span role="alert" className="block text-[var(--tc-neg)]">
+                  Could not load Campaigns.{" "}
+                  <button type="button" className="underline" onClick={onReloadCampaigns}>
+                    Retry
+                  </button>
+                </span>
+              )}
+              <span className="block text-xs text-[var(--tc-muted)]">
+                Continue in an active Campaign while retaining the original traffic parameters.
+              </span>
+            </div>
+          )}
           {["show_text", "show_html"].includes(String(form.action_type)) && (
             <label className="block space-y-2 text-sm">
               <span>Action payload</span>
@@ -1262,42 +1040,6 @@ const EMPTY_FLOW: FlowForm = {
 type FlowStatsRange = "24h" | "7d" | "30d";
 const FLOW_STATS_HOURS: Record<FlowStatsRange, number> = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
 
-/** #106-S1：Monitoring 任务（/api/admin/flows/:id/monitoring-tasks；S1=CRUD+手动 Run，只求值）。 */
-interface MonitoringTask {
-  id: number;
-  flow_id: number;
-  target_type: string;
-  target_value: string;
-  condition_type: string;
-  condition_value: string | null;
-  action_type: string;
-  action_value: string | null;
-  interval_minutes: number;
-  state: string;
-  last_run_at: string | null;
-  last_result: string | null;
-}
-const EMPTY_TASK_FORM: Record<string, string> = {
-  target_type: "url",
-  target_value: "",
-  condition_type: "url_is_down",
-  condition_value: "",
-  action_type: "disable_flow",
-  action_value: "",
-  interval_minutes: "15",
-  state: "active",
-};
-const taskToForm = (t: MonitoringTask): Record<string, string> => ({
-  target_type: t.target_type,
-  target_value: t.target_value,
-  condition_type: t.condition_type,
-  condition_value: t.condition_value ?? "",
-  action_type: t.action_type,
-  action_value: t.action_value ?? "",
-  interval_minutes: String(t.interval_minutes),
-  state: t.state,
-});
-
 export default function EntityEditor({ name }: { name: EntityName }) {
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
@@ -1319,6 +1061,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
+  const [favouriteFlowsOnly, setFavouriteFlowsOnly] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   const [flowTab, setFlowTab] = useState("Main");
   const [newFlowMode, setNewFlowMode] = useState<FlowSchemaMode>("landings");
@@ -1337,12 +1080,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [landingPool, setLandingPool] = useState<FlowPoolEntry[]>([]);
   const [offerPool, setOfferPool] = useState<FlowPoolEntry[]>([]);
   const [schemaRevision, setSchemaRevision] = useState<string>();
+  const [runtimeRevision, setRuntimeRevision] = useState<string>();
   const [schemaLoadError, setSchemaLoadError] = useState("");
   const [schemaTransferError, setSchemaTransferError] = useState("");
-  // #106-S1：Monitoring 任务编辑态（即时 CRUD，不随表单 Save；null=表单关闭）。
-  const [taskForm, setTaskForm] = useState<Record<string, string> | null>(null);
-  const [taskEditingId, setTaskEditingId] = useState<string | null>(null);
-  const [monitoringError, setMonitoringError] = useState("");
+  const [monitoringFlowChanged, setMonitoringFlowChanged] = useState(false);
   // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
   const [moreHosts, setMoreHosts] = useState<string[]>([]);
   const [batchResult, setBatchResult] = useState<{
@@ -1360,11 +1101,13 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     // #104-S1：flows 编辑回显多行 rotation 行（GET /:id 附带 schema_rows）。
     const rd = q.data as Record<string, unknown>;
     if (name === "flows") {
+      setMonitoringFlowChanged(false);
       setSchemaLoadError("");
       setForm({ ...rowToForm(config, q.data), landing_offer_mode: String(rd.landing_offer_mode ?? "paired") });
       if (rd.landing_offer_mode != null && !["paired", "independent"].includes(String(rd.landing_offer_mode)))
         setSchemaLoadError("Unknown Landing and Offer allocation. Reload the Flow before saving.");
       setSchemaRevision(typeof rd.schema_revision === "string" ? rd.schema_revision : undefined);
+      setRuntimeRevision(typeof rd.runtime_revision === "string" ? rd.runtime_revision : undefined);
       if (rd.landing_offer_mode === "independent" && (typeof rd.schema_revision !== "string" || !rd.schema_revision))
         setSchemaLoadError("The Flow schema revision is unavailable. Reopen the latest Flow before saving.");
       try {
@@ -1400,13 +1143,21 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     landingPool,
     offerPool,
     revision: isNew ? undefined : schemaRevision,
+    runtimeRevision: isNew ? undefined : runtimeRevision,
     allowLegacyAfter: q.data?.offer_selection === "after_click",
   };
   const inlinePoolDraft = { landingPool: newLandingPool, offerPool: newOfferPool };
   const schemaError =
     name === "flows" ? schemaLoadError || flowSchemaFormError(schemaMode, form, window.location.href, poolDraft) : "";
 
+  const filterError = name === "flows" ? flowFiltersFormError(String(form.filters ?? "")) : "";
+  const inboundError =
+    name === "campaigns" || name === "sources" ? inboundAliasesFormError(String(form.inbound_parameters ?? "")) : "";
+  const editorValidationError = schemaError || filterError || inboundError;
+  const newFlowFilterError = flowFiltersFormError(flowForm.filters);
+
   const body = () => {
+    if (filterError || inboundError) throw new Error(filterError || inboundError);
     const out: Record<string, unknown> = {};
     for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
@@ -1507,8 +1258,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   };
 
   const flowsQ = useQuery({
-    queryKey: ["entities", "flows", "campaign", id],
-    queryFn: () => listAllEntities("flows", { campaignId: id, sort: "position", order: "asc" }),
+    queryKey: ["entities", "flows", "campaign", id, { favourite: favouriteFlowsOnly }],
+    queryFn: () =>
+      listAllEntities("flows", {
+        campaignId: id,
+        favourite: favouriteFlowsOnly ? true : undefined,
+        sort: "position",
+        order: "asc",
+      }),
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
@@ -1542,46 +1299,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     return out;
   }, [flowStatsQ.data]);
 
-  // #106-S1：Monitoring 任务 CRUD + 手动 Run（flows 编辑页 Monitoring tab）。
-  const tasksQ = useQuery({
-    queryKey: ["monitoring-tasks", id],
-    queryFn: () => apiFetch<{ ok: boolean; tasks: MonitoringTask[] }>(`/api/admin/flows/${id}/monitoring-tasks`),
-    enabled: name === "flows" && !isNew,
-    retry: false,
-  });
-  const invalidateTasks = () => qc.invalidateQueries({ queryKey: ["monitoring-tasks", id] });
-  const saveTask = useMutation({
-    mutationFn: (payload: Record<string, unknown>) =>
-      apiFetch(
-        taskEditingId
-          ? `/api/admin/flows/${id}/monitoring-tasks/${taskEditingId}`
-          : `/api/admin/flows/${id}/monitoring-tasks`,
-        {
-          method: taskEditingId ? "PUT" : "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        },
-      ),
-    onSuccess: () => {
-      invalidateTasks();
-      setTaskForm(null);
-      setTaskEditingId(null);
-      setMonitoringError("");
-    },
-    onError: (e: unknown) => setMonitoringError(e instanceof Error ? e.message : String(e)),
-  });
-  const runTask = useMutation({
-    mutationFn: (taskId: string) =>
-      apiFetch(`/api/admin/flows/${id}/monitoring-tasks/${taskId}/run`, { method: "POST" }),
-    onSuccess: invalidateTasks,
-    onError: (e: unknown) => setMonitoringError(e instanceof Error ? e.message : String(e)),
-  });
-  const deleteTask = useMutation({
-    mutationFn: (taskId: string) => apiFetch(`/api/admin/flows/${id}/monitoring-tasks/${taskId}`, { method: "DELETE" }),
-    onSuccess: invalidateTasks,
-    onError: (e: unknown) => setMonitoringError(e instanceof Error ? e.message : String(e)),
-  });
-
   // #73：Create Flow 弹层的 Offer/Landing 选择器——选项来自本 campaign 归属的对象（campaign_id 过滤）。
   const offersQ = useQuery({
     queryKey: ["entities", "offers"],
@@ -1589,6 +1306,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
+  const transferCampaignsQ = useQuery({
+    queryKey: ["entities", "campaigns"],
+    queryFn: () => listAllEntities("campaigns"),
+    enabled: name === "flows" || (name === "campaigns" && !isNew),
+    retry: false,
+  });
+  const transferCampaignOptions = (transferCampaignsQ.data ?? [])
+    .filter((campaign) => campaign.state === "active" && !campaign.archived_at)
+    .map((campaign) => ({ value: String(campaign.id), label: String(campaign.name ?? campaign.id) }));
   const landingsQ = useQuery({
     queryKey: ["entities", "landings"],
     queryFn: () => listAllEntities("landings"),
@@ -1670,7 +1396,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         filters: flowForm.filters || null,
         monitoring: flowForm.monitoring,
         notes: flowForm.notes || null,
-        ...flowSchemaPayload({ ...flowForm }, flowRowsToJson(newFlowRows), newFlowMode, inlinePoolDraft),
+        ...flowSchemaPayload(
+          { ...flowForm, campaign_id: String(id) },
+          flowRowsToJson(newFlowRows),
+          newFlowMode,
+          inlinePoolDraft,
+        ),
       }),
     onSuccess: () => {
       void refreshEntityCache(qc, "flows");
@@ -1720,17 +1451,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
         >
           {(f.options ?? []).map((o) => (
-            <option
-              key={o.value}
-              value={o.value}
-              disabled={
-                name === "flows" &&
-                f.key === "state" &&
-                schemaMode === "landings" &&
-                form.landing_offer_mode === "independent" &&
-                o.value === "active"
-              }
-            >
+            <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
@@ -1886,6 +1607,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         if (name === "offers" && key === "redirect_type" && String(form.offer_type ?? "local") === "local") {
           return null;
         }
+        if ((name === "campaigns" || name === "sources") && key === "inbound_parameters") {
+          return (
+            <InboundParametersEditor
+              key={key}
+              value={String(form[key] ?? "")}
+              onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+            />
+          );
+        }
         const rowField = ROW_FIELDS[name]?.[key];
         if (name === "campaigns" && key === "s2s_postbacks") {
           return (
@@ -1968,17 +1698,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 Forced = 强制 rotation（Forced 组按 position 优先拦截点击，#101 已接线）。
               </p>
             </fieldset>
-          );
-        }
-        if (name === "flows" && key === "filters") {
-          return (
-            <div key={key} className="space-y-2">
-              <span className="block text-sm text-[var(--tc-text)]">{f.label}</span>
-              <FlowFiltersEditor
-                value={String(form.filters ?? "")}
-                onChange={(next) => setForm((s) => ({ ...s, filters: next }))}
-              />
-            </div>
           );
         }
         if (name === "flows" && key === "rotation_panel") {
@@ -2082,239 +1801,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 allowLegacyAfter={poolDraft.allowLegacyAfter}
                 landingOptions={refOptions.landings ?? []}
                 offerOptions={refOptions.offers ?? []}
+                campaignOptions={transferCampaignOptions}
+                campaignsLoading={transferCampaignsQ.isLoading}
+                campaignsError={transferCampaignsQ.isError}
+                onReloadCampaigns={() => void transferCampaignsQ.refetch()}
               />
             </div>
           );
         }
         if (name === "flows" && key === "monitoring_panel") {
-          const tasks = tasksQ.data?.tasks ?? [];
-          const needsConditionValue =
-            taskForm?.condition_type === "contains" || taskForm?.condition_type === "not_contains";
-          return (
-            <div key={key} data-testid="flow-monitoring-panel" className="space-y-3">
-              {monitoringError && (
-                <p role="alert" data-testid="monitoring-error" className="text-sm text-[var(--tc-danger)]">
-                  {monitoringError}
-                </p>
-              )}
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-[var(--tc-text)]">Tasks</span>
-                <button
-                  type="button"
-                  className="tc-btn"
-                  data-testid="monitoring-add"
-                  onClick={() => {
-                    setTaskForm({ ...EMPTY_TASK_FORM });
-                    setTaskEditingId(null);
-                    setMonitoringError("");
-                  }}
-                >
-                  Add task
-                </button>
-              </div>
-              {tasks.length === 0 && !taskForm && (
-                <p className="text-sm text-[var(--tc-muted)]" data-testid="flow-monitoring-empty">
-                  There are no tasks for monitoring yet.
-                </p>
-              )}
-              <div className="space-y-2">
-                {tasks.map((t) => (
-                  <div
-                    key={t.id}
-                    data-testid={`monitoring-task-${t.id}`}
-                    className="flex flex-wrap items-center gap-2 rounded border border-[var(--tc-border)] px-3 py-2 text-sm"
-                  >
-                    <span className="min-w-0 max-w-[16rem] truncate" data-testid={`monitoring-target-${t.id}`}>
-                      {t.target_type === "url" ? t.target_value : `Offer #${t.target_value}`}
-                    </span>
-                    <span className="text-[var(--tc-muted)]">
-                      {t.condition_type === "contains" || t.condition_type === "not_contains"
-                        ? `${t.condition_type} "${t.condition_value ?? ""}"`
-                        : t.condition_type}
-                    </span>
-                    <span className="text-[var(--tc-muted)]">→ {t.action_type}</span>
-                    <span className="text-[var(--tc-muted)]">every {t.interval_minutes}m</span>
-                    {t.state === "paused" && (
-                      <span className="rounded bg-[var(--tc-border)] px-1.5 py-0.5 text-xs">Paused</span>
-                    )}
-                    <span className="ml-auto text-[var(--tc-muted)]" data-testid={`monitoring-result-${t.id}`}>
-                      {t.last_run_at
-                        ? `${t.last_result ?? ""} · ${t.last_run_at.slice(0, 16).replace("T", " ")}`
-                        : "never run"}
-                    </span>
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      data-testid={`monitoring-run-${t.id}`}
-                      disabled={runTask.isPending}
-                      onClick={() => runTask.mutate(String(t.id))}
-                    >
-                      Run now
-                    </button>
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      data-testid={`monitoring-edit-${t.id}`}
-                      onClick={() => {
-                        setTaskForm(taskToForm(t));
-                        setTaskEditingId(String(t.id));
-                        setMonitoringError("");
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="tc-btn text-[var(--tc-danger)]"
-                      data-testid={`monitoring-delete-${t.id}`}
-                      onClick={() => deleteTask.mutate(String(t.id))}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                ))}
-              </div>
-              {taskForm && (
-                // 嵌套在外层 entity-form 内——禁用 <form>/submit（非法嵌套会吞提交事件，trace 实证 0 请求），
-                // 改 div + type="button" 直挂 mutate（LandingZipPanel 同款先例）。
-                <div data-testid="monitoring-form" className="space-y-3 rounded border border-[var(--tc-border)] p-3">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="block space-y-1 text-sm">
-                      <span>Target type</span>
-                      <select
-                        aria-label="Target type"
-                        className="tc-select w-full"
-                        value={taskForm.target_type}
-                        onChange={(e) => setTaskForm((s) => ({ ...s!, target_type: e.target.value }))}
-                      >
-                        <option value="url">URL</option>
-                        <option value="offer">Offer</option>
-                      </select>
-                    </label>
-                    <label className="block space-y-1 text-sm">
-                      <span>Target</span>
-                      <input
-                        aria-label="Target"
-                        className="tc-input w-full"
-                        value={taskForm.target_value}
-                        placeholder={taskForm.target_type === "url" ? "https://example.com/lp" : "Offer ID"}
-                        onChange={(e) => setTaskForm((s) => ({ ...s!, target_value: e.target.value }))}
-                      />
-                    </label>
-                    <label className="block space-y-1 text-sm">
-                      <span>Condition</span>
-                      <select
-                        aria-label="Condition"
-                        className="tc-select w-full"
-                        value={taskForm.condition_type}
-                        onChange={(e) => setTaskForm((s) => ({ ...s!, condition_type: e.target.value }))}
-                      >
-                        <option value="url_is_down">URL is down</option>
-                        <option value="contains">Contains</option>
-                        <option value="not_contains">Not contains</option>
-                        <option value="always">Always</option>
-                      </select>
-                    </label>
-                    {needsConditionValue && (
-                      <label className="block space-y-1 text-sm">
-                        <span>Condition value</span>
-                        <input
-                          aria-label="Condition value"
-                          className="tc-input w-full"
-                          value={taskForm.condition_value}
-                          onChange={(e) => setTaskForm((s) => ({ ...s!, condition_value: e.target.value }))}
-                        />
-                      </label>
-                    )}
-                    <label className="block space-y-1 text-sm">
-                      <span>Action</span>
-                      <select
-                        aria-label="Action"
-                        className="tc-select w-full"
-                        value={taskForm.action_type}
-                        onChange={(e) => setTaskForm((s) => ({ ...s!, action_type: e.target.value }))}
-                      >
-                        <option value="disable_flow">Disable flow</option>
-                        <option value="replace_direct_url">Replace to</option>
-                        <option value="webhook">Webhook</option>
-                      </select>
-                    </label>
-                    {taskForm.action_type !== "disable_flow" && (
-                      <label className="block space-y-1 text-sm">
-                        <span>Action value</span>
-                        <input
-                          aria-label="Action value"
-                          className="tc-input w-full"
-                          value={taskForm.action_value}
-                          placeholder={
-                            taskForm.action_type === "replace_direct_url"
-                              ? "https://backup.example/lp"
-                              : "https://hook.example/n"
-                          }
-                          onChange={(e) => setTaskForm((s) => ({ ...s!, action_value: e.target.value }))}
-                        />
-                      </label>
-                    )}
-                    <label className="block space-y-1 text-sm">
-                      <span>Interval (minutes)</span>
-                      <input
-                        aria-label="Interval minutes"
-                        type="number"
-                        min={1}
-                        max={1440}
-                        className="tc-input w-full"
-                        value={taskForm.interval_minutes}
-                        onChange={(e) => setTaskForm((s) => ({ ...s!, interval_minutes: e.target.value }))}
-                      />
-                    </label>
-                    <label className="block space-y-1 text-sm">
-                      <span>State</span>
-                      <select
-                        aria-label="Task state"
-                        className="tc-select w-full"
-                        value={taskForm.state}
-                        onChange={(e) => setTaskForm((s) => ({ ...s!, state: e.target.value }))}
-                      >
-                        <option value="active">Active</option>
-                        <option value="paused">Paused</option>
-                      </select>
-                    </label>
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      onClick={() => {
-                        setTaskForm(null);
-                        setTaskEditingId(null);
-                      }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      data-testid="monitoring-save"
-                      onClick={() =>
-                        saveTask.mutate({
-                          target_type: taskForm.target_type,
-                          target_value: taskForm.target_value,
-                          condition_type: taskForm.condition_type,
-                          condition_value: taskForm.condition_value ? taskForm.condition_value : null,
-                          action_type: taskForm.action_type,
-                          action_value: taskForm.action_value ? taskForm.action_value : null,
-                          interval_minutes: Number(taskForm.interval_minutes) || 15,
-                          state: taskForm.state,
-                        })
-                      }
-                    >
-                      {taskEditingId ? "Save task" : "Create task"}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
+          return isNew ? (
+            <p key={key} className="text-sm">
+              Save this Flow before adding monitoring tasks.
+            </p>
+          ) : null;
         }
         const first = keys[0] === key;
         return (
@@ -2348,7 +1848,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       <button
         type="submit"
         className="tc-btn tc-btn-primary"
-        disabled={save.isPending || Boolean(schemaError) || detailBlocked || selectorCatalogBlocked}
+        disabled={save.isPending || Boolean(editorValidationError) || detailBlocked || selectorCatalogBlocked}
         form="entity-form"
       >
         {save.isPending ? "Saving…" : label}
@@ -2383,6 +1883,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 detailBlocked ||
                 listsInvalid ||
                 selectorCatalogBlocked ||
+                Boolean(inboundError) ||
                 !String(form.name ?? "").trim()
               }
               onClick={() => {
@@ -2433,6 +1934,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   ))}
                 </div>
                 <div className="py-5">
+                  {inboundError && (
+                    <p role="alert" className="text-sm text-[var(--tc-danger)]">
+                      {inboundError} Open Parameters to review the mapping.
+                    </p>
+                  )}
                   {selectorCatalogBlocked && (
                     <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
                       A selector catalog is still loading or unavailable. Retry it before saving.
@@ -2549,7 +2055,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     type="submit"
                     className="tc-btn tc-btn-primary"
                     data-testid="entity-form-submit"
-                    disabled={save.isPending || listsInvalid}
+                    disabled={save.isPending || listsInvalid || Boolean(inboundError)}
                   >
                     {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
                   </button>
@@ -2592,6 +2098,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               >
                 Create Flow
               </button>
+              <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
               <div className="ml-auto flex items-center gap-2">
                 <button type="button" className="tc-btn tc-icon-btn" aria-label="收起" disabled>
                   <Icon name="chevron" width={14} height={14} className="-rotate-90" />
@@ -2666,7 +2173,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     const inactive = String(f.state ?? "active") !== "active";
                     return (
                       <tr key={f.id} data-testid={`campaign-flow-row-${f.id}`} className={inactive ? "opacity-50" : ""}>
-                        <td>{String(f.name ?? "—")}</td>
+                        <td>
+                          <FlowFavouriteButton
+                            flowId={String(f.id)}
+                            flowName={String(f.name ?? f.id)}
+                            isFavourite={Number(f.is_favourite) === 1}
+                          />
+                          {String(f.name ?? "—")}
+                        </td>
                         <td>{String(f.offer_id ?? "—")}</td>
                         <td>{String(f.landing_id ?? "—")}</td>
                         <td>
@@ -2800,12 +2314,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         value={flowForm.state}
                         onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
                       >
-                        <option
-                          value="active"
-                          disabled={newFlowMode === "landings" && flowForm.landing_offer_mode === "independent"}
-                        >
-                          active
-                        </option>
+                        <option value="active">active</option>
                         <option value="inactive">inactive</option>
                       </select>
                     </label>
@@ -2929,7 +2438,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 )}
                 {flowTab === "Schema" && (
                   <FlowSchemaFields
-                    form={{ ...flowForm }}
+                    form={{ ...flowForm, campaign_id: String(id) }}
                     mode={newFlowMode}
                     onModeChange={setNewFlowMode}
                     onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
@@ -2950,14 +2459,19 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       value: String(o.id),
                       label: String(o.name ?? o.id),
                     }))}
+                    campaignOptions={transferCampaignOptions}
+                    campaignsLoading={transferCampaignsQ.isLoading}
+                    campaignsError={transferCampaignsQ.isError}
+                    onReloadCampaigns={() => void transferCampaignsQ.refetch()}
                   />
                 )}
-                {flowTab === "Filters" && (
+                <div hidden={flowTab !== "Filters"}>
                   <FlowFiltersEditor
                     value={flowForm.filters}
+                    active={flowTab === "Filters"}
                     onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
                   />
-                )}
+                </div>
                 {flowTab === "Monitoring" && (
                   <label className="flex items-center gap-2 text-sm">
                     <input
@@ -3004,11 +2518,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     createFlow.isPending ||
                     flowDestinationCatalogLoading ||
                     flowDestinationCatalogError ||
-                    Boolean(flowSchemaFormError(newFlowMode, { ...flowForm }, window.location.href, inlinePoolDraft)) ||
+                    Boolean(newFlowFilterError) ||
+                    Boolean(
+                      flowSchemaFormError(
+                        newFlowMode,
+                        { ...flowForm, campaign_id: String(id) },
+                        window.location.href,
+                        inlinePoolDraft,
+                      ),
+                    ) ||
                     !flowForm.name.trim()
                   }
                   onClick={() => {
-                    if (!flowDestinationCatalogLoading && !flowDestinationCatalogError) createFlow.mutate();
+                    if (!flowDestinationCatalogLoading && !flowDestinationCatalogError && !newFlowFilterError)
+                      createFlow.mutate();
                   }}
                 >
                   {createFlow.isPending ? "Applying…" : "Apply"}
@@ -3108,6 +2631,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     {(err as Error).message}
                   </p>
                 )}
+                {(filterError || inboundError) && (
+                  <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                    {filterError || inboundError}
+                  </p>
+                )}
                 {schemaError && tab !== "Schema" && (
                   <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
                     {schemaError} Open the Schema tab to review its targets.
@@ -3125,7 +2653,43 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     ))}
                   </div>
                 )}
-                {formBody(tabKeys)}
+                {name === "offers" && !isNew && tab === "Main" && (
+                  <OfferCapacityStatus offerId={id!} enabled={Number(q.data?.conversion_cap_enabled) === 1} />
+                )}
+                {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
+                {name === "flows" && (
+                  <div hidden={tab !== "Filters"} className="space-y-2">
+                    <span className="block text-sm text-[var(--tc-text)]">Filters</span>
+                    <FlowFiltersEditor
+                      value={String(form.filters ?? "")}
+                      active={tab === "Filters"}
+                      onChange={(filters) => setForm((current) => ({ ...current, filters }))}
+                    />
+                  </div>
+                )}
+                {name === "flows" && !isNew && (
+                  <div hidden={tab !== "Monitoring"} className="mt-4">
+                    <FlowMonitoringPanel
+                      flowId={id!}
+                      active={tab === "Monitoring"}
+                      flowChanged={monitoringFlowChanged}
+                      onFlowChanged={() => {
+                        setMonitoringFlowChanged(true);
+                        setSchemaLoadError(
+                          "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
+                        );
+                        void refreshEntityCache(qc, "flows", [id!]).then(() =>
+                          qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
+                        );
+                      }}
+                      onReloadFlow={async () => {
+                        const result = await q.refetch();
+                        if (result.error) throw result.error;
+                        setSeenQData(null);
+                      }}
+                    />
+                  </div>
+                )}
                 {name === "domains" && isNew && (
                   <div className="mt-4 space-y-2" data-testid="domain-add-more">
                     {moreHosts.map((h, i) => (

@@ -15,6 +15,7 @@ import {
   type ReportRow,
 } from "./report";
 import { startOfReportDay } from "./time";
+import { clickAeDataset } from "./ae-dataset";
 
 export interface RangeTotals {
   value: string;
@@ -105,7 +106,7 @@ export function mergeTotals(a: RangeTotals[], b: RangeTotals[]): RangeTotals[] {
  * D1 段终点 = 今天起点（整点）；AE 段起点 = 今天起点。
  */
 export async function dimensionRange(
-  env: Pick<Env, "DB" | "ANALYTICS_SQL">,
+  env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
   dim: Dim,
   fromISO: string,
   toISO: string,
@@ -128,7 +129,10 @@ export async function dimensionRange(
   // 完全在今天之内：AE only（实时，外层 KV 5 分钟缓存）
   if (from >= dayStartMs) {
     const rows = mapDimensionRows(
-      await queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, dimensionRangeQuery(dim, fromISO, toISO)),
+      await queryReport<Record<string, unknown>>(
+        env.ANALYTICS_SQL,
+        dimensionRangeQuery(dim, fromISO, toISO, undefined, undefined, clickAeDataset(env.ENVIRONMENT)),
+      ),
       dim,
     );
     return { rows: mapAeTotals(rows, dim), source: "ae", coverage: { hours: 0, rolled: 0, complete: true } };
@@ -137,7 +141,10 @@ export async function dimensionRange(
   // 跨今天：D1 历史段 + AE 今天段
   const [d1, aeRows] = await Promise.all([
     queryD1Totals(env.DB, dim, fromISO, dayStart),
-    queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, dimensionRangeQuery(dim, dayStart, toISO)),
+    queryReport<Record<string, unknown>>(
+      env.ANALYTICS_SQL,
+      dimensionRangeQuery(dim, dayStart, toISO, undefined, undefined, clickAeDataset(env.ENVIRONMENT)),
+    ),
   ]);
   const coverage = await rangeCoverage(env.DB, fromISO, dayStart);
   return { rows: mergeTotals(d1, mapAeTotals(mapDimensionRows(aeRows, dim), dim)), source: "d1+ae", coverage };

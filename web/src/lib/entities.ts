@@ -1,6 +1,7 @@
 // entities.ts（web）—— 8 个对象（含 #22 Groups）的表单/列表配置 + CRUD 客户端。
 // 字段键与后端一致（snake_case），值形态：文本/数字/0-1。
 import { apiFetch } from "./api";
+import { readInboundAliasText } from "./inbound-parameters-form";
 
 export type EntityName = "offers" | "campaigns" | "flows" | "landings" | "sources" | "networks" | "domains" | "groups";
 
@@ -84,6 +85,12 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "payout_auto", label: "Payout auto", type: "checkbox", defaultValue: 0 },
       { key: "conversion_cap_enabled", label: "Conversion cap enabled", type: "checkbox", defaultValue: 0 },
       { key: "daily_cap", label: "Daily cap", type: "number" },
+      {
+        key: "total_cap",
+        label: "Total cap",
+        type: "number",
+        helpText: "Lifetime conversion limit. Empty means unlimited; zero blocks delivery.",
+      },
       { key: "conversion_timezone", label: "Conversion timezone", type: "text", placeholder: "America/New_York" },
       { key: "alternative_offer_id", label: "Alternative offer ID", type: "text" },
       { key: "notes", label: "Notes", type: "textarea" },
@@ -128,6 +135,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         defaultValue: "active",
       },
       { key: "parameters", label: "Parameters rows (JSON)", type: "textarea" },
+      { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },
       { key: "s2s_postbacks", label: "S2S postbacks rows (JSON)", type: "textarea" },
       // #71：Code settings 三开关（Tracking tab 结构化渲染，此处保证加载/提交闭环）。
       { key: "send_se_referrer", label: "Send se_referrer", type: "checkbox", defaultValue: 0 },
@@ -146,12 +154,12 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         label: "Bind visitors",
         type: "select",
         helpText:
-          "Flow binding (s) works with weighted Regular flows when tracking cookies and data collection are enabled. A signed browser identity cookie lasts one year; this Campaign's binding uses the TTL above. Disabling tracking cookies stops reading and renewing the identity. Saving this Campaign resets its bindings. Landing and Offer binding (sl/slo) is not implemented; existing values are preserved.",
+          "With tracking cookies and data collection enabled, s binds a weighted Regular Flow, sl also retains its Landing, and slo retains the original Offer choice. For independent pools, After Click selects at the CTA when a Landing exists; Offer-only delivery selects at entry. Binding uses the TTL above and resets when bind_visitors or cookies_ttl changes. Current target eligibility and Offer capacity still apply.",
         options: [
           { value: "", label: "—" },
           { value: "s", label: "Flow (s)" },
-          { value: "sl", label: "Flow + Landing (sl) — incomplete" },
-          { value: "slo", label: "Flow + Landing + Offer (slo) — incomplete" },
+          { value: "sl", label: "Flow + Landing (sl)" },
+          { value: "slo", label: "Flow + Landing + Offer (slo)" },
         ],
       },
       { key: "cost_auto", label: "Cost auto", type: "checkbox", defaultValue: 0 },
@@ -214,7 +222,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         type: "select",
         options: [
           { value: "before_click", label: "Before Click" },
-          { value: "after_click", label: "After Click (legacy value; not implemented)" },
+          { value: "after_click", label: "After Click (independent pools)" },
         ],
         defaultValue: "before_click",
       },
@@ -296,6 +304,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
       // #68：api_config 由 RowsEditor 渲染为结构化 key-value 行（提交时序列化 JSON 存原字段）。
       { key: "api_config", label: "Parameters", type: "textarea" },
+      { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },
     ],
   },
   networks: {
@@ -401,6 +410,8 @@ export interface EntityListQuery {
   source?: string;
   network?: string;
   campaignId?: string;
+  favourite?: boolean;
+  includeCapacity?: boolean;
   sort?: string;
   order?: "asc" | "desc";
 }
@@ -422,6 +433,8 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.source) qs.set("source", params.source);
   if (params.network) qs.set("network", params.network);
   if (params.campaignId) qs.set("campaign_id", params.campaignId);
+  if (params.favourite !== undefined) qs.set("favourite", params.favourite ? "1" : "0");
+  if (params.includeCapacity !== undefined) qs.set("include_capacity", params.includeCapacity ? "1" : "0");
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
   const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`);
@@ -537,6 +550,11 @@ export async function createTrackingLink(campaignId: string, offerId?: string): 
 
 /** 把表单字符串值转成提交值：数字字段转 number，checkbox 转 0/1，空值保留可选/默认语义。 */
 export function fieldValue(field: FieldConfig, raw: string | number | boolean): unknown {
+  if (field.key === "inbound_parameters") {
+    const parsed = readInboundAliasText(String(raw));
+    if (!parsed.ok) throw new Error("Invalid inbound parameter mappings");
+    return parsed.aliases;
+  }
   if (field.type === "checkbox") return raw ? 1 : 0;
   if (field.type === "number") {
     if (raw === "") return field.defaultValue ?? null;
@@ -552,6 +570,7 @@ export function rowToForm(config: EntityConfig, row?: EntityRow): Record<string,
   for (const f of config.fields) {
     const v = row?.[f.key];
     if (f.type === "checkbox") out[f.key] = Number(v) === 1 ? 1 : 0;
+    else if (f.key === "inbound_parameters" && v !== null && typeof v === "object") out[f.key] = JSON.stringify(v);
     else out[f.key] = v == null ? (f.defaultValue ?? "") : String(v);
   }
   return out;

@@ -186,7 +186,7 @@ AE / D1
 
 **边缘层启用门（未启用，不宣称已生效）**
 
-- #230 已从管理报表/汇总响应移除 `s-maxage`；这些端点不得纳入未来的公开缓存规则。`wrangler.jsonc` **未开启 Workers Caching**（`cache.enabled`）；公开内容若需启用，应先测账单与命中率。当前 staging 与生产共享资源，不得作隔离写入演练。
+- #230 已从管理报表/汇总响应移除 `s-maxage`；这些端点不得纳入未来的公开缓存规则。`wrangler.jsonc` **未开启 Workers Caching**（`cache.enabled`）；公开内容若需启用，应先测账单与命中率。当前 staging 与生产共享模拟生产资源，允许本地联调直接读写；删除、purge 和其他不可逆清理须单独取得用户批准。
 - **Tiered Cache 是 zone 级设置**，`workers.dev` 无 zone。前置条件：M3/M4 绑定自定义域（如 `track.example.com`）。
 - 启用步骤（运维，非代码）：
   1. 自定义域绑定并验证 HTTPS/HSTS。

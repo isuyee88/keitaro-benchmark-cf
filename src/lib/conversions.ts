@@ -7,7 +7,8 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { normalizeStatus } from "./conversion";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
-import { isLegalTransition, type ConversionType } from "./settings";
+import { isLegalTransition, normalizeConversionStatus, type ConversionType } from "./settings";
+import { offerCapacityEffect } from "../../shared/conversion-capacity";
 
 export interface ConversionRecord {
   conversionId: string;
@@ -34,17 +35,28 @@ export interface WriteResult {
 }
 
 /** conversions 幂等插入语句（供 insertConversion / 后续 Queues consumer 复用）。 */
-export function conversionInsertStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
-  const { status, status_raw, conversion_type } = normalizeStatus(rec.status);
-  const originalStatus = rec.statusRaw ?? status_raw;
+export function conversionInsertStatement(
+  db: D1Database,
+  rec: ConversionRecord,
+  conversionTypes: ConversionType[] = [],
+): D1PreparedStatement {
+  const mappedStatus = conversionTypes.some((item) => item.id === rec.status)
+    ? rec.status
+    : normalizeConversionStatus(rec.status, conversionTypes);
+  const normalized = normalizeStatus(mappedStatus);
+  const { status } = normalized;
+  const conversion_type = conversionTypes.some((item) => item.id === mappedStatus)
+    ? mappedStatus!
+    : normalized.conversion_type;
+  const originalStatus = rec.statusRaw ?? rec.status?.trim() ?? normalized.status_raw;
   const currency = (rec.currency ?? "USD").toUpperCase();
   // created_at 由表 DEFAULT 生成，不用客户端时间（避免多实例漂移）
   return db
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?)
        ON CONFLICT(conversion_id) DO NOTHING`,
     )
     .bind(
@@ -64,6 +76,9 @@ export function conversionInsertStatement(db: D1Database, rec: ConversionRecord)
       rec.isUnique ? 1 : 0,
       conversion_type,
       rec.createdAt ?? null,
+      offerCapacityEffect(mappedStatus === "approved" ? "approved" : conversion_type, conversionTypes) === "increase"
+        ? 1
+        : 0,
     );
 }
 
@@ -104,8 +119,12 @@ export function attributionUpsertStatement(db: D1Database, rec: ConversionRecord
 /** 原子幂等写：一条 postback → 一行 conversions。重复 conversion_id 不覆盖（api-plan §5 Keitaro 覆盖语义不采纳）。
  *  @returns inserted=true 当且仅当本次真正插入新行（changes=1）。
  */
-export async function insertConversion(db: D1Database, rec: ConversionRecord): Promise<WriteResult> {
-  const res = await conversionInsertStatement(db, rec).run();
+export async function insertConversion(
+  db: D1Database,
+  rec: ConversionRecord,
+  conversionTypes: ConversionType[] = [],
+): Promise<WriteResult> {
+  const res = await conversionInsertStatement(db, rec, conversionTypes).run();
   const changes = Number(res?.meta?.changes ?? 0);
   return { inserted: changes === 1, changes, attribution: "skipped" };
 }
@@ -117,12 +136,13 @@ export async function writeConversion(
   db: D1Database,
   rec: ConversionRecord,
   outboxRequests: ConversionOutboxRequest[] = [],
+  conversionTypes: ConversionType[] = [],
 ): Promise<WriteResult> {
   let result: WriteResult;
   if (outboxRequests.length === 0) {
-    result = await insertConversion(db, rec);
+    result = await insertConversion(db, rec, conversionTypes);
   } else {
-    const statements: D1PreparedStatement[] = [conversionInsertStatement(db, rec)];
+    const statements: D1PreparedStatement[] = [conversionInsertStatement(db, rec, conversionTypes)];
     for (const [targetIndex, request] of outboxRequests.entries()) {
       statements.push(
         db
@@ -170,15 +190,15 @@ function postbackTransitionCondition(
   const allowedPreviousStatuses = knownStatuses.filter((status) =>
     isLegalTransition(conversionTypes, status, newStatus),
   );
-  const knownPlaceholders = knownStatuses.map(() => "?").join(", ");
   const allowedClause =
-    allowedPreviousStatuses.length > 0
-      ? ` OR conversions.conversion_type IN (${allowedPreviousStatuses.map(() => "?").join(", ")})`
-      : "";
+    allowedPreviousStatuses.length > 0 ? " OR conversions.conversion_type IN (SELECT value FROM json_each(?))" : "";
 
   return {
-    sql: `(conversions.conversion_type IS NULL OR conversions.conversion_type NOT IN (${knownPlaceholders})${allowedClause})`,
-    bindings: [...knownStatuses, ...allowedPreviousStatuses],
+    sql: `(conversions.conversion_type IS NULL OR conversions.conversion_type NOT IN (SELECT value FROM json_each(?))${allowedClause})`,
+    bindings: [
+      JSON.stringify(knownStatuses),
+      ...(allowedPreviousStatuses.length ? [JSON.stringify(allowedPreviousStatuses)] : []),
+    ],
   };
 }
 
@@ -187,7 +207,12 @@ function postbackConversionUpsertStatement(
   rec: ConversionRecord,
   conversionTypes: ConversionType[],
 ): D1PreparedStatement {
-  const { status, status_raw, conversion_type } = normalizeStatus(rec.status);
+  const normalized = normalizeStatus(rec.status);
+  const { status, status_raw } = normalized;
+  const conversion_type = conversionTypes.some((item) => item.id === rec.status)
+    ? rec.status!
+    : normalized.conversion_type;
+  const capacityEffect = offerCapacityEffect(rec.status === "approved" ? "approved" : conversion_type, conversionTypes);
   const originalStatus = rec.statusRaw ?? status_raw;
   const currency = (rec.currency ?? "USD").toUpperCase();
   const createdAt = rec.createdAt ?? null;
@@ -196,8 +221,8 @@ function postbackConversionUpsertStatement(
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?)
        ON CONFLICT(conversion_id) DO UPDATE SET
          click_id = excluded.click_id,
          campaign_id = excluded.campaign_id,
@@ -212,6 +237,9 @@ function postbackConversionUpsertStatement(
          cost = excluded.cost,
          currency = excluded.currency,
          is_unique = excluded.is_unique,
+         capacity_counted = CASE
+           WHEN conversions.conversion_type IS excluded.conversion_type OR ? = 'ignore'
+           THEN conversions.capacity_counted ELSE excluded.capacity_counted END,
          conversion_type = excluded.conversion_type,
          created_at = CASE WHEN ? IS NOT NULL THEN excluded.created_at ELSE conversions.created_at END,
          outbound_version = conversions.outbound_version + 1
@@ -249,6 +277,8 @@ function postbackConversionUpsertStatement(
       rec.isUnique ? 1 : 0,
       conversion_type,
       createdAt,
+      capacityEffect === "increase" ? 1 : 0,
+      capacityEffect,
       createdAt,
       createdAt,
       ...transition.bindings,

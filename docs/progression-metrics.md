@@ -1,15 +1,16 @@
-# Progression metrics foundation
+# Progression metrics and controlled capture
 
-Issue #246 B1 establishes the `progression.v1` contract, isolated Analytics Engine
-bindings, a bounded query health check and a Preview-only synthetic probe. It does
-not enable business event capture. Every successful status/probe response says
-`captureState: "not_enabled"`.
+Issue #246 B1 established the `progression.v1` contract, isolated Analytics Engine
+bindings, a bounded query health check and a Preview-only synthetic probe. That
+infrastructure diagnostic does not enable or report business scope capture;
+its responses retain `captureState: "not_enabled"`.
 
-There are no new production producers, browser events, report columns, historical
-backfills, migrations, Cron jobs or changes to Ct3/postback, `CLICK_AE`, rollups,
-cost, revenue or unique counting. Issue #104 remains open for the later runtime and
-reporting work. A successful probe is infrastructure evidence, not completion of
-Landing/Offer business metrics.
+The Campaign/Flow integration adds server-side independent Landing/Offer
+observations, immutable runtime versions and primary D1 capture epochs. No scope
+is enabled automatically. Entry `CLICK_AE`, costs and uniqueness remain separate
+from progression. A successful probe is infrastructure evidence, not completion
+of Landing/Offer business metrics. Permanent business hourly rollups and live
+acceptance remain outstanding under #104.
 
 ## Dataset and environment boundaries
 
@@ -65,21 +66,21 @@ sentinel as an explicitly unknown historical revision: it cannot identify a
 particular immutable schema or distinguish successive historical configurations.
 Do not replace it with a Flow ID, a counter or a newly invented UUID. The encoder
 requires an explicit UUID or `legacy`; missing, numeric and arbitrary values fail
-before a write. A future producer must use the revision from its decision
+before a write. The runtime producer uses the revision from its immutable decision
 snapshot, with separate acceptance for stale or missing snapshot handling.
 
 A `landing_view` requires a Landing ID, empty actual Offer ID, `html`, and
 `fromLanding: false`. An `offer_visit` requires an actual Offer ID and an outbound
 response kind. Its `fromLanding` must match whether a Landing ID is present.
-For future runtime producers, Before selection alone is not an Offer visit; a
+For runtime producers, Before selection alone is not an Offer visit; a
 Landing event's Offer slot stays empty even if selection has already happened.
 
 This contract describes server observations of prepared responses. It does not
 prove browser rendering, target receipt or completed navigation. Source/dimension
 values must come from normalized server context, not arbitrary sub-ID fields.
 No URL, destination, token, cookie, IP, raw user-agent, arbitrary metadata, money
-or unique flag is accepted. Later producers need a separate implementation and
-acceptance review before any business capture is enabled.
+or unique flag is accepted. Capture enablement requires the independent release
+admission and scope controls described below.
 
 ## Physical Analytics Engine layout
 
@@ -302,11 +303,11 @@ rounds counts. It waits at most four seconds without retry; this bounds HTTP wai
 not cancellation or scan cost. Filtering uses Analytics Engine `timestamp`
 (`timeAxis: analytics-engine-timestamp`), rather than event `occurredAt` in `blob9`.
 
-No business producer or trustworthy coverage authority is enabled. Therefore a
-valid saved Flow currently returns `not_enabled`, four null values, unknown
-coverage and `queryState: not_queried`, with no Analytics Engine business query.
-Dataset readiness, existing entry clicks, deployment time and synthetic probe
-visibility cannot enable business capture. The Campaign Flows tab expands one
+Without an admitted deployment and explicitly enabled scope, a valid saved Flow
+returns `not_enabled`, four null values, unknown coverage and
+`queryState: not_queried`, with no Analytics Engine business query. Dataset
+readiness, existing entry clicks, deployment time and synthetic probe visibility
+cannot enable business capture. The Campaign Flows tab expands one
 saved Flow summary at a time. Scope, schema, range and report version identify the
 query; selection, range changes and manual refresh replace the frozen range.
 There is no row-wide N+1 querying, polling, automatic retry or old-scope placeholder.
@@ -328,10 +329,44 @@ no event-submission authorization: #246's write budget is exhausted. Actual clou
 acceptance must be recorded separately with exact source/version and a finite
 GET-only request budget; local fixtures are not that evidence.
 
-This reader can close only #250. Parent #104 remains open for trustworthy
-coverage/control, atomic hourly snapshots, signed local-LP CTA, actual Before/After
-producers and real business available/partial/pending acceptance. This change adds
-no capture epoch migration, producer, CTA, Cron, `CLICK_AE` or attribution changes.
+The original reader delivery closed only #250. The current integration connects
+the signed local-LP CTA and independent Before/After runtime to the control plane
+below. Parent #104 still requires permanent business hourly persistence and real
+business available/partial/pending acceptance. The fixed #255 synthetic snapshot
+diagnostic remains isolated from business capture and keeps its existing budget.
+
+## Trusted deployment and scope epochs
+
+Migration `0044_progression_capture_authority.sql` adds release admission and
+append-only scope epochs. The trusted release path checks a single 100% deployment,
+exact version ID, `gh-<40-character SHA>` tag, provenance message and healthy
+matching Worker response. Registration alone never enables a Flow. New
+deployments and rollbacks revoke admission and close active epochs; a revoked
+deployment record cannot be reused to reopen historical coverage.
+
+The authenticated, rate-limited controls are
+`POST /api/admin/analytics/progression/capture/:campaignId/:flowId/enable` and
+`.../disable`. Both accept an empty body and no query parameters. Callers cannot
+register a deployment, choose a generation, backdate enablement or assert an
+ingestion watermark. D1 creates a fresh generation and current timestamp for each
+enablement. Database triggers close the old epoch when privacy, collection,
+mode, state, archive, Campaign membership or schema revision changes.
+
+Entry and CTA read authority from `first-primary` using their actual immutable
+schema revision. They require active Campaign/Flow, independent mode, collection
+permission, current privacy and the admitted serving version. Missing authority,
+malformed settings, missing primary sessions and a one-second authority deadline
+skip progression observations without changing navigation. An old CTA can still
+navigate its eligible immutable targets, but cannot enter a newly enabled schema
+epoch. CTA preserves the root click ID and adds no entry cost or uniqueness check.
+
+The business reader accepts only one completely covered generation in v1.
+Cross-generation or uncovered ranges return partial/null without querying AE;
+closed history remains readable for its covered interval. A valid positive AE
+aggregate can return available estimates. A zero aggregate without independent
+ingestion evidence remains pending/null. Query success, elapsed time and current
+configuration never manufacture available zero or historical coverage. This is a
+direct AE reader; it does not claim permanent hourly business persistence.
 
 ## Official references checked 2026-11-10
 

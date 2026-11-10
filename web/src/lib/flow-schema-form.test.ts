@@ -3,6 +3,17 @@ import { flowSchemaFormMode, flowSchemaFormError, flowSchemaPayload } from "./fl
 
 describe("Flow Schema form contract", () => {
   const rows = [{ offer_id: "o1", weight: 60, position: 0 }];
+
+  it("submits the loaded edit revision independently of the schema revision", () => {
+    const payload = flowSchemaPayload({}, [], "landings", {
+      landingPool: [],
+      offerPool: [],
+      revision: "schema-1",
+      runtimeRevision: "edit-2",
+    });
+    expect(payload).toMatchObject({ schema_revision: "schema-1", runtime_revision: "edit-2" });
+    expect(flowSchemaPayload({}, [], "landings")).not.toHaveProperty("runtime_revision");
+  });
   const conflicting = Object.freeze({
     direct_url: "https://target.test",
     action_type: "show_text",
@@ -111,10 +122,8 @@ describe("Flow Schema form contract", () => {
         { offer_id: "o2", weight: 70, position: 0 },
       ],
     });
-    expect(flowSchemaFormError("landings", { ...form, state: "active" }, undefined, pools)).toContain("inactive");
-    expect(flowSchemaFormError("landings", { ...form, offer_selection: "after_click" }, undefined, pools)).toContain(
-      "After Click",
-    );
+    expect(flowSchemaFormError("landings", { ...form, state: "active" }, undefined, pools)).toBe("");
+    expect(flowSchemaFormError("landings", { ...form, offer_selection: "after_click" }, undefined, pools)).toBe("");
     expect(flowSchemaPayload(form, rows, "direct", pools)).toMatchObject({
       landing_offer_mode: "paired",
       landing_pool: [],
@@ -122,6 +131,19 @@ describe("Flow Schema form contract", () => {
     });
     expect(pools.landingPool).toHaveLength(1);
     expect(rows).toHaveLength(1);
+  });
+
+  it("allows active independent After Click and blocks empty active targets", () => {
+    const form = { landing_offer_mode: "independent", state: "active", offer_selection: "after_click" };
+    const pools = { landingPool: [], offerPool: [{ target: "o1", weight: 100, position: 0 }] };
+    expect(flowSchemaPayload(form, [], "landings", pools)).toMatchObject({ offer_selection: "after_click" });
+    expect(flowSchemaFormError("landings", form, undefined, { ...pools, offerPool: [] })).toContain("Offer");
+    expect(
+      flowSchemaFormError("landings", form, undefined, {
+        ...pools,
+        landingPool: [{ target: "l1", weight: 0, position: 0 }],
+      }),
+    ).toContain("Landing");
   });
 
   it.each(

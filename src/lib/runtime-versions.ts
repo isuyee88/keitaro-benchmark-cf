@@ -1,0 +1,343 @@
+import { z } from "zod";
+
+const encoder = new TextEncoder();
+const id = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const weight = z.number().int().min(0).max(10000);
+const position = z.number().int().min(0).max(10000);
+const landingEntry = z.strictObject({ landingId: id, landingVersionId: hash, weight, position });
+const offerEntry = z.strictObject({ offerId: id, weight, position });
+const flowSchema = z.strictObject({
+  v: z.literal(1),
+  campaignId: id,
+  flowId: id,
+  schemaRevision: id,
+  offerSelection: z.enum(["before_click", "after_click"]),
+  landingPool: z
+    .array(landingEntry)
+    .max(50)
+    .refine((pool) => new Set(pool.map((entry) => entry.landingId)).size === pool.length),
+  offerPool: z
+    .array(offerEntry)
+    .max(50)
+    .refine((pool) => new Set(pool.map((entry) => entry.offerId)).size === pool.length),
+});
+const ctaSchema = z.strictObject({ kind: z.literal("anchor_href"), placeholder: z.literal("{offer}") });
+const landingSchema = z.strictObject({
+  v: z.literal(1),
+  landingId: id,
+  contentHash: hash,
+  html: z.string().max(1_048_576),
+  cta: ctaSchema,
+});
+export type FlowRuntimeVersionInput = z.infer<typeof flowSchema>;
+export type FlowRuntimeVersion = FlowRuntimeVersionInput & { flowVersionId: string };
+export type LandingRuntimeVersion = z.infer<typeof landingSchema>;
+
+function invalid(): never {
+  throw new Error("Invalid runtime version");
+}
+
+async function digest(value: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Only strict runtime fields participate; input property order is irrelevant. */
+function parseFlow(input: unknown): FlowRuntimeVersionInput {
+  const parsed = flowSchema.safeParse(input);
+  return parsed.success ? parsed.data : invalid();
+}
+
+// Identify only an explicit anchor href placeholder. This lexer never rewrites
+// the document. Delivery must use HTMLRewriter's actual `a[href]` element handler.
+// Raw text, comments and duplicate href attributes cannot activate a capability.
+function hasCta(html: string): boolean {
+  let offset = 0;
+  const rawText = new Set([
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+  ]);
+  const voidElements = new Set([
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+  ]);
+  const stack: string[] = [];
+  const inertContexts = new Set(["select", "option", "template", "frameset"]);
+  while (offset < html.length) {
+    const start = html.indexOf("<", offset);
+    if (start < 0) return false;
+    if (html.startsWith("<!--", start)) {
+      const end = html.indexOf("-->", start + 4);
+      if (end < 0) return false;
+      offset = end + 3;
+      continue;
+    }
+    if (html[start + 1] === "!" || html[start + 1] === "?") {
+      let cursor = start + 2;
+      let quote = "";
+      while (cursor < html.length) {
+        const char = html[cursor];
+        if (quote) {
+          if (char === quote) quote = "";
+        } else if (char === "'" || char === '"') {
+          quote = char;
+        } else if (char === ">") {
+          cursor++;
+          break;
+        }
+        cursor++;
+      }
+      if (cursor > html.length || html[cursor - 1] !== ">") return false;
+      offset = cursor;
+      continue;
+    }
+    if (html[start + 1] === "/") {
+      let cursor = start + 2;
+      while (/[A-Za-z0-9:-]/.test(html[cursor] ?? "")) cursor++;
+      const closingName = html.slice(start + 2, cursor).toLowerCase();
+      const end = html.indexOf(">", cursor);
+      if (!closingName || end < 0) return false;
+      const stackIndex = stack.lastIndexOf(closingName);
+      if (stackIndex >= 0) stack.splice(stackIndex);
+      offset = end + 1;
+      continue;
+    }
+    let cursor = start + 1;
+    if (!/[A-Za-z]/.test(html[cursor] ?? "")) {
+      offset = cursor;
+      continue;
+    }
+    while (/[A-Za-z0-9:-]/.test(html[cursor] ?? "")) cursor++;
+    const name = html.slice(start + 1, cursor).toLowerCase();
+    const attributes: { name: string; value: string }[] = [];
+    let closed = false;
+    while (cursor < html.length) {
+      while (/[\t\n\f\r /]/.test(html[cursor] ?? "")) cursor++;
+      if (html[cursor] === ">") {
+        cursor++;
+        closed = true;
+        break;
+      }
+      const attributeStart = cursor;
+      while (cursor < html.length && !/[\t\n\f\r />=]/.test(html[cursor])) cursor++;
+      if (cursor === attributeStart) {
+        cursor++;
+        continue;
+      }
+      const attributeName = html.slice(attributeStart, cursor).toLowerCase();
+      while (/[\t\n\f\r ]/.test(html[cursor] ?? "")) cursor++;
+      let value = "";
+      if (html[cursor] === "=") {
+        cursor++;
+        while (/[\t\n\f\r ]/.test(html[cursor] ?? "")) cursor++;
+        const quote = html[cursor];
+        if (quote === "'" || quote === '"') {
+          const end = html.indexOf(quote, cursor + 1);
+          if (end < 0) return false;
+          value = html.slice(cursor + 1, end);
+          cursor = end + 1;
+        } else {
+          const valueStart = cursor;
+          while (cursor < html.length && !/[\t\n\f\r >]/.test(html[cursor])) cursor++;
+          value = html.slice(valueStart, cursor);
+        }
+      }
+      attributes.push({ name: attributeName, value });
+    }
+    if (!closed) return false;
+    if (name === "a") {
+      const hrefs = attributes.filter((attribute) => attribute.name === "href");
+      if (hrefs.length === 1 && hrefs[0].value === "{offer}" && !stack.some((parent) => inertContexts.has(parent)))
+        return true;
+    }
+    offset = cursor;
+    if (rawText.has(name)) {
+      if (name === "plaintext") return false;
+      const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "ig");
+      close.lastIndex = offset;
+      const match = close.exec(html);
+      if (!match) return false;
+      const end = html.indexOf(">", match.index);
+      if (end < 0) return false;
+      offset = end + 1;
+      continue;
+    }
+    if (!voidElements.has(name)) stack.push(name);
+  }
+  return false;
+}
+
+/** Shared by activation validation and immutable publication; delivery still uses HTMLRewriter. */
+export function hasControlledLandingCta(html: string): boolean {
+  return encoder.encode(html).length <= 1_048_576 && hasCta(html);
+}
+
+interface LandingRow {
+  landing_id: string;
+  content_hash: string;
+  html: string;
+  cta_json: string;
+}
+interface FlowRow {
+  flow_id: string;
+  flow_version_id: string;
+  schema_revision: string;
+  payload_json: string;
+}
+
+function parseLanding(row: LandingRow): LandingRuntimeVersion {
+  try {
+    const parsed = landingSchema.safeParse({
+      v: 1,
+      landingId: row.landing_id,
+      contentHash: row.content_hash,
+      html: row.html,
+      cta: JSON.parse(row.cta_json),
+    });
+    return parsed.success ? parsed.data : invalid();
+  } catch {
+    return invalid();
+  }
+}
+
+function parseFlowRow(row: FlowRow): FlowRuntimeVersion {
+  try {
+    const payload = parseFlow(JSON.parse(row.payload_json));
+    if (payload.flowId !== row.flow_id || payload.schemaRevision !== row.schema_revision) invalid();
+    if (!hash.safeParse(row.flow_version_id).success) invalid();
+    return { ...payload, flowVersionId: row.flow_version_id };
+  } catch {
+    return invalid();
+  }
+}
+
+/** Returns null for historical/paired HTML that has no explicit controlled CTA. */
+export async function saveLandingRuntimeVersion(
+  db: D1Database,
+  input: { landingId: string; html: string },
+): Promise<LandingRuntimeVersion | null> {
+  if (
+    !id.safeParse(input.landingId).success ||
+    typeof input.html !== "string" ||
+    encoder.encode(input.html).length > 1_048_576
+  )
+    invalid();
+  if (!hasCta(input.html)) return null;
+  const contentHash = await digest(input.html);
+  const cta = { kind: "anchor_href" as const, placeholder: "{offer}" as const };
+  const ctaJson = JSON.stringify(cta);
+  const results = await db.batch<LandingRow>([
+    db
+      .prepare(
+        "INSERT INTO runtime_landing_versions(landing_id,content_hash,html,cta_json) VALUES (?,?,?,?) ON CONFLICT(landing_id,content_hash) DO NOTHING",
+      )
+      .bind(input.landingId, contentHash, input.html, ctaJson),
+    db
+      .prepare(
+        "SELECT landing_id,content_hash,html,cta_json FROM runtime_landing_versions WHERE landing_id=? AND content_hash=?",
+      )
+      .bind(input.landingId, contentHash),
+  ]);
+  const row = results[1].results?.[0];
+  if (!row || row.html !== input.html || row.cta_json !== ctaJson) throw new Error("Runtime version conflict");
+  return parseLanding(row);
+}
+
+export async function loadLandingRuntimeVersion(
+  db: D1Database,
+  landingId: string,
+  contentHash: string,
+): Promise<LandingRuntimeVersion | null> {
+  if (!id.safeParse(landingId).success || !hash.safeParse(contentHash).success) invalid();
+  const row = await db
+    .prepare(
+      "SELECT landing_id,content_hash,html,cta_json FROM runtime_landing_versions WHERE landing_id=? AND content_hash=?",
+    )
+    .bind(landingId, contentHash)
+    .first<LandingRow>();
+  if (!row) return null;
+  const result = parseLanding(row);
+  if ((await digest(result.html)) !== contentHash || !hasCta(result.html)) invalid();
+  return result;
+}
+
+export async function saveFlowRuntimeVersion(
+  db: D1Database,
+  input: FlowRuntimeVersionInput,
+): Promise<FlowRuntimeVersion> {
+  const payload = parseFlow(input);
+  const json = canonical(payload);
+  const flowVersionId = await digest(json);
+  const results = await db.batch<FlowRow>([
+    db
+      .prepare(
+        "INSERT INTO runtime_flow_versions(flow_id,flow_version_id,schema_revision,payload_json) VALUES (?,?,?,?) ON CONFLICT(flow_id,flow_version_id) DO NOTHING",
+      )
+      .bind(payload.flowId, flowVersionId, payload.schemaRevision, json),
+    db
+      .prepare(
+        "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
+      )
+      .bind(payload.flowId, flowVersionId),
+  ]);
+  const row = results[1].results?.[0];
+  if (!row || row.flow_version_id !== flowVersionId || row.payload_json !== json)
+    throw new Error("Runtime version conflict");
+  return parseFlowRow(row);
+}
+
+export async function loadFlowRuntimeVersion(
+  db: D1Database,
+  flowId: string,
+  flowVersionId: string,
+): Promise<FlowRuntimeVersion | null> {
+  if (!id.safeParse(flowId).success || !hash.safeParse(flowVersionId).success) invalid();
+  const row = await db
+    .prepare(
+      "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
+    )
+    .bind(flowId, flowVersionId)
+    .first<FlowRow>();
+  if (!row) return null;
+  const result = parseFlowRow(row);
+  const { flowVersionId: _, ...payload } = result;
+  if ((await digest(canonical(payload))) !== flowVersionId) invalid();
+  return result;
+}

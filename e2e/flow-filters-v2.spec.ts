@@ -1,0 +1,314 @@
+import { test, expect, type Page } from "@playwright/test";
+import { mockSettingsApi } from "./helpers";
+
+async function editorApi(page: Page, entity = "flows", extra: Record<string, unknown> = {}) {
+  await mockSettingsApi(page);
+  const state = {
+    writes: [] as Record<string, unknown>[],
+    row: {
+      id: "1",
+      name: "Filter fixture",
+      campaign_id: "1",
+      state: "active",
+      monitoring: 0,
+      direct_url: "https://target.example/",
+      landing_offer_mode: "paired",
+      schema_revision: "schema-current",
+      runtime_revision: "runtime-current",
+      schema_rows: [],
+      landing_pool: [],
+      offer_pool: [],
+      filters: "",
+      ...extra,
+    } as Record<string, unknown>,
+  };
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.includes("settings")) return route.fallback();
+    if (url.pathname === "/api/admin/auth/me")
+      return route.fulfill({ json: { ok: true, sub: "admin", exp: 9999999999 } });
+    if (url.pathname === "/api/runtime/geo-profiles")
+      return route.fulfill({
+        json: { ok: true, items: [{ id: "north-america", name: "North America", countries: ["US", "CA"] }] },
+      });
+    if (url.pathname === `/api/admin/${entity}/1`) {
+      if (route.request().method() === "PUT") {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        state.writes = [...state.writes, body];
+        state.row = { ...state.row, ...body };
+      }
+      return route.fulfill({ json: { ok: true, row: state.row } });
+    }
+    return route.fulfill({
+      json: {
+        ok: true,
+        rows: [],
+        tasks: [],
+        events: [],
+        total: 0,
+        limit: 250,
+        offset: 0,
+        templates: {},
+        logo: null,
+        favicon: null,
+      },
+    });
+  });
+  return state;
+}
+
+test("#190 Filters preserve duplicate rows, per-value relations, safe masks and explicit empty matches", async ({
+  page,
+}) => {
+  const filters = {
+    version: 2,
+    mode: "OR",
+    rows: [
+      {
+        type: "parameter",
+        parameter: "creative",
+        values: ["banner*", "@empty"],
+        mode: "IS",
+        valueMode: "OR",
+        match: "mask",
+      },
+      {
+        type: "parameter",
+        parameter: "creative",
+        values: ["blocked"],
+        mode: "IS_NOT",
+        valueMode: "AND",
+        match: "exact",
+      },
+    ],
+  };
+  const state = await editorApi(page, "flows", { filters: JSON.stringify(filters) });
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByLabel("Filter type 1")).toHaveValue("parameter");
+  await expect(page.getByLabel("Filter type 2")).toHaveValue("parameter");
+  await expect(page.getByLabel("Filter parameter 1")).toHaveValue("creative");
+  await expect(page.getByLabel("Filter match 1")).toHaveValue("mask");
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("banner*, @empty");
+  await expect(page.getByLabel("Filter value relation 2")).toHaveValue("AND");
+  await expect(page.getByLabel("Filter mode 2")).toHaveValue("reject");
+  await page.getByLabel("Filter values 2").fill("blocked, fraud");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(JSON.parse(String(state.writes[0].filters))).toEqual({
+    ...filters,
+    rows: [filters.rows[0], { ...filters.rows[1], values: ["blocked", "fraud"] }],
+  });
+});
+
+test("#190 Filters expose trusted-input limits and disable provider-only choices with reasons", async ({ page }) => {
+  await editorApi(page);
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByTestId("flow-filters-add").click();
+  const options = page.getByLabel("Filter type 1");
+  await expect(options.locator('option[value="proxy"]')).toBeDisabled();
+  await expect(options.locator('option[value="operator"]')).toBeDisabled();
+  await expect(options.locator('option[value="connection_type"]')).toBeDisabled();
+  await expect(page.getByTestId("flow-filter-capabilities")).toContainText("provider");
+  await expect(page.getByTestId("flow-filter-capabilities")).toContainText("will not match");
+  await options.selectOption("sub_id_30");
+  await page.getByLabel("Filter values 1").fill("slot-thirty");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+});
+
+for (const valueMode of ["OR", "AND"] as const) {
+  test(`#190 Boolean ${valueMode} filters display and edit every stored value without discarding duplicates`, async ({
+    page,
+  }) => {
+    const row = { type: "bot", values: ["true", "false"], mode: "IS", valueMode, match: "exact" };
+    const state = await editorApi(page, "flows", {
+      filters: JSON.stringify({ version: 2, mode: "AND", rows: [row] }),
+    });
+    await page.goto("/flows/1");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    const values = page.getByLabel("Filter values 1");
+    await expect(values).toHaveValue("true, false");
+    await expect(page.getByLabel("Filter value relation 1")).toHaveValue(valueMode);
+    await values.fill("false, true, false");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    expect(JSON.parse(String(state.writes[0].filters)).rows).toEqual([{ ...row, values: ["false", "true", "false"] }]);
+    await page.goto("/flows/1");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await expect(page.getByLabel("Filter values 1")).toHaveValue("false, true, false");
+    await expect(page.getByLabel("Filter value relation 1")).toHaveValue(valueMode);
+  });
+}
+
+test("#190 empty Boolean values are visibly ignored and can be cleared without becoming True", async ({ page }) => {
+  const row = { type: "bot", values: [], mode: "IS_NOT", valueMode: "AND", match: "exact" };
+  const state = await editorApi(page, "flows", {
+    filters: JSON.stringify({ version: 2, mode: "AND", rows: [row] }),
+  });
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const values = page.getByLabel("Filter values 1");
+  await expect(values).toHaveValue("");
+  await expect(page.getByTestId("flow-filter-row-1")).toContainText("This condition is ignored");
+  await values.fill("true, false");
+  await expect(page.getByTestId("flow-filter-row-1")).not.toContainText("This condition is ignored");
+  await values.fill("invalid");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await values.fill("");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(JSON.parse(String(state.writes[0].filters)).rows).toEqual([row]);
+});
+
+test("#190 only known empty filters are labelled ignored while unknown empty rows still block Save", async ({
+  page,
+}) => {
+  await editorApi(page, "flows", { filters: JSON.stringify({ bot: [], unknown_filter: [] }) });
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByTestId("flow-filter-row-1")).toContainText("This condition is ignored");
+  await expect(page.getByTestId("flow-filter-row-2")).not.toContainText("This condition is ignored");
+  await expect(page.getByTestId("flow-filter-error-2")).toContainText("unknown filter");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+});
+
+test("#190 safe mask help distinguishes arbitrary spans from single digits", async ({ page }) => {
+  await editorApi(page);
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByTestId("flow-filter-capabilities")).toContainText("* matches any span");
+  await expect(page.getByTestId("flow-filter-capabilities")).toContainText("? matches one digit");
+});
+
+for (const context of ["standalone", "Campaign inline"] as const) {
+  for (const draft of ["Parameter", "IP", "timezone"] as const) {
+    test(`#190 ${context} keeps an incomplete ${draft} draft structured across Tabs and still validates Save`, async ({
+      page,
+    }) => {
+      const inline = context === "Campaign inline";
+      const state = await editorApi(page, inline ? "campaigns" : "flows");
+      await page.goto(inline ? "/campaigns/1" : "/flows/1");
+      if (inline) await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+      const editor = inline ? page.getByRole("dialog", { name: "Create Flow" }) : page;
+      const save = editor.getByRole("button", { name: inline ? "Apply" : "Save", exact: true });
+      if (inline) {
+        await editor.getByLabel("Flow name", { exact: true }).fill("Draft fixture");
+        await editor.getByRole("button", { name: "Schema", exact: true }).click();
+        await editor.getByRole("radio", { name: "Direct URL", exact: true }).check();
+        await editor.getByTestId("flow-direct-url").fill("https://draft.example/");
+      }
+      await expect(save).toBeEnabled();
+      await editor.getByRole("button", { name: "Filters", exact: true }).click();
+      await editor.getByTestId("flow-filters-add").click();
+      const type = draft === "Parameter" ? "parameter" : draft === "IP" ? "ip" : "date";
+      await editor.getByLabel("Filter type 1").selectOption(type);
+      const value = draft === "Parameter" ? "campaign*" : draft === "IP" ? "999.0.0.1" : "2026-11-10";
+      await editor.getByLabel("Filter values 1").fill(value);
+      if (draft === "timezone") await editor.getByLabel("Filter timezone 1").fill("Invalid/Timezone");
+      await expect(save).toBeDisabled();
+      await editor.getByRole("button", { name: "Main", exact: true }).click();
+      await editor.getByRole("button", { name: "Filters", exact: true }).click();
+      await expect(editor.getByLabel("Filter configuration JSON")).toHaveCount(0);
+      await expect(editor.getByLabel("Filter type 1")).toHaveValue(type);
+      await expect(editor.getByLabel("Filter values 1")).toHaveValue(value);
+      await expect(save).toBeDisabled();
+      if (draft === "Parameter") {
+        await expect(editor.getByLabel("Filter parameter 1")).toHaveValue("");
+        await editor.getByLabel("Filter parameter 1").fill("creative");
+      } else if (draft === "IP") await editor.getByLabel("Filter values 1").fill("192.0.2.1");
+      else {
+        await expect(editor.getByLabel("Filter timezone 1")).toHaveValue("Invalid/Timezone");
+        await editor.getByLabel("Filter timezone 1").fill("Asia/Shanghai");
+      }
+      await expect(save).toBeEnabled();
+      expect(state.writes).toHaveLength(0);
+    });
+  }
+}
+
+test("#190 Filters keep invalid and unavailable stored conditions visible and block saving", async ({ page }) => {
+  await editorApi(page, "flows", {
+    filters: JSON.stringify({ keyword: ["@regexp /vpn.*/"], proxy: ["true"], unknown_filter: ["keep-me"] }),
+  });
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("@regexp /vpn.*/");
+  await expect(page.getByTestId("flow-filter-error-1")).toContainText("regular expressions");
+  await expect(page.getByTestId("flow-filter-error-2")).toContainText("provider");
+  await expect(page.getByTestId("flow-filter-error-3")).toContainText("unknown filter");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Remove filter 3", exact: true }).click();
+  await page.getByRole("button", { name: "Remove filter 2", exact: true }).click();
+  await page.getByLabel("Filter values 1").fill("vpn*");
+  await page.getByLabel("Filter match 1").selectOption("mask");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+});
+
+test("#190 Filters support date timezones, IP rules and three documented click-count windows", async ({ page }) => {
+  const state = await editorApi(page);
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByTestId("flow-filters-add").click();
+  await page.getByLabel("Filter type 1").selectOption("date");
+  await page.getByLabel("Filter values 1").fill("2026-11-01..2026-11-30");
+  await page.getByLabel("Filter timezone 1").fill("Asia/Shanghai");
+  await page.getByTestId("flow-filters-add").click();
+  await page.getByLabel("Filter type 2").selectOption("ip");
+  await page.getByLabel("Filter values 2").fill("192.0.2.0/24, 2001:db8::1-2001:db8::ff");
+  await page.getByTestId("flow-filters-add").click();
+  await page.getByLabel("Filter type 3").selectOption("limit_clicks");
+  await page.getByLabel("Filter values 3").fill("1000");
+  const window = page.getByLabel("Filter click window 3");
+  await expect(window.locator("option")).toHaveCount(3);
+  await window.selectOption("per_hour");
+  await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("60 minutes");
+  await window.selectOption("rolling_24h");
+  await window.selectOption("all_time");
+  await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("receipt-backed hourly history");
+  await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("Missing history cannot satisfy this limit");
+  await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("other OR filters can still match");
+  await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("soft limit");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  const saved = JSON.parse(String(state.writes[0].filters));
+  expect(saved.rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: "date", timezone: "Asia/Shanghai" }),
+      expect.objectContaining({ type: "ip", values: ["192.0.2.0/24", "2001:db8::1-2001:db8::ff"] }),
+      expect.objectContaining({ type: "limit_clicks", window: "all_time", values: ["1000"] }),
+    ]),
+  );
+});
+
+for (const entity of ["campaigns", "sources"] as const) {
+  test(`#190 ${entity} save inbound aliases separately from existing outbound and API parameters`, async ({ page }) => {
+    const outbound = JSON.stringify([{ name: "existing", value: "{keyword}" }]);
+    const field = entity === "campaigns" ? "parameters" : "api_config";
+    const state = await editorApi(page, entity, {
+      [field]: outbound,
+      inbound_parameters: JSON.stringify({ keyword: ["old_kw"] }),
+    });
+    await page.goto(`/${entity}/1`);
+    if (entity === "campaigns") await page.getByRole("button", { name: "Parameters", exact: true }).click();
+    const editor = page.getByTestId("inbound-parameters-editor");
+    await expect(editor).toContainText("Campaign > Source > canonical > global");
+    await expect(editor.getByLabel("Inbound field 1")).toHaveValue("keyword");
+    await editor.getByLabel("Query parameter names 1").fill("invalid query name");
+    const saves = page.getByRole("button", { name: "Save", exact: true });
+    for (const save of await saves.all()) await expect(save).toBeDisabled();
+    expect(state.writes).toHaveLength(0);
+    await editor.getByLabel("Query parameter names 1").fill("campaign_kw, click_term");
+    await editor.getByRole("button", { name: "Add inbound mapping", exact: true }).click();
+    await editor.getByLabel("Inbound field 2").selectOption("sub_id_30");
+    await editor.getByLabel("Query parameter names 2").fill("slot30");
+    await page.getByRole("button", { name: "Save", exact: true }).first().click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    expect(state.writes[0].inbound_parameters).toEqual({
+      keyword: ["campaign_kw", "click_term"],
+      sub_id_30: ["slot30"],
+    });
+    expect(state.writes[0][field]).toBe(outbound);
+  });
+}

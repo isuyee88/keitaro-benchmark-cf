@@ -3,6 +3,8 @@
 // 避免逐 flow 读 KV。flow CRUD 后按 campaign 重建整份快照（admin 低频写）。
 import { CACHE_TTL } from "./cache";
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
+import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
+import { attachIndependentRuntimeVersions } from "./runtime-publication";
 export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
@@ -28,7 +30,7 @@ export interface FlowConfig {
   /** #104-S3：Action schema——非 null 时完全取代 offer 决策：show_text/show_html → 写 AE +
    *  200 payload；show_404 → 404；do_nothing → 200 空体。后两者不写 AE（404 不计数口径）。
    *  旧快照/旧库无字段 → undefined/null，回退 offer 链（回归不破）。 */
-  actionType?: "show_text" | "show_html" | "show_404" | "do_nothing" | null;
+  actionType?: FlowActionType | null;
   actionPayload?: string | null;
   /** #138：Offer selection 时机（0030 列）。旧快照无字段 → undefined → before_click
    *  （现状语义，回归不破）；after_click 引擎接线挂 #108 PR-2（LP 出站时再选 offer）。 */
@@ -36,6 +38,11 @@ export interface FlowConfig {
   /** Missing historical mode is paired; preserve invalid modes so runtime can fail closed. */
   landingOfferMode?: string | null;
   schemaRevision?: string;
+  runtimeRevision?: string;
+  /** Actual persisted creation boundary, used by permanent click coverage checks. */
+  createdAt?: string;
+  /** Content hash published after the complete immutable Landing/Flow history is durable. */
+  flowVersionId?: string | null;
   landingPool?: { landingId: string; weight: number; position: number }[];
   offerPool?: { offerId: string; weight: number; position: number }[];
 }
@@ -75,6 +82,8 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
           ? null
           : String(row.landing_offer_mode),
     schemaRevision: String(row.schema_revision ?? "legacy"),
+    runtimeRevision: String(row.runtime_revision ?? "legacy"),
+    ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
   };
 }
 
@@ -107,18 +116,17 @@ export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Re
   };
 }
 
-/** 按 campaign 重建 flow 快照；campaign 为空或列表为空时删除键。 */
-export async function syncCampaignFlows(
-  kv: KVNamespace | undefined,
-  db: D1Database | undefined,
-  campaignId: string | null | undefined,
-): Promise<void> {
-  if (!kv || !db || !campaignId) return;
+/** Only the shared publication lease may call this complete-snapshot writer. */
+async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campaignId: string): Promise<void> {
   // One D1 read transaction prevents old parent revisions from being paired with new children.
-  const scope = "flow_id IN (SELECT id FROM flows WHERE campaign_id = ? AND archived_at IS NULL)";
+  const liveCampaign = `NOT EXISTS (SELECT 1 FROM flow_campaign_publications AS publication
+    WHERE publication.campaign_id = flows.campaign_id AND publication.suppressed = 1)`;
+  const scope = `flow_id IN (SELECT id FROM flows WHERE campaign_id = ? AND archived_at IS NULL AND ${liveCampaign})`;
   const results = await db.batch<Record<string, unknown>>([
     db
-      .prepare("SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL ORDER BY created_at ASC, id ASC")
+      .prepare(
+        `SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL AND ${liveCampaign} ORDER BY created_at ASC, id ASC`,
+      )
       .bind(campaignId),
     db
       .prepare(
@@ -132,6 +140,12 @@ export async function syncCampaignFlows(
       .bind(campaignId),
     db
       .prepare(`SELECT flow_id, offer_id, weight, position FROM flow_offer_pool WHERE ${scope} ORDER BY position, id`)
+      .bind(campaignId),
+    db
+      .prepare(
+        `SELECT id, html FROM landings WHERE archived_at IS NULL AND state <> 'archived'
+      AND id IN (SELECT landing_id FROM flow_landing_pool WHERE ${scope})`,
+      )
       .bind(campaignId),
   ]);
   const children = (i: number, id: string) => (results[i].results ?? []).filter((r) => String(r.flow_id) === id);
@@ -163,13 +177,59 @@ export async function syncCampaignFlows(
     await kv.delete(key);
     return;
   }
-  await kv.put(key, JSON.stringify(flows), { expirationTtl: CACHE_TTL.campaignConfigKv });
+  const published = await attachIndependentRuntimeVersions(
+    db,
+    flows,
+    (results[4].results ?? []) as { id: unknown; html: unknown }[],
+  );
+  await kv.put(key, JSON.stringify(published), { expirationTtl: CACHE_TTL.campaignConfigKv });
+}
+
+/** Landing edits change content hashes even when the Flow edit revision stays the same. */
+export async function syncLandingFlowVersions(kv: KVNamespace | undefined, db: D1Database, landingId: string) {
+  if (!kv) return;
+  const references = await db
+    .prepare(
+      `SELECT DISTINCT campaign_id FROM flows
+    WHERE archived_at IS NULL AND landing_offer_mode = 'independent'
+      AND id IN (SELECT flow_id FROM flow_landing_pool WHERE landing_id = ?)`,
+    )
+    .bind(landingId)
+    .all<{ campaign_id: string }>();
+  let failed = false;
+  for (const row of references.results) {
+    try {
+      await syncCampaignFlows(kv, db, String(row.campaign_id));
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw new Error("Landing runtime publication pending");
+}
+
+/** Admin, archive and Monitoring writes all leave durable repair work until the snapshot is acknowledged. */
+export async function syncCampaignFlows(
+  kv: KVNamespace | undefined,
+  db: D1Database | undefined,
+  campaignId: string | null | undefined,
+): Promise<boolean> {
+  if (!kv || !db || !campaignId) return false;
+  return publishCampaignFlows(db, campaignId, (id) => writeCampaignFlowSnapshot(kv, db, id));
+}
+
+export async function drainCampaignFlowPublications(
+  kv: KVNamespace | undefined,
+  db: D1Database,
+  options: { limit?: number } = {},
+) {
+  if (!kv) return { attempted: 0, published: 0 };
+  return drainCampaignPublications(db, (id) => writeCampaignFlowSnapshot(kv, db, id), options);
 }
 
 export async function removeCampaignFlows(
   kv: KVNamespace | undefined,
+  db: D1Database,
   campaignId: string | null | undefined,
-): Promise<void> {
-  if (!kv || !campaignId) return;
-  await kv.delete(campaignFlowsKey(campaignId));
+): Promise<boolean> {
+  return syncCampaignFlows(kv, db, campaignId);
 }

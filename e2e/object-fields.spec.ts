@@ -461,12 +461,20 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   await page.getByRole("button", { name: "Main", exact: true }).click();
   await expect(page.getByTestId("flow-type-forced")).toBeChecked();
 
-  // Save → 提交 is_default=2 + 序列化 filters JSON（含 __mode 与 uniqueness ["false"]）。
+  // Save → 提交 is_default=2 + v2 rows（显式 IS_NOT，重复类型保持独立）。
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/flows$/);
   expect(store.flows[0]).toMatchObject({ is_default: 2 });
   const saved = JSON.parse(String(store.flows[0].filters));
-  expect(saved).toMatchObject({ __mode: "AND", country: ["US", "DE"], keyword: ["vpn"], uniqueness: ["false"] });
+  expect(saved).toMatchObject({
+    version: 2,
+    mode: "AND",
+    rows: [
+      { type: "country", values: ["US", "DE"], mode: "IS" },
+      { type: "keyword", values: ["vpn"], mode: "IS" },
+      { type: "uniqueness", values: ["true"], mode: "IS_NOT" },
+    ],
+  });
 
   // 读回：结构化行与 mode 一致。
   await page.goto("/flows/f1");
@@ -477,7 +485,7 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
 });
 
 // #142：Country 过滤器 Insert from a list —— 所选 geo profile 展开进 values（并集），
-// 保存后 filters JSON 含展开集（helpers 种子 usa-canada = ["United States","Canada"]）。
+// 保存后 v2 rows 含展开集（该测试的投影使用合法 ISO2 国家码）。
 test("#142 Flow Country 过滤器 Insert from a list（geo profile 展开进 filters JSON）", async ({ page }) => {
   const settingsReads: string[] = [];
   page.on("request", (request) => {
@@ -503,24 +511,31 @@ test("#142 Flow Country 过滤器 Insert from a list（geo profile 展开进 fil
       },
     ],
   });
+  await page.route("**/api/runtime/geo-profiles", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        items: [{ id: "usa-canada", name: "USA and Canada", countries: ["US", "CA"] }],
+      },
+    }),
+  );
   await page.goto("/flows/f2");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.getByLabel("Filter values 1")).toHaveValue("FR");
   // Insert from a list → usa-canada 展开并入（FR 保留，并集去重）。
   await page.getByLabel("Insert from a list 1").selectOption("usa-canada");
-  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, United States, Canada");
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, US, CA");
   expect(settingsReads).toHaveLength(0);
-  // #138：per-row IS NOT（非 uniqueness 维）→ __negate 平行键。
+  // #138：per-row IS NOT（非 uniqueness 维）→ v2 row mode。
   await page.getByLabel("Filter mode 1").selectOption("reject");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/flows$/);
   const saved = JSON.parse(String(store.flows[0].filters));
-  expect(saved.country).toEqual(["FR", "United States", "Canada"]);
-  expect(saved.__negate).toEqual(["country"]);
+  expect(saved).toMatchObject({ version: 2, rows: [{ type: "country", values: ["FR", "US", "CA"], mode: "IS_NOT" }] });
   // 回显：重开后 IS NOT 不丢（否则再保存静默翻回 accept）。
   await page.goto("/flows/f2");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, United States, Canada");
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, US, CA");
   await expect(page.getByLabel("Filter mode 1")).toHaveValue("reject");
 });
 
@@ -673,8 +688,16 @@ test("#138 新过滤器类型保存：Traffic source / Sub ID / Limit clicks 落
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/flows$/);
   const saved = JSON.parse(String(store.flows[0].filters));
-  expect(saved).toMatchObject({ __mode: "AND", sourceid: ["fb"], subid: ["s-1"], limit_clicks: ["1000"] });
-  expect(saved.country).toBeUndefined();
+  expect(saved).toMatchObject({
+    version: 2,
+    mode: "AND",
+    rows: [
+      { type: "sourceid", values: ["fb"] },
+      { type: "subid", values: ["s-1"] },
+      { type: "limit_clicks", values: ["1000"], window: "rolling_24h" },
+    ],
+  });
+  expect(saved.rows.some((row: { type: string }) => row.type === "country")).toBe(false);
 });
 
 // #104-S1：Flow 多行 rotation——编辑器增删行 + Save 提交 rows 键（空数组=清行），
@@ -1194,6 +1217,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await offerDialog.getByLabel("Payout upsell").check();
   await offerDialog.getByLabel("Conversion cap enabled").check();
   await offerDialog.getByLabel("Daily cap").fill("500");
+  await offerDialog.getByLabel("Total cap", { exact: true }).fill("1500");
   await offerDialog.getByLabel("Conversion timezone").fill("America/New_York");
   // country 在 Settings tab（note-only 备注）。
   await offerDialog.getByRole("button", { name: "Settings", exact: true }).click();
@@ -1206,6 +1230,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
     payout_upsell: 1,
     conversion_cap_enabled: 1,
     daily_cap: 500,
+    total_cap: 1500,
     conversion_timezone: "America/New_York",
   });
 

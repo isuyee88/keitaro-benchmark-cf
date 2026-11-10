@@ -18,6 +18,40 @@ export interface VisitorBindingResult {
   flowId: string | null;
 }
 
+export interface VisitorPairedRow {
+  landingId: string;
+  offerId: string;
+  weight: number;
+}
+
+/** Target affinity is separate from Flow selection and never stores destination URLs or capabilities. */
+export interface VisitorBundleBindingRequest {
+  visitorKey: string;
+  generation: string;
+  flowId: string;
+  flowVersionId: string;
+  policy: "sl" | "slo";
+  stage: "entry" | "cta";
+  selectionStage: "before" | "after";
+  eligibleLandingIds: readonly string[];
+  eligibleOfferIds: readonly string[];
+  proposedLandingId: string;
+  proposedOfferId: string;
+  ttlSeconds: number;
+  /** Paired entry chooses atomically from these complete original rows, never their Cartesian product. */
+  pairedRows?: readonly VisitorPairedRow[];
+  rowSeed?: number;
+}
+
+export interface VisitorBundleBindingResult {
+  landingId: string;
+  offerId: string;
+}
+
+export interface VisitorBundleStub {
+  selectVisitorBundle(input: VisitorBundleBindingRequest): Promise<VisitorBundleBindingResult>;
+}
+
 export function bindingTtlSeconds(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 31_536_000
     ? value

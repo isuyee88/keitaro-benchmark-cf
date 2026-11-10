@@ -1,0 +1,215 @@
+import * as ipaddr from "ipaddr.js";
+import {
+  flowFilterDefinition,
+  flowFilterRowError,
+  INBOUND_PARAMETER_KEYS,
+  unsupportedFilterPattern,
+  validFilterTimezone,
+  type FlowFilterConfig,
+  type FlowFilterRow,
+  type LimitClicksWindow,
+} from "../../shared/flow-filters";
+import type { ClickInputValue, NormalizedClickInput } from "./click-input";
+
+export type FlowFilterState = "match" | "no_match" | "unavailable";
+export type FlowFilterRowState = FlowFilterState | "ignored";
+export interface FlowFilterRowResult {
+  type: string;
+  state: FlowFilterRowState;
+  reason:
+    | "unknown_filter"
+    | "input_unavailable"
+    | "count_unavailable"
+    | "invalid_configuration"
+    | "unsupported_pattern"
+    | "empty_values"
+    | null;
+}
+export interface FlowFilterResult {
+  state: FlowFilterState;
+  rows: FlowFilterRowResult[];
+}
+export interface FlowFilterDependencies {
+  unique?: boolean | null;
+  clickCounts?: Partial<Record<LimitClicksWindow, number | null>>;
+  /** Campaign timezone; missing uses explicit UTC, never the server's local zone. */
+  timezone?: string;
+}
+
+const canonicalKeys = new Set(INBOUND_PARAMETER_KEYS);
+const result = (
+  type: string,
+  state: FlowFilterRowState,
+  reason: FlowFilterRowResult["reason"] = null,
+): FlowFilterRowResult => ({ type, state, reason });
+
+/** Whole-string mask: * matches any span, ? one ASCII digit. No user text is compiled as a RegExp. */
+export function filterMaskMatches(value: string, mask: string): boolean {
+  const input = value.toLowerCase();
+  const pattern = mask.toLowerCase();
+  let cursor = 0;
+  let p = 0;
+  let star = -1;
+  let afterStar = 0;
+  while (cursor < input.length) {
+    if (
+      p < pattern.length &&
+      (pattern[p] === "?" ? input[cursor] >= "0" && input[cursor] <= "9" : pattern[p] === input[cursor])
+    ) {
+      p++;
+      cursor++;
+    } else if (p < pattern.length && pattern[p] === "*") {
+      star = p++;
+      afterStar = cursor;
+    } else if (star !== -1) {
+      p = star + 1;
+      cursor = ++afterStar;
+    } else return false;
+  }
+  while (pattern[p] === "*") p++;
+  return p === pattern.length;
+}
+
+function compareBytes(a: number[], b: number[]): number {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
+function ipMatch(value: string, rule: string): boolean {
+  const address = ipaddr.process(value);
+  if (rule.includes("/")) {
+    const cidr = ipaddr.parseCIDR(rule);
+    // Edge inputs normalize mapped IPv6 to IPv4; use the equivalent IPv4 prefix too.
+    if (cidr[0] instanceof ipaddr.IPv6 && cidr[0].isIPv4MappedAddress() && cidr[1] >= 96) {
+      return address.kind() === "ipv4" && address.match(cidr[0].toIPv4Address(), cidr[1] - 96);
+    }
+    if (address.kind() !== cidr[0].kind()) return false;
+    return address.match(cidr);
+  }
+  if (rule.includes("-")) {
+    const [start, end] = rule.split("-").map((part) => ipaddr.process(part.trim()));
+    return (
+      address.kind() === start.kind() &&
+      address.kind() === end.kind() &&
+      compareBytes(address.toByteArray(), start.toByteArray()) >= 0 &&
+      compareBytes(address.toByteArray(), end.toByteArray()) <= 0
+    );
+  }
+  const wanted = ipaddr.process(rule);
+  return wanted.kind() === address.kind() && compareBytes(address.toByteArray(), wanted.toByteArray()) === 0;
+}
+
+function dateParts(now: number, timezone: string): { date: string; day: string; minute: number } | null {
+  if (!Number.isFinite(now) || !validFilterTimezone(timezone)) return null;
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(now);
+    const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(fields.weekday) + 1;
+    return {
+      date: `${fields.year}-${fields.month}-${fields.day}`,
+      day: String(day),
+      minute: Number(fields.hour) * 60 + Number(fields.minute),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function timeMatch(currentMinute: number, range: string): boolean {
+  const [start, end] = range.split("-").map((value) => {
+    const [hour, minute] = value.split(":").map(Number);
+    return hour * 60 + minute;
+  });
+  // Start-inclusive/end-exclusive; equal endpoints represent a full day.
+  return (
+    start === end ||
+    (start < end ? currentMinute >= start && currentMinute < end : currentMinute >= start || currentMinute < end)
+  );
+}
+
+function textMatch(value: string, desired: string, row: FlowFilterRow): boolean {
+  if (desired === "@empty") return value === "";
+  if (row.match === "mask") return filterMaskMatches(value, desired);
+  if (row.match === "contains") return value.toLowerCase().includes(desired.toLowerCase());
+  return value.toLowerCase() === desired.toLowerCase();
+}
+
+function inputValue(row: FlowFilterRow, input: NormalizedClickInput): ClickInputValue | undefined {
+  if (row.type !== "parameter") return input.values[row.type];
+  if (!row.parameter) return undefined;
+  // The canonical name and its inbound alias both work; configured canonical mappings win.
+  if (canonicalKeys.has(row.parameter)) return { state: "available", value: input.canonical[row.parameter] ?? "" };
+  return {
+    state: "available",
+    value: Object.prototype.hasOwnProperty.call(input.parameters, row.parameter) ? input.parameters[row.parameter] : "",
+  };
+}
+
+function evaluateRow(
+  row: FlowFilterRow,
+  input: NormalizedClickInput,
+  dependencies: FlowFilterDependencies,
+): FlowFilterRowResult {
+  if (!flowFilterDefinition(row.type)) return result(row.type, "unavailable", "unknown_filter");
+  if (!row.values.length) return result(row.type, "ignored", "empty_values");
+  if (row.values.some(unsupportedFilterPattern)) return result(row.type, "unavailable", "unsupported_pattern");
+  if (flowFilterRowError(row)) return result(row.type, "unavailable", "invalid_configuration");
+  let hits: boolean[];
+  if (row.type === "limit_clicks") {
+    const limit = Number(row.values[0]);
+    const count = dependencies.clickCounts?.[row.window ?? "rolling_24h"];
+    if (typeof count !== "number" || !Number.isFinite(count) || count < 0 || count > Number.MAX_SAFE_INTEGER)
+      return result(row.type, "unavailable", "count_unavailable");
+    hits = [count < limit];
+  } else if (row.type === "uniqueness") {
+    if (typeof dependencies.unique !== "boolean") return result(row.type, "unavailable", "input_unavailable");
+    hits = row.values.map((value) => String(dependencies.unique) === value);
+  } else if (["date", "day_of_week", "time_of_day"].includes(row.type)) {
+    const parts = dateParts(input.now, row.timezone ?? dependencies.timezone ?? "UTC");
+    if (!parts) return result(row.type, "unavailable", "input_unavailable");
+    hits = row.values.map((value) => {
+      if (row.type === "day_of_week") return parts.day === value;
+      if (row.type === "time_of_day") return timeMatch(parts.minute, value);
+      const [from, until] = value.split("..");
+      return until ? parts.date >= from && parts.date <= until : parts.date === from;
+    });
+  } else {
+    const value = inputValue(row, input);
+    if (!value || value.state === "unavailable") return result(row.type, "unavailable", "input_unavailable");
+    if (row.type === "ip") {
+      try {
+        hits = row.values.map((wanted) => ipMatch(value.value, wanted));
+      } catch {
+        return result(row.type, "unavailable", "input_unavailable");
+      }
+    } else hits = row.values.map((wanted) => textMatch(value.value, wanted, row));
+  }
+  const hit = row.valueMode === "AND" ? hits.every(Boolean) : hits.some(Boolean);
+  return result(row.type, (row.mode === "IS_NOT" ? !hit : hit) ? "match" : "no_match");
+}
+
+/** Strong three-state logic; the caller chooses an explicit policy for unavailable results. */
+export function evaluateFlowFilters(
+  config: FlowFilterConfig,
+  input: NormalizedClickInput,
+  dependencies: FlowFilterDependencies = {},
+): FlowFilterResult {
+  const rows = config.rows.map((row) => evaluateRow(row, input, dependencies));
+  const active = rows.filter((row) => row.state !== "ignored");
+  if (!active.length) return { state: "match", rows };
+  if (config.mode === "OR") {
+    if (active.some((row) => row.state === "match")) return { state: "match", rows };
+    return { state: active.some((row) => row.state === "unavailable") ? "unavailable" : "no_match", rows };
+  }
+  if (active.some((row) => row.state === "no_match")) return { state: "no_match", rows };
+  return { state: active.some((row) => row.state === "unavailable") ? "unavailable" : "match", rows };
+}

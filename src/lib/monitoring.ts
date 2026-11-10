@@ -1,90 +1,360 @@
-// monitoring.ts —— #106-S1 Flow Monitoring 执行器：Target 解析 + Condition 求值 + 手动 Run 落库。
-// S1 只求值并写 last_run_at/last_result；action 执行（Disable/Replace/Webhook）与 cron 到期消费在 S2
-// （docs/106-monitoring-plan.md；同一 runMonitoringTask 双入口，沿 #50 domain-check 模式）。
-// 求值判据（issue #106 验收口径）：
-//   url_is_down  = fetch 异常（超时/DNS/断连）或 HTTP >= 500 → met
-//   contains     = 响应体（截断上限内）包含关键词 → met（fetch 异常 → error，无法取体）
-//   not_contains = 响应体不含关键词 → met（同上）
-//   always       = 恒 met（纯触发型）
 import type { Env } from "../types";
+import { applyMonitoringFlowAction } from "./flow-runtime-mutation";
+import {
+  extractMonitoringUrl,
+  monitoringRequest,
+  MonitoringNetworkError,
+  safeMonitoringUrl,
+} from "./monitoring-network";
 
-const FETCH_TIMEOUT_MS = 5_000;
-/** 响应体检查上限：LP/offer 页面通常 < 64KB 文本；text() 全量读取后截断（监控目标可控）。 */
-const BODY_TEXT_CAP = 64 * 1024;
+const LEASE_MS = 60_000;
+const DUE_BATCH_LIMIT = 10;
+const MAX_DUE_BATCH_LIMIT = 20;
+const DUE_CONCURRENCY = 3;
 
 export interface MonitoringTaskRow {
   id: number;
   flow_id: number;
   target_type: "url" | "offer";
   target_value: string;
-  condition_type: "url_is_down" | "contains" | "not_contains" | "always";
+  condition_type: "url_is_down" | "not_respond" | "contains" | "not_contains" | "always" | "av_detected";
   condition_value: string | null;
-  action_type: "disable_flow" | "replace_direct_url" | "webhook";
+  action_type: "disable_flow" | "replace_direct_url" | "webhook" | "grab_from_page";
   action_value: string | null;
   interval_minutes: number;
   state: "active" | "paused";
   last_run_at: string | null;
   last_result: string | null;
+  task_revision?: string;
+  lease_token?: string | null;
+  lease_until?: string | null;
+  alternative_urls?: string;
+  scan_page?: number;
 }
 
 export interface RunOutcome {
-  outcome: "met" | "not_met" | "error";
+  outcome: "met" | "not_met" | "error" | "unavailable" | "skipped";
   cause: string;
   last_result: string;
   last_run_at: string;
+  actionApplied: boolean;
+  actionState: "applied" | "not_applied" | "conflict" | "unavailable" | "error";
+  actionReason?: string;
+  eventId?: string;
+  recordingState?: "unavailable";
 }
 
-/** offer 目标运行时按 id 解析 URL（不存快照：源对象改 URL 后监控不失效，#106 计划结论 4）。 */
+type Evaluation = Pick<RunOutcome, "outcome" | "cause">;
+type ActionResult = Pick<RunOutcome, "actionApplied" | "actionState" | "actionReason">;
+interface Lease {
+  task: MonitoringTaskRow;
+  token: string;
+  eventId: string;
+  flowRevision: string;
+  startedAt: string;
+  requestUrl?: string;
+}
+const noAction: ActionResult = { actionApplied: false, actionState: "not_applied" };
+
+function receipt(evaluation: Evaluation, action = noAction, eventId?: string): RunOutcome {
+  return {
+    ...evaluation,
+    ...action,
+    last_result: `${evaluation.outcome}:${evaluation.cause}`,
+    last_run_at: new Date().toISOString(),
+    ...(eventId ? { eventId } : {}),
+  };
+}
+
+async function claimTask(
+  env: Env,
+  input: MonitoringTaskRow,
+  source: "manual" | "cron",
+  dueAt: string,
+  requestUrl?: string,
+): Promise<Lease | RunOutcome> {
+  const task = await env.DB.prepare("SELECT * FROM monitoring_tasks WHERE id = ? AND flow_id = ?")
+    .bind(input.id, input.flow_id)
+    .first<MonitoringTaskRow>();
+  if (!task || task.state !== "active") return receipt({ outcome: "skipped", cause: "task-unavailable" });
+  const flow = await env.DB.prepare(
+    "SELECT runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL AND monitoring = 1",
+  )
+    .bind(task.flow_id)
+    .first<{ runtime_revision: string }>();
+  if (!flow) return receipt({ outcome: "skipped", cause: "flow-unavailable" });
+  const startedAt = new Date().toISOString();
+  const token = crypto.randomUUID();
+  const claimed = await env.DB.prepare(
+    `UPDATE monitoring_tasks SET lease_token = ?, lease_until = ?
+     WHERE id = ? AND task_revision = ? AND state = 'active'
+       AND (lease_until IS NULL OR lease_until <= ?)
+       AND (? = 'manual' OR last_run_at IS NULL
+         OR julianday(last_run_at) + interval_minutes / 1440.0 <= julianday(?))
+       AND EXISTS (SELECT 1 FROM flows WHERE id = monitoring_tasks.flow_id
+         AND archived_at IS NULL AND monitoring = 1)
+     RETURNING *`,
+  )
+    .bind(token, new Date(Date.now() + LEASE_MS).toISOString(), task.id, task.task_revision, startedAt, source, dueAt)
+    .first<MonitoringTaskRow>();
+  if (!claimed) return receipt({ outcome: "skipped", cause: "lease-held" });
+  const lease = {
+    task: claimed,
+    token,
+    eventId: crypto.randomUUID(),
+    flowRevision: flow.runtime_revision,
+    startedAt,
+    requestUrl,
+  };
+  await env.DB.prepare(
+    `INSERT INTO monitoring_events
+     (id,task_id,flow_id,task_revision,flow_revision,source,started_at,condition_outcome,cause,action_type,action_state)
+     VALUES (?,?,?,?,?,?,?,'running','running',?,'not_applied')`,
+  )
+    .bind(
+      lease.eventId,
+      task.id,
+      task.flow_id,
+      task.task_revision,
+      flow.runtime_revision,
+      source,
+      startedAt,
+      task.action_type,
+    )
+    .run();
+  return lease;
+}
+
+/** Both entry points use the same task and Flow revision checks after every external request. */
+async function leaseIsCurrent(env: Env, lease: Lease): Promise<boolean> {
+  const current = await env.DB.prepare(
+    `SELECT t.id FROM monitoring_tasks t JOIN flows f ON f.id = t.flow_id
+     WHERE t.id = ? AND t.task_revision = ? AND t.lease_token = ? AND t.lease_until > ?
+       AND t.state = 'active' AND f.runtime_revision = ? AND f.archived_at IS NULL AND f.monitoring = 1`,
+  )
+    .bind(lease.task.id, lease.task.task_revision, lease.token, new Date().toISOString(), lease.flowRevision)
+    .first();
+  return current !== null;
+}
+
 async function resolveTargetUrl(env: Env, task: MonitoringTaskRow): Promise<string | null> {
   if (task.target_type === "url") return task.target_value;
-  const row = await env.DB.prepare("SELECT url FROM offers WHERE id = ? AND archived_at IS NULL")
+  if (task.target_type !== "offer" || !/^[1-9]\d*$/.test(task.target_value)) return null;
+  const offer = await env.DB.prepare("SELECT url FROM offers WHERE id = ? AND archived_at IS NULL")
     .bind(task.target_value)
     .first<{ url: string }>();
-  return row?.url ?? null;
+  return offer?.url ?? null;
 }
 
-/** 单任务执行：解析目标 → fetch → 求值 → 写 last_run_at/last_result。失败不抛（沿 domain-check「探测失败不抛断调用方」）。 */
-export async function runMonitoringTask(env: Env, task: MonitoringTaskRow): Promise<RunOutcome> {
-  const done = async (outcome: RunOutcome["outcome"], cause: string): Promise<RunOutcome> => {
-    const last_result = `${outcome}:${cause}`;
-    const last_run_at = new Date().toISOString();
-    await env.DB.prepare(
-      "UPDATE monitoring_tasks SET last_run_at = ?, last_result = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
-    )
-      .bind(last_run_at, last_result, task.id)
-      .run();
-    return { outcome, cause, last_result, last_run_at };
-  };
-
+async function evaluate(env: Env, task: MonitoringTaskRow): Promise<Evaluation> {
+  if (task.condition_type === "av_detected") return { outcome: "unavailable", cause: "av-provider-unavailable" };
+  if (task.condition_type === "always") return { outcome: "met", cause: "always" };
+  const down = task.condition_type === "not_respond" || task.condition_type === "url_is_down";
+  if (!down && task.condition_type !== "contains" && task.condition_type !== "not_contains")
+    return { outcome: "unavailable", cause: "unsupported-condition" };
+  if (!down && !task.condition_value) return { outcome: "unavailable", cause: "condition-value-required" };
   const url = await resolveTargetUrl(env, task);
-  if (!url) return done("error", "target-unresolved");
-
-  // always = 纯触发型（Keitaro：只配 Action 触发 webhook 等），不依赖目标状态——短路不 fetch。
-  if (task.condition_type === "always") return done("met", "always");
-
-  let status: number | null = null;
-  let body = "";
-  let fetchErr: string | null = null;
+  if (!url) return { outcome: "error", cause: "target-unresolved" };
   try {
-    const res = await fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    status = res.status;
-    body = (await res.text()).slice(0, BODY_TEXT_CAP);
-  } catch (e) {
-    fetchErr = (e instanceof Error ? e.message : String(e)).slice(0, 120);
+    const response = await monitoringRequest(url, { readBody: !down });
+    if (down)
+      return {
+        outcome: response.status === 404 || response.status === 410 || response.status >= 500 ? "met" : "not_met",
+        cause: `http-${response.status}`,
+      };
+    const hit = response.body.includes(task.condition_value!);
+    return {
+      outcome: (task.condition_type === "contains" ? hit : !hit) ? "met" : "not_met",
+      cause: `http-${response.status}:${hit ? "contains" : "no-contains"}`,
+    };
+  } catch (error) {
+    const code = error instanceof MonitoringNetworkError ? error.code : "fetch-error";
+    if (code === "fetch-error")
+      return { outcome: down ? "met" : "error", cause: down ? code : "fetch-error:request-failed" };
+    return { outcome: "unavailable", cause: code };
   }
+}
 
-  switch (task.condition_type) {
-    case "url_is_down":
-      if (fetchErr != null) return done("met", "fetch-error");
-      if ((status ?? 0) >= 500) return done("met", `http-${status}`);
-      return done("not_met", `http-${status}`);
-    case "contains":
-    case "not_contains": {
-      if (fetchErr != null) return done("error", `fetch-error:${fetchErr}`);
-      const hit = body.includes(task.condition_value ?? "");
-      if (task.condition_type === "contains")
-        return done(hit ? "met" : "not_met", `http-${status}:${hit ? "contains" : "no-contains"}`);
-      return done(hit ? "not_met" : "met", `http-${status}:${hit ? "contains" : "no-contains"}`);
+function replacementUrl(task: MonitoringTaskRow): string | null {
+  const urls = [task.action_value, ...(task.alternative_urls ?? "").split(/\r?\n/)]
+    .filter((value): value is string => Boolean(value?.trim()))
+    .map((value) => value.trim());
+  if (urls.length === 0 || urls.length > 16 || urls.some((url) => !safeMonitoringUrl(url, true))) return null;
+  return urls[0];
+}
+
+async function executeAction(env: Env, lease: Lease): Promise<ActionResult> {
+  const { task } = lease;
+  if (!(await leaseIsCurrent(env, lease)))
+    return { actionApplied: false, actionState: "conflict", actionReason: "configuration-changed" };
+  if (task.action_type === "webhook") {
+    if (!task.action_value || !safeMonitoringUrl(task.action_value))
+      return { actionApplied: false, actionState: "unavailable", actionReason: "unsafe-webhook-url" };
+    try {
+      const response = await monitoringRequest(task.action_value, {
+        method: "POST",
+        eventId: lease.eventId,
+        body: JSON.stringify({
+          taskId: task.id,
+          flowId: task.flow_id,
+          eventId: lease.eventId,
+          condition: task.condition_type,
+        }),
+      });
+      return response.status >= 200 && response.status < 300
+        ? { actionApplied: true, actionState: "applied" }
+        : { actionApplied: false, actionState: "error", actionReason: `webhook-http-${response.status}` };
+    } catch (error) {
+      return {
+        actionApplied: false,
+        actionState: "error",
+        actionReason: error instanceof MonitoringNetworkError ? error.code : "webhook-failed",
+      };
     }
   }
+  let value: string | null = null;
+  if (task.action_type === "grab_from_page") {
+    if (!task.action_value)
+      return { actionApplied: false, actionState: "unavailable", actionReason: "rotator-url-required" };
+    try {
+      const response = await monitoringRequest(task.action_value, { readBody: true });
+      if (response.status >= 200 && response.status < 300) value = extractMonitoringUrl(response.body);
+    } catch {
+      /* Details from external pages never enter run receipts. */
+    }
+    if (!value) return { actionApplied: false, actionState: "unavailable", actionReason: "rotator-url-unavailable" };
+  } else if (task.action_type === "replace_direct_url") {
+    value = replacementUrl(task);
+    if (!value)
+      return { actionApplied: false, actionState: "unavailable", actionReason: "replacement-url-unavailable" };
+  } else if (task.action_type !== "disable_flow") {
+    return { actionApplied: false, actionState: "unavailable", actionReason: "unsupported-action" };
+  }
+  const result = await applyMonitoringFlowAction(env, {
+    flowId: String(task.flow_id),
+    expectedRuntimeRevision: lease.flowRevision,
+    taskId: task.id,
+    expectedTaskRevision: task.task_revision!,
+    leaseToken: lease.token,
+    requestUrl: lease.requestUrl,
+    action: {
+      type: task.action_type === "disable_flow" ? "disable_flow" : "replace_direct_url",
+      ...(value ? { value } : {}),
+    },
+  });
+  return {
+    actionApplied: result.state === "applied",
+    actionState: result.state,
+    ...(result.reason ? { actionReason: result.reason } : {}),
+  };
+}
+
+async function finish(env: Env, lease: Lease, result: RunOutcome): Promise<RunOutcome> {
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE monitoring_tasks SET last_run_at = ?, last_result = ?, lease_token = NULL, lease_until = NULL
+       WHERE id = ? AND task_revision = ? AND lease_token = ? AND lease_until > ?`,
+    ).bind(
+      result.last_run_at,
+      result.last_result,
+      lease.task.id,
+      lease.task.task_revision,
+      lease.token,
+      result.last_run_at,
+    ),
+    env.DB.prepare(
+      `UPDATE monitoring_events SET completed_at = ?, condition_outcome = ?, cause = ?,
+       action_state = ?, action_applied = ?, action_reason = ? WHERE id = ?`,
+    ).bind(
+      result.last_run_at,
+      result.outcome,
+      result.cause,
+      result.actionState,
+      result.actionApplied ? 1 : 0,
+      result.actionReason ?? null,
+      lease.eventId,
+    ),
+  ]);
+  return result;
+}
+
+/** Manual and Cron share one leased runner. No raw network errors, HTML, or secrets are persisted. */
+export async function runMonitoringTask(
+  env: Env,
+  input: MonitoringTaskRow,
+  options: { source?: "manual" | "cron"; now?: number; requestUrl?: string } = {},
+): Promise<RunOutcome> {
+  let lease: Lease | undefined;
+  let completed: RunOutcome | undefined;
+  try {
+    const claimed = await claimTask(
+      env,
+      input,
+      options.source ?? "manual",
+      new Date(options.now ?? Date.now()).toISOString(),
+      options.requestUrl,
+    );
+    if (!("task" in claimed)) return claimed;
+    lease = claimed;
+    const evaluation = await evaluate(env, lease.task);
+    const action = !(await leaseIsCurrent(env, lease))
+      ? { actionApplied: false, actionState: "conflict" as const, actionReason: "configuration-changed" }
+      : evaluation.outcome === "met"
+        ? await executeAction(env, lease)
+        : noAction;
+    completed = receipt(evaluation, action, lease.eventId);
+    return await finish(env, lease, completed);
+  } catch {
+    if (completed) {
+      try {
+        return await finish(env, lease!, completed);
+      } catch {
+        return { ...completed, recordingState: "unavailable" };
+      }
+    }
+    const result = receipt(
+      { outcome: "error", cause: "execution-unavailable" },
+      { actionApplied: false, actionState: "error" },
+      lease?.eventId,
+    );
+    if (lease) {
+      try {
+        return await finish(env, lease, result);
+      } catch {
+        /* An expired lease allows a later bounded retry. */
+      }
+    }
+    return result;
+  }
+}
+
+export async function runDueMonitoringTasks(
+  env: Env,
+  options: { now?: number; limit?: number } = {},
+): Promise<{ attempted: number; results: RunOutcome[] }> {
+  const limit = Number.isInteger(options.limit)
+    ? Math.min(MAX_DUE_BATCH_LIMIT, Math.max(1, options.limit!))
+    : DUE_BATCH_LIMIT;
+  const now = new Date(options.now ?? Date.now()).toISOString();
+  const due = await env.DB.prepare(
+    `SELECT t.* FROM monitoring_tasks t JOIN flows f ON f.id = t.flow_id
+     WHERE t.state = 'active' AND f.archived_at IS NULL AND f.monitoring = 1
+       AND (t.lease_until IS NULL OR t.lease_until <= ?)
+       AND (t.last_run_at IS NULL OR julianday(t.last_run_at) + t.interval_minutes / 1440.0 <= julianday(?))
+     ORDER BY COALESCE(t.last_run_at, ''), t.id LIMIT ?`,
+  )
+    .bind(now, now, limit)
+    .all<MonitoringTaskRow>();
+  let results: RunOutcome[] = [];
+  for (let offset = 0; offset < due.results.length; offset += DUE_CONCURRENCY) {
+    results = [
+      ...results,
+      ...(await Promise.all(
+        due.results
+          .slice(offset, offset + DUE_CONCURRENCY)
+          .map((task) => runMonitoringTask(env, task, { source: "cron", now: options.now })),
+      )),
+    ];
+  }
+  return { attempted: results.length, results };
 }

@@ -4,6 +4,8 @@
 // 键缺失视为历史数据（fail-open，不阻断点击），避免未回填的存量 campaign 全部 404。
 import { CACHE_TTL } from "./cache";
 import { listModeOf, parseListRules, type ListRule } from "./list-rules";
+import { storedInboundAliases } from "./source-config";
+import type { InboundAliases } from "../../shared/flow-filters";
 
 export interface CampaignConfig {
   campaignId: string;
@@ -24,11 +26,12 @@ export interface CampaignConfig {
   costAuto?: boolean; // true = 出站 cost 别名参数命中时优先于静态 cost
   cookiesTtl?: number | null; // 秒（1–31536000）；null = 判重 30min / 独立 visitor 绑定 24h
   bindVisitors?: "s" | "sl" | "slo" | null; // s = Regular Flow 绑定；sl/slo 暂只保留旧判重维度
-  bindingGeneration?: string | null; // updated_at: any Campaign save resets Regular Flow binding; old snapshots do not bind.
+  bindingGeneration?: string | null; // Persisted binding-policy epoch; display metadata does not reset visitors.
   sendSeReferrer?: boolean;
   useTitleAsKeyword?: boolean;
   sendQueryParams?: boolean;
   parameters?: Array<{ name: string; value: string }>;
+  inboundAliases?: InboundAliases;
 }
 
 export function campaignConfigKey(campaignId: string): string {
@@ -68,13 +71,16 @@ export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Recor
     bindVisitors:
       row.bind_visitors === "s" || row.bind_visitors === "sl" || row.bind_visitors === "slo" ? row.bind_visitors : null,
     bindingGeneration:
-      typeof row.updated_at === "string" && row.updated_at.length > 0 && row.updated_at.length <= 128
-        ? row.updated_at
+      typeof row.binding_generation === "string" &&
+      row.binding_generation.length > 0 &&
+      row.binding_generation.length <= 128
+        ? row.binding_generation
         : null,
     sendSeReferrer: row.send_se_referrer === 1 || row.send_se_referrer === true,
     useTitleAsKeyword: row.use_title_as_keyword === 1 || row.use_title_as_keyword === true,
     sendQueryParams: row.send_query_params === 1 || row.send_query_params === true,
     parameters: parseCampaignParameters(row.parameters),
+    inboundAliases: storedInboundAliases(row.inbound_parameters),
   };
   await kv.put(campaignConfigKey(row.id), JSON.stringify(value), {
     expirationTtl: CACHE_TTL.campaignConfigKv,

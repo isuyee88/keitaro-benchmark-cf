@@ -2,16 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { campaignConfigKey, syncCampaignConfig, tombstoneCampaignConfig } from "./campaign-config";
 
 describe("Campaign tracking outbound settings snapshot", () => {
-  it("projects updated_at as the binding generation and keeps seconds unchanged", async () => {
+  it("projects the persisted binding generation independently of metadata timestamps", async () => {
     const put = vi.fn();
     await syncCampaignConfig({ put } as unknown as KVNamespace, {
       id: "campaign",
       updated_at: "2026-11-10T01:02:03.456Z",
+      binding_generation: "binding-rules-v1",
       cookies_ttl: 3600,
       bind_visitors: "s",
     });
     expect(JSON.parse(put.mock.calls[0][1])).toMatchObject({
-      bindingGeneration: "2026-11-10T01:02:03.456Z",
+      bindingGeneration: "binding-rules-v1",
       cookiesTtl: 3600,
       bindVisitors: "s",
     });

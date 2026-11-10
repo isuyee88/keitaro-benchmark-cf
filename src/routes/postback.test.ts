@@ -114,6 +114,31 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("locked runtime attribution", () => {
+  it.each(["offerId", "campaignId", "flowId", "landingId", "sourceId"] as const)(
+    "rejects a conflicting %s before writing conversions or capacity",
+    async (field) => {
+      const payload = { ...makePayload(), sourceId: "source-original", attributionLocked: true };
+      const env = envOver();
+      const token = await ct3.sign(payload, SECRET);
+      const res = await postBody({ clickId: token, conversionId: "locked", [field]: "different" }, env);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "signed attribution cannot be overridden" });
+      expect((env.DB as unknown as { __calls: unknown[] }).__calls).toEqual([]);
+    },
+  );
+
+  it("accepts matching fields and records the signed actual Offer", async () => {
+    const payload = { ...makePayload(), offerId: "fallback-offer", sourceId: "s1", attributionLocked: true };
+    const env = envOver();
+    const token = await ct3.sign(payload, SECRET);
+    const res = await postBody({ clickId: token, conversionId: "locked", offerId: "fallback-offer" }, env);
+    expect(res.status).toBe(200);
+    const calls = (env.DB as unknown as { __calls: string[][] }).__calls;
+    expect(calls.find((call) => call[0].includes("INSERT INTO conversions"))).toContain("fallback-offer");
+  });
+});
+
 describe("POST /api/postback 回传（M4 真写）", () => {
   it("bad key → 401", async () => {
     const res = await app.request(

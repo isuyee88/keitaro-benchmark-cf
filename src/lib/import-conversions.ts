@@ -7,6 +7,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { normalizeCurrency, normalizeUnique, parseMoney } from "./conversion-input";
 import { writeConversion, type ConversionOutboxRequest, type ConversionRecord } from "./conversions";
 import { buildPostbackRequests, type CampaignEntity, type NetworkEntity, type SourceEntity } from "./postback-outbound";
+import { normalizeConversionStatus, type ConversionType } from "./settings";
 
 export interface ImportError {
   /** 文件内数据行号（1 起，不含表头）。 */
@@ -144,7 +145,12 @@ async function existingIds(db: D1Database, ids: string[]): Promise<Set<string>> 
   return found;
 }
 
-export async function importConversions(db: D1Database, rows: unknown[], dryRun: boolean): Promise<ImportResult> {
+export async function importConversions(
+  db: D1Database,
+  rows: unknown[],
+  dryRun: boolean,
+  conversionTypes: ConversionType[] = [],
+): Promise<ImportResult> {
   const errors: ImportError[] = [];
   const valid: Array<{ rec: ConversionRecord; row: number }> = [];
   const seen = new Set<string>();
@@ -172,7 +178,14 @@ export async function importConversions(db: D1Database, rows: unknown[], dryRun:
       return;
     }
     seen.add(parsed.rec.conversionId);
-    valid.push({ rec: parsed.rec, row });
+    valid.push({
+      rec: {
+        ...parsed.rec,
+        status: normalizeConversionStatus(parsed.rec.status, conversionTypes),
+        statusRaw: parsed.rec.status,
+      },
+      row,
+    });
   });
 
   if (dryRun) {
@@ -198,7 +211,7 @@ export async function importConversions(db: D1Database, rows: unknown[], dryRun:
   for (const { rec, row } of valid) {
     try {
       const requests = await postbackRequestsFor(db, rec);
-      const res = await writeConversion(db, rec, requests);
+      const res = await writeConversion(db, rec, requests, conversionTypes);
       if (res.inserted) inserted++;
       else skipped++;
     } catch (e: any) {

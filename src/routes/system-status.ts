@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { clickAeDataset, clickAeTable } from "../lib/ae-dataset";
 
 export const systemStatus = new Hono<{ Bindings: Env }>();
 
@@ -67,7 +68,7 @@ systemStatus.get("/", async (c) => {
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
     const res = await env.ANALYTICS_SQL.query<{ clicks: number }>({
       query: `SELECT COUNT() AS clicks
-                FROM events.analyticsEngine."keitaro_click_events"
+                FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
                WHERE timestamp >= $since`,
       params: { since },
     });
@@ -123,7 +124,7 @@ systemStatus.get("/", async (c) => {
       { name: "KV", detail: "offer / landing / stats caches", status: kvOk ? "OK" : "ERROR" },
       {
         name: "Analytics Engine",
-        detail: "keitaro_click_events",
+        detail: clickAeDataset(env.ENVIRONMENT),
         status: aeOk ? `OK · ${n(aeClicks24h)} clicks / 24h` : "UNREACHABLE",
       },
       { name: "Durable Objects", detail: "UniqueShard", status: "BOUND" },

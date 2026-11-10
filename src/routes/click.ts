@@ -5,6 +5,14 @@ import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
+import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
+import { resolveCapacityOffer } from "../lib/offer-capacity";
+import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
+import { prepareIndependentEntry } from "../lib/independent-runtime";
+import { readTrustedCapture } from "../lib/progression-capture";
+import { independentVisitorBinding } from "../lib/independent-visitor-binding";
+import { pairedVisitorBinding } from "../lib/paired-visitor-binding";
+import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
@@ -17,19 +25,25 @@ import {
   visitorCookie,
   type VisitorBindingRequest,
   type VisitorBindingResult,
+  type VisitorBundleStub,
 } from "../lib/visitor-binding";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
-import {
-  isConfiguredBot,
-  loadRuntimeSettings,
-  resolveAliasParam,
-  resolveSourceId,
-  resolveSubId,
-  type RuntimeSettings,
-} from "../lib/runtime-settings";
+import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
+import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
+import { evaluateFlowFilters } from "../lib/flow-filter-runtime";
+import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../lib/flow-click-counts";
+import { loadSourceInboundAliases } from "../lib/source-config";
+import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
+
+function flowRuntimeUnavailable(flow: FlowConfig): boolean {
+  return (
+    flowModeUnavailable(flow.landingOfferMode) ||
+    (flow.landingOfferMode === "independent" && !/^[a-f0-9]{64}$/.test(flow.flowVersionId ?? ""))
+  );
+}
 
 interface OfferRecord {
   offerId: string;
@@ -99,122 +113,33 @@ async function loadLandingHtml(env: Env, landingId: string): Promise<string | nu
   return await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId));
 }
 
-/** #102：单条 filter 定义（编辑器存储形：JSON 键 = type，值 = string[]）。
- * 具体口径见 entities.ts flowFilters 与 web EntityEditor 的 STRUCTURED_TYPES。 */
-interface FlowFilterDef {
-  type: string;
-  values: string[];
-  /** #138 per-row IS / IS NOT（Keitaro FilterStreamRequest mode accept|reject）——parse 层
-   *  统一收敛：① 新形 __negate 平行键含该维度；② 存量 uniqueness 的 values:["false"] hack。 */
-  negate?: boolean;
-}
-
-interface FlowFilters {
-  defs: FlowFilterDef[];
-  mode: "AND" | "OR";
-}
-
-/** 值列表规范化：去空白、丢弃空串（编辑器空行存 []，语义等同「该条不生效」）。 */
-function normValues(v: unknown): string[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((x) => String(x).trim()).filter(Boolean);
-}
-
-/** filters 为 JSON 文本；空/损坏一律视为「不过滤」（fail-open，避免配置笔误掐死流量）。
- * #102：解析为有序条目列表 + __mode（AND 默认 / OR），供统一求值器消费。 */
-function parseFlowFilters(raw: string | null | undefined): FlowFilters | null {
-  if (!raw) return null;
-  let o: unknown;
-  try {
-    o = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!o || typeof o !== "object" || Array.isArray(o)) return null;
-  const rec = o as Record<string, unknown>;
-  const mode: "AND" | "OR" = rec.__mode === "OR" ? "OR" : "AND";
-  // #138：__negate 平行键（string[]）= 被 IS NOT 的维度集合（键名小写化匹配）。
-  const rawNegate = rec.__negate;
-  const negates = new Set<string>(Array.isArray(rawNegate) ? rawNegate.map((x) => String(x).toLowerCase()) : []);
-  const defs: FlowFilterDef[] = [];
-  const seen = new Set<string>();
-  for (const [k, v] of Object.entries(rec)) {
-    if (k === "__mode" || k === "__negate") continue;
-    const key = k.toLowerCase();
-    if (seen.has(key)) continue; // JSON 键大小写重名时以首个为准
-    seen.add(key);
-    const values = normValues(v);
-    // 存量 uniqueness hack（values:["false"] 表 IS NOT）与 __negate 统一收敛进 def.negate。
-    defs.push({ type: k, values, negate: negates.has(key) || (key === "uniqueness" && values.includes("false")) });
-  }
-  return { defs, mode };
-}
-
-/** 未知维度告警去重表（进程级）——fail-open 但要可观测，不再纯静默。 */
-let warnedFilterTypes = new Set<string>();
-/** 测试辅助：清空告警去重表。 */
-export function __resetFilterWarnings(): void {
-  warnedFilterTypes = new Set<string>();
-}
-
-/** #102 单条求值：返回 true/false=命中判定，null=该条不参与布尔组合（未知维/空值）。
- *  - IS / IS NOT：negate = values 含 "false"（编辑器 Uniqueness 勾选框的存储形）；
- *  - keyword 为「包含」语义（Keitaro Keyword filter 匹配参数内关键词，非全等）；
- *  - uniqueness：values ["true"]=只要新访客，["false"]=只要老访客。 */
-function evalFilter(
-  def: FlowFilterDef,
-  dims: { country: string; device: string; subId: string; keyword: string },
-  sourceId: string,
+/** All click paths share the validated v2/legacy filter evaluator. Unavailable rules never admit a Flow. */
+function matchesNormalizedFlow(
+  flow: FlowConfig,
+  input: NormalizedClickInput,
   unique: boolean,
-  flowClicksToday?: number,
-): boolean | null {
-  const key = def.type.toLowerCase();
-  // #138：per-row IS/IS NOT 由 parse 层收敛进 def.negate（__negate 平行键 / 存量 uniqueness hack）。
-  const negate = def.negate === true;
-  const has = (hay: string, needle: string) => hay.toLowerCase() === needle.toLowerCase();
-  let hit: boolean | null;
-  switch (key) {
-    case "country":
-      hit = def.values.length === 0 ? null : def.values.some((v) => has(dims.country, v));
-      break;
-    case "device":
-      hit = def.values.length === 0 ? null : def.values.some((v) => has(dims.device, v));
-      break;
-    case "sourceid":
-      hit = def.values.length === 0 ? null : def.values.some((v) => has(sourceId, v));
-      break;
-    case "subid":
-      hit = def.values.length === 0 ? null : def.values.some((v) => has(dims.subId, v));
-      break;
-    case "keyword": {
-      const hay = dims.keyword.toLowerCase();
-      hit = def.values.length === 0 ? null : def.values.some((v) => v !== "" && hay.includes(v.toLowerCase()));
-      break;
-    }
-    case "uniqueness":
-      hit = unique;
-      break;
-    case "limit_clicks": {
-      // #138 Limit clicks（Keitaro streams 过滤器）：当日累计点击 < 上限才命中（软限流）。
-      // 值形态 values[0]=上限；非正数 → 该条不参与。计数源 AE 聚合（fetchFlowClicksToday）；
-      // 未预取（null/undefined，含 AE 故障 fail-open）→ 该条不参与组合（不因数据缺失掐流量）。
-      const limit = Number(def.values[0]);
-      hit = Number.isFinite(limit) && limit > 0 ? (flowClicksToday == null ? null : flowClicksToday < limit) : null;
-      break;
-    }
-    default:
-      if (!warnedFilterTypes.has(key)) {
-        warnedFilterTypes.add(key);
-        console.warn(`[click] unknown flow filter type "${key}" — fail-open (放行)`);
-      }
-      return null;
+  counts: FlowClickCountMap | null,
+): boolean {
+  const parsed = parseFlowFilters(flow.filters);
+  if (!parsed.ok) {
+    console.warn({ event: "flow_filter_unavailable", flowId: flow.flowId, reason: "invalid_configuration" });
+    return false;
   }
-  if (hit === null) return null;
-  return negate ? !hit : hit;
+  const result = evaluateFlowFilters(parsed.config, input, {
+    unique,
+    clickCounts: counts?.get(flow.flowId) ?? (counts ? ZERO_FLOW_CLICKS : undefined),
+  });
+  const unavailable = result.rows.filter((row) => row.state === "unavailable");
+  if (unavailable.length)
+    console.warn({
+      event: "flow_filter_unavailable",
+      flowId: flow.flowId,
+      reasons: unavailable.map((row) => ({ type: row.type, reason: row.reason })),
+    });
+  return result.state === "match";
 }
 
-/** #102：统一求值器（对齐 Keitaro filtering.html「IS / IS NOT」+「AND / OR」）。
- *  AND（默认）= 全部生效条件为真；OR = 任一为真。无生效条件 = 不过滤（fail-open）。 */
+/** Compatibility adapter for callers with the original seven-dimension test contract. */
 export function flowMatches(
   flow: FlowConfig,
   dims: { country: string; device: string; subId: string; keyword: string },
@@ -222,45 +147,22 @@ export function flowMatches(
   unique = true,
   flowClicksToday: Map<string, number> | null = null,
 ): boolean {
-  const f = parseFlowFilters(flow.filters);
-  if (!f) return true;
-  const results: boolean[] = [];
-  for (const def of f.defs) {
-    const r = evalFilter(def, dims, sourceId, unique, flowClicksToday?.get(flow.flowId));
-    if (r !== null) results.push(r);
-  }
-  if (results.length === 0) return true;
-  return f.mode === "OR" ? results.some(Boolean) : results.every(Boolean);
-}
-
-// —— #138 Limit clicks 计数源：AE 当日（滚动 24h）per-flow 点击聚合 ——
-// 口径：Keitaro「Limit clicks」细分口径（日界 vs 滚动窗）官方未明示 [未验证]，取滚动 24h
-// （实现最简且无时区歧义）；AE 采样近实时（秒级延迟）→ 限流存在小幅过冲，与 Keitaro 同为软限流。
-// 进程级 60s 缓存 + fail-open（AE 异常返回 null，该过滤条不参与组合）。
-const flowClicksCache = new Map<string, { at: number; counts: Map<string, number> }>();
-const FLOW_CLICKS_CACHE_MS = 60_000;
-
-async function fetchFlowClicksToday(env: Env, campaignId: string): Promise<Map<string, number> | null> {
-  const cached = flowClicksCache.get(campaignId);
-  if (cached && Date.now() - cached.at < FLOW_CLICKS_CACHE_MS) return cached.counts;
-  try {
-    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-    const res = await env.ANALYTICS_SQL.query<{ flowId: string; clicks: number | null }>({
-      query: `SELECT blob3 AS flowId, COUNT() AS clicks
-FROM events.analyticsEngine."keitaro_click_events"
-WHERE index1 = $campaign AND timestamp >= $since
-GROUP BY blob3`,
-      params: { campaign: campaignId, since },
-    });
-    const counts = new Map<string, number>();
-    for (const r of res?.data ?? []) {
-      if (r?.flowId) counts.set(r.flowId, +(r.clicks ?? 0) || 0);
-    }
-    flowClicksCache.set(campaignId, { at: Date.now(), counts });
-    return counts;
-  } catch {
-    return null; // fail-open
-  }
+  const input = normalizeClickInput({
+    url: new URL("https://input.example/"),
+    cf: { country: dims.country },
+    sourceFallback: sourceId,
+  });
+  const available = (value: string) => ({ state: "available" as const, value });
+  const values = {
+    ...input.values,
+    device: available(dims.device),
+    subid: available(dims.subId),
+    keyword: available(dims.keyword),
+  };
+  const counts = flowClicksToday
+    ? new Map([...flowClicksToday].map(([id, value]) => [id, { per_hour: value, rolling_24h: value, all_time: value }]))
+    : null;
+  return matchesNormalizedFlow(flow, { ...input, values }, unique, counts);
 }
 
 /** FNV-1a 32 位：用 clickId 作稳定种子做加权抽签（无状态、可复现、无需 DO）。 */
@@ -309,10 +211,11 @@ export function resolveClickCost(
   campaignCfg: CampaignConfig | null,
   runtime: RuntimeSettings,
   requestUrl: URL,
+  input?: NormalizedClickInput,
 ): number {
   const model = campaignCfg?.costModel ?? "cpc";
   if (campaignCfg?.costAuto) {
-    const param = resolveAliasParam(requestUrl, runtime, "cost");
+    const param = input ? input.canonical.cost : resolveAliasParam(requestUrl, runtime, "cost");
     if (param !== "") {
       const n = Number(param);
       if (Number.isFinite(n) && n >= 0) return n;
@@ -323,59 +226,6 @@ export function resolveClickCost(
   return model === "cpm" ? staticCost / 1000 : staticCost;
 }
 
-const PARAMETER_TOKEN_RE = /\{([a-z][a-z0-9_]*)\}/gi;
-const RESERVED_OUTBOUND_PARAMS = new Set(["subid", "click_id", "token"]);
-
-function campaignOutboundParams(
-  campaign: CampaignConfig | null,
-  requestUrl: URL,
-  runtime: RuntimeSettings,
-  clickToken: string,
-  referrer: string,
-  sourceId: string,
-  subId: string,
-  keyword: string,
-  cost: number,
-): Record<string, string> {
-  if (!campaign) return {};
-  const values: Record<string, string> = {
-    subid: clickToken,
-    click_id: clickToken,
-    referrer,
-    source: sourceId,
-    sub_id_1: subId,
-    keyword,
-    title: keyword,
-    cost: String(cost),
-  };
-  for (let i = 2; i <= 30; i++) values[`sub_id_${i}`] = resolveAliasParam(requestUrl, runtime, `sub_id_${i}`);
-
-  const params: Record<string, string> = {};
-  for (const row of campaign.parameters ?? []) {
-    const name = row.name.trim();
-    if (!name || name.length > 100 || RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase())) continue;
-    PARAMETER_TOKEN_RE.lastIndex = 0;
-    const value = row.value.replace(PARAMETER_TOKEN_RE, (token, key: string) => values[key.toLowerCase()] ?? token);
-    params[name] = value.slice(0, 2048);
-  }
-  if (campaign.sendSeReferrer && referrer) params.se_referrer = referrer;
-  if (campaign.useTitleAsKeyword && keyword) params.keyword = keyword;
-  if (campaign.sendQueryParams) {
-    for (const [name, value] of requestUrl.searchParams) {
-      if (Object.keys(params).length >= 50) break;
-      if (
-        name.length > 100 ||
-        RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase()) ||
-        name.toLowerCase() === "q_params" ||
-        name in params
-      )
-        continue;
-      params[name] = value.slice(0, 2048);
-    }
-  }
-  return params;
-}
-
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
@@ -384,12 +234,12 @@ click.get("/:token", async (c) => {
   const t0 = performance.now();
 
   // 1) 验签（失败统一 422，不回显原因）
-  const payload: Ct3TokenPayload | null = await ct3.verify(
+  const entryPayload: Ct3TokenPayload | null = await ct3.verify(
     token,
     env.CLICK_TOKEN_SECRET,
     env.CLICK_TOKEN_SECRET_PREVIOUS,
   );
-  if (!payload) {
+  if (!entryPayload) {
     // 签名错/过期/格式错一律 422
     return c.json({ ok: false, status: 422 }, 422);
   }
@@ -409,35 +259,35 @@ click.get("/:token", async (c) => {
   // 2) 并行读取 campaign 配置、flow 快照、token 绑定的 offer 与运行时设置（各 1 次 KV get）。
   //    campaign 配置缺失视为历史数据（fail-open）；配置存在且非 active → 404，不跳转。
   //    运行时设置缺失/损坏时回落代码默认值（loadRuntimeSettings 内部告警，不阻断点击）。
-  const [tokenOffer, campaignCfg, flows, runtime] = await Promise.all([
-    loadOffer(env, payload.offerId),
-    loadCampaignConfig(env, payload.campaignId),
-    loadCampaignFlows(env, payload.campaignId),
+  const [entryTokenOffer, entryCampaignCfg, entryFlows, runtime] = await Promise.all([
+    loadOffer(env, entryPayload.offerId),
+    loadCampaignConfig(env, entryPayload.campaignId),
+    loadCampaignFlows(env, entryPayload.campaignId),
     loadRuntimeSettings(env),
   ]);
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
-  const explicitFlow = payload.flowId ? flows.find((flow) => flow.flowId === payload.flowId) : undefined;
-  if (payload.flowId && (!explicitFlow || flowModeUnavailable(explicitFlow.landingOfferMode))) {
+  const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
+  if (entryPayload.flowId && (!explicitFlow || flowRuntimeUnavailable(explicitFlow))) {
     return c.json({ ok: false, status: 404 }, 404);
   }
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
-  if (campaignCfg?.state && campaignCfg.state !== "active") {
+  if (entryCampaignCfg?.state && entryCampaignCfg.state !== "active") {
     return c.json({ ok: false, status: 404 }, 404);
   }
   // 2.0 黑白名单（F7 #9）：在去重/写 AE 之前判定，命中不计数（明确不计入报表）。
   //     旧缓存无名单字段 → 空规则 fail-open；命中可选 302 跳转，否则 404。
   if (
-    campaignCfg &&
+    entryCampaignCfg &&
     isBlocked(
       {
-        listMode: campaignCfg.listMode ?? "blacklist",
-        blacklist: campaignCfg.blacklist ?? [],
-        whitelist: campaignCfg.whitelist ?? [],
+        listMode: entryCampaignCfg.listMode ?? "blacklist",
+        blacklist: entryCampaignCfg.blacklist ?? [],
+        whitelist: entryCampaignCfg.whitelist ?? [],
       },
       { ip, country: dims.country, ua, referrer: dims.referrer },
     )
   ) {
-    const target = safeBlockRedirect(campaignCfg.blockRedirect);
+    const target = safeBlockRedirect(entryCampaignCfg.blockRedirect);
     if (target) {
       c.header("Cache-Control", "no-store");
       return c.redirect(target, 302);
@@ -455,23 +305,30 @@ click.get("/:token", async (c) => {
   //     ④ 无任何可选项 → selectedFlow 空 → 2.2 段走 token offer / 404（Do Nothing 等价）。
   //     种子=clickId，分布可复现（无需额外状态）；旧 KV 快照 isDefault 为 boolean 时
   //     toFlowConfig 已收敛三态（true→1，false→0），行为与旧决策一致。
-  const sourceId =
-    resolveSourceId(requestUrl, runtime) ||
-    normalizeSourceId(payload.sourceId) ||
-    normalizeSourceId(campaignCfg?.defaultSourceId) ||
-    "";
-  const subId = resolveSubId(requestUrl, runtime) || dims.subId;
-  // #102：Keyword filter 消费的维度——沿用 settings.main.aliases.keyword（默认
-  // `keyword, utm_term, utm_kwd`），与 Source/SubId 同一套 alias 解析口径。
-  const keyword = resolveAliasParam(requestUrl, runtime, "keyword") || dims.keyword;
-  // #135：per-click cost 一次解析，三处 AE 写入分支共用（direct/action/offer）。
-  const clickCost = resolveClickCost(campaignCfg, runtime, requestUrl);
   const isBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
-  const matchDims = { country: dims.country, device: isBot ? "bot" : dims.device, subId, keyword };
+  const normalizedInput = normalizeClickInput({
+    url: requestUrl,
+    headers: c.req.raw.headers,
+    cf: (c.req.raw as Request & { cf?: Record<string, unknown> }).cf,
+    ip: c.req.header("cf-connecting-ip"),
+    isBot,
+    campaignAliases: entryCampaignCfg?.inboundAliases,
+    sourceAliases: await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE, entryCampaignCfg?.defaultSourceId, env.DB),
+    globalAliases: Object.fromEntries(
+      INBOUND_PARAMETER_KEYS.map((key) => [key, (runtime.main.aliases as Record<string, string>)[key] ?? ""]),
+    ),
+    sourceFallback: normalizeSourceId(entryPayload.sourceId) || normalizeSourceId(entryCampaignCfg?.defaultSourceId),
+  });
+  if (normalizedInput.warnings.length)
+    console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
+  const sourceId = normalizeSourceId(normalizedInput.canonical.source);
+  const subId = normalizedInput.canonical.sub_id_1;
+  const keyword = normalizedInput.canonical.keyword;
+  const clickCost = resolveClickCost(entryCampaignCfg, runtime, requestUrl, normalizedInput);
   // #102：Uniqueness filter 需要判重结果——判重本身与 flow 选择无关，故提前到决策前。
   //   privacy.allowCollectingData=false → 不产生统计口径，判重按「新访客」处理（不写 DO 指纹）。
   //   DO 异常时不额外处理：与旧行为一致，由 isUnique 自身语义决定。
-  type UniqueStub = {
+  type UniqueStub = VisitorBundleStub & {
     selectVisitorFlow(input: VisitorBindingRequest): Promise<VisitorBindingResult>;
     isUnique(
       ip: string,
@@ -482,88 +339,309 @@ click.get("/:token", async (c) => {
   let unique = true;
   let uniqueStub: UniqueStub | null = null;
   if (runtime.privacy.allowCollectingData) {
-    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub;
+    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(entryPayload.campaignId)) as unknown as UniqueStub;
     uniqueStub = stub;
     // #135：TTL/bindVisitors 按 campaign 快照配置（旧快照无字段 → undefined → DO 回退 30min/仅 ip_ua）。
     // sl/slo 的旧判重维度仍取签发时 payload 值；这不是 visitor 目标绑定。
     const bindVisitors =
-      campaignCfg?.bindVisitors === "sl" || campaignCfg?.bindVisitors === "slo" ? campaignCfg.bindVisitors : undefined;
-    const ttlMs = campaignCfg?.cookiesTtl && campaignCfg.cookiesTtl > 0 ? campaignCfg.cookiesTtl * 1000 : undefined;
+      entryCampaignCfg?.bindVisitors === "sl" || entryCampaignCfg?.bindVisitors === "slo"
+        ? entryCampaignCfg.bindVisitors
+        : undefined;
+    const ttlMs =
+      entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
     unique = (
       await stub.isUnique(ip, ua, {
         ttlMs,
         bindVisitors,
-        landingId: bindVisitors ? payload.landingId : undefined,
-        offerId: bindVisitors === "slo" ? payload.offerId : undefined,
+        landingId: bindVisitors ? entryPayload.landingId : undefined,
+        offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
       })
     ).isUnique;
   }
-  const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
-  // #138 Limit clicks：仅当该 campaign 任一 flow 配了 limit_clicks 才预取 AE 当日计数
-  //（60s 进程缓存；AE 故障 → null = fail-open 该条不参与）。零配置 campaign 零查询成本。
-  const flowClicksToday = flows.some((f) => (f.filters ?? "").includes("limit_clicks"))
-    ? await fetchFlowClicksToday(env, payload.campaignId)
-    : null;
-  const activeMatching = flows
-    .filter((f) => f.state === "active" && flowMatches(f, matchDims, sourceId, unique, flowClicksToday))
-    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
-  const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
-  const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");
-  const regulars = activeMatching.filter((f) => f.isDefault === 0);
-  // #103：Regular 组抽签按 campaign.flow_rotation 档位（对齐 Keitaro streams.html「Split-testing」）：
-  //   sequential = split-testing off——按 position 从前到后取第一个命中（确定性首位优先）；
-  //   random     = 等权随机（忽略 weight）；
-  //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
-  const rotation = campaignCfg?.flowRotation ?? "weighted";
-  const bindingEnabled =
-    !payload.flowId &&
-    !forcedFlow &&
-    uniqueStub &&
-    runtime.main.trackingCookies &&
-    campaignCfg?.bindVisitors === "s" &&
-    rotation === "weighted" &&
-    campaignCfg.bindingGeneration &&
-    campaignCfg.campaignId === payload.campaignId;
-  const rotationPool = bindingEnabled ? regulars.filter((flow) => flow.campaignId === payload.campaignId) : regulars;
-  const pickedRegular =
-    rotation === "sequential"
-      ? (rotationPool[0] ?? null) // activeMatching 已按 position 升序稳定排序
-      : rotation === "random"
-        ? pickRandom(rotationPool, clickId)
-        : pickWeighted(rotationPool, clickId);
-  let selectedRegular = pickedRegular;
-  if (bindingEnabled && uniqueStub && campaignCfg?.bindingGeneration) {
-    // Refuse an unavailable new weighted candidate before the RPC can persist a browser binding.
-    if (pickedRegular && flowModeUnavailable(pickedRegular.landingOfferMode))
-      return c.json({ ok: false, status: 404 }, 404);
-    const identity = await visitorIdentity(
+  let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
+  const identity = () =>
+    (identityPromise ??= visitorIdentity(
       c.req.header("cookie") ?? "",
       env.CLICK_TOKEN_SECRET,
       env.CLICK_TOKEN_SECRET_PREVIOUS,
+    ));
+  const selectFlow = async (
+    payload: Ct3TokenPayload,
+    campaignCfg: CampaignConfig | null,
+    flows: FlowConfig[],
+    tokenOffer: OfferRecord | null,
+  ) => {
+    const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+    const lifetimeFlows = flows
+      .filter((flow) => {
+        if (flow.state !== "active" || flow.isDefault === 1) return false;
+        const parsed = parseFlowFilters(flow.filters);
+        return (
+          parsed.ok &&
+          parsed.config.rows.some(
+            (row) => row.type === "limit_clicks" && row.window === "all_time" && row.values.length > 0,
+          )
+        );
+      })
+      .map((flow) => ({ flowId: flow.flowId, createdAt: flow.createdAt ?? "" }));
+    // One request-level read supplies all configured windows; KV cache is dataset-scoped and expires after five seconds.
+    const flowClickCounts = flows.some((flow) => {
+      if (flow.state !== "active" || flow.isDefault === 1) return false;
+      const parsed = parseFlowFilters(flow.filters);
+      return parsed.ok && parsed.config.rows.some((row) => row.type === "limit_clicks" && row.values.length);
+    })
+      ? await fetchFlowClickCounts(env, payload.campaignId, {
+          lifetimeFlows,
+          waitUntil: (task) => {
+            try {
+              c.executionCtx.waitUntil(task);
+            } catch {
+              /* app.request tests have no execution context; the promise handles its own errors. */
+            }
+          },
+        })
+      : null;
+    const activeMatching = flows
+      .filter(
+        (f) =>
+          f.state === "active" &&
+          f.isDefault !== 1 &&
+          matchesNormalizedFlow(f, normalizedInput, unique, flowClickCounts),
+      )
+      .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
+    const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
+    const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");
+    const regulars = activeMatching.filter((f) => f.isDefault === 0);
+    // #103：Regular 组抽签按 campaign.flow_rotation 档位（对齐 Keitaro streams.html「Split-testing」）：
+    //   sequential = split-testing off——按 position 从前到后取第一个命中（确定性首位优先）；
+    //   random     = 等权随机（忽略 weight）；
+    //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
+    const rotation = campaignCfg?.flowRotation ?? "weighted";
+    const bindingEnabled =
+      !payload.flowId &&
+      !forcedFlow &&
+      uniqueStub &&
+      runtime.main.trackingCookies &&
+      (campaignCfg?.bindVisitors === "s" ||
+        campaignCfg?.bindVisitors === "sl" ||
+        campaignCfg?.bindVisitors === "slo") &&
+      rotation === "weighted" &&
+      campaignCfg.bindingGeneration &&
+      campaignCfg.campaignId === payload.campaignId;
+    const rotationPool = bindingEnabled ? regulars.filter((flow) => flow.campaignId === payload.campaignId) : regulars;
+    const pickedRegular =
+      rotation === "sequential"
+        ? (rotationPool[0] ?? null) // activeMatching 已按 position 升序稳定排序
+        : rotation === "random"
+          ? pickRandom(rotationPool, clickId)
+          : pickWeighted(rotationPool, clickId);
+    let selectedRegular = pickedRegular;
+    if (bindingEnabled && uniqueStub && campaignCfg?.bindingGeneration) {
+      // Refuse an unavailable new weighted candidate before the RPC can persist a browser binding.
+      if (pickedRegular && flowRuntimeUnavailable(pickedRegular)) throw new Error("Flow unavailable");
+      const browser = await identity();
+      const ttlSeconds = bindingTtlSeconds(campaignCfg.cookiesTtl);
+      // Existing bindings bypass filters/weights, but never state/type/ownership or executable-mode checks.
+      const eligible = flows.filter(
+        (flow) =>
+          flow.campaignId === payload.campaignId &&
+          flow.state === "active" &&
+          flow.isDefault === 0 &&
+          !flowRuntimeUnavailable(flow),
+      );
+      const bindingStub =
+        payload.campaignId === entryPayload.campaignId
+          ? uniqueStub
+          : (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub);
+      const result = await bindingStub.selectVisitorFlow({
+        visitorKey: browser.visitorKey,
+        generation: campaignCfg.bindingGeneration,
+        eligibleFlowIds: eligible.map((flow) => flow.flowId),
+        newFlowId: pickedRegular?.flowId ?? null,
+        ttlSeconds,
+      });
+      selectedRegular = eligible.find((flow) => flow.flowId === result.flowId) ?? null;
+      if (selectedRegular) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+    }
+    const selectedFlow =
+      (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
+    if (selectedFlow && flowRuntimeUnavailable(selectedFlow)) throw new Error("Flow unavailable");
+    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow };
+  };
+  type Selection = Awaited<ReturnType<typeof selectFlow>>;
+  let parents: readonly Selection[] = [];
+  const decision = (value: Selection): CampaignTransferDecision<Selection> => {
+    const target = resolveFlowTarget(value.selectedFlow ?? {}, c.req.url);
+    if (target.mode === "action" && target.actionType === "send_to_campaign") {
+      parents = [...parents, value];
+      return { kind: "transfer", targetCampaignId: value.selectedFlow?.actionPayload ?? "" };
+    }
+    return { kind: "terminal", value };
+  };
+  let terminal: Selection;
+  try {
+    const first = await selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer);
+    const traversal = await followCampaignTransfers(
+      env.DB,
+      {
+        root: {
+          entryCampaignId: entryPayload.campaignId,
+          clickId,
+          sourceId,
+          cost: clickCost,
+          macros: normalizedInput.canonical,
+        },
+        initialDecision: decision(first),
+      },
+      async (campaignId, _root, campaign) => {
+        const [campaignCfg, flows, tokenOffer] = await Promise.all([
+          loadCampaignConfig(env, campaignId),
+          loadCampaignFlows(env, campaignId),
+          loadOffer(env, String(campaign.default_offer_id ?? "")),
+        ]);
+        if (
+          !campaignCfg ||
+          campaignCfg.campaignId !== campaignId ||
+          campaignCfg.state !== "active" ||
+          isBlocked(
+            {
+              listMode: campaignCfg.listMode ?? "blacklist",
+              blacklist: campaignCfg.blacklist ?? [],
+              whitelist: campaignCfg.whitelist ?? [],
+            },
+            { ip, country: dims.country, ua, referrer: dims.referrer },
+          )
+        )
+          return null;
+        return decision(
+          await selectFlow(
+            {
+              ...entryPayload,
+              campaignId,
+              flowId: "",
+              landingId: "",
+              offerId: String(campaign.default_offer_id ?? ""),
+              sourceId,
+            },
+            campaignCfg,
+            flows,
+            tokenOffer,
+          ),
+        );
+      },
     );
-    const ttlSeconds = bindingTtlSeconds(campaignCfg.cookiesTtl);
-    // Existing bindings bypass filters/weights, but never state/type/ownership or executable-mode checks.
-    const eligible = flows.filter(
-      (flow) =>
-        flow.campaignId === payload.campaignId &&
-        flow.state === "active" &&
-        flow.isDefault === 0 &&
-        !flowModeUnavailable(flow.landingOfferMode),
-    );
-    const result = await uniqueStub.selectVisitorFlow({
-      visitorKey: identity.visitorKey,
-      generation: campaignCfg.bindingGeneration,
-      eligibleFlowIds: eligible.map((flow) => flow.flowId),
-      newFlowId: pickedRegular?.flowId ?? null,
-      ttlSeconds,
-    });
-    selectedRegular = eligible.find((flow) => flow.flowId === result.flowId) ?? null;
-    if (selectedRegular) c.header("Set-Cookie", visitorCookie(identity.token), { append: true });
-  }
-  const selectedFlow =
-    (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
-  if (selectedFlow && flowModeUnavailable(selectedFlow.landingOfferMode))
+    if (!traversal.ok) return c.json({ ok: false, status: 404 }, 404);
+    terminal = traversal.value;
+  } catch {
     return c.json({ ok: false, status: 404 }, 404);
+  }
+  const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  const entryCost = parents.length ? 0 : clickCost;
+  // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
+  if (uniqueStub)
+    for (const [index, parent] of parents.entries()) {
+      if (parent.selectedFlow?.collectClicks === false) continue;
+      writeClickDataPoint(env.CLICK_AE, {
+        campaignId: parent.payload.campaignId,
+        clickId,
+        offerId: "",
+        landingId: "",
+        flowId: parent.selectedFlow?.flowId ?? "",
+        sourceId,
+        subId,
+        country: dims.country,
+        device: isBot ? "bot" : dims.device,
+        os: dims.os,
+        browser: dims.browser,
+        isBot: isBot ? "1" : "0",
+        referrer: dims.referrer,
+        ts: new Date().toISOString(),
+        isUnique: unique ? 1 : 0,
+        cost: index === 0 ? clickCost : 0,
+        revenue: 0,
+      });
+    }
+
+  if (selectedFlow?.landingOfferMode === "independent") {
+    try {
+      const version = await loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!);
+      if (!version || version.campaignId !== payload.campaignId) return c.json({ ok: false, status: 404 }, 404);
+      const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
+      const browser =
+        campaignCfg?.bindingGeneration &&
+        runtime.main.trackingCookies &&
+        uniqueStub &&
+        (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
+          ? await identity()
+          : null;
+      const targetBinding =
+        browser && campaignCfg?.bindingGeneration
+          ? independentVisitorBinding(
+              env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as VisitorBundleStub,
+              {
+                visitorKey: browser.visitorKey,
+                generation: campaignCfg.bindingGeneration,
+                flowId: selectedFlow.flowId,
+                policy: campaignCfg.bindVisitors,
+                ttlSeconds: campaignCfg.cookiesTtl,
+                privacy: runtime.privacy.allowCollectingData,
+                trackingCookies: runtime.main.trackingCookies,
+              },
+            )
+          : undefined;
+      const result = await prepareIndependentEntry(env, {
+        version,
+        root: { ...payload, clickId, flowId: selectedFlow.flowId, sourceId, issuedAt: new Date().toISOString() },
+        audience: requestUrl.origin,
+        macros: { ...macros, source: sourceId, cost: decimalClickCost(clickCost) },
+        privacy: runtime.privacy.allowCollectingData,
+        collectClicks: selectedFlow.collectClicks !== false,
+        dimensions: {
+          country: dims.country,
+          device: isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device,
+          os: dims.os,
+          browser: dims.browser,
+        },
+        captureGeneration:
+          (
+            await readTrustedCapture(env, {
+              campaignId: version.campaignId,
+              flowId: version.flowId,
+              schemaRevision: version.schemaRevision,
+            })
+          )?.generation ?? null,
+        binding: targetBinding,
+      });
+      if (!result.ok) return c.json({ ok: false, status: 404 }, 404);
+      if (uniqueStub && selectedFlow.collectClicks !== false) {
+        writeClickDataPoint(env.CLICK_AE, {
+          campaignId: payload.campaignId,
+          clickId,
+          offerId: result.actualOfferId,
+          flowId: selectedFlow.flowId,
+          landingId: result.landingId,
+          sourceId,
+          subId,
+          country: dims.country,
+          device: isBot ? "bot" : dims.device,
+          os: dims.os,
+          browser: dims.browser,
+          isBot: isBot ? "1" : "0",
+          referrer: dims.referrer,
+          ts: new Date().toISOString(),
+          isUnique: unique ? 1 : 0,
+          cost: entryCost,
+          revenue: 0,
+        });
+      }
+      if (browser && targetBinding) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+      c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+      return c.newResponse(result.response.body, result.response);
+    } catch {
+      return c.json({ ok: false, status: 404 }, 404);
+    }
+  }
 
   // 2.1.1 #104-S1：多行 rotation 二级抽行（Keitaro streams.html「Schema」）。
   //  行权重为相对权重（行和≠100 允许）；全 0 或无行 → 回退 flow 顶层 offer/landing。
@@ -584,6 +662,40 @@ click.get("/:token", async (c) => {
     }
     rowOfferId = picked.offerId;
     rowLandingId = picked.landingId;
+  }
+
+  // Paired affinity selects a complete legal row atomically; capacity fallback is resolved afterwards.
+  if (
+    selectedFlow &&
+    resolveFlowTarget(selectedFlow, c.req.url).mode === "landings" &&
+    campaignCfg?.bindingGeneration &&
+    runtime.main.trackingCookies &&
+    uniqueStub &&
+    (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
+  ) {
+    try {
+      const browser = await identity();
+      const pair = await pairedVisitorBinding(
+        env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as VisitorBundleStub,
+        {
+          visitorKey: browser.visitorKey,
+          generation: campaignCfg.bindingGeneration,
+          flowId: selectedFlow.flowId,
+          policy: campaignCfg.bindVisitors,
+          ttlSeconds: campaignCfg.cookiesTtl,
+          privacy: runtime.privacy.allowCollectingData,
+          trackingCookies: runtime.main.trackingCookies,
+        },
+        selectedFlow,
+        payload.offerId,
+        hash32(`${clickId}:row`),
+      );
+      rowLandingId = pair.landingId;
+      rowOfferId = pair.offerId;
+      c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+    } catch {
+      return c.json({ ok: false, status: 404 }, 404);
+    }
   }
 
   // 2.1.2 #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策，
@@ -614,7 +726,7 @@ click.get("/:token", async (c) => {
         referrer: dims.referrer,
         ts: tsDirect,
         isUnique: unique ? 1 : 0,
-        cost: clickCost,
+        cost: entryCost,
         revenue: 0,
       });
     }
@@ -630,6 +742,7 @@ click.get("/:token", async (c) => {
       subId,
       keyword,
       clickCost,
+      normalizedInput,
     );
     return c.redirect(buildOfferRedirectUrl(schemaTarget.directUrl, directToken, "subid", outboundParams), 302);
   }
@@ -673,7 +786,7 @@ click.get("/:token", async (c) => {
         referrer: dims.referrer,
         ts: tsAction,
         isUnique: unique ? 1 : 0,
-        cost: clickCost,
+        cost: entryCost,
         revenue: 0,
       });
     }
@@ -685,8 +798,20 @@ click.get("/:token", async (c) => {
   }
 
   // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
-  const offerId = rowOfferId || selectedFlow?.offerId || payload.offerId;
-  const offer = offerId === payload.offerId ? tokenOffer : await loadOffer(env, offerId);
+  const selectedOfferId = rowOfferId || selectedFlow?.offerId || payload.offerId;
+  let offerId = selectedOfferId;
+  let offer: Pick<OfferRecord, "url" | "status" | "redirectType"> | null;
+  if (env.DB) {
+    try {
+      const actual = await resolveCapacityOffer(env.DB, selectedOfferId);
+      offer = actual;
+      offerId = actual?.offerId ?? "";
+    } catch {
+      return c.json({ ok: false, status: 404 }, 404);
+    }
+  } else {
+    offer = selectedOfferId === payload.offerId ? tokenOffer : await loadOffer(env, selectedOfferId);
+  }
   if (!offer || !offer.url) {
     return c.json({ ok: false, status: 404 }, 404);
   }
@@ -707,7 +832,16 @@ click.get("/:token", async (c) => {
   // 但不写 AE 统计；快照缺失（历史数据）或旧快照无字段（undefined）→ 按 true 回退，正常写。
   const ts = new Date().toISOString();
   const clickToken = await ct3.sign(
-    { ...payload, clickId, offerId, flowId: resolvedFlowId, landingId: resolvedLandingId, issuedAt: ts },
+    {
+      ...payload,
+      clickId,
+      offerId,
+      flowId: resolvedFlowId,
+      landingId: resolvedLandingId,
+      sourceId,
+      issuedAt: ts,
+      attributionLocked: true,
+    },
     env.CLICK_TOKEN_SECRET,
   );
   if (uniqueStub && selectedFlow?.collectClicks !== false) {
@@ -728,7 +862,7 @@ click.get("/:token", async (c) => {
       referrer: dims.referrer,
       ts,
       isUnique: unique ? 1 : 0,
-      cost: clickCost,
+      cost: entryCost,
       revenue: 0,
     };
     writeClickDataPoint(env.CLICK_AE, row);
@@ -763,6 +897,7 @@ click.get("/:token", async (c) => {
     subId,
     keyword,
     clickCost,
+    normalizedInput,
   );
   const targetUrl = buildOfferRedirectUrl(offer.url, clickToken, "subid", outboundParams);
   const response = createOfferResponse(targetUrl, offer.redirectType);

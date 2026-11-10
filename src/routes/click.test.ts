@@ -54,7 +54,8 @@ function makeEnv(
     if (key.startsWith("flows:")) return flowsJson;
     return null;
   });
-  uniqueStub = { isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }) };
+  const environmentUniqueStub = { isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }) };
+  uniqueStub = environmentUniqueStub;
   const env: Record<string, unknown> = {
     ENVIRONMENT: "test",
     CLICK_TOKEN_SECRET: SECRET,
@@ -65,7 +66,7 @@ function makeEnv(
     LANDING_PAGE_CACHE: { get: vi.fn() } as unknown as KVNamespace,
     UNIQUE_DO: {
       idFromName: vi.fn(() => ({}) as never),
-      get: vi.fn(() => uniqueStub),
+      get: vi.fn(() => environmentUniqueStub),
     } as unknown as DurableObjectNamespace,
     DB: null as never,
     ...over,
@@ -82,6 +83,18 @@ const OFFER_JSON = JSON.stringify({
 
 beforeEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("click test environment isolation", () => {
+  it("keeps an earlier environment's Durable Object stub after creating another environment", () => {
+    const earlier = makeEnv();
+    const later = makeEnv();
+    const namespace = (env: Record<string, unknown>) => env.UNIQUE_DO as { get(id: object): EnvHandles["uniqueStub"] };
+
+    expect(earlier.uniqueStub).not.toBe(later.uniqueStub);
+    expect(namespace(earlier.env).get({})).toBe(earlier.uniqueStub);
+    expect(namespace(later.env).get({})).toBe(later.uniqueStub);
+  });
 });
 
 describe("GET /c/:token 点击热路径", () => {
@@ -544,13 +557,19 @@ describe("GET /c/:token 点击热路径", () => {
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, offers);
     const N = 1000;
-    for (let i = 0; i < N; i++) {
-      const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
-      expect(res.status).toBe(302);
+    // Sampling asserts routing below; avoid one request-log IPC message per click.
+    const requestLog = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      for (let i = 0; i < N; i++) {
+        const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+        expect(res.status).toBe(302);
+      }
+      const ids = writeDataPoint.mock.calls.map(([dp]) => dp.blobs[2]);
+      const share75 = ids.filter((id) => id === "f-75").length / N;
+      expect(Math.abs(share75 - 0.75)).toBeLessThanOrEqual(0.06);
+    } finally {
+      requestLog.mockRestore();
     }
-    const ids = writeDataPoint.mock.calls.map(([dp]) => dp.blobs[2]);
-    const share75 = ids.filter((id) => id === "f-75").length / N;
-    expect(Math.abs(share75 - 0.75)).toBeLessThanOrEqual(0.06);
   }, 20000);
 
   // ---------- #30 设置运行时接线 ----------
@@ -824,24 +843,30 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
       }),
     ]);
     const counts: Record<string, number> = { "offer-a": 0, "offer-b": 0 };
-    for (let i = 0; i < 10; i++) {
-      const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
-        "offer:offer-a": offerJson("offer-a"),
-        "offer:offer-b": offerJson("offer-b"),
-        "offer:offer-flow": offerJson("offer-flow"),
-      });
-      for (let j = 0; j < 1000; j++) {
-        const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
-        expect(res.status).toBe(302);
-        const offer = writeDataPoint.mock.calls.at(-1)![0].blobs[1] as string; // 每击 1 次调用，取本次（勿读 calls[0]——那是该轮首击）
-        counts[offer] = (counts[offer] ?? 0) + 1;
+    // Keep all 10k route requests while excluding their unasserted request-log output.
+    const requestLog = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      for (let i = 0; i < 10; i++) {
+        const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+          "offer:offer-a": offerJson("offer-a"),
+          "offer:offer-b": offerJson("offer-b"),
+          "offer:offer-flow": offerJson("offer-flow"),
+        });
+        for (let j = 0; j < 1000; j++) {
+          const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+          expect(res.status).toBe(302);
+          const offer = writeDataPoint.mock.calls.at(-1)![0].blobs[1] as string; // 每击 1 次调用，取本次（勿读 calls[0]——那是该轮首击）
+          counts[offer] = (counts[offer] ?? 0) + 1;
+        }
       }
+      // 10k 中各 5k 期望；±6% 容差（4700~5300）
+      expect(counts["offer-a"]).toBeGreaterThan(4700);
+      expect(counts["offer-a"]).toBeLessThan(5300);
+      expect(counts["offer-b"]).toBeGreaterThan(4700);
+      expect(counts["offer-b"]).toBeLessThan(5300);
+    } finally {
+      requestLog.mockRestore();
     }
-    // 10k 中各 5k 期望；±6% 容差（4700~5300）
-    expect(counts["offer-a"]).toBeGreaterThan(4700);
-    expect(counts["offer-a"]).toBeLessThan(5300);
-    expect(counts["offer-b"]).toBeGreaterThan(4700);
-    expect(counts["offer-b"]).toBeLessThan(5300);
   }, 120_000);
 
   it("行 offer 缺省 → 回退 flow 顶层 offerId；行 landing 命中 → AE 记行 landing", async () => {
@@ -1166,9 +1191,9 @@ describe("#102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标）", (
     expect(await hitsFlow('{"uniqueness":["false"]}', { unique: true })).toBe(false);
   });
 
-  it("unknown 维度 fail-open 放行 + console.warn 一次（可观测）", async () => {
+  it("unknown 维度不可用时拒绝该 Flow 并记录原因（#190）", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await hitsFlow('{"totally_unknown_dim":["x"]}')).toBe(true);
+    expect(await hitsFlow('{"totally_unknown_dim":["x"]}')).toBe(false);
     expect(warn).toHaveBeenCalled();
   });
 
@@ -1182,8 +1207,8 @@ describe("#102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标）", (
     expect(await hitsFlow('{"subId":["abc"]}', { subId: "zzz" })).toBe(false);
   });
 
-  it("存量快照回归：损坏 JSON / 空 filters → 不过滤（fail-open）", async () => {
-    expect(await hitsFlow("{not json")).toBe(true);
+  it("损坏 JSON 拒绝该 Flow；未配置 filters 继续不过滤（#190）", async () => {
+    expect(await hitsFlow("{not json")).toBe(false);
     expect(await hitsFlow("")).toBe(true);
   });
 });
@@ -1567,19 +1592,19 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     expect(flowMatches(f, dims, "", true)).toBe(false);
   });
 
-  it("limit_clicks：计数未达上限命中；达上限不命中；未预取（null）该条不参与（fail-open）", () => {
+  it("limit_clicks：未达上限命中，达上限或计数不可用不命中（#190）", () => {
     const f = { ...baseFlow, filters: '{"limit_clicks":["100"]}' };
     expect(flowMatches(f, dims, "", true, new Map([["f-1", 99]]))).toBe(true);
     expect(flowMatches(f, dims, "", true, new Map([["f-1", 100]]))).toBe(false);
     expect(flowMatches(f, dims, "", true, new Map([["f-1", 150]]))).toBe(false);
-    // 唯一条未预取 → 无生效条件 → 不过滤（fail-open，不因数据缺失掐流量）。
-    expect(flowMatches(f, dims, "", true, null)).toBe(true);
-    expect(flowMatches(f, dims, "", true)).toBe(true);
+    // 不可用计数不能伪装成 0 或被 IS NOT 反转为匹配。
+    expect(flowMatches(f, dims, "", true, null)).toBe(false);
+    expect(flowMatches(f, dims, "", true)).toBe(false);
   });
 
-  it("limit_clicks 值非正数 → 该条不参与", () => {
+  it("limit_clicks 非法阈值拒绝该 Flow（#190）", () => {
     const f = { ...baseFlow, filters: '{"limit_clicks":["0"]}' };
-    expect(flowMatches(f, dims, "", true, new Map([["f-1", 999]]))).toBe(true);
+    expect(flowMatches(f, dims, "", true, new Map([["f-1", 999]]))).toBe(false);
   });
 
   it("toFlowConfig：offer_selection 缺省/界外收敛 before_click；after_click 透传", () => {
@@ -1588,9 +1613,7 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     expect(toFlowConfig({ id: 1, offer_selection: "junk" }).offerSelection).toBe("before_click");
   });
 
-  it("#138 请求级：limit_clicks 触发预取，无 ANALYTICS_SQL → fail-open 放行 302", async () => {
-    // filters 含 limit_clicks → 预取门控开 → env.ANALYTICS_SQL.query 抛 TypeError →
-    // fetchFlowClicksToday catch → null → 该条不参与 → flow 命中、AE 正常写入。
+  it("#190 请求级：计数服务不可用不进入限额 Flow，回退既有目标", async () => {
     const flows = JSON.stringify([
       {
         flowId: "f-lc",
@@ -1608,7 +1631,7 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
-    expect(writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2]).toBe("f-lc");
+    expect(writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2]).toBe("");
   });
 
   it("#138 请求级：AE 当日计数达上限 → flow 失配回退 token offer，AE 不记该 flow", async () => {
@@ -1625,7 +1648,9 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
         position: 0,
       },
     ]);
-    const analyticsSql = { query: vi.fn().mockResolvedValue({ data: [{ flowId: "f-cap", clicks: 10 }] }) };
+    const analyticsSql = {
+      query: vi.fn().mockResolvedValue({ data: [{ flowId: "f-cap", per_hour: 1, rolling_24h: 10, all_time: 20 }] }),
+    };
     const { env, writeDataPoint } = makeEnv({ ANALYTICS_SQL: analyticsSql }, OFFER_JSON, null, flows);
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);

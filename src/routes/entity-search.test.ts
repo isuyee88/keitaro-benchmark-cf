@@ -43,7 +43,11 @@ async function seed(entity: EntityName, value: string, overrides: Record<string,
     ...(entity === "flows" ? { campaign_id: "search-campaign" } : {}),
     ...overrides,
   };
-  const query = insertEntity(def, undefined, def.schema.parse(input));
+  const query = insertEntity(def, undefined, {
+    ...def.schema.parse(input),
+    // The production Flow writer generates this server-owned CAS field after validation.
+    ...(entity === "flows" ? { runtime_revision: crypto.randomUUID() } : {}),
+  });
   const result = await DB.prepare(query.sql)
     .bind(...query.params)
     .run();
