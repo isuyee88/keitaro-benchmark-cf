@@ -76,6 +76,10 @@ function ipMatch(value: string, rule: string): boolean {
   const address = ipaddr.process(value);
   if (rule.includes("/")) {
     const cidr = ipaddr.parseCIDR(rule);
+    // Edge inputs normalize mapped IPv6 to IPv4; use the equivalent IPv4 prefix too.
+    if (cidr[0] instanceof ipaddr.IPv6 && cidr[0].isIPv4MappedAddress() && cidr[1] >= 96) {
+      return address.kind() === "ipv4" && address.match(cidr[0].toIPv4Address(), cidr[1] - 96);
+    }
     if (address.kind() !== cidr[0].kind()) return false;
     return address.match(cidr);
   }

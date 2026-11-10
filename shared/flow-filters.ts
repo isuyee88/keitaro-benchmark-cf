@@ -154,10 +154,11 @@ function compareBytes(a: number[], b: number[]): number {
 }
 
 export function validFilterIpRule(value: string): boolean {
+  if (value.includes("%")) return false;
   try {
     if (value.includes("/")) {
       ipaddr.parseCIDR(value);
-      return !value.includes("%");
+      return true;
     }
     if (value.includes("-")) {
       const parts = value.split("-");
@@ -165,7 +166,6 @@ export function validFilterIpRule(value: string): boolean {
       const [a, b] = parts.map((part) => ipaddr.process(part.trim()));
       return a.kind() === b.kind() && compareBytes(a.toByteArray(), b.toByteArray()) <= 0;
     }
-    if (value.includes("%")) return false;
     return ipaddr.isValid(value);
   } catch {
     return false;
