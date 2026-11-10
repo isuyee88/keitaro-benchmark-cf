@@ -1,6 +1,6 @@
 # ops/runbook/deploy.md —— track 仓（keitaro-benchmark-cf）部署/运维手册
 
-> 生产发布入口有两条：经 main CI 成功后触发的 GitHub Actions 自动链，以及 `node ops/run.mjs deploy prod` 手动链。
+> 生产发布只有一套执行链：GitHub Actions `deploy.yml`。main 合并自动触发；`node ops/run.mjs deploy prod` 手工触发同一管线并等待结果。
 > 裸 `wrangler deploy` 被 `.claude/hooks/pre-tool-use.js` 硬拦；`wrangler.jsonc` 里的资源 id 必须在下方 §3 填真实值后才能 deploy。
 
 ---
@@ -12,8 +12,8 @@
 | staging | `https://keitaro-benchmark-cf.suyee88.workers.dev`（同一 Worker 的 workers.dev 入口） | 链路证明 + AE 入账 + TTFB 真值（**仅 prod 绑定前**） |
 | prod | `p.isuyee.com`（Workers 自定义域） | 生产流量（已绑定，2026-11-04） |
 
-- 单 worker `keitaro-benchmark-cf`，`ENVIRONMENT` var 切 staging/prod（`--var ENVIRONMENT:<env>`），避免资源 id 翻倍。
-- ⚠️ **prod 绑定后 staging 部署不再隔离**：两个入口指向同一 Worker、同一 D1；`deploy staging` 会把 workers.dev 与 `p.isuyee.com` 的 `ENVIRONMENT` 同时改回 `staging`。prod 上线后如需预发验证，用 `wrangler versions upload` + preview URL，或另建独立 worker（规划中）。
+- 单 worker `keitaro-benchmark-cf`；workers.dev 与自定义域使用同一生产版本和 D1。
+- `deploy staging` 是兼容别名，会明确提示共享资源并走相同生产发布门禁，不再把线上 `ENVIRONMENT` 改为 staging。预发验证使用正常 PR 的隔离 Preview。
 - 账户：`d1215a30-b84b-673e-f036-7010b0e78c10`（Suyee88@163.com's Account）。zone：`isuyee.com`（`12a2e6ec-4888-6c15-5720-137cc99f9565`，active）。
 
 ## 2. 云资源（CF API 实测，2026-11-04）
@@ -36,15 +36,15 @@
 "analytics": { "binding": "ANALYTICS_SQL" }
 ```
 
-`node ops/run.mjs deploy staging` 会自检（仍含 PLACEHOLDER 则退出码 10）。
+资源配置随 PR 构建、Preview 和发布前的源树证据验证。人工入口只派发干净且等于远程 main 的已验证版本，不直接上传本地构建。
 
-## 4. staging 部署（中风险，开发验证）
+## 4. Preview 与共享生产数据库迁移
 
 ```bash
-node ops/run.mjs deploy staging   # 含 typecheck+test 门禁 → wrangler deploy --var ENVIRONMENT:staging
-node ops/run.mjs health https://keitaro-benchmark-cf.suyee88.workers.dev   # 期望 /api/health 200
+# 正常 PR CI 创建 Preview，并运行完整 Preview E2E。
+node ops/run.mjs health https://pr-<number>-keitaro-benchmark-cf.suyee88.workers.dev
 ```
-> ⚠️ prod 已绑定：除非明确要回退到 staging 标签，不要在生产期执行 `deploy staging`（见 §1）。
+`deploy staging` 不创建 Preview，也不提供独立预发资源。
 
 验证项（M3.1 判据）：
 - `GET /api/health` → 200
@@ -53,15 +53,45 @@ node ops/run.mjs health https://keitaro-benchmark-cf.suyee88.workers.dev   # 期
 
 远程 D1 迁移：
 ```bash
-node ops/run.mjs d1 migrate staging   # = wrangler d1 migrations apply --remote --env staging
+node ops/run.mjs d1 migrate staging   # 真实 expand-only 守卫 → 共享生产 D1 apply（无 --env）
+node ops/run.mjs d1 migrate preview   # 独立 Preview 配置；不指向生产库
 ```
-> 远程 D1 写/迁移为已授权操作（用户 2026-11-04 显式授权 M3 staging 工作）。prod 迁移需另行确认。
+staging/prod 两个迁移参数均对共享生产库执行真实 expand-only 检查；入口拒绝 `EOG_MOCK_APPLIED` 测试注入。远程名单读取失败或待执行 SQL 命中禁改语句时停止，不进入 apply。破坏性迁移另走备份、明确授权和人工审查流程，不能借 staging 名称绕过守卫。
 
-## 5. prod promote（高风险，staging 全绿后人工）
+## 5. 人工重发已合并版本
 
 ```bash
-node ops/run.mjs deploy prod         # 交互确认 prod-ok → wrangler deploy --var ENVIRONMENT:prod
+node ops/run.mjs deploy prod         # 确认 prod-ok → 验证 exact main/PR/CI → 同一 GHA 管线并等待
 ```
+
+前置是干净本地 HEAD 等于远程 main，且该 commit 有精确 merged PR/head/tree、local/preflight 与最新云端检查证据。入口生成唯一 dispatch ID，派发 main 上的 `deploy.yml` 并只等待匹配的 run；云端再次核对 dispatch SHA 和 merged PR 证据。main 在派发时推进则阻断，不悄悄改发另一个版本。查询 run 超时会报告“已提交但未确认”，不得盲目重发。
+
+自动和人工发布共享 `prod-deploy` 互斥、expand-only、版本验收、采集代次管理、失败 reconciliation 和回滚链。GitHub 不可用时该入口失败；紧急已知版本回退仍按 §6 明确目标版本、关闭 capture 并核实结果，不能用本地新代码上传充当恢复。
+
+### 5.0 真实点击冒烟前置
+
+`prod-verify.mjs` 不再假设 camp-1/flow-1/offer-1 存在。准备一个本地忽略文件，引用已保留的专用测试 Campaign、Flow、Offer，不自动创建或删除资源：
+
+```json
+{
+  "campaignId": "<existing-test-campaign-id>",
+  "flowId": "<existing-test-flow-id>",
+  "offerId": "<existing-test-offer-id>",
+  "expectedLocationOrigin": "https://offer.example"
+}
+```
+
+```powershell
+$env:AUTH_VARS_FILE = 'D:/path/to/.dev.vars'
+$env:SMOKE_CLICK_FIXTURE_FILE = 'tmp/production-smoke-fixture.json'
+$env:SMOKE_REQUIRE_AUTH = '1'
+$env:SMOKE_REQUIRE_CLICK = '1'
+node ops/scripts/dev/prod-verify.mjs https://p.isuyee.com
+```
+
+脚本通过管理员鉴权调用现有 tracking-links 接口校验引用并签发真实 token，再仅发一次 `/c` 请求，要求 HTTP302 和配置的目的 origin 一致。不会跟随外部跳转、重试不确定点击或输出 token/完整目的 URL。此点击可写 AE/访客状态，因此不是完全只读；脚本不发转化、不删除测试数据。登录凭据来自 AUTH_VARS_FILE（默认 .dev.vars），不需要本地 CLICK_TOKEN_SECRET。
+
+有认证配置但缺失/无效 fixture 时明确失败。无认证的 CI 只执行公共检查，逐项记录 skipped，汇总为 `PARTIAL passed=4 failed=0 skipped=4`；此模式 exit0 只表示已执行公共门禁通过，不能宣称完整8项通过。严格模式缺任一前置则 exit1。完整字段、AE回读和业务转化仍要单独真接口/浏览器验收。
 
 自定义域绑定（已落地，2026-11-04）：在 `wrangler.jsonc` 声明后随 deploy 自动建 DNS，无需 `wrangler domains add`：
 
@@ -127,16 +157,16 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 - 自定义域解除：`wrangler domains delete keitaro-benchmark-cf <domain>`（高风险，人工确认）。
 - workflow 文件变更 SOP（classicPCtoken 一次性凭据通道、直推告警处置）见 `ops/runbook/cicd.md` §1/§3（CI-2 #75）。
 
-### 6.1 CI 自动通道（CI-5 #78 起，双通道之一）
+### 6.1 统一发布管线
 
-**语义：确切 PR 的本地与云端证据全绿 = 一次性预授权**——`push main` 由 `.github/workflows/deploy.yml` 自动跑完整链，无需再走 `ops/run.mjs deploy prod` 的交互 prod-ok。手动通道（§5）保留不变，两通道并存。预授权 ≠ 无限授权，边界如下：
+**语义：确切 PR 的本地与云端证据全绿 = 一次性预授权**——正常合并的 `push main` 自动启动 `.github/workflows/deploy.yml`；人工重发（§5）通过 workflow_dispatch 进入同一链。预授权 ≠ 无限授权，边界如下：
 
 | 环节 | 约束 |
 |---|---|
 | 迁移 | 必须 expand-only。`expand-only-guard.mjs` 查远程 `d1_migrations` 名单算 pending 后 grep 禁改语句（`DROP TABLE` / `DROP COLUMN` / `RENAME` / `ALTER TABLE … DROP`），命中即 fail 中止，**未部署**转人工 |
 | 发布前证据 | exact merge commit 必须关联已合并 main PR，其 head 的 local/preflight 与最新 verify/drift/preview-e2e 均成功；缺失、失败或正在重跑时，在迁移前阻断；另查 Git commit tree，最终生产树必须与已验证 head 树相同 |
 | 迁移失败 | deploy 未执行（无新版本上线、旧版本原样在跑，**无需回滚**——切版本反而危险）；失败留痕 Issue 开出转人工（run 42209038855 实证：迁移失败路径原版无 Issue 无声红，CI-7 评审修正） |
-| 验收 | `prod-verify.mjs`（BASE = `https://p.isuyee.com`）只读 8 项；runner 海外直连，须置 `PROXY_URL: ""` 显式禁代理 |
+| 验收 | `prod-verify.mjs` 验证 exact version ID/tag，并分别统计 pass/fail/skip；未配认证fixture的runner仅为公共验收，不能计完整8项通过。海外runner置 `PROXY_URL: ""`；真实认证点击见§5.0 |
 | 失败 | 上传后版本记录、active deployment 核验或生产验收失败时，回滚到部署前捕获的 active version ID，并核对回退后 100% active version 与目标一致；deploy 非零退出则先执行 reconcile，只有版本归属和 tag 可证明时才回退，否则转人工。迁移/构建等部署前失败不回滚，开 Issue 转人工。KPI-3 口径 = verify 开始 → rollback 完成（历史实测 **6s**，run 42199760587；runbook cicd.md §5 为准） |
 | 失败留痕 | 任何失败（guard/migrate/deploy/verify）都开 `[ci-deploy]` Issue（标签 ops + defect；标签兜底防 `--label` 撞不存在标签致整步 exit 1——run 42209038855 历史根因），同 commit 重复失败按标题查重追加评论 |
 | 互斥 | `concurrency: prod-deploy`（`cancel-in-progress: false`）——同一时刻仅一个生产部署；CI 在跑时手动 `run.mjs deploy prod` 排队等待，勿强插 |
@@ -286,7 +316,7 @@ checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/
 ```
 
 - **预授权语义**：merge 到 main = 用户已授权该次部署与远程迁移（CI-5 计划裁决）；任何**不经 PR** 的 main 直推由 push-main-guard 告警（cicd.md §3）。
-- **部署互斥与边界**：concurrency `prod-deploy` 使同组 workflow 部署串行执行，`cancel-in-progress: false` 保留正在运行的部署；手动通道按 §6.1 避免与 CI 并发。发布门禁核对本次 `github.sha` 及其确切 PR/head/tree 证据，不查询运行时 main ref；串行执行不保证该 SHA 在部署前仍是最新 main。
+- **部署互斥与边界**：concurrency `prod-deploy` 使自动和人工派发部署串行执行，`cancel-in-progress: false` 保留正在运行的部署。派发时要求请求 SHA 等于 workflow 的 main SHA；随后发布门禁核对该确切 PR/head/tree 证据。串行执行不保证该 SHA 在排队后仍是最新 main。
 - **直推补偿**：main push 仍会触发 workflow，但 `verify-merge-gate` 会在迁移前拒绝无确切 merged PR 或证据不齐的提交；`push-main-guard` 另行告警（cicd.md §3）。
 - **KPI-3 计时**：deploy run 日志 issue step 打点「冒烟开始 → rollback 完成」；基线表见 cicd.md §6。
 - 本地红线不变：裸 `wrangler deploy` 仍被 hook 硬拦；`node ops/run.mjs deploy prod` 仍 ask。
@@ -295,10 +325,10 @@ checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/
 
 | 操作 | 级别 | 处置 |
 |---|---|---|
-| `node ops/run.mjs deploy staging` | 中风险 | settings allow 直跑 |
-| `node ops/run.mjs d1 migrate staging` | 中风险（远程写） | settings allow 直跑（用户已授权 M3） |
+| `node ops/run.mjs deploy staging` | 高（共享生产） | prod兼容别名；prod-ok、exact main和PR证据、同一GHA验收/回滚 |
+| `node ops/run.mjs d1 migrate staging` | 中风险（共享生产远程写） | 已授权范围内执行；入口强制真实expand-only守卫，禁mock证据 |
 | `node ops/run.mjs deploy prod` | 高 | settings ask + 交互 prod-ok |
-| `node ops/run.mjs d1 migrate prod` | 高 | settings ask |
+| `node ops/run.mjs d1 migrate prod` | 高 | 已授权范围内执行；同一expand-only守卫，收缩另走备份与明确授权 |
 | `wrangler secret put` / 自定义域绑定 / `git push` | 高/问询 | 均 ask，需人工确认 |
 | `git push origin main`（触发 CI 自动部署链，§6.1） | 高 | 一次性预授权仅覆盖 CI 全绿路径；仍须 ask + 直推告警闭环，禁在守卫拦截下强行 apply |
 | `wrangler rollback <version-id> --yes`（CI 失败自动执行 / 手动回退） | 高（生产版本切换） | CI 内回退到 deployment snapshot 的明确 version ID 并验收；手动执行走 ask |

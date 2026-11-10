@@ -3,9 +3,17 @@ import type { FilterRule } from "../../../shared/table-filters";
 import { csvCell } from "./csv";
 import { fmtDateTime, fmtMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
+import { CLICK_COLUMNS, type ClickColumnKey, type ClickRow } from "./clicks";
+import type { ConversionContextState, ContextScalar } from "../../../shared/click-context";
 
 // M4.1 转化明细契约（src/routes/conversions.ts）：复合游标 (before, before_id)。
 export interface ConversionRow {
+  contextState?: ConversionContextState;
+  contextCapturedAt?: string | null;
+  requestContext?: Record<string, ContextScalar>;
+  context?: Record<string, ContextScalar>;
+  clickDimensions?: Record<string, ContextScalar>;
+  subIds?: string[];
   id: number;
   conversionId: string;
   clickId: string;
@@ -32,12 +40,14 @@ export interface ConversionCursor {
 }
 
 export interface ConversionPage {
+  contextSnapshotIso?: string;
   rows: ConversionRow[];
   nextBefore: string | null;
   nextBeforeId: number | null;
 }
 
 export interface ConversionQueryArgs {
+  contextSnapshotIso?: string;
   filters?: FilterRule[];
   sinceIso: string;
   untilIso?: string; // #53 可选窗口上界（左闭右开）
@@ -50,6 +60,7 @@ export interface ConversionQueryArgs {
 }
 
 interface RawConversionPage {
+  context_snapshot_iso?: string;
   ok: true;
   since: string;
   limit: number;
@@ -60,6 +71,7 @@ interface RawConversionPage {
 
 export async function fetchConversions(args: ConversionQueryArgs): Promise<ConversionPage> {
   const qs = new URLSearchParams({ since_iso: args.sinceIso });
+  if (args.contextSnapshotIso) qs.set("context_snapshot_iso", args.contextSnapshotIso);
   if (args.filters?.length) qs.set("filters", JSON.stringify(args.filters));
   if (args.untilIso) qs.set("until_iso", args.untilIso);
   if (args.cursor?.before) qs.set("before", args.cursor.before);
@@ -71,6 +83,7 @@ export async function fetchConversions(args: ConversionQueryArgs): Promise<Conve
   if (args.limit) qs.set("limit", String(args.limit));
   const data = await apiFetch<RawConversionPage>(`/api/admin/conversions?${qs.toString()}`);
   return {
+    contextSnapshotIso: data.context_snapshot_iso,
     rows: data.rows ?? [],
     nextBefore: data.next_before ?? null,
     nextBeforeId: data.next_before_id ?? null,
@@ -79,6 +92,9 @@ export async function fetchConversions(args: ConversionQueryArgs): Promise<Conve
 
 export type ConversionColumnKey =
   | LogDimensionKey
+  | ClickColumnKey
+  | "contextState"
+  | "contextCapturedAt"
   | "ip"
   | "campaignEntityId"
   | "flowEntityId"
@@ -93,7 +109,6 @@ export type ConversionColumnKey =
   | "deviceModel"
   | "isBot"
   | "conversionId"
-  | "subId"
   | "campaignId"
   | "landingId"
   | "offerId"
@@ -137,7 +152,6 @@ const DASH = "—";
 
 const BASE_CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "conversionId", label: "Event id", value: (r) => r.conversionId },
-  { key: "subId", label: "Subid", missing: true, value: () => DASH },
   { key: "campaignId", label: "Campaign", value: (r) => r.campaignId ?? "" },
   { key: "landingId", label: "Landing page", value: (r) => r.landingId ?? "" },
   { key: "offerId", label: "Offer", value: (r) => r.offerId ?? "" },
@@ -145,7 +159,7 @@ const BASE_CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "createdAt", label: "Date and time", value: (r) => fmtDateTime(r.createdAt) },
   { key: "revenue", label: "Revenue", value: (r) => fmtMoney(r.revenue, 2, r.currency) },
   { key: "status", label: "Conversion type", value: (r) => statusLabel(r.conversionType || r.status) },
-  { key: "clickId", label: "Click ID", value: (r) => r.clickId },
+  { key: "clickId", label: "Click UUID", value: (r) => r.clickId },
   { key: "flowId", label: "Flow", value: (r) => r.flowId ?? "" },
   { key: "payout", label: "Payout", value: (r) => fmtMoney(r.payout, 2, r.currency) },
   { key: "cost", label: "Cost", value: (r) => fmtMoney(r.cost, 2, r.currency) },
@@ -154,6 +168,41 @@ const BASE_CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "statusRaw", label: "Status raw", value: (r) => r.statusRaw },
   { key: "attributed", label: "Attributed", value: (r) => (r.attributed ? "Yes" : "No") },
 ];
+
+const CONTEXT_STATE_LABELS: Record<ConversionContextState, string> = {
+  captured: "Linked to original click",
+  pending: "Pending",
+  not_linked: "Original click not linked",
+  expired: "Outside online retention",
+  unavailable: "Unavailable",
+  legacy_unknown: "Historical data unavailable",
+};
+
+/** Visitor facts are adapted once; final conversion attribution stays in the base columns. */
+function originalClick(row: ConversionRow): ClickRow {
+  const dimensions = row.clickDimensions ?? {};
+  const text = (key: string) => typeof dimensions[key] === "string" ? dimensions[key] as string : null;
+  return {
+    clickId: row.clickId,
+    ts: row.contextCapturedAt ?? "",
+    campaignId: row.campaignId ?? "",
+    offerId: row.offerId ?? "",
+    flowId: row.flowId,
+    landingId: row.landingId,
+    sourceId: row.sourceId,
+    subId: null,
+    country: text("country") ?? (typeof row.requestContext?.country === "string" ? row.requestContext.country : null),
+    device: text("device"),
+    os: text("os"),
+    browser: text("browser"),
+    referrer: text("referrer"),
+    isBot: dimensions.isBot === true || dimensions.isBot === "true",
+    isUnique: row.isUnique,
+    requestContext: row.requestContext,
+    context: row.context,
+    subIds: row.subIds,
+  };
+}
 
 export const CONVERSION_COLUMNS: ConversionColumn[] = [
   ...BASE_CONVERSION_COLUMNS,
@@ -169,26 +218,24 @@ export const CONVERSION_COLUMNS: ConversionColumn[] = [
   }),
   { key: "campaignEntityId", label: "Camp. ID", value: (r) => r.campaignId ?? "—" },
   { key: "flowEntityId", label: "Flow ID", value: (r) => r.flowId ?? "—" },
-  ...(
-    [
-      ["ip", "IP"],
-      ["networkId", "Affiliate Network"],
-      ["country", "Country flag"],
-      ["state", "State/region"],
-      ["city", "City"],
-      ["os", "OS Logo"],
-      ["browserLogo", "Browser logo"],
-      ["connection", "Connection type"],
-      ["device", "Device type"],
-      ["deviceModel", "Device model"],
-      ["isBot", "Bot"],
-    ] as const
-  ).map(([key, label]) => ({ key, label, missing: true, value: () => DASH })),
-];
+  { key: "contextState", label: "Visitor context", value: (r) => CONTEXT_STATE_LABELS[r.contextState ?? "legacy_unknown"] ?? "Unavailable" },
+  { key: "contextCapturedAt", label: "Click captured at (UTC)", value: (r) => r.contextCapturedAt ? fmtDateTime(r.contextCapturedAt) : DASH },
+  ...CLICK_COLUMNS.filter((column) => !BASE_CONVERSION_COLUMNS.some((base) => base.key === column.key || base.label === column.label) && column.key !== "isUnique")
+    .map((column): ConversionColumn => ({
+      ...column,
+      value: (row) => row.contextState === "captured" ? column.value(originalClick(row)) : DASH,
+    })),
+].reduce<ConversionColumn[]>((columns, column) => {
+  // Captured readers replace shared catalog placeholders, retaining their display position.
+  const existing = columns.findIndex((candidate) => candidate.key === column.key || candidate.label === column.label);
+  if (existing < 0) return [...columns, column];
+  if (!columns[existing].missing || column.missing) return columns;
+  return columns.map((candidate, index) => index === existing ? column : candidate);
+}, []);
 
 export const DEFAULT_CONVERSION_COLUMNS: ConversionColumnKey[] = [
   "conversionId",
-  "subId",
+  "clickId",
   "campaignId",
   "landingId",
   "offerId",
@@ -208,7 +255,8 @@ export function loadConversionColumns(): ConversionColumnKey[] {
     if (!raw) return DEFAULT_CONVERSION_COLUMNS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return DEFAULT_CONVERSION_COLUMNS;
-    const valid = parsed.filter((k): k is ConversionColumnKey => ALL_CONVERSION_COLUMN_KEYS.includes(k));
+    const migrated = parsed.map((key) => (key === "subId" ? "clickId" : key));
+    const valid = [...new Set(migrated.filter((k): k is ConversionColumnKey => ALL_CONVERSION_COLUMN_KEYS.includes(k)))];
     return valid.length > 0 ? valid : DEFAULT_CONVERSION_COLUMNS;
   } catch {
     return DEFAULT_CONVERSION_COLUMNS;
