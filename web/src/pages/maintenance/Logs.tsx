@@ -1,5 +1,5 @@
 // Logs.tsx —— Maintenance → Logs（System / Received postbacks / S2S / Traffic / SSL）。
-// 数据来自现有只读端点；出站 S2S 端点不存在，如实标注而不是伪造空表。
+// S2S task/attempt records have separate read-only views.
 // Clean log：仅 System（D1 rollup_runs）可删；Received/Traffic 存在 Analytics Engine，无删除 API（#14）。
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,6 +9,7 @@ import { fetchConversions } from "../../lib/conversions";
 import { apiFetch } from "../../lib/api";
 import { fmtDateTime } from "../../lib/report";
 import Modal from "../../components/Modal";
+import S2SLogs from "./S2SLogs";
 
 interface RollupRun {
   hour: string;
@@ -25,22 +26,21 @@ interface LogRow {
   message: string;
 }
 
-/** #61：postbacks 标签页的四卡汇总；数值与 tab 内表格数据同源（filtered = 搜索联动后的行）。 */
+/** Received conversion states, not outbound HTTP delivery results. */
 interface LogSummary {
   total: number;
   success: number;
   failed: number;
-  unposted: number;
 }
 
-const EMPTY_SUMMARY: LogSummary = { total: 0, success: 0, failed: 0, unposted: 0 };
+const EMPTY_SUMMARY: LogSummary = { total: 0, success: 0, failed: 0 };
 
 const TABS = ["System", "Received postbacks", "S2S postbacks", "Traffic log", "SSL"] as const;
 type Tab = (typeof TABS)[number];
 
 const SINCE_7D = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
 
-/** Clean log 的服务端 scope；SSL/S2S 无日志来源，不参与清理。 */
+/** Clean log 的服务端 scope；S2S 保留独立记录，无清理入口。 */
 const CLEAN_SCOPE: Partial<Record<Tab, "system" | "postbacks" | "traffic">> = {
   System: "system",
   "Received postbacks": "postbacks",
@@ -123,15 +123,14 @@ export default function Logs() {
     return t ? rows.filter((r) => `${r.ts} ${r.level} ${r.context} ${r.message}`.toLowerCase().includes(t)) : rows;
   }, [rows, search]);
 
-  // #61：四卡与表格同源同口径（搜索联动）。Success/Failed 按 level 计数；
-  // Unposted = 入站未回传给上游的积压量，D1 conversions 无出站回传字段（F7），如实置 0 不伪造。
+  // Received postbacks summarize conversion states in the loaded, filtered rows.
   const summary = useMemo<LogSummary>(() => {
-    if (tab !== "Received postbacks" && tab !== "S2S postbacks") return EMPTY_SUMMARY;
+    if (tab !== "Received postbacks") return EMPTY_SUMMARY;
     const success = filtered.filter((r) => r.level === "APPROVED").length;
     const failed = filtered.filter((r) => r.level === "REJECTED").length;
-    return { total: filtered.length, success, failed, unposted: 0 };
+    return { total: filtered.length, success, failed };
   }, [tab, filtered]);
-  const showSummary = tab === "Received postbacks" || tab === "S2S postbacks";
+  const showSummary = tab === "Received postbacks" && conversions.isSuccess && !conversions.isError;
 
   const active =
     tab === "System" ? rollup : tab === "Received postbacks" ? conversions : tab === "Traffic log" ? clicks : null;
@@ -208,144 +207,151 @@ export default function Logs() {
         ))}
       </div>
 
-      {showSummary && (
-        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="logs-summary">
-          {(
-            [
-              { key: "total", label: "Total", value: summary.total },
-              { key: "success", label: "Success", value: summary.success },
-              { key: "failed", label: "Failed", value: summary.failed },
-              { key: "unposted", label: "Unposted", value: summary.unposted },
-            ] as const
-          ).map((c) => (
-            <div
-              key={c.key}
-              className="border border-[var(--tc-border)] px-4 py-3"
-              data-testid={`logs-summary-${c.key}`}
-            >
-              <div className="text-xs text-[var(--tc-muted)]">{c.label}</div>
-              <div className="mt-1 text-xl font-medium">{c.value}</div>
+      {tab === "S2S postbacks" ? (
+        <S2SLogs />
+      ) : (
+        <>
+          {showSummary && (
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="logs-summary">
+              {(
+                [
+                  { key: "total", label: "Total", value: summary.total },
+                  { key: "approved", label: "Approved", value: summary.success },
+                  { key: "rejected", label: "Rejected", value: summary.failed },
+                ] as const
+              ).map((c) => (
+                <div
+                  key={c.key}
+                  className="border border-[var(--tc-border)] px-4 py-3"
+                  data-testid={`logs-summary-${c.key}`}
+                >
+                  <div className="text-xs text-[var(--tc-muted)]">{c.label}</div>
+                  <div className="mt-1 text-xl font-medium">{c.value}</div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
+          )}
+          {showSummary && (
+            <p className="mb-3 text-sm text-[var(--tc-muted)]">
+              Conversion states in the loaded rows (up to 100 from the last 7 days), filtered by search. These are not
+              outbound delivery results.
+            </p>
+          )}
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input
-          aria-label="日志搜索"
-          className="tc-input w-[464px]"
-          placeholder="Search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <button type="button" className="tc-btn ml-auto" onClick={() => void active?.refetch()} disabled={!active}>
-          Reload
-        </button>
-        <button
-          type="button"
-          className="tc-btn border-[var(--tc-danger-accent)] bg-[var(--tc-danger-accent)] text-[var(--tc-text-invert)] hover:brightness-95 disabled:opacity-50"
-          disabled={!canClean}
-          title={cleanTitle}
-          onClick={() => {
-            setCleanResult(null);
-            setCutoff(defaultCutoff());
-            setCleanOpen(true);
-          }}
-        >
-          Clean log
-        </button>
-      </div>
-
-      {cleanResult && (
-        <p role="status" className="mb-2 text-sm text-[var(--tc-muted)]" data-testid="clean-result">
-          {cleanResult}
-        </p>
-      )}
-
-      {cleanOpen && (
-        <Modal title="Clean log" width={500} onClose={() => setCleanOpen(false)}>
-          <p className="text-sm text-[var(--tc-muted)]">
-            Delete System log entries (hourly rollup runs) older than the chosen date. This cannot be undone.
-          </p>
-          <label className="mt-4 block text-xs text-[var(--tc-muted)]" htmlFor="clean-cutoff">
-            Delete entries before
-          </label>
-          <input
-            id="clean-cutoff"
-            type="date"
-            className="tc-input mt-1 w-full"
-            value={cutoff}
-            onChange={(e) => setCutoff(e.target.value)}
-          />
-          <div className="mt-5 flex justify-end gap-2">
-            <button type="button" className="tc-btn" onClick={() => setCleanOpen(false)}>
-              Cancel
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <input
+              aria-label="日志搜索"
+              className="tc-input w-[464px]"
+              placeholder="Search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <button type="button" className="tc-btn ml-auto" onClick={() => void active?.refetch()} disabled={!active}>
+              Reload
             </button>
             <button
               type="button"
               className="tc-btn border-[var(--tc-danger-accent)] bg-[var(--tc-danger-accent)] text-[var(--tc-text-invert)] hover:brightness-95 disabled:opacity-50"
-              disabled={cleaning || !cutoff}
-              onClick={() => void clean()}
+              disabled={!canClean}
+              title={cleanTitle}
+              onClick={() => {
+                setCleanResult(null);
+                setCutoff(defaultCutoff());
+                setCleanOpen(true);
+              }}
             >
-              {cleaning ? "Cleaning…" : "Delete"}
+              Clean log
             </button>
           </div>
-        </Modal>
-      )}
 
-      {error && (
-        <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
-          Load failed: {(error as Error).message}
-        </p>
-      )}
+          {cleanResult && (
+            <p role="status" className="mb-2 text-sm text-[var(--tc-muted)]" data-testid="clean-result">
+              {cleanResult}
+            </p>
+          )}
 
-      <div className="overflow-x-auto border-y border-[var(--tc-border)]">
-        <table className="tc-table" data-testid="logs-table">
-          <thead>
-            <tr>
-              <th className="w-[180px]">Date and time</th>
-              <th className="w-[90px]">Level</th>
-              <th className="w-[120px]">Context</th>
-              <th>Message</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && (
-              <tr>
-                <td colSpan={4}>Loading…</td>
-              </tr>
-            )}
-            {!loading && filtered.length === 0 && (
-              <tr>
-                <td colSpan={4} className="py-6 text-center text-[var(--tc-text-muted)]">
-                  {tab === "S2S postbacks"
-                    ? "No S2S postback log: outbound postbacks are not implemented yet (F7)."
-                    : tab === "SSL"
-                      ? ""
-                      : "No data"}
-                </td>
-              </tr>
-            )}
-            {!loading &&
-              filtered.map((r, i) => (
-                <tr key={`${r.ts}-${i}`}>
-                  <td className="align-top">{r.ts ? fmtDateTime(r.ts) : "—"}</td>
-                  <td
-                    className={`align-top ${
-                      r.level === "ERROR" || r.level === "REJECTED"
-                        ? "text-[var(--tc-danger-accent)]"
-                        : "text-[var(--tc-muted)]"
-                    }`}
-                  >
-                    {r.level}
-                  </td>
-                  <td className="align-top">{r.context}</td>
-                  <td className="whitespace-normal py-2 align-top text-[var(--tc-muted)]">{r.message}</td>
+          {cleanOpen && (
+            <Modal title="Clean log" width={500} onClose={() => setCleanOpen(false)}>
+              <p className="text-sm text-[var(--tc-muted)]">
+                Delete System log entries (hourly rollup runs) older than the chosen date. This cannot be undone.
+              </p>
+              <label className="mt-4 block text-xs text-[var(--tc-muted)]" htmlFor="clean-cutoff">
+                Delete entries before
+              </label>
+              <input
+                id="clean-cutoff"
+                type="date"
+                className="tc-input mt-1 w-full"
+                value={cutoff}
+                onChange={(e) => setCutoff(e.target.value)}
+              />
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" className="tc-btn" onClick={() => setCleanOpen(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="tc-btn border-[var(--tc-danger-accent)] bg-[var(--tc-danger-accent)] text-[var(--tc-text-invert)] hover:brightness-95 disabled:opacity-50"
+                  disabled={cleaning || !cutoff}
+                  onClick={() => void clean()}
+                >
+                  {cleaning ? "Cleaning…" : "Delete"}
+                </button>
+              </div>
+            </Modal>
+          )}
+
+          {error && (
+            <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
+              Load failed: {(error as Error).message}
+            </p>
+          )}
+
+          <div className="overflow-x-auto border-y border-[var(--tc-border)]">
+            <table className="tc-table" data-testid="logs-table">
+              <thead>
+                <tr>
+                  <th className="w-[180px]">Date and time</th>
+                  <th className="w-[90px]">Level</th>
+                  <th className="w-[120px]">Context</th>
+                  <th>Message</th>
                 </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
+              </thead>
+              <tbody>
+                {loading && (
+                  <tr>
+                    <td colSpan={4}>Loading…</td>
+                  </tr>
+                )}
+                {!loading && filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-6 text-center text-[var(--tc-text-muted)]">
+                      {tab === "SSL" ? "" : "No data"}
+                    </td>
+                  </tr>
+                )}
+                {!loading &&
+                  filtered.map((r, i) => (
+                    <tr key={`${r.ts}-${i}`}>
+                      <td className="align-top">{r.ts ? fmtDateTime(r.ts) : "—"}</td>
+                      <td
+                        className={`align-top ${
+                          r.level === "ERROR" || r.level === "REJECTED"
+                            ? "text-[var(--tc-danger-accent)]"
+                            : "text-[var(--tc-muted)]"
+                        }`}
+                      >
+                        {r.level}
+                      </td>
+                      <td className="align-top">{r.context}</td>
+                      <td className="whitespace-normal py-2 align-top text-[var(--tc-muted)]">{r.message}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </section>
   );
 }

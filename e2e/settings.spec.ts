@@ -288,6 +288,16 @@ test("Integrations：6 张卡片可进详情，账户连接如实禁用", async 
 });
 
 test("Logs：System 渲染 rollup，S2S/SSL 如实标注", async ({ page }) => {
+  await page.route("**/api/admin/logs/s2s**", (r) =>
+    r.fulfill({
+      json: {
+        ok: true,
+        rows: [],
+        nextCursor: null,
+        summary: { total: 0, waiting: 0, retry_pending: 0, in_flight: 0, delivered: 0, failed: 0 },
+      },
+    }),
+  );
   await open(page, "/maintenance/logs");
   await expect(page.getByTestId("logs-table")).toContainText("rollup");
   await expect(page.getByTestId("logs-table")).toContainText("20 rows");
@@ -296,11 +306,9 @@ test("Logs：System 渲染 rollup，S2S/SSL 如实标注", async ({ page }) => {
   await expect(page.getByTestId("logs-table")).not.toContainText("2026-11-04T00:07:00.000Z");
 
   await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
-  await expect(page.getByTestId("logs-table")).toContainText("outbound postbacks are not implemented yet");
-  // #61：S2S tab 也渲染四卡，空数据为 0。
-  await expect(page.getByTestId("logs-summary")).toBeVisible();
-  await expect(page.getByTestId("logs-summary-total")).toHaveText(/Total\s*0/);
-  await expect(page.getByTestId("logs-summary-unposted")).toHaveText(/Unposted\s*0/);
+  await expect(page.getByTestId("s2s-table")).toContainText("No delivery tasks match these filters.");
+  await expect(page.getByTestId("s2s-summary-total")).toHaveText(/Tasks\s*0/);
+  await expect(page.getByTestId("logs-summary-unposted")).toHaveCount(0);
 
   await page.getByRole("button", { name: "SSL", exact: true }).click();
   await expect(page.getByTestId("logs-table")).toContainText("TLS certificate");
@@ -308,7 +316,9 @@ test("Logs：System 渲染 rollup，S2S/SSL 如实标注", async ({ page }) => {
   await expect(page.getByTestId("logs-summary")).toHaveCount(0);
 });
 
-test("#61 Logs 四卡：Received postbacks Total/Success/Failed 与搜索联动，Unposted 置 0", async ({ page }) => {
+test("#272 Received postbacks uses Approved/Rejected conversion states with no invented Unposted total", async ({
+  page,
+}) => {
   // 入站回传明细桩：3 approved + 1 rejected；包含一条 "2026" 关键词命中的行。
   await page.route("**/api/admin/conversions**", (r) =>
     r.fulfill({
@@ -409,16 +419,16 @@ test("#61 Logs 四卡：Received postbacks Total/Success/Failed 与搜索联动�
 
   const card = (key: string) => page.getByTestId(`logs-summary-${key}`);
   await expect(card("total")).toHaveText(/Total\s*4/);
-  await expect(card("success")).toHaveText(/Success\s*3/);
-  await expect(card("failed")).toHaveText(/Failed\s*1/);
+  await expect(card("approved")).toHaveText(/Approved\s*3/);
+  await expect(card("rejected")).toHaveText(/Rejected\s*1/);
   // Unposted：入站无出站回传字段（F7），如实为 0 而非 NaN/—。
-  await expect(card("unposted")).toHaveText(/Unposted\s*0/);
+  await expect(card("unposted")).toHaveCount(0);
 
   // 与 tab 内表格同源：搜索过滤后四卡联动。
   await page.getByLabel("日志搜索").fill("c4");
   await expect(card("total")).toHaveText(/Total\s*1/);
-  await expect(card("success")).toHaveText(/Success\s*0/);
-  await expect(card("failed")).toHaveText(/Failed\s*1/);
+  await expect(card("approved")).toHaveText(/Approved\s*0/);
+  await expect(card("rejected")).toHaveText(/Rejected\s*1/);
   await expect(page.getByTestId("logs-table")).toContainText("c4");
 });
 
