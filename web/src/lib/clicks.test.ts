@@ -24,11 +24,11 @@ const col = (key: string) => CLICK_COLUMNS.find((c) => c.key === key)!;
 
 describe("clicksToCsv", () => {
   it("表头与传入列一一对应，行数与数据一致", () => {
-    const cols = [col("clickId"), col("subId"), col("ts")];
+    const cols = [col("clickId"), col("subId1"), col("ts")];
     const lines = clicksToCsv([ROW, { ...ROW, clickId: "c2" }], cols).split("\n");
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe("Event id,Subid,Date and time");
-    expect(lines[1]).toBe("c1,s1,2026-11-03 10:00:00");
+    expect(lines[0]).toBe("Click UUID,Sub ID 1,Date and time");
+    expect(lines[1]).toBe("c1,—,2026-11-03 10:00:00");
   });
 
   it("逗号/引号/换行按 RFC 4180 转义", () => {
@@ -44,7 +44,7 @@ describe("clicksToCsv", () => {
   it("未采集列导出 —，不伪造空值", () => {
     expect(col("ip").missing).not.toBe(true);
     expect(col("ip").value(ROW)).toBe("—");
-    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(20);
+    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(19);
   });
 });
 

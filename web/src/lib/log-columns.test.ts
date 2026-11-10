@@ -70,7 +70,7 @@ describe("log selector catalogs", () => {
   }
 
   it("keeps defaults separate from the full catalog", () => {
-    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(20);
+    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(19);
     expect(DEFAULT_CONVERSION_COLUMNS).toHaveLength(9);
     expect(CLICK_COLUMNS.length).toBeGreaterThan(DEFAULT_CLICK_COLUMNS.length);
     expect(CONVERSION_COLUMNS.length).toBeGreaterThan(DEFAULT_CONVERSION_COLUMNS.length);
@@ -83,7 +83,11 @@ describe("log selector catalogs", () => {
     expect(CLICK_SORTABLE_KEYS).not.toContain("subId10");
     expect(CLICK_SORTABLE_KEYS).toEqual(expect.arrayContaining(["subId1", "subId2", "subId3", "subId4", "subId5"]));
     expect(CLICK_COLUMNS.some((column) => String(column.key) === "subId11")).toBe(false);
-    expect([...CLICK_SORTABLE_KEYS].sort()).toEqual(Object.keys(CLICK_SORT_COLUMNS).sort());
+    expect([...CLICK_SORTABLE_KEYS].sort()).toEqual(
+      Object.keys(CLICK_SORT_COLUMNS)
+        .filter((key) => key !== "subId")
+        .sort(),
+    );
   });
 
   it("persists newly exposed selections and ignores stale keys", () => {
@@ -113,6 +117,23 @@ describe("log selector catalogs", () => {
         expect(column.value({} as never)).toBe("—");
       }
     }
+  });
+
+  it("migrates obsolete Subid selections to click identity without aliasing business Sub IDs", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify(["subId5", "subId", "createdAt", "ts", "clickId", "subId1", "subId5"]),
+    });
+    expect(loadVisibleColumns()).toEqual(["subId5", "clickId", "ts", "subId1"]);
+    expect(loadConversionColumns()).toEqual(["subId5", "clickId", "createdAt", "subId1"]);
+    for (const columns of [CLICK_COLUMNS, CONVERSION_COLUMNS]) {
+      expect(columns.some((column) => String(column.key) === "subId")).toBe(false);
+      const identity = columns.find((column) => column.key === "clickId")!;
+      expect(identity.label).toBe("Click UUID");
+      expect(identity.value({ clickId: "original-click", subId: "tracking-parameter" } as never)).toBe(
+        "original-click",
+      );
+    }
+    expect(DEFAULT_CONVERSION_COLUMNS).toContain("clickId");
   });
 
   it("derives UTC date parts and handles unavailable timestamps", () => {
