@@ -1,0 +1,499 @@
+import type { Ct3TokenPayload, Env } from "../types";
+import { loadFlowRuntimeVersion, loadLandingRuntimeVersion, type FlowRuntimeVersion } from "./runtime-versions";
+import { signCtaToken, type CtaTokenPayload } from "./cta-token";
+import { createCt3 } from "./ct3";
+import { buildOfferRedirectUrl } from "./click-url";
+import { createOfferResponse } from "./click-response";
+import { resolveCapacityOffer } from "./offer-capacity";
+import { rewriteLandingCta } from "./landing-cta";
+import { writeProgressionEvent } from "./progression-ae";
+import { PROGRESSION_SCHEMA, type ProgressionEvent } from "../../shared/progression-contract";
+import { INBOUND_PARAMETER_KEYS } from "../../shared/inbound-parameters";
+import { campaignSignedOutboundParams } from "./runtime-outbound";
+import type { CampaignConfig } from "./campaign-config";
+
+export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
+export interface IndependentTargetChoice {
+  flowVersionId: string;
+  stage: "entry" | "cta";
+  selectionStage: "before" | "after";
+  eligibleLandingIds: readonly string[];
+  eligibleOfferIds: readonly string[];
+  proposedLandingId: string;
+  proposedOfferId: string;
+}
+export type IndependentTargetBinding = (
+  choice: IndependentTargetChoice,
+) => Promise<{ landingId: string; offerId: string }>;
+interface EventContext {
+  audience: string;
+  dimensions: IndependentDimensions;
+  /** Trusted producer authority supplied by the caller; null never means zero observations. */
+  captureGeneration: string | null;
+  nowMs?: number;
+  binding?: IndependentTargetBinding;
+}
+export interface IndependentEntryInput extends EventContext {
+  version: FlowRuntimeVersion;
+  root: Ct3TokenPayload;
+  macros: CtaTokenPayload["macros"];
+  privacy: boolean;
+  collectClicks: boolean;
+}
+export interface IndependentContinuationInput extends EventContext {
+  capability: CtaTokenPayload;
+}
+export type IndependentRuntimeResult =
+  | {
+      ok: true;
+      response: Response;
+      landingId: string;
+      selectedOfferId: string;
+      actualOfferId: string;
+      entryToken: string;
+      selectionStage: "before" | "after";
+    }
+  | { ok: false; reason: "unavailable" };
+const unavailable = (): IndependentRuntimeResult => ({ ok: false, reason: "unavailable" });
+const ct3 = createCt3();
+const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
+type CurrentFlow = { collect_clicks: number; parameters: string | null; use_title_as_keyword: number };
+
+async function currentFlow(db: D1Database, version: FlowRuntimeVersion): Promise<CurrentFlow | null> {
+  return primary(db)
+    .prepare(
+      `SELECT f.collect_clicks,c.parameters,c.use_title_as_keyword FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+    WHERE f.id=? AND c.id=? AND f.state='active' AND c.state='active'
+    AND f.archived_at IS NULL AND c.archived_at IS NULL AND f.landing_offer_mode='independent'`,
+    )
+    .bind(version.flowId, version.campaignId)
+    .first<CurrentFlow>();
+}
+
+async function eligibleIds(db: D1Database, kind: "landing" | "offer", ids: readonly string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const marks = ids.map(() => "?").join(",");
+  const sql =
+    kind === "landing"
+      ? `SELECT id FROM landings WHERE id IN (${marks}) AND archived_at IS NULL AND type='local'`
+      : `SELECT id FROM offers WHERE id IN (${marks}) AND archived_at IS NULL AND status='active'`;
+  const result = await primary(db)
+    .prepare(sql)
+    .bind(...ids)
+    .all<{ id: number | string }>();
+  if (!result.success || !Array.isArray(result.results)) throw new Error("Runtime eligibility unavailable");
+  return new Set(result.results.map((row) => String(row.id)));
+}
+
+function weighted<T extends { weight: number; position: number }>(
+  pool: readonly T[],
+  id: (entry: T) => string,
+  seed: string,
+): T | null {
+  const ordered = pool
+    .filter((entry) => entry.weight > 0)
+    .sort((a, b) => a.position - b.position || id(a).localeCompare(id(b)));
+  const total = ordered.reduce((sum, entry) => sum + entry.weight, 0);
+  if (!total) return null;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  let remaining = (hash >>> 0) % total;
+  for (const entry of ordered) {
+    if (remaining < entry.weight) return entry;
+    remaining -= entry.weight;
+  }
+  return null;
+}
+
+function safeOfferUrl(value: string, audience: string): boolean {
+  try {
+    const target = new URL(value);
+    const tracker = new URL(audience);
+    const host = (url: URL) => `${url.hostname.toLowerCase().replace(/\.+$/, "")}:${url.port}`;
+    return (
+      ["https:", "http:"].includes(target.protocol) &&
+      tracker.origin === audience &&
+      !target.username &&
+      !target.password &&
+      host(target) !== host(tracker)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function checkedMacros(input: CtaTokenPayload["macros"]): Record<string, string> {
+  const entries = Object.entries(input);
+  if (
+    entries.some(
+      ([key, value]) => !INBOUND_PARAMETER_KEYS.includes(key) || typeof value !== "string" || value.length > 512,
+    ) ||
+    new TextEncoder().encode(JSON.stringify(input)).length > 4096
+  )
+    throw new Error("Invalid runtime macros");
+  const cost = input.cost;
+  if (cost !== undefined && (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cost) || !Number.isFinite(Number(cost))))
+    throw new Error("Invalid runtime macros");
+  return Object.fromEntries(entries as [string, string][]);
+}
+
+function outbound(
+  current: CurrentFlow,
+  version: FlowRuntimeVersion,
+  token: string,
+  macros: Record<string, string>,
+): Record<string, string> {
+  let parameters: CampaignConfig["parameters"] = [];
+  if (current.parameters) {
+    if (current.parameters.length > 20000) throw new Error("Invalid runtime parameters");
+    const rows: unknown = JSON.parse(current.parameters);
+    if (
+      !Array.isArray(rows) ||
+      rows.length > 50 ||
+      rows.some(
+        (row) =>
+          !row ||
+          typeof row !== "object" ||
+          typeof row.name !== "string" ||
+          row.name.length > 100 ||
+          typeof row.value !== "string" ||
+          row.value.length > 2048,
+      )
+    )
+      throw new Error("Invalid runtime parameters");
+    parameters = rows.map((row) => ({ name: row.name, value: row.value }));
+  }
+  const campaign: CampaignConfig = {
+    campaignId: version.campaignId,
+    state: "active",
+    defaultSourceId: "",
+    listMode: "blacklist",
+    blacklist: [],
+    whitelist: [],
+    blockRedirect: "",
+    parameters,
+    useTitleAsKeyword: current.use_title_as_keyword === 1,
+  };
+  return { ...macros, ...campaignSignedOutboundParams(campaign, token, macros) };
+}
+
+function observe(
+  env: Env,
+  context: EventContext,
+  version: FlowRuntimeVersion,
+  rootClickId: string,
+  sourceId: string,
+  landingId: string,
+  actualOfferId: string,
+  responseKind: ProgressionEvent["responseKind"],
+  enabled: boolean,
+  nowMs: number,
+): void {
+  const generation = context.captureGeneration;
+  if (
+    !enabled ||
+    !generation ||
+    !/^[A-Za-z0-9:_-]{1,128}$/.test(generation) ||
+    generation.startsWith("probe:") ||
+    typeof env.PROGRESSION_AE?.writeDataPoint !== "function"
+  )
+    return;
+  const kind = actualOfferId ? "offer_visit" : "landing_view";
+  try {
+    writeProgressionEvent(env.PROGRESSION_AE, {
+      schema: PROGRESSION_SCHEMA,
+      kind,
+      eventId: crypto.randomUUID(),
+      clickId: rootClickId,
+      campaignId: version.campaignId,
+      flowId: version.flowId,
+      landingId,
+      actualOfferId,
+      sourceId,
+      occurredAt: new Date(nowMs).toISOString(),
+      flowSchemaRevision: version.schemaRevision,
+      selectionStage: version.offerSelection === "before_click" ? "before" : "after",
+      captureGeneration: generation,
+      responseKind,
+      ...context.dimensions,
+      fromLanding: kind === "offer_visit" && landingId !== "",
+    });
+  } catch {
+    /* An observation failure never causes a duplicate navigation or automatic retry. */
+  }
+}
+
+async function offerResponse(
+  env: Env,
+  context: EventContext,
+  version: FlowRuntimeVersion,
+  root: Ct3TokenPayload,
+  selectedOfferId: string,
+  landingId: string,
+  macros: Record<string, string>,
+  current: CurrentFlow,
+  enabled: boolean,
+  nowMs: number,
+): Promise<IndependentRuntimeResult> {
+  const actual = await resolveCapacityOffer(env.DB, selectedOfferId, nowMs);
+  if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
+  const entryToken = await ct3.sign(
+    {
+      ...root,
+      campaignId: version.campaignId,
+      flowId: version.flowId,
+      offerId: actual.offerId,
+      landingId,
+      issuedAt: new Date(nowMs).toISOString(),
+      attributionLocked: true,
+    },
+    env.CLICK_TOKEN_SECRET,
+  );
+  const response = createOfferResponse(
+    buildOfferRedirectUrl(actual.url, entryToken, "subid", outbound(current, version, entryToken, macros)),
+    actual.redirectType,
+  );
+  if (response.status === 404) return unavailable();
+  observe(
+    env,
+    context,
+    version,
+    root.clickId,
+    root.sourceId || "",
+    landingId,
+    actual.offerId,
+    actual.redirectType === "301" ? "http301" : actual.redirectType === "302" ? "http302" : actual.redirectType,
+    enabled,
+    nowMs,
+  );
+  return {
+    ok: true,
+    response,
+    landingId,
+    selectedOfferId,
+    actualOfferId: actual.offerId,
+    entryToken,
+    selectionStage: version.offerSelection === "before_click" ? "before" : "after",
+  };
+}
+
+/** Pools and HTML come only from published immutable versions. No version writes occur on the click path. */
+export async function prepareIndependentEntry(
+  env: Env,
+  input: IndependentEntryInput,
+): Promise<IndependentRuntimeResult> {
+  try {
+    const nowMs = input.nowMs ?? Date.now();
+    if (!Number.isFinite(nowMs)) return unavailable();
+    const macros = checkedMacros(input.macros);
+    const version = await loadFlowRuntimeVersion(env.DB, input.version.flowId, input.version.flowVersionId);
+    if (
+      !version ||
+      input.root.campaignId !== version.campaignId ||
+      (input.root.flowId && input.root.flowId !== version.flowId)
+    )
+      return unavailable();
+    const current = await currentFlow(env.DB, version);
+    if (!current) return unavailable();
+    const selectionStage = version.offerSelection === "before_click" ? "before" : "after";
+    const needsOffer = selectionStage === "before" || version.landingPool.length === 0;
+    const [landingIds, offerIds] = await Promise.all([
+      eligibleIds(
+        env.DB,
+        "landing",
+        version.landingPool.map((row) => row.landingId),
+      ),
+      needsOffer
+        ? eligibleIds(
+            env.DB,
+            "offer",
+            version.offerPool.map((row) => row.offerId),
+          )
+        : Promise.resolve(new Set<string>()),
+    ]);
+    const landings = version.landingPool.filter((row) => landingIds.has(row.landingId) && row.weight > 0);
+    const offers = version.offerPool.filter((row) => offerIds.has(row.offerId) && row.weight > 0);
+    let landingId = weighted(landings, (row) => row.landingId, `${input.root.clickId}:landing`)?.landingId || "";
+    let selectedOfferId = needsOffer
+      ? weighted(offers, (row) => row.offerId, `${input.root.clickId}:offer`)?.offerId || ""
+      : "";
+    if ((version.landingPool.length && !landingId) || (needsOffer && !selectedOfferId)) return unavailable();
+    if (input.binding) {
+      const choice = await input.binding({
+        flowVersionId: version.flowVersionId,
+        stage: "entry",
+        selectionStage,
+        eligibleLandingIds: landings.map((row) => row.landingId),
+        eligibleOfferIds: offers.map((row) => row.offerId),
+        proposedLandingId: landingId,
+        proposedOfferId: selectedOfferId,
+      });
+      if (
+        (version.landingPool.length
+          ? !landings.some((row) => row.landingId === choice.landingId)
+          : choice.landingId !== "") ||
+        (needsOffer ? !offers.some((row) => row.offerId === choice.offerId) : choice.offerId !== "")
+      )
+        return unavailable();
+      landingId = choice.landingId;
+      selectedOfferId = choice.offerId;
+    }
+    const enabled = input.privacy && input.collectClicks && current.collect_clicks !== 0;
+    if (!landingId)
+      return await offerResponse(env, input, version, input.root, selectedOfferId, "", macros, current, enabled, nowMs);
+    const reference = version.landingPool.find((row) => row.landingId === landingId)!;
+    const landing = await loadLandingRuntimeVersion(env.DB, landingId, reference.landingVersionId);
+    if (!landing) return unavailable();
+    const actual = selectionStage === "before" ? await resolveCapacityOffer(env.DB, selectedOfferId, nowMs) : null;
+    if (selectionStage === "before" && (!actual || !safeOfferUrl(actual.url, input.audience))) return unavailable();
+    const issuedAt = Math.floor(nowMs / 1000);
+    const token = await signCtaToken(
+      {
+        v: 1,
+        purpose: "landing-cta",
+        aud: input.audience,
+        campaignId: version.campaignId,
+        flowId: version.flowId,
+        schemaRevision: version.schemaRevision,
+        flowVersionId: version.flowVersionId,
+        landingId,
+        landingVersionId: reference.landingVersionId,
+        rootClickId: input.root.clickId,
+        nonce: crypto.randomUUID(),
+        stage: version.offerSelection,
+        ...(selectionStage === "before" ? { chosenOfferId: selectedOfferId } : {}),
+        sourceId: input.root.sourceId || "",
+        macros,
+        privacy: input.privacy,
+        collectClicks: input.collectClicks,
+        issuedAt,
+        expiresAt: issuedAt + 86400,
+      },
+      env.CLICK_TOKEN_SECRET,
+    );
+    const entryToken = await ct3.sign(
+      {
+        ...input.root,
+        campaignId: version.campaignId,
+        flowId: version.flowId,
+        offerId: actual?.offerId || "",
+        landingId,
+        issuedAt: new Date(nowMs).toISOString(),
+        attributionLocked: true,
+      },
+      env.CLICK_TOKEN_SECRET,
+    );
+    const response = rewriteLandingCta(landing.html, `${input.audience}/cta/${token}`);
+    observe(env, input, version, input.root.clickId, input.root.sourceId || "", landingId, "", "html", enabled, nowMs);
+    return {
+      ok: true,
+      response,
+      landingId,
+      selectedOfferId,
+      actualOfferId: actual?.offerId || "",
+      entryToken,
+      selectionStage,
+    };
+  } catch {
+    return unavailable();
+  }
+}
+
+/** The caller authenticates the capability. Every current-state check still fails closed. */
+export async function prepareIndependentContinuation(
+  env: Env,
+  input: IndependentContinuationInput,
+): Promise<IndependentRuntimeResult> {
+  try {
+    const p = input.capability;
+    const macros = checkedMacros(p.macros);
+    const nowMs = input.nowMs ?? Date.now();
+    const now = Math.floor(nowMs / 1000);
+    if (
+      !Number.isFinite(nowMs) ||
+      p.aud !== input.audience ||
+      p.expiresAt <= now ||
+      p.issuedAt > now + 300 ||
+      !["before_click", "after_click"].includes(p.stage)
+    )
+      return unavailable();
+    const version = await loadFlowRuntimeVersion(env.DB, p.flowId, p.flowVersionId);
+    if (
+      !version ||
+      version.campaignId !== p.campaignId ||
+      version.schemaRevision !== p.schemaRevision ||
+      version.offerSelection !== p.stage
+    )
+      return unavailable();
+    const current = await currentFlow(env.DB, version);
+    if (!current) return unavailable();
+    const reference = version.landingPool.find(
+      (row) => row.landingId === p.landingId && row.landingVersionId === p.landingVersionId && row.weight > 0,
+    );
+    if (
+      !reference ||
+      !(await eligibleIds(env.DB, "landing", [p.landingId])).has(p.landingId) ||
+      !(await loadLandingRuntimeVersion(env.DB, p.landingId, p.landingVersionId))
+    )
+      return unavailable();
+    const eligible = await eligibleIds(
+      env.DB,
+      "offer",
+      version.offerPool.map((row) => row.offerId),
+    );
+    const offers = version.offerPool.filter((row) => row.weight > 0 && eligible.has(row.offerId));
+    const before = p.stage === "before_click";
+    let selectedOfferId = before
+      ? p.chosenOfferId || ""
+      : weighted(offers, (row) => row.offerId, `${p.rootClickId}:offer`)?.offerId || "";
+    if (
+      !selectedOfferId ||
+      !offers.some((row) => row.offerId === selectedOfferId) ||
+      (!before && p.chosenOfferId !== undefined)
+    )
+      return unavailable();
+    if (input.binding) {
+      const choice = await input.binding({
+        flowVersionId: version.flowVersionId,
+        stage: "cta",
+        selectionStage: before ? "before" : "after",
+        eligibleLandingIds: [p.landingId],
+        eligibleOfferIds: before ? [selectedOfferId] : offers.map((row) => row.offerId),
+        proposedLandingId: p.landingId,
+        proposedOfferId: selectedOfferId,
+      });
+      if (
+        choice.landingId !== p.landingId ||
+        (before ? choice.offerId !== selectedOfferId : !offers.some((row) => row.offerId === choice.offerId))
+      )
+        return unavailable();
+      selectedOfferId = choice.offerId;
+    }
+    return await offerResponse(
+      env,
+      input,
+      version,
+      {
+        clickId: p.rootClickId,
+        campaignId: p.campaignId,
+        flowId: p.flowId,
+        offerId: "",
+        landingId: p.landingId,
+        variant: "",
+        sourceId: p.sourceId,
+        issuedAt: new Date(nowMs).toISOString(),
+      },
+      selectedOfferId,
+      p.landingId,
+      macros,
+      current,
+      p.privacy && p.collectClicks && current.collect_clicks !== 0,
+      nowMs,
+    );
+  } catch {
+    return unavailable();
+  }
+}

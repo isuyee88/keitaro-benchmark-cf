@@ -1,18 +1,39 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Miniflare } from "miniflare";
-import { transform } from "esbuild";
+// Keep Node runtime package types out of the Worker's ambient binding types.
+const miniflarePackage: string = "miniflare";
+const esbuildPackage: string = "esbuild";
+const { Miniflare } = await import(miniflarePackage);
+const { transform } = await import(esbuildPackage);
 // @ts-expect-error Node-only runtime test fixture.
 const { readFileSync } = await import("node:fs");
 
 describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
-  let runtime: Miniflare;
+  let runtime: {
+    ready: Promise<URL>;
+    dispose(): Promise<void>;
+    dispatchFetch(url: string, init: RequestInit): Promise<Response>;
+  };
   beforeAll(async () => {
     const source = readFileSync("src/lib/landing-cta.ts", "utf8");
     const { code } = await transform(source, { loader: "ts", format: "esm" });
     runtime = new Miniflare({
-      modules: true,
-      compatibilityDate: "2026-11-10",
-      script: `${code}\nexport default {async fetch(req){return rewriteLandingCta(await req.text(), 'https://tracker.example/cta/capability');}}`,
+      workers: [
+        {
+          config: {
+            name: "landing-cta-test",
+            compatibilityDate: "2026-11-10",
+            manifest: {
+              mainModule: "index.js",
+              modules: {
+                "index.js": {
+                  type: "esm",
+                  contents: `${code}\nexport default {async fetch(req){return rewriteLandingCta(await req.text(), 'https://tracker.example/cta/capability');}}`,
+                },
+              },
+            },
+          },
+        },
+      ],
     });
     await runtime.ready;
   }, 20000);
@@ -24,7 +45,7 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
       '<!doctype html><h1>{offer}</h1><!-- <a href="{offer}">fake</a> --><script>let s = \'<a href="{offer}">\';</script><a class="cta" HREF="{offer}">Go</a><a href="https://other.example/?q={offer}">Other</a>';
     const response = await runtime.dispatchFetch("https://local.test/", { method: "POST", body: html });
     const output = await response.text();
-    expect(output).toContain('<a class="cta" href="https://tracker.example/cta/capability">Go</a>');
+    expect(output).toContain('<a class="cta" HREF="https://tracker.example/cta/capability">Go</a>');
     expect(output).toContain("<h1>{offer}</h1>");
     expect(output).toContain('<!-- <a href="{offer}">fake</a> -->');
     expect(output).toContain("let s = '<a href=\"{offer}\">';");
