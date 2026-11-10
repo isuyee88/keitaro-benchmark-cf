@@ -1,0 +1,172 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import { createHmac } from "node:crypto";
+
+function clickToken(patch = {}) {
+  const payload = JSON.stringify({
+    campaignId: "14",
+    flowId: "29",
+    offerId: "18",
+    landingId: "",
+    variant: "",
+    clickId: "actual-click-id",
+    issuedAt: new Date().toISOString(),
+    ...patch,
+  });
+  return `${createHmac("sha256", "test-key").update(payload).digest().subarray(0, 16).toString("base64url")}.${Buffer.from(payload).toString("base64url")}`;
+}
+
+async function verify({
+  auth = false,
+  fixture = false,
+  strict = false,
+  offerStatus = "active",
+  actualOfferId = "18",
+} = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "track-smoke-"));
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url);
+    if (req.url === "/api/health") {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ status: "ok", environment: "prod", db: "1.30.0" }));
+    } else if (req.url === "/api/admin/auth/login") {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ token: "test-token" }));
+    } else if (req.url === "/api/admin/auth/me") {
+      res.setHeader("cache-control", "no-store");
+      res.end(JSON.stringify({ sub: "tester" }));
+    } else if (req.url?.startsWith("/api/admin/conversions")) {
+      res.statusCode = req.headers.authorization ? 200 : 401;
+      res.setHeader("cache-control", "no-store");
+      res.end(JSON.stringify({ rows: [] }));
+    } else if (req.url === "/api/admin/offers/18")
+      res.end(
+        JSON.stringify({
+          ok: true,
+          row: { id: "18", status: offerStatus, archived_at: null, url: "https://offer.example/target" },
+        }),
+      );
+    else if (req.url === "/api/admin/flows/29")
+      res.end(
+        JSON.stringify({
+          ok: true,
+          row: {
+            id: "29",
+            campaign_id: "14",
+            offer_id: "18",
+            state: "active",
+            archived_at: null,
+            landing_id: null,
+            direct_url: null,
+            action_type: null,
+            landing_offer_mode: "paired",
+            offer_selection: "before_click",
+            schema_rows: [],
+            offer_pool: [],
+            landing_pool: [],
+          },
+        }),
+      );
+    else if (req.url === "/api/admin/tracking-links")
+      res.end(
+        JSON.stringify({
+          ok: true,
+          campaignId: "14",
+          offerId: "18",
+          campaignState: "active",
+          url: `http://127.0.0.1:${server.address().port}/c/${clickToken({ clickId: "link-issuance-id" })}`,
+        }),
+      );
+    else if (req.url?.startsWith("/c/")) {
+      res.statusCode = 302;
+      res.setHeader("location", `https://offer.example/target?subid=${clickToken({ offerId: actualOfferId })}`);
+      res.end();
+    } else if (req.url === "/assets/app.js") res.end("console.log('test')");
+    else res.end('<div id="root"></div><script src="/assets/app.js"></script>');
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    if (auth) writeFileSync(join(directory, "vars"), "ADMIN_USERNAME=tester\nADMIN_PASSWORD=test-password\n");
+    if (fixture)
+      writeFileSync(
+        join(directory, "fixture.json"),
+        JSON.stringify({
+          campaignId: "14",
+          flowId: "29",
+          offerId: "18",
+          expectedLocationOrigin: "https://offer.example",
+        }),
+      );
+    const env = {
+      ...process.env,
+      PROXY_URL: "",
+      AUTH_VARS_FILE: join(directory, "vars"),
+      SMOKE_CLICK_FIXTURE_FILE: fixture ? join(directory, "fixture.json") : "",
+      SMOKE_REQUIRE_AUTH: strict ? "1" : "0",
+      SMOKE_REQUIRE_CLICK: strict ? "1" : "0",
+    };
+    delete env.EXPECTED_VERSION_ID;
+    delete env.EXPECTED_VERSION_TAG;
+    const child = spawn(
+      process.execPath,
+      ["ops/scripts/dev/prod-verify.mjs", `http://127.0.0.1:${server.address().port}`],
+      { env, windowsHide: true },
+    );
+    let output = "";
+    child.stdout.on("data", (data) => (output += data));
+    child.stderr.on("data", (data) => (output += data));
+    const [code] = await once(child, "exit");
+    return { code, output, requests };
+  } finally {
+    server.close();
+    await once(server, "close");
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+test("public-only CLI smoke explicitly returns partial with four skipped checks", async () => {
+  const r = await verify();
+  assert.equal(r.code, 0);
+  assert.match(r.output, /PARTIAL — passed=4 failed=0 skipped=4/);
+  assert.ok(!r.requests.some((path) => path.startsWith("/c/")));
+});
+test("strict CLI verification fails missing authentication and click prerequisites", async () => {
+  const r = await verify({ strict: true });
+  assert.equal(r.code, 1);
+  assert.match(r.output, /FAIL — passed=4 failed=4 skipped=0/);
+});
+test("authenticated CLI smoke cannot pass without an explicit fixture", async () => {
+  const r = await verify({ auth: true });
+  assert.equal(r.code, 1);
+  assert.match(r.output, /Smoke fixture required/);
+  assert.match(r.output, /passed=7 failed=1/);
+});
+test("full CLI smoke validates the configured fixture and emits only one click", async () => {
+  const r = await verify({ auth: true, fixture: true, strict: true });
+  assert.equal(r.code, 0);
+  assert.match(r.output, /PASS — passed=8 failed=0 skipped=0/);
+  assert.equal(r.requests.filter((path) => path.startsWith("/c/")).length, 1);
+  assert.doesNotMatch(r.output, /fake-token|test-token|test-password/);
+});
+
+test("CLI refuses a paused fixture Offer before any click", async () => {
+  const r = await verify({ auth: true, fixture: true, strict: true, offerStatus: "inactive" });
+  assert.equal(r.code, 1);
+  assert.match(r.output, /FAIL — passed=7 failed=1 skipped=0/);
+  assert.equal(r.requests.filter((path) => path.startsWith("/c/")).length, 0);
+});
+
+test("CLI fails a same-origin redirect to a different actual Offer", async () => {
+  const r = await verify({ auth: true, fixture: true, strict: true, actualOfferId: "19" });
+  assert.equal(r.code, 1);
+  assert.match(r.output, /FAIL — passed=7 failed=1 skipped=0/);
+  assert.equal(r.requests.filter((path) => path.startsWith("/c/")).length, 1);
+  assert.doesNotMatch(r.output, /link-issuance-id|actual-click-id|test-token|test-password/);
+});
