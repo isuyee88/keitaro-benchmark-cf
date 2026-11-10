@@ -23,7 +23,7 @@ import {
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
-import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows } from "../lib/flow-config";
+import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
@@ -94,8 +94,10 @@ async function syncOfferCache(
     else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "flows")
       await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null);
-    else if (name === "landings") await syncLandingConfig(c.env.DOMAIN_CONFIG_CACHE, row);
-    else if (name === "sources") await syncSourceConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+    else if (name === "landings") {
+      await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id));
+      await syncLandingConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+    } else if (name === "sources") await syncSourceConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     /* KV 故障：TTL 或下次保存重试 */
   }

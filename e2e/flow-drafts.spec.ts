@@ -83,14 +83,9 @@ test("#242 standalone independent draft saves and reopens both pools with CAS", 
   const { writes } = await draftApi(page);
   await page.goto("/flows/f1");
   await independentEditor(page);
-  await expect(
-    page.getByText("Independent pools are draft only. Traffic and landing-page CTA are not available.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(page.getByLabel("Offer selection").locator('option[value="after_click"]')).toHaveAttribute(
+  await expect(page.getByText("Landing pages require local HTML with an explicit", { exact: false })).toBeVisible();
+  await expect(page.getByLabel("Offer selection").locator('option[value="after_click"]')).not.toHaveAttribute(
     "disabled",
-    "",
   );
   await addPools(page);
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -113,10 +108,28 @@ test("#242 standalone independent draft saves and reopens both pools with CAS", 
   await expect(page.getByLabel("Landing pool 1 weight")).toHaveValue("35");
   await expect(page.getByLabel("Offer pool 1 target")).toHaveValue("o2");
   await page.getByRole("button", { name: "Main", exact: true }).click();
-  await expect(page.getByLabel("Status", { exact: true }).locator('option[value="active"]')).toHaveAttribute(
+  await expect(page.getByLabel("Status", { exact: true }).locator('option[value="active"]')).not.toHaveAttribute(
     "disabled",
-    "",
   );
+});
+
+test("independent After Click and active state save and reopen in the shared editor", async ({ page }) => {
+  const { writes } = await draftApi(page, true);
+  await page.goto("/flows/f1");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await page.getByLabel("Offer selection").selectOption("after_click");
+  await page.getByRole("button", { name: "Main", exact: true }).click();
+  await page.getByLabel("Status", { exact: true }).selectOption("active");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/flows$/);
+  expect(writes[0]).toMatchObject({
+    state: "active",
+    offer_selection: "after_click",
+    landing_offer_mode: "independent",
+  });
+  await page.goto("/flows/f1");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(page.getByLabel("Offer selection")).toHaveValue("after_click");
 });
 
 test("#242 Campaign inline draft shares the pool editor, cancel never writes and Apply remains inactive", async ({

@@ -1,9 +1,10 @@
 # Immutable Landing/Flow runtime versions and CTA capabilities
 
-These modules implement configuration history and signed references for the
-Campaign/Flow batch. They do not by themselves activate independent pools or
-produce progression events. Route, Durable Object, Preview and production
-acceptance are separate evidence.
+These modules implement configuration history, signed CTA references and
+independent Landing/Offer runtime helpers for the Campaign/Flow batch. Publishing
+the current Flow version, mounting the CTA route, visitor Durable Object wiring
+and enabling trusted capture authority are integration responsibilities. Local,
+Preview and production acceptance remain separate evidence.
 
 ## Configuration history
 
@@ -40,9 +41,10 @@ explicit `<a href="{offer}">` placeholder, excluding comments, raw-text elements
 declarations, duplicate href attributes and inert select/option/template/frameset contexts. It does
 not replace text. A page without a supported explicit CTA returns `null`, so
 legacy paired HTML can retain its existing behavior. Delivery must replace the
-actual anchor attribute with Cloudflare HTMLRewriter, then verify that a usable
-CTA was produced; arbitrary string or regular-expression replacement is outside
-this contract.
+actual anchor attribute with Cloudflare HTMLRewriter. The guard recognizes a
+supported CTA structure; it does not prove visual visibility or arbitrary
+Landing JavaScript behavior. Arbitrary string or regular-expression replacement
+is outside this contract.
 
 Reads validate schema, identity and content hash. Missing rows return `null`;
 corrupt history and D1 errors throw fixed validation errors or propagate the
@@ -87,9 +89,57 @@ prototype keys and extra top-level fields are rejected. `privacy` and
 not encrypted storage: callers must supply only approved normalized dimensions.
 
 The nonce identifies a Landing capability. This module has no replay ledger and
-does not claim once-only progression accounting. Repeated CTA navigation, Before
-versus After selection timing, visitor binding, current eligibility and actual
-Offer attribution must be enforced by the integrating route and Durable Object.
+does not claim once-only progression accounting. Repeated valid CTA navigation
+is a new Offer-visit observation under the same root click, rather than a new
+entry click. Visitor affinity belongs to the integrating Durable Object.
+
+## Runtime and route
+
+`prepareIndependentEntry(env, input)` consumes an already-published
+`FlowRuntimeVersion`, the root Ct3 payload, a canonical audience, approved macros,
+privacy/collection flags, event dimensions and a trusted capture generation or
+`null`. It re-reads the immutable version and current Campaign/Flow eligibility.
+It returns a prepared response, Landing ID, pool-selected Offer ID, actual
+capacity-resolved Offer ID, selection stage and signed entry token; unavailable
+states return a fixed failure without falling back to a mutable target.
+
+Before Click chooses an Offer from the immutable pool before returning the LP.
+The CTA retains that original pool choice. After Click serves the LP first and
+chooses an Offer from the old pool at CTA time. No-Landing flows go directly to
+an Offer in either mode. Each final Offer resolution uses current capacity and
+bounded alternative resolution. Actual attribution uses the resulting Offer,
+while the selected pool reference remains separate. Final Ct3 tokens carry
+`attributionLocked: true` and preserve the root click ID.
+
+`prepareIndependentContinuation(env, input)` loads the complete historical Flow
+and Landing version referenced by the authenticated capability. It checks the
+snapshot stage and pool membership, current active Campaign/Flow, independent
+mode, active local Landing and current active Offer eligibility. Changing
+mutable schema revisions or LP HTML does not combine old decisions with new
+content. Paused, archived, missing or corrupt targets fail closed. Final URLs
+must be HTTP(S), lack credentials and use a different normalized hostname/port
+from the tracker to prevent tracking loops.
+
+`rewriteLandingCta` uses actual HTMLRewriter `a[href]` handlers and changes only
+an exact `{offer}` href to the absolute same-origin `/cta/<capability>` URL.
+Text, scripts, comments and unrelated links retain their values. Personalized
+HTML is private/non-cacheable and uses `Referrer-Policy: no-referrer`.
+
+`createCtaRouter({captureGeneration?, binding?})` exposes `GET /:token` for the
+application to mount under `/cta`. It verifies signature/audience/time before
+storage access, ignores raw CTA query parameters for attribution and expands
+current Campaign templates only from signed normalized macros. CTA event
+dimensions describe the CTA request; raw IP, User-Agent and referrer never enter
+the capability. The optional binding callback can select only currently
+eligible snapshot targets and cannot change a fixed Before choice.
+
+The helpers never write `CLICK_AE`, rerun uniqueness or charge entry cost.
+Progression observes only prepared Landing views and Offer visits. It requires
+privacy and collection permission plus a supplied valid business generation;
+missing authority, `probe:` generations and unavailable capture bindings skip
+the producer. Observation failures do not retry or change navigation. The
+router's default authority is `null`; a mounted route alone does not claim
+business capture availability.
 
 ## Local verification
 
@@ -103,3 +153,11 @@ cross-purpose signatures, key rotation, audiences and time boundaries.
 V8 focused coverage: 98.7% lines, 92.23% branches overall; CTA branches 94.59%
 and runtime-version branches 90.9%. This is module evidence, not end-to-end or
 deployment acceptance. No remote writes, migrations or cleanup were performed.
+
+`npx vitest run src/lib/independent-runtime.test.ts src/routes/cta.test.ts
+src/lib/landing-cta.test.ts --silent --maxWorkers=2` passed 56 tests locally on
+2026-11-10. Coverage includes real SQLite and actual workerd HTMLRewriter through
+the installed Miniflare runtime. Focused V8 coverage for the runtime and route
+was 98.06% lines, 96.15% branches and 100% functions. Application mounting, real
+visitor binding, capture control, Preview E2E and live deployment acceptance
+must be verified independently.

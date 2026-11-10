@@ -36,11 +36,16 @@ export function flowSchemaFormError(
   if (mode === "action" && !FLOW_ACTION_TYPES.some((type) => type === form.action_type))
     return "Choose an Action before saving.";
   if (mode === "landings" && form.landing_offer_mode === "independent") {
-    if (form.state !== "inactive") return "Independent pools are draft only. Set Status to inactive before saving.";
-    if (form.offer_selection === "after_click" && !pools?.allowLegacyAfter)
-      return "After Click is not available for new independent drafts.";
     if (!pools) return "Complete Landing and Offer pools are required. Reload the Flow.";
-    return flowPoolError(pools.landingPool, "Landing") || flowPoolError(pools.offerPool, "Offer");
+    const error = flowPoolError(pools.landingPool, "Landing") || flowPoolError(pools.offerPool, "Offer");
+    if (error) return error;
+    if (form.state === "active") {
+      if (!pools.offerPool.some((row) => row.weight > 0))
+        return "Active independent Flows require a positive-weight Offer.";
+      if (pools.landingPool.length && !pools.landingPool.some((row) => row.weight > 0))
+        return "Use a positive-weight Landing or leave the Landing pool empty.";
+    }
+    return "";
   }
   return "";
 }

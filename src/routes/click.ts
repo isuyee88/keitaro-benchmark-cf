@@ -5,6 +5,10 @@ import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
+import { campaignOutboundParams } from "../lib/runtime-outbound";
+import { resolveCapacityOffer } from "../lib/offer-capacity";
+import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
+import { prepareIndependentEntry } from "../lib/independent-runtime";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
@@ -28,6 +32,13 @@ import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSe
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
+
+function flowRuntimeUnavailable(flow: FlowConfig): boolean {
+  return (
+    flowModeUnavailable(flow.landingOfferMode) ||
+    (flow.landingOfferMode === "independent" && !/^[a-f0-9]{64}$/.test(flow.flowVersionId ?? ""))
+  );
+}
 
 interface OfferRecord {
   offerId: string;
@@ -210,63 +221,6 @@ export function resolveClickCost(
   return model === "cpm" ? staticCost / 1000 : staticCost;
 }
 
-const PARAMETER_TOKEN_RE = /\{([a-z][a-z0-9_]*)\}/gi;
-const RESERVED_OUTBOUND_PARAMS = new Set(["subid", "click_id", "token"]);
-
-function campaignOutboundParams(
-  campaign: CampaignConfig | null,
-  requestUrl: URL,
-  runtime: RuntimeSettings,
-  clickToken: string,
-  referrer: string,
-  sourceId: string,
-  subId: string,
-  keyword: string,
-  cost: number,
-  input?: NormalizedClickInput,
-): Record<string, string> {
-  if (!campaign) return {};
-  const values: Record<string, string> = {
-    subid: clickToken,
-    click_id: clickToken,
-    referrer,
-    source: sourceId,
-    sub_id_1: subId,
-    keyword,
-    title: keyword,
-    cost: String(cost),
-  };
-  for (const key of INBOUND_PARAMETER_KEYS) {
-    if (key !== "cost" && key !== "source" && key !== "sub_id_1" && key !== "keyword")
-      values[key] = input?.canonical[key] ?? resolveAliasParam(requestUrl, runtime, key);
-  }
-
-  const params: Record<string, string> = {};
-  for (const row of campaign.parameters ?? []) {
-    const name = row.name.trim();
-    if (!name || name.length > 100 || RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase())) continue;
-    PARAMETER_TOKEN_RE.lastIndex = 0;
-    const value = row.value.replace(PARAMETER_TOKEN_RE, (token, key: string) => values[key.toLowerCase()] ?? token);
-    params[name] = value.slice(0, 2048);
-  }
-  if (campaign.sendSeReferrer && referrer) params.se_referrer = referrer;
-  if (campaign.useTitleAsKeyword && keyword) params.keyword = keyword;
-  if (campaign.sendQueryParams) {
-    for (const [name, value] of requestUrl.searchParams) {
-      if (Object.keys(params).length >= 50) break;
-      if (
-        name.length > 100 ||
-        RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase()) ||
-        name.toLowerCase() === "q_params" ||
-        name in params
-      )
-        continue;
-      params[name] = value.slice(0, 2048);
-    }
-  }
-  return params;
-}
-
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
@@ -308,7 +262,7 @@ click.get("/:token", async (c) => {
   ]);
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
   const explicitFlow = payload.flowId ? flows.find((flow) => flow.flowId === payload.flowId) : undefined;
-  if (payload.flowId && (!explicitFlow || flowModeUnavailable(explicitFlow.landingOfferMode))) {
+  if (payload.flowId && (!explicitFlow || flowRuntimeUnavailable(explicitFlow))) {
     return c.json({ ok: false, status: 404 }, 404);
   }
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
@@ -397,6 +351,18 @@ click.get("/:token", async (c) => {
     ).isUnique;
   }
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+  const lifetimeFlows = flows
+    .filter((flow) => {
+      if (flow.state !== "active" || flow.isDefault === 1) return false;
+      const parsed = parseFlowFilters(flow.filters);
+      return (
+        parsed.ok &&
+        parsed.config.rows.some(
+          (row) => row.type === "limit_clicks" && row.window === "all_time" && row.values.length > 0,
+        )
+      );
+    })
+    .map((flow) => ({ flowId: flow.flowId, createdAt: flow.createdAt ?? "" }));
   // One request-level read supplies all configured windows; KV cache is dataset-scoped and expires after five seconds.
   const flowClickCounts = flows.some((flow) => {
     if (flow.state !== "active" || flow.isDefault === 1) return false;
@@ -404,6 +370,7 @@ click.get("/:token", async (c) => {
     return parsed.ok && parsed.config.rows.some((row) => row.type === "limit_clicks" && row.values.length);
   })
     ? await fetchFlowClickCounts(env, payload.campaignId, {
+        lifetimeFlows,
         waitUntil: (task) => {
           try {
             c.executionCtx.waitUntil(task);
@@ -446,8 +413,7 @@ click.get("/:token", async (c) => {
   let selectedRegular = pickedRegular;
   if (bindingEnabled && uniqueStub && campaignCfg?.bindingGeneration) {
     // Refuse an unavailable new weighted candidate before the RPC can persist a browser binding.
-    if (pickedRegular && flowModeUnavailable(pickedRegular.landingOfferMode))
-      return c.json({ ok: false, status: 404 }, 404);
+    if (pickedRegular && flowRuntimeUnavailable(pickedRegular)) return c.json({ ok: false, status: 404 }, 404);
     const identity = await visitorIdentity(
       c.req.header("cookie") ?? "",
       env.CLICK_TOKEN_SECRET,
@@ -460,7 +426,7 @@ click.get("/:token", async (c) => {
         flow.campaignId === payload.campaignId &&
         flow.state === "active" &&
         flow.isDefault === 0 &&
-        !flowModeUnavailable(flow.landingOfferMode),
+        !flowRuntimeUnavailable(flow),
     );
     const result = await uniqueStub.selectVisitorFlow({
       visitorKey: identity.visitorKey,
@@ -474,8 +440,57 @@ click.get("/:token", async (c) => {
   }
   const selectedFlow =
     (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
-  if (selectedFlow && flowModeUnavailable(selectedFlow.landingOfferMode))
-    return c.json({ ok: false, status: 404 }, 404);
+  if (selectedFlow && flowRuntimeUnavailable(selectedFlow)) return c.json({ ok: false, status: 404 }, 404);
+
+  if (selectedFlow?.landingOfferMode === "independent") {
+    try {
+      const version = await loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!);
+      if (!version || version.campaignId !== payload.campaignId) return c.json({ ok: false, status: 404 }, 404);
+      const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
+      const result = await prepareIndependentEntry(env, {
+        version,
+        root: { ...payload, clickId, flowId: selectedFlow.flowId, sourceId, issuedAt: new Date().toISOString() },
+        audience: requestUrl.origin,
+        macros: { ...macros, source: sourceId, cost: String(clickCost) },
+        privacy: runtime.privacy.allowCollectingData,
+        collectClicks: selectedFlow.collectClicks !== false,
+        dimensions: {
+          country: dims.country,
+          device: isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device,
+          os: dims.os,
+          browser: dims.browser,
+        },
+        captureGeneration: null,
+      });
+      if (!result.ok) return c.json({ ok: false, status: 404 }, 404);
+      if (uniqueStub && selectedFlow.collectClicks !== false) {
+        writeClickDataPoint(env.CLICK_AE, {
+          campaignId: payload.campaignId,
+          clickId,
+          offerId: result.actualOfferId,
+          flowId: selectedFlow.flowId,
+          landingId: result.landingId,
+          sourceId,
+          subId,
+          country: dims.country,
+          device: isBot ? "bot" : dims.device,
+          os: dims.os,
+          browser: dims.browser,
+          isBot: isBot ? "1" : "0",
+          referrer: dims.referrer,
+          ts: new Date().toISOString(),
+          isUnique: unique ? 1 : 0,
+          cost: clickCost,
+          revenue: 0,
+        });
+      }
+      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+      c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+      return c.newResponse(result.response.body, result.response);
+    } catch {
+      return c.json({ ok: false, status: 404 }, 404);
+    }
+  }
 
   // 2.1.1 #104-S1：多行 rotation 二级抽行（Keitaro streams.html「Schema」）。
   //  行权重为相对权重（行和≠100 允许）；全 0 或无行 → 回退 flow 顶层 offer/landing。
@@ -598,8 +613,20 @@ click.get("/:token", async (c) => {
   }
 
   // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
-  const offerId = rowOfferId || selectedFlow?.offerId || payload.offerId;
-  const offer = offerId === payload.offerId ? tokenOffer : await loadOffer(env, offerId);
+  const selectedOfferId = rowOfferId || selectedFlow?.offerId || payload.offerId;
+  let offerId = selectedOfferId;
+  let offer: Pick<OfferRecord, "url" | "status" | "redirectType"> | null;
+  if (env.DB) {
+    try {
+      const actual = await resolveCapacityOffer(env.DB, selectedOfferId);
+      offer = actual;
+      offerId = actual?.offerId ?? "";
+    } catch {
+      return c.json({ ok: false, status: 404 }, 404);
+    }
+  } else {
+    offer = selectedOfferId === payload.offerId ? tokenOffer : await loadOffer(env, selectedOfferId);
+  }
   if (!offer || !offer.url) {
     return c.json({ ok: false, status: 404 }, 404);
   }
@@ -620,7 +647,16 @@ click.get("/:token", async (c) => {
   // 但不写 AE 统计；快照缺失（历史数据）或旧快照无字段（undefined）→ 按 true 回退，正常写。
   const ts = new Date().toISOString();
   const clickToken = await ct3.sign(
-    { ...payload, clickId, offerId, flowId: resolvedFlowId, landingId: resolvedLandingId, issuedAt: ts },
+    {
+      ...payload,
+      clickId,
+      offerId,
+      flowId: resolvedFlowId,
+      landingId: resolvedLandingId,
+      sourceId,
+      issuedAt: ts,
+      attributionLocked: true,
+    },
     env.CLICK_TOKEN_SECRET,
   );
   if (uniqueStub && selectedFlow?.collectClicks !== false) {

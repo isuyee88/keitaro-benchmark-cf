@@ -4,6 +4,7 @@
 import { CACHE_TTL } from "./cache";
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
+import { attachIndependentRuntimeVersions } from "./runtime-publication";
 export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
@@ -38,6 +39,10 @@ export interface FlowConfig {
   landingOfferMode?: string | null;
   schemaRevision?: string;
   runtimeRevision?: string;
+  /** Actual persisted creation boundary, used by permanent click coverage checks. */
+  createdAt?: string;
+  /** Content hash published after the complete immutable Landing/Flow history is durable. */
+  flowVersionId?: string | null;
   landingPool?: { landingId: string; weight: number; position: number }[];
   offerPool?: { offerId: string; weight: number; position: number }[];
 }
@@ -78,6 +83,7 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
           : String(row.landing_offer_mode),
     schemaRevision: String(row.schema_revision ?? "legacy"),
     runtimeRevision: String(row.runtime_revision ?? "legacy"),
+    ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
   };
 }
 
@@ -135,6 +141,12 @@ async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campai
     db
       .prepare(`SELECT flow_id, offer_id, weight, position FROM flow_offer_pool WHERE ${scope} ORDER BY position, id`)
       .bind(campaignId),
+    db
+      .prepare(
+        `SELECT id, html FROM landings WHERE archived_at IS NULL AND state <> 'archived'
+      AND id IN (SELECT landing_id FROM flow_landing_pool WHERE ${scope})`,
+      )
+      .bind(campaignId),
   ]);
   const children = (i: number, id: string) => (results[i].results ?? []).filter((r) => String(r.flow_id) === id);
   const flows = (results[0].results ?? []).map((r) => {
@@ -165,7 +177,34 @@ async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campai
     await kv.delete(key);
     return;
   }
-  await kv.put(key, JSON.stringify(flows), { expirationTtl: CACHE_TTL.campaignConfigKv });
+  const published = await attachIndependentRuntimeVersions(
+    db,
+    flows,
+    (results[4].results ?? []) as { id: unknown; html: unknown }[],
+  );
+  await kv.put(key, JSON.stringify(published), { expirationTtl: CACHE_TTL.campaignConfigKv });
+}
+
+/** Landing edits change content hashes even when the Flow edit revision stays the same. */
+export async function syncLandingFlowVersions(kv: KVNamespace | undefined, db: D1Database, landingId: string) {
+  if (!kv) return;
+  const references = await db
+    .prepare(
+      `SELECT DISTINCT campaign_id FROM flows
+    WHERE archived_at IS NULL AND landing_offer_mode = 'independent'
+      AND id IN (SELECT flow_id FROM flow_landing_pool WHERE landing_id = ?)`,
+    )
+    .bind(landingId)
+    .all<{ campaign_id: string }>();
+  let failed = false;
+  for (const row of references.results) {
+    try {
+      await syncCampaignFlows(kv, db, String(row.campaign_id));
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw new Error("Landing runtime publication pending");
 }
 
 /** Admin, archive and Monitoring writes all leave durable repair work until the snapshot is acknowledged. */

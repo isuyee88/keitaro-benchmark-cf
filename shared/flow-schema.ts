@@ -32,7 +32,7 @@ export function inspectFlowSchema(input: FlowSchemaInput): { mode: FlowSchemaMod
 
 /** Missing mode is the historical paired contract; unknown modes are never executable. */
 export function flowModeUnavailable(mode: unknown): boolean {
-  return mode !== undefined && mode !== "paired";
+  return mode !== undefined && mode !== "paired" && mode !== "independent";
 }
 
 export function validFlowDirectUrl(value: string, requestUrl?: string): boolean {

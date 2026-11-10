@@ -204,6 +204,11 @@ function hasCta(html: string): boolean {
   return false;
 }
 
+/** Shared by activation validation and immutable publication; delivery still uses HTMLRewriter. */
+export function hasControlledLandingCta(html: string): boolean {
+  return encoder.encode(html).length <= 1_048_576 && hasCta(html);
+}
+
 interface LandingRow {
   landing_id: string;
   content_hash: string;

@@ -248,7 +248,7 @@ describe("independent Flow drafts (#242)", () => {
     const batch = vi.fn(DB.batch.bind(DB));
     await syncCampaignFlows({ put, delete: del } as never, { ...DB, batch }, "1");
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0][0]).toHaveLength(4);
+    expect(batch.mock.calls[0][0]).toHaveLength(5);
   });
   it("keeps pools on archive/restore and removes them on permanent purge", async () => {
     const row = await create();
@@ -285,12 +285,12 @@ describe("independent Flow drafts (#242)", () => {
     expect(put).not.toHaveBeenCalled();
     expect(del).not.toHaveBeenCalled();
   });
-  it("refuses explicit independent signing even with an explicit/default Offer", async () => {
+  it("refuses inactive independent signing even with an explicit/default Offer", async () => {
     const row = await create();
     for (const offerId of [undefined, "1"]) {
       expect(
         (await call("POST", "/api/admin/tracking-links", { campaignId: "1", flowId: row.id, offerId })).status,
-      ).toBe(400);
+      ).toBe(404);
     }
   });
   it.each(["inactive", "active"])(

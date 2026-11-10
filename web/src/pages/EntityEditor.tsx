@@ -828,7 +828,7 @@ function FlowSchemaFields({
               }}
             >
               <option value="paired">Paired rows (existing behavior)</option>
-              <option value="independent">Independent pools (inactive draft)</option>
+              <option value="independent">Independent pools</option>
             </select>
           </label>
           <p className="text-xs text-[var(--tc-muted)]">
@@ -837,7 +837,8 @@ function FlowSchemaFields({
           {independent ? (
             <>
               <p role="status" className="text-sm text-[var(--tc-muted)]">
-                Independent pools are draft only. Traffic and landing-page CTA are not available.
+                Landing pages require local HTML with an explicit {`<a href="{offer}">`} link. Leave the Landing pool
+                empty to go directly to an Offer.
               </p>
               <FlowPoolEditor
                 label="Landing"
@@ -864,15 +865,15 @@ function FlowSchemaFields({
               onChange={(e) => onChange({ offer_selection: e.target.value })}
             >
               <option value="before_click">Before Click</option>
-              <option value="after_click" disabled>
-                After Click (legacy value; not implemented)
+              <option value="after_click" disabled={!independent}>
+                After Click{independent ? "" : " (requires independent pools)"}
               </option>
             </select>
           </label>
           {form.offer_selection === "after_click" && !independent && (
             <p className="text-xs text-[var(--tc-muted)]">
-              This legacy value is preserved. Offer selection currently happens before the landing page; After Click is
-              not implemented.
+              This paired configuration selects the Offer before the landing page. Use independent pools for After Click
+              selection.
             </p>
           )}
         </>
@@ -1388,17 +1389,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
         >
           {(f.options ?? []).map((o) => (
-            <option
-              key={o.value}
-              value={o.value}
-              disabled={
-                name === "flows" &&
-                f.key === "state" &&
-                schemaMode === "landings" &&
-                form.landing_offer_mode === "independent" &&
-                o.value === "active"
-              }
-            >
+            <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
@@ -2257,12 +2248,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         value={flowForm.state}
                         onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
                       >
-                        <option
-                          value="active"
-                          disabled={newFlowMode === "landings" && flowForm.landing_offer_mode === "independent"}
-                        >
-                          active
-                        </option>
+                        <option value="active">active</option>
                         <option value="inactive">inactive</option>
                       </select>
                     </label>

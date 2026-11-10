@@ -11,6 +11,7 @@ import {
 } from "./entities";
 import { loadFlowDetail, syncCampaignFlows } from "./flow-config";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
+import { independentActivationError } from "./independent-activation";
 
 type C = Context<{ Bindings: Env }>;
 type Row = Record<string, unknown>;
@@ -115,13 +116,15 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     }).conflicts
   )
     return invalid(c, "paired targets, independent pools, direct_url and action_type are mutually exclusive");
-  if (next.landing_offer_mode === "independent" && next.state !== "inactive")
-    return invalid(c, "independent Flow drafts must remain inactive");
   if (next.landing_offer_mode === "independent" && next.action_payload)
     return invalid(c, "independent pools cannot contain an Action payload");
   for (const key of ["landing_pool", "offer_pool"] as const)
     if (!(await validTargets(c, key, children[key])))
       return invalid(c, `${key} targets must be distinct, exist and not be archived`);
+  if (next.landing_offer_mode === "independent" && next.state === "active") {
+    const error = await independentActivationError(c.env.DB, children.landing_pool, children.offer_pool);
+    if (error) return invalid(c, error);
+  }
   const changed =
     !before ||
     schemaFields.some((k) => !equal(before[k], next[k])) ||

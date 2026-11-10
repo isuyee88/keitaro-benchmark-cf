@@ -4,6 +4,7 @@ import { timing } from "hono/timing";
 import type { Env } from "./types";
 import { health } from "./routes/health";
 import { click } from "./routes/click";
+import { createCtaRouter } from "./routes/cta";
 import { postback } from "./routes/postback";
 import { report } from "./routes/report";
 import { attribution } from "./routes/attribution";
@@ -47,9 +48,14 @@ app.use("/c/*", async (c, next) => {
   await next();
   noStoreIfAbsent(c);
 });
+app.use("/cta/*", async (c, next) => {
+  await next();
+  noStoreIfAbsent(c);
+});
 
 app.route("/api/health", health);
 app.route("/c", click);
+app.route("/cta", createCtaRouter());
 app.route("/api/postback", postback);
 app.route("/api/report", report);
 app.route("/api/report/progression", reportProgression);
