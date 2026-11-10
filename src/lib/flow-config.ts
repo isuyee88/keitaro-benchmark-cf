@@ -113,10 +113,14 @@ export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Re
 /** Only the shared publication lease may call this complete-snapshot writer. */
 async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campaignId: string): Promise<void> {
   // One D1 read transaction prevents old parent revisions from being paired with new children.
-  const scope = "flow_id IN (SELECT id FROM flows WHERE campaign_id = ? AND archived_at IS NULL)";
+  const liveCampaign = `NOT EXISTS (SELECT 1 FROM flow_campaign_publications AS publication
+    WHERE publication.campaign_id = flows.campaign_id AND publication.suppressed = 1)`;
+  const scope = `flow_id IN (SELECT id FROM flows WHERE campaign_id = ? AND archived_at IS NULL AND ${liveCampaign})`;
   const results = await db.batch<Record<string, unknown>>([
     db
-      .prepare("SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL ORDER BY created_at ASC, id ASC")
+      .prepare(
+        `SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL AND ${liveCampaign} ORDER BY created_at ASC, id ASC`,
+      )
       .bind(campaignId),
     db
       .prepare(
@@ -185,8 +189,8 @@ export async function drainCampaignFlowPublications(
 
 export async function removeCampaignFlows(
   kv: KVNamespace | undefined,
+  db: D1Database,
   campaignId: string | null | undefined,
-): Promise<void> {
-  if (!kv || !campaignId) return;
-  await kv.delete(campaignFlowsKey(campaignId));
+): Promise<boolean> {
+  return syncCampaignFlows(kv, db, campaignId);
 }

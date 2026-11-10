@@ -3,6 +3,7 @@ CREATE TABLE flow_campaign_publications (
   campaign_id TEXT PRIMARY KEY NOT NULL,
   generation INTEGER NOT NULL DEFAULT 1,
   published_generation INTEGER NOT NULL DEFAULT 0,
+  suppressed INTEGER NOT NULL DEFAULT 0 CHECK (suppressed IN (0, 1)),
   lease_token TEXT,
   lease_until TEXT,
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -14,6 +15,31 @@ CREATE INDEX idx_flow_campaign_publications_pending
 -- Queue in the same D1 transaction, including writes interrupted before their KV publication begins.
 INSERT INTO flow_campaign_publications (campaign_id)
   SELECT DISTINCT campaign_id FROM flows WHERE campaign_id IS NOT NULL AND campaign_id <> '';
+INSERT INTO flow_campaign_publications (campaign_id, suppressed)
+  SELECT id, 1 FROM campaigns WHERE archived_at IS NOT NULL
+  ON CONFLICT(campaign_id) DO UPDATE SET suppressed = 1, generation = generation + 1;
+
+-- Preserve archival/deletion intent even after the Campaign row is permanently removed.
+CREATE TRIGGER campaign_flow_publication_insert AFTER INSERT ON campaigns
+BEGIN
+  INSERT INTO flow_campaign_publications (campaign_id, suppressed) VALUES (NEW.id, NEW.archived_at IS NOT NULL)
+    ON CONFLICT(campaign_id) DO UPDATE SET suppressed = excluded.suppressed, generation = generation + 1,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+END;
+CREATE TRIGGER campaign_flow_publication_archive AFTER UPDATE OF archived_at ON campaigns
+WHEN OLD.archived_at IS NOT NEW.archived_at
+BEGIN
+  INSERT INTO flow_campaign_publications (campaign_id, suppressed) VALUES (NEW.id, NEW.archived_at IS NOT NULL)
+    ON CONFLICT(campaign_id) DO UPDATE SET suppressed = excluded.suppressed, generation = generation + 1,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+END;
+CREATE TRIGGER campaign_flow_publication_delete AFTER DELETE ON campaigns
+BEGIN
+  INSERT INTO flow_campaign_publications (campaign_id, suppressed) VALUES (OLD.id, 1)
+    ON CONFLICT(campaign_id) DO UPDATE SET suppressed = 1, generation = generation + 1,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+END;
+
 CREATE TRIGGER flow_publication_insert AFTER INSERT ON flows
 WHEN NEW.campaign_id IS NOT NULL AND NEW.campaign_id <> ''
 BEGIN

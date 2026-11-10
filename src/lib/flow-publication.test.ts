@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { adminRequest } from "./testing/admin-request";
-import { syncCampaignFlows } from "./flow-config";
+import { drainCampaignFlowPublications, syncCampaignFlows } from "./flow-config";
 import { applyMonitoringFlowAction, drainFlowRuntimePublications } from "./flow-runtime-mutation";
 
 describe("durable publication shared by admin and Monitoring", () => {
@@ -178,5 +178,128 @@ describe("durable publication shared by admin and Monitoring", () => {
     expect(snapshot).toBeNull();
     await syncCampaignFlows(kv(), DB, "1");
     expect(snapshot).toBeNull();
+  });
+
+  it.each([false, true])(
+    "retains repair after lease expiry even with a delayed newer acknowledgement: %s",
+    async (delayAck) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-10T02:00:00Z"));
+      const { parked, release } = holdNextWrite();
+      const first = syncCampaignFlows(kv(), DB, "1");
+      let releaseAck!: () => void;
+      let ackReady!: () => void;
+      const ackHeld = new Promise<void>((resolve) => {
+        releaseAck = resolve;
+      });
+      const ackParked = new Promise<void>((resolve) => {
+        ackReady = resolve;
+      });
+      let second: Promise<boolean> | undefined;
+      try {
+        await parked;
+        await DB.prepare("UPDATE flows SET direct_url='https://newer.example/' WHERE id=1").run();
+        vi.setSystemTime(new Date("2026-11-10T02:01:01Z"));
+        if (delayAck) {
+          const prepare = DB.prepare.bind(DB);
+          let intercepted = false;
+          DB.prepare = (sql: string) => {
+            const statement = prepare(sql);
+            if (!sql.includes("SET published_generation =") || intercepted) return statement;
+            const bind = statement.bind.bind(statement);
+            statement.bind = (...params: unknown[]) => {
+              const bound = bind(...params);
+              const run = bound.run.bind(bound);
+              bound.run = async () => {
+                intercepted = true;
+                ackReady();
+                await ackHeld;
+                return run();
+              };
+              return bound;
+            };
+            return statement;
+          };
+        }
+        second = syncCampaignFlows(kv(), DB, "1");
+        if (delayAck) await ackParked;
+        else expect(await second).toBe(true);
+        expect(snapshot).toContain("https://newer.example/");
+        release();
+        expect(await first).toBe(false);
+        expect(snapshot).toContain("https://old.example/");
+        releaseAck();
+        if (delayAck) expect(await second).toBe(false);
+        expect(await drainCampaignFlowPublications(kv(), DB)).toEqual({ attempted: 1, published: 1 });
+        expect(snapshot).toContain("https://newer.example/");
+      } finally {
+        release();
+        releaseAck();
+        await first;
+        await second;
+      }
+    },
+  );
+
+  it("drains D1 edits interrupted before cache sync, including child edits and Campaign moves", async () => {
+    await syncCampaignFlows(kv(), DB, "1");
+    await DB.prepare("UPDATE flows SET direct_url='https://committed.example/' WHERE id=1").run();
+    expect(await drainCampaignFlowPublications(kv(), DB)).toEqual({ attempted: 1, published: 1 });
+    expect(snapshot).toContain("https://committed.example/");
+    await DB.prepare("INSERT INTO flow_schema_rows (flow_id,weight) VALUES (1,50)").run();
+    await drainCampaignFlowPublications(kv(), DB);
+    expect(snapshot).toContain('"weight":50');
+    await DB.prepare("UPDATE flow_schema_rows SET weight=75 WHERE flow_id=1").run();
+    await drainCampaignFlowPublications(kv(), DB);
+    expect(snapshot).toContain('"weight":75');
+    await DB.prepare("DELETE FROM flow_schema_rows WHERE flow_id=1").run();
+    await drainCampaignFlowPublications(kv(), DB);
+    expect(snapshot).not.toContain('"rows"');
+    await DB.prepare("INSERT INTO campaigns (id,name) VALUES (2,'Destination')").run();
+    await DB.prepare("UPDATE flows SET campaign_id='2' WHERE id=1").run();
+    await drainCampaignFlowPublications(kv(), DB);
+    expect(snapshot).toBeNull();
+    expect(put).toHaveBeenCalledWith(
+      "flows:2",
+      expect.stringContaining("https://committed.example/"),
+      expect.any(Object),
+    );
+    await DB.prepare("DELETE FROM flows WHERE id=1").run();
+    await drainCampaignFlowPublications(kv(), DB);
+    expect(remove).toHaveBeenCalledWith("flows:2");
+  });
+
+  it("makes a newly recreated Campaign publishable after the old ID was removed", async () => {
+    await DB.prepare("DELETE FROM campaigns WHERE id=1").run();
+    await drainCampaignFlowPublications(kv(), DB);
+    expect(snapshot).toBeNull();
+    await DB.prepare("INSERT INTO campaigns (id,name) VALUES (1,'Recreated')").run();
+    await drainCampaignFlowPublications(kv(), DB);
+    expect(snapshot).toContain("https://old.example/");
+  });
+
+  it("bounds batches and isolates one failed Campaign from the next", async () => {
+    await DB.prepare("INSERT INTO campaigns (id,name) VALUES (2,'Second')").run();
+    put.mockRejectedValueOnce(new Error("KV offline"));
+    expect(await drainCampaignFlowPublications(kv(), DB, { limit: 1 })).toEqual({ attempted: 1, published: 0 });
+    expect(await drainCampaignFlowPublications(kv(), DB)).toEqual({ attempted: 2, published: 2 });
+    for (const limit of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(await drainCampaignFlowPublications(kv(), DB, { limit })).toEqual({ attempted: 0, published: 0 });
+    expect(await drainCampaignFlowPublications(undefined, DB)).toEqual({ attempted: 0, published: 0 });
+    expect(await syncCampaignFlows(undefined, DB, "1")).toBe(false);
+    expect(await syncCampaignFlows(kv(), undefined, "1")).toBe(false);
+    expect(await syncCampaignFlows(kv(), DB, "")).toBe(false);
+  });
+
+  it("keeps a successful publication acknowledged if lease release bookkeeping fails", async () => {
+    const prepare = DB.prepare.bind(DB);
+    DB.prepare = (sql: string) => {
+      if (sql.startsWith("UPDATE flow_campaign_publications SET lease_token = NULL"))
+        throw new Error("release offline");
+      return prepare(sql);
+    };
+    expect(await syncCampaignFlows(kv(), DB, "1")).toBe(true);
+    expect(snapshot).toContain("https://old.example/");
+    expect(await drainCampaignFlowPublications(kv(), DB)).toEqual({ attempted: 0, published: 0 });
   });
 });

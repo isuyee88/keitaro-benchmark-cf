@@ -100,7 +100,7 @@ async function dropCache(env: Env, name: EntityName, row: Record<string, unknown
     else if (name === "campaigns") {
       // 永久删除同样留墓碑：删键会让点击侧 fail-open，已签发链接重新可跑。
       await tombstoneCampaignConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
-      await removeCampaignFlows(env.DOMAIN_CONFIG_CACHE, String(row.id));
+      await removeCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id));
     } else if (name === "flows")
       await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
     else if (name === "landings") await removeLandingConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
