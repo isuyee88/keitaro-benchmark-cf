@@ -93,6 +93,7 @@ describe("shared Flow filter contract", () => {
     { type: "time_of_day", values: ["11:00-12:00"], timezone: "Mars/Olympus" },
     { type: "ip", values: ["999.0.0.1"] },
     { type: "ip", values: ["10.0.0.1-10.0.0.0"] },
+    { type: "ip", values: ["2001:db8::1%eth0-2001:db8::2%eth0"] },
   ])("rejects an unsupported or invalid new row: %j", (row) => {
     expect(parseFlowFilters({ version: 2, rows: [row] }).ok).toBe(false);
   });

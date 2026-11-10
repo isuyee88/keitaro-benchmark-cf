@@ -46,7 +46,7 @@ describe("scheduled worker tasks", () => {
     );
 
     expect(mocks.drainPostbackOutbox).toHaveBeenCalledWith(env.DB);
-    expect(mocks.runDueMonitoringTasks).toHaveBeenCalledWith(env, { now: expect.any(Function) });
+    expect(mocks.runDueMonitoringTasks).toHaveBeenCalledWith(env, { now: Date.parse("2026-11-08T00:08:00.000Z") });
     expect(mocks.drainFlowRuntimePublications).toHaveBeenCalledWith(env);
     expect(mocks.runRollup).not.toHaveBeenCalled();
     expect(mocks.runDomainChecks).not.toHaveBeenCalled();

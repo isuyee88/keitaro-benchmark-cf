@@ -158,4 +158,57 @@ describe("Monitoring Flow CAS and durable cache publication", () => {
     finally { release(); await first; }
     expect(await drainFlowRuntimePublications(env(), { limit: 0 })).toMatchObject({ attempted: 0 });
   });
+
+  it.each([false, true])("requeues a late expired publisher even when the replacement acknowledgement is delayed: %s", async (delayAcknowledgement) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-10T01:00:00Z"));
+    let release!: () => void;
+    let ready!: () => void;
+    const parked = new Promise<void>((resolve) => { ready = resolve; });
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let releaseAck!: () => void;
+    let ackReady!: () => void;
+    const ackHeld = new Promise<void>((resolve) => { releaseAck = resolve; });
+    const ackParked = new Promise<void>((resolve) => { ackReady = resolve; });
+    let snapshot = "";
+    put.mockImplementationOnce(async (_key: string, value: string) => { ready(); await held; snapshot = value; });
+    put.mockImplementation(async (_key: string, value: string) => { snapshot = value; });
+    const first = applyMonitoringFlowAction(env(), input());
+    let second: ReturnType<typeof drainFlowRuntimePublications> | undefined;
+    try {
+      await parked;
+      await DB.prepare("UPDATE flows SET direct_url='https://newer.example/' WHERE id=1").run();
+      vi.setSystemTime(new Date("2026-11-10T01:01:01Z"));
+      if (delayAcknowledgement) {
+        const prepare = DB.prepare.bind(DB);
+        DB.prepare = (sql: string) => {
+          const statement = prepare(sql);
+          if (sql.includes("SET publication_state = 'published', published_at")) {
+            const bind = statement.bind.bind(statement);
+            statement.bind = (...params: unknown[]) => {
+              const bound = bind(...params);
+              const run = bound.run.bind(bound);
+              bound.run = async () => { ackReady(); await ackHeld; return run(); };
+              return bound;
+            };
+          }
+          return statement;
+        };
+      }
+      second = drainFlowRuntimePublications(env());
+      if (delayAcknowledgement) await ackParked;
+      else expect(await second).toMatchObject({ published: 1 });
+      expect(snapshot).toContain("https://newer.example/");
+      release();
+      await first;
+      releaseAck();
+      await second;
+      expect(snapshot).toContain("https://old.example/");
+      expect(await DB.prepare("SELECT COUNT(*) AS n FROM flow_runtime_mutations WHERE publication_state='pending'").first()).toEqual({ n: 1 });
+      expect(await drainFlowRuntimePublications(env())).toMatchObject({ published: 1 });
+      expect(snapshot).toContain("https://newer.example/");
+    } finally {
+      release(); releaseAck(); await first; await second; vi.useRealTimers();
+    }
+  });
 });
