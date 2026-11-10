@@ -14,6 +14,7 @@ import InboundParametersEditor from "../components/InboundParametersEditor";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
 import FlowFavouriteButton from "../components/FlowFavouriteButton";
 import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
+import FlowFavouriteInsert from "../components/FlowFavouriteInsert";
 import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { campaignListsInvalid } from "../lib/lists";
@@ -2099,6 +2100,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 Create Flow
               </button>
               <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
+              <FlowFavouriteInsert
+                key={id ?? "new"}
+                campaignId={id ?? ""}
+                disabled={isNew}
+                onShowAllFlows={() => setFavouriteFlowsOnly(false)}
+              />
               <div className="ml-auto flex items-center gap-2">
                 <button type="button" className="tc-btn tc-icon-btn" aria-label="收起" disabled>
                   <Icon name="chevron" width={14} height={14} className="-rotate-90" />
@@ -2149,7 +2156,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 </button>
               </div>
             ) : campaignFlows.length === 0 ? (
-              <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
+              <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">
+                {favouriteFlowsOnly ? "No favourite flows in this Campaign." : "There are no flows yet."}
+              </p>
             ) : (
               <table className="tc-table mt-4" data-testid="campaign-flows">
                 <thead>

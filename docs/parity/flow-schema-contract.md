@@ -95,6 +95,18 @@ paired. Import/clone strips source IDs and revisions. Editing an existing object
 keeps that destination object's revision for CAS. Clones start inactive and
 Regular. A 409 leaves the editor draft available for review before reloading.
 
+Shared Favourite insertion uses a server-side transaction rather than browser
+export/import. The Campaign chooser searches favourites across unarchived
+Campaigns and displays their source. Inserting creates an inactive Regular Flow
+in the destination Campaign, with new parent/child identities and revisions,
+and preserves the complete schema, Filters and Notes. Monitoring configurations
+are copied together, with new task identities/revisions and paused state; run
+history and leases are not copied. The destination's Send to Campaign and target
+eligibility checks apply again. Source configuration, children and task version
+sets are guarded inside the write transaction. Unknown write results require
+checking the Campaign before another insert. The existing administrator scope
+shares this catalogue; object-level permissions remain tracked by #70.
+
 Once an independent draft is first persisted, rollback must retain code that
 understands the mode and fails closed if it cannot execute it. Inactive state alone
 does not make a pre-0033 application safe: an older editor can default it to
