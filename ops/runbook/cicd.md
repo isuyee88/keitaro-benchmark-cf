@@ -147,6 +147,8 @@ receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HE
 3. merge 后 deploy 先查确切 merge commit 对应的已合并 main PR：其 head 本地 status 与最新 verify/drift/preview-e2e 必须成功。直推或缺证据在任何迁移/部署前失败。随后守卫/迁移/部署/验收链照常运行。生产 verify 失败先查 run 日志区分「误杀（health env 窗口，rerun 即绿）」
    与「真回归（断言/功能坏，须修）」，勿盲目 rerun 三次以上。
 
+提交关联 PR 接口成功返回空列表时，发布证据读取器会改查 `closed`、`base=main` 的 PR 列表（每页 100 条，最多 10 页），完整扫描后只接受唯一匹配 merge SHA 的候选，再通过 PR 详情复核 merged 状态、仓库、base、head 与 merge SHA。非空但无效的关联结果、分页重复/不完整、查询失败、歧义或详情不一致均阻断。该备用入口只用于发现 PR；精确 head 的本地 status、云端 run/attempt/job/check 与源码 tree 校验继续执行。
+
 ## 7. 已知限制（挂账见对应 Issue）
 
 

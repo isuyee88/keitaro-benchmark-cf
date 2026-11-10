@@ -21,6 +21,24 @@ const pull = {
   merge_commit_sha: sha,
   head: { sha: head },
 };
+const closedPull = { ...pull, state: "closed" };
+const pullDetailUrl = prefix + "pulls/" + pull.number;
+const closedPullsUrl = (page) =>
+  prefix + "pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=" + page;
+const unrelatedPulls = (page, size = 100) =>
+  Array.from({ length: size }, (_, index) => ({
+    ...closedPull,
+    number: 1000 + page * 100 + index,
+    merge_commit_sha: "d".repeat(40),
+  }));
+function fallbackData(overrides = {}) {
+  return {
+    [pullsUrl]: [[]],
+    [closedPullsUrl(1)]: [closedPull],
+    [pullDetailUrl]: { ...closedPull, merged: true },
+    ...overrides,
+  };
+}
 const run = {
   id: 42,
   run_number: 10,
@@ -98,8 +116,160 @@ test("merged PR must belong to this repository and exact production SHA", () => 
     { ...pull, merge_commit_sha: head },
     { ...pull, head: { sha: "bad" } },
   ]) {
-    assert.throws(() => evidence({ [pullsUrl]: [[candidate].filter(Boolean)] }), /merged main PR/);
+    assert.throws(() => evidence({ [pullsUrl]: [[candidate]] }), /merged main PR/);
   }
+});
+
+test("empty commit association discovers and rechecks a merged PR on the second closed-list page", () => {
+  const { api, calls } = fixture(
+    fallbackData({
+      [closedPullsUrl(1)]: unrelatedPulls(1),
+      [closedPullsUrl(2)]: [closedPull],
+    }),
+  );
+  const result = readReleaseEvidence(repo, sha, api);
+  assert.equal(passes(result), true);
+  assert.equal(result.number, pull.number);
+  assert.deepEqual(
+    calls.slice(1, 4).map((call) => call.endpoint),
+    [closedPullsUrl(1), closedPullsUrl(2), pullDetailUrl],
+  );
+  assert.ok(calls.slice(1, 4).every((call) => !call.options?.paginate));
+});
+
+test("nonempty invalid or ambiguous associations never use fallback", () => {
+  for (const associated of [[null], [{ ...pull, merged_at: null }], [pull, { ...pull, number: 186 }], [pull, pull]]) {
+    const { api, calls } = fixture({ [pullsUrl]: [associated] });
+    assert.throws(() => readReleaseEvidence(repo, sha, api), /merged main PR|duplicate/);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("fallback requires a complete scan and exactly one matching merged PR", () => {
+  for (const list of [[], [{ ...closedPull, merged_at: null }], [closedPull, { ...closedPull, number: 186 }]]) {
+    assert.throws(() => evidence(fallbackData({ [closedPullsUrl(1)]: list })), /one merged main PR/);
+  }
+  // Finding a candidate on a full page must not skip later ambiguity.
+  assert.throws(
+    () =>
+      evidence(
+        fallbackData({
+          [closedPullsUrl(1)]: [closedPull, ...unrelatedPulls(1, 99)],
+          [closedPullsUrl(2)]: [{ ...closedPull, number: 186 }],
+        }),
+      ),
+    /one merged main PR/,
+  );
+});
+
+test("fallback blocks malformed pages and records, including unrelated entries", () => {
+  for (const page of [
+    null,
+    {},
+    [null],
+    Array(101).fill(closedPull),
+    [{ ...closedPull, number: 0 }],
+    [{ ...closedPull, state: "open" }],
+    [{ ...closedPull, base: { ref: "other", repo: { full_name: repo } } }],
+    [{ ...closedPull, base: { ...closedPull.base, repo: { full_name: "other/repo" } } }],
+    [{ ...closedPull, head: { sha: "bad" } }],
+    [{ ...closedPull, merge_commit_sha: "bad" }],
+    [{ ...closedPull, merged_at: "bad" }],
+    [{ ...closedPull, merged_at: undefined }],
+  ]) {
+    assert.throws(() => evidence(fallbackData({ [closedPullsUrl(1)]: page })), /closed PR.*shape/);
+  }
+});
+
+test("fallback blocks duplicate PR numbers within a page or across pages", () => {
+  assert.throws(() => evidence(fallbackData({ [closedPullsUrl(1)]: [closedPull, closedPull] })), /duplicate/);
+  assert.throws(
+    () =>
+      evidence(
+        fallbackData({
+          [closedPullsUrl(1)]: unrelatedPulls(1),
+          [closedPullsUrl(2)]: [unrelatedPulls(1)[0], closedPull],
+        }),
+      ),
+    /duplicate/,
+  );
+});
+
+test("fallback allows a terminal tenth page but blocks a full tenth page without reading page eleven", () => {
+  const fullPages = Object.fromEntries(
+    Array.from({ length: 9 }, (_, index) => [closedPullsUrl(index + 1), unrelatedPulls(index + 1)]),
+  );
+  assert.equal(passes(evidence(fallbackData({ ...fullPages, [closedPullsUrl(10)]: [closedPull] }))), true);
+  const { api, calls } = fixture(
+    fallbackData({
+      ...fullPages,
+      [closedPullsUrl(10)]: [closedPull, ...unrelatedPulls(10, 99)],
+    }),
+  );
+  assert.throws(() => readReleaseEvidence(repo, sha, api), /closed PR.*incomplete/);
+  assert.equal(calls.at(-1).endpoint, closedPullsUrl(10));
+});
+
+test("fallback detail must confirm the listed merged PR identity", () => {
+  for (const detail of [
+    null,
+    {},
+    { ...closedPull, merged: false },
+    { ...closedPull, merged: true, state: "open" },
+    { ...closedPull, merged: true, number: 186 },
+    { ...closedPull, merged: true, merged_at: null },
+    { ...closedPull, merged: true, merge_commit_sha: head },
+    { ...closedPull, merged: true, base: { ...closedPull.base, ref: "other" } },
+    { ...closedPull, merged: true, base: { ...closedPull.base, repo: { full_name: "other/repo" } } },
+    { ...closedPull, merged: true, head: { sha: "e".repeat(40) } },
+    { ...closedPull, merged: true, merged_at: "2026-11-09T00:00:00Z" },
+  ]) {
+    assert.throws(() => evidence(fallbackData({ [pullDetailUrl]: detail })), /PR detail.*identity/);
+  }
+});
+
+test("association and fallback transport failures never become permission to release", () => {
+  for (const failedEndpoint of [pullsUrl, closedPullsUrl(1), pullDetailUrl]) {
+    const { api, calls } = fixture(fallbackData());
+    const expectedError = new Error("read failed");
+    assert.throws(
+      () =>
+        readReleaseEvidence(repo, sha, (endpoint, options) => {
+          if (endpoint === failedEndpoint) throw expectedError;
+          return api(endpoint, options);
+        }),
+      (error) => error === expectedError,
+    );
+    if (failedEndpoint === pullsUrl) assert.equal(calls.length, 0);
+  }
+});
+
+test("fallback preserves CI, check identity, local status and source-tree release gates", () => {
+  for (const [override, message] of [
+    [{ [runsUrl]: [{ workflow_runs: [{ ...run, conclusion: "failure" }] }] }, /latest CI run/],
+    [{ [runsUrl]: [{ workflow_runs: [{ ...run, status: "in_progress" }] }] }, /pending CI/],
+    [{ [runsUrl]: [{ workflow_runs: [{ ...run, event: "push" }] }] }, /workflow identity/],
+    [{ [jobsUrl]: [{ jobs: jobs.slice(1) }] }, /missing required job/],
+    [{ [jobsUrl]: [{ jobs: [...jobs, jobs[0]] }] }, /ambiguous required job/],
+    [{ [jobsUrl]: [{ jobs: jobs.map((job) => ({ ...job, run_attempt: 1 })) }] }, /selected attempt/],
+    [
+      { [checksUrl]: [{ check_runs: checks.map((check) => ({ ...check, check_suite: { id: 99 } })) }] },
+      /check identity/,
+    ],
+    [
+      { [checksUrl]: [{ check_runs: checks.map((check) => ({ ...check, app: { slug: "other" } })) }] },
+      /check identity/,
+    ],
+    [{ [statusUrl]: [{ sha, statuses: [] }] }, /exact PR head SHA/],
+    [{ [headUrl]: { sha, tree: { sha: tree } } }, /head commit identity/],
+  ])
+    assert.throws(() => evidence(fallbackData(override)), message);
+  for (const override of [
+    { [statusUrl]: [{ sha: head, statuses: [{ context: "local/preflight", state: "failure" }] }] },
+    { [statusUrl]: [{ sha: head, statuses: [1, 2].map(() => ({ context: "local/preflight", state: "success" })) }] },
+    { [mergeUrl]: { sha, tree: { sha: "e".repeat(40) } } },
+  ])
+    assert.equal(passes(evidence(fallbackData(override))), false);
 });
 test("wrong app, head, name or check suite cannot satisfy required jobs", () => {
   for (const change of [

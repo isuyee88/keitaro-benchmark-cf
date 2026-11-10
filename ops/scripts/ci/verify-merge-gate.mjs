@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { mergeGatePasses, localStatusPasses } from "../dev/preflight-evidence.mjs";
 import { readReleaseEvidence } from "./release-evidence.mjs";
-// PR CI exercises the same read-only API contract against its merged base commit.
+// Production verifies the merged release; PR CI separately verifies ancestry and exact-head local preflight.
 const sha = process.env.RELEASE_SHA ?? process.env.GITHUB_SHA;
 const { number, pr, local, trees } = readReleaseEvidence(process.env.GITHUB_REPOSITORY, sha);
 if (!localStatusPasses(local, pr.headRefOid))
