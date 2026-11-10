@@ -4,7 +4,7 @@
 #       → prod-verify（按项记录 pass/fail/skip）→ 失败自动回滚 + 自动开 Issue（§14）。
 # 预授权边界（一次性预授权 ≠ 无限授权）：
 #   - 迁移必须 expand-only（守卫 job 硬判，命中禁改语句 deploy 中止转人工）
-#   - 失败必须回滚（KPI-3 ≤5min 实测口径）
+#   - 同一 DO 迁移边界内失败回滚；namespace bootstrap 只能向前恢复，禁止回到 pre-v3
 # 部署互斥：concurrency prod-deploy（CI 部署期间手动 deploy 应避开——runbook 记录）。
 # A3：runner 海外直连 CF/生产域，无需本机代理（代理仅本地约束）。
 name: deploy
@@ -44,6 +44,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6（SHA pin，升级需人工改）
+        with:
+          fetch-depth: 0
       - name: Verify manual dispatch identity
         run: node ops/scripts/ci/validate-dispatch.mjs
         env:
@@ -67,6 +69,9 @@ jobs:
           console.log(`version_id=${deployment.versions[0].version_id}`);
           console.log(`deployment_id=${deployment.id}`);
           NODE
+      - id: lifecycle
+        name: Prove the active production DO lifecycle and candidate delta
+        run: node ops/scripts/ci/do-lifecycle.mjs prepare
       # 迁移前置守卫：查远程 d1_migrations 名单 + 待 apply 文件 grep 禁改语句
       # （命中 = fail，deploy 中止未部署，转人工——宁可误杀）。远程查询失败也转人工（exit 2）。
       # 注意 GH runner 无 .cmd shim：expand-only-guard 内按 process.platform 分流（CI-4 实证）。
@@ -78,6 +83,18 @@ jobs:
         run: node ops/run.mjs d1 migrate staging
       - run: npm run build
       - run: npm run check:bundle
+      - id: lifecycle_artifact
+        name: Hash the exact built artifact before upload
+        run: node ops/scripts/ci/do-lifecycle.mjs artifact
+      - name: Retain pre-upload lifecycle evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: do-lifecycle-before-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/do-lifecycle-plan.json
+            ${{ runner.temp }}/do-lifecycle-artifact.json
+          if-no-files-found: error
+          retention-days: 30
       # Close every old capture epoch before changing this shared production Worker.
       # A failed/unknown D1 acknowledgement blocks deployment; successful release enrollment never enables scopes.
       - id: capture_revoke
@@ -85,57 +102,20 @@ jobs:
         run: node ops/scripts/ci/progression-capture-release.mjs revoke
       # 自动合并和人工 dispatch 共用唯一上传点，前置证据、capture 和回滚流程相同。
       # 不用 wrangler-action：官方 action 未按 SHA pin 前不入链（CI-7 收口统一处理）。
+      - id: lifecycle_preupload
+        name: Recheck the artifact and remote migration baseline immediately before upload
+        run: node ops/scripts/ci/do-lifecycle.mjs before-upload
       - id: deploy
         run: >
           node_modules/.bin/wrangler deploy --var ENVIRONMENT:prod
           --tag "gh-${{ github.sha }}"
           --message "commit=${{ github.sha }} run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-      - id: reconcile
-        name: Reconcile Cloudflare state after a failed deploy command
-        if: failure() && steps.deploy.outcome == 'failure'
-        env:
-          RELEASE_TAG: gh-${{ github.sha }}
-          PREVIOUS_FILE: ${{ runner.temp }}/previous-deployment.json
-          CURRENT_FILE: ${{ runner.temp }}/reconciled-deployment.json
-        run: |
-          if ! node_modules/.bin/wrangler deployments status --name keitaro-benchmark-cf --json > "$CURRENT_FILE"; then
-            echo 'action=manual' >> "$GITHUB_OUTPUT"
-            echo 'reason=Unable to read the active Cloudflare deployment after the deploy command failed' >> "$GITHUB_OUTPUT"
-            echo 'evidence={}' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          node --input-type=module <<'NODE' >> "$GITHUB_OUTPUT"
-          import { readFileSync } from 'node:fs';
-          import { spawnSync } from 'node:child_process';
-          import { activeDeployment, failedDeploymentRecovery } from './ops/scripts/ci/release-record.mjs';
-          const currentSnapshot = JSON.parse(readFileSync(process.env.CURRENT_FILE, 'utf8'));
-          let current;
-          try { current = activeDeployment(currentSnapshot); } catch { current = null; }
-          let version;
-          if (current && current.versions[0].version_id !== '${{ steps.previous.outputs.version_id }}') {
-            const viewed = spawnSync('node_modules/.bin/wrangler', [
-              'versions', 'view', current.versions[0].version_id, '--name', 'keitaro-benchmark-cf', '--json',
-            ], { encoding: 'utf8' });
-            if (viewed.status === 0) {
-              try { version = JSON.parse(viewed.stdout); } catch { /* malformed version evidence fails closed */ }
-            }
-          }
-          const result = failedDeploymentRecovery(
-            JSON.parse(readFileSync(process.env.PREVIOUS_FILE, 'utf8')),
-            currentSnapshot,
-            version,
-            process.env.RELEASE_TAG,
-          );
-          console.log(`action=${result.action}`);
-          console.log(`reason=${result.reason}`);
-          console.log(`evidence=${JSON.stringify(result)}`);
-          if (result.current_version_id) console.log(`current_version_id=${result.current_version_id}`);
-          if (result.current_deployment_id) console.log(`current_deployment_id=${result.current_deployment_id}`);
-          if (result.current_version_tag) console.log(`current_version_tag=${result.current_version_tag}`);
-          if (result.rollback_version_id) console.log(`rollback_version_id=${result.rollback_version_id}`);
-          NODE
-      - id: release
+      - id: lifecycle_after
+        name: Confirm actual service migration tag and active release
         if: steps.deploy.outcome == 'success'
+        run: node ops/scripts/ci/do-lifecycle.mjs after-upload
+      - id: release
+        if: steps.deploy.outcome == 'success' && steps.lifecycle_after.outcome == 'success'
         env:
           RELEASE_SHA: ${{ github.sha }}
           RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -199,46 +179,18 @@ jobs:
           RELEASE_TAG: gh-${{ github.sha }}
           RELEASE_MESSAGE: commit=${{ github.sha }} run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node ops/scripts/ci/progression-capture-release.mjs register https://keitaro-benchmark-cf.suyee88.workers.dev
-      # 回滚覆盖验收失败，以及 deploy 非零退出但 active version tag 确认属于本次发布。
-      # 迁移失败时 deploy 未执行（success() 语义自动跳过后续步）——没有新版本上线，
-      # 无可回滚对象，历史生产版本原样在跑，无需回滚（评审 CI-7 纠正：migrate 失败
-      # 列入回滚条件是文档性错误，会误导以为迁移失败也会切版本）。
+      # Read the remote migration tag even if the old code version is still active.
+      # A bootstrap failure is never evidence that pre-v3 rollback is safe.
+      - id: reconcile
+        name: Decide same-boundary rollback or forward recovery
+        if: failure() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure')
+        run: node ops/scripts/ci/do-lifecycle.mjs recover
       - id: rollback
-        if: always() && !cancelled() && ((steps.deploy.outcome == 'success' && (steps.release.outcome == 'failure' || steps.deployed.outcome == 'failure' || steps.verify.outcome == 'failure' || steps.capture_register.outcome == 'failure')) || steps.reconcile.outputs.action == 'rollback')
+        if: always() && !cancelled() && steps.reconcile.outputs.action == 'rollback' && steps.lifecycle.outputs.rollback_allowed == 'true'
         run: |
-          if [[ "${{ steps.reconcile.outputs.action }}" == "rollback" ]]; then
-            node_modules/.bin/wrangler deployments status --name keitaro-benchmark-cf --json > "$RUNNER_TEMP/pre-rollback-deployment.json"
-            node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
-          import { activeDeployment } from './ops/scripts/ci/release-record.mjs';
-          const current = activeDeployment(JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/pre-rollback-deployment.json`, 'utf8')));
-          if (current.id !== '${{ steps.reconcile.outputs.current_deployment_id }}' || current.versions[0].version_id !== '${{ steps.reconcile.outputs.current_version_id }}') {
-            throw new Error('Active deployment changed after reconciliation; automatic rollback refused');
-          }
-          NODE
-          else
-            node_modules/.bin/wrangler deployments status --name keitaro-benchmark-cf --json > "$RUNNER_TEMP/pre-rollback-deployment.json"
-            node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
-          import { spawnSync } from 'node:child_process';
-          import { activeDeployment } from './ops/scripts/ci/release-record.mjs';
-          const deployment = activeDeployment(JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/pre-rollback-deployment.json`, 'utf8')));
-          if (deployment.versions[0].version_id === '${{ steps.previous.outputs.version_id }}') {
-            throw new Error('Previous version is already active; automatic rollback refused');
-          }
-          const viewed = spawnSync('node_modules/.bin/wrangler', [
-            'versions', 'view', deployment.versions[0].version_id, '--name', 'keitaro-benchmark-cf', '--json',
-          ], { encoding: 'utf8' });
-          if (viewed.status !== 0) throw new Error('Unable to verify the active version before automatic rollback');
-          let version;
-          try { version = JSON.parse(viewed.stdout); } catch { throw new Error('Active version metadata is malformed'); }
-          if (version.id !== deployment.versions[0].version_id || version.annotations?.['workers/tag'] !== 'gh-${{ github.sha }}') {
-            throw new Error('Active version is not the exact release; automatic rollback refused');
-          }
-          NODE
-          fi
+          node ops/scripts/ci/do-lifecycle.mjs before-rollback
           node ops/scripts/ci/progression-capture-release.mjs revoke
-          echo "::error::部署后验收失败——自动回滚上一版本"
+          echo "::error::同一 DO 迁移边界内验收失败，回滚到记录的上一版本"
           node_modules/.bin/wrangler rollback "${{ steps.previous.outputs.version_id }}" --yes --message "Automatic rollback after prod verification failure; release commit=${{ github.sha }}; run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           node_modules/.bin/wrangler deployments status --name keitaro-benchmark-cf --json > "$RUNNER_TEMP/rollback-deployment.json"
           node --input-type=module <<'NODE' >> "$GITHUB_OUTPUT"
@@ -251,6 +203,20 @@ jobs:
           console.log(`deployment_id=${deployment.id}`);
           console.log(`version_id=${deployment.versions[0].version_id}`);
           NODE
+      - name: Retain lifecycle recovery evidence
+        if: always() && (steps.lifecycle.outcome == 'success' || steps.lifecycle.outcome == 'failure')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: do-lifecycle-after-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/do-lifecycle-plan.json
+            ${{ runner.temp }}/do-lifecycle-artifact.json
+            ${{ runner.temp }}/do-lifecycle-after.json
+            ${{ runner.temp }}/do-lifecycle-recovery.json
+            ${{ runner.temp }}/do-lifecycle-before.json
+            ${{ runner.temp }}/do-lifecycle-blocked.json
+          if-no-files-found: error
+          retention-days: 30
       - id: release_summary
         name: Record Cloudflare release metadata
         if: always() && (steps.deploy.outcome == 'success' || steps.reconcile.outcome != 'skipped')
@@ -259,8 +225,12 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: |
           node --input-type=module <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          import { readFileSync, existsSync } from 'node:fs';
           console.log('## Cloudflare release');
           console.log('- Worker: keitaro-benchmark-cf');
+          console.log(`- DO lifecycle: ${{ steps.lifecycle.outputs.mode || 'unproven' }}`);
+          console.log(`- Migration: ${{ steps.lifecycle.outputs.migration_before || 'unknown' }} -> ${{ steps.lifecycle.outputs.migration_after || 'unknown' }}`);
+          console.log(`- Automatic rollback permitted: ${{ steps.lifecycle.outputs.rollback_allowed || 'false' }}`);
           console.log(`- Deploy command outcome: ${{ steps.deploy.outcome }}`);
           console.log(`- Version ID: ${{ steps.release.outputs.version_id || 'unavailable' }}`);
           console.log(`- Version tag: ${{ steps.release.outputs.version_tag || 'unavailable' }}`);
@@ -284,14 +254,15 @@ jobs:
             console.log(`- Active deployment ID: ${{ steps.reconcile.outputs.current_deployment_id || 'unavailable' }}`);
             console.log(`- Active version ID: ${{ steps.reconcile.outputs.current_version_id || 'unavailable' }}`);
             console.log(`- Active version tag: ${{ steps.reconcile.outputs.current_version_tag || 'unverified' }}`);
-            console.log(`- Snapshot: ${{ steps.reconcile.outputs.evidence || '{}' }}`);
+            const path = `${process.env.RUNNER_TEMP}/do-lifecycle-recovery.json`;
+            if (existsSync(path)) console.log('- Snapshot: ' + JSON.stringify(JSON.parse(readFileSync(path, 'utf8'))));
           }
           NODE
       # 失败留痕（§14）：任何 guard/migrate/deploy/verify 失败都开 Issue（迁移失败虽不回滚
       # 但也须留痕转人工——评审 CI-7 指出原链此路无 Issue，run 只红无声）。覆盖两类：
       # 回滚已执行（非 skipped，含回滚自身失败）+ 部署前失败（rollback 尚未到，skipped）。
       - id: issue
-        if: ${{ !cancelled() && failure() && (steps.rollback.outcome != 'skipped' || steps.deploy.outcome != 'success' || steps.release.outcome == 'failure' || steps.deployed.outcome == 'failure' || steps.capture_register.outcome == 'failure' || steps.reconcile.outcome == 'failure' || steps.reconcile.outputs.action == 'manual' || steps.release_summary.outcome == 'failure') }}
+        if: ${{ !cancelled() && failure() }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -300,7 +271,10 @@ jobs:
           sha=$(git rev-parse --short HEAD)
           # 按失败段区分标题/正文（评审 CI-7 第 2 轮：部署前失败时 rollback skipped，
           # 固定"已回滚"文案会误导运维以为生产版本已切回）。
-          if [ "${{ steps.rollback.outcome }}" = "success" ]; then
+          if [ "${{ steps.lifecycle.outputs.action }}" = "forward" ] || [ "${{ steps.reconcile.outputs.action }}" = "forward" ] || { [ "${{ steps.lifecycle.outputs.mode }}" = "bootstrap" ] && [ "${{ steps.deploy.outcome }}" != "skipped" ] && [ "${{ steps.reconcile.outputs.action }}" != "none" ]; }; then
+            title="[ci-deploy] DO bootstrap 需向前恢复，禁止 pre-v3 回滚：$sha"
+            state="新的 SQLite DO namespace 可能已创建，旧 Worker 仍活跃也不能证明可回滚。禁止 wrangler rollback 到 pre-v3，禁止直接 rerun 绕过门禁。保留 do-lifecycle artifacts，核对 service migration_tag 与 active version；提交独立、经审查的向前恢复 PR，保留 v3 namespace/绑定且恢复 dormant 兼容行为，按其证据另行收敛。"
+          elif [ "${{ steps.rollback.outcome }}" = "success" ]; then
             if [ "${{ steps.deploy.outcome }}" = "failure" ]; then
               title="[ci-deploy] 部署命令失败后已核验并回滚：$sha"
               state="Wrangler deploy 命令非零退出，但 Cloudflare 已激活的版本标签确认属于本次 commit；已回滚到捕获的先前版本并核验恢复。"
@@ -313,7 +287,7 @@ jobs:
             state="自动回滚或回滚后的 active version 核验失败；当前线上版本尚未确认，须人工核对 Cloudflare。run summary 保存了回滚前快照和已知版本信息。"
           elif [ "${{ steps.reconcile.outputs.action }}" = "none" ]; then
             title="[ci-deploy] 部署命令失败且版本未切换：$sha"
-            state="Wrangler deploy 命令非零退出；Cloudflare active deployment 快照确认仍为发布前版本，无需回滚。"
+            state="Wrangler deploy 命令非零退出；Cloudflare active deployment 与 service migration_tag 均确认保持发布前状态，无需切版本。"
           elif [ "${{ steps.reconcile.outputs.action }}" = "manual" ] || [ "${{ steps.reconcile.outcome }}" = "failure" ]; then
             title="[ci-deploy] 部署失败状态待人工核验：$sha"
             state="deploy 命令非零退出且无法安全证明当前 active version 可自动回滚；未自动切版本。先查看 run summary 中的 deployment/version 快照及 reconciliation 失败原因，再人工核验 Cloudflare。"
@@ -327,6 +301,7 @@ jobs:
           dup=$(gh issue list --repo "$REPO" --label ops --state open --json number,title \
             | jq -r --arg t "$title" '[.[] | select((.title // "") | startswith($t)) | .number] | first // ""')
           body="run：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"$'\n'"commit：${{ github.sha }}；Cloudflare tag：gh-${{ github.sha }}"$'\n'"deploy=${{ steps.deploy.outcome }}；reconciliation=${{ steps.reconcile.outputs.action || 'unavailable' }}；rollback=${{ steps.rollback.outcome }}"$'\n'"reconciled deployment=${{ steps.reconcile.outputs.current_deployment_id || 'unavailable' }}；version=${{ steps.reconcile.outputs.current_version_id || 'unavailable' }}；restored version=${{ steps.rollback.outputs.version_id || 'unverified' }}"$'\n\n'"触发：CI-5 自动部署链失败。$state"$'\n'"处置：核对该 run 日志定位失败段，修复后走 PR 重合。"
+          body="$body"$'\n'"DO lifecycle=${{ steps.lifecycle.outputs.mode || 'unproven' }}；migration=${{ steps.lifecycle.outputs.migration_before || 'unknown' }} -> ${{ steps.lifecycle.outputs.migration_after || 'unknown' }}；rollback_allowed=${{ steps.lifecycle.outputs.rollback_allowed || 'false' }}；证据：本 run 的 do-lifecycle-before/after artifacts。"
           # 标签兜底：gh issue create --label 遇不存在标签会整体 exit 1（历史缺陷根因）；
           # --limit 100 防 30 默认分页漏判（评审 CI-7 第 2 轮）。
           gh label list --repo "$REPO" --limit 100 --json name -q '.[].name' | grep -qx defect || \

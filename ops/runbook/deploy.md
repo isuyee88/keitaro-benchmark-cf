@@ -309,11 +309,16 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
 ```
 checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/drift/preview-e2e）
 → setup-node → npm ci → active deployment snapshot（split traffic fail-closed）
+→ DO lifecycle prepare（实际 service migration_tag + active version + base/candidate SHA/tree）
 → expand-only-guard → d1 migrate staging（远程，经 CLOUDFLARE_API_TOKEN secret）
-→ build + check:bundle → capture revoke + acknowledged readback → wrangler deploy --var ENVIRONMENT:prod --tag gh-<full-sha> --message commit/run-url
+→ build + check:bundle → artifact hash + 留存 → capture revoke + acknowledged readback
+→ DO before-upload（再次核验 artifact / remote baseline）→ wrangler deploy --var ENVIRONMENT:prod --tag gh-<full-sha> --message commit/run-url
+→ DO after-upload（实际 migration_tag + exact version tag/message）
 → parse Wrangler version event + verify active deployment version ID → prod-verify（8 项冒烟 + health version ID/tag match）
 → capture register（fresh exact deployment/version/health；不启用 scope）
-→ upload/active-version/verify/register failure → capture revoke + readback → rollback <captured-prior-version-id> + assert restored deployment (红5)
+→ upload/active-version/verify/register failure → DO recovery decision
+→ ordinary 同边界且 exact release ownership → before-rollback → capture revoke + readback → rollback <captured-prior-version-id> + assert restored deployment
+→ namespace bootstrap / 未知远端状态 → 留存证据，禁止 pre-v3 rollback，独立审查向前恢复
 → deploy/reconcile/verify 失败 → 自动开 [ci-deploy] 部署失败 Issue（指纹查重）
 ```
 
@@ -322,6 +327,30 @@ checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/
 - **直推补偿**：main push 仍会触发 workflow，但 `verify-merge-gate` 会在迁移前拒绝无确切 merged PR 或证据不齐的提交；`push-main-guard` 另行告警（cicd.md §3）。
 - **KPI-3 计时**：deploy run 日志 issue step 打点「冒烟开始 → rollback 完成」；基线表见 cicd.md §6。
 - 本地红线不变：裸 `wrangler deploy` 仍被 hook 硬拦；`node ops/run.mjs deploy prod` 仍 ask。
+
+### 10.1 Durable Object namespace 生命周期边界
+
+`ops/scripts/ci/do-lifecycle.mjs` 在 D1 迁移前读取实际 Cloudflare service 的 `default_environment.script.migration_tag`，同时核对 active deployment/version；不能仅凭旧 Worker 仍活跃就认定 namespace 迁移未发生。该字段使用当前安装 Wrangler 的 `getMigrationsToUpload` 所用 service API。读取失败、split traffic、版本来源不明或 active commit 不是候选 commit 的祖先时均中止上传。
+
+普通发布必须保持 production 与候选源码的 migration chain、root 和 Preview DO bindings 完全相同，实际远端 migration tag 也必须匹配。上传后故障只有在 account、Worker、migration tag、commit tag 和本次 run message 均可证明时，才能回退到记录的上一版本；回滚前再次核实状态，发生漂移则转人工。
+
+首次引入 `ClickContextShard` 分两次 PR：
+
+1. PR-A 只追加 `v3-click-context` SQLite namespace 与 root/Preview bindings，导出无业务入口、alarm 不清理数据的 dormant class；其余源码与配置增量被精确门禁拒绝。已逐文件审查的发布工具修复可随 PR-A 一起进入，不能把整个 `ops/` 当白名单。该发布的 `rollbackAllowed=false`。
+2. PR-B 才加入点击上下文业务。其 baseline 必须是**实际已激活且 service migration tag 为 v3** 的 PR-A 版本。这样功能发布可在同一 namespace 边界内回到 dormant 版本；不回退 D1 数据，也不删除 namespace。
+
+PR-A 上传失败时，即使 active version 仍为 v2，service migration tag 也可能已变为 v3。若 version 和 migration tag 均确认保持旧值，记录 `action=none`；其余 bootstrap 状态统一 `action=forward`，禁止 `wrangler rollback` 到 pre-v3。若下一次 `prepare` 发现 **remote v3 / active v2**，写入 blocked evidence 后直接阻断，禁止直接 rerun 或关闭门禁绕过。
+
+这种不一致状态必须保留当前 run 的 artifact、源码身份及远端快照，提交独立的向前恢复 PR：保留已存在的 v3 namespace/绑定，恢复 dormant 兼容行为，并对**接受该精确事故状态所需的 recovery gate 变更**单独审查与验证。现有门禁不会因为只修了 stub 或继续携带 v3 配置就自动放行；本次实现没有通用 retry/resume 后门。直到确认新版本实际激活且 migration tag 一致，才能推进 PR-B。
+
+每次运行留存 30 天的 `do-lifecycle-before-<run>-<attempt>` 与 `do-lifecycle-after-<run>-<attempt>` artifacts：
+
+- `do-lifecycle-plan.json`：account/Worker、base/candidate commit 与 tree、旧 version/deployment、迁移前后 tag、源码生命周期指纹、是否允许回滚。
+- `do-lifecycle-artifact.json`：实际 `dist` 全部文件的字节数及 SHA-256、完整 artifact hash、Vite `.wrangler/deploy/config.json` 指向的配置路径。上传前重新计算并与源码生命周期核对，不接受辅助 Worker 或指向 hash 范围外的配置。
+- `do-lifecycle-before.json` / `do-lifecycle-after.json`：上传前/后的实际远端迁移与版本快照。
+- `do-lifecycle-recovery.json` / `do-lifecycle-blocked.json`：失败后的明确处置结论；未到对应阶段的文件可能不存在。API 完全不可读时不能宣称远端状态已确认。
+
+CI 的 `prod-deploy` 互斥与上传前复核减少并发漂移；它们不是 Cloudflare 端原子事务。证据只证明记录时间点与该构建产物，最终仍需 exact version 的生产冒烟及真实浏览器验收。
 
 ## 11. 破坏性操作归类（对全局 CLAUDE.md §4.1 的映射）
 
