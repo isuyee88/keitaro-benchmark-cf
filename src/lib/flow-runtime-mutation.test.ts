@@ -339,9 +339,9 @@ describe("Monitoring Flow CAS and durable cache publication", () => {
         expect(snapshot).toContain("https://newer.example/");
         release();
         await first;
+        expect(snapshot).toContain("https://old.example/");
         releaseAck();
         await second;
-        expect(snapshot).toContain("https://old.example/");
         expect(
           await DB.prepare(
             "SELECT COUNT(*) AS n FROM flow_runtime_mutations WHERE publication_state='pending'",

@@ -1,5 +1,5 @@
 import type { Env } from "../types";
-import { syncCampaignFlows } from "./flow-config";
+import { drainCampaignFlowPublications, syncCampaignFlows } from "./flow-config";
 import { isAllowedOutboundPostbackUrlTemplate } from "./outbound-url";
 import { validFlowDirectUrl } from "../../shared/flow-schema";
 
@@ -89,7 +89,10 @@ async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: str
       .bind(campaignId)
       .all<{ id: string; publication_generation: number }>();
     const before = await campaignGeneration(env.DB, campaignId);
-    await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, campaignId);
+    if (!(await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, campaignId))) {
+      await requeue();
+      return false;
+    }
     if (before !== (await campaignGeneration(env.DB, campaignId))) {
       await requeue();
       return false;
@@ -272,5 +275,6 @@ export async function drainFlowRuntimePublications(env: RuntimeEnv, options: { l
   for (const row of rows.results) {
     if ((await applied(env, row)).publicationState === "published") published += 1;
   }
-  return { attempted: rows.results.length, published };
+  const campaigns = await drainCampaignFlowPublications(env.DOMAIN_CONFIG_CACHE, env.DB, { limit });
+  return { attempted: rows.results.length + campaigns.attempted, published: published + campaigns.published };
 }

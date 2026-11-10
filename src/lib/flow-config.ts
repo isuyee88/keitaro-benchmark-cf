@@ -3,6 +3,7 @@
 // 避免逐 flow 读 KV。flow CRUD 后按 campaign 重建整份快照（admin 低频写）。
 import { CACHE_TTL } from "./cache";
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
+import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
 export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
@@ -109,13 +110,8 @@ export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Re
   };
 }
 
-/** 按 campaign 重建 flow 快照；campaign 为空或列表为空时删除键。 */
-export async function syncCampaignFlows(
-  kv: KVNamespace | undefined,
-  db: D1Database | undefined,
-  campaignId: string | null | undefined,
-): Promise<void> {
-  if (!kv || !db || !campaignId) return;
+/** Only the shared publication lease may call this complete-snapshot writer. */
+async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campaignId: string): Promise<void> {
   // One D1 read transaction prevents old parent revisions from being paired with new children.
   const scope = "flow_id IN (SELECT id FROM flows WHERE campaign_id = ? AND archived_at IS NULL)";
   const results = await db.batch<Record<string, unknown>>([
@@ -166,6 +162,25 @@ export async function syncCampaignFlows(
     return;
   }
   await kv.put(key, JSON.stringify(flows), { expirationTtl: CACHE_TTL.campaignConfigKv });
+}
+
+/** Admin, archive and Monitoring writes all leave durable repair work until the snapshot is acknowledged. */
+export async function syncCampaignFlows(
+  kv: KVNamespace | undefined,
+  db: D1Database | undefined,
+  campaignId: string | null | undefined,
+): Promise<boolean> {
+  if (!kv || !db || !campaignId) return false;
+  return publishCampaignFlows(db, campaignId, (id) => writeCampaignFlowSnapshot(kv, db, id));
+}
+
+export async function drainCampaignFlowPublications(
+  kv: KVNamespace | undefined,
+  db: D1Database,
+  options: { limit?: number } = {},
+) {
+  if (!kv) return { attempted: 0, published: 0 };
+  return drainCampaignPublications(db, (id) => writeCampaignFlowSnapshot(kv, db, id), options);
 }
 
 export async function removeCampaignFlows(
