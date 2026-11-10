@@ -71,6 +71,14 @@ describe("Monitoring Flow CAS and durable cache publication", () => {
     expect(await flow()).toMatchObject({ direct_url: "https://old.example/" });
   });
 
+  it.each(["http://localhost:5173/admin/flows/1", "https://preview.example/admin/flows/1"])("also rejects the configured tracker while executing from %s", async (requestUrl) => {
+    expect(await applyMonitoringFlowAction({ ...env(), TRACKER_ORIGIN: "https://tracker.example/" }, {
+      ...input(), requestUrl, action: { type: "replace_direct_url", value: "https://tracker.example/c/loop" },
+    })).toMatchObject({ state: "unavailable", reason: "invalid-replacement-url" });
+    expect(await flow()).toMatchObject({ direct_url: "https://old.example/", runtime_revision: "edit-1" });
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("refuses to convert a Landing/Offer schema into Direct URL implicitly", async () => {
     await DB.prepare("UPDATE flows SET direct_url=NULL WHERE id=1").run();
     const current = await flow();
