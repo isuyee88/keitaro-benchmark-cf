@@ -193,4 +193,31 @@ describe("#104 direct business reader with independent capture coverage", () => 
     expect(body.summary.capture.state).toBe("unavailable");
     expect(Object.values(body.summary.metrics).every((metric) => metric.value === null)).toBe(true);
   });
+
+  it("does not represent an epoch closed in its opening millisecond as covered time", async () => {
+    const middle = new Date(now - 300_000).toISOString();
+    const { env, read } = await fixture({ enabledAt: middle, disabledAt: middle });
+    const { body } = await read();
+    expect(body.summary.capture.state).toBe("not_enabled");
+    expect(body.summary.coverage.coveredIntervals).toEqual([]);
+    expect(progressionSummarySchema.safeParse(body.summary).success).toBe(true);
+    expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+  });
+
+  it("does not let an empty epoch hide a later positive capture interval", async () => {
+    const middle = new Date(now - 300_000).toISOString();
+    const { DB, env, read } = await fixture({ enabledAt: middle, disabledAt: middle });
+    const nextGeneration = "business:44444444-4444-4444-8444-444444444444";
+    DB.raw
+      .prepare(
+        `INSERT INTO progression_capture_epochs(generation,resource_role,campaign_id,flow_id,deployment_id,enabled_at)
+      VALUES(?,'production','1','2',?,?)`,
+      )
+      .run(nextGeneration, deploymentId, middle);
+    const { body } = await read();
+    expect(body.summary.capture).toMatchObject({ state: "partial", generation: nextGeneration });
+    expect(body.summary.coverage.coveredIntervals).toEqual([{ since: middle, until }]);
+    expect(progressionSummarySchema.safeParse(body.summary).success).toBe(true);
+    expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+  });
 });

@@ -359,6 +359,8 @@ export async function readCaptureEpochs(
           (row.revoked_at !== null || row.worker_version_id !== version.id || row.worker_version_tag !== version.tag))
       )
         return { ok: false };
+      // D1 timestamps have millisecond precision. An immediate close records history, not covered time.
+      if (range && row.disabled_at === row.enabled_at) continue;
       epochs = [
         ...epochs,
         {
