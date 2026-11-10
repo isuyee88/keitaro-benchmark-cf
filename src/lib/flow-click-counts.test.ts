@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchFlowClickCounts } from "./flow-click-counts";
 
 const now = Date.parse("2026-11-10T01:23:45.000Z");
-const row = { flowId: "f1", per_hour: 2, rolling_24h: 10, all_time: 100 };
+const row = { flowId: "f1", per_hour: 2, rolling_24h: 10, all_time: null };
 const setup = (result: unknown = { data: [row] }) => ({
   ENVIRONMENT: "prod",
   ANALYTICS_SQL: { query: vi.fn().mockResolvedValue(result) },
@@ -11,12 +11,12 @@ const setup = (result: unknown = { data: [row] }) => ({
 afterEach(() => vi.useRealTimers());
 
 describe("bounded multiwindow Flow counters", () => {
-  it("queries retained totals, trailing one hour and trailing 24 hours through Analytics SQL", async () => {
+  it("queries trailing one hour and 24 hours without claiming retained data is lifetime history", async () => {
     const env = setup();
     expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")).toEqual({
       per_hour: 2,
       rolling_24h: 10,
-      all_time: 100,
+      all_time: null,
     });
     const query = env.ANALYTICS_SQL.query.mock.calls[0][0];
     expect(query.query).toContain('events.analyticsEngine."keitaro_click_events"');
@@ -26,6 +26,7 @@ describe("bounded multiwindow Flow counters", () => {
       campaign: "c1",
       hour: "2026-11-10T00:23:45.000Z",
       day: "2026-11-09T01:23:45.000Z",
+      tail: "2026-11-10T01:00:00.000Z",
       until: "2026-11-10T01:23:45.000Z",
     });
   });
@@ -49,9 +50,9 @@ describe("bounded multiwindow Flow counters", () => {
     { data: [{ ...row, per_hour: " " }] },
     { data: [{ ...row, per_hour: "NaN" }] },
     { data: [{ ...row, per_hour: -1 }] },
-    { data: [{ ...row, all_time: 1e20 }] },
+    { data: [{ ...row, rolling_24h: 1e20 }] },
     { data: [{ ...row, per_hour: 11 }] },
-    { data: [{ ...row, all_time: 9 }] },
+    { data: [{ ...row, rolling_24h: 1 }] },
     { data: Array.from({ length: 1001 }, (_, i) => ({ ...row, flowId: String(i) })) },
   ])("returns unavailable for unverifiable or truncated counters: %j", async (result) => {
     const env = setup(result);
@@ -66,12 +67,12 @@ describe("bounded multiwindow Flow counters", () => {
   it("uses a validated five-second cache isolated by dataset and campaign", async () => {
     const env = setup();
     env.AE_STATS_CACHE.get.mockResolvedValue(JSON.stringify({ at: now - 4999, data: [row] }));
-    expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBe(100);
+    expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBeNull();
     expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
     await fetchFlowClickCounts({ ...env, ENVIRONMENT: "preview" } as never, "c2", { now });
     expect(env.AE_STATS_CACHE.get.mock.calls.map((call) => call[0])).toEqual([
-      "flow-click-counts:v2:keitaro_click_events:c1",
-      "flow-click-counts:v2:keitaro_click_events_preview:c2",
+      "flow-click-counts:v3:keitaro_click_events:c1:short",
+      "flow-click-counts:v3:keitaro_click_events_preview:c2:short",
     ]);
   });
   it.each([
@@ -83,7 +84,7 @@ describe("bounded multiwindow Flow counters", () => {
   ])("ignores malformed, expired or future cache", async (raw) => {
     const env = setup();
     env.AE_STATS_CACHE.get.mockResolvedValue(raw);
-    expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBe(100);
+    expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBeNull();
     expect(env.ANALYTICS_SQL.query).toHaveBeenCalledOnce();
   });
   it("tolerates cache outages and schedules only a handled cache write", async () => {
@@ -94,7 +95,7 @@ describe("bounded multiwindow Flow counters", () => {
     expect(
       (await fetchFlowClickCounts(env as never, "c1", { now, waitUntil: (task) => pending.push(task) }))?.get("f1")
         ?.all_time,
-    ).toBe(100);
+    ).toBeNull();
     await Promise.all(pending);
   });
   it("works without a cross-request cache binding", async () => {

@@ -34,7 +34,8 @@ export async function readFlowLifetimeCounts(
   options: { nowMs: number; timeoutMs: number },
 ): Promise<ReadonlyMap<string, number | null> | null> {
   const { nowMs, timeoutMs } = options;
-  if (!validFlowClickScope(scope) || !validLifetimeFlows(flows) || !Number.isFinite(nowMs) || !(timeoutMs > 0)) return null;
+  if (!validFlowClickScope(scope) || !validLifetimeFlows(flows) || !Number.isFinite(nowMs) || !(timeoutMs > 0))
+    return null;
   const cutoffMs = Math.floor(nowMs / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS;
   const cutoff = new Date(cutoffMs).toISOString();
   const counts = new Map<string, number | null>(flows.map((flow) => [flow.flowId, null]));
@@ -49,11 +50,15 @@ export async function readFlowLifetimeCounts(
   if (!pending.length) return counts;
   if (typeof db?.prepare !== "function" || typeof db?.batch !== "function") return counts;
   try {
-    const chunks = Array.from({ length: Math.ceil(pending.length / CHUNK_SIZE) }, (_, index) => pending.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE));
+    const chunks = Array.from({ length: Math.ceil(pending.length / CHUNK_SIZE) }, (_, index) =>
+      pending.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE),
+    );
     const statements = chunks.map((chunk) => {
-      const earliest = chunk.reduce((value, flow) => flow.since < value ? flow.since : value, cutoff);
+      const earliest = chunk.reduce((value, flow) => (flow.since < value ? flow.since : value), cutoff);
       // Materialize receipt validation once per chunk, instead of once per Flow/hour pair.
-      return db.prepare(`WITH requested(flow_id,since_hour) AS (VALUES ${chunk.map(() => "(?,?)").join(",")}),
+      return db
+        .prepare(
+          `WITH requested(flow_id,since_hour) AS (VALUES ${chunk.map(() => "(?,?)").join(",")}),
         valid_hours AS MATERIALIZED (
           SELECT h.hour_start_utc,s.id FROM flow_click_ledger_hours h
           JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
@@ -64,14 +69,23 @@ export async function readFlowLifetimeCounts(
           (SELECT COALESCE(SUM(v.clicks),0) FROM valid_hours vh
             JOIN flow_click_ledger_counts v ON v.snapshot_id=vh.id AND v.flow_id=r.flow_id
             WHERE vh.hour_start_utc>=r.since_hour) AS clicks
-        FROM requested r`).bind(...chunk.flatMap((flow) => [flow.flowId, flow.since]), scope.resourceRole, scope.campaignId, earliest, cutoff);
+        FROM requested r`,
+        )
+        .bind(
+          ...chunk.flatMap((flow) => [flow.flowId, flow.since]),
+          scope.resourceRole,
+          scope.campaignId,
+          earliest,
+          cutoff,
+        );
     });
     const results = await flowClickDeadline(db.batch(statements), timeoutMs);
     if (results.length !== chunks.length) return null;
     for (let index = 0; index < chunks.length; index++) {
       const result = results[index];
       const requested = new Map(chunks[index].map((flow) => [flow.flowId, flow]));
-      if (result?.success !== true || !Array.isArray(result.results) || result.results.length !== requested.size) return null;
+      if (result?.success !== true || !Array.isArray(result.results) || result.results.length !== requested.size)
+        return null;
       const seen = new Set<string>();
       for (const row of result.results as Record<string, unknown>[]) {
         if (!row || typeof row.flowId !== "string" || !requested.has(row.flowId) || seen.has(row.flowId)) return null;
@@ -79,7 +93,14 @@ export async function readFlowLifetimeCounts(
         const covered = ledgerNumber(row.coveredHours);
         const total = ledgerNumber(row.clicks);
         const expected = requested.get(row.flowId)!.expected;
-        if (covered === null || !Number.isSafeInteger(covered) || covered > expected || total === null || (covered === 0 && total !== 0)) return null;
+        if (
+          covered === null ||
+          !Number.isSafeInteger(covered) ||
+          covered > expected ||
+          total === null ||
+          (covered === 0 && total !== 0)
+        )
+          return null;
         if (covered === expected) counts.set(row.flowId, total);
       }
     }

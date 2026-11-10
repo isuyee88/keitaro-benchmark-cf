@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchFlowClickCounts } from "./flow-click-counts";
 import { rollupFlowClickHour } from "./flow-click-ledger";
 import { createTestD1 } from "./testing/sqlite-d1";
+import { readFlowLifetimeCounts } from "./flow-click-ledger-lifetime";
 // @ts-expect-error Node-only migration fixture.
 const { readFileSync } = await import("node:fs");
 
@@ -9,7 +10,11 @@ const now = Date.parse("2026-11-10T01:23:45.000Z");
 const scope = { resourceRole: "production", campaignId: "17" } as const;
 const hour = "2026-11-10T00:00:00.000Z";
 const lifetimeFlows = [{ flowId: "f1", createdAt: "2026-11-10T00:15:00.000Z" }];
-const envelope = (data: unknown[]) => ({ data, rows: data.length, statistics: { elapsed_ms: 1, rows_read: 2, bytes_read: 3 } });
+const envelope = (data: unknown[]) => ({
+  data,
+  rows: data.length,
+  statistics: { elapsed_ms: 1, rows_read: 2, bytes_read: 3 },
+});
 
 describe("permanent Flow counts integrated with bounded live windows", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
@@ -21,7 +26,14 @@ describe("permanent Flow counts integrated with bounded live windows", () => {
   afterEach(() => DB.close());
 
   async function publish(data: unknown[] = [{ flowId: "f1", clicks: 7 }]) {
-    expect(await rollupFlowClickHour({ DB, ANALYTICS_SQL: { query: vi.fn().mockResolvedValue(envelope(data)) } }, scope, hour, { nowMs: now })).toMatchObject({ ok: true });
+    expect(
+      await rollupFlowClickHour(
+        { DB, ANALYTICS_SQL: { query: vi.fn().mockResolvedValue(envelope(data)) } },
+        scope,
+        hour,
+        { nowMs: now },
+      ),
+    ).toMatchObject({ ok: true });
   }
   const setup = (data: unknown[] = [{ flowId: "f1", per_hour: 4, rolling_24h: 10, tail: 3, all_time: 100 }]) => ({
     DB,
@@ -51,7 +63,11 @@ describe("permanent Flow counts integrated with bounded live windows", () => {
     ]);
     const counts = await fetchFlowClickCounts(env as never, "17", {
       now,
-      lifetimeFlows: [...lifetimeFlows, { flowId: "f2", createdAt: "2026-11-09T23:15:00.000Z" }, { flowId: "f3", createdAt: "2026-11-10T01:05:00.000Z" }],
+      lifetimeFlows: [
+        ...lifetimeFlows,
+        { flowId: "f2", createdAt: "2026-11-09T23:15:00.000Z" },
+        { flowId: "f3", createdAt: "2026-11-10T01:05:00.000Z" },
+      ],
     } as never);
     expect(counts?.get("f1")?.all_time).toBe(10);
     expect(counts?.get("f2")).toEqual({ per_hour: 1, rolling_24h: 5, all_time: null });
@@ -62,7 +78,11 @@ describe("permanent Flow counts integrated with bounded live windows", () => {
   it("does not require historical coverage when only short windows are requested", async () => {
     const env = setup();
     const batch = vi.spyOn(DB, "batch");
-    expect((await fetchFlowClickCounts(env as never, "17", { now }))?.get("f1")).toEqual({ per_hour: 4, rolling_24h: 10, all_time: null });
+    expect((await fetchFlowClickCounts(env as never, "17", { now }))?.get("f1")).toEqual({
+      per_hour: 4,
+      rolling_24h: 10,
+      all_time: null,
+    });
     expect(batch).not.toHaveBeenCalled();
   });
 
@@ -73,20 +93,108 @@ describe("permanent Flow counts integrated with bounded live windows", () => {
   });
 
   it("keeps short windows usable when D1 coverage fails", async () => {
-    const env = { ...setup(), DB: { prepare: vi.fn(() => { throw new Error("private D1 error"); }), batch: vi.fn() } };
-    expect((await fetchFlowClickCounts(env as never, "17", { now, lifetimeFlows } as never))?.get("f1")).toEqual({ per_hour: 4, rolling_24h: 10, all_time: null });
+    const env = {
+      ...setup(),
+      DB: {
+        prepare: vi.fn(() => {
+          throw new Error("private D1 error");
+        }),
+        batch: vi.fn(),
+      },
+    };
+    expect((await fetchFlowClickCounts(env as never, "17", { now, lifetimeFlows } as never))?.get("f1")).toEqual({
+      per_hour: 4,
+      rolling_24h: 10,
+      all_time: null,
+    });
   });
 
   it("recognizes a receipt-backed zero but never infers it from a missing receipt", async () => {
     await publish([]);
     const env = setup([]);
-    expect((await fetchFlowClickCounts(env as never, "17", { now, lifetimeFlows } as never))?.get("f1")).toEqual({ per_hour: 0, rolling_24h: 0, all_time: 0 });
+    expect((await fetchFlowClickCounts(env as never, "17", { now, lifetimeFlows } as never))?.get("f1")).toEqual({
+      per_hour: 0,
+      rolling_24h: 0,
+      all_time: 0,
+    });
   });
 
   it("scopes five-second caches to the exact trusted lifetime boundaries", async () => {
     const env = setup();
     await fetchFlowClickCounts(env as never, "17", { now, lifetimeFlows } as never);
-    await fetchFlowClickCounts(env as never, "17", { now, lifetimeFlows: [{ ...lifetimeFlows[0], createdAt: "2026-11-09T23:15:00.000Z" }] } as never);
+    await fetchFlowClickCounts(env as never, "17", {
+      now,
+      lifetimeFlows: [{ ...lifetimeFlows[0], createdAt: "2026-11-09T23:15:00.000Z" }],
+    } as never);
     expect(env.AE_STATS_CACHE.get.mock.calls[0][0]).not.toEqual(env.AE_STATS_CACHE.get.mock.calls[1][0]);
+  });
+
+  it("retains a validated permanent cache without repeating SQL or D1 work", async () => {
+    await publish();
+    const env = setup();
+    await fetchFlowClickCounts(env as never, "17", { now, lifetimeFlows });
+    const cached = env.AE_STATS_CACHE.put.mock.calls[0][1];
+    env.AE_STATS_CACHE.get.mockResolvedValue(cached);
+    env.ANALYTICS_SQL.query.mockClear();
+    const batch = vi.spyOn(DB, "batch");
+    expect((await fetchFlowClickCounts(env as never, "17", { now: now + 1, lifetimeFlows }))?.get("f1")?.all_time).toBe(
+      10,
+    );
+    expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it("does not interpret production receipts as Preview coverage", async () => {
+    await publish();
+    const counts = await fetchFlowClickCounts({ ...setup(), ENVIRONMENT: "preview" } as never, "17", {
+      now,
+      lifetimeFlows,
+    });
+    expect(counts?.get("f1")?.all_time).toBeNull();
+  });
+
+  it("marks a stale ledger total unknown if it contradicts the live trailing count", async () => {
+    await publish();
+    const counts = await fetchFlowClickCounts(
+      setup([{ flowId: "f1", per_hour: 4, rolling_24h: 50, tail: 3 }]) as never,
+      "17",
+      { now, lifetimeFlows },
+    );
+    expect(counts?.get("f1")).toEqual({ per_hour: 4, rolling_24h: 50, all_time: null });
+  });
+
+  it.each(["not-a-date", "2026-11-10T03:00:00.000Z"])(
+    "does not guess a creation boundary for %s",
+    async (createdAt) => {
+      const env = setup();
+      const batch = vi.spyOn(DB, "batch");
+      const counts = await fetchFlowClickCounts(env as never, "17", {
+        now,
+        lifetimeFlows: [{ flowId: "f1", createdAt }],
+      });
+      expect(counts?.get("f1")?.all_time).toBeNull();
+      expect(batch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reads more than forty lifetime boundaries atomically without exceeding one hundred bind parameters", async () => {
+    await publish([]);
+    const flows = Array.from({ length: 81 }, (_, index) => ({
+      flowId: `f${index + 1}`,
+      createdAt: lifetimeFlows[0].createdAt,
+    }));
+    const batch = vi.spyOn(DB, "batch");
+    const counts = await readFlowLifetimeCounts(DB, scope, flows, { nowMs: now, timeoutMs: 1500 });
+    expect(counts?.size).toBe(81);
+    expect([...counts!.values()].every((count) => count === 0)).toBe(true);
+    expect(batch).toHaveBeenCalledOnce();
+    expect(batch.mock.calls[0][0]).toHaveLength(3);
+  });
+
+  it("refuses a corrupt published receipt instead of calling its incomplete counts permanent", async () => {
+    await publish();
+    DB.raw.prepare("UPDATE flow_click_ledger_snapshots SET group_count=2").run();
+    const counts = await fetchFlowClickCounts(setup() as never, "17", { now, lifetimeFlows });
+    expect(counts?.get("f1")?.all_time).toBeNull();
   });
 });
