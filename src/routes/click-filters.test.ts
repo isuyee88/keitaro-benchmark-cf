@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { campaignSchema, flowSchema, sourceSchema } from "../lib/entities";
+import { rollupFlowClickHour } from "../lib/flow-click-ledger";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const SECRET = "filter-input-test";
 const ua =
@@ -18,6 +20,8 @@ async function hit(
     campaign?: Record<string, unknown>;
     source?: Record<string, unknown>;
     sql?: ReturnType<typeof vi.fn>;
+    db?: D1Database;
+    flowCreatedAt?: string;
   } = {},
 ) {
   const flows = [
@@ -28,6 +32,7 @@ async function hit(
       isDefault: 0,
       position: 0,
       weight: 100,
+      createdAt: options.flowCreatedAt,
       filters,
       directUrl: "https://matched.example/",
     },
@@ -59,6 +64,7 @@ async function hit(
     CLICK_AE: { writeDataPoint: write },
     UNIQUE_DO: { idFromName: vi.fn(), get: () => ({ isUnique: async () => ({ isUnique: true }) }) },
     ...(options.sql ? { ANALYTICS_SQL: { query: options.sql } } : {}),
+    ...(options.db ? { DB: options.db } : {}),
   };
   const token = await createCt3().sign(
     {
@@ -68,7 +74,7 @@ async function hit(
       flowId: "",
       landingId: "",
       variant: "v1",
-      issuedAt: new Date().toISOString(),
+      issuedAt: new Date(Date.now()).toISOString(),
     },
     SECRET,
   );
@@ -163,25 +169,104 @@ describe("full Flow filters at the real click boundary", () => {
     );
   });
 
-  it("queries all three click windows once, relying on Analytics SQL automatic sampling weights", async () => {
-    const sql = vi
-      .fn()
-      .mockResolvedValue({ data: [{ flowId: "f-filter", per_hour: 3, rolling_24h: 10, all_time: 99 }] });
-    const filters = config([
-      row("limit_clicks", ["4"], { window: "per_hour" }),
-      row("limit_clicks", ["100"], { window: "all_time" }),
-    ]);
-    expect((await hit(filters, { sql })).host).toBe("matched.example");
-    expect(sql).toHaveBeenCalledTimes(1);
-    const query = sql.mock.calls[0][0];
-    expect(query.query).toContain('events.analyticsEngine."keitaro_click_events_preview"');
-    expect(query.query).toContain("per_hour");
-    expect(query.query).not.toContain("_sample_interval");
-    expect(query.params.campaign).toBe("1");
-    expect(Date.parse(query.params.until) - Date.parse(query.params.hour)).toBe(3_600_000);
-    expect(Date.parse(query.params.until) - Date.parse(query.params.day)).toBe(86_400_000);
-    sql.mockResolvedValue({ data: [{ flowId: "f-filter", per_hour: 4, rolling_24h: 10, all_time: 99 }] });
-    expect((await hit(filters, { sql })).host).toBe("fallback.example");
+  describe("receipt-backed lifetime limits at the click boundary", () => {
+    const now = Date.parse("2026-11-10T01:23:45.000Z");
+    const createdAt = "2026-11-08T23:15:00.000Z";
+    const firstHour = Date.parse("2026-11-08T23:00:00.000Z");
+    const cutoff = Date.parse("2026-11-10T01:00:00.000Z");
+    // Completed history 89.25 + 6.5, plus the disjoint live tail 3.25 = lifetime 99.
+    // The first hour is outside 24h, so rolling_24h is only 6.5 + 3.25 = 9.75.
+    const live = { flowId: "f-filter", per_hour: 3.25, rolling_24h: 9.75, tail: 3.25, all_time: 1 };
+    let DB: Awaited<ReturnType<typeof createTestD1>>;
+
+    beforeEach(async () => {
+      vi.spyOn(Date, "now").mockReturnValue(now);
+      DB = await createTestD1();
+    });
+    afterEach(() => DB.close());
+
+    async function publishHistory(skipHour?: number) {
+      for (let hour = firstHour; hour < cutoff; hour += 3_600_000) {
+        if (hour === skipHour) continue;
+        const clicks = hour === firstHour ? 89.25 : hour === cutoff - 3_600_000 ? 6.5 : 0;
+        const data = clicks ? [{ flowId: "f-filter", clicks }] : [];
+        const result = await rollupFlowClickHour(
+          {
+            DB,
+            ANALYTICS_SQL: {
+              query: vi.fn().mockResolvedValue({
+                data,
+                rows: data.length,
+                statistics: { elapsed_ms: 1, rows_read: 1, bytes_read: 1 },
+              }),
+            },
+          },
+          { resourceRole: "preview", campaignId: "1" },
+          new Date(hour).toISOString(),
+          { nowMs: now },
+        );
+        expect(result).toMatchObject({ ok: true });
+      }
+    }
+
+    it("queries all three windows once with permanent history and automatic Analytics SQL sampling weights", async () => {
+      await publishHistory();
+      const sql = vi.fn().mockResolvedValue({ data: [live] });
+      const options = { sql, db: DB, flowCreatedAt: createdAt };
+      const filters = config([
+        row("limit_clicks", ["4"], { window: "per_hour" }),
+        row("limit_clicks", ["10"], { window: "rolling_24h" }),
+        row("limit_clicks", ["100"], { window: "all_time" }),
+      ]);
+      expect((await hit(filters, options)).host).toBe("matched.example");
+      expect(sql).toHaveBeenCalledOnce();
+      const query = sql.mock.calls[0][0];
+      expect(query.query).toContain('events.analyticsEngine."keitaro_click_events_preview"');
+      expect(query.query).toContain("per_hour");
+      expect(query.query).toContain("rolling_24h");
+      expect(query.query).toContain("timestamp >= $tail");
+      expect(query.query).not.toContain("AS all_time");
+      expect(query.query).not.toContain("_sample_interval");
+      expect(query.params.campaign).toBe("1");
+      expect(Date.parse(query.params.until) - Date.parse(query.params.hour)).toBe(3_600_000);
+      expect(Date.parse(query.params.until) - Date.parse(query.params.day)).toBe(86_400_000);
+      expect(query.params.tail).toBe(new Date(cutoff).toISOString());
+
+      // The retained AE all_time=1 is ignored: durable 95.75 + tail 3.25 reaches 99.
+      sql.mockClear();
+      expect((await hit(config([row("limit_clicks", ["99"], { window: "all_time" })]), options)).host).toBe(
+        "fallback.example",
+      );
+      expect(sql).toHaveBeenCalledOnce();
+
+      sql.mockClear().mockResolvedValue({ data: [{ ...live, per_hour: 4 }] });
+      expect((await hit(filters, options)).host).toBe("fallback.example");
+      expect(sql).toHaveBeenCalledOnce();
+
+      sql.mockClear().mockResolvedValue({ data: [{ ...live, rolling_24h: 10 }] });
+      expect((await hit(filters, options)).host).toBe("fallback.example");
+      expect(sql).toHaveBeenCalledOnce();
+    });
+
+    it.each(["IS", "IS_NOT"])("keeps lifetime unavailable with a missing zero-hour receipt under %s", async (mode) => {
+      await publishHistory(firstHour + 3_600_000);
+      const sql = vi.fn().mockResolvedValue({ data: [live] });
+      const filters = config([row("limit_clicks", ["100"], { mode, window: "all_time" })]);
+      expect((await hit(filters, { sql, db: DB, flowCreatedAt: createdAt })).host).toBe("fallback.example");
+      expect(sql).toHaveBeenCalledOnce();
+    });
+
+    it("allows a real OR match despite missing permanent coverage and rejects an unmatched alternative", async () => {
+      await publishHistory(firstHour + 3_600_000);
+      const sql = vi.fn().mockResolvedValue({ data: [live] });
+      const options = { sql, db: DB, flowCreatedAt: createdAt };
+      const limit = row("limit_clicks", ["100"], { window: "all_time" });
+      expect((await hit(config([limit, row("country", ["US"])], "OR"), options)).host).toBe("matched.example");
+      expect(sql).toHaveBeenCalledOnce();
+      sql.mockClear();
+      expect((await hit(config([limit, row("country", ["CA"])], "OR"), options)).host).toBe("fallback.example");
+      expect(sql).toHaveBeenCalledOnce();
+    });
   });
 
   it.each([undefined, { data: null }, { data: [{ flowId: "f-filter", per_hour: -1, rolling_24h: 0, all_time: 0 }] }])(
