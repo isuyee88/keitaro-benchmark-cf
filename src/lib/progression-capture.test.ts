@@ -193,4 +193,39 @@ describe("#104 trusted capture authority and immutable epochs", () => {
     const epochs = await readCaptureEpochs(env as never, scope);
     expect(epochs).toMatchObject({ ok: true, epochs: [{ generation: first?.generation, ingestionUntil: null }] });
   });
+
+  it("keeps the Node release proof and Worker enrollment contract consistent on real SQLite", async () => {
+    const modulePath = "../../ops/scripts/ci/progression-capture-release.mjs";
+    const { captureReleaseSql } = await import(modulePath);
+    const base = proof();
+    const invalid = [
+      { ...base, expectedMessage: "" },
+      { ...base, expectedMessage: "x".repeat(2049) },
+      { ...base, expectedTag: "gh-short" },
+      { ...base, health: { ...base.health, db: " unreachable " } },
+      { ...base, health: { ...base.health, environment: "preview" } },
+      { ...base, health: { ...base.health, cloudflareVersion: { id: deploymentId, tag } } },
+      { ...base, version: { ...base.version, annotations: { "workers/tag": tag, "workers/message": "wrong" } } },
+      {
+        ...base,
+        deployment: {
+          ...base.deployment,
+          versions: [
+            ...base.deployment.versions,
+            { version_id: "00000000-0000-0000-0000-000000000000", percentage: 0 },
+          ],
+        },
+      },
+    ];
+    const { DB, env } = await fixture();
+    for (const candidate of invalid) {
+      expect(() => captureReleaseSql(candidate)).toThrow();
+      expect(await registerVerifiedCaptureDeployment(env as never, candidate)).toMatchObject({ ok: false });
+    }
+    DB.exec(captureReleaseSql(base));
+    // The release-side SQL creates only an admitted release; explicit HTTP/control enablement is still necessary.
+    expect(await readTrustedCapture(env as never, scope)).toBeNull();
+    expect(await enableProgressionCapture(env as never, scope)).toMatchObject({ ok: true });
+    expect(await readTrustedCapture(env as never, scope)).toMatchObject({ evidence: `deployment:${deploymentId}` });
+  });
 });

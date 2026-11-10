@@ -114,10 +114,15 @@ curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
 
 - 每次 CI 发布使用 `gh-<完整 commit SHA>` 作为 Cloudflare Worker version tag，version message 写完整 commit SHA 与 GitHub Actions run URL；Cloudflare release details 与 GitHub run 因此可互相定位。
 - Wrangler 的 deploy JSONL 事件不保证包含已激活的 version ID/tag（4.157.0 的 dry-run 输出两者均为 `null`），不可将其当作发布凭据。部署命令成功后，workflow 读取 active deployment，再用 `wrangler versions view` 获取该版本元数据；仅当 active version ID、`workers/tag` 与 `workers/message` 同时精确匹配本次 commit/run 才通过版本记录。Summary 保存 deployment ID、version ID/tag/message、commit、run URL 与验收结果；`GET /api/health` 的 `cloudflareVersion` 提供当前请求实例的 version ID、tag 和创建时间（不缓存），可用于线上核对。
-- 精确版本回退：`node_modules/.bin/wrangler rollback <version-id> --message "原因；关联 GitHub run URL"`。Cloudflare 会创建新的 rollback deployment；回退目标是原版本 ID，新的 deployment/version ID 应连同原因写入 GitHub Actions run summary。
+- 精确版本回退：先运行 `node ops/scripts/ci/progression-capture-release.mjs revoke`，确认退出 0，再执行 `node_modules/.bin/wrangler rollback <version-id> --message "原因；关联 GitHub run URL"`。Cloudflare 会创建新的 rollback deployment；回退目标是原版本 ID，新的 deployment/version ID 应连同原因写入 GitHub Actions run summary。
 - 自动回退会在部署前读取当前 active deployment/version，并在验收失败时将其 version ID 显式传给 rollback；回退前再次读取 active deployment，并核对它仍是本次 `gh-<完整 SHA>` 版本，避免误退并发或人工部署；Actions summary 保存回退前 deployment/version 与回退后 deployment/version ID。
 - Wrangler deploy 非零退出不等于没有切换版本：Wrangler 可能已完成版本激活，随后在路由或 Cron 更新阶段失败。此路径先重新读取 active deployment；仍是部署前版本则记录 `none`，只有在当前为单一 100% 版本且 `wrangler versions view` 证明其 `workers/tag` 精确匹配本次 `gh-<完整 SHA>` 时才允许回退。分流、查询失败、版本 ID/tag 不匹配均 fail-closed 转人工，不猜测线上状态。
 - Worker 版本回退只恢复代码与版本配置，不会撤销 D1/KV/AE 的数据写入。D1 恢复须单独评估并使用 Time Travel bookmark（Free 最长 7 天、Paid 最长 30 天）；不得把数据库恢复自动绑到代码回退。迁移继续采用 expand-only，确保旧代码能兼容新 schema。
+- **#104 采集代次与发布**：0044 迁移建立发布登记和 scope epoch。CI 在迁移、构建成功后，部署命令之前运行 `node ops/scripts/ci/progression-capture-release.mjs revoke`；它撤销生产 role 的现役登记，并由 D1 trigger 在同一事务关闭其 epoch。必须收到成功写入回执并独立回读 `active=0` 才能切版本。手动 `deploy staging` / `deploy prod` 也执行此步骤，因为二者共享 Worker/D1；构建失败不改变采集权限。
+- CI 完成 exact version ID/tag 的 `prod-verify` 后运行 `register`：重新读取唯一 100% active deployment、该 version 的 `workers/tag` / `workers/message`、对应健康响应，再次核对 deployment 未变化，随后登记并回读确认。登记与 Worker helper 使用相同的 deployment/version/commit tag/provenance/health proof 语义，真实 SQLite 合同测试同时验证 Node 生成的 SQL 可供 Worker 显式 enable/read 使用。Node 不直接加载 Worker TypeScript，不开放 HTTP 发布登记接口，不扩大 Cloudflare token 权限。
+- 登记只承认版本，不启用任何 Campaign/Flow，也不设置 ingestion watermark。上线验收后如需业务采集，管理员对已核实的 scope 显式调用 `/api/admin/analytics/progression/capture/:campaignId/:flowId/enable`；每次重新启用创建新的 `business:<UUID>`，不能追溯补开历史。隐私/Flow/Campaign 资格变化会关闭原 epoch。手动发布默认保持关闭，未满足精确证据的版本不能登记。
+- 回滚命令之前再次 `revoke` 并确认关闭；旧 deployment record 和旧 epoch 不得复活，恢复旧代码也不恢复旧采集代次。登记失败走既有自动回滚/Issue 链；网络结果未知或回读不完整不得推测写入成功，脚本尝试撤销并重新确认，无法确认时转人工。此时必须先核对登记/epoch 的关闭状态再执行任何版本切换。
+- 脚本经固定生产配置读取 D1 binding ID，直接用 Node 启动仓库安装的 Wrangler JavaScript（`shell:false`），`--command` 使用固定 SQL 模板与 UTF-8 hex 文本字面量。小型控制写不使用会触发数据库导入的 `--file`，不打印 token、完整 proof 或工具原始响应。迁移守卫、PR/CI、版本归属核验和回滚目标约束继续生效。
 - **0033 独立池的回滚底线（#242）**：首次写入 independent Flow 后，最低兼容版本必须识别 `landing_offer_mode` 并拒绝其激活和执行。仅保持 inactive 不足以允许回退到完全忽略 mode 的旧版本，旧编辑器可能按默认 active 保存它。保留新列/池表，使用保留 mode/CAS/fail-closed 门禁的修复或回退 PR；生产回退前只读核实 independent 数据及目标版本能力。首次发布的自动回滚仍可能指向旧版本，因此必须在发布链成功后才创建 independent 验收草稿；一旦存在该数据，后续版本与其捕获的前一版本都必须满足此底线。
 - 自定义域解除：`wrangler domains delete keitaro-benchmark-cf <domain>`（高风险，人工确认）。
 - workflow 文件变更 SOP（classicPCtoken 一次性凭据通道、直推告警处置）见 `ops/runbook/cicd.md` §1/§3（CI-2 #75）。
@@ -273,9 +278,10 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
 checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/drift/preview-e2e）
 → setup-node → npm ci → active deployment snapshot（split traffic fail-closed）
 → expand-only-guard → d1 migrate staging（远程，经 CLOUDFLARE_API_TOKEN secret）
-→ build + check:bundle → wrangler deploy --var ENVIRONMENT:prod --tag gh-<full-sha> --message commit/run-url
+→ build + check:bundle → capture revoke + acknowledged readback → wrangler deploy --var ENVIRONMENT:prod --tag gh-<full-sha> --message commit/run-url
 → parse Wrangler version event + verify active deployment version ID → prod-verify（8 项冒烟 + health version ID/tag match）
-→ upload/active-version/verify failure → rollback <captured-prior-version-id> + assert restored deployment (红5)
+→ capture register（fresh exact deployment/version/health；不启用 scope）
+→ upload/active-version/verify/register failure → capture revoke + readback → rollback <captured-prior-version-id> + assert restored deployment (红5)
 → deploy/reconcile/verify 失败 → 自动开 [ci-deploy] 部署失败 Issue（指纹查重）
 ```
 

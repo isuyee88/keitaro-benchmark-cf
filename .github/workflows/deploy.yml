@@ -64,6 +64,11 @@ jobs:
         run: node ops/run.mjs d1 migrate staging
       - run: npm run build
       - run: npm run check:bundle
+      # Close every old capture epoch before changing this shared production Worker.
+      # A failed/unknown D1 acknowledgement blocks deployment; successful release enrollment never enables scopes.
+      - id: capture_revoke
+        name: Close progression capture before deployment
+        run: node ops/scripts/ci/progression-capture-release.mjs revoke
       # 部署生产（runbook 入口；GHA 是预授权通道，run.mjs prod ask 门不适用 GHA——
       # 直接 wrangler deploy + ENVIRONMENT:prod var，与 run.mjs deployProd 步骤等价）。
       # 不用 wrangler-action：官方 action 未按 SHA pin 前不入链（CI-7 收口统一处理）。
@@ -173,12 +178,20 @@ jobs:
           EXPECTED_VERSION_ID: ${{ steps.release.outputs.version_id }}
           EXPECTED_VERSION_TAG: ${{ steps.release.outputs.version_tag }}
         run: node ops/scripts/dev/prod-verify.mjs https://keitaro-benchmark-cf.suyee88.workers.dev
+      - id: capture_register
+        name: Admit the exact healthy progression release without enabling capture
+        if: steps.verify.outcome == 'success'
+        env:
+          PROXY_URL: ""
+          RELEASE_TAG: gh-${{ github.sha }}
+          RELEASE_MESSAGE: commit=${{ github.sha }} run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node ops/scripts/ci/progression-capture-release.mjs register https://keitaro-benchmark-cf.suyee88.workers.dev
       # 回滚覆盖验收失败，以及 deploy 非零退出但 active version tag 确认属于本次发布。
       # 迁移失败时 deploy 未执行（success() 语义自动跳过后续步）——没有新版本上线，
       # 无可回滚对象，历史生产版本原样在跑，无需回滚（评审 CI-7 纠正：migrate 失败
       # 列入回滚条件是文档性错误，会误导以为迁移失败也会切版本）。
       - id: rollback
-        if: always() && !cancelled() && ((steps.deploy.outcome == 'success' && (steps.release.outcome == 'failure' || steps.deployed.outcome == 'failure' || steps.verify.outcome == 'failure')) || steps.reconcile.outputs.action == 'rollback')
+        if: always() && !cancelled() && ((steps.deploy.outcome == 'success' && (steps.release.outcome == 'failure' || steps.deployed.outcome == 'failure' || steps.verify.outcome == 'failure' || steps.capture_register.outcome == 'failure')) || steps.reconcile.outputs.action == 'rollback')
         run: |
           if [[ "${{ steps.reconcile.outputs.action }}" == "rollback" ]]; then
             node_modules/.bin/wrangler deployments status --name keitaro-benchmark-cf --json > "$RUNNER_TEMP/pre-rollback-deployment.json"
@@ -211,6 +224,7 @@ jobs:
           }
           NODE
           fi
+          node ops/scripts/ci/progression-capture-release.mjs revoke
           echo "::error::部署后验收失败——自动回滚上一版本"
           node_modules/.bin/wrangler rollback "${{ steps.previous.outputs.version_id }}" --yes --message "Automatic rollback after prod verification failure; release commit=${{ github.sha }}; run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           node_modules/.bin/wrangler deployments status --name keitaro-benchmark-cf --json > "$RUNNER_TEMP/rollback-deployment.json"
@@ -242,6 +256,8 @@ jobs:
           console.log(`- Commit: ${process.env.RELEASE_SHA}`);
           console.log(`- GitHub run: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`);
           console.log(`- Verify outcome: ${process.env.VERIFY_OUTCOME}`);
+          console.log(`- Capture closure outcome: ${{ steps.capture_revoke.outcome }}`);
+          console.log(`- Capture release admission: ${{ steps.capture_register.outcome }} (no scope enabled)`);
           console.log(`- Active deployment ID: ${{ steps.deployed.outputs.deployment_id || 'unavailable' }}`);
           console.log(`- Previous active deployment: ${{ steps.previous.outputs.deployment_id }}`);
           console.log(`- Previous active version: ${{ steps.previous.outputs.version_id }}`);
@@ -262,7 +278,7 @@ jobs:
       # 但也须留痕转人工——评审 CI-7 指出原链此路无 Issue，run 只红无声）。覆盖两类：
       # 回滚已执行（非 skipped，含回滚自身失败）+ 部署前失败（rollback 尚未到，skipped）。
       - id: issue
-        if: ${{ !cancelled() && failure() && (steps.rollback.outcome != 'skipped' || steps.deploy.outcome != 'success' || steps.release.outcome == 'failure' || steps.deployed.outcome == 'failure' || steps.reconcile.outcome == 'failure' || steps.reconcile.outputs.action == 'manual' || steps.release_summary.outcome == 'failure') }}
+        if: ${{ !cancelled() && failure() && (steps.rollback.outcome != 'skipped' || steps.deploy.outcome != 'success' || steps.release.outcome == 'failure' || steps.deployed.outcome == 'failure' || steps.capture_register.outcome == 'failure' || steps.reconcile.outcome == 'failure' || steps.reconcile.outputs.action == 'manual' || steps.release_summary.outcome == 'failure') }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

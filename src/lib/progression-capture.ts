@@ -121,7 +121,7 @@ function releaseProof(value: unknown, environment: string) {
     health.cloudflareVersion.tag !== value.expectedTag ||
     typeof health.db !== "string" ||
     !health.db.trim() ||
-    ["unreachable", "missing-schema-version"].includes(health.db)
+    ["unreachable", "missing-schema-version"].includes(health.db.trim())
   )
     return null;
   return {
