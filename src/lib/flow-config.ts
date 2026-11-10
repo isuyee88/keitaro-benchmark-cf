@@ -30,7 +30,7 @@ export interface FlowConfig {
   /** #104-S3：Action schema——非 null 时完全取代 offer 决策：show_text/show_html → 写 AE +
    *  200 payload；show_404 → 404；do_nothing → 200 空体。后两者不写 AE（404 不计数口径）。
    *  旧快照/旧库无字段 → undefined/null，回退 offer 链（回归不破）。 */
-  actionType?: "show_text" | "show_html" | "show_404" | "do_nothing" | null;
+  actionType?: FlowActionType | null;
   actionPayload?: string | null;
   /** #138：Offer selection 时机（0030 列）。旧快照无字段 → undefined → before_click
    *  （现状语义，回归不破）；after_click 引擎接线挂 #108 PR-2（LP 出站时再选 offer）。 */

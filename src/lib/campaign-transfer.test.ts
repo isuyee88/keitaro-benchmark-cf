@@ -175,6 +175,21 @@ describe("internal Campaign transfer traversal", () => {
     expect(select).toHaveBeenCalledTimes(1);
   });
 
+  it("fails closed when the primary session cannot start", async () => {
+    const select = vi.fn();
+    const db = {
+      withSession: () => {
+        throw new Error("private primary failure");
+      },
+    } as unknown as D1Database;
+    expect(await followCampaignTransfers(db, { root, initialDecision: transfer("2") }, select)).toMatchObject({
+      ok: false,
+      reason: "target_unavailable",
+      path: ["1"],
+    });
+    expect(select).not.toHaveBeenCalled();
+  });
+
   it.each(["throws", "null"])("fails closed when the Campaign selector %s", async (failure) => {
     const db = await database();
     const select = vi.fn(async () => {

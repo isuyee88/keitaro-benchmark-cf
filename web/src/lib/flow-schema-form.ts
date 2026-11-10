@@ -1,5 +1,7 @@
 import {
   FLOW_ACTION_TYPES,
+  campaignTransferTargetError,
+  campaignTransferTargetId,
   inspectFlowSchema,
   validFlowDirectUrl,
   type FlowSchemaMode,
@@ -35,6 +37,10 @@ export function flowSchemaFormError(
     return "Enter a valid HTTPS Direct URL on another host, without credentials.";
   if (mode === "action" && !FLOW_ACTION_TYPES.some((type) => type === form.action_type))
     return "Choose an Action before saving.";
+  if (mode === "action" && form.action_type === "send_to_campaign") {
+    const error = campaignTransferTargetError(form.action_payload, String(form.campaign_id ?? ""));
+    if (error) return error;
+  }
   if (mode === "landings" && form.landing_offer_mode === "independent") {
     if (!pools) return "Complete Landing and Offer pools are required. Reload the Flow.";
     const error = flowPoolError(pools.landingPool, "Landing") || flowPoolError(pools.offerPool, "Offer");
@@ -66,9 +72,11 @@ export function flowSchemaPayload(
     direct_url: mode === "direct" ? String(form.direct_url).trim() : null,
     action_type: action ? String(form.action_type) : null,
     action_payload:
-      action && ["show_text", "show_html"].includes(String(form.action_type))
-        ? String(form.action_payload ?? "")
-        : null,
+      action && form.action_type === "send_to_campaign"
+        ? campaignTransferTargetId(form.action_payload)
+        : action && ["show_text", "show_html"].includes(String(form.action_type))
+          ? String(form.action_payload ?? "")
+          : null,
     offer_id: landings ? form.offer_id || null : null,
     landing_id: landings ? form.landing_id || null : null,
     offer_selection: form.offer_selection === "after_click" ? "after_click" : "before_click",

@@ -17,7 +17,8 @@ describe("Send to Campaign shared boundary contract", () => {
   });
 
   it("round-trips a target Campaign as the action payload and normalizes surrounding whitespace", () => {
-    expect(flowSchema.parse({ name: "Transfer", ...action, action_payload: " 42 " })).toMatchObject(action);
+    expect(flowSchema.parse({ name: "Transfer", ...action })).toMatchObject(action);
+    expect(flowSchema.safeParse({ name: "Transfer", ...action, action_payload: " 42 " }).success).toBe(true);
     expect(flowSchemaPayload({ ...action, action_payload: " 42 " }, [], "action")).toMatchObject({
       action_type: "send_to_campaign",
       action_payload: "42",

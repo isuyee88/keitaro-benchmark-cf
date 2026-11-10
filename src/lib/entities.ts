@@ -2,7 +2,7 @@
 // 字段名 API/DB 统一 snake_case（与 /api/admin/clicks 的 query 参数风格一致）。
 // 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
 import { z } from "zod";
-import { validFlowDirectUrl } from "../../shared/flow-schema";
+import { campaignTransferTargetError, FLOW_ACTION_TYPES, validFlowDirectUrl } from "../../shared/flow-schema";
 import { flowFilterRowError, parseFlowFilters, parseInboundAliases } from "../../shared/flow-filters";
 
 import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
@@ -335,52 +335,60 @@ export const flowOfferPoolSchema = z
   )
   .max(50);
 
-export const flowSchema = z.object({
-  landing_offer_mode: z.enum(["paired", "independent"]).default("paired"),
-  schema_revision: z.string().min(1).max(128).default("legacy"),
-  campaign_id: idRef,
-  name,
-  offer_id: idRef,
-  landing_id: idRef,
-  // #73：is_default 三态——0 Regular / 1 Default / 2 Forced（强制 rotation）。
-  // bool01 被多 schema 共用禁全局改，flows 专属扩 literal(2)；#101 起 DB CHECK
-  // (0,1,2)（0024）+ 点击侧三层决策接线（click.ts），三态全链路生效。
-  is_default: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
-  state: z.enum(["active", "inactive"]).default("active"), // F3：inactive 不参与点击决策
-  filters: flowFilters, // F3 二期：过滤条件（JSON 文本）
-  weight: z.number().int().min(0).max(10_000).default(100), // 相对权重，0 = 不参与轮换
-  position: z.number().int().min(0).max(10_000).default(0),
-  // F7 #17：Collect clicks / Schema / Monitoring / Notes。
-  collect_clicks: bool01On,
-  schema_type: z.enum(["redirect", "preload", "action"]).default("redirect"),
-  // #138：Offer selection 时机（Keitaro StreamObject offer_selection，0030 列）——
-  // before_click 签发时绑 offer（现状默认）；after_click 延迟到 LP 出站再选
-  // （引擎接线挂 #108 输出层 PR-2，快照字段先随本批定型）。
-  offer_selection: z.enum(["before_click", "after_click"]).default("before_click"),
-  // #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策。
-  // 仅 https、可空；与 rows 互斥（admin 写入层拦截）；「非本域」防御性校验在点击侧（zod 层不知部署域）。
-  direct_url: z
-    .string()
-    .trim()
-    .max(2048)
-    .nullable()
-    .default(null)
-    .refine(
-      (v) => v == null || v === "" || validFlowDirectUrl(v),
-      "direct_url must be an external https:// URL without credentials",
-    ),
-  // #104-S3：Action schema（Keitaro「Action」）——action_type 非空时完全取代 offer 决策。
-  //  界外值拒存（zod enum）；payload 仅内容型 action 使用（show_text/show_html），≤64KB（按 UTF-8 字节计，
-  //  避免多字节内容以码元计数绕过上限）。
-  action_type: z.enum(["show_text", "show_html", "show_404", "do_nothing"]).nullable().default(null),
-  action_payload: z
-    .string()
-    .refine((v) => v == null || new TextEncoder().encode(v).length <= 65_536, "action_payload must be <= 64KB (UTF-8)")
-    .nullable()
-    .default(null),
-  monitoring: bool01,
-  notes,
-});
+export const flowSchema = z
+  .object({
+    landing_offer_mode: z.enum(["paired", "independent"]).default("paired"),
+    schema_revision: z.string().min(1).max(128).default("legacy"),
+    campaign_id: idRef,
+    name,
+    offer_id: idRef,
+    landing_id: idRef,
+    // #73：is_default 三态——0 Regular / 1 Default / 2 Forced（强制 rotation）。
+    // bool01 被多 schema 共用禁全局改，flows 专属扩 literal(2)；#101 起 DB CHECK
+    // (0,1,2)（0024）+ 点击侧三层决策接线（click.ts），三态全链路生效。
+    is_default: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
+    state: z.enum(["active", "inactive"]).default("active"), // F3：inactive 不参与点击决策
+    filters: flowFilters, // F3 二期：过滤条件（JSON 文本）
+    weight: z.number().int().min(0).max(10_000).default(100), // 相对权重，0 = 不参与轮换
+    position: z.number().int().min(0).max(10_000).default(0),
+    // F7 #17：Collect clicks / Schema / Monitoring / Notes。
+    collect_clicks: bool01On,
+    schema_type: z.enum(["redirect", "preload", "action"]).default("redirect"),
+    // #138：Offer selection 时机（Keitaro StreamObject offer_selection，0030 列）——
+    // before_click 签发时绑 offer（现状默认）；after_click 延迟到 LP 出站再选
+    // （引擎接线挂 #108 输出层 PR-2，快照字段先随本批定型）。
+    offer_selection: z.enum(["before_click", "after_click"]).default("before_click"),
+    // #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策。
+    // 仅 https、可空；与 rows 互斥（admin 写入层拦截）；「非本域」防御性校验在点击侧（zod 层不知部署域）。
+    direct_url: z
+      .string()
+      .trim()
+      .max(2048)
+      .nullable()
+      .default(null)
+      .refine(
+        (v) => v == null || v === "" || validFlowDirectUrl(v),
+        "direct_url must be an external https:// URL without credentials",
+      ),
+    // #104-S3：Action schema（Keitaro「Action」）——action_type 非空时完全取代 offer 决策。
+    // Content payloads retain exact bytes; transfer payloads are validated as a Campaign ID below.
+    action_type: z.enum(FLOW_ACTION_TYPES).nullable().default(null),
+    action_payload: z
+      .string()
+      .refine(
+        (v) => v == null || new TextEncoder().encode(v).length <= 65_536,
+        "action_payload must be <= 64KB (UTF-8)",
+      )
+      .nullable()
+      .default(null),
+    monitoring: bool01,
+    notes,
+  })
+  .superRefine((value, ctx) => {
+    if (value.action_type !== "send_to_campaign") return;
+    const error = campaignTransferTargetError(value.action_payload, value.campaign_id);
+    if (error) ctx.addIssue({ code: "custom", path: ["action_payload"], message: error });
+  });
 
 /** Monitoring 的配置与运行时共用具体公共 URL 契约，不接受宏或内部网络目的地。 */
 export const monitoringTaskSchema = z

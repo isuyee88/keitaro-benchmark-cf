@@ -1,8 +1,21 @@
 /** Schema mode is derived from targets, not the historical schema_type delivery field. */
 export type FlowSchemaMode = "landings" | "direct" | "action";
-export const FLOW_ACTION_TYPES = ["show_text", "show_html", "show_404", "do_nothing"] as const;
+export const FLOW_ACTION_TYPES = ["show_text", "show_html", "show_404", "do_nothing", "send_to_campaign"] as const;
 export type FlowActionType = (typeof FLOW_ACTION_TYPES)[number];
 export type LandingOfferMode = "paired" | "independent";
+
+export function campaignTransferTargetId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const target = value.trim();
+  return /^[1-9]\d{0,18}$/.test(target) ? target : null;
+}
+
+export function campaignTransferTargetError(value: unknown, sourceCampaignId?: string | null): string | null {
+  const target = campaignTransferTargetId(value);
+  if (!target) return "Choose a valid target Campaign.";
+  if (target === sourceCampaignId?.trim()) return "Choose a different Campaign.";
+  return null;
+}
 
 export interface FlowSchemaInput {
   directUrl?: string | null;

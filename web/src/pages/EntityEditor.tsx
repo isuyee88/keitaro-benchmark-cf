@@ -38,7 +38,7 @@ import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
 import { flowSchemaFormError, flowSchemaFormMode, flowSchemaPayload } from "../lib/flow-schema-form";
 import { flowPoolPayload, parseFlowPool, type FlowPoolEntry } from "../lib/flow-pools";
 import { exportFlowSchema, importFlowSchema } from "../lib/flow-schema-transfer";
-import { resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
+import { FLOW_ACTION_TYPES, resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
@@ -735,6 +735,10 @@ function FlowSchemaFields({
   allowLegacyAfter,
   landingOptions,
   offerOptions,
+  campaignOptions,
+  campaignsLoading,
+  campaignsError,
+  onReloadCampaigns,
 }: {
   form: Record<string, string | number>;
   mode: FlowSchemaMode | null;
@@ -749,9 +753,14 @@ function FlowSchemaFields({
   allowLegacyAfter?: boolean;
   landingOptions: Array<{ value: string; label: string }>;
   offerOptions: Array<{ value: string; label: string }>;
+  campaignOptions: Array<{ value: string; label: string }>;
+  campaignsLoading: boolean;
+  campaignsError: boolean;
+  onReloadCampaigns: () => void;
 }) {
   const group = useId();
   const independent = form.landing_offer_mode === "independent";
+  const availableCampaigns = campaignOptions.filter((campaign) => campaign.value !== String(form.campaign_id ?? ""));
   const error = flowSchemaFormError(mode, form, window.location.href, { landingPool, offerPool, allowLegacyAfter });
   const runtime = resolveFlowTarget(
     { directUrl: String(form.direct_url ?? ""), actionType: String(form.action_type ?? "") },
@@ -900,16 +909,55 @@ function FlowSchemaFields({
               data-testid="flow-action-type"
               className="tc-select w-full"
               value={String(form.action_type ?? "")}
-              onChange={(e) => onChange({ action_type: e.target.value })}
+              onChange={(e) => onChange({ action_type: e.target.value, action_payload: "" })}
             >
               <option value="">Choose an Action</option>
-              {["show_text", "show_html", "show_404", "do_nothing"].map((value) => (
+              {FLOW_ACTION_TYPES.map((value) => (
                 <option key={value} value={value}>
-                  {value}
+                  {value === "send_to_campaign" ? "Send to Campaign" : value}
                 </option>
               ))}
             </select>
           </label>
+          {form.action_type === "send_to_campaign" && (
+            <div className="space-y-2 text-sm">
+              <label className="block space-y-2">
+                <span>Target Campaign</span>
+                <select
+                  aria-label="Target Campaign"
+                  data-testid="flow-target-campaign"
+                  className="tc-select w-full"
+                  value={String(form.action_payload ?? "").trim()}
+                  disabled={campaignsLoading || campaignsError}
+                  onChange={(event) => onChange({ action_payload: event.target.value })}
+                >
+                  <option value="">{campaignsLoading ? "Loading Campaigns…" : "Choose a target Campaign"}</option>
+                  {String(form.action_payload ?? "").trim() &&
+                    !availableCampaigns.some((campaign) => campaign.value === String(form.action_payload).trim()) && (
+                      <option value={String(form.action_payload).trim()} disabled>
+                        Unavailable Campaign ({String(form.action_payload).trim()})
+                      </option>
+                    )}
+                  {availableCampaigns.map((campaign) => (
+                    <option key={campaign.value} value={campaign.value}>
+                      {campaign.label} (#{campaign.value})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {campaignsError && (
+                <span role="alert" className="block text-[var(--tc-neg)]">
+                  Could not load Campaigns.{" "}
+                  <button type="button" className="underline" onClick={onReloadCampaigns}>
+                    Retry
+                  </button>
+                </span>
+              )}
+              <span className="block text-xs text-[var(--tc-muted)]">
+                Continue in an active Campaign while retaining the original traffic parameters.
+              </span>
+            </div>
+          )}
           {["show_text", "show_html"].includes(String(form.action_type)) && (
             <label className="block space-y-2 text-sm">
               <span>Action payload</span>
@@ -1258,6 +1306,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
+  const transferCampaignsQ = useQuery({
+    queryKey: ["entities", "campaigns"],
+    queryFn: () => listAllEntities("campaigns"),
+    enabled: name === "flows" || (name === "campaigns" && !isNew),
+    retry: false,
+  });
+  const transferCampaignOptions = (transferCampaignsQ.data ?? [])
+    .filter((campaign) => campaign.state === "active" && !campaign.archived_at)
+    .map((campaign) => ({ value: String(campaign.id), label: String(campaign.name ?? campaign.id) }));
   const landingsQ = useQuery({
     queryKey: ["entities", "landings"],
     queryFn: () => listAllEntities("landings"),
@@ -1339,7 +1396,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         filters: flowForm.filters || null,
         monitoring: flowForm.monitoring,
         notes: flowForm.notes || null,
-        ...flowSchemaPayload({ ...flowForm }, flowRowsToJson(newFlowRows), newFlowMode, inlinePoolDraft),
+        ...flowSchemaPayload(
+          { ...flowForm, campaign_id: String(id) },
+          flowRowsToJson(newFlowRows),
+          newFlowMode,
+          inlinePoolDraft,
+        ),
       }),
     onSuccess: () => {
       void refreshEntityCache(qc, "flows");
@@ -1739,6 +1801,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 allowLegacyAfter={poolDraft.allowLegacyAfter}
                 landingOptions={refOptions.landings ?? []}
                 offerOptions={refOptions.offers ?? []}
+                campaignOptions={transferCampaignOptions}
+                campaignsLoading={transferCampaignsQ.isLoading}
+                campaignsError={transferCampaignsQ.isError}
+                onReloadCampaigns={() => void transferCampaignsQ.refetch()}
               />
             </div>
           );
@@ -2372,7 +2438,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 )}
                 {flowTab === "Schema" && (
                   <FlowSchemaFields
-                    form={{ ...flowForm }}
+                    form={{ ...flowForm, campaign_id: String(id) }}
                     mode={newFlowMode}
                     onModeChange={setNewFlowMode}
                     onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
@@ -2393,6 +2459,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       value: String(o.id),
                       label: String(o.name ?? o.id),
                     }))}
+                    campaignOptions={transferCampaignOptions}
+                    campaignsLoading={transferCampaignsQ.isLoading}
+                    campaignsError={transferCampaignsQ.isError}
+                    onReloadCampaigns={() => void transferCampaignsQ.refetch()}
                   />
                 )}
                 <div hidden={flowTab !== "Filters"}>
@@ -2449,7 +2519,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     flowDestinationCatalogLoading ||
                     flowDestinationCatalogError ||
                     Boolean(newFlowFilterError) ||
-                    Boolean(flowSchemaFormError(newFlowMode, { ...flowForm }, window.location.href, inlinePoolDraft)) ||
+                    Boolean(
+                      flowSchemaFormError(
+                        newFlowMode,
+                        { ...flowForm, campaign_id: String(id) },
+                        window.location.href,
+                        inlinePoolDraft,
+                      ),
+                    ) ||
                     !flowForm.name.trim()
                   }
                   onClick={() => {
