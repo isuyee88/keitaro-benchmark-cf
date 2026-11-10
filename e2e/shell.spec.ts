@@ -141,6 +141,11 @@ for (const route of ROUTES) {
 
 test("Campaign shell preserves its session after grouped Flow stats finish", async ({ page }) => {
   let escapedGroupRequests: string[] = [];
+  let escapedClickApiRequests: string[] = [];
+  await page.route("**/api/admin/campaigns/*/click-api-token", async (route) => {
+    escapedClickApiRequests = [...escapedClickApiRequests, route.request().url()];
+    await route.fulfill({ status: 401, json: { ok: false, error: "unmocked Click API metadata" } });
+  });
   // Register first: a missing shell fixture must hit a deterministic 401, never the real Worker.
   await page.route("**/api/report/group**", async (route) => {
     escapedGroupRequests = [...escapedGroupRequests, route.request().url()];
@@ -148,11 +153,16 @@ test("Campaign shell preserves its session after grouped Flow stats finish", asy
   });
   await mockShell(page);
 
+  const clickApiMetadata = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/click-api-token"),
+  );
   const groupedStats = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/report/group" && response.request().method() === "GET",
   );
   await page.goto("/campaigns/demo");
   const response = await groupedStats;
+  expect((await clickApiMetadata).status()).toBe(200);
+  expect(escapedClickApiRequests).toEqual([]);
   expect(await response.finished()).toBeNull();
   expect({ status: response.status(), escapedGroupRequests }).toEqual({ status: 200, escapedGroupRequests: [] });
   expect(await response.json()).toEqual({ ok: true, dims: ["flowId"], rows: [], has_more: false });

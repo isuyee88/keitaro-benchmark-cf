@@ -6,7 +6,17 @@ import type { Page } from "@playwright/test";
 const ENTITY_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)(\?[^/]*)?$/;
 const ENTITY_ITEM_RE = /\/api\/admin\/(offers|campaigns|flows|landings|sources|networks|domains|groups)\/([^/?]+)$/;
 
+/** Existing Campaign fixtures have no Click API credential; writes require a dedicated fixture. */
+export async function mockCampaignClickApiMetadata(page: Page): Promise<void> {
+  await page.route("**/api/admin/campaigns/*/click-api-token", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: { ok: true, enabled: false, has_token: false, issued_at: null } })
+      : route.fallback(),
+  );
+}
+
 export async function mockEntityApi(page: Page): Promise<void> {
+  await mockCampaignClickApiMetadata(page);
   await page.route("**/api/report/networks**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );

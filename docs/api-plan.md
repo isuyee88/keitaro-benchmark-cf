@@ -294,7 +294,7 @@ GET 与其他消费者的行为不在本次变更范围。
 
 | Keitaro 官方面（实测出处） | 对应本平台 | 采纳/豁免 |
 |---|---|---|
-| **Click API**：`/click_api/v3?token=<campaign_token>&log=&info=` → JSON(302 info)；401=token 无效/未找到、409=功能关闭 | `GET /c/:token`（ct3） | 🔄 **部分采纳**：对齐「无状态点击分发 + 用响应 info 拿引用」语义，但 Keitaro 用**明文字母数字 campaign token**、本平台用 **HMAC 签名 token**——**不直接兼容 Keitaro token 换入**。`info.sub_id`↔本平台 b1 `clickId`、`info.campaign_id/stream_id/landing_id/offer_id`↔ct3/AE 对应槽、`info.uniqueness`↔DO 去重、`info.is_bot`↔b10，均已对齐 |
+| **Click API**：`/click_api/v3?token=<campaign_token>&log=&info=` → JSON；401=token 无效/未找到、409=功能关闭 | `GET /click_api/v3`，与 `/c/:token` 共用执行器 | 🔄 **部分采纳**：独立 Campaign API 凭证只存摘要，JSON 包装实际响应，支持 info/log 与 meta/JS/HTTP 目标 URL；`info.uniqueness` 仅实现 campaign，stream/global 仍由 #135 跟踪，不以 Ct3 或模板字段代替 API。契约与边界见 [Campaign Click API](campaign-click-api.md)。 |
 | **Admin API**：`/admin_api/v1/<res>`（GET/POST/PUT/DELETE）+ header `Api-Key:<key>` 或 `Authorization: Bearer`；Keitaro 所有面板请求都走它 + `?batch`/`?bulk` 批量合并 | `/api/admin/*`（JWT CRUD） | ✅ **采纳（自建）**：REST 语义与鉴权头对齐，但**不复刻其私有 Swagger（admin-api.docs.keitaro.io/openapi.json）路径**——自建 RESTful 更可控；`Api-Key` 方案对齐为 `Authorization: Bearer <jwt>`。批量合并对齐 M4 `/api/batch/*` |
 | **Postback**：`/postback-key/postback?subid=<clickId>&status=<s>&tid=<txn>&payout=&cost=&currency=&sub_id_1..30=&return=`（GET/POST）；`subid`+`status` 为必填 | `POST /api/postback` | ✅ **采纳**：**参数语义逐项对齐**（§5.4），且端点路径故意不同（见 5.4 别名位）。query 参数传法（subid/status/tid/payout）作为 M4 完善方向 |
 | **Reports → Create report** | `GET /api/report(over)` | ✅ **采纳**：维度聚合报表读 API |
@@ -328,7 +328,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 
 | Keitaro（实测） | 本平台 | 豁免/决策理由 |
 |---|---|---|
-| Click API `token` = **明文 campaign token**（q831vzbx…） | `/c/:token` ct3 签名 | 本平台用 HMAC 签名 token 防伪造 + 防开放重定向（更安全）；**不承诺 Keitaro token 换入可迁** |
+| Click API `token` = **campaign API credential** | `/click_api/v3` 独立随机凭证；`/c/:token` 使用另一种 Ct3 签名 | 凭证生成/轮换/禁用/撤销在 Campaign 专属控件管理；旧 `campaigns.token` 不授予访问权限。API 凭证与 Ct3/CTA 分用途，格式不承诺直接迁移。 |
 | Admin API `Api-Key` header | `Authorization: Bearer <jwt>` | 对齐 Bearer 形态；自建私有 RESTful + Swagger（admin-api.docs.keitaro.io）状态下 `/openapi.json` 不直接复刻 |
 | Postback 端点路径 `/postback-key/postback?subid=...` | `/api/postback`（body JSON） | **端点路径故意不同**。M4 若需让 Keitaro 网络方**直发**，加**兼容别名路径**：`GET /pb/:key/postback?subid=&status=&tid=` 映射非平台字段 → ct3/幂等字段（`subid`→clickId、`tid`→conversion_id、`payout`→revenue、`status`→enum 映射），列入 M4 待决 #3 |
 | `sub_id_N` 全 30 槽 | **b13–b21 共 10 槽** | 用户定档最低 10；报表维度/写配额成本合理，M4 实测需要再扩 |

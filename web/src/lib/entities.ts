@@ -148,7 +148,13 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         type: "number",
         helpText: "Visitor binding uses a sliding expiry. Leave blank for 24 hours. Values are stored in seconds.",
       },
-      { key: "token", label: "Token ({campaign})", type: "text" },
+      {
+        key: "token",
+        label: "Legacy token (compatibility)",
+        type: "text",
+        helpText:
+          "Retained for existing API records. Manage Click API credentials in the dedicated Click API controls.",
+      },
       {
         key: "bind_visitors",
         label: "Bind visitors",

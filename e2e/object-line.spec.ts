@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { mockSettingsApi } from "./helpers";
+import { mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
 
 // M6.3 对象线：列表模板（工具条/统计列/搜索/分页/Export）+ 编辑器弹层（tabs/800px）
 // + Campaign 整页分栏与 Create Flow 弹层。数据全部为脱敏 fixture。
@@ -14,6 +14,7 @@ const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
+  await mockCampaignClickApiMetadata(page);
   const store: Record<string, Row[]> = {
     campaigns: [],
     offers: [],
