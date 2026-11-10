@@ -120,6 +120,45 @@ describe("clickDetailQuery", () => {
 });
 
 describe("GET /api/admin/clicks", () => {
+  it.each([
+    ["referrer", "blob11"],
+    ["cost", "double2"],
+  ])("exposes captured click fields and supports sorting by %s", async (key, slot) => {
+    const query = vi.fn().mockResolvedValue({
+      data: [
+        {
+          ts: "2026-11-03T10:00:00Z",
+          clickId: "c1",
+          campaignId: "camp",
+          referrer: "https://publisher.example/article",
+          cost: "0.75",
+        },
+      ],
+    });
+    const response = await app.request(
+      `/api/admin/clicks?sort=${key}&order=desc`,
+      AUTH,
+      env({ ANALYTICS_SQL: { query } }),
+    );
+    expect(response.status).toBe(200);
+    const body: any = await response.json();
+    expect(body.rows[0]).toMatchObject({
+      referrer: "https://publisher.example/article",
+      cost: 0.75,
+    });
+    const sql = query.mock.calls[0][0].query as string;
+    expect(sql).toMatch(/blob11\s+AS referrer/);
+    expect(sql).toMatch(/double2\s+AS cost/);
+    expect(sql).toContain(`ORDER BY ${slot} DESC, timestamp DESC, blob1 DESC`);
+  });
+
+  it("normalizes absent referrer and zero cost without inventing a referrer", () => {
+    expect(mapClickRows([{ cost: 0, referrer: null }])[0]).toMatchObject({
+      cost: 0,
+      referrer: null,
+    });
+  });
+
   it("limit=2 且 AE 返回 3 行 → 只回 2 行并给 next_before", async () => {
     const query = vi.fn().mockResolvedValue({
       data: [

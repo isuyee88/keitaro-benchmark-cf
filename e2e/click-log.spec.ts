@@ -257,6 +257,54 @@ test("column toggle persists in localStorage across reloads", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test("optional columns are searchable, selectable and retained after reload", async ({ page }) => {
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await page.getByTestId("column-picker").click();
+  const search = page.getByRole("searchbox", { name: "Search columns" });
+  await search.fill("Sub ID 30");
+  await page.getByRole("checkbox", { name: "Sub ID 30", exact: true }).check();
+  await expect(
+    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 30", exact: true }),
+  ).toBeVisible();
+  await search.fill("year");
+  await page.getByRole("checkbox", { name: "Select All", exact: true }).check();
+  await expect(page.getByTestId("click-table").getByRole("columnheader", { name: "Year", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 30", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("2026");
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(page.getByTestId("click-table").locator("thead th")).toHaveCount(20);
+});
+
+test("optional captured columns display actual values and configured currency on direct entry", async ({ page }) => {
+  await mockClicks(page);
+  await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "EUR" } }));
+  await page.route("**/api/admin/clicks**", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        rows: [{ ...ROWS[0], referrer: "https://referrer.example/path", cost: 1.25 }],
+        next_before: null,
+        has_more: false,
+      },
+    }),
+  );
+  await page.goto("/reports/clicks");
+  await page.getByTestId("column-picker").click();
+  const search = page.getByRole("searchbox", { name: "Search columns" });
+  await search.fill("Referrer");
+  await page.getByRole("checkbox", { name: "Referrer", exact: true }).check();
+  await search.fill("Cost");
+  await page.getByRole("checkbox", { name: "Cost", exact: true }).check();
+  const row = page.getByTestId("click-table").locator("tbody tr").first();
+  await expect(row).toContainText("https://referrer.example/path");
+  await expect(row).toContainText("€1.25");
+});
+
 test("CSV header matches the visible table columns", async ({ page }, testInfo) => {
   // CI-4（#77）：远程（CF Preview）多 worker 下导出竞速与 conversion-log CSV 同型——
   // 401 偶发入 console（预发 route-mock 拦不到真实 health/接口探测），45s + 显式 15s + 同型重试。

@@ -1,7 +1,7 @@
 // clicks.test.ts（web）—— CSV 导出纯函数：表头/转义/公式注入防护。
 import { describe, it, expect, vi } from "vitest";
 
-import { CLICK_COLUMNS, clicksToCsv, type ClickRow } from "./clicks";
+import { CLICK_COLUMNS, DEFAULT_CLICK_COLUMNS, clicksToCsv, type ClickRow } from "./clicks";
 
 const ROW: ClickRow = {
   ts: "2026-11-03T10:00:00Z",
@@ -44,7 +44,7 @@ describe("clicksToCsv", () => {
   it("未采集列导出 —，不伪造空值", () => {
     expect(col("ip").missing).toBe(true);
     expect(col("ip").value(ROW)).toBe("—");
-    expect(CLICK_COLUMNS).toHaveLength(20);
+    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(20);
   });
 });
 

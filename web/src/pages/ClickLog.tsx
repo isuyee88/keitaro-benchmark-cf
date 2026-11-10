@@ -8,6 +8,7 @@ import Modal from "../components/Modal";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
+import { useDisplayCurrency } from "../lib/display-currency";
 import {
   ALL_COLUMN_KEYS,
   CLICK_COLUMNS,
@@ -35,6 +36,7 @@ interface Filters {
 const EMPTY_FILTERS: Filters = { range: "24h", campaignId: "", offerId: "", country: "", subId: "" };
 
 export default function ClickLog() {
+  useDisplayCurrency();
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -84,13 +86,14 @@ export default function ClickLog() {
   const rows = query.data?.rows ?? [];
   const visibleColumns = useMemo(() => CLICK_COLUMNS.filter((c) => visible.includes(c.key)), [visible]);
 
-  const toggleColumn = (key: ClickColumnKey) => {
-    const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
+  const changeColumns = (next: ClickColumnKey[]) => {
     const ordered = ALL_COLUMN_KEYS.filter((k) => next.includes(k));
     const finalCols: ClickColumnKey[] = ordered.length > 0 ? ordered : ["ts"];
     setVisible(finalCols);
     saveVisibleColumns(finalCols);
   };
+  const toggleColumn = (key: ClickColumnKey) =>
+    changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
 
   const toggleSort = (key: ClickColumnKey) => {
     if (!CLICK_SORTABLE_KEYS.includes(key)) return; // missing 列无值，不可排序
@@ -150,6 +153,7 @@ export default function ClickLog() {
             columns={CLICK_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
             visible={visible}
             onToggle={toggleColumn}
+            onChange={changeColumns}
             onReset={() => {
               setVisible(DEFAULT_CLICK_COLUMNS);
               saveVisibleColumns(DEFAULT_CLICK_COLUMNS);

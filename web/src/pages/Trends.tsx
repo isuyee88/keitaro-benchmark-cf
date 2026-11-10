@@ -9,6 +9,7 @@ import ReportGrid from "../components/ReportGrid";
 import DashboardChart from "../components/DashboardChart";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
+import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-preferences";
 import { downloadCsvAndRecord } from "../lib/exports";
 import {
   bucketLabel,
@@ -43,16 +44,39 @@ const METRICS = [
   { key: "cr", label: "CR", render: (r: TimeSeriesPoint) => fmtPct(r.cr) },
   { key: "epc", label: "EPC (all)", render: (r: TimeSeriesPoint) => fmtMoney(r.epc) },
   { key: "roi", label: "ROI (all)", render: (r: TimeSeriesPoint) => fmtPct(r.roi) },
+  { key: "payout", label: "Payout", render: (r: TimeSeriesPoint) => fmtMoney(r.payout) },
+  { key: "sales", label: "Sales", render: (r: TimeSeriesPoint) => fmtInt(r.sales) },
+  { key: "leads", label: "Leads", render: (r: TimeSeriesPoint) => fmtInt(r.leads) },
+  { key: "rejected", label: "Rejected", render: (r: TimeSeriesPoint) => fmtInt(r.rejected) },
+  { key: "cpc", label: "CPC", render: (r: TimeSeriesPoint) => fmtMoney(r.cpc) },
 ] as const;
 
 type MetricKey = (typeof METRICS)[number]["key"];
+const DEFAULT_METRICS: MetricKey[] = [
+  "clicks",
+  "uniques",
+  "conversions",
+  "revenue",
+  "cost",
+  "profit",
+  "cr",
+  "epc",
+  "roi",
+];
+
+const COLUMN_PREFERENCES = {
+  storageKey: "trends.columns.v1",
+  defaultColumns: DEFAULT_METRICS,
+  availableColumns: METRICS.map((column) => column.key),
+};
 
 export default function Trends() {
   useDisplayCurrency();
   const [segment, setSegment] = useState<Segment>("Days");
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
-  const [visible, setVisible] = useState<MetricKey[]>(METRICS.map((m) => m.key));
+  const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
+  const changeColumns = (keys: string[]) => setVisible(saveColumnPreferences(COLUMN_PREFERENCES, keys));
   const [params, setParams] = useSearchParams();
   const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
     const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
@@ -148,8 +172,11 @@ export default function Trends() {
           <ColumnPicker
             columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
             visible={visible}
-            onToggle={(key) => setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))}
-            onReset={() => setVisible(METRICS.map((m) => m.key))}
+            onChange={changeColumns}
+            onToggle={(key) =>
+              changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
+            }
+            onReset={() => changeColumns(DEFAULT_METRICS)}
           />
         </div>
       </div>
