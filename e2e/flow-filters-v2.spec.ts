@@ -182,6 +182,52 @@ test("#190 safe mask help distinguishes arbitrary spans from single digits", asy
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("? matches one digit");
 });
 
+for (const context of ["standalone", "Campaign inline"] as const) {
+  for (const draft of ["Parameter", "IP", "timezone"] as const) {
+    test(`#190 ${context} keeps an incomplete ${draft} draft structured across Tabs and still validates Save`, async ({
+      page,
+    }) => {
+      const inline = context === "Campaign inline";
+      const state = await editorApi(page, inline ? "campaigns" : "flows");
+      await page.goto(inline ? "/campaigns/1" : "/flows/1");
+      if (inline) await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+      const editor = inline ? page.getByRole("dialog", { name: "Create Flow" }) : page;
+      const save = editor.getByRole("button", { name: inline ? "Apply" : "Save", exact: true });
+      if (inline) {
+        await editor.getByLabel("Flow name", { exact: true }).fill("Draft fixture");
+        await editor.getByRole("button", { name: "Schema", exact: true }).click();
+        await editor.getByRole("radio", { name: "Direct URL", exact: true }).check();
+        await editor.getByTestId("flow-direct-url").fill("https://draft.example/");
+      }
+      await expect(save).toBeEnabled();
+      await editor.getByRole("button", { name: "Filters", exact: true }).click();
+      await editor.getByTestId("flow-filters-add").click();
+      const type = draft === "Parameter" ? "parameter" : draft === "IP" ? "ip" : "date";
+      await editor.getByLabel("Filter type 1").selectOption(type);
+      const value = draft === "Parameter" ? "campaign*" : draft === "IP" ? "999.0.0.1" : "2026-11-10";
+      await editor.getByLabel("Filter values 1").fill(value);
+      if (draft === "timezone") await editor.getByLabel("Filter timezone 1").fill("Invalid/Timezone");
+      await expect(save).toBeDisabled();
+      await editor.getByRole("button", { name: "Main", exact: true }).click();
+      await editor.getByRole("button", { name: "Filters", exact: true }).click();
+      await expect(editor.getByLabel("Filter configuration JSON")).toHaveCount(0);
+      await expect(editor.getByLabel("Filter type 1")).toHaveValue(type);
+      await expect(editor.getByLabel("Filter values 1")).toHaveValue(value);
+      await expect(save).toBeDisabled();
+      if (draft === "Parameter") {
+        await expect(editor.getByLabel("Filter parameter 1")).toHaveValue("");
+        await editor.getByLabel("Filter parameter 1").fill("creative");
+      } else if (draft === "IP") await editor.getByLabel("Filter values 1").fill("192.0.2.1");
+      else {
+        await expect(editor.getByLabel("Filter timezone 1")).toHaveValue("Invalid/Timezone");
+        await editor.getByLabel("Filter timezone 1").fill("Asia/Shanghai");
+      }
+      await expect(save).toBeEnabled();
+      expect(state.writes).toHaveLength(0);
+    });
+  }
+}
+
 test("#190 Filters keep invalid and unavailable stored conditions visible and block saving", async ({ page }) => {
   await editorApi(page, "flows", {
     filters: JSON.stringify({ keyword: ["@regexp /vpn.*/"], proxy: ["true"], unknown_filter: ["keep-me"] }),
