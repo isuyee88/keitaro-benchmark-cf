@@ -82,7 +82,7 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
   );
 }
 
-/** 对象写穿 KV：失败只影响缓存新鲜度，不回滚已提交的 D1 写。 */
+/** Publish after D1 commit; periodic D1 reconciliation repairs failures without relying on a KV dirty write. */
 async function syncOfferCache(
   c: Context<{ Bindings: Env }>,
   name: EntityName,
@@ -99,7 +99,7 @@ async function syncOfferCache(
       await syncLandingConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     } else if (name === "sources") await syncSourceConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
-    /* KV 故障：TTL 或下次保存重试 */
+    console.warn("[runtime] snapshot publication deferred", { entity: name, id: String(row.id) });
   }
 }
 
@@ -626,7 +626,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       try {
         await removeOfferConfig(c.env.DOMAIN_CONFIG_CACHE, id);
       } catch {
-        /* KV 故障：TTL 到期后自然失效 */
+        console.warn("[runtime] archive publication deferred", { entity: name, id });
       }
     } else if (name === "campaigns") {
       try {
@@ -634,19 +634,19 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
         await removeCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id);
       } catch {
-        /* KV 故障：TTL 到期后自然失效 */
+        console.warn("[runtime] archive publication deferred", { entity: name, id });
       }
     } else if (name === "flows") {
       try {
         await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, flowCampaign);
       } catch {
-        /* KV 故障：TTL 到期后自然失效 */
+        console.warn("[runtime] archive publication deferred", { entity: name, id });
       }
     } else if (name === "landings") {
       try {
         await removeLandingConfig(c.env.DOMAIN_CONFIG_CACHE, id);
       } catch {
-        /* KV 故障：TTL 到期后自然失效 */
+        console.warn("[runtime] archive publication deferred", { entity: name, id });
       }
     } else if (name === "sources") {
       await syncOfferCache(c, name, { id, archived_at: new Date().toISOString() });

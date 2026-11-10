@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
-import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
+import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
+import FilterDialog from "../components/FilterDialog";
 import Pagination from "../components/Pagination";
 import ReportGrid from "../components/ReportGrid";
 import DashboardChart from "../components/DashboardChart";
@@ -13,7 +14,9 @@ import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-pref
 import { downloadCsvAndRecord } from "../lib/exports";
 import {
   bucketLabel,
-  fetchTimeSeriesReport,
+  fetchTimeSeriesReportPage,
+  reportFiltersToRules,
+  reportRulesToFilters,
   fmtInt,
   fmtMoney,
   fmtPct,
@@ -21,9 +24,15 @@ import {
   RANGES,
   type Bucket,
   type TimeSeriesPoint,
+  type ReportFilters,
 } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
+import {
+  CONVERSION_METRICS_NOTICE,
+  displayReportMetric,
+  hasConversionMetrics,
+} from "../../../shared/report-capabilities";
 
 type Segment = "Months" | "Weekdays" | "Days" | "Hours";
 
@@ -84,9 +93,10 @@ export default function Trends() {
     return { kind: "preset", key: presetRange(params.get("range")) ?? "30d" };
   });
   const [dateOpen, setDateOpen] = useState(false);
+  const [filters, setFilters] = useState<ReportFilters>({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const conf = SEGMENTS.find((s) => s.key === segment)!;
-  const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
-  const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);
+  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
 
   useEffect(() => {
     const next = new URLSearchParams();
@@ -101,18 +111,23 @@ export default function Trends() {
   }, [dateValue, params, setParams]);
 
   const {
-    data = [],
+    data: report,
     error,
     isLoading,
     refetch,
     isFetching,
   } = useQuery({
-    queryKey: ["trends", conf.bucket, since, until],
-    queryFn: () => fetchTimeSeriesReport(conf.bucket, since, { metrics: true, untilIso: until }),
+    queryKey: ["trends", conf.bucket, since, until, filters],
+    queryFn: () => fetchTimeSeriesReportPage(conf.bucket, since, { metrics: true, untilIso: until, filters }),
   });
 
+  const data = report?.rows ?? [];
   const pageRows = data.slice(page * pageSize, (page + 1) * pageSize);
-  const shown = METRICS.filter((m) => visible.includes(m.key));
+  const conversionsAvailable = hasConversionMetrics([], filters) && report?.conversionMetricsAvailable !== false;
+  const shown = METRICS.filter((m) => visible.includes(m.key)).map((metric) => ({
+    ...metric,
+    render: (row: TimeSeriesPoint) => displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row)),
+  }));
 
   const exportCsv = () => {
     const head = ["Day", ...shown.map((m) => m.label)].map(csvCell).join(",");
@@ -158,8 +173,8 @@ export default function Trends() {
             </button>
             {dateOpen && <DateRange value={dateValue} onChange={setDateValue} onClose={() => setDateOpen(false)} />}
           </div>
-          <button type="button" className="tc-btn" disabled title="Advanced filters (F7)">
-            Filters
+          <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
+            Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
           </button>
           <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
             <Icon
@@ -181,14 +196,39 @@ export default function Trends() {
         </div>
       </div>
 
+      {filtersOpen && (
+        <FilterDialog
+          scope="report"
+          value={reportFiltersToRules(filters)}
+          onClose={() => setFiltersOpen(false)}
+          onApply={(rules) => {
+            setFilters(reportRulesToFilters(rules));
+            setPage(0);
+            setFiltersOpen(false);
+          }}
+        />
+      )}
+
       {error && (
         <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
           Trends failed: {(error as Error).message}
         </p>
       )}
 
+      {!conversionsAvailable && (
+        <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
+          {CONVERSION_METRICS_NOTICE}
+        </p>
+      )}
       <div className="mt-[18px]">
-        <DashboardChart points={data} bucket={conf.bucket} height={250} />
+        <DashboardChart
+          points={data}
+          sinceIso={since}
+          untilIso={until}
+          bucket={conf.bucket}
+          height={250}
+          conversionsAvailable={conversionsAvailable}
+        />
       </div>
 
       <div className="mt-[25px]">

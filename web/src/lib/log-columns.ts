@@ -42,37 +42,7 @@ const DIMENSIONS = [
   ["hour", "Hour"],
 ] as const;
 
-type SubIdNumber =
-  | 1
-  | 2
-  | 3
-  | 4
-  | 5
-  | 6
-  | 7
-  | 8
-  | 9
-  | 10
-  | 11
-  | 12
-  | 13
-  | 14
-  | 15
-  | 16
-  | 17
-  | 18
-  | 19
-  | 20
-  | 21
-  | 22
-  | 23
-  | 24
-  | 25
-  | 26
-  | 27
-  | 28
-  | 29
-  | 30;
+type SubIdNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 export type LogDimensionKey = (typeof DIMENSIONS)[number][0] | `subId${SubIdNumber}`;
 export interface LogColumn<R, K extends string = string> {
   key: K;
@@ -86,7 +56,7 @@ export function optionalLogColumns<R>(
   existing: ReadonlyArray<LogColumn<R>>,
   values: Partial<Record<LogDimensionKey, (row: R) => string | number>>,
 ): Array<LogColumn<R, LogDimensionKey>> {
-  const subIds = Array.from({ length: 30 }, (_, i) => [`subId${i + 1}` as LogDimensionKey, `Sub ID ${i + 1}`] as const);
+  const subIds = Array.from({ length: 10 }, (_, i) => [`subId${i + 1}` as LogDimensionKey, `Sub ID ${i + 1}`] as const);
   const dimensions = [...DIMENSIONS.slice(0, 21), ...subIds, ...DIMENSIONS.slice(21)];
   return dimensions
     .filter(([key, label]) => !existing.some((c) => c.key === key || c.label === label))

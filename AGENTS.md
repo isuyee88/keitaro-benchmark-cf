@@ -4,7 +4,7 @@
 
 ## mem0 记忆写入约定（2026-11-07 起）
 
-mem0 插件在会话边界自动抽取记忆（PreCompact/SessionEnd flush）。分类由 LLM 驱动，质量靠本节口径约束；检索时优先按 category 精确过滤（全类目搜索是兜底不是默认）。
+mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆（PreCompact/SessionEnd flush）。Codex 接入的通用 `memory` 图服务不等同 mem0，也不保证自动抽取；检索须按实际 adapter 支持的 category/entityTypes 精确过滤，不能用全图读取冒充精确检索。能力不可用时以仓库文档为准并说明缺口。记忆写入还须遵循当前会话的用户授权。
 
 | mem0 类目 | 本仓记什么 |
 |---|---|

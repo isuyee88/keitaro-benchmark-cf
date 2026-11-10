@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import ColumnPicker from "../components/ColumnPicker";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
-import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
+import { rangeBounds, type DateRangeValue } from "../components/DateRange";
 import DragHandle from "../components/DragHandle";
-import Modal from "../components/Modal";
+import FilterDialog from "../components/FilterDialog";
+import type { FilterRule } from "../../../shared/table-filters";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
@@ -20,27 +21,13 @@ import {
   fetchClicks,
   loadVisibleColumns,
   saveVisibleColumns,
-  type ClickColumn,
   type ClickColumnKey,
   type ClickCursor,
-  type ClickRow,
 } from "../lib/clicks";
-import { RANGES, presetRange } from "../lib/report";
-
-interface Filters {
-  range: string;
-  campaignId: string;
-  offerId: string;
-  country: string;
-  subId: string;
-}
-
-const EMPTY_FILTERS: Filters = { range: "24h", campaignId: "", offerId: "", country: "", subId: "" };
 
 export default function ClickLog() {
   useDisplayCurrency();
-  const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterRule[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState<ClickColumnKey[]>(() => loadVisibleColumns());
   const [sort, setSort] = useState<{ key: ClickColumnKey; dir: "asc" | "desc" } | null>(null);
@@ -51,16 +38,9 @@ export default function ClickLog() {
   // 翻页期间新数据插入不会再造成 OFFSET 漂移；cursor 模式不传（游标天然抗前插）。
   const [until, setUntil] = useState(() => new Date().toISOString());
 
-  // #53：Filters 弹窗内 Date range 走统一 DateRange 组件（draft 弹窗态 / filters 应用态分离）。
-  const [draftDateRange, setDraftDateRange] = useState<DateRangeValue>({ kind: "preset", key: presetRange("24h")! });
-  const [dateRange, setDateRange] = useState<DateRangeValue>({
-    kind: "preset",
-    key: presetRange(filters.range) ?? "24h",
-  });
-  const [draftDateOpen, setDraftDateOpen] = useState(false);
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" });
 
-  const since = useMemo(() => rangeSinceIso(dateRange), [dateRange]);
-  const rangeUntil = useMemo(() => rangeUntilIso(dateRange), [dateRange]);
+  const { since, until: rangeUntil } = useMemo(() => rangeBounds(dateRange, Date.parse(until)), [dateRange, until]);
   const sortedUntil = rangeUntil && Date.parse(rangeUntil) < Date.parse(until) ? rangeUntil : until;
   const cursor = cursors[page];
 
@@ -77,10 +57,7 @@ export default function ClickLog() {
           : rangeUntil
             ? { cursor, untilIso: rangeUntil }
             : { cursor }),
-        campaignId: filters.campaignId || undefined,
-        offerId: filters.offerId || undefined,
-        country: filters.country || undefined,
-        subId: filters.subId || undefined,
+        filters,
         limit: pageSize,
       }),
     retry: false,
@@ -106,20 +83,26 @@ export default function ClickLog() {
   };
 
   const exportCsv = () => {
-    downloadCsvAndRecord(`clicks-log-${filters.range}.csv`, clicksToCsv(rows, visibleColumns));
+    downloadCsvAndRecord(
+      `clicks-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
+      clicksToCsv(rows, visibleColumns),
+    );
   };
 
-  const applyFilters = () => {
-    setFilters({ ...draft });
-    setDateRange(draftDateRange);
+  const applyFilters = (rules: FilterRule[], range?: DateRangeValue) => {
+    setFilters(rules);
+    if (range) setDateRange(range);
     setPage(0);
     setCursors([undefined]);
     setUntil(new Date().toISOString());
-    setFiltersOpen(false);
   };
-  const resetFilters = () => {
-    setDraft(EMPTY_FILTERS);
-    setDraftDateRange({ kind: "preset", key: presetRange("24h")! });
+
+  const refresh = () => {
+    setPage(0);
+    setCursors([undefined]);
+    const nextUntil = new Date().toISOString();
+    setUntil(nextUntil);
+    if (page === 0 && nextUntil === until) void query.refetch();
   };
 
   const next = () => {
@@ -146,10 +129,10 @@ export default function ClickLog() {
 
       <div className="mt-[24px] flex items-center">
         <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
-          Filters
+          Filters{filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
         <div className="ml-auto flex items-center gap-2">
-          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void query.refetch()}>
+          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
             <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <ColumnPicker
@@ -251,75 +234,18 @@ export default function ClickLog() {
         onPrev={() => setPage((p) => Math.max(0, p - 1))}
         onNext={next}
         onExport={exportCsv}
+        exportLabel={`Export current page (${rows.length} rows)`}
         exportDisabled={rows.length === 0}
       />
 
       {filtersOpen && (
-        <Modal title="Filters" onClose={() => setFiltersOpen(false)}>
-          <div className="grid grid-cols-2 gap-4">
-            {(
-              [
-                ["range", "Date range"],
-                ["campaignId", "Campaign ID"],
-                ["offerId", "Offer ID"],
-                ["country", "Country"],
-                ["subId", "Sub ID"],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="block text-sm">
-                <span className="text-[var(--tc-muted)]">{label}</span>
-                {key === "range" ? (
-                  // #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 e2e 锚点。
-                  <div className="relative mt-1">
-                    <button
-                      type="button"
-                      aria-label={label}
-                      className="tc-select flex h-[36px] w-full items-center justify-between px-3 text-left"
-                      aria-expanded={draftDateOpen}
-                      onClick={() => setDraftDateOpen((v) => !v)}
-                    >
-                      <span className="truncate">
-                        {draftDateRange.kind === "custom"
-                          ? `${draftDateRange.range.sinceIso.slice(0, 10)} → ${draftDateRange.range.untilIso.slice(0, 10)}`
-                          : (RANGES.find((r) => r.key === draftDateRange.key)?.label ?? "Today")}
-                      </span>
-                      <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
-                    </button>
-                    {draftDateOpen && (
-                      <DateRange
-                        ariaLabel={label}
-                        value={draftDateRange}
-                        onChange={(v) => setDraftDateRange(v)}
-                        onClose={() => setDraftDateOpen(false)}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <input
-                    aria-label={label}
-                    className="tc-input mt-1 w-full"
-                    value={draft[key]}
-                    onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-                  />
-                )}
-              </label>
-            ))}
-          </div>
-          <p className="mt-3 text-xs text-[var(--tc-muted)]">
-            IP / State / City / Connection / Device model 未采集，列设置中显示 —（F7）。
-          </p>
-          <div className="mt-6 flex justify-end gap-2">
-            <button type="button" className="tc-btn" onClick={resetFilters}>
-              Reset filters
-            </button>
-            <button type="button" className="tc-btn" onClick={() => setFiltersOpen(false)}>
-              Cancel
-            </button>
-            <button type="button" className="tc-btn tc-btn-primary" onClick={applyFilters}>
-              Apply
-            </button>
-          </div>
-        </Modal>
+        <FilterDialog
+          scope="clicks"
+          value={filters}
+          dateRange={dateRange}
+          onApply={applyFilters}
+          onClose={() => setFiltersOpen(false)}
+        />
       )}
     </section>
   );

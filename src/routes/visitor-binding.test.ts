@@ -10,7 +10,12 @@ const ct3 = createCt3();
 
 function fixture(campaignId = "camp-1") {
   const records = new Map<string, unknown>();
+  let alarm: number | null = null;
   const storage = {
+    getAlarm: async () => alarm,
+    setAlarm: async (time: number) => {
+      alarm = time;
+    },
     get: async (key: string) => records.get(key),
     put: async (key: string, value: unknown) => {
       records.set(key, value);

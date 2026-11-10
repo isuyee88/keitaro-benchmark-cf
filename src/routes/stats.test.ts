@@ -11,6 +11,112 @@ function mockDb(row: unknown) {
 }
 
 describe("GET /api/stats/summary", () => {
+  it("normalizes equivalent timezone bounds for AE and D1", async () => {
+    const db = mockDb({});
+    const query = vi.fn().mockResolvedValue({ data: [] });
+    const params = new URLSearchParams({
+      since_iso: "2026-11-01T08:00:00+08:00",
+      until_iso: "2026-11-02T08:00:00+08:00",
+    });
+    const r = await adminRequest(`/api/stats/summary?${params}`, {}, { ANALYTICS_SQL: { query }, DB: db });
+    expect(r.status).toBe(200);
+    expect(query.mock.calls[0][0].params).toEqual({
+      since: "2026-11-01T00:00:00.000Z",
+      until: "2026-11-02T00:00:00.000Z",
+    });
+    expect(db.bind).toHaveBeenCalledWith("2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z");
+  });
+
+  it("supports campaign-only summaries with bound parameters", async () => {
+    const db = mockDb({});
+    const query = vi.fn().mockResolvedValue({ data: [] });
+    const campaign = "legacy'campaign";
+    const params = new URLSearchParams({ since_iso: "2026-11-01T00:00:00Z", campaign_id: campaign });
+    const r = await adminRequest(`/api/stats/summary?${params}`, {}, { ANALYTICS_SQL: { query }, DB: db });
+    expect(r.status).toBe(200);
+    expect(query.mock.calls[0][0].query).not.toContain(campaign);
+    expect(db.prepare.mock.calls[0][0]).not.toContain(campaign);
+    expect(query.mock.calls[0][0].params).toEqual({ since: "2026-11-01T00:00:00.000Z", campaign });
+    expect(db.bind).toHaveBeenCalledWith("2026-11-01T00:00:00.000Z", campaign);
+  });
+
+  it.each([false, true])("bounds both stores and filters campaign (runtime settings: %s)", async (withSettings) => {
+    const db = mockDb({ conversions: 1 });
+    const query = vi.fn().mockResolvedValue({ data: [] });
+    const r = await adminRequest(
+      "/api/stats/summary?since_iso=2026-11-01T00:00:00.000Z&until_iso=2026-11-02T00:00:00.000Z&campaign_id=42",
+      {},
+      {
+        ANALYTICS_SQL: { query },
+        DB: db,
+        ...(withSettings ? { DOMAIN_CONFIG_CACHE: { get: vi.fn().mockResolvedValue(null) } } : {}),
+      },
+    );
+    expect(r.status).toBe(200);
+    expect(query.mock.calls[0][0].query).toContain("timestamp < $until");
+    expect(query.mock.calls[0][0].query).toContain("index1 = $campaign");
+    expect(query.mock.calls[0][0].params).toMatchObject({
+      since: "2026-11-01T00:00:00.000Z",
+      until: "2026-11-02T00:00:00.000Z",
+      campaign: "42",
+    });
+    expect(db.prepare.mock.calls[0][0]).toContain("created_at < ?");
+    expect(db.prepare.mock.calls[0][0]).toContain("campaign_id = ?");
+    expect(db.bind).toHaveBeenCalledWith("2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z", "42");
+  });
+
+  it.each([
+    "until_iso=not-a-date",
+    "until_iso=2026-11-01T00:00:00Z",
+    "until_iso=2026-10-31T00:00:00Z",
+    "until_iso=",
+    "until_iso=2026-11-02",
+    "until_iso=2026-02-30T00:00:00Z",
+    `campaign_id=${"a".repeat(129)}`,
+    "campaign_id=",
+    "campaign_id=%20",
+  ])("rejects invalid upper bounds and campaign IDs: %s", async (extra) => {
+    const r = await adminRequest(`/api/stats/summary?since_iso=2026-11-01T00:00:00Z&${extra}`, {}, {});
+    expect(r.status).toBe(400);
+  });
+
+  it.each(["", "2026-02-30T00:00:00Z", "2026-11-01", "November 1, 2026"])(
+    "rejects invalid since ISO: %s",
+    async (since) => {
+      const r = await adminRequest(`/api/stats/summary?since_iso=${encodeURIComponent(since)}`, {}, {});
+      expect(r.status).toBe(400);
+    },
+  );
+
+  it("isolates cached summaries by time upper bound and campaign", async () => {
+    const values = new Map<string, unknown>();
+    const kv = {
+      get: vi.fn(async (key: string) => values.get(key) ?? null),
+      put: vi.fn(async (key: string, value: string) => {
+        values.set(key, JSON.parse(value));
+      }),
+    };
+    const query = vi.fn().mockResolvedValue({ data: [] });
+    const db = mockDb({});
+    const base = "/api/stats/summary?since_iso=2026-11-01T00:00:00Z";
+    const variants = [
+      "",
+      "&until_iso=2026-11-02T00:00:00Z",
+      "&campaign_id=1",
+      "&campaign_id=2",
+      "&campaign_id=1&until_iso=2026-11-02T00:00:00Z",
+    ];
+    for (const variant of variants) {
+      expect(
+        (await adminRequest(base + variant, {}, { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv })).status,
+      ).toBe(200);
+    }
+    expect(query).toHaveBeenCalledTimes(variants.length);
+    expect(values.size).toBe(variants.length);
+    await adminRequest(base + variants[4], {}, { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv });
+    expect(query).toHaveBeenCalledTimes(variants.length);
+  });
+
   it("合并 AE 点击与 D1 转化，计算 conversionRate 与 cost/profit/roi", async () => {
     const db = mockDb({ total: 6, conversions: 5, rejected: 1, revenue: 12.5, payout: 3 });
     const query = vi.fn().mockResolvedValue({ data: [{ clicks: "100", uniques: "50", cost: "5" }] });
@@ -23,7 +129,7 @@ describe("GET /api/stats/summary", () => {
     const body = await r.json();
     expect(body).toMatchObject({
       ok: true,
-      since: "2026-11-01T00:00:00Z",
+      since: "2026-11-01T00:00:00.000Z",
       clicks: 100,
       uniques: 50,
       conversions: 5,
@@ -37,8 +143,8 @@ describe("GET /api/stats/summary", () => {
     });
 
     // AE 查询带时间下界；D1 绑定同一 since
-    expect(query.mock.calls[0][0].params.since).toBe("2026-11-01T00:00:00Z");
-    expect(db.bind).toHaveBeenCalledWith("2026-11-01T00:00:00Z");
+    expect(query.mock.calls[0][0].params.since).toBe("2026-11-01T00:00:00.000Z");
+    expect(db.bind).toHaveBeenCalledWith("2026-11-01T00:00:00.000Z");
   });
 
   it("无点击时 conversionRate=0、roi=0（不除零）", async () => {
@@ -123,7 +229,7 @@ describe("GET /api/stats/summary", () => {
     expect(kv.put).not.toHaveBeenCalled();
   });
 
-  it("KV miss → 回填 stats:summary:<since>，TTL=60", async () => {
+  it("KV miss → 回填完整筛选条件的缓存键，TTL=60", async () => {
     const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
     const db = mockDb({ conversions: 1, rejected: 0, revenue: 2, payout: 0 });
     const query = vi.fn().mockResolvedValue({ data: [{ clicks: "10", uniques: "4" }] });
@@ -133,8 +239,30 @@ describe("GET /api/stats/summary", () => {
       { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv },
     );
     expect(r.status).toBe(200);
-    expect(kv.put).toHaveBeenCalledWith("stats:summary:2026-11-01T00:00:00Z", expect.any(String), {
+    expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v6:summary:[a-f0-9]{64}$/), expect.any(String), {
       expirationTtl: 60,
     });
   });
+});
+
+it("isolates summaries across environments and bounds multibyte campaign cache keys", async () => {
+  const values = new Map<string, unknown>();
+  const kv = {
+    get: vi.fn(async (key: string) => values.get(key) ?? null),
+    put: vi.fn(async (key: string, value: string) => {
+      values.set(key, JSON.parse(value));
+    }),
+  };
+  const query = vi.fn().mockResolvedValue({ data: [] });
+  const db = mockDb({});
+  const url = "/api/stats/summary?since_iso=2026-11-01T00:00:00Z&campaign_id=" + encodeURIComponent("界".repeat(128));
+  for (const environment of ["production", "staging", "production"]) {
+    expect(
+      (await adminRequest(url, {}, { ENVIRONMENT: environment, ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv }))
+        .status,
+    ).toBe(200);
+  }
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(values.size).toBe(2);
+  for (const key of values.keys()) expect(new TextEncoder().encode(key).byteLength).toBeLessThan(512);
 });

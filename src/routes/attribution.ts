@@ -1,8 +1,8 @@
 // routes/attribution.ts —— M3.4 归因读模型 HTTP 路由（只读，无写）。
 // GET /api/attribution?clickId=<clickId>  → 回查该点击的 offer/landing/flow/source 归属
 //   - 主路：AE 单条回查（blob1=clickId，ts 升序取最早）
-//   - 附路：D1 conversion_attribution 读封装（表 M4 才建 → 本轮返回 null，不报错）
-// 无写；postback 维持 M2 占位（M4 才真写 conversions）。
+//   - 附路：D1 conversion_attribution 读封装；缺表或读取失败时返回 null。
+// 本路由只读；转化及归因映射由 postback/import 写入链路负责。
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { requireAdmin } from "../lib/auth";
@@ -55,6 +55,6 @@ attribution.get("/", async (c) => {
     clickId,
     matched,
     attribution: matched ? ae[0] : null,
-    conversion, // null = 表未建(M4) 或无对应转化；已入库则给归因映射
+    conversion, // null = 无对应转化、缺表或读取失败；已入库则给归因映射
   });
 });

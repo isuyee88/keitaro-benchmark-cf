@@ -24,9 +24,58 @@ const delivery = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("durable postback outbox", () => {
+  it("uses the database clock for default eligibility despite a behind-JavaScript clock", async () => {
+    const db = await createTestD1();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    try {
+      await writeConversion(db, conversion, [delivery]);
+      vi.spyOn(Date, "now").mockReturnValue(Date.parse("2000-01-01T00:00:00Z"));
+      expect((await drainPostbackOutbox(db)).attempted).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+  it("only claims the requested conversion while leaving unrelated pending work for Cron", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [delivery]);
+      await writeConversion(db, { ...conversion, conversionId: "another" }, [delivery]);
+      const result = await drainPostbackOutbox(db, { conversionId: "another", maxItems: 3 });
+      expect(result.attempted).toBe(1);
+      expect(fetchMock.mock.calls[0][1].headers["Idempotency-Key"]).toBe("another:0");
+      const original = await db
+        .prepare("SELECT state FROM postback_outbox WHERE conversion_id = ?")
+        .bind(conversion.conversionId)
+        .first();
+      expect(original).toMatchObject({ state: "pending" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("does not claim delivery when its background budget has expired", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [delivery]);
+      const result = await drainPostbackOutbox(db, { budgetMs: 0 });
+      expect(result.attempted).toBe(0);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await db.prepare("SELECT state, attempts FROM postback_outbox").first()).toMatchObject({
+        state: "pending",
+        attempts: 0,
+      });
+    } finally {
+      db.close();
+    }
+  });
   it("commits conversion and delivery together and keeps replay idempotent", async () => {
     const db = await createTestD1();
     try {

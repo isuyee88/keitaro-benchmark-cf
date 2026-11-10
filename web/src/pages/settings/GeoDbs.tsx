@@ -14,9 +14,9 @@ const ROWS = [
   {
     name: "Cloudflare Bot Management",
     path: "request.cf.botManagement",
-    status: "OK",
+    status: "Not verified",
     type: "Bot detection",
-    updated: "realtime",
+    updated: "—",
   },
   { name: "MaxMind-style third-party DBs", path: "not installed", status: "—", type: "External DB", updated: "—" },
 ];

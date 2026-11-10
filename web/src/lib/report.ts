@@ -1,5 +1,7 @@
 import { apiFetch } from "./api";
 import { getDisplayCurrency } from "./display-currency";
+import type { FilterRule } from "../../../shared/table-filters";
+import { hasConversionMetrics } from "../../../shared/report-capabilities";
 
 // 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
 export type Dim =
@@ -69,16 +71,20 @@ export function isBucket(v: string | null | undefined): v is Bucket {
 }
 
 export interface ReportQueryOptions {
+  signal?: AbortSignal;
   /** 只统计某 campaign（AE index1 过滤）。 */
   campaignId?: string;
   /** 合并 D1 approved 转化/收入（F4）。 */
   metrics?: boolean;
   /** #53 可选窗口上界（左闭右开）：不设 = 旧行为。 */
   untilIso?: string;
+  /** Exact dimension filters applied to both click and conversion populations. */
+  filters?: ReportFilters;
 }
 
 export interface TimeSeriesPoint extends ReportRow {
   bucket: string;
+  conversionMetricsAvailable?: boolean;
 }
 
 interface RawReport {
@@ -87,6 +93,7 @@ interface RawReport {
   since: string;
   bucket?: Bucket | null;
   metrics?: boolean;
+  conversion_metrics_available?: boolean;
   rows: Array<Record<string, unknown>>;
 }
 
@@ -149,18 +156,44 @@ export async function fetchTimeSeriesReport(
   sinceIso: string,
   opts: ReportQueryOptions = {},
 ): Promise<TimeSeriesPoint[]> {
-  const qs = buildQs({
-    bucket,
-    since_iso: sinceIso,
-    campaign_id: opts.campaignId,
-    metrics: opts.metrics ? "1" : undefined,
-    until_iso: opts.untilIso,
-  });
+  return (await fetchTimeSeriesReportPage(bucket, sinceIso, opts)).rows;
+}
+
+export interface TimeSeriesReportPage {
+  rows: TimeSeriesPoint[];
+  conversionMetricsAvailable: boolean;
+}
+
+/** Preserve response-level capabilities even when a query returns no buckets. */
+export async function fetchTimeSeriesReportPage(
+  bucket: Bucket,
+  sinceIso: string,
+  opts: ReportQueryOptions = {},
+): Promise<TimeSeriesReportPage> {
+  const qs = new URLSearchParams(
+    buildQs({
+      bucket,
+      since_iso: sinceIso,
+      campaign_id: opts.campaignId,
+      metrics: opts.metrics ? "1" : undefined,
+      until_iso: opts.untilIso,
+    }),
+  );
+  for (const [dim, value] of Object.entries(opts.filters ?? {})) {
+    if (value) qs.set(`filter_${dim}`, value);
+  }
   const data = await apiFetch<RawReport>(`/api/report/over?${qs}`);
-  return (data.rows ?? [])
+  const conversionMetricsAvailable =
+    data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics([], opts.filters));
+  const rows = (data.rows ?? [])
     .filter((r) => r.bucket != null)
-    .map((r) => ({ ...normalizeReportRow(r, "campaignId"), bucket: String(r.bucket) }))
+    .map((r) => ({
+      ...normalizeReportRow(r, "campaignId"),
+      bucket: String(r.bucket),
+      conversionMetricsAvailable,
+    }))
     .sort((a, b) => a.bucket.localeCompare(b.bucket));
+  return { rows, conversionMetricsAvailable };
 }
 
 export interface GroupedRow {
@@ -186,11 +219,37 @@ export interface GroupedRow {
 
 export type ReportFilters = Partial<Record<Dim, string>>;
 
+export function reportFiltersToRules(filters: ReportFilters): FilterRule[] {
+  return DIMS.filter((dim) => Boolean(filters[dim])).map((dim) => ({
+    field: dim,
+    operator: "EQUALS",
+    values: [filters[dim]!],
+  }));
+}
+
+export function reportRulesToFilters(rules: FilterRule[]): ReportFilters {
+  const seen = new Set<string>();
+  for (const rule of rules) {
+    if (seen.has(rule.field)) throw new Error("Each report field may only appear once");
+    if (
+      !DIMS.includes(rule.field as Dim) ||
+      rule.operator !== "EQUALS" ||
+      rule.values.length !== 1 ||
+      !rule.values[0]
+    ) {
+      throw new Error("Invalid report filter");
+    }
+    seen.add(rule.field);
+  }
+  return Object.fromEntries(rules.map((rule) => [rule.field, rule.values[0]]));
+}
+
 /** Create report：多维度分组（最多 5 个维度），返回 values 与 dims 同序。 */
 /** #36 分组分页：单页结果 + has_more（服务端 limit+1 探测）。 */
 export interface GroupedReportPage {
   rows: GroupedRow[];
   hasMore: boolean;
+  conversionMetricsAvailable: boolean;
 }
 
 export async function fetchGroupedReport(
@@ -211,7 +270,8 @@ export async function fetchGroupedReport(
     dims: Dim[];
     rows: Array<Record<string, unknown>>;
     has_more?: boolean;
-  }>(`/api/report/group?${qs.toString()}`);
+    conversion_metrics_available?: boolean;
+  }>(`/api/report/group?${qs.toString()}`, { signal: opts.signal });
   const rows: GroupedRow[] = (data.rows ?? []).map((r) => ({
     values: (r.values as unknown[])?.map((v) => String(v ?? "")) ?? [],
     clicks: num(r.clicks),
@@ -231,7 +291,39 @@ export async function fetchGroupedReport(
     epc: num(r.epc),
     roi: num(r.roi),
   }));
-  return { rows, hasMore: data.has_more ?? false };
+  return {
+    rows,
+    hasMore: data.has_more ?? false,
+    conversionMetricsAvailable:
+      data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics(dims, opts.filters)),
+  };
+}
+
+/** A partial report is explicit; failed or stalled pages never become successful totals. */
+export async function fetchGroupedReportPages(
+  dims: Dim[],
+  sinceIso: string,
+  opts: ReportQueryOptions & { maxRows?: number; pageSize?: number } = {},
+): Promise<{ rows: GroupedRow[]; truncated: boolean; conversionMetricsAvailable: boolean }> {
+  const maxRows = opts.maxRows ?? 20_000;
+  const pageSize = opts.pageSize ?? 1000;
+  let rows: GroupedRow[] = [];
+  let hasMore = true;
+  let conversionMetricsAvailable = hasConversionMetrics(dims, opts.filters);
+  while (hasMore && rows.length < maxRows) {
+    opts.signal?.throwIfAborted();
+    const page = await fetchGroupedReport(dims, sinceIso, {
+      ...opts,
+      limit: Math.min(pageSize, maxRows - rows.length),
+      offset: rows.length,
+    });
+    opts.signal?.throwIfAborted();
+    if (page.hasMore && page.rows.length === 0) throw new Error("Incomplete report page; retry the report.");
+    rows = [...rows, ...page.rows];
+    hasMore = page.hasMore;
+    conversionMetricsAvailable = conversionMetricsAvailable && page.conversionMetricsAvailable;
+  }
+  return { rows, truncated: hasMore, conversionMetricsAvailable };
 }
 
 // #53：日界预设与 Keitaro 报表口径一致（REPORT_TZ_OFFSET_MS = UTC+8，见 src/lib/time.ts）。

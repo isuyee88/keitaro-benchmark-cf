@@ -6,7 +6,7 @@ import {
   type InboundAliasInput,
   type InboundAliases,
 } from "../../shared/flow-filters";
-import { isLikelyBot, parseBrowser, parseDevice, parseOs } from "./dimensions";
+import { isLikelyBot, parseBrowser, parseDevice, parseOs, parseKeyword, searchEngineName } from "./dimensions";
 
 export type ClickInputUnavailableReason = "not_provided" | "invalid" | "not_identified" | "provider_unavailable";
 export type ClickInputValue =
@@ -158,16 +158,7 @@ function referrerFields(referrer: string, source: string): { site: ClickInputVal
     if (url.protocol !== "https:" && url.protocol !== "http:")
       return { site: unavailable("invalid"), search: unavailable("invalid") };
     const host = url.hostname.toLowerCase().replace(/\.$/, "");
-    let search = "";
-    if (/^(?:www\.)?google\.(?:com|[a-z]{2}|com\.[a-z]{2}|co\.[a-z]{2})$/.test(host)) search = "google";
-    else
-      for (const name of ["bing", "yahoo", "duckduckgo", "baidu", "yandex"]) {
-        const domains = name === "yandex" ? ["yandex.com", "yandex.ru"] : [`${name}.com`];
-        if (domains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
-          search = name;
-          break;
-        }
-      }
+    const search = searchEngineName(host).toLowerCase();
     return { site: available(host), search: available(search) };
   } catch {
     return { site: unavailable("invalid"), search: unavailable("invalid") };
@@ -197,7 +188,9 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
     canonical[key] =
       key === "source" && !candidate.present
         ? clean(options.sourceFallback ?? "", 128)
-        : candidate.value.slice(0, key === "cost" || key === "currency" || key === "source" ? 128 : 2048);
+        : key === "keyword" && !candidate.present
+          ? parseKeyword(options.url, options.headers?.get("referer") ?? "")
+          : candidate.value.slice(0, key === "cost" || key === "currency" || key === "source" ? 128 : 2048);
   }
 
   const values: Record<string, ClickInputValue> = Object.fromEntries(

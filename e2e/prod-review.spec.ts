@@ -89,7 +89,7 @@ const ROUTES: Array<{ path: string; slug: string; heading: string }> = [
   { path: "/maintenance/import", slug: "maintenance-import", heading: "Import conversions" },
 ];
 
-test.beforeEach(async (_, testInfo) => {
+test.beforeEach(async (_fixtures, testInfo) => {
   testInfo.setTimeout(45_000);
 });
 

@@ -2,11 +2,11 @@
 // 对齐参考：两行工具条（Create/Groups/Search/help + 过滤/刷新/齿轮）、
 // 复选框 + ID + Name 表格、底部 prev/next/页大小/区间 + Export 分裂按钮。
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 
 import ColumnPicker from "./ColumnPicker";
-import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "./DateRange";
+import DateRange, { rangeBounds, type DateRangeValue } from "./DateRange";
 import DragHandle from "./DragHandle";
 import { Icon } from "./icons";
 import Pagination from "./Pagination";
@@ -37,6 +37,20 @@ import { useDisplayCurrency } from "../lib/display-currency";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 100, 250];
+
+function useFilterOptions(name: EntityName, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ["entities", name, "filter-options"],
+    queryFn: ({ pageParam, signal }) => listEntitiesPage(name, { limit: 200, offset: pageParam, signal }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((sum, page) => sum + page.rows.length, 0);
+      return last.rows.length > 0 && loaded < last.total ? loaded : undefined;
+    },
+    enabled,
+    retry: false,
+  });
+}
 /** #24：与服务端白名单一致——审计列 + 实体可写列才可排序。 */
 const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"];
 const EXPORT_PAGE_SIZE = 200;
@@ -166,11 +180,6 @@ function parseUrlState(
 // #54 B3：revenue/profit/roi 为"越大越好"指标，条件染色（红绿+▲▼）；Cost 等保持中性。
 const TONE_METRICS = new Set<MetricKey>(["revenue", "profit", "roi"]);
 
-/** #84：8 实体挂载初值快照缓存——替代 useRef 挂载读（refs 规则禁止渲染期访问 ref）。
- * key=name：同实体重挂载返回首次快照，行为与旧 ref（null→值后只读）等价。8 条上限不漏。 */
-const urlStateCache = new Map<EntityName, ListUrlState>();
-const prefsCache = new Map<EntityName, ColumnPrefs>();
-
 function metricValue(metric: MetricKey, stats: ReportRow | undefined): number | null {
   if (!stats) return null;
   switch (metric) {
@@ -194,11 +203,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const sortableKeys = useMemo(() => new Set([...AUDIT_SORT_COLUMNS, ...config.fields.map((f) => f.key)]), [config]);
   const stateOptions = useMemo(() => ui.filters.find((f) => f.key === "state")?.options ?? [], [ui]);
   // 只在挂载时读 URL：后续输入由本地 state 驱动，避免受控输入被路由回写打断。
-  // #84：挂载初值快照不用 useRef 挂载读（refs 规则禁止渲染期访问 ref）——改用
-  // 模块级 WeakMap 缓存：key=name，首次渲染解析 URL 存快照，之后只读，行为等价旧 ref。
   const defaultPageSize = ui.defaultPageSize ?? 25;
-  const init = urlStateCache.get(name) ?? parseUrlState(params, sortableKeys, stateOptions, defaultPageSize);
-  urlStateCache.set(name, init);
+  const [init] = useState(() => parseUrlState(params, sortableKeys, stateOptions, defaultPageSize));
 
   const [search, setSearch] = useState(init.q);
   const [stateFilter, setStateFilter] = useState(init.stateFilter);
@@ -240,9 +246,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   }>(null);
   // #26：列显隐/顺序/宽度共用持久化（挂载时读一次，变更即写回）。
   const allKeys = useMemo(() => ui.columns.map((c) => c.key), [ui]);
-  // #84：挂载初值快照同 urlStateCache 模式（WeakMap 按 name 缓存，替代 useRef 挂载读）。
-  const prefs = prefsCache.get(name) ?? loadPrefs(name, allKeys);
-  prefsCache.set(name, prefs);
+  const [prefs] = useState(() => loadPrefs(name, allKeys));
   const [visible, setVisible] = useState<string[]>(prefs.visible);
   const [colOrder, setColOrder] = useState<string[]>(prefs.order);
   const [widths, setWidths] = useState<Record<string, number>>(prefs.widths);
@@ -250,18 +254,28 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [overKey, setOverKey] = useState<string | null>(null);
   const [sort, setSort] = useState(init.sort);
   const [order, setOrder] = useState<"asc" | "desc">(init.order);
-  const mounted = useRef(false);
+  const filterResetKey = JSON.stringify([
+    search,
+    stateFilter,
+    groupFilter,
+    sourceFilter,
+    networkFilter,
+    favouriteOnly,
+    pageSize,
+    sort,
+    order,
+    name,
+  ]);
+  const previousFilterResetKey = useRef(filterResetKey);
 
   useEffect(() => {
-    if (!mounted.current) {
-      mounted.current = true;
-      return;
-    }
+    if (previousFilterResetKey.current === filterResetKey) return;
+    previousFilterResetKey.current = filterResetKey;
     setPage(0);
     setSelected([]);
     setBulkResult(null);
     setBulkGroup("");
-  }, [search, stateFilter, groupFilter, sourceFilter, networkFilter, favouriteOnly, pageSize, sort, order, name]);
+  }, [filterResetKey]);
 
   // 筛选/分页/排序写回 URL（replace，不污染 history）；与当前 URL 相同则跳过，避免循环。
   useEffect(() => {
@@ -337,8 +351,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   });
 
   // #53：since/until 统一走 DateRangeValue；until 设了上界（日界预设/custom），hours 预设无上界（旧行为）。
-  const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
-  const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);
+  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
   const hasMetrics = !!ui.dim || name === "networks";
   const statsQ = useQuery({
     queryKey: ["entity-stats", name, ui.dim, since, until],
@@ -392,7 +405,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // Campaign 列表的 Flows 列来自 flows 表（参考为每 campaign 的 flow 数）。
   const flowsQ = useQuery({
     queryKey: ["entities", "flows"],
-    queryFn: () => listAllEntities("flows"),
+    queryFn: ({ signal }) => listAllEntities("flows", { signal }),
     enabled: name === "campaigns",
     retry: false,
   });
@@ -407,34 +420,27 @@ export default function ObjectList({ name }: { name: EntityName }) {
 
   // #22：过滤下拉取真实数据——Groups 名称、Campaign 的 Source ID、Offer 的 Network ID。
   const usesGroupFilter = ui.filters.some((f) => f.key === "group");
-  const groupsQ = useQuery({
-    queryKey: ["entities", "groups"],
-    queryFn: () => listAllEntities("groups"),
-    enabled: usesGroupFilter || supportsGroup,
-    retry: false,
-  });
-  const sourcesQ = useQuery({
-    queryKey: ["entities", "sources"],
-    queryFn: () => listAllEntities("sources"),
-    enabled: name === "campaigns",
-    retry: false,
-  });
-  const networksQ = useQuery({
-    queryKey: ["entities", "networks"],
-    queryFn: () => listAllEntities("networks"),
-    enabled: name === "offers",
-    retry: false,
-  });
+  const groupsQ = useFilterOptions("groups", usesGroupFilter || supportsGroup);
+  const sourcesQ = useFilterOptions("sources", name === "campaigns");
+  const networksQ = useFilterOptions("networks", name === "offers");
   const groupOptions = useMemo(
-    () => (groupsQ.data ?? []).map((g) => String(g.name ?? "")).filter(Boolean),
+    () => (groupsQ.data?.pages.flatMap((page) => page.rows) ?? []).map((g) => String(g.name ?? "")).filter(Boolean),
     [groupsQ.data],
   );
   const sourceOptions = useMemo(
-    () => (sourcesQ.data ?? []).map((s) => ({ value: String(s.id), label: String(s.name ?? s.id) })),
+    () =>
+      (sourcesQ.data?.pages.flatMap((page) => page.rows) ?? []).map((s) => ({
+        value: String(s.id),
+        label: String(s.name ?? s.id),
+      })),
     [sourcesQ.data],
   );
   const networkOptions = useMemo(
-    () => (networksQ.data ?? []).map((n) => ({ value: String(n.id), label: String(n.name ?? n.id) })),
+    () =>
+      (networksQ.data?.pages.flatMap((page) => page.rows) ?? []).map((n) => ({
+        value: String(n.id),
+        label: String(n.name ?? n.id),
+      })),
     [networksQ.data],
   );
 
@@ -474,7 +480,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       case "name":
         return String(name === "domains" ? (row.hostname ?? "") : (row.name ?? ""));
       case "count":
-        return String(flowCount.get(String(row.id)) ?? 0);
+        return flowsQ.error || flowsQ.isLoading ? "—" : String(flowCount.get(String(row.id)) ?? 0);
       default:
         break;
     }
@@ -515,38 +521,35 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
   };
 
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const exportCsv = async () => {
-    // #24：导出当前过滤条件下的全部行（服务端分页后逐页取），上限 EXPORT_MAX_ROWS。
-    let all = rows;
-    if (total > rows.length) {
-      const collected: EntityRow[] = [];
-      try {
-        for (let offset = 0; offset < Math.min(total, EXPORT_MAX_ROWS); offset += EXPORT_PAGE_SIZE) {
-          const data = await listEntitiesPage(name, {
-            limit: EXPORT_PAGE_SIZE,
-            offset,
-            search: search.trim() || undefined,
-            state: stateFilter || undefined,
-            group: groupFilter || undefined,
-            source: sourceFilter || undefined,
-            network: networkFilter || undefined,
-            favourite: name === "flows" && favouriteOnly ? true : undefined,
-            sort,
-            order,
-          });
-          collected.push(...data.rows);
-          if (data.rows.length === 0) break;
-        }
-        all = collected;
-      } catch {
-        /* 导出取数失败：退回当前页，不阻断下载 */
-        all = rows;
-      }
+    setExportBusy(true);
+    setExportError(null);
+    try {
+      const all = await listAllEntities(
+        name,
+        {
+          search: search.trim() || undefined,
+          state: stateFilter || undefined,
+          group: groupFilter || undefined,
+          source: sourceFilter || undefined,
+          network: networkFilter || undefined,
+          favourite: name === "flows" && favouriteOnly ? true : undefined,
+          includeCapacity: name === "offers" ? true : undefined,
+          sort,
+          order,
+        },
+        { maxRows: EXPORT_MAX_ROWS },
+      );
+      const head = visibleColumns.map((c) => csvCell(c.label)).join(",");
+      const body = all.map((r) => visibleColumns.map((c) => csvCell(cellText(c, r))).join(","));
+      downloadCsvAndRecord(`${name}-${range}.csv`, [head, ...body].join("\r\n"));
+    } catch (error) {
+      setExportError(`Export failed: ${(error as Error).message}. No file was downloaded.`);
+    } finally {
+      setExportBusy(false);
     }
-    const head = visibleColumns.map((c) => csvCell(c.label)).join(",");
-    const body = all.map((r) => visibleColumns.map((c) => csvCell(cellText(c, r))).join(","));
-    const csv = [head, ...body].join("\r\n");
-    downloadCsvAndRecord(`${name}-${range}.csv`, csv);
   };
 
   const toggleSort = (key: string) => {
@@ -882,6 +885,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
         {name === "flows" && <FlowFavouriteFilter value={favouriteOnly} onChange={setFavouriteOnly} />}
         {ui.filters.map((f) => {
           const enabled = !!f.enabled;
+          const optionsQuery =
+            f.key === "group" ? groupsQ : f.key === "source" ? sourcesQ : f.key === "network" ? networksQ : null;
           // #22：group/source/network 的选项来自真实对象；其余用静态枚举。
           const options =
             f.key === "group"
@@ -902,30 +907,56 @@ export default function ObjectList({ name }: { name: EntityName }) {
                     ? networkFilter
                     : "";
           return (
-            <select
-              key={f.key}
-              aria-label={f.label}
-              className={`tc-select ${
-                f.key === "group" || f.key === "source" ? "w-[276px]" : f.key === "network" ? "w-[286px]" : "w-[170px]"
-              }`}
-              value={value}
-              disabled={!enabled}
-              title={enabled ? undefined : "Not captured yet (F7)"}
-              onChange={(e) => {
-                const next = e.target.value;
-                if (f.key === "state") setStateFilter(next);
-                else if (f.key === "group") setGroupFilter(next);
-                else if (f.key === "source") setSourceFilter(next);
-                else if (f.key === "network") setNetworkFilter(next);
-              }}
-            >
-              <option value="">{f.label}</option>
-              {options.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+            <div key={f.key} className="inline-flex flex-wrap items-center gap-1">
+              <select
+                key={f.key}
+                aria-label={f.label}
+                className={`tc-select ${
+                  f.key === "group" || f.key === "source"
+                    ? "w-[276px]"
+                    : f.key === "network"
+                      ? "w-[286px]"
+                      : "w-[170px]"
+                }`}
+                value={value}
+                disabled={!enabled}
+                title={enabled ? undefined : "Not captured yet (F7)"}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (f.key === "state") setStateFilter(next);
+                  else if (f.key === "group") setGroupFilter(next);
+                  else if (f.key === "source") setSourceFilter(next);
+                  else if (f.key === "network") setNetworkFilter(next);
+                }}
+              >
+                <option value="">{f.label}</option>
+                {value && !options.some((option) => option.value === value) && <option value={value}>{value}</option>}
+                {options.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              {optionsQuery?.hasNextPage && (
+                <button
+                  type="button"
+                  className="tc-btn"
+                  aria-label={"Load more " + f.label}
+                  disabled={optionsQuery.isFetchingNextPage}
+                  onClick={() => void optionsQuery.fetchNextPage()}
+                >
+                  Load more
+                </button>
+              )}
+              {optionsQuery?.error && (
+                <span role="alert" className="text-xs text-[var(--tc-neg)]">
+                  Options unavailable.{" "}
+                  <button type="button" className="underline" onClick={() => void optionsQuery.refetch()}>
+                    Retry
+                  </button>
+                </span>
+              )}
+            </div>
           );
         })}
         {ui.range && (
@@ -1120,6 +1151,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
       {totalIdsQ.error && (
         <p role="alert" className="mt-2 text-sm text-[var(--tc-warning-text)]">
           Totals failed: {(totalIdsQ.error as Error).message}
+        </p>
+      )}
+      {flowsQ.error && name === "campaigns" && (
+        <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
+          Flow counts unavailable: {(flowsQ.error as Error).message}
         </p>
       )}
       {statsQ.error && (
@@ -1387,6 +1423,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
         </div>
       )}
 
+      {exportError && (
+        <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
+          {exportError}
+        </p>
+      )}
       <Pagination
         pageSize={pageSize}
         pageSizeOptions={PAGE_SIZE_OPTIONS}
@@ -1401,7 +1442,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         onExport={() => {
           void exportCsv();
         }}
-        exportDisabled={total === 0}
+        exportDisabled={total === 0 || exportBusy || Boolean(q.error)}
       />
     </section>
   );

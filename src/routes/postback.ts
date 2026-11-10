@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
-import { writePostbackConversion, type ConversionRecord } from "../lib/conversions";
+import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus } from "../lib/postback-status";
 import {
@@ -53,10 +53,6 @@ function firstAliasValue(params: URLSearchParams, aliases: string[]): string | u
   return undefined;
 }
 
-function asMoneyInput(value: unknown): string | number | undefined {
-  return typeof value === "string" || typeof value === "number" ? value : undefined;
-}
-
 function normalizedBody(raw: unknown, params: URLSearchParams, aliases: Record<string, string[]>): PostbackBody {
   const input = asRecord(raw);
   const field = (name: string, queryNames: string[] = []): unknown => {
@@ -68,8 +64,8 @@ function normalizedBody(raw: unknown, params: URLSearchParams, aliases: Record<s
     clickId: field("clickId", ["click_id", ...(aliases.subid ?? [])]) as string | undefined,
     conversionId: field("conversionId", ["conversion_id", ...(aliases.tid ?? [])]) as string | undefined,
     status: field("status", aliases.status ?? []) as string | undefined,
-    revenue: asMoneyInput(input.revenue) ?? firstAliasValue(params, ["revenue"]),
-    payout: asMoneyInput(input.payout) ?? aliasedPayout,
+    revenue: field("revenue") as string | number | undefined,
+    payout: (input.payout ?? aliasedPayout) as string | number | undefined,
     cost: input.cost as number | string | undefined,
     currency: input.currency as string | undefined,
     isUnique: input.isUnique as boolean | undefined,
@@ -144,7 +140,20 @@ postback.on(["GET", "POST"], "/", async (c) => {
   } catch {
     return c.json({ ok: false, status: 400 }, 400);
   }
+  if (rawBody !== undefined && (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody))) {
+    return c.json({ ok: false, status: 400, error: "invalid postback body" }, 400);
+  }
   const body = normalizedBody(rawBody, params, aliasConfig);
+  const attributionFields = ["campaignId", "offerId", "flowId", "landingId", "sourceId"] as const;
+  if (
+    attributionFields.some(
+      (key) =>
+        body[key] !== undefined &&
+        (typeof body[key] !== "string" || body[key]!.length > 128 || /[\u0000-\u001f\u007f]/.test(body[key]!)),
+    )
+  ) {
+    return c.json({ ok: false, status: 400, error: "invalid attribution field" }, 400);
+  }
   const normalizedStatus = normalizePostbackStatus(body.status, params, runtime.conversionTypes);
   if (!normalizedStatus.ok) {
     return c.json({ ok: false, status: 400, error: normalizedStatus.error }, 400);
@@ -183,9 +192,11 @@ postback.on(["GET", "POST"], "/", async (c) => {
     return c.json({ ok: false, status: 422 }, 422);
   }
   if (
-    clickPayload.attributionLocked === true &&
-    (["campaignId", "offerId", "flowId", "landingId", "sourceId"] as const).some(
-      (field) => body[field] !== undefined && body[field] !== (clickPayload[field] ?? ""),
+    attributionFields.some(
+      (field) =>
+        body[field] !== undefined &&
+        (clickPayload.attributionLocked === true || Boolean(clickPayload[field])) &&
+        body[field] !== (clickPayload[field] ?? ""),
     )
   ) {
     return c.json({ ok: false, status: 400, error: "signed attribution cannot be overridden" }, 400);
@@ -256,14 +267,24 @@ postback.on(["GET", "POST"], "/", async (c) => {
       );
     }
 
+    const deliver = async () => {
+      try {
+        const drained = await drainPostbackOutbox(env.DB, {
+          conversionId: rec.conversionId,
+          maxItems: 3,
+          timeoutMs: Math.min(runtime.main.s2sTimeoutSeconds * 1000, 5000),
+          budgetMs: 10000,
+        });
+        const logs = postbackResultsToLogs(drained.results);
+        if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
+      } catch {
+        console.warn({ event: "postback_async_delivery_failed" });
+      }
+    };
     try {
-      const drained = await drainPostbackOutbox(env.DB, {
-        timeoutMs: runtime.main.s2sTimeoutSeconds * 1000,
-      });
-      const logs = postbackResultsToLogs(drained.results);
-      if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
+      c.executionCtx.waitUntil(deliver());
     } catch {
-      // Outbox rows remain durable for the next request or scheduled delivery attempt.
+      /* Unit/non-Worker adapter: Cron owns delivery. */
     }
 
     return c.json({
@@ -275,11 +296,13 @@ postback.on(["GET", "POST"], "/", async (c) => {
         campaignId: rec.campaignId,
         inserted,
         changes, // 1=新落库；0=幂等命中
-        attribution, // updated=归因已写；skipped=缺 campaign/offer；failed=派生写失败（不回滚转化）
+        attribution, // updated=归因已写；skipped=缺归因或状态变更未接受；写入失败则整批回滚并返回错误。
       },
     });
-  } catch (e: any) {
+  } catch (e: unknown) {
+    if (e instanceof AttributionConflictError)
+      return c.json({ ok: false, status: 409, error: "conversion attribution conflict" }, 409);
     // D1 写失败 → 502（5xx 语义，可重试）；不把写入异常伪装成 2xx
-    return c.json({ ok: false, status: 502, error: e?.message || "d1 write failed" }, 502);
+    return c.json({ ok: false, status: 502, error: "conversion write unavailable" }, 502);
   }
 });

@@ -53,9 +53,11 @@ export async function signJwt(
 
 /** 验签 + 过期校验；任何异常/结构不符 → null（调用方统一 401）。 */
 export async function verifyJwt(token: string, secret: string, nowMs = Date.now()): Promise<AdminClaims | null> {
+  if (typeof token !== "string" || !secret) return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [head, body, sig] = parts;
+  if (parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
   try {
     const header = JSON.parse(new TextDecoder().decode(b64urlDecode(head))) as { alg?: string; typ?: string } | null;
     if (header?.alg !== "HS256") return null;
@@ -65,6 +67,7 @@ export async function verifyJwt(token: string, secret: string, nowMs = Date.now(
     const claims = JSON.parse(new TextDecoder().decode(b64urlDecode(body))) as AdminClaims | null;
     if (!claims || typeof claims.sub !== "string" || typeof claims.exp !== "number" || typeof claims.iat !== "number")
       return null;
+    if (Array.isArray(claims) || !Number.isFinite(claims.exp) || !Number.isFinite(claims.iat)) return null;
     if (claims.exp * 1000 <= nowMs) return null;
     return claims;
   } catch {

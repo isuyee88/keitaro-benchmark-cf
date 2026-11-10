@@ -105,12 +105,10 @@ describe("offers CRUD 闭环", () => {
     expect(dup.status).toBe(409);
   });
 
-  it("offers 写穿 DOMAIN_CONFIG_CACHE（TTL 1h），删除同步失效", async () => {
+  it("offers 发布持久 DOMAIN_CONFIG_CACHE 快照，删除同步失效", async () => {
     const created = await call("POST", "/api/admin/offers", OFFER);
     const row = ((await created.json()) as any).row;
-    expect(KV.put).toHaveBeenCalledWith(`offer:${row.id}`, expect.stringContaining('"url":"https://example.com/a"'), {
-      expirationTtl: 3600,
-    });
+    expect(KV.put).toHaveBeenCalledWith(`offer:${row.id}`, expect.stringContaining('"url":"https://example.com/a"'));
 
     await call("PUT", `/api/admin/offers/${row.id}`, { ...OFFER, url: "https://example.com/b" });
     const stored = JSON.parse(KV.__store.get(`offer:${row.id}`));
@@ -126,9 +124,7 @@ describe("offers CRUD 闭环", () => {
     expect(created.status).toBe(201);
     const row = ((await created.json()) as any).row;
     expect(row.default_source_id).toBe("fb-ads");
-    expect(KV.put).toHaveBeenCalledWith(`campaign:${row.id}`, expect.stringContaining('"defaultSourceId":"fb-ads"'), {
-      expirationTtl: 3600,
-    });
+    expect(KV.put).toHaveBeenCalledWith(`campaign:${row.id}`, expect.stringContaining('"defaultSourceId":"fb-ads"'));
 
     await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "C", default_source_id: null });
     expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, defaultSourceId: "" });

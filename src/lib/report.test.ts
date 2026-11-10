@@ -47,7 +47,7 @@ describe("conversionsSummarySql (#49)", () => {
     expect(sql).toContain("conversion_type IN ('sale')");
   });
 
-  it("类型清单全关 → 回落 status = 'approved' 口径（避免全 0 报表突兀）", () => {
+  it("explicit all-off conversion types produce zero metrics", () => {
     const sql = conversionsSummarySql(
       types([
         { id: "sale", includeInConversions: false, includeInRevenue: false },
@@ -55,7 +55,8 @@ describe("conversionsSummarySql (#49)", () => {
       ]),
     );
     // conversions + revenue 两处回落（rejected 列本就是 status='rejected'，不计数）。
-    expect(sql.match(/conversion_type IN/g)).toBeNull();
+    expect(sql).toContain("CASE WHEN 0 = 1 THEN 1 ELSE 0 END");
+    expect(sql).toContain("CASE WHEN 0 = 1 THEN revenue ELSE 0 END");
   });
 
   it("单引号转义：类型 id 含 ' 时 SQL 注入被中和", () => {

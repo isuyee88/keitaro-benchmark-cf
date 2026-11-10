@@ -2,11 +2,14 @@
 // dayKeyRange：Yesterday = [昨天00:00, 今天00:00)、This month = [本月1日, now)、
 // Last month = [上月1日, 本月1日)（P0 修复：until 不再是今天00:00，防混入本月数据）；
 // untilIso 按 5 分钟取整（SINCE_BUCKET_MS 缓存口径）。
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
+import { rangeBounds } from "../components/DateRange";
 import { dayKeyRange, startOfLocalDay } from "./report";
 
 // 固定「现在」= 2026-11-06T04:30:07Z（UTC+8 本地 2026-11-06 12:30:07，非整分/非整日，防取整掩盖 bug）。
+vi.mock("../components/icons", () => ({ Icon: () => null }));
+
 const NOW = Date.parse("2026-11-06T04:30:07Z");
 const MS = (iso: string) => Date.parse(iso);
 
@@ -68,4 +71,18 @@ describe("dayKeyRange", () => {
     expect(MS(r.sinceIso)).toBe(MS(boundary));
     expect(MS(r.untilIso)).toBe(MS(boundary) + 1);
   });
+});
+
+it("resolves both boundaries using a single clock read across report midnight", () => {
+  const now = vi
+    .spyOn(Date, "now")
+    .mockReturnValueOnce(MS("2026-11-06T15:59:59Z"))
+    .mockReturnValue(MS("2026-11-06T16:00:01Z"));
+  try {
+    const bounds = rangeBounds({ kind: "preset", key: "24h" });
+    expect(bounds).toEqual({ since: "2026-11-05T16:00:00.000Z", until: "2026-11-06T15:55:00.000Z" });
+    expect(now).toHaveBeenCalledTimes(1);
+  } finally {
+    now.mockRestore();
+  }
 });

@@ -13,6 +13,7 @@ export interface ClickDimensions {
   sourceId: string; // 流量源 ID（?source_id=/?source=/?utm_source=），未知 ''
   subId: string; // 子渠道 ID（?sub_id=/?subid=/?s1=），未知 ''
   keyword: string; // #102：关键词（默认别名 keyword/utm_term/utm_kwd，见 runtime-settings），未知 ''
+  searchEngine: string; // se / se_referrer 或已知搜索引擎 Referrer，未知 ''
   referrer: string; // 截断 512，未知 ''
 }
 
@@ -44,7 +45,7 @@ export function parseOs(ua: string): string {
 
 export function parseBrowser(ua: string): string {
   // 顺序重要：Edge/Opera/Chrome 的 UA 都含 Safari，先匹配更具体的。
-  if (/edg[ea]?\//i.test(ua)) return "edge";
+  if (/edg(?:e|a|ios)?\//i.test(ua)) return "edge";
   if (/opr\/|opera/i.test(ua)) return "opera";
   if (/firefox|fxios/i.test(ua)) return "firefox";
   if (/chrome|crios|chromium/i.test(ua)) return "chrome";
@@ -74,7 +75,7 @@ export function parseSubId(url: URL): string {
 
 /** 流量源 ID：优先显式 source_id，其次 source / utm_source；限长 128。 */
 /** #102：Keyword（默认别名 keyword/utm_term/utm_kwd）——与 Source/SubId 同口径清洗。 */
-export function parseKeyword(url: URL): string {
+export function parseKeyword(url: URL, referrer = ""): string {
   for (const name of ["keyword", "utm_term", "utm_kwd"]) {
     const v = url.searchParams.get(name);
     if (!v) continue;
@@ -83,6 +84,91 @@ export function parseKeyword(url: URL): string {
       .trim()
       .slice(0, 128);
     if (clean) return clean;
+  }
+  for (const searchReferrer of searchReferrers(url, referrer)) {
+    if (!searchEngineName(searchReferrer.hostname)) continue;
+    for (const name of ["q", "query", "p", "text", "wd", "search_query"]) {
+      const value = searchReferrer.searchParams.get(name);
+      if (!value) continue;
+      const clean = value
+        .replace(/[\u0000-\u001f\u007f]/g, "")
+        .trim()
+        .slice(0, 128);
+      if (clean) return clean;
+    }
+  }
+  return "";
+}
+
+function searchReferrers(url: URL, referrer: string): URL[] {
+  const candidates: URL[] = [];
+  const raw = [url.searchParams.get("se_referrer"), referrer];
+  for (const value of raw) {
+    if (!value) continue;
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") candidates.push(parsed);
+    } catch {
+      // Ignore malformed client-supplied referrer values.
+    }
+  }
+  return candidates;
+}
+
+export function searchEngineName(hostname: string): string {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  // Explicit registrable-domain allowlist: never trust a brand label followed by arbitrary suffixes.
+  const domains: Record<string, readonly string[]> = {
+    Google: [
+      "google.com",
+      "google.co.uk",
+      "google.de",
+      "google.fr",
+      "google.es",
+      "google.it",
+      "google.ca",
+      "google.com.au",
+      "google.co.jp",
+      "google.co.kr",
+      "google.com.br",
+      "google.com.mx",
+      "google.pt",
+      "google.com.hk",
+      "google.co.in",
+    ],
+    Yahoo: ["yahoo.com", "yahoo.co.jp", "yahoo.co.uk", "yahoo.fr", "yahoo.de"],
+    Yandex: ["yandex.com", "yandex.ru", "yandex.by", "yandex.kz", "yandex.com.tr"],
+    Bing: ["bing.com"],
+    DuckDuckGo: ["duckduckgo.com"],
+    Baidu: ["baidu.com"],
+    Ecosia: ["ecosia.org"],
+    Brave: ["search.brave.com"],
+    Naver: ["naver.com"],
+    Daum: ["daum.net"],
+    Qwant: ["qwant.com"],
+    Startpage: ["startpage.com"],
+  };
+  for (const [name, hosts] of Object.entries(domains)) {
+    if (hosts.some((domain) => host === domain || host.endsWith("." + domain))) return name;
+  }
+  return "";
+}
+
+/** Search engine comes from Keitaro-compatible `se` or from a known search referrer host. */
+export function parseSearchEngine(url: URL, referrer: string): string {
+  for (const name of ["se", "search_engine"]) {
+    const explicit = url.searchParams.get(name);
+    if (explicit) {
+      const clean = explicit
+        .replace(/[\u0000-\u001f\u007f]/g, "")
+        .trim()
+        .slice(0, 64);
+      if (clean) return clean;
+    }
+  }
+  for (const candidate of searchReferrers(url, referrer)) {
+    const name = searchEngineName(candidate.hostname);
+    if (name) return name;
   }
   return "";
 }
@@ -109,7 +195,8 @@ export function extractDimensions(ua: string, country: unknown, url: URL, referr
     browser: parseBrowser(ua),
     sourceId: parseSourceId(url),
     subId: parseSubId(url),
-    keyword: parseKeyword(url),
+    keyword: parseKeyword(url, referrer),
+    searchEngine: parseSearchEngine(url, referrer),
     referrer: (referrer || "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512),
   };
 }

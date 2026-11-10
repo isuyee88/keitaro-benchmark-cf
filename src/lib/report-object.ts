@@ -1,3 +1,4 @@
+import type { MetricConversionType } from "./report";
 // Object reports deliberately use current D1 offer membership (see docs/report-metrics.md).
 import {
   groupedDimensionQuery,
@@ -46,6 +47,7 @@ export async function networkReport(
   since: string,
   until?: string,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+  types?: MetricConversionType[],
 ) {
   const [networks, offers, clicks, conversions] = await Promise.all([
     db.prepare("SELECT CAST(id AS TEXT) AS id FROM networks").all<{ id: string }>(),
@@ -53,7 +55,7 @@ export async function networkReport(
       .prepare("SELECT CAST(id AS TEXT) AS id, network_id FROM offers WHERE network_id IS NOT NULL")
       .all<{ id: string; network_id: string }>(),
     queryAllClickGroups(ai, ["offerId"], since, undefined, until, dataset),
-    queryConversionDimension(db, "offerId", since, until),
+    queryConversionDimension(db, "offerId", since, until, undefined, types),
   ]);
   const memberships = new Map((offers.results ?? []).map((o) => [String(o.id), String(o.network_id)]));
   const metrics = mergeGroupedMetrics(

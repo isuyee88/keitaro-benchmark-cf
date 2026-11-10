@@ -1,7 +1,15 @@
 // report-metrics.ts —— 维度/时间桶的转化与收入合并（F4）。
 // 点击与成本来自 AE；已确认转化/收入/payout 来自 D1 approved；类型计数分别聚合。
 // 维度白名单只覆盖 D1 真实拥有的 5 个归因列；其余维度没有转化数据，不伪造 0 之外的映射。
-import type { Bucket, Dim, GroupedRow, ReportFilters, ReportRow } from "./report";
+import {
+  conversionMetricConditions,
+  type Bucket,
+  type Dim,
+  type GroupedRow,
+  type ReportFilters,
+  type ReportRow,
+  type MetricConversionType,
+} from "./report";
 
 /** 维度 → D1 conversions 列（只有有归因快照的维度可查）。 */
 export const CONVERSION_DIM_COL: Partial<Record<Dim, string>> = {
@@ -42,7 +50,9 @@ export function conversionDimensionQuery(
   sinceISO: string,
   untilISO?: string,
   campaignId?: string,
+  types?: MetricConversionType[],
 ): MetricQuery | null {
+  const { conversions, revenue } = conversionMetricConditions(types);
   const col = CONVERSION_DIM_COL[dim];
   if (!col) return null;
   const where = ["created_at >= ?"];
@@ -59,12 +69,12 @@ export function conversionDimensionQuery(
     sql: `
 SELECT
   COALESCE(${col}, '') AS dim_value,
-  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN ${conversions} THEN 1 ELSE 0 END) AS conversions,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
-  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue,
-  COALESCE(SUM(CASE WHEN status = 'approved' THEN payout ELSE 0 END), 0) AS payout
+  COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}`,
@@ -80,23 +90,41 @@ const BUCKET_EXPR: Record<Bucket, string> = {
   weekday: "CASE strftime('%w', created_at) WHEN '0' THEN 7 ELSE CAST(strftime('%w', created_at) AS INTEGER) END",
 };
 
-export function conversionBucketQuery(bucket: Bucket, sinceISO: string, untilISO?: string): MetricQuery {
+export function conversionBucketQuery(
+  bucket: Bucket,
+  sinceISO: string,
+  untilISO?: string,
+  filters?: ReportFilters,
+  types?: MetricConversionType[],
+): MetricQuery {
+  const { conversions, revenue } = conversionMetricConditions(types);
   const where = ["created_at >= ?"];
   const params = [sinceISO];
   if (untilISO) {
     where.push("created_at < ?");
     params.push(untilISO);
   }
+  for (const [dim, value] of Object.entries(filters ?? {})) {
+    if (!value) continue;
+    const col = CONVERSION_DIM_COL[dim as Dim];
+    // A click-only dimension cannot be mapped to conversions. Never mix in
+    // unfiltered revenue when the click population has been narrowed.
+    if (!col) where.push("1 = 0");
+    else {
+      where.push(`${col} = ?`);
+      params.push(value);
+    }
+  }
   return {
     sql: `
 SELECT
   ${BUCKET_EXPR[bucket]} AS bucket,
-  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN ${conversions} THEN 1 ELSE 0 END) AS conversions,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
-  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue,
-  COALESCE(SUM(CASE WHEN status = 'approved' THEN payout ELSE 0 END), 0) AS payout
+  COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY bucket
@@ -111,8 +139,9 @@ export async function queryConversionDimension(
   sinceISO: string,
   untilISO?: string,
   campaignId?: string,
+  types?: MetricConversionType[],
 ): Promise<ConversionMetricRow[]> {
-  const q = conversionDimensionQuery(dim, sinceISO, untilISO, campaignId);
+  const q = conversionDimensionQuery(dim, sinceISO, untilISO, campaignId, types);
   if (!q) return [];
   const res = await db
     .prepare(q.sql)
@@ -134,8 +163,11 @@ export async function queryConversionBuckets(
   bucket: Bucket,
   sinceISO: string,
   untilISO?: string,
+  filters?: ReportFilters,
+  types?: MetricConversionType[],
 ): Promise<ConversionBucketRow[]> {
-  const q = conversionBucketQuery(bucket, sinceISO, untilISO);
+  if (Object.entries(filters ?? {}).some(([dim, value]) => value && !CONVERSION_DIM_COL[dim as Dim])) return [];
+  const q = conversionBucketQuery(bucket, sinceISO, untilISO, filters, types);
   const res = await db
     .prepare(q.sql)
     .bind(...q.params)
@@ -264,7 +296,9 @@ export function groupedConversionQuery(
   sinceISO: string,
   filters?: ReportFilters,
   untilISO?: string,
+  types?: MetricConversionType[],
 ): MetricQuery | null {
+  const { conversions, revenue } = conversionMetricConditions(types);
   const cols = dims.map((d) => CONVERSION_DIM_COL[d]);
   if (cols.some((c) => !c)) return null;
   if (filters) {
@@ -293,12 +327,12 @@ export function groupedConversionQuery(
     sql: `
 SELECT
   ${select},
-  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN ${conversions} THEN 1 ELSE 0 END) AS conversions,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
-  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue,
-  COALESCE(SUM(CASE WHEN status = 'approved' THEN payout ELSE 0 END), 0) AS payout
+  COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${groupBy}`,
@@ -319,8 +353,9 @@ export async function queryGroupedConversions(
   sinceISO: string,
   filters?: ReportFilters,
   untilISO?: string,
+  types?: MetricConversionType[],
 ): Promise<GroupedConversionRow[] | null> {
-  const q = groupedConversionQuery(dims, sinceISO, filters, untilISO);
+  const q = groupedConversionQuery(dims, sinceISO, filters, untilISO, types);
   if (!q) return null;
   const res = await db
     .prepare(q.sql)

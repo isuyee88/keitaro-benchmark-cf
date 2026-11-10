@@ -37,7 +37,7 @@ const expectedLabels = [
   "TS ID",
   "Ad Campaign ID",
   "External ID",
-  ...Array.from({ length: 30 }, (_, i) => `Sub ID ${i + 1}`),
+  ...Array.from({ length: 10 }, (_, i) => `Sub ID ${i + 1}`),
   "Mobile operator",
   "ISP",
   "Country",
@@ -80,7 +80,9 @@ describe("log selector catalogs", () => {
     expect(CLICK_SORTABLE_KEYS).toContain("referrer");
     expect(CLICK_SORTABLE_KEYS).toContain("cost");
     expect(CLICK_SORTABLE_KEYS).not.toContain("year");
-    expect(CLICK_SORTABLE_KEYS).not.toContain("subId30");
+    expect(CLICK_SORTABLE_KEYS).not.toContain("subId10");
+    expect(CLICK_SORTABLE_KEYS).toEqual(expect.arrayContaining(["subId1", "subId2", "subId3", "subId4", "subId5"]));
+    expect(CLICK_COLUMNS.some((column) => String(column.key) === "subId11")).toBe(false);
     expect([...CLICK_SORTABLE_KEYS].sort()).toEqual(Object.keys(CLICK_SORT_COLUMNS).sort());
   });
 
@@ -90,8 +92,8 @@ describe("log selector catalogs", () => {
       getItem: (key: string) => values.get(key),
       setItem: (key: string, value: string) => values.set(key, value),
     });
-    const clickKeys = CLICK_COLUMNS.filter((c) => ["year", "referrer", "subId30"].includes(c.key)).map((c) => c.key);
-    const conversionKeys = CONVERSION_COLUMNS.filter((c) => ["year", "subId30"].includes(c.key)).map((c) => c.key);
+    const clickKeys = CLICK_COLUMNS.filter((c) => ["year", "referrer", "subId10"].includes(c.key)).map((c) => c.key);
+    const conversionKeys = CONVERSION_COLUMNS.filter((c) => ["year", "subId10"].includes(c.key)).map((c) => c.key);
     expect(clickKeys).toHaveLength(3);
     expect(conversionKeys).toHaveLength(2);
     saveVisibleColumns(clickKeys);
@@ -105,7 +107,7 @@ describe("log selector catalogs", () => {
 
   it("does not present uncollected dimensions as real values", () => {
     for (const columns of [CLICK_COLUMNS, CONVERSION_COLUMNS]) {
-      for (const key of ["subId1", "subId30", "ipMask16", "osVersion"]) {
+      for (const key of ["ipMask16", "osVersion"]) {
         const column = columns.find((c) => c.key === key)!;
         expect(column.missing).toBe(true);
         expect(column.value({} as never)).toBe("—");

@@ -2,6 +2,19 @@ import { test, expect, type Page, type Route } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
 
+test("related filter options paginate beyond 200 and preserve saved IDs", async ({ page }) => {
+  await mockObjects(page, {
+    sources: Array.from({ length: 201 }, (_, index) => ({ id: `source-${index}`, name: `Source ${index}` })),
+  });
+  await page.goto("/campaigns?source=old-source");
+  const source = page.getByLabel("All sources", { exact: true });
+  await expect(source).toHaveValue("old-source");
+  await page.getByRole("button", { name: "Load more All sources", exact: true }).click();
+  await expect(source.locator('option[value="source-200"]')).toHaveText("Source 200");
+  await source.selectOption("source-200");
+  await expect(page).toHaveURL(/source=source-200/);
+});
+
 // M6.3 对象线：列表模板（工具条/统计列/搜索/分页/Export）+ 编辑器弹层（tabs/800px）
 // + Campaign 整页分栏与 Create Flow 弹层。数据全部为脱敏 fixture。
 

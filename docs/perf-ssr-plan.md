@@ -59,12 +59,14 @@ A：四层，从外到内：
 
 **Q10：哪些数据给长 TTL、哪些短 TTL、哪些不缓存？**
 A：按「可容忍陈旧度」分三档，而不是按接口猜：
-- **很少更新（长 TTL）**：指纹静态资源（1 年 immutable）、offer 配置（KV 1h，CRUD 写穿立即刷新）、落地页 HTML（KV 10min，预留）。
+- **很少更新**：指纹静态资源（1 年 immutable）；运行时配置采用无到期时间的发布快照，CRUD 刷新，有界 Cron 比对 D1 投影，修复缺失或陈旧快照。
 - **需要及时更新（仅内部短 TTL）**：报表聚合 KV 120s、汇总卡 KV 60s；range 沿用实时 300s/纯历史 3600s。所有请求先验证管理员 Bearer，HTTP `no-store`，不复用浏览器或共享缓存中的业务响应。
 - **实时（不缓存）**：点击 302、postback、登录/鉴权、admin CRUD 与点击明细、归因回查、健康探针。
 
 **Q11：缓存的「立即生效」有多立即？**
-A：KV 是最终一致：跨 PoP 的写入传播官方口径最长约 60s。因此 offer 配置写穿后，**最坏情况 = 60s 传播 + 1h TTL 上限**；不能承诺全球瞬时一致。报表本身就是容忍陈旧的聚合，不存在强一致诉求。需要强一致的数据（余额/配额）不应放 KV。
+A：KV 是最终一致，不能承诺全球瞬时一致，也不能用配置 TTL 推导可靠收敛上界。运行时快照保留到被更新/删除；Flow 发布沿用租约，普通配置由 Cron 对照 D1 规范投影修复缺失和陈旧值，后读检查/补偿防止修复过程中覆盖更新。修复不依赖同一 KV 故障时也写不成功的 dirty 标记；持久墓碑和已发布前缀扫描处理归档、恢复与硬删除残留。余额/配额等强一致事实不放 KV。
+
+2026-11-11 本地修复预算：11 类轮转，每次最多10项，各类独立 cursor，每页轮换，避免大表饿死 settings。每分钟 Cron 在正常调度下约11次推进某类一页，这不是 KV 全球一致的时限承诺。普通实体同值页最多11次 D1 读取，需写和复核时最多41次；Campaign 墓碑额外核对最多51次。settings 单次最多4读；Flow 沿用原发布 lease/查询流程，单独计量。未增加逐点击 D1 写入。实现与故障注入证据见 [本轮实施记录](audit-remediation-results-2026-11-11.md)。
 
 **Q12：为什么不用 Cache API（`caches.default`）？**
 A：官方文档：Cache API 不读穿、不合并并发请求、内容不跨数据中心复制，且 `cache.put` 与 Tiered Cache 不兼容；每条请求仍执行 Worker。当前报表已有 KV 合并回源，引入 Cache API 只会多一层不可控缓存。#230 后管理数据的 HTTP 响应统一 `no-store`；未来 Workers Caching/Tiered Cache 的启用评估仅面向有意公开的数据与静态资源。
@@ -136,7 +138,7 @@ A：官方文档：Cache API 不读穿、不合并并发请求、内容不跨数
 6. `src/lib/cache.ts`：TTL 单一真源 + `noStore` 助手；`/api/*`、`/c/*` 兜底 `no-store`，#230 起管理报表不再覆盖为 `public`。
 7. 报表 KV：`/api/report`（campaign）新增 120s KV 缓存；`/over` 维度/时间桶沿用并接入统一 TTL。
 8. 汇总卡 KV：`/api/stats/summary` 新增 60s KV 缓存。
-9. offer 配置写穿：`offers` CRUD 成功后同步/删除 `DOMAIN_CONFIG_CACHE`（1h TTL），解决长 TTL 与配置更新的矛盾。
+9. 运行时配置写穿：CRUD 同步/删除 `DOMAIN_CONFIG_CACHE` 持久快照；`runtime-snapshot-repair` 在唯一 Cron 中按页修复缺失，维护墓碑和未完成补偿。
 10. 时间窗稳定化：前后端「近 N 小时」起点统一按 5 分钟向下取整（`src/lib/time.ts` / `web/src/lib/report.ts`），避免每次进入页面生成不同的 KV 缓存键；显式 `since_iso` 校验 ISO + ≤64 字符，campaign 参数 ≤128 字符。HTTP `no-store` 不影响内部 KV 键复用。
 
 ### 6.1 分层缓存规划（TTL 矩阵）
@@ -165,8 +167,8 @@ AE / D1
 | 报表聚合 `/api/report*`（range 除外） | 分钟级 | `no-store` | 禁止 | 120s | 先鉴权；键含 `dim/bucket/since`；仅内部 TTL | ✅ #230 |
 | 范围报表 `/api/report/range` | 实时/纯历史 | `no-store` | 禁止 | 300s / 3600s | 先鉴权；保留时间窗/维度缓存键 | ✅ #230 |
 | 汇总卡 `/api/stats/summary` | 秒~分钟级 | `no-store` | 禁止 | 60s | 先鉴权；键含 `since`；仅内部 TTL | ✅ #230 |
-| offer 配置（点击读） | 低频 | —（点击响应 no-store） | — | 3600s | CRUD 写穿 + 删除失效；其余靠 TTL | ✅ |
-| 落地页 HTML | 低频 | 跟随页面策略 | — | 600s | 更新时 `delete` 键（预留） | ⏸ 无读取路由 |
+| Offer/Campaign/Flow/Source/Settings 运行时快照 | 低频 | —（点击响应 no-store） | — | 不自动到期 | CRUD 写穿、归档墓碑；缺失/未完成发布有界修复，Flow 复用租约 | 本轮本地实现，待部署验收 |
+| Landing 内容/配置快照 | 低频 | 跟随页面策略 | — | 不自动到期 | 保留现有版本化页面与更新/删除契约；缺失按页修复 | 本轮本地实现，待部署验收 |
 | 点击 302 `/c/:token` | 实时 | `no-store` | 禁止 | 仅读 offer 配置 | 不缓存响应 | ✅ |
 | postback / 登录 / 鉴权 | 实时 | `no-store` | 禁止 | — | 不缓存 | ✅ |
 | admin CRUD / 点击明细 | 实时 | `no-store` | 禁止 | — | 不缓存 | ✅ |
@@ -180,7 +182,7 @@ AE / D1
 
 **三档策略落点**
 
-1. **很少更新 → 长 TTL**：静态指纹 1 年；offer 配置 1h；落地页 10min。长 TTL 的前提是**有失效路径**（offer CRUD 写穿），否则不改长。
+1. **静态资源与运行时配置分开**：静态指纹 1 年；运行时配置为持久发布快照，更新和墓碑处理显式发生，不靠 TTL 自动删除。
 2. **需要及时更新 → 内部短 TTL**：报表 KV 120s；汇总 KV 60s；range KV 300s/3600s。每次先鉴权，之后复用内部聚合，HTTP 统一 `no-store`。
 3. **实时 → 不缓存**：`no-store` 覆盖所有鉴权/写/点击/回传/探针路径；由 `app.ts` 中间件兜底，新增 `/api/*` 路由默认安全。
 
@@ -198,7 +200,7 @@ AE / D1
 
 **失效与观测**
 
-- offer CRUD → KV 写穿/删除（`src/lib/offer-config.ts`）；KV 故障不回滚 D1，靠 1h TTL 收敛。
+- offer CRUD → KV 写穿/删除（`src/lib/offer-config.ts`）；KV 故障不回滚 D1。缺失及修复器未完成发布由 Cron 重试；普通已有陈旧值仍须管理写入修复，不宣称 TTL 自动收敛。
 - 报表/汇总的**内部 KV**不做主动 purge：键含时间窗，TTL 到期自然更新。#230 不清空业务 KV，也不靠修改 `since_iso` 证明旧 HTTP 副本已消失。
 - 旧 HTTP 公开响应须复查原始完整 URL：部署后记录版本、时间、状态、`Age`/`CF-Cache-Status`/`Cache-Control`，匿名应 401、合法 Bearer 应 200，均 `no-store`。原 report 策略为浏览器 30s、共享 60s、SWR 30s；summary 为 15s/30s/15s。结合副本 `Age` 在相应窗口后重测原 URL（共享观察窗分别可达 90s/45s），并检查浏览器原 URL；不能仅以 cache-buster 新 URL 通过收尾。过窗后匿名仍 200 时调查实际边缘规则，另行处理 HTTP 副本，不误清 KV。
 - 新增缓存层必须先回答三问：数据可容忍多久陈旧？失效路径是什么？失败时是否回源？答不全不进入矩阵。
@@ -238,7 +240,7 @@ AE / D1
 | 覆盖索引增大存储/写放大 | 仅 conversions 一表；删除冗余旧索引；上线后看 D1 metrics |
 | 懒加载导致首跳白屏 | 路由级 `lazy` 仅拆非首屏页；E2E 覆盖深链 |
 | 强缓存导致旧 HTML 引用旧资源 | 仅对 `/assets/*`（内容哈希文件名）设置；HTML 保持默认重验证 |
-| 长 TTL 导致 offer 改价/换链不生效 | CRUD 写穿 + 删除失效；KV 传播最坏约 60s，1h TTL 兜底 |
+| offer 配置缺失或发布失败 | 持久快照+CRUD写穿；缺失修复/失败标记按页重试，保留最终一致边界，不声称 TTL 兜底 |
 | 错误地缓存鉴权/点击响应 | `/api/*`、`/c/*` 中间件默认 `no-store`；路由测试断言头 |
 | 报表鉴权后仍存在旧公开 HTTP 副本 | #230 统一 `no-store`；按旧 TTL/SWR 重测原始 URL、核查浏览器与实际边缘规则；不清空内部 KV |
 | 把「边缘缓存」写成已生效 | 文档与验收 P9 明确未启用；管理数据移除 `s-maxage`，公开内容另走账单门禁 |

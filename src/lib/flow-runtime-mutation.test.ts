@@ -42,7 +42,7 @@ describe("Monitoring Flow CAS and durable cache publication", () => {
       schema_revision: before.schema_revision,
     });
     expect(saved.runtime_revision).not.toBe("edit-1");
-    expect(put).toHaveBeenCalledWith("flows:1", expect.stringContaining('"state":"inactive"'), expect.any(Object));
+    expect(put).toHaveBeenCalledWith("flows:1", expect.stringContaining('"state":"inactive"'));
     expect(await DB.prepare("SELECT publication_state FROM flow_runtime_mutations").first()).toEqual({
       publication_state: "published",
     });

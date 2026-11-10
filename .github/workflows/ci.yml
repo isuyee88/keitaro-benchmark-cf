@@ -119,7 +119,7 @@ jobs:
       # Playwright 按配置发现全量 Preview E2E，包含嵌套 parity state/user-task suites；
       # prod-review/capture 由 testIgnore 排除，Windows screenshot baseline 只在本地运行。
       # #122 探活：Preview 刚部署存在冷启动/传播窗口（#97 a11y、#113 shell-route-landings
-      # 两例假红签名均为页面渲染不出），登录页 HTML 可取才开跑；最长 120s 等待。
+      # 两例假红签名均为页面渲染不出），登录页 HTML 可取才开跑；最多 30 次，最坏约 420s。
       - id: preview-ready
         run: |
           for i in $(seq 1 30); do
@@ -127,7 +127,7 @@ jobs:
             [ "$CODE" = "200" ] && { echo "preview ready (attempt $i)"; exit 0; }
             echo "attempt $i: $CODE, retrying..."; sleep 4
           done
-          echo "::error::preview 120s 内未就绪"; exit 5
+          echo "::error::preview 30 次探测后仍未就绪（最坏约 420s）"; exit 5
         env:
           PREVIEW_URL: ${{ steps.url.outputs.preview_url }}
       # #122：环境类假红单次重试（playwright.config retries=1 仅远程模式），重试现场走 trace。

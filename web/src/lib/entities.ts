@@ -407,6 +407,7 @@ export async function listEntities(name: EntityName, limit = 100, offset = 0): P
 
 /** #24：服务端分页/过滤/排序参数；空值不发送，保持旧端点默认行为。 */
 export interface EntityListQuery {
+  signal?: AbortSignal;
   limit?: number;
   offset?: number;
   search?: string;
@@ -443,7 +444,7 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.includeCapacity !== undefined) qs.set("include_capacity", params.includeCapacity ? "1" : "0");
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
-  const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`);
+  const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`, { signal: params.signal });
   const rows = data.rows ?? [];
   return { rows, total: Number(data.total ?? rows.length) };
 }
@@ -452,11 +453,19 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
 export async function listAllEntities(
   name: EntityName,
   params: Omit<EntityListQuery, "limit" | "offset"> = {},
+  options: { maxRows?: number } = {},
 ): Promise<EntityRow[]> {
   const limit = 250;
   let rows: EntityRow[] = [];
   for (let offset = 0; offset <= 100_000; offset += limit) {
+    params.signal?.throwIfAborted();
     const page = await listEntitiesPage(name, { sort: "id", order: "asc", ...params, limit, offset });
+    if (
+      options.maxRows !== undefined &&
+      (page.total > options.maxRows || rows.length + page.rows.length > options.maxRows)
+    ) {
+      throw new Error(`Export exceeds ${options.maxRows} objects; narrow the filters and retry.`);
+    }
     const next = [...rows, ...page.rows];
     if (next.length >= page.total) return next;
     if (page.rows.length < limit) throw new Error("Incomplete entity catalog; refresh to retry.");

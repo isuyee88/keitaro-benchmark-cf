@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import ColumnPicker from "../components/ColumnPicker";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
+import FilterDialog from "../components/FilterDialog";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import Pagination from "../components/Pagination";
 import ReportGrid from "../components/ReportGrid";
@@ -20,12 +21,20 @@ import {
   highlightTone,
   metricValue,
   type CompiledMetric,
+  type MetricAst,
 } from "../lib/custom-metrics";
+import {
+  CONVERSION_METRICS_NOTICE,
+  displayReportMetric,
+  hasConversionMetrics,
+} from "../../../shared/report-capabilities";
 import {
   DIMS,
   DIM_LABEL,
   RANGES,
-  fetchGroupedReport,
+  fetchGroupedReportPages,
+  reportFiltersToRules,
+  reportRulesToFilters,
   fmtInt,
   fmtMoney,
   fmtPct,
@@ -38,6 +47,7 @@ import { useDisplayCurrency } from "../lib/display-currency";
 
 interface MetricColumn {
   key: string;
+  ast?: MetricAst | null;
   label: string;
   /** CSV 导出用纯文本（display 走 render，可含条件格式标记）。 */
   text: (r: GroupedRow) => string;
@@ -165,6 +175,7 @@ function customColumn(metric: CompiledMetric): MetricColumn {
   };
   return {
     key: `custom:${metric.id}`,
+    ast: metric.ast,
     // 非法公式在列选择器里就带警示后缀，表格里该列显示 "—"。
     label: metric.error ? `${metric.name} (invalid formula)` : metric.name,
     text,
@@ -224,7 +235,7 @@ export default function CreateReport() {
     prefill ? [prefill.dim, "", "", "", ""] : ["", "", "", "", ""],
   );
   const [filters, setFilters] = useState<ReportFilters>(() => (prefill ? { [prefill.dim]: prefill.value } : {}));
-  const [range, setRange] = useState(prefill ? "24h" : "");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   // #53：Calendar select 换统一 DateRange 组件；dateRange = 弹窗前状态，applied 截图进 Applied。
   const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as RangeKey });
   const [dateOpen, setDateOpen] = useState(false);
@@ -261,31 +272,34 @@ export default function CreateReport() {
   // 取完才把 rows.length 当真实总数；触顶仍未取完时界面明示截断，不再静默丢行。
   const query = useQuery({
     queryKey: ["create-report", applied],
-    queryFn: async () => {
-      // #53：窗口统一走 DateRangeValue（8 预设 + 手选起止）；until 设了上界走左闭右开。
-      const since = rangeSinceIso(applied!.dateRange);
-      const untilIso = rangeUntilIso(applied!.dateRange);
-      let all: GroupedRow[] = [];
-      let hasMore = true;
-      while (hasMore && all.length < REPORT_MAX_ROWS) {
-        const pageData = await fetchGroupedReport(applied!.dims, since, {
-          metrics: true,
-          filters: applied!.filters,
-          limit: REPORT_PAGE_LIMIT,
-          offset: all.length,
-          untilIso,
-        });
-        all = all.concat(pageData.rows);
-        hasMore = pageData.hasMore;
-      }
-      return { rows: all, truncated: hasMore };
+    queryFn: ({ signal }) => {
+      const now = Date.now();
+      return fetchGroupedReportPages(applied!.dims, rangeSinceIso(applied!.dateRange, now), {
+        signal,
+        metrics: true,
+        filters: applied!.filters,
+        untilIso: rangeUntilIso(applied!.dateRange, now),
+        maxRows: REPORT_MAX_ROWS,
+        pageSize: REPORT_PAGE_LIMIT,
+      });
     },
     enabled: Boolean(applied && applied.dims.length > 0),
+    retry: false,
   });
 
   const rows = query.data?.rows ?? [];
   const pageRows = rows.slice(page * pageSize, (page + 1) * pageSize);
-  const shown = metrics.filter((m) => visible.includes(m.key));
+  const conversionsAvailable =
+    hasConversionMetrics(applied?.dims, applied?.filters) && query.data?.conversionMetricsAvailable !== false;
+  const shown = metrics
+    .filter((m) => visible.includes(m.key))
+    .map((metric) => ({
+      ...metric,
+      text: (row: GroupedRow) =>
+        displayReportMetric(metric.key, conversionsAvailable, () => metric.text(row), metric.ast),
+      render: (row: GroupedRow) =>
+        displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row), metric.ast),
+    }));
 
   const create = () => {
     if (dims.length === 0) return;
@@ -316,6 +330,7 @@ export default function CreateReport() {
   };
 
   const exportCsv = () => {
+    if (query.data?.truncated || query.isFetching || query.error) return;
     downloadCsvAndRecord(
       `report-${(applied?.dims ?? []).join("-") || "none"}.csv`,
       toCsv(rows, applied?.dims ?? [], shown),
@@ -423,7 +438,6 @@ export default function CreateReport() {
               value={dateRange}
               onChange={(v) => {
                 setDateRange(v);
-                if (v.kind === "preset") setRange(v.key);
               }}
               onClose={() => setDateOpen(false)}
             />
@@ -474,22 +488,31 @@ export default function CreateReport() {
             </div>
           );
         })}
-        <button
-          type="button"
-          className="tc-btn"
-          disabled={Object.keys(filters).length === 0 || dims.length === 0}
-          onClick={create}
-          title={
-            dims.length === 0
-              ? "Select at least one grouping to apply filters"
-              : Object.keys(filters).length === 0
-                ? "Set a filter first"
-                : "Apply filters"
-          }
-        >
+        <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} title="Edit report filters">
           Filters
         </button>
       </div>
+
+      {filtersOpen && (
+        <FilterDialog
+          scope="report"
+          value={reportFiltersToRules(filters)}
+          onClose={() => setFiltersOpen(false)}
+          onApply={(rules) => {
+            const nextFilters = reportRulesToFilters(rules);
+            setFilters(nextFilters);
+            setPage(0);
+            if (dims.length > 0) setApplied({ dims, dateRange, filters: nextFilters });
+            setFiltersOpen(false);
+          }}
+        />
+      )}
+
+      {applied && !conversionsAvailable && (
+        <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
+          {CONVERSION_METRICS_NOTICE}
+        </p>
+      )}
 
       <div className="mt-[12px] flex items-center gap-1">
         <ColumnPicker
@@ -509,8 +532,11 @@ export default function CreateReport() {
           type="button"
           aria-label="刷新"
           className="tc-btn tc-icon-btn"
-          onClick={create}
-          disabled={dims.length === 0}
+          onClick={() => {
+            setPage(0);
+            void query.refetch();
+          }}
+          disabled={!applied || query.isFetching}
         >
           <Icon name="refresh" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
         </button>
@@ -540,8 +566,12 @@ export default function CreateReport() {
             applied && shown.length > 0
               ? {
                   cells: [
-                    ...(applied.dims ?? []).map((_, i) => (i === 0 ? "Σ" : "")),
-                    ...shown.map((m) => reportTotals(m.key, rows)),
+                    ...(applied.dims ?? []).map((_, i) =>
+                      i === 0 ? (query.data?.truncated ? "Σ (partial)" : "Σ") : "",
+                    ),
+                    ...shown.map((m) =>
+                      displayReportMetric(m.key, conversionsAvailable, () => reportTotals(m.key, rows), m.ast),
+                    ),
                   ],
                 }
               : undefined
@@ -578,13 +608,13 @@ export default function CreateReport() {
         }}
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={Math.min(rows.length, (page + 1) * pageSize)}
-        total={rows.length}
+        total={query.data?.truncated ? undefined : rows.length}
         hasPrev={page > 0}
         hasNext={(page + 1) * pageSize < rows.length}
         onPrev={() => setPage((p) => Math.max(0, p - 1))}
         onNext={() => setPage((p) => p + 1)}
         onExport={exportCsv}
-        exportDisabled={rows.length === 0}
+        exportDisabled={rows.length === 0 || query.data?.truncated || query.isFetching || Boolean(query.error)}
       />
     </section>
   );

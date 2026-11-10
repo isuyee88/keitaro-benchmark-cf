@@ -41,21 +41,21 @@ test("Main：默认值、脏检查与 PUT 载荷", async ({ page }) => {
   expect(state.saves[0].value).toMatchObject({ currency: "EUR", autosave: true, landingPath: "lander" });
 });
 
-test("Main：Global aliases 展开 37 槽并可保存", async ({ page }) => {
+test("Main：Global aliases 展开 17 槽并可保存", async ({ page }) => {
   const state = await open(page, "/settings/main");
   await page.getByRole("button", { name: /Global aliases for parameters/ }).click();
 
   const aliasInputs = page.locator('input[id^="alias-"]');
-  await expect(aliasInputs).toHaveCount(37);
+  await expect(aliasInputs).toHaveCount(17);
   await expect(page.getByLabel("keyword", { exact: true })).toHaveValue("keyword, utm_term, utm_kwd");
 
   await page.getByLabel("sub_id_1", { exact: true }).fill("aff_sub");
-  await page.getByLabel("sub_id_30", { exact: true }).fill("aff_sub30");
+  await page.getByLabel("sub_id_10", { exact: true }).fill("aff_sub10");
   await save(page);
 
   const saved = state.saves.at(-1);
   expect(saved?.key).toBe("main");
-  expect((saved?.value as any).aliases).toMatchObject({ sub_id_1: "aff_sub", sub_id_30: "aff_sub30" });
+  expect((saved?.value as any).aliases).toMatchObject({ sub_id_1: "aff_sub", sub_id_10: "aff_sub10" });
 });
 
 test("Bot lists / System / Privacy 保存到各自键", async ({ page }) => {

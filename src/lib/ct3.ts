@@ -64,10 +64,12 @@ export function createCt3(): Ct3Service {
     },
 
     async verify(token, currentSecret, previousSecret) {
+      if (typeof token !== "string") return null;
       const dot = token.indexOf(".");
-      if (dot <= 0) return null;
+      if (dot <= 0 || token.indexOf(".", dot + 1) !== -1) return null;
       const sigB64 = token.slice(0, dot);
       const payloadB64 = token.slice(dot + 1);
+      if (!/^[A-Za-z0-9_-]+$/.test(sigB64) || !/^[A-Za-z0-9_-]+$/.test(payloadB64)) return null;
       let payloadJson: string;
       try {
         payloadJson = new TextDecoder().decode(bytesFromB64url(payloadB64));
@@ -76,13 +78,25 @@ export function createCt3(): Ct3Service {
       }
 
       // 1) 恒定时间验签（当前钥优先，回退到上轮钥）
-      const candidateSig = bytesFromB64url(sigB64);
+      let candidateSig: Uint8Array;
+      try {
+        candidateSig = bytesFromB64url(sigB64);
+      } catch {
+        return null;
+      }
+      if (candidateSig.length !== 16) return null;
       let sigOk = false;
-      for (const secret of [currentSecret, previousSecret]) {
-        const expect = await hmacSha256(secret || "", payloadJson);
-        if (constantTimeEqual(candidateSig, expect)) {
-          sigOk = true;
-          break;
+      for (const secret of new Set(
+        [currentSecret, previousSecret].filter((value) => typeof value === "string" && value.length > 0),
+      )) {
+        try {
+          const expect = await hmacSha256(secret, payloadJson);
+          if (constantTimeEqual(candidateSig, expect)) {
+            sigOk = true;
+            break;
+          }
+        } catch {
+          return null;
         }
       }
       if (!sigOk) return null;
@@ -94,6 +108,18 @@ export function createCt3(): Ct3Service {
       } catch {
         return null;
       }
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+      if (
+        typeof payload.clickId !== "string" ||
+        typeof payload.campaignId !== "string" ||
+        typeof payload.offerId !== "string" ||
+        typeof payload.flowId !== "string" ||
+        typeof payload.landingId !== "string" ||
+        typeof payload.variant !== "string" ||
+        typeof payload.issuedAt !== "string" ||
+        (payload.sourceId !== undefined && typeof payload.sourceId !== "string")
+      )
+        return null;
       const issuedAt = Date.parse(payload.issuedAt);
       if (Number.isNaN(issuedAt)) return null;
       if (Date.now() - issuedAt > TOKEN_TTL_MS || issuedAt > Date.now() + 5 * 60 * 1000) return null;

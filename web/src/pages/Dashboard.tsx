@@ -4,16 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 
 import DashboardChart from "../components/DashboardChart";
-import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
+import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
 import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
 import ReportGrid from "../components/ReportGrid";
 import { Icon } from "../components/icons";
 import { fetchClicks } from "../lib/clicks";
 import { listAllEntities } from "../lib/entities";
 import {
-  DIM_LABEL,
   RANGES,
-  bucketLabel,
   fetchDimensionReport,
   fetchTimeSeriesReport,
   fmtInt,
@@ -98,8 +96,7 @@ export default function Dashboard() {
     return { kind: "preset", key: presetRange(range) ?? "24h" };
   });
   const [dateOpen, setDateOpen] = useState(false);
-  const since = useMemo(() => rangeSinceIso(dateValue), [dateValue]);
-  const until = useMemo(() => rangeUntilIso(dateValue), [dateValue]);
+  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
   const bucket: Bucket =
     dateValue.kind === "custom"
       ? Date.parse(until!) - Date.parse(since) <= 86400_000 * 3
@@ -140,8 +137,8 @@ export default function Dashboard() {
     return new Date(Date.parse(since) - windowMs * factor).toISOString();
   }, [compare, since, until, range, compareFactor]);
   const compareSummaryQuery = useQuery({
-    queryKey: ["dash", "summary", compareSinceIso, since],
-    queryFn: () => fetchSummary(compareSinceIso!, since),
+    queryKey: ["dash", "summary", compareSinceIso, since, campaignId],
+    queryFn: () => fetchSummary(compareSinceIso!, { untilIso: since, campaignId: campaignId || undefined }),
     retry: false,
     enabled: !!compareSinceIso,
   });
@@ -164,8 +161,8 @@ export default function Dashboard() {
   });
 
   const summaryQuery = useQuery({
-    queryKey: ["dash", "summary", since, until],
-    queryFn: () => fetchSummary(since, until),
+    queryKey: ["dash", "summary", since, until, campaignId],
+    queryFn: () => fetchSummary(since, { untilIso: until, campaignId: campaignId || undefined }),
     retry: false,
   });
 
@@ -306,7 +303,15 @@ export default function Dashboard() {
       )}
 
       <div className="mt-[40px]">
-        <DashboardChart points={points} bucket={bucket} comparePoints={compare === "off" ? undefined : comparePoints} />
+        <DashboardChart
+          points={points}
+          bucket={bucket}
+          sinceIso={since}
+          untilIso={until}
+          compareSinceIso={compareSinceIso ?? undefined}
+          compareUntilIso={since}
+          comparePoints={compare === "off" ? undefined : comparePoints}
+        />
         {seriesQuery.error && (
           <p className="mt-1 text-xs text-[var(--tc-neg)]">Chart failed: {(seriesQuery.error as Error).message}</p>
         )}

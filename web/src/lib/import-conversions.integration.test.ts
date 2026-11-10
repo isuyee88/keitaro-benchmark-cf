@@ -84,12 +84,29 @@ describe("whole-file import validation against the real import service", () => {
     }
   });
 
+  it("rejects an existing transaction ID attributed to a different click", async () => {
+    const db = await createTestD1();
+    try {
+      bridge(db);
+      const rows = makeRows(2);
+      expect(await importAll([rows[0]], false)).toMatchObject({ inserted: 1, failed: 0 });
+      expect(await importAll([{ ...rows[1], conversionId: rows[0].conversionId }], false)).toMatchObject({
+        inserted: 0,
+        skipped: 0,
+        failed: 1,
+      });
+      expect(db.raw.prepare("SELECT click_id FROM conversions").get()).toMatchObject({ click_id: rows[0].clickId });
+    } finally {
+      db.close();
+    }
+  });
+
   it("keeps actual cross-chunk duplicates and existing IDs as skipped", async () => {
     const db = await createTestD1();
     try {
       bridge(db);
       const rows = makeRows(201);
-      rows[200] = { ...rows[200], conversionId: rows[0].conversionId };
+      rows[200] = { ...rows[0] };
       expect(await importAll(rows, false)).toMatchObject({ inserted: 200, skipped: 1, failed: 0 });
       expect(await importAll(rows, false)).toMatchObject({ inserted: 0, skipped: 201, failed: 0 });
       expect(await importAll(makeRows(200), true)).toMatchObject({ valid: 200, skipped: 200, failed: 0 });

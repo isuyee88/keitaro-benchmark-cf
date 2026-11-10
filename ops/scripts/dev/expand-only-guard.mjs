@@ -56,13 +56,68 @@ if (pending.length === 0) {
   process.exit(0);
 }
 
-const BANNED = /DROP TABLE|DROP COLUMN|RENAME|ALTER TABLE\s+DROP/i;
+const BANNED = /\bDROP\s+TABLE\b|\bDROP\s+COLUMN\b|\bRENAME\b|\bALTER\s+TABLE\b[^;]*\bDROP\b/gi;
+// Match across whitespace/comments without interpreting keywords inside quoted SQL.
+// Preserve newlines for diagnostics and semicolons outside quotes as statement boundaries.
+function maskSqlLiteralsAndComments(sql) {
+  const chars = [...sql];
+  let mode = "code";
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i];
+    const next = chars[i + 1];
+    if (mode === "line-comment") {
+      if (c === "\n") mode = "code";
+      else if (c !== "\r") chars[i] = " ";
+      continue;
+    }
+    if (mode === "block-comment") {
+      if (c === "*" && next === "/") {
+        chars[i] = " ";
+        chars[++i] = " ";
+        mode = "code";
+      } else if (c !== "\n" && c !== "\r") chars[i] = " ";
+      continue;
+    }
+    if (mode !== "code") {
+      if (c !== "\n" && c !== "\r") chars[i] = " ";
+      if (mode === "bracket" && c === "]") mode = "code";
+      else if (mode !== "bracket" && c === mode) {
+        if (next === mode) {
+          chars[++i] = " ";
+        } else {
+          mode = "code";
+        }
+      }
+      continue;
+    }
+    if (c === "-" && next === "-") {
+      chars[i] = chars[++i] = " ";
+      mode = "line-comment";
+    } else if (c === "/" && next === "*") {
+      chars[i] = chars[++i] = " ";
+      mode = "block-comment";
+    } else if (c === "'" || c === '"' || c === "`") {
+      chars[i] = " ";
+      mode = c;
+    } else if (c === "[") {
+      chars[i] = " ";
+      mode = "bracket";
+    }
+  }
+  return chars.join("");
+}
+
 const hits = [];
 for (const f of pending) {
-  const lines = readFileSync(`migrations/${f}`, "utf8").split(/\r?\n/);
-  const matched = lines
-    .map((l, i) => ({ line: i + 1, text: l.trim() }))
-    .filter((x) => BANNED.test(x.text) && !x.text.startsWith("--"));
+  const sql = readFileSync(`migrations/${f}`, "utf8");
+  const masked = maskSqlLiteralsAndComments(sql);
+  const lines = sql.split(/\r?\n/);
+  const matched = [];
+  for (const match of masked.matchAll(BANNED)) {
+    const line = masked.slice(0, match.index).split("\n").length;
+    const text = lines[line - 1]?.trim() ?? match[0];
+    matched.push({ line, text });
+  }
   if (matched.length > 0) hits.push({ file: f, matched });
 }
 

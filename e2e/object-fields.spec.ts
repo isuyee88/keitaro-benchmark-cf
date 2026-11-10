@@ -430,7 +430,7 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   await expect(page.getByLabel("Filter type 1")).toHaveValue("country");
   await expect(page.getByLabel("Filter values 1")).toHaveValue("US, DE");
 
-  // Add filter → 新行默认 country 空值；切 keyword 填值。
+  // Flow v2 permits repeated types; a new row uses the default country type.
   await page.getByTestId("flow-filters-add").click();
   await expect(page.getByLabel("Filter type 2")).toHaveValue("country");
   await page.getByLabel("Filter type 2").selectOption("keyword");

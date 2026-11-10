@@ -26,7 +26,7 @@ export interface ReportRow {
   browser: string | null;
   clicks: number; // 加权点击数（SUM _sample_interval）
   uniques: number; // 加权唯一访客（SUM _sample_interval * double1）
-  cost?: number; // 投流成本（d2，当前写入恒 0；接入成本回拉后生效）
+  cost?: number; // AE 点击成本（double2，按点击时解析的 campaign/参数成本写入）。
   sales?: number;
   leads?: number;
   rejected?: number;
@@ -43,7 +43,7 @@ export interface ReportRow {
 
 export interface ReportQuery {
   sql: string;
-  params: Record<string, string>;
+  params: Record<string, string | number>;
 }
 
 // M3.3 单条 campaign 报表：按 offer 聚合 + 去重唯一（Analytics SQL 自动加权）。
@@ -135,6 +135,7 @@ const BUCKET_EXPR: Record<Bucket, string> = {
 export function summaryClicksQuery(
   sinceISO: string,
   untilISO?: string,
+  campaignId?: string,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
 ): ReportQuery {
   const where = ["timestamp >= $since"];
@@ -142,6 +143,10 @@ export function summaryClicksQuery(
   if (untilISO) {
     where.push("timestamp < $until");
     params.until = untilISO;
+  }
+  if (campaignId) {
+    where.push("index1 = $campaign");
+    params.campaign = campaignId;
   }
   const sql = `
 SELECT
@@ -169,15 +174,24 @@ WHERE created_at >= ?`;
 // 服务端设置数据拼接（id 在 PUT 时已过 zod max(64) 白名单，不拼自由字符串）。
 // 注意：新 CASE 引用 conversion_type 列，不走 idx_conversions_created_status_amounts
 // 覆盖索引（回表读 conversion_type）；汇总查询限定 since 范围，实测走范围扫描可接受。
+export interface MetricConversionType {
+  id: string;
+  includeInConversions: boolean;
+  includeInRevenue: boolean;
+}
+export function conversionMetricConditions(types?: MetricConversionType[]): { conversions: string; revenue: string } {
+  const condition = (field: "includeInConversions" | "includeInRevenue") => {
+    if (types === undefined) return "status = 'approved'";
+    const enabled = types.filter((type) => type[field]).map((type) => `'${type.id.replace(/'/g, "''")}'`);
+    return enabled.length ? `conversion_type IN (${enabled.join(", ")})` : "0 = 1";
+  };
+  return { conversions: condition("includeInConversions"), revenue: condition("includeInRevenue") };
+}
 export function conversionsSummarySql(
   types: Array<{ id: string; includeInConversions: boolean; includeInRevenue: boolean }>,
   withUntil = false,
 ): string {
-  const countTypes = types.filter((t) => t.includeInConversions).map((t) => `'${t.id.replace(/'/g, "''")}'`);
-  const revTypes = types.filter((t) => t.includeInRevenue).map((t) => `'${t.id.replace(/'/g, "''")}'`);
-  // 类型清单为空（用户全关）时回落到 approved 口径，避免全 0 报表突兀。
-  const convCase = countTypes.length ? `conversion_type IN (${countTypes.join(", ")})` : "status = 'approved'";
-  const revCase = revTypes.length ? `conversion_type IN (${revTypes.join(", ")})` : "status = 'approved'";
+  const { conversions: convCase, revenue: revCase } = conversionMetricConditions(types);
   return `
 SELECT
   COUNT(*)                                                        AS total,
@@ -195,10 +209,11 @@ export function timeSeriesReportQuery(
   sinceISO: string,
   bucket: Bucket,
   untilISO?: string,
+  filters?: ReportFilters,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
-  const where = ["timestamp >= $since"];
+  const where = ["timestamp >= $since", ...filterClause(filters, params)];
   if (untilISO) {
     where.push("timestamp < $until");
     params.until = untilISO;

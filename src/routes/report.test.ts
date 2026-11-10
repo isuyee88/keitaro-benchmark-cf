@@ -207,7 +207,7 @@ describe("GET /api/report 路由", () => {
     expect((await adminRequest(url, {}, env)).status).toBe(200);
     expect((await adminRequest(url, {}, env)).status).toBe(200);
     expect(mockQuery).toHaveBeenCalledTimes(1);
-    expect(kv.put).toHaveBeenCalledWith("stats:campaign:camp-1:2026-11-01T00:00:00Z", expect.any(String), {
+    expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v6:campaign:[a-f0-9]{64}$/), expect.any(String), {
       expirationTtl: 120,
     });
   });
@@ -242,8 +242,10 @@ describe("GET /api/report 路由", () => {
     expect(body.rows.map((x) => x.clicks)).toEqual([7, 9]);
     expect(body.rows[0].bucket).toBe("2026-11-01 00:00:00");
     expect(mockQuery.mock.calls[0][0].query).toContain("INTERVAL '1' DAY");
-    // 缓存键含 bucket：与维度查询互不污染
-    expect(kv.put.mock.calls[0][0]).toContain(":day:");
+    // Encoded keys still separate buckets; changing only the bucket must cause a different write.
+    await adminRequest("/api/report/over?bucket=hour", {}, env);
+    expect(kv.put.mock.calls[0][0]).not.toBe(kv.put.mock.calls[1][0]);
+    expect(mockQuery.mock.calls[1][0].query).toContain("INTERVAL '1' HOUR");
   });
 
   it("/over 合法 dim → 200（miss 实时查并回填缓存）", async () => {
@@ -303,7 +305,8 @@ describe("GET /api/report 路由", () => {
       epc: 0.3,
       roi: 5,
     });
-    expect(kv.put.mock.calls[0][0]).toContain(":m1");
+    await adminRequest("/api/report/over?dim=offerId&metrics=0", {}, env);
+    expect(kv.put.mock.calls[0][0]).not.toBe(kv.put.mock.calls[1][0]);
   });
 
   it("/over bucket metrics=1 → 时间桶合并 D1 转化", async () => {

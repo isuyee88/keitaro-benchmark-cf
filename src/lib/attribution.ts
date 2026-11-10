@@ -2,8 +2,7 @@
 // 目标：凭 clickId 回查该次点击的 offer/landing/flow/source 归属。
 // 两路：
 //   1) AE 单条回查：`WHERE blob1 = $clickId`（b1=clickId 关联键），按 ts 升序取最早一次。
-//   2) D1 转化映射读封装：M4 才建 conversions 真表 + postback 真写；本轮**不建表、不写**，
-//      读封装对「表尚不存在」返回 null 并把 read 能力留到 M4（红线：M3 不建 conversions 真表）。
+//   2) D1 转化映射读封装：读取 conversion_attribution；兼容缺表环境，返回 null。
 // 归因规则（docs/m3-plan.md §5）：click↔conversion 以 clickId 为关联键；clickId 是点击唯一真源。
 // 两个查询 mapRows 归一化自 binding 返回的扁平行。
 import { CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
@@ -67,12 +66,10 @@ export function mapClickRows(rows: unknown[]): AttributionRow[] {
   }));
 }
 
-// 2) D1 转化映射读封装（M4-gate）：读 conversions 归因映射表，**无写**。
-// M4 才建 `conversion_attribution` 表 + postback 真写；本轮表不存在 → 返回 null，
-// 调用方视为「转化归因暂不可用」（M4 承接），不在此造表/写库（红线）。
+// 2) D1 转化映射读封装：只读；缺表时返回 null，由写入链路维护归因映射。
 // 读成功须带外层校验：table 存在则按 conversion_id 归一当前已入库的归因（含 clickId→campaign/offer）。
 export async function readConversionAttribution(db: D1Database, clickId: string): Promise<AttributionRow[] | null> {
-  // 探测表是否存在（只读 PRAGMA）。表不存在（M4 前）→ 返 null。
+  // 探测 sqlite_master；缺表环境返回 null。
   try {
     const probe = await db
       .prepare("SELECT COUNT(*) AS c FROM sqlite_master WHERE type='table' AND name='conversion_attribution'")

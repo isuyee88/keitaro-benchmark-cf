@@ -1,0 +1,149 @@
+import { expect, it, vi } from "vitest";
+import { writeClickDataPoint, type ClickAnalyticsRow } from "./ae";
+import { CLICK_BLOB_SOFT_LIMIT, utf8Length } from "../../shared/click-field-registry";
+import { mapClickRows } from "./clicks";
+const baseRow: ClickAnalyticsRow = {
+  campaignId: "campaign",
+  clickId: "click",
+  offerId: "offer",
+  flowId: "flow",
+  landingId: "landing",
+  sourceId: "source",
+  subId: "legacy",
+  country: "US",
+  device: "desktop",
+  os: "linux",
+  browser: "chrome",
+  isBot: "0",
+  referrer: "",
+  ts: "2026-11-11T00:00:00Z",
+  isUnique: 1,
+  cost: 0,
+  revenue: 0,
+};
+it("writes all 10 Sub IDs, preserves indexed first five and roundtrips IPv6", () => {
+  const writeDataPoint = vi.fn();
+  writeClickDataPoint({ writeDataPoint } as any, {
+    campaignId: "1",
+    clickId: "id",
+    offerId: "2",
+    flowId: "",
+    landingId: "",
+    sourceId: "",
+    subId: "legacy",
+    country: "US",
+    device: "desktop",
+    os: "linux",
+    browser: "chrome",
+    isBot: "0",
+    referrer: "",
+    ts: new Date().toISOString(),
+    isUnique: 1,
+    cost: 0,
+    revenue: 0,
+    subIds: Array.from({ length: 10 }, (_, i) => "sub" + (i + 1)),
+    requestContext: { ip: "2001:db8:1234:5678::1234", asn: "64512" },
+    context: { subIds: ["must-not-override"] },
+  });
+  const point = writeDataPoint.mock.calls[0][0];
+  expect(point.blobs).toHaveLength(20);
+  expect(point.blobs.slice(13, 18)).toEqual(["sub1", "sub2", "sub3", "sub4", "sub5"]);
+  expect(point.doubles[7]).toBe(2);
+  const [read] = mapClickRows([{ requestContext: point.blobs[18], context: point.blobs[19] }]);
+  expect(read.subIds[9]).toBe("sub10");
+  expect(read.requestContext.ip).toBe("2001:db8:1234:5678::1234");
+});
+it.each(["🤖".repeat(10000), String.fromCharCode(34, 92).repeat(10000)])(
+  "bounds aggregate UTF-8 and JSON escape bytes",
+  (huge) => {
+    const writeDataPoint = vi.fn();
+    const row = {
+      ...baseRow,
+      subIds: Array(10).fill(huge),
+      requestContext: { ip: "2001:db8::1", huge },
+      context: { huge },
+      isUnique: 1,
+      cost: 0,
+      revenue: 0,
+    } as unknown as ClickAnalyticsRow;
+    writeClickDataPoint({ writeDataPoint } as any, row);
+    const point = writeDataPoint.mock.calls[0][0];
+    expect(point.blobs.reduce((sum: number, value: string) => sum + utf8Length(value), 0)).toBeLessThanOrEqual(
+      CLICK_BLOB_SOFT_LIMIT,
+    );
+    expect(utf8Length(point.indexes[0])).toBeLessThanOrEqual(96);
+    expect(JSON.parse(point.blobs[18]).projectionTruncated).toBe(true);
+    expect(JSON.parse(point.blobs[19]).subIds).toHaveLength(10);
+  },
+);
+
+it("preserves full multibyte IDs and a long legacy Sub ID within the event budget", () => {
+  const writeDataPoint = vi.fn();
+  const row = { ...baseRow, campaignId: "活动".repeat(16), sourceId: "来源".repeat(80), subId: "旧子渠道".repeat(300) };
+  writeClickDataPoint({ writeDataPoint } as any, row);
+  const point = writeDataPoint.mock.calls[0][0];
+  expect(point.indexes).toEqual([row.campaignId]);
+  expect(point.blobs[4]).toBe(row.sourceId);
+  expect(point.blobs[12]).toBe(row.subId);
+});
+
+it.each([
+  { override: { campaignId: "秘密活动".repeat(9) }, reason: "index_budget" },
+  { override: { subId: "秘密子渠道".repeat(2000) }, reason: "blob_budget" },
+])("skips an oversized $reason event without throwing or exposing values", ({ override, reason }) => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const writeDataPoint = vi.fn();
+    expect(() => writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, ...override })).not.toThrow();
+    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "click_ae_projection_skipped",
+        reason,
+        blobBytes: expect.any(Number),
+        indexBytes: expect.any(Number),
+      }),
+    );
+    expect(JSON.stringify(warning.mock.calls)).not.toContain("秘密");
+  } finally {
+    warning.mockRestore();
+  }
+});
+
+it("never infers ordinal Sub ID 1 from legacy flattened values or materializes oversized prefixes", () => {
+  const writeDataPoint = vi.fn();
+  const legacy = {
+    campaignId: "1",
+    clickId: "id",
+    offerId: "2",
+    flowId: "",
+    landingId: "",
+    sourceId: "",
+    subId: "legacy-from-sub2",
+    country: "US",
+    device: "desktop",
+    os: "linux",
+    browser: "chrome",
+    isBot: "0",
+    referrer: "",
+    ts: "2026-11-11T00:00:00Z",
+    isUnique: 1,
+    cost: 0,
+    revenue: 0,
+  };
+  writeClickDataPoint({ writeDataPoint } as any, legacy);
+  const old = writeDataPoint.mock.calls[0][0];
+  expect(old.blobs[12]).toBe("legacy-from-sub2");
+  expect(old.blobs[13]).toBe("");
+  expect(JSON.parse(old.blobs[19])).toMatchObject({
+    subIds: Array(10).fill(null),
+    subIdStates: Array(10).fill("not_collected"),
+  });
+  const prefix = "a".repeat(256);
+  writeClickDataPoint({ writeDataPoint } as any, { ...legacy, subIds: [prefix + "different"] });
+  const oversized = writeDataPoint.mock.calls[1][0];
+  expect(oversized.blobs[13]).toBe("");
+  expect(oversized.blobs[13]).not.toBe(prefix);
+  expect(JSON.parse(oversized.blobs[19])).toMatchObject({ oversizeFields: ["subId1"] });
+  expect(JSON.parse(oversized.blobs[19]).subIdStates[0]).toBe("not_projected");
+});

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   runDomainChecks: vi.fn(),
   runDueMonitoringTasks: vi.fn(),
   drainFlowRuntimePublications: vi.fn(),
+  repairRuntimeSnapshots: vi.fn(),
 }));
 
 vi.mock("./lib/postback-outbox", () => ({ drainPostbackOutbox: mocks.drainPostbackOutbox }));
@@ -22,6 +23,7 @@ vi.mock("./lib/rollup", () => ({
 vi.mock("./lib/domain-check", () => ({ runDomainChecks: mocks.runDomainChecks }));
 vi.mock("./lib/monitoring", () => ({ runDueMonitoringTasks: mocks.runDueMonitoringTasks }));
 vi.mock("./lib/flow-runtime-mutation", () => ({ drainFlowRuntimePublications: mocks.drainFlowRuntimePublications }));
+vi.mock("./lib/runtime-snapshot-repair", () => ({ repairRuntimeSnapshots: mocks.repairRuntimeSnapshots }));
 
 import { scheduled } from "./cron";
 import type { Env } from "./types";
@@ -35,6 +37,34 @@ describe("scheduled worker tasks", () => {
     mocks.runDomainChecks.mockResolvedValue({ total: 0, failed: 0, results: [] });
     mocks.runDueMonitoringTasks.mockResolvedValue({ attempted: 0, results: [] });
     mocks.drainFlowRuntimePublications.mockResolvedValue({ attempted: 0, published: 0 });
+    mocks.repairRuntimeSnapshots.mockResolvedValue({
+      kind: "offers",
+      inspected: 0,
+      repaired: 0,
+      failed: 0,
+      cursor: "",
+      errors: [],
+    });
+  });
+
+  it("runs a bounded runtime repair page each minute without blocking hourly jobs on failure", async () => {
+    const env = { DB: {} } as Env;
+    mocks.repairRuntimeSnapshots.mockRejectedValueOnce(new Error("private repair payload"));
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await scheduled(
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+        env,
+        {} as ExecutionContext,
+      );
+      expect(mocks.repairRuntimeSnapshots).toHaveBeenCalledWith(env, { limit: 10 });
+      expect(mocks.runRollup).toHaveBeenCalledOnce();
+      expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("snapshot-repair-unavailable"));
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private repair payload");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("drains the durable postback outbox every minute", async () => {

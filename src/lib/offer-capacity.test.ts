@@ -86,20 +86,39 @@ describe("#143 fresh Offer capacity and bounded fallback", () => {
     await DB.prepare("UPDATE offers SET conversion_cap_enabled=0 WHERE id=1").run();
     expect(await readOfferCapacity(DB, "1", now)).toMatchObject({ enabled: false, exhausted: false });
   });
-  it("moves one contribution with corrected Offer/date, without affecting other Campaigns", async () => {
+  it("rejects changed Offer/Campaign attribution without moving either capacity contribution", async () => {
     await offer();
     await offer(2);
     await conversion("moving");
+    await expect(
+      writePostbackConversion(DB, {
+        conversionId: "moving",
+        clickId: "moving",
+        campaignId: "other",
+        offerId: "2",
+        status: "sale",
+        createdAt: "2026-11-08T00:00:00.000Z",
+      }),
+    ).rejects.toThrow("attribution conflict");
+    expect(await readOfferCapacity(DB, "1", now)).toMatchObject({ day: { used: 1 }, total: { used: 1 } });
+    expect(await readOfferCapacity(DB, "2", now)).toMatchObject({ day: { used: 0 }, total: { used: 0 } });
+  });
+  it("allows amount/date corrections while preserving the original Offer and lifetime capacity", async () => {
+    await offer();
+    await conversion("corrected");
     await writePostbackConversion(DB, {
-      conversionId: "moving",
-      clickId: "moving",
-      campaignId: "other",
-      offerId: "2",
+      conversionId: "corrected",
+      clickId: "corrected",
+      campaignId: "1",
+      offerId: "1",
       status: "sale",
+      revenue: 12,
       createdAt: "2026-11-08T00:00:00.000Z",
     });
-    expect(await readOfferCapacity(DB, "1", now)).toMatchObject({ day: { used: 0 }, total: { used: 0 } });
-    expect(await readOfferCapacity(DB, "2", now)).toMatchObject({ day: { used: 0 }, total: { used: 1 } });
+    expect(await readOfferCapacity(DB, "1", now)).toMatchObject({ day: { used: 0 }, total: { used: 1 } });
+    expect(
+      await DB.prepare("SELECT offer_id,campaign_id,revenue FROM conversions WHERE conversion_id='corrected'").first(),
+    ).toEqual({ offer_id: "1", campaign_id: "1", revenue: 12 });
   });
   it("resolves the actual fallback target and refuses cycles, paused and missing Offers", async () => {
     await offer(1, "2");
