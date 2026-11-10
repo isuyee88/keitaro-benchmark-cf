@@ -78,16 +78,14 @@ describe("production assets routing with browser navigation headers", () => {
     await db.prepare("INSERT INTO app_meta(key,value) VALUES('schema_version','assets-test')").run();
   }, 30_000);
   afterAll(async () => {
-    try {
-      await runtime?.dispose();
-    } finally {
-      if (directory) {
-        const target = resolve(directory);
-        if (dirname(target) !== resolve(tmpdir()) || !basename(target).startsWith("track-assets-navigation-"))
-          throw new Error("Unexpected assets fixture cleanup path");
-        rmSync(target, { recursive: true, force: true });
-      }
+    const [disposal] = await Promise.allSettled([runtime?.dispose()]);
+    if (directory) {
+      const target = resolve(directory);
+      if (dirname(target) !== resolve(tmpdir()) || !basename(target).startsWith("track-assets-navigation-"))
+        throw new Error("Unexpected assets fixture cleanup path");
+      rmSync(target, { recursive: true, force: true });
     }
+    if (disposal.status === "rejected") throw disposal.reason;
   }, 20_000);
 
   it("routes an invalid CTA navigation to the CTA verifier instead of the SPA", async () => {
