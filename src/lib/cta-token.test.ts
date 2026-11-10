@@ -74,6 +74,13 @@ describe("purpose-separated Landing CTA capabilities", () => {
     expect(await verifyCtaToken(token, secret, "", { audience, now })).toEqual(payload);
   });
 
+  it("allows a missing configured Source and preserves explicitly empty bounded macros", async () => {
+    const payload = { ...base, sourceId: "", macros: { source: "", keyword: "" } };
+    expect(await verifyCtaToken(await signCtaToken(payload, secret), secret, "", { audience, now })).toEqual(payload);
+    const longSource = { ...payload, macros: { source: "s".repeat(513) } };
+    await expect(signCtaToken(longSource, secret)).rejects.toThrow("Invalid CTA");
+  });
+
   it("accepts only a configured current or previous secret, never an empty secret", async () => {
     const old = await signCtaToken(base, previous);
     expect(await verifyCtaToken(old, secret, previous, { audience, now })).toEqual(base);

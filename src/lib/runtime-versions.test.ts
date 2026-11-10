@@ -64,6 +64,9 @@ describe("immutable LP content and Flow schema versions", () => {
     '<a href="https://example.com/{offer}">partial</a>',
     '<a href="https://example.com" href="{offer}">duplicate href</a>',
     '<a href="{offer}" href="https://example.com">ambiguous href</a>',
+    '<!DOCTYPE html PUBLIC \'<a href="{offer}">\'>',
+    '<noscript><a href="{offer}"></noscript>',
+    '<select><option><a href="{offer}"></option></select>',
   ])("does not treat non-CTA HTML as an independent Landing: %s", async (text) => {
     expect(await saveLandingRuntimeVersion(DB, { landingId: "3", html: text })).toBeNull();
     expect(DB.raw.prepare("SELECT COUNT(*) n FROM runtime_landing_versions").get().n).toBe(0);
