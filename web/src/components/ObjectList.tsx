@@ -29,17 +29,8 @@ import {
   type EntityRow,
 } from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
-import {
-  fetchDimensionReport,
-  fetchNetworkReport,
-  fmtInt,
-  fmtMoney,
-  fmtPct,
-  presetRange,
-  RANGES,
-  type Dim,
-  type ReportRow,
-} from "../lib/report";
+import { metricText, totalsText } from "../lib/entity-metrics";
+import { fetchDimensionReport, fetchNetworkReport, presetRange, RANGES, type Dim, type ReportRow } from "../lib/report";
 // #120：custom 区间 URL 序列化（YYYY-MM-DD，UTC+8 日界）。
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 import { useDisplayCurrency } from "../lib/display-currency";
@@ -189,78 +180,6 @@ function metricValue(metric: MetricKey, stats: ReportRow | undefined): number | 
       return stats.profit;
     case "roi":
       return stats.roi;
-    default:
-      return null;
-  }
-}
-
-function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined): string {
-  if (!stats) return "0";
-  switch (metric) {
-    case "clicks":
-      return fmtInt(stats.clicks);
-    case "uniques":
-      return fmtInt(stats.uniques);
-    case "sales":
-    case "leads":
-    case "rejected":
-    case "offers":
-      return fmtInt(stats[metric]);
-    case "conversions":
-      return fmtInt(stats.conversions);
-    case "cost":
-      return fmtMoney(stats.cost);
-    case "revenue":
-      return fmtMoney(stats.revenue);
-    case "profit":
-      return fmtMoney(stats.profit);
-    case "cr":
-      return fmtPct(stats.cr);
-    case "roi":
-      return fmtPct(stats.roi);
-    case "cpc":
-      return fmtMoney(stats.cpc);
-    case "epc":
-      return fmtMoney(stats.epc);
-    default:
-      return "—";
-  }
-}
-
-// #46：Σ 聚合口径。计数/金额列 = 全结果集求和；比率列（cr/roi/epc）不能逐行加总——
-// 由分子分母重算（Σ 转化/Σ 点击、Σ profit/Σ cost、Σ revenue/Σ 点击），与逐行加权一致。
-// ObjectList 的 Σ 基于当前过滤下 dimension report 的全行（stats），非仅当前页。
-function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
-  if (all.length === 0) return null;
-  const clicks = all.reduce((acc, r) => acc + r.clicks, 0);
-  const conversions = all.reduce((acc, r) => acc + r.conversions, 0);
-  const cost = all.reduce((acc, r) => acc + r.cost, 0);
-  const revenue = all.reduce((acc, r) => acc + r.revenue, 0);
-  const profit = all.reduce((acc, r) => acc + r.profit, 0);
-  switch (metric) {
-    case "clicks":
-      return fmtInt(clicks);
-    case "sales":
-    case "leads":
-    case "rejected":
-    case "offers":
-      return fmtInt(all.reduce((sum, r) => sum + r[metric], 0));
-    case "conversions":
-      return fmtInt(conversions);
-    case "cost":
-      return fmtMoney(cost);
-    case "revenue":
-      return fmtMoney(revenue);
-    case "profit":
-      return fmtMoney(profit);
-    case "cr":
-      return clicks > 0 ? fmtPct(conversions / clicks) : "—";
-    case "roi":
-      return cost > 0 ? fmtPct(profit / cost) : "—";
-    case "cpc":
-      return clicks > 0 ? fmtMoney(cost / clicks) : "—";
-    case "epc":
-      return clicks > 0 ? fmtMoney(revenue / clicks) : "—";
     default:
       return null;
   }
@@ -1045,6 +964,10 @@ export default function ObjectList({ name }: { name: EntityName }) {
         <ColumnPicker
           columns={orderedColumns.map((c) => ({ key: c.key, label: c.label }))}
           visible={visible}
+          onChange={(next) => {
+            setVisible(next);
+            savePrefs(name, { visible: next, order: colOrder, widths });
+          }}
           onToggle={(key) => {
             const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
             setVisible(next);

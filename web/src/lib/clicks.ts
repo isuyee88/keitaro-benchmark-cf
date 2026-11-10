@@ -1,6 +1,7 @@
 import { apiFetch } from "./api";
 import { csvCell } from "./csv";
-import { fmtDateTime } from "./report";
+import { fmtDateTime, fmtMoney } from "./report";
+import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
 
 // G6 点击明细契约（src/routes/clicks.ts）：复合游标 (before, beforeId) → 同秒并列不漏行。
 export interface ClickRow {
@@ -18,6 +19,8 @@ export interface ClickRow {
   browser: string | null;
   isBot: boolean;
   isUnique: boolean;
+  referrer?: string | null;
+  cost?: number;
 }
 
 export interface ClickCursor {
@@ -84,6 +87,8 @@ export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
 
 /** 参考 Click log 默认 20 列；AE 未采集的列显式标记 missing，不伪造值。 */
 export type ClickColumnKey =
+  | LogDimensionKey
+  | "browserLogo"
   | "clickId"
   | "subId"
   | "ts"
@@ -115,7 +120,7 @@ export interface ClickColumn {
 
 const DASH = "—";
 
-export const CLICK_COLUMNS: ClickColumn[] = [
+const DEFAULT_COLUMNS: ClickColumn[] = [
   { key: "clickId", label: "Event id", value: (r) => r.clickId },
   { key: "subId", label: "Subid", value: (r) => r.subId ?? "" },
   { key: "ts", label: "Date and time", value: (r) => fmtDateTime(r.ts) },
@@ -138,11 +143,33 @@ export const CLICK_COLUMNS: ClickColumn[] = [
   { key: "isUnique", label: "UC (campaign)", value: (r) => (r.isUnique ? "1" : "0") },
 ];
 
-export const DEFAULT_CLICK_COLUMNS: ClickColumnKey[] = CLICK_COLUMNS.map((c) => c.key);
-export const ALL_COLUMN_KEYS = DEFAULT_CLICK_COLUMNS;
+export const DEFAULT_CLICK_COLUMNS: ClickColumnKey[] = DEFAULT_COLUMNS.map((c) => c.key);
+export const CLICK_COLUMNS: ClickColumn[] = [
+  ...DEFAULT_COLUMNS,
+  ...optionalLogColumns<ClickRow>(DEFAULT_COLUMNS, {
+    eventType: () => "Click",
+    landingPageId: (r) => r.landingId ?? "—",
+    offerEntityId: (r) => r.offerId || "—",
+    trafficSourceId: (r) => r.sourceId ?? "—",
+    referrer: (r) => r.referrer ?? "—",
+    cost: (r) => (r.cost == null ? "—" : fmtMoney(r.cost)),
+    countryName: (r) => r.country ?? "—",
+    operatingSystem: (r) => r.os ?? "—",
+    year: (r) => logDatePart(r.ts, "year"),
+    month: (r) => logDatePart(r.ts, "month"),
+    day: (r) => logDatePart(r.ts, "day"),
+    hour: (r) => logDatePart(r.ts, "hour"),
+  }),
+  { key: "browserLogo", label: "Browser logo", value: (r) => r.browser ?? "—" },
+];
+export const ALL_COLUMN_KEYS = CLICK_COLUMNS.map((c) => c.key);
 
 /** #35 服务端可排序列（= 非 missing 列，与后端 CLICK_SORT_COLUMNS 一一对应；missing 列无值不可排序）。 */
-export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = CLICK_COLUMNS.filter((c) => !c.missing).map((c) => c.key);
+export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = [
+  ...DEFAULT_COLUMNS.filter((c) => !c.missing).map((c) => c.key),
+  "referrer",
+  "cost",
+];
 
 export const COLUMNS_STORAGE_KEY = "clicklog.columns.v2";
 

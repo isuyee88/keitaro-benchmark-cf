@@ -221,6 +221,25 @@ test("Filters modal sends status and campaign to the API", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("conversion selector includes shared dimensions and persists optional columns", async ({ page }) => {
+  await mockConversions(page);
+  await page.goto("/reports/conversions");
+  await page.getByTestId("column-picker").click();
+  const search = page.getByRole("searchbox", { name: "Search columns" });
+  await search.fill("Sub ID 30");
+  await page.getByRole("checkbox", { name: "Sub ID 30", exact: true }).check();
+  await search.fill("Flow ID");
+  await page.getByRole("checkbox", { name: "Flow ID", exact: true }).check();
+  await page.reload();
+  const table = page.getByTestId("conversion-table");
+  await expect(table.getByRole("columnheader", { name: "Sub ID 30", exact: true })).toBeVisible();
+  await expect(table.getByRole("columnheader", { name: "Flow ID", exact: true })).toBeVisible();
+  await expect(table.locator("tbody tr").first()).toContainText("flow-5");
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(table.locator("thead th")).toHaveCount(9);
+});
+
 test("CSV header matches visible columns and row count", async ({ page }, testInfo) => {
   // CI-4（#77）：远程（CF Preview）多 worker 下 blob 回填与导航竞态更慢，本地 30s 余量不够——45s + 显式 15s。
   testInfo.setTimeout(45_000);

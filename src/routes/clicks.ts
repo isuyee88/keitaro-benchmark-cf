@@ -82,7 +82,7 @@ clicks.get("/", async (c) => {
         sortCol,
         sortDir,
         offset: sortActive ? offset : undefined,
-        untilISO: sortActive && until ? until : undefined,
+        untilISO: until || undefined,
       }),
     );
     const hasMore = rows.length > limit;

@@ -1,6 +1,7 @@
 import { apiFetch } from "./api";
 import { csvCell } from "./csv";
 import { fmtDateTime, fmtMoney } from "./report";
+import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
 
 // M4.1 转化明细契约（src/routes/conversions.ts）：复合游标 (before, before_id)。
 export interface ConversionRow {
@@ -74,6 +75,20 @@ export async function fetchConversions(args: ConversionQueryArgs): Promise<Conve
 }
 
 export type ConversionColumnKey =
+  | LogDimensionKey
+  | "ip"
+  | "campaignEntityId"
+  | "flowEntityId"
+  | "networkId"
+  | "country"
+  | "state"
+  | "city"
+  | "os"
+  | "browserLogo"
+  | "connection"
+  | "device"
+  | "deviceModel"
+  | "isBot"
   | "conversionId"
   | "subId"
   | "campaignId"
@@ -89,7 +104,6 @@ export type ConversionColumnKey =
   | "status"
   | "clickId"
   | "flowId"
-  | "payout"
   | "statusRaw"
   | "attributed";
 
@@ -118,7 +132,7 @@ export function statusLabel(status: string): string {
 
 const DASH = "—";
 
-export const CONVERSION_COLUMNS: ConversionColumn[] = [
+const BASE_CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "conversionId", label: "Event id", value: (r) => r.conversionId },
   { key: "subId", label: "Subid", missing: true, value: () => DASH },
   { key: "campaignId", label: "Campaign", value: (r) => r.campaignId ?? "" },
@@ -136,6 +150,37 @@ export const CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "unique", label: "Unique", value: (r) => (r.isUnique ? "Yes" : "No") },
   { key: "statusRaw", label: "Status raw", value: (r) => r.statusRaw },
   { key: "attributed", label: "Attributed", value: (r) => (r.attributed ? "Yes" : "No") },
+];
+
+export const CONVERSION_COLUMNS: ConversionColumn[] = [
+  ...BASE_CONVERSION_COLUMNS,
+  ...optionalLogColumns<ConversionRow>(BASE_CONVERSION_COLUMNS, {
+    eventType: () => "Conversion",
+    landingPageId: (r) => r.landingId ?? "—",
+    offerEntityId: (r) => r.offerId ?? "—",
+    trafficSourceId: (r) => r.sourceId ?? "—",
+    year: (r) => logDatePart(r.createdAt, "year"),
+    month: (r) => logDatePart(r.createdAt, "month"),
+    day: (r) => logDatePart(r.createdAt, "day"),
+    hour: (r) => logDatePart(r.createdAt, "hour"),
+  }),
+  { key: "campaignEntityId", label: "Camp. ID", value: (r) => r.campaignId ?? "—" },
+  { key: "flowEntityId", label: "Flow ID", value: (r) => r.flowId ?? "—" },
+  ...(
+    [
+      ["ip", "IP"],
+      ["networkId", "Affiliate Network"],
+      ["country", "Country flag"],
+      ["state", "State/region"],
+      ["city", "City"],
+      ["os", "OS Logo"],
+      ["browserLogo", "Browser logo"],
+      ["connection", "Connection type"],
+      ["device", "Device type"],
+      ["deviceModel", "Device model"],
+      ["isBot", "Bot"],
+    ] as const
+  ).map(([key, label]) => ({ key, label, missing: true, value: () => DASH })),
 ];
 
 export const DEFAULT_CONVERSION_COLUMNS: ConversionColumnKey[] = [

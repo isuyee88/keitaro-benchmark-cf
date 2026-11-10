@@ -257,6 +257,54 @@ test("column toggle persists in localStorage across reloads", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test("optional columns are searchable, selectable and retained after reload", async ({ page }) => {
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await page.getByTestId("column-picker").click();
+  const search = page.getByRole("searchbox", { name: "Search columns" });
+  await search.fill("Sub ID 30");
+  await page.getByRole("checkbox", { name: "Sub ID 30", exact: true }).check();
+  await expect(
+    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 30", exact: true }),
+  ).toBeVisible();
+  await search.fill("year");
+  await page.getByRole("checkbox", { name: "Select All", exact: true }).check();
+  await expect(page.getByTestId("click-table").getByRole("columnheader", { name: "Year", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 30", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("2026");
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(page.getByTestId("click-table").locator("thead th")).toHaveCount(20);
+});
+
+test("optional captured columns display actual values and configured currency on direct entry", async ({ page }) => {
+  await mockClicks(page);
+  await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "EUR" } }));
+  await page.route("**/api/admin/clicks**", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        rows: [{ ...ROWS[0], referrer: "https://referrer.example/path", cost: 1.25 }],
+        next_before: null,
+        has_more: false,
+      },
+    }),
+  );
+  await page.goto("/reports/clicks");
+  await page.getByTestId("column-picker").click();
+  const search = page.getByRole("searchbox", { name: "Search columns" });
+  await search.fill("Referrer");
+  await page.getByRole("checkbox", { name: "Referrer", exact: true }).check();
+  await search.fill("Cost");
+  await page.getByRole("checkbox", { name: "Cost", exact: true }).check();
+  const row = page.getByTestId("click-table").locator("tbody tr").first();
+  await expect(row).toContainText("https://referrer.example/path");
+  await expect(row).toContainText("€1.25");
+});
+
 test("CSV header matches the visible table columns", async ({ page }, testInfo) => {
   // CI-4（#77）：远程（CF Preview）多 worker 下导出竞速与 conversion-log CSV 同型——
   // 401 偶发入 console（预发 route-mock 拦不到真实 health/接口探测），45s + 显式 15s + 同型重试。
@@ -349,6 +397,35 @@ test("#35 server-side sort sends sort/order and reflects server order", async ({
   await expect(page.getByRole("button", { name: "按 IP 排序" })).toHaveCount(0);
 
   expect(errors).toEqual([]);
+});
+
+test("sorting a selected column preserves the historical custom date window", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockClicks(page, { requests });
+  await page.goto("/reports/clicks");
+  await page.getByTestId("filters").click();
+  const filters = page.getByRole("dialog", { name: "Filters", exact: true });
+  await filters.getByRole("button", { name: "Date range", exact: true }).click();
+  const dates = page.getByRole("dialog", { name: "Date range", exact: true });
+  await dates.getByLabel("Custom start time").fill("2026-11-03T08:00");
+  await dates.getByLabel("Custom end time").fill("2026-11-04T08:00");
+  await dates.getByRole("button", { name: "Apply custom range" }).click();
+  await filters.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
+
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("searchbox", { name: "Search columns" }).fill("Cost");
+  await page.getByRole("checkbox", { name: "Cost", exact: true }).check();
+  await page.getByTestId("column-picker").click();
+  for (const [label, key] of [
+    ["Cost", "cost"],
+    ["Date and time", "ts"],
+  ] as const) {
+    await page.getByRole("button", { name: `按 ${label} 排序`, exact: true }).click();
+    await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe(key);
+    expect(requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-03T00:00:00.000Z");
+    expect(requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
+  }
 });
 
 test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)", async ({ page }) => {
