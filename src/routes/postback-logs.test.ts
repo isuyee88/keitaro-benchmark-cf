@@ -164,6 +164,43 @@ describe("S2S read APIs (#272)", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("preserves approved timing fields and safely handles invalid legacy URLs and metadata types", async () => {
+    await db
+      .prepare(
+        `INSERT INTO admin_logs (category, action, url, error, latency_ms, metadata) VALUES ('postback', 'outbound_fetch', 'not-a-url', 'private-error', 17, ?)`,
+      )
+      .bind(JSON.stringify({ attempts: -1, queueState: "private-state" }))
+      .run();
+    await db
+      .prepare(`INSERT INTO admin_logs (category, action, metadata) VALUES ('postback', 'outbound_fetch', NULL)`)
+      .run();
+    const response = (await (await get()).json()) as any;
+    expect(response.rows[1]).toMatchObject({
+      destination: "[invalid-url]",
+      error: "delivery_error",
+      latencyMs: 17,
+      attempts: null,
+      queueState: null,
+    });
+    expect(response.rows[0]).toMatchObject({ attempts: null, queueState: null, latencyMs: null });
+    await seedQueue();
+    await db
+      .prepare("UPDATE postback_outbox SET updated_at='2026-11-10T12:00:00.000Z', entity_id=? WHERE id=1")
+      .bind("x".repeat(128))
+      .run();
+    const tasks = (await (await get(`/queue?entity_id=${"x".repeat(128)}&since=2026-11-10T00:00:00Z`)).json()) as any;
+    expect(tasks.rows).toHaveLength(1);
+    expect(tasks.rows[0].updatedAt).toBe("2026-11-10T12:00:00.000Z");
+    for (const query of [
+      `entity_id=${"x".repeat(129)}`,
+      "entity_id=%00",
+      "since=2026-13-01T00:00:00Z",
+      "state=waiting",
+    ]) {
+      expect((await get(`?${query}`)).status).toBe(400);
+    }
+  });
+
   it("reads real writer/drain results independently as one task and two delivery attempts", async () => {
     vi.stubGlobal(
       "fetch",

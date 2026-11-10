@@ -8,8 +8,29 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { parseLogFilters, readPostbackLogs } from "../lib/postback-log";
 
 export const adminLogs = new Hono<{ Bindings: Env }>();
+
+for (const [path, view] of [
+  ["/s2s/queue", "queue"],
+  ["/s2s", "attempts"],
+] as const) {
+  adminLogs.get(path, async (c) => {
+    c.header("Cache-Control", "no-store");
+    let filters;
+    try {
+      filters = parseLogFilters(new URL(c.req.url).searchParams, view);
+    } catch {
+      return c.json({ ok: false, status: 400, error: "Invalid S2S log filters" }, 400);
+    }
+    try {
+      return c.json(await readPostbackLogs(c.env.DB, view, filters));
+    } catch {
+      return c.json({ ok: false, status: 502, error: "S2S logs unavailable" }, 502);
+    }
+  });
+}
 
 /** 可清理的日志范围；非 D1 来源显式标记不可删。 */
 const SCOPES = {
