@@ -39,6 +39,12 @@ describe("#143 fresh Offer capacity and bounded fallback", () => {
         .success,
     ).toBe(false);
   });
+  it("accepts only integral conversion limits for both capacity windows", () => {
+    for (const field of ["daily_cap", "total_cap"]) {
+      expect(offerSchema.safeParse({ name: "Cap", url: "https://offer.example/", [field]: 1.5 }).success).toBe(false);
+      expect(offerSchema.safeParse({ name: "Cap", url: "https://offer.example/", [field]: 0 }).success).toBe(true);
+    }
+  });
   it.each([
     ["America/New_York", "2026-03-08T12:00:00.000Z", "2026-03-08T05:00:00.000Z", "2026-03-09T04:00:00.000Z"],
     ["America/New_York", "2026-11-01T12:00:00.000Z", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"],

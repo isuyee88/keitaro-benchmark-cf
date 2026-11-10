@@ -87,6 +87,12 @@ describe("bounded multiwindow Flow counters", () => {
     expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBeNull();
     expect(env.ANALYTICS_SQL.query).toHaveBeenCalledOnce();
   });
+  it("rejects a cached lifetime total that contradicts its trailing count", async () => {
+    const env = setup();
+    env.AE_STATS_CACHE.get.mockResolvedValue(JSON.stringify({ at: now, data: [{ ...row, all_time: 0 }] }));
+    expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBeNull();
+    expect(env.ANALYTICS_SQL.query).toHaveBeenCalledOnce();
+  });
   it("tolerates cache outages and schedules only a handled cache write", async () => {
     const env = setup();
     env.AE_STATS_CACHE.get.mockRejectedValue(new Error("cache unavailable"));
