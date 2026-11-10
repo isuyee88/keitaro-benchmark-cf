@@ -9,6 +9,7 @@ import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outboun
 import { resolveCapacityOffer } from "../lib/offer-capacity";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { prepareIndependentEntry } from "../lib/independent-runtime";
+import { readTrustedCapture } from "../lib/progression-capture";
 import { independentVisitorBinding } from "../lib/independent-visitor-binding";
 import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
@@ -600,7 +601,14 @@ click.get("/:token", async (c) => {
           os: dims.os,
           browser: dims.browser,
         },
-        captureGeneration: null,
+        captureGeneration:
+          (
+            await readTrustedCapture(env, {
+              campaignId: version.campaignId,
+              flowId: version.flowId,
+              schemaRevision: version.schemaRevision,
+            })
+          )?.generation ?? null,
         binding: targetBinding,
       });
       if (!result.ok) return c.json({ ok: false, status: 404 }, 404);

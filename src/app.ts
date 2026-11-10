@@ -6,6 +6,8 @@ import { health } from "./routes/health";
 import { click } from "./routes/click";
 import { createCtaRouter } from "./routes/cta";
 import { ctaVisitorBinding } from "./lib/cta-visitor-binding";
+import { readTrustedCapture } from "./lib/progression-capture";
+import { progressionCapture } from "./routes/progression-capture";
 import { postback } from "./routes/postback";
 import { report } from "./routes/report";
 import { attribution } from "./routes/attribution";
@@ -56,7 +58,20 @@ app.use("/cta/*", async (c, next) => {
 
 app.route("/api/health", health);
 app.route("/c", click);
-app.route("/cta", createCtaRouter({ binding: ctaVisitorBinding }));
+app.route(
+  "/cta",
+  createCtaRouter({
+    binding: ctaVisitorBinding,
+    captureGeneration: async (env, capability) =>
+      (
+        await readTrustedCapture(env, {
+          campaignId: capability.campaignId,
+          flowId: capability.flowId,
+          schemaRevision: capability.schemaRevision,
+        })
+      )?.generation ?? null,
+  }),
+);
 app.route("/api/postback", postback);
 app.route("/api/report", report);
 app.route("/api/report/progression", reportProgression);
@@ -70,6 +85,7 @@ app.use("/api/admin/*", requireAdmin);
 app.route("/api/admin/auth", auth);
 app.route("/api/admin/analytics/progression", analyticsProgression);
 app.route("/api/admin/analytics/progression/read-diagnostic", reportProgressionDiagnostic);
+app.route("/api/admin/analytics/progression/capture", progressionCapture);
 app.route("/api/admin/clicks", clicks);
 app.route("/api/admin/conversions", conversions);
 app.route("/api/admin/rollup", adminRollup);
