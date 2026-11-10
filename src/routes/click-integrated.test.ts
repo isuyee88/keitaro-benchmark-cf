@@ -107,6 +107,16 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     expect(fixture.writeClick).not.toHaveBeenCalled();
   });
 
+  it("preserves a small positive CPC when the JavaScript number uses exponent notation", async () => {
+    await fixture.DB.prepare("UPDATE campaigns SET cost=? WHERE id=1").bind(0.00000001).run();
+    const campaign = await fixture.DB.prepare("SELECT * FROM campaigns WHERE id=1").first();
+    await syncCampaignConfig(fixture.env.DOMAIN_CONFIG_CACHE, { ...campaign, id: "1" });
+    const response = await click();
+    expect(response.status).toBe(302);
+    expect(new URL(response.headers.get("location")!).searchParams.get("cost")).toBe("0.00000001");
+    expect(fixture.writeClick.mock.calls[0][0].doubles[1]).toBe(0.00000001);
+  });
+
   it("uses the D1 creation boundary for a new Flow's all-time limit", async () => {
     fixture.env.ANALYTICS_SQL = { query: vi.fn().mockResolvedValue({ data: [] }) } as unknown as AnalyticsSQLBinding;
     await fixture.DB.prepare("UPDATE flows SET filters=?,created_at=? WHERE id=2")
