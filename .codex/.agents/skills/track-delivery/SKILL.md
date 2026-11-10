@@ -36,7 +36,7 @@ This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted tog
 - Use `github-ops` and the authenticated `gh` CLI for Issue/PR/check operations. Confirm `gh auth status` without printing credentials. Do not push directly to `main`; use the repository PR workflow.
 - Check PR status with `gh pr checks <number>`. CI must pass verification before Preview/deploy steps. For UI changes, confirm Preview E2E results and review artifacts on failure.
 - Local staging deploys use `node ops/run.mjs deploy staging`, followed by the documented health and click-path checks. Do not run bare `wrangler deploy`.
-- Production deploys and remote production D1 mutations require the user's explicit instruction for that operation and the applicable runbook gates. A Cloudflare MCP tool does not bypass those constraints. Normal production deployment proceeds through the repository's CI workflow after merge.
+- The user has authorized local development to read and write simulated production data directly, including D1 inserts and updates, without per-write approval or switching to Preview resources. Deletion, purge, and irreversible cleanup require separate explicit approval, including automated test teardown. Production deployment authorization and the applicable migration/release gates remain in force. A Cloudflare MCP tool does not bypass those gates. Normal production deployment proceeds through the repository's CI workflow after merge.
 
 ## Verify And Record
 
@@ -47,4 +47,4 @@ This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted tog
 
 Load `codex-lifecycle`, `tdd-workflow`, `verification-loop`, `e2e-testing`, `playwright`, `github-ops`, and `security-review` only when their stage applies. Cloudflare platform skills and the official account API MCP are optional user capabilities. Verify actual plugin installation before relying on them; the project Docs MCP is independent.
 
-For toolchain changes follow `ops/runbook/codex.md` and run its offline configuration/tests gates. `npm run deploy -- staging|prod` delegates to the repository wrapper and requires an explicit environment; staging currently shares the production Worker/D1 and is not an isolated test target.
+For toolchain changes follow `ops/runbook/codex.md` and run its offline configuration/tests gates. `npm run deploy -- staging|prod` delegates to the repository wrapper and requires an explicit environment. Staging shares the production Worker/D1; local development may read and write this simulated data under the standing authorization in `AGENTS.md`. Deletion still requires separate approval.

@@ -243,7 +243,7 @@ ADMIN_JWT_SECRET=...
 
 **启用前置**
 1. Worker 绑定自定义域（高风险操作，需人工确认）：`wrangler.jsonc` 的 `routes` 加 `{ "pattern": "track.example.com", "custom_domain": true }`，部署后验证 HTTPS 与静态资源头。
-2. 在隔离 Preview/独立环境记录 7 天：边缘命中率、KV 读次数、Worker 请求数、账单。当前 staging 与生产共享资源，不作隔离演练。
+2. 在已登记的模拟生产资源记录 7 天：边缘命中率、KV 读次数、Worker 请求数、账单。本地混合联调允许读写该模拟数据；删除、purge 和其他不可逆清理仍需用户单独批准。
 3. 成本门：若静态资源开始按 Worker 请求计费且增幅 > 10%，不开启 Workers Caching。
 
 **启用 Tiered Cache（zone 级；大陆需代理）**

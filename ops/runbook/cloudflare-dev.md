@@ -50,6 +50,6 @@ npm run test:cloudflare
 | 1 | 配置、参数或资源身份不符 |
 | 2 | cf 不可用、认证/网络/超时或无法验证响应 |
 
-本任务已执行：20 个 Node 诊断/配置测试通过；5 个 Vite 配置测试通过；经 7897 的在线 doctor 两项均 pass、exit 0。此次在线诊断未迁移、删除、创建业务实体或部署，且不证明 PROGRESSION_AE 端到端采集或 remote binding 传输已连通。
+本任务已执行：24 个 Node 诊断/配置测试通过；5 个 Vite 配置测试通过；经 7897 的在线 doctor 两项均 pass、exit 0。此次在线诊断未迁移、删除、创建业务实体或部署，且不证明 PROGRESSION_AE 端到端采集或 remote binding 传输已连通。
 
 不执行整体 `cf migrate`；它涉及 D1 migrations_dir、DO 迁移与 Preview 转换，需要单独评估。退出联调运行 `npm run dev:local`；无需修改远端资源或回滚数据库。发布继续遵守 [cicd.md](cicd.md) 与 [deploy.md](deploy.md)。
