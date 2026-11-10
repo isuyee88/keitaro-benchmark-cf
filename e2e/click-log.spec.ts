@@ -399,6 +399,35 @@ test("#35 server-side sort sends sort/order and reflects server order", async ({
   expect(errors).toEqual([]);
 });
 
+test("sorting a selected column preserves the historical custom date window", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockClicks(page, { requests });
+  await page.goto("/reports/clicks");
+  await page.getByTestId("filters").click();
+  const filters = page.getByRole("dialog", { name: "Filters", exact: true });
+  await filters.getByRole("button", { name: "Date range", exact: true }).click();
+  const dates = page.getByRole("dialog", { name: "Date range", exact: true });
+  await dates.getByLabel("Custom start time").fill("2026-11-03T08:00");
+  await dates.getByLabel("Custom end time").fill("2026-11-04T08:00");
+  await dates.getByRole("button", { name: "Apply custom range" }).click();
+  await filters.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
+
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("searchbox", { name: "Search columns" }).fill("Cost");
+  await page.getByRole("checkbox", { name: "Cost", exact: true }).check();
+  await page.getByTestId("column-picker").click();
+  for (const [label, key] of [
+    ["Cost", "cost"],
+    ["Date and time", "ts"],
+  ] as const) {
+    await page.getByRole("button", { name: `按 ${label} 排序`, exact: true }).click();
+    await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe(key);
+    expect(requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-03T00:00:00.000Z");
+    expect(requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
+  }
+});
+
 test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];

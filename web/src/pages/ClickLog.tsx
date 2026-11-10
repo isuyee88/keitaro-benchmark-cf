@@ -59,6 +59,7 @@ export default function ClickLog() {
 
   const since = useMemo(() => rangeSinceIso(dateRange), [dateRange]);
   const rangeUntil = useMemo(() => rangeUntilIso(dateRange), [dateRange]);
+  const sortedUntil = rangeUntil && Date.parse(rangeUntil) < Date.parse(until) ? rangeUntil : until;
   const cursor = cursors[page];
 
   const query = useQuery({
@@ -68,9 +69,9 @@ export default function ClickLog() {
       fetchClicks({
         sinceIso: since,
         // #53：窗口上界 cursor 模式同样生效（clickDetailQuery untilISO 与 before 游标可并存）；
-        // sort 模式继续用 #35 的 until 快照（冻结窗口防 OFFSET 漂移）。
+        // 排序上界同时受选定时间窗和会话快照约束，避免排序扩大历史窗口。
         ...(sort
-          ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: until }
+          ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: sortedUntil }
           : rangeUntil
             ? { cursor, untilIso: rangeUntil }
             : { cursor }),

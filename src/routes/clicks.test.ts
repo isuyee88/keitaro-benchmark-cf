@@ -205,6 +205,32 @@ describe("GET /api/admin/clicks", () => {
     });
   });
 
+  it.each([false, true])("cursor mode preserves the exclusive date bound (with cursor: %s)", async (withCursor) => {
+    const query = vi.fn().mockResolvedValue({ data: [] });
+    const qs = new URLSearchParams({
+      since_iso: "2026-11-01T00:00:00Z",
+      until_iso: "2026-11-03T00:00:00Z",
+    });
+    if (withCursor) {
+      qs.set("before", "2026-11-02T09:00:00Z");
+      qs.set("before_id", "c2");
+    }
+    const response = await app.request(`/api/admin/clicks?${qs}`, AUTH, env({ ANALYTICS_SQL: { query } }));
+    expect(response.status).toBe(200);
+    const sent = query.mock.calls[0][0];
+    expect(sent.params).toMatchObject({ since: "2026-11-01T00:00:00Z", until: "2026-11-03T00:00:00Z" });
+    expect(sent.query).toContain("timestamp < $until");
+    expect(sent.query).not.toContain("timestamp <= $until");
+    expect(sent.query).toContain("ORDER BY timestamp DESC, blob1 DESC");
+    expect(sent.query).not.toContain("OFFSET");
+    if (withCursor) {
+      expect(sent.params).toMatchObject({ before: "2026-11-02T09:00:00Z", beforeId: "c2" });
+      expect(sent.query).toContain("timestamp < $before OR (timestamp = $before AND blob1 < $beforeId)");
+    } else {
+      expect(sent.params.before).toBeUndefined();
+    }
+  });
+
   it("非法 limit / before → 400", async () => {
     const e = env({ ANALYTICS_SQL: { query: vi.fn() } });
     expect((await app.request("/api/admin/clicks?limit=0", AUTH, e)).status).toBe(400);
