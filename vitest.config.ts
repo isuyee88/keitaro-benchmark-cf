@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 
 // 单测独立于 Vite 应用构建：不加载 @cloudflare/vite-plugin（避免把 Node 单测拉进 Workers 运行时）。
@@ -16,6 +16,26 @@ export default defineConfig({
     // Bound Vite transform pressure while real workerd/SQLite tests share the developer machine.
     // Keep file isolation, every discovered test, and the existing timeout limits.
     maxWorkers: 4,
-    include: ["src/**/*.test.ts", "web/src/lib/**/*.test.ts", "vite.config.test.ts"],
+    // Keep include project-local: inherited arrays concatenate rather than replace.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["src/**/*.test.ts", "web/src/lib/**/*.test.ts", "vite.config.test.ts"],
+          exclude: [...configDefaults.exclude, "src/routes/click.test.ts"],
+          sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "click-sampling",
+          include: ["src/routes/click.test.ts"],
+          // Complete the parallel group before running the full click sampling suite.
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
   },
 });
