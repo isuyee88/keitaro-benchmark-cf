@@ -596,7 +596,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       try {
         // 墓碑而非删键：点击侧对缺失键 fail-open，直接删会让已签发链接继续跑。
         await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
-        await removeCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, id);
+        await removeCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id);
       } catch {
         /* KV 故障：TTL 到期后自然失效 */
       }
