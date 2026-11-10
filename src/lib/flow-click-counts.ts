@@ -1,108 +1,109 @@
-import type { LimitClicksWindow } from "../../shared/flow-filters";
 import type { Env } from "../types";
 import { clickAeDataset, clickAeTable } from "./ae-dataset";
+import { readFlowLifetimeCounts, validLifetimeFlows, type FlowClickLifetimeFlow } from "./flow-click-ledger-lifetime";
+import { FLOW_CLICK_HOUR_MS, flowClickId, ledgerNumber } from "./flow-click-ledger-query";
 
-export type FlowClickCounts = Readonly<Record<LimitClicksWindow, number>>;
+export interface FlowClickCounts {
+  per_hour: number;
+  rolling_24h: number;
+  all_time: number | null;
+}
 export type FlowClickCountMap = ReadonlyMap<string, FlowClickCounts>;
-export const ZERO_FLOW_CLICKS: FlowClickCounts = Object.freeze({ per_hour: 0, rolling_24h: 0, all_time: 0 });
+export const ZERO_FLOW_CLICKS: FlowClickCounts = Object.freeze({ per_hour: 0, rolling_24h: 0, all_time: null });
 const MAX_ROWS = 1000;
 const CACHE_AGE_MS = 5000;
 
-function parseRows(value: unknown): Map<string, FlowClickCounts> | null {
+function parseRows(value: unknown, cached: boolean, requireTail: boolean): Map<string, FlowClickCounts & { tail: number }> | null {
   if (!Array.isArray(value) || value.length > MAX_ROWS) return null;
-  const counts = new Map<string, FlowClickCounts>();
+  const counts = new Map<string, FlowClickCounts & { tail: number }>();
   for (const row of value) {
-    if (
-      !row ||
-      typeof row !== "object" ||
-      typeof row.flowId !== "string" ||
-      row.flowId.length > 128 ||
-      counts.has(row.flowId)
-    )
-      return null;
-    const windows = [row.per_hour, row.rolling_24h, row.all_time];
-    if (
-      windows.some((count) => (typeof count !== "string" && typeof count !== "number") || String(count).trim() === "")
-    )
-      return null;
-    const [per_hour, rolling_24h, all_time] = windows.map(Number);
-    if (
-      [per_hour, rolling_24h, all_time].some(
-        (count) => !Number.isFinite(count) || count < 0 || count > Number.MAX_SAFE_INTEGER,
-      ) ||
-      per_hour > rolling_24h ||
-      rolling_24h > all_time
-    )
-      return null;
-    counts.set(row.flowId, { per_hour, rolling_24h, all_time });
+    if (!row || typeof row !== "object" || !flowClickId(row.flowId) || counts.has(row.flowId)) return null;
+    const per_hour = ledgerNumber(row.per_hour);
+    const rolling_24h = ledgerNumber(row.rolling_24h);
+    const tail = cached || !requireTail ? 0 : ledgerNumber(row.tail);
+    const all_time = cached && row.all_time !== null ? ledgerNumber(row.all_time) : null;
+    if (per_hour === null || rolling_24h === null || tail === null || per_hour > rolling_24h || tail > per_hour || (cached && row.all_time !== null && all_time === null)) return null;
+    counts.set(row.flowId, { per_hour, rolling_24h, all_time, tail });
   }
   return counts;
 }
 
-/** Sample-aware soft limits. all_time is the retained Analytics Engine dataset, never a claimed lifetime ledger. */
+export interface FlowClickCountOptions {
+  now?: number;
+  deadlineMs?: number;
+  waitUntil?: (task: Promise<unknown>) => void;
+  lifetimeFlows?: readonly FlowClickLifetimeFlow[];
+}
+
+/** Short-window AE estimates plus receipt-backed permanent history; unknown lifetime stays null. */
 export async function fetchFlowClickCounts(
-  env: Pick<Env, "ANALYTICS_SQL" | "ENVIRONMENT"> & Partial<Pick<Env, "AE_STATS_CACHE">>,
+  env: Pick<Env, "ANALYTICS_SQL" | "ENVIRONMENT"> & Partial<Pick<Env, "AE_STATS_CACHE" | "DB">>,
   campaignId: string,
-  options: { now?: number; deadlineMs?: number; waitUntil?: (task: Promise<unknown>) => void } = {},
+  options: FlowClickCountOptions = {},
 ): Promise<FlowClickCountMap | null> {
   const now = options.now ?? Date.now();
-  const cacheKey = `flow-click-counts:v2:${clickAeDataset(env.ENVIRONMENT)}:${encodeURIComponent(campaignId)}`;
+  const deadlineMs = options.deadlineMs ?? 1500;
+  if (!flowClickId(campaignId) || !Number.isFinite(now) || !Number.isFinite(deadlineMs) || deadlineMs < 1 || deadlineMs > 1500) return null;
+  const flows = options.lifetimeFlows ?? [];
+  if (!validLifetimeFlows(flows)) return null;
+  const deadline = Date.now() + deadlineMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let expired = false;
   const operation = async (): Promise<FlowClickCountMap | null> => {
+    const identity = flows.length ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([...flows].sort((a,b) => a.flowId.localeCompare(b.flowId))))))].map((byte) => byte.toString(16).padStart(2,"0")).join("") : "short";
+    const cacheKey = `flow-click-counts:v3:${clickAeDataset(env.ENVIRONMENT)}:${encodeURIComponent(campaignId)}:${identity}`;
+    if (expired) return null;
     if (env.AE_STATS_CACHE) {
       try {
         const raw = await env.AE_STATS_CACHE.get(cacheKey);
         if (raw && raw.length <= 1024 * 1024) {
           const cached = JSON.parse(raw);
           if (Number.isFinite(cached.at) && cached.at <= now && now - cached.at < CACHE_AGE_MS) {
-            const parsed = parseRows(cached.data);
-            if (parsed) return parsed;
+            const parsed = parseRows(cached.data, true, false);
+            if (parsed && flows.every((flow) => parsed.has(flow.flowId))) return new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
           }
         }
-      } catch {
-        /* Cache failures do not establish a count. */
-      }
+      } catch { /* A cache outage cannot establish a count. */ }
     }
     if (expired) return null;
-    // Analytics SQL automatically applies adaptive sample weights to COUNT/SUM.
-    // Multiplying by _sample_interval here would apply sampling twice.
-    const result = await env.ANALYTICS_SQL.query({
-      query: `SELECT blob3 AS flowId,
-        SUM(CASE WHEN timestamp >= $hour THEN 1 ELSE 0 END) AS per_hour,
-        SUM(CASE WHEN timestamp >= $day THEN 1 ELSE 0 END) AS rolling_24h,
-        COUNT(*) AS all_time
-        FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
-        WHERE index1 = $campaign AND timestamp <= $until
-        GROUP BY blob3 LIMIT ${MAX_ROWS + 1}`,
-      params: {
-        campaign: campaignId,
-        hour: new Date(now - 3_600_000).toISOString(),
-        day: new Date(now - 86_400_000).toISOString(),
-        until: new Date(now).toISOString(),
-      },
-    });
+    const tail = new Date(Math.floor(now / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS).toISOString();
+    // One request-level AE query supplies both short windows and the disjoint live tail.
+    // Analytics SQL applies sampling itself; never multiply _sample_interval.
+    const [result, lifetime] = await Promise.all([
+      env.ANALYTICS_SQL.query({
+        query: `SELECT blob3 AS flowId,
+          SUM(CASE WHEN timestamp >= $hour THEN 1 ELSE 0 END) AS per_hour,
+          SUM(CASE WHEN timestamp >= $day THEN 1 ELSE 0 END) AS rolling_24h,
+          SUM(CASE WHEN timestamp >= $tail THEN 1 ELSE 0 END) AS tail
+          FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
+          WHERE index1 = $campaign AND timestamp >= $day AND timestamp < $until AND blob3 != ''
+          GROUP BY blob3 LIMIT ${MAX_ROWS + 1}`,
+        params: { campaign: campaignId, hour: new Date(now - FLOW_CLICK_HOUR_MS).toISOString(), day: new Date(now - 86_400_000).toISOString(), tail, until: new Date(now).toISOString() },
+      }),
+      flows.length ? readFlowLifetimeCounts(env.DB, { resourceRole: env.ENVIRONMENT === "preview" ? "preview" : "production", campaignId }, flows, { nowMs: now, timeoutMs: Math.max(1, deadline - Date.now()) }) : Promise.resolve(null),
+    ]);
     if (expired) return null;
-    const parsed = parseRows(result?.data);
+    const parsed = parseRows(result?.data, false, flows.length > 0);
     if (!parsed) return null;
+    for (const flow of flows) {
+      const live = parsed.get(flow.flowId) ?? { ...ZERO_FLOW_CLICKS, tail: 0 };
+      const historical = lifetime?.get(flow.flowId);
+      const total = typeof historical === "number" ? historical + live.tail : null;
+      parsed.set(flow.flowId, { ...live, all_time: total !== null && Number.isFinite(total) && total <= Number.MAX_SAFE_INTEGER && total >= live.rolling_24h ? total : null });
+    }
+    const counts = new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
     if (env.AE_STATS_CACHE) {
-      const write = env.AE_STATS_CACHE.put(cacheKey, JSON.stringify({ at: now, data: result.data }), {
-        expirationTtl: 60,
-      }).catch(() => {});
+      const data = [...counts].map(([flowId, count]) => ({ flowId, ...count }));
+      const write = env.AE_STATS_CACHE.put(cacheKey, JSON.stringify({ at: now, data }), { expirationTtl: 60 }).catch(() => {});
       if (options.waitUntil) options.waitUntil(write);
       else await write;
     }
-    return parsed;
+    return counts;
   };
   try {
     return await Promise.race([
       operation().catch(() => null),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => {
-          expired = true;
-          resolve(null);
-        }, options.deadlineMs ?? 1500);
-      }),
+      new Promise<null>((resolve) => { timer = setTimeout(() => { expired = true; resolve(null); }, deadlineMs); }),
     ]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);

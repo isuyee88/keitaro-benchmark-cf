@@ -101,7 +101,7 @@ export async function acquireFlowClickHour(
 }
 
 /** Receipt validity is checked again when reading. SQL null becomes zero only after a row-count receipt. */
-const VALID_RECEIPT = `s.id IS NOT NULL AND s.hour_key=h.hour_key AND s.fence<=h.fence
+export const VALID_RECEIPT = `s.id IS NOT NULL AND s.hour_key=h.hour_key AND s.fence<=h.fence
   AND s.group_count=(SELECT COUNT(*) FROM flow_click_ledger_counts v WHERE v.snapshot_id=s.id)
   AND (SELECT COALESCE(SUM(v.clicks),0) FROM flow_click_ledger_counts v WHERE v.snapshot_id=s.id) BETWEEN 0 AND ${SAFE}
   AND ABS(s.total_clicks-(SELECT COALESCE(SUM(v.clicks),0) FROM flow_click_ledger_counts v WHERE v.snapshot_id=s.id))
