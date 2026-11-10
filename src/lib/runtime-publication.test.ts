@@ -84,6 +84,25 @@ describe("immutable independent runtime publication", () => {
     expect(DB.raw.prepare("SELECT * FROM runtime_flow_versions").all()).toHaveLength(1);
   });
 
+  it("rejects an active independent Flow without a Campaign instead of saving an unusable configuration", async () => {
+    const response = await adminRequest(
+      "/api/admin/flows",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Orphan",
+          state: "active",
+          landing_offer_mode: "independent",
+          offer_pool: [{ offer_id: "1" }],
+        }),
+      },
+      { DB, DOMAIN_CONFIG_CACHE: kv },
+    );
+    expect(response.status).toBe(400);
+    expect(DB.raw.prepare("SELECT id FROM flows WHERE name='Orphan'").all()).toEqual([]);
+  });
+
   it("activates an independent Flow only with a runnable Offer pool and controlled local Landing", async () => {
     const create = (over: Record<string, unknown> = {}) =>
       adminRequest(
