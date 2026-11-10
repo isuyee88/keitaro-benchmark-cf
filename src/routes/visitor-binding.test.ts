@@ -107,7 +107,82 @@ function visitorCookie(response: Response): string {
   );
 }
 
+function pairedFixture(policy: "s" | "sl" | "slo", sameLanding = false) {
+  const f = fixture();
+  f.campaign.bindVisitors = policy;
+  f.setFlows([
+    flow("A", 100, {
+      actionType: null,
+      rows: [
+        { landingId: "L1", offerId: "O1", weight: 1, position: 0 },
+        { landingId: sameLanding ? "L1" : "L2", offerId: "O2", weight: 1, position: 1 },
+      ],
+    }),
+  ]);
+  const originalGet = f.env.DOMAIN_CONFIG_CACHE.get.getMockImplementation()!;
+  f.env.DOMAIN_CONFIG_CACHE.get.mockImplementation(async (key: string) =>
+    key === "offer:O1" || key === "offer:O2"
+      ? JSON.stringify({ offerId: key.slice(6), url: `https://destination.example/${key.slice(6)}` })
+      : key === "landing:L1" || key === "landing:L2"
+        ? `<p>${key.slice(8)}</p>`
+        : originalGet(key),
+  );
+  // These two root IDs select opposite equal-weight rows. The middle UUID is the browser identity.
+  vi.spyOn(crypto, "randomUUID")
+    .mockReturnValueOnce("00000000-0000-4000-8000-000000000001")
+    .mockReturnValueOnce("00000000-0000-4000-8000-000000000003")
+    .mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+  return f;
+}
+
 afterEach(() => vi.restoreAllMocks());
+
+describe("#135 paired Landing/Offer browser affinity", () => {
+  it.each(["s", "sl", "slo"] as const)(
+    "%s preserves only its configured affinity without inventing a Landing/Offer pair",
+    async (policy) => {
+      const f = pairedFixture(policy);
+      const first = await f.hit();
+      expect(first.status).toBe(200);
+      expect(await first.text()).toBe("<p>L1</p>");
+      expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs.slice(0, 4)).toEqual([
+        "00000000-0000-4000-8000-000000000001",
+        "O1",
+        "A",
+        "L1",
+      ]);
+      const cookie = visitorCookie(first);
+      expect(cookie).not.toBe("");
+      const repeat = await f.hit(cookie);
+      expect(repeat.status).toBe(200);
+      expect(visitorCookie(repeat)).toBe(cookie);
+      const expectedLanding = policy === "s" ? "L2" : "L1";
+      const expectedOffer = policy === "s" ? "O2" : "O1";
+      expect(await repeat.text()).toBe(`<p>${expectedLanding}</p>`);
+      expect(f.env.CLICK_AE.writeDataPoint.mock.calls[1][0].blobs.slice(0, 4)).toEqual([
+        "00000000-0000-4000-8000-000000000002",
+        expectedOffer,
+        "A",
+        expectedLanding,
+      ]);
+    },
+  );
+
+  it.each(["sl", "slo"] as const)("%s applies Offer affinity within the same paired Landing", async (policy) => {
+    const f = pairedFixture(policy, true);
+    const first = await f.hit();
+    expect(first.status).toBe(200);
+    expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs.slice(1, 4)).toEqual(["O1", "A", "L1"]);
+    const repeat = await f.hit(visitorCookie(first));
+    expect(repeat.status).toBe(200);
+    expect(await repeat.text()).toBe("<p>L1</p>");
+    expect(f.env.CLICK_AE.writeDataPoint.mock.calls[1][0].blobs.slice(1, 4)).toEqual([
+      policy === "slo" ? "O1" : "O2",
+      "A",
+      "L1",
+    ]);
+  });
+});
 
 describe("#135 real browser visitor Regular Flow binding", () => {
   it("keeps the same browser on its Regular Flow when new traffic moves to another flow", async () => {
