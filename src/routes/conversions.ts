@@ -45,10 +45,10 @@ conversions.post("/import", async (c) => {
   }
   try {
     const dryRun = body.dryRun === true;
-    const result = await importConversions(c.env.DB, body.rows, dryRun);
+    const runtime = await loadRuntimeSettings(c.env);
+    const result = await importConversions(c.env.DB, body.rows, dryRun, runtime.conversionTypes);
     if (!dryRun && result.inserted > 0) {
       try {
-        const runtime = await loadRuntimeSettings(c.env);
         const drained = await drainPostbackOutbox(c.env.DB, {
           timeoutMs: runtime.main.s2sTimeoutSeconds * 1000,
         });

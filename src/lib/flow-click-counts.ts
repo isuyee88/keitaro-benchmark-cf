@@ -32,6 +32,7 @@ function parseRows(
       tail === null ||
       per_hour > rolling_24h ||
       tail > per_hour ||
+      (all_time !== null && all_time < rolling_24h) ||
       (cached && row.all_time !== null && all_time === null)
     )
       return null;

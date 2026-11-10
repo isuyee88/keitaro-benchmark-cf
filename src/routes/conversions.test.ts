@@ -308,21 +308,32 @@ describe("POST /api/admin/conversions/import", () => {
   it("passes the same configured conversion capacity effects used by postbacks into imports", async () => {
     const db = await createTestD1();
     try {
-      const runtime = { ...defaultRuntimeSettings(), conversionTypes: [
-        { id: "sale", name: "Sale", values: ["sale"], offerCapacity: "ignore", nextStatuses: [] },
-        { id: "settled", name: "Settled", values: ["settlement"], offerCapacity: "increase", nextStatuses: [] },
-      ] };
-      const response = await app.request("/api/admin/conversions/import", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...AUTH.headers },
-        body: JSON.stringify({ rows: [
-          { conversionId: "configured-sale", clickId: "one", status: "sale" },
-          { conversionId: "configured-custom", clickId: "two", status: "settlement" },
-        ] }),
-      }, { ...env(db), DOMAIN_CONFIG_CACHE: { get: vi.fn().mockResolvedValue(JSON.stringify(runtime)) } });
+      const runtime = {
+        ...defaultRuntimeSettings(),
+        conversionTypes: [
+          { id: "sale", name: "Sale", values: ["sale"], offerCapacity: "ignore", nextStatuses: [] },
+          { id: "settled", name: "Settled", values: ["settlement"], offerCapacity: "increase", nextStatuses: [] },
+        ],
+      };
+      const response = await app.request(
+        "/api/admin/conversions/import",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", ...AUTH.headers },
+          body: JSON.stringify({
+            rows: [
+              { conversionId: "configured-sale", clickId: "one", status: "sale" },
+              { conversionId: "configured-custom", clickId: "two", status: "settlement" },
+            ],
+          }),
+        },
+        { ...env(db), DOMAIN_CONFIG_CACHE: { get: vi.fn().mockResolvedValue(JSON.stringify(runtime)) } },
+      );
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ inserted: 2, failed: 0 });
-      expect(db.raw.prepare("SELECT conversion_type, capacity_counted FROM conversions ORDER BY conversion_id").all()).toEqual([
+      expect(
+        db.raw.prepare("SELECT conversion_type, capacity_counted FROM conversions ORDER BY conversion_id").all(),
+      ).toEqual([
         { conversion_type: "settled", capacity_counted: 1 },
         { conversion_type: "sale", capacity_counted: 0 },
       ]);

@@ -175,7 +175,7 @@ export const offerSchema = z.object({
   payout_upsell: bool01,
   payout_auto: bool01,
   conversion_cap_enabled: bool01,
-  daily_cap: z.number().min(0).max(1_000_000_000).nullable().default(null),
+  daily_cap: z.number().int().min(0).max(1_000_000_000).nullable().default(null),
   total_cap: z.number().int().min(0).max(1_000_000_000).nullable().default(null),
   conversion_timezone: z
     .string()

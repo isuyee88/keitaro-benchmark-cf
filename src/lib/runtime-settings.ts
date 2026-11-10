@@ -114,9 +114,13 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
       bots: parseSection(botSettingsSchema, parsed.bots, fallback.bots),
       system: parseSection(systemSettingsSchema, parsed.system, fallback.system),
       privacy: parseSection(privacySettingsSchema, parsed.privacy, fallback.privacy),
-      conversionTypes: parseSection(conversionTypesSchema, parsed.conversionTypes, {
-        items: fallback.conversionTypes,
-      }).items,
+      conversionTypes: parseSection(
+        conversionTypesSchema,
+        { items: parsed.conversionTypes },
+        {
+          items: fallback.conversionTypes,
+        },
+      ).items,
       customMetrics: parseSection(
         customMetricsSchema,
         { items: parsed.customMetrics },

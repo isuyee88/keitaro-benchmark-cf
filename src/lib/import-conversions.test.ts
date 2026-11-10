@@ -51,16 +51,24 @@ describe("importConversions", () => {
   it("uses configured capacity effects and preserves aliased custom conversion types", async () => {
     const db = await createTestD1();
     try {
-      const types = conversionTypesSchema.parse({ items: [
-        { id: "sale", name: "Sale", values: ["sale", "approved"], offerCapacity: "ignore" },
-        { id: "confirmed", name: "Confirmed", values: ["confirm"], offerCapacity: "increase" },
-      ] }).items;
+      const types = conversionTypesSchema.parse({
+        items: [
+          { id: "sale", name: "Sale", values: ["sale", "approved"], offerCapacity: "ignore" },
+          { id: "confirmed", name: "Confirmed", values: ["confirm"], offerCapacity: "increase" },
+        ],
+      }).items;
       const input = [
         { conversionId: "ignore-sale", clickId: "one", status: "approved", offerId: "1" },
         { conversionId: "increase-custom", clickId: "two", status: "confirm", offerId: "1" },
       ];
       expect(await importConversions(db, input, false, types)).toMatchObject({ inserted: 2, failed: 0 });
-      expect(db.raw.prepare("SELECT conversion_id, conversion_type, status_raw, capacity_counted FROM conversions ORDER BY conversion_id").all()).toEqual([
+      expect(
+        db.raw
+          .prepare(
+            "SELECT conversion_id, conversion_type, status_raw, capacity_counted FROM conversions ORDER BY conversion_id",
+          )
+          .all(),
+      ).toEqual([
         { conversion_id: "ignore-sale", conversion_type: "sale", status_raw: "approved", capacity_counted: 0 },
         { conversion_id: "increase-custom", conversion_type: "confirmed", status_raw: "confirm", capacity_counted: 1 },
       ]);

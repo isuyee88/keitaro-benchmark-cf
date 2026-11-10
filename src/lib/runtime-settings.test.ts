@@ -97,10 +97,23 @@ describe("runtime settings 读取层", () => {
   });
 
   it("round-trips configured conversion types, transitions and capacity effects through runtime KV", async () => {
-    const built = buildRuntimeSettings([{ key: "conversion_types", value: JSON.stringify({ items: [
-      { id: "settled", name: "Settled", values: ["settlement"], nextStatuses: ["voided"], offerCapacity: "increase" },
-      { id: "voided", name: "Voided", values: ["void"], nextStatuses: [], offerCapacity: "decrease" },
-    ] }) }]);
+    const built = buildRuntimeSettings([
+      {
+        key: "conversion_types",
+        value: JSON.stringify({
+          items: [
+            {
+              id: "settled",
+              name: "Settled",
+              values: ["settlement"],
+              nextStatuses: ["voided"],
+              offerCapacity: "increase",
+            },
+            { id: "voided", name: "Voided", values: ["void"], nextStatuses: [], offerCapacity: "decrease" },
+          ],
+        }),
+      },
+    ]);
     const { env } = fakeEnv({ cached: JSON.stringify(built) });
     expect((await loadRuntimeSettings(env)).conversionTypes).toEqual(built.conversionTypes);
   });
