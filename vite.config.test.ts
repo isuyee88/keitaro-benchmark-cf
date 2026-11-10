@@ -14,9 +14,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function bindingOptions(command: "serve" | "build", mode: string, isPreview = false) {
+async function bindingOptions(command: "serve" | "build", mode: string, isPreview = false) {
   if (typeof config !== "function") throw new Error("expected Vite config factory");
-  config({ command, mode, isPreview });
+  await config({ command, mode, isPreview });
   return vi.mocked(cloudflare).mock.calls.at(-1)?.[0];
 }
 
@@ -33,24 +33,24 @@ describe("local remote bindings stay within development sessions", () => {
     );
   });
 
-  it("connects an explicit remote development session to simulated production resources", () => {
-    expect(bindingOptions("serve", "remote")).toMatchObject({
-      configPath: "wrangler.dev-remote.jsonc",
+  it("connects an explicit remote development session to generated simulated production resources", async () => {
+    expect(await bindingOptions("serve", "remote")).toMatchObject({
+      configPath: ".wrangler.dev-remote.jsonc",
       remoteBindings: true,
     });
   });
 
-  it.each(["production", "remote"])("builds with release bindings even in mode %s", (mode) => {
+  it.each(["production", "remote"])("builds with release bindings even in mode %s", async (mode) => {
     vi.stubEnv("CF_REMOTE_BINDINGS", "1");
-    expect(bindingOptions("build", mode)).toMatchObject({
+    expect(await bindingOptions("build", mode)).toMatchObject({
       configPath: "wrangler.jsonc",
       remoteBindings: false,
     });
   });
 
-  it("keeps built preview sessions offline when the development opt-in is inherited", () => {
+  it("keeps built preview sessions offline when the development opt-in is inherited", async () => {
     vi.stubEnv("CF_REMOTE_BINDINGS", "1");
-    expect(bindingOptions("serve", "remote", true)).toMatchObject({
+    expect(await bindingOptions("serve", "remote", true)).toMatchObject({
       configPath: "wrangler.jsonc",
       remoteBindings: false,
     });
