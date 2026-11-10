@@ -1,5 +1,6 @@
 // import-conversions.ts —— Maintenance → Import conversions 前端契约与纯函数。
 // CSV 在浏览器解析 → 映射列 → 本地预校验（必填/金额/币种/重复）→ 分片调用服务端导入。
+import { validateImportRow, type ImportError as LocalIssue } from "../../../shared/import-conversions";
 import { apiFetch } from "./api";
 import { csvCell } from "./csv";
 
@@ -74,84 +75,25 @@ export function toImportRows(dataRows: string[][], mapping: ImportMapping): Impo
   });
 }
 
-export interface LocalIssue {
-  row: number;
-  conversionId: string;
-  field?: string;
-  message: string;
-}
+export type { ImportError as LocalIssue } from "../../../shared/import-conversions";
 
-function moneyOk(v: string): boolean {
-  if (v === "") return true;
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0;
-}
-
-/** 本地预校验：与服务端 validateImportRow 同口径（必填/长度/金额/币种/布尔/文件内重复）。 */
+/** Whole-file validation uses the same row contract as the server. */
 export function validateRows(rows: ImportInput[]): LocalIssue[] {
   const issues: LocalIssue[] = [];
   const seen = new Set<string>();
-  rows.forEach((r, i) => {
+  rows.forEach((raw, i) => {
     const row = i + 1;
-    if (!r.conversionId) {
-      issues.push({ row, conversionId: "", field: "conversionId", message: "conversionId is required" });
+    const parsed = validateImportRow(raw, row);
+    if ("error" in parsed) {
+      issues.push(parsed.error);
       return;
     }
-    if (r.conversionId.length > 128) {
-      issues.push({
-        row,
-        conversionId: r.conversionId,
-        field: "conversionId",
-        message: "conversionId max 128 characters",
-      });
+    const { conversionId } = parsed.rec;
+    if (seen.has(conversionId)) {
+      issues.push({ row, conversionId, field: "conversionId", message: "duplicate conversionId within file" });
       return;
     }
-    if (!r.clickId) {
-      issues.push({ row, conversionId: r.conversionId, field: "clickId", message: "clickId is required" });
-      return;
-    }
-    if (r.clickId.length > 512) {
-      issues.push({ row, conversionId: r.conversionId, field: "clickId", message: "clickId max 512 characters" });
-      return;
-    }
-    if (r.status.length > 64) {
-      issues.push({ row, conversionId: r.conversionId, field: "status", message: "status max 64 characters" });
-      return;
-    }
-    for (const [field, value] of [
-      ["revenue", r.revenue],
-      ["payout", r.payout],
-      ["cost", r.cost],
-    ] as const) {
-      if (!moneyOk(value)) {
-        issues.push({ row, conversionId: r.conversionId, field, message: `${field} must be a non-negative number` });
-        return;
-      }
-    }
-    if (r.currency && !/^[A-Za-z]{3}$/.test(r.currency)) {
-      issues.push({
-        row,
-        conversionId: r.conversionId,
-        field: "currency",
-        message: "currency must be ISO-4217 (3 letters)",
-      });
-      return;
-    }
-    if (r.isUnique && !["true", "false", "1", "0", "yes", "no", "y", "n"].includes(r.isUnique.toLowerCase())) {
-      issues.push({ row, conversionId: r.conversionId, field: "isUnique", message: "isUnique must be boolean" });
-      return;
-    }
-    // 只有整行合法才登记重复，避免“前一行非法导致后一行被误报重复”。
-    if (seen.has(r.conversionId)) {
-      issues.push({
-        row,
-        conversionId: r.conversionId,
-        field: "conversionId",
-        message: "duplicate conversionId within file",
-      });
-      return;
-    }
-    seen.add(r.conversionId);
+    seen.add(conversionId);
   });
   return issues;
 }
@@ -184,16 +126,38 @@ export async function importAll(
   dryRun: boolean,
   onProgress?: (done: number, total: number) => void,
 ): Promise<ImportResult> {
-  const out: ImportResult = { dryRun, total: rows.length, valid: 0, inserted: 0, skipped: 0, failed: 0, errors: [] };
-  for (let i = 0; i < rows.length; i += IMPORT_CHUNK) {
-    const part = await importChunk(rows.slice(i, i + IMPORT_CHUNK), dryRun);
+  // Validate the complete file before chunking. Invalid/duplicate rows never
+  // reach dry-run requests, so the server cannot count or report them twice.
+  // Actual imports keep server-side idempotency (duplicates are skipped).
+  const localErrors = dryRun ? validateRows(rows) : [];
+  const invalidRows = new Set(localErrors.map((error) => error.row));
+  const pending = rows
+    .map((row, index) => ({ row, fileRow: index + 1 }))
+    .filter(({ fileRow }) => !invalidRows.has(fileRow));
+  const out: ImportResult = {
+    dryRun,
+    total: rows.length,
+    valid: 0,
+    inserted: 0,
+    skipped: 0,
+    failed: localErrors.length,
+    errors: [...localErrors],
+  };
+  for (let i = 0; i < pending.length; i += IMPORT_CHUNK) {
+    const chunk = pending.slice(i, i + IMPORT_CHUNK);
+    const part = await importChunk(
+      chunk.map(({ row }) => row),
+      dryRun,
+    );
     out.valid += part.valid;
     out.inserted += part.inserted;
     out.skipped += part.skipped;
     out.failed += part.failed;
-    out.errors.push(...part.errors.map((e) => ({ ...e, row: e.row + i })));
-    onProgress?.(Math.min(i + IMPORT_CHUNK, rows.length), rows.length);
+    out.errors.push(...part.errors.map((e) => ({ ...e, row: chunk[e.row - 1].fileRow })));
+    onProgress?.(Math.min(i + chunk.length + localErrors.length, rows.length), rows.length);
   }
+  if (pending.length === 0) onProgress?.(rows.length, rows.length);
+  out.errors.sort((a, b) => a.row - b.row);
   return out;
 }
 
