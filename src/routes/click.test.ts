@@ -54,7 +54,8 @@ function makeEnv(
     if (key.startsWith("flows:")) return flowsJson;
     return null;
   });
-  uniqueStub = { isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }) };
+  const environmentUniqueStub = { isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }) };
+  uniqueStub = environmentUniqueStub;
   const env: Record<string, unknown> = {
     ENVIRONMENT: "test",
     CLICK_TOKEN_SECRET: SECRET,
@@ -65,7 +66,7 @@ function makeEnv(
     LANDING_PAGE_CACHE: { get: vi.fn() } as unknown as KVNamespace,
     UNIQUE_DO: {
       idFromName: vi.fn(() => ({}) as never),
-      get: vi.fn(() => uniqueStub),
+      get: vi.fn(() => environmentUniqueStub),
     } as unknown as DurableObjectNamespace,
     DB: null as never,
     ...over,
@@ -82,6 +83,18 @@ const OFFER_JSON = JSON.stringify({
 
 beforeEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("click test environment isolation", () => {
+  it("keeps an earlier environment's Durable Object stub after creating another environment", () => {
+    const earlier = makeEnv();
+    const later = makeEnv();
+    const namespace = (env: Record<string, unknown>) => env.UNIQUE_DO as { get(id: object): EnvHandles["uniqueStub"] };
+
+    expect(earlier.uniqueStub).not.toBe(later.uniqueStub);
+    expect(namespace(earlier.env).get({})).toBe(earlier.uniqueStub);
+    expect(namespace(later.env).get({})).toBe(later.uniqueStub);
+  });
 });
 
 describe("GET /c/:token 点击热路径", () => {
