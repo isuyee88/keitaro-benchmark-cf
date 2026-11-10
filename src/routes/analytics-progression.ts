@@ -5,9 +5,11 @@ import { writeProgressionEvent } from "../lib/progression-ae";
 import { emptyProgressionProbeBody } from "../lib/progression-probe-body";
 import { inspectProgression, progressionDataset } from "../lib/progression-query";
 import type { Env } from "../types";
+import { progressionRollupDiagnostic } from "./progression-rollup-diagnostic";
 
 export const analyticsProgression = new Hono<{ Bindings: Env }>();
 analyticsProgression.use("*", requireAdmin);
+analyticsProgression.route("/rollup-diagnostic", progressionRollupDiagnostic);
 
 async function limited(env: Env): Promise<"allowed" | "limited" | "unavailable"> {
   try {

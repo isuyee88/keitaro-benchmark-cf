@@ -66,6 +66,22 @@ function close(left: number, right: number): boolean {
   return Math.abs(left - right) <= Math.max(Number.MIN_VALUE, Math.max(left, right) * Number.EPSILON * 8);
 }
 
+// All finite nonnegative doubles are integer multiples of 2^-1074. Summing in
+// these units preserves fractions that ordinary addition loses near MAX_SAFE.
+// This runs only on the bounded (<=1000 group) cold-path source response.
+function exactUnits(value: number): bigint {
+  const bytes = new DataView(new ArrayBuffer(8));
+  bytes.setFloat64(0, value);
+  const bits = bytes.getBigUint64(0);
+  const exponent = Number((bits >> 52n) & 0x7ffn);
+  const fraction = bits & ((1n << 52n) - 1n);
+  return exponent === 0 ? fraction : ((1n << 52n) | fraction) << BigInt(exponent - 1);
+}
+const MAX_TOTAL_UNITS = BigInt(Number.MAX_SAFE_INTEGER) << 1074n;
+const MAX_FINITE_INTEGER = (1n << 1024n) - (1n << 971n);
+type ExactTotals = { events: bigint; lpViews: bigint; lpClicks: bigint; offerVisits: bigint };
+const zeroTotals = (): ExactTotals => ({ events: 0n, lpViews: 0n, lpClicks: 0n, offerVisits: 0n });
+
 function decodeGroup(value: unknown): RollupGroup | null {
   if (
     !isRollupRecord(value) ||
@@ -134,33 +150,28 @@ export function decodeRollupGroups(value: unknown): DecodeResult {
   if (value.data.length > MAX_ROLLUP_GROUPS) return { ok: false, code: "group_overflow" };
   const groups: RollupGroup[] = [];
   const keys = new Set<string>();
-  let totals = { events: 0, lpViews: 0, lpClicks: 0, offerVisits: 0 };
+  let totals = zeroTotals();
   const flowTotals = new Map<string, typeof totals>();
   for (const row of value.data) {
     const group = decodeGroup(row);
     if (!group || keys.has(group.groupKey)) return invalid();
-    const flow = flowTotals.get(group.flowId) ?? { events: 0, lpViews: 0, lpClicks: 0, offerVisits: 0 };
+    const flow = flowTotals.get(group.flowId) ?? zeroTotals();
     const add = (before: typeof totals) => ({
-      events: before.events + group.events,
-      lpViews: before.lpViews + group.lpViews,
-      lpClicks: before.lpClicks + group.lpClicks,
-      offerVisits: before.offerVisits + group.offerVisits,
+      events: before.events + exactUnits(group.events),
+      lpViews: before.lpViews + exactUnits(group.lpViews),
+      lpClicks: before.lpClicks + exactUnits(group.lpClicks),
+      offerVisits: before.offerVisits + exactUnits(group.offerVisits),
     });
     const next = add(totals);
     const nextFlow = add(flow);
-    if (
-      [...Object.values(next), ...Object.values(nextFlow)].some(
-        (number) => !Number.isFinite(number) || number > Number.MAX_SAFE_INTEGER,
-      )
-    )
-      return invalid();
+    if ([...Object.values(next), ...Object.values(nextFlow)].some((units) => units > MAX_TOTAL_UNITS)) return invalid();
     keys.add(group.groupKey);
     groups.push(group);
     totals = next;
     flowTotals.set(group.flowId, nextFlow);
   }
   const finiteRatio = (counts: typeof totals) =>
-    counts.lpViews === 0 || Number.isFinite((100 * counts.lpClicks) / counts.lpViews);
+    counts.lpViews === 0n || 100n * counts.lpClicks <= MAX_FINITE_INTEGER * counts.lpViews;
   if (!finiteRatio(totals) || [...flowTotals.values()].some((counts) => !finiteRatio(counts))) return invalid();
   return { ok: true, groups, statistics: { elapsed_ms: elapsed, rows_read: rowsRead, bytes_read: bytesRead } };
 }

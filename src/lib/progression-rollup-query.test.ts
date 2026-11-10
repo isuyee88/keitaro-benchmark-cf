@@ -430,7 +430,9 @@ describe("#255 strict all-or-nothing group decoder", () => {
     expect(
       decodeRollupGroups(envelope([landing({ events: Number.MAX_SAFE_INTEGER, lpViews: Number.MAX_SAFE_INTEGER })])).ok,
     ).toBe(true);
-    expect(decodeRollupGroups(envelope([landing({ events: Number.MIN_VALUE, lpViews: Number.MIN_VALUE })])).ok).toBe(true);
+    expect(decodeRollupGroups(envelope([landing({ events: Number.MIN_VALUE, lpViews: Number.MIN_VALUE })])).ok).toBe(
+      true,
+    );
   });
 });
 

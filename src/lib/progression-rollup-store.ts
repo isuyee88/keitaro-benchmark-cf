@@ -8,6 +8,7 @@ import {
   type RollupSource,
   type RollupStatistics,
 } from "./progression-rollup-contract";
+import { decodeRollupGroups } from "./progression-rollup-query";
 
 export interface RollupLease {
   hourId: string;
@@ -185,36 +186,20 @@ export async function recordRollupSource(db: D1Database, lease: RollupLease, sou
   }
 }
 
-function validGroup(group: RollupGroup): boolean {
-  const optionalId = (value: unknown) => value === "" || id(value);
+/** Reuse the source decoder's complete group semantics, exact totals and finite
+ * per-Flow/hour ratios instead of maintaining a weaker second validator. */
+function validGroups(groups: RollupGroup[]): boolean {
   if (
-    !group ||
-    !id(group.flowId) ||
-    !optionalId(group.landingId) ||
-    !optionalId(group.actualOfferId) ||
-    !optionalId(group.sourceId) ||
-    !(
-      group.flowSchemaRevision === "legacy" ||
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(group.flowSchemaRevision)
-    ) ||
-    !["before", "after"].includes(group.selectionStage) ||
-    typeof group.fromLanding !== "boolean" ||
-    group.groupKey !== rollupGroupKey(group) ||
-    ![group.events, group.lpViews, group.lpClicks, group.offerVisits].every(numeric) ||
-    group.events <= 0
+    !groups.every(
+      (group) => group && typeof group.fromLanding === "boolean" && group.groupKey === rollupGroupKey(group),
+    )
   )
     return false;
-  const tolerance = Math.max(1e-8, group.events * Number.EPSILON * 8);
-  if (
-    Math.abs(group.events - group.lpViews - group.offerVisits) > tolerance ||
-    group.lpClicks - group.offerVisits > tolerance
-  )
-    return false;
-  return group.actualOfferId === ""
-    ? group.landingId !== "" && !group.fromLanding && group.offerVisits === 0 && group.lpClicks === 0
-    : group.lpViews === 0 &&
-        group.fromLanding === (group.landingId !== "") &&
-        Math.abs(group.lpClicks - (group.fromLanding ? group.offerVisits : 0)) <= tolerance;
+  return decodeRollupGroups({
+    data: groups.map((group) => ({ ...group, fromLanding: group.fromLanding ? 1 : 0 })),
+    rows: groups.length,
+    statistics: { elapsed_ms: 0, rows_read: 0, bytes_read: 0 },
+  }).ok;
 }
 
 /** No mutation or retry of existing rows; every insert is fenced by the live building owner. */
@@ -226,8 +211,7 @@ export async function writeRollupGroups(
 ): Promise<Result> {
   if (!validLease(lease)) return failure("lease_lost");
   if (!Array.isArray(groups) || groups.length > MAX_ROLLUP_GROUPS) return failure("group_overflow");
-  if (!groups.every(validGroup) || new Set(groups.map((g) => g.groupKey)).size !== groups.length)
-    return failure("source_invalid_response");
+  if (!validGroups(groups)) return failure("source_invalid_response");
   for (let start = 0; start < groups.length; start += CHUNK_SIZE) {
     if (deadlineAt !== undefined && Date.now() >= deadlineAt) return failure("deadline_exceeded");
     try {
@@ -271,8 +255,40 @@ export async function writeRollupGroups(
 }
 
 /** CAS pointer, seal header, and inspect the result in one rollback-capable transaction. */
-export async function publishRollup(db: D1Database, lease: RollupLease): Promise<Result> {
+export async function publishRollup(db: D1Database, lease: RollupLease, deadlineAt?: number): Promise<Result> {
   if (!validLease(lease)) return failure("lease_lost");
+  if (deadlineAt !== undefined && Date.now() >= deadlineAt) return failure("deadline_exceeded");
+  // Inspect the bounded actual immutable candidate before attempting any CAS.
+  // Validation of the caller's array alone does not prove persisted rows agree.
+  try {
+    const candidate = await db
+      .prepare(
+        `SELECT s.expected_group_count,
+      r.group_key AS groupKey,r.flow_id AS flowId,r.landing_id AS landingId,r.actual_offer_id AS actualOfferId,
+      r.source_id AS sourceId,r.flow_schema_revision AS flowSchemaRevision,r.selection_stage AS selectionStage,
+      r.from_landing AS fromLanding,r.events,r.lp_views AS lpViews,r.lp_clicks AS lpClicks,r.offer_visits AS offerVisits
+      FROM progression_rollup_snapshots s JOIN progression_rollup_hours h ON h.id=s.hour_id
+      LEFT JOIN progression_stats_hourly r ON r.snapshot_id=s.id
+      WHERE s.id=? AND s.hour_id=? AND s.fence=? AND s.state='building' AND s.query_completed_at IS NOT NULL
+        AND h.fence=s.fence AND h.lease_owner=? AND h.latest_attempt_id=s.id AND h.lease_expires_at>${NOW}
+      ORDER BY r.group_key LIMIT ${MAX_ROLLUP_GROUPS + 1}`,
+      )
+      .bind(lease.snapshotId, lease.hourId, lease.fence, lease.owner)
+      .all<Record<string, unknown>>();
+    if (candidate.success !== true || !Array.isArray(candidate.results)) return failure("write_failed");
+    const records = candidate.results;
+    if (records.length === 0) return failure("lease_lost");
+    const stored = records[0].groupKey === null ? [] : records;
+    if (stored.length !== records[0].expected_group_count) return failure("row_count_mismatch");
+    if (
+      stored.length > MAX_ROLLUP_GROUPS ||
+      !validGroups(stored.map((row) => ({ ...row, fromLanding: row.fromLanding === 1 })) as unknown as RollupGroup[])
+    )
+      return failure("source_invalid_response");
+  } catch {
+    return failure("write_failed");
+  }
+  if (deadlineAt !== undefined && Date.now() >= deadlineAt) return failure("deadline_exceeded");
   try {
     const result = await db.batch([
       db
@@ -282,7 +298,16 @@ export async function publishRollup(db: D1Database, lease: RollupLease): Promise
           AND EXISTS (SELECT 1 FROM progression_rollup_snapshots s WHERE s.id=? AND s.hour_id=progression_rollup_hours.id
             AND s.fence=progression_rollup_hours.fence AND s.state='building' AND s.query_completed_at IS NOT NULL
             AND s.expected_group_count BETWEEN 0 AND ${MAX_ROLLUP_GROUPS}
-            AND s.expected_group_count=(SELECT COUNT(*) FROM progression_stats_hourly r WHERE r.snapshot_id=s.id))`,
+            AND s.expected_group_count=(SELECT COUNT(*) FROM progression_stats_hourly r WHERE r.snapshot_id=s.id)
+            AND (SELECT COALESCE(SUM(r.events),0) FROM progression_stats_hourly r WHERE r.snapshot_id=s.id) BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
+            AND (SELECT COALESCE(SUM(r.lp_views),0) FROM progression_stats_hourly r WHERE r.snapshot_id=s.id) BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
+            AND (SELECT COALESCE(SUM(r.lp_clicks),0) FROM progression_stats_hourly r WHERE r.snapshot_id=s.id) BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
+            AND (SELECT COALESCE(SUM(r.offer_visits),0) FROM progression_stats_hourly r WHERE r.snapshot_id=s.id) BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
+            AND NOT EXISTS (SELECT 1 FROM progression_stats_hourly r WHERE r.snapshot_id=s.id GROUP BY r.flow_id
+              HAVING SUM(r.events)>${Number.MAX_SAFE_INTEGER} OR SUM(r.lp_views)>${Number.MAX_SAFE_INTEGER}
+                OR SUM(r.lp_clicks)>${Number.MAX_SAFE_INTEGER} OR SUM(r.offer_visits)>${Number.MAX_SAFE_INTEGER})
+            AND NOT EXISTS (SELECT 1 FROM progression_stats_hourly r WHERE r.snapshot_id=s.id GROUP BY r.flow_id
+              HAVING SUM(r.lp_views)>0 AND SUM(r.lp_clicks)>1.7976931348623157e306*SUM(r.lp_views)))`,
         )
         .bind(lease.snapshotId, lease.hourId, lease.fence, lease.owner, lease.snapshotId, lease.snapshotId),
       db
