@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   batchInsertAdminLogs: vi.fn(),
   runRollup: vi.fn(),
   runDomainChecks: vi.fn(),
+  runDueMonitoringTasks: vi.fn(),
+  drainFlowRuntimePublications: vi.fn(),
 }));
 
 vi.mock("./lib/postback-outbox", () => ({ drainPostbackOutbox: mocks.drainPostbackOutbox }));
@@ -18,6 +20,8 @@ vi.mock("./lib/rollup", () => ({
   runRollup: mocks.runRollup,
 }));
 vi.mock("./lib/domain-check", () => ({ runDomainChecks: mocks.runDomainChecks }));
+vi.mock("./lib/monitoring", () => ({ runDueMonitoringTasks: mocks.runDueMonitoringTasks }));
+vi.mock("./lib/flow-runtime-mutation", () => ({ drainFlowRuntimePublications: mocks.drainFlowRuntimePublications }));
 
 import { scheduled } from "./cron";
 import type { Env } from "./types";
@@ -29,6 +33,8 @@ describe("scheduled worker tasks", () => {
     mocks.postbackResultsToLogs.mockReturnValue([]);
     mocks.runRollup.mockResolvedValue([]);
     mocks.runDomainChecks.mockResolvedValue({ total: 0, failed: 0, results: [] });
+    mocks.runDueMonitoringTasks.mockResolvedValue({ attempted: 0, results: [] });
+    mocks.drainFlowRuntimePublications.mockResolvedValue({ attempted: 0, published: 0 });
   });
 
   it("drains the durable postback outbox every minute", async () => {
@@ -40,8 +46,24 @@ describe("scheduled worker tasks", () => {
     );
 
     expect(mocks.drainPostbackOutbox).toHaveBeenCalledWith(env.DB);
+    expect(mocks.runDueMonitoringTasks).toHaveBeenCalledWith(env, { now: expect.any(Function) });
+    expect(mocks.drainFlowRuntimePublications).toHaveBeenCalledWith(env);
     expect(mocks.runRollup).not.toHaveBeenCalled();
     expect(mocks.runDomainChecks).not.toHaveBeenCalled();
+  });
+
+  it("isolates Monitoring and cache publication failures from the existing scheduled jobs", async () => {
+    mocks.runDueMonitoringTasks.mockRejectedValueOnce(new Error("private diagnostic details"));
+    mocks.drainFlowRuntimePublications.mockRejectedValueOnce(new Error("private diagnostic details"));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await scheduled({ cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController, { DB: {} } as Env, {} as ExecutionContext);
+      expect(mocks.runDueMonitoringTasks).toHaveBeenCalledOnce();
+      expect(mocks.drainFlowRuntimePublications).toHaveBeenCalledOnce();
+      expect(mocks.runRollup).toHaveBeenCalledOnce();
+      expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private diagnostic details");
+    } finally { log.mockRestore(); }
   });
 
   it("writes per-delivery admin logs for scheduled retries", async () => {
