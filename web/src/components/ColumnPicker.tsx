@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import DragHandle from "./DragHandle";
 import { orderedColumns } from "../lib/column-order";
@@ -31,13 +31,42 @@ export default function ColumnPicker<K extends string>({
   align?: "start" | "end";
 }) {
   const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
+  const [panelLeft, setPanelLeft] = useState<number>();
+  const anchorRef = useRef<HTMLDetailsElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const anchor = anchorRef.current;
+    const panel = panelRef.current;
+    if (!anchor || !panel) return;
+    const position = () => {
+      const bounds = anchor.getBoundingClientRect();
+      const width = panel.offsetWidth;
+      const desired = align === "start" ? bounds.left : bounds.right - width;
+      // Toolbar wrapping can put either alignment beside a viewport edge.
+      const left = Math.max(16, Math.min(desired, document.documentElement.clientWidth - width - 16));
+      setPanelLeft(left - bounds.left);
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(anchor);
+    observer.observe(panel);
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [open, align]);
   const selected = orderedColumns(columns, visible);
   const ordered = [...selected, ...columns.filter((column) => !visible.includes(column.key))];
   const filtered = ordered.filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()));
   const reorder = useColumnReorder(visible, (keys) => (onReorder ?? onChange)?.(keys));
   const allSelected = filtered.length > 0 && filtered.every((c) => visible.includes(c.key));
   return (
-    <details className="relative">
+    <details ref={anchorRef} className="relative" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary
         aria-label={label}
         className="tc-btn tc-icon-btn block cursor-pointer list-none [&::-webkit-details-marker]:hidden"
@@ -46,6 +75,8 @@ export default function ColumnPicker<K extends string>({
         <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
       </summary>
       <div
+        ref={panelRef}
+        style={panelLeft === undefined ? undefined : { left: panelLeft, right: "auto" }}
         className={`absolute ${align === "start" ? "left-0" : "right-0"} top-10 z-30 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg`}
       >
         <div className="mb-2 flex items-center justify-between">
