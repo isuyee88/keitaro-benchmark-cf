@@ -16,10 +16,20 @@ export function remoteDevConfig(config: Partial<WorkerConfig>): Partial<WorkerCo
   };
 }
 
-export async function prepareRemoteDevConfig(root: string): Promise<void> {
-  const { experimental_readRawConfig } = await import("wrangler");
-  const { rawConfig } = experimental_readRawConfig({ config: resolve(root, "wrangler.jsonc") });
-  const content = JSON.stringify(remoteDevConfig(rawConfig), null, 2) + "\n";
+export async function prepareRemoteDevConfig(root: string, mode = "remote"): Promise<void> {
+  const { loadEnv } = await import("vite");
+  // Match the plugin's mode-aware environment selection before it can select other resources.
+  if (loadEnv(mode, root, ["CLOUDFLARE_"]).CLOUDFLARE_ENV)
+    throw new Error("Remote development requires the root Cloudflare configuration without a named environment.");
+  const { experimental_readRawConfig, unstable_getVarsForDev } = await import("wrangler");
+  const configPath = resolve(root, "wrangler.jsonc");
+  const { rawConfig } = experimental_readRawConfig({ config: configPath });
+  const config = remoteDevConfig(rawConfig);
+  // Local secrets override config vars. Check only the effective role and never copy or log secrets.
+  const variables = unstable_getVarsForDev(configPath, undefined, config.vars ?? {}, undefined, true, config.secrets);
+  if (variables.ENVIRONMENT?.value !== "prod")
+    throw new Error("Remote development requires the effective ENVIRONMENT to be prod.");
+  const content = JSON.stringify(config, null, 2) + "\n";
   const target = resolve(root, remoteConfigPath);
   // Keep the file beside .dev.vars so Wrangler resolves secrets and relative paths normally.
   let existing: string | undefined;

@@ -126,6 +126,32 @@ test("accepts an explicit matching local production role without copying or chan
   assert.equal(readFileSync(join(root, ".dev.vars"), "utf8"), localVariables);
 });
 
+test("rejects a named Cloudflare environment inherited by remote development", async () => {
+  const root = mkdtempSync(join(tmpdir(), "track-cf-dev-named-"));
+  writeFileSync(join(root, "wrangler.jsonc"), "{}");
+  const previous = process.env.CLOUDFLARE_ENV;
+  process.env.CLOUDFLARE_ENV = "fixture-named-environment";
+  try {
+    await assert.rejects(() => prepareRemoteDevConfig(root), {
+      message: "Remote development requires the root Cloudflare configuration without a named environment.",
+    });
+  } finally {
+    if (previous === undefined) delete process.env.CLOUDFLARE_ENV;
+    else process.env.CLOUDFLARE_ENV = previous;
+  }
+});
+
+test("checks the actual Vite mode for named-environment overrides in dotenv files", async () => {
+  for (const mode of ["remote", "development"]) {
+    const root = mkdtempSync(join(tmpdir(), "track-cf-dev-dotenv-"));
+    writeFileSync(join(root, "wrangler.jsonc"), "{}");
+    writeFileSync(join(root, `.env.${mode}`), "CLOUDFLARE_ENV=fixture-named-environment\n");
+    await assert.rejects(() => prepareRemoteDevConfig(root, mode), {
+      message: "Remote development requires the root Cloudflare configuration without a named environment.",
+    });
+  }
+});
+
 test("Vite actually uses the mode helper", () => {
   const vite = readFileSync(new URL("../../../vite.config.ts", import.meta.url), "utf8");
   assert.match(vite, /cloudflare\(cloudflareDevOptions\(/);

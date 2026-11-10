@@ -9,6 +9,6 @@ import { cloudflareDevOptions, prepareRemoteDevConfig } from "./ops/scripts/dev/
 // assets.directory 不在此配置；由插件自动指向 client 构建产物。
 export default defineConfig(async (env) => {
   const options = cloudflareDevOptions(env);
-  if (options.remoteBindings) await prepareRemoteDevConfig(process.cwd());
+  if (options.remoteBindings) await prepareRemoteDevConfig(process.cwd(), env.mode);
   return { plugins: [react(), cloudflare(cloudflareDevOptions(env)), tailwindcss()] };
 });

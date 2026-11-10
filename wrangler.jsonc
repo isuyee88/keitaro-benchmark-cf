@@ -57,7 +57,7 @@
   "analytics": {
     "binding": "ANALYTICS_SQL",
     // 默认开发配置保持本地模拟，供离线 E2E 使用；本地热联调通过
-    // `npm run dev:remote` + wrangler.dev-remote.jsonc 显式启用远端模拟生产资源。
+    // `npm run dev:remote` 生成 .wrangler.dev-remote.jsonc 启用远端模拟生产资源。
     // Analytics SQL binding 始终访问远端，Wrangler 的提示属于信息级。
   },
   "durable_objects": {

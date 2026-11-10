@@ -12,6 +12,8 @@
 
 `dev:remote` 生成根目录的 `.wrangler.dev-remote.jsonc`，对当前 D1、KV、AE binding 增加 `remote: true`，保留资源 ID、dataset、相对路径和 DO 配置。该文件被 Git 忽略；不手工维护第二套资源，也不复制 `.dev.vars` 内容。环境标识使用 `prod`，不能写为 progression 不识别的 `production`。本地应用认证及签名仍从 Git 忽略的 `.dev.vars` 读取。
 
+远程入口使用 Wrangler 实际加载规则核实有效 `ENVIRONMENT=prod`；若本地变量覆盖为其他值，或进程与当前 Vite mode 的 `.env` 文件选择了命名 Cloudflare 环境，启动直接失败且仅输出固定提示，不修改或复制密钥文件。离线、build 和 preview 不运行这项远程入口检查。
+
 独立生成文件避免 Vite 插件 callback 数组合并造成重复绑定。改根配置后重启开发进程；普通源码由 HMR 更新。构建和 preview 即使传 `--mode remote` 或继承 `CF_REMOTE_BINDINGS=1`，也使用原发布配置并关闭开发 remote binding 开关。`dev:local` 使用 Vite 合法的 `offline` mode，并优先于继承的远端开关；Vite 保留的 `local` mode 不可使用。
 
 ## 网络与连通性
