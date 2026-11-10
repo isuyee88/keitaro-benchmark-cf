@@ -25,6 +25,7 @@ import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
+import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain } from "../lib/domain-check";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
@@ -105,6 +106,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   const r = new Hono<{ Bindings: Env }>();
 
   r.get("/", async (c) => {
+    const includeCapacity = c.req.query("include_capacity");
+    if (includeCapacity !== undefined && (name !== "offers" || !["0", "1"].includes(includeCapacity)))
+      return c.json({ ok: false, status: 400, error: "bad ?include_capacity=, 0|1 (Offers only)" }, 400);
     const rawLimit = c.req.query("limit");
     const rawOffset = c.req.query("offset");
     const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
@@ -149,13 +153,30 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const countRow = await c.env.DB.prepare(cq.sql)
       .bind(...cq.params)
       .first<{ n: number }>();
+    const rows = serializeEntityRows((res.results ?? []) as Record<string, unknown>[]);
+    let capacities: Awaited<ReturnType<typeof readOfferCapacities>> | undefined;
+    if (includeCapacity === "1") {
+      try {
+        capacities = await readOfferCapacities(c.env.DB, rows);
+      } catch {
+        /* Usage failure stays distinct from an available zero. */
+      }
+    }
     return c.json({
       ok: true,
       limit,
       offset,
       total: Number(countRow?.n ?? 0),
       // #60：INTEGER 自增 id 出 API 统一序列化为字符串（前端 EntityRow.id: string 契约）。
-      rows: serializeEntityRows((res.results ?? []) as Record<string, unknown>[]),
+      rows:
+        includeCapacity === "1"
+          ? rows.map((row) => ({
+              ...row,
+              capacity: capacities?.has(String(row.id))
+                ? { status: "available", value: capacities.get(String(row.id)) }
+                : { status: "unavailable" },
+            }))
+          : rows,
     });
   });
 
@@ -233,6 +254,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
     return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
   });
+
+  if (name === "offers") {
+    r.get("/:id/capacity", async (c) => {
+      try {
+        const capacity = await readOfferCapacity(c.env.DB, c.req.param("id"));
+        return capacity ? c.json({ ok: true, capacity }) : c.json({ ok: false, status: 404, error: "not found" }, 404);
+      } catch {
+        return c.json({ ok: false, status: 503, error: "Offer capacity unavailable" }, 503);
+      }
+    });
+  }
 
   // F7 #20：Landing ZIP 上传。内容存 LANDING_PAGE_CACHE（KV），D1 只保留 landing 元数据；
   // 不做解压（不引入 zip 依赖），仅校验类型/大小/魔数并保留原包供后续处理。

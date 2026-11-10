@@ -71,29 +71,14 @@ function cap(value: unknown): number | null {
 }
 
 const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
+const USAGE_SQL = `SELECT o.*, COUNT(c.id) AS total_used,
+  COALESCE(SUM(CASE WHEN c.created_at >= ? AND c.created_at < ? THEN 1 ELSE 0 END),0) AS day_used
+  FROM offers o LEFT JOIN conversions c ON c.offer_id = CAST(o.id AS TEXT) AND c.capacity_counted = 1
+  WHERE o.id = ? AND o.conversion_timezone IS ? AND o.archived_at IS NULL GROUP BY o.id`;
+type UsageRow = CapacityOfferRow & { total_used: number; day_used: number };
 
-async function loadCapacity(db: D1Database, offerId: string, nowMs: number) {
-  const row = await primary(db)
-    .prepare(
-      "SELECT id,url,status,archived_at,conversion_cap_enabled,daily_cap,total_cap,conversion_timezone,alternative_offer_id,redirect_type FROM offers WHERE id = ?",
-    )
-    .bind(offerId)
-    .first<CapacityOfferRow>();
-  if (!row) return null;
-  const timezone = row.conversion_timezone || "UTC";
-  const window = offerCapacityDay(timezone, nowMs);
-  // Read counts and current configuration together; a concurrent zone edit cannot become available zero.
-  const usage = await primary(db)
-    .prepare(
-      `SELECT o.*, COUNT(c.id) AS total_used,
-      COALESCE(SUM(CASE WHEN c.created_at >= ? AND c.created_at < ? THEN 1 ELSE 0 END),0) AS day_used
-     FROM offers o LEFT JOIN conversions c ON c.offer_id = CAST(o.id AS TEXT) AND c.capacity_counted = 1
-     WHERE o.id = ? AND o.conversion_timezone IS ? GROUP BY o.id`,
-    )
-    .bind(window.since, window.until, offerId, row.conversion_timezone)
-    .first<CapacityOfferRow & { total_used: number; day_used: number }>();
+function capacityFromUsage(usage: UsageRow, window: ReturnType<typeof offerCapacityDay>): OfferCapacity {
   if (
-    !usage ||
     !Number.isSafeInteger(usage.total_used) ||
     !Number.isSafeInteger(usage.day_used) ||
     usage.day_used < 0 ||
@@ -103,10 +88,10 @@ async function loadCapacity(db: D1Database, offerId: string, nowMs: number) {
   const dailyLimit = cap(usage.daily_cap);
   const totalLimit = cap(usage.total_cap);
   const enabled = usage.conversion_cap_enabled === 1;
-  const capacity: OfferCapacity = {
-    offerId: String(row.id),
+  return {
+    offerId: String(usage.id),
     enabled,
-    timezone,
+    timezone: usage.conversion_timezone || "UTC",
     exhausted:
       enabled &&
       ((dailyLimit !== null && usage.day_used >= dailyLimit) ||
@@ -123,6 +108,68 @@ async function loadCapacity(db: D1Database, offerId: string, nowMs: number) {
       remaining: totalLimit === null ? null : Math.max(0, totalLimit - usage.total_used),
     },
   };
+}
+
+/** One batched read for a list page; each UNION stays within D1's 100 bound-variable limit. */
+export async function readOfferCapacities(
+  db: D1Database,
+  rows: readonly Record<string, unknown>[],
+  nowMs = Date.now(),
+) {
+  if (rows.length > 500) throw new Error("Offer capacity page too large");
+  const windows = new Map<string, ReturnType<typeof offerCapacityDay>>();
+  const subjects = rows.map((row) => {
+    const id = String(row.id ?? "");
+    if (!id || id.length > 128 || (row.conversion_timezone != null && typeof row.conversion_timezone !== "string"))
+      throw new Error("Invalid Offer capacity target");
+    const timezone = (row.conversion_timezone as string | null) || "UTC";
+    const window = windows.get(timezone) ?? offerCapacityDay(timezone, nowMs);
+    windows.set(timezone, window);
+    return { id, timezone: row.conversion_timezone ?? null, window };
+  });
+  const session = primary(db);
+  const statements = [];
+  for (let offset = 0; offset < subjects.length; offset += 25) {
+    const chunk = subjects.slice(offset, offset + 25);
+    statements.push(
+      session
+        .prepare(chunk.map(() => USAGE_SQL).join(" UNION ALL "))
+        .bind(
+          ...chunk.flatMap((subject) => [subject.window.since, subject.window.until, subject.id, subject.timezone]),
+        ),
+    );
+  }
+  const capacities = new Map<string, OfferCapacity>();
+  if (!statements.length) return capacities;
+  const results = await session.batch<UsageRow>(statements);
+  for (const result of results) {
+    if (!result.success || !Array.isArray(result.results)) throw new Error("Offer capacity unavailable");
+    for (const row of result.results) {
+      const window = windows.get(row.conversion_timezone || "UTC");
+      if (!window || capacities.has(String(row.id))) throw new Error("Offer capacity unavailable");
+      capacities.set(String(row.id), capacityFromUsage(row, window));
+    }
+  }
+  return capacities;
+}
+
+async function loadCapacity(db: D1Database, offerId: string, nowMs: number) {
+  const row = await primary(db)
+    .prepare(
+      "SELECT id,url,status,archived_at,conversion_cap_enabled,daily_cap,total_cap,conversion_timezone,alternative_offer_id,redirect_type FROM offers WHERE id = ? AND archived_at IS NULL",
+    )
+    .bind(offerId)
+    .first<CapacityOfferRow>();
+  if (!row) return null;
+  const timezone = row.conversion_timezone || "UTC";
+  const window = offerCapacityDay(timezone, nowMs);
+  // Read counts and current configuration together; a concurrent zone edit cannot become available zero.
+  const usage = await primary(db)
+    .prepare(USAGE_SQL)
+    .bind(window.since, window.until, offerId, row.conversion_timezone)
+    .first<UsageRow>();
+  if (!usage) throw new Error("Offer capacity unavailable");
+  const capacity = capacityFromUsage(usage, window);
   return { row: usage, capacity };
 }
 
