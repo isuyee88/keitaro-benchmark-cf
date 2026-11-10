@@ -22,7 +22,9 @@ async function readBoundedBody(response: Response, signal: AbortSignal): Promise
     throw new MonitoringNetworkError("body-limit");
   if (!response.body) return "";
   const reader = response.body.getReader();
-  const cancel = () => { void reader.cancel().catch(() => {}); };
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
   signal.addEventListener("abort", cancel, { once: true });
   const decoder = new TextDecoder();
   let text = "";
@@ -60,7 +62,12 @@ export async function monitoringRequest(
       method: options.method ?? "GET",
       redirect: "manual",
       signal: controller.signal,
-      ...(options.body ? { body: options.body, headers: { "content-type": "application/json", "idempotency-key": options.eventId ?? "" } } : {}),
+      ...(options.body
+        ? {
+            body: options.body,
+            headers: { "content-type": "application/json", "idempotency-key": options.eventId ?? "" },
+          }
+        : {}),
     });
     if (controller.signal.aborted) {
       void response.body?.cancel().catch(() => {});

@@ -36,6 +36,7 @@ export interface Env {
   ADMIN_JWT_SECRET: string;
   // 普通 vars + secrets（.dev.vars 本地 / wrangler secret M4 生产）
   ENVIRONMENT: string;
+  TRACKER_ORIGIN?: string;
   CLICK_TOKEN_SECRET: string;
   CLICK_TOKEN_SECRET_PREVIOUS: string;
   POSTBACK_KEY: string;

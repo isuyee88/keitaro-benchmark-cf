@@ -1,6 +1,11 @@
 import type { Env } from "../types";
 import { applyMonitoringFlowAction } from "./flow-runtime-mutation";
-import { extractMonitoringUrl, monitoringRequest, MonitoringNetworkError, safeMonitoringUrl } from "./monitoring-network";
+import {
+  extractMonitoringUrl,
+  monitoringRequest,
+  MonitoringNetworkError,
+  safeMonitoringUrl,
+} from "./monitoring-network";
 
 const LEASE_MS = 60_000;
 const DUE_BATCH_LIMIT = 10;
@@ -47,6 +52,7 @@ interface Lease {
   eventId: string;
   flowRevision: string;
   startedAt: string;
+  requestUrl?: string;
 }
 const noAction: ActionResult = { actionApplied: false, actionState: "not_applied" };
 
@@ -60,14 +66,22 @@ function receipt(evaluation: Evaluation, action = noAction, eventId?: string): R
   };
 }
 
-async function claimTask(env: Env, input: MonitoringTaskRow, source: "manual" | "cron", dueAt: string): Promise<Lease | RunOutcome> {
+async function claimTask(
+  env: Env,
+  input: MonitoringTaskRow,
+  source: "manual" | "cron",
+  dueAt: string,
+  requestUrl?: string,
+): Promise<Lease | RunOutcome> {
   const task = await env.DB.prepare("SELECT * FROM monitoring_tasks WHERE id = ? AND flow_id = ?")
     .bind(input.id, input.flow_id)
     .first<MonitoringTaskRow>();
   if (!task || task.state !== "active") return receipt({ outcome: "skipped", cause: "task-unavailable" });
   const flow = await env.DB.prepare(
     "SELECT runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL AND monitoring = 1",
-  ).bind(task.flow_id).first<{ runtime_revision: string }>();
+  )
+    .bind(task.flow_id)
+    .first<{ runtime_revision: string }>();
   if (!flow) return receipt({ outcome: "skipped", cause: "flow-unavailable" });
   const startedAt = new Date().toISOString();
   const token = crypto.randomUUID();
@@ -80,15 +94,34 @@ async function claimTask(env: Env, input: MonitoringTaskRow, source: "manual" | 
        AND EXISTS (SELECT 1 FROM flows WHERE id = monitoring_tasks.flow_id
          AND archived_at IS NULL AND monitoring = 1)
      RETURNING *`,
-  ).bind(token, new Date(Date.now() + LEASE_MS).toISOString(), task.id, task.task_revision, startedAt, source, dueAt)
+  )
+    .bind(token, new Date(Date.now() + LEASE_MS).toISOString(), task.id, task.task_revision, startedAt, source, dueAt)
     .first<MonitoringTaskRow>();
   if (!claimed) return receipt({ outcome: "skipped", cause: "lease-held" });
-  const lease = { task: claimed, token, eventId: crypto.randomUUID(), flowRevision: flow.runtime_revision, startedAt };
+  const lease = {
+    task: claimed,
+    token,
+    eventId: crypto.randomUUID(),
+    flowRevision: flow.runtime_revision,
+    startedAt,
+    requestUrl,
+  };
   await env.DB.prepare(
     `INSERT INTO monitoring_events
      (id,task_id,flow_id,task_revision,flow_revision,source,started_at,condition_outcome,cause,action_type,action_state)
      VALUES (?,?,?,?,?,?,?,'running','running',?,'not_applied')`,
-  ).bind(lease.eventId, task.id, task.flow_id, task.task_revision, flow.runtime_revision, source, startedAt, task.action_type).run();
+  )
+    .bind(
+      lease.eventId,
+      task.id,
+      task.flow_id,
+      task.task_revision,
+      flow.runtime_revision,
+      source,
+      startedAt,
+      task.action_type,
+    )
+    .run();
   return lease;
 }
 
@@ -98,7 +131,9 @@ async function leaseIsCurrent(env: Env, lease: Lease): Promise<boolean> {
     `SELECT t.id FROM monitoring_tasks t JOIN flows f ON f.id = t.flow_id
      WHERE t.id = ? AND t.task_revision = ? AND t.lease_token = ? AND t.lease_until > ?
        AND t.state = 'active' AND f.runtime_revision = ? AND f.archived_at IS NULL AND f.monitoring = 1`,
-  ).bind(lease.task.id, lease.task.task_revision, lease.token, new Date().toISOString(), lease.flowRevision).first();
+  )
+    .bind(lease.task.id, lease.task.task_revision, lease.token, new Date().toISOString(), lease.flowRevision)
+    .first();
   return current !== null;
 }
 
@@ -106,7 +141,8 @@ async function resolveTargetUrl(env: Env, task: MonitoringTaskRow): Promise<stri
   if (task.target_type === "url") return task.target_value;
   if (task.target_type !== "offer" || !/^[1-9]\d*$/.test(task.target_value)) return null;
   const offer = await env.DB.prepare("SELECT url FROM offers WHERE id = ? AND archived_at IS NULL")
-    .bind(task.target_value).first<{ url: string }>();
+    .bind(task.target_value)
+    .first<{ url: string }>();
   return offer?.url ?? null;
 }
 
@@ -129,55 +165,84 @@ async function evaluate(env: Env, task: MonitoringTaskRow): Promise<Evaluation> 
     };
   } catch (error) {
     const code = error instanceof MonitoringNetworkError ? error.code : "fetch-error";
-    if (code === "fetch-error") return { outcome: down ? "met" : "error", cause: down ? code : "fetch-error:request-failed" };
+    if (code === "fetch-error")
+      return { outcome: down ? "met" : "error", cause: down ? code : "fetch-error:request-failed" };
     return { outcome: "unavailable", cause: code };
   }
 }
 
 function replacementUrl(task: MonitoringTaskRow): string | null {
-  const urls = [task.action_value, ...(task.alternative_urls ?? "").split(/\r?\n/)].filter((value): value is string => Boolean(value?.trim())).map((value) => value.trim());
+  const urls = [task.action_value, ...(task.alternative_urls ?? "").split(/\r?\n/)]
+    .filter((value): value is string => Boolean(value?.trim()))
+    .map((value) => value.trim());
   if (urls.length === 0 || urls.length > 16 || urls.some((url) => !safeMonitoringUrl(url, true))) return null;
   return urls[0];
 }
 
 async function executeAction(env: Env, lease: Lease): Promise<ActionResult> {
   const { task } = lease;
-  if (!(await leaseIsCurrent(env, lease))) return { actionApplied: false, actionState: "conflict", actionReason: "configuration-changed" };
+  if (!(await leaseIsCurrent(env, lease)))
+    return { actionApplied: false, actionState: "conflict", actionReason: "configuration-changed" };
   if (task.action_type === "webhook") {
     if (!task.action_value || !safeMonitoringUrl(task.action_value))
       return { actionApplied: false, actionState: "unavailable", actionReason: "unsafe-webhook-url" };
     try {
       const response = await monitoringRequest(task.action_value, {
-        method: "POST", eventId: lease.eventId,
-        body: JSON.stringify({ taskId: task.id, flowId: task.flow_id, eventId: lease.eventId, condition: task.condition_type }),
+        method: "POST",
+        eventId: lease.eventId,
+        body: JSON.stringify({
+          taskId: task.id,
+          flowId: task.flow_id,
+          eventId: lease.eventId,
+          condition: task.condition_type,
+        }),
       });
       return response.status >= 200 && response.status < 300
         ? { actionApplied: true, actionState: "applied" }
         : { actionApplied: false, actionState: "error", actionReason: `webhook-http-${response.status}` };
     } catch (error) {
-      return { actionApplied: false, actionState: "error", actionReason: error instanceof MonitoringNetworkError ? error.code : "webhook-failed" };
+      return {
+        actionApplied: false,
+        actionState: "error",
+        actionReason: error instanceof MonitoringNetworkError ? error.code : "webhook-failed",
+      };
     }
   }
   let value: string | null = null;
   if (task.action_type === "grab_from_page") {
-    if (!task.action_value) return { actionApplied: false, actionState: "unavailable", actionReason: "rotator-url-required" };
+    if (!task.action_value)
+      return { actionApplied: false, actionState: "unavailable", actionReason: "rotator-url-required" };
     try {
       const response = await monitoringRequest(task.action_value, { readBody: true });
       if (response.status >= 200 && response.status < 300) value = extractMonitoringUrl(response.body);
-    } catch { /* Details from external pages never enter run receipts. */ }
+    } catch {
+      /* Details from external pages never enter run receipts. */
+    }
     if (!value) return { actionApplied: false, actionState: "unavailable", actionReason: "rotator-url-unavailable" };
   } else if (task.action_type === "replace_direct_url") {
     value = replacementUrl(task);
-    if (!value) return { actionApplied: false, actionState: "unavailable", actionReason: "replacement-url-unavailable" };
+    if (!value)
+      return { actionApplied: false, actionState: "unavailable", actionReason: "replacement-url-unavailable" };
   } else if (task.action_type !== "disable_flow") {
     return { actionApplied: false, actionState: "unavailable", actionReason: "unsupported-action" };
   }
   const result = await applyMonitoringFlowAction(env, {
-    flowId: String(task.flow_id), expectedRuntimeRevision: lease.flowRevision,
-    taskId: task.id, expectedTaskRevision: task.task_revision!, leaseToken: lease.token,
-    action: { type: task.action_type === "disable_flow" ? "disable_flow" : "replace_direct_url", ...(value ? { value } : {}) },
+    flowId: String(task.flow_id),
+    expectedRuntimeRevision: lease.flowRevision,
+    taskId: task.id,
+    expectedTaskRevision: task.task_revision!,
+    leaseToken: lease.token,
+    requestUrl: lease.requestUrl,
+    action: {
+      type: task.action_type === "disable_flow" ? "disable_flow" : "replace_direct_url",
+      ...(value ? { value } : {}),
+    },
   });
-  return { actionApplied: result.state === "applied", actionState: result.state, ...(result.reason ? { actionReason: result.reason } : {}) };
+  return {
+    actionApplied: result.state === "applied",
+    actionState: result.state,
+    ...(result.reason ? { actionReason: result.reason } : {}),
+  };
 }
 
 async function finish(env: Env, lease: Lease, result: RunOutcome): Promise<RunOutcome> {
@@ -185,47 +250,87 @@ async function finish(env: Env, lease: Lease, result: RunOutcome): Promise<RunOu
     env.DB.prepare(
       `UPDATE monitoring_tasks SET last_run_at = ?, last_result = ?, lease_token = NULL, lease_until = NULL
        WHERE id = ? AND task_revision = ? AND lease_token = ? AND lease_until > ?`,
-    ).bind(result.last_run_at, result.last_result, lease.task.id, lease.task.task_revision, lease.token, result.last_run_at),
+    ).bind(
+      result.last_run_at,
+      result.last_result,
+      lease.task.id,
+      lease.task.task_revision,
+      lease.token,
+      result.last_run_at,
+    ),
     env.DB.prepare(
       `UPDATE monitoring_events SET completed_at = ?, condition_outcome = ?, cause = ?,
        action_state = ?, action_applied = ?, action_reason = ? WHERE id = ?`,
-    ).bind(result.last_run_at, result.outcome, result.cause, result.actionState, result.actionApplied ? 1 : 0, result.actionReason ?? null, lease.eventId),
+    ).bind(
+      result.last_run_at,
+      result.outcome,
+      result.cause,
+      result.actionState,
+      result.actionApplied ? 1 : 0,
+      result.actionReason ?? null,
+      lease.eventId,
+    ),
   ]);
   return result;
 }
 
 /** Manual and Cron share one leased runner. No raw network errors, HTML, or secrets are persisted. */
 export async function runMonitoringTask(
-  env: Env, input: MonitoringTaskRow, options: { source?: "manual" | "cron"; now?: number } = {},
+  env: Env,
+  input: MonitoringTaskRow,
+  options: { source?: "manual" | "cron"; now?: number; requestUrl?: string } = {},
 ): Promise<RunOutcome> {
   let lease: Lease | undefined;
   let completed: RunOutcome | undefined;
   try {
-    const claimed = await claimTask(env, input, options.source ?? "manual", new Date(options.now ?? Date.now()).toISOString());
+    const claimed = await claimTask(
+      env,
+      input,
+      options.source ?? "manual",
+      new Date(options.now ?? Date.now()).toISOString(),
+      options.requestUrl,
+    );
     if (!("task" in claimed)) return claimed;
     lease = claimed;
     const evaluation = await evaluate(env, lease.task);
     const action = !(await leaseIsCurrent(env, lease))
       ? { actionApplied: false, actionState: "conflict" as const, actionReason: "configuration-changed" }
-      : evaluation.outcome === "met" ? await executeAction(env, lease) : noAction;
+      : evaluation.outcome === "met"
+        ? await executeAction(env, lease)
+        : noAction;
     completed = receipt(evaluation, action, lease.eventId);
     return await finish(env, lease, completed);
   } catch {
     if (completed) {
-      try { return await finish(env, lease!, completed); } catch { return { ...completed, recordingState: "unavailable" }; }
+      try {
+        return await finish(env, lease!, completed);
+      } catch {
+        return { ...completed, recordingState: "unavailable" };
+      }
     }
-    const result = receipt({ outcome: "error", cause: "execution-unavailable" }, { actionApplied: false, actionState: "error" }, lease?.eventId);
+    const result = receipt(
+      { outcome: "error", cause: "execution-unavailable" },
+      { actionApplied: false, actionState: "error" },
+      lease?.eventId,
+    );
     if (lease) {
-      try { return await finish(env, lease, result); } catch { /* An expired lease allows a later bounded retry. */ }
+      try {
+        return await finish(env, lease, result);
+      } catch {
+        /* An expired lease allows a later bounded retry. */
+      }
     }
     return result;
   }
 }
 
 export async function runDueMonitoringTasks(
-  env: Env, options: { now?: number; limit?: number } = {},
+  env: Env,
+  options: { now?: number; limit?: number } = {},
 ): Promise<{ attempted: number; results: RunOutcome[] }> {
-  const limit = Number.isInteger(options.limit) ? Math.min(MAX_DUE_BATCH_LIMIT, Math.max(1, options.limit!)) : DUE_BATCH_LIMIT;
+  const limit = Number.isInteger(options.limit)
+    ? Math.min(MAX_DUE_BATCH_LIMIT, Math.max(1, options.limit!))
+    : DUE_BATCH_LIMIT;
   const now = new Date(options.now ?? Date.now()).toISOString();
   const due = await env.DB.prepare(
     `SELECT t.* FROM monitoring_tasks t JOIN flows f ON f.id = t.flow_id
@@ -233,10 +338,19 @@ export async function runDueMonitoringTasks(
        AND (t.lease_until IS NULL OR t.lease_until <= ?)
        AND (t.last_run_at IS NULL OR julianday(t.last_run_at) + t.interval_minutes / 1440.0 <= julianday(?))
      ORDER BY COALESCE(t.last_run_at, ''), t.id LIMIT ?`,
-  ).bind(now, now, limit).all<MonitoringTaskRow>();
+  )
+    .bind(now, now, limit)
+    .all<MonitoringTaskRow>();
   let results: RunOutcome[] = [];
   for (let offset = 0; offset < due.results.length; offset += DUE_CONCURRENCY) {
-    results = [...results, ...await Promise.all(due.results.slice(offset, offset + DUE_CONCURRENCY).map((task) => runMonitoringTask(env, task, { source: "cron", now: options.now })))];
+    results = [
+      ...results,
+      ...(await Promise.all(
+        due.results
+          .slice(offset, offset + DUE_CONCURRENCY)
+          .map((task) => runMonitoringTask(env, task, { source: "cron", now: options.now })),
+      )),
+    ];
   }
   return { attempted: results.length, results };
 }

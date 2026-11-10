@@ -10,6 +10,7 @@ CREATE TABLE flow_runtime_mutations (
   task_id INTEGER,
   task_revision TEXT,
   publication_state TEXT NOT NULL DEFAULT 'pending' CHECK (publication_state IN ('pending', 'published')),
+  publication_generation INTEGER NOT NULL DEFAULT 0,
   publish_token TEXT,
   publish_until TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),

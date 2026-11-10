@@ -28,6 +28,7 @@
   "routes": [{ "pattern": "p.isuyee.com", "custom_domain": true }],
   // 保留 workers.dev 入口用于 staging 冒烟/回滚对照；绑定自定义域后 wrangler 默认会关掉它。
   "workers_dev": true,
+  "vars": { "TRACKER_ORIGIN": "https://p.isuyee.com" },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
   // not_found_handling=SPA：非静态、非 /c|/api 的深链返回 index.html，供 React Router 接管。
@@ -117,6 +118,7 @@
     },
     "vars": {
       "ENVIRONMENT": "preview",
+      "TRACKER_ORIGIN": "https://p.isuyee.com",
     },
     "d1_databases": [
       {
