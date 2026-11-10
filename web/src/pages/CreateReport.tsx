@@ -476,7 +476,7 @@ export default function CreateReport() {
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-5">
+      <div className="mt-4 flex flex-wrap items-center gap-5">
         <Link to="/reports/clicks" className="tc-link inline-flex items-center gap-1">
           <Icon name="external" width={14} height={14} /> Clicks log
         </Link>
@@ -484,7 +484,7 @@ export default function CreateReport() {
           <Icon name="external" width={14} height={14} /> Conversions log
         </Link>
         {Object.keys(filters).length > 0 && (
-          <span className="text-xs text-[var(--tc-muted)]">
+          <span className="min-w-0 break-all text-xs text-[var(--tc-muted)]">
             Filters:{" "}
             {Object.entries(filters)
               .map(([k, v]) => `${DIM_LABEL[k as Dim]}=${v}`)
@@ -493,7 +493,7 @@ export default function CreateReport() {
         )}
       </div>
 
-      <div className="mt-[14px] flex items-center gap-2">
+      <div className="mt-[14px] flex flex-wrap items-center gap-2">
         {groups.map((g, i) => {
           const used = new Set(groups.filter((x): x is Dim => Boolean(x)));
           return (
