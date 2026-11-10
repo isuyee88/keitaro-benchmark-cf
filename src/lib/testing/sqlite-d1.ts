@@ -56,6 +56,7 @@ const MIGRATIONS = [
   "0041_flow_click_ledger.sql",
   "0042_runtime_versions.sql",
   "0043_conversion_capacity.sql",
+  "0044_progression_capture_authority.sql",
 ];
 
 interface SqliteStatement {
