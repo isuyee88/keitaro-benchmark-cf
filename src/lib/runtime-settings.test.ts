@@ -96,6 +96,15 @@ describe("runtime settings 读取层", () => {
     expect(put).toHaveBeenCalledWith("settings:runtime:v1:test", JSON.stringify(s), { expirationTtl: 300 });
   });
 
+  it("round-trips configured conversion types, transitions and capacity effects through runtime KV", async () => {
+    const built = buildRuntimeSettings([{ key: "conversion_types", value: JSON.stringify({ items: [
+      { id: "settled", name: "Settled", values: ["settlement"], nextStatuses: ["voided"], offerCapacity: "increase" },
+      { id: "voided", name: "Voided", values: ["void"], nextStatuses: [], offerCapacity: "decrease" },
+    ] }) }]);
+    const { env } = fakeEnv({ cached: JSON.stringify(built) });
+    expect((await loadRuntimeSettings(env)).conversionTypes).toEqual(built.conversionTypes);
+  });
+
   it("缓存写失败只告警，不影响保存链路", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { env } = fakeEnv({ putError: new Error("kv write down") });
