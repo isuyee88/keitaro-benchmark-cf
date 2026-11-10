@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+const { cloudflareDevOptions, remoteDevConfig, prepareRemoteDevConfig } = await import("./cloudflare-dev.ts");
+
+test("default and explicit local development disable remote bindings", () => {
+  for (const mode of ["development", "test"]) {
+    assert.deepEqual(cloudflareDevOptions({ command: "serve", mode }), {
+      configPath: "wrangler.jsonc",
+      remoteBindings: false,
+    });
+  }
+});
+
+test("remote overrides retain configured resource IDs and align AE reads/writes without mutation", () => {
+  const config = {
+    d1_databases: [{ binding: "DB", database_id: "db-id", migrations_dir: "migrations" }],
+    kv_namespaces: [{ binding: "CACHE", id: "kv-id" }],
+    analytics_engine_datasets: [{ binding: "CLICK_AE", dataset: "clicks" }],
+    analytics: { binding: "ANALYTICS_SQL" },
+    durable_objects: { bindings: [{ name: "UNIQUE_DO", class_name: "UniqueShard" }] },
+    migrations: [{ tag: "v2-do", new_sqlite_classes: ["UniqueShard"] }],
+    routes: [{ pattern: "example.com" }],
+    previews: { d1_databases: [{ binding: "DB", database_id: "preview" }] },
+  };
+  const before = structuredClone(config);
+  const options = cloudflareDevOptions({ command: "serve", mode: "remote" });
+  assert.equal(options.remoteBindings, true);
+  assert.equal(options.configPath, ".wrangler.dev-remote.jsonc");
+  const override = remoteDevConfig(config);
+  assert.equal(override.d1_databases.length, 1);
+  assert.deepEqual(override.d1_databases, [{ ...config.d1_databases[0], remote: true }]);
+  assert.deepEqual(override.kv_namespaces, [{ ...config.kv_namespaces[0], remote: true }]);
+  assert.deepEqual(override.analytics_engine_datasets, [{ ...config.analytics_engine_datasets[0], remote: true }]);
+  assert.deepEqual(override.analytics, { binding: "ANALYTICS_SQL", remote: true });
+  assert.deepEqual(override.durable_objects, config.durable_objects);
+  assert.deepEqual(override.migrations, config.migrations);
+  assert.deepEqual(config, before);
+  assert.notEqual(override.d1_databases, config.d1_databases);
+});
+
+test("build and preview never inherit dev remote overrides even when mode=remote", () => {
+  const original = process.env.CF_REMOTE_BINDINGS;
+  process.env.CF_REMOTE_BINDINGS = "1";
+  try {
+    const expected = { configPath: "wrangler.jsonc", remoteBindings: false };
+    assert.deepEqual(cloudflareDevOptions({ command: "build", mode: "remote" }), expected);
+    assert.deepEqual(cloudflareDevOptions({ command: "serve", mode: "remote", isPreview: true }), expected);
+  } finally {
+    if (original === undefined) delete process.env.CF_REMOTE_BINDINGS;
+    else process.env.CF_REMOTE_BINDINGS = original;
+  }
+});
+
+test("explicit offline mode overrides an inherited remote opt-in", () => {
+  const original = process.env.CF_REMOTE_BINDINGS;
+  process.env.CF_REMOTE_BINDINGS = "1";
+  try {
+    assert.deepEqual(cloudflareDevOptions({ command: "serve", mode: "offline" }), {
+      configPath: "wrangler.jsonc",
+      remoteBindings: false,
+    });
+  } finally {
+    if (original === undefined) delete process.env.CF_REMOTE_BINDINGS;
+    else process.env.CF_REMOTE_BINDINGS = original;
+  }
+});
+
+test("generated remote config parses JSONC, preserves paths and never copies local secrets", async () => {
+  const root = mkdtempSync(join(tmpdir(), "track-cf-dev-"));
+  writeFileSync(
+    join(root, "wrangler.jsonc"),
+    `{
+    // Relative paths must remain relative to the project root.
+    "main": "src/index.ts",
+    "d1_databases": [{"binding":"DB", "database_id":"configured-db", "migrations_dir":"migrations"}],
+  }`,
+  );
+  writeFileSync(join(root, ".dev.vars"), "LOCAL_SECRET=should-stay-in-dev-vars\n");
+  await prepareRemoteDevConfig(root);
+  const path = join(root, ".wrangler.dev-remote.jsonc");
+  const content = readFileSync(path, "utf8");
+  const config = JSON.parse(content);
+  assert.equal(config.main, "src/index.ts");
+  assert.deepEqual(config.d1_databases, [
+    { binding: "DB", database_id: "configured-db", migrations_dir: "migrations", remote: true },
+  ]);
+  assert.ok(!content.includes("should-stay-in-dev-vars"));
+  await prepareRemoteDevConfig(root);
+  assert.equal(readFileSync(path, "utf8"), content);
+  assert.deepEqual(JSON.parse(JSON.stringify(remoteDevConfig({}))), { vars: { ENVIRONMENT: "prod" } });
+});
+
+test("Vite actually uses the mode helper", () => {
+  const vite = readFileSync(new URL("../../../vite.config.ts", import.meta.url), "utf8");
+  assert.match(vite, /cloudflare\(cloudflareDevOptions\(/);
+});
