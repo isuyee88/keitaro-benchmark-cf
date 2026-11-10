@@ -157,6 +157,7 @@ const conversionTypeSchema = z.object({
   includeInConversions: bool.default(true),
   includeInRevenue: bool.default(true),
   sendPostback: bool.default(false),
+  offerCapacity: z.enum(["increase", "decrease", "ignore"]).optional(),
   // #49：Next statuses——有向合法流转（有向图边，自环由编辑器/校验拒绝）。
   nextStatuses: z.array(z.string().trim().min(1).max(64)).max(20).default([]),
 });

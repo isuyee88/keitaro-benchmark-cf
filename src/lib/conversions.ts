@@ -8,6 +8,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { normalizeStatus } from "./conversion";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { isLegalTransition, type ConversionType } from "./settings";
+import { offerCapacityEffect } from "../../shared/conversion-capacity";
 
 export interface ConversionRecord {
   conversionId: string;
@@ -43,8 +44,8 @@ export function conversionInsertStatement(db: D1Database, rec: ConversionRecord)
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?)
        ON CONFLICT(conversion_id) DO NOTHING`,
     )
     .bind(
@@ -64,6 +65,7 @@ export function conversionInsertStatement(db: D1Database, rec: ConversionRecord)
       rec.isUnique ? 1 : 0,
       conversion_type,
       rec.createdAt ?? null,
+      offerCapacityEffect(rec.status === "approved" ? "approved" : conversion_type) === "increase" ? 1 : 0,
     );
 }
 
@@ -187,7 +189,12 @@ function postbackConversionUpsertStatement(
   rec: ConversionRecord,
   conversionTypes: ConversionType[],
 ): D1PreparedStatement {
-  const { status, status_raw, conversion_type } = normalizeStatus(rec.status);
+  const normalized = normalizeStatus(rec.status);
+  const { status, status_raw } = normalized;
+  const conversion_type = conversionTypes.some((item) => item.id === rec.status)
+    ? rec.status!
+    : normalized.conversion_type;
+  const capacityEffect = offerCapacityEffect(rec.status === "approved" ? "approved" : conversion_type, conversionTypes);
   const originalStatus = rec.statusRaw ?? status_raw;
   const currency = (rec.currency ?? "USD").toUpperCase();
   const createdAt = rec.createdAt ?? null;
@@ -196,8 +203,8 @@ function postbackConversionUpsertStatement(
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?)
        ON CONFLICT(conversion_id) DO UPDATE SET
          click_id = excluded.click_id,
          campaign_id = excluded.campaign_id,
@@ -212,6 +219,9 @@ function postbackConversionUpsertStatement(
          cost = excluded.cost,
          currency = excluded.currency,
          is_unique = excluded.is_unique,
+         capacity_counted = CASE
+           WHEN conversions.conversion_type IS excluded.conversion_type OR ? = 'ignore'
+           THEN conversions.capacity_counted ELSE excluded.capacity_counted END,
          conversion_type = excluded.conversion_type,
          created_at = CASE WHEN ? IS NOT NULL THEN excluded.created_at ELSE conversions.created_at END,
          outbound_version = conversions.outbound_version + 1
@@ -249,6 +259,8 @@ function postbackConversionUpsertStatement(
       rec.isUnique ? 1 : 0,
       conversion_type,
       createdAt,
+      capacityEffect === "increase" ? 1 : 0,
+      capacityEffect,
       createdAt,
       createdAt,
       ...transition.bindings,
