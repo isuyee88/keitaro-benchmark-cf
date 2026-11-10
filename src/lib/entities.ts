@@ -423,11 +423,15 @@ export const monitoringTaskSchema = z
         message: "condition_value is required for contains/not_contains",
       });
     }
-    if (v.action_type !== "disable_flow" && !v.action_value) {
+    if (
+      v.action_type !== "disable_flow" &&
+      !v.action_value &&
+      !(v.action_type === "replace_direct_url" && v.alternative_urls)
+    ) {
       ctx.addIssue({
         code: "custom",
         path: ["action_value"],
-        message: "action_value is required unless action_type=disable_flow",
+        message: "action_value is required; replacement may instead use alternative_urls",
       });
     }
     if (v.action_type === "replace_direct_url" && v.action_value && !safeMonitoringUrl(v.action_value, true)) {
@@ -449,7 +453,7 @@ export const monitoringTaskSchema = z
       });
     }
     const alternatives = v.alternative_urls ? v.alternative_urls.split("\n") : [];
-    const primaryCount = v.action_type === "replace_direct_url" ? 1 : 0;
+    const primaryCount = v.action_type === "replace_direct_url" && v.action_value ? 1 : 0;
     if (alternatives.length + primaryCount > 16 || alternatives.some((url) => !safeMonitoringUrl(url, true))) {
       ctx.addIssue({
         code: "custom",
