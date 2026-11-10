@@ -418,6 +418,48 @@ describe("#255 migrated immutable D1 snapshot store", () => {
     expect(count("progression_stats_hourly")).toBe(0);
   });
 
+  it("does not begin publication CAS if candidate inspection crosses the soft deadline", async () => {
+    const l = await lease();
+    await build(l);
+    let now = Date.now();
+    const deadlineAt = now + 20_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const prepare = (sql: string) => {
+      const statement = DB.prepare(sql);
+      if (!sql.includes("SELECT s.expected_group_count,")) return statement;
+      return {
+        bind: (...params: unknown[]) => {
+          const bound = statement.bind(...params);
+          return {
+            all: async () => {
+              const result = await bound.all();
+              now += 21_000;
+              return result;
+            },
+          };
+        },
+      };
+    };
+    const batch = vi.fn(DB.batch);
+    const publishBeforeDeadline: (
+      db: D1Database,
+      lease: Lease,
+      deadlineAt: number,
+    ) => ReturnType<typeof publishRollup> = publishRollup;
+    try {
+      expect(await publishBeforeDeadline({ ...DB, prepare, batch }, l, deadlineAt)).toEqual({
+        ok: false,
+        code: "deadline_exceeded",
+      });
+      expect(batch).not.toHaveBeenCalled();
+      expect(DB.raw.prepare("SELECT published_snapshot_id FROM progression_rollup_hours").get()).toEqual({
+        published_snapshot_id: null,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("does not return an unrecognized stored failure string as a public safe code", async () => {
     const l = await lease();
     await failRollup(DB, l, "source_query_failed");
@@ -542,4 +584,24 @@ describe("#255 migrated immutable D1 snapshot store", () => {
       ).toBe("building");
     },
   );
+
+  it("checks SQLite ratio readability in the final CAS even after candidate inspection", async () => {
+    const first = await published();
+    const before = await readRollup(DB, identity, flowId);
+    const second = await lease(2);
+    await build(second);
+    const batch = vi.fn(async (statements: D1PreparedStatement[]) => {
+      DB.raw
+        .prepare(
+          "UPDATE progression_stats_hourly SET events=1e-308,lp_views=1e-308 WHERE snapshot_id=? AND actual_offer_id='' ",
+        )
+        .run(second.snapshotId);
+      return DB.batch(statements);
+    });
+    expect(await publishRollup({ ...DB, batch }, second)).toMatchObject({ ok: false });
+    const after = await readRollup(DB, identity, flowId);
+    expect(after.published).toEqual(before.published);
+    expect(after.counts).toEqual(before.counts);
+    expect(after.published?.snapshotId).toBe(first.snapshotId);
+  });
 });
