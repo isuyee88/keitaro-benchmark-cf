@@ -557,13 +557,19 @@ describe("GET /c/:token 点击热路径", () => {
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, offers);
     const N = 1000;
-    for (let i = 0; i < N; i++) {
-      const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
-      expect(res.status).toBe(302);
+    // Sampling asserts routing below; avoid one request-log IPC message per click.
+    const requestLog = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      for (let i = 0; i < N; i++) {
+        const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+        expect(res.status).toBe(302);
+      }
+      const ids = writeDataPoint.mock.calls.map(([dp]) => dp.blobs[2]);
+      const share75 = ids.filter((id) => id === "f-75").length / N;
+      expect(Math.abs(share75 - 0.75)).toBeLessThanOrEqual(0.06);
+    } finally {
+      requestLog.mockRestore();
     }
-    const ids = writeDataPoint.mock.calls.map(([dp]) => dp.blobs[2]);
-    const share75 = ids.filter((id) => id === "f-75").length / N;
-    expect(Math.abs(share75 - 0.75)).toBeLessThanOrEqual(0.06);
   }, 20000);
 
   // ---------- #30 设置运行时接线 ----------
@@ -837,24 +843,30 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
       }),
     ]);
     const counts: Record<string, number> = { "offer-a": 0, "offer-b": 0 };
-    for (let i = 0; i < 10; i++) {
-      const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
-        "offer:offer-a": offerJson("offer-a"),
-        "offer:offer-b": offerJson("offer-b"),
-        "offer:offer-flow": offerJson("offer-flow"),
-      });
-      for (let j = 0; j < 1000; j++) {
-        const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
-        expect(res.status).toBe(302);
-        const offer = writeDataPoint.mock.calls.at(-1)![0].blobs[1] as string; // 每击 1 次调用，取本次（勿读 calls[0]——那是该轮首击）
-        counts[offer] = (counts[offer] ?? 0) + 1;
+    // Keep all 10k route requests while excluding their unasserted request-log output.
+    const requestLog = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      for (let i = 0; i < 10; i++) {
+        const { env, writeDataPoint } = makeEnv({}, offerJson("offer-token"), null, flows, {
+          "offer:offer-a": offerJson("offer-a"),
+          "offer:offer-b": offerJson("offer-b"),
+          "offer:offer-flow": offerJson("offer-flow"),
+        });
+        for (let j = 0; j < 1000; j++) {
+          const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+          expect(res.status).toBe(302);
+          const offer = writeDataPoint.mock.calls.at(-1)![0].blobs[1] as string; // 每击 1 次调用，取本次（勿读 calls[0]——那是该轮首击）
+          counts[offer] = (counts[offer] ?? 0) + 1;
+        }
       }
+      // 10k 中各 5k 期望；±6% 容差（4700~5300）
+      expect(counts["offer-a"]).toBeGreaterThan(4700);
+      expect(counts["offer-a"]).toBeLessThan(5300);
+      expect(counts["offer-b"]).toBeGreaterThan(4700);
+      expect(counts["offer-b"]).toBeLessThan(5300);
+    } finally {
+      requestLog.mockRestore();
     }
-    // 10k 中各 5k 期望；±6% 容差（4700~5300）
-    expect(counts["offer-a"]).toBeGreaterThan(4700);
-    expect(counts["offer-a"]).toBeLessThan(5300);
-    expect(counts["offer-b"]).toBeGreaterThan(4700);
-    expect(counts["offer-b"]).toBeLessThan(5300);
   }, 120_000);
 
   it("行 offer 缺省 → 回退 flow 顶层 offerId；行 landing 命中 → AE 记行 landing", async () => {

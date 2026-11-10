@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cloudflare } from "@cloudflare/vite-plugin";
+// Load the real configuration parser before timing individual binding contracts.
+// The first remote case otherwise also pays Wrangler's one-time module startup.
+import "wrangler";
 import { readFileSync } from "node:fs";
 import { progressionDataset } from "./src/lib/progression-query";
 import { clickAeDataset } from "./src/lib/ae-dataset";
