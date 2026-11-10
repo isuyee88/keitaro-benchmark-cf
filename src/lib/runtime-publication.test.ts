@@ -4,16 +4,12 @@ import { adminRequest } from "./testing/admin-request";
 import { syncCampaignFlows, type FlowConfig } from "./flow-config";
 import { loadFlowRuntimeVersion, loadLandingRuntimeVersion } from "./runtime-versions";
 
-// @ts-expect-error Node built-in test fixture
-const { readFileSync } = await import("node:fs");
-
 describe("immutable independent runtime publication", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
   let values: Map<string, string>;
   let kv: KVNamespace;
   beforeEach(async () => {
     DB = await createTestD1();
-    DB.exec(readFileSync("migrations/0042_runtime_versions.sql", "utf8"));
     DB.raw.exec(`
       INSERT INTO campaigns(id,name) VALUES(1,'Campaign');
       INSERT INTO offers(id,name,url) VALUES(1,'Offer','https://offer.example/');

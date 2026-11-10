@@ -5,7 +5,7 @@ import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
-import { campaignOutboundParams } from "../lib/runtime-outbound";
+import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
 import { resolveCapacityOffer } from "../lib/offer-capacity";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { prepareIndependentEntry } from "../lib/independent-runtime";
@@ -451,7 +451,7 @@ click.get("/:token", async (c) => {
         version,
         root: { ...payload, clickId, flowId: selectedFlow.flowId, sourceId, issuedAt: new Date().toISOString() },
         audience: requestUrl.origin,
-        macros: { ...macros, source: sourceId, cost: String(clickCost) },
+        macros: { ...macros, source: sourceId, cost: decimalClickCost(clickCost) },
         privacy: runtime.privacy.allowCollectingData,
         collectClicks: selectedFlow.collectClicks !== false,
         dimensions: {

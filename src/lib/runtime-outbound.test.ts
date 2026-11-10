@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { campaignSignedOutboundParams } from "./runtime-outbound";
+import { campaignSignedOutboundParams, decimalClickCost } from "./runtime-outbound";
 import type { CampaignConfig } from "./campaign-config";
 
 describe("signed continuation outbound parameters", () => {
+  it.each([0, -0, 1.25, 1e-8, 1.23456789e-20, 1e21, Number.MIN_VALUE, Number.MAX_VALUE])(
+    "formats %s with round-trip decimal digits and no exponent",
+    (cost) => {
+      const value = decimalClickCost(cost);
+      expect(value).toMatch(/^\d+(?:\.\d+)?$/);
+      expect(value.length).toBeLessThanOrEqual(512);
+      expect(Number(value)).toBe(cost === 0 ? 0 : cost);
+    },
+  );
+  it.each([-1, Infinity, NaN])("rejects invalid cost %s", (cost) => {
+    expect(() => decimalClickCost(cost)).toThrow("Invalid click cost");
+  });
   const campaign = {
     parameters: [
       { name: "affiliate", value: "{source}:{sub_id_1}:{sub_id_30}" },

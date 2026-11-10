@@ -6,6 +6,19 @@ import { resolveAliasParam, type RuntimeSettings } from "./runtime-settings";
 const PARAMETER_TOKEN_RE = /\{([a-z][a-z0-9_]*)\}/gi;
 const RESERVED_OUTBOUND_PARAMS = new Set(["subid", "click_id", "token"]);
 
+/** Preserve the number's round-trip digits without exponent notation in signed macros. */
+export function decimalClickCost(cost: number): string {
+  if (!Number.isFinite(cost) || cost < 0) throw new Error("Invalid click cost");
+  const value = String(cost);
+  const match = /^(\d+)(?:\.(\d+))?e([+-]?\d+)$/.exec(value);
+  if (!match) return value;
+  const digits = match[1] + (match[2] ?? "");
+  const point = match[1].length + Number(match[3]);
+  if (point <= 0) return `0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) return digits + "0".repeat(point - digits.length);
+  return `${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
 export function campaignOutboundParams(
   campaign: CampaignConfig | null,
   requestUrl: URL,

@@ -53,6 +53,8 @@ const MIGRATIONS = [
   "0038_flow_runtime_mutations.sql",
   "0039_flow_campaign_publications.sql",
   "0040_inbound_parameters.sql",
+  "0041_flow_click_ledger.sql",
+  "0042_runtime_versions.sql",
   "0043_conversion_capacity.sql",
 ];
 
