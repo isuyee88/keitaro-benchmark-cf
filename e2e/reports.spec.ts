@@ -38,6 +38,7 @@ const TIME_SERIES = [
     uniques: 40,
     conversions: 1,
     revenue: 2,
+    payout: 0.75,
     cost: 0.1,
     profit: 1.9,
     roi: 19,
@@ -58,6 +59,7 @@ const GROUPED = [
   {
     values: ["offer-x"],
     clicks: 50,
+    bots: 7,
     uniques: 20,
     conversions: 2,
     cost: 0.2,
@@ -71,6 +73,7 @@ const GROUPED = [
   {
     values: ["offer-y"],
     clicks: 10,
+    bots: 2,
     uniques: 8,
     conversions: 0,
     cost: 0,
@@ -164,6 +167,42 @@ function collectErrors(page: Page): string[] {
   });
   return errors;
 }
+
+test("Trends column selector exposes payout without changing default columns", async ({ page }) => {
+  await mockReport(page);
+  await page.goto("/reports/trends");
+  const table = page.getByTestId("trends-table");
+  await expect(table.getByRole("columnheader", { name: /^Payout/ })).toHaveCount(0);
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("checkbox", { name: "Payout", exact: true }).check();
+  await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
+  await expect(table.locator("tbody tr").first()).toContainText("$0.75");
+  await page.reload();
+  await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(table.getByRole("columnheader", { name: /^Payout/ })).toHaveCount(0);
+});
+
+test("Create report selector exposes bot and payout values including totals", async ({ page }) => {
+  await mockReport(page);
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("checkbox", { name: "Bots", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Payout", exact: true }).check();
+  const table = page.getByTestId("report-table");
+  await expect(table.getByRole("columnheader", { name: /^Bots/ })).toBeVisible();
+  await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
+  await expect(table.locator("tbody tr").first()).toContainText("$2.00");
+  await expect(table.getByTestId("report-totals").locator("td").last()).toHaveText("9");
+  await expect(table.getByTestId("report-totals")).toContainText("$2.00");
+  await page.reload();
+  await page.getByTestId("column-picker").click();
+  await expect(page.getByRole("checkbox", { name: "Bots", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Payout", exact: true })).toBeChecked();
+});
 
 test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Clicks", async ({ page }) => {
   const errors = collectErrors(page);

@@ -9,6 +9,7 @@ import ReportGrid from "../components/ReportGrid";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
+import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-preferences";
 import { downloadCsvAndRecord } from "../lib/exports";
 import {
   compileMetrics,
@@ -74,6 +75,8 @@ const BASE_METRICS: MetricColumn[] = [
   },
   { key: "cr", label: "CR", text: (r) => fmtPct(r.cr), render: (r) => fmtPct(r.cr) },
   { key: "epc", label: "EPC (confirmed)", text: (r) => fmtMoney(r.epc), render: (r) => fmtMoney(r.epc) },
+  { key: "payout", label: "Payout", text: (r) => fmtMoney(r.payout), render: (r) => fmtMoney(r.payout) },
+  { key: "bots", label: "Bots", text: (r) => fmtInt(r.bots), render: (r) => fmtInt(r.bots) },
 ];
 
 // #46：报表 Σ 聚合尾行。计数/金额 = 逐行求和；比率列不能加总——由分子分母重算：
@@ -89,6 +92,8 @@ const REPORT_SUM_KEYS = new Set([
   "cost",
   "revenue",
   "profit",
+  "payout",
+  "bots",
 ]);
 
 function reportTotals(key: string, rows: GroupedRow[]): string {
@@ -111,6 +116,10 @@ function reportTotals(key: string, rows: GroupedRow[]): string {
       return fmtInt(sum((r) => r[key]));
     case "conversions":
       return fmtInt(conversions);
+    case "bots":
+      return fmtInt(sum((r) => r.bots));
+    case "payout":
+      return fmtMoney(sum((r) => r.payout));
     case "cost":
       return fmtMoney(cost);
     case "revenue":
@@ -174,6 +183,12 @@ const CHIPS: Array<{ dim?: Dim; label: string; disabled?: boolean }> = [
 
 /** 参考 Create report 默认可见度量：Clicks / UC / Conv. / ROI（其余由列设置打开）。 */
 const DEFAULT_VISIBLE = ["clicks", "uniques", "conversions", "roi"];
+const COLUMN_PREFERENCES = {
+  storageKey: "create-report.columns.v1",
+  defaultColumns: DEFAULT_VISIBLE,
+  availableColumns: BASE_METRICS.map((column) => column.key),
+  allowAdditionalKey: (key: string) => key.startsWith("custom:") && key.length > 7,
+};
 
 // #36 分页取全量：单页 2000 组、安全上限 2 万组（触顶仍未完则明示截断）。
 const REPORT_PAGE_LIMIT = 2000;
@@ -224,7 +239,8 @@ export default function CreateReport() {
   );
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
-  const [visible, setVisible] = useState<string[]>(DEFAULT_VISIBLE);
+  const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
+  const changeColumns = (keys: string[]) => setVisible(saveColumnPreferences(COLUMN_PREFERENCES, keys));
 
   // #14/#230：自定义指标来自管理员投影；可选列失败回退空列表。
   const customMetrics = useQuery({
@@ -475,10 +491,14 @@ export default function CreateReport() {
 
       <div className="mt-[12px] flex items-center gap-1">
         <ColumnPicker
+          align="start"
           columns={metrics.map((m) => ({ key: m.key, label: m.label }))}
           visible={visible}
-          onToggle={(key) => setVisible((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))}
-          onReset={() => setVisible(DEFAULT_VISIBLE)}
+          onChange={changeColumns}
+          onToggle={(key) =>
+            changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
+          }
+          onReset={() => changeColumns(DEFAULT_VISIBLE)}
         />
         <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports (F7)">
           <Icon name="columns" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />

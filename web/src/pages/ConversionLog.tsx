@@ -73,13 +73,14 @@ export default function ConversionLog() {
   const rows = query.data?.rows ?? [];
   const visibleColumns = useMemo(() => CONVERSION_COLUMNS.filter((c) => visible.includes(c.key)), [visible]);
 
-  const toggleColumn = (key: ConversionColumnKey) => {
-    const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
+  const changeColumns = (next: ConversionColumnKey[]) => {
     const ordered = ALL_CONVERSION_COLUMN_KEYS.filter((k) => next.includes(k));
     const finalCols: ConversionColumnKey[] = ordered.length > 0 ? ordered : ["createdAt"];
     setVisible(finalCols);
     saveConversionColumns(finalCols);
   };
+  const toggleColumn = (key: ConversionColumnKey) =>
+    changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
 
   const exportCsv = () => {
     downloadCsvAndRecord(`conversions-log-${filters.range}.csv`, conversionsToCsv(rows, visibleColumns));
@@ -121,6 +122,7 @@ export default function ConversionLog() {
             columns={CONVERSION_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
             visible={visible}
             onToggle={toggleColumn}
+            onChange={changeColumns}
             onReset={() => {
               setVisible(DEFAULT_CONVERSION_COLUMNS);
               saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);

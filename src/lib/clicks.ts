@@ -23,6 +23,8 @@ export interface ClickDetailRow {
   device: string | null;
   os: string | null;
   browser: string | null;
+  referrer: string | null;
+  cost: number;
   isBot: boolean;
   isUnique: boolean;
 }
@@ -47,6 +49,8 @@ export const CLICK_SORT_COLUMNS = {
   device: "blob7",
   os: "blob8",
   browser: "blob9",
+  referrer: "blob11",
+  cost: "double2",
   isBot: "blob10",
   isUnique: "double1",
 } as const;
@@ -125,6 +129,8 @@ SELECT
   blob7      AS device,
   blob8      AS os,
   blob9      AS browser,
+  blob11     AS referrer,
+  double2    AS cost,
   blob10     AS isBot,
   double1    AS isUnique
 FROM ${clickAeTable(o.dataset ?? CLICK_AE_DATASETS.production)}
@@ -148,6 +154,8 @@ export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailR
     device: r.device == null ? null : String(r.device),
     os: r.os == null ? null : String(r.os),
     browser: r.browser == null ? null : String(r.browser),
+    referrer: r.referrer == null ? null : String(r.referrer),
+    cost: Number(r.cost) || 0,
     isBot: Number(r.isBot) === 1,
     isUnique: Number(r.isUnique) === 1,
   }));

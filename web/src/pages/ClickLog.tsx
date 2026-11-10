@@ -8,6 +8,7 @@ import Modal from "../components/Modal";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
+import { useDisplayCurrency } from "../lib/display-currency";
 import {
   ALL_COLUMN_KEYS,
   CLICK_COLUMNS,
@@ -35,6 +36,7 @@ interface Filters {
 const EMPTY_FILTERS: Filters = { range: "24h", campaignId: "", offerId: "", country: "", subId: "" };
 
 export default function ClickLog() {
+  useDisplayCurrency();
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -57,6 +59,7 @@ export default function ClickLog() {
 
   const since = useMemo(() => rangeSinceIso(dateRange), [dateRange]);
   const rangeUntil = useMemo(() => rangeUntilIso(dateRange), [dateRange]);
+  const sortedUntil = rangeUntil && Date.parse(rangeUntil) < Date.parse(until) ? rangeUntil : until;
   const cursor = cursors[page];
 
   const query = useQuery({
@@ -66,9 +69,9 @@ export default function ClickLog() {
       fetchClicks({
         sinceIso: since,
         // #53：窗口上界 cursor 模式同样生效（clickDetailQuery untilISO 与 before 游标可并存）；
-        // sort 模式继续用 #35 的 until 快照（冻结窗口防 OFFSET 漂移）。
+        // 排序上界同时受选定时间窗和会话快照约束，避免排序扩大历史窗口。
         ...(sort
-          ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: until }
+          ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: sortedUntil }
           : rangeUntil
             ? { cursor, untilIso: rangeUntil }
             : { cursor }),
@@ -84,13 +87,14 @@ export default function ClickLog() {
   const rows = query.data?.rows ?? [];
   const visibleColumns = useMemo(() => CLICK_COLUMNS.filter((c) => visible.includes(c.key)), [visible]);
 
-  const toggleColumn = (key: ClickColumnKey) => {
-    const next = visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key];
+  const changeColumns = (next: ClickColumnKey[]) => {
     const ordered = ALL_COLUMN_KEYS.filter((k) => next.includes(k));
     const finalCols: ClickColumnKey[] = ordered.length > 0 ? ordered : ["ts"];
     setVisible(finalCols);
     saveVisibleColumns(finalCols);
   };
+  const toggleColumn = (key: ClickColumnKey) =>
+    changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
 
   const toggleSort = (key: ClickColumnKey) => {
     if (!CLICK_SORTABLE_KEYS.includes(key)) return; // missing 列无值，不可排序
@@ -150,6 +154,7 @@ export default function ClickLog() {
             columns={CLICK_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
             visible={visible}
             onToggle={toggleColumn}
+            onChange={changeColumns}
             onReset={() => {
               setVisible(DEFAULT_CLICK_COLUMNS);
               saveVisibleColumns(DEFAULT_CLICK_COLUMNS);

@@ -14,6 +14,7 @@ export type MetricKey =
   | "conversions"
   | "cr"
   | "revenue"
+  | "payout"
   | "cost"
   | "profit"
   | "roi"
@@ -25,6 +26,7 @@ export interface ListColumn {
   kind?: "id" | "name" | "text" | "count";
   metric?: MetricKey;
   align?: "left" | "right";
+  defaultVisible?: boolean;
 }
 
 export interface ToolbarFilter {
@@ -82,6 +84,13 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "profit", label: "Profit/Loss (confirmed)", metric: "profit", align: "right" },
       { key: "roi", label: "ROI (confirmed)", metric: "roi", align: "right" },
       { key: "group", label: "Group" },
+      { key: "uniques", label: "UC (campaign)", metric: "uniques", align: "right", defaultVisible: false },
+      { key: "epc", label: "EPC", metric: "epc", align: "right", defaultVisible: false },
+      { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
+      { key: "sales", label: "Sales", metric: "sales", align: "right", defaultVisible: false },
+      { key: "leads", label: "Leads", metric: "leads", align: "right", defaultVisible: false },
+      { key: "rejected", label: "Rejected", metric: "rejected", align: "right", defaultVisible: false },
+      { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
     ],
     tabs: ["General", "Lists", "Tracking", "Parameters", "S2S postbacks", "Notes"],
     editor: "campaign",
@@ -114,6 +123,12 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "revenue", label: "Revenue", metric: "revenue", align: "right" },
       { key: "profit", label: "Profit/Loss", metric: "profit", align: "right" },
       { key: "cr", label: "CR", metric: "cr", align: "right" },
+      { key: "uniques", label: "UC (campaign)", metric: "uniques", align: "right", defaultVisible: false },
+      { key: "roi", label: "ROI", metric: "roi", align: "right", defaultVisible: false },
+      { key: "epc", label: "EPC", metric: "epc", align: "right", defaultVisible: false },
+      { key: "conversions", label: "Conv.", metric: "conversions", align: "right", defaultVisible: false },
+      { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
+      { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
     ],
     tabs: ["Main", "Settings", "Values", "Notes"],
     editor: "modal",
@@ -145,6 +160,12 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "cost", label: "Cost", metric: "cost", align: "right" },
       { key: "profit", label: "Profit/Loss", metric: "profit", align: "right" },
       { key: "roi", label: "ROI", metric: "roi", align: "right" },
+      { key: "uniques", label: "UC (campaign)", metric: "uniques", align: "right", defaultVisible: false },
+      { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
+      { key: "sales", label: "Sales", metric: "sales", align: "right", defaultVisible: false },
+      { key: "leads", label: "Leads", metric: "leads", align: "right", defaultVisible: false },
+      { key: "rejected", label: "Rejected", metric: "rejected", align: "right", defaultVisible: false },
+      { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
     ],
     editor: "modal",
     submitLabel: "Save",
@@ -173,6 +194,8 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "roi", label: "ROI (confirmed)", metric: "roi", align: "right" },
       { key: "epc", label: "EPC (confirmed)", metric: "epc", align: "right" },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right" },
+      { key: "uniques", label: "UC (campaign)", metric: "uniques", align: "right", defaultVisible: false },
+      { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
     ],
     editor: "modal",
     submitLabel: "Create",
@@ -200,6 +223,8 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "roi", label: "ROI (confirmed)", metric: "roi", align: "right" },
       { key: "epc", label: "EPC (confirmed)", metric: "epc", align: "right" },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right" },
+      { key: "uniques", label: "UC (campaign)", metric: "uniques", align: "right", defaultVisible: false },
+      { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
       { key: "offers", label: "Offers", metric: "offers", align: "right" },
     ],
     editor: "modal",
@@ -266,7 +291,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
   },
 };
 
-/** 列表展示列默认全部可见；列设置可隐藏度量/辅助列。 */
+/** Preserve the reference layout; additional supported metrics remain selectable. */
 export function defaultVisibleColumns(name: EntityName): string[] {
-  return ENTITY_UI[name].columns.map((c) => c.key);
+  return ENTITY_UI[name].columns.filter((c) => c.defaultVisible !== false).map((c) => c.key);
 }
