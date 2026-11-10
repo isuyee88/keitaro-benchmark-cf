@@ -82,6 +82,53 @@ describe("import mapping", () => {
 describe("importAll", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("保留本地错误并将筛选后服务端错误映射到原文件行号", async () => {
+    const rows = toImportRows(
+      Array.from({ length: 203 }, (_, i) => [`c${i + 1}`, `k${i + 1}`]),
+      { conversionId: 0, clickId: 1 },
+    );
+    rows[0] = { ...rows[0], clickId: "" };
+    rows[201] = { ...rows[201], conversionId: rows[1].conversionId };
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const { rows: chunk } = JSON.parse(String(init.body));
+        call++;
+        const errors =
+          call === 2 ? [{ row: 1, conversionId: chunk[0].conversionId, message: "server-only validation" }] : [];
+        return Response.json({
+          ok: true,
+          dryRun: true,
+          total: chunk.length,
+          valid: chunk.length - errors.length,
+          inserted: 0,
+          skipped: 0,
+          failed: errors.length,
+          errors,
+        });
+      }),
+    );
+    const progress = vi.fn();
+    const result = await importAll(rows, true, progress);
+    expect(result).toMatchObject({ total: 203, valid: 200, failed: 3 });
+    expect(result.errors.map(({ row }) => row)).toEqual([1, 202, 203]);
+    expect(errorsToCsv(result.errors)).toContain("203,c203,,server-only validation");
+    expect(progress).toHaveBeenLastCalledWith(203, 203);
+  });
+
+  it("全部非法和空文件不发请求，但完成进度通知", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const progress = vi.fn();
+    const rows = toImportRows([["", ""]], { conversionId: 0, clickId: 1 });
+    expect(await importAll(rows, true, progress)).toMatchObject({ total: 1, valid: 0, failed: 1 });
+    expect(progress).toHaveBeenLastCalledWith(1, 1);
+    expect(await importAll([], true, progress)).toMatchObject({ total: 0, valid: 0, failed: 0 });
+    expect(progress).toHaveBeenLastCalledWith(0, 0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("按 200 行分片，错误行号还原为文件内全局行号", async () => {
     const sizes: number[] = [];
     let call = 0;
