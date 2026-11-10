@@ -112,4 +112,8 @@ describe("Offer capacity list queries in real D1", () => {
   it("returns an empty map for an empty list", async () => {
     expect(await readOfferCapacities(DB, [], now)).toEqual(new Map());
   });
+
+  it("fails closed for duplicate Offer IDs instead of multiplying conversion counts", async () => {
+    await expect(readOfferCapacities(DB, [rows[0], rows[0]], now)).rejects.toThrow("Invalid Offer capacity target");
+  });
 });
