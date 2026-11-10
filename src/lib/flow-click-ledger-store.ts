@@ -51,7 +51,9 @@ export interface FlowClickHistory {
   tail: { sinceIso: string; untilIso: string };
 }
 function resultRows(result: D1Result | undefined): Record<string, unknown>[] | null {
-  return result?.success === true && Array.isArray(result.results) ? result.results as Record<string, unknown>[] : null;
+  return result?.success === true && Array.isArray(result.results)
+    ? (result.results as Record<string, unknown>[])
+    : null;
 }
 
 /** Allocate the fence BEFORE reading AE. An older delayed query cannot replace a newer attempt. */
@@ -65,18 +67,34 @@ export async function acquireFlowClickHour(
   const queryStartedAt = new Date().toISOString();
   try {
     const result = await db.batch([
-      db.prepare(`INSERT OR IGNORE INTO flow_click_ledger_hours
-        (hour_key,resource_role,campaign_id,hour_start_utc) VALUES (?,?,?,?)`)
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO flow_click_ledger_hours
+        (hour_key,resource_role,campaign_id,hour_start_utc) VALUES (?,?,?,?)`,
+        )
         .bind(hourKey, scope.resourceRole, scope.campaignId, hourStartUtc),
-      db.prepare(`UPDATE flow_click_ledger_hours SET fence=fence+1,latest_attempt_id=?
-        WHERE hour_key=? AND fence<${SAFE}`).bind(attemptId, hourKey),
+      db
+        .prepare(
+          `UPDATE flow_click_ledger_hours SET fence=fence+1,latest_attempt_id=?
+        WHERE hour_key=? AND fence<${SAFE}`,
+        )
+        .bind(attemptId, hourKey),
       db.prepare("SELECT fence,latest_attempt_id FROM flow_click_ledger_hours WHERE hour_key=?").bind(hourKey),
     ]);
     const row = resultRows(result[2])?.[0];
-    if (result[1]?.success !== true || result[1].meta?.changes !== 1 || !row ||
-      row.latest_attempt_id !== attemptId || !Number.isSafeInteger(row.fence) || Number(row.fence) < 1)
+    if (
+      result[1]?.success !== true ||
+      result[1].meta?.changes !== 1 ||
+      !row ||
+      row.latest_attempt_id !== attemptId ||
+      !Number.isSafeInteger(row.fence) ||
+      Number(row.fence) < 1
+    )
       return ledgerFailure("write_failed");
-    return { ok: true, lease: { scope: { ...scope }, hourKey, hourStartUtc, fence: Number(row.fence), attemptId, queryStartedAt } };
+    return {
+      ok: true,
+      lease: { scope: { ...scope }, hourKey, hourStartUtc, fence: Number(row.fence), attemptId, queryStartedAt },
+    };
   } catch {
     return ledgerFailure("write_failed");
   }
@@ -100,46 +118,90 @@ export async function publishFlowClickHour(
   const snapshotId = lease.attemptId;
   const queryCompletedAt = new Date().toISOString();
   const statements: D1PreparedStatement[] = [
-    db.prepare(`INSERT INTO flow_click_ledger_snapshots
+    db
+      .prepare(
+        `INSERT INTO flow_click_ledger_snapshots
       (id,hour_key,fence,group_count,total_clicks,query_started_at,query_completed_at,published_at,elapsed_ms,rows_read,bytes_read)
       SELECT ?,?,?,?,?,?,?,${NOW},?,?,? FROM flow_click_ledger_hours
-      WHERE hour_key=? AND fence=? AND latest_attempt_id=?`)
-      .bind(snapshotId, lease.hourKey, lease.fence, source.groups.length, source.totalClicks,
-        lease.queryStartedAt, queryCompletedAt, source.statistics.elapsed_ms, source.statistics.rows_read,
-        source.statistics.bytes_read, lease.hourKey, lease.fence, lease.attemptId),
+      WHERE hour_key=? AND fence=? AND latest_attempt_id=?`,
+      )
+      .bind(
+        snapshotId,
+        lease.hourKey,
+        lease.fence,
+        source.groups.length,
+        source.totalClicks,
+        lease.queryStartedAt,
+        queryCompletedAt,
+        source.statistics.elapsed_ms,
+        source.statistics.rows_read,
+        source.statistics.bytes_read,
+        lease.hourKey,
+        lease.fence,
+        lease.attemptId,
+      ),
   ];
   for (let start = 0; start < source.groups.length; start += CHUNK_SIZE) {
     const chunk = source.groups.slice(start, start + CHUNK_SIZE);
-    const supplied = chunk.map((_, i) => i === 0 ? "SELECT ? AS flow_id, ? AS clicks" : "SELECT ?, ?").join(" UNION ALL ");
-    statements.push(db.prepare(`INSERT INTO flow_click_ledger_counts (snapshot_id,flow_id,clicks)
+    const supplied = chunk
+      .map((_, i) => (i === 0 ? "SELECT ? AS flow_id, ? AS clicks" : "SELECT ?, ?"))
+      .join(" UNION ALL ");
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO flow_click_ledger_counts (snapshot_id,flow_id,clicks)
       SELECT ?,v.flow_id,v.clicks FROM (${supplied}) v
-      WHERE EXISTS (SELECT 1 FROM flow_click_ledger_snapshots WHERE id=? AND hour_key=? AND fence=?)`)
-      .bind(snapshotId, ...chunk.flatMap((row) => [row.flowId, row.clicks]), snapshotId, lease.hourKey, lease.fence));
+      WHERE EXISTS (SELECT 1 FROM flow_click_ledger_snapshots WHERE id=? AND hour_key=? AND fence=?)`,
+        )
+        .bind(snapshotId, ...chunk.flatMap((row) => [row.flowId, row.clicks]), snapshotId, lease.hourKey, lease.fence),
+    );
   }
   const pointerIndex = statements.length;
   statements.push(
-    db.prepare(`UPDATE flow_click_ledger_hours AS h SET published_snapshot_id=?
+    db
+      .prepare(
+        `UPDATE flow_click_ledger_hours AS h SET published_snapshot_id=?
       WHERE hour_key=? AND fence=? AND latest_attempt_id=? AND EXISTS (
-        SELECT 1 FROM flow_click_ledger_snapshots s WHERE s.id=? AND ${VALID_RECEIPT})`)
+        SELECT 1 FROM flow_click_ledger_snapshots s WHERE s.id=? AND ${VALID_RECEIPT})`,
+      )
       .bind(snapshotId, lease.hourKey, lease.fence, lease.attemptId, snapshotId),
-    db.prepare(`SELECT h.fence,h.published_snapshot_id,s.group_count,s.total_clicks,s.query_completed_at,s.published_at
+    db
+      .prepare(
+        `SELECT h.fence,h.published_snapshot_id,s.group_count,s.total_clicks,s.query_completed_at,s.published_at
       FROM flow_click_ledger_hours h LEFT JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
-      WHERE h.hour_key=?`).bind(lease.hourKey),
+      WHERE h.hour_key=?`,
+      )
+      .bind(lease.hourKey),
   );
   try {
     const result = await db.batch(statements);
     const row = resultRows(result.at(-1))?.[0];
-    if (result[pointerIndex]?.success !== true || result[pointerIndex].meta?.changes !== 1 ||
-      row?.published_snapshot_id !== snapshotId || row.fence !== lease.fence)
+    if (
+      result[pointerIndex]?.success !== true ||
+      result[pointerIndex].meta?.changes !== 1 ||
+      row?.published_snapshot_id !== snapshotId ||
+      row.fence !== lease.fence
+    )
       return ledgerFailure(row && row.fence !== lease.fence ? "superseded" : "write_failed");
-    if (row.group_count !== source.groups.length || row.total_clicks !== source.totalClicks ||
-      !ledgerTime(row.query_completed_at) || !ledgerTime(row.published_at))
+    if (
+      row.group_count !== source.groups.length ||
+      row.total_clicks !== source.totalClicks ||
+      !ledgerTime(row.query_completed_at) ||
+      !ledgerTime(row.published_at)
+    )
       return ledgerFailure("publication_unknown");
-    return { ok: true, receipt: {
-      snapshotId, fence: lease.fence, hourStartUtc: lease.hourStartUtc,
-      groupCount: source.groups.length, totalClicks: source.totalClicks,
-      queryCompletedAt: row.query_completed_at, publishedAt: row.published_at,
-    } };
+    return {
+      ok: true,
+      receipt: {
+        snapshotId,
+        fence: lease.fence,
+        hourStartUtc: lease.hourStartUtc,
+        groupCount: source.groups.length,
+        totalClicks: source.totalClicks,
+        queryCompletedAt: row.query_completed_at,
+        publishedAt: row.published_at,
+      },
+    };
   } catch {
     // D1 might have committed before a transport failed. Never claim that no receipt exists.
     return ledgerFailure("publication_unknown");
@@ -156,27 +218,48 @@ export async function readFlowClickHistory(
   if (!validFlowClickScope(scope)) return ledgerFailure("invalid_scope");
   const now = options.nowMs ?? Date.now();
   const timeoutMs = options.timeoutMs ?? FLOW_CLICK_LEDGER_TIMEOUT_MS;
-  if (!range || !ledgerHour(range.sinceHourUtc) || !ledgerTime(range.untilIso) || !Number.isFinite(now) ||
-    Date.parse(range.untilIso) > now || Date.parse(range.sinceHourUtc) > Date.parse(range.untilIso) ||
-    !Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > FLOW_CLICK_LEDGER_TIMEOUT_MS)
+  if (
+    !range ||
+    !ledgerHour(range.sinceHourUtc) ||
+    !ledgerTime(range.untilIso) ||
+    !Number.isFinite(now) ||
+    Date.parse(range.untilIso) > now ||
+    Date.parse(range.sinceHourUtc) > Date.parse(range.untilIso) ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > FLOW_CLICK_LEDGER_TIMEOUT_MS
+  )
     return ledgerFailure("invalid_range");
   if (typeof db?.prepare !== "function" || typeof db?.batch !== "function") return ledgerFailure("binding_missing");
-  const cutoffUtc = new Date(Math.floor(Date.parse(range.untilIso) / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS).toISOString();
+  const cutoffUtc = new Date(
+    Math.floor(Date.parse(range.untilIso) / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS,
+  ).toISOString();
   const expectedHours = (Date.parse(cutoffUtc) - Date.parse(range.sinceHourUtc)) / FLOW_CLICK_HOUR_MS;
   const bindings = [scope.resourceRole, scope.campaignId, range.sinceHourUtc, cutoffUtc];
   const where = "h.resource_role=? AND h.campaign_id=? AND h.hour_start_utc>=? AND h.hour_start_utc<?";
   try {
     // A single D1 batch makes coverage and aggregates observe the SAME publication pointers.
-    const result = await flowClickDeadline(db.batch([
-      db.prepare(`SELECT COUNT(*) AS observedHours,
+    const result = await flowClickDeadline(
+      db.batch([
+        db
+          .prepare(
+            `SELECT COUNT(*) AS observedHours,
         SUM(CASE WHEN ${VALID_RECEIPT} THEN 1 ELSE 0 END) AS coveredHours
         FROM flow_click_ledger_hours h LEFT JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
-        WHERE ${where}`).bind(...bindings),
-      db.prepare(`SELECT v.flow_id AS flowId,SUM(v.clicks) AS clicks
+        WHERE ${where}`,
+          )
+          .bind(...bindings),
+        db
+          .prepare(
+            `SELECT v.flow_id AS flowId,SUM(v.clicks) AS clicks
         FROM flow_click_ledger_hours h JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
         JOIN flow_click_ledger_counts v ON v.snapshot_id=s.id WHERE ${where} AND ${VALID_RECEIPT}
-        GROUP BY v.flow_id ORDER BY v.flow_id LIMIT ${MAX_FLOW_CLICK_GROUPS + 1}`).bind(...bindings),
-    ]), timeoutMs);
+        GROUP BY v.flow_id ORDER BY v.flow_id LIMIT ${MAX_FLOW_CLICK_GROUPS + 1}`,
+          )
+          .bind(...bindings),
+      ]),
+      timeoutMs,
+    );
     const coverageRows = resultRows(result[0]);
     const countRows = resultRows(result[1]);
     if (coverageRows?.length !== 1 || !countRows) return ledgerFailure("history_invalid_response");
@@ -185,15 +268,30 @@ export async function readFlowClickHistory(
     const observed = ledgerNumber(coverage.observedHours);
     const covered = observed === 0 && coverage.coveredHours === null ? 0 : ledgerNumber(coverage.coveredHours);
     const counts = decodeFlowClickGroups(countRows);
-    if (observed === null || covered === null || !Number.isSafeInteger(observed) || !Number.isSafeInteger(covered) ||
-      observed > expectedHours || covered > observed || !counts || (covered === 0 && counts.groups.length !== 0))
+    if (
+      observed === null ||
+      covered === null ||
+      !Number.isSafeInteger(observed) ||
+      !Number.isSafeInteger(covered) ||
+      observed > expectedHours ||
+      covered > observed ||
+      !counts ||
+      (covered === 0 && counts.groups.length !== 0)
+    )
       return ledgerFailure("history_invalid_response");
     const complete = covered === expectedHours;
     return {
       ok: true,
       state: complete ? "available" : covered > 0 ? "partial" : "unavailable",
       counts: complete ? new Map(counts.groups.map((row) => [row.flowId, row.clicks])) : null,
-      coverage: { complete, sinceHourUtc: range.sinceHourUtc, cutoffUtc, expectedHours, coveredHours: covered, missingHours: expectedHours - covered },
+      coverage: {
+        complete,
+        sinceHourUtc: range.sinceHourUtc,
+        cutoffUtc,
+        expectedHours,
+        coveredHours: covered,
+        missingHours: expectedHours - covered,
+      },
       tail: { sinceIso: cutoffUtc, untilIso: range.untilIso },
     };
   } catch (error) {

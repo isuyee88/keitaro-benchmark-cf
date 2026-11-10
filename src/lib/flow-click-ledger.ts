@@ -1,7 +1,16 @@
 import {
-  buildFlowClickHourQuery, decodeFlowClickSource, FLOW_CLICK_HOUR_MS, FLOW_CLICK_LEDGER_TIMEOUT_MS,
-  flowClickDeadline, FlowClickLedgerTimeout, ledgerFailure, ledgerHour, validFlowClickScope,
-  type FlowClickLedgerFailure, type FlowClickLedgerScope,
+  buildFlowClickHourQuery,
+  decodeFlowClickSource,
+  FLOW_CLICK_HOUR_MS,
+  FLOW_CLICK_LEDGER_TIMEOUT_MS,
+  FLOW_CLICK_SOURCE_WINDOW_MS,
+  flowClickDeadline,
+  FlowClickLedgerTimeout,
+  ledgerFailure,
+  ledgerHour,
+  validFlowClickScope,
+  type FlowClickLedgerFailure,
+  type FlowClickLedgerScope,
 } from "./flow-click-ledger-query";
 import { acquireFlowClickHour, publishFlowClickHour } from "./flow-click-ledger-store";
 export { buildFlowClickHourQuery, MAX_FLOW_CLICK_GROUPS } from "./flow-click-ledger-query";
@@ -20,9 +29,16 @@ export async function rollupFlowClickHour(
   const now = options.nowMs ?? Date.now();
   const timeoutMs = options.timeoutMs ?? FLOW_CLICK_LEDGER_TIMEOUT_MS;
   if (
-    !ledgerHour(hourStartUtc) || !Number.isFinite(now) || Date.parse(hourStartUtc) + FLOW_CLICK_HOUR_MS > now ||
-    !Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > FLOW_CLICK_LEDGER_TIMEOUT_MS
-  ) return ledgerFailure("invalid_range");
+    !ledgerHour(hourStartUtc) ||
+    !Number.isFinite(now) ||
+    Date.parse(hourStartUtc) + FLOW_CLICK_HOUR_MS > now ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > FLOW_CLICK_LEDGER_TIMEOUT_MS
+  )
+    return ledgerFailure("invalid_range");
+  if (Date.parse(hourStartUtc) < now - FLOW_CLICK_SOURCE_WINDOW_MS)
+    return ledgerFailure("source_range_unavailable");
   const db = env?.DB;
   const sql = env?.ANALYTICS_SQL;
   if (typeof db?.prepare !== "function" || typeof db?.batch !== "function" || typeof sql?.query !== "function")
@@ -38,7 +54,9 @@ export async function rollupFlowClickHour(
   let source: ReturnType<typeof decodeFlowClickSource>;
   try {
     if (Date.now() >= deadline) return ledgerFailure("timeout");
-    source = decodeFlowClickSource(await flowClickDeadline(sql.query(buildFlowClickHourQuery(scope, hourStartUtc)), deadline - Date.now()));
+    source = decodeFlowClickSource(
+      await flowClickDeadline(sql.query(buildFlowClickHourQuery(scope, hourStartUtc)), deadline - Date.now()),
+    );
   } catch (error) {
     return ledgerFailure(error instanceof FlowClickLedgerTimeout ? "timeout" : "query_failed");
   }

@@ -3,6 +3,8 @@ import { CLICK_AE_DATASETS, clickAeTable } from "./ae-dataset";
 export const MAX_FLOW_CLICK_GROUPS = 1000;
 export const FLOW_CLICK_LEDGER_TIMEOUT_MS = 4000;
 export const FLOW_CLICK_HOUR_MS = 3_600_000;
+// Our conservative backfill policy; this is not the Analytics Engine retention setting.
+export const FLOW_CLICK_SOURCE_WINDOW_MS = 31 * 24 * FLOW_CLICK_HOUR_MS;
 export interface FlowClickLedgerScope {
   resourceRole: "production" | "preview";
   campaignId: string;
@@ -13,6 +15,7 @@ export type FlowClickLedgerCode =
   | "binding_missing"
   | "query_failed"
   | "source_invalid_response"
+  | "source_range_unavailable"
   | "group_overflow"
   | "write_failed"
   | "superseded"
@@ -35,7 +38,11 @@ export const ledgerFailure = (code: FlowClickLedgerCode): FlowClickLedgerFailure
 export const flowClickId = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 export function validFlowClickScope(scope: FlowClickLedgerScope): boolean {
-  return !!scope && (scope.resourceRole === "production" || scope.resourceRole === "preview") && flowClickId(scope.campaignId);
+  return (
+    !!scope &&
+    (scope.resourceRole === "production" || scope.resourceRole === "preview") &&
+    flowClickId(scope.campaignId)
+  );
 }
 export function ledgerTime(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -48,7 +55,8 @@ export function ledgerNumber(value: unknown): number | null {
   if (
     typeof value !== "number" &&
     (typeof value !== "string" || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(value))
-  ) return null;
+  )
+    return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 && parsed <= Number.MAX_SAFE_INTEGER ? parsed : null;
 }
@@ -91,9 +99,12 @@ export function decodeFlowClickGroups(value: unknown): { groups: FlowClickGroup[
 /** An explicit successful empty envelope is the only source of a known empty hour. */
 export function decodeFlowClickSource(value: unknown): { ok: true; source: FlowClickSource } | FlowClickLedgerFailure {
   if (
-    !ledgerRecord(value) || !Array.isArray(value.data) || value.rows !== value.data.length ||
+    !ledgerRecord(value) ||
+    !Array.isArray(value.data) ||
+    value.rows !== value.data.length ||
     !ledgerRecord(value.statistics)
-  ) return ledgerFailure("source_invalid_response");
+  )
+    return ledgerFailure("source_invalid_response");
   if (value.data.length > MAX_FLOW_CLICK_GROUPS) return ledgerFailure("group_overflow");
   const parsed = decodeFlowClickGroups(value.data);
   const elapsed = ledgerNumber(value.statistics.elapsed_ms);

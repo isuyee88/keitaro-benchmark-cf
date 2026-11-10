@@ -33,12 +33,22 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
 
   it("publishes a durable receipt and supplies a disjoint real-time tail", async () => {
     const result = await roll();
-    expect(result).toMatchObject({ ok: true, receipt: { hourStartUtc: hour, groupCount: 1, totalClicks: 2.5, fence: 1 } });
+    expect(result).toMatchObject({
+      ok: true,
+      receipt: { hourStartUtc: hour, groupCount: 1, totalClicks: 2.5, fence: 1 },
+    });
     const history = await read();
     expect(history).toMatchObject({
       ok: true,
       state: "available",
-      coverage: { complete: true, expectedHours: 1, coveredHours: 1, missingHours: 0, sinceHourUtc: hour, cutoffUtc: nextHour },
+      coverage: {
+        complete: true,
+        expectedHours: 1,
+        coveredHours: 1,
+        missingHours: 0,
+        sinceHourUtc: hour,
+        cutoffUtc: nextHour,
+      },
       tail: { sinceIso: nextHour, untilIso: range.untilIso },
     });
     expect(history.ok && history.counts?.get("f1")).toBe(2.5);
@@ -46,7 +56,12 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
   });
 
   it("replaces a corrected hour instead of adding it twice or retaining disappeared groups", async () => {
-    query.mockResolvedValueOnce(source([{ flowId: "f1", clicks: 9 }, { flowId: "f2", clicks: 4 }]));
+    query.mockResolvedValueOnce(
+      source([
+        { flowId: "f1", clicks: 9 },
+        { flowId: "f2", clicks: 4 },
+      ]),
+    );
     await roll();
     query.mockResolvedValueOnce(source([{ flowId: "f1", clicks: 3.75 }]));
     expect(await roll()).toMatchObject({ ok: true, receipt: { fence: 2, totalClicks: 3.75 } });
@@ -58,14 +73,21 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
   it("keeps complete empty hours as positive coverage evidence", async () => {
     query.mockResolvedValue(source([]));
     expect(await roll()).toMatchObject({ ok: true, receipt: { groupCount: 0, totalClicks: 0 } });
-    expect(await read()).toMatchObject({ ok: true, state: "available", counts: new Map(), coverage: { coveredHours: 1 } });
+    expect(await read()).toMatchObject({
+      ok: true,
+      state: "available",
+      counts: new Map(),
+      coverage: { coveredHours: 1 },
+    });
   });
 
   it("does not infer a missing historical hour from an empty tail or old rollup rows", async () => {
     await roll();
     const history = await read({ ...range, untilIso: "2026-11-09T12:30:00.000Z" });
     expect(history).toMatchObject({
-      ok: true, state: "partial", counts: null,
+      ok: true,
+      state: "partial",
+      counts: null,
       coverage: { complete: false, expectedHours: 2, coveredHours: 1, missingHours: 1 },
     });
     const absent = await read({ sinceHourUtc: "2026-11-08T10:00:00.000Z", untilIso: hour });
@@ -105,8 +127,14 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
     source([{ flowId: "f1", clicks: -1 }]),
     source([{ flowId: "f1", clicks: "" }]),
     source([{ flowId: "f1", clicks: Infinity }]),
-    source([{ flowId: "f1", clicks: 1 }, { flowId: "f1", clicks: 2 }]),
-    source([{ flowId: "f1", clicks: Number.MAX_SAFE_INTEGER }, { flowId: "f2", clicks: 1 }]),
+    source([
+      { flowId: "f1", clicks: 1 },
+      { flowId: "f1", clicks: 2 },
+    ]),
+    source([
+      { flowId: "f1", clicks: Number.MAX_SAFE_INTEGER },
+      { flowId: "f2", clicks: 1 },
+    ]),
   ])("refuses malformed source data without publishing a zero: %j", async (response) => {
     query.mockResolvedValue(response);
     expect(await roll()).toEqual({ ok: false, code: "source_invalid_response" });
@@ -129,8 +157,15 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
 
   it("rolls back header, rows and pointer together when a later row insertion fails", async () => {
     await roll();
-    DB.exec("CREATE TRIGGER ledger_write_failure BEFORE INSERT ON flow_click_ledger_counts WHEN NEW.flow_id='f2' BEGIN SELECT RAISE(ABORT,'private-data'); END");
-    query.mockResolvedValueOnce(source([{ flowId: "f1", clicks: 9 }, { flowId: "f2", clicks: 4 }]));
+    DB.exec(
+      "CREATE TRIGGER ledger_write_failure BEFORE INSERT ON flow_click_ledger_counts WHEN NEW.flow_id='f2' BEGIN SELECT RAISE(ABORT,'private-data'); END",
+    );
+    query.mockResolvedValueOnce(
+      source([
+        { flowId: "f1", clicks: 9 },
+        { flowId: "f2", clicks: 4 },
+      ]),
+    );
     expect(await roll()).toEqual({ ok: false, code: "publication_unknown" });
     expect(snapshotCount()).toBe(1);
     const history = await read();
@@ -139,7 +174,12 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
 
   it("fences a slow older source query after a newer attempt publishes", async () => {
     let release!: (value: ReturnType<typeof source>) => void;
-    query.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    query.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
     const older = roll();
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
     query.mockResolvedValueOnce(source([{ flowId: "f1", clicks: 4 }]));
@@ -152,7 +192,12 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
 
   it("does not publish a source query that resolves after its timeout", async () => {
     let release!: (value: ReturnType<typeof source>) => void;
-    query.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    query.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
     const result = rollupFlowClickHour(env(), scope, hour, { nowMs, timeoutMs: 30 });
     expect(await result).toEqual({ ok: false, code: "timeout" });
     release(source());
@@ -172,22 +217,36 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
     expect(await read()).toMatchObject({ ok: true, state: "available" });
     expect(batch).toHaveBeenCalledTimes(1);
     expect(batch.mock.calls[0][0]).toHaveLength(2);
-    batch.mockResolvedValueOnce([{ success: true, results: [] }, { success: true, results: [] }]);
+    batch.mockResolvedValueOnce([
+      { success: true, results: [] },
+      { success: true, results: [] },
+    ]);
     expect(await read()).toEqual({ ok: false, code: "history_invalid_response" });
     batch.mockRejectedValueOnce(new Error("private-database-details"));
     expect(await read()).toEqual({ ok: false, code: "query_failed" });
     batch.mockImplementationOnce(() => new Promise(() => {}));
-    expect(await readFlowClickHistory(DB, scope, range, { nowMs, timeoutMs: 5 })).toEqual({ ok: false, code: "timeout" });
+    expect(await readFlowClickHistory(DB, scope, range, { nowMs, timeoutMs: 5 })).toEqual({
+      ok: false,
+      code: "timeout",
+    });
   });
 
   it("rejects invalid or future history boundaries before issuing SQL", async () => {
     const batch = vi.spyOn(DB, "batch");
-    expect(await read({ sinceHourUtc: "2026-11-09T10:30:00.000Z", untilIso: range.untilIso })).toEqual({ ok: false, code: "invalid_range" });
-    expect(await read({ sinceHourUtc: hour, untilIso: "2026-11-10T00:00:00.000Z" })).toEqual({ ok: false, code: "invalid_range" });
+    expect(await read({ sinceHourUtc: "2026-11-09T10:30:00.000Z", untilIso: range.untilIso })).toEqual({
+      ok: false,
+      code: "invalid_range",
+    });
+    expect(await read({ sinceHourUtc: hour, untilIso: "2026-11-10T00:00:00.000Z" })).toEqual({
+      ok: false,
+      code: "invalid_range",
+    });
     expect(batch).not.toHaveBeenCalled();
   });
 
   it("does not confuse a fake source's metadata with actual storage validity", () => {
-    expect(decodeFlowClickSource({ ...source(), statistics: { elapsed_ms: 0, rows_read: NaN, bytes_read: 0 } })).toEqual({ ok: false, code: "source_invalid_response" });
+    expect(
+      decodeFlowClickSource({ ...source(), statistics: { elapsed_ms: 0, rows_read: NaN, bytes_read: 0 } }),
+    ).toEqual({ ok: false, code: "source_invalid_response" });
   });
 });
