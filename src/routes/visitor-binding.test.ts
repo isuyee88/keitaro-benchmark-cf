@@ -254,7 +254,21 @@ describe("#135 real browser visitor Regular Flow binding", () => {
     expect(await (await f.hit(cookie)).text()).toBe("B");
   });
 
-  it.each(["privacy", "cookies", "sl", "slo", "random", "sequential", "old-snapshot"])(
+  it.each(["sl", "slo"])("retains the Regular Flow under %s policy", async (policy) => {
+    const f = fixture();
+    f.campaign.bindVisitors = policy;
+    const binding = vi.spyOn(f.shard, "selectVisitorFlow");
+    const cookie = visitorCookie(await f.hit());
+    expect(cookie).not.toBe("");
+    f.setFlows([flow("A", 0), flow("B", 100)]);
+    const response = await f.hit(cookie);
+    expect(await response.text()).toBe("A");
+    expect(visitorCookie(response)).toBe(cookie);
+    expect(binding).toHaveBeenCalledTimes(2);
+    expect(binding.mock.calls[1][0]).toMatchObject({ eligibleFlowIds: ["A", "B"], newFlowId: "B" });
+  });
+
+  it.each(["privacy", "cookies", "random", "sequential", "old-snapshot"])(
     "does not bind under %s",
     async (disabled) => {
       const f = fixture();
@@ -262,7 +276,6 @@ describe("#135 real browser visitor Regular Flow binding", () => {
       const binding = vi.spyOn(f.shard, "selectVisitorFlow");
       if (disabled === "privacy") f.runtime.privacy = { allowCollectingData: false };
       if (disabled === "cookies") f.runtime.main = { trackingCookies: false };
-      if (disabled === "sl" || disabled === "slo") f.campaign.bindVisitors = disabled;
       if (disabled === "random" || disabled === "sequential") f.campaign.flowRotation = disabled;
       if (disabled === "old-snapshot") delete f.campaign.bindingGeneration;
       const response = await f.hit(cookie);
@@ -284,11 +297,12 @@ describe("#135 real browser visitor Regular Flow binding", () => {
     spy.mockRestore();
   });
 
-  it("binding RPC failure follows the existing DO 500 response without issuing identity cookies", async () => {
+  it("binding RPC failure returns an unavailable Flow without issuing identity cookies", async () => {
     const f = fixture();
     vi.spyOn(f.shard, "selectVisitorFlow").mockRejectedValue(new Error("binding storage unavailable"));
     const response = await f.hit();
-    expect(response.status).toBe(500);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ ok: false, status: 404 });
     expect(visitorCookie(response)).toBe("");
     expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
   });
