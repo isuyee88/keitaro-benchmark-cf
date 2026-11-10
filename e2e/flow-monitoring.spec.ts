@@ -105,7 +105,9 @@ test("#172 Monitoring creates complete settings and edits with the loaded task r
   await page.getByLabel("Action", { exact: true }).selectOption("replace_direct_url");
   await page.getByLabel("Action value", { exact: true }).fill("https://replacement.example/");
   await page.getByLabel("Alternative URLs", { exact: true }).fill("https://backup.example/");
+  await page.getByLabel("Condition", { exact: true }).selectOption("av_detected");
   await page.getByLabel("Scan page", { exact: true }).check();
+  await page.getByLabel("Condition", { exact: true }).selectOption("not_respond");
   await page.getByTestId("monitoring-save").click();
   await expect.poll(() => control.writes.length).toBe(1);
   expect(control.writes[0]).toMatchObject({
@@ -147,6 +149,31 @@ test("#172 Monitoring exposes rotator and antivirus capability without hiding pr
   await expect(page.getByTestId("monitoring-av-capability")).toContainText("provider");
   await page.getByLabel("Action", { exact: true }).selectOption("grab_from_page");
   await expect(page.getByLabel("Action value", { exact: true })).toBeVisible();
+});
+
+test("#172 Scan page applies only to antivirus and preserves other condition and rotator drafts", async ({ page }) => {
+  await monitoringApi(page);
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByTestId("monitoring-add").click();
+  const condition = page.getByLabel("Condition", { exact: true });
+  const scan = page.getByLabel("Scan page", { exact: true });
+  await expect(scan).toHaveCount(0);
+  await condition.selectOption("contains");
+  await page.getByLabel("Condition value", { exact: true }).fill("content marker");
+  await page.getByLabel("Action", { exact: true }).selectOption("grab_from_page");
+  await page.getByLabel("Action value", { exact: true }).fill("https://rotator.example/current");
+  await expect(scan).toHaveCount(0);
+  await condition.selectOption("av_detected");
+  await scan.check();
+  await expect(page.getByTestId("monitoring-av-capability")).toContainText("no antivirus scan is performed");
+  await condition.selectOption("contains");
+  await expect(scan).toHaveCount(0);
+  await expect(page.getByLabel("Condition value", { exact: true })).toHaveValue("content marker");
+  await expect(page.getByLabel("Action", { exact: true })).toHaveValue("grab_from_page");
+  await expect(page.getByLabel("Action value", { exact: true })).toHaveValue("https://rotator.example/current");
+  await condition.selectOption("av_detected");
+  await expect(scan).toBeChecked();
 });
 
 test("#172 Monitoring history uses stable pages of twenty events", async ({ page }) => {

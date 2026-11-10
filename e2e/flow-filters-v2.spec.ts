@@ -182,11 +182,15 @@ for (const entity of ["campaigns", "sources"] as const) {
     const editor = page.getByTestId("inbound-parameters-editor");
     await expect(editor).toContainText("Campaign > Source > canonical > global");
     await expect(editor.getByLabel("Inbound field 1")).toHaveValue("keyword");
+    await editor.getByLabel("Query parameter names 1").fill("invalid query name");
+    const saves = page.getByRole("button", { name: "Save", exact: true });
+    for (const save of await saves.all()) await expect(save).toBeDisabled();
+    expect(state.writes).toHaveLength(0);
     await editor.getByLabel("Query parameter names 1").fill("campaign_kw, click_term");
     await editor.getByRole("button", { name: "Add inbound mapping", exact: true }).click();
     await editor.getByLabel("Inbound field 2").selectOption("sub_id_30");
     await editor.getByLabel("Query parameter names 2").fill("slot30");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).first().click();
     await expect.poll(() => state.writes.length).toBe(1);
     expect(state.writes[0].inbound_parameters).toEqual({
       keyword: ["campaign_kw", "click_term"],
