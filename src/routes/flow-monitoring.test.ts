@@ -31,11 +31,49 @@ describe("Monitoring API configuration, actions and history", () => {
       },
       { DB, DOMAIN_CONFIG_CACHE: { put: vi.fn(), delete: vi.fn() } },
     );
-  const create = async (body = payload) =>
+  const create = async (body: Record<string, unknown> = payload) =>
     (await (await call("POST", base, body)).json()) as { task: Record<string, unknown> };
 
   it.each(["not_respond", "av_detected"])("accepts the documented condition %s", async (condition_type) => {
     expect((await call("POST", base, { ...payload, condition_type })).status).toBe(201);
+  });
+
+  it("creates a Do nothing task without an action URL and reads it independently", async () => {
+    const response = await call("POST", base, { ...payload, action_type: "do_nothing" });
+    expect(response.status).toBe(201);
+    const { task } = (await response.json()) as { task: { id: number } };
+    expect(await (await call("GET", base)).json()).toMatchObject({
+      tasks: [{ id: task.id, action_type: "do_nothing", action_value: null }],
+    });
+    const before = await DB.prepare("SELECT * FROM flows WHERE id=1").first();
+    expect(await (await call("POST", `${base}/${task.id}/run`)).json()).toMatchObject({
+      run: {
+        outcome: "met",
+        actionApplied: false,
+        actionState: "not_applied",
+        actionReason: "configured-do-nothing",
+      },
+    });
+    expect(await DB.prepare("SELECT * FROM flows WHERE id=1").first()).toEqual(before);
+    expect(await (await call("GET", "/api/admin/flows/1/monitoring-events")).json()).toMatchObject({
+      total: 1,
+      events: [{ action_type: "do_nothing", condition_outcome: "met", action_applied: 0 }],
+    });
+  });
+
+  it("switches a webhook to Do nothing and clears its saved action URL with revision protection", async () => {
+    const { task } = await create({ ...payload, action_type: "webhook", action_value: "https://hook.example/" });
+    const body = {
+      ...payload,
+      action_type: "do_nothing",
+      action_value: null,
+      task_revision: task.task_revision,
+    };
+    expect((await call("PUT", `${base}/${task.id}`, body)).status).toBe(200);
+    const read = (await (await call("GET", base)).json()) as { tasks: Array<Record<string, unknown>> };
+    expect(read.tasks[0]).toMatchObject({ id: task.id, action_type: "do_nothing", action_value: null });
+    expect(read.tasks[0].task_revision).not.toBe(task.task_revision);
+    expect((await call("PUT", `${base}/${task.id}`, body)).status).toBe(409);
   });
 
   it("persists rotator source, alternatives and page scan settings", async () => {

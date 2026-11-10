@@ -397,7 +397,7 @@ export const monitoringTaskSchema = z
     target_value: z.string().trim().min(1).max(2048),
     condition_type: z.enum(["url_is_down", "not_respond", "contains", "not_contains", "always", "av_detected"]),
     condition_value: z.string().trim().max(1024).nullable().default(null),
-    action_type: z.enum(["disable_flow", "replace_direct_url", "webhook", "grab_from_page"]),
+    action_type: z.enum(["disable_flow", "do_nothing", "replace_direct_url", "webhook", "grab_from_page"]),
     action_value: z.string().trim().max(2048).nullable().default(null),
     alternative_urls: z
       .string()
@@ -439,6 +439,7 @@ export const monitoringTaskSchema = z
     }
     if (
       v.action_type !== "disable_flow" &&
+      v.action_type !== "do_nothing" &&
       !v.action_value &&
       !(v.action_type === "replace_direct_url" && v.alternative_urls)
     ) {

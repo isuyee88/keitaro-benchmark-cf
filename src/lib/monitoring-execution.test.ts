@@ -54,6 +54,111 @@ describe("#172 Monitoring actions and execution safety", () => {
   }
   const run = (task: monitoring.MonitoringTaskRow) => monitoring.runMonitoringTask(env(), task) as Promise<any>;
 
+  it.each([
+    { condition_type: "always", status: 200, body: "", outcome: "met", cause: "always", requests: 0 },
+    { condition_type: "not_respond", status: 404, body: "removed", outcome: "met", cause: "http-404", requests: 1 },
+    { condition_type: "not_respond", status: 200, body: "healthy", outcome: "not_met", cause: "http-200", requests: 1 },
+    {
+      condition_type: "contains",
+      status: 200,
+      body: "marker",
+      outcome: "met",
+      cause: "http-200:contains",
+      requests: 1,
+    },
+    {
+      condition_type: "contains",
+      status: 200,
+      body: "other",
+      outcome: "not_met",
+      cause: "http-200:no-contains",
+      requests: 1,
+    },
+    {
+      condition_type: "av_detected",
+      status: 200,
+      body: "",
+      outcome: "unavailable",
+      cause: "av-provider-unavailable",
+      requests: 0,
+    },
+  ] as const)("Do nothing records $condition_type / $outcome without business side effects", async (example) => {
+    const task = await seed({
+      condition_type: example.condition_type,
+      condition_value: "marker",
+      action_type: "do_nothing",
+      // A legacy/stale action URL must never be called by this action.
+      action_value: "https://old-webhook.example/",
+    });
+    const before = await DB.prepare("SELECT * FROM flows WHERE id=1").first();
+    const campaign = await DB.prepare("SELECT * FROM campaigns WHERE id=1").first();
+    const fetcher = vi.fn().mockImplementation(() => new Response(example.body, { status: example.status }));
+    vi.stubGlobal("fetch", fetcher);
+    const cache = { put, delete: vi.fn() };
+    const result = await monitoring.runMonitoringTask({ DB, DOMAIN_CONFIG_CACHE: cache } as any, task);
+    expect(result).toMatchObject({
+      outcome: example.outcome,
+      cause: example.cause,
+      actionApplied: false,
+      actionState: "not_applied",
+      ...(example.outcome === "met" ? { actionReason: "configured-do-nothing" } : {}),
+    });
+    expect(fetcher).toHaveBeenCalledTimes(example.requests);
+    if (example.requests) expect(fetcher.mock.calls[0][0]).toBe(task.target_value);
+    expect(await DB.prepare("SELECT * FROM flows WHERE id=1").first()).toEqual(before);
+    expect(await DB.prepare("SELECT * FROM campaigns WHERE id=1").first()).toEqual(campaign);
+    expect((await DB.prepare("SELECT * FROM flow_runtime_mutations").all()).results).toEqual([]);
+    expect(cache.put).not.toHaveBeenCalled();
+    expect(cache.delete).not.toHaveBeenCalled();
+    expect(
+      await DB.prepare("SELECT last_run_at,last_result,lease_token,lease_until FROM monitoring_tasks WHERE id=?")
+        .bind(task.id)
+        .first(),
+    ).toEqual({
+      last_run_at: result.last_run_at,
+      last_result: result.last_result,
+      lease_token: null,
+      lease_until: null,
+    });
+    expect((await DB.prepare("SELECT * FROM monitoring_events").all()).results).toEqual([
+      expect.objectContaining({
+        source: "manual",
+        condition_outcome: example.outcome,
+        cause: example.cause,
+        action_type: "do_nothing",
+        action_state: "not_applied",
+        action_applied: 0,
+        action_reason: example.outcome === "met" ? "configured-do-nothing" : null,
+        completed_at: result.last_run_at,
+      }),
+    ]);
+  });
+
+  it("runs a due Do nothing task through Cron and respects its next interval", async () => {
+    const task = await seed({ condition_type: "always", action_type: "do_nothing" });
+    const before = await DB.prepare("SELECT * FROM flows WHERE id=1").first();
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const result = await monitoring.runDueMonitoringTasks(env());
+    expect(result).toMatchObject({
+      attempted: 1,
+      results: [
+        { outcome: "met", actionState: "not_applied", actionApplied: false, actionReason: "configured-do-nothing" },
+      ],
+    });
+    expect(await monitoring.runDueMonitoringTasks(env())).toEqual({ attempted: 0, results: [] });
+    expect(await DB.prepare("SELECT last_run_at FROM monitoring_tasks WHERE id=?").bind(task.id).first()).toEqual({
+      last_run_at: result.results[0].last_run_at,
+    });
+    expect((await DB.prepare("SELECT source,action_applied FROM monitoring_events").all()).results).toEqual([
+      { source: "cron", action_applied: 0 },
+    ]);
+    expect(await DB.prepare("SELECT * FROM flows WHERE id=1").first()).toEqual(before);
+    expect((await DB.prepare("SELECT * FROM flow_runtime_mutations").all()).results).toEqual([]);
+    expect(put).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("not_respond really disables the Flow and publishes its Campaign snapshot", async () => {
     const task = await seed({ condition_type: "not_respond" } as any);
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("unavailable", { status: 503 })));

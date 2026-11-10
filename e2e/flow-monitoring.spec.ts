@@ -138,6 +138,76 @@ test("#172 Monitoring distinguishes matched conditions from unapplied actions an
   await expect(history).toContainText("unavailable");
 });
 
+test("#172 Do nothing clears a previous action URL and records its check without changing the Flow", async ({
+  page,
+}) => {
+  const { control, fixture } = await monitoringApi(page);
+  control.tasks = [{ ...fixture, action_type: "webhook", action_value: "https://hook.example/" }];
+  await page.route("**/api/admin/flows/1/monitoring-tasks/1/run", async (route) => {
+    control.ran = true;
+    return route.fulfill({
+      json: {
+        ok: true,
+        run: {
+          outcome: "met",
+          cause: "always",
+          actionApplied: false,
+          actionState: "not_applied",
+          actionReason: "configured-do-nothing",
+        },
+        task: control.tasks[0],
+      },
+    });
+  });
+  await page.route("**/api/admin/flows/1/monitoring-events?**", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        total: control.ran ? 1 : 0,
+        events: control.ran
+          ? [
+              {
+                id: "noop-1",
+                task_id: 1,
+                source: "manual",
+                started_at: "2026-11-10T01:00:00Z",
+                completed_at: "2026-11-10T01:00:01Z",
+                condition_outcome: "met",
+                cause: "always",
+                action_state: "not_applied",
+                action_applied: 0,
+                action_reason: "configured-do-nothing",
+              },
+            ]
+          : [],
+      },
+    }),
+  );
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByTestId("monitoring-edit-1").click();
+  await expect(page.getByLabel("Action value", { exact: true })).toHaveValue("https://hook.example/");
+  await page.getByLabel("Action", { exact: true }).selectOption("do_nothing");
+  await expect(page.getByLabel("Action value", { exact: true })).toHaveCount(0);
+  await page.getByTestId("monitoring-save").click();
+  await expect.poll(() => control.writes.length).toBe(1);
+  expect(control.writes[0]).toMatchObject({
+    action_type: "do_nothing",
+    action_value: null,
+    task_revision: "task-current",
+  });
+  await page.getByTestId("monitoring-edit-1").click();
+  await expect(page.getByLabel("Action", { exact: true })).toHaveValue("do_nothing");
+  await expect(page.getByLabel("Action value", { exact: true })).toHaveCount(0);
+  await page.getByTestId("monitoring-run-1").click();
+  const feedback = page.getByTestId("monitoring-run-feedback");
+  await expect(feedback).toContainText("Condition: met");
+  await expect(feedback).toContainText("Action: not_applied");
+  await expect(feedback).toContainText("configured-do-nothing");
+  await expect(page.getByTestId("monitoring-history")).toContainText("configured-do-nothing");
+  await expect(page.getByTestId("monitoring-flow-changed")).toHaveCount(0);
+});
+
 test("#172 Monitoring exposes rotator and antivirus capability without hiding provider requirements", async ({
   page,
 }) => {

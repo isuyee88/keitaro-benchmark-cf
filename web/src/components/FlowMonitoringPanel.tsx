@@ -371,12 +371,13 @@ export default function FlowMonitoringPanel({
                 onChange={(event) => updateForm({ action_type: event.target.value })}
               >
                 <option value="disable_flow">Disable flow</option>
+                <option value="do_nothing">Do nothing</option>
                 <option value="replace_direct_url">Replace to</option>
                 <option value="grab_from_page">Grab from page</option>
                 <option value="webhook">Webhook</option>
               </select>
             </label>
-            {taskForm.action_type !== "disable_flow" && (
+            {!["disable_flow", "do_nothing"].includes(taskForm.action_type) && (
               <label className="block space-y-1 text-sm">
                 <span>Action value</span>
                 <input
@@ -467,7 +468,9 @@ export default function FlowMonitoringPanel({
                     condition_type: taskForm.condition_type,
                     condition_value: needsConditionValue ? taskForm.condition_value || null : null,
                     action_type: taskForm.action_type,
-                    action_value: taskForm.action_type === "disable_flow" ? null : taskForm.action_value || null,
+                    action_value: ["disable_flow", "do_nothing"].includes(taskForm.action_type)
+                      ? null
+                      : taskForm.action_value || null,
                     alternative_urls: taskForm.alternative_urls,
                     scan_page: taskForm.scan_page ? 1 : 0,
                     interval_minutes: Number(taskForm.interval_minutes),
