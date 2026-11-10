@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 
-import { mockSettingsApi } from "./helpers";
+import { mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
 
 // F7 #3/#15–#21：对象编辑器字段补齐的 UI 契约。
 // 数据为脱敏 fixture；SQL/校验语义由 src/routes/admin.test.ts 覆盖。
@@ -23,6 +23,7 @@ async function pickTemplate(page: Page, label: string, query: string, option: Re
 }
 
 async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
+  await mockCampaignClickApiMetadata(page);
   const store: Record<string, Row[]> = {
     campaigns: [],
     offers: [],
@@ -1234,10 +1235,11 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
     conversion_timezone: "America/New_York",
   });
 
-  // campaigns：tracking cookies / token / visitor 绑定 / 自动成本（整页编辑器）。
+  // campaigns：tracking cookies / visitor 绑定 / 自动成本；API 凭证由独立控件管理。
   await page.goto("/campaigns/new");
   await page.getByLabel("Campaign name", { exact: true }).fill("Campaign Align");
-  await page.getByLabel("Token ({campaign})").fill("tok-align");
+  await expect(page.getByLabel("Token ({campaign})")).toHaveCount(0);
+  await expect(page.getByTestId("campaign-click-api")).toContainText("Save this Campaign before enabling Click API");
   await page.getByLabel("Bind visitors").selectOption("slo");
   await page.getByLabel("Cost auto").check();
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
@@ -1248,7 +1250,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1].body).toMatchObject({
     cookies_ttl: null,
-    token: "tok-align",
+    token: null,
     bind_visitors: "slo",
     cost_auto: 1,
     send_se_referrer: 1,
