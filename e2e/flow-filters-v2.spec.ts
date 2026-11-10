@@ -117,6 +117,71 @@ test("#190 Filters expose trusted-input limits and disable provider-only choices
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 });
 
+for (const valueMode of ["OR", "AND"] as const) {
+  test(`#190 Boolean ${valueMode} filters display and edit every stored value without discarding duplicates`, async ({
+    page,
+  }) => {
+    const row = { type: "bot", values: ["true", "false"], mode: "IS", valueMode, match: "exact" };
+    const state = await editorApi(page, "flows", {
+      filters: JSON.stringify({ version: 2, mode: "AND", rows: [row] }),
+    });
+    await page.goto("/flows/1");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    const values = page.getByLabel("Filter values 1");
+    await expect(values).toHaveValue("true, false");
+    await expect(page.getByLabel("Filter value relation 1")).toHaveValue(valueMode);
+    await values.fill("false, true, false");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    expect(JSON.parse(String(state.writes[0].filters)).rows).toEqual([{ ...row, values: ["false", "true", "false"] }]);
+    await page.goto("/flows/1");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await expect(page.getByLabel("Filter values 1")).toHaveValue("false, true, false");
+    await expect(page.getByLabel("Filter value relation 1")).toHaveValue(valueMode);
+  });
+}
+
+test("#190 empty Boolean values are visibly ignored and can be cleared without becoming True", async ({ page }) => {
+  const row = { type: "bot", values: [], mode: "IS_NOT", valueMode: "AND", match: "exact" };
+  const state = await editorApi(page, "flows", {
+    filters: JSON.stringify({ version: 2, mode: "AND", rows: [row] }),
+  });
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const values = page.getByLabel("Filter values 1");
+  await expect(values).toHaveValue("");
+  await expect(page.getByTestId("flow-filter-row-1")).toContainText("This condition is ignored");
+  await values.fill("true, false");
+  await expect(page.getByTestId("flow-filter-row-1")).not.toContainText("This condition is ignored");
+  await values.fill("invalid");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await values.fill("");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(JSON.parse(String(state.writes[0].filters)).rows).toEqual([row]);
+});
+
+test("#190 only known empty filters are labelled ignored while unknown empty rows still block Save", async ({
+  page,
+}) => {
+  await editorApi(page, "flows", { filters: JSON.stringify({ bot: [], unknown_filter: [] }) });
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByTestId("flow-filter-row-1")).toContainText("This condition is ignored");
+  await expect(page.getByTestId("flow-filter-row-2")).not.toContainText("This condition is ignored");
+  await expect(page.getByTestId("flow-filter-error-2")).toContainText("unknown filter");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+});
+
+test("#190 safe mask help distinguishes arbitrary spans from single digits", async ({ page }) => {
+  await editorApi(page);
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByTestId("flow-filter-capabilities")).toContainText("* matches any span");
+  await expect(page.getByTestId("flow-filter-capabilities")).toContainText("? matches one digit");
+});
+
 test("#190 Filters keep invalid and unavailable stored conditions visible and block saving", async ({ page }) => {
   await editorApi(page, "flows", {
     filters: JSON.stringify({ keyword: ["@regexp /vpn.*/"], proxy: ["true"], unknown_filter: ["keep-me"] }),
