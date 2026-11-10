@@ -53,6 +53,43 @@ describe("Monitoring API configuration, actions and history", () => {
     });
   });
 
+  it.each([null, ""])(
+    "creates and executes replacement from alternatives with no primary URL: %j",
+    async (action_value) => {
+      const alternative_urls = Array.from({ length: 16 }, (_, index) => `https://backup${index}.example/`).join("\n");
+      const response = await call("POST", base, {
+        ...payload,
+        action_type: "replace_direct_url",
+        action_value,
+        alternative_urls,
+      });
+      expect(response.status).toBe(201);
+      const { task } = (await response.json()) as { task: { id: number } };
+      const run = await call("POST", `${base}/${task.id}/run`);
+      expect(run.status).toBe(200);
+      expect(await run.json()).toMatchObject({ run: { outcome: "met", actionApplied: true, actionState: "applied" } });
+      expect(await DB.prepare("SELECT direct_url FROM flows WHERE id=1").first()).toEqual({
+        direct_url: "https://backup0.example/",
+      });
+      expect(
+        (
+          await call("POST", base, {
+            ...payload,
+            action_type: "replace_direct_url",
+            action_value: "https://primary.example/",
+            alternative_urls,
+          })
+        ).status,
+      ).toBe(400);
+    },
+  );
+
+  it("rejects replacement when neither a primary nor alternatives exist", async () => {
+    expect(
+      (await call("POST", base, { ...payload, action_type: "replace_direct_url", action_value: null })).status,
+    ).toBe(400);
+  });
+
   it.each([
     { target_value: "http://169.254.169.254/" },
     { target_value: "https://probe.example/{macro}" },
