@@ -6,6 +6,7 @@ import { validFlowDirectUrl } from "../../shared/flow-schema";
 
 import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
 import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
+import { safeMonitoringUrl } from "./monitoring-network";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -372,28 +373,44 @@ export const flowSchema = z.object({
   notes,
 });
 
-/** #106-S1：Monitoring 任务（表 monitoring_tasks，挂在 flow 下而非通用对象）。
- *  四要素：Target（url 字面量 / offer 运行时解析）× Condition × Action（S1 仅存储，S2 执行）× Interval。
- *  条件值/动作值仅在对应类型下有意义，superRefine 交叉校验；action 与 #104 的 flow action_type
- *  是两个概念（那是点击内容分支，这是监控响应动作）。 */
+/** Monitoring 的配置与运行时共用具体公共 URL 契约，不接受宏或内部网络目的地。 */
 export const monitoringTaskSchema = z
   .object({
     target_type: z.enum(["url", "offer"]),
-    // url 时必须是 http(s) URL；offer 时是对象 id（数字化字符串，0020+ 整型主键）。
     target_value: z.string().trim().min(1).max(2048),
-    condition_type: z.enum(["url_is_down", "contains", "not_contains", "always"]),
+    condition_type: z.enum(["url_is_down", "not_respond", "contains", "not_contains", "always", "av_detected"]),
     condition_value: z.string().trim().max(1024).nullable().default(null),
-    action_type: z.enum(["disable_flow", "replace_direct_url", "webhook"]),
+    action_type: z.enum(["disable_flow", "replace_direct_url", "webhook", "grab_from_page"]),
     action_value: z.string().trim().max(2048).nullable().default(null),
+    alternative_urls: z
+      .string()
+      .max(32768)
+      .default("")
+      .transform((value) =>
+        value
+          .split(/\r?\n/)
+          .map((url) => url.trim())
+          .filter(Boolean)
+          .join("\n"),
+      ),
+    scan_page: bool01,
     interval_minutes: z.number().int().min(1).max(1440).default(15),
     state: z.enum(["active", "paused"]).default("active"),
+    task_revision: z.string().trim().min(1).max(128).optional(),
   })
   .superRefine((v, ctx) => {
-    if (v.target_type === "url" && !/^https?:\/\//i.test(v.target_value)) {
+    if (v.target_type === "url" && !safeMonitoringUrl(v.target_value)) {
       ctx.addIssue({
         code: "custom",
         path: ["target_value"],
-        message: "target_value must be an http(s):// URL when target_type=url",
+        message: "target_value must be a concrete public http(s):// URL when target_type=url",
+      });
+    }
+    if (v.target_type === "offer" && !/^[1-9]\d{0,14}$/.test(v.target_value)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["target_value"],
+        message: "target_value must be a positive integer offer ID when target_type=offer",
       });
     }
     if ((v.condition_type === "contains" || v.condition_type === "not_contains") && !v.condition_value) {
@@ -410,18 +427,31 @@ export const monitoringTaskSchema = z
         message: "action_value is required unless action_type=disable_flow",
       });
     }
-    if (v.action_type === "replace_direct_url" && v.action_value && !/^https:\/\//i.test(v.action_value)) {
+    if (v.action_type === "replace_direct_url" && v.action_value && !safeMonitoringUrl(v.action_value, true)) {
       ctx.addIssue({
         code: "custom",
         path: ["action_value"],
-        message: "replace_direct_url action_value must be an https:// URL",
+        message: "replace_direct_url action_value must be a concrete public https:// URL",
       });
     }
-    if (v.action_type === "webhook" && v.action_value && !/^https?:\/\//i.test(v.action_value)) {
+    if (
+      (v.action_type === "webhook" || v.action_type === "grab_from_page") &&
+      v.action_value &&
+      !safeMonitoringUrl(v.action_value)
+    ) {
       ctx.addIssue({
         code: "custom",
         path: ["action_value"],
-        message: "webhook action_value must be an http(s):// URL",
+        message: "action_value must be a concrete public http(s):// URL",
+      });
+    }
+    const alternatives = v.alternative_urls ? v.alternative_urls.split("\n") : [];
+    const primaryCount = v.action_type === "replace_direct_url" ? 1 : 0;
+    if (alternatives.length + primaryCount > 16 || alternatives.some((url) => !safeMonitoringUrl(url, true))) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["alternative_urls"],
+        message: "replacement candidates must contain at most 16 concrete public https:// URLs",
       });
     }
   });

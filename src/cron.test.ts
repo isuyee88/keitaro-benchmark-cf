@@ -57,13 +57,19 @@ describe("scheduled worker tasks", () => {
     mocks.drainFlowRuntimePublications.mockRejectedValueOnce(new Error("private diagnostic details"));
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      await scheduled({ cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController, { DB: {} } as Env, {} as ExecutionContext);
+      await scheduled(
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+        { DB: {} } as Env,
+        {} as ExecutionContext,
+      );
       expect(mocks.runDueMonitoringTasks).toHaveBeenCalledOnce();
       expect(mocks.drainFlowRuntimePublications).toHaveBeenCalledOnce();
       expect(mocks.runRollup).toHaveBeenCalledOnce();
       expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
       expect(JSON.stringify(log.mock.calls)).not.toContain("private diagnostic details");
-    } finally { log.mockRestore(); }
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("writes per-delivery admin logs for scheduled retries", async () => {
