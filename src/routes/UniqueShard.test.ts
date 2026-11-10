@@ -5,8 +5,12 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { UniqueShard } from "../durable/UniqueShard";
 
-function makeShard(getOverride?: (key: string, map: Map<string, unknown>) => Promise<unknown>): {
+function makeShard(
+  getOverride?: (key: string, map: Map<string, unknown>) => Promise<unknown>,
+  putOverride?: (key: string, value: unknown, map: Map<string, unknown>) => Promise<void>,
+): {
   shard: UniqueShard;
+  reopen: () => UniqueShard;
   map: Map<string, unknown>;
   list: ReturnType<typeof vi.fn>;
 } {
@@ -24,7 +28,8 @@ function makeShard(getOverride?: (key: string, map: Map<string, unknown>) => Pro
     get: async <T>(key: string): Promise<T | undefined> =>
       (getOverride ? await getOverride(key, map) : map.get(key)) as T | undefined,
     put: async (key: string, value: unknown): Promise<void> => {
-      map.set(key, value);
+      if (putOverride) await putOverride(key, value, map);
+      else map.set(key, value);
     },
     delete: async (key: string): Promise<boolean> => map.delete(key),
     list,
@@ -43,7 +48,8 @@ function makeShard(getOverride?: (key: string, map: Map<string, unknown>) => Pro
     storage,
     id: { name: "test-shard" },
   };
-  return { shard: new UniqueShard(ctx as never, {} as never), map, list };
+  const reopen = () => new UniqueShard(ctx as never, {} as never);
+  return { shard: reopen(), reopen, map, list };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -373,6 +379,43 @@ describe("independent Landing and Offer visitor bundles", () => {
     expect(records(map)[0][1]).toMatchObject({ offerId: "" });
   });
 
+  it("sl without a Landing does not consume target storage capacity", async () => {
+    const { shard, map, list } = makeShard();
+    expect(await choose(shard, request({ policy: "sl", eligibleLandingIds: [], proposedLandingId: "" }))).toEqual({
+      landingId: "",
+      offerId: "O1",
+    });
+    expect(map.size).toBe(0);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("recovers Landing and Offer affinity after a cold instance starts", async () => {
+    const { shard, reopen } = makeShard();
+    await choose(shard);
+    expect(await choose(reopen(), request({ proposedLandingId: "L2", proposedOfferId: "O2" }))).toEqual({
+      landingId: "L1",
+      offerId: "O1",
+    });
+  });
+
+  it("rolls back the complete target write when metadata persistence fails, then releases the queue", async () => {
+    let fail = true;
+    const { shard, map } = makeShard(undefined, async (key, value, storage) => {
+      if (key === "visitor_bundle_meta:v1" && fail) {
+        fail = false;
+        throw new Error("metadata write failed");
+      }
+      storage.set(key, value);
+    });
+    await expect(choose(shard)).rejects.toThrow("metadata write failed");
+    expect(map.size).toBe(0);
+    expect(await choose(shard, request({ proposedLandingId: "L2", proposedOfferId: "O2" }))).toEqual({
+      landingId: "L2",
+      offerId: "O2",
+    });
+    expect(map.get("visitor_bundle_meta:v1")).toMatchObject({ count: 1 });
+  });
+
   it("After with a Landing binds its Offer only at CTA, then preserves it across later entries", async () => {
     const { shard, map } = makeShard();
     const entry = request({ selectionStage: "after", eligibleOfferIds: [], proposedOfferId: "" });
@@ -452,6 +495,39 @@ describe("independent Landing and Offer visitor bundles", () => {
       { landingId: "L1", offerId: "O1" },
     );
     expect(records(map)).toHaveLength(0);
+  });
+
+  it("expired CTA does not resurrect or renew its old entry", async () => {
+    const { shard, map } = makeShard();
+    const time = vi.spyOn(Date, "now").mockReturnValue(1000);
+    await choose(shard);
+    const before = JSON.stringify([...map]);
+    time.mockReturnValue(11_000);
+    expect(
+      await choose(
+        shard,
+        request({ stage: "cta", selectionStage: "after", eligibleLandingIds: ["L1"], proposedOfferId: "O2" }),
+      ),
+    ).toEqual({ landingId: "L1", offerId: "O2" });
+    expect(JSON.stringify([...map])).toBe(before);
+  });
+
+  it("replaces an unavailable pool Offer at After CTA and persists the newly eligible one", async () => {
+    const { shard, map } = makeShard();
+    await choose(shard);
+    expect(
+      await choose(
+        shard,
+        request({
+          stage: "cta",
+          selectionStage: "after",
+          eligibleLandingIds: ["L1"],
+          eligibleOfferIds: ["O2"],
+          proposedOfferId: "O2",
+        }),
+      ),
+    ).toEqual({ landingId: "L1", offerId: "O2" });
+    expect(records(map)[0][1]).toMatchObject({ offerId: "O2" });
   });
 
   it("Before CTA retains its signed choice and cannot rewrite a later entry choice", async () => {

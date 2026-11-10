@@ -52,4 +52,26 @@ describe("independent visitor bundle adapter", () => {
     await expect(binding(choice)).rejects.toThrow("unavailable");
     expect(stub.selectVisitorBundle.mock.calls[0][0]).toMatchObject({ ttlSeconds: 86400, policy: "sl" });
   });
+
+  it("does not let additional runtime choice fields override trusted visitor authority", async () => {
+    const stub = { selectVisitorBundle: vi.fn().mockResolvedValue({ landingId: "L1", offerId: "O1" }) };
+    const binding = (await adapter())(stub, context);
+    await binding({
+      ...choice,
+      visitorKey: "forged-browser",
+      generation: "stale-policy",
+      flowId: "other-flow",
+      policy: "s",
+      ttlSeconds: 31_536_000,
+      destinationUrl: "https://outside.example/",
+    });
+    expect(stub.selectVisitorBundle.mock.calls[0][0]).toEqual({
+      ...choice,
+      visitorKey: context.visitorKey,
+      generation: context.generation,
+      flowId: context.flowId,
+      policy: context.policy,
+      ttlSeconds: context.ttlSeconds,
+    });
+  });
 });
