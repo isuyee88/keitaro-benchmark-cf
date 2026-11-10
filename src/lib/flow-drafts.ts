@@ -12,6 +12,7 @@ import {
 import { loadFlowDetail, syncCampaignFlows } from "./flow-config";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
 import { independentActivationError } from "./independent-activation";
+import { validateCampaignTransferTarget } from "./campaign-transfer";
 
 type C = Context<{ Bindings: Env }>;
 type Row = Record<string, unknown>;
@@ -118,6 +119,14 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     return invalid(c, "paired targets, independent pools, direct_url and action_type are mutually exclusive");
   if (next.landing_offer_mode === "independent" && next.action_payload)
     return invalid(c, "independent pools cannot contain an Action payload");
+  if (next.action_type === "send_to_campaign") {
+    const target = await validateCampaignTransferTarget(
+      c.env.DB,
+      next.action_payload,
+      next.campaign_id as string | null,
+    );
+    if (!target.ok) return invalid(c, "Send to Campaign requires a different, active, unarchived Campaign");
+  }
   for (const key of ["landing_pool", "offer_pool"] as const)
     if (!(await validTargets(c, key, children[key])))
       return invalid(c, `${key} targets must be distinct, exist and not be archived`);

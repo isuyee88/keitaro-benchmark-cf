@@ -9,6 +9,8 @@ import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outboun
 import { resolveCapacityOffer } from "../lib/offer-capacity";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { prepareIndependentEntry } from "../lib/independent-runtime";
+import { independentVisitorBinding } from "../lib/independent-visitor-binding";
+import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
@@ -21,6 +23,7 @@ import {
   visitorCookie,
   type VisitorBindingRequest,
   type VisitorBindingResult,
+  type VisitorBundleStub,
 } from "../lib/visitor-binding";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
@@ -229,12 +232,12 @@ click.get("/:token", async (c) => {
   const t0 = performance.now();
 
   // 1) 验签（失败统一 422，不回显原因）
-  const payload: Ct3TokenPayload | null = await ct3.verify(
+  const entryPayload: Ct3TokenPayload | null = await ct3.verify(
     token,
     env.CLICK_TOKEN_SECRET,
     env.CLICK_TOKEN_SECRET_PREVIOUS,
   );
-  if (!payload) {
+  if (!entryPayload) {
     // 签名错/过期/格式错一律 422
     return c.json({ ok: false, status: 422 }, 422);
   }
@@ -254,35 +257,35 @@ click.get("/:token", async (c) => {
   // 2) 并行读取 campaign 配置、flow 快照、token 绑定的 offer 与运行时设置（各 1 次 KV get）。
   //    campaign 配置缺失视为历史数据（fail-open）；配置存在且非 active → 404，不跳转。
   //    运行时设置缺失/损坏时回落代码默认值（loadRuntimeSettings 内部告警，不阻断点击）。
-  const [tokenOffer, campaignCfg, flows, runtime] = await Promise.all([
-    loadOffer(env, payload.offerId),
-    loadCampaignConfig(env, payload.campaignId),
-    loadCampaignFlows(env, payload.campaignId),
+  const [entryTokenOffer, entryCampaignCfg, entryFlows, runtime] = await Promise.all([
+    loadOffer(env, entryPayload.offerId),
+    loadCampaignConfig(env, entryPayload.campaignId),
+    loadCampaignFlows(env, entryPayload.campaignId),
     loadRuntimeSettings(env),
   ]);
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
-  const explicitFlow = payload.flowId ? flows.find((flow) => flow.flowId === payload.flowId) : undefined;
-  if (payload.flowId && (!explicitFlow || flowRuntimeUnavailable(explicitFlow))) {
+  const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
+  if (entryPayload.flowId && (!explicitFlow || flowRuntimeUnavailable(explicitFlow))) {
     return c.json({ ok: false, status: 404 }, 404);
   }
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
-  if (campaignCfg?.state && campaignCfg.state !== "active") {
+  if (entryCampaignCfg?.state && entryCampaignCfg.state !== "active") {
     return c.json({ ok: false, status: 404 }, 404);
   }
   // 2.0 黑白名单（F7 #9）：在去重/写 AE 之前判定，命中不计数（明确不计入报表）。
   //     旧缓存无名单字段 → 空规则 fail-open；命中可选 302 跳转，否则 404。
   if (
-    campaignCfg &&
+    entryCampaignCfg &&
     isBlocked(
       {
-        listMode: campaignCfg.listMode ?? "blacklist",
-        blacklist: campaignCfg.blacklist ?? [],
-        whitelist: campaignCfg.whitelist ?? [],
+        listMode: entryCampaignCfg.listMode ?? "blacklist",
+        blacklist: entryCampaignCfg.blacklist ?? [],
+        whitelist: entryCampaignCfg.whitelist ?? [],
       },
       { ip, country: dims.country, ua, referrer: dims.referrer },
     )
   ) {
-    const target = safeBlockRedirect(campaignCfg.blockRedirect);
+    const target = safeBlockRedirect(entryCampaignCfg.blockRedirect);
     if (target) {
       c.header("Cache-Control", "no-store");
       return c.redirect(target, 302);
@@ -307,23 +310,23 @@ click.get("/:token", async (c) => {
     cf: (c.req.raw as Request & { cf?: Record<string, unknown> }).cf,
     ip: c.req.header("cf-connecting-ip"),
     isBot,
-    campaignAliases: campaignCfg?.inboundAliases,
-    sourceAliases: await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE, campaignCfg?.defaultSourceId, env.DB),
+    campaignAliases: entryCampaignCfg?.inboundAliases,
+    sourceAliases: await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE, entryCampaignCfg?.defaultSourceId, env.DB),
     globalAliases: Object.fromEntries(
       INBOUND_PARAMETER_KEYS.map((key) => [key, (runtime.main.aliases as Record<string, string>)[key] ?? ""]),
     ),
-    sourceFallback: normalizeSourceId(payload.sourceId) || normalizeSourceId(campaignCfg?.defaultSourceId),
+    sourceFallback: normalizeSourceId(entryPayload.sourceId) || normalizeSourceId(entryCampaignCfg?.defaultSourceId),
   });
   if (normalizedInput.warnings.length)
     console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
   const sourceId = normalizeSourceId(normalizedInput.canonical.source);
   const subId = normalizedInput.canonical.sub_id_1;
   const keyword = normalizedInput.canonical.keyword;
-  const clickCost = resolveClickCost(campaignCfg, runtime, requestUrl, normalizedInput);
+  const clickCost = resolveClickCost(entryCampaignCfg, runtime, requestUrl, normalizedInput);
   // #102：Uniqueness filter 需要判重结果——判重本身与 flow 选择无关，故提前到决策前。
   //   privacy.allowCollectingData=false → 不产生统计口径，判重按「新访客」处理（不写 DO 指纹）。
   //   DO 异常时不额外处理：与旧行为一致，由 isUnique 自身语义决定。
-  type UniqueStub = {
+  type UniqueStub = VisitorBundleStub & {
     selectVisitorFlow(input: VisitorBindingRequest): Promise<VisitorBindingResult>;
     isUnique(
       ip: string,
@@ -334,119 +337,256 @@ click.get("/:token", async (c) => {
   let unique = true;
   let uniqueStub: UniqueStub | null = null;
   if (runtime.privacy.allowCollectingData) {
-    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub;
+    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(entryPayload.campaignId)) as unknown as UniqueStub;
     uniqueStub = stub;
     // #135：TTL/bindVisitors 按 campaign 快照配置（旧快照无字段 → undefined → DO 回退 30min/仅 ip_ua）。
     // sl/slo 的旧判重维度仍取签发时 payload 值；这不是 visitor 目标绑定。
     const bindVisitors =
-      campaignCfg?.bindVisitors === "sl" || campaignCfg?.bindVisitors === "slo" ? campaignCfg.bindVisitors : undefined;
-    const ttlMs = campaignCfg?.cookiesTtl && campaignCfg.cookiesTtl > 0 ? campaignCfg.cookiesTtl * 1000 : undefined;
+      entryCampaignCfg?.bindVisitors === "sl" || entryCampaignCfg?.bindVisitors === "slo"
+        ? entryCampaignCfg.bindVisitors
+        : undefined;
+    const ttlMs =
+      entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
     unique = (
       await stub.isUnique(ip, ua, {
         ttlMs,
         bindVisitors,
-        landingId: bindVisitors ? payload.landingId : undefined,
-        offerId: bindVisitors === "slo" ? payload.offerId : undefined,
+        landingId: bindVisitors ? entryPayload.landingId : undefined,
+        offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
       })
     ).isUnique;
   }
-  const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
-  const lifetimeFlows = flows
-    .filter((flow) => {
-      if (flow.state !== "active" || flow.isDefault === 1) return false;
-      const parsed = parseFlowFilters(flow.filters);
-      return (
-        parsed.ok &&
-        parsed.config.rows.some(
-          (row) => row.type === "limit_clicks" && row.window === "all_time" && row.values.length > 0,
-        )
-      );
-    })
-    .map((flow) => ({ flowId: flow.flowId, createdAt: flow.createdAt ?? "" }));
-  // One request-level read supplies all configured windows; KV cache is dataset-scoped and expires after five seconds.
-  const flowClickCounts = flows.some((flow) => {
-    if (flow.state !== "active" || flow.isDefault === 1) return false;
-    const parsed = parseFlowFilters(flow.filters);
-    return parsed.ok && parsed.config.rows.some((row) => row.type === "limit_clicks" && row.values.length);
-  })
-    ? await fetchFlowClickCounts(env, payload.campaignId, {
-        lifetimeFlows,
-        waitUntil: (task) => {
-          try {
-            c.executionCtx.waitUntil(task);
-          } catch {
-            /* app.request tests have no execution context; the promise handles its own errors. */
-          }
-        },
-      })
-    : null;
-  const activeMatching = flows
-    .filter(
-      (f) =>
-        f.state === "active" && f.isDefault !== 1 && matchesNormalizedFlow(f, normalizedInput, unique, flowClickCounts),
-    )
-    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
-  const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
-  const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");
-  const regulars = activeMatching.filter((f) => f.isDefault === 0);
-  // #103：Regular 组抽签按 campaign.flow_rotation 档位（对齐 Keitaro streams.html「Split-testing」）：
-  //   sequential = split-testing off——按 position 从前到后取第一个命中（确定性首位优先）；
-  //   random     = 等权随机（忽略 weight）；
-  //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
-  const rotation = campaignCfg?.flowRotation ?? "weighted";
-  const bindingEnabled =
-    !payload.flowId &&
-    !forcedFlow &&
-    uniqueStub &&
-    runtime.main.trackingCookies &&
-    campaignCfg?.bindVisitors === "s" &&
-    rotation === "weighted" &&
-    campaignCfg.bindingGeneration &&
-    campaignCfg.campaignId === payload.campaignId;
-  const rotationPool = bindingEnabled ? regulars.filter((flow) => flow.campaignId === payload.campaignId) : regulars;
-  const pickedRegular =
-    rotation === "sequential"
-      ? (rotationPool[0] ?? null) // activeMatching 已按 position 升序稳定排序
-      : rotation === "random"
-        ? pickRandom(rotationPool, clickId)
-        : pickWeighted(rotationPool, clickId);
-  let selectedRegular = pickedRegular;
-  if (bindingEnabled && uniqueStub && campaignCfg?.bindingGeneration) {
-    // Refuse an unavailable new weighted candidate before the RPC can persist a browser binding.
-    if (pickedRegular && flowRuntimeUnavailable(pickedRegular)) return c.json({ ok: false, status: 404 }, 404);
-    const identity = await visitorIdentity(
+  let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
+  const identity = () =>
+    (identityPromise ??= visitorIdentity(
       c.req.header("cookie") ?? "",
       env.CLICK_TOKEN_SECRET,
       env.CLICK_TOKEN_SECRET_PREVIOUS,
+    ));
+  const selectFlow = async (
+    payload: Ct3TokenPayload,
+    campaignCfg: CampaignConfig | null,
+    flows: FlowConfig[],
+    tokenOffer: OfferRecord | null,
+  ) => {
+    const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+    const lifetimeFlows = flows
+      .filter((flow) => {
+        if (flow.state !== "active" || flow.isDefault === 1) return false;
+        const parsed = parseFlowFilters(flow.filters);
+        return (
+          parsed.ok &&
+          parsed.config.rows.some(
+            (row) => row.type === "limit_clicks" && row.window === "all_time" && row.values.length > 0,
+          )
+        );
+      })
+      .map((flow) => ({ flowId: flow.flowId, createdAt: flow.createdAt ?? "" }));
+    // One request-level read supplies all configured windows; KV cache is dataset-scoped and expires after five seconds.
+    const flowClickCounts = flows.some((flow) => {
+      if (flow.state !== "active" || flow.isDefault === 1) return false;
+      const parsed = parseFlowFilters(flow.filters);
+      return parsed.ok && parsed.config.rows.some((row) => row.type === "limit_clicks" && row.values.length);
+    })
+      ? await fetchFlowClickCounts(env, payload.campaignId, {
+          lifetimeFlows,
+          waitUntil: (task) => {
+            try {
+              c.executionCtx.waitUntil(task);
+            } catch {
+              /* app.request tests have no execution context; the promise handles its own errors. */
+            }
+          },
+        })
+      : null;
+    const activeMatching = flows
+      .filter(
+        (f) =>
+          f.state === "active" &&
+          f.isDefault !== 1 &&
+          matchesNormalizedFlow(f, normalizedInput, unique, flowClickCounts),
+      )
+      .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
+    const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
+    const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");
+    const regulars = activeMatching.filter((f) => f.isDefault === 0);
+    // #103：Regular 组抽签按 campaign.flow_rotation 档位（对齐 Keitaro streams.html「Split-testing」）：
+    //   sequential = split-testing off——按 position 从前到后取第一个命中（确定性首位优先）；
+    //   random     = 等权随机（忽略 weight）；
+    //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
+    const rotation = campaignCfg?.flowRotation ?? "weighted";
+    const bindingEnabled =
+      !payload.flowId &&
+      !forcedFlow &&
+      uniqueStub &&
+      runtime.main.trackingCookies &&
+      (campaignCfg?.bindVisitors === "s" ||
+        campaignCfg?.bindVisitors === "sl" ||
+        campaignCfg?.bindVisitors === "slo") &&
+      rotation === "weighted" &&
+      campaignCfg.bindingGeneration &&
+      campaignCfg.campaignId === payload.campaignId;
+    const rotationPool = bindingEnabled ? regulars.filter((flow) => flow.campaignId === payload.campaignId) : regulars;
+    const pickedRegular =
+      rotation === "sequential"
+        ? (rotationPool[0] ?? null) // activeMatching 已按 position 升序稳定排序
+        : rotation === "random"
+          ? pickRandom(rotationPool, clickId)
+          : pickWeighted(rotationPool, clickId);
+    let selectedRegular = pickedRegular;
+    if (bindingEnabled && uniqueStub && campaignCfg?.bindingGeneration) {
+      // Refuse an unavailable new weighted candidate before the RPC can persist a browser binding.
+      if (pickedRegular && flowRuntimeUnavailable(pickedRegular)) throw new Error("Flow unavailable");
+      const browser = await identity();
+      const ttlSeconds = bindingTtlSeconds(campaignCfg.cookiesTtl);
+      // Existing bindings bypass filters/weights, but never state/type/ownership or executable-mode checks.
+      const eligible = flows.filter(
+        (flow) =>
+          flow.campaignId === payload.campaignId &&
+          flow.state === "active" &&
+          flow.isDefault === 0 &&
+          !flowRuntimeUnavailable(flow),
+      );
+      const bindingStub =
+        payload.campaignId === entryPayload.campaignId
+          ? uniqueStub
+          : (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub);
+      const result = await bindingStub.selectVisitorFlow({
+        visitorKey: browser.visitorKey,
+        generation: campaignCfg.bindingGeneration,
+        eligibleFlowIds: eligible.map((flow) => flow.flowId),
+        newFlowId: pickedRegular?.flowId ?? null,
+        ttlSeconds,
+      });
+      selectedRegular = eligible.find((flow) => flow.flowId === result.flowId) ?? null;
+      if (selectedRegular) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+    }
+    const selectedFlow =
+      (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
+    if (selectedFlow && flowRuntimeUnavailable(selectedFlow)) throw new Error("Flow unavailable");
+    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow };
+  };
+  type Selection = Awaited<ReturnType<typeof selectFlow>>;
+  let parents: readonly Selection[] = [];
+  const decision = (value: Selection): CampaignTransferDecision<Selection> => {
+    const target = resolveFlowTarget(value.selectedFlow ?? {}, c.req.url);
+    if (target.mode === "action" && target.actionType === "send_to_campaign") {
+      parents = [...parents, value];
+      return { kind: "transfer", targetCampaignId: value.selectedFlow?.actionPayload ?? "" };
+    }
+    return { kind: "terminal", value };
+  };
+  let terminal: Selection;
+  try {
+    const first = await selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer);
+    const traversal = await followCampaignTransfers(
+      env.DB,
+      {
+        root: {
+          entryCampaignId: entryPayload.campaignId,
+          clickId,
+          sourceId,
+          cost: clickCost,
+          macros: normalizedInput.canonical,
+        },
+        initialDecision: decision(first),
+      },
+      async (campaignId, _root, campaign) => {
+        const [campaignCfg, flows, tokenOffer] = await Promise.all([
+          loadCampaignConfig(env, campaignId),
+          loadCampaignFlows(env, campaignId),
+          loadOffer(env, String(campaign.default_offer_id ?? "")),
+        ]);
+        if (
+          !campaignCfg ||
+          campaignCfg.campaignId !== campaignId ||
+          campaignCfg.state !== "active" ||
+          isBlocked(
+            {
+              listMode: campaignCfg.listMode ?? "blacklist",
+              blacklist: campaignCfg.blacklist ?? [],
+              whitelist: campaignCfg.whitelist ?? [],
+            },
+            { ip, country: dims.country, ua, referrer: dims.referrer },
+          )
+        )
+          return null;
+        return decision(
+          await selectFlow(
+            {
+              ...entryPayload,
+              campaignId,
+              flowId: "",
+              landingId: "",
+              offerId: String(campaign.default_offer_id ?? ""),
+              sourceId,
+            },
+            campaignCfg,
+            flows,
+            tokenOffer,
+          ),
+        );
+      },
     );
-    const ttlSeconds = bindingTtlSeconds(campaignCfg.cookiesTtl);
-    // Existing bindings bypass filters/weights, but never state/type/ownership or executable-mode checks.
-    const eligible = flows.filter(
-      (flow) =>
-        flow.campaignId === payload.campaignId &&
-        flow.state === "active" &&
-        flow.isDefault === 0 &&
-        !flowRuntimeUnavailable(flow),
-    );
-    const result = await uniqueStub.selectVisitorFlow({
-      visitorKey: identity.visitorKey,
-      generation: campaignCfg.bindingGeneration,
-      eligibleFlowIds: eligible.map((flow) => flow.flowId),
-      newFlowId: pickedRegular?.flowId ?? null,
-      ttlSeconds,
-    });
-    selectedRegular = eligible.find((flow) => flow.flowId === result.flowId) ?? null;
-    if (selectedRegular) c.header("Set-Cookie", visitorCookie(identity.token), { append: true });
+    if (!traversal.ok) return c.json({ ok: false, status: 404 }, 404);
+    terminal = traversal.value;
+  } catch {
+    return c.json({ ok: false, status: 404 }, 404);
   }
-  const selectedFlow =
-    (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
-  if (selectedFlow && flowRuntimeUnavailable(selectedFlow)) return c.json({ ok: false, status: 404 }, 404);
+  const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  const entryCost = parents.length ? 0 : clickCost;
+  // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
+  if (uniqueStub)
+    for (const [index, parent] of parents.entries()) {
+      if (parent.selectedFlow?.collectClicks === false) continue;
+      writeClickDataPoint(env.CLICK_AE, {
+        campaignId: parent.payload.campaignId,
+        clickId,
+        offerId: "",
+        landingId: "",
+        flowId: parent.selectedFlow?.flowId ?? "",
+        sourceId,
+        subId,
+        country: dims.country,
+        device: isBot ? "bot" : dims.device,
+        os: dims.os,
+        browser: dims.browser,
+        isBot: isBot ? "1" : "0",
+        referrer: dims.referrer,
+        ts: new Date().toISOString(),
+        isUnique: unique ? 1 : 0,
+        cost: index === 0 ? clickCost : 0,
+        revenue: 0,
+      });
+    }
 
   if (selectedFlow?.landingOfferMode === "independent") {
     try {
       const version = await loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!);
       if (!version || version.campaignId !== payload.campaignId) return c.json({ ok: false, status: 404 }, 404);
       const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
+      const browser =
+        campaignCfg?.bindingGeneration &&
+        runtime.main.trackingCookies &&
+        uniqueStub &&
+        (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
+          ? await identity()
+          : null;
+      const targetBinding =
+        browser && campaignCfg?.bindingGeneration
+          ? independentVisitorBinding(
+              env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as VisitorBundleStub,
+              {
+                visitorKey: browser.visitorKey,
+                generation: campaignCfg.bindingGeneration,
+                flowId: selectedFlow.flowId,
+                policy: campaignCfg.bindVisitors,
+                ttlSeconds: campaignCfg.cookiesTtl,
+                privacy: runtime.privacy.allowCollectingData,
+                trackingCookies: runtime.main.trackingCookies,
+              },
+            )
+          : undefined;
       const result = await prepareIndependentEntry(env, {
         version,
         root: { ...payload, clickId, flowId: selectedFlow.flowId, sourceId, issuedAt: new Date().toISOString() },
@@ -461,6 +601,7 @@ click.get("/:token", async (c) => {
           browser: dims.browser,
         },
         captureGeneration: null,
+        binding: targetBinding,
       });
       if (!result.ok) return c.json({ ok: false, status: 404 }, 404);
       if (uniqueStub && selectedFlow.collectClicks !== false) {
@@ -480,10 +621,11 @@ click.get("/:token", async (c) => {
           referrer: dims.referrer,
           ts: new Date().toISOString(),
           isUnique: unique ? 1 : 0,
-          cost: clickCost,
+          cost: entryCost,
           revenue: 0,
         });
       }
+      if (browser && targetBinding) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
       c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
       return c.newResponse(result.response.body, result.response);
@@ -541,7 +683,7 @@ click.get("/:token", async (c) => {
         referrer: dims.referrer,
         ts: tsDirect,
         isUnique: unique ? 1 : 0,
-        cost: clickCost,
+        cost: entryCost,
         revenue: 0,
       });
     }
@@ -601,7 +743,7 @@ click.get("/:token", async (c) => {
         referrer: dims.referrer,
         ts: tsAction,
         isUnique: unique ? 1 : 0,
-        cost: clickCost,
+        cost: entryCost,
         revenue: 0,
       });
     }
@@ -677,7 +819,7 @@ click.get("/:token", async (c) => {
       referrer: dims.referrer,
       ts,
       isUnique: unique ? 1 : 0,
-      cost: clickCost,
+      cost: entryCost,
       revenue: 0,
     };
     writeClickDataPoint(env.CLICK_AE, row);

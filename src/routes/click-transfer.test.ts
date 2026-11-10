@@ -18,11 +18,18 @@ describe("internal Send to Campaign delivery", () => {
       INSERT INTO campaigns(id,name,cost,default_offer_id,default_source_id) VALUES(6,'Child',99,'4','88');
       INSERT INTO flows(id,campaign_id,name,offer_id) VALUES(7,'6','Child flow','4');
     `);
+    await fixture.DB.prepare("UPDATE campaigns SET parameters=? WHERE id=6")
+      .bind(JSON.stringify([{ name: "cost", value: "{cost}" }]))
+      .run();
     values = new Map();
     fixture.env.DOMAIN_CONFIG_CACHE = {
       get: async (key: string) => values.get(key) ?? null,
-      put: async (key: string, value: string) => { values.set(key, value); },
-      delete: async (key: string) => { values.delete(key); },
+      put: async (key: string, value: string) => {
+        values.set(key, value);
+      },
+      delete: async (key: string) => {
+        values.delete(key);
+      },
     } as unknown as KVNamespace;
     unique.mockReset().mockResolvedValue({ isUnique: true });
     fixture.env.UNIQUE_DO = {
@@ -39,11 +46,12 @@ describe("internal Send to Campaign delivery", () => {
       await syncCampaignFlows(fixture.env.DOMAIN_CONFIG_CACHE, fixture.DB, id);
     }
   }
-  const click = async () => app.request(
-    `${runtimeOrigin}/c/${await ct3.sign({ ...fixture.root, sourceId: "9" }, runtimeSecret)}`,
-    { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } },
-    fixture.env,
-  );
+  const click = async () =>
+    app.request(
+      `${runtimeOrigin}/c/${await ct3.sign({ ...fixture.root, sourceId: "9" }, runtimeSecret)}`,
+      { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } },
+      fixture.env,
+    );
 
   it("shares root attribution, charges entry cost once and records parent and child observations", async () => {
     const response = await click();
@@ -85,6 +93,8 @@ describe("internal Send to Campaign delivery", () => {
       expect((await click()).status).toBe(404);
       expect(fetch).not.toHaveBeenCalled();
       expect(fixture.writeClick).not.toHaveBeenCalled();
-    } finally { fetch.mockRestore(); }
+    } finally {
+      fetch.mockRestore();
+    }
   });
 });

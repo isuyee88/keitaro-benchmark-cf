@@ -9,17 +9,30 @@ describe("Send to Campaign save/read-back eligibility", () => {
     db.raw.exec("INSERT INTO campaigns(id,name) VALUES(1,'Parent'),(2,'Target')");
   });
   afterEach(() => db.close());
-  const save = (target = "2") => adminRequest("/api/admin/flows", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: "Send", campaign_id: "1", action_type: "send_to_campaign", action_payload: target }),
-  }, { DB: db });
+  const save = (target = "2") =>
+    adminRequest(
+      "/api/admin/flows",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Send",
+          campaign_id: "1",
+          action_type: "send_to_campaign",
+          action_payload: target,
+        }),
+      },
+      { DB: db },
+    );
 
   it("persists a valid target and reads the configured action back independently", async () => {
     const created = await save();
     expect(created.status).toBe(201);
-    const body = await created.json() as { row: { id: string } };
+    const body = (await created.json()) as { row: { id: string } };
     const response = await adminRequest(`/api/admin/flows/${body.row.id}`, {}, { DB: db });
-    expect(await response.json()).toMatchObject({ row: { campaign_id: "1", action_type: "send_to_campaign", action_payload: "2" } });
+    expect(await response.json()).toMatchObject({
+      row: { campaign_id: "1", action_type: "send_to_campaign", action_payload: "2" },
+    });
   });
   it.each(["1", "999"])("refuses self or nonexistent target %s before inserting", async (target) => {
     expect((await save(target)).status).toBe(400);
