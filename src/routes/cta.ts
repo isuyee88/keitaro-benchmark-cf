@@ -1,12 +1,12 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
-import { verifyCtaToken } from "../lib/cta-token";
+import { verifyCtaToken, type CtaTokenPayload } from "../lib/cta-token";
 import { extractDimensions } from "../lib/dimensions";
 import { prepareIndependentContinuation, type IndependentTargetBinding } from "../lib/independent-runtime";
 
 export interface CtaRouterOptions {
-  captureGeneration?: (env: Env) => Promise<string | null>;
-  binding?: (request: Request, env: Env) => Promise<IndependentTargetBinding | undefined>;
+  captureGeneration?: (env: Env, capability: CtaTokenPayload) => Promise<string | null>;
+  binding?: (request: Request, env: Env, capability: CtaTokenPayload) => Promise<IndependentTargetBinding | undefined>;
 }
 export function createCtaRouter(options: CtaRouterOptions = {}) {
   const route = new Hono<{ Bindings: Env }>();
@@ -21,7 +21,7 @@ export function createCtaRouter(options: CtaRouterOptions = {}) {
     if (!capability) return c.json({ ok: false, status: 422 }, 422);
     let captureGeneration: string | null = null;
     try {
-      captureGeneration = (await options.captureGeneration?.(c.env)) ?? null;
+      captureGeneration = (await options.captureGeneration?.(c.env, capability)) ?? null;
     } catch {
       /* Missing authority skips capture. */
     }
@@ -42,7 +42,7 @@ export function createCtaRouter(options: CtaRouterOptions = {}) {
           os: dimensions.os,
           browser: dimensions.browser,
         },
-        binding: await options.binding?.(c.req.raw, c.env),
+        binding: await options.binding?.(c.req.raw, c.env, capability),
       });
       if (!result.ok) return c.json({ ok: false, status: 404 }, 404);
       return c.newResponse(result.response.body, result.response);

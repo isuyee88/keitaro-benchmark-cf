@@ -5,6 +5,7 @@ import type { Env } from "./types";
 import { health } from "./routes/health";
 import { click } from "./routes/click";
 import { createCtaRouter } from "./routes/cta";
+import { ctaVisitorBinding } from "./lib/cta-visitor-binding";
 import { postback } from "./routes/postback";
 import { report } from "./routes/report";
 import { attribution } from "./routes/attribution";
@@ -55,7 +56,7 @@ app.use("/cta/*", async (c, next) => {
 
 app.route("/api/health", health);
 app.route("/c", click);
-app.route("/cta", createCtaRouter());
+app.route("/cta", createCtaRouter({ binding: ctaVisitorBinding }));
 app.route("/api/postback", postback);
 app.route("/api/report", report);
 app.route("/api/report/progression", reportProgression);

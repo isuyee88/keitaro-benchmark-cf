@@ -18,6 +18,7 @@ describe("Campaign browser affinity through entry and CTA", () => {
   const ct3 = createCt3();
   beforeEach(async () => {
     f = await independentFixture("after_click");
+    f.DB.withSession = vi.fn(() => ({ prepare: f.DB.prepare.bind(f.DB) }));
     f.DB.raw.exec(`UPDATE campaigns SET bind_visitors='slo' WHERE id=1;
       UPDATE flows SET offer_selection='after_click' WHERE id=2;
       INSERT INTO flow_landing_pool(flow_id,landing_id) VALUES(2,3);
@@ -25,24 +26,38 @@ describe("Campaign browser affinity through entry and CTA", () => {
     const values = new Map<string, string>();
     f.env.DOMAIN_CONFIG_CACHE = {
       get: async (key: string) => values.get(key) ?? null,
-      put: async (key: string, value: string) => { values.set(key, value); },
-      delete: async (key: string) => { values.delete(key); },
+      put: async (key: string, value: string) => {
+        values.set(key, value);
+      },
+      delete: async (key: string) => {
+        values.delete(key);
+      },
     } as unknown as KVNamespace;
     const stored = new Map<string, unknown>();
     const storage = {
       get: async (key: string) => stored.get(key),
-      put: async (key: string, value: unknown) => { stored.set(key, value); },
+      put: async (key: string, value: unknown) => {
+        stored.set(key, value);
+      },
       delete: async (key: string) => stored.delete(key),
-      list: async (options: { prefix: string; startAfter?: string; limit: number }) => new Map([...stored]
-        .filter(([key]) => key.startsWith(options.prefix) && key > (options.startAfter ?? ""))
-        .sort(([a], [b]) => a.localeCompare(b)).slice(0, options.limit)),
-      transaction: async <T>(operation: (txn: DurableObjectTransaction) => Promise<T>) => operation(storage as unknown as DurableObjectTransaction),
+      list: async (options: { prefix: string; startAfter?: string; limit: number }) =>
+        new Map(
+          [...stored]
+            .filter(([key]) => key.startsWith(options.prefix) && key > (options.startAfter ?? ""))
+            .sort(([a], [b]) => a.localeCompare(b))
+            .slice(0, options.limit),
+        ),
+      transaction: async <T>(operation: (txn: DurableObjectTransaction) => Promise<T>) =>
+        operation(storage as unknown as DurableObjectTransaction),
     };
-    shard = new UniqueShard({ storage, id: { name: "1" } } as never, f.env);
+    shard = new UniqueShard({ storage, id: { name: "1" } } as never, f.env as never);
     f.env.UNIQUE_DO = { idFromName: (name: string) => name, get: () => shard } as unknown as DurableObjectNamespace;
     await publish();
   });
-  afterEach(() => { f.DB.close(); vi.restoreAllMocks(); });
+  afterEach(() => {
+    f.DB.close();
+    vi.restoreAllMocks();
+  });
   async function publish() {
     const row = await f.DB.prepare("SELECT * FROM campaigns WHERE id=1").first();
     await syncCampaignConfig(f.env.DOMAIN_CONFIG_CACHE, { ...row, id: "1" });
@@ -52,8 +67,11 @@ describe("Campaign browser affinity through entry and CTA", () => {
     const token = await ct3.sign({ ...f.root, flowId: "" }, runtimeSecret);
     const response = await app.request(`${runtimeOrigin}/c/${token}`, { headers: { cookie } }, f.env);
     expect(response.status).toBe(200);
-    const body = await response.json() as { url: string };
-    const nextCookie = response.headers.getSetCookie().find((value) => value.startsWith(`${VISITOR_COOKIE_NAME}=`))?.split(";")[0];
+    const body = (await response.json()) as { url: string };
+    const nextCookie = response.headers
+      .getSetCookie()
+      .find((value) => value.startsWith(`${VISITOR_COOKIE_NAME}=`))
+      ?.split(";")[0];
     return { body, cookie: nextCookie ?? cookie };
   }
   async function continuation(url: string, cookie: string) {
