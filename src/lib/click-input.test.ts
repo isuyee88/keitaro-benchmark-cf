@@ -115,6 +115,36 @@ describe("one normalized click input", () => {
     expect(input.values.search_engine).toEqual({ state: "available", value: "" });
   });
 
+  it("uses se_referrer for the Search engine filter while keeping the actual Referer", () => {
+    const input = normalizeClickInput({
+      url: new URL("https://track.test/c/t?se_referrer=" + encodeURIComponent("https://www.bing.com/search?q=shoe")),
+      headers: new Headers({ referer: "https://www.google.com/search?q=shoe" }),
+    });
+    expect(input.values.search_engine).toEqual({ state: "available", value: "bing" });
+    expect(input.values.referrer).toEqual({ state: "available", value: "https://www.google.com/search?q=shoe" });
+    expect(input.values.site).toEqual({ state: "available", value: "www.google.com" });
+  });
+
+  it("preserves explicit empty or invalid se_referrer instead of falling back to the header", () => {
+    for (const [value, expected] of [
+      ["", { state: "available", value: "" }],
+      ["javascript:alert(1)", { state: "unavailable", reason: "invalid" }],
+    ] as const) {
+      const input = normalizeClickInput({
+        url: new URL("https://track.test/c/t?se_referrer=" + encodeURIComponent(value)),
+        headers: new Headers({ referer: "https://www.google.com/search" }),
+      });
+      expect(input.values.search_engine).toEqual(expected);
+    }
+  });
+
+  it("bounds Source once so filters, attribution and outbound macros share the same value", () => {
+    const source = "a".repeat(200);
+    const input = normalizeClickInput({ url: new URL(`https://track.test/c/t?source=${source}`) });
+    expect(input.canonical.source).toBe(source.slice(0, 128));
+    expect(input.values.sourceid).toEqual({ state: "available", value: source.slice(0, 128) });
+  });
+
   it("keeps unknown versions/model unavailable rather than fabricating them", () => {
     const input = normalizeClickInput({
       url: new URL("https://track.test/c/t"),

@@ -28,6 +28,17 @@ function evaluate(
 }
 
 describe("Flow filters evaluate actual normalized input", () => {
+  it("treats the question-mark mask as exactly one digit", () => {
+    const rows = [{ type: "keyword", match: "mask", values: ["shoe?*"] }];
+    expect(evaluate(rows, { url: "https://track.test/c/t?keyword=shoe7sale" }).state).toBe("match");
+    expect(evaluate(rows, { url: "https://track.test/c/t?keyword=shoeXsale" }).state).toBe("no_match");
+    expect(evaluate(rows, { url: "https://track.test/c/t?keyword=shoe" }).state).toBe("no_match");
+    expect(
+      evaluate([{ type: "keyword", match: "mask", values: ["*?tail"] }], {
+        url: "https://track.test/c/t?keyword=prefix7tail",
+      }).state,
+    ).toBe("match");
+  });
   it("supports row AND/OR, repeated types and independent multi-value AND/OR", () => {
     const rows = [
       { type: "keyword", match: "contains", values: ["shoe", "sale"], valueMode: "AND" },
