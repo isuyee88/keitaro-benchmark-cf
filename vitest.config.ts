@@ -13,6 +13,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Bound Vite transform pressure while real workerd/SQLite tests share the developer machine.
+    // Keep file isolation, every discovered test, and the existing timeout limits.
+    maxWorkers: 4,
     include: ["src/**/*.test.ts", "web/src/lib/**/*.test.ts", "vite.config.test.ts"],
   },
 });
