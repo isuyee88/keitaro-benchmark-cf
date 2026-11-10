@@ -5,6 +5,7 @@ import { createCt3 } from "../lib/ct3";
 import { syncCampaignFlows } from "../lib/flow-config";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { adminRequest } from "../lib/testing/admin-request";
+import { mutateCampaignClickApiToken } from "../lib/click-api-token";
 
 describe("Campaign link to independent runtime and primary capacity", () => {
   let fixture: Awaited<ReturnType<typeof independentFixture>>;
@@ -105,6 +106,63 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     values.set("flows:1", JSON.stringify(flows));
     expect((await click()).status).toBe(404);
     expect(fixture.writeClick).not.toHaveBeenCalled();
+  });
+
+  it.each(["paired", "independent"].flatMap((mode) => ["301", "302", "meta", "js"].map((kind) => [mode, kind])))(
+    "Click API wraps the actual %s %s Offer destination and records one click",
+    async (mode, kind) => {
+      fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare });
+      await fixture.DB.prepare("UPDATE offers SET redirect_type=? WHERE id=4").bind(kind).run();
+      if (mode === "paired") {
+        await fixture.DB.prepare("UPDATE flows SET landing_offer_mode='paired',offer_id='4' WHERE id=2").run();
+        await syncCampaignFlows(fixture.env.DOMAIN_CONFIG_CACHE, fixture.DB, "1");
+      }
+      const credentials = await mutateCampaignClickApiToken(fixture.env.DB, "1", "rotate");
+      const response = await app.request(
+        `${runtimeOrigin}/click_api/v3?info=1&force_redirect_offer=1`,
+        { headers: { authorization: `Bearer ${credentials!.token}`, "user-agent": "Mozilla/5.0" } },
+        fixture.env,
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("location")).toBeNull();
+      expect(response.headers.get("set-cookie")).toBeNull();
+      const body = (await response.json()) as {
+        body: string;
+        status: string;
+        info: { url: string; token: string; sub_id: string; offer_id: number[] };
+      };
+      expect(body.status).toBe(kind === "301" || kind === "302" ? kind : "200");
+      expect(body.body).toBe(body.info.url);
+      const target = new URL(body.info.url);
+      expect(target.hostname).toBe("offer.example");
+      expect(target.searchParams.get("subid")).toBe(body.info.token);
+      expect(await ct3.verify(body.info.token, runtimeSecret, "")).toMatchObject({
+        campaignId: "1",
+        flowId: "2",
+        offerId: "4",
+        clickId: body.info.sub_id,
+      });
+      expect(body.info.offer_id).toEqual([4]);
+      expect(fixture.writeClick).toHaveBeenCalledTimes(1);
+      expect(fixture.writeClick.mock.calls[0][0].blobs[0]).toBe(body.info.sub_id);
+    },
+  );
+
+  it("Click API preserves the paired Offer failure when its saved URL is malformed", async () => {
+    fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare });
+    await fixture.DB.prepare("UPDATE offers SET url='https://' WHERE id=4").run();
+    await fixture.DB.prepare("UPDATE flows SET landing_offer_mode='paired',offer_id='4' WHERE id=2").run();
+    await syncCampaignFlows(fixture.env.DOMAIN_CONFIG_CACHE, fixture.DB, "1");
+    const credentials = await mutateCampaignClickApiToken(fixture.env.DB, "1", "rotate");
+    const response = await app.request(
+      `${runtimeOrigin}/click_api/v3?info=1&force_redirect_offer=1`,
+      { headers: { authorization: `Bearer ${credentials!.token}` } },
+      fixture.env,
+    );
+    const body = (await response.json()) as { body: string; status: string; info: Record<string, unknown> };
+    expect(body.status).toBe("404");
+    expect(body.body).toBe("");
+    expect(body.info).not.toHaveProperty("url");
   });
 
   it("preserves a small positive CPC when the JavaScript number uses exponent notation", async () => {

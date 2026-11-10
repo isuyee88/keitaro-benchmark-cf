@@ -6,6 +6,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useNavigate, useParams } from "react-router";
 
 import CampaignLists from "../components/CampaignLists";
+import CampaignClickApi from "../components/CampaignClickApi";
 import TemplateCombobox from "../components/TemplateCombobox";
 import FlowPoolEditor from "../components/FlowPoolEditor";
 import FlowMonitoringPanel from "../components/FlowMonitoringPanel";
@@ -65,7 +66,6 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "cost",
       // 0029 对齐 epic（#135 存储面）：tracking cookies / {campaign} token / visitor 绑定 / 自动成本。
       "cookies_ttl",
-      "token",
       "bind_visitors",
       "cost_auto",
     ],
@@ -1964,6 +1964,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     />
                   ) : (
                     formBody(tabKeys)
+                  )}
+                  {name === "campaigns" && tab === "General" && (
+                    <CampaignClickApi key={id ?? "new-campaign"} campaignId={isNew ? null : (id ?? null)} />
                   )}
                 </div>
                 {tab === "Tracking" && !isNew && (

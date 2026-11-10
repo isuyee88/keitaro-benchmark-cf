@@ -148,4 +148,11 @@ describe("production assets routing with browser navigation headers", () => {
     expect(response.headers.get("content-type")).toContain("application/json");
     expect(await response.json()).toMatchObject({ status: "ok", environment: "test", db: "assets-test" });
   });
+
+  it("routes Click API requests to the Worker instead of the SPA", async () => {
+    const response = await runtime.dispatchFetch(`${ORIGIN}/click_api/v3`, { headers });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ error: "Unauthorized" });
+  });
 });

@@ -1,6 +1,6 @@
 // 点击热路径：GET /c/:token —— 验签 → 去重(DO) → 写 AE → 302 到 offer URL。
 // token 只携 offerId 引用；目标 URL 仅从 offers 表（KV 缓存）alias→URL 映射解析。
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { buildOfferRedirectUrl } from "../lib/click-url";
@@ -202,6 +202,32 @@ function pickRandom(flows: FlowConfig[], seed: string): FlowConfig | null {
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
 export const click = new Hono<{ Bindings: Env }>();
 
+export interface ClickDecisionInfo {
+  campaignId: string;
+  flowId: string;
+  landingId: string;
+  offerId: string;
+  clickId: string;
+  token: string | null;
+  unique: boolean | null;
+  isBot: boolean;
+  cookiesTtlSeconds: number | null;
+  type: "redirect" | "landing" | "action" | "do_nothing";
+  url?: string;
+}
+
+export interface ClickExecutionRequest {
+  url: URL;
+  headers: Headers;
+  cf?: Record<string, unknown>;
+  ip?: string;
+}
+
+export interface ClickExecutionOptions {
+  input?: ClickExecutionRequest;
+  onDecision?: (decision: ClickDecisionInfo) => void;
+}
+
 /** #135 per-click cost 解析（plan §11 优先级口径，对齐 SourceParameters.cost placeholder 语义）：
  *  ① costAuto=1 且出站 URL 的 cost 别名参数命中 → 用参数值（原值 per-click）；
  *  ② 否则 campaign.cost 静态值按 cost_model 折算：cpc/cpa/fixed = 原值；cpm = 原值/1000
@@ -229,10 +255,6 @@ export function resolveClickCost(
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
-  // 源站侧热路径计时：Server-Timing header 回报 worker 自身处理耗时（隔离代理/边缘往返）。
-  // M3.2 云端实测判据 p100<300ms 以此为口径（回源测）。见 ops/scripts/dev/hit-click-cloud.mjs。
-  const t0 = performance.now();
-
   // 1) 验签（失败统一 422，不回显原因）
   const entryPayload: Ct3TokenPayload | null = await ct3.verify(
     token,
@@ -244,16 +266,38 @@ click.get("/:token", async (c) => {
     return c.json({ ok: false, status: 422 }, 422);
   }
 
+  return executeClick(c, entryPayload);
+});
+
+/** Runs the one canonical click path for browser tracking and authenticated Click API requests. */
+export async function executeClick(
+  c: Context<{ Bindings: Env }>,
+  entryPayload: Ct3TokenPayload,
+  options: ClickExecutionOptions = {},
+): Promise<Response> {
+  const env = c.env;
+  const input =
+    options.input ??
+    ({
+      url: new URL(c.req.url),
+      headers: c.req.raw.headers,
+      cf: (c.req.raw as Request & { cf?: Record<string, unknown> }).cf,
+    } satisfies ClickExecutionRequest);
+  const header = (name: string) => input.headers.get(name) ?? "";
+  // 源站侧热路径计时：Server-Timing header 回报 worker 自身处理耗时（隔离代理/边缘往返）。
+  // M3.2 云端实测判据 p100<300ms 以此为口径（回源测）。见 ops/scripts/dev/hit-click-cloud.mjs。
+  const t0 = performance.now();
+
   // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
-  const ua = c.req.header("user-agent") || "";
-  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "0.0.0.0";
+  const ua = header("user-agent");
+  const ip = input.ip || header("cf-connecting-ip") || header("x-forwarded-for").split(",")[0]?.trim() || "0.0.0.0";
   const clickId = crypto.randomUUID();
-  const requestUrl = new URL(c.req.url);
+  const requestUrl = input.url;
   const dims = extractDimensions(
     ua,
-    (c.req.raw as Request & { cf?: { country?: string } }).cf?.country,
+    typeof input.cf?.country === "string" ? input.cf.country : undefined,
     requestUrl,
-    c.req.header("referer") || "",
+    header("referer"),
   );
 
   // 2) 并行读取 campaign 配置、flow 快照、token 绑定的 offer 与运行时设置（各 1 次 KV get）。
@@ -308,9 +352,9 @@ click.get("/:token", async (c) => {
   const isBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
   const normalizedInput = normalizeClickInput({
     url: requestUrl,
-    headers: c.req.raw.headers,
-    cf: (c.req.raw as Request & { cf?: Record<string, unknown> }).cf,
-    ip: c.req.header("cf-connecting-ip"),
+    headers: input.headers,
+    cf: input.cf,
+    ip: ip === "0.0.0.0" ? undefined : ip,
     isBot,
     campaignAliases: entryCampaignCfg?.inboundAliases,
     sourceAliases: await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE, entryCampaignCfg?.defaultSourceId, env.DB),
@@ -360,11 +404,7 @@ click.get("/:token", async (c) => {
   }
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
-    (identityPromise ??= visitorIdentity(
-      c.req.header("cookie") ?? "",
-      env.CLICK_TOKEN_SECRET,
-      env.CLICK_TOKEN_SECRET_PREVIOUS,
-    ));
+    (identityPromise ??= visitorIdentity(header("cookie"), env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS));
   const selectFlow = async (
     payload: Ct3TokenPayload,
     campaignCfg: CampaignConfig | null,
@@ -471,7 +511,7 @@ click.get("/:token", async (c) => {
   type Selection = Awaited<ReturnType<typeof selectFlow>>;
   let parents: readonly Selection[] = [];
   const decision = (value: Selection): CampaignTransferDecision<Selection> => {
-    const target = resolveFlowTarget(value.selectedFlow ?? {}, c.req.url);
+    const target = resolveFlowTarget(value.selectedFlow ?? {}, requestUrl.toString());
     if (target.mode === "action" && target.actionType === "send_to_campaign") {
       parents = [...parents, value];
       return { kind: "transfer", targetCampaignId: value.selectedFlow?.actionPayload ?? "" };
@@ -538,6 +578,15 @@ click.get("/:token", async (c) => {
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
   const entryCost = parents.length ? 0 : clickCost;
   // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
+  const reportDecision = (value: Omit<ClickDecisionInfo, "clickId" | "unique" | "isBot" | "cookiesTtlSeconds">) => {
+    options.onDecision?.({
+      ...value,
+      clickId,
+      unique: runtime.privacy.allowCollectingData ? unique : null,
+      isBot,
+      cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
+    });
+  };
   if (uniqueStub)
     for (const [index, parent] of parents.entries()) {
       if (parent.selectedFlow?.collectClicks === false) continue;
@@ -637,6 +686,15 @@ click.get("/:token", async (c) => {
       if (browser && targetBinding) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
       c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+      reportDecision({
+        campaignId: payload.campaignId,
+        flowId: selectedFlow.flowId,
+        landingId: result.landingId,
+        offerId: result.actualOfferId,
+        token: result.entryToken,
+        type: result.landingId ? "landing" : "redirect",
+        url: result.url,
+      });
       return c.newResponse(result.response.body, result.response);
     } catch {
       return c.json({ ok: false, status: 404 }, 404);
@@ -667,7 +725,7 @@ click.get("/:token", async (c) => {
   // Paired affinity selects a complete legal row atomically; capacity fallback is resolved afterwards.
   if (
     selectedFlow &&
-    resolveFlowTarget(selectedFlow, c.req.url).mode === "landings" &&
+    resolveFlowTarget(selectedFlow, requestUrl.toString()).mode === "landings" &&
     campaignCfg?.bindingGeneration &&
     runtime.main.trackingCookies &&
     uniqueStub &&
@@ -701,7 +759,7 @@ click.get("/:token", async (c) => {
   // 2.1.2 #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策，
   //  不走 offer/LP（与 rows 互斥，写入层已拦）。点击侧防御性校验：仅 https 且非本域（防把流量弹回
   //  自身造成回环）；不合规 → 回退下方 offer 链（不让点击落空）。AE 沿用 #107 collectClicks 判定。
-  const schemaTarget = resolveFlowTarget(selectedFlow ?? {}, c.req.url);
+  const schemaTarget = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
   if (selectedFlow && schemaTarget.mode === "direct") {
     const tsDirect = new Date().toISOString();
     // Direct URL 无 offer/landing 维度：token 与 AE 记空串（归因记 flow 级）。
@@ -737,14 +795,24 @@ click.get("/:token", async (c) => {
       requestUrl,
       runtime,
       directToken,
-      c.req.header("referer") || "",
+      header("referer"),
       sourceId,
       subId,
       keyword,
       clickCost,
       normalizedInput,
     );
-    return c.redirect(buildOfferRedirectUrl(schemaTarget.directUrl, directToken, "subid", outboundParams), 302);
+    const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, directToken, "subid", outboundParams);
+    reportDecision({
+      campaignId: payload.campaignId,
+      flowId: selectedFlow.flowId,
+      landingId: "",
+      offerId: "",
+      token: directToken,
+      type: "redirect",
+      url: targetUrl,
+    });
+    return c.redirect(targetUrl, 302);
   }
 
   // 2.1.3 #104-S3：Action schema（Keitaro「Action」）——actionType 非空时完全取代 offer 决策。
@@ -759,11 +827,27 @@ click.get("/:token", async (c) => {
   const actionFlow = actionType ? selectedFlow : null;
   if (actionType && actionFlow) {
     if (actionType === "show_404") {
+      reportDecision({
+        campaignId: payload.campaignId,
+        flowId: actionFlow.flowId,
+        landingId: "",
+        offerId: "",
+        token: null,
+        type: "action",
+      });
       return c.json({ ok: false, status: 404 }, 404); // 与现有 404 路径同口径（不写 AE）
     }
     if (actionType === "do_nothing") {
       c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+      reportDecision({
+        campaignId: payload.campaignId,
+        flowId: actionFlow.flowId,
+        landingId: "",
+        offerId: "",
+        token: null,
+        type: "do_nothing",
+      });
       return c.body(null, 200); // 200 空体，不写 AE、不跳转
     }
     // show_text / show_html：写 AE（offer/landing 维度空、flow 归因保留）+ 200 返回内容。
@@ -792,6 +876,14 @@ click.get("/:token", async (c) => {
     }
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+    reportDecision({
+      campaignId: payload.campaignId,
+      flowId: actionFlow.flowId,
+      landingId: "",
+      offerId: "",
+      token: null,
+      type: "action",
+    });
     return actionType === "show_html"
       ? c.html(actionFlow.actionPayload ?? "", 200)
       : c.text(actionFlow.actionPayload ?? "", 200);
@@ -880,6 +972,14 @@ click.get("/:token", async (c) => {
     const workerMs = performance.now() - t0;
     c.header("Cache-Control", "no-store");
     c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
+    reportDecision({
+      campaignId: payload.campaignId,
+      flowId: resolvedFlowId,
+      landingId: resolvedLandingId,
+      offerId,
+      token: clickToken,
+      type: "landing",
+    });
     return c.html(landingHtml, 200);
   }
 
@@ -892,7 +992,7 @@ click.get("/:token", async (c) => {
     requestUrl,
     runtime,
     clickToken,
-    c.req.header("referer") || "",
+    header("referer"),
     sourceId,
     subId,
     keyword,
@@ -901,5 +1001,14 @@ click.get("/:token", async (c) => {
   );
   const targetUrl = buildOfferRedirectUrl(offer.url, clickToken, "subid", outboundParams);
   const response = createOfferResponse(targetUrl, offer.redirectType);
+  reportDecision({
+    campaignId: payload.campaignId,
+    flowId: resolvedFlowId,
+    landingId: resolvedLandingId,
+    offerId,
+    token: clickToken,
+    type: "redirect",
+    url: targetUrl,
+  });
   return c.newResponse(response.body, response);
-});
+}

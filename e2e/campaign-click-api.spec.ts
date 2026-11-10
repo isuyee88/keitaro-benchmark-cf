@@ -62,7 +62,7 @@ async function setup(page: Page, initial?: Partial<Status>) {
     if (body.action === "rotate")
       status = { ok: true, enabled: true, has_token: true, issued_at: "2026-11-10T15:00:00.000Z" };
     else if (body.action === "disable") status = { ...status, enabled: false };
-    else if (body.action === "revoke") status = { ...status, enabled: false, has_token: false, issued_at: null };
+    else if (body.action === "revoke") status = { ...status, enabled: false, has_token: false };
     return route.fulfill({ json: { ...status, ...(body.action === "rotate" ? { token: TOKEN } : {}) } });
   });
   await page.route("**/click_api/**", async (route) => {

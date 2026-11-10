@@ -4,6 +4,8 @@ import { timing } from "hono/timing";
 import type { Env } from "./types";
 import { health } from "./routes/health";
 import { click } from "./routes/click";
+import { clickApi } from "./routes/click-api";
+import { campaignClickApi } from "./routes/campaign-click-api";
 import { createCtaRouter } from "./routes/cta";
 import { ctaVisitorBinding } from "./lib/cta-visitor-binding";
 import { readTrustedCapture } from "./lib/progression-capture";
@@ -57,6 +59,7 @@ app.use("/cta/*", async (c, next) => {
 });
 
 app.route("/api/health", health);
+app.route("/click_api", clickApi);
 app.route("/c", click);
 app.route(
   "/cta",
@@ -97,6 +100,7 @@ app.route("/api/admin/system/status", systemStatus);
 app.route("/api/admin/archive", archive);
 app.route("/api/admin/exports", exports);
 app.route("/api/admin/flows", flowFavourites);
+app.route("/api/admin/campaigns", campaignClickApi);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 // 兜底 404（落在 assets 之外的非静态路径）——@generated 之外的普通文案。

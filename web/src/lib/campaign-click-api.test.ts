@@ -38,17 +38,18 @@ describe("Click API UI credentials boundary", () => {
     });
   });
 
-  it.each([
-    { ...status },
-    { ...status, token: "legacy-text" },
-    { ...status, token, enabled: false },
-  ])("does not present an incomplete rotation as confirmed: %j", async (response) => {
-    vi.mocked(apiFetch).mockResolvedValue(response);
-    await expect(changeCampaignClickApiToken("1", "rotate")).rejects.toThrow("Click API change could not be confirmed");
-  });
+  it.each([{ ...status }, { ...status, token: "legacy-text" }, { ...status, token, enabled: false }])(
+    "does not present an incomplete rotation as confirmed: %j",
+    async (response) => {
+      vi.mocked(apiFetch).mockResolvedValue(response);
+      await expect(changeCampaignClickApiToken("1", "rotate")).rejects.toThrow(
+        "Click API change could not be confirmed",
+      );
+    },
+  );
 
   it.each(["disable", "revoke"] as const)("strips unsolicited secrets from %s responses", async (action) => {
-    const next = { ...status, enabled: false, has_token: action === "disable", issued_at: null };
+    const next = { ...status, enabled: false, has_token: action === "disable" };
     vi.mocked(apiFetch).mockResolvedValue({ ...next, token });
     await expect(changeCampaignClickApiToken("1", action)).resolves.toEqual(next);
   });

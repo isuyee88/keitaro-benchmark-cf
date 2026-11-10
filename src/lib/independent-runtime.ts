@@ -51,6 +51,7 @@ export type IndependentRuntimeResult =
       selectedOfferId: string;
       actualOfferId: string;
       entryToken: string;
+      url?: string;
       selectionStage: "before" | "after";
     }
   | { ok: false; reason: "unavailable" };
@@ -252,10 +253,8 @@ async function offerResponse(
     },
     env.CLICK_TOKEN_SECRET,
   );
-  const response = createOfferResponse(
-    buildOfferRedirectUrl(actual.url, entryToken, "subid", outbound(current, version, entryToken, macros)),
-    actual.redirectType,
-  );
+  const url = buildOfferRedirectUrl(actual.url, entryToken, "subid", outbound(current, version, entryToken, macros));
+  const response = createOfferResponse(url, actual.redirectType);
   if (response.status === 404) return unavailable();
   observe(
     env,
@@ -276,6 +275,7 @@ async function offerResponse(
     selectedOfferId,
     actualOfferId: actual.offerId,
     entryToken,
+    url,
     selectionStage: version.offerSelection === "before_click" ? "before" : "after",
   };
 }

@@ -97,6 +97,7 @@ describe("independent Landing/Offer runtime", () => {
       const { fixture: f, result } = await entry(stage, true);
       expect(result).toMatchObject({ landingId: "", actualOfferId: "4", selectedOfferId: "4" });
       const url = new URL(result.response.headers.get("Location")!);
+      expect(result.url).toBe(url.toString());
       expect(url.origin).toBe("https://offer.example");
       expect(url.searchParams.get("keep")).toBe("1");
       expect(url.searchParams.get("cost")).toBe("1.25");
@@ -268,6 +269,11 @@ describe("independent Landing/Offer runtime", () => {
     await fixture.DB.prepare("UPDATE offers SET redirect_type=? WHERE id=4").bind(kind).run();
     const result = await prepareIndependentEntry(fixture.env, independentInput(fixture));
     expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("entry failed");
+    const target = new URL(result.url!);
+    expect(target.hostname).toBe("offer.example");
+    expect(target.searchParams.get("subid")).toBe(result.entryToken);
+    expect(result.response.status).toBe(kind === "301" ? 301 : 200);
     expect(fixture.writeProgression.mock.calls[0][0].blobs[12]).toBe(kind === "301" ? "http301" : kind);
   });
   it("expands Campaign parameter templates from signed macros and protects final click attribution", async () => {

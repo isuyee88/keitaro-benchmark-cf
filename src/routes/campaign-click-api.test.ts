@@ -21,21 +21,27 @@ describe("Campaign Click API credentials", () => {
     DB = await createTestD1();
     DB.withSession = vi.fn(() => ({ prepare: DB.prepare }));
     authorization = `Bearer ${(await signJwt("admin", SECRET)).token}`;
-    await DB.prepare("INSERT INTO campaigns (id, name, token, cookies_ttl) VALUES (1, 'Campaign', 'legacy-arbitrary-token', 3600)").run();
+    await DB.prepare(
+      "INSERT INTO campaigns (id, name, token, cookies_ttl) VALUES (1, 'Campaign', 'legacy-arbitrary-token', 3600)",
+    ).run();
   });
   afterEach(() => DB?.close());
 
   const request = (body?: unknown, id = "1", authenticated = true) =>
-    app.request(`/api/admin/campaigns/${id}/click-api-token`, {
-      method: body === undefined ? "GET" : "POST",
-      headers: { "content-type": "application/json", ...(authenticated ? { authorization } : {}) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }, { DB, ADMIN_JWT_SECRET: SECRET } as Env);
+    app.request(
+      `/api/admin/campaigns/${id}/click-api-token`,
+      {
+        method: body === undefined ? "GET" : "POST",
+        headers: { "content-type": "application/json", ...(authenticated ? { authorization } : {}) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
+      { DB, ADMIN_JWT_SECRET: SECRET } as Env,
+    );
 
   const rotate = async () => {
     const response = await request({ action: "rotate" });
     expect(response.status).toBe(200);
-    return await response.json() as { token: string; issued_at: string };
+    return (await response.json()) as { token: string; issued_at: string };
   };
 
   it("requires an admin JWT for metadata and all credential mutations", async () => {
@@ -58,7 +64,7 @@ describe("Campaign Click API credentials", () => {
     const response = await request({ action: "rotate" });
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    const body = await response.json() as { token: string; issued_at: string };
+    const body = (await response.json()) as { token: string; issued_at: string };
     expect(body).toMatchObject({ ok: true, enabled: true, has_token: true });
     expect(body.token).toMatch(/^cai1_[A-Za-z0-9_-]{43}$/);
     expect(Number.isFinite(Date.parse(body.issued_at))).toBe(true);
@@ -92,7 +98,7 @@ describe("Campaign Click API credentials", () => {
     expect(await response.json()).toEqual({ ok: true, enabled: false, has_token: true, issued_at: first.issued_at });
     expect(await authenticateClickApiToken(DB, first.token)).toEqual({ ok: false, status: 409 });
     expect(await authenticateClickApiToken(DB, `cai1_${"A".repeat(43)}`)).toEqual({ ok: false, status: 401 });
-    expect((await (await request()).json())).toMatchObject({ enabled: false, has_token: true });
+    expect(await (await request()).json()).toMatchObject({ enabled: false, has_token: true });
     expect(await authenticateClickApiToken(DB, (await rotate()).token)).toMatchObject({ ok: true });
   });
 
@@ -134,7 +140,12 @@ describe("Campaign Click API credentials", () => {
   it("cannot inherit credentials through a copied Campaign row", async () => {
     const { token } = await rotate();
     await DB.prepare("INSERT INTO campaigns (id,name,token) SELECT 2,name,token FROM campaigns WHERE id=1").run();
-    expect(await (await request(undefined, "2")).json()).toEqual({ ok: true, enabled: false, has_token: false, issued_at: null });
+    expect(await (await request(undefined, "2")).json()).toEqual({
+      ok: true,
+      enabled: false,
+      has_token: false,
+      issued_at: null,
+    });
     expect(await authenticateClickApiToken(DB, token)).toMatchObject({ ok: true, campaign: { id: "1" } });
   });
 
@@ -146,15 +157,29 @@ describe("Campaign Click API credentials", () => {
     expect(row).not.toHaveProperty("click_api_token");
   });
 
-  it.each([{}, { action: "enable" }, { action: "rotate", token: "chosen-secret" }, { action: "rotate", enabled: true }, { action: "disable", campaign_id: "2" }, null, []])("rejects invalid or unrecognized management fields: %j", async (body) => {
+  it.each([
+    {},
+    { action: "enable" },
+    { action: "rotate", token: "chosen-secret" },
+    { action: "rotate", enabled: true },
+    { action: "disable", campaign_id: "2" },
+    null,
+    [],
+  ])("rejects invalid or unrecognized management fields: %j", async (body) => {
     expect((await request(body)).status).toBe(400);
     expect((await DB.prepare("SELECT COUNT(*) AS n FROM campaign_click_api_tokens").first()).n).toBe(0);
   });
 
   it("returns 400 for malformed JSON and invalid Campaign ids, 404 for missing Campaigns", async () => {
-    const malformed = await app.request("/api/admin/campaigns/1/click-api-token", {
-      method: "POST", headers: { authorization, "content-type": "application/json" }, body: "{",
-    }, { DB, ADMIN_JWT_SECRET: SECRET } as Env);
+    const malformed = await app.request(
+      "/api/admin/campaigns/1/click-api-token",
+      {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: "{",
+      },
+      { DB, ADMIN_JWT_SECRET: SECRET } as Env,
+    );
     expect(malformed.status).toBe(400);
     expect((await request(undefined, "invalid")).status).toBe(400);
     expect((await request({ action: "rotate" }, "9007199254740992")).status).toBe(400);
@@ -163,7 +188,9 @@ describe("Campaign Click API credentials", () => {
   });
 
   it("reports storage failure without exposing database errors or token material", async () => {
-    DB.withSession = () => { throw new Error("internal database credentials should stay private"); };
+    DB.withSession = () => {
+      throw new Error("internal database credentials should stay private");
+    };
     for (const body of [undefined, { action: "rotate" }]) {
       const response = await request(body);
       expect(response.status).toBe(503);
