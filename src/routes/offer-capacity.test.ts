@@ -78,6 +78,18 @@ describe("Offer capacity administration", () => {
     });
   });
 
+  it("keeps capacity available for list pages with more than five Offers", async () => {
+    await DB.prepare(
+      "INSERT INTO offers(id,name,url,conversion_cap_enabled,total_cap) VALUES(3,'Offer 3','https://offer-3.example/',0,NULL),(4,'Offer 4','https://offer-4.example/',0,NULL),(5,'Offer 5','https://offer-5.example/',0,NULL),(6,'Offer 6','https://offer-6.example/',0,NULL),(7,'Offer 7','https://offer-7.example/',0,NULL),(8,'Offer 8','https://offer-8.example/',0,NULL)",
+    ).run();
+
+    const list = await call("?include_capacity=1&limit=20");
+    expect(list.status).toBe(200);
+    const body = (await list.json()) as any;
+    expect(body.rows).toHaveLength(8);
+    expect(body.rows.every((row: any) => row.capacity.status === "available")).toBe(true);
+  });
+
   it("does not expose archived or unknown Offers or bypass authentication", async () => {
     await DB.prepare("UPDATE offers SET archived_at='2026-11-10' WHERE id=1").run();
     expect((await call("/1/capacity")).status).toBe(404);
