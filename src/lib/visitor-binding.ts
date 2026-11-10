@@ -18,6 +18,12 @@ export interface VisitorBindingResult {
   flowId: string | null;
 }
 
+export interface VisitorPairedRow {
+  landingId: string;
+  offerId: string;
+  weight: number;
+}
+
 /** Target affinity is separate from Flow selection and never stores destination URLs or capabilities. */
 export interface VisitorBundleBindingRequest {
   visitorKey: string;
@@ -32,6 +38,9 @@ export interface VisitorBundleBindingRequest {
   proposedLandingId: string;
   proposedOfferId: string;
   ttlSeconds: number;
+  /** Paired entry chooses atomically from these complete original rows, never their Cartesian product. */
+  pairedRows?: readonly VisitorPairedRow[];
+  rowSeed?: number;
 }
 
 export interface VisitorBundleBindingResult {

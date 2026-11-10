@@ -2,6 +2,7 @@
 // Same-key decisions and writes are queued. SQLite-backed (new_sqlite_classes).
 // 判据：拆主走 ip_ua（行业默认），cookie 命中仅作 repeat 佐证、不进判重内存。
 import { DurableObject } from "cloudflare:workers";
+import { pickPairedRow } from "../lib/paired-visitor-binding";
 import {
   bindingTtlSeconds,
   type VisitorBindingRequest,
@@ -81,6 +82,30 @@ function validBundleRequest(input: VisitorBundleBindingRequest): boolean {
     input.ttlSeconds !== bindingTtlSeconds(input.ttlSeconds)
   )
     return false;
+  if (input.pairedRows !== undefined || input.rowSeed !== undefined) {
+    if (
+      input.stage !== "entry" ||
+      input.selectionStage !== "before" ||
+      !Number.isInteger(input.rowSeed) ||
+      input.rowSeed! < 0 ||
+      input.rowSeed! > 0xffff_ffff ||
+      !Array.isArray(input.pairedRows) ||
+      input.pairedRows.length < 1 ||
+      input.pairedRows.length > 50 ||
+      !input.pairedRows.every(
+        (row) =>
+          row &&
+          (row.landingId === "" || input.eligibleLandingIds.includes(row.landingId)) &&
+          input.eligibleOfferIds.includes(row.offerId) &&
+          Number.isInteger(row.weight) &&
+          row.weight > 0 &&
+          row.weight <= 10_000,
+      )
+    )
+      return false;
+    const proposed = pickPairedRow(input.pairedRows, input.rowSeed!);
+    return proposed.landingId === input.proposedLandingId && proposed.offerId === input.proposedOfferId;
+  }
   if (
     input.eligibleLandingIds.length
       ? !input.eligibleLandingIds.includes(input.proposedLandingId)
@@ -299,7 +324,11 @@ export class UniqueShard extends DurableObject {
     if (!validBundleRequest(input)) throw new Error("Invalid visitor bundle request");
     const proposed = { landingId: input.proposedLandingId, offerId: input.proposedOfferId };
     // sl has no target to retain when this Flow has no eligible Landing.
-    if (input.policy === "sl" && input.proposedLandingId === "") return proposed;
+    if (
+      input.policy === "sl" &&
+      (input.pairedRows ? !input.pairedRows.some((row) => row.landingId) : input.proposedLandingId === "")
+    )
+      return proposed;
     // A Before capability already fixes its Offer; sl never binds Offers at CTA.
     if (input.stage === "cta" && (input.selectionStage === "before" || input.policy === "sl")) return proposed;
     return this.withKeyQueue(BUNDLE_META, async () => {
@@ -336,13 +365,26 @@ export class UniqueShard extends DurableObject {
         const existed = stored !== undefined && !deletions.includes(storageKey);
         const count = Math.max(0, meta.count - deletions.length);
         const cursor = page.size < CLEANUP_BATCH ? "" : [...page.keys()][page.size - 1];
-        const landingId =
+        const ordinaryLandingId =
           reusable && input.eligibleLandingIds.includes(stored.landingId) ? stored.landingId : input.proposedLandingId;
         const selectingOffer = input.proposedOfferId !== "";
-        const offerId =
+        const ordinaryOfferId =
           selectingOffer && input.policy === "slo" && reusable && input.eligibleOfferIds.includes(stored.offerId)
             ? stored.offerId
             : input.proposedOfferId;
+        const paired = input.pairedRows
+          ? ((reusable && input.policy === "slo"
+              ? input.pairedRows.find((row) => row.landingId === stored.landingId && row.offerId === stored.offerId)
+              : undefined) ??
+            pickPairedRow(
+              reusable && input.policy === "sl" && input.pairedRows.some((row) => row.landingId === stored.landingId)
+                ? input.pairedRows.filter((row) => row.landingId === stored.landingId)
+                : input.pairedRows,
+              input.rowSeed!,
+            ))
+          : null;
+        const landingId = paired?.landingId ?? ordinaryLandingId;
+        const offerId = paired?.offerId ?? ordinaryOfferId;
         const deferredOffer = reusable && stored.landingId === landingId ? stored.offerId : "";
         const record: BundleRecord = {
           generation: input.generation,

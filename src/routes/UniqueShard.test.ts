@@ -4,6 +4,7 @@
 // 覆盖 #135：TTL 可配（界内 repeat/过期判新）、bindVisitors 键隔离（s/sl/slo）、持久化键形态。
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { UniqueShard } from "../durable/UniqueShard";
+import type { VisitorBundleBindingRequest } from "../lib/visitor-binding";
 
 function makeShard(
   getOverride?: (key: string, map: Map<string, unknown>) => Promise<unknown>,
@@ -53,6 +54,143 @@ function makeShard(
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("paired original-row visitor bundles", () => {
+  const pairs = [
+    { landingId: "L1", offerId: "O1", weight: 1 },
+    { landingId: "L1", offerId: "O2", weight: 1 },
+    { landingId: "L2", offerId: "O3", weight: 1 },
+  ];
+  const request = (seed = 0, extra: Partial<VisitorBundleBindingRequest> = {}): VisitorBundleBindingRequest => ({
+    visitorKey: "a".repeat(64),
+    generation: "epoch-1",
+    flowId: "F",
+    flowVersionId: "b".repeat(64),
+    policy: "slo",
+    stage: "entry",
+    selectionStage: "before",
+    ttlSeconds: 10,
+    eligibleLandingIds: ["L1", "L2"],
+    eligibleOfferIds: ["O1", "O2", "O3"],
+    pairedRows: pairs,
+    rowSeed: seed,
+    proposedLandingId: pairs[seed % pairs.length].landingId,
+    proposedOfferId: pairs[seed % pairs.length].offerId,
+    ...extra,
+  });
+  it("concurrent first visits converge on one legal complete pair and survive restart", async () => {
+    const { shard, reopen } = makeShard();
+    expect(await Promise.all([shard.selectVisitorBundle(request()), shard.selectVisitorBundle(request(2))])).toEqual([
+      { landingId: "L1", offerId: "O1" },
+      { landingId: "L1", offerId: "O1" },
+    ]);
+    expect(await reopen().selectVisitorBundle(request(2))).toEqual({ landingId: "L1", offerId: "O1" });
+  });
+  it("sl reweights only rows belonging to the bound Landing and never retains an Offer", async () => {
+    const { shard, map } = makeShard();
+    await shard.selectVisitorBundle(request(0, { policy: "sl" }));
+    expect(await shard.selectVisitorBundle(request(5, { policy: "sl" }))).toEqual({ landingId: "L1", offerId: "O2" });
+    expect([...map].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({ offerId: "" });
+  });
+  it.each([{ generation: "epoch-2" }, { flowVersionId: "c".repeat(64) }, { policy: "sl" as const }])(
+    "resets paired affinity for %j",
+    async (changed) => {
+      const { shard } = makeShard();
+      await shard.selectVisitorBundle(request());
+      expect(await shard.selectVisitorBundle(request(2, changed))).toEqual({ landingId: "L2", offerId: "O3" });
+    },
+  );
+  it("expires paired affinity at the sliding TTL boundary", async () => {
+    const { shard } = makeShard();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    await shard.selectVisitorBundle(request());
+    now.mockReturnValue(10_000);
+    expect(await shard.selectVisitorBundle(request(2))).toEqual({ landingId: "L1", offerId: "O1" });
+    now.mockReturnValue(20_000);
+    expect(await shard.selectVisitorBundle(request(2))).toEqual({ landingId: "L2", offerId: "O3" });
+  });
+  it("does not reuse separately eligible IDs after their original pair is removed", async () => {
+    const { shard } = makeShard();
+    await shard.selectVisitorBundle(request());
+    const changed = [
+      { landingId: "L1", offerId: "O2", weight: 1 },
+      { landingId: "L2", offerId: "O1", weight: 1 },
+    ];
+    expect(
+      await shard.selectVisitorBundle(
+        request(1, { pairedRows: changed, proposedLandingId: "L2", proposedOfferId: "O1" }),
+      ),
+    ).toEqual({ landingId: "L2", offerId: "O1" });
+  });
+  it("supports Offer-only paired slo affinity without creating a Landing", async () => {
+    const { shard } = makeShard();
+    const noLanding = {
+      eligibleLandingIds: [],
+      proposedLandingId: "",
+      pairedRows: [
+        { landingId: "", offerId: "O1", weight: 1 },
+        { landingId: "", offerId: "O2", weight: 1 },
+      ],
+    };
+    await shard.selectVisitorBundle(request(0, noLanding));
+    expect(await shard.selectVisitorBundle(request(1, { ...noLanding, proposedOfferId: "O2" }))).toEqual({
+      landingId: "",
+      offerId: "O1",
+    });
+  });
+  it("keeps a selected no-Landing branch under sl while rotating only its original Offer-only rows", async () => {
+    const { shard, map } = makeShard();
+    const mixed = {
+      policy: "sl" as const,
+      pairedRows: [
+        { landingId: "", offerId: "O1", weight: 1 },
+        { landingId: "", offerId: "O2", weight: 1 },
+        { landingId: "L2", offerId: "O3", weight: 1 },
+      ],
+    };
+    await shard.selectVisitorBundle(request(0, { ...mixed, proposedLandingId: "" }));
+    expect(await shard.selectVisitorBundle(request(5, mixed))).toEqual({ landingId: "", offerId: "O2" });
+    expect([...map].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({
+      landingId: "",
+      offerId: "",
+    });
+  });
+
+  it("reuses a bound paired Landing when a later proposal selects an Offer-only row", async () => {
+    const { shard } = makeShard();
+    const mixed = {
+      policy: "sl" as const,
+      pairedRows: [
+        { landingId: "L1", offerId: "O1", weight: 1 },
+        { landingId: "", offerId: "O2", weight: 1 },
+      ],
+    };
+    await shard.selectVisitorBundle(request(0, mixed));
+    expect(await shard.selectVisitorBundle(request(1, { ...mixed, proposedLandingId: "" }))).toEqual({
+      landingId: "L1",
+      offerId: "O1",
+    });
+  });
+  it.each([
+    { rowSeed: -1 },
+    { rowSeed: 1.5 },
+    { rowSeed: 0x1_0000_0000 },
+    { rowSeed: undefined },
+    { pairedRows: [] },
+    { pairedRows: [{ landingId: "L1", offerId: "O3", weight: 0 }] },
+    { pairedRows: [{ landingId: "L1", offerId: "O1", weight: 1.5 }] },
+    { pairedRows: [{ landingId: "L1", offerId: "O1", weight: 10_001 }] },
+    { pairedRows: [{ landingId: "L1", offerId: "outside", weight: 1 }] },
+    { pairedRows: [{ landingId: "outside", offerId: "O1", weight: 1 }] },
+    { proposedLandingId: "L2", proposedOfferId: "O1" },
+    { stage: "cta" as const },
+    { selectionStage: "after" as const },
+  ])("rejects malformed or forged paired requests before storage: %j", async (changed) => {
+    const { shard, map } = makeShard();
+    await expect(shard.selectVisitorBundle(request(0, changed))).rejects.toThrow("Invalid visitor bundle request");
+    expect(map.size).toBe(0);
+  });
+});
 
 describe("#135 UniqueShard TTL/bind（对齐 campaign.cookies_ttl / bind_visitors）", () => {
   it("#174 concurrent first hits for one key produce exactly one unique result", async () => {

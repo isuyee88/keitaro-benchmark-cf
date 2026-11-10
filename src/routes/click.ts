@@ -11,6 +11,7 @@ import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { prepareIndependentEntry } from "../lib/independent-runtime";
 import { readTrustedCapture } from "../lib/progression-capture";
 import { independentVisitorBinding } from "../lib/independent-visitor-binding";
+import { pairedVisitorBinding } from "../lib/paired-visitor-binding";
 import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
@@ -661,6 +662,40 @@ click.get("/:token", async (c) => {
     }
     rowOfferId = picked.offerId;
     rowLandingId = picked.landingId;
+  }
+
+  // Paired affinity selects a complete legal row atomically; capacity fallback is resolved afterwards.
+  if (
+    selectedFlow &&
+    resolveFlowTarget(selectedFlow, c.req.url).mode === "landings" &&
+    campaignCfg?.bindingGeneration &&
+    runtime.main.trackingCookies &&
+    uniqueStub &&
+    (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
+  ) {
+    try {
+      const browser = await identity();
+      const pair = await pairedVisitorBinding(
+        env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as VisitorBundleStub,
+        {
+          visitorKey: browser.visitorKey,
+          generation: campaignCfg.bindingGeneration,
+          flowId: selectedFlow.flowId,
+          policy: campaignCfg.bindVisitors,
+          ttlSeconds: campaignCfg.cookiesTtl,
+          privacy: runtime.privacy.allowCollectingData,
+          trackingCookies: runtime.main.trackingCookies,
+        },
+        selectedFlow,
+        payload.offerId,
+        hash32(`${clickId}:row`),
+      );
+      rowLandingId = pair.landingId;
+      rowOfferId = pair.offerId;
+      c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+    } catch {
+      return c.json({ ok: false, status: 404 }, 404);
+    }
   }
 
   // 2.1.2 #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策，

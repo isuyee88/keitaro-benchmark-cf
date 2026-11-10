@@ -3,6 +3,7 @@ import { app } from "../app";
 import { UniqueShard } from "../durable/UniqueShard";
 import { createCt3 } from "../lib/ct3";
 import { toFlowConfig, type FlowConfig } from "../lib/flow-config";
+import * as offerCapacity from "../lib/offer-capacity";
 
 const SECRET = "visitor-binding-test";
 const ct3 = createCt3();
@@ -107,7 +108,7 @@ function visitorCookie(response: Response): string {
   );
 }
 
-function pairedFixture(policy: "s" | "sl" | "slo", sameLanding = false) {
+function pairedFixture(policy: "s" | "sl" | "slo", sameLanding = false, extra: Partial<FlowConfig> = {}) {
   const f = fixture();
   f.campaign.bindVisitors = policy;
   f.setFlows([
@@ -117,6 +118,7 @@ function pairedFixture(policy: "s" | "sl" | "slo", sameLanding = false) {
         { landingId: "L1", offerId: "O1", weight: 1, position: 0 },
         { landingId: sameLanding ? "L1" : "L2", offerId: "O2", weight: 1, position: 1 },
       ],
+      ...extra,
     }),
   ]);
   const originalGet = f.env.DOMAIN_CONFIG_CACHE.get.getMockImplementation()!;
@@ -138,6 +140,81 @@ function pairedFixture(policy: "s" | "sl" | "slo", sameLanding = false) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("#135 paired Landing/Offer browser affinity", () => {
+  it.each(["explicit", "forced", "default", "random", "sequential"])(
+    "%s selection can bind targets without creating a Regular Flow binding",
+    async (selection) => {
+      const f = pairedFixture("slo", false, {
+        isDefault: selection === "forced" ? 2 : selection === "default" ? 1 : 0,
+      });
+      if (selection === "random" || selection === "sequential") f.campaign.flowRotation = selection;
+      const regular = vi.spyOn(f.shard, "selectVisitorFlow");
+      const targets = vi.spyOn(f.shard, "selectVisitorBundle");
+      const explicit = selection === "explicit" ? "A" : "";
+      const first = await f.hit("", explicit);
+      expect(first.status).toBe(200);
+      expect(await first.text()).toBe("<p>L1</p>");
+      const cookie = visitorCookie(first);
+      expect(cookie).not.toBe("");
+      const repeat = await f.hit(cookie, explicit);
+      expect(repeat.status).toBe(200);
+      expect(await repeat.text()).toBe("<p>L1</p>");
+      if (selection === "default") expect(regular.mock.calls.map(([input]) => input.newFlowId)).toEqual([null, null]);
+      else expect(regular).not.toHaveBeenCalled();
+      expect([...f.records.keys()].some((key) => key.startsWith("visitor_binding:v1:"))).toBe(false);
+      expect(targets).toHaveBeenCalledTimes(2);
+      expect(f.env.CLICK_AE.writeDataPoint.mock.calls[1][0].blobs.slice(1, 4)).toEqual(["O1", "A", "L1"]);
+    },
+  );
+
+  it("retains the original paired Offer when capacity temporarily sends delivery to an alternative", async () => {
+    const f = pairedFixture("slo");
+    const db = {};
+    Object.assign(f.env, { DB: db });
+    const capacity: offerCapacity.OfferCapacity = {
+      offerId: "O1",
+      enabled: false,
+      exhausted: false,
+      timezone: "UTC",
+      day: { localDate: "2026-11-10", since: "", until: "", used: 0, limit: null, remaining: null },
+      total: { used: 0, limit: null, remaining: null },
+    };
+    const resolve = vi.spyOn(offerCapacity, "resolveCapacityOffer").mockResolvedValue({
+      offerId: "capacity-alternative",
+      url: "https://destination.example/alternative",
+      redirectType: "302",
+      capacity,
+    });
+    const first = await f.hit();
+    expect(first.status).toBe(200);
+    expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs[1]).toBe("capacity-alternative");
+    expect([...f.records].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({ offerId: "O1" });
+    resolve.mockResolvedValue({ offerId: "O1", url: "https://destination.example/O1", redirectType: "302", capacity });
+    const repeat = await f.hit(visitorCookie(first));
+    expect(repeat.status).toBe(200);
+    expect(resolve).toHaveBeenNthCalledWith(2, db, "O1");
+    expect(f.env.CLICK_AE.writeDataPoint.mock.calls[1][0].blobs[1]).toBe("O1");
+  });
+
+  it.each(["privacy", "cookies"])("does not persist paired targets when %s disables binding", async (disabled) => {
+    const f = pairedFixture("slo");
+    if (disabled === "privacy") f.runtime.privacy = { allowCollectingData: false };
+    else f.runtime.main = { trackingCookies: false };
+    const bundle = vi.spyOn(f.shard, "selectVisitorBundle");
+    const response = await f.hit();
+    expect(response.status).toBe(200);
+    expect(visitorCookie(response)).toBe("");
+    expect(bundle).not.toHaveBeenCalled();
+    expect([...f.records].some(([key]) => key.startsWith("visitor_bundle:v1:"))).toBe(false);
+  });
+
+  it("fails closed without a target AE event when paired binding storage fails", async () => {
+    const f = pairedFixture("slo");
+    vi.spyOn(f.shard, "selectVisitorBundle").mockRejectedValue(new Error("storage unavailable"));
+    const response = await f.hit();
+    expect(response.status).toBe(404);
+    expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+  });
+
   it.each(["s", "sl", "slo"] as const)(
     "%s preserves only its configured affinity without inventing a Landing/Offer pair",
     async (policy) => {
