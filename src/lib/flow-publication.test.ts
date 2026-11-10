@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
+import { adminRequest } from "./testing/admin-request";
 import { syncCampaignFlows } from "./flow-config";
 import { applyMonitoringFlowAction, drainFlowRuntimePublications } from "./flow-runtime-mutation";
 
@@ -12,10 +13,10 @@ describe("durable publication shared by admin and Monitoring", () => {
     DB = await createTestD1();
     snapshot = null;
     put = vi.fn(async (_key: string, value: string) => {
-      snapshot = value;
+      if (_key === "flows:1") snapshot = value;
     });
-    remove = vi.fn(async () => {
-      snapshot = null;
+    remove = vi.fn(async (key: string) => {
+      if (key === "flows:1") snapshot = null;
     });
     await DB.prepare("INSERT INTO campaigns (id,name) VALUES (1,'Campaign')").run();
     await DB.prepare(
@@ -122,5 +123,60 @@ describe("durable publication shared by admin and Monitoring", () => {
     await drainFlowRuntimePublications(env());
     expect(snapshot).toBeNull();
     expect(remove).toHaveBeenCalledWith("flows:1");
+  });
+
+  it("repairs a Campaign archive delete arriving after the Campaign was restored", async () => {
+    await syncCampaignFlows(kv(), DB, "1");
+    let release!: () => void;
+    let ready!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const parked = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    remove.mockImplementationOnce(async (key: string) => {
+      ready();
+      await held;
+      if (key === "flows:1") snapshot = null;
+    });
+    const archive = adminRequest("/api/admin/campaigns/1", { method: "DELETE" }, env());
+    await parked;
+    try {
+      expect((await adminRequest("/api/admin/archive/campaigns/1/restore", { method: "POST" }, env())).status).toBe(
+        200,
+      );
+    } finally {
+      release();
+      expect((await archive).status).toBe(200);
+    }
+    await drainFlowRuntimePublications(env());
+    expect(snapshot).toContain("https://old.example/");
+    expect(await DB.prepare("SELECT archived_at FROM campaigns WHERE id=1").first()).toEqual({ archived_at: null });
+  });
+
+  it("does not resurrect an active Flow snapshot after Campaign archival", async () => {
+    const { parked, release } = holdNextWrite();
+    const first = syncCampaignFlows(kv(), DB, "1");
+    await parked;
+    try {
+      expect((await adminRequest("/api/admin/campaigns/1", { method: "DELETE" }, env())).status).toBe(200);
+    } finally {
+      release();
+      await first;
+    }
+    await drainFlowRuntimePublications(env());
+    expect(snapshot).toBeNull();
+    expect(await syncCampaignFlows(kv(), DB, "1")).toBe(true);
+    expect(snapshot).toBeNull();
+  });
+
+  it("retains Campaign deletion as a queued empty snapshot even if cleanup is interrupted", async () => {
+    await syncCampaignFlows(kv(), DB, "1");
+    await DB.prepare("DELETE FROM campaigns WHERE id=1").run();
+    await drainFlowRuntimePublications(env());
+    expect(snapshot).toBeNull();
+    await syncCampaignFlows(kv(), DB, "1");
+    expect(snapshot).toBeNull();
   });
 });
