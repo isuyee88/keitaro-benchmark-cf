@@ -116,4 +116,16 @@ describe("scheduled worker tasks", () => {
     expect(mocks.runRollup).toHaveBeenCalledOnce();
     expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
   });
+
+  it("visits the permanent Flow ledger on minute seven through the existing Cron entry", async () => {
+    const DB = {
+      prepare: vi.fn(() => ({ bind: vi.fn(() => ({ all: vi.fn().mockResolvedValue({ success: true, results: [] }) })) })),
+    };
+    const AE_STATS_CACHE = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
+    const env = { DB, AE_STATS_CACHE, ENVIRONMENT: "prod" } as unknown as Env;
+    await scheduled({ cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController, env, {} as ExecutionContext);
+    expect(DB.prepare).toHaveBeenCalled();
+    expect(AE_STATS_CACHE.get).toHaveBeenCalledWith("flow-click-ledger:cursor:production");
+    expect(mocks.runRollup).toHaveBeenCalledOnce();
+  });
 });
