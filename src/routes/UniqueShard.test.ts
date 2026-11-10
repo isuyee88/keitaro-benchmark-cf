@@ -320,3 +320,225 @@ describe("#135 atomic Regular Flow visitor binding", () => {
     await expect(second).resolves.toEqual({ flowId: "B" });
   });
 });
+
+describe("independent Landing and Offer visitor bundles", () => {
+  const request = (over: Record<string, unknown> = {}) => ({
+    visitorKey: "a".repeat(64),
+    generation: "policy-1",
+    flowId: "flow-1",
+    flowVersionId: "b".repeat(64),
+    policy: "slo",
+    stage: "entry",
+    selectionStage: "before",
+    eligibleLandingIds: ["L1", "L2"],
+    eligibleOfferIds: ["O1", "O2"],
+    proposedLandingId: "L1",
+    proposedOfferId: "O1",
+    ttlSeconds: 10,
+    ...over,
+  });
+  // The RED checkpoint executes the absent RPC without changing production code first.
+  const choose = (shard: UniqueShard, input = request()) =>
+    (
+      shard as unknown as { selectVisitorBundle(value: unknown): Promise<{ landingId: string; offerId: string }> }
+    ).selectVisitorBundle(input);
+  const records = (map: Map<string, unknown>) => [...map].filter(([key]) => key.startsWith("visitor_bundle:v1:"));
+
+  it("agrees on one complete first choice under concurrency and keeps Flow/unique records separate", async () => {
+    const { shard, map } = makeShard();
+    expect(
+      await Promise.all([choose(shard), choose(shard, request({ proposedLandingId: "L2", proposedOfferId: "O2" }))]),
+    ).toEqual([
+      { landingId: "L1", offerId: "O1" },
+      { landingId: "L1", offerId: "O1" },
+    ]);
+    expect(records(map)).toHaveLength(1);
+    expect(records(map)[0][1]).toMatchObject({
+      policy: "slo",
+      flowVersionId: "b".repeat(64),
+      landingId: "L1",
+      offerId: "O1",
+    });
+    expect([...map.keys()].some((key) => key.startsWith("visitor_binding:v1:"))).toBe(false);
+    expect((await shard.isUnique("ip", "ua")).isUnique).toBe(true);
+  });
+
+  it("sl retains only the Landing, allowing a new Offer on every entry", async () => {
+    const { shard, map } = makeShard();
+    await choose(shard, request({ policy: "sl" }));
+    expect(await choose(shard, request({ policy: "sl", proposedLandingId: "L2", proposedOfferId: "O2" }))).toEqual({
+      landingId: "L1",
+      offerId: "O2",
+    });
+    expect(records(map)[0][1]).toMatchObject({ offerId: "" });
+  });
+
+  it("After with a Landing binds its Offer only at CTA, then preserves it across later entries", async () => {
+    const { shard, map } = makeShard();
+    const entry = request({ selectionStage: "after", eligibleOfferIds: [], proposedOfferId: "" });
+    expect(await choose(shard, entry)).toEqual({ landingId: "L1", offerId: "" });
+    expect(records(map)[0][1]).toMatchObject({ offerId: "" });
+    const cta = request({ stage: "cta", selectionStage: "after", eligibleLandingIds: ["L1"] });
+    expect(await Promise.all([choose(shard, cta), choose(shard, { ...cta, proposedOfferId: "O2" })])).toEqual([
+      { landingId: "L1", offerId: "O1" },
+      { landingId: "L1", offerId: "O1" },
+    ]);
+    expect(await choose(shard, entry)).toEqual({ landingId: "L1", offerId: "" });
+    expect(await choose(shard, { ...cta, proposedOfferId: "O2" })).toEqual({ landingId: "L1", offerId: "O1" });
+  });
+
+  it("Offer-only After flows bind their immediate Offer at entry", async () => {
+    const { shard } = makeShard();
+    const noLanding = request({ selectionStage: "after", eligibleLandingIds: [], proposedLandingId: "" });
+    expect(await choose(shard, noLanding)).toEqual({ landingId: "", offerId: "O1" });
+    expect(await choose(shard, { ...noLanding, proposedOfferId: "O2" })).toEqual({ landingId: "", offerId: "O1" });
+  });
+
+  it("resets pool targets for a different policy, epoch, version or Flow without mixing records", async () => {
+    for (const changed of [
+      { policy: "sl" },
+      { generation: "policy-2" },
+      { flowVersionId: "c".repeat(64) },
+      { flowId: "flow-2" },
+    ]) {
+      const { shard, map } = makeShard();
+      await choose(shard);
+      expect(await choose(shard, request({ ...changed, proposedLandingId: "L2", proposedOfferId: "O2" }))).toEqual({
+        landingId: "L2",
+        offerId: "O2",
+      });
+      expect(records(map)).toHaveLength("flowId" in changed ? 2 : 1);
+    }
+  });
+
+  it("replaces a no-longer eligible Landing or Offer and never retains an outside-pool alternative", async () => {
+    const { shard } = makeShard();
+    await choose(shard);
+    expect(await choose(shard, request({ eligibleLandingIds: ["L2"], proposedLandingId: "L2" }))).toEqual({
+      landingId: "L2",
+      offerId: "O1",
+    });
+    expect(
+      await choose(shard, request({ eligibleOfferIds: ["O2"], proposedLandingId: "L2", proposedOfferId: "O2" })),
+    ).toEqual({ landingId: "L2", offerId: "O2" });
+    await expect(choose(shard, request({ proposedOfferId: "capacity-alternative" }))).rejects.toThrow(
+      "Invalid visitor bundle request",
+    );
+  });
+
+  it.each([
+    { flowVersionId: "c".repeat(64) },
+    { generation: "policy-2" },
+    { policy: "sl" },
+    { proposedLandingId: "L2", eligibleLandingIds: ["L2"] },
+  ])("old or mismatched CTA cannot overwrite a newer bundle: %j", async (changed) => {
+    const { shard, map } = makeShard();
+    await choose(shard);
+    const before = JSON.stringify([...map]);
+    const cta = request({
+      stage: "cta",
+      selectionStage: "after",
+      eligibleLandingIds: ["L1"],
+      proposedOfferId: "O2",
+      ...changed,
+    });
+    expect(await choose(shard, cta)).toEqual({ landingId: cta.proposedLandingId, offerId: "O2" });
+    expect(JSON.stringify([...map])).toBe(before);
+  });
+
+  it("a CTA without an entry record cannot manufacture visitor affinity", async () => {
+    const { shard, map } = makeShard();
+    expect(await choose(shard, request({ stage: "cta", selectionStage: "after", eligibleLandingIds: ["L1"] }))).toEqual(
+      { landingId: "L1", offerId: "O1" },
+    );
+    expect(records(map)).toHaveLength(0);
+  });
+
+  it("Before CTA retains its signed choice and cannot rewrite a later entry choice", async () => {
+    const { shard, map } = makeShard();
+    await choose(shard, request({ proposedOfferId: "O2" }));
+    const before = JSON.stringify([...map]);
+    expect(
+      await choose(shard, request({ stage: "cta", eligibleLandingIds: ["L1"], eligibleOfferIds: ["O1"] })),
+    ).toEqual({ landingId: "L1", offerId: "O1" });
+    expect(JSON.stringify([...map])).toBe(before);
+  });
+
+  it("renews sliding TTL and expires to the next eligible bundle", async () => {
+    const { shard, map } = makeShard();
+    const time = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    await choose(shard);
+    time.mockReturnValue(10_000);
+    expect(await choose(shard, request({ proposedLandingId: "L2", proposedOfferId: "O2" }))).toEqual({
+      landingId: "L1",
+      offerId: "O1",
+    });
+    expect(records(map)[0][1]).toMatchObject({ expiresAt: 20_000 });
+    time.mockReturnValue(20_000);
+    expect(await choose(shard, request({ proposedLandingId: "L2", proposedOfferId: "O2" }))).toEqual({
+      landingId: "L2",
+      offerId: "O2",
+    });
+  });
+
+  it("rejects malformed RPC inputs before reading storage", async () => {
+    for (const invalid of [
+      { visitorKey: "raw-browser" },
+      { flowVersionId: "schema-edit-revision" },
+      { flowId: "" },
+      { generation: "" },
+      { policy: "s" },
+      { stage: "other" },
+      { selectionStage: "other" },
+      { ttlSeconds: 0 },
+      { eligibleLandingIds: Array(51).fill("L1") },
+      { eligibleOfferIds: ["O1", "O1"] },
+      { proposedLandingId: "outside" },
+      { proposedOfferId: "outside" },
+      { stage: "cta" },
+      { stage: "cta", eligibleLandingIds: [], proposedLandingId: "" },
+      { selectionStage: "after" },
+      { eligibleLandingIds: null },
+    ]) {
+      const { shard, list } = makeShard();
+      await expect(choose(shard, request(invalid))).rejects.toThrow("Invalid visitor bundle request");
+      expect(list).not.toHaveBeenCalled();
+    }
+  });
+
+  it("bounds expiry cleanup and advances its cursor under a full target cache", async () => {
+    const { shard, map, list } = makeShard();
+    map.set("visitor_bundle_meta:v1", { count: 50_000, cursor: "" });
+    for (let i = 0; i < 33; i++)
+      map.set(`visitor_bundle:v1:${i.toString().padStart(64, "0")}:flow-1`, {
+        generation: "policy-1",
+        flowVersionId: "b".repeat(64),
+        policy: "slo",
+        landingId: "L1",
+        offerId: "O1",
+        expiresAt: i < 32 ? Date.now() + 100_000 : 0,
+      });
+    map.set("seen_ip_ua|ip", 1);
+    await expect(choose(shard)).rejects.toThrow("Visitor bundle capacity exceeded");
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ prefix: "visitor_bundle:v1:", limit: 32 }));
+    await expect(choose(shard)).resolves.toEqual({ landingId: "L1", offerId: "O1" });
+    expect(map.get("seen_ip_ua|ip")).toBe(1);
+  });
+
+  it("releases its queue after storage failure and fails closed on corrupt metadata", async () => {
+    let fail = true;
+    const { shard, map } = makeShard(async (key, storage) => {
+      if (fail) {
+        fail = false;
+        throw new Error("temporary bundle storage failure");
+      }
+      return storage.get(key);
+    });
+    const first = choose(shard);
+    const second = choose(shard, request({ proposedOfferId: "O2" }));
+    await expect(first).rejects.toThrow("temporary bundle storage failure");
+    await expect(second).resolves.toEqual({ landingId: "L1", offerId: "O2" });
+    map.set("visitor_bundle_meta:v1", { count: -1, cursor: "" });
+    await expect(choose(shard)).rejects.toThrow("Invalid visitor bundle metadata");
+  });
+});
