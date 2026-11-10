@@ -1217,6 +1217,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await offerDialog.getByLabel("Payout upsell").check();
   await offerDialog.getByLabel("Conversion cap enabled").check();
   await offerDialog.getByLabel("Daily cap").fill("500");
+  await offerDialog.getByLabel("Total cap", { exact: true }).fill("1500");
   await offerDialog.getByLabel("Conversion timezone").fill("America/New_York");
   // country 在 Settings tab（note-only 备注）。
   await offerDialog.getByRole("button", { name: "Settings", exact: true }).click();
@@ -1229,6 +1230,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
     payout_upsell: 1,
     conversion_cap_enabled: 1,
     daily_cap: 500,
+    total_cap: 1500,
     conversion_timezone: "America/New_York",
   });
 

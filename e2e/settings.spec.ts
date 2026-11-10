@@ -158,6 +158,7 @@ test("Conversion types：Add new 后即时 PUT 并保留默认类型", async ({ 
   await dialog.getByLabel("Name", { exact: true }).fill("Signup");
   await dialog.getByLabel("Parameter values", { exact: true }).fill("signup, reg");
   await dialog.getByLabel("Send postback to traffic source").check();
+  await dialog.getByLabel("Offer capacity", { exact: true }).selectOption("increase");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(dialog).toBeHidden();
@@ -170,7 +171,12 @@ test("Conversion types：Add new 后即时 PUT 并保留默认类型", async ({ 
   expect(saved?.key).toBe("conversion_types");
   const items = (saved?.value as any).items;
   expect(items).toHaveLength(2);
-  expect(items[1]).toMatchObject({ name: "Signup", values: ["signup", "reg"], sendPostback: true });
+  expect(items[1]).toMatchObject({
+    name: "Signup",
+    values: ["signup", "reg"],
+    sendPostback: true,
+    offerCapacity: "increase",
+  });
 });
 
 // 模板库不再有独立页面：Source「From template」/ Network「Template」就地搜索选择，
