@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
+import { progressionSummarySchema } from "../../shared/progression-report-contract";
 
 const secret = "test-reader-admin-secret-250-000000";
 const path = "/api/report/progression";
@@ -230,6 +231,65 @@ describe("#250 single Flow reader boundary", () => {
     expect(dbFailed.status).toBe(503);
     expect(await dbFailed.text()).not.toMatch(/SQL|private|token/);
     expect(e.first).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns unavailable scope after one second of stalled membership without querying capture or AE later", async () => {
+    const e = env();
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let release!: (value: { id: string; campaign_id: string }) => void;
+    e.first.mockImplementation(() => {
+      start();
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    });
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const result = request(e).then((response) => {
+        settled = true;
+        return response;
+      });
+      await started;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+      const response = await result;
+      expect(response.status).toBe(503);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const body = (await response.json()) as { code: string; summary: unknown };
+      expect(body.code).toBe("scope_unavailable");
+      const summary = progressionSummarySchema.parse(body.summary);
+      expect(summary.capture.state).toBe("unavailable");
+      expect(Object.values(summary.metrics).every((metric) => metric.value === null)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      release({ id: "2", campaign_id: "1" });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(e.first).toHaveBeenCalledTimes(1);
+      expect(e.DB.withSession).not.toHaveBeenCalled();
+      expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+      expect(e.PROGRESSION_AE.writeDataPoint).not.toHaveBeenCalled();
+      expect(e.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["success", "rejection"])("clears the membership deadline after query %s", async (outcome) => {
+    const e = env();
+    if (outcome === "rejection") e.first.mockRejectedValue(new Error("private membership rejection"));
+    vi.useFakeTimers();
+    try {
+      const response = await request(e);
+      expect(response.status).toBe(outcome === "success" ? 200 : 503);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
