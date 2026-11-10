@@ -65,7 +65,7 @@ describe("shared Flow filter contract", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) throw new Error("expected valid v2 filters");
     expect(parsed.config.rows).toHaveLength(2);
-    expect(parsed.config.rows[0]).toMatchObject({ match: "contains", valueMode: "AND" });
+    expect(parsed.config.rows[0]).toMatchObject({ match: "exact", valueMode: "AND" });
     expect(parseFlowFilters(serializeFlowFilters(parsed.config))).toMatchObject({ config: parsed.config });
     expect(input.rows[0]).not.toHaveProperty("mode");
   });
@@ -117,6 +117,7 @@ describe("shared Flow filter contract", () => {
     expect(
       parseFlowFilters({ version: 2, rows: [{ type: "keyword", values: Array.from({ length: 51 }, () => "x") }] }).ok,
     ).toBe(false);
+    expect(parseFlowFilters({ version: 2, rows: [{ type: "keyword", values: Array.from({ length: 20 }, () => "x".repeat(2048)) }] }).ok).toBe(false);
   });
 
   it("declares input dependencies and unavailable provider capabilities honestly", () => {

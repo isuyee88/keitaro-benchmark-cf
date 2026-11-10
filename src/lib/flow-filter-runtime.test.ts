@@ -54,6 +54,26 @@ describe("Flow filters evaluate actual normalized input", () => {
     }
   });
 
+  it("does not turn invalid legacy filter values into an IS NOT match", () => {
+    for (const filters of [
+      '{"country":["USA"],"__negate":["country"]}',
+      '{"date":["bad-date"],"__negate":["date"]}',
+      '{"uniqueness":["true"],"bot":["maybe"],"__negate":["bot"]}',
+    ]) {
+      const parsed = parseFlowFilters(filters);
+      if (!parsed.ok) throw new Error("expected preserved legacy configuration");
+      const input = normalizeClickInput({ url: new URL("https://track.test/c/t"), cf: { country: "US" } });
+      expect(evaluateFlowFilters(parsed.config, input, { unique: true }).state).toBe("unavailable");
+    }
+  });
+
+  it("defaults new Keyword rows to exact matches while preserving legacy contains", () => {
+    expect(evaluate([{ type: "keyword", values: ["shoe"] }], { url: "https://track.test/c/t?keyword=shoes" }).state).toBe("no_match");
+    const old = parseFlowFilters('{"keyword":["shoe"]}');
+    if (!old.ok) throw new Error("expected legacy configuration");
+    expect(evaluateFlowFilters(old.config, normalizeClickInput({ url: new URL("https://track.test/c/t?keyword=shoes") })).state).toBe("match");
+  });
+
   it("distinguishes known empty request fields from missing enrichment", () => {
     expect(evaluate([{ type: "keyword", values: ["@empty"] }]).state).toBe("match");
     expect(evaluate([{ type: "keyword", values: ["@empty"], mode: "IS_NOT" }]).state).toBe("no_match");

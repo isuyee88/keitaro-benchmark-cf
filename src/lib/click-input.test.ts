@@ -128,6 +128,7 @@ describe("one normalized click input", () => {
   it("uses an explicit configured Bot result without inventing provider data", () => {
     const input = normalizeClickInput({ url: new URL("https://track.test/c/t?proxy=true"), isBot: true });
     expect(input.values.bot).toEqual({ state: "available", value: "true" });
+    expect(input.values.device).toEqual({ state: "available", value: "bot" });
     expect(input.values.proxy).toMatchObject({ state: "unavailable", reason: "provider_unavailable" });
     expect(input.values.connection_type).toMatchObject({ state: "unavailable" });
   });
