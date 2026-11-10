@@ -37,8 +37,7 @@ export async function rollupFlowClickHour(
     timeoutMs > FLOW_CLICK_LEDGER_TIMEOUT_MS
   )
     return ledgerFailure("invalid_range");
-  if (Date.parse(hourStartUtc) < now - FLOW_CLICK_SOURCE_WINDOW_MS)
-    return ledgerFailure("source_range_unavailable");
+  if (Date.parse(hourStartUtc) < now - FLOW_CLICK_SOURCE_WINDOW_MS) return ledgerFailure("source_range_unavailable");
   const db = env?.DB;
   const sql = env?.ANALYTICS_SQL;
   if (typeof db?.prepare !== "function" || typeof db?.batch !== "function" || typeof sql?.query !== "function")

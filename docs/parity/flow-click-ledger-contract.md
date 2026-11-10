@@ -8,6 +8,8 @@ This module provides a durable historical copy of Flow entry-click aggregates. I
 
 The function does not write on the click path. It rejects open or malformed hours, missing bindings, query failures, malformed responses and a `LIMIT 1001` overflow sentinel. A valid empty response is a completed zero hour; an absent or failed hour is unknown.
 
+New source rollups are conservatively limited to hour starts within the last 31 days. This is this repository's backfill policy, not a claim that Cloudflare retains Analytics Engine data for only 31 days. An older source range returns `source_range_unavailable` before querying or allocating a receipt, so expired data cannot silently become a zero hour. Published ledger history remains readable indefinitely. Missing historical coverage outside the permitted source window stays unknown.
+
 ## Publication
 
 Migration `0041_flow_click_ledger.sql` creates three append-oriented tables. A per-campaign/hour fence is allocated before reading Analytics Engine. The final snapshot rows, count groups and publication pointer are committed in one D1 batch. A delayed query whose fence has been superseded cannot replace the current pointer. A transport failure after the batch is reported as `publication_unknown`, because the caller cannot prove whether the transaction committed.

@@ -55,6 +55,23 @@ describe("#190 SQLite-backed complete Flow hour publication", () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
 
+  it("accepts exactly the conservative source-window boundary and refuses one millisecond older", async () => {
+    const boundaryNow = Date.parse(hour) + 31 * 24 * 3_600_000;
+    expect(await rollupFlowClickHour(env(), scope, hour, { nowMs: boundaryNow })).toMatchObject({ ok: true });
+    expect(await rollupFlowClickHour(env(), scope, hour, { nowMs: boundaryNow + 1 })).toEqual({
+      ok: false,
+      code: "source_range_unavailable",
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads durable historical hours even after they leave the source backfill window", async () => {
+    await roll();
+    const later = await readFlowClickHistory(DB, scope, range, { nowMs: nowMs + 365 * 24 * 3_600_000 });
+    expect(later).toMatchObject({ ok: true, state: "available" });
+    expect(later.ok && later.counts?.get("f1")).toBe(2.5);
+  });
+
   it("replaces a corrected hour instead of adding it twice or retaining disappeared groups", async () => {
     query.mockResolvedValueOnce(
       source([

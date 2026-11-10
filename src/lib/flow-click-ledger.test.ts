@@ -49,4 +49,22 @@ describe("#190 permanent Flow entry-click ledger", () => {
     expect(DB.prepare).not.toHaveBeenCalled();
     expect(ANALYTICS_SQL.query).not.toHaveBeenCalled();
   });
+
+  it("returns safe errors for invalid scope, absent bindings and a failed fence write", async () => {
+    expect(await rollupFlowClickHour({}, { ...scope, campaignId: "" }, hour, { nowMs })).toEqual({
+      ok: false,
+      code: "invalid_scope",
+    });
+    expect(await rollupFlowClickHour({}, scope, hour, { nowMs })).toEqual({ ok: false, code: "binding_missing" });
+    const DB = {
+      prepare: vi.fn(() => {
+        throw new Error("private SQL details");
+      }),
+      batch: vi.fn(),
+    };
+    expect(await rollupFlowClickHour({ DB, ANALYTICS_SQL: { query: vi.fn() } }, scope, hour, { nowMs })).toEqual({
+      ok: false,
+      code: "write_failed",
+    });
+  });
 });
