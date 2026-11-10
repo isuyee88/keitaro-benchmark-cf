@@ -197,7 +197,7 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
     canonical[key] =
       key === "source" && !candidate.present
         ? clean(options.sourceFallback ?? "", 128)
-        : candidate.value.slice(0, key === "cost" || key === "currency" ? 128 : 2048);
+        : candidate.value.slice(0, key === "cost" || key === "currency" || key === "source" ? 128 : 2048);
   }
 
   const values: Record<string, ClickInputValue> = Object.fromEntries(
@@ -231,7 +231,9 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
   values.browser_locale = locales.locale;
   const referring = referrerFields(referrer, canonical.source);
   values.site = referring.site;
-  values.search_engine = referring.search;
+  values.search_engine = Object.prototype.hasOwnProperty.call(parameters, "se_referrer")
+    ? referrerFields(parameters.se_referrer, "").search
+    : referring.search;
 
   const country = cfText(options.cf, "country");
   values.country =

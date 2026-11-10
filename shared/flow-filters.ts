@@ -383,7 +383,12 @@ export function parseInboundAliases(
     if (
       !Array.isArray(parts) ||
       parts.length > 30 ||
-      !parts.every((part) => typeof part === "string" && safeParameter.test(part))
+      !parts.every(
+        (part) =>
+          typeof part === "string" &&
+          safeParameter.test(part) &&
+          !["__proto__", "prototype", "constructor"].includes(part),
+      )
     )
       return fail();
     entries.push([key, [...new Set(parts as string[])]]);

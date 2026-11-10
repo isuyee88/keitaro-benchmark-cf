@@ -19,6 +19,7 @@ import { syncOfferConfig, removeOfferConfig } from "../lib/offer-config";
 import { campaignConfigKey, syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows, removeCampaignFlows } from "../lib/flow-config";
 import { syncLandingConfig, removeLandingConfig } from "../lib/landing-config";
+import { syncSourceConfig } from "../lib/source-config";
 
 export const archive = new Hono<{ Bindings: Env }>();
 
@@ -88,6 +89,7 @@ async function resync(env: Env, name: EntityName, row: Record<string, unknown>):
     } else if (name === "flows")
       await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
     else if (name === "landings") await syncLandingConfig(env.DOMAIN_CONFIG_CACHE, row);
+    else if (name === "sources") await syncSourceConfig(env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     /* KV 故障：TTL 或下次保存重试 */
   }
@@ -104,6 +106,8 @@ async function dropCache(env: Env, name: EntityName, row: Record<string, unknown
     } else if (name === "flows")
       await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
     else if (name === "landings") await removeLandingConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
+    else if (name === "sources")
+      await syncSourceConfig(env.DOMAIN_CONFIG_CACHE, { id: String(row.id), archived_at: "archived" });
   } catch {
     /* KV 故障：TTL 到期后自然失效 */
   }

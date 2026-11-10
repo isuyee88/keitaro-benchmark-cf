@@ -28,6 +28,7 @@ import { writeFlow } from "../lib/flow-drafts";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain } from "../lib/domain-check";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
+import { syncSourceConfig } from "../lib/source-config";
 
 const DEFAULT_LIMIT = 100;
 // #55：UI 页大小选项含 250（range 对象默认页大小），上限须与前端对齐，否则默认列表 400。
@@ -93,6 +94,7 @@ async function syncOfferCache(
     else if (name === "flows")
       await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null);
     else if (name === "landings") await syncLandingConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+    else if (name === "sources") await syncSourceConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     /* KV 故障：TTL 或下次保存重试 */
   }
@@ -612,6 +614,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       } catch {
         /* KV 故障：TTL 到期后自然失效 */
       }
+    } else if (name === "sources") {
+      await syncOfferCache(c, name, { id, archived_at: new Date().toISOString() });
     }
     return c.json({ ok: true, archived: true });
   });

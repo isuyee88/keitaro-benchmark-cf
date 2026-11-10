@@ -1166,9 +1166,9 @@ describe("#102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标）", (
     expect(await hitsFlow('{"uniqueness":["false"]}', { unique: true })).toBe(false);
   });
 
-  it("unknown 维度 fail-open 放行 + console.warn 一次（可观测）", async () => {
+  it("unknown 维度不可用时拒绝该 Flow 并记录原因（#190）", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await hitsFlow('{"totally_unknown_dim":["x"]}')).toBe(true);
+    expect(await hitsFlow('{"totally_unknown_dim":["x"]}')).toBe(false);
     expect(warn).toHaveBeenCalled();
   });
 
@@ -1182,8 +1182,8 @@ describe("#102 Flow Filters 求值器（Keitaro IS/IS NOT + AND/OR 对标）", (
     expect(await hitsFlow('{"subId":["abc"]}', { subId: "zzz" })).toBe(false);
   });
 
-  it("存量快照回归：损坏 JSON / 空 filters → 不过滤（fail-open）", async () => {
-    expect(await hitsFlow("{not json")).toBe(true);
+  it("损坏 JSON 拒绝该 Flow；未配置 filters 继续不过滤（#190）", async () => {
+    expect(await hitsFlow("{not json")).toBe(false);
     expect(await hitsFlow("")).toBe(true);
   });
 });
@@ -1567,19 +1567,19 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     expect(flowMatches(f, dims, "", true)).toBe(false);
   });
 
-  it("limit_clicks：计数未达上限命中；达上限不命中；未预取（null）该条不参与（fail-open）", () => {
+  it("limit_clicks：未达上限命中，达上限或计数不可用不命中（#190）", () => {
     const f = { ...baseFlow, filters: '{"limit_clicks":["100"]}' };
     expect(flowMatches(f, dims, "", true, new Map([["f-1", 99]]))).toBe(true);
     expect(flowMatches(f, dims, "", true, new Map([["f-1", 100]]))).toBe(false);
     expect(flowMatches(f, dims, "", true, new Map([["f-1", 150]]))).toBe(false);
-    // 唯一条未预取 → 无生效条件 → 不过滤（fail-open，不因数据缺失掐流量）。
-    expect(flowMatches(f, dims, "", true, null)).toBe(true);
-    expect(flowMatches(f, dims, "", true)).toBe(true);
+    // 不可用计数不能伪装成 0 或被 IS NOT 反转为匹配。
+    expect(flowMatches(f, dims, "", true, null)).toBe(false);
+    expect(flowMatches(f, dims, "", true)).toBe(false);
   });
 
-  it("limit_clicks 值非正数 → 该条不参与", () => {
+  it("limit_clicks 非法阈值拒绝该 Flow（#190）", () => {
     const f = { ...baseFlow, filters: '{"limit_clicks":["0"]}' };
-    expect(flowMatches(f, dims, "", true, new Map([["f-1", 999]]))).toBe(true);
+    expect(flowMatches(f, dims, "", true, new Map([["f-1", 999]]))).toBe(false);
   });
 
   it("toFlowConfig：offer_selection 缺省/界外收敛 before_click；after_click 透传", () => {
@@ -1588,9 +1588,7 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     expect(toFlowConfig({ id: 1, offer_selection: "junk" }).offerSelection).toBe("before_click");
   });
 
-  it("#138 请求级：limit_clicks 触发预取，无 ANALYTICS_SQL → fail-open 放行 302", async () => {
-    // filters 含 limit_clicks → 预取门控开 → env.ANALYTICS_SQL.query 抛 TypeError →
-    // fetchFlowClicksToday catch → null → 该条不参与 → flow 命中、AE 正常写入。
+  it("#190 请求级：计数服务不可用不进入限额 Flow，回退既有目标", async () => {
     const flows = JSON.stringify([
       {
         flowId: "f-lc",
@@ -1608,7 +1606,7 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
-    expect(writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2]).toBe("f-lc");
+    expect(writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2]).toBe("");
   });
 
   it("#138 请求级：AE 当日计数达上限 → flow 失配回退 token offer，AE 不记该 flow", async () => {
@@ -1625,7 +1623,9 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
         position: 0,
       },
     ]);
-    const analyticsSql = { query: vi.fn().mockResolvedValue({ data: [{ flowId: "f-cap", clicks: 10 }] }) };
+    const analyticsSql = {
+      query: vi.fn().mockResolvedValue({ data: [{ flowId: "f-cap", per_hour: 1, rolling_24h: 10, all_time: 20 }] }),
+    };
     const { env, writeDataPoint } = makeEnv({ ANALYTICS_SQL: analyticsSql }, OFFER_JSON, null, flows);
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);

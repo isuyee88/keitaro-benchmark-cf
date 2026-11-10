@@ -43,7 +43,7 @@ const result = (
   reason: FlowFilterRowResult["reason"] = null,
 ): FlowFilterRowResult => ({ type, state, reason });
 
-/** Whole-string wildcard matcher. Only * is special; no user text is compiled as a RegExp. */
+/** Whole-string mask: * matches any span, ? one ASCII digit. No user text is compiled as a RegExp. */
 export function filterMaskMatches(value: string, mask: string): boolean {
   const input = value.toLowerCase();
   const pattern = mask.toLowerCase();
@@ -52,7 +52,10 @@ export function filterMaskMatches(value: string, mask: string): boolean {
   let star = -1;
   let afterStar = 0;
   while (cursor < input.length) {
-    if (p < pattern.length && pattern[p] === input[cursor]) {
+    if (
+      p < pattern.length &&
+      (pattern[p] === "?" ? input[cursor] >= "0" && input[cursor] <= "9" : pattern[p] === input[cursor])
+    ) {
       p++;
       cursor++;
     } else if (p < pattern.length && pattern[p] === "*") {

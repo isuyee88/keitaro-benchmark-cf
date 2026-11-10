@@ -3,6 +3,7 @@
 // 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
 import { z } from "zod";
 import { validFlowDirectUrl } from "../../shared/flow-schema";
+import { flowFilterRowError, parseFlowFilters, parseInboundAliases } from "../../shared/flow-filters";
 
 import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
 import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
@@ -16,6 +17,24 @@ const name = z.string().trim().min(1).max(200);
 const status = z.enum(["active", "paused", "archived"]).default("active");
 const bool01 = z.union([z.literal(0), z.literal(1)]).default(0);
 const bool01On = z.union([z.literal(0), z.literal(1)]).default(1);
+
+const inboundParameters = z.preprocess(
+  (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? JSON.stringify(value) : value),
+  z
+    .string()
+    .trim()
+    .max(20000)
+    .nullable()
+    .default(null)
+    .refine((value) => {
+      if (!value) return true;
+      try {
+        return parseInboundAliases(JSON.parse(value)).ok;
+      } catch {
+        return false;
+      }
+    }, "inbound_parameters must map canonical parameter names to safe query parameter aliases"),
+);
 
 const postbackUrl = () =>
   z
@@ -240,6 +259,7 @@ export const campaignSchema = z.object({
   cost_model: z.enum(["cpc", "cpm", "cpa", "fixed"]).default("cpc"),
   cost: z.number().min(0).max(1_000_000_000).default(0),
   parameters: jsonRows(),
+  inbound_parameters: inboundParameters,
   // #72：S2S postbacks 结构化行——{name, value: http(s) URL, method?: GET|POST,
   // statuses?: Keitaro 7 状态枚举, params?: [{name, value}]}。与 issue 正文"后端无需改"
   // 的妥协：纯 {name,value} 表达不了 Method/Statuses/参数矩阵，schema 扩展是可选键、
@@ -258,34 +278,17 @@ export const campaignSchema = z.object({
   notes,
 });
 
-/** #73：flowFilters 校验放宽——键白名单（country/device/sourceId/subId）扩为
- * 小写下划线短键，值一律 string[]（每项 ≤128）；特殊键 __mode（AND|OR）承载
- * Flow 编辑器 Filters tab 的 Logical relation；#138 __negate（string[]，键名形态）承载
- * per-row IS/IS NOT（Keitaro FilterStreamRequest mode accept|reject 的存储形）。 */
+/** Shared parser accepts v2 and known legacy rows. Unknown or invalid rows cannot be saved as executable rules. */
 const flowFilters = z
   .string()
   .trim()
-  .max(4000)
+  .max(32768)
   .nullable()
   .default(null)
   .refine((v) => {
-    if (v == null || v === "") return true;
-    try {
-      const o = JSON.parse(v);
-      if (!o || typeof o !== "object" || Array.isArray(o)) return false;
-      return Object.entries(o).every(
-        ([k, val]) =>
-          /^[a-z_]{1,32}$/.test(k) &&
-          (k === "__mode"
-            ? val === "AND" || val === "OR"
-            : k === "__negate"
-              ? Array.isArray(val) && val.every((x) => typeof x === "string" && /^[a-z_]{1,32}$/.test(x))
-              : Array.isArray(val) && val.every((x) => typeof x === "string" && x.length <= 128)),
-      );
-    } catch {
-      return false;
-    }
-  }, "filters must be JSON {<lowercase_key>?: string[], __mode?: AND|OR, __negate?: string[]}");
+    const parsed = parseFlowFilters(v);
+    return parsed.ok && parsed.config.rows.every((row) => flowFilterRowError(row) === null);
+  }, "filters must satisfy the shared Flow filter contract");
 
 /** #104-S1：Flow 多行 rotation 行（新表 flow_schema_rows）。API 传输为行数组，
  * 不落 flows 列；admin flows PUT 事务内整组替换。行 offer 缺省时点击侧回退 flow.offer_id。 */
@@ -477,6 +480,7 @@ export const sourceSchema = z.object({
   type: z.enum(["manual", "api", "cost_pull"]).default("manual"),
   // Parameters 行：[{name,value}] JSON；凭据只存引用，不存明文 secret。
   api_config: jsonRows(),
+  inbound_parameters: inboundParameters,
   // F7 #18：Template / Traffic loss / S2S postback。
   template: z.string().trim().max(128).nullable().default(null),
   traffic_loss: z.number().min(0).max(100).default(0),
@@ -580,6 +584,7 @@ export const ENTITIES = {
       "cost_model",
       "cost",
       "parameters",
+      "inbound_parameters",
       "s2s_postbacks",
       "send_se_referrer",
       "use_title_as_keyword",
@@ -629,7 +634,17 @@ export const ENTITIES = {
   sources: {
     table: "sources",
     schema: sourceSchema,
-    fields: ["name", "status", "group_name", "type", "api_config", "template", "traffic_loss", "s2s_postback"],
+    fields: [
+      "name",
+      "status",
+      "group_name",
+      "type",
+      "api_config",
+      "inbound_parameters",
+      "template",
+      "traffic_loss",
+      "s2s_postback",
+    ],
   },
   networks: {
     table: "networks",

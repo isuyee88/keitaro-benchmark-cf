@@ -4,6 +4,8 @@
 // 键缺失视为历史数据（fail-open，不阻断点击），避免未回填的存量 campaign 全部 404。
 import { CACHE_TTL } from "./cache";
 import { listModeOf, parseListRules, type ListRule } from "./list-rules";
+import { storedInboundAliases } from "./source-config";
+import type { InboundAliases } from "../../shared/flow-filters";
 
 export interface CampaignConfig {
   campaignId: string;
@@ -29,6 +31,7 @@ export interface CampaignConfig {
   useTitleAsKeyword?: boolean;
   sendQueryParams?: boolean;
   parameters?: Array<{ name: string; value: string }>;
+  inboundAliases?: InboundAliases;
 }
 
 export function campaignConfigKey(campaignId: string): string {
@@ -77,6 +80,7 @@ export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Recor
     useTitleAsKeyword: row.use_title_as_keyword === 1 || row.use_title_as_keyword === true,
     sendQueryParams: row.send_query_params === 1 || row.send_query_params === true,
     parameters: parseCampaignParameters(row.parameters),
+    inboundAliases: storedInboundAliases(row.inbound_parameters),
   };
   await kv.put(campaignConfigKey(row.id), JSON.stringify(value), {
     expirationTtl: CACHE_TTL.campaignConfigKv,
