@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import {
+  FLOW_FILTER_CATALOG,
+  FLOW_FILTER_VERSION,
+  parseFlowFilters,
+  parseInboundAliases,
+  serializeFlowFilters,
+} from "../../shared/flow-filters";
+
+describe("shared Flow filter contract", () => {
+  it.each([null, undefined, "", "  "])("treats %s as no configured filters", (value) => {
+    expect(parseFlowFilters(value)).toMatchObject({
+      ok: true,
+      source: "empty",
+      config: { version: 2, mode: "AND", rows: [] },
+    });
+    expect(FLOW_FILTER_VERSION).toBe(2);
+  });
+
+  it("adapts legacy casing, mode, IS NOT and the uniqueness false sentinel", () => {
+    const result = parseFlowFilters(
+      JSON.stringify({
+        __mode: "OR",
+        country: [" US ", "CA"],
+        sourceId: ["12"],
+        uniqueness: ["false"],
+        limit_clicks: ["5000"],
+        __negate: ["country"],
+      }),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      source: "legacy",
+      config: {
+        mode: "OR",
+        rows: [
+          { type: "country", mode: "IS_NOT", values: ["US", "CA"], valueMode: "OR" },
+          { type: "sourceid", mode: "IS", values: ["12"] },
+          { type: "uniqueness", mode: "IS_NOT", values: ["true"] },
+          { type: "limit_clicks", mode: "IS", values: ["5000"], window: "rolling_24h" },
+        ],
+      },
+    });
+  });
+
+  it("retains unknown legacy filters as observable unavailable rows", () => {
+    expect(parseFlowFilters('{"custom_unknown":["x"]}')).toMatchObject({
+      ok: true,
+      source: "legacy",
+      warnings: ["unknown_filter:custom_unknown"],
+      config: { rows: [{ type: "custom_unknown", values: ["x"] }] },
+    });
+  });
+
+  it("retains multiple rows of one type and the inner relation", () => {
+    const input = {
+      version: 2,
+      mode: "AND",
+      rows: [
+        { type: "keyword", values: ["shoe", "sale"], valueMode: "AND" },
+        { type: "keyword", values: ["fake"], mode: "IS_NOT" },
+      ],
+    };
+    const parsed = parseFlowFilters(input);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) throw new Error("expected valid v2 filters");
+    expect(parsed.config.rows).toHaveLength(2);
+    expect(parsed.config.rows[0]).toMatchObject({ match: "contains", valueMode: "AND" });
+    expect(parseFlowFilters(serializeFlowFilters(parsed.config))).toMatchObject({ config: parsed.config });
+    expect(input.rows[0]).not.toHaveProperty("mode");
+  });
+
+  it.each(["{bad", "[]", '{"country":5}', '{"__mode":"X"}', '{"version":3,"rows":[]}'])(
+    "rejects damaged configuration instead of erasing it: %s",
+    (value) => {
+      expect(parseFlowFilters(value)).toMatchObject({ ok: false, reason: "invalid_configuration" });
+    },
+  );
+
+  it.each([
+    { type: "not_a_filter", values: ["x"] },
+    { type: "country", values: ["US"], surprise: true },
+    { type: "keyword", values: ["a+"], match: "regex" },
+    { type: "keyword", values: ["@regexp(a+)+$"] },
+    { type: "parameter", values: ["x"] },
+    { type: "country", values: ["USA"] },
+    { type: "limit_clicks", values: ["0"] },
+    { type: "limit_clicks", values: ["1.5"] },
+    { type: "limit_clicks", values: ["100"], window: "midnight" },
+    { type: "date", values: ["2026-02-30"] },
+    { type: "day_of_week", values: ["8"] },
+    { type: "time_of_day", values: ["25:00-26:00"] },
+    { type: "time_of_day", values: ["11:00-12:00"], timezone: "Mars/Olympus" },
+    { type: "ip", values: ["999.0.0.1"] },
+    { type: "ip", values: ["10.0.0.1-10.0.0.0"] },
+  ])("rejects an unsupported or invalid new row: %j", (row) => {
+    expect(parseFlowFilters({ version: 2, rows: [row] }).ok).toBe(false);
+  });
+
+  it("accepts explicit masks, IP ranges, all count windows and time ranges", () => {
+    const rows = [
+      { type: "parameter", parameter: "campaign.term", values: ["*shoe*"], match: "mask" },
+      { type: "ip", values: ["192.0.2.1-192.0.2.99", "2001:db8::/32"] },
+      { type: "date", values: ["2026-11-01..2026-11-10"] },
+      { type: "time_of_day", values: ["22:00-02:00"], timezone: "Asia/Shanghai" },
+      ...["per_hour", "rolling_24h", "all_time"].map((window) => ({ type: "limit_clicks", window, values: ["5000"] })),
+    ];
+    expect(parseFlowFilters({ version: 2, rows }).ok).toBe(true);
+  });
+
+  it("bounds config size, rows and values", () => {
+    expect(parseFlowFilters("x".repeat(32769)).ok).toBe(false);
+    expect(
+      parseFlowFilters({ version: 2, rows: Array.from({ length: 51 }, () => ({ type: "country", values: ["US"] })) })
+        .ok,
+    ).toBe(false);
+    expect(
+      parseFlowFilters({ version: 2, rows: [{ type: "keyword", values: Array.from({ length: 51 }, () => "x") }] }).ok,
+    ).toBe(false);
+  });
+
+  it("declares input dependencies and unavailable provider capabilities honestly", () => {
+    expect(FLOW_FILTER_CATALOG.find((item) => item.type === "region")).toMatchObject({
+      dependency: "geo",
+      availability: "supported",
+    });
+    expect(FLOW_FILTER_CATALOG.find((item) => item.type === "proxy")).toMatchObject({
+      availability: "provider_required",
+      unavailableReason: expect.any(String),
+    });
+    expect(FLOW_FILTER_CATALOG.find((item) => item.type === "operator")).toMatchObject({
+      availability: "provider_required",
+    });
+    expect(FLOW_FILTER_CATALOG.filter((item) => /^sub_id_\d+$/.test(item.type))).toHaveLength(30);
+  });
+});
+
+describe("inbound aliases are separate from outbound templates", () => {
+  it("normalizes explicit aliases without mutating them", () => {
+    const raw = { keyword: " kw, term, kw ", sub_id_30: ["aff30", "last"] };
+    expect(parseInboundAliases(raw)).toEqual({
+      ok: true,
+      aliases: { keyword: ["kw", "term"], sub_id_30: ["aff30", "last"] },
+    });
+    expect(raw.keyword).toBe(" kw, term, kw ");
+  });
+
+  it.each([
+    [{ name: "kw", value: "{keyword}" }],
+    { keyword: "{keyword}" },
+    { sub_id_31: "overflow" },
+    { keyword: ["bad&name"] },
+    JSON.parse('{"__proto__":["x"]}'),
+  ])("rejects outbound rows, templates and invalid inbound keys: %j", (raw) => {
+    expect(parseInboundAliases(raw)).toMatchObject({ ok: false });
+  });
+});
