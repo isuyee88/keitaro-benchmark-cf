@@ -266,7 +266,8 @@ test("#190 Filters support date timezones, IP rules and three documented click-c
   await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("60 minutes");
   await window.selectOption("rolling_24h");
   await window.selectOption("all_time");
-  await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("retained");
+  await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("receipt-backed hourly history");
+  await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("Missing history skips this Flow");
   await expect(page.getByTestId("flow-click-limit-help-3")).toContainText("soft limit");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => state.writes.length).toBe(1);

@@ -58,8 +58,8 @@ own selection rules.
 Short-window counters and the current-hour tail use one Analytics SQL query per
 Campaign cache miss and fixed dataset selection. Lifetime filters additionally
 read the permanent D1 ledger described in [the ledger contract](flow-click-ledger-contract.md).
-Only complete, validated historical coverage produces a numeric lifetime total;
-unknown or expired gaps never become zero. SQL COUNT/SUM apply automatic sampling weights; multiplying by
+Only complete, validated historical coverage since the Flow's creation produces
+a numeric lifetime total; unknown or expired gaps never become zero. SQL COUNT/SUM apply automatic sampling weights; multiplying by
 `_sample_interval` would weight them twice. All three windows must be finite,
 nonnegative and within safe numeric bounds; known totals must be monotonic. Duplicate rows, truncated
 results (more than 1000 groups), invalid responses and read timeouts are

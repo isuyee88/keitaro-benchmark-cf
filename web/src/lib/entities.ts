@@ -154,7 +154,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         label: "Bind visitors",
         type: "select",
         helpText:
-          "With tracking cookies and data collection enabled, s binds a weighted Regular Flow, sl also retains its Landing, and slo retains the original Offer choice. After Click chooses the Offer at the CTA for independent pools. Binding uses the TTL above and resets when Campaign binding settings change. Current target eligibility and Offer capacity still apply.",
+          "With tracking cookies and data collection enabled, s binds a weighted Regular Flow, sl also retains its Landing, and slo retains the original Offer choice. For independent pools, After Click selects at the CTA when a Landing exists; Offer-only delivery selects at entry. Binding uses the TTL above and resets when bind_visitors or cookies_ttl changes. Current target eligibility and Offer capacity still apply.",
         options: [
           { value: "", label: "—" },
           { value: "s", label: "Flow (s)" },
