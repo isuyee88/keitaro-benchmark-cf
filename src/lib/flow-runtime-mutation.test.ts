@@ -55,6 +55,22 @@ describe("Monitoring Flow CAS and durable cache publication", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it("rejects a replacement pointing back to the tracker origin used at execution", async () => {
+    expect(await applyMonitoringFlowAction({ ...env(), TRACKER_ORIGIN: "https://tracker.example/" }, {
+      ...input(), action: { type: "replace_direct_url", value: "https://tracker.example/c/loop" },
+    })).toMatchObject({ state: "unavailable" });
+    expect(await applyMonitoringFlowAction(env(), {
+      ...input(), requestUrl: "https://preview.example/admin/flows/1", action: { type: "replace_direct_url", value: "https://preview.example/c/loop" },
+    })).toMatchObject({ state: "unavailable" });
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("rejects alternate tracker domains atomically with the Direct URL change", async () => {
+    await DB.prepare("INSERT INTO domains (hostname) VALUES ('alternate.example')").run();
+    expect(await applyMonitoringFlowAction(env(), { ...input(), action: { type: "replace_direct_url", value: "https://alternate.example/c/loop" } })).toMatchObject({ state: "conflict" });
+    expect(await flow()).toMatchObject({ direct_url: "https://old.example/" });
+  });
+
   it("refuses to convert a Landing/Offer schema into Direct URL implicitly", async () => {
     await DB.prepare("UPDATE flows SET direct_url=NULL WHERE id=1").run();
     const current = await flow();
