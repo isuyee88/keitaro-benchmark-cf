@@ -8,6 +8,7 @@ import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
 import { runDueMonitoringTasks } from "./lib/monitoring";
 import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
+import { runFlowClickLedger } from "./lib/flow-click-ledger-schedule";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -63,6 +64,8 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   }
 
   if (new Date(nowMs).getUTCMinutes() !== 7) return;
+  const ledger = await runFlowClickLedger(env, { nowMs });
+  console.log(JSON.stringify({ event: "flow-click-ledger", cron: controller.cron, ...ledger }));
   const hours = recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS);
   const results = await runRollup(env, hours);
   const failed = results.filter((r) => !r.ok);
