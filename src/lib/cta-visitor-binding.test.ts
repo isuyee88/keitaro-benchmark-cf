@@ -202,6 +202,80 @@ describe("CTA visitor binding current authority", () => {
       expect(f.stub.selectVisitorBundle).not.toHaveBeenCalled();
     },
   );
+
+  it("stops waiting for stalled primary authority after one second without creating affinity later", async () => {
+    const f = await fixture();
+    const bind = await helper();
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let release!: (value: unknown) => void;
+    const first = vi.fn(() => {
+      start();
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    });
+    f.prepare.mockImplementation(() => ({ bind: () => ({ first }) }) as never);
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const result = bind(f.request(), f.env, capability).then((value) => {
+        settled = true;
+        return value;
+      });
+      await started;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+      expect(await result).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+      release({
+        id: 1,
+        bind_visitors: "slo",
+        binding_generation: "current-generation",
+        cookies_ttl: 3600,
+        privacy_key: null,
+        main_key: null,
+      });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.db.withSession).toHaveBeenCalledTimes(1);
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(f.namespace.get).not.toHaveBeenCalled();
+      expect(f.stub.selectVisitorBundle).not.toHaveBeenCalled();
+      expect(f.write).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["success", "rejection"])("clears the primary deadline after query %s", async (outcome) => {
+    const f = await fixture();
+    const bind = await helper();
+    if (outcome === "rejection")
+      f.prepare.mockImplementation(
+        () => ({ bind: () => ({ first: () => Promise.reject(new Error("private primary rejection")) }) }) as never,
+      );
+    vi.useFakeTimers();
+    try {
+      const binding = await bind(f.request(), f.env, capability);
+      if (outcome === "success") expect(binding).toBeTypeOf("function");
+      else expect(binding).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves a later visitor storage rejection rather than selecting an unbound target", async () => {
+    const f = await fixture();
+    const binding = await (await helper())(f.request(), f.env, capability);
+    f.stub.selectVisitorBundle.mockRejectedValueOnce(new Error("visitor storage failed"));
+    await expect(binding(choice)).rejects.toThrow("visitor storage failed");
+    expect(f.stub.selectVisitorBundle).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("CTA existing visitor cookie requirement", () => {
