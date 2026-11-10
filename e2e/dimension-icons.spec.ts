@@ -272,5 +272,15 @@ test("conversion metadata that was never captured does not acquire invented grap
   const row = page.getByTestId("conversion-table").locator("tbody tr").first();
   await expect(row).toContainText("visual-conversion");
   await expect(row.locator("[data-dimension-icon]")).toHaveCount(0);
-  await expect(row.locator("td").filter({ hasText: /^—$/ })).toHaveCount(5);
+  const table = page.getByTestId("conversion-table");
+  for (const name of ["Country flag", "Browser logo", "OS Logo", "Device type"]) {
+    const index = await table
+      .getByRole("columnheader", { name, exact: true })
+      .evaluate((cell) => (cell as HTMLTableCellElement).cellIndex);
+    await expect(row.locator("td").nth(index)).toHaveText("—");
+  }
+  const clickIndex = await table
+    .getByRole("columnheader", { name: "Click UUID", exact: true })
+    .evaluate((cell) => (cell as HTMLTableCellElement).cellIndex);
+  await expect(row.locator("td").nth(clickIndex)).toHaveText(CLICK.clickId);
 });
