@@ -401,3 +401,59 @@ textarea {
   border: 1px solid var(--tc-border);
   background: var(--tc-surface);
 }
+
+/* Compact shared dimensions; text remains readable if artwork is unavailable. */
+.tc-dimension {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.tc-dimension-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 18px;
+}
+.tc-dimension-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tc-dimension-flag {
+  object-fit: contain;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tc-text) 12%, transparent);
+}
+.tc-dimension-device,
+.tc-dimension-apple,
+.tc-dimension-linux {
+  color: var(--tc-text);
+}
+.tc-dimension-chrome,
+.tc-dimension-windows {
+  color: #4285f4;
+}
+.tc-dimension-edge {
+  color: #1687c8;
+}
+.tc-dimension-safari {
+  color: #168bd2;
+}
+.tc-dimension-firefox {
+  color: #e96b21;
+}
+.tc-dimension-opera {
+  color: #e74659;
+}
+.tc-dimension-android {
+  color: #389759;
+}
+[data-theme="dark"] .tc-dimension-android,
+[data-theme="dark-hc"] .tc-dimension-android {
+  color: #65c986;
+}

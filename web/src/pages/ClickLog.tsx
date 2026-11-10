@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import ColumnPicker from "../components/ColumnPicker";
+import DimensionValue from "../components/DimensionValue";
+import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import DragHandle from "../components/DragHandle";
 import Modal from "../components/Modal";
@@ -210,7 +212,13 @@ export default function ClickLog() {
               <tr key={r.clickId}>
                 {visibleColumns.map((c) => (
                   <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
-                    {c.missing ? <span title="Not captured yet (F7)">—</span> : String(c.value(r))}
+                    {c.missing ? (
+                      <span title="Not captured yet (F7)">—</span>
+                    ) : dimensionKindForColumn(c.key) ? (
+                      <DimensionValue kind={dimensionKindForColumn(c.key)!} value={c.value(r)} />
+                    ) : (
+                      String(c.value(r))
+                    )}
                   </td>
                 ))}
               </tr>

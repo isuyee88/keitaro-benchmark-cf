@@ -1,0 +1,15 @@
+Table dimension icons
+
+Flags: flag-icons 7.6.0, Copyright (c) 2013 Panayiotis Lipiridis.
+https://github.com/lipis/flag-icons
+MIT License; see flag-icons-LICENSE.txt. Original two-letter 4:3 SVG assets, unchanged.
+
+Browser and OS marks: Font Awesome Free 7.3.1 by Fonticons, Inc.
+https://fontawesome.com/
+https://fontawesome.com/license/free
+Icons licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+See fontawesome-LICENSE.txt. Selected SVG geometry extracted unchanged from
+@fortawesome/free-brands-svg-icons; displayed with application colors and sizing.
+Brand names and marks identify the reported software; no affiliation or endorsement implied.
+
+Device icons: original application artwork.
