@@ -61,6 +61,7 @@ const payloadSchema = z
     campaignId: internalId,
     flowId: internalId,
     schemaRevision: internalId,
+    flowVersionId: hash,
     landingId: internalId,
     landingVersionId: hash,
     rootClickId: internalId,

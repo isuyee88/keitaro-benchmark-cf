@@ -23,8 +23,17 @@ const flow: FlowRuntimeVersionInput = {
 };
 
 async function versionOf(input: FlowRuntimeVersionInput) {
+  function canonical(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+    if (value && typeof value === "object")
+      return `{${Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
+        .join(",")}}`;
+    return JSON.stringify(value);
+  }
   const flowVersionId = [
-    ...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(input)))),
+    ...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(input)))),
   ]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
@@ -35,7 +44,8 @@ describe("immutable LP content and Flow schema versions", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
   beforeEach(async () => {
     DB = await createTestD1();
-    DB.exec(readFileSync("migrations/0042_runtime_versions.sql", "utf8"));
+    if (!DB.raw.prepare("SELECT name FROM sqlite_master WHERE name='runtime_flow_versions'").get())
+      DB.exec(readFileSync("migrations/0042_runtime_versions.sql", "utf8"));
   });
   afterEach(() => DB?.close());
 

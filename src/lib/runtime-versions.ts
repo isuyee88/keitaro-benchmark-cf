@@ -34,7 +34,8 @@ const landingSchema = z.strictObject({
   html: z.string().max(1_048_576),
   cta: ctaSchema,
 });
-export type FlowRuntimeVersion = z.infer<typeof flowSchema>;
+export type FlowRuntimeVersionInput = z.infer<typeof flowSchema>;
+export type FlowRuntimeVersion = FlowRuntimeVersionInput & { flowVersionId: string };
 export type LandingRuntimeVersion = z.infer<typeof landingSchema>;
 
 function invalid(): never {
@@ -46,8 +47,20 @@ async function digest(value: string): Promise<string> {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Canonical field order comes from the strict schemas, including pool entries. */
-function parseFlow(input: unknown): FlowRuntimeVersion {
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Only strict runtime fields participate; input property order is irrelevant. */
+function parseFlow(input: unknown): FlowRuntimeVersionInput {
   const parsed = flowSchema.safeParse(input);
   return parsed.success ? parsed.data : invalid();
 }
@@ -198,8 +211,8 @@ interface LandingRow {
 }
 interface FlowRow {
   flow_id: string;
+  flow_version_id: string;
   schema_revision: string;
-  content_hash: string;
   payload_json: string;
 }
 
@@ -222,7 +235,8 @@ function parseFlowRow(row: FlowRow): FlowRuntimeVersion {
   try {
     const payload = parseFlow(JSON.parse(row.payload_json));
     if (payload.flowId !== row.flow_id || payload.schemaRevision !== row.schema_revision) invalid();
-    return payload;
+    if (!hash.safeParse(row.flow_version_id).success) invalid();
+    return { ...payload, flowVersionId: row.flow_version_id };
   } catch {
     return invalid();
   }
@@ -278,24 +292,27 @@ export async function loadLandingRuntimeVersion(
   return result;
 }
 
-export async function saveFlowRuntimeVersion(db: D1Database, input: FlowRuntimeVersion): Promise<FlowRuntimeVersion> {
+export async function saveFlowRuntimeVersion(
+  db: D1Database,
+  input: FlowRuntimeVersionInput,
+): Promise<FlowRuntimeVersion> {
   const payload = parseFlow(input);
-  const json = JSON.stringify(payload);
-  const contentHash = await digest(json);
+  const json = canonical(payload);
+  const flowVersionId = await digest(json);
   const results = await db.batch<FlowRow>([
     db
       .prepare(
-        "INSERT INTO runtime_flow_versions(flow_id,schema_revision,content_hash,payload_json) VALUES (?,?,?,?) ON CONFLICT(flow_id,schema_revision) DO NOTHING",
+        "INSERT INTO runtime_flow_versions(flow_id,flow_version_id,schema_revision,payload_json) VALUES (?,?,?,?) ON CONFLICT(flow_id,flow_version_id) DO NOTHING",
       )
-      .bind(payload.flowId, payload.schemaRevision, contentHash, json),
+      .bind(payload.flowId, flowVersionId, payload.schemaRevision, json),
     db
       .prepare(
-        "SELECT flow_id,schema_revision,content_hash,payload_json FROM runtime_flow_versions WHERE flow_id=? AND schema_revision=?",
+        "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
       )
-      .bind(payload.flowId, payload.schemaRevision),
+      .bind(payload.flowId, flowVersionId),
   ]);
   const row = results[1].results?.[0];
-  if (!row || row.content_hash !== contentHash || row.payload_json !== json)
+  if (!row || row.flow_version_id !== flowVersionId || row.payload_json !== json)
     throw new Error("Runtime version conflict");
   return parseFlowRow(row);
 }
@@ -303,17 +320,18 @@ export async function saveFlowRuntimeVersion(db: D1Database, input: FlowRuntimeV
 export async function loadFlowRuntimeVersion(
   db: D1Database,
   flowId: string,
-  schemaRevision: string,
+  flowVersionId: string,
 ): Promise<FlowRuntimeVersion | null> {
-  if (!id.safeParse(flowId).success || !id.safeParse(schemaRevision).success) invalid();
+  if (!id.safeParse(flowId).success || !hash.safeParse(flowVersionId).success) invalid();
   const row = await db
     .prepare(
-      "SELECT flow_id,schema_revision,content_hash,payload_json FROM runtime_flow_versions WHERE flow_id=? AND schema_revision=?",
+      "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
     )
-    .bind(flowId, schemaRevision)
+    .bind(flowId, flowVersionId)
     .first<FlowRow>();
   if (!row) return null;
-  const payload = parseFlowRow(row);
-  if ((await digest(JSON.stringify(payload))) !== row.content_hash) invalid();
-  return payload;
+  const result = parseFlowRow(row);
+  const { flowVersionId: _, ...payload } = result;
+  if ((await digest(canonical(payload))) !== flowVersionId) invalid();
+  return result;
 }
