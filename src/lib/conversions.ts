@@ -190,15 +190,15 @@ function postbackTransitionCondition(
   const allowedPreviousStatuses = knownStatuses.filter((status) =>
     isLegalTransition(conversionTypes, status, newStatus),
   );
-  const knownPlaceholders = knownStatuses.map(() => "?").join(", ");
   const allowedClause =
-    allowedPreviousStatuses.length > 0
-      ? ` OR conversions.conversion_type IN (${allowedPreviousStatuses.map(() => "?").join(", ")})`
-      : "";
+    allowedPreviousStatuses.length > 0 ? " OR conversions.conversion_type IN (SELECT value FROM json_each(?))" : "";
 
   return {
-    sql: `(conversions.conversion_type IS NULL OR conversions.conversion_type NOT IN (${knownPlaceholders})${allowedClause})`,
-    bindings: [...knownStatuses, ...allowedPreviousStatuses],
+    sql: `(conversions.conversion_type IS NULL OR conversions.conversion_type NOT IN (SELECT value FROM json_each(?))${allowedClause})`,
+    bindings: [
+      JSON.stringify(knownStatuses),
+      ...(allowedPreviousStatuses.length ? [JSON.stringify(allowedPreviousStatuses)] : []),
+    ],
   };
 }
 
