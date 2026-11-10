@@ -3,9 +3,9 @@
 // 不用手写 SQL 解析假 DB；migration 文件原样执行，顺带验证建表脚本。
 // 生产代码不 import 本文件。
 
-// @ts-expect-error node:sqlite 为 Node 24 experimental，仓库未安装 @types/node
+// @ts-ignore Worker typecheck excludes Node types; browser integration tests include them.
 const { DatabaseSync } = await import("node:sqlite");
-// @ts-expect-error 同上
+// @ts-ignore Same helper is typechecked in both Worker and browser test projects.
 const { readFileSync } = await import("node:fs");
 
 const MIGRATIONS = [
