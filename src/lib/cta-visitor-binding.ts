@@ -7,6 +7,7 @@ import { visitorIdentity, VISITOR_COOKIE_NAME, type VisitorBundleStub } from "./
 
 const defaultPrivacy = privacySettingsSchema.parse({}).allowCollectingData;
 const defaultTrackingCookies = mainSettingsSchema.parse({}).trackingCookies;
+const PRIMARY_READ_TIMEOUT_MS = 1000;
 interface BindingAuthority {
   id: string | number;
   bind_visitors: unknown;
@@ -16,6 +17,20 @@ interface BindingAuthority {
   privacy_value: unknown;
   main_key: string | null;
   main_value: unknown;
+}
+
+async function boundedAuthorityRead(read: Promise<BindingAuthority | null>): Promise<BindingAuthority | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("CTA binding authority deadline")), PRIMARY_READ_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function settingAllowed(key: string | null, value: unknown, field: string, fallback: boolean): boolean {
@@ -67,17 +82,19 @@ export async function ctaVisitorBinding(
     const visitorKey = await existingVisitor(request, env);
     if (!visitorKey || typeof env.DB.withSession !== "function") return undefined;
     // One primary query observes policy, epoch, TTL and global switches at the same database snapshot.
-    const row = await env.DB.withSession("first-primary")
-      .prepare(
-        `
+    const row = await boundedAuthorityRead(
+      env.DB.withSession("first-primary")
+        .prepare(
+          `
       SELECT c.id,c.bind_visitors,c.binding_generation,c.cookies_ttl,
         p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
       FROM campaigns c LEFT JOIN app_settings p ON p.key='privacy' LEFT JOIN app_settings m ON m.key='main'
       WHERE c.id=? AND c.state='active' AND c.archived_at IS NULL LIMIT 1
     `,
-      )
-      .bind(capability.campaignId)
-      .first<BindingAuthority>();
+        )
+        .bind(capability.campaignId)
+        .first<BindingAuthority>(),
+    );
     if (
       !row ||
       String(row.id) !== capability.campaignId ||

@@ -3,7 +3,7 @@ import type { Env } from "../types";
 import type { CtaTokenPayload } from "./cta-token";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { visitorIdentity, VISITOR_COOKIE_NAME } from "./visitor-binding";
-import type { IndependentTargetChoice } from "./independent-runtime";
+import type { IndependentTargetBinding, IndependentTargetChoice } from "./independent-runtime";
 
 const helperPath = "./cta-visitor-binding";
 const helper = async () => (await import(helperPath)).ctaVisitorBinding;
@@ -221,7 +221,7 @@ describe("CTA visitor binding current authority", () => {
     vi.useFakeTimers();
     try {
       let settled = false;
-      const result = bind(f.request(), f.env, capability).then((value) => {
+      const result = bind(f.request(), f.env, capability).then((value: IndependentTargetBinding | undefined) => {
         settled = true;
         return value;
       });
