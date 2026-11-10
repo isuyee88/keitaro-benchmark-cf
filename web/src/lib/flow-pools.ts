@@ -8,6 +8,7 @@ export interface FlowPoolDraft {
   landingPool: readonly FlowPoolEntry[];
   offerPool: readonly FlowPoolEntry[];
   revision?: string;
+  runtimeRevision?: string;
   allowLegacyAfter?: boolean;
 }
 

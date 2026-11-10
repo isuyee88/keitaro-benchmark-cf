@@ -36,6 +36,7 @@ export interface FlowConfig {
   /** Missing historical mode is paired; preserve invalid modes so runtime can fail closed. */
   landingOfferMode?: string | null;
   schemaRevision?: string;
+  runtimeRevision?: string;
   landingPool?: { landingId: string; weight: number; position: number }[];
   offerPool?: { offerId: string; weight: number; position: number }[];
 }
@@ -75,6 +76,7 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
           ? null
           : String(row.landing_offer_mode),
     schemaRevision: String(row.schema_revision ?? "legacy"),
+    runtimeRevision: String(row.runtime_revision ?? "legacy"),
   };
 }
 

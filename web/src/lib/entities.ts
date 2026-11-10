@@ -401,6 +401,7 @@ export interface EntityListQuery {
   source?: string;
   network?: string;
   campaignId?: string;
+  favourite?: boolean;
   sort?: string;
   order?: "asc" | "desc";
 }
@@ -422,6 +423,7 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.source) qs.set("source", params.source);
   if (params.network) qs.set("network", params.network);
   if (params.campaignId) qs.set("campaign_id", params.campaignId);
+  if (params.favourite !== undefined) qs.set("favourite", params.favourite ? "1" : "0");
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
   const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`);

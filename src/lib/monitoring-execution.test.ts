@@ -77,6 +77,34 @@ describe("#172 Monitoring actions and execution safety", () => {
     });
   });
 
+  it.each([
+    ["https://rotated.example/path", "https://rotated.example/path"],
+    ["rotated.example/path", "https://rotated.example/path"],
+    ['<a href="https://rotated.example/path">Destination</a>', "https://rotated.example/path"],
+  ])("grabs a safe rotator response %s without executing page scripts", async (body, expected) => {
+    const task = await seed({
+      condition_type: "always",
+      action_type: "grab_from_page",
+      action_value: "https://rotator.example/current",
+    } as any);
+    const fetcher = vi.fn().mockResolvedValue(new Response(body));
+    vi.stubGlobal("fetch", fetcher);
+    expect(await run(task)).toMatchObject({ outcome: "met", actionApplied: true });
+    expect(await DB.prepare("SELECT direct_url FROM flows WHERE id=1").first()).toEqual({ direct_url: expected });
+    expect(fetcher).toHaveBeenCalledWith("https://rotator.example/current", expect.objectContaining({ redirect: "manual" }));
+  });
+
+  it.each([
+    "http://127.0.0.1/",
+    '<a href="https://one.example/">One</a><a href="https://two.example/">Two</a>',
+    '<script>window.location="https://script.example/"</script>',
+  ])("refuses unsafe, ambiguous or executable rotator response %s", async (body) => {
+    const task = await seed({ condition_type: "always", action_type: "grab_from_page", action_value: "https://rotator.example/" } as any);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
+    expect(await run(task)).toMatchObject({ outcome: "met", actionApplied: false, actionState: "unavailable" });
+    expect(await DB.prepare("SELECT direct_url FROM flows WHERE id=1").first()).toEqual({ direct_url: "https://old.example/" });
+  });
+
   it("does not label a satisfied condition as an applied action when the action fails", async () => {
     const task = await seed({ condition_type: "always", action_type: "webhook", action_value: "https://hook.example/" });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("secret-bearing network details")));

@@ -9,6 +9,8 @@ import CampaignLists from "../components/CampaignLists";
 import TemplateCombobox from "../components/TemplateCombobox";
 import FlowPoolEditor from "../components/FlowPoolEditor";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
+import FlowFavouriteButton from "../components/FlowFavouriteButton";
+import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
 import { progressionRequestRange } from "../lib/progression";
 import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
@@ -1319,6 +1321,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
+  const [favouriteFlowsOnly, setFavouriteFlowsOnly] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   const [flowTab, setFlowTab] = useState("Main");
   const [newFlowMode, setNewFlowMode] = useState<FlowSchemaMode>("landings");
@@ -1337,6 +1340,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [landingPool, setLandingPool] = useState<FlowPoolEntry[]>([]);
   const [offerPool, setOfferPool] = useState<FlowPoolEntry[]>([]);
   const [schemaRevision, setSchemaRevision] = useState<string>();
+  const [runtimeRevision, setRuntimeRevision] = useState<string>();
   const [schemaLoadError, setSchemaLoadError] = useState("");
   const [schemaTransferError, setSchemaTransferError] = useState("");
   // #106-S1：Monitoring 任务编辑态（即时 CRUD，不随表单 Save；null=表单关闭）。
@@ -1365,6 +1369,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       if (rd.landing_offer_mode != null && !["paired", "independent"].includes(String(rd.landing_offer_mode)))
         setSchemaLoadError("Unknown Landing and Offer allocation. Reload the Flow before saving.");
       setSchemaRevision(typeof rd.schema_revision === "string" ? rd.schema_revision : undefined);
+      setRuntimeRevision(typeof rd.runtime_revision === "string" ? rd.runtime_revision : undefined);
       if (rd.landing_offer_mode === "independent" && (typeof rd.schema_revision !== "string" || !rd.schema_revision))
         setSchemaLoadError("The Flow schema revision is unavailable. Reopen the latest Flow before saving.");
       try {
@@ -1400,6 +1405,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     landingPool,
     offerPool,
     revision: isNew ? undefined : schemaRevision,
+    runtimeRevision: isNew ? undefined : runtimeRevision,
     allowLegacyAfter: q.data?.offer_selection === "after_click",
   };
   const inlinePoolDraft = { landingPool: newLandingPool, offerPool: newOfferPool };
@@ -1507,8 +1513,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   };
 
   const flowsQ = useQuery({
-    queryKey: ["entities", "flows", "campaign", id],
-    queryFn: () => listAllEntities("flows", { campaignId: id, sort: "position", order: "asc" }),
+    queryKey: ["entities", "flows", "campaign", id, { favourite: favouriteFlowsOnly }],
+    queryFn: () =>
+      listAllEntities("flows", {
+        campaignId: id,
+        favourite: favouriteFlowsOnly ? true : undefined,
+        sort: "position",
+        order: "asc",
+      }),
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
@@ -2592,6 +2604,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               >
                 Create Flow
               </button>
+              <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
               <div className="ml-auto flex items-center gap-2">
                 <button type="button" className="tc-btn tc-icon-btn" aria-label="收起" disabled>
                   <Icon name="chevron" width={14} height={14} className="-rotate-90" />
@@ -2666,7 +2679,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     const inactive = String(f.state ?? "active") !== "active";
                     return (
                       <tr key={f.id} data-testid={`campaign-flow-row-${f.id}`} className={inactive ? "opacity-50" : ""}>
-                        <td>{String(f.name ?? "—")}</td>
+                        <td>
+                          <FlowFavouriteButton
+                            flowId={String(f.id)}
+                            flowName={String(f.name ?? f.id)}
+                            isFavourite={Number(f.is_favourite) === 1}
+                          />
+                          {String(f.name ?? "—")}
+                        </td>
                         <td>{String(f.offer_id ?? "—")}</td>
                         <td>{String(f.landing_id ?? "—")}</td>
                         <td>

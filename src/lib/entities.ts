@@ -582,6 +582,7 @@ export const ENTITIES = {
       "offer_selection",
       "landing_offer_mode",
       "schema_revision",
+      "runtime_revision",
       "direct_url",
       "action_type",
       "action_payload",
@@ -704,6 +705,7 @@ export interface EntityListFilter {
   source?: string;
   network?: string;
   campaignId?: string;
+  favourite?: boolean;
 }
 
 function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; params: unknown[] } {
@@ -734,6 +736,10 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
   if (filter.campaignId && def.fields.includes("campaign_id")) {
     clauses.push("campaign_id = ?");
     params.push(filter.campaignId);
+  }
+  if (def.table === "flows" && filter.favourite !== undefined) {
+    clauses.push("is_favourite = ?");
+    params.push(filter.favourite ? 1 : 0);
   }
   return { sql: clauses.join(" AND "), params };
 }

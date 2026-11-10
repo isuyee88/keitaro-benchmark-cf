@@ -52,6 +52,46 @@ describe("Flow favourites (#173)", () => {
     expect(del).not.toHaveBeenCalled();
   });
 
+  it("defaults existing and new Flow rows to unstarred and enforces the boolean storage constraint", async () => {
+    expect(DB.raw.prepare("SELECT is_favourite FROM flows WHERE id = 1").get()).toEqual({ is_favourite: 0 });
+    expect(() => DB.raw.exec("UPDATE flows SET is_favourite=2 WHERE id=1")).toThrow(/CHECK constraint/);
+    expect((await setFavourite("1", true)).status).toBe(200);
+    const created = await call("POST", "/api/admin/flows", {
+      name: "Copy",
+      campaign_id: "2",
+      is_favourite: 1,
+    });
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ row: { is_favourite: 0 } });
+    expect(DB.raw.prepare("SELECT is_favourite FROM flows WHERE id = 1").get()).toEqual({ is_favourite: 1 });
+  });
+
+  it("preserves the saved star through a normal Flow edit", async () => {
+    expect((await setFavourite("1", true)).status).toBe(200);
+    const response = await call("PUT", "/api/admin/flows/1", { name: "Renamed", schema_revision: "revision-a" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      row: { name: "Renamed", is_favourite: 1, schema_revision: "revision-a" },
+    });
+  });
+
+  it("excludes archived favourites from the filtered list and total", async () => {
+    expect((await setFavourite("1", true)).status).toBe(200);
+    DB.raw.exec("UPDATE flows SET archived_at='2026-11-10' WHERE id=1");
+    expect(await (await call("GET", "/api/admin/flows?favourite=1")).json()).toMatchObject({ total: 0, rows: [] });
+  });
+
+  it("returns a safe error when D1 fails", async () => {
+    const prepare = vi.spyOn(DB, "prepare").mockImplementationOnce(() => {
+      throw new Error("D1 internal diagnostic: private SQL details");
+    });
+    const response = await setFavourite("1", true);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ ok: false, status: 500, error: "Unable to save Flow favourite" });
+    expect(put).not.toHaveBeenCalled();
+    prepare.mockRestore();
+  });
+
   it("filters favourites before pagination and counts within the requested campaign", async () => {
     // Without any starred Flow the filter must not silently return ordinary rows.
     const empty = await call("GET", "/api/admin/flows?favourite=1&campaign_id=1");
@@ -60,10 +100,7 @@ describe("Flow favourites (#173)", () => {
     for (const id of ["1", "2", "3"]) expect((await setFavourite(id, true)).status).toBe(200);
     const page = await call("GET", "/api/admin/flows?favourite=1&campaign_id=1&limit=1&sort=name&order=asc");
     expect(await page.json()).toMatchObject({ total: 2, rows: [{ id: "1", is_favourite: 1 }] });
-    const second = await call(
-      "GET",
-      "/api/admin/flows?favourite=1&campaign_id=1&limit=1&offset=1&sort=name&order=asc",
-    );
+    const second = await call("GET", "/api/admin/flows?favourite=1&campaign_id=1&limit=1&offset=1&sort=name&order=asc");
     expect(await second.json()).toMatchObject({ total: 2, rows: [{ id: "2" }] });
     expect((await setFavourite("1", false)).status).toBe(200);
     expect(await (await call("GET", "/api/admin/flows?favourite=0&campaign_id=1")).json()).toMatchObject({
@@ -72,15 +109,16 @@ describe("Flow favourites (#173)", () => {
     });
   });
 
-  it.each([{}, null, [], { is_favourite: 1 }, { is_favourite: "true" }, { is_favourite: true, state: "inactive" }])(
-    "rejects invalid payloads without changing the Flow: %j",
-    async (body) => {
-      const before = DB.raw.prepare("SELECT * FROM flows WHERE id = 1").get();
-      expect((await call("PUT", "/api/admin/flows/1/favourite", body)).status).toBe(400);
-      expect(DB.raw.prepare("SELECT * FROM flows WHERE id = 1").get()).toEqual(before);
-      expect(put).not.toHaveBeenCalled();
-    },
-  );
+  it.each(
+    [{}, null, [], { is_favourite: 1 }, { is_favourite: "true" }, { is_favourite: true, state: "inactive" }].map(
+      (body) => [body],
+    ),
+  )("rejects invalid payloads without changing the Flow: %j", async (body) => {
+    const before = DB.raw.prepare("SELECT * FROM flows WHERE id = 1").get();
+    expect((await call("PUT", "/api/admin/flows/1/favourite", body)).status).toBe(400);
+    expect(DB.raw.prepare("SELECT * FROM flows WHERE id = 1").get()).toEqual(before);
+    expect(put).not.toHaveBeenCalled();
+  });
 
   it("rejects malformed JSON", async () => {
     const response = await adminRequest(

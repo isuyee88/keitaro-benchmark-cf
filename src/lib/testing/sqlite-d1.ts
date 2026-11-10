@@ -47,6 +47,10 @@ const MIGRATIONS = [
   "0032_postback_outbox.sql",
   "0033_flow_independent_drafts.sql",
   "0034_progression_rollup_snapshots.sql",
+  "0035_flow_favourites.sql",
+  "0036_runtime_generations.sql",
+  "0037_monitoring_execution.sql",
+  "0038_flow_runtime_mutations.sql",
 ];
 
 interface SqliteStatement {

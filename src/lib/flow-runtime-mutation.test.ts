@@ -18,7 +18,8 @@ describe("Monitoring Flow CAS and durable cache publication", () => {
   async function leasedTask() {
     await DB.prepare("INSERT INTO monitoring_tasks (id,flow_id,target_type,target_value,condition_type,action_type,task_revision,lease_token,lease_until) VALUES (1,1,'url','https://probe.example/','always','disable_flow','task-1','lease-1',?)")
       .bind(new Date(Date.now() + 60_000).toISOString()).run();
-    return { ...input(), taskId: 1, expectedTaskRevision: "task-1", leaseToken: "lease-1" };
+    const task = await DB.prepare("SELECT task_revision FROM monitoring_tasks WHERE id=1").first();
+    return { ...input(), taskId: 1, expectedTaskRevision: task.task_revision as string, leaseToken: "lease-1" };
   }
 
   it("changes only the intended runtime fields and publishes a complete snapshot", async () => {

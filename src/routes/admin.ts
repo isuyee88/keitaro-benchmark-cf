@@ -134,7 +134,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     ) {
       return c.json({ ok: false, status: 400, error: "bad ?campaign_id=" }, 400);
     }
-    const filter = { search, state, group, source, network, campaignId };
+    const rawFavourite = c.req.query("favourite");
+    if (rawFavourite !== undefined && (name !== "flows" || !["0", "1"].includes(rawFavourite)))
+      return c.json({ ok: false, status: 400, error: "bad ?favourite=, 0|1 (Flows only)" }, 400);
+    const favourite = rawFavourite === undefined ? undefined : rawFavourite === "1";
+    const filter = { search, state, group, source, network, campaignId, favourite };
     const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)

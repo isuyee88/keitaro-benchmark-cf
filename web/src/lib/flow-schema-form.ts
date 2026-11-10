@@ -72,5 +72,6 @@ export function flowSchemaPayload(
     landing_pool: independent ? flowPoolPayload(pools!.landingPool, "landing_id") : [],
     offer_pool: independent ? flowPoolPayload(pools!.offerPool, "offer_id") : [],
     ...(pools?.revision ? { schema_revision: pools.revision } : {}),
+    ...(pools?.runtimeRevision ? { runtime_revision: pools.runtimeRevision } : {}),
   };
 }
