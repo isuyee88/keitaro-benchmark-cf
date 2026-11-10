@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
 const REQUIRED_JOBS = Object.freeze(["verify", "drift", "preview-e2e"]);
+const CLOSED_PR_PAGE_SIZE = 100;
+const MAX_CLOSED_PR_PAGES = 10;
 const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
 function diagnostic(stderr) {
   let message = String(stderr ?? "");
@@ -103,21 +105,81 @@ function verifiedJobs(api, prefix, repo, head) {
     return { name, status: "COMPLETED", conclusion: "SUCCESS" };
   });
 }
+function matchesMergedPull(pr, repo, sha) {
+  return Boolean(
+    pr?.merged_at &&
+    pr.base?.ref === "main" &&
+    pr.base.repo?.full_name === repo &&
+    pr.merge_commit_sha === sha &&
+    positiveId(pr.number) &&
+    /^[0-9a-f]{40}$/.test(pr.head?.sha ?? ""),
+  );
+}
+function validClosedPull(pr, repo) {
+  return Boolean(
+    positiveId(pr?.number) &&
+    pr.state === "closed" &&
+    pr.base?.ref === "main" &&
+    pr.base.repo?.full_name === repo &&
+    /^[0-9a-f]{40}$/.test(pr.head?.sha ?? "") &&
+    (pr.merge_commit_sha === null || /^[0-9a-f]{40}$/.test(pr.merge_commit_sha ?? "")) &&
+    (pr.merged_at === null || (typeof pr.merged_at === "string" && Number.isFinite(Date.parse(pr.merged_at)))),
+  );
+}
+function discoverClosedPull(api, prefix, repo, sha) {
+  let seen = [];
+  let matches = [];
+  for (let page = 1; page <= MAX_CLOSED_PR_PAGES; page++) {
+    const endpoint =
+      prefix +
+      "pulls?state=closed&base=main&sort=updated&direction=desc&per_page=" +
+      CLOSED_PR_PAGE_SIZE +
+      "&page=" +
+      page;
+    // Fetch pages individually: --paginate could consume an unbounded history before enforcing the cap.
+    const entries = api(endpoint);
+    if (
+      !Array.isArray(entries) ||
+      entries.length > CLOSED_PR_PAGE_SIZE ||
+      entries.some((pr) => !validClosedPull(pr, repo))
+    )
+      blocked("invalid closed PR page or record shape", endpoint);
+    const numbers = [...seen, ...entries.map((pr) => pr.number)];
+    if (new Set(numbers).size !== numbers.length) blocked("duplicate closed PR identity", endpoint);
+    seen = numbers;
+    matches = [...matches, ...entries.filter((pr) => matchesMergedPull(pr, repo, sha))];
+    // A match is insufficient until every page has been inspected for ambiguity.
+    if (entries.length === CLOSED_PR_PAGE_SIZE) continue;
+    if (matches.length !== 1) blocked("requires one merged main PR for this repository and exact SHA", endpoint);
+    const candidate = matches[0];
+    const detailUrl = prefix + "pulls/" + candidate.number;
+    const detail = api(detailUrl);
+    if (
+      !validClosedPull(detail, repo) ||
+      !matchesMergedPull(detail, repo, sha) ||
+      detail.merged !== true ||
+      detail.number !== candidate.number ||
+      detail.head.sha !== candidate.head.sha ||
+      detail.merged_at !== candidate.merged_at
+    )
+      blocked("PR detail does not confirm listed identity", detailUrl);
+    return detail;
+  }
+  blocked("closed PR scan incomplete at page limit", prefix + "pulls");
+}
 export function readReleaseEvidence(repo, sha, api = ghApi) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "") || !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/.test(repo ?? "")) {
     throw new Error("Expected release SHA and GITHUB_REPOSITORY.");
   }
   const prefix = "repos/" + repo + "/";
   const pullsUrl = prefix + "commits/" + sha + "/pulls?per_page=100";
-  const merged = pages(api, pullsUrl).filter(
-    (pr) =>
-      pr?.merged_at &&
-      pr.base?.ref === "main" &&
-      pr.base.repo?.full_name === repo &&
-      pr.merge_commit_sha === sha &&
-      positiveId(pr.number) &&
-      /^[0-9a-f]{40}$/.test(pr.head?.sha ?? ""),
-  );
+  const associated = pages(api, pullsUrl);
+  const numbers = associated.map((pr) => pr?.number).filter(positiveId);
+  if (new Set(numbers).size !== numbers.length) blocked("duplicate associated PR identity", pullsUrl);
+  // An empty association index may lag PR details after squash merge. Errors or nonempty invalid evidence never fall back.
+  const merged = associated.length
+    ? associated.filter((pr) => matchesMergedPull(pr, repo, sha))
+    : [discoverClosedPull(api, prefix, repo, sha)];
   if (merged.length !== 1) blocked("requires one merged main PR for this repository and exact SHA", pullsUrl);
   const pull = merged[0],
     head = pull.head.sha;
