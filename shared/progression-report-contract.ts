@@ -200,7 +200,7 @@ export const progressionSummarySchema = z
     if (capture.state === "pending")
       return (
         coverage.complete &&
-        summary.queryState === "not_queried" &&
+        (summary.queryState === "not_queried" || summary.queryState === "ready") &&
         Object.values(metrics).every((metric) => metric.reason === "awaiting_data")
       );
     return (

@@ -12,6 +12,7 @@ import type { ProgressionUnavailableReason } from "../../shared/progression-repo
 import { requireAdmin } from "../lib/auth";
 import { progressionDataset } from "../lib/progression-query";
 import { readProgressionAggregate } from "../lib/progression-report";
+import { readCapturedProgressionSummary } from "../lib/progression-capture-report";
 import type { Env } from "../types";
 
 export const reportProgression = new Hono<{ Bindings: Env }>();
@@ -79,8 +80,10 @@ WHERE f.id = ? AND f.campaign_id = ? AND f.archived_at IS NULL AND c.archived_at
   } catch {
     return c.json(unavailable("scope_unavailable"), 503);
   }
-  // No producer or trustworthy capture epochs exist. Never query AE to infer enablement.
-  return c.json({ ok: true, summary: disabledProgressionSummary(request, checkedAt) });
+  const summary = await readCapturedProgressionSummary(c.env, request, checkedAt);
+  if (summary.capture.state === "unavailable")
+    return c.json({ ok: false, code: summary.metrics.lpViews.reason, summary }, 503);
+  return c.json({ ok: true, summary });
 });
 
 const ACCEPTED_PROBE = "def17dce-eff5-46c9-86d2-1fd9f50da6e9";

@@ -16,13 +16,19 @@ beforeAll(async () => {
 
 function env(environment = "prod") {
   const first = vi.fn().mockResolvedValue({ id: "2", campaign_id: "1" });
-  const bind = vi.fn().mockReturnValue({ first });
+  const all = vi.fn().mockResolvedValue({ success: true, results: [] });
+  const bind = vi.fn().mockReturnValue({ first, all });
+  const prepare = vi.fn().mockReturnValue({ bind });
   return {
     ADMIN_JWT_SECRET: secret,
     ENVIRONMENT: environment,
-    CF_VERSION_METADATA: { id: "reader-test-version", tag: "test", timestamp: "2026-11-10T00:00:00Z" },
+    CF_VERSION_METADATA: {
+      id: "11111111-1111-4111-8111-111111111111",
+      tag: `gh-${"a".repeat(40)}`,
+      timestamp: "2026-11-10T00:00:00Z",
+    },
     ADMIN_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
-    DB: { prepare: vi.fn().mockReturnValue({ bind }) },
+    DB: { prepare, withSession: vi.fn(() => ({ prepare })) },
     ANALYTICS_SQL: {
       query: vi.fn().mockResolvedValue({
         data: [{ events: 2, lpViews: 1, lpClicks: 1, offerVisits: 1 }],
@@ -48,7 +54,10 @@ describe("#250 single Flow reader boundary", () => {
       DB.raw.prepare("INSERT INTO campaigns (id, name) VALUES (1, 'Reader campaign'), (3, 'Other campaign')").run();
       DB.raw.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (2, '1', 'Reader Flow')").run();
       const read = (query = search) =>
-        app.request(`${path}?${query}`, { headers: { authorization } }, { ...e, DB } as never);
+        app.request(`${path}?${query}`, { headers: { authorization } }, {
+          ...e,
+          DB: { ...DB, withSession: () => DB },
+        } as never);
       const success = await read();
       expect(success.status).toBe(200);
       expect(await success.json()).toMatchObject({
@@ -278,7 +287,7 @@ describe("#250 Preview-only read diagnostic", () => {
       scope: { campaignId: "24600000000000000001", flowId: "24600000000000000002" },
       include: { queryState: "ready", aggregate: { events: 2, lpViews: 1, lpClicks: 1, offerVisits: 1 } },
       exclude: { queryState: "ready", aggregate: { events: 0, lpViews: 0, lpClicks: 0, offerVisits: 0 } },
-      workerVersion: { id: "reader-test-version" },
+      workerVersion: { id: "11111111-1111-4111-8111-111111111111" },
     });
     expect(e.ANALYTICS_SQL.query).toHaveBeenCalledTimes(2);
     const [include, exclude] = e.ANALYTICS_SQL.query.mock.calls.map(([query]) => query);
