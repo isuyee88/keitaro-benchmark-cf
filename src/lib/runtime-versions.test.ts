@@ -67,6 +67,16 @@ describe("immutable LP content and Flow schema versions", () => {
     "<!DOCTYPE html PUBLIC '<a href=\"{offer}\">'>",
     '<noscript><a href="{offer}"></noscript>',
     '<select><option><a href="{offer}"></option></select>',
+    "",
+    "plain text",
+    "<!-- unterminated",
+    '<script>unterminated <a href="{offer}">',
+    '<script>text</script <a href="{offer}">',
+    '<plaintext><a href="{offer}">',
+    '<a href="{offer}',
+    "<a href={offer}",
+    "<!DOCTYPE html",
+    "</unterminated",
   ])("does not treat non-CTA HTML as an independent Landing: %s", async (text) => {
     expect(await saveLandingRuntimeVersion(DB, { landingId: "3", html: text })).toBeNull();
     expect(DB.raw.prepare("SELECT COUNT(*) n FROM runtime_landing_versions").get().n).toBe(0);
@@ -77,6 +87,10 @@ describe("immutable LP content and Flow schema versions", () => {
     '<a data-x=">" href="{offer}">quoted angle</a>',
     "<a\n href = {offer}>unquoted</a>",
     '<script src="x"></script><a href="{offer}">real</a>',
+    '<div><span>text</span></div><a href="{offer}">real</a>',
+    '<img src="x"><a href="{offer}">real</a>',
+    'literal < 3 <a disabled =odd href="{offer}">real</a>',
+    '<!DOCTYPE html><a href="{offer}">real</a>',
   ])("accepts explicit href placeholders without rewriting markup: %s", async (text) => {
     expect((await saveLandingRuntimeVersion(DB, { landingId: "3", html: text }))!.html).toBe(text);
   });
@@ -155,6 +169,51 @@ describe("immutable LP content and Flow schema versions", () => {
       .prepare("INSERT INTO runtime_flow_versions(flow_id,schema_revision,content_hash,payload_json) VALUES (?,?,?,?)")
       .run("2", "corrupt", "a".repeat(64), "{}");
     await expect(loadFlowRuntimeVersion(DB, "2", "corrupt")).rejects.toThrow("Invalid runtime version");
+  });
+
+  it.each([
+    { landingId: "", html },
+    { landingId: "3", html: "汉".repeat(350_000) },
+    { landingId: "3", html: null },
+  ])("rejects invalid or byte-oversized Landing versions before writing", async (input) => {
+    await expect(saveLandingRuntimeVersion(DB, input as { landingId: string; html: string })).rejects.toThrow(
+      "Invalid runtime version",
+    );
+  });
+
+  it("rejects corrupt existing Landing metadata, content/hash disagreement and CAS payload mismatches", async () => {
+    const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(html)))]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const insert = DB.raw.prepare(
+      "INSERT INTO runtime_landing_versions(landing_id,content_hash,html,cta_json) VALUES (?,?,?,?)",
+    );
+    insert.run("bad-json", hash, html, "{");
+    insert.run("bad-meta", hash, html, '{"kind":"script"}');
+    insert.run("bad-hash", "b".repeat(64), html, '{"kind":"anchor_href","placeholder":"{offer}"}');
+    insert.run("3", hash, html, '{"kind":"script"}');
+    await expect(loadLandingRuntimeVersion(DB, "bad-json", hash)).rejects.toThrow("Invalid runtime version");
+    await expect(loadLandingRuntimeVersion(DB, "bad-meta", hash)).rejects.toThrow("Invalid runtime version");
+    await expect(loadLandingRuntimeVersion(DB, "bad-hash", "b".repeat(64))).rejects.toThrow("Invalid runtime version");
+    await expect(saveLandingRuntimeVersion(DB, { landingId: "3", html })).rejects.toThrow("Runtime version conflict");
+  });
+
+  it("rejects a valid-looking Flow payload stored under another identity or hash", async () => {
+    const insert = DB.raw.prepare(
+      "INSERT INTO runtime_flow_versions(flow_id,schema_revision,content_hash,payload_json) VALUES (?,?,?,?)",
+    );
+    insert.run("2", "bad-json", "a".repeat(64), "{");
+    insert.run("2", "other-revision", "a".repeat(64), JSON.stringify(flow));
+    insert.run("3", "revision-1", "a".repeat(64), JSON.stringify(flow));
+    insert.run("2", "revision-1", "a".repeat(64), JSON.stringify(flow));
+    for (const [flowId, revision] of [
+      ["2", "bad-json"],
+      ["2", "other-revision"],
+      ["3", "revision-1"],
+      ["2", "revision-1"],
+    ]) {
+      await expect(loadFlowRuntimeVersion(DB, flowId, revision)).rejects.toThrow("Invalid runtime version");
+    }
   });
 
   it("does not hide D1 transport or write failures as an absent version", async () => {
