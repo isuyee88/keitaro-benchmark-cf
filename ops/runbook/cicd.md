@@ -162,6 +162,14 @@ receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HE
 
 门禁信任边界：receipt/status 是已授权开发者声明；工作流和检查脚本仍可被有写权限的主体修改。缺少分支保护时，仓内门禁只约束定义未被更改的路径，并非不可绕过的外部安全边界。发布前读取生产 commit 与 PR head 的 Git tree SHA，必须完全相同；main 推进造成差异时，应更新 PR 分支并重新验证，不能用旧 head 的绿灯代替。
 
+### 人工发布与共享生产迁移
+
+`node ops/run.mjs deploy prod`（以及共享Worker的staging兼容别名）不再本地上传。入口要求干净HEAD等于远程main，并复用 `readReleaseEvidence` / `mergeGatePasses` 核对merged PR、local status、CI和tree，随后派发同一 `deploy.yml`，用唯一dispatch ID找到run并等待退出结果。云端校验dispatch的请求SHA等于该main事件SHA，再跑相同证据、迁移、验收、capture和rollback链。未找到run时不得误报发布成功或自动重复派发。
+
+`d1 migrate staging|prod` 入口自身执行真实expand-only守卫，不依赖调用者先读清单；拒绝 `EOG_MOCK_APPLIED` 测试注入。GHA保留独立guard步骤，入口apply前再次复核，避免人工调用遗漏守卫。备份和破坏性收缩的独立授权流程不变。
+
+生产smoke无认证时记录PARTIAL及逐项skip，而非完整PASS；有认证但缺少显式测试fixture则失败。配置化真点击和严格模式详见 `deploy.md` §5.0。
+
 ### 发布证据 API 契约（#185）
 
 发布门禁通过显式 REST GET 分页读取关联 PR、exact-head check runs、commit statuses 和 Git tree。只接受指定 ci.yml / pull_request / exact head 的 workflow run：按 run_number 选择最新运行，使用 run_attempt 指定 jobs，再逐项绑定 check_run_url、check suite 与 github-actions app；缺失或歧义身份一律阻断，不依赖时间戳排序。任何 pending/running 重跑仍阻断，并保留最终源码树一致性要求。PR verify 使用与 deploy 相同的 contents/statuses/pull-requests/checks/actions 只读权限，对已合并 base commit 执行同一门禁；此步骤不触发迁移、部署或业务写入。

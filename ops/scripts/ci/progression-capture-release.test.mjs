@@ -64,12 +64,16 @@ describe("progression release registry lifecycle", () => {
     assert.ok(
       rollbackBlock.indexOf("progression-capture-release.mjs revoke") < rollbackBlock.indexOf("wrangler rollback"),
     );
-    assert.match(rollbackBlock, /steps\.capture_register\.outcome == 'failure'/);
+    const reconcile = workflow.indexOf("- id: reconcile");
+    assert.ok(register < reconcile && reconcile < rollback);
+    assert.match(workflow.slice(reconcile, rollback), /if: failure\(\)/);
+    assert.match(rollbackBlock, /do-lifecycle\.mjs before-rollback/);
     assert.match(workflow, /node ops\/scripts\/ci\/verify-merge-gate\.mjs/);
     assert.match(workflow, /node ops\/scripts\/dev\/expand-only-guard\.mjs/);
     assert.match(workflow, /RELEASE_MESSAGE:.*commit=.*run=/);
     const manual = readFileSync("ops/run.mjs", "utf8");
-    assert.equal((manual.match(/await revokeCaptureRelease\(target, runCapture\)/g) ?? []).length, 2);
+    assert.match(manual, /await manualRelease\(\)/);
+    assert.doesNotMatch(manual, /runArgs\(\["deploy"/);
     assert.match(manual, /prod-ok/);
     assert.equal(manual.includes("registerCaptureRelease"), false);
   });

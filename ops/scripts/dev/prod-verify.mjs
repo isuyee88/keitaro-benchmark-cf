@@ -1,11 +1,13 @@
-// prod-verify.mjs —— 生产域只读验收：健康 / SPA / 鉴权 · 会话 / 匿名拦截 / 点击 302。
+// prod-verify.mjs —— 健康/SPA/鉴权验收，以及显式配置的一次真实测试点击。
 // 用法：node ops/scripts/dev/prod-verify.mjs [base]
 //  - base 默认 https://p.isuyee.com；大陆直连被拦 → 走代理（PROXY_URL，默认 127.0.0.1:7897）。
-//  - 密钥从 .dev.vars 读取（仓库外配置，不打印值）；缺文件则跳过鉴权段并如实标记 SKIP。
-// 设计为只读：不发 postback、不写 D1；/c 一次点击会落 AE（正常流量语义）。
+//  - AUTH_VARS_FILE（默认 .dev.vars）提供管理员凭据，不打印值；缺失按项 SKIP/strict FAIL。
+//  - SMOKE_CLICK_FIXTURE_FILE 指向保留的测试对象配置；无自动 seed/删除，不依赖本地签名密钥。
+// 只读管理查询和链接签发；/c 一次点击会写 AE/访客状态，不跟随外部跳转。
 import { readFileSync } from "node:fs";
 import { ProxyAgent } from "undici";
 import { healthyRelease } from "../ci/release-record.mjs";
+import { verifyConfiguredClick, summarizeVerification } from "./prod-smoke.mjs";
 
 const BASE = process.argv[2] || process.env.CLICK_BASE || "https://p.isuyee.com";
 // PROXY_URL 语义修正（CI-5 绿路径三轮 fetch failed 实证）：空串 = 显式禁用代理（GHA runner
@@ -18,25 +20,10 @@ const EXPECTED_RELEASE =
     ? { versionId: process.env.EXPECTED_VERSION_ID, versionTag: process.env.EXPECTED_VERSION_TAG }
     : undefined;
 
-const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
-
-async function signToken(payload, secret) {
-  const sorted = Object.keys(payload)
-    .sort()
-    .reduce((o, k) => ((o[k] = payload[k]), o), {});
-  const canonical = JSON.stringify(sorted);
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
-    "sign",
-  ]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(canonical))).slice(0, 16);
-  return `${b64url(sig)}.${b64url(enc.encode(canonical))}`;
-}
-
 function loadVars() {
   try {
     const out = {};
-    for (const line of readFileSync(".dev.vars", "utf8").split(/\r?\n/)) {
+    for (const line of readFileSync(process.env.AUTH_VARS_FILE || ".dev.vars", "utf8").split(/\r?\n/)) {
       const m = line.match(/^([A-Z_]+)=(.*)$/);
       if (m) out[m[1]] = m[2];
     }
@@ -60,8 +47,13 @@ async function req(path, init = {}, tries = 3) {
 
 const results = [];
 function check(name, ok, detail) {
-  results.push({ name, ok });
+  results.push({ name, status: ok ? "pass" : "fail" });
   console.log(`[prod-verify] ${ok ? "✅" : "❌"} ${name} — ${detail}`);
+}
+
+function skip(name, detail) {
+  results.push({ name, status: "skip" });
+  console.log(`[prod-verify] SKIP ${name} — ${detail}`);
 }
 
 async function main() {
@@ -109,8 +101,11 @@ async function main() {
 
   // E. 会话：login → /me → 带 token 读 conversions
   const vars = loadVars();
+  let adminToken;
   if (!vars?.ADMIN_USERNAME || !vars?.ADMIN_PASSWORD) {
-    console.log("[prod-verify] ⚠️ SKIP 鉴权段：.dev.vars 缺 ADMIN_USERNAME/ADMIN_PASSWORD");
+    const authCheck = process.env.SMOKE_REQUIRE_AUTH === "1" ? (name, detail) => check(name, false, detail) : skip;
+    for (const name of ["login", "me", "conversions-authed"])
+      authCheck(name, "Missing ADMIN_USERNAME/ADMIN_PASSWORD in AUTH_VARS_FILE or .dev.vars.");
   } else {
     const login = await req("/api/admin/auth/login", {
       method: "POST",
@@ -118,7 +113,8 @@ async function main() {
       body: JSON.stringify({ username: vars.ADMIN_USERNAME, password: vars.ADMIN_PASSWORD }),
     });
     const lb = await login.json().catch(() => null);
-    const token = lb?.token || lb?.data?.token;
+    const token = login.status === 200 ? lb?.token || lb?.data?.token : undefined;
+    adminToken = token;
     check("login", login.status === 200 && Boolean(token), `${login.status} token=${Boolean(token)}`);
 
     if (token) {
@@ -137,37 +133,34 @@ async function main() {
         conv.status === 200 && Array.isArray(cb?.rows) && conv.headers.get("cache-control") === "no-store",
         `${conv.status} rows=${cb?.rows?.length} no-store=${conv.headers.get("cache-control") === "no-store"}`,
       );
+    } else {
+      skip("me", "Login failed; authenticated session not verified.");
+      skip("conversions-authed", "Login failed; authenticated conversions not verified.");
     }
   }
 
-  // F. 点击 → 302（需 CLICK_TOKEN_SECRET + KV offer 已 seed）
-  if (!vars?.CLICK_TOKEN_SECRET) {
-    console.log("[prod-verify] ⚠️ SKIP 点击段：.dev.vars 缺 CLICK_TOKEN_SECRET");
+  // F. Explicit configured fixture, validated by the real tracking-link endpoint before one click.
+  if (!vars?.ADMIN_USERNAME || !vars?.ADMIN_PASSWORD) {
+    if (process.env.SMOKE_REQUIRE_CLICK === "1")
+      check("click-302", false, "Configured click verification requires authentication.");
+    else skip("click-302", "No authentication; actual click path was not verified.");
   } else {
-    const stamp = Date.now();
-    const token = await signToken(
-      {
-        campaignId: "camp-1",
-        clickId: `prod-verify-${stamp}`,
-        flowId: "flow-1",
-        issuedAt: new Date().toISOString(),
-        landingId: "landing-1",
-        offerId: "offer-1",
-        variant: "v1",
-      },
-      vars.CLICK_TOKEN_SECRET,
-    );
-    const c = await req(`/c/${token}`, { redirect: "manual", headers: { "user-agent": "prod-verify" } });
-    check(
-      "click-302",
-      c.status === 302 && Boolean(c.headers.get("location")),
-      `${c.status} loc=${c.headers.get("location") || "-"}`,
-    );
+    let fixture;
+    if (process.env.SMOKE_CLICK_FIXTURE_FILE) {
+      try {
+        fixture = JSON.parse(readFileSync(process.env.SMOKE_CLICK_FIXTURE_FILE, "utf8"));
+      } catch {
+        throw new Error("Cannot read SMOKE_CLICK_FIXTURE_FILE as valid JSON.");
+      }
+    }
+    const click = await verifyConfiguredClick({ base: BASE, fixture, adminToken, request: req });
+    check("click-302", click.ok, click.detail);
   }
-
-  const pass = results.every((r) => r.ok);
-  console.log(`[prod-verify] ${pass ? "PASS" : "FAIL"} — ${results.filter((r) => r.ok).length}/${results.length}`);
-  process.exitCode = pass ? 0 : 1;
+  const summary = summarizeVerification(results);
+  console.log(
+    `[prod-verify] ${summary.status.toUpperCase()} — passed=${summary.passed} failed=${summary.failed} skipped=${summary.skipped}`,
+  );
+  process.exitCode = summary.failed ? 1 : 0;
 }
 
 main().catch((e) => {

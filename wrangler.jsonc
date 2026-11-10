@@ -62,9 +62,15 @@
     // Analytics SQL binding 始终访问远端，Wrangler 的提示属于信息级。
   },
   "durable_objects": {
-    "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }],
+    "bindings": [
+      { "name": "UNIQUE_DO", "class_name": "UniqueShard" },
+      { "name": "CLICK_CONTEXT_DO", "class_name": "ClickContextShard" },
+    ],
   },
-  "migrations": [{ "tag": "v2-do", "new_sqlite_classes": ["UniqueShard"] }],
+  "migrations": [
+    { "tag": "v2-do", "new_sqlite_classes": ["UniqueShard"] },
+    { "tag": "v3-click-context", "new_sqlite_classes": ["ClickContextShard"] },
+  ],
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
     { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
@@ -146,7 +152,10 @@
       "binding": "ANALYTICS_SQL",
     },
     "durable_objects": {
-      "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }],
+      "bindings": [
+        { "name": "UNIQUE_DO", "class_name": "UniqueShard" },
+        { "name": "CLICK_CONTEXT_DO", "class_name": "ClickContextShard" },
+      ],
     },
     "ratelimits": [
       {

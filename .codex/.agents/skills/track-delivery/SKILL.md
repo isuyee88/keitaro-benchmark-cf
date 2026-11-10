@@ -35,7 +35,7 @@ This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted tog
 
 - Use `github-ops` and the authenticated `gh` CLI for Issue/PR/check operations. Confirm `gh auth status` without printing credentials. Do not push directly to `main`; use the repository PR workflow.
 - Check PR status with `gh pr checks <number>`. CI must pass verification before Preview/deploy steps. For UI changes, confirm Preview E2E results and review artifacts on failure.
-- Local staging deploys use `node ops/run.mjs deploy staging`, followed by the documented health and click-path checks. Do not run bare `wrangler deploy`.
+- Production and shared staging commands use `node ops/run.mjs deploy prod|staging`; both dispatch and await the same guarded main GitHub deployment workflow after exact-commit evidence checks. Feature validation uses the isolated PR Preview. Do not upload the shared Worker locally or run bare `wrangler deploy`. Follow the documented health and explicitly configured click fixture checks; skipped checks are not passes.
 - The user has authorized local development to read and write simulated production data directly, including D1 inserts and updates, without per-write approval or switching to Preview resources. Deletion, purge, and irreversible cleanup require separate explicit approval, including automated test teardown. Production deployment authorization and the applicable migration/release gates remain in force. A Cloudflare MCP tool does not bypass those gates. Normal production deployment proceeds through the repository's CI workflow after merge.
 
 ## Verify And Record
