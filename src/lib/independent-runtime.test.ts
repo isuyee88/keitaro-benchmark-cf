@@ -422,13 +422,12 @@ describe("independent Landing/Offer runtime", () => {
   it("fails closed without retry when current eligibility cannot be queried", async () => {
     fixture = await independentFixture("before_click", true);
     const prepare = fixture.DB.prepare.bind(fixture.DB);
-    const spy = vi
-      .spyOn(fixture.DB, "prepare")
-      .mockImplementation((sql: string) =>
-        sql.startsWith("SELECT id FROM offers")
-          ? { bind: () => ({ all: async () => ({ success: false }) }) }
-          : prepare(sql),
-      );
+    const spy = vi.spyOn(fixture.DB, "prepare").mockImplementation((...args: unknown[]) => {
+      const sql = String(args[0]);
+      return sql.startsWith("SELECT id FROM offers")
+        ? { bind: () => ({ all: async () => ({ success: false }) }) }
+        : prepare(sql);
+    });
     expect(await prepareIndependentEntry(fixture.env, independentInput(fixture))).toMatchObject({ ok: false });
     expect(spy.mock.calls.filter(([sql]) => String(sql).startsWith("SELECT id FROM offers"))).toHaveLength(1);
   });

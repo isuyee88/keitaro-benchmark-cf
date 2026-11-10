@@ -75,7 +75,7 @@ async function eligibleIds(db: D1Database, kind: "landing" | "offer", ids: reado
   const marks = ids.map(() => "?").join(",");
   const sql =
     kind === "landing"
-      ? `SELECT id FROM landings WHERE id IN (${marks}) AND archived_at IS NULL AND type='local'`
+      ? `SELECT id FROM landings WHERE id IN (${marks}) AND archived_at IS NULL AND state='active' AND type='local'`
       : `SELECT id FROM offers WHERE id IN (${marks}) AND archived_at IS NULL AND status='active'`;
   const result = await primary(db)
     .prepare(sql)

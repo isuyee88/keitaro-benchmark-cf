@@ -7,8 +7,6 @@ import { createCt3 } from "../lib/ct3";
 import {
   independentFixture,
   runtimeClick,
-  runtimeDimensions,
-  runtimeNow,
   runtimeOrigin,
   runtimeSecret,
 } from "../lib/testing/independent-runtime-fixture";
