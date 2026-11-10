@@ -1,0 +1,392 @@
+import { z } from "zod";
+import * as ipaddr from "ipaddr.js";
+
+export const FLOW_FILTER_VERSION = 2 as const;
+export const LIMIT_CLICKS_WINDOWS = ["per_hour", "rolling_24h", "all_time"] as const;
+/** per_hour means the preceding 60 minutes, rather than the current clock hour. */
+export type LimitClicksWindow = (typeof LIMIT_CLICKS_WINDOWS)[number];
+export type FilterRelation = "AND" | "OR";
+export type FilterMode = "IS" | "IS_NOT";
+export type FilterMatch = "exact" | "contains" | "mask";
+
+export interface FlowFilterDefinition {
+  readonly type: string;
+  readonly label: string;
+  readonly group: "Date and time" | "Other" | "Parameters" | "GEO" | "Device and browser" | "Sub ID";
+  readonly dependency: "clock" | "request" | "geo" | "ua" | "bot_rules" | "uniqueness" | "click_counts" | "provider";
+  readonly availability: "supported" | "provider_required";
+  readonly unavailableReason?: string;
+  readonly control: "text" | "boolean" | "country" | "ip" | "date" | "time" | "weekday" | "count" | "parameter";
+  readonly defaultMatch: FilterMatch;
+}
+
+function definition(
+  type: string,
+  label: string,
+  group: FlowFilterDefinition["group"],
+  dependency: FlowFilterDefinition["dependency"],
+  control: FlowFilterDefinition["control"] = "text",
+  defaultMatch: FilterMatch = "exact",
+): FlowFilterDefinition {
+  return Object.freeze({ type, label, group, dependency, control, defaultMatch, availability: "supported" });
+}
+
+/** UI, validation and runtime share this catalog. A listed enrichment is not an enabled provider. */
+export const FLOW_FILTER_CATALOG: readonly FlowFilterDefinition[] = Object.freeze([
+  definition("date", "Date between", "Date and time", "clock", "date"),
+  definition("day_of_week", "Day of week", "Date and time", "clock", "weekday"),
+  definition("time_of_day", "Time of day", "Date and time", "clock", "time"),
+  definition("limit_clicks", "Limit clicks", "Other", "click_counts", "count"),
+  definition("uniqueness", "Campaign uniqueness", "Other", "uniqueness", "boolean"),
+  definition("bot", "Bot", "Other", "bot_rules", "boolean"),
+  definition("sourceid", "Traffic source", "Parameters", "request"),
+  definition("parameter", "Parameter", "Parameters", "request", "parameter"),
+  definition("keyword", "Keyword", "Parameters", "request"),
+  definition("external_id", "External ID", "Parameters", "request"),
+  definition("creative_id", "Creative ID", "Parameters", "request"),
+  definition("ad_campaign_id", "Ad campaign ID", "Parameters", "request"),
+  definition("referrer", "Referrer", "Parameters", "request"),
+  definition("empty_referrer", "Empty referrer", "Parameters", "request", "boolean"),
+  definition("site", "Site", "Parameters", "request"),
+  definition("search_engine", "Search engine", "Parameters", "request"),
+  definition("x_requested_with", "X-Requested-With", "Parameters", "request"),
+  definition("country", "Country", "GEO", "geo", "country"),
+  definition("region", "Region/state", "GEO", "geo"),
+  definition("city", "City", "GEO", "geo"),
+  definition("continent", "Continent", "GEO", "geo"),
+  definition("ip", "IP", "GEO", "request", "ip"),
+  definition("ipv6", "IPv6", "GEO", "request", "boolean"),
+  definition("isp", "ISP / ASN organization", "GEO", "geo"),
+  definition("asn", "ASN", "GEO", "geo"),
+  ...[
+    ["proxy", "Proxy", "A trusted proxy/VPN enrichment provider is not configured."],
+    ["operator", "Mobile operator", "Carrier identification is not available from the current request metadata."],
+    [
+      "connection_type",
+      "Connection type",
+      "Network type enrichment is not configured; device type does not establish network type.",
+    ],
+  ].map(([type, label, unavailableReason]): FlowFilterDefinition =>
+    Object.freeze({
+      ...definition(type, label, "GEO", "provider", type === "proxy" ? "boolean" : "text"),
+      availability: "provider_required",
+      unavailableReason,
+    }),
+  ),
+  definition("device", "Device type", "Device and browser", "ua"),
+  definition("device_model", "Device model", "Device and browser", "ua", "text", "contains"),
+  definition("os", "OS", "Device and browser", "ua"),
+  definition("os_version", "OS version", "Device and browser", "ua"),
+  definition("browser", "Browser", "Device and browser", "ua"),
+  definition("browser_version", "Browser version", "Device and browser", "ua"),
+  definition("user_agent", "UserAgent", "Device and browser", "request"),
+  definition("language", "Language", "Device and browser", "request"),
+  definition("browser_locale", "Browser locale", "Device and browser", "request"),
+  definition("subid", "Sub ID (legacy first slot)", "Sub ID", "request"),
+  ...Array.from({ length: 30 }, (_, i) => definition(`sub_id_${i + 1}`, `Sub ID ${i + 1}`, "Sub ID", "request")),
+]);
+
+const catalog = new Map(FLOW_FILTER_CATALOG.map((item) => [item.type, item]));
+const typeAliases: Readonly<Record<string, string>> = Object.freeze({
+  source: "sourceid",
+  source_id: "sourceid",
+  sub_id: "subid",
+  device_type: "device",
+  region_state: "region",
+  state: "region",
+  useragent: "user_agent",
+  language_code: "language",
+  mobile_operator: "operator",
+  date_between: "date",
+  weekday: "day_of_week",
+  hour: "time_of_day",
+});
+
+export function canonicalFilterType(type: string): string {
+  const key = type.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(typeAliases, key) ? typeAliases[key] : key;
+}
+
+export function flowFilterDefinition(type: string): FlowFilterDefinition | undefined {
+  return catalog.get(canonicalFilterType(type));
+}
+
+export interface FlowFilterRow {
+  type: string;
+  values: string[];
+  mode: FilterMode;
+  valueMode: FilterRelation;
+  match: FilterMatch;
+  parameter?: string;
+  window?: LimitClicksWindow;
+  timezone?: string;
+}
+
+export interface FlowFilterConfig {
+  version: typeof FLOW_FILTER_VERSION;
+  mode: FilterRelation;
+  rows: FlowFilterRow[];
+}
+
+export type FlowFilterParseResult =
+  | { ok: true; source: "empty" | "legacy" | "v2"; config: FlowFilterConfig; warnings: string[] }
+  | { ok: false; reason: "invalid_configuration"; issues: Array<{ path: string; message: string }> };
+
+export function validFilterTimezone(timezone: string): boolean {
+  if (!timezone || timezone.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: timezone }).format(0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const ms = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
+}
+
+function compareBytes(a: number[], b: number[]): number {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
+export function validFilterIpRule(value: string): boolean {
+  try {
+    if (value.includes("/")) {
+      ipaddr.parseCIDR(value);
+      return !value.includes("%");
+    }
+    if (value.includes("-")) {
+      const parts = value.split("-");
+      if (parts.length !== 2) return false;
+      const [a, b] = parts.map((part) => ipaddr.process(part.trim()));
+      return a.kind() === b.kind() && compareBytes(a.toByteArray(), b.toByteArray()) <= 0;
+    }
+    if (value.includes("%")) return false;
+    return ipaddr.isValid(value);
+  } catch {
+    return false;
+  }
+}
+
+/** PCRE is intentionally unavailable until a bounded, compatible engine is installed. */
+export function unsupportedFilterPattern(value: string): boolean {
+  return /^@regexp\b/i.test(value) || /^\/.+\/[a-z]*$/is.test(value);
+}
+
+const rowSchema = z
+  .object({
+    type: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+    values: z.array(z.string().max(2048)).max(50),
+    mode: z.enum(["IS", "IS_NOT"]).default("IS"),
+    valueMode: z.enum(["AND", "OR"]).default("OR"),
+    match: z.enum(["exact", "contains", "mask"]).optional(),
+    parameter: z
+      .string()
+      .regex(/^[A-Za-z0-9_.~-]{1,64}$/)
+      .optional(),
+    window: z.enum(LIMIT_CLICKS_WINDOWS).optional(),
+    timezone: z.string().max(64).optional(),
+  })
+  .strict();
+
+export function flowFilterRowError(row: FlowFilterRow): string | null {
+  const definition = flowFilterDefinition(row.type);
+  if (!definition) return "unknown filter type";
+  if (row.type === "parameter" && !row.parameter) return "parameter name is required";
+  if (row.parameter && row.type !== "parameter") return "parameter is only valid for the Parameter filter";
+  if (row.window && row.type !== "limit_clicks") return "window is only valid for Limit clicks";
+  if (row.timezone && !["date", "day_of_week", "time_of_day"].includes(row.type))
+    return "timezone requires a date/time filter";
+  if (row.timezone && !validFilterTimezone(row.timezone)) return "invalid IANA timezone";
+  if (row.values.some(unsupportedFilterPattern)) return "regular expressions require a compatible bounded engine";
+  if (!row.values.length) return null;
+  if (definition.control !== "text" && definition.control !== "parameter" && row.match !== "exact")
+    return "matching method is not supported by this filter";
+  if (definition.control === "boolean" && row.values.some((v) => v !== "true" && v !== "false"))
+    return "boolean values must be true or false";
+  if (row.type === "country" && row.values.some((v) => v !== "@empty" && !/^[A-Za-z]{2}$/.test(v)))
+    return "country must be a two-letter code";
+  if (row.type === "ip" && row.values.some((v) => !validFilterIpRule(v)))
+    return "IP values must be addresses, CIDR or ordered full-address intervals";
+  if (
+    row.type === "date" &&
+    row.values.some((v) => {
+      const parts = v.split("..");
+      return parts.length > 2 || parts.some((p) => !validDate(p)) || (parts.length === 2 && parts[0] > parts[1]);
+    })
+  )
+    return "date values must be YYYY-MM-DD or inclusive YYYY-MM-DD..YYYY-MM-DD";
+  if (row.type === "day_of_week" && row.values.some((v) => !/^[1-7]$/.test(v)))
+    return "weekday uses ISO Monday=1 through Sunday=7";
+  if (
+    row.type === "time_of_day" &&
+    row.values.some((v) => !/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/.test(v))
+  )
+    return "time range must be HH:mm-HH:mm";
+  if (
+    row.type === "limit_clicks" &&
+    (row.values.length !== 1 || !/^[1-9]\d{0,15}$/.test(row.values[0]) || !Number.isSafeInteger(Number(row.values[0])))
+  )
+    return "Limit clicks requires one positive safe integer";
+  return null;
+}
+
+function normalizedRow(raw: z.infer<typeof rowSchema>, legacy: boolean): FlowFilterRow {
+  const type = canonicalFilterType(raw.type);
+  return {
+    ...raw,
+    type,
+    values: raw.values.map((value) => value.trim()).filter(Boolean),
+    match:
+      raw.match ?? (legacy && type === "keyword" ? "contains" : (flowFilterDefinition(type)?.defaultMatch ?? "exact")),
+    ...(type === "limit_clicks" ? { window: raw.window ?? "rolling_24h" } : {}),
+  };
+}
+
+export function parseFlowFilters(input: unknown): FlowFilterParseResult {
+  const fail = (path: string, message: string): FlowFilterParseResult => ({
+    ok: false,
+    reason: "invalid_configuration",
+    issues: [{ path, message }],
+  });
+  const empty = (): FlowFilterParseResult => ({
+    ok: true,
+    source: "empty",
+    config: { version: 2, mode: "AND", rows: [] },
+    warnings: [],
+  });
+  if (input == null || (typeof input === "string" && !input.trim())) return empty();
+  let value: unknown = input;
+  if (typeof value === "string") {
+    if (value.length > 32768) return fail("", "filter configuration exceeds 32768 characters");
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return fail("", "invalid filter JSON");
+    }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return fail("", "filter configuration must be an object");
+  try {
+    if (JSON.stringify(value).length > 32768) return fail("", "filter configuration exceeds 32768 characters");
+  } catch {
+    return fail("", "filter configuration must be JSON serializable");
+  }
+  const object = value as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(object, "version")) {
+    const parsed = z
+      .object({ version: z.literal(2), mode: z.enum(["AND", "OR"]).default("AND"), rows: z.array(rowSchema).max(50) })
+      .strict()
+      .safeParse(object);
+    if (!parsed.success)
+      return {
+        ok: false,
+        reason: "invalid_configuration",
+        issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })),
+      };
+    const rows = parsed.data.rows.map((row) => normalizedRow(row, false));
+    for (let i = 0; i < rows.length; i++) {
+      const error = flowFilterRowError(rows[i]);
+      if (error) return fail(`rows.${i}`, error);
+    }
+    return { ok: true, source: "v2", config: { version: 2, mode: parsed.data.mode, rows }, warnings: [] };
+  }
+  if (Object.keys(object).length > 52) return fail("", "too many legacy filters");
+  if (object.__mode !== undefined && object.__mode !== "AND" && object.__mode !== "OR")
+    return fail("__mode", "invalid filter relation");
+  if (
+    object.__negate !== undefined &&
+    (!Array.isArray(object.__negate) ||
+      object.__negate.length > 50 ||
+      !object.__negate.every((v) => typeof v === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(v)))
+  )
+    return fail("__negate", "invalid negated filter names");
+  const negates = new Set(((object.__negate as string[] | undefined) ?? []).map(canonicalFilterType));
+  const rows: FlowFilterRow[] = [];
+  const warnings: string[] = [];
+  const seen = new Set<string>();
+  for (const [key, values] of Object.entries(object)) {
+    if (key === "__mode" || key === "__negate") continue;
+    if (
+      !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key) ||
+      !Array.isArray(values) ||
+      values.length > 50 ||
+      !values.every((v) => typeof v === "string" && v.length <= 2048)
+    )
+      return fail(key, "legacy filters require bounded string arrays");
+    const type = canonicalFilterType(key);
+    if (seen.has(type)) continue;
+    seen.add(type);
+    const normalizedValues = values.map((value) => value.trim()).filter(Boolean);
+    const oldVisitor =
+      type === "uniqueness" &&
+      normalizedValues.includes("false") &&
+      normalizedValues.every((value) => value === "true" || value === "false");
+    const negate = negates.has(type) || oldVisitor;
+    const row = normalizedRow(
+      { type, values: oldVisitor ? ["true"] : normalizedValues, mode: negate ? "IS_NOT" : "IS", valueMode: "OR" },
+      true,
+    );
+    rows.push(row);
+    if (!flowFilterDefinition(type)) warnings.push(`unknown_filter:${type}`);
+    else if (flowFilterRowError(row)) warnings.push(`invalid_legacy_filter:${type}`);
+  }
+  return {
+    ok: true,
+    source: "legacy",
+    config: { version: 2, mode: object.__mode === "OR" ? "OR" : "AND", rows },
+    warnings,
+  };
+}
+
+export function serializeFlowFilters(config: FlowFilterConfig): string {
+  const parsed = parseFlowFilters(config);
+  if (!parsed.ok) throw new Error("invalid filter configuration");
+  return JSON.stringify(parsed.config);
+}
+
+export const INBOUND_PARAMETER_KEYS: readonly string[] = Object.freeze([
+  "keyword",
+  "cost",
+  "currency",
+  "external_id",
+  "creative_id",
+  "ad_campaign_id",
+  "source",
+  ...Array.from({ length: 30 }, (_, i) => `sub_id_${i + 1}`),
+]);
+export type InboundAliases = Readonly<Record<string, readonly string[]>>;
+export type InboundAliasInput = Readonly<Record<string, string | readonly string[]>>;
+const inboundKeys = new Set(INBOUND_PARAMETER_KEYS);
+const safeParameter = /^[A-Za-z0-9_.~-]{1,64}$/;
+
+export function parseInboundAliases(
+  input: unknown,
+): { ok: true; aliases: InboundAliases } | { ok: false; reason: "invalid_inbound_aliases" } {
+  const fail = () => ({ ok: false, reason: "invalid_inbound_aliases" }) as const;
+  if (input === undefined || input === null) return { ok: true, aliases: {} };
+  if (typeof input !== "object" || Array.isArray(input) || Object.keys(input).length > 37) return fail();
+  const entries: Array<[string, string[]]> = [];
+  for (const [key, raw] of Object.entries(input)) {
+    if (!inboundKeys.has(key)) return fail();
+    const parts =
+      typeof raw === "string"
+        ? raw
+            .split(",")
+            .map((part) => part.trim())
+            .filter(Boolean)
+        : raw;
+    if (
+      !Array.isArray(parts) ||
+      parts.length > 30 ||
+      !parts.every((part) => typeof part === "string" && safeParameter.test(part))
+    )
+      return fail();
+    entries.push([key, [...new Set(parts as string[])]]);
+  }
+  return { ok: true, aliases: Object.fromEntries(entries) };
+}

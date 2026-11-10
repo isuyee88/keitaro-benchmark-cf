@@ -1,0 +1,276 @@
+import * as ipaddr from "ipaddr.js";
+import {
+  FLOW_FILTER_CATALOG,
+  INBOUND_PARAMETER_KEYS,
+  parseInboundAliases,
+  type InboundAliasInput,
+  type InboundAliases,
+} from "../../shared/flow-filters";
+import { isLikelyBot, parseBrowser, parseDevice, parseOs } from "./dimensions";
+
+export type ClickInputUnavailableReason = "not_provided" | "invalid" | "not_identified" | "provider_unavailable";
+export type ClickInputValue =
+  { state: "available"; value: string } | { state: "unavailable"; reason: ClickInputUnavailableReason };
+
+export interface NormalizedClickInput {
+  /** Request parameters remain separate from canonical aliases and trusted enrichment. */
+  readonly parameters: Readonly<Record<string, string>>;
+  readonly canonical: Readonly<Record<string, string>>;
+  readonly values: Readonly<Record<string, ClickInputValue>>;
+  readonly now: number;
+  readonly warnings: readonly string[];
+}
+
+export interface ClickInputOptions {
+  url: URL;
+  headers?: { get(name: string): string | null };
+  cf?: Readonly<Record<string, unknown>>;
+  /** Supply the trusted edge IP explicitly. Query parameters and X-Forwarded-For are not trusted here. */
+  ip?: string;
+  now?: number;
+  campaignAliases?: InboundAliasInput;
+  sourceAliases?: InboundAliasInput;
+  globalAliases?: InboundAliasInput;
+  sourceFallback?: string;
+  /** Result of the configured Bot rules, if already evaluated by the caller. */
+  isBot?: boolean;
+}
+
+const available = (value: string): ClickInputValue => ({ state: "available", value });
+const unavailable = (reason: ClickInputUnavailableReason = "not_provided"): ClickInputValue => ({
+  state: "unavailable",
+  reason,
+});
+const dangerousNames = new Set(["__proto__", "prototype", "constructor"]);
+function clean(value: string, limit = 2048): string {
+  return value
+    .split("")
+    .filter((character) => {
+      const code = character.charCodeAt(0);
+      return code > 31 && code !== 127;
+    })
+    .join("")
+    .trim()
+    .slice(0, limit);
+}
+
+function cfText(cf: ClickInputOptions["cf"], key: string, limit = 128): ClickInputValue {
+  const raw = cf?.[key];
+  if (raw === undefined || raw === null || raw === "") return unavailable();
+  if (typeof raw !== "string") return unavailable("invalid");
+  const value = clean(raw, limit);
+  return value ? available(value) : unavailable();
+}
+
+function firstValue(
+  query: Readonly<Record<string, string>>,
+  names: readonly string[],
+): { present: boolean; value: string } {
+  for (const name of names) {
+    if (Object.prototype.hasOwnProperty.call(query, name)) return { present: true, value: query[name] };
+  }
+  return { present: false, value: "" };
+}
+
+function canonicalNames(key: string): string[] {
+  if (key === "source") return ["source_id", "source", "utm_source"];
+  if (key === "keyword") return ["keyword", "utm_term", "utm_kwd"];
+  if (key === "sub_id_1") return ["sub_id_1", "sub_id", "subid", "s1"];
+  if (/^sub_id_\d+$/.test(key)) return [key, `s${key.slice(7)}`];
+  return [key];
+}
+
+function readAliases(
+  input: InboundAliasInput | undefined,
+  label: string,
+): { aliases: InboundAliases; warnings: string[] } {
+  const parsed = parseInboundAliases(input);
+  return parsed.ok
+    ? { aliases: parsed.aliases, warnings: [] }
+    : { aliases: {}, warnings: [`invalid_aliases:${label}`] };
+}
+
+function browserVersion(ua: string): ClickInputValue {
+  for (const expression of [
+    /(?:EdgA?|EdgiOS)\/([\d.]+)/i,
+    /(?:OPR|Opera)\/([\d.]+)/i,
+    /(?:Firefox|FxiOS)\/([\d.]+)/i,
+    /(?:Chrome|CriOS|Chromium)\/([\d.]+)/i,
+    /Version\/([\d.]+).*Safari/i,
+  ]) {
+    const value = expression.exec(ua)?.[1];
+    if (value) return available(value.slice(0, 64));
+  }
+  return unavailable("not_identified");
+}
+
+function osVersion(ua: string): ClickInputValue {
+  for (const expression of [
+    /(?:iPhone|CPU(?: iPhone)?) OS ([\d_]+)/i,
+    /Android[ /]([\d.]+)/i,
+    /Windows NT ([\d.]+)/i,
+    /Mac OS X[ /]([\d_]+)/i,
+  ]) {
+    const value = expression.exec(ua)?.[1];
+    if (value) return available(value.replace(/_/g, ".").slice(0, 64));
+  }
+  return unavailable("not_identified");
+}
+
+function deviceModel(ua: string): ClickInputValue {
+  if (/\biPhone\b/i.test(ua)) return available("iPhone");
+  if (/\biPad\b/i.test(ua)) return available("iPad");
+  if (/\biPod\b/i.test(ua)) return available("iPod");
+  const android = /Android[ /][^;)]+;\s*(?:[a-z]{2}(?:[-_][A-Z]{2})?;\s*)?([^;)]+?)(?:\s+Build\/[^;)]*)?(?:;|\))/i.exec(
+    ua,
+  )?.[1];
+  return android && !/^wv$/i.test(android) ? available(clean(android, 128)) : unavailable("not_identified");
+}
+
+function preferredLocale(value: string): { language: ClickInputValue; locale: ClickInputValue } {
+  const candidates = value
+    .split(",")
+    .slice(0, 30)
+    .map((part, index) => {
+      const [locale, ...attributes] = part.trim().split(";");
+      const quality = attributes.find((item) => item.trim().startsWith("q="));
+      const q = quality ? Number(quality.trim().slice(2)) : 1;
+      return { locale, q, index };
+    })
+    .filter(
+      (item) =>
+        /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(item.locale) &&
+        Number.isFinite(item.q) &&
+        item.q > 0 &&
+        item.q <= 1,
+    )
+    .sort((a, b) => b.q - a.q || a.index - b.index);
+  const locale = candidates[0]?.locale;
+  return locale
+    ? { language: available(locale.split("-")[0].toLowerCase()), locale: available(locale.slice(0, 64)) }
+    : { language: unavailable(), locale: unavailable() };
+}
+
+function referrerFields(referrer: string, source: string): { site: ClickInputValue; search: ClickInputValue } {
+  if (!referrer) return { site: available(source), search: available("") };
+  try {
+    const url = new URL(referrer);
+    if (url.protocol !== "https:" && url.protocol !== "http:")
+      return { site: unavailable("invalid"), search: unavailable("invalid") };
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    let search = "";
+    if (/^(?:www\.)?google\.(?:com|[a-z]{2}|com\.[a-z]{2}|co\.[a-z]{2})$/.test(host)) search = "google";
+    else
+      for (const name of ["bing", "yahoo", "duckduckgo", "baidu", "yandex"]) {
+        const domains = name === "yandex" ? ["yandex.com", "yandex.ru"] : [`${name}.com`];
+        if (domains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+          search = name;
+          break;
+        }
+      }
+    return { site: available(host), search: available(search) };
+  } catch {
+    return { site: unavailable("invalid"), search: unavailable("invalid") };
+  }
+}
+
+export function normalizeClickInput(options: ClickInputOptions): NormalizedClickInput {
+  const campaign = readAliases(options.campaignAliases, "campaign");
+  const source = readAliases(options.sourceAliases, "source");
+  const global = readAliases(options.globalAliases, "global");
+  const parameters: Record<string, string> = {};
+  let queryCount = 0;
+  for (const [name, value] of options.url.searchParams) {
+    if (queryCount++ >= 200) break;
+    if (name.length > 64 || dangerousNames.has(name) || Object.prototype.hasOwnProperty.call(parameters, name))
+      continue;
+    parameters[name] = clean(value);
+  }
+  const canonical: Record<string, string> = {};
+  for (const key of INBOUND_PARAMETER_KEYS) {
+    const candidate = firstValue(parameters, [
+      ...(campaign.aliases[key] ?? []),
+      ...(source.aliases[key] ?? []),
+      ...canonicalNames(key),
+      ...(global.aliases[key] ?? []),
+    ]);
+    canonical[key] =
+      key === "source" && !candidate.present
+        ? clean(options.sourceFallback ?? "", 128)
+        : candidate.value.slice(0, key === "cost" || key === "currency" ? 128 : 2048);
+  }
+
+  const values: Record<string, ClickInputValue> = Object.fromEntries(
+    FLOW_FILTER_CATALOG.map((item) => [
+      item.type,
+      unavailable(item.availability === "provider_required" ? "provider_unavailable" : "not_provided"),
+    ]),
+  );
+  for (const key of INBOUND_PARAMETER_KEYS) values[key] = available(canonical[key]);
+  values.sourceid = available(canonical.source);
+  values.subid = available(canonical.sub_id_1);
+
+  const ua = clean(options.headers?.get("user-agent") ?? "");
+  const referrer = clean(options.headers?.get("referer") ?? "");
+  const bot = options.isBot ?? isLikelyBot(ua);
+  values.user_agent = available(ua);
+  values.device = bot ? available("bot") : ua ? available(parseDevice(ua)) : unavailable();
+  values.device_model = deviceModel(ua);
+  const os = parseOs(ua);
+  const browser = parseBrowser(ua);
+  values.os = os === "other" ? unavailable("not_identified") : available(os);
+  values.browser = browser === "other" ? unavailable("not_identified") : available(browser);
+  values.os_version = osVersion(ua);
+  values.browser_version = browserVersion(ua);
+  values.bot = available(String(bot));
+  values.referrer = available(referrer);
+  values.empty_referrer = available(String(!referrer));
+  values.x_requested_with = available(clean(options.headers?.get("x-requested-with") ?? ""));
+  const locales = preferredLocale(options.headers?.get("accept-language") ?? "");
+  values.language = locales.language;
+  values.browser_locale = locales.locale;
+  const referring = referrerFields(referrer, canonical.source);
+  values.site = referring.site;
+  values.search_engine = referring.search;
+
+  const country = cfText(options.cf, "country");
+  values.country =
+    country.state === "available"
+      ? /^[A-Za-z]{2}$/.test(country.value)
+        ? available(country.value.toUpperCase())
+        : unavailable("invalid")
+      : country;
+  values.city = cfText(options.cf, "city");
+  values.continent = cfText(options.cf, "continent");
+  values.isp = cfText(options.cf, "asOrganization");
+  const region = cfText(options.cf, "regionCode");
+  values.region =
+    region.state === "available" && values.country.state === "available"
+      ? available(`${values.country.value}_${region.value.toUpperCase()}`)
+      : region.state === "available"
+        ? unavailable()
+        : region;
+  const asn = options.cf?.asn;
+  values.asn =
+    typeof asn === "number" && Number.isSafeInteger(asn) && asn > 0
+      ? available(String(asn))
+      : unavailable(asn == null ? "not_provided" : "invalid");
+  if (options.ip) {
+    try {
+      if (options.ip.includes("%")) throw new Error("scoped IP is not an edge address");
+      const parsed = ipaddr.process(options.ip);
+      values.ip = available(parsed.toString());
+      values.ipv6 = available(String(parsed.kind() === "ipv6"));
+    } catch {
+      values.ip = unavailable("invalid");
+      values.ipv6 = unavailable("invalid");
+    }
+  }
+  return {
+    parameters,
+    canonical,
+    values,
+    now: options.now ?? Date.now(),
+    warnings: [...campaign.warnings, ...source.warnings, ...global.warnings],
+  };
+}
