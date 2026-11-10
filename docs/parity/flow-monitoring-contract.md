@@ -15,6 +15,7 @@ The OpenAPI description of `scan_page` is specifically AV page-content scanning.
 | URL down / not responding | Network failure, HTTP 404/410 or 5xx meets the condition. Other HTTP client errors are not automatically called down. Unsafe URLs, blocked redirects and uninspected responses are unavailable. |
 | Contains / not contains | Bounded streamed text inspection; an unavailable/oversized page never becomes a false “not contains” match. |
 | Always | A true condition; action outcome still reported independently. |
+| Do nothing | Evaluates the configured condition and records the run; a met condition records `not_applied` with `configured-do-nothing`. It does not mutate the Flow or publish a Campaign configuration. |
 | AV detected | No trusted AV provider is configured; returns unavailable, applies no action and does not fetch a page. |
 | Scan page | Stored AV option, shown only for AV; does not control ordinary text checks or link extraction. Either value remains unavailable without an AV provider. |
 | Disable Flow | Guarded runtime mutation; persisted Flow becomes inactive and Campaign publication is queued. |

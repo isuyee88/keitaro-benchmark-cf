@@ -19,7 +19,7 @@ export interface MonitoringTaskRow {
   target_value: string;
   condition_type: "url_is_down" | "not_respond" | "contains" | "not_contains" | "always" | "av_detected";
   condition_value: string | null;
-  action_type: "disable_flow" | "replace_direct_url" | "webhook" | "grab_from_page";
+  action_type: "disable_flow" | "do_nothing" | "replace_direct_url" | "webhook" | "grab_from_page";
   action_value: string | null;
   interval_minutes: number;
   state: "active" | "paused";
@@ -187,6 +187,8 @@ async function executeAction(env: Env, lease: Lease): Promise<ActionResult> {
   const { task } = lease;
   if (!(await leaseIsCurrent(env, lease)))
     return { actionApplied: false, actionState: "conflict", actionReason: "configuration-changed" };
+  if (task.action_type === "do_nothing")
+    return { actionApplied: false, actionState: "not_applied", actionReason: "configured-do-nothing" };
   if (task.action_type === "webhook") {
     if (!task.action_value || !safeMonitoringUrl(task.action_value))
       return { actionApplied: false, actionState: "unavailable", actionReason: "unsafe-webhook-url" };
