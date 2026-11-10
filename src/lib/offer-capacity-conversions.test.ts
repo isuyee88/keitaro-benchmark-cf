@@ -78,6 +78,30 @@ describe("#143 durable per-conversion capacity contribution", () => {
     expect(await row()).toMatchObject({ conversion_type: "sale", capacity_counted: 1 });
   });
 
+  it("keeps fifty configured transition types within the D1 one-hundred-binding ceiling", async () => {
+    const types = conversionTypesSchema.parse({ items: Array.from({ length: 50 }, (_, index) => ({
+      id: `status${index}`,
+      name: `Status ${index}`,
+      nextStatuses: index === 49 ? [] : ["status49"],
+      offerCapacity: index === 49 ? "increase" : "ignore",
+    })) }).items;
+    const limited = {
+      prepare(sql: string) {
+        return { bind(...values: unknown[]) {
+          if (values.length > 100) throw new Error("D1 bound parameter limit exceeded");
+          return DB.prepare(sql).bind(...values);
+        } };
+      },
+      batch: DB.batch.bind(DB),
+    };
+    await writePostbackConversion(limited as never, { ...rec, status: "status0" }, [], types);
+    expect((await row()).capacity_counted).toBe(0);
+    expect((await writePostbackConversion(limited as never, { ...rec, status: "status49" }, [], types)).changes).toBe(1);
+    expect(await row()).toMatchObject({ conversion_type: "status49", capacity_counted: 1 });
+    expect((await writePostbackConversion(limited as never, { ...rec, status: "status0" }, [], types)).transitionRejected).toBe(true);
+    expect((await row()).capacity_counted).toBe(1);
+  });
+
   it("uses the same durable contribution for imported conversions without a second ledger write", async () => {
     await writeConversion(DB, { ...rec, status: "lead" });
     expect((await row()).capacity_counted).toBe(1);
