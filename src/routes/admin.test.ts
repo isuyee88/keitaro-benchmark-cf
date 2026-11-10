@@ -1168,35 +1168,48 @@ describe("#50 Domains 健康监控", () => {
     const created = (await (await call("POST", "/api/admin/domains", { hostname: "check.example.com" })).json()) as any;
     const id = created.row.id;
 
-    // fail 路径：单测进程默认禁外网 → AbortSignal.timeout / fetch failed → error_note 非空。
-    const fail = await call("POST", `/api/admin/domains/${id}/check`);
-    expect(fail.status).toBe(200);
-    const failBody = (await fail.json()) as any;
-    expect(failBody.ok).toBe(true);
-    expect(failBody.check_status).toBe("fail");
-    expect(typeof failBody.error_note).toBe("string");
-    expect((failBody.error_note as string).length).toBeGreaterThan(0);
-
-    // 落库断言：三列已写，未碰 updated_at。
-    const row = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
-    expect(row.row.check_status).toBe("fail");
-    expect(typeof row.row.last_checked_at).toBe("string");
-    expect(row.row.error_note).toBe(failBody.error_note);
-    expect(row.row.updated_at).toBe(created.row.updated_at);
-
-    // ok 路径：stub 全局 fetch 返回 200（证明 2xx 判 ok）。
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => new Response("ok", { status: 200 })) as any;
+    // Both failures are deterministic; this fixture never relies on DNS or external network policy.
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("fixture DNS failure"));
     try {
+      const fail = await call("POST", `/api/admin/domains/${id}/check`);
+      expect(fail.status).toBe(200);
+      const failBody = (await fail.json()) as any;
+      expect(failBody.ok).toBe(true);
+      expect(failBody.check_status).toBe("fail");
+      expect(failBody.error_note).toBe("fixture DNS failure");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [index, scheme] of ["https", "http"].entries()) {
+        expect(fetchMock).toHaveBeenNthCalledWith(
+          index + 1,
+          `${scheme}://check.example.com/favicon.ico`,
+          expect.objectContaining({ method: "GET", redirect: "manual", signal: expect.any(AbortSignal) }),
+        );
+      }
+
+      // 落库断言：三列已写，未碰 updated_at。
+      const row = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
+      expect(row.row.check_status).toBe("fail");
+      expect(typeof row.row.last_checked_at).toBe("string");
+      expect(row.row.error_note).toBe(failBody.error_note);
+      expect(row.row.updated_at).toBe(created.row.updated_at);
+
+      // ok 路径：同一 mock 返回 200（证明 HTTPS 成功后不再回退 HTTP）。
+      fetchMock.mockResolvedValueOnce(new Response("ok", { status: 200 }));
       const ok = await call("POST", `/api/admin/domains/${id}/check`);
       const okBody = (await ok.json()) as any;
       expect(okBody.check_status).toBe("ok");
       expect(okBody.error_note).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        "https://check.example.com/favicon.ico",
+        expect.objectContaining({ method: "GET", redirect: "manual", signal: expect.any(AbortSignal) }),
+      );
       const row2 = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
       expect(row2.row.check_status).toBe("ok");
       expect(row2.row.error_note).toBeNull();
     } finally {
-      globalThis.fetch = realFetch;
+      fetchMock.mockRestore();
     }
   });
 
