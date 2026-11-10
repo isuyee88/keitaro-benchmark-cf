@@ -13,6 +13,6 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts", "web/src/lib/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "web/src/lib/**/*.test.ts", "vite.config.test.ts"],
   },
 });

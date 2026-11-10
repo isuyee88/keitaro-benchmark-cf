@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cloudflare } from "@cloudflare/vite-plugin";
-import config from "../../vite.config";
+import { readFileSync } from "node:fs";
+import { progressionDataset } from "./src/lib/progression-query";
+import { clickAeDataset } from "./src/lib/ae-dataset";
+import config from "./vite.config";
 
 vi.mock("@cloudflare/vite-plugin", () => ({ cloudflare: vi.fn(() => ({ name: "cloudflare" })) }));
 vi.mock("@vitejs/plugin-react", () => ({ default: () => ({ name: "react" }) }));
@@ -18,6 +21,18 @@ function bindingOptions(command: "serve" | "build", mode: string, isPreview = fa
 }
 
 describe("local remote bindings stay within development sessions", () => {
+  it("uses the production role for both remote analytics datasets", () => {
+    const remote = JSON.parse(readFileSync(new URL("./wrangler.dev-remote.jsonc", import.meta.url), "utf8"));
+    expect(progressionDataset(remote.vars.ENVIRONMENT)).toBe("production");
+    expect(clickAeDataset(remote.vars.ENVIRONMENT)).toBe("keitaro_click_events");
+    expect(remote.analytics_engine_datasets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ binding: "CLICK_AE", dataset: "keitaro_click_events", remote: true }),
+        expect.objectContaining({ binding: "PROGRESSION_AE", dataset: "keitaro_progression_events", remote: true }),
+      ]),
+    );
+  });
+
   it("connects an explicit remote development session to simulated production resources", () => {
     expect(bindingOptions("serve", "remote")).toMatchObject({
       configPath: "wrangler.dev-remote.jsonc",
