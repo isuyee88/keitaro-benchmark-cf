@@ -10,5 +10,8 @@ import { cloudflareDevOptions, prepareRemoteDevConfig } from "./ops/scripts/dev/
 export default defineConfig(async (env) => {
   const options = cloudflareDevOptions(env);
   if (options.remoteBindings) await prepareRemoteDevConfig(process.cwd(), env.mode);
-  return { plugins: [react(), cloudflare(cloudflareDevOptions(env)), tailwindcss()] };
+  return {
+    cacheDir: ".wrangler/vite-cache",
+    plugins: [react(), cloudflare(cloudflareDevOptions(env)), tailwindcss()],
+  };
 });

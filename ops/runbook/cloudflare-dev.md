@@ -16,6 +16,8 @@
 
 独立生成文件避免 Vite 插件 callback 数组合并造成重复绑定。改根配置后重启开发进程；普通源码由 HMR 更新。构建和 preview 即使传 `--mode remote` 或继承 `CF_REMOTE_BINDINGS=1`，也使用原发布配置并关闭开发 remote binding 开关。`dev:local` 使用 Vite 合法的 `offline` mode，并优先于继承的远端开关；Vite 保留的 `local` mode 不可使用。
 
+Vite 的依赖预构建缓存放在各 worktree 自己的 `.wrangler/vite-cache`。本机共享 `node_modules` 时不再共用依赖优化缓存，避免另一个 worktree 重建缓存后浏览器出现 `504 Outdated Optimize Dep` 空白页。
+
 ## 网络与连通性
 
 ```powershell

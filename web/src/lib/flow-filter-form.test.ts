@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { filterRowEditorError, flowFiltersFormError, inboundAliasesFormError, readInboundAliasText } from "./flow-filter-form";
+import {
+  filterRowEditorError,
+  flowFiltersFormError,
+  inboundAliasesFormError,
+  readInboundAliasText,
+} from "./flow-filter-form";
 import { entityConfig, fieldValue, rowToForm, type EntityRow } from "./entities";
 
 describe("#190 filter editor validation", () => {
@@ -8,16 +13,22 @@ describe("#190 filter editor validation", () => {
     expect(flowFiltersFormError('{"keyword":["@regexp /vpn/"]}')).toContain("regular expressions");
     expect(flowFiltersFormError('{"proxy":["true"]}')).toContain("provider");
     expect(flowFiltersFormError('{"unknown_filter":["value"]}')).toContain("unknown filter");
+    expect(flowFiltersFormError('{"version":2,"rows":[{"type":"ip","values":["bad-ip"]}]}')).toContain("rows.0");
     expect(flowFiltersFormError("")).toBe("");
     expect(flowFiltersFormError('{"keyword":["vpn"]}')).toBe("");
-    expect(filterRowEditorError({ type: "country", values: ["US"], mode: "IS", match: "exact", valueMode: "OR" })).toBeNull();
+    expect(
+      filterRowEditorError({ type: "country", values: ["US"], mode: "IS", match: "exact", valueMode: "OR" }),
+    ).toBeNull();
   });
 });
 
 describe("#190 inbound map form boundary", () => {
   it("parses empty and map text, deduplicates aliases and rejects invalid JSON/maps", () => {
     expect(readInboundAliasText("")).toEqual({ ok: true, aliases: {} });
-    expect(readInboundAliasText('{"keyword":"kw,term,kw"}')).toEqual({ ok: true, aliases: { keyword: ["kw", "term"] } });
+    expect(readInboundAliasText('{"keyword":"kw,term,kw"}')).toEqual({
+      ok: true,
+      aliases: { keyword: ["kw", "term"] },
+    });
     expect(readInboundAliasText("{")).toEqual({ ok: false, reason: "invalid_inbound_aliases" });
     expect(readInboundAliasText('{"unknown":["kw"]}').ok).toBe(false);
     expect(inboundAliasesFormError("{")).toContain("inbound");
@@ -31,7 +42,11 @@ describe("#190 inbound map form boundary", () => {
     expect(fieldValue(field, '{"keyword":["kw"]}')).toEqual({ keyword: ["kw"] });
     expect(fieldValue(field, "")).toEqual({});
     expect(() => fieldValue(field, "{")).toThrow(/inbound/i);
-    expect(rowToForm(config, { inbound_parameters: { keyword: ["kw"] } } as unknown as EntityRow).inbound_parameters).toBe('{"keyword":["kw"]}');
-    expect(rowToForm(config, { inbound_parameters: '{"keyword":["kw"]}' } as unknown as EntityRow).inbound_parameters).toBe('{"keyword":["kw"]}');
+    expect(
+      rowToForm(config, { inbound_parameters: { keyword: ["kw"] } } as unknown as EntityRow).inbound_parameters,
+    ).toBe('{"keyword":["kw"]}');
+    expect(
+      rowToForm(config, { inbound_parameters: '{"keyword":["kw"]}' } as unknown as EntityRow).inbound_parameters,
+    ).toBe('{"keyword":["kw"]}');
   });
 });

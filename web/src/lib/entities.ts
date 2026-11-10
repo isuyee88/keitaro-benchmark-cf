@@ -1,6 +1,7 @@
 // entities.ts（web）—— 8 个对象（含 #22 Groups）的表单/列表配置 + CRUD 客户端。
 // 字段键与后端一致（snake_case），值形态：文本/数字/0-1。
 import { apiFetch } from "./api";
+import { readInboundAliasText } from "./inbound-parameters-form";
 
 export type EntityName = "offers" | "campaigns" | "flows" | "landings" | "sources" | "networks" | "domains" | "groups";
 
@@ -128,6 +129,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         defaultValue: "active",
       },
       { key: "parameters", label: "Parameters rows (JSON)", type: "textarea" },
+      { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },
       { key: "s2s_postbacks", label: "S2S postbacks rows (JSON)", type: "textarea" },
       // #71：Code settings 三开关（Tracking tab 结构化渲染，此处保证加载/提交闭环）。
       { key: "send_se_referrer", label: "Send se_referrer", type: "checkbox", defaultValue: 0 },
@@ -296,6 +298,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
       // #68：api_config 由 RowsEditor 渲染为结构化 key-value 行（提交时序列化 JSON 存原字段）。
       { key: "api_config", label: "Parameters", type: "textarea" },
+      { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },
     ],
   },
   networks: {
@@ -539,6 +542,11 @@ export async function createTrackingLink(campaignId: string, offerId?: string): 
 
 /** 把表单字符串值转成提交值：数字字段转 number，checkbox 转 0/1，空值保留可选/默认语义。 */
 export function fieldValue(field: FieldConfig, raw: string | number | boolean): unknown {
+  if (field.key === "inbound_parameters") {
+    const parsed = readInboundAliasText(String(raw));
+    if (!parsed.ok) throw new Error("Invalid inbound parameter mappings");
+    return parsed.aliases;
+  }
   if (field.type === "checkbox") return raw ? 1 : 0;
   if (field.type === "number") {
     if (raw === "") return field.defaultValue ?? null;
@@ -554,6 +562,7 @@ export function rowToForm(config: EntityConfig, row?: EntityRow): Record<string,
   for (const f of config.fields) {
     const v = row?.[f.key];
     if (f.type === "checkbox") out[f.key] = Number(v) === 1 ? 1 : 0;
+    else if (f.key === "inbound_parameters" && v !== null && typeof v === "object") out[f.key] = JSON.stringify(v);
     else out[f.key] = v == null ? (f.defaultValue ?? "") : String(v);
   }
   return out;
