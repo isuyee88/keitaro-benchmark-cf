@@ -117,7 +117,12 @@ describe("shared Flow filter contract", () => {
     expect(
       parseFlowFilters({ version: 2, rows: [{ type: "keyword", values: Array.from({ length: 51 }, () => "x") }] }).ok,
     ).toBe(false);
-    expect(parseFlowFilters({ version: 2, rows: [{ type: "keyword", values: Array.from({ length: 20 }, () => "x".repeat(2048)) }] }).ok).toBe(false);
+    expect(
+      parseFlowFilters({
+        version: 2,
+        rows: [{ type: "keyword", values: Array.from({ length: 20 }, () => "x".repeat(2048)) }],
+      }).ok,
+    ).toBe(false);
   });
 
   it("declares input dependencies and unavailable provider capabilities honestly", () => {

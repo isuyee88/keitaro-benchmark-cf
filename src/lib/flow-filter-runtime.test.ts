@@ -67,11 +67,42 @@ describe("Flow filters evaluate actual normalized input", () => {
     }
   });
 
+  it("preserves empty and invalid legacy uniqueness rows", () => {
+    const input = normalizeClickInput({ url: new URL("https://track.test/c/t") });
+    for (const values of [[], [" "]]) {
+      const parsed = parseFlowFilters({ uniqueness: values });
+      if (!parsed.ok) throw new Error("expected preserved legacy configuration");
+      expect(evaluateFlowFilters(parsed.config, input)).toMatchObject({
+        state: "match",
+        rows: [{ state: "ignored", reason: "empty_values" }],
+      });
+    }
+    const invalid = parseFlowFilters({ uniqueness: ["maybe"], __negate: ["uniqueness"] });
+    if (!invalid.ok) throw new Error("expected preserved legacy configuration");
+    expect(evaluateFlowFilters(invalid.config, input, { unique: false })).toMatchObject({
+      state: "unavailable",
+      rows: [{ reason: "invalid_configuration" }],
+    });
+  });
+
+  it("trims the legacy uniqueness false sentinel before applying its mode", () => {
+    const parsed = parseFlowFilters({ uniqueness: [" false "] });
+    if (!parsed.ok) throw new Error("expected preserved legacy configuration");
+    const input = normalizeClickInput({ url: new URL("https://track.test/c/t") });
+    expect(evaluateFlowFilters(parsed.config, input, { unique: false }).state).toBe("match");
+    expect(evaluateFlowFilters(parsed.config, input, { unique: true }).state).toBe("no_match");
+  });
+
   it("defaults new Keyword rows to exact matches while preserving legacy contains", () => {
-    expect(evaluate([{ type: "keyword", values: ["shoe"] }], { url: "https://track.test/c/t?keyword=shoes" }).state).toBe("no_match");
+    expect(
+      evaluate([{ type: "keyword", values: ["shoe"] }], { url: "https://track.test/c/t?keyword=shoes" }).state,
+    ).toBe("no_match");
     const old = parseFlowFilters('{"keyword":["shoe"]}');
     if (!old.ok) throw new Error("expected legacy configuration");
-    expect(evaluateFlowFilters(old.config, normalizeClickInput({ url: new URL("https://track.test/c/t?keyword=shoes") })).state).toBe("match");
+    expect(
+      evaluateFlowFilters(old.config, normalizeClickInput({ url: new URL("https://track.test/c/t?keyword=shoes") }))
+        .state,
+    ).toBe("match");
   });
 
   it("distinguishes known empty request fields from missing enrichment", () => {

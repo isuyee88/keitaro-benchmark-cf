@@ -41,6 +41,7 @@ async function seedTask(partial: Partial<MonitoringTaskRow>): Promise<Monitoring
 
 beforeEach(async () => {
   DB = await createTestD1();
+  await DB.prepare("INSERT INTO flows (id, name, monitoring) VALUES (1, 'Monitored Flow', 1)").run();
 });
 
 const env = () => ({ DB }) as any;
