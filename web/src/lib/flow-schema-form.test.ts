@@ -3,6 +3,14 @@ import { flowSchemaFormMode, flowSchemaFormError, flowSchemaPayload } from "./fl
 
 describe("Flow Schema form contract", () => {
   const rows = [{ offer_id: "o1", weight: 60, position: 0 }];
+
+  it("submits the loaded edit revision independently of the schema revision", () => {
+    const payload = flowSchemaPayload({}, [], "landings", {
+      landingPool: [], offerPool: [], revision: "schema-1", runtimeRevision: "edit-2",
+    });
+    expect(payload).toMatchObject({ schema_revision: "schema-1", runtime_revision: "edit-2" });
+    expect(flowSchemaPayload({}, [], "landings")).not.toHaveProperty("runtime_revision");
+  });
   const conflicting = Object.freeze({
     direct_url: "https://target.test",
     action_type: "show_text",
