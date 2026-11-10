@@ -75,4 +75,193 @@ describe("conversion context materialization", () => {
     expect(await drainConversionContexts(env as never, { allowCollectingData: false })).toMatchObject({ attempted: 0 });
     expect(get).not.toHaveBeenCalled();
   });
+  it("retries late context, claims once under concurrent drains and recovers an expired lease", async () => {
+    await writeConversion(db, { conversionId: "c1", clickId: "root1", campaignId: "1" });
+    const context = await buildClickContext({
+      clickId: "root1",
+      campaignIds: ["1"],
+      capturedAt: new Date().toISOString(),
+      network: { asn: "123" },
+      client: {},
+      dimensions: {},
+      subIds: [],
+    });
+    const getContext = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "pending" })
+      .mockResolvedValue({ status: "captured", context });
+    const env = { DB: db, CLICK_CONTEXT_DO: { idFromName: (name: string) => name, get: () => ({ getContext }) } };
+    expect(await drainConversionContexts(env as never, { allowCollectingData: true })).toMatchObject({
+      deferred: 1,
+      resolved: 0,
+    });
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM conversion_click_context").first()).n).toBe(0);
+    db.raw.exec(
+      "UPDATE conversion_context_jobs SET available_at='2000-01-01T00:00:00Z',lease_token='crashed',lease_until='2000-01-01T00:00:00Z'",
+    );
+    const results = await Promise.all([
+      drainConversionContexts(env as never, { allowCollectingData: true }),
+      drainConversionContexts(env as never, { allowCollectingData: true }),
+    ]);
+    expect(results.reduce((n, result) => n + result.resolved, 0)).toBe(1);
+    expect(getContext).toHaveBeenCalledTimes(2);
+    expect(await db.prepare("SELECT state,attempts,lease_token FROM conversion_context_jobs").first()).toEqual({
+      state: "captured",
+      attempts: 2,
+      lease_token: null,
+    });
+  });
+  it("does not materialize a snapshot outside the original campaign scopes", async () => {
+    await writeConversion(db, { conversionId: "c1", clickId: "root1", campaignId: "1" });
+    const context = await buildClickContext({
+      clickId: "root1",
+      campaignIds: ["2"],
+      capturedAt: new Date().toISOString(),
+      network: { asn: "123" },
+      client: {},
+      dimensions: {},
+      subIds: [],
+    });
+    const env = {
+      DB: db,
+      CLICK_CONTEXT_DO: {
+        idFromName: (name: string) => name,
+        get: () => ({ getContext: async () => ({ status: "captured", context }) }),
+      },
+    };
+    await drainConversionContexts(env as never, { allowCollectingData: true });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM conversion_click_context").first()).toEqual({ n: 0 });
+    expect(await db.prepare("SELECT state FROM conversion_context_jobs").first()).toEqual({ state: "not_linked" });
+  });
+  it("rolls back snapshot and job state together if a materialization batch fails, then retries", async () => {
+    await writeConversion(db, { conversionId: "c1", clickId: "root1", campaignId: "1" });
+    const context = await buildClickContext({
+      clickId: "root1",
+      campaignIds: ["1"],
+      capturedAt: new Date().toISOString(),
+      network: { asn: "123" },
+      client: {},
+      dimensions: {},
+      subIds: [],
+    });
+    const env = {
+      DB: db,
+      CLICK_CONTEXT_DO: {
+        idFromName: (name: string) => name,
+        get: () => ({ getContext: async () => ({ status: "captured", context }) }),
+      },
+    };
+    db.raw.exec(
+      "CREATE TRIGGER fail_context_update BEFORE UPDATE OF state ON conversion_context_jobs WHEN NEW.state='captured' BEGIN SELECT RAISE(ABORT,'failed'); END",
+    );
+    await expect(drainConversionContexts(env as never, { allowCollectingData: true })).rejects.toThrow();
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM conversion_click_context").first()).toEqual({ n: 0 });
+    expect(await db.prepare("SELECT state FROM conversion_context_jobs").first()).toEqual({ state: "pending" });
+    db.raw.exec("DROP TRIGGER fail_context_update");
+    db.raw.exec("UPDATE conversion_context_jobs SET lease_until='2000-01-01T00:00:00Z'");
+    expect(await drainConversionContexts(env as never, { allowCollectingData: true })).toMatchObject({ resolved: 1 });
+  });
+  it("requires confirmed runtime collection settings before reading raw visitor context", async () => {
+    await writeConversion(db, { conversionId: "c1", clickId: "root1", campaignId: "1" });
+    const get = vi.fn();
+    const env = { DB: db, DOMAIN_CONFIG_CACHE: { get: async () => null }, CLICK_CONTEXT_DO: { get } };
+    await drainConversionContexts(env as never);
+    expect(get).not.toHaveBeenCalled();
+    expect(await db.prepare("SELECT attempts FROM conversion_context_jobs").first()).toEqual({ attempts: 0 });
+  });
+  it("applies all five independent Sub filters in SQL before pagination and excludes unknown negatives", async () => {
+    const seed = async (n: number, subIds: string[] | null, asn = "123") => {
+      await writeConversion(db, { conversionId: `c${n}`, clickId: `root${n}`, campaignId: "1" });
+      if (!subIds) return;
+      await db
+        .prepare(
+          "INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1',?,1,'2026-01-01T00:00:00Z',0,'hash',?,'{}','{}',?,'absent')",
+        )
+        .bind(`root${n}`, JSON.stringify({ asn }), JSON.stringify(subIds))
+        .run();
+    };
+    await seed(
+      0,
+      Array.from({ length: 10 }, (_, i) => `target-${i + 1}`),
+    );
+    for (let i = 1; i <= 12; i++)
+      await seed(
+        i,
+        Array.from({ length: 10 }, (_, j) => `other-${j + 1}`),
+        "999",
+      );
+    await seed(13, null);
+    const read = async (filters: Parameters<typeof conversionLogQuery>[0]["filters"]) => {
+      const q = conversionLogQuery({ sinceISO: "2020-01-01", limit: 5, filters });
+      return mapConversionRows(
+        (
+          await db
+            .prepare(q.sql)
+            .bind(...q.params)
+            .all()
+        ).results,
+      );
+    };
+    expect((await read([])).some((row) => row.conversionId === "c0")).toBe(false);
+    for (let slot = 1; slot <= 5; slot++) {
+      expect(
+        (await read([{ field: `subId${slot}`, operator: "EQUALS", values: [`target-${slot}`] }])).map(
+          (row) => row.conversionId,
+        ),
+      ).toEqual(["c0"]);
+    }
+    const combined = Array.from({ length: 5 }, (_, i) => ({
+      field: `subId${i + 1}`,
+      operator: "EQUALS" as const,
+      values: [`target-${i + 1}`],
+    }));
+    expect((await read(combined)).map((row) => row.conversionId)).toEqual(["c0"]);
+    expect(
+      (await read([{ field: "asn", operator: "NOT_EQUALS", values: ["999"] }])).map((row) => row.conversionId),
+    ).toEqual(["c0"]);
+  });
+  it("freezes late context and terminal state changes until the list snapshot is refreshed", async () => {
+    await writeConversion(db, { conversionId: "c1", clickId: "root1", campaignId: "1" });
+    db.raw.exec("UPDATE conversion_context_jobs SET created_at='1999-01-01T00:00:00Z'");
+    const context = await buildClickContext({
+      clickId: "root1",
+      campaignIds: ["1"],
+      capturedAt: new Date().toISOString(),
+      network: { asn: "123" },
+      client: {},
+      dimensions: {},
+      subIds: [],
+    });
+    const env = {
+      DB: db,
+      CLICK_CONTEXT_DO: {
+        idFromName: (name: string) => name,
+        get: () => ({ getContext: async () => ({ status: "captured", context }) }),
+      },
+    };
+    await drainConversionContexts(env as never, { allowCollectingData: true });
+    const read = async (snapshot: string) => {
+      const q = conversionLogQuery({ sinceISO: "2020-01-01", limit: 5, contextSnapshotISO: snapshot });
+      return mapConversionRows(
+        (
+          await db
+            .prepare(q.sql)
+            .bind(...q.params)
+            .all()
+        ).results,
+      )[0];
+    };
+    expect(await read("2000-01-01T00:00:00Z")).toMatchObject({ contextState: "pending", requestContext: {} });
+    expect(await read("2100-01-01T00:00:00Z")).toMatchObject({
+      contextState: "captured",
+      requestContext: { asn: "123" },
+    });
+    await writeConversion(db, { conversionId: "c2", clickId: "root2", campaignId: "1" });
+    db.raw.exec(
+      "UPDATE conversion_context_jobs SET state='not_linked',created_at='1999-01-01T00:00:00Z' WHERE click_id='root2'",
+    );
+    expect(await read("2000-01-01T00:00:00Z")).toMatchObject({ contextState: "pending" });
+    await writeConversion(db, { conversionId: "c3", clickId: "root3", campaignId: "1" });
+    expect(await read("2000-01-01T00:00:00Z")).toMatchObject({ contextState: "legacy_unknown" });
+  });
 });

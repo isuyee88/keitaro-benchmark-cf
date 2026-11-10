@@ -10,12 +10,19 @@ import { runDueMonitoringTasks } from "./lib/monitoring";
 import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
 import { runFlowClickLedger } from "./lib/flow-click-ledger-schedule";
 import { repairRuntimeSnapshots } from "./lib/runtime-snapshot-repair";
+import { drainConversionContexts } from "./lib/conversion-context";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
 
 export async function scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
   const nowMs = controller.scheduledTime || Date.now();
+  try {
+    const contexts = await drainConversionContexts(env);
+    if (contexts.attempted) console.log({ event: "conversion-context", ...contexts });
+  } catch {
+    console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+  }
   try {
     const outbox = await drainPostbackOutbox(env.DB);
     if (outbox.attempted > 0) {

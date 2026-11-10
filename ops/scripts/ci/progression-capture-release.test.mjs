@@ -69,7 +69,8 @@ describe("progression release registry lifecycle", () => {
     assert.match(workflow, /node ops\/scripts\/dev\/expand-only-guard\.mjs/);
     assert.match(workflow, /RELEASE_MESSAGE:.*commit=.*run=/);
     const manual = readFileSync("ops/run.mjs", "utf8");
-    assert.equal((manual.match(/await revokeCaptureRelease\(target, runCapture\)/g) ?? []).length, 2);
+    assert.match(manual, /await manualRelease\(\)/);
+    assert.doesNotMatch(manual, /runArgs\(\["deploy"/);
     assert.match(manual, /prod-ok/);
     assert.equal(manual.includes("registerCaptureRelease"), false);
   });

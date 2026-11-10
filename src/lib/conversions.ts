@@ -7,6 +7,7 @@ import { normalizeStatus } from "./conversion";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { isLegalTransition, normalizeConversionStatus, type ConversionType } from "./settings";
 import { offerCapacityEffect } from "../../shared/conversion-capacity";
+import { conversionContextJobStatement } from "./conversion-context";
 
 export interface ConversionRecord {
   conversionId: string;
@@ -201,7 +202,11 @@ export async function writeConversion(
 ): Promise<WriteResult> {
   const statements: D1PreparedStatement[] = [conversionInsertStatement(db, rec, conversionTypes)];
   if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
-  statements.push(attributionUpsertStatement(db, rec), persistedStatement(db, rec));
+  statements.push(
+    conversionContextJobStatement(db, rec.conversionId),
+    attributionUpsertStatement(db, rec),
+    persistedStatement(db, rec),
+  );
   const batch = await db.batch(statements);
   const persisted = batch.at(-1)?.results?.[0] as { attribution_conflict?: number } | undefined;
   if (persisted?.attribution_conflict) throw new AttributionConflictError();
@@ -331,6 +336,7 @@ export async function writePostbackConversion(
 ): Promise<PostbackWriteResult> {
   const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, rec, conversionTypes)];
   if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
+  statements.push(conversionContextJobStatement(db, rec.conversionId));
   const acceptedStatus = conversionTypes.some((type) => type.id === rec.status)
     ? rec.status!
     : normalizeStatus(rec.status).conversion_type;

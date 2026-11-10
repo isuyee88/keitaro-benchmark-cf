@@ -89,7 +89,9 @@ $env:SMOKE_REQUIRE_CLICK = '1'
 node ops/scripts/dev/prod-verify.mjs https://p.isuyee.com
 ```
 
-脚本通过管理员鉴权调用现有 tracking-links 接口校验引用并签发真实 token，再仅发一次 `/c` 请求，要求 HTTP302 和配置的目的 origin 一致。不会跟随外部跳转、重试不确定点击或输出 token/完整目的 URL。此点击可写 AE/访客状态，因此不是完全只读；脚本不发转化、不删除测试数据。登录凭据来自 AUTH_VARS_FILE（默认 .dev.vars），不需要本地 CLICK_TOKEN_SECRET。
+脚本先通过管理员 API 读取 Offer 和完整 Flow，校验二者 active、未归档及 Flow 的 Campaign 归属。该冒烟专用 fixture 必须是 paired、直接跳往唯一 Offer 的简单配置：顶层 Offer 与 fixture 一致，全部正权重 Schema 行只能选择该 Offer 或回退顶层；不接受 Landing、独立池、Direct URL、Action、延迟选 Offer，或 Offer URL 中的自定义 token 占位符。无法证明目标唯一时，在发出点击前失败。
+
+随后调用现有 tracking-links 接口签发真实链接，仅发一次 `/c` 请求。除 HTTP302 和目的 origin 一致，还必须读取最终 `subid` 中的 CT3 载荷，确认实际 Campaign/Flow/Offer 与 fixture 一致、Landing 为空、clickId 为新值且时间有效。同域但选错 Offer 也会失败。载荷仅作为同源 Worker 响应的观测结果，CLI 不独立验签、不读取 CLICK_TOKEN_SECRET；登录凭据来自 AUTH_VARS_FILE（默认 .dev.vars）。不会跟随外部跳转、重试不确定点击或输出 token/完整目的 URL。此点击可写 AE/访客状态，因此不是完全只读；脚本不发转化、不删除测试数据。
 
 有认证配置但缺失/无效 fixture 时明确失败。无认证的 CI 只执行公共检查，逐项记录 skipped，汇总为 `PARTIAL passed=4 failed=0 skipped=4`；此模式 exit0 只表示已执行公共门禁通过，不能宣称完整8项通过。严格模式缺任一前置则 exit1。完整字段、AE回读和业务转化仍要单独真接口/浏览器验收。
 

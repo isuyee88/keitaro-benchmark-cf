@@ -42,6 +42,19 @@ function fakeEnv(
 }
 
 describe("runtime settings 读取层", () => {
+  it.each([undefined, {}, { other: true }, { allowCollectingData: "true" }])(
+    "does not confirm raw-context collection when the cached privacy flag is missing or invalid: %j",
+    async (privacy) => {
+      const { env } = fakeEnv({ cached: JSON.stringify({ version: 1, privacy }) });
+      expect((await loadRuntimeSettings(env)).privacySnapshotConfirmed).toBe(false);
+    },
+  );
+  it.each([true, false])("confirms an explicitly stored boolean privacy flag: %s", async (allowCollectingData) => {
+    const { env } = fakeEnv({ cached: JSON.stringify({ version: 1, privacy: { allowCollectingData } }) });
+    const settings = await loadRuntimeSettings(env);
+    expect(settings.privacySnapshotConfirmed).toBe(true);
+    expect(settings.privacy.allowCollectingData).toBe(allowCollectingData);
+  });
   it("custom conversion types survive the KV write/read round trip", async () => {
     const settings = buildRuntimeSettings([
       {

@@ -4,6 +4,7 @@
 //       （重复 postback → changes=0 → inserted:false，90-PLAN §T04）。
 // 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
 import { Hono } from "hono";
+import { drainConversionContexts } from "../lib/conversion-context";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
@@ -283,6 +284,16 @@ postback.on(["GET", "POST"], "/", async (c) => {
     };
     try {
       c.executionCtx.waitUntil(deliver());
+      c.executionCtx.waitUntil(
+        drainConversionContexts(env, {
+          limit: 1,
+          campaignId: rec.campaignId,
+          clickId: rec.clickId,
+          allowCollectingData: runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed === true,
+        }).catch(() => {
+          console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+        }),
+      );
     } catch {
       /* Unit/non-Worker adapter: Cron owns delivery. */
     }

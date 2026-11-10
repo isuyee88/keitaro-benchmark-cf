@@ -71,6 +71,15 @@ conversions.get("/", async (c) => {
     return c.json({ ok: false, status: 400, error: "bad ?since_iso=, ISO timestamp required" }, 400);
   }
   const since = sinceFromQuery(rawSince, 24 * 7);
+  const rawContextSnapshot = c.req.query("context_snapshot_iso");
+  if (
+    rawContextSnapshot &&
+    (!/^\d{4}-\d{2}-\d{2}T/.test(rawContextSnapshot) ||
+      !Number.isFinite(Date.parse(rawContextSnapshot)) ||
+      Date.parse(rawContextSnapshot) > Date.now() + 300_000)
+  )
+    return c.json({ ok: false, status: 400, error: "bad context_snapshot_iso" }, 400);
+  const contextSnapshotISO = rawContextSnapshot ? new Date(rawContextSnapshot).toISOString() : new Date().toISOString();
 
   // #53 可选窗口上界（左闭右开）：空=不设上界（旧行为）。
   const rawUntil = c.req.query("until_iso");
@@ -139,6 +148,7 @@ conversions.get("/", async (c) => {
   }
   try {
     const q = conversionLogQuery({
+      contextSnapshotISO,
       sinceISO: since,
       untilISO: until,
       beforeISO: before,
@@ -163,6 +173,7 @@ conversions.get("/", async (c) => {
       until: until ?? null,
       limit,
       rows,
+      context_snapshot_iso: contextSnapshotISO,
       next_before: hasMore ? (tail?.createdAt ?? null) : null,
       next_before_id: hasMore ? (tail?.id ?? null) : null,
     });

@@ -144,7 +144,7 @@ const headerLabels = async (page: Page) =>
     h.replace("⠿", "").trim(),
   );
 
-test("renders the 9 default reference columns", async ({ page }) => {
+test("renders the 10 default columns with Click UUID and visitor context status", async ({ page }) => {
   const errors = collectErrors(page);
   await mockConversions(page);
 
@@ -152,7 +152,7 @@ test("renders the 9 default reference columns", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Conversions log", exact: true })).toBeVisible();
   expect(await headerLabels(page)).toEqual([
     "Event id",
-    "Subid",
+    "Click UUID",
     "Campaign",
     "Landing page",
     "Offer",
@@ -160,10 +160,11 @@ test("renders the 9 default reference columns", async ({ page }) => {
     "Date and time",
     "Revenue",
     "Conversion type",
+    "Visitor context",
   ]);
-  // Subid 当前无字段：显示 —，不伪造值。
+  // Click UUID 显示原始点击标识，与转化自身的 Event id 区分。
   const first = page.getByTestId("conversion-table").locator("tbody tr").first();
-  await expect(first.locator("td").nth(1)).toHaveText("—");
+  await expect(first.locator("td").nth(1)).toHaveText(ROWS[0].clickId);
   await expect(page.getByRole("cell", { name: "cv5", exact: true })).toBeVisible();
 
   expect(errors).toEqual([]);
@@ -254,7 +255,7 @@ test("conversion selector includes shared dimensions and persists optional colum
   await expect(table.locator("tbody tr").first()).toContainText("flow-5");
   await page.getByTestId("column-picker").click();
   await page.getByRole("button", { name: "Reset", exact: true }).click();
-  await expect(table.locator("thead th")).toHaveCount(9);
+  await expect(table.locator("thead th")).toHaveCount(10);
 });
 
 test("CSV header matches visible columns and row count", async ({ page }, testInfo) => {

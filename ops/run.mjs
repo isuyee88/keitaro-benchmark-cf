@@ -1,15 +1,13 @@
 #!/usr/bin/env node
-// ops/run.mjs —— track 仓部署/运维统一入口（生产部署唯一入口）。
-// 语义：staging 先行，prod promote 仅当 staging 全绿。dev 裸 `wrangler deploy` 被 .claude/hooks 硬拦。
+// ops/run.mjs —— track 仓部署/运维入口；人工发布复用 GitHub Actions 的同一完整发布管线。
+// staging 与 prod 共享 Worker，不作为独立预发环境；预发验收使用 PR Preview。
 // 用法：
-//   node ops/run.mjs deploy staging            # → workers.dev，证明链路+AE 入账+TTFB
-//   node ops/run.mjs deploy prod               # → 绑 p.isuyee.com/*（高风险，需 staging 全绿，人工确认）
-//   node ops/run.mjs d1 migrate staging|prod   # → wrangler d1 migrations apply --remote
+//   node ops/run.mjs deploy staging|prod       # → exact-main/PR gate → 同一云端部署/验收/回滚
+//   node ops/run.mjs d1 migrate staging|prod   # → expand-only 守卫 → 共享生产 D1 apply
 //   node ops/run.mjs health <base>             # curl /api/health 200
 // 详见 ops/runbook/deploy.md。
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { readFileSync } from "node:fs";
 import readline from "node:readline";
 import { guardedMigration, manualRelease } from "./scripts/dev/manual-release.mjs";
 
@@ -39,7 +37,8 @@ function runArgs(args) {
 }
 
 async function deployShared(target) {
-  if (target === "staging") console.warn("[deploy] staging 与生产共享 Worker，统一走 main 的生产发布管线。预览使用 PR Preview。");
+  if (target === "staging")
+    console.warn("[deploy] staging 与生产共享 Worker，统一走 main 的生产发布管线。预览使用 PR Preview。");
   console.warn("[deploy] 将核验当前 main 的 PR/CI 证据，并派发同一云端发布、验收和回滚管线。继续请输入 prod-ok。");
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const answer = await new Promise((done) => rl.question("确认输入 prod-ok > ", done));
@@ -77,7 +76,6 @@ try {
     if (d1sub !== "migrate" || (env !== "staging" && env !== "prod" && env !== "preview")) {
       throw new Error("d1 migrate 用法: node ops/run.mjs d1 migrate <staging|prod|preview>");
     }
-    
     d1Migrate(env);
   } else if (cmd === "health") {
     if (!arg) throw new Error("health 需 base url");
@@ -93,4 +91,3 @@ try {
   console.error("[run] " + e.message);
   process.exit(2);
 }
-

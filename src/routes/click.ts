@@ -1,4 +1,5 @@
 import { extractClickRequestContext } from "../lib/click-request-context";
+import { buildClickContext, captureClickContext } from "../lib/click-context-store";
 // 点击热路径：GET /c/:token —— 验签 → 去重(DO) → 写 AE → 302 到 offer URL。
 // token 只携 offerId 引用；目标 URL 仅从 offers 表（KV 缓存）alias→URL 映射解析。
 import { Hono, type Context } from "hono";
@@ -368,7 +369,7 @@ export async function executeClick(
     console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
   const sourceId = normalizeSourceId(normalizedInput.canonical.source);
   const subId = normalizedInput.canonical.sub_id_1;
-  const collection = {
+  let collection = {
     subIds: Array.from(
       { length: 10 },
       (_, i) => normalizedInput.canonical[`sub_id_${i + 1}` as keyof typeof normalizedInput.canonical] ?? "",
@@ -388,6 +389,7 @@ export async function executeClick(
           ? "client_asserted"
           : "referrer",
       xRequestedWith: header("x-requested-with").slice(0, 256),
+      clickContextStatus: "not_enabled",
     },
   };
   const keyword = normalizedInput.canonical.keyword;
@@ -599,6 +601,45 @@ export async function executeClick(
     return c.json({ ok: false, status: 404 }, 404);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  if (env.CLICK_CONTEXT_DO && runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed && uniqueStub) {
+    const target = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
+    const capturesTerminal =
+      selectedFlow?.collectClicks !== false &&
+      !(target.mode === "action" && ["show_404", "do_nothing"].includes(target.actionType));
+    const campaignIds = [
+      ...parents
+        .filter((parent) => parent.selectedFlow?.collectClicks !== false)
+        .map((parent) => parent.payload.campaignId),
+      ...(capturesTerminal ? [payload.campaignId] : []),
+    ];
+    if (campaignIds.length) {
+      let status = "unavailable";
+      try {
+        const observation = await buildClickContext({
+          clickId,
+          campaignIds,
+          capturedAt: new Date().toISOString(),
+          network: collection.requestContext,
+          client: collection.context,
+          subIds: collection.subIds,
+          dimensions: {
+            country: dims.country,
+            device: isBot ? "bot" : dims.device,
+            os: dims.os,
+            browser: dims.browser,
+            referrer: dims.referrer,
+            isBot,
+          },
+          rawCf: input.cf,
+        });
+        status = (await captureClickContext(env, observation)).status;
+      } catch {
+        /* Invalid/oversize context never breaks the existing click response. */
+      }
+      collection = { ...collection, context: { ...collection.context, clickContextStatus: status } };
+      if (status !== "captured") console.warn({ event: "click-context-capture", status });
+    }
+  }
   const entryCost = parents.length ? 0 : clickCost;
   // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
   const reportDecision = (value: Omit<ClickDecisionInfo, "clickId" | "unique" | "isBot" | "cookiesTtlSeconds">) => {

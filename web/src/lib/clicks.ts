@@ -1,5 +1,6 @@
 import { apiFetch } from "./api";
 import type { FilterRule } from "../../../shared/table-filters";
+import type { ContextValue } from "../../../shared/click-context";
 import { csvCell } from "./csv";
 import { fmtDateTime, fmtMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
@@ -22,7 +23,7 @@ export interface ClickRow {
   isUnique: boolean;
   referrer?: string | null;
   cost?: number;
-  requestContext?: Record<string, string | number | boolean>;
+  requestContext?: Record<string, ContextValue>;
   context?: Record<string, unknown>;
   subIds?: string[];
   subId1?: string;
@@ -115,7 +116,6 @@ export type ClickColumnKey =
   | "edgeDeliveryRate"
   | "browserLogo"
   | "clickId"
-  | "subId"
   | "ts"
   | "ip"
   | "campaignId"
@@ -158,8 +158,7 @@ const subIdValue = (row: ClickRow, index: number) => {
 };
 
 const DEFAULT_COLUMNS: ClickColumn[] = [
-  { key: "clickId", label: "Event id", value: (r) => r.clickId },
-  { key: "subId", label: "Subid", value: (r) => r.subId ?? "" },
+  { key: "clickId", label: "Click UUID", value: (r) => r.clickId },
   { key: "ts", label: "Date and time", value: (r) => fmtDateTime(r.ts) },
   { key: "ip", label: "IP", value: (r) => network(r, "ip") },
   { key: "campaignId", label: "Camp. ID", value: (r) => r.campaignId },
@@ -247,7 +246,8 @@ export function loadVisibleColumns(): ClickColumnKey[] {
     if (!raw) return DEFAULT_CLICK_COLUMNS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return DEFAULT_CLICK_COLUMNS;
-    const valid = parsed.filter((k): k is ClickColumnKey => ALL_COLUMN_KEYS.includes(k));
+    const migrated = parsed.map((key) => (key === "subId" ? "clickId" : key));
+    const valid = [...new Set(migrated.filter((k): k is ClickColumnKey => ALL_COLUMN_KEYS.includes(k)))];
     return valid.length > 0 ? valid : DEFAULT_CLICK_COLUMNS;
   } catch {
     return DEFAULT_CLICK_COLUMNS;

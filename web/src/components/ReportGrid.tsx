@@ -1,6 +1,15 @@
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import DragHandle from "./DragHandle";
+import {
+  completeColumnOrder,
+  loadGridOrder,
+  orderedColumns,
+  reorderVisibleSlots,
+  resolveGridOrder,
+  saveGridOrder,
+} from "../lib/column-order";
+import { useColumnReorder } from "../lib/use-column-reorder";
 
 export interface GridColumn<T> {
   key: string;
@@ -25,21 +34,45 @@ export default function ReportGrid<T>({
   getKey,
   emptyText = "No data",
   testId,
-  handle = false,
+  handle = true,
   totalsRow,
   onWidthsChange,
+  selectedOrder,
+  onColumnOrderChange,
+  columnOrder,
 }: {
   columns: Array<GridColumn<T>>;
   rows: T[];
   getKey: (row: T) => string;
   emptyText?: string;
   testId?: string;
-  /** 参考报表表头右侧的列拖拽手柄（当前仅视觉，拖拽排序见 M6.5）。 */
+  /** Show a keyboard-accessible column-order handle as well as full-header dragging. */
   handle?: boolean;
   totalsRow?: TotalsRow;
   /** #64：宽度持久化回调——不传则宽度仅随组件状态（CreateReport 现有列状态无 localStorage，随状态即可）。 */
   onWidthsChange?: (widths: Record<string, number>) => void;
+  /** Selector-managed keys keep their relative order; structural columns can still move. */
+  selectedOrder?: readonly string[];
+  onColumnOrderChange?: (keys: string[]) => void;
+  columnOrder?: readonly string[];
 }) {
+  const [order, setOrder] = useState<string[]>(() => loadGridOrder(testId));
+  const orderedKeys = resolveGridOrder(
+    columns.map((column) => column.key),
+    columnOrder ?? order,
+    selectedOrder,
+  );
+  const shownColumns = orderedColumns(columns, orderedKeys);
+  const reorder = useColumnReorder(orderedKeys, (keys) => {
+    const fullOrder = completeColumnOrder(
+      columns.map((column) => column.key),
+      columnOrder ?? order,
+    );
+    const next = reorderVisibleSlots(fullOrder, keys);
+    setOrder(next);
+    saveGridOrder(testId, next);
+    onColumnOrderChange?.(next);
+  });
   const [widths, setWidths] = useState<Record<string, number>>({});
   const hasWidths = Object.keys(widths).length > 0;
   const colWidth = (key: string) => widths[key] ?? DEFAULT_COL_WIDTH;
@@ -58,7 +91,7 @@ export default function ReportGrid<T>({
     if (!th || !table) return;
     const ths = Array.from(table.querySelectorAll("thead th"));
     const seeded: Record<string, number> = {};
-    columns.forEach((c, i) => {
+    shownColumns.forEach((c, i) => {
       const w = ths[i]?.getBoundingClientRect().width ?? 0;
       if (w > 0) seeded[c.key] = Math.round(w);
     });
@@ -81,18 +114,33 @@ export default function ReportGrid<T>({
       <table className={`tc-table ${hasWidths ? "tc-table-fixed" : ""}`}>
         {hasWidths && (
           <colgroup>
-            {columns.map((c) => (
+            {shownColumns.map((c) => (
               <col key={c.key} style={{ width: colWidth(c.key) }} />
             ))}
           </colgroup>
         )}
         <thead>
-          <tr>
-            {columns.map((c) => (
-              <th key={c.key} className={`relative ${c.align === "right" ? "text-right" : ""}`}>
+          <tr data-column-order-group>
+            {shownColumns.map((c) => (
+              <th
+                key={c.key}
+                aria-label={c.label}
+                {...reorder.headerProps(c.key)}
+                className={`relative ${c.align === "right" ? "text-right" : ""} ${reorder.over === c.key ? "tc-th-drop" : ""}`}
+              >
                 <span className="flex items-center gap-2">
                   <span className={c.align === "right" ? "flex-1 text-right" : "flex-1"}>{c.label}</span>
-                  {handle && <DragHandle />}
+                  {handle && (
+                    <button
+                      type="button"
+                      className="tc-drag-handle"
+                      aria-label={`调整列序 ${c.label}`}
+                      title="Drag header to reorder; Alt+← / Alt+→"
+                      {...reorder.handleProps(c.key)}
+                    >
+                      <DragHandle />
+                    </button>
+                  )}
                 </span>
                 {/* #64：列宽拖拽手柄（与 ObjectList 同交互口径）。 */}
                 <span
@@ -110,7 +158,7 @@ export default function ReportGrid<T>({
         <tbody>
           {rows.map((row) => (
             <tr key={getKey(row)}>
-              {columns.map((c) => (
+              {shownColumns.map((c) => (
                 <td key={c.key} className={c.align === "right" ? "text-right tabular-nums" : ""}>
                   {c.render(row)}
                 </td>
@@ -126,12 +174,12 @@ export default function ReportGrid<T>({
           )}
           {totalsRow && rows.length > 0 && (
             <tr data-testid="report-totals">
-              {totalsRow.cells.map((cell, i) => (
+              {shownColumns.map((column) => (
                 <td
-                  key={columns[i]?.key ?? i}
-                  className={columns[i]?.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}
+                  key={column.key}
+                  className={column.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}
                 >
-                  {cell}
+                  {totalsRow.cells[columns.findIndex((candidate) => candidate.key === column.key)]}
                 </td>
               ))}
             </tr>

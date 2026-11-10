@@ -33,6 +33,8 @@ function makeDb(
           return {
             run: async () => {
               calls.push([sql, ...bound.map((x) => String(x))]);
+              // Context scheduling is independent of the historical conversion/attribution result queue.
+              if (sql.includes("INSERT INTO conversion_context_jobs")) return { meta: { changes: 1 } };
               const r = runResults.shift() ?? { meta: { changes: 0 } };
               if (sql.includes("INSERT INTO conversions") && r.meta.changes === 1) {
                 outboundVersion = outboundVersion === null ? 0 : outboundVersion + 1;
@@ -232,7 +234,9 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(conversionType).toBe("sale"); // F5：status=sale → conversion_type=sale
 
     // M4.1：同一次回传 upsert 归因（click_id 主键），不额外回查 AE。
-    const [attrSql, attrConversionId, ...attributionBindings] = calls[1];
+    const [attrSql, attrConversionId, ...attributionBindings] = calls.find(([query]) =>
+      query.includes("INSERT INTO conversion_attribution"),
+    )!;
     expect(attrSql).toContain("INSERT INTO conversion_attribution");
     expect(attrSql).toContain("ON CONFLICT(click_id) DO UPDATE");
     expect(attrSql).toContain("FROM conversions WHERE conversion_id = ?");

@@ -1,17 +1,27 @@
 # .github/workflows/deploy.yml —— CI-5（#78）：main 对应 CI 全绿后自动部署生产链。
-# 用户拍板（2026-11-06，issue #78 背景）：CI 全绿 = 一次性预授权；手动通道
-# `ops/run.mjs deploy prod`（ask 门）保留不变，两通道并存。
+# 人工入口派发同一 workflow；不再维护会绕过验收/回滚的本地上传通道。
 # 链路：exact-PR 本地/云端证据 → expand-only 迁移守卫 → 迁移 apply → build+bundle → deploy prod
-#       → prod-verify（只读 8 项）→ 失败自动回滚 + 自动开 Issue（§14）。
+#       → prod-verify（按项记录 pass/fail/skip）→ 失败自动回滚 + 自动开 Issue（§14）。
 # 预授权边界（一次性预授权 ≠ 无限授权）：
 #   - 迁移必须 expand-only（守卫 job 硬判，命中禁改语句 deploy 中止转人工）
 #   - 失败必须回滚（KPI-3 ≤5min 实测口径）
 # 部署互斥：concurrency prod-deploy（CI 部署期间手动 deploy 应避开——runbook 记录）。
 # A3：runner 海外直连 CF/生产域，无需本机代理（代理仅本地约束）。
 name: deploy
+run-name: deploy ${{ inputs.release_sha || github.sha }} ${{ inputs.dispatch_id || github.run_id }}
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Exact current main commit to release
+        required: true
+        type: string
+      dispatch_id:
+        description: Unique request identity for the manual CLI
+        required: true
+        type: string
 
 concurrency:
   group: prod-deploy
@@ -34,6 +44,10 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # actions/checkout v6（SHA pin，升级需人工改）
+      - name: Verify manual dispatch identity
+        run: node ops/scripts/ci/validate-dispatch.mjs
+        env:
+          DISPATCH_RELEASE_SHA: ${{ inputs.release_sha }}
       - name: Verify merged PR local and cloud gates
         run: node ops/scripts/ci/verify-merge-gate.mjs
         env:
@@ -69,8 +83,7 @@ jobs:
       - id: capture_revoke
         name: Close progression capture before deployment
         run: node ops/scripts/ci/progression-capture-release.mjs revoke
-      # 部署生产（runbook 入口；GHA 是预授权通道，run.mjs prod ask 门不适用 GHA——
-      # 直接 wrangler deploy + ENVIRONMENT:prod var，与 run.mjs deployProd 步骤等价）。
+      # 自动合并和人工 dispatch 共用唯一上传点，前置证据、capture 和回滚流程相同。
       # 不用 wrangler-action：官方 action 未按 SHA pin 前不入链（CI-7 收口统一处理）。
       - id: deploy
         run: >
@@ -164,9 +177,9 @@ jobs:
           }
           console.log(`deployment_id=${deployment.id}`);
           NODE
-      # 生产只读验收：health/SPA/静态/401/login/me/conversions/click-302。
-      # 预发 secrets 为 dummy 值（.dev.vars 不在仓库）——鉴权段在 runner 上 SKIP，
-      # 8 项中可跑项必须全绿；KPI-3 计时从 verify 开始。
+      # health/SPA/静态/401 为公共验收；runner 未配认证fixture时其余项为SKIP。
+      # 汇总必须标PARTIAL，不能冒充完整8项通过；真实认证/点击验收按runbook另行记录。
+      # 已执行项失败仍触发回滚；KPI-3 计时从 verify 开始。
       - id: verify
         if: steps.deployed.outcome == 'success'
         env:

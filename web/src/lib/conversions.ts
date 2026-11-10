@@ -4,15 +4,15 @@ import { csvCell } from "./csv";
 import { fmtDateTime, fmtMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
 import { CLICK_COLUMNS, type ClickColumnKey, type ClickRow } from "./clicks";
-import type { ConversionContextState, ContextScalar } from "../../../shared/click-context";
+import type { ConversionContextState, ContextValue } from "../../../shared/click-context";
 
 // M4.1 转化明细契约（src/routes/conversions.ts）：复合游标 (before, before_id)。
 export interface ConversionRow {
   contextState?: ConversionContextState;
   contextCapturedAt?: string | null;
-  requestContext?: Record<string, ContextScalar>;
-  context?: Record<string, ContextScalar>;
-  clickDimensions?: Record<string, ContextScalar>;
+  requestContext?: Record<string, ContextValue>;
+  context?: Record<string, ContextValue>;
+  clickDimensions?: Record<string, ContextValue>;
   subIds?: string[];
   id: number;
   conversionId: string;
@@ -181,7 +181,7 @@ const CONTEXT_STATE_LABELS: Record<ConversionContextState, string> = {
 /** Visitor facts are adapted once; final conversion attribution stays in the base columns. */
 function originalClick(row: ConversionRow): ClickRow {
   const dimensions = row.clickDimensions ?? {};
-  const text = (key: string) => typeof dimensions[key] === "string" ? dimensions[key] as string : null;
+  const text = (key: string) => (typeof dimensions[key] === "string" ? (dimensions[key] as string) : null);
   return {
     clickId: row.clickId,
     ts: row.contextCapturedAt ?? "",
@@ -204,7 +204,7 @@ function originalClick(row: ConversionRow): ClickRow {
   };
 }
 
-export const CONVERSION_COLUMNS: ConversionColumn[] = [
+const CONVERSION_COLUMN_CANDIDATES: ConversionColumn[] = [
   ...BASE_CONVERSION_COLUMNS,
   ...optionalLogColumns<ConversionRow>(BASE_CONVERSION_COLUMNS, {
     eventType: () => "Conversion",
@@ -218,19 +218,40 @@ export const CONVERSION_COLUMNS: ConversionColumn[] = [
   }),
   { key: "campaignEntityId", label: "Camp. ID", value: (r) => r.campaignId ?? "—" },
   { key: "flowEntityId", label: "Flow ID", value: (r) => r.flowId ?? "—" },
-  { key: "contextState", label: "Visitor context", value: (r) => CONTEXT_STATE_LABELS[r.contextState ?? "legacy_unknown"] ?? "Unavailable" },
-  { key: "contextCapturedAt", label: "Click captured at (UTC)", value: (r) => r.contextCapturedAt ? fmtDateTime(r.contextCapturedAt) : DASH },
-  ...CLICK_COLUMNS.filter((column) => !BASE_CONVERSION_COLUMNS.some((base) => base.key === column.key || base.label === column.label) && column.key !== "isUnique")
-    .map((column): ConversionColumn => ({
-      ...column,
-      value: (row) => row.contextState === "captured" ? column.value(originalClick(row)) : DASH,
-    })),
-].reduce<ConversionColumn[]>((columns, column) => {
+  {
+    key: "contextState",
+    label: "Visitor context",
+    value: (r) => CONTEXT_STATE_LABELS[r.contextState ?? "legacy_unknown"] ?? "Unavailable",
+  },
+  {
+    key: "contextCapturedAt",
+    label: "Click captured at (UTC)",
+    value: (r) => (r.contextCapturedAt ? fmtDateTime(r.contextCapturedAt) : DASH),
+  },
+  ...CLICK_COLUMNS.filter(
+    (column) =>
+      !BASE_CONVERSION_COLUMNS.some((base) => base.key === column.key || base.label === column.label) &&
+      column.key !== "isUnique",
+  ).map((column): ConversionColumn => ({
+    ...column,
+    value: (row) => {
+      if (row.contextState !== "captured") return DASH;
+      if (
+        column.key === "isBot" &&
+        typeof row.clickDimensions?.isBot !== "boolean" &&
+        !["true", "false"].includes(String(row.clickDimensions?.isBot))
+      )
+        return DASH;
+      return column.value(originalClick(row));
+    },
+  })),
+];
+export const CONVERSION_COLUMNS = CONVERSION_COLUMN_CANDIDATES.reduce<ConversionColumn[]>((columns, column) => {
   // Captured readers replace shared catalog placeholders, retaining their display position.
   const existing = columns.findIndex((candidate) => candidate.key === column.key || candidate.label === column.label);
   if (existing < 0) return [...columns, column];
   if (!columns[existing].missing || column.missing) return columns;
-  return columns.map((candidate, index) => index === existing ? column : candidate);
+  return columns.map((candidate, index) => (index === existing ? column : candidate));
 }, []);
 
 export const DEFAULT_CONVERSION_COLUMNS: ConversionColumnKey[] = [
@@ -243,6 +264,7 @@ export const DEFAULT_CONVERSION_COLUMNS: ConversionColumnKey[] = [
   "createdAt",
   "revenue",
   "status",
+  "contextState",
 ];
 
 export const ALL_CONVERSION_COLUMN_KEYS = CONVERSION_COLUMNS.map((c) => c.key);
@@ -256,7 +278,9 @@ export function loadConversionColumns(): ConversionColumnKey[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return DEFAULT_CONVERSION_COLUMNS;
     const migrated = parsed.map((key) => (key === "subId" ? "clickId" : key));
-    const valid = [...new Set(migrated.filter((k): k is ConversionColumnKey => ALL_CONVERSION_COLUMN_KEYS.includes(k)))];
+    const valid = [
+      ...new Set(migrated.filter((k): k is ConversionColumnKey => ALL_CONVERSION_COLUMN_KEYS.includes(k))),
+    ];
     return valid.length > 0 ? valid : DEFAULT_CONVERSION_COLUMNS;
   } catch {
     return DEFAULT_CONVERSION_COLUMNS;

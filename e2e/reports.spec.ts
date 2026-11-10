@@ -196,7 +196,11 @@ test("Create report selector exposes bot and payout values including totals", as
   await expect(table.getByRole("columnheader", { name: /^Bots/ })).toBeVisible();
   await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
   await expect(table.locator("tbody tr").first()).toContainText("$2.00");
-  await expect(table.getByTestId("report-totals").locator("td").last()).toHaveText("9");
+  const botIndex = await table
+    .locator("thead th")
+    .evaluateAll((headers) => headers.findIndex((header) => header.getAttribute("aria-label") === "Bots"));
+  expect(botIndex).toBeGreaterThanOrEqual(0);
+  await expect(table.getByTestId("report-totals").locator("td").nth(botIndex)).toHaveText("9");
   await expect(table.getByTestId("report-totals")).toContainText("$2.00");
   await page.reload();
   await page.getByTestId("column-picker").click();
@@ -245,9 +249,7 @@ test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Click
     ["sourceId", "Source"],
   ] as const) {
     await expect(
-      // 手柄 aria-label 并入 th accessible name（"Campaign 调整列宽 Campaign"）。
-      // 非 exact 子串会误中 "UC (campaign)"（含 campaign），改锚定全等 regex。
-      page.getByTestId(`panel-${dim}`).getByRole("columnheader", { name: new RegExp(`^${title} 调整列宽 ${title}$`) }),
+      page.getByTestId(`panel-${dim}`).getByRole("columnheader", { name: title, exact: true }),
     ).toBeVisible();
   }
   await expect(page.getByRole("cell", { name: "camp-a", exact: true })).toBeVisible();
@@ -265,9 +267,8 @@ test("#64 ReportGrid 列宽拖拽生效（与 ObjectList 同交互口径）", as
   await expect(page.getByRole("cell", { name: "offer-x", exact: true })).toBeVisible();
 
   // Clicks 列 +80px：宽度随 grid 状态（消费方未传 onWidthsChange，同会话保持即可）。
-  // 手柄 span 是 th 的一部分，columnheader accessible name 含 aria-label（"调整列宽 Clicks"），exact 不匹配。
   const table = page.getByTestId("report-table");
-  const th = page.getByTestId("col-resize-clicks").locator("xpath=ancestor::th[1]");
+  const th = table.getByRole("columnheader", { name: "Clicks", exact: true });
   const before = Math.round((await th.boundingBox())!.width);
   const hb = (await page.getByTestId("col-resize-clicks").boundingBox())!;
   await page.mouse.move(hb.x + 3, hb.y + 8);

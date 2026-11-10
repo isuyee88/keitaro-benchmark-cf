@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import ColumnPicker from "../components/ColumnPicker";
+import { orderedColumns, resolveGridOrder } from "../lib/column-order";
+import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import FilterDialog from "../components/FilterDialog";
@@ -213,11 +215,30 @@ interface Applied {
   filters: ReportFilters;
 }
 
-function toCsv(rows: GroupedRow[], dims: Dim[], metrics: Array<Pick<MetricColumn, "label" | "text">>): string {
-  const head = [...dims.map((d) => DIM_LABEL[d]), ...metrics.map((m) => m.label)].map(csvCell).join(",");
-  const body = rows.map((r) =>
-    [...dims.map((_, i) => r.values[i] ?? ""), ...metrics.map((m) => m.text(r))].map(csvCell).join(","),
+function toCsv(
+  rows: GroupedRow[],
+  dims: Dim[],
+  metrics: Array<Pick<MetricColumn, "key" | "label" | "text">>,
+  order: readonly string[],
+): string {
+  const catalog = [
+    ...dims.map((dim, index) => ({
+      key: `dim-${dim}`,
+      label: DIM_LABEL[dim],
+      text: (row: GroupedRow) => row.values[index] ?? "",
+    })),
+    ...metrics,
+  ];
+  const columns = orderedColumns(
+    catalog,
+    resolveGridOrder(
+      catalog.map((column) => column.key),
+      order,
+      metrics.map((metric) => metric.key),
+    ),
   );
+  const head = columns.map((column) => csvCell(column.label)).join(",");
+  const body = rows.map((row) => columns.map((column) => csvCell(column.text(row))).join(","));
   return [head, ...body].join("\n");
 }
 
@@ -253,7 +274,6 @@ export default function CreateReport() {
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
-  const changeColumns = (keys: string[]) => setVisible(saveColumnPreferences(COLUMN_PREFERENCES, keys));
 
   // #14/#230：自定义指标来自管理员投影；可选列失败回退空列表。
   const customMetrics = useQuery({
@@ -265,6 +285,19 @@ export default function CreateReport() {
     () => [...BASE_METRICS, ...compileMetrics(customMetrics.data ?? []).map(customColumn)],
     [customMetrics.data],
   );
+  const dimensionKeys = (applied?.dims ?? []).map((dim) => `dim-${dim}`);
+  const columns = useTableColumnOrder(
+    "report-table",
+    [...dimensionKeys, ...metrics.map((metric) => metric.key)],
+    [...dimensionKeys, ...visible],
+    dimensionKeys,
+  );
+  const gridOrder = columns.order;
+  const visibleKeys = gridOrder.filter((key) => visible.includes(key));
+  const changeColumns = (keys: string[]) => {
+    columns.preserve();
+    setVisible(saveColumnPreferences(COLUMN_PREFERENCES, keys));
+  };
 
   const dims = useMemo(() => groups.filter((g): g is Dim => Boolean(g)), [groups]);
 
@@ -291,15 +324,13 @@ export default function CreateReport() {
   const pageRows = rows.slice(page * pageSize, (page + 1) * pageSize);
   const conversionsAvailable =
     hasConversionMetrics(applied?.dims, applied?.filters) && query.data?.conversionMetricsAvailable !== false;
-  const shown = metrics
-    .filter((m) => visible.includes(m.key))
-    .map((metric) => ({
-      ...metric,
-      text: (row: GroupedRow) =>
-        displayReportMetric(metric.key, conversionsAvailable, () => metric.text(row), metric.ast),
-      render: (row: GroupedRow) =>
-        displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row), metric.ast),
-    }));
+  const shown = orderedColumns(metrics, visibleKeys).map((metric) => ({
+    ...metric,
+    text: (row: GroupedRow) =>
+      displayReportMetric(metric.key, conversionsAvailable, () => metric.text(row), metric.ast),
+    render: (row: GroupedRow) =>
+      displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row), metric.ast),
+  }));
 
   const create = () => {
     if (dims.length === 0) return;
@@ -333,7 +364,7 @@ export default function CreateReport() {
     if (query.data?.truncated || query.isFetching || query.error) return;
     downloadCsvAndRecord(
       `report-${(applied?.dims ?? []).join("-") || "none"}.csv`,
-      toCsv(rows, applied?.dims ?? [], shown),
+      toCsv(rows, applied?.dims ?? [], shown, gridOrder),
     );
   };
 
@@ -518,12 +549,16 @@ export default function CreateReport() {
         <ColumnPicker
           align="start"
           columns={metrics.map((m) => ({ key: m.key, label: m.label }))}
-          visible={visible}
+          visible={visibleKeys}
           onChange={changeColumns}
+          onReorder={columns.reorder}
           onToggle={(key) =>
             changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
           }
-          onReset={() => changeColumns(DEFAULT_VISIBLE)}
+          onReset={() => {
+            changeColumns(DEFAULT_VISIBLE);
+            columns.reset([...dimensionKeys, ...DEFAULT_VISIBLE]);
+          }}
         />
         <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports (F7)">
           <Icon name="columns" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
@@ -562,6 +597,8 @@ export default function CreateReport() {
           emptyText={applied ? (query.isLoading ? "Loading…" : "No data") : "Select grouping and press Create"}
           testId="report-table"
           handle
+          columnOrder={gridOrder}
+          onColumnOrderChange={columns.reorder}
           totalsRow={
             applied && shown.length > 0
               ? {

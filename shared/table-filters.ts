@@ -1,4 +1,5 @@
 import { CLICK_FIELDS, CLICK_NETWORK_FILTERS, CLICK_CONTEXT_FILTERS, CLICK_FIELD_LABELS } from "./click-field-registry";
+import { CONVERSION_VISITOR_FIELDS } from "./conversion-visitor-fields";
 /** Shared browser/API filter contract. Only captured fields can be applied. */
 export type FilterScope = "clicks" | "conversions" | "report";
 export type FilterOperator =
@@ -78,7 +79,7 @@ const ENTITIES: readonly FilterField[] = [
   entity("sourceId", "Source", "sources"),
 ];
 const CLICK_DIMENSIONS = [
-  field("subId", "Sub ID"),
+  field("subId", "Legacy Sub ID"),
   field("country", "Country"),
   field("device", "Device"),
   field("os", "OS"),
@@ -87,7 +88,7 @@ const CLICK_DIMENSIONS = [
 export const FILTER_FIELDS: Record<FilterScope, readonly FilterField[]> = {
   clicks: [
     ...ENTITIES,
-    field("clickId", "Event ID"),
+    field("clickId", "Click UUID"),
     ...CLICK_DIMENSIONS,
     ...Object.entries(CLICK_FIELDS)
       .filter(([, value]) => value.filter)
@@ -107,7 +108,31 @@ export const FILTER_FIELDS: Record<FilterScope, readonly FilterField[]> = {
   conversions: [
     ...ENTITIES,
     field("conversionId", "Conversion ID"),
-    field("clickId", "Click ID"),
+    field("clickId", "Click UUID"),
+    ...Object.entries(CLICK_FIELDS)
+      .filter(([, value]) => value.filter)
+      .map(([key, value]) => ({
+        ...field(key, value.label),
+        operators: TEXT.filter((operator) => operator !== "IS_SET" && operator !== "IS_NOT_SET"),
+      })),
+    ...CONVERSION_VISITOR_FIELDS.map(({ key, label }) => ({
+      ...field(key, label),
+      operators: ["EQUALS", "NOT_EQUALS", "IN_LIST", "NOT_IN_LIST"] as const,
+    })),
+    {
+      key: "contextState",
+      label: "Visitor context",
+      type: "enum",
+      operators: ["EQUALS", "NOT_EQUALS", "IN_LIST", "NOT_IN_LIST"],
+      options: [
+        { value: "captured", label: "Linked to original click" },
+        { value: "pending", label: "Pending" },
+        { value: "not_linked", label: "Original click not linked" },
+        { value: "expired", label: "Outside online retention" },
+        { value: "unavailable", label: "Unavailable" },
+        { value: "legacy_unknown", label: "Historical data unavailable" },
+      ],
+    },
     {
       key: "status",
       label: "Status",
@@ -172,8 +197,8 @@ export function parseFilterRules(raw: string | undefined, scope: FilterScope): F
             ? "This operator takes no values"
             : "This operator requires exactly one value",
       );
-    if (values.some((v) => !v || v.length > (definition.key === "referrer" ? 2048 : 128)))
-      throw new Error("Filter value is empty or too long");
+    const valueLimit = definition.key === "referrer" ? 2048 : definition.key === "userAgent" ? 512 : 128;
+    if (values.some((v) => !v || v.length > valueLimit)) throw new Error("Filter value is empty or too long");
     if (
       definition.type === "number" &&
       values.some(

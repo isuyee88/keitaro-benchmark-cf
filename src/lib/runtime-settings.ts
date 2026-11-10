@@ -39,6 +39,8 @@ export interface RuntimeCustomMetric {
 
 export interface RuntimeSettings {
   version: 1;
+  /** Runtime-only evidence; defaults never authorize the new raw visitor-context store. */
+  privacySnapshotConfirmed?: boolean;
   main: MainSettings;
   postbackAliases: PostbackAliases;
   bots: BotSettings;
@@ -102,6 +104,11 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
     const parsed = JSON.parse(raw) as Partial<RuntimeSettings>;
     return {
       version: 1,
+      privacySnapshotConfirmed:
+        parsed.privacy !== null &&
+        typeof parsed.privacy === "object" &&
+        Object.hasOwn(parsed.privacy, "allowCollectingData") &&
+        typeof parsed.privacy.allowCollectingData === "boolean",
       main: parseSection(mainSettingsSchema, parsed.main, fallback.main),
       postbackAliases: parseSection(
         postbackSettingsSchema,

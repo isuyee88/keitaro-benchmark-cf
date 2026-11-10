@@ -7,12 +7,14 @@
 import type { ConversionType } from "./conversion";
 import type { FilterRule } from "../../shared/table-filters";
 import { conversionFilterSql } from "./table-filters";
+import type { ConversionContextState, ContextValue, ContextProjectionOmission } from "../../shared/click-context";
 
 export type ConversionStatus = "approved" | "rejected";
 export type { ConversionType };
 export type ConversionStatusFilter = ConversionStatus | ConversionType;
 
 export interface ConversionLogFilters {
+  contextSnapshotISO?: string;
   sinceISO: string;
   untilISO?: string; // #53 可选窗口上界（左闭右开）
   beforeISO?: string;
@@ -31,6 +33,12 @@ export interface ConversionLogQuery {
 }
 
 export interface ConversionLogRow {
+  contextState: ConversionContextState;
+  contextCapturedAt: string | null;
+  requestContext: Record<string, ContextValue>;
+  context: Record<string, ContextValue>;
+  clickDimensions: Record<string, ContextValue>;
+  subIds: string[];
   id: number;
   conversionId: string;
   clickId: string;
@@ -114,18 +122,35 @@ SELECT
   c.currency      AS currency,
   c.is_unique     AS isUnique,
   c.created_at    AS createdAt,
-  CASE WHEN a.click_id IS NULL THEN 0 ELSE 1 END AS attributed
+  CASE WHEN a.click_id IS NULL THEN 0 ELSE 1 END AS attributed,
+  CASE WHEN x.click_id IS NOT NULL THEN 'captured' WHEN j.state='captured' THEN 'pending' ELSE COALESCE(j.state,'legacy_unknown') END AS contextState,
+  x.captured_at AS contextCapturedAt,
+  x.network_json AS requestContextJson,
+  x.client_json AS contextJson,
+  x.dimensions_json AS clickDimensionsJson,
+  x.sub_ids_json AS subIdsJson
 FROM conversions c
 LEFT JOIN conversion_attribution a ON a.click_id = c.click_id
+LEFT JOIN conversion_click_context x ON x.click_id=c.click_id AND x.campaign_id=c.campaign_id${f.contextSnapshotISO ? " AND x.resolved_at <= ?" : ""}
+LEFT JOIN ${f.contextSnapshotISO ? "(SELECT campaign_id,click_id,CASE WHEN state_updated_at > ? THEN 'pending' ELSE state END AS state FROM conversion_context_jobs WHERE created_at <= ?)" : "conversion_context_jobs"} j ON j.click_id=c.click_id AND j.campaign_id=c.campaign_id
 WHERE ${where.join("\n  AND ")}
 ORDER BY c.created_at DESC, c.id DESC
 LIMIT ?`;
   params.push(f.limit + 1); // 多取 1 行判断 hasMore
+  if (f.contextSnapshotISO) params.unshift(f.contextSnapshotISO, f.contextSnapshotISO, f.contextSnapshotISO);
   return { sql, params };
 }
 
 export function mapConversionRows(rows: Array<Record<string, unknown>>): ConversionLogRow[] {
   return rows.map((r) => ({
+    contextState: ["captured", "pending", "not_linked", "expired", "unavailable"].includes(String(r.contextState))
+      ? (r.contextState as ConversionContextState)
+      : "legacy_unknown",
+    contextCapturedAt: r.contextCapturedAt == null ? null : String(r.contextCapturedAt),
+    requestContext: contextObject(r.requestContextJson),
+    context: contextObject(r.contextJson),
+    clickDimensions: contextObject(r.clickDimensionsJson),
+    subIds: contextSubIds(r.subIdsJson),
     id: Number(r.id),
     conversionId: String(r.conversionId ?? ""),
     clickId: String(r.clickId ?? ""),
@@ -145,4 +170,38 @@ export function mapConversionRows(rows: Array<Record<string, unknown>>): Convers
     createdAt: String(r.createdAt ?? ""),
     attributed: Number(r.attributed) === 1,
   }));
+}
+
+function contextObject(value: unknown): Record<string, ContextValue> {
+  try {
+    const parsed = JSON.parse(String(value));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, ContextValue] =>
+          entry[0] !== "__proto__" &&
+          (typeof entry[1] === "string" ||
+            typeof entry[1] === "boolean" ||
+            (typeof entry[1] === "number" && Number.isFinite(entry[1])) ||
+            (entry[0] === "projectionOmissions" &&
+              Array.isArray(entry[1]) &&
+              entry[1].every(
+                (item: ContextProjectionOmission) =>
+                  item &&
+                  typeof item.field === "string" &&
+                  ["oversize", "serialization", "not_projected"].includes(item.reason),
+              ))),
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+function contextSubIds(value: unknown): string[] {
+  try {
+    const parsed = JSON.parse(String(value));
+    return Array.isArray(parsed) && parsed.length === 10 && parsed.every((v) => typeof v === "string") ? parsed : [];
+  } catch {
+    return [];
+  }
 }

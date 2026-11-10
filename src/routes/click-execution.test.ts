@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { Ct3TokenPayload, Env } from "../types";
 import { createCt3 } from "../lib/ct3";
-import { executeClick, type ClickDecisionInfo } from "./click";
+import { executeClick, type ClickDecisionInfo, type ClickExecutionOptions } from "./click";
 
 const secret = "click-execution-test-secret-0123456789";
 const payload: Ct3TokenPayload = {
@@ -14,7 +14,11 @@ const payload: Ct3TokenPayload = {
   issuedAt: new Date().toISOString(),
   variant: "",
 };
-function setup(flow: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) {
+function setup(
+  flow: Record<string, unknown> = {},
+  settings: Record<string, unknown> = {},
+  input: Partial<NonNullable<ClickExecutionOptions["input"]>> = {},
+) {
   const observe = vi.fn<(info: ClickDecisionInfo) => void>();
   const writeDataPoint = vi.fn();
   const isUnique = vi.fn().mockResolvedValue({ isUnique: true });
@@ -53,11 +57,13 @@ function setup(flow: Record<string, unknown> = {}, settings: Record<string, unkn
       input: {
         url: new URL("https://tracker.example/execute?keyword=clean"),
         headers: new Headers({ "user-agent": "Mozilla/5.0", "cf-connecting-ip": "203.0.113.8" }),
+        ...input,
       },
       onDecision: observe,
     }),
   );
   return {
+    env,
     observe,
     writeDataPoint,
     isUnique,
@@ -67,6 +73,80 @@ function setup(flow: Record<string, unknown> = {}, settings: Record<string, unkn
 }
 
 describe("shared click execution", () => {
+  it("captures original edge and client fields, complete IPv6 and ten Sub slots once before redirect", async () => {
+    const query = new URLSearchParams(Array.from({ length: 10 }, (_, i) => [`sub_id_${i + 1}`, `value-${i + 1}`]));
+    const cf = {
+      asn: 64512,
+      asOrganization: "Example network",
+      country: "US",
+      city: "City",
+      colo: "SJC",
+      tlsVersion: "TLSv1.3",
+      futureField: { preserved: true },
+    };
+    const f = setup(
+      {},
+      { privacy: { allowCollectingData: true } },
+      {
+        url: new URL(`https://tracker.example/execute?${query}`),
+        headers: new Headers({
+          "cf-connecting-ip": "2001:db8:1234:5678::1234",
+          "user-agent": "Mozilla/5.0",
+          "x-requested-with": "sample.app",
+          authorization: "never-store-me",
+          cookie: "private-cookie",
+        }),
+        cf,
+      },
+    );
+    const putContext = vi.fn().mockResolvedValue({ status: "captured" });
+    f.env.CLICK_CONTEXT_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ putContext }),
+    } as unknown as Env["CLICK_CONTEXT_DO"];
+    expect((await f.run()).status).toBe(302);
+    expect(putContext).toHaveBeenCalledOnce();
+    const captured = putContext.mock.calls[0][0];
+    expect(captured).toMatchObject({
+      campaignIds: ["1"],
+      network: { ip: "2001:db8:1234:5678::1234", asn: "64512", xRequestedWith: "sample.app", rawCfStored: true },
+      dimensions: { isBot: false },
+      rawCf: cf,
+    });
+    expect(captured.subIds).toEqual(Array.from({ length: 10 }, (_, i) => `value-${i + 1}`));
+    expect(JSON.stringify(captured)).not.toContain("never-store-me");
+    expect(JSON.stringify(captured)).not.toContain("private-cookie");
+    expect(captured.clickId).toBe(f.observe.mock.calls[0][0].clickId);
+    expect(f.env.DB).toBeNull();
+    expect(JSON.parse(f.writeDataPoint.mock.calls[0][0].blobs[19]).clickContextStatus).toBe("captured");
+  });
+
+  it.each([
+    [{}, { privacy: { allowCollectingData: false } }],
+    [{ collectClicks: false }, { privacy: { allowCollectingData: true } }],
+    [{}, {}],
+  ])("does not save new context under collection suppression or unconfirmed privacy", async (flow, settings) => {
+    const f = setup(flow, settings);
+    const get = vi.fn();
+    f.env.CLICK_CONTEXT_DO = { idFromName: () => "id", get } as unknown as Env["CLICK_CONTEXT_DO"];
+    expect((await f.run()).status).toBe(302);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("keeps the redirect and explicitly records an unavailable durable capture", async () => {
+    const f = setup({}, { privacy: { allowCollectingData: true } });
+    f.env.CLICK_CONTEXT_DO = {
+      idFromName: () => "id",
+      get: () => ({
+        putContext: async () => {
+          throw new Error("storage unavailable");
+        },
+      }),
+    } as unknown as Env["CLICK_CONTEXT_DO"];
+    expect((await f.run()).status).toBe(302);
+    expect(JSON.parse(f.writeDataPoint.mock.calls[0][0].blobs[19]).clickContextStatus).toBe("unavailable");
+  });
+
   it("returns the actual decision with one new click and one analytics write", async () => {
     const f = setup();
     const response = await f.run();

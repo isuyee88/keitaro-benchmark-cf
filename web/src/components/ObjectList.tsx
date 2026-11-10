@@ -6,6 +6,8 @@ import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@t
 import { Link, useSearchParams } from "react-router";
 
 import ColumnPicker from "./ColumnPicker";
+import { reorderVisibleSlots } from "../lib/column-order";
+import { useColumnReorder } from "../lib/use-column-reorder";
 import DateRange, { rangeBounds, type DateRangeValue } from "./DateRange";
 import DragHandle from "./DragHandle";
 import { Icon } from "./icons";
@@ -250,8 +252,6 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [visible, setVisible] = useState<string[]>(prefs.visible);
   const [colOrder, setColOrder] = useState<string[]>(prefs.order);
   const [widths, setWidths] = useState<Record<string, number>>(prefs.widths);
-  const [dragKey, setDragKey] = useState<string | null>(null);
-  const [overKey, setOverKey] = useState<string | null>(null);
   const [sort, setSort] = useState(init.sort);
   const [order, setOrder] = useState<"asc" | "desc">(init.order);
   const filterResetKey = JSON.stringify([
@@ -561,62 +561,15 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
   };
 
-  /** #26：列顺序变更 + 持久化。after=true 表示插到目标列之后（键盘右移用）。 */
-  const moveColumn = (from: string, to: string, after = false) => {
-    if (from === to) return;
-    const next = colOrder.slice();
-    const fi = next.indexOf(from);
-    if (fi < 0 || next.indexOf(to) < 0) return;
-    next.splice(fi, 1);
-    const ti = next.indexOf(to) + (after ? 1 : 0);
-    next.splice(ti, 0, from);
+  const reorderColumns = (keys: string[]) => {
+    const next = reorderVisibleSlots(colOrder, keys);
     setColOrder(next);
     savePrefs(name, { visible, order: next, widths });
   };
-
-  /** 键盘替代：Alt+←/→ 在可见列之间移动当前列。 */
-  const moveColumnBy = (key: string, dir: -1 | 1) => {
-    const idx = visibleColumns.findIndex((c) => c.key === key);
-    const target = visibleColumns[idx + dir];
-    if (!target) return;
-    moveColumn(key, target.key, dir > 0);
-  };
-
-  /** #26：列序拖拽（pointer 事件，鼠标/触控同一路径；<4px 视为点击不动）。 */
-  const dragState = useRef<{ key: string; x: number; y: number; moved: boolean } | null>(null);
-  const startColumnDrag = (key: string, e: ReactPointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    dragState.current = { key, x: e.clientX, y: e.clientY, moved: false };
-    setDragKey(key);
-    const thAt = (x: number, y: number) =>
-      (document.elementFromPoint(x, y)?.closest("th[data-col-key]") as HTMLElement | null)?.dataset.colKey ?? null;
-    const onMove = (ev: PointerEvent) => {
-      const st = dragState.current;
-      if (!st) return;
-      if (!st.moved && Math.hypot(ev.clientX - st.x, ev.clientY - st.y) < 4) return;
-      st.moved = true;
-      setOverKey(thAt(ev.clientX, ev.clientY));
-    };
-    const finish = (ev: PointerEvent, cancelled: boolean) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      const st = dragState.current;
-      dragState.current = null;
-      if (st?.moved && !cancelled) {
-        const to = thAt(ev.clientX, ev.clientY);
-        if (to) moveColumn(st.key, to);
-      }
-      setDragKey(null);
-      setOverKey(null);
-    };
-    const onUp = (ev: PointerEvent) => finish(ev, false);
-    const onCancel = (ev: PointerEvent) => finish(ev, true);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-  };
+  const reorder = useColumnReorder(
+    visibleColumns.map((column) => column.key),
+    reorderColumns,
+  );
 
   /** #26：拖拽调宽——首次拖动时按当前实际宽度冻结全部可见列，之后仅改目标列。 */
   const startResize = (key: string, e: ReactPointerEvent<HTMLElement>) => {
@@ -994,7 +947,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
         </button>
         <ColumnPicker
           columns={orderedColumns.map((c) => ({ key: c.key, label: c.label }))}
-          visible={visible}
+          visible={visibleColumns.map((column) => column.key)}
+          onReorder={reorderColumns}
           onChange={(next) => {
             setVisible(next);
             savePrefs(name, { visible: next, order: colOrder, widths });
@@ -1196,7 +1150,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
               </colgroup>
             )}
             <thead>
-              <tr>
+              <tr data-column-order-group>
                 <th className="w-[36px]">
                   <input
                     type="checkbox"
@@ -1215,10 +1169,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
                   return (
                     <th
                       key={c.key}
+                      {...reorder.headerProps(c.key)}
                       data-col-key={c.key}
                       aria-sort={active ? (order === "asc" ? "ascending" : "descending") : undefined}
                       className={`relative ${c.align === "right" ? "text-right" : ""} ${
-                        overKey === c.key ? "tc-th-drop" : ""
+                        reorder.over === c.key ? "tc-th-drop" : ""
                       }`}
                     >
                       <span className={`inline-flex items-center gap-2 ${c.align === "right" ? "justify-end" : ""}`}>
@@ -1237,21 +1192,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         {/* #26：六点手柄即拖拽源；键盘用 Alt+←/→ 调序（不阻断排序/点击主路径）。 */}
                         <button
                           type="button"
-                          className={`tc-drag-handle ${dragKey === c.key ? "tc-drag-handle-active" : ""}`}
+                          className="tc-drag-handle"
                           aria-label={`调整列序 ${c.label}`}
                           title="拖拽调整列序；Alt+← / Alt+→ 键盘移动"
                           data-drag-key={c.key}
-                          onPointerDown={(e) => startColumnDrag(c.key, e)}
-                          onKeyDown={(e) => {
-                            if (!e.altKey) return;
-                            if (e.key === "ArrowLeft") {
-                              e.preventDefault();
-                              moveColumnBy(c.key, -1);
-                            } else if (e.key === "ArrowRight") {
-                              e.preventDefault();
-                              moveColumnBy(c.key, 1);
-                            }
-                          }}
+                          {...reorder.handleProps(c.key)}
                         >
                           <DragHandle />
                         </button>

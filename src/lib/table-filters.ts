@@ -1,6 +1,7 @@
 import { CLICK_FIELDS, CLICK_NETWORK_FILTERS, CLICK_CONTEXT_FILTERS } from "../../shared/click-field-registry";
 import { FILTER_FIELDS, type FilterOperator, type FilterRule } from "../../shared/table-filters";
 import type { D1Database } from "@cloudflare/workers-types";
+import { CONVERSION_VISITOR_FIELDS } from "../../shared/conversion-visitor-fields";
 
 type Value = string | number;
 type Bind = (value: Value) => string;
@@ -28,6 +29,18 @@ const CLICK_COLUMNS: Record<string, Column> = {
   cost: { sql: "double2", numeric: true },
 };
 const CONVERSION_COLUMNS: Record<string, Column> = {
+  ...Object.fromEntries(
+    CONVERSION_VISITOR_FIELDS.map((field) => [
+      field.key,
+      { sql: `json_extract(x.${field.source}_json, '$.${field.path}')` },
+    ]),
+  ),
+  ...Object.fromEntries(
+    Array.from({ length: 5 }, (_, i) => [`subId${i + 1}`, { sql: `json_extract(x.sub_ids_json, '$[${i}]')` }]),
+  ),
+  contextState: {
+    sql: "(CASE WHEN x.click_id IS NOT NULL THEN 'captured' WHEN j.state='captured' THEN 'pending' ELSE COALESCE(j.state,'legacy_unknown') END)",
+  },
   conversionId: { sql: "c.conversion_id" },
   clickId: { sql: "c.click_id" },
   campaignId: { sql: "c.campaign_id" },
@@ -202,7 +215,11 @@ export function conversionFilterSql(rules: readonly FilterRule[]): { where: stri
       !FILTER_FIELDS.conversions.some((field) => field.key === rule.field && field.operators.includes(rule.operator))
     )
       throw new Error("Unsupported conversion filter");
-    return predicate(column, rule, bind, "d1");
+    const expression = predicate(column, rule, bind, "d1");
+    // Unknown context never counts as a known negative; all snapshot predicates require an observed field.
+    return column.sql.startsWith("json_extract(x.")
+      ? `(x.click_id IS NOT NULL AND ${column.sql} IS NOT NULL AND ${expression})`
+      : expression;
   });
   return { where, params };
 }
