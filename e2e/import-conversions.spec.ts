@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { validateImportRow } from "../src/lib/import-conversions";
+import { validateImportRow } from "../shared/import-conversions";
 
 // F7 #10：CSV 上传 → 自动映射 → 服务端预检 → 导入 → 幂等重跑 → 错误报告下载。
 // 服务端逐行校验/幂等写由 src/lib/import-conversions.test.ts 与 src/routes/conversions.test.ts 覆盖；
@@ -8,26 +8,25 @@ test("Import conversions: validate, import, idempotent rerun, error report", asy
   let imports = 0;
   await page.route("**/api/admin/conversions/import", async (route) => {
     const body = (await route.request().postDataJSON()) as { rows: any[]; dryRun?: boolean };
-    expect(body.rows.length).toBe(2);
     if (body.dryRun) {
+      expect(body.rows.length).toBe(1);
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           ok: true,
           dryRun: true,
-          total: 2,
+          total: 1,
           valid: 1,
           inserted: 0,
           skipped: 0,
-          failed: 1,
-          errors: [
-            { row: 2, conversionId: "imp-2", field: "revenue", message: "revenue must be a non-negative number" },
-          ],
+          failed: 0,
+          errors: [],
         }),
       });
       return;
     }
+    expect(body.rows.length).toBe(2);
     imports++;
     await route.fulfill({
       status: 200,
@@ -119,13 +118,11 @@ test("Validate keeps cross-chunk duplicates visible and exports original rows", 
   });
   await page.goto("/maintenance/import");
   const lines = Array.from({ length: 201 }, (_, i) => `${i === 200 ? "id-1" : `id-${i + 1}`},click-${i + 1}`);
-  await page
-    .getByTestId("import-file")
-    .setInputFiles({
-      name: "boundary.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from(["conversion_id,click_id", ...lines].join("\n")),
-    });
+  await page.getByTestId("import-file").setInputFiles({
+    name: "boundary.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(["conversion_id,click_id", ...lines].join("\n")),
+  });
   await expect(page.getByTestId("import-errors")).toContainText("duplicate conversionId within file");
   await page.getByTestId("import-validate").click();
   await expect(page.getByTestId("import-summary")).toContainText("Validated: 200 valid · 0 already exist · 1 invalid");
