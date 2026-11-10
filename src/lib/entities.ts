@@ -176,16 +176,22 @@ export const offerSchema = z.object({
   payout_auto: bool01,
   conversion_cap_enabled: bool01,
   daily_cap: z.number().min(0).max(1_000_000_000).nullable().default(null),
+  total_cap: z.number().int().min(0).max(1_000_000_000).nullable().default(null),
   conversion_timezone: z
     .string()
     .trim()
     .max(64)
     .nullable()
     .default(null)
-    .refine(
-      (v) => v == null || v === "" || /^[A-Za-z_]+\/[A-Za-z_0-9+-]+$/.test(v),
-      "conversion_timezone must be an IANA zone name",
-    ),
+    .refine((v) => {
+      if (v == null || v === "") return true;
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: v }).format(0);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "conversion_timezone must be an IANA zone name"),
   alternative_offer_id: idRef,
   notes,
 });
@@ -564,6 +570,7 @@ export const ENTITIES = {
       "payout_auto",
       "conversion_cap_enabled",
       "daily_cap",
+      "total_cap",
       "conversion_timezone",
       "alternative_offer_id",
       "notes",

@@ -13,9 +13,9 @@ describe("#143 fresh Offer capacity and bounded fallback", () => {
   const now = Date.parse("2026-11-10T02:00:00.000Z");
   async function offer(id = 1, extra = "") {
     await DB.prepare(
-      `INSERT INTO offers (id,name,url,conversion_cap_enabled,daily_cap,conversion_timezone${extra ? ",alternative_offer_id" : ""}) VALUES (?, 'Cap', 'https://offer.example/', 1, 1, 'Asia/Shanghai'${extra ? ",?" : ""})`,
+      `INSERT INTO offers (id,name,url,conversion_cap_enabled,daily_cap,conversion_timezone${extra ? ",alternative_offer_id" : ""}) VALUES (?, 'Cap', ?, 1, 1, 'Asia/Shanghai'${extra ? ",?" : ""})`,
     )
-      .bind(id, ...(extra ? [extra] : []))
+      .bind(id, `https://offer-${id}.example/`, ...(extra ? [extra] : []))
       .run();
   }
   async function conversion(id: string, offerId = "1", createdAt = "2026-11-09T16:00:00.000Z") {
@@ -99,7 +99,7 @@ describe("#143 fresh Offer capacity and bounded fallback", () => {
     await offer(1, "2");
     await offer(2);
     await conversion("full");
-    expect(await resolveCapacityOffer(DB, "1", now)).toMatchObject({ offerId: "2", url: "https://offer.example/" });
+    expect(await resolveCapacityOffer(DB, "1", now)).toMatchObject({ offerId: "2", url: "https://offer-2.example/" });
     await DB.prepare("UPDATE offers SET alternative_offer_id='1' WHERE id=2").run();
     await conversion("full2", "2");
     expect(await resolveCapacityOffer(DB, "1", now)).toBeNull();
