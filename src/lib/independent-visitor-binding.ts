@@ -28,6 +28,12 @@ export function independentVisitorBinding(
       flowId: context.flowId,
       policy,
       ttlSeconds: bindingTtlSeconds(context.ttlSeconds),
-      ...choice,
+      flowVersionId: choice.flowVersionId,
+      stage: choice.stage,
+      selectionStage: choice.selectionStage,
+      eligibleLandingIds: choice.eligibleLandingIds,
+      eligibleOfferIds: choice.eligibleOfferIds,
+      proposedLandingId: choice.proposedLandingId,
+      proposedOfferId: choice.proposedOfferId,
     });
 }

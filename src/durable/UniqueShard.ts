@@ -298,6 +298,8 @@ export class UniqueShard extends DurableObject {
   async selectVisitorBundle(input: VisitorBundleBindingRequest): Promise<VisitorBundleBindingResult> {
     if (!validBundleRequest(input)) throw new Error("Invalid visitor bundle request");
     const proposed = { landingId: input.proposedLandingId, offerId: input.proposedOfferId };
+    // sl has no target to retain when this Flow has no eligible Landing.
+    if (input.policy === "sl" && input.proposedLandingId === "") return proposed;
     // A Before capability already fixes its Offer; sl never binds Offers at CTA.
     if (input.stage === "cta" && (input.selectionStage === "before" || input.policy === "sl")) return proposed;
     return this.withKeyQueue(BUNDLE_META, async () => {
