@@ -57,7 +57,7 @@ function stubFetch(impl: (input: unknown) => Promise<Response>): { calls: unknow
 }
 
 describe("#106-S1 runMonitoringTask 条件求值", () => {
-  it("url_is_down：fetch 异常 → met:fetch-error；5xx → met:http-503；2xx → not_met:http-200；4xx → not_met（可达即存活）", async () => {
+  it("url_is_down：fetch 异常、5xx 和已摘除的 404/410 满足条件；2xx 和其他 4xx 不满足", async () => {
     const t = await seedTask({});
     const s1 = stubFetch(() => Promise.reject(new Error("TimeoutError")));
     try {
@@ -78,11 +78,14 @@ describe("#106-S1 runMonitoringTask 条件求值", () => {
     } finally {
       s3.restore();
     }
-    const s4 = stubFetch(() => Promise.resolve(new Response("nope", { status: 404 })));
-    try {
-      expect((await runMonitoringTask(env(), t)).last_result).toBe("not_met:http-404");
-    } finally {
-      s4.restore();
+    for (const status of [403, 404, 410]) {
+      const s4 = stubFetch(() => Promise.resolve(new Response("nope", { status })));
+      try {
+        const outcome = status === 403 ? "not_met" : "met";
+        expect((await runMonitoringTask(env(), t)).last_result).toBe(`${outcome}:http-${status}`);
+      } finally {
+        s4.restore();
+      }
     }
   });
 
