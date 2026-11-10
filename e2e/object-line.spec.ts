@@ -512,10 +512,15 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await expect(page.getByTestId("campaign-flows")).toContainText("Forced");
   expect(store.flows[0]).toMatchObject({
     schema_type: "preload",
-    filters: expect.stringContaining('"country":["US","CA"]'),
     notes: "flow note",
     monitoring: 1,
     rows: [{ landing_id: "l1", offer_id: "o1", weight: 100, position: 0 }],
+  });
+
+  expect(JSON.parse(String(store.flows[0].filters))).toMatchObject({
+    version: 2,
+    mode: "AND",
+    rows: [{ type: "country", values: ["US", "CA"], mode: "IS" }],
   });
 
   await page.getByRole("button", { name: "Tracking", exact: true }).click();

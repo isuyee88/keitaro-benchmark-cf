@@ -72,11 +72,13 @@ const HISTORY_LIMIT = 20;
 
 export default function FlowMonitoringPanel({
   flowId,
+  active,
   flowChanged,
   onFlowChanged,
   onReloadFlow,
 }: {
   flowId: string;
+  active: boolean;
   flowChanged: boolean;
   onFlowChanged: () => void;
   onReloadFlow: () => Promise<void>;
@@ -95,6 +97,7 @@ export default function FlowMonitoringPanel({
   });
   const history = useQuery({
     queryKey: ["monitoring-events", flowId, offset],
+    enabled: active,
     queryFn: ({ signal }) =>
       apiFetch<{ total: number; events: MonitoringEvent[] }>(
         `/api/admin/flows/${flowId}/monitoring-events?limit=${HISTORY_LIMIT}&offset=${offset}`,
@@ -402,15 +405,17 @@ export default function FlowMonitoringPanel({
                 onChange={(event) => updateForm({ alternative_urls: event.target.value })}
               />
             </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                aria-label="Scan page"
-                checked={taskForm.scan_page}
-                onChange={(event) => updateForm({ scan_page: event.target.checked })}
-              />
-              Scan page
-            </label>
+            {taskForm.condition_type === "av_detected" && (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  aria-label="Scan page"
+                  checked={taskForm.scan_page}
+                  onChange={(event) => updateForm({ scan_page: event.target.checked })}
+                />
+                Scan page content with the antivirus provider
+              </label>
+            )}
             <label className="block space-y-1 text-sm">
               <span>Interval (minutes)</span>
               <input

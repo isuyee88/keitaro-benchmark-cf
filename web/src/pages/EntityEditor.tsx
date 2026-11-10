@@ -9,6 +9,8 @@ import CampaignLists from "../components/CampaignLists";
 import TemplateCombobox from "../components/TemplateCombobox";
 import FlowPoolEditor from "../components/FlowPoolEditor";
 import FlowMonitoringPanel from "../components/FlowMonitoringPanel";
+import FlowFiltersEditor from "../components/FlowFiltersEditor";
+import InboundParametersEditor from "../components/InboundParametersEditor";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
 import FlowFavouriteButton from "../components/FlowFavouriteButton";
 import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
@@ -39,7 +41,7 @@ import { resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-sch
 import { refreshEntityCache } from "../lib/entity-cache";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
-import { fetchGeoProfiles, geoProfilesQueryKey } from "../lib/geo-profiles";
+import { flowFiltersFormError, inboundAliasesFormError } from "../lib/flow-filter-form";
 import {
   networkTemplateOptions,
   networkTemplateRows,
@@ -67,7 +69,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     ],
     Lists: [],
     Tracking: ["default_offer_id", "send_se_referrer", "use_title_as_keyword", "send_query_params"],
-    Parameters: ["parameters"],
+    Parameters: ["inbound_parameters", "parameters"],
     "S2S postbacks": ["s2s_postbacks"],
     Notes: ["notes"],
   },
@@ -113,7 +115,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     "": ["name", "campaign_id", "group_name", "folder", "type", "state", "html"],
   },
   sources: {
-    "": ["name", "group_name", "type", "template", "traffic_loss", "s2s_postback", "api_config"],
+    "": ["name", "group_name", "type", "template", "traffic_loss", "s2s_postback", "inbound_parameters", "api_config"],
   },
   networks: {
     "": ["name", "status", "group_name", "template", "postback_url", "offer_parameters", "notes"],
@@ -456,95 +458,6 @@ function rowsToJson(rows: RowEntry[]): string {
   return clean.length === 0 ? "" : JSON.stringify(clean.map((r) => ({ name: r.name.trim(), value: r.value })));
 }
 
-// —— #73 Flow Filters 结构化编辑器 ——
-
-/** 结构化 filter 行类型（对标 Keitaro Filters tab；63 类型枚举先落 3 代表 + 宽键兼容）。 */
-interface FlowFilterRow {
-  type: string;
-  /** 值列表：Country 多选 / Keyword 逗号切分文本 / Uniqueness 布尔均存 string[]。 */
-  values: string[];
-  /** Uniqueness 等布尔型：checked 表达 IS NOT（negate）。 */
-  negate?: boolean;
-}
-
-const FLOW_FILTER_TYPE_OPTIONS = [
-  { value: "country", label: "Country" },
-  { value: "keyword", label: "Keyword" },
-  { value: "uniqueness", label: "Uniqueness" },
-  // #138：对齐引擎现有 6 维 + Limit clicks（编辑器 3 → 7）。
-  // value 用引擎/服务端同款小写键（sourceid/subid）——camelCase 过不了 flowFilters
-  // zod 键白名单 /^[a-z_]{1,32}$/（保存即 400），引擎 case 本也是小写。
-  { value: "device", label: "Device" },
-  { value: "sourceid", label: "Traffic source" },
-  { value: "subid", label: "Sub ID" },
-  { value: "limit_clicks", label: "Limit clicks" },
-];
-
-/** 结构化类型白名单；其余小写宽键（device/sourceid/subid 等）直通行存取。 */
-const STRUCTURED_TYPES = ["country", "keyword", "uniqueness"];
-
-/** 存量 JSON 兼容读入：known 4 维 → 结构化行；其余小写宽键 → 直通行；__mode → AND·OR；
- * #138 __negate（string[]）→ per-row IS NOT（与存量 uniqueness ["false"] hack 统一收敛）。 */
-function parseFlowFilters(value: string): { rows: FlowFilterRow[]; mode: "AND" | "OR" } {
-  const rows: FlowFilterRow[] = [];
-  let mode: "AND" | "OR" = "AND";
-  let negates = new Set<string>();
-  if (value.trim()) {
-    try {
-      const o = JSON.parse(value);
-      if (o && typeof o === "object" && !Array.isArray(o)) {
-        // #138：__negate 先预扫描（与引擎 parseFlowFilters 同法）——写侧把 __negate
-        // 追加在 payload 末尾，单次迭代处理维度行时集合还是空的 → reject 回显丢失、
-        // 再保存静默翻回 accept。
-        const rawNegate = (o as Record<string, unknown>)["__negate"];
-        if (Array.isArray(rawNegate)) negates = new Set(rawNegate.map((x) => String(x).toLowerCase()));
-        for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-          if (k === "__mode" && (v === "AND" || v === "OR")) {
-            mode = v;
-            continue;
-          }
-          if (k === "__negate") continue; // 已预扫描
-          const values = Array.isArray(v) ? v.map((x) => String(x)) : [];
-          const lower = k.toLowerCase();
-          const negate = negates.has(lower) || (lower === "uniqueness" && values.includes("false"));
-          if (lower === "country") {
-            rows.push({ type: "country", values, negate });
-          } else if (lower === "keyword") {
-            rows.push({ type: "keyword", values, negate });
-          } else if (lower === "uniqueness") {
-            rows.push({ type: "uniqueness", values: negate ? [] : values, negate });
-          } else {
-            rows.push({ type: k, values, negate });
-          }
-        }
-      }
-    } catch {
-      /* 损坏 JSON：编辑器置空；保存走服务端校验兜底（fail-open 不过滤） */
-    }
-  }
-  return { rows, mode };
-}
-
-function flowFiltersToJson(rows: FlowFilterRow[], mode: "AND" | "OR"): string {
-  const out: Record<string, string[]> = {};
-  const negated: string[] = [];
-  for (const r of rows) {
-    if (r.type === "uniqueness") {
-      out[r.type] = r.negate ? ["false"] : ["true"]; // 存量 hack 形保持（引擎已兼容归一）
-      continue;
-    }
-    // #73：空值行也写入（[] 守卫会让 onChange→useEffect 联动重置丢掉刚加的空行——
-    // 用户切完 Filter type 行就消失；[] 过服务端 refine，round-trip parse 保留空行）。
-    out[r.type] = r.values.map((v) => v.trim()).filter(Boolean);
-    // #138：per-row IS NOT → __negate 平行键（小写键；引擎/parse 双向消费）。
-    if (r.negate) negated.push(r.type.toLowerCase());
-  }
-  if (rows.length === 0) return "";
-  const payload: Record<string, unknown> = { __mode: mode, ...out };
-  if (negated.length > 0) payload.__negate = negated;
-  return JSON.stringify(payload);
-}
-
 // —— #104-S1 Flow 多行 rotation 行编辑器（Keitaro streams.html「Schema」）——
 
 /** 一行 = 一个 landing/offer 组合 + 相对权重；landing/offer 可留空（点击侧回退 flow 顶层）。 */
@@ -673,194 +586,6 @@ function FlowRowsEditor({
         Weight is relative (rows need not sum to 100). All-zero weights fall back to the flow's top-level offer /
         landing.
       </p>
-    </div>
-  );
-}
-
-function FlowFiltersEditor({ value, onChange }: { value: string; onChange: (next: string) => void }) {
-  const profilesQ = useQuery({
-    queryKey: geoProfilesQueryKey,
-    queryFn: ({ signal }) => fetchGeoProfiles(signal),
-    staleTime: 60_000,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const geoProfiles = profilesQ.isError ? [] : (profilesQ.data ?? []);
-  const [rows, setRows] = useState<FlowFilterRow[]>(() => parseFlowFilters(value).rows);
-  const [mode, setMode] = useState<"AND" | "OR">(() => parseFlowFilters(value).mode);
-  // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
-  const [prevValue, setPrevValue] = useState(value);
-  if (prevValue !== value) {
-    setPrevValue(value);
-    const parsed = parseFlowFilters(value);
-    setRows(parsed.rows);
-    setMode(parsed.mode);
-  }
-  const commit = (nextRows: FlowFilterRow[], nextMode: "AND" | "OR" = mode) => {
-    setRows(nextRows);
-    setMode(nextMode);
-    onChange(flowFiltersToJson(nextRows, nextMode));
-  };
-  return (
-    <div className="space-y-3" data-testid="flow-filters-editor">
-      {profilesQ.isPending ? (
-        <p role="status" className="text-sm text-[var(--tc-muted)]">
-          Loading Geo profiles… Manual filters remain available.
-        </p>
-      ) : profilesQ.isError ? (
-        <div role="alert" className="text-sm text-[var(--tc-neg)]">
-          Geo profiles could not be loaded. Manual filters remain available.
-          <button
-            type="button"
-            className="tc-btn ml-2"
-            disabled={profilesQ.isFetching}
-            onClick={() => void profilesQ.refetch()}
-          >
-            Reload Geo profiles
-          </button>
-        </div>
-      ) : geoProfiles.length === 0 ? (
-        <p role="status" className="text-sm text-[var(--tc-muted)]">
-          No Geo profiles available. Enter countries manually.
-        </p>
-      ) : null}
-      <div className="flex items-center gap-2 text-sm">
-        <span className="text-[var(--tc-muted)]">Logical relation</span>
-        <div className="tc-seg" role="group" aria-label="Logical relation">
-          {(["AND", "OR"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={mode === m}
-              data-testid={`flow-filters-mode-${m.toLowerCase()}`}
-              onClick={() => commit(rows, m)}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-      </div>
-      {rows.map((row, idx) => (
-        <div key={idx} className="flex items-center gap-2" data-testid={`flow-filter-row-${idx + 1}`}>
-          <select
-            aria-label={`Filter type ${idx + 1}`}
-            className="tc-select w-[140px]"
-            value={row.type}
-            onChange={(e) => {
-              const type = e.target.value;
-              // 切类型重置该行（值/IS NOT 不跨类型携带）。
-              commit(rows.map((r, i) => (i === idx ? { type, values: [], negate: false } : r)));
-            }}
-          >
-            {FLOW_FILTER_TYPE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          {/* #138：per-row IS / IS NOT（全类型，Keitaro FilterStreamRequest mode accept|reject）。 */}
-          <select
-            aria-label={`Filter mode ${idx + 1}`}
-            className="tc-select w-[110px]"
-            value={row.negate ? "reject" : "accept"}
-            onChange={(e) =>
-              commit(rows.map((r, i) => (i === idx ? { ...r, negate: e.target.value === "reject" } : r)))
-            }
-          >
-            <option value="accept">IS</option>
-            <option value="reject">IS NOT</option>
-          </select>
-          {row.type === "limit_clicks" ? (
-            <input
-              aria-label={`Filter values ${idx + 1}`}
-              type="number"
-              min={1}
-              className="tc-input w-32"
-              placeholder="e.g. 1000"
-              value={row.values[0] ?? ""}
-              onChange={(e) =>
-                commit(
-                  rows.map((r, i) =>
-                    i === idx
-                      ? {
-                          ...r,
-                          values: e.target.value ? [String(Math.max(1, Math.floor(Number(e.target.value) || 1)))] : [],
-                        }
-                      : r,
-                  ),
-                )
-              }
-            />
-          ) : row.type === "uniqueness" ? null : (
-            <input
-              aria-label={`Filter values ${idx + 1}`}
-              className="tc-input min-w-0 flex-1"
-              placeholder={row.type === "country" ? "US, DE, … (comma separated)" : "value1, value2, …"}
-              value={row.values.join(", ")}
-              onChange={(e) =>
-                commit(
-                  rows.map((r, i) =>
-                    i === idx
-                      ? {
-                          ...r,
-                          values: e.target.value
-                            .split(",")
-                            .map((x) => x.trim())
-                            .filter(Boolean),
-                        }
-                      : r,
-                  ),
-                )
-              }
-            />
-          )}
-          {/* #142：Country 行 Insert from a list —— 展开所选 geo profile 的 ISO2 码集（并集去重）。 */}
-          {row.type === "country" && geoProfiles.length > 0 && (
-            <select
-              aria-label={`Insert from a list ${idx + 1}`}
-              className="tc-select"
-              value=""
-              onChange={(e) => {
-                const p = geoProfiles.find((g) => g.id === e.target.value);
-                if (!p) return;
-                commit(
-                  rows.map((r, i) => (i === idx ? { ...r, values: [...new Set([...r.values, ...p.countries])] } : r)),
-                );
-              }}
-            >
-              <option value="">Insert from a list…</option>
-              {geoProfiles.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            aria-label={`Remove filter ${idx + 1}`}
-            className="tc-btn"
-            onClick={() => commit(rows.filter((_, i) => i !== idx))}
-          >
-            Remove
-          </button>
-        </div>
-      ))}
-      <button
-        type="button"
-        className="tc-btn"
-        aria-label="Add filter"
-        data-testid="flow-filters-add"
-        onClick={() => setRows([...rows, { type: "country", values: [] }])}
-      >
-        Add filter
-      </button>
-      {rows.some((r) => !STRUCTURED_TYPES.includes(r.type)) && (
-        <p className="text-xs text-[var(--tc-muted)]">
-          Untyped rows are stored as-is; their click-time filtering semantics are pending.
-        </p>
-      )}
     </div>
   );
 }
@@ -1374,7 +1099,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const schemaError =
     name === "flows" ? schemaLoadError || flowSchemaFormError(schemaMode, form, window.location.href, poolDraft) : "";
 
+  const filterError = name === "flows" ? flowFiltersFormError(String(form.filters ?? "")) : "";
+  const inboundError =
+    name === "campaigns" || name === "sources" ? inboundAliasesFormError(String(form.inbound_parameters ?? "")) : "";
+  const editorValidationError = schemaError || filterError || inboundError;
+  const newFlowFilterError = flowFiltersFormError(flowForm.filters);
+
   const body = () => {
+    if (filterError || inboundError) throw new Error(filterError || inboundError);
     const out: Record<string, unknown> = {};
     for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
@@ -1820,6 +1552,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         if (name === "offers" && key === "redirect_type" && String(form.offer_type ?? "local") === "local") {
           return null;
         }
+        if ((name === "campaigns" || name === "sources") && key === "inbound_parameters") {
+          return (
+            <InboundParametersEditor
+              key={key}
+              value={String(form[key] ?? "")}
+              onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+            />
+          );
+        }
         const rowField = ROW_FIELDS[name]?.[key];
         if (name === "campaigns" && key === "s2s_postbacks") {
           return (
@@ -1902,17 +1643,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 Forced = 强制 rotation（Forced 组按 position 优先拦截点击，#101 已接线）。
               </p>
             </fieldset>
-          );
-        }
-        if (name === "flows" && key === "filters") {
-          return (
-            <div key={key} className="space-y-2">
-              <span className="block text-sm text-[var(--tc-text)]">{f.label}</span>
-              <FlowFiltersEditor
-                value={String(form.filters ?? "")}
-                onChange={(next) => setForm((s) => ({ ...s, filters: next }))}
-              />
-            </div>
           );
         }
         if (name === "flows" && key === "rotation_panel") {
@@ -2059,7 +1789,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       <button
         type="submit"
         className="tc-btn tc-btn-primary"
-        disabled={save.isPending || Boolean(schemaError) || detailBlocked || selectorCatalogBlocked}
+        disabled={save.isPending || Boolean(editorValidationError) || detailBlocked || selectorCatalogBlocked}
         form="entity-form"
       >
         {save.isPending ? "Saving…" : label}
@@ -2094,6 +1824,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 detailBlocked ||
                 listsInvalid ||
                 selectorCatalogBlocked ||
+                Boolean(inboundError) ||
                 !String(form.name ?? "").trim()
               }
               onClick={() => {
@@ -2144,6 +1875,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   ))}
                 </div>
                 <div className="py-5">
+                  {inboundError && (
+                    <p role="alert" className="text-sm text-[var(--tc-danger)]">
+                      {inboundError} Open Parameters to review the mapping.
+                    </p>
+                  )}
                   {selectorCatalogBlocked && (
                     <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
                       A selector catalog is still loading or unavailable. Retry it before saving.
@@ -2260,7 +1996,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     type="submit"
                     className="tc-btn tc-btn-primary"
                     data-testid="entity-form-submit"
-                    disabled={save.isPending || listsInvalid}
+                    disabled={save.isPending || listsInvalid || Boolean(inboundError)}
                   >
                     {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
                   </button>
@@ -2671,12 +2407,13 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     }))}
                   />
                 )}
-                {flowTab === "Filters" && (
+                <div hidden={flowTab !== "Filters"}>
                   <FlowFiltersEditor
                     value={flowForm.filters}
+                    active={flowTab === "Filters"}
                     onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
                   />
-                )}
+                </div>
                 {flowTab === "Monitoring" && (
                   <label className="flex items-center gap-2 text-sm">
                     <input
@@ -2723,11 +2460,13 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     createFlow.isPending ||
                     flowDestinationCatalogLoading ||
                     flowDestinationCatalogError ||
+                    Boolean(newFlowFilterError) ||
                     Boolean(flowSchemaFormError(newFlowMode, { ...flowForm }, window.location.href, inlinePoolDraft)) ||
                     !flowForm.name.trim()
                   }
                   onClick={() => {
-                    if (!flowDestinationCatalogLoading && !flowDestinationCatalogError) createFlow.mutate();
+                    if (!flowDestinationCatalogLoading && !flowDestinationCatalogError && !newFlowFilterError)
+                      createFlow.mutate();
                   }}
                 >
                   {createFlow.isPending ? "Applying…" : "Apply"}
@@ -2827,6 +2566,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     {(err as Error).message}
                   </p>
                 )}
+                {(filterError || inboundError) && (
+                  <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                    {filterError || inboundError}
+                  </p>
+                )}
                 {schemaError && tab !== "Schema" && (
                   <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
                     {schemaError} Open the Schema tab to review its targets.
@@ -2844,11 +2588,22 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     ))}
                   </div>
                 )}
-                {formBody(tabKeys)}
+                {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
+                {name === "flows" && (
+                  <div hidden={tab !== "Filters"} className="space-y-2">
+                    <span className="block text-sm text-[var(--tc-text)]">Filters</span>
+                    <FlowFiltersEditor
+                      value={String(form.filters ?? "")}
+                      active={tab === "Filters"}
+                      onChange={(filters) => setForm((current) => ({ ...current, filters }))}
+                    />
+                  </div>
+                )}
                 {name === "flows" && !isNew && (
                   <div hidden={tab !== "Monitoring"} className="mt-4">
                     <FlowMonitoringPanel
                       flowId={id!}
+                      active={tab === "Monitoring"}
                       flowChanged={monitoringFlowChanged}
                       onFlowChanged={() => {
                         setMonitoringFlowChanged(true);

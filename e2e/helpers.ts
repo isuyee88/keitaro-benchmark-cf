@@ -85,6 +85,10 @@ export interface SettingsMockState {
 }
 
 export async function mockSettingsApi(page: Page, overrides: Record<string, unknown> = {}): Promise<SettingsMockState> {
+  // Existing editor fixtures need a default for the separately paginated history endpoint.
+  await page.route("**/api/admin/flows/*/monitoring-events?**", (route) =>
+    route.fulfill({ json: { ok: true, total: 0, limit: 20, offset: 0, events: [] } }),
+  );
   const state: SettingsMockState = {
     saves: [],
     data: {
