@@ -86,6 +86,8 @@ describe("immutable LP content and Flow schema versions", () => {
     "<!DOCTYPE html PUBLIC '<a href=\"{offer}\">'>",
     '<noscript><a href="{offer}"></noscript>',
     '<select><option><a href="{offer}"></option></select>',
+    '<template><a href="{offer}">CTA</a></template>',
+    '<frameset><a href="{offer}">CTA</a></frameset>',
     "",
     "plain text",
     "<!-- unterminated",
@@ -110,6 +112,7 @@ describe("immutable LP content and Flow schema versions", () => {
     '<img src="x"><a href="{offer}">real</a>',
     'literal < 3 <a disabled =odd href="{offer}">real</a>',
     '<!DOCTYPE html><a href="{offer}">real</a>',
+    '<template><a href="{offer}">inert</a></template><a href="{offer}">real</a>',
   ])("accepts explicit href placeholders without rewriting markup: %s", async (text) => {
     expect((await saveLandingRuntimeVersion(DB, { landingId: "3", html: text }))!.html).toBe(text);
   });
