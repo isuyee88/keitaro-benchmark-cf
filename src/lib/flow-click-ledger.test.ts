@@ -22,17 +22,31 @@ describe("#190 permanent Flow entry-click ledger", () => {
   it("rejects the open current hour before D1 or Analytics SQL access", async () => {
     const DB = { prepare: vi.fn(), batch: vi.fn() };
     const ANALYTICS_SQL = { query: vi.fn() };
-    expect(
-      await rollupFlowClickHour({ DB, ANALYTICS_SQL }, scope, "2026-11-09T12:00:00.000Z", { nowMs }),
-    ).toEqual({ ok: false, code: "invalid_range" });
+    expect(await rollupFlowClickHour({ DB, ANALYTICS_SQL }, scope, "2026-11-09T12:00:00.000Z", { nowMs })).toEqual({
+      ok: false,
+      code: "invalid_range",
+    });
     expect(DB.prepare).not.toHaveBeenCalled();
     expect(ANALYTICS_SQL.query).not.toHaveBeenCalled();
   });
 
   it("never treats an unavailable D1 binding as an available historical zero", async () => {
-    expect(await readFlowClickHistory(undefined, scope, { sinceHourUtc: hour, untilIso: new Date(nowMs).toISOString() })).toEqual({
+    expect(
+      await readFlowClickHistory(undefined, scope, { sinceHourUtc: hour, untilIso: new Date(nowMs).toISOString() }),
+    ).toEqual({
       ok: false,
       code: "binding_missing",
     });
+  });
+
+  it("never publishes an expired Analytics Engine range as a zero hour", async () => {
+    const DB = { prepare: vi.fn(), batch: vi.fn() };
+    const ANALYTICS_SQL = { query: vi.fn() };
+    expect(await rollupFlowClickHour({ DB, ANALYTICS_SQL }, scope, "2026-01-01T00:00:00.000Z", { nowMs })).toEqual({
+      ok: false,
+      code: "source_range_unavailable",
+    });
+    expect(DB.prepare).not.toHaveBeenCalled();
+    expect(ANALYTICS_SQL.query).not.toHaveBeenCalled();
   });
 });
