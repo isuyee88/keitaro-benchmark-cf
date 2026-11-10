@@ -99,6 +99,7 @@ function hasCta(html: string): boolean {
     "wbr",
   ]);
   const stack: string[] = [];
+  const inertContexts = new Set(["select", "option", "template", "frameset"]);
   while (offset < html.length) {
     const start = html.indexOf("<", offset);
     if (start < 0) return false;
@@ -183,7 +184,7 @@ function hasCta(html: string): boolean {
     if (!closed) return false;
     if (name === "a") {
       const hrefs = attributes.filter((attribute) => attribute.name === "href");
-      if (hrefs.length === 1 && hrefs[0].value === "{offer}" && !stack.includes("select") && !stack.includes("option"))
+      if (hrefs.length === 1 && hrefs[0].value === "{offer}" && !stack.some((parent) => inertContexts.has(parent)))
         return true;
     }
     offset = cursor;

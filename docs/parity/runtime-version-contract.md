@@ -13,26 +13,31 @@ configuration versions, never one D1 row per click or visitor.
 | Version | Identity | Content |
 | --- | --- | --- |
 | Landing | `landingId + SHA256(original UTF8 HTML)` | Original HTML and controlled `{kind:"anchor_href", placeholder:"{offer}"}` metadata |
-| Flow | `flowId + schemaRevision` | `v`, Campaign/Flow IDs, schema revision, Before/After Click, independent Landing and Offer pools |
+| Flow | `flowId + flowVersionId` | `v`, Campaign/Flow IDs, schema revision, Before/After Click, independent Landing and Offer pools |
 
 The Flow snapshot contains internal target IDs, weights, positions and Landing
 content hashes. It excludes mutable names, state, filters, runtime revisions,
-destination URLs and visitor decisions. Array order is retained. A Landing edit
-does not overwrite history: future traffic needs a new Flow schema revision to
-refer to the new Landing hash; already issued capabilities keep the old version.
-Current entity eligibility must be checked separately by the runtime.
+destination URLs and visitor decisions. `flowVersionId` is the SHA256 of the
+strict payload with recursively sorted object keys; array order is retained.
+It is separate from the Flow's edit `schemaRevision`. A Landing edit can create
+a second runtime snapshot with the same schema revision and a new content hash;
+already issued capabilities still reference the complete old snapshot. Reads
+never combine an old pool with the current mutable Landing HTML. Current entity
+eligibility must be checked separately by the runtime.
 
 Both writes use bound prepared statements and a single D1 batch for
 `INSERT ... ON CONFLICT DO NOTHING` followed by an independent read-back. Identical
 re-publication succeeds. Same-key different content throws `Runtime version
 conflict`. Database UPDATE/DELETE triggers also reject changes to historical
-versions, including SQL issued outside the module. There are no foreign-key
+versions, including SQL issued outside the module. A BEFORE INSERT guard rejects
+same-key different content even for SQLite `INSERT OR REPLACE`, which can bypass
+ordinary DELETE triggers. There are no foreign-key
 cascades or automatic history cleanup. Any future retention/contraction needs
 its own approved migration and compatibility policy.
 
 Landing HTML is retained byte-for-byte. A conservative lexer recognizes an
 explicit `<a href="{offer}">` placeholder, excluding comments, raw-text elements,
-declarations, duplicate href attributes and inert select/option contexts. It does
+declarations, duplicate href attributes and inert select/option/template/frameset contexts. It does
 not replace text. A page without a supported explicit CTA returns `null`, so
 legacy paired HTML can retain its existing behavior. Delivery must replace the
 actual anchor attribute with Cloudflare HTMLRewriter, then verify that a usable
@@ -64,7 +69,8 @@ rejected. TTL must be positive and at most 86400 seconds; expiry is exclusive an
 issuance may be at most 300 seconds ahead of verification. Tokens are limited to
 8192 ASCII characters, and noncanonical base64 or JSON is rejected.
 
-References are Campaign, Flow, schema revision, Landing, Landing content hash,
+References are Campaign, Flow, Flow content hash (`flowVersionId`), schema
+revision, Landing, Landing content hash,
 root click ID, UUID nonce and Source ID. No configured Source is represented by
 an empty Source ID. Other internal IDs must be nonempty and at most 128
 characters. `stage=before_click` requires a chosen Offer ID;
@@ -88,11 +94,12 @@ Offer attribution must be enforced by the integrating route and Durable Object.
 ## Local verification
 
 `npx vitest run src/lib/cta-token.test.ts src/lib/runtime-versions.test.ts
---silent --maxWorkers=2` passed 107 tests on 2026-11-10. Tests apply the real
+--silent --maxWorkers=2` passed 113 tests on 2026-11-10. Tests apply the real
 migration to the full SQLite chain and cover concurrent conflicting writers,
-read-back, corruption, immutable historical rows, hostile token schemas,
+read-back, corruption, immutable historical rows including SQL REPLACE,
+coexisting Landing revisions under the same Flow schema revision, hostile token schemas,
 cross-purpose signatures, key rotation, audiences and time boundaries.
 
-V8 focused coverage: 99.09% lines, 93.46% branches overall; CTA branches 94.59%
-and runtime-version branches 92.8%. This is module evidence, not end-to-end or
+V8 focused coverage: 98.7% lines, 92.23% branches overall; CTA branches 94.59%
+and runtime-version branches 90.9%. This is module evidence, not end-to-end or
 deployment acceptance. No remote writes, migrations or cleanup were performed.
