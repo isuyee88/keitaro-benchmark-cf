@@ -14,6 +14,7 @@ import InboundParametersEditor from "../components/InboundParametersEditor";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
 import FlowFavouriteButton from "../components/FlowFavouriteButton";
 import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
+import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
@@ -86,6 +87,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "payout_auto",
       "conversion_cap_enabled",
       "daily_cap",
+      "total_cap",
       "conversion_timezone",
       "alternative_offer_id",
     ],
@@ -2587,6 +2589,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       </p>
                     ))}
                   </div>
+                )}
+                {name === "offers" && !isNew && tab === "Main" && (
+                  <OfferCapacityStatus offerId={id!} enabled={Number(q.data?.conversion_cap_enabled) === 1} />
                 )}
                 {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
                 {name === "flows" && (

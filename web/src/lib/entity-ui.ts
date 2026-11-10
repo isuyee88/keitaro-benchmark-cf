@@ -105,6 +105,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     columns: [
       { key: "id", label: "ID", kind: "id" },
       { key: "name", label: "Name", kind: "name" },
+      { key: "capacity", label: "Capacity", kind: "text" },
       { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
       { key: "cost", label: "Cost", metric: "cost", align: "right" },
       { key: "leads", label: "Leads", metric: "leads", align: "right" },

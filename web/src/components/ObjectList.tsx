@@ -13,6 +13,7 @@ import Pagination from "./Pagination";
 import ToneValue from "./ToneValue";
 import FlowFavouriteButton from "./FlowFavouriteButton";
 import FlowFavouriteFilter from "./FlowFavouriteFilter";
+import { offerCapacityText } from "../lib/offer-capacity";
 import { csvCell } from "../lib/csv";
 import { downloadCsvAndRecord } from "../lib/exports";
 import { cloneFlow } from "../lib/flow-clone";
@@ -408,6 +409,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         source: sourceFilter || undefined,
         network: networkFilter || undefined,
         favourite: name === "flows" && favouriteOnly ? true : undefined,
+        includeCapacity: name === "offers" ? true : undefined,
         sort,
         order,
       }),
@@ -559,6 +561,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
     }
     if (col.metric) return statsQ.error ? "—" : metricText(col.metric, stats.get(String(row.id)));
     switch (col.key) {
+      case "capacity":
+        return offerCapacityText(row.capacity);
       case "source":
         return row.default_source_id == null ? "—" : String(row.default_source_id);
       case "group":

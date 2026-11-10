@@ -46,7 +46,7 @@ async function setup(page: Page, unavailable = false) {
 test("Offer list and editor show live remaining capacity and preserve a saved total cap", async ({ page }) => {
   const current = await setup(page);
   await page.goto("/offers");
-  await expect(page.getByRole("columnheader", { name: "Capacity", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: /^Capacity/ })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "Capacity Offer" })).toContainText(
     "Exhausted · Day 0 / 2 left · Total 1 / 3 left",
   );

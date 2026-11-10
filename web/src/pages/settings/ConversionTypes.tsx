@@ -4,6 +4,7 @@ import { useState } from "react";
 import Modal from "../../components/Modal";
 import { newId, type ConversionType } from "../../lib/settings";
 import { SettingsShell } from "./SettingsShell";
+import { offerCapacityEffect } from "../../../../shared/conversion-capacity";
 
 const EMPTY: ConversionType = {
   id: "",
@@ -13,6 +14,7 @@ const EMPTY: ConversionType = {
   includeInRevenue: true,
   sendPostback: false,
   nextStatuses: [],
+  offerCapacity: "ignore",
 };
 
 export default function ConversionTypes({
@@ -44,7 +46,12 @@ export default function ConversionTypes({
     setEditing({ ...EMPTY });
   };
   const openEdit = (item: ConversionType) => {
-    setDraft({ ...item, values: [...item.values], nextStatuses: [...item.nextStatuses] });
+    setDraft({
+      ...item,
+      values: [...item.values],
+      nextStatuses: [...item.nextStatuses],
+      offerCapacity: offerCapacityEffect(item.id, [item]),
+    });
     setValuesText(item.values.join(", "));
     setEditing(item);
   };
@@ -84,6 +91,7 @@ export default function ConversionTypes({
               <th className="w-[150px]">Include in conversions</th>
               <th className="w-[140px]">Include in revenue</th>
               <th className="w-[170px]">Send postback to traffic source</th>
+              <th>Offer capacity</th>
               <th className="w-[60px]" aria-label="actions" />
             </tr>
           </thead>
@@ -110,6 +118,7 @@ export default function ConversionTypes({
                 <td>{item.includeInConversions ? "✓" : "—"}</td>
                 <td>{item.includeInRevenue ? "✓" : "—"}</td>
                 <td>{item.sendPostback ? "Send" : "Do not send"}</td>
+                <td>{offerCapacityEffect(item.id, [item])}</td>
                 <td>
                   <button
                     type="button"
@@ -124,7 +133,7 @@ export default function ConversionTypes({
             ))}
             {items.length === 0 && (
               <tr>
-                <td colSpan={6} className="text-center text-[var(--tc-text-muted)]">
+                <td colSpan={7} className="text-center text-[var(--tc-text-muted)]">
                   No data
                 </td>
               </tr>
@@ -181,6 +190,21 @@ export default function ConversionTypes({
                 onChange={(e) => setDraft({ ...draft, sendPostback: e.target.checked })}
               />
               Send postback to traffic source
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block">Offer capacity</span>
+              <select
+                className="tc-input w-full"
+                aria-label="Offer capacity"
+                value={draft.offerCapacity ?? "ignore"}
+                onChange={(event) =>
+                  setDraft({ ...draft, offerCapacity: event.target.value as ConversionType["offerCapacity"] })
+                }
+              >
+                <option value="increase">Increase used capacity</option>
+                <option value="decrease">Release used capacity</option>
+                <option value="ignore">No change</option>
+              </select>
             </label>
             {/* #49 Next statuses：有向合法流转（复选组，选项 = 其他类型，自身被排除防自环）。 */}
             <fieldset className="space-y-2">

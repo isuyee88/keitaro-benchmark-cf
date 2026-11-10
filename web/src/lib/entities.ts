@@ -85,6 +85,12 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "payout_auto", label: "Payout auto", type: "checkbox", defaultValue: 0 },
       { key: "conversion_cap_enabled", label: "Conversion cap enabled", type: "checkbox", defaultValue: 0 },
       { key: "daily_cap", label: "Daily cap", type: "number" },
+      {
+        key: "total_cap",
+        label: "Total cap",
+        type: "number",
+        helpText: "Lifetime conversion limit. Empty means unlimited; zero blocks delivery.",
+      },
       { key: "conversion_timezone", label: "Conversion timezone", type: "text", placeholder: "America/New_York" },
       { key: "alternative_offer_id", label: "Alternative offer ID", type: "text" },
       { key: "notes", label: "Notes", type: "textarea" },
@@ -405,6 +411,7 @@ export interface EntityListQuery {
   network?: string;
   campaignId?: string;
   favourite?: boolean;
+  includeCapacity?: boolean;
   sort?: string;
   order?: "asc" | "desc";
 }
@@ -427,6 +434,7 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.network) qs.set("network", params.network);
   if (params.campaignId) qs.set("campaign_id", params.campaignId);
   if (params.favourite !== undefined) qs.set("favourite", params.favourite ? "1" : "0");
+  if (params.includeCapacity !== undefined) qs.set("include_capacity", params.includeCapacity ? "1" : "0");
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
   const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`);
