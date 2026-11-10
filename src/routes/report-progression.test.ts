@@ -249,7 +249,7 @@ describe("#250 single Flow reader boundary", () => {
     vi.useFakeTimers();
     try {
       let settled = false;
-      const result = request(e).then((response) => {
+      const result = Promise.resolve(request(e)).then((response) => {
         settled = true;
         return response;
       });
