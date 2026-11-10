@@ -53,7 +53,7 @@ own selection rules.
 | Text masks / regular expressions | Safe whole-value `*` (any span), `?` (one ASCII digit), exact, contains, `@empty` | User patterns never compile to regex; PCRE explicitly rejected pending a compatible bounded engine |
 | Limit clicks per hour | Trailing 60 minutes at the click time, not the current wall-clock hour | Sample-aware soft limit, not a strong admission reservation |
 | Limit clicks rolling 24 hours | Trailing 24 hours | Same soft-limit boundary |
-| Limit clicks total | Permanent receipt-backed hourly history plus the disjoint current-hour AE tail, labelled “Lifetime total” | Complete coverage since the Flow's creation is required; missing history is unavailable and skips this Flow |
+| Limit clicks total | Permanent receipt-backed hourly history plus the disjoint current-hour AE tail, labelled “Lifetime total” | Complete coverage since the Flow's creation is required; missing history makes this limit unavailable, while another matching OR condition may still select the Flow |
 
 Short-window counters and the current-hour tail use one Analytics SQL query per
 Campaign cache miss and fixed dataset selection. Lifetime filters additionally

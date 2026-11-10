@@ -350,7 +350,7 @@ export default function FlowFiltersEditor({
                       {row.window === "per_hour"
                         ? "Counts the preceding 60 minutes."
                         : row.window === "all_time"
-                          ? "Uses receipt-backed hourly history since this Flow was created plus the current-hour estimate. Missing history skips this Flow."
+                          ? "Uses receipt-backed hourly history since this Flow was created plus the current-hour estimate. Missing history cannot satisfy this limit; other OR filters can still match."
                           : "Counts the preceding rolling 24 hours."}{" "}
                       This is a soft limit; delayed or concurrent counts can exceed it.
                     </p>

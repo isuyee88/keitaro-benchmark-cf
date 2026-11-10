@@ -16,13 +16,11 @@ describe("bounded permanent Flow ledger Cron work", () => {
       DB,
       ENVIRONMENT: "prod",
       ANALYTICS_SQL: {
-        query: vi
-          .fn()
-          .mockResolvedValue({
-            data: [{ flowId: "1", clicks: 2 }],
-            rows: 1,
-            statistics: { elapsed_ms: 1, rows_read: 1, bytes_read: 2 },
-          }),
+        query: vi.fn().mockResolvedValue({
+          data: [{ flowId: "1", clicks: 2 }],
+          rows: 1,
+          statistics: { elapsed_ms: 1, rows_read: 1, bytes_read: 2 },
+        }),
       },
       AE_STATS_CACHE: {
         get: vi.fn(async (key: string) => cache.get(key) ?? null),
