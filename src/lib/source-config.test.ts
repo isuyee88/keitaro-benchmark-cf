@@ -1,7 +1,30 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadSourceInboundAliases, storedInboundAliases, syncSourceConfig } from "./source-config";
 
 describe("configured Source inbound alias cache", () => {
+  afterEach(() => vi.useRealTimers());
+  it.each(["cache", "database"])("bounds the total %s read and cannot start late fallback work", async (stage) => {
+    vi.useFakeTimers();
+    let release!: (value: null) => void;
+    const held = new Promise<null>((resolve) => {
+      release = resolve;
+    });
+    const first = vi.fn().mockImplementation(() => held);
+    const db = { prepare: vi.fn().mockReturnValue({ bind: () => ({ first }) }) };
+    const kv = { get: vi.fn().mockImplementation(() => (stage === "cache" ? held : Promise.resolve(null))) };
+    let result: unknown;
+    const loading = loadSourceInboundAliases(kv as never, "7", db as never).then((value) => {
+      result = value;
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(251);
+      expect(result).toEqual({});
+    } finally {
+      release(null);
+      await loading;
+    }
+    if (stage === "cache") expect(db.prepare).not.toHaveBeenCalled();
+  });
   it("keeps inbound maps separate from outbound templates and tolerates missing historical config", () => {
     expect(storedInboundAliases(null)).toEqual({});
     expect(storedInboundAliases("")).toEqual({});

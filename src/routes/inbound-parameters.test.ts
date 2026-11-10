@@ -170,4 +170,41 @@ describe("Source and Campaign inbound map storage to real click decision", () =>
       .run();
     expect(await loadSourceInboundAliases(kv, row.id, DB)).toEqual({});
   });
+
+  it("cannot overwrite a newer Source archive with a late click read-through", async () => {
+    const row = await mappedSource();
+    values.delete(`source:${row.id}`);
+    const stale = await DB.prepare("SELECT id,status,archived_at,inbound_parameters FROM sources WHERE id=?")
+      .bind(row.id)
+      .first();
+    let announce!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const delayedDb = {
+      prepare: () => ({
+        bind: () => ({
+          first: async () => {
+            announce();
+            await held;
+            return stale;
+          },
+        }),
+      }),
+    };
+    const read = loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE as KVNamespace, row.id, delayedDb as never);
+    await started;
+    try {
+      expect((await adminRequest(`/api/admin/sources/${row.id}`, { method: "DELETE" }, env)).status).toBe(200);
+    } finally {
+      release();
+    }
+    await read;
+    expect(JSON.parse(values.get(`source:${row.id}`)!).status).toBe("archived");
+    expect(await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE as KVNamespace, row.id, DB)).toEqual({});
+  });
 });

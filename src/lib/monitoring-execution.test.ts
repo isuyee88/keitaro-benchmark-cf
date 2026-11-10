@@ -33,7 +33,7 @@ describe("#172 Monitoring actions and execution safety", () => {
     };
     const inserted = await DB.prepare(
       `INSERT INTO monitoring_tasks (flow_id,target_type,target_value,condition_type,condition_value,
-       action_type,action_value,interval_minutes,state) VALUES (?,?,?,?,?,?,?,?,?)`,
+       action_type,action_value,interval_minutes,state,scan_page) VALUES (?,?,?,?,?,?,?,?,?,?)`,
     )
       .bind(
         task.flow_id,
@@ -45,6 +45,7 @@ describe("#172 Monitoring actions and execution safety", () => {
         task.action_value,
         task.interval_minutes,
         task.state,
+        task.scan_page ?? 0,
       )
       .run();
     return (await DB.prepare("SELECT * FROM monitoring_tasks WHERE id=?")
@@ -62,6 +63,13 @@ describe("#172 Monitoring actions and execution safety", () => {
     expect(put).toHaveBeenCalled();
     const events = await DB.prepare("SELECT condition_outcome,action_applied FROM monitoring_events").all();
     expect(events.results).toEqual([{ condition_outcome: "met", action_applied: 1 }]);
+  });
+
+  it.each([404, 410])("disables the Flow when a removed landing responds HTTP %d", async (status) => {
+    const task = await seed();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Page removed", { status })));
+    expect(await run(task)).toMatchObject({ outcome: "met", cause: `http-${status}`, actionApplied: true });
+    expect(await DB.prepare("SELECT state FROM flows WHERE id=1").first()).toEqual({ state: "inactive" });
   });
 
   it("replaces a direct URL through the runtime mutation boundary", async () => {
@@ -144,8 +152,8 @@ describe("#172 Monitoring actions and execution safety", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("does not fake an antivirus scan without a trusted provider", async () => {
-    const task = await seed({ condition_type: "av_detected" } as any);
+  it.each([0, 1])("does not fake an antivirus scan without a provider when scan_page=%d", async (scan_page) => {
+    const task = await seed({ condition_type: "av_detected", scan_page } as any);
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
     expect(await run(task)).toMatchObject({
@@ -154,6 +162,7 @@ describe("#172 Monitoring actions and execution safety", () => {
       actionApplied: false,
     });
     expect(fetcher).not.toHaveBeenCalled();
+    expect(await DB.prepare("SELECT state FROM flows WHERE id=1").first()).toEqual({ state: "active" });
   });
 
   it("does not treat an uninspected oversized page as missing a keyword", async () => {
