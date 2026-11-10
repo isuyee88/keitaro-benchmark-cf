@@ -53,10 +53,7 @@ function failureStatus(code: RollupFailure): 409 | 503 {
   return code === "quota_exhausted" || code === "lease_busy" ? 409 : 503;
 }
 
-function failureResponse(
-  c: DiagnosticContext,
-  code: RollupFailure,
-) {
+function failureResponse(c: DiagnosticContext, code: RollupFailure) {
   noStore(c);
   return c.json({ ok: false, synthetic: true, captureState: "not_enabled", code, reason: code }, failureStatus(code));
 }
@@ -75,7 +72,8 @@ async function parseAttempt(c: DiagnosticContext): Promise<1 | 2 | null> {
   const contentType = (c.req.header("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
   if (contentType !== "application/json") return null;
   const contentLength = c.req.header("content-length");
-  if (contentLength !== undefined && (!/^\d+$/.test(contentLength) || Number(contentLength) > MAX_BODY_BYTES)) return null;
+  if (contentLength !== undefined && (!/^\d+$/.test(contentLength) || Number(contentLength) > MAX_BODY_BYTES))
+    return null;
   const stream = c.req.raw.body;
   if (!stream) return null;
   const reader = stream.getReader();
@@ -127,7 +125,10 @@ progressionRollupDiagnostic.get("/", async (c) => {
   const limited = await limiter(c.env);
   if (limited !== "allowed") {
     if (limited === "rate_limited") c.header("Retry-After", "60");
-    return c.json({ ok: false, synthetic: true, captureState: "not_enabled", code: limited }, limited === "rate_limited" ? 429 : 503);
+    return c.json(
+      { ok: false, synthetic: true, captureState: "not_enabled", code: limited },
+      limited === "rate_limited" ? 429 : 503,
+    );
   }
   const result = await readRollup(c.env.DB, identity, DIAGNOSTIC_FLOW);
   if (result.state === "unavailable") {
@@ -162,7 +163,10 @@ progressionRollupDiagnostic.post("/", async (c) => {
   const limited = await limiter(c.env);
   if (limited !== "allowed") {
     if (limited === "rate_limited") c.header("Retry-After", "60");
-    return c.json({ ok: false, synthetic: true, captureState: "not_enabled", code: limited }, limited === "rate_limited" ? 429 : 503);
+    return c.json(
+      { ok: false, synthetic: true, captureState: "not_enabled", code: limited },
+      limited === "rate_limited" ? 429 : 503,
+    );
   }
   const acquired = await acquireRollup(c.env.DB, identity, attempt, workerVersion(c.env));
   if (!acquired.ok) return failureResponse(c, acquired.code);

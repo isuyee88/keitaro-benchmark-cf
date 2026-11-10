@@ -194,6 +194,26 @@ describe("#255 fixed Preview rollup diagnostic boundary", () => {
     expect(res.status).toBe(503);
     expect(await res.text()).not.toContain("private");
   });
+
+  it.each([
+    [{ success: false }, 429, "rate_limited"],
+    [{}, 503, "limiter_unavailable"],
+  ] as const)(
+    "denies valid POST before consuming a durable slot when limiter returns %j",
+    async (result, status, code) => {
+      const env = resources();
+      env.ADMIN_RATE_LIMITER.limit.mockResolvedValue(result as never);
+      const response = await request(env, '{"attempt":1}');
+      expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("retry-after")).toBe(status === 429 ? "60" : null);
+      expect(await response.json()).toMatchObject({ ok: false, code, captureState: "not_enabled" });
+      expect(env.DB.prepare).not.toHaveBeenCalled();
+      expect(env.DB.batch).not.toHaveBeenCalled();
+      expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+      expect(env.PROGRESSION_AE.writeDataPoint).not.toHaveBeenCalled();
+    },
+  );
   it("GET absent is one read, no insert, no source, and no capture inference", async () => {
     const db = await sqlite();
     const env = { ...resources(), DB: db };
