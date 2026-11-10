@@ -53,14 +53,18 @@ own selection rules.
 | Text masks / regular expressions | Safe whole-value `*` (any span), `?` (one ASCII digit), exact, contains, `@empty` | User patterns never compile to regex; PCRE explicitly rejected pending a compatible bounded engine |
 | Limit clicks per hour | Trailing 60 minutes at the click time, not the current wall-clock hour | Sample-aware soft limit, not a strong admission reservation |
 | Limit clicks rolling 24 hours | Trailing 24 hours | Same soft-limit boundary |
-| Limit clicks total | Current AE-retained total, visibly labelled “All retained data” | **Not a permanent lifetime counter; #190 remains open for this difference** |
+| Limit clicks total | Permanent receipt-backed hourly history plus the disjoint current-hour AE tail, labelled “Lifetime total” | Complete coverage since the Flow's creation is required; missing history is unavailable and skips this Flow |
 
-Counters use one Analytics SQL query per Campaign cache miss and fixed dataset
-selection. SQL COUNT/SUM apply automatic sampling weights; multiplying by
+Short-window counters and the current-hour tail use one Analytics SQL query per
+Campaign cache miss and fixed dataset selection. Lifetime filters additionally
+read the permanent D1 ledger described in [the ledger contract](flow-click-ledger-contract.md).
+Only complete, validated historical coverage produces a numeric lifetime total;
+unknown or expired gaps never become zero. SQL COUNT/SUM apply automatic sampling weights; multiplying by
 `_sample_interval` would weight them twice. All three windows must be finite,
-nonnegative, monotonic and within safe numeric bounds. Duplicate rows, truncated
+nonnegative and within safe numeric bounds; known totals must be monotonic. Duplicate rows, truncated
 results (more than 1000 groups), invalid responses and read timeouts are
-unavailable. A validated empty response is a known zero. The logical cache age is
+unavailable. A validated empty AE response establishes short-window zero; lifetime
+zero also requires complete ledger coverage. The logical cache age is
 five seconds; a 1.5-second deadline covers cache and SQL reads. Late SQL completion
 cannot publish the expired result. AE sampling, ingestion delay and caching mean
 these limits can overshoot; they cannot serve as a billing/capacity ledger.
@@ -96,7 +100,7 @@ booleans, incomplete drafts across Tabs and independent Source/Campaign maps.
 Fixture browser results do not prove remote schema or business availability.
 
 The unified PR still requires final exact-HEAD checks, migration guard/drift,
-Preview and deployment verification. Permanent total counts, the final live
-filter-to-destination browser matrix and any provider-backed parity remain
+Preview and deployment verification. The final live filter-to-destination browser
+matrix, permanent-ledger coverage and any provider-backed parity remain
 explicit acceptance gaps. Do not close #190 from unit tests or visible controls
 alone.

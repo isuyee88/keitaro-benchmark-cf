@@ -343,14 +343,14 @@ export default function FlowFiltersEditor({
                       >
                         <option value="per_hour">Previous 60 minutes</option>
                         <option value="rolling_24h">Rolling 24 hours</option>
-                        <option value="all_time">All retained data</option>
+                        <option value="all_time">Lifetime total</option>
                       </select>
                     </label>
                     <p data-testid={`flow-click-limit-help-${number}`} className="text-xs text-[var(--tc-muted)]">
                       {row.window === "per_hour"
                         ? "Counts the preceding 60 minutes."
                         : row.window === "all_time"
-                          ? "Counts only retained Analytics Engine data, not a permanent lifetime ledger."
+                          ? "Counts permanent hourly history plus the current hour. Incomplete history is unknown and skips this Flow."
                           : "Counts the preceding rolling 24 hours."}{" "}
                       This is a soft limit; delayed or concurrent counts can exceed it.
                     </p>

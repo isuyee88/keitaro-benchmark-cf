@@ -154,12 +154,12 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         label: "Bind visitors",
         type: "select",
         helpText:
-          "Flow binding (s) works with weighted Regular flows when tracking cookies and data collection are enabled. A signed browser identity cookie lasts one year; this Campaign's binding uses the TTL above. Disabling tracking cookies stops reading and renewing the identity. Saving this Campaign resets its bindings. Landing and Offer binding (sl/slo) is not implemented; existing values are preserved.",
+          "With tracking cookies and data collection enabled, s binds a weighted Regular Flow, sl also retains its Landing, and slo retains the original Offer choice. After Click chooses the Offer at the CTA for independent pools. Binding uses the TTL above and resets when Campaign binding settings change. Current target eligibility and Offer capacity still apply.",
         options: [
           { value: "", label: "—" },
           { value: "s", label: "Flow (s)" },
-          { value: "sl", label: "Flow + Landing (sl) — incomplete" },
-          { value: "slo", label: "Flow + Landing + Offer (slo) — incomplete" },
+          { value: "sl", label: "Flow + Landing (sl)" },
+          { value: "slo", label: "Flow + Landing + Offer (slo)" },
         ],
       },
       { key: "cost_auto", label: "Cost auto", type: "checkbox", defaultValue: 0 },
@@ -222,7 +222,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         type: "select",
         options: [
           { value: "before_click", label: "Before Click" },
-          { value: "after_click", label: "After Click (legacy value; not implemented)" },
+          { value: "after_click", label: "After Click (independent pools)" },
         ],
         defaultValue: "before_click",
       },
