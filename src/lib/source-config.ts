@@ -31,31 +31,43 @@ export async function loadSourceInboundAliases(
   db?: D1Database,
 ): Promise<InboundAliases> {
   if (!sourceId) return {};
-  try {
-    const raw = await kv.get(`source:${sourceId}`);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.sourceId === sourceId && ["active", "paused", "archived"].includes(parsed.status))
-        return parsed.status === "active" ? storedInboundAliases(parsed.inboundAliases) : {};
-    }
-  } catch {
-    /* A missing or unreadable cache does not establish the Source's current configuration. */
-  }
-  if (!db) return {};
-  try {
-    const row = await db
-      .prepare("SELECT id, status, archived_at, inbound_parameters FROM sources WHERE id = ?")
-      .bind(sourceId)
-      .first<Record<string, unknown>>();
-    if (!row) return {};
-    const snapshot = { ...row, id: sourceId };
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const read = async (): Promise<InboundAliases> => {
     try {
-      await syncSourceConfig(kv, snapshot);
+      const raw = await kv.get(`source:${sourceId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.sourceId === sourceId && ["active", "paused", "archived"].includes(parsed.status))
+          return parsed.status === "active" ? storedInboundAliases(parsed.inboundAliases) : {};
+      }
     } catch {
-      /* This request can still use the authoritative D1 row when cache publication fails. */
+      /* A missing or unreadable cache does not establish the Source's current configuration. */
     }
-    return !row.archived_at && row.status === "active" ? storedInboundAliases(row.inbound_parameters) : {};
-  } catch {
-    return {};
+    if (!db || expired) return {};
+    try {
+      const row = await db
+        .prepare("SELECT id, status, archived_at, inbound_parameters FROM sources WHERE id = ?")
+        .bind(sourceId)
+        .first<Record<string, unknown>>();
+      // Click reads never republish a snapshot: a late refill could overwrite a newer archive or Source edit.
+      // After expiry, use the indexed D1 row until the next Source lifecycle write refreshes KV.
+      return row && !row.archived_at && row.status === "active" ? storedInboundAliases(row.inbound_parameters) : {};
+    } catch {
+      return {};
+    }
+  };
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<InboundAliases>((resolve) => {
+        timer = setTimeout(() => {
+          expired = true;
+          resolve({});
+        }, 250);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }

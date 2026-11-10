@@ -157,7 +157,11 @@ async function evaluate(env: Env, task: MonitoringTaskRow): Promise<Evaluation> 
   if (!url) return { outcome: "error", cause: "target-unresolved" };
   try {
     const response = await monitoringRequest(url, { readBody: !down });
-    if (down) return { outcome: response.status >= 500 ? "met" : "not_met", cause: `http-${response.status}` };
+    if (down)
+      return {
+        outcome: response.status === 404 || response.status === 410 || response.status >= 500 ? "met" : "not_met",
+        cause: `http-${response.status}`,
+      };
     const hit = response.body.includes(task.condition_value!);
     return {
       outcome: (task.condition_type === "contains" ? hit : !hit) ? "met" : "not_met",
