@@ -122,6 +122,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     if (!(await validTargets(c, key, children[key])))
       return invalid(c, `${key} targets must be distinct, exist and not be archived`);
   if (next.landing_offer_mode === "independent" && next.state === "active") {
+    if (!next.campaign_id) return invalid(c, "active independent Flows require a Campaign");
     const error = await independentActivationError(c.env.DB, children.landing_pool, children.offer_pool);
     if (error) return invalid(c, error);
   }
