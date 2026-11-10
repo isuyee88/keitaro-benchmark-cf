@@ -48,6 +48,54 @@ describe("Monitoring API configuration, actions and history", () => {
     expect(await DB.prepare("SELECT state FROM monitoring_tasks WHERE id=?").bind(task.id).first()).toEqual({ state: "paused" });
   });
 
+  it("fences a real SQL write when a competing save changes the task after it was loaded", async () => {
+    const { task } = await create();
+    const prepare = DB.prepare.bind(DB);
+    let raced = false;
+    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.startsWith("UPDATE monitoring_tasks SET target_type")) return statement;
+      return {
+        bind: (...parameters: unknown[]) => {
+          const bound = statement.bind(...parameters);
+          return {
+            run: async () => {
+              if (!raced) {
+                raced = true;
+                await prepare("UPDATE monitoring_tasks SET state='paused' WHERE id=?").bind(task.id).run();
+              }
+              return bound.run();
+            },
+          };
+        },
+      };
+    });
+    expect((await call("PUT", `${base}/${task.id}`, { ...payload, task_revision: task.task_revision })).status).toBe(409);
+    expect(await prepare("SELECT state FROM monitoring_tasks WHERE id=?").bind(task.id).first()).toEqual({ state: "paused" });
+  });
+
+  it("refuses an in-flight save if the Flow is archived before the SQL write", async () => {
+    const { task } = await create();
+    const prepare = DB.prepare.bind(DB);
+    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.startsWith("UPDATE monitoring_tasks SET target_type")) return statement;
+      return {
+        bind: (...parameters: unknown[]) => {
+          const bound = statement.bind(...parameters);
+          return {
+            run: async () => {
+              await prepare("UPDATE flows SET archived_at='2026-11-10' WHERE id=1").run();
+              return bound.run();
+            },
+          };
+        },
+      };
+    });
+    expect((await call("PUT", `${base}/${task.id}`, { ...payload, state: "paused", task_revision: task.task_revision })).status).toBe(404);
+    expect(await prepare("SELECT state FROM monitoring_tasks WHERE id=?").bind(task.id).first()).toEqual({ state: "active" });
+  });
+
   it("rejects caller generated task revisions on creation", async () => {
     expect((await call("POST", base, { ...payload, task_revision: "forged" })).status).toBe(400);
   });
@@ -61,6 +109,30 @@ describe("Monitoring API configuration, actions and history", () => {
     expect(events.status).toBe(200);
     expect(await events.json()).toMatchObject({ total: 1, events: [{ task_id: task.id, source: "manual", condition_outcome: "met", action_applied: 1, action_state: "applied" }] });
     expect((await call("GET", "/api/admin/flows/1/monitoring-events?limit=1000")).status).toBe(400);
+  });
+
+  it("paginates history with a stable timestamp/id order and accurate totals", async () => {
+    const { task } = await create();
+    for (const id of ["event-1", "event-2", "event-3"])
+      await DB.prepare(`INSERT INTO monitoring_events
+        (id,task_id,flow_id,task_revision,flow_revision,source,started_at,condition_outcome,cause,action_type,action_state)
+        VALUES (?,?,'1','task','flow','manual','2026-11-10T00:00:00Z','not_met','probe','disable_flow','not_applied')`)
+        .bind(id, task.id).run();
+    const response = await call("GET", "/api/admin/flows/1/monitoring-events?limit=2&offset=1");
+    expect(response.status).toBe(200);
+    const history = await response.json() as { limit: number; offset: number; total: number; events: Array<{ id: string }> };
+    expect(history).toMatchObject({ limit: 2, offset: 1, total: 3 });
+    expect(history.events.map((event) => event.id)).toEqual(["event-2", "event-1"]);
+    expect(await (await call("GET", "/api/admin/flows/1/monitoring-events?limit=250&offset=3")).json()).toMatchObject({ total: 3, events: [] });
+    for (const query of ["limit=0", "limit=-1", "limit=1.5", "limit=", "offset=-1", "offset=1.5", "offset=9007199254740992"])
+      expect((await call("GET", `/api/admin/flows/1/monitoring-events?${query}`)).status).toBe(400);
+  });
+
+  it("bounds replacement candidates to 16 safe HTTPS URLs", async () => {
+    const alternatives = Array.from({ length: 15 }, (_, i) => `https://fallback${i}.example/`).join("\n");
+    expect((await call("POST", base, { ...payload, action_type: "replace_direct_url", action_value: "https://primary.example/", alternative_urls: alternatives })).status).toBe(201);
+    expect((await call("POST", base, { ...payload, action_type: "replace_direct_url", action_value: "https://primary.example/", alternative_urls: alternatives + "\nhttps://overflow.example/" })).status).toBe(400);
+    expect((await call("POST", base, { ...payload, alternative_urls: "http://fallback.example/" })).status).toBe(400);
   });
 
   it.each(["PUT", "POST", "DELETE"])("hides archived parent task operations: %s", async (method) => {
