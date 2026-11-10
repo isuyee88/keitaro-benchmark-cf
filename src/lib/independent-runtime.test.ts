@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareIndependentContinuation, prepareIndependentEntry } from "./independent-runtime";
 import { verifyCtaToken } from "./cta-token";
 import { createCt3 } from "./ct3";
-import { saveFlowRuntimeVersion } from "./runtime-versions";
+import { saveFlowRuntimeVersion, saveLandingRuntimeVersion } from "./runtime-versions";
 import {
   independentFixture,
   independentInput,
@@ -159,6 +159,8 @@ describe("independent Landing/Offer runtime", () => {
     ["UPDATE flows SET state='inactive' WHERE id=2"],
     ["UPDATE flows SET landing_offer_mode='paired' WHERE id=2"],
     ["UPDATE landings SET archived_at='archived' WHERE id=3"],
+    ["UPDATE landings SET state='paused' WHERE id=3"],
+    ["UPDATE landings SET state='archived' WHERE id=3"],
     ["UPDATE offers SET status='paused' WHERE id=4"],
   ])("fails closed after current eligibility change: %s", async (sql) => {
     const { fixture: f, result } = await entry();
@@ -260,5 +262,174 @@ describe("independent Landing/Offer runtime", () => {
         root: { ...fixture.root, offerId: "5" },
       }),
     ).toMatchObject({ ok: false });
+  });
+  it.each(["301", "meta", "js"])("preserves Offer response kind %s in progression", async (kind) => {
+    fixture = await independentFixture("before_click", true);
+    await fixture.DB.prepare("UPDATE offers SET redirect_type=? WHERE id=4").bind(kind).run();
+    const result = await prepareIndependentEntry(fixture.env, independentInput(fixture));
+    expect(result.ok).toBe(true);
+    expect(fixture.writeProgression.mock.calls[0][0].blobs[12]).toBe(kind === "301" ? "http301" : kind);
+  });
+  it("expands Campaign parameter templates from signed macros and protects final click attribution", async () => {
+    fixture = await independentFixture("before_click", true);
+    await fixture.DB.prepare("UPDATE campaigns SET parameters=?,use_title_as_keyword=1 WHERE id=1")
+      .bind(
+        JSON.stringify([
+          { name: "kw", value: "{keyword}" },
+          { name: "price", value: "{cost}" },
+          { name: "original", value: "{source}" },
+          { name: "subid", value: "attacker" },
+          { name: "attrib", value: "{click_id}" },
+        ]),
+      )
+      .run();
+    const result = await prepareIndependentEntry(fixture.env, independentInput(fixture));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const url = new URL(result.response.headers.get("location")!);
+    expect(url.searchParams.get("kw")).toBe("root-keyword");
+    expect(url.searchParams.get("price")).toBe("1.25");
+    expect(url.searchParams.get("original")).toBe("root-source");
+    expect(url.searchParams.get("attrib")).toBe(url.searchParams.get("subid"));
+    expect(url.searchParams.get("keyword")).toBe("root-keyword");
+  });
+  it.each(["bad-json", "[]".repeat(10001), JSON.stringify([{ name: "x", value: 1 }])])(
+    "fails closed on corrupt current Campaign parameters %s",
+    async (parameters) => {
+      fixture = await independentFixture("before_click", true);
+      await fixture.DB.prepare("UPDATE campaigns SET parameters=? WHERE id=1").bind(parameters).run();
+      expect(await prepareIndependentEntry(fixture.env, independentInput(fixture))).toMatchObject({ ok: false });
+      expect(fixture.writeProgression).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    { unknown: "x" },
+    { cost: "-1" },
+    { cost: "9".repeat(512) },
+    { keyword: "x".repeat(513) },
+    { ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`sub_id_${i + 1}`, "x".repeat(512)])) },
+  ])("rejects noncanonical/oversized direct Offer macros %o", async (macros) => {
+    fixture = await independentFixture("before_click", true);
+    expect(await prepareIndependentEntry(fixture.env, { ...independentInput(fixture), macros })).toMatchObject({
+      ok: false,
+    });
+    expect(fixture.writeProgression).not.toHaveBeenCalled();
+  });
+  it("chooses only current active weighted targets from each immutable pool and applies a valid sticky choice", async () => {
+    fixture = await independentFixture();
+    await fixture.DB.prepare("INSERT INTO landings(id,name,html) VALUES(6,'Other Landing',?)").bind(runtimeHtml).run();
+    const landing = (await saveLandingRuntimeVersion(fixture.DB, { landingId: "6", html: runtimeHtml }))!;
+    const { flowVersionId: _hash, ...input } = fixture.version;
+    const version = await saveFlowRuntimeVersion(fixture.DB, {
+      ...input,
+      landingPool: [
+        ...input.landingPool,
+        { landingId: "6", landingVersionId: landing.contentHash, weight: 100, position: 0 },
+      ],
+      offerPool: [...input.offerPool, { offerId: "5", weight: 100, position: 0 }],
+    });
+    const binding = vi.fn().mockResolvedValue({ landingId: "6", offerId: "5" });
+    expect(
+      await prepareIndependentEntry(fixture.env, { ...independentInput(fixture), version, binding }),
+    ).toMatchObject({ ok: true, landingId: "6", actualOfferId: "5" });
+    expect(binding.mock.calls[0][0]).toMatchObject({ eligibleLandingIds: ["3", "6"], eligibleOfferIds: ["4", "5"] });
+  });
+  it("chooses an After Offer at CTA from the old pool and lets the visitor binding select among eligible targets", async () => {
+    fixture = await independentFixture("after_click");
+    const { flowVersionId: _hash, ...input } = fixture.version;
+    const version = await saveFlowRuntimeVersion(fixture.DB, {
+      ...input,
+      offerPool: [...input.offerPool, { offerId: "5", weight: 100, position: 0 }],
+    });
+    const result = await prepareIndependentEntry(fixture.env, { ...independentInput(fixture), version });
+    const p = await capability(result);
+    const binding = vi.fn().mockResolvedValue({ landingId: "3", offerId: "5" });
+    expect(
+      await prepareIndependentContinuation(fixture.env, {
+        capability: p,
+        audience: runtimeOrigin,
+        dimensions: runtimeDimensions,
+        captureGeneration: null,
+        nowMs: runtimeNow,
+        binding,
+      }),
+    ).toMatchObject({ ok: true, actualOfferId: "5" });
+    expect(binding.mock.calls[0][0]).toMatchObject({
+      stage: "cta",
+      selectionStage: "after",
+      eligibleOfferIds: ["4", "5"],
+    });
+  });
+  it("refuses a continuation sticky choice that changes a fixed Before choice or Landing", async () => {
+    const { fixture: f, result } = await entry();
+    const p = await capability(result);
+    for (const choice of [
+      { landingId: "3", offerId: "5" },
+      { landingId: "9", offerId: "4" },
+    ]) {
+      expect(
+        await prepareIndependentContinuation(f.env, {
+          capability: p,
+          audience: runtimeOrigin,
+          dimensions: runtimeDimensions,
+          captureGeneration: null,
+          nowMs: runtimeNow,
+          binding: async () => choice,
+        }),
+      ).toMatchObject({ ok: false });
+    }
+  });
+  it("skips current disabled collection after an older collecting capability", async () => {
+    const { fixture: f, result } = await entry();
+    const p = await capability(result);
+    await f.DB.prepare("UPDATE flows SET collect_clicks=0 WHERE id=2").run();
+    expect(
+      await prepareIndependentContinuation(f.env, {
+        capability: p,
+        audience: runtimeOrigin,
+        dimensions: runtimeDimensions,
+        captureGeneration: "business:runtime-v1",
+        nowMs: runtimeNow,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(f.writeProgression).toHaveBeenCalledTimes(1);
+  });
+  it("rejects invalid clocks, unknown versions and a mismatched root Campaign or Flow", async () => {
+    fixture = await independentFixture("before_click", true);
+    const input = independentInput(fixture);
+    for (const changes of [
+      { nowMs: NaN },
+      { version: { ...fixture.version, flowVersionId: "f".repeat(64) } },
+      { root: { ...fixture.root, campaignId: "8" } },
+      { root: { ...fixture.root, flowId: "8" } },
+    ]) {
+      expect(await prepareIndependentEntry(fixture.env, { ...input, ...changes })).toMatchObject({ ok: false });
+    }
+  });
+  it("does not execute missing immutable LP content or an all-zero Landing pool", async () => {
+    fixture = await independentFixture();
+    const { flowVersionId: _hash, ...input } = fixture.version;
+    for (const landingPool of [
+      [{ ...input.landingPool[0], landingVersionId: "f".repeat(64) }],
+      [{ ...input.landingPool[0], weight: 0 }],
+    ]) {
+      const version = await saveFlowRuntimeVersion(fixture.DB, { ...input, landingPool });
+      expect(await prepareIndependentEntry(fixture.env, { ...independentInput(fixture), version })).toMatchObject({
+        ok: false,
+      });
+    }
+  });
+  it("fails closed without retry when current eligibility cannot be queried", async () => {
+    fixture = await independentFixture("before_click", true);
+    const prepare = fixture.DB.prepare.bind(fixture.DB);
+    const spy = vi
+      .spyOn(fixture.DB, "prepare")
+      .mockImplementation((sql: string) =>
+        sql.startsWith("SELECT id FROM offers")
+          ? { bind: () => ({ all: async () => ({ success: false }) }) }
+          : prepare(sql),
+      );
+    expect(await prepareIndependentEntry(fixture.env, independentInput(fixture))).toMatchObject({ ok: false });
+    expect(spy.mock.calls.filter(([sql]) => String(sql).startsWith("SELECT id FROM offers"))).toHaveLength(1);
   });
 });
