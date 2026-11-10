@@ -90,3 +90,100 @@ test("#172 Monitoring exposes rotator and antivirus capability without hiding pr
   await page.getByLabel("Action", { exact: true }).selectOption("grab_from_page");
   await expect(page.getByLabel("Action value", { exact: true })).toBeVisible();
 });
+
+test("#172 Monitoring history uses stable pages of twenty events", async ({ page }) => {
+  await monitoringApi(page);
+  const requests: string[] = [];
+  await page.route("**/api/admin/flows/1/monitoring-events?**", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    requests.push(query.toString());
+    const offset = Number(query.get("offset"));
+    return route.fulfill({ json: { ok: true, total: 21, limit: 20, offset, events: Array.from({ length: offset ? 1 : 20 }, (_, index) => ({
+      id: `event-${offset + index + 1}`, task_id: offset + index + 1, source: "cron",
+      started_at: "2026-11-10T01:00:00Z", completed_at: "2026-11-10T01:00:01Z",
+      condition_outcome: "not_met", cause: "healthy", action_state: "not_applied", action_applied: 0,
+    })) } });
+  });
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  const history = page.getByTestId("monitoring-history");
+  await expect(history.getByTestId("monitoring-event-event-1")).toBeVisible();
+  await expect(history.getByTestId("monitoring-event-event-20")).toBeVisible();
+  await expect(history.getByRole("button", { name: "Previous history page" })).toBeDisabled();
+  await history.getByRole("button", { name: "Next history page" }).click();
+  await expect(history.getByTestId("monitoring-event-event-21")).toBeVisible();
+  await expect(history.getByTestId("monitoring-event-event-1")).toHaveCount(0);
+  await expect(history.getByRole("button", { name: "Next history page" })).toBeDisabled();
+  await history.getByRole("button", { name: "Previous history page" }).click();
+  await expect(history.getByTestId("monitoring-event-event-1")).toBeVisible();
+  expect(requests).toContain("limit=20&offset=0");
+  expect(requests).toContain("limit=20&offset=20");
+});
+
+test("#172 Monitoring history reports loading and errors and can retry", async ({ page }) => {
+  await monitoringApi(page);
+  let release: (() => void) | undefined;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let fail = true;
+  await page.route("**/api/admin/flows/1/monitoring-events?**", async (route) => {
+    await pending;
+    return route.fulfill(fail
+      ? { status: 503, json: { ok: false, error: "History temporarily unavailable" } }
+      : { json: { ok: true, total: 0, events: [] } });
+  });
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  const history = page.getByTestId("monitoring-history");
+  await expect(history).toContainText("Loading monitoring history");
+  release!();
+  await expect(history.getByRole("alert")).toContainText("History temporarily unavailable");
+  fail = false;
+  await history.getByRole("button", { name: "Retry history" }).click();
+  await expect(history).toContainText("No monitoring runs yet.");
+});
+
+test("#172 Monitoring reports pending actions and incomplete history recording", async ({ page }) => {
+  const { control, fixture } = await monitoringApi(page);
+  control.tasks = [fixture];
+  await page.route("**/api/admin/flows/1/monitoring-tasks/1/run", (route) => route.fulfill({ json: {
+    ok: true, run: { outcome: "met", cause: "always", actionApplied: true, actionState: "applied", actionReason: "cache-publication-pending", recordingState: "unavailable" }, task: fixture,
+  } }));
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByTestId("monitoring-run-1").click();
+  const feedback = page.getByTestId("monitoring-run-feedback");
+  await expect(feedback).toContainText("Condition: met");
+  await expect(feedback).toContainText("Action: applied");
+  await expect(feedback).toContainText("cache-publication-pending");
+  await expect(feedback).toContainText("History recording is unavailable");
+});
+
+test("#172 Monitoring actions keep unsaved Flow drafts until an explicit reload", async ({ page }) => {
+  const { control, fixture } = await monitoringApi(page);
+  control.tasks = [fixture];
+  let reads = 0;
+  await page.route("**/api/admin/flows/1", (route) => {
+    reads++;
+    return route.fulfill({ json: { ok: true, row: {
+      id: "1", name: reads > 1 ? "Latest server Flow" : "Monitoring fixture", campaign_id: "1", state: "active", monitoring: 1,
+      direct_url: "https://old.example/", landing_offer_mode: "paired", schema_revision: "schema-current",
+      runtime_revision: reads > 1 ? "edit-next" : "edit-current", schema_rows: [], landing_pool: [], offer_pool: [],
+    } } });
+  });
+  await page.route("**/api/admin/flows/1/monitoring-tasks/1/run", (route) => route.fulfill({ json: {
+    ok: true, run: { outcome: "met", cause: "always", actionApplied: true, actionState: "applied" }, task: fixture,
+  } }));
+  await page.goto("/flows/1");
+  await page.getByLabel("Flow name", { exact: true }).fill("My unsaved Flow draft");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByTestId("monitoring-run-1").click();
+  await expect(page.getByTestId("monitoring-flow-changed")).toContainText("draft");
+  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(page.getByLabel("Flow name", { exact: true })).toHaveValue("My unsaved Flow draft");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByRole("button", { name: "Reload latest Flow", exact: true }).click();
+  await page.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(page.getByLabel("Flow name", { exact: true })).toHaveValue("Latest server Flow");
+});
