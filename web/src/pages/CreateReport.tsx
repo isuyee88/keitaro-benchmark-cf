@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import ColumnPicker from "../components/ColumnPicker";
+import DimensionValue from "../components/DimensionValue";
+import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import Pagination from "../components/Pagination";
 import ReportGrid from "../components/ReportGrid";
@@ -549,7 +551,13 @@ export default function CreateReport() {
               key: `dim-${d}`,
               label: DIM_LABEL[d],
               render: (r: GroupedRow) => (
-                <span className="block max-w-[260px] truncate">{r.values[i] || "(unknown)"}</span>
+                <span className="block max-w-[260px] truncate">
+                  {dimensionKindForColumn(d) ? (
+                    <DimensionValue kind={dimensionKindForColumn(d)!} value={r.values[i] || "(unknown)"} />
+                  ) : (
+                    r.values[i] || "(unknown)"
+                  )}
+                </span>
               ),
             })),
             ...shown.map((m) => ({

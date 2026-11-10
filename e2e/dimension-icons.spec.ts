@@ -199,6 +199,44 @@ test("unknown and unsafe country values stay text without requesting invented im
   await expect(rows.nth(0).locator("[data-dimension='browser']")).toHaveText("Unlisted browser");
 });
 
+test("failed flag resource preserves text and another country recovers on the same row in dark-hc", async ({
+  page,
+}) => {
+  await mockDimensions(page);
+  await page.addInitScript(() => localStorage.setItem("tc-theme", "dark-hc"));
+  await page.route("**/icons/flags/us.svg", (route) => route.fulfill({ status: 404, body: "not found" }));
+  const failedResource = page.waitForResponse((response) => new URL(response.url()).pathname === "/icons/flags/us.svg");
+  await page.goto("/reports/clicks");
+  expect((await failedResource).status()).toBe(404);
+  const country = page.getByTestId("click-table").locator("tbody tr").first().locator("[data-dimension='country']");
+  await expect(country).toHaveText("US");
+  await expect(country.locator("img")).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark-hc");
+
+  // Re-fetch the same click ID so React retains the component that saw the failed flag.
+  await page.route("**/api/admin/clicks**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        rows: [{ ...CLICK, country: "JP" }],
+        has_more: false,
+        next_before: null,
+        next_before_id: null,
+      }),
+    }),
+  );
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(country).toHaveText("JP");
+  const recoveredFlag = country.locator("img[data-dimension-icon='jp']");
+  await expect(recoveredFlag).toBeVisible();
+  await expect(recoveredFlag).toHaveAttribute("src", "/icons/flags/jp.svg");
+  await expect
+    .poll(() => recoveredFlag.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+});
+
 test("dashboard recent clicks and report grouping use the shared dimension graphics", async ({ page }) => {
   await mockDimensions(page);
   await page.goto("/");

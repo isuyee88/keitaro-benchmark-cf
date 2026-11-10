@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import DimensionValue from "../components/DimensionValue";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 
@@ -334,8 +335,8 @@ export default function Dashboard() {
             { key: "id", label: "Event id", render: (r) => <span className="font-mono text-xs">{r.clickId}</span> },
             { key: "ts", label: "Date and time", render: (r) => fmtDateTime(r.ts) },
             { key: "campaign", label: "Campaign", render: (r) => r.campaignId },
-            { key: "os", label: "OS Logo", render: (r) => r.os ?? "—" },
-            { key: "browser", label: "Browser", render: (r) => r.browser ?? "—" },
+            { key: "os", label: "OS Logo", render: (r) => <DimensionValue kind="os" value={r.os} /> },
+            { key: "browser", label: "Browser", render: (r) => <DimensionValue kind="browser" value={r.browser} /> },
             { key: "ip", label: "IP", render: () => <span title="Not captured yet (F7)">—</span> },
             { key: "dest", label: "Destination", render: (r) => r.offerId ?? "—" },
           ]}
