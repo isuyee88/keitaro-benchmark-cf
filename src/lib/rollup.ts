@@ -5,6 +5,7 @@
 //   - 重跑同一小时只覆盖计数，因此可以每小时重算最近 N 小时以吸收 AE 迟到数据；
 //   - AE 读取尽量避免：仅汇总任务 + 今天的实时查询走 AE，历史读取全部走 D1。
 import type { Env } from "../types";
+import { CLICK_AE_DATASETS, clickAeDataset, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 
 /** 汇总维度（顺序 = SQL 选择顺序 = D1 插入列顺序）。 */
 export const ROLLUP_DIMS = [
@@ -63,7 +64,11 @@ export interface RollupResult {
 
 /** AE 单小时聚合 SQL：只查 [from, until)，按 10 维 GROUP BY，Analytics SQL 自动采样加权。
  *  注意：Analytics SQL 方言不支持 COALESCE；空维度在 mapRollupRows 归一为 ''。 */
-export function rollupQuery(fromISO: string, toISO: string): { sql: string; params: Record<string, string> } {
+export function rollupQuery(
+  fromISO: string,
+  toISO: string,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+): { sql: string; params: Record<string, string> } {
   const select = ROLLUP_DIMS.map((d) => `  ${AE_COL[d]} AS ${d}`).join(",\n");
   const groupBy = ROLLUP_DIMS.map((d) => AE_COL[d]).join(", ");
   const sql = `
@@ -71,7 +76,7 @@ SELECT
 ${select},
   COUNT()               AS clicks,
   SUM(double1)          AS uniques
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(dataset)}
 WHERE timestamp >= $from
   AND timestamp < $until
 GROUP BY ${groupBy}
@@ -124,12 +129,15 @@ async function writeRun(db: D1Database, result: RollupResult): Promise<void> {
 }
 
 /** 汇总一个完整小时：查 AE → 批量 UPSERT D1 → 记录运行结果。失败时记录 ok=0 后继续抛给调用方。 */
-export async function rollupHour(env: Pick<Env, "ANALYTICS_SQL" | "DB">, hourISO: string): Promise<RollupResult> {
+export async function rollupHour(
+  env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
+  hourISO: string,
+): Promise<RollupResult> {
   if (!isHourISO(hourISO)) throw new Error(`rollup hour must be整点 ISO, got ${hourISO}`);
   const { from, to } = hourRange(hourISO);
   const now = new Date().toISOString();
   try {
-    const q = rollupQuery(from, to);
+    const q = rollupQuery(from, to, clickAeDataset(env.ENVIRONMENT));
     const res = await env.ANALYTICS_SQL.query<Record<string, unknown>>({ query: q.sql, params: q.params });
     const rows = mapRollupRows(res?.data ?? []);
     const stmts = rows.map((r) =>
@@ -149,7 +157,10 @@ export async function rollupHour(env: Pick<Env, "ANALYTICS_SQL" | "DB">, hourISO
 }
 
 /** 按小时列表顺序汇总；单个小时失败不阻断后续小时（返回结果里带 ok=false）。 */
-export async function runRollup(env: Pick<Env, "ANALYTICS_SQL" | "DB">, hours: string[]): Promise<RollupResult[]> {
+export async function runRollup(
+  env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
+  hours: string[],
+): Promise<RollupResult[]> {
   const out: RollupResult[] = [];
   for (const h of hours) {
     try {

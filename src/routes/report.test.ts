@@ -10,6 +10,7 @@ import {
   mapGroupRows,
   DIMS,
 } from "../lib/report";
+import { CLICK_AE_DATASETS } from "../lib/ae-dataset";
 const ENV = {
   ANALYTICS_SQL: {},
   AE_STATS_CACHE: {},
@@ -36,6 +37,17 @@ describe("report.ts SQL 模板（加权口径）", () => {
       expect(sql).toContain("GROUP BY"); // 出现即可;具体列由 DIM_COL 白名单
     }
     // 未知维度应被类型系统/校验拒绝（路由层 400）
+  });
+
+  it("can target the simulated-production preview dataset explicitly", () => {
+    const query = dimensionReportQuery(
+      "sourceId",
+      "2026-11-08T00:00:00.000Z",
+      undefined,
+      undefined,
+      CLICK_AE_DATASETS.preview,
+    );
+    expect(query.sql).toContain('FROM events.analyticsEngine."keitaro_click_events_preview"');
   });
 
   it("G7b timeSeriesReportQuery → toStartOfInterval 时间桶（白名单 interval）", () => {

@@ -1,0 +1,58 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "keitaro-benchmark-cf-dev-remote",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "ENVIRONMENT": "prod"
+  },
+  "assets": {
+    "directory": "./dist/client",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/c/*", "/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "keitaro-benchmark-db",
+      "database_id": "3f392432-adad-40b5-8203-d2ee2c8e7c0b",
+      "migrations_dir": "migrations",
+      "remote": true
+    }
+  ],
+  "analytics_engine_datasets": [
+    {
+      "binding": "CLICK_AE",
+      "dataset": "keitaro_click_events",
+      "remote": true
+    },
+    {
+      "binding": "PROGRESSION_AE",
+      "dataset": "keitaro_progression_events",
+      "remote": true
+    }
+  ],
+  "analytics": {
+    "binding": "ANALYTICS_SQL",
+    "remote": true
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "UNIQUE_DO", "class_name": "UniqueShard" }]
+  },
+  "migrations": [{ "tag": "v2-do", "new_sqlite_classes": ["UniqueShard"] }],
+  "kv_namespaces": [
+    { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
+    { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
+    { "binding": "AE_STATS_CACHE", "id": "159092ab1d164db2862f776ddf1ee2ab" }
+  ],
+  "ratelimits": [
+    { "name": "POSTBACK_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } },
+    { "name": "ADMIN_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "triggers": {
+    "crons": []
+  }
+}

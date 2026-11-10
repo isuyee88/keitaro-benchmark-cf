@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 
 import { createTestD1 } from "./testing/sqlite-d1";
 import { isHourISO, mapRollupRows, recentCompleteHours, rollupHour, rollupQuery, runRollup } from "./rollup";
+import { CLICK_AE_DATASETS } from "./ae-dataset";
 
 const HOUR = "2026-11-04T05:00:00.000Z";
 
@@ -30,6 +31,12 @@ function row(over: Record<string, unknown> = {}) {
 }
 
 describe("rollup SQL 契约", () => {
+  it("uses the selected click dataset for hybrid remote reads", () => {
+    expect(rollupQuery(HOUR, "2026-11-04T06:00:00.000Z", CLICK_AE_DATASETS.preview).sql).toContain(
+      'FROM events.analyticsEngine."keitaro_click_events_preview"',
+    );
+  });
+
   it("10 维白名单 + 全小时窗口 + Analytics SQL 加权口径", () => {
     const { sql, params } = rollupQuery(HOUR, "2026-11-04T06:00:00.000Z");
     expect(params).toEqual({ from: HOUR, until: "2026-11-04T06:00:00.000Z" });

@@ -19,6 +19,7 @@ import {
   type VisitorBindingResult,
 } from "../lib/visitor-binding";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
+import { clickAeTable, clickAeDataset } from "../lib/ae-dataset";
 import {
   isConfiguredBot,
   loadRuntimeSettings,
@@ -247,7 +248,7 @@ async function fetchFlowClicksToday(env: Env, campaignId: string): Promise<Map<s
     const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
     const res = await env.ANALYTICS_SQL.query<{ flowId: string; clicks: number | null }>({
       query: `SELECT blob3 AS flowId, COUNT() AS clicks
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
 WHERE index1 = $campaign AND timestamp >= $since
 GROUP BY blob3`,
       params: { campaign: campaignId, since },

@@ -10,6 +10,7 @@ import { requireAdmin } from "../lib/auth";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 import { SUMMARY_CONVERSIONS_SQL, conversionsSummarySql, queryReport, summaryClicksQuery } from "../lib/report";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
+import { clickAeDataset } from "../lib/ae-dataset";
 
 export const stats = new Hono<{ Bindings: Env }>();
 stats.use("*", requireAdmin);
@@ -29,6 +30,7 @@ interface ConversionRow {
 }
 
 stats.get("/summary", async (c) => {
+  const dataset = clickAeDataset(c.env.ENVIRONMENT);
   const rawSince = c.req.query("since_iso");
   if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
   const since = sinceFromQuery(rawSince);
@@ -63,7 +65,7 @@ stats.get("/summary", async (c) => {
       ? conversionsSummarySql((await loadRuntimeSettings(c.env)).conversionTypes, !!until)
       : `${SUMMARY_CONVERSIONS_SQL}${until ? "\n  AND created_at < ?" : ""}`;
     const [clickRows, conv] = await Promise.all([
-      queryReport<ClickRow>(c.env.ANALYTICS_SQL, summaryClicksQuery(since, until)),
+      queryReport<ClickRow>(c.env.ANALYTICS_SQL, summaryClicksQuery(since, until, dataset)),
       c.env.DB.prepare(SUMMARY_SQL)
         .bind(...(until ? [since, until] : [since]))
         .first<ConversionRow>(),

@@ -13,6 +13,7 @@ import {
   readConversionAttribution,
   type AttributionRow,
 } from "../lib/attribution";
+import { clickAeDataset } from "../lib/ae-dataset";
 
 export const attribution = new Hono<{ Bindings: Env }>();
 attribution.use("*", requireAdmin);
@@ -30,7 +31,10 @@ attribution.get("/", async (c) => {
   // 主路：AE 回查（失败 → 502，不吞错）。
   let ae: AttributionRow[] = [];
   try {
-    ae = await queryClickMatch<AttributionRow>(c.env.ANALYTICS_SQL, clickMatchQuery(clickId, since));
+    ae = await queryClickMatch<AttributionRow>(
+      c.env.ANALYTICS_SQL,
+      clickMatchQuery(clickId, since, clickAeDataset(c.env.ENVIRONMENT)),
+    );
   } catch (e: any) {
     return c.json({ ok: false, error: e?.message || "ae match failed" }, 502);
   }

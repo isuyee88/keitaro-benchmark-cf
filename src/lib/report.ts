@@ -11,6 +11,7 @@
 // index1=campaignId，blob2=offerId，blob3=flowId，blob4=landingId，blob5=sourceId，
 // blob6=country，blob7=device，blob8=os，blob9=browser，blob10=is_bot。
 // AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从 ./types 引入。
+import { CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 
 export interface ReportRow {
   campaignId: string;
@@ -46,7 +47,11 @@ export interface ReportQuery {
 }
 
 // M3.3 单条 campaign 报表：按 offer 聚合 + 去重唯一（Analytics SQL 自动加权）。
-export function campaignReportQuery(campaignId: string, sinceISO: string): ReportQuery {
+export function campaignReportQuery(
+  campaignId: string,
+  sinceISO: string,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+): ReportQuery {
   const sql = `
 SELECT
   index1 AS campaignId,
@@ -54,7 +59,7 @@ SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(dataset)}
 WHERE index1 = $campaign
   AND timestamp >= $since
 GROUP BY index1, blob2
@@ -69,6 +74,7 @@ export function dimensionReportQuery(
   sinceISO: string,
   campaignId?: string,
   opts?: GroupQueryOptions,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
 ): ReportQuery {
   const col = DIM_COL[dimension]; // 列名已在枚举白名单内，防注入
   const where = ["timestamp >= $since"];
@@ -83,7 +89,7 @@ SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}
 ORDER BY clicks DESC, ${col}
@@ -98,6 +104,7 @@ export function dimensionRangeQuery(
   toISO: string,
   campaignId?: string,
   opts?: GroupQueryOptions,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
 ): ReportQuery {
   const col = DIM_COL[dimension];
   const sql = `
@@ -106,7 +113,7 @@ SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(dataset)}
 WHERE timestamp >= $from
   AND timestamp < $until${campaignId ? "\n  AND index1 = $campaign" : ""}
 GROUP BY ${col}
@@ -125,7 +132,11 @@ const BUCKET_EXPR: Record<Bucket, string> = {
 };
 
 // G7 汇总：点击侧走 AE 加权口径（与维度报表一致）；转化侧走 D1 conversions（转化只进 D1）。
-export function summaryClicksQuery(sinceISO: string, untilISO?: string): ReportQuery {
+export function summaryClicksQuery(
+  sinceISO: string,
+  untilISO?: string,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+): ReportQuery {
   const where = ["timestamp >= $since"];
   const params: Record<string, string> = { since: sinceISO };
   if (untilISO) {
@@ -137,7 +148,7 @@ SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}`;
   return { sql, params };
 }
@@ -180,7 +191,12 @@ WHERE created_at >= ?${withUntil ? "\n  AND created_at < ?" : ""}`;
 
 // G7b 全局时间序列：按时间桶聚合 clicks/uniques/cost（不按维度拆分，避免高基数行被 LIMIT 截断）。
 // 时间函数只来自白名单映射；month/weekday 供 Trends 的 Months/Weekdays 视图。
-export function timeSeriesReportQuery(sinceISO: string, bucket: Bucket, untilISO?: string): ReportQuery {
+export function timeSeriesReportQuery(
+  sinceISO: string,
+  bucket: Bucket,
+  untilISO?: string,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
   const where = ["timestamp >= $since"];
   if (untilISO) {
@@ -193,7 +209,7 @@ SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
 GROUP BY bucket
 ORDER BY bucket ASC
@@ -260,6 +276,7 @@ export function groupedDimensionQuery(
   filters?: ReportFilters,
   opts?: GroupQueryOptions,
   untilISO?: string,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
   const where = ["timestamp >= $since", ...filterClause(filters, params)];
@@ -278,7 +295,7 @@ SELECT
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost,
   SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots
-FROM events.analyticsEngine."keitaro_click_events"
+FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${groupBy}
 ORDER BY clicks DESC, ${groupBy}
