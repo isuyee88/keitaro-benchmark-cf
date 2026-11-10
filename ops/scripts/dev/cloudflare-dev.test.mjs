@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { unstable_getVarsForDev } from "wrangler";
 
 const { cloudflareDevOptions, remoteDevConfig, prepareRemoteDevConfig } = await import("./cloudflare-dev.ts");
 
@@ -92,6 +93,37 @@ test("generated remote config parses JSONC, preserves paths and never copies loc
   await prepareRemoteDevConfig(root);
   assert.equal(readFileSync(path, "utf8"), content);
   assert.deepEqual(JSON.parse(JSON.stringify(remoteDevConfig({}))), { vars: { ENVIRONMENT: "prod" } });
+});
+
+test("rejects remote startup when actual Wrangler local variables override the production dataset role", async () => {
+  const root = mkdtempSync(join(tmpdir(), "track-cf-dev-role-"));
+  const path = join(root, "wrangler.jsonc");
+  const localVariables = "ENVIRONMENT=preview\nLOCAL_SECRET=fixture-private-value\n";
+  writeFileSync(path, "{}");
+  writeFileSync(join(root, ".dev.vars"), localVariables);
+  // Exercise the real loader: a config-only assertion misses local secret precedence.
+  const effective = unstable_getVarsForDev(path, undefined, { ENVIRONMENT: "prod" }, undefined, true);
+  assert.equal(effective.ENVIRONMENT.value, "preview");
+  await assert.rejects(
+    () => prepareRemoteDevConfig(root),
+    (error) =>
+      error instanceof Error &&
+      error.message === "Remote development requires the effective ENVIRONMENT to be prod." &&
+      !error.message.includes("fixture-private-value"),
+  );
+  assert.equal(readFileSync(join(root, ".dev.vars"), "utf8"), localVariables);
+});
+
+test("accepts an explicit matching local production role without copying or changing its secrets", async () => {
+  const root = mkdtempSync(join(tmpdir(), "track-cf-dev-role-"));
+  const localVariables = "ENVIRONMENT=prod\nLOCAL_SECRET=fixture-private-value\n";
+  writeFileSync(join(root, "wrangler.jsonc"), "{}");
+  writeFileSync(join(root, ".dev.vars"), localVariables);
+  await prepareRemoteDevConfig(root);
+  const generated = readFileSync(join(root, ".wrangler.dev-remote.jsonc"), "utf8");
+  assert.equal(JSON.parse(generated).vars.ENVIRONMENT, "prod");
+  assert.ok(!generated.includes("fixture-private-value"));
+  assert.equal(readFileSync(join(root, ".dev.vars"), "utf8"), localVariables);
 });
 
 test("Vite actually uses the mode helper", () => {
