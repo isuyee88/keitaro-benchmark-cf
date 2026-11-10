@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
+import { orderedColumns, resolveGridOrder } from "../lib/column-order";
+import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
 import FilterDialog from "../components/FilterDialog";
 import Pagination from "../components/Pagination";
@@ -85,7 +87,18 @@ export default function Trends() {
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
-  const changeColumns = (keys: string[]) => setVisible(saveColumnPreferences(COLUMN_PREFERENCES, keys));
+  const columns = useTableColumnOrder(
+    "trends-table",
+    ["day", ...METRICS.map((metric) => metric.key)],
+    ["day", ...visible],
+    ["day"],
+  );
+  const gridOrder = columns.order;
+  const visibleKeys = gridOrder.filter((key) => visible.includes(key));
+  const changeColumns = (keys: string[]) => {
+    columns.preserve();
+    setVisible(saveColumnPreferences(COLUMN_PREFERENCES, keys));
+  };
   const [params, setParams] = useSearchParams();
   const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
     const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
@@ -124,16 +137,26 @@ export default function Trends() {
   const data = report?.rows ?? [];
   const pageRows = data.slice(page * pageSize, (page + 1) * pageSize);
   const conversionsAvailable = hasConversionMetrics([], filters) && report?.conversionMetricsAvailable !== false;
-  const shown = METRICS.filter((m) => visible.includes(m.key)).map((metric) => ({
+  const shown = orderedColumns(METRICS, visibleKeys).map((metric) => ({
     ...metric,
     render: (row: TimeSeriesPoint) => displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row)),
   }));
 
   const exportCsv = () => {
-    const head = ["Day", ...shown.map((m) => m.label)].map(csvCell).join(",");
-    const body = data.map((r) =>
-      [bucketLabel(r.bucket, conf.bucket), ...shown.map((m) => String(m.render(r)))].map(csvCell).join(","),
+    const catalog = [
+      { key: "day", label: "Day", render: (row: TimeSeriesPoint) => bucketLabel(row.bucket, conf.bucket) },
+      ...shown,
+    ];
+    const columns = orderedColumns(
+      catalog,
+      resolveGridOrder(
+        catalog.map((column) => column.key),
+        gridOrder,
+        visibleKeys,
+      ),
     );
+    const head = columns.map((column) => csvCell(column.label)).join(",");
+    const body = data.map((row) => columns.map((column) => csvCell(String(column.render(row)))).join(","));
     downloadCsvAndRecord(`trends-${segment.toLowerCase()}.csv`, [head, ...body].join("\r\n"));
   };
 
@@ -186,12 +209,16 @@ export default function Trends() {
           </button>
           <ColumnPicker
             columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
-            visible={visible}
+            visible={visibleKeys}
             onChange={changeColumns}
+            onReorder={columns.reorder}
             onToggle={(key) =>
               changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
             }
-            onReset={() => changeColumns(DEFAULT_METRICS)}
+            onReset={() => {
+              changeColumns(DEFAULT_METRICS);
+              columns.reset(["day", ...DEFAULT_METRICS]);
+            }}
           />
         </div>
       </div>
@@ -240,6 +267,8 @@ export default function Trends() {
             getKey={(r) => r.bucket}
             testId="trends-table"
             handle
+            columnOrder={gridOrder}
+            onColumnOrderChange={columns.reorder}
             columns={[
               { key: "day", label: "Day", render: (r) => bucketLabel(r.bucket, conf.bucket) },
               ...shown.map((m) => ({

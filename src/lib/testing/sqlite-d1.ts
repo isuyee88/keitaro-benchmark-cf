@@ -58,6 +58,7 @@ const MIGRATIONS = [
   "0043_conversion_capacity.sql",
   "0044_progression_capture_authority.sql",
   "0045_campaign_click_api.sql",
+  "0046_conversion_click_context.sql",
 ];
 
 interface SqliteStatement {

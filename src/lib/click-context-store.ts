@@ -1,0 +1,154 @@
+import {
+  CLICK_CONTEXT_MAX_BYTES,
+  CLICK_CONTEXT_TTL_MS,
+  type ClickContext,
+  type ClickContextCapture,
+  type ClickContextLookup,
+  type ContextProjectionOmission,
+  type ContextValue,
+} from "../../shared/click-context";
+import type { Env } from "../types";
+
+const encoder = new TextEncoder();
+export function stableContextJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(stableContextJson).join(",") + "]";
+  if (value !== null && typeof value === "object")
+    return (
+      "{" +
+      Object.entries(value)
+        .filter(([, v]) => v !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, v]) => JSON.stringify(k) + ":" + stableContextJson(v))
+        .join(",") +
+      "}"
+    );
+  return JSON.stringify(value);
+}
+export async function contextHash(value: unknown): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", encoder.encode(stableContextJson(value)));
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function values(value: Record<string, unknown>): Record<string, ContextValue> {
+  return Object.fromEntries(
+    Object.entries(value).filter((entry): entry is [string, ContextValue] => {
+      const [key, value] = entry;
+      if (key === "__proto__" || key === "constructor") return false;
+      if (typeof value === "string" || typeof value === "boolean") return true;
+      if (typeof value === "number") return Number.isFinite(value);
+      return key === "projectionOmissions" && Array.isArray(value) && value.every(isProjectionOmission);
+    }),
+  );
+}
+function isProjectionOmission(value: unknown): value is ContextProjectionOmission {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return typeof item.field === "string" && ["oversize", "serialization", "not_projected"].includes(String(item.reason));
+}
+export interface ClickContextInput {
+  clickId: string;
+  campaignIds: string[];
+  capturedAt: string;
+  network: Record<string, unknown>;
+  client: Record<string, unknown>;
+  dimensions: Record<string, unknown>;
+  subIds: readonly string[];
+  rawCf?: unknown;
+}
+export async function buildClickContext(input: ClickContextInput): Promise<ClickContext> {
+  let rawCf: Record<string, unknown> | null = null;
+  let rawCfStatus: ClickContext["rawCfStatus"] = "absent";
+  if (input.rawCf && typeof input.rawCf === "object" && !Array.isArray(input.rawCf)) {
+    try {
+      const json = JSON.stringify(input.rawCf);
+      if (json.length <= CLICK_CONTEXT_MAX_BYTES) {
+        rawCf = JSON.parse(json);
+        rawCfStatus = "captured";
+      } else rawCfStatus = "oversize";
+    } catch {
+      rawCfStatus = "serialization_failed";
+    }
+  } else if (input.rawCf !== undefined && input.rawCf !== null) {
+    rawCfStatus = "serialization_failed";
+  }
+  // Capture acknowledgement belongs to AE telemetry, not to the facts being acknowledged.
+  const { clickContextStatus: transportStatus, ...client } = input.client;
+  void transportStatus;
+  const makeBody = (raw: Record<string, unknown> | null, status: ClickContext["rawCfStatus"]) => ({
+    schemaVersion: 1 as const,
+    clickId: input.clickId,
+    campaignIds: [...new Set(input.campaignIds)].sort(),
+    capturedAt: input.capturedAt,
+    expiresAt: Date.parse(input.capturedAt) + CLICK_CONTEXT_TTL_MS,
+    network: values({
+      ...input.network,
+      rawCfArchived: false,
+      rawCfStored: status === "captured",
+      rawCfStorage: status === "captured" ? "click_context_do" : "none",
+      rawCfStatus: status,
+    }),
+    client: values(client),
+    dimensions: values(input.dimensions),
+    subIds: Array.from({ length: 10 }, (_, i) => input.subIds[i] ?? ""),
+    rawCf: raw,
+    rawCfStatus: status,
+  });
+  let body = makeBody(rawCf, rawCfStatus);
+  let context = { ...body, payloadHash: await contextHash(body) };
+  if (encoder.encode(JSON.stringify(context)).length > CLICK_CONTEXT_MAX_BYTES && rawCfStatus === "captured") {
+    rawCf = null;
+    rawCfStatus = "oversize";
+    body = makeBody(rawCf, rawCfStatus);
+    context = { ...body, payloadHash: await contextHash(body) };
+  }
+  if (encoder.encode(JSON.stringify(context)).length > CLICK_CONTEXT_MAX_BYTES)
+    throw new Error("click context exceeds budget");
+  return context;
+}
+export async function clickContextShardName(clickId: string): Promise<string> {
+  return "click-context:v1:" + (await contextHash(clickId)).slice(0, 2);
+}
+interface ContextStub {
+  putContext(context: ClickContext): Promise<ClickContextCapture>;
+  getContext(clickId: string, campaignId: string): Promise<ClickContextLookup>;
+}
+async function contextStub(env: Pick<Env, "CLICK_CONTEXT_DO">, clickId: string): Promise<ContextStub> {
+  const name = await clickContextShardName(clickId);
+  return env.CLICK_CONTEXT_DO.get(env.CLICK_CONTEXT_DO.idFromName(name)) as unknown as ContextStub;
+}
+async function bounded<T>(operation: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("context timeout")), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+/** Ack only after durable storage confirmation. Timeout is uncertain; the original write may still complete. */
+export async function captureClickContext(
+  env: Pick<Env, "CLICK_CONTEXT_DO">,
+  context: ClickContext,
+): Promise<ClickContextCapture> {
+  try {
+    const stub = await contextStub(env, context.clickId);
+    return await bounded(stub.putContext(context), 150);
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+export async function readClickContext(
+  env: Pick<Env, "CLICK_CONTEXT_DO">,
+  clickId: string,
+  campaignId: string,
+): Promise<ClickContextLookup> {
+  try {
+    const stub = await contextStub(env, clickId);
+    return await bounded(stub.getContext(clickId, campaignId), 1000);
+  } catch {
+    return { status: "unavailable" };
+  }
+}

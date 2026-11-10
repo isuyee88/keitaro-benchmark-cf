@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { Icon } from "./icons";
+import DragHandle from "./DragHandle";
+import { orderedColumns } from "../lib/column-order";
+import { useColumnReorder } from "../lib/use-column-reorder";
 
 export interface PickerColumn<K extends string> {
   key: K;
@@ -13,6 +16,7 @@ export default function ColumnPicker<K extends string>({
   visible,
   onToggle,
   onChange,
+  onReorder,
   onReset,
   label = "列设置",
   align = "end",
@@ -21,12 +25,16 @@ export default function ColumnPicker<K extends string>({
   visible: K[];
   onToggle: (key: K) => void;
   onChange?: (keys: K[]) => void;
+  onReorder?: (keys: K[]) => void;
   onReset: () => void;
   label?: string;
   align?: "start" | "end";
 }) {
   const [search, setSearch] = useState("");
-  const filtered = columns.filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()));
+  const selected = orderedColumns(columns, visible);
+  const ordered = [...selected, ...columns.filter((column) => !visible.includes(column.key))];
+  const filtered = ordered.filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()));
+  const reorder = useColumnReorder(visible, (keys) => (onReorder ?? onChange)?.(keys));
   const allSelected = filtered.length > 0 && filtered.every((c) => visible.includes(c.key));
   return (
     <details className="relative">
@@ -72,19 +80,36 @@ export default function ColumnPicker<K extends string>({
             Select All
           </label>
         )}
-        <div className="max-h-72 space-y-1 overflow-y-auto">
+        <div className="max-h-72 space-y-1 overflow-y-auto" data-testid="column-order-list" data-column-order-group>
           {filtered.length === 0 && <p className="text-sm text-[var(--tc-text-muted)]">No matching columns</p>}
           {filtered.map((c) => (
-            <label key={c.key} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                aria-label={c.label}
-                checked={visible.includes(c.key)}
-                onChange={() => onToggle(c.key)}
-              />
-              <span className={c.missing ? "text-[var(--tc-text-muted)]" : ""}>{c.label}</span>
-              {c.missing && <span className="text-[10px] text-[var(--tc-text-faint)]">not captured</span>}
-            </label>
+            <div
+              key={c.key}
+              {...reorder.headerProps(c.key)}
+              className={`flex items-center gap-2 text-sm ${reorder.over === c.key ? "bg-[var(--tc-active)]" : ""}`}
+            >
+              <label className="flex min-w-0 flex-1 items-center gap-2">
+                <input
+                  type="checkbox"
+                  aria-label={c.label}
+                  checked={visible.includes(c.key)}
+                  onChange={() => onToggle(c.key)}
+                />
+                <span className={c.missing ? "text-[var(--tc-text-muted)]" : ""}>{c.label}</span>
+                {c.missing && <span className="text-[10px] text-[var(--tc-text-faint)]">not captured</span>}
+              </label>
+              {visible.includes(c.key) && (onReorder || onChange) && (
+                <button
+                  type="button"
+                  className="tc-drag-handle"
+                  aria-label={`调整列序 ${c.label}`}
+                  title="Drag to reorder; Alt+↑ / Alt+↓"
+                  {...reorder.handleProps(c.key)}
+                >
+                  <DragHandle />
+                </button>
+              )}
+            </div>
           ))}
         </div>
       </div>

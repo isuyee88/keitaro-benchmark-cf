@@ -265,12 +265,14 @@ describe("Postback outbound integration", () => {
   });
 
   it("returns the durable success response before slow outbound delivery completes", async () => {
+    let deliveryCompleted = false;
     let release: (() => void) | undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     vi.spyOn(postbackOutbox, "drainPostbackOutbox").mockImplementationOnce(async () => {
       await gate;
+      deliveryCompleted = true;
       return { attempted: 0, delivered: 0, failed: 0, deferred: 0, results: [] };
     });
     const pending: Promise<unknown>[] = [];
@@ -285,9 +287,11 @@ describe("Postback outbound integration", () => {
       { waitUntil: (promise: Promise<unknown>) => pending.push(promise), passThroughOnException() {} } as any,
     );
     expect(response.status).toBe(200);
-    expect(pending).toHaveLength(1);
+    expect(pending.length).toBeGreaterThan(0);
+    expect(deliveryCompleted).toBe(false);
     release!();
     await Promise.all(pending);
+    expect(deliveryCompleted).toBe(true);
   });
 
   it("drains pending deliveries on an idempotent conversion replay", async () => {

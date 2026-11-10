@@ -8,7 +8,7 @@ import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateR
 import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
 import ReportGrid from "../components/ReportGrid";
 import { Icon } from "../components/icons";
-import { fetchClicks } from "../lib/clicks";
+import { CLICK_COLUMNS, fetchClicks } from "../lib/clicks";
 import { listAllEntities } from "../lib/entities";
 import {
   RANGES,
@@ -33,10 +33,13 @@ const PANELS = [
   { dim: "offerId", title: "Offer" },
   { dim: "sourceId", title: "Source" },
 ] as const;
+const RECENT_CLICK_UUID = CLICK_COLUMNS.find((column) => column.key === "clickId")!;
+const RECENT_CLICK_IP = CLICK_COLUMNS.find((column) => column.key === "ip")!;
 
 function PanelTable({ title, rows }: { title: string; rows: ReportRow[] }) {
   return (
     <ReportGrid
+      testId={`dashboard-${title.toLowerCase().replaceAll(" ", "-")}`}
       rows={rows.slice(0, 8)}
       getKey={(r) => r.name}
       columns={[
@@ -337,12 +340,20 @@ export default function Dashboard() {
           getKey={(r) => r.clickId}
           testId="recent-clicks"
           columns={[
-            { key: "id", label: "Event id", render: (r) => <span className="font-mono text-xs">{r.clickId}</span> },
+            {
+              key: "id",
+              label: RECENT_CLICK_UUID.label,
+              render: (r) => <span className="font-mono text-xs">{RECENT_CLICK_UUID.value(r)}</span>,
+            },
             { key: "ts", label: "Date and time", render: (r) => fmtDateTime(r.ts) },
             { key: "campaign", label: "Campaign", render: (r) => r.campaignId },
             { key: "os", label: "OS Logo", render: (r) => <DimensionValue kind="os" value={r.os} /> },
             { key: "browser", label: "Browser", render: (r) => <DimensionValue kind="browser" value={r.browser} /> },
-            { key: "ip", label: "IP", render: () => <span title="Not captured yet (F7)">—</span> },
+            {
+              key: "ip",
+              label: RECENT_CLICK_IP.label,
+              render: (r) => <span className="whitespace-nowrap font-mono text-xs">{RECENT_CLICK_IP.value(r)}</span>,
+            },
             { key: "dest", label: "Destination", render: (r) => r.offerId ?? "—" },
           ]}
         />

@@ -1,11 +1,14 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
-import { rangeBounds, type DateRangeValue } from "../components/DateRange";
+import { useLogQuery } from "../lib/use-log-query";
+import { orderedColumns } from "../lib/column-order";
+import { useColumnReorder } from "../lib/use-column-reorder";
+import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DragHandle from "../components/DragHandle";
 import FilterDialog from "../components/FilterDialog";
-import type { FilterRule } from "../../../shared/table-filters";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
@@ -22,42 +25,58 @@ import {
 } from "../lib/conversions";
 
 export default function ConversionLog() {
-  const [filters, setFilters] = useState<FilterRule[]>([]);
+  const { search } = useLocation();
+  return <ConversionLogView key={search} />;
+}
+
+function ConversionLogView() {
+  const log = useLogQuery<ConversionCursor & { contextSnapshotIso?: string }>("conversions");
+  const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState<ConversionColumnKey[]>(() => loadConversionColumns());
-  const [pageSize, setPageSize] = useState(25);
-  const [page, setPage] = useState(0);
-  const [cursors, setCursors] = useState<Array<ConversionCursor | undefined>>([undefined]);
-
-  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" });
-
-  const { since, until } = useMemo(() => rangeBounds(dateRange), [dateRange]);
-  const cursor = cursors[page];
+  const columns = useTableColumnOrder("conversion-table", ALL_CONVERSION_COLUMN_KEYS, visible);
+  const associationKey = JSON.stringify([since, until, filters, pageSize, log.revision]);
+  const association = useRef<{ key: string; snapshot?: string }>({ key: associationKey });
 
   const query = useQuery({
-    queryKey: ["conversions", since, until, filters, pageSize, cursor, page],
-    queryFn: () =>
-      fetchConversions({
+    queryKey: ["conversions", since, until, filters, pageSize, cursor, page, log.revision],
+    queryFn: async () => {
+      if (association.current.key !== associationKey) association.current = { key: associationKey };
+      const contextSnapshotIso = cursor?.contextSnapshotIso ?? association.current.snapshot;
+      const result = await fetchConversions({
         sinceIso: since,
         untilIso: until,
         cursor,
         filters,
         limit: pageSize,
-      }),
+        contextSnapshotIso,
+      });
+      if (association.current.key === associationKey) {
+        association.current = { key: associationKey, snapshot: contextSnapshotIso ?? result.contextSnapshotIso };
+      }
+      return result;
+    },
     retry: false,
+    enabled: !log.error && log.ready,
   });
 
-  const rows = query.data?.rows ?? [];
-  const visibleColumns = useMemo(() => CONVERSION_COLUMNS.filter((c) => visible.includes(c.key)), [visible]);
+  const rows = log.error || !log.ready ? [] : (query.data?.rows ?? []);
+  const visibleColumns = useMemo(
+    () => orderedColumns(CONVERSION_COLUMNS, columns.order).filter((column) => visible.includes(column.key)),
+    [visible, columns.order],
+  );
+  const visibleKeys = visibleColumns.map((column) => column.key);
 
   const changeColumns = (next: ConversionColumnKey[]) => {
-    const ordered = ALL_CONVERSION_COLUMN_KEYS.filter((k) => next.includes(k));
+    const ordered = [...new Set(next)].filter((key) => ALL_CONVERSION_COLUMN_KEYS.includes(key));
     const finalCols: ConversionColumnKey[] = ordered.length > 0 ? ordered : ["createdAt"];
+    columns.preserve();
     setVisible(finalCols);
     saveConversionColumns(finalCols);
   };
   const toggleColumn = (key: ConversionColumnKey) =>
     changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
+  const reorder = useColumnReorder(visibleKeys, columns.reorder);
 
   const exportCsv = () => {
     downloadCsvAndRecord(
@@ -66,23 +85,15 @@ export default function ConversionLog() {
     );
   };
 
-  const applyFilters = (rules: FilterRule[], range?: DateRangeValue) => {
-    setFilters(rules);
-    if (range) setDateRange(range);
-    setPage(0);
-    setCursors([undefined]);
-  };
-
   const next = () => {
     const d = query.data;
     if (!d?.nextBefore) return;
-    const nextCursor = { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
-    setCursors((cur) => {
-      const copy = [...cur];
-      copy[page + 1] = nextCursor;
-      return copy;
-    });
-    setPage((p) => p + 1);
+    const nextCursor = {
+      before: d.nextBefore,
+      beforeId: d.nextBeforeId ?? undefined,
+      contextSnapshotIso: d.contextSnapshotIso,
+    };
+    log.next(nextCursor);
   };
 
   return (
@@ -94,37 +105,57 @@ export default function ConversionLog() {
           Filters{filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
         <div className="ml-auto flex items-center gap-2">
-          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void query.refetch()}>
+          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={log.refresh}>
             <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <ColumnPicker
             columns={CONVERSION_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
-            visible={visible}
+            visible={visibleKeys}
             onToggle={toggleColumn}
             onChange={changeColumns}
+            onReorder={columns.reorder}
             onReset={() => {
               setVisible(DEFAULT_CONVERSION_COLUMNS);
               saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);
+              columns.reset(DEFAULT_CONVERSION_COLUMNS);
             }}
           />
         </div>
       </div>
 
-      {query.error && (
+      {(log.error || query.error) && (
         <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-          Conversions failed: {(query.error as Error).message}
+          Conversions failed: {log.error ?? (query.error as Error).message}
+          {log.error && (
+            <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
+              Reset query
+            </button>
+          )}
         </p>
       )}
 
       <div className="mt-[11px] overflow-x-auto" data-testid="conversion-table">
         <table className="tc-table">
           <thead>
-            <tr>
+            <tr data-column-order-group>
               {visibleColumns.map((c) => (
-                <th key={c.key}>
+                <th
+                  key={c.key}
+                  aria-label={c.label}
+                  {...reorder.headerProps(c.key)}
+                  className={reorder.over === c.key ? "tc-th-drop" : ""}
+                >
                   <span className="inline-flex items-center gap-1">
                     {c.label}
-                    <DragHandle />
+                    <button
+                      type="button"
+                      className="tc-drag-handle"
+                      aria-label={`调整列序 ${c.label}`}
+                      title="Drag header to reorder; Alt+← / Alt+→"
+                      {...reorder.handleProps(c.key)}
+                    >
+                      <DragHandle />
+                    </button>
                   </span>
                 </th>
               ))}
@@ -156,16 +187,12 @@ export default function ConversionLog() {
 
       <Pagination
         pageSize={pageSize}
-        onPageSize={(n) => {
-          setPageSize(n);
-          setPage(0);
-          setCursors([undefined]);
-        }}
+        onPageSize={log.setPageSize}
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={Boolean(query.data?.nextBefore)}
-        onPrev={() => setPage((p) => Math.max(0, p - 1))}
+        hasNext={!log.error && log.ready && Boolean(query.data?.nextBefore)}
+        onPrev={log.previous}
         onNext={next}
         onExport={exportCsv}
         exportLabel={`Export current page (${rows.length} rows)`}
@@ -177,7 +204,7 @@ export default function ConversionLog() {
           scope="conversions"
           value={filters}
           dateRange={dateRange}
-          onApply={applyFilters}
+          onApply={log.apply}
           onClose={() => setFiltersOpen(false)}
         />
       )}

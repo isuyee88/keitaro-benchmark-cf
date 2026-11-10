@@ -1,13 +1,16 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
-import { rangeBounds, type DateRangeValue } from "../components/DateRange";
+import { useLogQuery } from "../lib/use-log-query";
+import { orderedColumns } from "../lib/column-order";
+import { useColumnReorder } from "../lib/use-column-reorder";
+import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DragHandle from "../components/DragHandle";
 import FilterDialog from "../components/FilterDialog";
-import type { FilterRule } from "../../../shared/table-filters";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
@@ -25,61 +28,59 @@ import {
   type ClickCursor,
 } from "../lib/clicks";
 
+type ClickLogSort = { key: ClickColumnKey; dir: "asc" | "desc" } | null;
+
 export default function ClickLog() {
+  const { search } = useLocation();
+  const [sort, setSort] = useState<ClickLogSort>(null);
+  return <ClickLogView key={search} sort={sort} onSortChange={setSort} />;
+}
+
+function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange: (next: ClickLogSort) => void }) {
   useDisplayCurrency();
-  const [filters, setFilters] = useState<FilterRule[]>([]);
+  const log = useLogQuery<ClickCursor>("clicks");
+  const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState<ClickColumnKey[]>(() => loadVisibleColumns());
-  const [sort, setSort] = useState<{ key: ClickColumnKey; dir: "asc" | "desc" } | null>(null);
-  const [pageSize, setPageSize] = useState(25);
-  const [page, setPage] = useState(0);
-  const [cursors, setCursors] = useState<Array<ClickCursor | undefined>>([undefined]);
-  // #35：排序模式的窗口上界，会话（挂载/Apply 筛选）开始时快照一次，
-  // 翻页期间新数据插入不会再造成 OFFSET 漂移；cursor 模式不传（游标天然抗前插）。
-  const [until, setUntil] = useState(() => new Date().toISOString());
-
-  const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" });
-
-  const { since, until: rangeUntil } = useMemo(() => rangeBounds(dateRange, Date.parse(until)), [dateRange, until]);
-  const sortedUntil = rangeUntil && Date.parse(rangeUntil) < Date.parse(until) ? rangeUntil : until;
-  const cursor = cursors[page];
+  const columns = useTableColumnOrder("click-table", ALL_COLUMN_KEYS, visible);
 
   const query = useQuery({
     // #35：sort 属于请求契约的一部分——变化必须换缓存键并重置分页（游标只对旧排序有效）。
-    queryKey: ["clicks", since, rangeUntil, filters, pageSize, cursor, page, sort, until],
+    queryKey: ["clicks", since, until, filters, pageSize, cursor, page, sort, log.revision],
     queryFn: () =>
       fetchClicks({
         sinceIso: since,
-        // #53：窗口上界 cursor 模式同样生效（clickDetailQuery untilISO 与 before 游标可并存）；
-        // 排序上界同时受选定时间窗和会话快照约束，避免排序扩大历史窗口。
-        ...(sort
-          ? { sort: sort.key, order: sort.dir, offset: page * pageSize, untilIso: sortedUntil }
-          : rangeUntil
-            ? { cursor, untilIso: rangeUntil }
-            : { cursor }),
+        untilIso: until,
+        ...(sort ? { sort: sort.key, order: sort.dir, offset: page * pageSize } : { cursor }),
         filters,
         limit: pageSize,
       }),
     retry: false,
+    enabled: !log.error && log.ready,
   });
 
-  const rows = query.data?.rows ?? [];
-  const visibleColumns = useMemo(() => CLICK_COLUMNS.filter((c) => visible.includes(c.key)), [visible]);
+  const rows = log.error || !log.ready ? [] : (query.data?.rows ?? []);
+  const visibleColumns = useMemo(
+    () => orderedColumns(CLICK_COLUMNS, columns.order).filter((column) => visible.includes(column.key)),
+    [visible, columns.order],
+  );
+  const visibleKeys = visibleColumns.map((column) => column.key);
 
   const changeColumns = (next: ClickColumnKey[]) => {
-    const ordered = ALL_COLUMN_KEYS.filter((k) => next.includes(k));
+    const ordered = [...new Set(next)].filter((key) => ALL_COLUMN_KEYS.includes(key));
     const finalCols: ClickColumnKey[] = ordered.length > 0 ? ordered : ["ts"];
+    columns.preserve();
     setVisible(finalCols);
     saveVisibleColumns(finalCols);
   };
   const toggleColumn = (key: ClickColumnKey) =>
     changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
+  const reorder = useColumnReorder(visibleKeys, columns.reorder);
 
   const toggleSort = (key: ClickColumnKey) => {
     if (!CLICK_SORTABLE_KEYS.includes(key)) return; // missing 列无值，不可排序
-    setSort((cur) => (cur?.key === key ? { key, dir: cur.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
-    setPage(0);
-    setCursors([undefined]);
+    onSortChange(sort?.key === key ? { key, dir: sort.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" });
+    log.resetPage();
   };
 
   const exportCsv = () => {
@@ -89,38 +90,17 @@ export default function ClickLog() {
     );
   };
 
-  const applyFilters = (rules: FilterRule[], range?: DateRangeValue) => {
-    setFilters(rules);
-    if (range) setDateRange(range);
-    setPage(0);
-    setCursors([undefined]);
-    setUntil(new Date().toISOString());
-  };
-
-  const refresh = () => {
-    setPage(0);
-    setCursors([undefined]);
-    const nextUntil = new Date().toISOString();
-    setUntil(nextUntil);
-    if (page === 0 && nextUntil === until) void query.refetch();
-  };
-
   const next = () => {
     const d = query.data;
     if (!d?.hasMore) return;
     if (sort) {
       // #35：排序模式 = OFFSET 分页，页码即偏移，无需游标。
-      setPage((p) => p + 1);
+      log.next();
       return;
     }
     if (!d.nextBefore) return;
     const nextCursor = { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
-    setCursors((cur) => {
-      const copy = [...cur];
-      copy[page + 1] = nextCursor;
-      return copy;
-    });
-    setPage((p) => p + 1);
+    log.next(nextCursor);
   };
 
   return (
@@ -132,59 +112,77 @@ export default function ClickLog() {
           Filters{filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
         <div className="ml-auto flex items-center gap-2">
-          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
+          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={log.refresh}>
             <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <ColumnPicker
             columns={CLICK_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
-            visible={visible}
+            visible={visibleKeys}
             onToggle={toggleColumn}
             onChange={changeColumns}
+            onReorder={columns.reorder}
             onReset={() => {
               setVisible(DEFAULT_CLICK_COLUMNS);
               saveVisibleColumns(DEFAULT_CLICK_COLUMNS);
+              columns.reset(DEFAULT_CLICK_COLUMNS);
             }}
           />
         </div>
       </div>
 
-      {query.error && (
+      {(log.error || query.error) && (
         <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-          Clicks failed: {(query.error as Error).message}
+          Clicks failed: {log.error ?? (query.error as Error).message}
+          {log.error && (
+            <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
+              Reset query
+            </button>
+          )}
         </p>
       )}
 
       <div className="mt-[11px] overflow-x-auto" data-testid="click-table">
         <table className="tc-table">
           <thead>
-            <tr>
+            <tr data-column-order-group>
               {visibleColumns.map((c) => {
                 const sortable = CLICK_SORTABLE_KEYS.includes(c.key);
                 return (
-                  <th key={c.key}>
-                    {sortable ? (
+                  <th
+                    key={c.key}
+                    aria-label={c.label}
+                    {...reorder.headerProps(c.key)}
+                    className={reorder.over === c.key ? "tc-th-drop" : ""}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      {sortable ? (
+                        <button
+                          type="button"
+                          aria-label={`按 ${c.label} 排序`}
+                          className="inline-flex items-center gap-1"
+                          onClick={() => toggleSort(c.key)}
+                        >
+                          {c.label}
+                          {sort?.key === c.key ? (
+                            <span className="text-[9px] text-[var(--tc-muted)]" aria-hidden="true">
+                              {sort.dir === "asc" ? "▲" : "▼"}
+                            </span>
+                          ) : null}
+                        </button>
+                      ) : (
+                        // missing 列未采集、无值可排，退化为纯表头。
+                        <span className="inline-flex items-center gap-1">{c.label}</span>
+                      )}
                       <button
                         type="button"
-                        aria-label={`按 ${c.label} 排序`}
-                        className="inline-flex items-center gap-1"
-                        onClick={() => toggleSort(c.key)}
+                        className="tc-drag-handle"
+                        aria-label={`调整列序 ${c.label}`}
+                        title="Drag header to reorder; Alt+← / Alt+→"
+                        {...reorder.handleProps(c.key)}
                       >
-                        {c.label}
-                        {sort?.key === c.key ? (
-                          <span className="text-[9px] text-[var(--tc-muted)]" aria-hidden="true">
-                            {sort.dir === "asc" ? "▲" : "▼"}
-                          </span>
-                        ) : (
-                          <DragHandle />
-                        )}
-                      </button>
-                    ) : (
-                      // missing 列未采集、无值可排，退化为纯表头。
-                      <span className="inline-flex items-center gap-1">
-                        {c.label}
                         <DragHandle />
-                      </span>
-                    )}
+                      </button>
+                    </span>
                   </th>
                 );
               })}
@@ -222,16 +220,12 @@ export default function ClickLog() {
 
       <Pagination
         pageSize={pageSize}
-        onPageSize={(n) => {
-          setPageSize(n);
-          setPage(0);
-          setCursors([undefined]);
-        }}
+        onPageSize={log.setPageSize}
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={Boolean(query.data?.hasMore)}
-        onPrev={() => setPage((p) => Math.max(0, p - 1))}
+        hasNext={!log.error && log.ready && Boolean(query.data?.hasMore)}
+        onPrev={log.previous}
         onNext={next}
         onExport={exportCsv}
         exportLabel={`Export current page (${rows.length} rows)`}
@@ -243,7 +237,7 @@ export default function ClickLog() {
           scope="clicks"
           value={filters}
           dateRange={dateRange}
-          onApply={applyFilters}
+          onApply={log.apply}
           onClose={() => setFiltersOpen(false)}
         />
       )}

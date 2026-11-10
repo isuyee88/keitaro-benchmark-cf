@@ -4,11 +4,13 @@ import { independentFixture, runtimeOrigin, runtimeSecret } from "../lib/testing
 import { createCt3 } from "../lib/ct3";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows } from "../lib/flow-config";
+import { runtimeSettingsKey } from "../lib/runtime-settings";
 
 describe("internal Send to Campaign delivery", () => {
   let fixture: Awaited<ReturnType<typeof independentFixture>>;
   let values: Map<string, string>;
   const unique = vi.fn();
+  const putContext = vi.fn();
   const ct3 = createCt3();
   beforeEach(async () => {
     fixture = await independentFixture("before_click", true);
@@ -22,6 +24,7 @@ describe("internal Send to Campaign delivery", () => {
       .bind(JSON.stringify([{ name: "cost", value: "{cost}" }]))
       .run();
     values = new Map();
+    values.set(runtimeSettingsKey(fixture.env), JSON.stringify({ version: 1, privacy: { allowCollectingData: true } }));
     fixture.env.DOMAIN_CONFIG_CACHE = {
       get: async (key: string) => values.get(key) ?? null,
       put: async (key: string, value: string) => {
@@ -32,6 +35,11 @@ describe("internal Send to Campaign delivery", () => {
       },
     } as unknown as KVNamespace;
     unique.mockReset().mockResolvedValue({ isUnique: true });
+    putContext.mockReset().mockResolvedValue({ status: "captured" });
+    fixture.env.CLICK_CONTEXT_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ putContext }),
+    } as unknown as DurableObjectNamespace;
     fixture.env.UNIQUE_DO = {
       idFromName: (name: string) => name,
       get: () => ({ isUnique: unique }),
@@ -67,6 +75,8 @@ describe("internal Send to Campaign delivery", () => {
     expect(points.map((point) => point.doubles[1])).toEqual([1.25, 0]);
     expect(points[0].blobs[0]).toBe(points[1].blobs[0]);
     expect(points.map((point) => point.blobs[4])).toEqual(["9", "9"]);
+    expect(putContext).toHaveBeenCalledOnce();
+    expect(putContext.mock.calls[0][0]).toMatchObject({ clickId: token!.clickId, campaignIds: ["1", "6"] });
   });
 
   it("can stop parent collection without changing target navigation or duplicating cost", async () => {
@@ -77,6 +87,8 @@ describe("internal Send to Campaign delivery", () => {
     expect(fixture.writeClick.mock.calls[0][0].indexes).toEqual(["6"]);
     expect(fixture.writeClick.mock.calls[0][0].doubles[1]).toBe(0);
     expect(unique).toHaveBeenCalledTimes(1);
+    expect(putContext).toHaveBeenCalledOnce();
+    expect(putContext.mock.calls[0][0].campaignIds).toEqual(["6"]);
   });
 
   it("rejects a paused primary target even when its KV snapshot is active", async () => {

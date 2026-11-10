@@ -1,3 +1,13 @@
+import type {
+  D1Database,
+  KVNamespace,
+  AnalyticsEngineDataset,
+  AnalyticsSQLBinding,
+  WorkerVersionMetadata,
+  DurableObjectNamespace,
+  RateLimit,
+} from "@cloudflare/workers-types";
+
 // 业务侧 M1 预留：冻结 token 载荷字段名（M2 起使用，勿改）
 // ct3 token 只携带 offerId 等引用，不携带 destination。
 // 新增/重排字段须走 migrate（token 版本号），勿直接改键——见 docs/90-PLAN.md §4.3。
@@ -28,6 +38,8 @@ export interface Env {
   ANALYTICS_SQL: AnalyticsSQLBinding;
   CF_VERSION_METADATA: WorkerVersionMetadata;
   UNIQUE_DO: DurableObjectNamespace;
+  CLICK_CONTEXT_DO: DurableObjectNamespace;
+  CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
