@@ -82,6 +82,38 @@ evidence = {
 - Settings → Bot lists：删除 `enableSpambotList` 死开关（#146 处置 b），改为「数据中心 ASN 名单（内置 + 自定义）」与「信任 ASN/IP 排除名单」。
 - Geo DBs 页：Bot Management 行改为「未订阅（Enterprise）」并给出订阅后自动启用说明；不再显示 "Not verified"。
 
+### 2.3b PX7 公开代理库接入（用户 2026-11-12 提供 IP2PROXY-LITE-PX7.CSV.zip）
+
+**数据实测（2026-11-12，文件日期 2026-11-06，隔离目录流式解析）**
+
+| 项 | 值 |
+|---|---|
+| 行数 / 列数 | 3,034,325 行 / 12 列（ip_from, ip_to, proxy_type, country, country_name, region, city, isp, domain, usage_type, asn, as） |
+| IP 版本 | 仅 IPv4；IPv6 是另一个下载件 `IP2PROXY-LITE-PX7.IPV6.CSV`，本次未提供 → IPv6 标 `not_covered` |
+| proxy_type | 100% `PUB`（LITE 只含公开代理；VPN/TOR/RES/SES 等为商业版） |
+| usage_type | DCH 97.7%，ISP 0.9%，EDU 0.9%，ISP/MOB 0.4%，其余 <0.1% |
+| 覆盖地址数 | 3,393,476（≈ IPv4 空间 0.08%）；92% 行是单 IP，最大区间 2,816 |
+| 分布 | 209 国 / 19,341 ASN；US 35%、RU 6%、DE 5%；Top ASN Amazon 16509 + 14618 占 18% |
+| 体积 | CSV 474 MB，gzip 23.7 MB |
+| 许可 | LITE：免费商用，**禁止再分发/转售**，站点与文档须加 IP2Location LITE 致谢语；LITE 更新频率双周/月初 |
+
+**结论**：PX7 LITE = "已知公开代理 PUB 名单"，命中是强证据，**未命中不是干净证明**（覆盖 0.08%）。97.7% 标 DCH 与证据组的 `datacenter_asn` 高度重合，可互为校验；0.9% ISP/EDU 命中是 ASN 名单抓不到的增量。
+
+**接入设计（不新增付费服务）**
+- 离线构建（本机 `ops/scripts/dev/px7-build.mjs`，CSV 不入仓）：相邻同属性区间合并 → 按 /16 分片，每条 12 B（start u32, end u32, attrIdx u32），分片内有序 → 二分查表；属性表（proxy_type/country/usage_type/asn/isp 去重）单独 JSON；manifest 记版本、分片 n/bytes/sha256 前缀。
+- 原型实测见下表；manifest 1.1 MB 偏大，实现时改为按 /8 聚合的二级 manifest（218 条）+ 分片内自描述，首屏只读 1 个小对象。
+- 存储：新 KV namespace `PX7_DB`（KV 单值上限 25 MiB，分片远在其下；2.1 万 key 每月重写在付费档 100 万写入/月内）。不用 R2（点击路径多一跳 Gateway）；不用 D1（逐击查询违反"点击不写/不查 D1"）。
+- 点击路径：与现有 KV 配置读并行 `Promise.all`，**25 ms 预算**，超时记 `px7_status=timeout` 继续 302；命中写 `open_proxy`（含 usage_type/asn/isp/db_version）到 AE b19 与 ClickContextShard；isolate 内 LRU 缓存热门分片。T02 TTFB<300 ms 不变，影子期用 `clientTcpRtt`/AE 核对增量延迟。
+- 版本切换：先写新版本分片，再切 manifest；旧版本保留一轮。更新由用户每月手下载（LITE 账号不共享），脚本校验行数/边界/校验和后 `wrangler kv bulk put`。
+- UI：Geo DBs 页增行「IP2Proxy LITE PX7 · PUB · IPv4 · 版本日期」，页脚致谢语；Flow Filters 的 `Proxy` 维度从 `provider_required` 变可用（三值 `pub | not_listed | unknown`）。
+- 证据组新增 `open_proxy`（权重高，与 `verified_bot` 互斥：verified bot 优先）。
+
+| 原型指标（2026-11-12） | 值 |
+|---|---|
+| 合并后行数 | 3,034,325 → 2,585,717（相邻同属性合并，-14.8%） |
+| /16 分片数 / 总字节 / 最大分片 / gzip | 21,338 / 31.0 MB / 329 KB / 7.8 MB；属性表 47,689 条 2.0 MB；manifest 1.1 MB |
+| 抽样命中 / 误报 / 查表耗时 | 60/60 区间中点命中；8.8.8.8、1.1.1.1、192.168.0.1、10.0.0.1 零误报；9.5 μs/次（Node 本机，含二分） |
+
 ### 2.4 替代判定
 Keitaro 的 BotDB2 是离线 IP/UA 库；我方方案在**每一击**上用实时边缘信号，且可解释。两者功能逻辑完整覆盖（名单 + 启发），新方案多出 TLS/RTT/ASN 维度。属"落后即换"，`[待批准]` 项：是否购买 Bot Management（Enterprise，非本阶段）。
 
