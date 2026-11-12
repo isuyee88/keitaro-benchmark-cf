@@ -324,9 +324,22 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
       { key: "group_name", label: "Group", type: "group" },
       { key: "template", label: "Template", type: "template" },
-      { key: "postback_url", label: "Postback URL", type: "text", placeholder: "https://…" },
+      {
+        key: "postback_url",
+        label: "Postback URL",
+        type: "text",
+        placeholder: "https://…",
+        helpText:
+          "Inbound callback reference: configure this URL in the affiliate network. Saving it does not send a postback. Configure outbound postbacks in the Campaign or Traffic Source.",
+      },
       // #68：offer_parameters 由 RowsEditor 渲染为结构化 key-value 行。
-      { key: "offer_parameters", label: "Offer parameters", type: "textarea" },
+      {
+        key: "offer_parameters",
+        label: "Offer parameters",
+        type: "textarea",
+        helpText:
+          "Appended to this network's Offer URLs when visitors are redirected. Use {click_id} or {subid} for the tracking click ID.",
+      },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },

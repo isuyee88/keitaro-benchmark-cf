@@ -11,12 +11,7 @@ import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus } from "../lib/postback-status";
-import {
-  buildPostbackRequests,
-  type CampaignEntity,
-  type NetworkEntity,
-  type SourceEntity,
-} from "../lib/postback-outbound";
+import { buildPostbackRequests, type CampaignEntity, type SourceEntity } from "../lib/postback-outbound";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 
@@ -226,9 +221,8 @@ postback.on(["GET", "POST"], "/", async (c) => {
   };
   let campaign: CampaignEntity | null;
   let source: SourceEntity | null;
-  let network: NetworkEntity | null;
   try {
-    [campaign, source, network] = await Promise.all([
+    [campaign, source] = await Promise.all([
       rec.campaignId
         ? env.DB.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?")
             .bind(rec.campaignId)
@@ -237,18 +231,11 @@ postback.on(["GET", "POST"], "/", async (c) => {
       rec.sourceId
         ? env.DB.prepare("SELECT id, s2s_postback FROM sources WHERE id = ?").bind(rec.sourceId).first<SourceEntity>()
         : Promise.resolve(null),
-      rec.offerId
-        ? env.DB.prepare(
-            "SELECT n.id, n.postback_url, n.offer_parameters FROM networks n JOIN offers o ON o.network_id = n.id WHERE o.id = ?",
-          )
-            .bind(rec.offerId)
-            .first<NetworkEntity>()
-        : Promise.resolve(null),
     ]);
   } catch {
     return c.json({ ok: false, status: 503, error: "outbound configuration lookup unavailable" }, 503);
   }
-  const requests = buildPostbackRequests(rec, campaign, source, network);
+  const requests = buildPostbackRequests(rec, campaign, source, null);
 
   try {
     const { inserted, changes, attribution, transitionRejected, currentStatus } = await writePostbackConversion(

@@ -1,5 +1,6 @@
 // postback-outbound.ts —— 转化出站引擎（#137 P1）
-// 转化入库后按 campaign.s2s_postbacks / source.s2s_postback / network.postback_url 触发出站 fetch。
+// 转化入库后仅按显式 campaign.s2s_postbacks / source.s2s_postback 触发出站 fetch。
+// Network postback_url 是联盟回调入口备注，offer_parameters 只用于 Offer 点击出站。
 // M7 同步简化：postback 路由内直接 fetch + 可配超时（默认 5s），失败不回滚转化（502 让上游重试）。
 // M7+ 异步队列：Queues or DO Alarms 改造，加指数退避重试。
 import type { ConversionRecord } from "./conversions";
@@ -25,7 +26,7 @@ export interface SourceEntity {
 
 export interface NetworkEntity {
   id: string;
-  postback_url?: string | null; // URL 模板字符串
+  postback_url?: string | null; // 联盟→跟踪器回调入口备注，不能用作出站目标
   offer_parameters?: string | null; // JSON 序列化的 [{name, value}] 参数行
 }
 
@@ -118,27 +119,6 @@ function parseS2SPostbacks(json: string | null | undefined): S2SPostback[] {
   }
 }
 
-function parseOfferParameters(json: string | null | undefined): Array<{ name: string; value: string }> {
-  if (!json) return [];
-  try {
-    const rows: unknown = JSON.parse(json);
-    if (!Array.isArray(rows)) return [];
-    return rows
-      .filter(
-        (row): row is { name: string; value: string } =>
-          Boolean(row) &&
-          typeof row.name === "string" &&
-          row.name.trim().length > 0 &&
-          row.name.length <= 100 &&
-          typeof row.value === "string" &&
-          row.value.length <= 256,
-      )
-      .slice(0, 50);
-  } catch {
-    return [];
-  }
-}
-
 function appendParams(
   template: string,
   params: Array<{ name: string; value: string }>,
@@ -163,17 +143,16 @@ function shouldSend(rec: ConversionRecord, statuses: string[] | undefined): bool
   return statuses.some((s) => s.toLowerCase() === normalized);
 }
 
-/** 构建 postback 请求数组（优先级：campaign > source > network）。
- * - campaign.s2s_postbacks 非空 → 只发 campaign 级（忽略 source/network）
+/** 构建显式 postback 请求数组（优先级：campaign > source）。
+ * - campaign.s2s_postbacks 非空 → 只发 campaign 级
  * - campaign 无则降级 source.s2s_postback
- * - 都无才用 network.postback_url
- * - network.offer_parameters 按 schema 的 JSON 行消费，逐行解析占位符并追加查询参数
+ * - Network 兼容参数仅供旧调用方传入，绝不建立出站请求。
  */
 export function buildPostbackRequests(
   rec: ConversionRecord,
   campaign: CampaignEntity | null,
   source: SourceEntity | null,
-  network: NetworkEntity | null,
+  _network: NetworkEntity | null = null,
 ): PostbackRequest[] {
   const requests: PostbackRequest[] = [];
 
@@ -204,17 +183,7 @@ export function buildPostbackRequests(
     if (requests.length > 0) return requests;
   }
 
-  // 优先级 3：network.postback_url + offer_parameters
-  if (network?.postback_url) {
-    const params = parseOfferParameters(network.offer_parameters).filter(
-      (param) => !/\{offer_id\}/i.test(param.value) || Boolean(rec.offerId),
-    );
-    const url = appendParams(network.postback_url, params, rec);
-    if (url) requests.push({ url: url.toString(), method: "GET", entityType: "network_id", entityId: network.id });
-    return requests;
-  }
-
-  return []; // 三处配置全无
+  return [];
 }
 
 /** 并发发送 postback 请求，每条最多重试两次。

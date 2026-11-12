@@ -19,6 +19,7 @@ async function mockChartApi(page: Page, conversionsAvailable = true): Promise<vo
             clicks: (index === 0 ? 2 : 3) * (previous ? 10 : 1),
             uniques: index === 0 ? 1 : 2,
             conversions: 1,
+            cr: 1 / ((index === 0 ? 2 : 3) * (previous ? 10 : 1)),
             cost: index === 0 ? 0.0035 : 7,
             revenue: previous ? 99.5 : index === 0 ? 12.5 : 100,
             profit: previous ? -1.25 : index === 0 ? -3.5 : 10,
@@ -74,6 +75,23 @@ function value(page: Page, tooltip: Locator, label: string): Locator {
     .locator(".recharts-tooltip-item-value");
 }
 
+async function expectUncovered(tooltipValue: Locator): Promise<void> {
+  const uncovered = await tooltipValue.evaluate((element) => {
+    const wrapper = element.closest<HTMLElement>(".recharts-tooltip-wrapper")!;
+    const bounds = element.getBoundingClientRect();
+    // Recharts ignores pointer events; temporarily enable them to inspect actual stacking.
+    const previous = wrapper.style.pointerEvents;
+    wrapper.style.pointerEvents = "auto";
+    try {
+      const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      return !!hit && wrapper.contains(hit);
+    } finally {
+      wrapper.style.pointerEvents = previous;
+    }
+  });
+  expect(uncovered, "Tooltip values should remain above adjacent report rows").toBe(true);
+}
+
 test("Dashboard tooltip shows current and comparison business values on normalized curves", async ({
   page,
 }, testInfo) => {
@@ -95,6 +113,7 @@ test("Dashboard tooltip shows current and comparison business values on normaliz
   );
   await expect(value(page, tooltip, "Comparison · Revenue (confirmed)")).toHaveText("$99.50");
   await expect(value(page, tooltip, "Comparison · ROI (confirmed)")).toHaveText("-50.00%");
+  await expectUncovered(value(page, tooltip, "UC (campaign)"));
   await page.screenshot({ path: testInfo.outputPath("dashboard-raw-tooltip.png"), fullPage: true });
 });
 
@@ -114,6 +133,7 @@ for (const available of [true, false]) {
     if (available) {
       await expect(value(page, tooltip, "Revenue (confirmed)")).toHaveText("$12.50");
       await expect(value(page, tooltip, "CR")).toHaveText("50.00%");
+      await expectUncovered(value(page, tooltip, "UC (campaign)"));
     } else {
       await expect(tooltip.locator(".recharts-tooltip-item")).toHaveCount(3);
       await expect(tooltip).not.toContainText("Conv.");

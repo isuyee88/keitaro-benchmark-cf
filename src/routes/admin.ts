@@ -21,7 +21,7 @@ import {
   sortableColumns,
   updateEntity,
 } from "../lib/entities";
-import { removeOfferConfig, syncOfferConfig } from "../lib/offer-config";
+import { removeOfferConfig, syncOfferConfig, syncNetworkOffers } from "../lib/offer-config";
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
@@ -90,7 +90,8 @@ async function syncOfferCache(
 ): Promise<void> {
   if (!row) return;
   try {
-    if (name === "offers") await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+    if (name === "offers") await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row, c.env.DB);
+    else if (name === "networks") await syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id));
     else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "flows")
       await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null);
@@ -648,7 +649,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       } catch {
         console.warn("[runtime] archive publication deferred", { entity: name, id });
       }
-    } else if (name === "sources") {
+    } else if (name === "sources" || name === "networks") {
       await syncOfferCache(c, name, { id, archived_at: new Date().toISOString() });
     }
     return c.json({ ok: true, archived: true });

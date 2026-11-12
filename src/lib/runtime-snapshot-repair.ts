@@ -1,5 +1,5 @@
 import type { Env } from "../types";
-import { buildOfferConfig, type OfferConfig } from "./offer-config";
+import { buildOfferConfig, readOfferPublicationRow, type OfferConfig } from "./offer-config";
 import { buildCampaignConfig, buildCampaignTombstone } from "./campaign-config";
 import { buildSourceConfig } from "./source-config";
 import { buildLandingHtml } from "./landing-config";
@@ -60,6 +60,7 @@ function entityKey(kind: EntityKind, id: string): string {
 }
 
 async function readEntity(env: Env, kind: EntityKind, id: string): Promise<Row | null> {
+  if (kind === "offers") return readOfferPublicationRow(env.DB, id);
   // Table names are exclusively the fixed internal enum; identifiers remain bound parameters.
   return env.DB.prepare(`SELECT * FROM ${kind} WHERE id = ?`).bind(id).first<Row>();
 }

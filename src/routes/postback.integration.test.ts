@@ -192,7 +192,7 @@ describe("Postback outbound integration", () => {
       }),
       expect.objectContaining({ id: "camp1" }),
       expect.objectContaining({ id: "src1" }),
-      expect.objectContaining({ id: "net1" }),
+      null,
     );
 
     expect(writeSpy).toHaveBeenCalledWith(

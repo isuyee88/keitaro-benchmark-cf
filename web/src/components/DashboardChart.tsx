@@ -125,6 +125,7 @@ export default function DashboardChart({
           )}
           <Tooltip
             formatter={(_value, _name, item) => formatChartTooltipValue(item.dataKey, item.payload?.tooltipValues)}
+            wrapperStyle={{ zIndex: 30 }}
           />
           <Legend verticalAlign="bottom" iconType="square" wrapperStyle={{ fontSize: 13 }} itemSorter={null} />
           {series.map((s) => (
@@ -162,7 +163,8 @@ export default function DashboardChart({
               type="monotone"
               dataKey="cr"
               name="CR"
-              stroke="transparent"
+              stroke={chrome.tick}
+              strokeOpacity={0}
               dot={false}
               legendType="none"
               isAnimationActive={false}

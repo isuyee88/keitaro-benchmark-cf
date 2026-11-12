@@ -7,7 +7,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { validateImportRow, type ImportError } from "../../shared/import-conversions";
 export { validateImportRow, type ImportError } from "../../shared/import-conversions";
 import { writeConversion, type ConversionOutboxRequest, type ConversionRecord } from "./conversions";
-import { buildPostbackRequests, type CampaignEntity, type NetworkEntity, type SourceEntity } from "./postback-outbound";
+import { buildPostbackRequests, type CampaignEntity, type SourceEntity } from "./postback-outbound";
 import { normalizeConversionStatus, type ConversionType } from "./settings";
 
 export interface ImportResult {
@@ -24,23 +24,15 @@ export interface ImportResult {
 const ID_CHUNK = 50;
 
 async function postbackRequestsFor(db: D1Database, rec: ConversionRecord): Promise<ConversionOutboxRequest[]> {
-  const [campaign, source, network] = await Promise.all([
+  const [campaign, source] = await Promise.all([
     rec.campaignId
       ? db.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?").bind(rec.campaignId).first<CampaignEntity>()
       : Promise.resolve(null),
     rec.sourceId
       ? db.prepare("SELECT id, s2s_postback FROM sources WHERE id = ?").bind(rec.sourceId).first<SourceEntity>()
       : Promise.resolve(null),
-    rec.offerId
-      ? db
-          .prepare(
-            "SELECT n.id, n.postback_url, n.offer_parameters FROM networks n JOIN offers o ON o.network_id = n.id WHERE o.id = ?",
-          )
-          .bind(rec.offerId)
-          .first<NetworkEntity>()
-      : Promise.resolve(null),
   ]);
-  return buildPostbackRequests(rec, campaign, source, network);
+  return buildPostbackRequests(rec, campaign, source);
 }
 
 async function existingIds(db: D1Database, ids: string[]): Promise<Set<string>> {
