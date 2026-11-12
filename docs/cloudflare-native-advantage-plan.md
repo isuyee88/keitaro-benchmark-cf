@@ -9,7 +9,7 @@
 Keitaro 的 Cloudflare 集成（docs.keitaro.io/en/third-party-integrations/cloudflare.html，expert/team/enterprise 版）：用户填 Zone-Edit token，Keitaro 在 CF 建子域 A 记录指向 Keitaro 服务器 IP，并在服务器换 IP 时重绑；SSL 由 Keitaro 自签或 CF 代理。本质是"把 DNS 指向一台机器"。
 
 ### 1.2 我方现状
-- `domains` 表存 hostname/campaign/status/https_only/index_page/catch_not_found/default_campaign 等字段，`POST /:id/check` 仅做 HTTPS 可达探测（`src/lib/domain-check.ts`）。
+- `domains` 表存 hostname/campaign/status/https_only/index_page/catch_not_found/default_campaign 等字段，`POST /:id/check` 仅做 favicon 可达探测（HTTPS 优先、失败回退 HTTP，`src/lib/domain-check.ts`）。
 - 生产入口只有 wrangler.jsonc 写死的一个 Custom Domain `p.isuyee.com`。新增跟踪域 = 改配置 + 重新部署。
 - #147 已裁决不做"服务器 IP/DNS 面板"，因为 Workers 架构无此层。这正是可以反超的点。
 

@@ -69,8 +69,8 @@
 | `docs/module-delivery-plan.md` + #233 | 7 模块单一归属、A–E 波、关闭规则 | 2026-11-11 快照，35 工作项 |
 | `docs/platform-improvement-plan-2026-11-11.md` | 领先目标矩阵、10 任务基准、31 Issue 处置 | 未含 #287–#291 新项 |
 | `docs/repository-audit-2026-11-11.md` + `audit-remediation-results-2026-11-11.md` | F01–F18 已修、R01–R18 处置、门禁数字（2,933 单测 / 324 e2e / 185 ops / 入口 gzip 123.34 KiB） | 覆盖率分母仅 52 个变更 TS 模块 |
-| `docs/parity/full-site-audit-2026-11-09.md` | 生产 CRUD 实证、缓存陈旧 #207/#209、chunk 加载失败 #205 | 基线 a4b3705，早于本轮 |
-| `docs/parity/business-gap-analysis.md`、`ui-gap-analysis.md` | 2026-11-04 复核的 F1–F7 与 UI 差距 | 多项已被后续 PR 覆盖，仅作追溯 |
+| `docs/parity/full-site-audit-2026-11-09.md`（已于本 PR 删除，见 git history @75212cb） | 生产 CRUD 实证、缓存陈旧 #207/#209、chunk 加载失败 #205 | 基线 a4b3705，早于本轮；结论已并入 Issue |
+| `docs/parity/business-gap-analysis.md`、`ui-gap-analysis.md`（已于本 PR 删除，见 git history @75212cb） | 2026-11-04 复核的 F1–F7 与 UI 差距 | 多项已被后续 PR 覆盖；本文 §4 为其替代 |
 | GitHub | 37 open / 163 closed；里程碑：M6.0b 2/29、M6.5 2/1、Backlog 1/1、CI/CD 0/7、Flow/对标 15/23；open PR #221 | 2026-11-12 检索 |
 
 ---
