@@ -98,6 +98,34 @@ describe("click test environment isolation", () => {
 });
 
 describe("GET /c/:token 点击热路径", () => {
+  it("appends Network Offer parameters to legacy redirects with final signed attribution and one URL encoding", async () => {
+    const token = await ct3.sign(makePayload({ landingId: "" }), SECRET);
+    const { env } = makeEnv(
+      {},
+      JSON.stringify({
+        ...JSON.parse(OFFER_JSON),
+        url: "https://offer.example/path?keep=a%26b#section",
+        networkOfferParameters: [
+          { name: "tid", value: "{click_id}" },
+          { name: "context", value: "{keyword}" },
+          { name: "offer", value: "{offer_id}" },
+          { name: "subid", value: "forged" },
+        ],
+      }),
+    );
+    const response = await app.request(`/c/${token}?keyword=${encodeURIComponent("x & y/#中文")}`, {}, env);
+    expect(response.status).toBe(302);
+    const url = new URL(response.headers.get("location")!);
+    expect(url.searchParams.get("tid")).toBe(url.searchParams.get("subid"));
+    expect(await ct3.verify(url.searchParams.get("tid")!, SECRET, PREV)).toMatchObject({
+      offerId: "offer-1",
+      attributionLocked: true,
+    });
+    expect(url.searchParams.get("context")).toBe("x & y/#中文");
+    expect(url.searchParams.get("keep")).toBe("a&b");
+    expect(url.searchParams.get("offer")).toBe("offer-1");
+    expect(url.hash).toBe("#section");
+  });
   it.each([
     { query: "", keyword: "shoes", source: "referrer", searchEngine: "Google" },
     { query: "?keyword=", keyword: "", source: "referrer", searchEngine: "Google" },

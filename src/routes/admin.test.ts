@@ -59,6 +59,32 @@ async function call(method: string, path: string, body?: unknown) {
 const OFFER = { name: "Offer A", url: "https://example.com/a", payout: 12.5 };
 
 describe("offers CRUD 闭环", () => {
+  it("publishes Network parameters with Offers and republishes on Network edit, archive and restore", async () => {
+    const networkBody = {
+      name: "Affiliate",
+      offer_parameters: JSON.stringify([{ name: "tid", value: "{click_id}" }]),
+      postback_url: "https://tracker.example/postback",
+    };
+    const network = ((await (await call("POST", "/api/admin/networks", networkBody)).json()) as any).row;
+    const offer = (
+      (await (await call("POST", "/api/admin/offers", { ...OFFER, network_id: network.id })).json()) as any
+    ).row;
+    const snapshot = () => JSON.parse(KV.__store.get(`offer:${offer.id}`));
+    expect(snapshot().networkOfferParameters).toEqual([{ name: "tid", value: "{click_id}" }]);
+    expect(
+      (
+        await call("PUT", `/api/admin/networks/${network.id}`, {
+          ...networkBody,
+          offer_parameters: JSON.stringify([{ name: "updated", value: "{click_id}" }]),
+        })
+      ).status,
+    ).toBe(200);
+    expect(snapshot().networkOfferParameters).toEqual([{ name: "updated", value: "{click_id}" }]);
+    expect((await call("DELETE", `/api/admin/networks/${network.id}`)).status).toBe(200);
+    expect(snapshot().networkOfferParameters).toEqual([]);
+    expect((await call("POST", `/api/admin/archive/networks/${network.id}/restore`)).status).toBe(200);
+    expect(snapshot().networkOfferParameters).toEqual([{ name: "updated", value: "{click_id}" }]);
+  });
   it("建 → 查 → 改 → 删 → 再查 404", async () => {
     const created = await call("POST", "/api/admin/offers", OFFER);
     expect(created.status).toBe(201);

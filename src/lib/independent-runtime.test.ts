@@ -49,6 +49,54 @@ async function capability(result: Awaited<ReturnType<typeof prepareIndependentEn
 }
 
 describe("independent Landing/Offer runtime", () => {
+  it.each(["before_click", "after_click"] as const)(
+    "uses the actual Offer's active Network parameters for %s direct delivery",
+    async (stage) => {
+      fixture = await independentFixture(stage, true);
+      await fixture.DB.prepare("INSERT INTO networks(id,name,offer_parameters) VALUES(1,?,?)")
+        .bind(
+          "Network",
+          JSON.stringify([
+            { name: "tid", value: "{click_id}" },
+            { name: "context", value: "{keyword}" },
+          ]),
+        )
+        .run();
+      await fixture.DB.prepare("UPDATE offers SET network_id=1 WHERE id=4").run();
+      const result = await prepareIndependentEntry(fixture.env, independentInput(fixture));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const url = new URL(result.response.headers.get("location")!);
+      expect(url.searchParams.get("tid")).toBe(url.searchParams.get("subid"));
+      expect(url.searchParams.get("context")).toBe("root-keyword");
+    },
+  );
+  it("uses the capacity alternative's Network parameters and drops them after Network archive", async () => {
+    fixture = await independentFixture("before_click", true);
+    await fixture.DB.prepare("INSERT INTO networks(id,name,offer_parameters) VALUES(1,?,?)")
+      .bind(
+        "Alternative network",
+        JSON.stringify([
+          { name: "tid", value: "{click_id}" },
+          { name: "offer", value: "{offer_id}" },
+        ]),
+      )
+      .run();
+    await fixture.DB.prepare(
+      "UPDATE offers SET conversion_cap_enabled=1,total_cap=0,alternative_offer_id='5' WHERE id=4",
+    ).run();
+    await fixture.DB.prepare("UPDATE offers SET network_id=1 WHERE id=5").run();
+    const first = await prepareIndependentEntry(fixture.env, independentInput(fixture));
+    expect(first).toMatchObject({ ok: true, actualOfferId: "5" });
+    if (!first.ok) return;
+    const url = new URL(first.response.headers.get("location")!);
+    expect(url.searchParams.get("tid")).toBe(url.searchParams.get("subid"));
+    expect(url.searchParams.get("offer")).toBe("5");
+    await fixture.DB.prepare("UPDATE networks SET archived_at='2026-11-13' WHERE id=1").run();
+    const second = await prepareIndependentEntry(fixture.env, independentInput(fixture));
+    expect(second.ok).toBe(true);
+    if (second.ok) expect(new URL(second.response.headers.get("location")!).searchParams.has("tid")).toBe(false);
+  });
   it("selects Before at entry, preserves original Landing HTML and signs snapshot/root references", async () => {
     const { fixture: f, result } = await entry();
     expect(result).toMatchObject({

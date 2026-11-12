@@ -31,6 +31,30 @@ function fixture(db: D1Database) {
 }
 
 describe("bounded runtime snapshot repair", () => {
+  it("upgrades old Offer snapshots with current Network parameters and clears archived Network parameters", async () => {
+    const db = await createTestD1();
+    try {
+      db.exec(
+        'INSERT INTO networks(id,name,offer_parameters) VALUES(1,\'Affiliate\',\'[{"name":"tid","value":"{click_id}"}]\')',
+      );
+      db.exec("INSERT INTO offers(id,name,url,network_id) VALUES(1,'Offer','https://offer.example',1)");
+      const { env, map } = fixture(db);
+      map.set(
+        "offer:1",
+        JSON.stringify({ offerId: "1", url: "https://offer.example", status: "active", redirectType: "302" }),
+      );
+      expect(await repairRuntimeSnapshots(env, { kind: "offers" })).toMatchObject({ repaired: 1, failed: 0 });
+      expect(JSON.parse(map.get("offer:1")!).networkOfferParameters).toEqual([{ name: "tid", value: "{click_id}" }]);
+      db.exec("UPDATE networks SET archived_at='2026-11-13' WHERE id=1");
+      expect(await repairRuntimeSnapshots(env, { kind: "offers", cursor: "" })).toMatchObject({
+        repaired: 1,
+        failed: 0,
+      });
+      expect(JSON.parse(map.get("offer:1")!).networkOfferParameters).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
   it("rotates to other configuration types before finishing a large entity table", async () => {
     const db = await createTestD1();
     try {
