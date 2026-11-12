@@ -93,9 +93,9 @@ Keitaro 的 BotDB2 是离线 IP/UA 库；我方方案在**每一击**上用实�
 ## 3. MCP 与工具链
 
 ### 3.1 已配置（本次）
-- 项目级 `.mcp.json`（提交入库，OAuth 浏览器授权，不含 token）：`cloudflare-api`（Code Mode，2,500+ 端点）、`cloudflare-docs`、`cloudflare-observability`（Workers 日志/分析排障）、`cloudflare-browser`（Browser Rendering 截图/抓页，用于对标抓取替代本地 CDP 脚本）。
+- 项目级 `.mcp.json`（提交入库，OAuth 浏览器授权，不含 token）：`cloudflare-docs`、`cloudflare-observability`（Workers 日志/分析排障）、`cloudflare-browser`（Browser Rendering 截图/抓页，用于对标抓取替代本地 CDP 脚本）。
 - Codex 侧 `.codex/config.toml`：2026-11-12 已将 `cloudflare_api` 纳入仓库白名单（`codex-preflight.mjs` EXPECTED_SERVERS，仅 `search`/`docs`，不放行 `execute`）；smoke 以 oauthOnly 规则判 unavailable。
-- 用户级已有 `cloudflare-api`（bearer token 版）继续可用；项目级 OAuth 版首次使用需在客户端完成授权。
+- `cloudflare-api`（Code Mode，2,500+ 端点）**只保留在用户级配置**（bearer = `CLOUDFLARE_API_TOKEN`，由 `ops/scripts/dev/setup-mcp.mjs` 烘焙）。2026-11-12 实测：项目级 `.mcp.json` 若同名声明无 header 的 OAuth 版会**遮蔽**用户级条目，使工具要求 OAuth 授权而不可用；已从项目级移除。docs/observability/browser 三个无用户级条目，首次使用需在交互式会话 `/mcp` 批准。
 
 ### 3.2 Radar 数据源（用户 2026-11-12 批准接入）
 - Cloudflare 官方已把 `radar.mcp.cloudflare.com` 标记 **Deprecated**，全部 279 个 Radar 端点（含 `/radar/bots/*`、`/radar/entities/asns/*`、`/radar/entities/asns/botnet_threat_feed`、`/radar/verified_bots/top/bots`）已由 `mcp.cloudflare.com/mcp` 的 `search()/execute()` 覆盖（github.com/cloudflare/mcp-server-cloudflare README，2026-11-12 复核）。
@@ -112,7 +112,18 @@ Keitaro 的 BotDB2 是离线 IP/UA 库；我方方案在**每一击**上用实�
 - MCP：已完成；Radar 经 cloudflare-api 取用（§3.2），不另接已废弃服务器。
 
 ## 5. 用户裁决（2026-11-12）
-1. **域名 token**：用户授权用现有 token 自行处理。实测现有宽 token（`CLOUDFLARE_API_TOKEN`）对 Zone 列表、DNS 读写（TXT 建删往返 OK）、Worker Domains 列表/attach（attach 探针到达业务校验层，返回 10092 而非 9109）、Worker 设置/secrets 读均通过；但**无 API Tokens Write / Account API Tokens Write**（`/user/tokens`、`/accounts/{id}/tokens`、permission_groups 均 9109），无法用它派生最小权限子 token。处置：域名编排的 Worker secret `CF_DOMAIN_TOKEN` 首期直接复用该 token 值（以 `wrangler secret put` 注入，不落仓库）；最小权限 token 需用户在 Dashboard → My Profile → API Tokens 手动签发后替换，模板：Zone Read + DNS Write + Workers Scripts Write，Zone Resources 仅勾选用作跟踪域的 Zone。
+1. **域名 token**：用户授权用现有 token 自行处理。本机用户环境变量有**两组** Cloudflare token，2026-11-12 同一探针矩阵实测：
+   | 探针 | `CLOUDFLARE_API_TOKEN`（"Cloudflare Agent Token - 2026-11-04"） | `CF_AIG_TOKEN`（平台仓 AI Gateway 计费凭证） |
+   |---|---|---|
+   | accounts / zones 列表 | OK / 12 zones | 空（无账户、无 zone 资源） |
+   | DNS 读 / TXT 建删往返 | OK / OK | 10000 Authentication error |
+   | Worker Domains 列表 / attach | OK / 到达业务校验 10092 | 10000 |
+   | Worker scripts / settings / secrets 读 | OK | scripts 空，secrets 无权 |
+   | D1 / KV 列表 | OK | 10000 |
+   | AI Gateway / Radar | OK / OK | OK / OK |
+   | Universal SSL 读 | 9109 | 9109 |
+   | `/user/tokens`、permission_groups、account tokens（签发子 token） | 9109 | 9109 |
+   结论：`CF_AIG_TOKEN` 只有 AI Gateway（+ 公开 Radar），与域名编排无关；`CLOUDFLARE_API_TOKEN` 覆盖域名编排全部所需写权限，但两者都**无 API Tokens Write**，不能派生最小权限子 token。处置：首期 Worker secret `CF_DOMAIN_TOKEN` 复用 `CLOUDFLARE_API_TOKEN` 值（`wrangler secret put`，不落仓库）；最小权限 token 由用户在 Dashboard → My Profile → API Tokens 手签后替换（Zone Read + DNS Write + Workers Scripts Write，Zone Resources 限定跟踪域 Zone）。
 2. **域名模式**：Custom Domain 默认，Zone 内 >80 个时切 `*.sub.zone/*` 通配路由 + originless DNS（自动，UI 提示）。
 3. **Bot 证据组**：批准进入影子期；删除 `enableSpambotList` 死开关。
 4. **Radar**：批准接入；按 §3.2 经 cloudflare-api 取用，不单独接已废弃服务器。
