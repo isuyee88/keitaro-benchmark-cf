@@ -6,6 +6,7 @@
 > 状态：**规划文档**。本轮只做规划，不建/不改任何云资源（不 deploy、不建 KV/D1/AE、不写 D1）。落地以各 M 里程碑为准。
 > **#272 S2S 日志读取契约**：新增任务队列和尝试历史两个管理员读取接口；参数、UTC 时间口径、分页/汇总及脱敏规则见 [S2S 日志契约](parity/s2s-log-contract.md)。
 > **2026-11-13，#301 实现契约**：Network 回调参考不再作为出站兜底；Offer 参数进入实际跳转 URL。方向、签名宏、合并优先级与有界快照传播见 [Network / Offer 契约](parity/network-offer-contract.md)，环境验收状态另见图库实施记录。
+> **2026-11-13，#290 前置修复**：GET、表单及 JSON 的金额字段读取已统一；现行 Postback 契约见 §1.1。本次只修输入丢失，不实现 Offer CPA/CPC、固定金额、追加转化或汇率政策。下文 M2/M4 的占位响应、`DO NOTHING` 与拟议 `payout→revenue` 映射属于历史规划，不可作为当前接口用法。
 > **2026-11-09，#230 访问契约更新**：报表、统计、归因、自定义指标公式改为管理员 Bearer 读取，HTTP 一律 `no-store`；内部 KV 聚合缓存保留。下列现行契约覆盖原规划中的匿名公开读取与 HTTP 短缓存策略。
 > **2026-11-10，Flow/Offer 输出契约更新**：Schema 三种模式互斥；Flow 自有 Offer 可在 Campaign 无默认 Offer 时签发链接。Offer 点击响应支持 301/302/Meta/JavaScript，细节与旧 KV 升级边界见 [现行契约](parity/flow-schema-contract.md)。
 > **2026-11-10，#242 独立池草稿契约**：0033 扩展 `landing_offer_mode`、服务端 `schema_revision` 与两个池表；默认 paired，independent 只允许 inactive 草稿，尚不执行流量。PUT 的省略/清空、CAS、JSON v2、显式缺失 Flow 的 404 与回滚底线均以同一份 [现行契约](parity/flow-schema-contract.md#independent-pool-drafts) 为准。
@@ -35,7 +36,7 @@
 | 路径前缀 | 域 | 鉴权 | 缓存红线 | 已实现 |
 |---|---|---|---|---|
 | `/c/:token` | 点击热路径（公网） | ct3 验签（无状态） | **不缓存** | ✅ M2 |
-| `/api/postback` | 转化回传（S2S，公网→网络方） | `POSTBACK_KEY`（当前）/ M4 强化 | **不缓存** | ✅ M2 占位（M4 真写） |
+| `/api/postback` | 转化回传（联盟/调用方→跟踪平台） | 共享 `POSTBACK_KEY` | **不缓存** | GET / POST 真写 D1；现行契约见 §1.1 |
 | `/api/health` | 健康探针（公网只读） | 无 | **不缓存**（探针需反映实时 DB 状态） | ✅ M1 |
 | `/api/report` 及全部子路径 | 报表读查询（管理员只读） | 管理员 JWT；先鉴权再访问 KV/AE/D1 | HTTP `no-store`；内部 KV 沿用既有 TTL（普通 120s，range 300s/历史 3600s） | ✅ M3.3/3.5、#230 |
 | `/api/attribution` | 归因读回查（管理员只读） | 管理员 JWT | `no-store` | ✅ M3.4、#230 |
@@ -82,15 +83,28 @@ GET 与其他消费者的行为不在本次变更范围。
 | 缓存 | **禁止**（红线：点击 302 不缓存） |
 | 附加口径 | `sourceId` 本轮写空串，M3 参数映射后回填；`isUnique` 由 DO 判定 |
 
-#### POST /api/postback — 转化回传（M2 占位 / M4 真写）
+#### GET / POST /api/postback — 转化回传（2026-11-13 代码契约）
 | 项 | 值 |
 |---|---|
-| 入参 | header `x-postback-key` 或 `authorization`；body `{clickId, conversionId, revenue?, status?}` |
-| 成功 | **200** `{ok, meta:{conversionId, clickId, campaignId, status:"idempotence-deferred-M4"}}` |
-| 错误 | 无 key/错 key **401**；结构非法 **400**；clickId 非合法 ct3 **422** |
-| 鉴权 | `POSTBACK_KEY`（共享密钥；M4 走签名字节比对 + 可替换） |
-| 幂等 | 语义预留：M4 落 `conversions` 表 `INSERT ... ON CONFLICT(conversion_id) DO NOTHING`（重复回传 `changes=0`，返回 200 不重复计数） |
+| 入参 | 必需 `clickId`（合法 ct3）、`conversionId`（事务键）；可选 `status`、`revenue`、`payout`、`cost`、`currency`。GET query，POST JSON 或 `application/x-www-form-urlencoded` |
+| 成功 | **200** `{ok:true,status:200,meta:{conversionId,clickId,campaignId,inserted,changes,attribution}}`；全等重放 `changes=0` |
+| 错误 | 限流 **429**；无 key/错 key **401**；非法字段/状态转移 **400**；clickId 非合法 ct3 **422**；事务键归因冲突 **409**；出站配置读取失败 **503**；写入失败 **502** |
+| 鉴权 | header `x-postback-key`、`authorization` 或 query `key`，按此前顺序取首个非空值并与共享 `POSTBACK_KEY` 比较；示例优先使用 header，勿记录密钥 URL |
+| 幂等 | 同一 `conversionId` 全等重放不改数据、不创建新出站版本；允许的状态/金额变化原子更新已有转化及版本化出站任务；归因冲突拒绝 |
 | 缓存 | **禁止**（红线：postback 不缓存） |
+
+金额读取规则由 `src/routes/postback.ts` 的 `normalizedBody` 和 `shared/conversion-input.ts` 定义：
+
+- JSON 非 `undefined` / `null` / `""` 的规范字段优先，其次 query 规范字段，再次 Settings 配置的别名。显式 `0` 是有效输入；非空非法 JSON 不会被 query 的有效值掩盖。
+- GET 与表单先按规范字段名查找，再按别名配置顺序查找；同名参数的首个值优先。表单参数排在 query 前面。这不代表任意表单别名都能覆盖 query 的规范字段。
+- `payout` 支持配置别名；`revenue`、`cost`、`currency` 使用规范字段。某些配置可能将 `revenue` 也列为 payout 别名；显式 `payout=0` 仍优先于该别名。
+- 金额必须是非负有限数，空缺默认为 0；币种空缺为 `USD`，trim 后转大写并验证三位英文字母。当前只验证格式，不检查完整 ISO 币种目录、不换汇。
+- `revenue` 与 `payout` 是两个独立存储字段。仅发送 payout 别名不会生成 revenue；这次修复不把 Keitaro 的结算语义隐式套入现有数据。
+- `isUnique` 和显式归因覆盖字段仍只从 JSON 读取；有签名约束的归因不可被覆盖。本次三种传输一致性仅针对金额及币种，不表示所有 JSON 扩展字段都已支持 GET/表单。
+
+例如三种传输发送同一组 `revenue=12.5&payout=9&cost=0.25&currency=eur`，均写入 `12.5 / 9 / 0.25 / EUR`；同一事务换传输方式重放仍 `changes=0`。使用测试签发的 ct3 和占位密钥，勿把真实 token 或密钥写入文档。
+
+本地证据：RED 检查点 `74e174e`（19 项中 16 个目标失败）；GREEN `41c7e64`（新增文件 22/22，关联回归 92/92，退出码 0）。范围含真实 SQLite 写入、零值优先级、非法值拒绝与跨传输幂等；不代替云端 Preview 和生产验收。Offer `payout_type/payout_auto/payout_upsell` 的政策、历史导入口径与负值/币种转换仍归 #290 后续实现。
 
 #### GET /api/health — 健康探针（M1）
 返回 `{status, version, ts, db?}`；DB 不可用时降级 `status:"degraded"` 仍 200（不破坏探针判据）。**不缓存**（`Cache-Control: no-store`）：探针必须反映当下 DB 可达性，不允许旧副本掩盖故障。

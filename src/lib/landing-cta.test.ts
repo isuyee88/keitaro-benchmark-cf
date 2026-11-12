@@ -33,7 +33,7 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
               modules: {
                 "index.js": {
                   type: "esm",
-                  contents: `${code}\nexport default {async fetch(req){const offer=JSON.parse(new URL(req.url).searchParams.get('offer')||'null');return rewriteLandingCta(await req.text(), 'https://tracker.example/cta/capability',offer);}}`,
+                  contents: `${code}\nexport default {async fetch(req){const url=new URL(req.url);const offer=JSON.parse(url.searchParams.get('offer')||'null');const response=rewriteLandingCta(await req.text(), url.searchParams.has('legacy')?null:'https://tracker.example/cta/capability',offer);if(!url.searchParams.has('inspect'))return response;const html=await response.text();const elements=[];await new HTMLRewriter().on('*',{element(e){elements.push({tag:e.tagName,attributes:Object.fromEntries(e.attributes)});}}).transform(new Response(html)).text();return Response.json({html,elements});}}`,
                 },
               },
             },
@@ -65,6 +65,30 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
     return (await runtime.dispatchFetch(url, { method: "POST", body: html })).text();
   }
 
+  it.each(["{offer_name}", "{offer_value:payload}"])(
+    "does not let a template's bare less-than sign combine with %s into markup",
+    async (macro) => {
+      const offer = { offerName: "img src=x onerror=alert(1)", offerValues: { payload: "img src=x onerror=alert(1)" } };
+      const response = await runtime.dispatchFetch(
+        `https://local.test/?inspect&offer=${encodeURIComponent(JSON.stringify(offer))}`,
+        { method: "POST", body: `<p><${macro}></p>` },
+      );
+      const result = (await response.json()) as {
+        html: string;
+        elements: { tag: string; attributes: Record<string, string> }[];
+      };
+      expect(result.elements.map(({ tag }) => tag)).toEqual(["p"]);
+      expect(result.elements.some(({ attributes }) => Object.hasOwn(attributes, "onerror"))).toBe(false);
+      expect(result.html).toContain("&lt;img src=x onerror=alert(1)>");
+    },
+  );
+
+  it("leaves foreign scripts literal and handles self-closing SVG scripts without a parser exception", async () => {
+    const html = "<svg><script/>{offer_name}</svg><p>{offer_name}</p>";
+    const output = await render(html, { offerName: "Actual", offerValues: {} });
+    expect(output).toBe("<svg><script/>{offer_name}</svg><p>Actual</p>");
+  });
+
   it("renders only the selected Offer's name and case-sensitive Values in ordinary text", async () => {
     const html =
       '<h1>{offer_name}</h1><p>{offer_value:Brand}|{offer_value:brand}|{offer_value:missing}|{OFFER_NAME}</p><a href="{offer}">Go</a>';
@@ -76,14 +100,56 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
 
   it("escapes inserted text and inert attribute values without interpreting new markup", async () => {
     const value = "\"><img src=x onerror=alert(1)>&'";
-    const output = await render(
-      '<p>Existing &amp; entity: {offer_value:payload}</p><img title="{offer_name}" alt="{offer_value:payload}" aria-label="{offer_name}">',
-      { offerName: value, offerValues: { payload: value } },
+    const offer = { offerName: value, offerValues: { payload: value } };
+    const inspected = await runtime.dispatchFetch(
+      `https://local.test/?inspect&offer=${encodeURIComponent(JSON.stringify(offer))}`,
+      {
+        method: "POST",
+        body: '<p>Existing &amp; entity: {offer_value:payload}</p><img title="{offer_name}" alt="{offer_value:payload}" aria-label="{offer_name}">',
+      },
     );
+    const { html: output, elements } = (await inspected.json()) as {
+      html: string;
+      elements: { tag: string; attributes: Record<string, string> }[];
+    };
     expect(output).toContain("Existing &amp; entity: &quot;&gt;&lt;img src=x onerror=alert(1)&gt;&amp;&#39;");
-    expect(output).not.toContain("<img src=x onerror=alert(1)>");
-    expect(output).toContain('title="&quot;><img src=x onerror=alert(1)>&amp;\'"');
-    expect(output).toContain('alt="&quot;><img src=x onerror=alert(1)>&amp;\'"');
+    // Parse the rendered response again: the payload must create neither an element nor an event attribute.
+    expect(elements.filter(({ tag }) => tag === "img")).toHaveLength(1);
+    expect(elements.find(({ tag }) => tag === "img")?.attributes).toEqual({
+      title: expect.any(String),
+      alt: expect.any(String),
+      "aria-label": expect.any(String),
+    });
+    expect(elements.some(({ attributes }) => Object.hasOwn(attributes, "onerror"))).toBe(false);
+    expect(output).toContain('title="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&amp;&#39;"');
+    expect(output).toContain('alt="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&amp;&#39;"');
+  });
+
+  it("retains existing entities while expanding inert attributes", async () => {
+    const output = await render(
+      '<p title="Existing &amp; {offer_name}">{offer_value:empty}|{offer_value:constructor}|{offer_value:toString}</p>',
+      { offerName: "A & B", offerValues: { empty: "", constructor: "own key" } },
+    );
+    expect(output).toContain('title="Existing &amp; A &amp; B"');
+    expect(output).toContain(">|own key|{offer_value:toString}</p>");
+  });
+
+  it("does not expand raw-text contexts or re-expand macro-shaped inserted values", async () => {
+    const html =
+      "<textarea>{offer_name}</textarea><title>{offer_name}</title><noscript><p>{offer_name}</p></noscript><p>{offer_name}|{offer_value:brand}</p>";
+    const output = await render(html, { offerName: "{offer_value:brand}", offerValues: { brand: "A" } });
+    expect(output).toBe(
+      "<textarea>{offer_name}</textarea><title>{offer_name}</title><noscript><p>{offer_name}</p></noscript><p>{offer_value:brand}|A</p>",
+    );
+  });
+
+  it("renders legacy paired Landing text without replacing its historical Offer URL macro", async () => {
+    const offer = { offerName: "Actual", offerValues: { brand: "Current" } };
+    const response = await runtime.dispatchFetch(
+      `https://local.test/?legacy&offer=${encodeURIComponent(JSON.stringify(offer))}`,
+      { method: "POST", body: '<p>{offer_name}/{offer_value:brand}</p><a href="{offer}">CTA</a>' },
+    );
+    expect(await response.text()).toBe('<p>Actual/Current</p><a href="{offer}">CTA</a>');
   });
 
   it("leaves executable, URL, style and comment contexts as literal macros", async () => {
