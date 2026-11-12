@@ -2,6 +2,24 @@ import { describe, it, expect } from "vitest";
 import { buildOfferRedirectUrl } from "./click-url";
 
 describe("buildOfferRedirectUrl", () => {
+  it("expands underscore token placeholders while preserving attribution against Network mappings", () => {
+    const signed = `${"a_".repeat(11)}.payload_with_underscores`;
+    const url = new URL(
+      buildOfferRedirectUrl(
+        "https://offer.example/path?tid={subid:_}&keep=a%26b#part",
+        signed,
+        "subid",
+        { campaign_tracking: `prefix:${signed}`, language: "campaign" },
+        { tid: "overwrite", campaign_tracking: "overwrite", language: "network" },
+      ),
+    );
+    expect(url.searchParams.get("tid")).toBe(`${signed.slice(0, 22)}_${signed.slice(23)}`);
+    expect(url.searchParams.get("campaign_tracking")).toBe(`prefix:${signed}`);
+    expect(url.searchParams.get("language")).toBe("network");
+    expect(url.searchParams.get("keep")).toBe("a&b");
+    expect(url.hash).toBe("#part");
+  });
+
   it("无 query → 追加 subid", () => {
     const u = new URL(buildOfferRedirectUrl("https://offer.example/landing", "tok.abc"));
     expect(u.searchParams.get("subid")).toBe("tok.abc");

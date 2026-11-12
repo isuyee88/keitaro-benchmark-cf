@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { repairRuntimeSnapshots } from "./runtime-snapshot-repair";
+import { syncNetworkOffers } from "./offer-config";
 
 function fixture(db: D1Database) {
   const map = new Map<string, string>();
@@ -31,6 +32,40 @@ function fixture(db: D1Database) {
 }
 
 describe("bounded runtime snapshot repair", () => {
+  it("reconciles related Offers after the bounded immediate Network publication page", async () => {
+    const db = await createTestD1();
+    try {
+      await db
+        .prepare("INSERT INTO networks(id,name,offer_parameters) VALUES(1,'Affiliate',?)")
+        .bind(JSON.stringify([{ name: "old", value: "{click_id}" }]))
+        .run();
+      for (let id = 1; id <= 12; id++) {
+        await db
+          .prepare("INSERT INTO offers(id,name,url,network_id) VALUES(?,?,?,1)")
+          .bind(id, `Offer ${id}`, `https://offer-${id}.example`)
+          .run();
+      }
+      const { env, map } = fixture(db);
+      await repairRuntimeSnapshots(env, { kind: "offers", limit: 10 });
+      await repairRuntimeSnapshots(env, { kind: "offers", cursor: "10", limit: 10 });
+      await db
+        .prepare("UPDATE networks SET offer_parameters=? WHERE id=1")
+        .bind(JSON.stringify([{ name: "new", value: "{click_id}" }]))
+        .run();
+      await syncNetworkOffers(env.DOMAIN_CONFIG_CACHE, db, "1");
+      expect(JSON.parse(map.get("offer:10")!).networkOfferParameters).toEqual([{ name: "new", value: "{click_id}" }]);
+      expect(JSON.parse(map.get("offer:11")!).networkOfferParameters).toEqual([{ name: "old", value: "{click_id}" }]);
+      expect(await repairRuntimeSnapshots(env, { kind: "offers", cursor: "10", limit: 10 })).toMatchObject({
+        inspected: 2,
+        repaired: 2,
+        failed: 0,
+      });
+      expect(JSON.parse(map.get("offer:12")!).networkOfferParameters).toEqual([{ name: "new", value: "{click_id}" }]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("upgrades old Offer snapshots with current Network parameters and clears archived Network parameters", async () => {
     const db = await createTestD1();
     try {

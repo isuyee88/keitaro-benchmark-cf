@@ -59,6 +59,33 @@ async function call(method: string, path: string, body?: unknown) {
 const OFFER = { name: "Offer A", url: "https://example.com/a", payout: 12.5 };
 
 describe("offers CRUD 闭环", () => {
+  it("replaces projected parameters when an Offer changes Network and clears a paused Network", async () => {
+    const createNetwork = async (name: string, key: string) =>
+      (
+        (await (
+          await call("POST", "/api/admin/networks", {
+            name,
+            offer_parameters: JSON.stringify([{ name: key, value: "{click_id}" }]),
+          })
+        ).json()) as any
+      ).row;
+    const first = await createNetwork("First", "first");
+    const second = await createNetwork("Second", "second");
+    const offer = ((await (await call("POST", "/api/admin/offers", { ...OFFER, network_id: first.id })).json()) as any)
+      .row;
+    const snapshot = () => JSON.parse(KV.__store.get(`offer:${offer.id}`));
+    expect(snapshot().networkOfferParameters).toEqual([{ name: "first", value: "{click_id}" }]);
+    expect((await call("PUT", `/api/admin/offers/${offer.id}`, { ...OFFER, network_id: second.id })).status).toBe(200);
+    expect(snapshot().networkOfferParameters).toEqual([{ name: "second", value: "{click_id}" }]);
+    const update = { name: "Second", offer_parameters: second.offer_parameters };
+    expect((await call("PUT", `/api/admin/networks/${second.id}`, { ...update, status: "paused" })).status).toBe(200);
+    expect(snapshot().networkOfferParameters).toEqual([]);
+    expect((await call("PUT", `/api/admin/networks/${second.id}`, { ...update, status: "active" })).status).toBe(200);
+    expect(snapshot().networkOfferParameters).toEqual([{ name: "second", value: "{click_id}" }]);
+    expect((await call("PUT", `/api/admin/offers/${offer.id}`, { ...OFFER, network_id: null })).status).toBe(200);
+    expect(snapshot().networkOfferParameters).toEqual([]);
+  });
+
   it("publishes Network parameters with Offers and republishes on Network edit, archive and restore", async () => {
     const networkBody = {
       name: "Affiliate",

@@ -61,6 +61,43 @@ async function fixture() {
 }
 
 describe("D1 runtime reconciliation after publication failures", () => {
+  it("repairs Network parameter changes and pause after immediate Offer publication fails", async () => {
+    const f = await fixture();
+    try {
+      const initial = { name: "Affiliate", offer_parameters: JSON.stringify([{ name: "old", value: "{click_id}" }]) };
+      const network = ((await (await f.request("POST", "/api/admin/networks", initial)).json()) as any).row;
+      const offer = (
+        (await (
+          await f.request("POST", "/api/admin/offers", {
+            name: "Offer",
+            url: "https://offer.example",
+            network_id: network.id,
+          })
+        ).json()) as any
+      ).row;
+      const snapshot = () => JSON.parse(f.values.get(`offer:${offer.id}`)!);
+      const updated = { ...initial, offer_parameters: JSON.stringify([{ name: "new", value: "{click_id}" }]) };
+      f.failKv(true);
+      expect((await f.request("PUT", `/api/admin/networks/${network.id}`, updated)).status).toBe(200);
+      expect(snapshot().networkOfferParameters).toEqual([{ name: "old", value: "{click_id}" }]);
+      f.failKv(false);
+      expect(await repairRuntimeSnapshots(f.env, { kind: "offers" })).toMatchObject({ repaired: 1, failed: 0 });
+      expect(snapshot().networkOfferParameters).toEqual([{ name: "new", value: "{click_id}" }]);
+      f.failKv(true);
+      expect(
+        (await f.request("PUT", `/api/admin/networks/${network.id}`, { ...updated, status: "paused" })).status,
+      ).toBe(200);
+      f.failKv(false);
+      expect(await repairRuntimeSnapshots(f.env, { kind: "offers", cursor: "" })).toMatchObject({
+        repaired: 1,
+        failed: 0,
+      });
+      expect(snapshot().networkOfferParameters).toEqual([]);
+    } finally {
+      f.DB.close();
+    }
+  });
+
   it.each([
     {
       kind: "offers",

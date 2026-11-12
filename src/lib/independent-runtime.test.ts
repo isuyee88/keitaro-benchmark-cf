@@ -50,6 +50,56 @@ async function capability(result: Awaited<ReturnType<typeof prepareIndependentEn
 
 describe("independent Landing/Offer runtime", () => {
   it.each(["before_click", "after_click"] as const)(
+    "preserves Campaign attribution and uses the capacity alternative's current Network at %s CTA",
+    async (stage) => {
+      const { fixture: f, result } = await entry(stage);
+      const p = await capability(result);
+      await f.DB.prepare("INSERT INTO networks(id,name,offer_parameters) VALUES(1,'Original',?),(2,'Alternative',?)")
+        .bind(
+          JSON.stringify([{ name: "wrong", value: "original" }]),
+          JSON.stringify([
+            { name: "tid", value: "{subid:_}" },
+            { name: "click_id", value: "{click_id}" },
+            { name: "context", value: "{keyword}" },
+            { name: "offer", value: "{offer_id}" },
+            { name: "campaign_tracking", value: "overwrite" },
+          ]),
+        )
+        .run();
+      await f.DB.prepare("UPDATE campaigns SET parameters=? WHERE id=1")
+        .bind(JSON.stringify([{ name: "campaign_tracking", value: "{click_id}" }]))
+        .run();
+      await f.DB.prepare(
+        "UPDATE offers SET network_id=1,conversion_cap_enabled=1,total_cap=0,alternative_offer_id='5' WHERE id=4",
+      ).run();
+      await f.DB.prepare("UPDATE offers SET network_id=2 WHERE id=5").run();
+      const onward = await prepareIndependentContinuation(f.env, {
+        capability: p,
+        audience: runtimeOrigin,
+        dimensions: runtimeDimensions,
+        captureGeneration: "business:runtime-v1",
+        nowMs: runtimeNow,
+      });
+      expect(onward).toMatchObject({ ok: true, selectedOfferId: "4", actualOfferId: "5" });
+      if (!onward.ok) return;
+      const url = new URL(onward.response.headers.get("location")!);
+      const signed = url.searchParams.get("subid")!;
+      expect(url.searchParams.get("campaign_tracking")).toBe(signed);
+      expect(url.searchParams.get("click_id")).toBe(signed);
+      expect(url.searchParams.get("context")).toBe("root-keyword");
+      expect(url.searchParams.get("offer")).toBe("5");
+      expect(url.searchParams.has("wrong")).toBe(false);
+      expect(url.searchParams.get("tid")).toBe(`${signed.slice(0, 22)}_${signed.slice(23)}`);
+      expect(await createCt3().verify(url.searchParams.get("tid")!, runtimeSecret, "")).toMatchObject({
+        clickId: runtimeClick,
+        offerId: "5",
+        landingId: "3",
+        attributionLocked: true,
+      });
+    },
+  );
+
+  it.each(["before_click", "after_click"] as const)(
     "uses the actual Offer's active Network parameters for %s direct delivery",
     async (stage) => {
       fixture = await independentFixture(stage, true);
