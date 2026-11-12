@@ -11,7 +11,7 @@ export const CHART_SERIES: Record<ResolvedTheme, string[]> = {
   dark: ["#7FA8EF", "#B79BF2", "#F191AC", "#E5BE00", "#F59B4B", "#3FD6CB", "#5BC6E8"],
 };
 
-/** DimensionChart / TimeSeriesChart 的 clicks/uniques 双序列（light = 既有基线值）。 */
+/** DashboardChart 的 clicks/uniques 双序列（light = 既有基线值）。 */
 export const DIMENSION_SERIES: Record<ResolvedTheme, [string, string]> = {
   light: ["#2563eb", "#10b981"],
   dark: ["#60A5FA", "#34D399"],

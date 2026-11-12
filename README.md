@@ -24,6 +24,6 @@
 - Milestones：`M6.0b 业务闭环`、`M6.5 清零与验收`、`Backlog`
 - Project：`keitaro-benchmark-cf Delivery` — https://github.com/users/isuyee88/projects/4
 - Issue 约定与模板：见 `docs/github-workflow.md`
-- 差距底稿：`docs/parity/business-gap-analysis.md`、`docs/parity/ui-gap-analysis.md`、`docs/parity/cards/`
+- 现状与对齐计划：`docs/platform-capability-parity-plan-2026-11-12.md`（取代旧 business/ui gap 底稿）；历史卡片：`docs/parity/cards/`
 
 > 本仓库与旧 `cftracking` 完全独立，不复用其代码/债务。

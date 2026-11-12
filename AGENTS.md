@@ -37,3 +37,9 @@ husky pre-commit 仅运行 lint-staged；pre-push 运行一次本地快速检查
 生产部署在迁移前验证确切 merge commit 所属 main PR 的本地 status 和云端 verify/preview-e2e 均通过，继续执行 expand-only 迁移守卫与生产验收/回滚。独立审查、staging 和迁移约束仍见 runbook。本地快速检查默认不连接远程 D1、不跑完整 Playwright；人工联调使用 `npm run dev:remote` 连接模拟生产资源，`--e2e` 用于主动调试浏览器问题。
 
 直推 main 仍触发红痕与告警，且缺少已合并 PR 证据时生产发布阻断。`--no-verify` 仅跳过本地 hook，不能生成通过凭据；门禁定义不变时，云端仍拒绝缺证据的发布。细节见 ops/runbook/cicd.md §6。
+
+## 清理与替代（2026-11-12 起）
+
+- 无用即删：孤立/无引用/已被后继覆盖的代码、脚本、文档、分支、Issue 直接清理，交付说明附清理清单与判定证据（引用检索、PR 合并记录、Issue 覆盖关系）。
+- 落后即换：确认存在能完整替代现有功能逻辑的更优方案时，先报告（旧→新、范围、迁移与回滚路径）再替换。
+- 目标是**完整替代 Keitaro**，不止对齐：优先用 Cloudflare 原生能力做 Keitaro 做不到的事（账户域名/三级域名管理、`request.cf` 全字段 Bot 判定、Workers 原生性能），并按需配置 MCP/工具提升效率。
