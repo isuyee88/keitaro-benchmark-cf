@@ -1,1 +1,5 @@
-node ops/scripts/dev/preflight-push.mjs
+node ops/scripts/dev/preflight-push.mjs || exit 1
+# git 没有 post-push 钩子：后台等远端出现该 HEAD 后发布 local/preflight（CI verify 轮询 90 s）。
+# 推送失败/被拒时远端不会有该 SHA，后台进程超时退出且不发布。日志落 .git/local-preflight-publish.log。
+LOG="$(git rev-parse --git-path local-preflight-publish.log)"
+( node ops/scripts/dev/preflight-push.mjs --publish-after-push < /dev/null > "$LOG" 2>&1 & )

@@ -132,6 +132,8 @@ node ops/scripts/dev/preflight-push.mjs          # lint、typecheck、unit、ops
 node ops/scripts/dev/preflight-push.mjs --full   # 强制重跑本地快速检查
 git push -u origin <branch>
 node ops/scripts/dev/preflight-push.mjs --publish # 向该 SHA 发布 local/preflight success
+# 2026-11-12 起 pre-push 钩子自动完成上一步：push 成功后后台进程等远端出现该 HEAD 再 --publish-after-push，
+# 日志在 `git rev-parse --git-path local-preflight-publish.log`；手动 --publish 仍可用作兜底（钩子被 --no-verify 跳过时）。
 ```
 
 receipt 位于 `git rev-parse --git-path local-preflight.json`，绑定确切 HEAD SHA 与 tree。工作树必须干净；提交变化、缺项、失败均不能发布凭据。`--publish` 与运行检查的参数互斥。receipt 是已授权开发者的本地通过声明，不能代替独立审查。

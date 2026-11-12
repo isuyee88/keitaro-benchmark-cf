@@ -14,6 +14,7 @@ export default tseslint.config(
       "coverage/",
       "test-results/",
       "tmp/",
+      ".gstack/",
       "shots/",
       "keitaro-shots/",
       "node_modules/",

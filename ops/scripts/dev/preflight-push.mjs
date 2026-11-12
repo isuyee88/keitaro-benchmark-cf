@@ -34,16 +34,34 @@ function readReceipt(path) {
 try {
   const flags = new Set(process.argv.slice(2));
   for (const flag of flags)
-    if (!["--full", "--e2e", "--publish"].includes(flag)) throw new Error(`Unknown option: ${flag}`);
-  if (flags.has("--publish") && flags.size > 1) throw new Error("--publish cannot be combined with --full or --e2e.");
+    if (!["--full", "--e2e", "--publish", "--publish-after-push"].includes(flag))
+      throw new Error(`Unknown option: ${flag}`);
+  if ((flags.has("--publish") || flags.has("--publish-after-push")) && flags.size > 1)
+    throw new Error("--publish cannot be combined with --full or --e2e.");
   process.chdir(output("git", ["rev-parse", "--show-toplevel"]));
   const head = output("git", ["rev-parse", "HEAD"]);
   const tree = output("git", ["rev-parse", "HEAD^{tree}"]);
   const path = output("git", ["rev-parse", "--git-path", "local-preflight.json"]);
   requireClean();
-  if (flags.has("--publish")) {
+  if (flags.has("--publish") || flags.has("--publish-after-push")) {
     if (!validReceipt(readReceipt(path), head, tree))
       throw new Error("Missing or stale local preflight receipt; run preflight first.");
+    if (flags.has("--publish-after-push")) {
+      // pre-push 钩子在 push 成功前运行，没有 post-push 钩子；等远端出现该 HEAD 再发布，
+      // CI verify 对 PR head 轮询 90 s，这里给 75 s 窗口。远端始终没有该 SHA（push 失败/被拒）则不发布。
+      const remote = output("git", ["remote"]).split(/\r?\n/)[0] || "origin";
+      const deadline = Date.now() + Number(process.env.PREFLIGHT_PUBLISH_WAIT_MS ?? 75_000);
+      let seen = false;
+      while (Date.now() < deadline) {
+        const refs = spawnSync("git", ["ls-remote", "--heads", remote], { encoding: "utf8" });
+        if (refs.status === 0 && refs.stdout.includes(head)) {
+          seen = true;
+          break;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+      }
+      if (!seen) throw new Error(`Remote ${remote} never advertised ${head}; local/preflight not published.`);
+    }
     output("gh", [
       "api",
       "--method",

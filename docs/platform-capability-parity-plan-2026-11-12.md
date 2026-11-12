@@ -161,7 +161,7 @@
 | Branding / Appearance | 已实现（Keitaro demo 不开放 Branding；Appearance 为我方独有） | — |
 | Custom metrics | CRUD + 格式 + 高亮规则 | 对齐 |
 | Conversion types | CRUD、statuses、include conv/revenue、capacity increase/release | 缺 Tracking 代码片段 tab、Send postback to traffic source、Next statuses 转移约束（无 Issue） |
-| Geo DBs | 仅 CF request.cf + Bot Management “Not verified” | 架构边界（见 §3.2） |
+| Geo DBs | 仅 CF request.cf + Bot Management “Not subscribed (Enterprise)”（2026-11-12 用户裁决不订阅） | 架构边界（见 §3.2） |
 | Maintenance Geo profiles / Logs / S2S logs / Archive / Import | 已实现；S2S delivery tasks + attempt history 比参考丰富 | Logs 搜索/摘要 100 行截断（#193）；Traffic log 缺管线追踪文本（Requested→Searching campaign→No alias…）；Geo profile 显示国家代码非名称（P3） |
 | Maintenance Simulate traffic / Delete statistics | 导航占位 | #67 挂账（高风险） |
 | Users | 单管理员只读 | Account（Role/Language/Time zone/First day of week/Theme）+ Access 资源矩阵缺（#70、#232） |

@@ -69,7 +69,7 @@ test("missing, disabled and redirected endpoints fail", () => {
   }
 });
 test("absent allowlist or added write tool is rejected", () => {
-  for (const name of ["github", "cloudflare_docs", "context7"]) {
+  for (const name of ["github", "cloudflare_docs", "context7", "cloudflare_api"]) {
     const servers = clean();
     delete servers[name].enabled_tools;
     assert.ok(codes(validateServers(servers)).includes(`${name}.tools`));
@@ -194,7 +194,7 @@ test("complete repository configuration parses with a BOM and passes all local g
   const result = inspectRepository("/fixture", { read: f.reader });
   assert.equal(result.status, "pass");
   assert.equal(exitCode(result), 0);
-  assert.equal(result.servers.length, 4);
+  assert.equal(result.servers.length, 5);
 });
 
 test("GitHub requires a server read-only header and rejects unknown static or env headers", () => {

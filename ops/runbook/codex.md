@@ -36,7 +36,7 @@ npm run check:codex:effective
 npm run smoke:codex
 ~~~
 
-- check:codex：严格解析项目 TOML，检查四个 MCP、GitHub 只读白名单及 X-MCP-Readonly、Skill入口、只读角色、部署路由和项目默认权限。
+- check:codex：严格解析项目 TOML，检查五个 MCP（含 cloudflare_api 仅 search/docs）、GitHub 只读白名单及 X-MCP-Readonly、Skill入口、只读角色、部署路由和项目默认权限。
 - test:codex：配置覆盖、敏感值不反射、SSE/JSON、超时、RPC/工具失败、缺失能力和部署拒绝路径。
 - check:codex:effective：通过 codex mcp list/get 检查用户/项目合并结果；只声明配置层证据。
 - smoke:codex：固定官方 HTTP 端点，initialize → tools/list → 一次只读 tools/call；输出无正文/凭据。独立 HTTP 检查不代表已通过 Codex 模型调用。

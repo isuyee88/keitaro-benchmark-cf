@@ -19,7 +19,7 @@ mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆
 ## Codex CLI 工作流（2026-11-08 起）
 
 - 阶段入口：项目 Skills 在 `.agents/skills/`，规范正文在 `.codex/.agents/skills/`；`codex-lifecycle` 路由工具、记忆、计划、执行、验证与评审，`track-delivery` 约束完整交付，`d1-migrations` 约束 D1 变更。
-- 项目 MCP：`.codex/config.toml` 启用 OpenAI/Cloudflare 官方文档、Context7 和只读 GitHub 工具；GitHub 写操作继续走已认证 `gh` CLI。不得向账户 MCP 注入宽权限 Cloudflare token，也不得绕过迁移、Preview 和发布门禁。
+- 项目 MCP：`.codex/config.toml` 启用 Cloudflare API MCP（仅 search/docs，OAuth）、OpenAI/Cloudflare 官方文档、Context7 和只读 GitHub 工具；GitHub 写操作继续走已认证 `gh` CLI。不得向账户 MCP 注入宽权限 Cloudflare token，也不得绕过迁移、Preview 和发布门禁。
 - 项目审查角色 `.codex/agents/` 为只读。实现后使用 `reviewer`；Worker/D1、CI/发布变更分别加入对应只读专项审查。
 - Codex 配置检查与负向测试由 `npm run check:codex`、`npm run test:codex` 执行；二者纳入精确 HEAD 的 `local/preflight` 收据，CI 验收该收据后继续现有云端门禁。有效合并配置检查为 `npm run check:codex:effective`，实际只读端点烟测为 `npm run smoke:codex`。
 - 配置检查通过仅证明配置策略；工具发现、实际调用、CI/Preview 与生产验收分别记录，不互相替代。Windows 用户配置变更先备份。
