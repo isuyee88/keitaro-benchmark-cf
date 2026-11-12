@@ -176,4 +176,30 @@ describe("DashboardChart business-value tooltips", () => {
     expect(result.display(0, "clicks")).toBe("0");
     expect(result.display(0, "cr")).toBe("0.00%");
   });
+
+  it("displays filled window buckets as zero without reusing a missing comparison bucket", () => {
+    const result = chart({
+      bucket: "day",
+      points: [point("2026-11-11", { clicks: 2 }), point("2026-11-13", { clicks: 4 })],
+      sinceIso: "2026-11-11T00:00:00Z",
+      untilIso: "2026-11-14T00:00:00Z",
+      comparePoints: [point("2026-11-08", { clicks: 20, revenue: 15 })],
+      compareSinceIso: "2026-11-08T00:00:00Z",
+      compareUntilIso: "2026-11-09T00:00:00Z",
+    });
+
+    expect(result.data.map((row) => row.bucket)).toEqual(["2026-11-11", "2026-11-12", "2026-11-13"]);
+    expect(result.display(0, "prev_clicks")).toBe("20");
+    expect(result.display(0, "prev_revenue")).toBe("$15.00");
+    expect(result.data[1].clicks).toBe(0);
+    expect(result.display(1, "clicks")).toBe("0");
+    expect(result.display(1, "cost")).toBe("$0.0000");
+    expect(result.display(1, "cr")).toBe("0.00%");
+    for (const index of [1, 2]) {
+      expect(result.data[index].prev_clicks).toBeUndefined();
+      expect(result.display(index, "prev_clicks")).toBe("—");
+      expect(result.display(index, "prev_revenue")).toBe("—");
+    }
+    expect(result.display(2, "clicks")).toBe("4");
+  });
 });

@@ -254,9 +254,12 @@ async function offerResponse(
     },
     env.CLICK_TOKEN_SECRET,
   );
-  const url = buildOfferRedirectUrl(actual.url, entryToken, "subid", {
-    ...outbound(current, version, entryToken, macros),
-    ...networkOfferOutboundParams(actual.networkOfferParameters, entryToken, {
+  const url = buildOfferRedirectUrl(
+    actual.url,
+    entryToken,
+    "subid",
+    outbound(current, version, entryToken, macros),
+    networkOfferOutboundParams(actual.networkOfferParameters, entryToken, {
       ...macros,
       offer_id: actual.offerId,
       campaign_id: version.campaignId,
@@ -264,7 +267,7 @@ async function offerResponse(
       landing_id: landingId,
       title: macros.keyword,
     }),
-  });
+  );
   const response = createOfferResponse(url, actual.redirectType);
   if (response.status === 404) return unavailable();
   observe(

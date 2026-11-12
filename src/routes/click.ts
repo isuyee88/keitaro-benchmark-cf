@@ -1070,9 +1070,12 @@ export async function executeClick(
     clickCost,
     normalizedInput,
   );
-  const targetUrl = buildOfferRedirectUrl(offer.url, clickToken, "subid", {
-    ...outboundParams,
-    ...networkOfferOutboundParams(offer.networkOfferParameters, clickToken, {
+  const targetUrl = buildOfferRedirectUrl(
+    offer.url,
+    clickToken,
+    "subid",
+    outboundParams,
+    networkOfferOutboundParams(offer.networkOfferParameters, clickToken, {
       ...normalizedInput.canonical,
       offer_id: offerId,
       campaign_id: payload.campaignId,
@@ -1083,7 +1086,7 @@ export async function executeClick(
       source: sourceId,
       cost: decimalClickCost(clickCost),
     }),
-  });
+  );
   const response = createOfferResponse(targetUrl, offer.redirectType);
   reportDecision({
     campaignId: payload.campaignId,

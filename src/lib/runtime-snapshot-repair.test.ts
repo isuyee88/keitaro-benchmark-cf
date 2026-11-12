@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { repairRuntimeSnapshots } from "./runtime-snapshot-repair";
 import { syncNetworkOffers } from "./offer-config";
+import type { Env } from "../types";
 
 function fixture(db: D1Database) {
   const map = new Map<string, string>();
@@ -28,7 +29,7 @@ function fixture(db: D1Database) {
       };
     },
   };
-  return { env: { DB: db, DOMAIN_CONFIG_CACHE: kv, ENVIRONMENT: "test" } as never, map, get, put };
+  return { env: { DB: db, DOMAIN_CONFIG_CACHE: kv, ENVIRONMENT: "test" } as unknown as Env, map, get, put };
 }
 
 describe("bounded runtime snapshot repair", () => {

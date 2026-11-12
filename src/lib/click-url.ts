@@ -3,13 +3,16 @@
 // - offer URL 含 {subid} / {click_id} 占位符 → 原地替换（占位符按原样替换，token 字符集 URL-safe）
 // - 否则追加/覆盖查询参数 `subid`，保留既有 query 与 hash
 // 安全：只接受 http(s) offer URL（offers 表已校验）；不把用户输入拼进目标，token 只含引用。
-const PLACEHOLDER_RE = /\{(subid|click_id)\}/gi;
+import { underscoreCt3Token } from "./ct3";
+
+const PLACEHOLDER_RE = /\{(subid|click_id)(:_)?\}/gi;
 
 export function buildOfferRedirectUrl(
   offerUrl: string,
   clickToken: string,
   param = "subid",
   outboundParams: Record<string, string> = {},
+  networkParams: Record<string, string> = {},
 ): string {
   const hasTokenPlaceholder = PLACEHOLDER_RE.test(offerUrl);
   PLACEHOLDER_RE.lastIndex = 0;
@@ -23,11 +26,19 @@ export function buildOfferRedirectUrl(
     } catch {
       // A malformed URL is returned after replacing only the supported token placeholders below.
     }
-    offerUrl = offerUrl.replace(PLACEHOLDER_RE, clickToken);
+    offerUrl = offerUrl.replace(PLACEHOLDER_RE, (_token, _key, modifier?: string) =>
+      modifier ? underscoreCt3Token(clickToken) : clickToken,
+    );
   }
   try {
     const u = new URL(offerUrl);
-    for (const [name, value] of Object.entries(outboundParams)) {
+    const signedParams = Object.fromEntries(
+      Object.entries(outboundParams).filter(
+        ([, value]) => clickToken && (value.includes(clickToken) || value.includes(underscoreCt3Token(clickToken))),
+      ),
+    );
+    const params = { ...outboundParams, ...networkParams, ...signedParams };
+    for (const [name, value] of Object.entries(params)) {
       if (name && name !== param && name !== "token" && !protectedParams.has(name) && value !== "") {
         u.searchParams.set(name, value);
       }
