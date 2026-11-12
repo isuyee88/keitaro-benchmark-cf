@@ -38,7 +38,7 @@ describe("Postback monetary fields across supported transports", () => {
   });
   afterEach(() => db.close());
 
-  async function send(transport: Transport, fields: Record<string, string | number>, query = "") {
+  async function send(transport: Transport, fields: Record<string, unknown>, query = "") {
     const payload = { clickId: clickToken, conversionId: "money-conversion", status: "sale", ...fields };
     const params = new URLSearchParams(Object.entries(payload).map(([name, value]) => [name, String(value)]));
     const headers = { "x-postback-key": KEY };
@@ -83,6 +83,22 @@ describe("Postback monetary fields across supported transports", () => {
     );
     expect(response.status).toBe(200);
     expect(await stored()).toEqual({ revenue: 0, payout: 0, cost: 0, currency: "EUR" });
+  });
+
+  it.each(["", null])("treats JSON monetary %s as absent and uses query fallback", async (empty) => {
+    const response = await send(
+      "json",
+      { payout: empty, cost: empty, currency: empty },
+      "payout=9&cost=0.25&currency=eur",
+    );
+    expect(response.status).toBe(200);
+    expect(await stored()).toEqual({ revenue: 0, payout: 9, cost: 0.25, currency: "EUR" });
+  });
+
+  it("rejects a nonempty invalid JSON value instead of hiding it behind query fallback", async () => {
+    const response = await send("json", { payout: "not-a-number" }, "payout=9");
+    expect(response.status).toBe(400);
+    expect(await stored()).toBeNull();
   });
 
   for (const transport of ["GET", "form"] as const) {
