@@ -94,7 +94,7 @@ Keitaro 的 BotDB2 是离线 IP/UA 库；我方方案在**每一击**上用实�
 
 ### 3.1 已配置（本次）
 - 项目级 `.mcp.json`（提交入库，OAuth 浏览器授权，不含 token）：`cloudflare-api`（Code Mode，2,500+ 端点）、`cloudflare-docs`、`cloudflare-observability`（Workers 日志/分析排障）、`cloudflare-browser`（Browser Rendering 截图/抓页，用于对标抓取替代本地 CDP 脚本）。
-- `.codex/config.toml` 增 `cloudflare_api`（只开 search/docs）与 `cloudflare_observability`。
+- Codex 侧 `.codex/config.toml` **保持不变**：仓库策略脚本 `ops/scripts/dev/codex-preflight.mjs` 的 EXPECTED_SERVERS 把项目 MCP 限定为四个只读发现服务器；要接入 cloudflare_api 需同步改策略/smoke/测试/runbook，另立变更，不混入清理 PR。
 - 用户级已有 `cloudflare-api`（bearer token 版）继续可用；项目级 OAuth 版首次使用需在客户端完成授权。
 
 ### 3.2 建议但未配置
