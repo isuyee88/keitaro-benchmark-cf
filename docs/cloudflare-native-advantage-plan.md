@@ -155,7 +155,7 @@ Keitaro 的 BotDB2 是离线 IP/UA 库；我方方案在**每一击**上用实�
    | AI Gateway / Radar | OK / OK | OK / OK |
    | Universal SSL 读 | 9109 | 9109 |
    | `/user/tokens`、permission_groups、account tokens（签发子 token） | 9109 | 9109 |
-   结论：`CF_AIG_TOKEN` 只有 AI Gateway（+ 公开 Radar），与域名编排无关；`CLOUDFLARE_API_TOKEN` 覆盖域名编排全部所需写权限，但两者都**无 API Tokens Write**，不能派生最小权限子 token。处置：首期 Worker secret `CF_DOMAIN_TOKEN` 复用 `CLOUDFLARE_API_TOKEN` 值（`wrangler secret put`，不落仓库）；最小权限 token 由用户在 Dashboard → My Profile → API Tokens 手签后替换（Zone Read + DNS Write + Workers Scripts Write，Zone Resources 限定跟踪域 Zone）。
+   结论：`CF_AIG_TOKEN` 只有 AI Gateway（+ 公开 Radar），与域名编排无关。**2026-11-12 晚更新**：用户为 `CLOUDFLARE_API_TOKEN` 补 API Tokens Write（用户级）后，已由它签发最小权限 token `keitaro-benchmark-cf CF_DOMAIN_TOKEN - 2026-11-12`（账户：Workers Scripts R/W；11 个 active Zone：Zone Read、DNS R/W、Workers Routes Write、SSL Read），正向（DNS 往返、Worker Domains、SSL 读）与负向（D1/KV/tokens 均拒）验证通过，并以 `wrangler secret put` 注入生产与 Preview base-config 的 `CF_DOMAIN_TOKEN`。新增 Zone 须在 Dashboard 为该 token 追加 Zone 资源；`CLOUDFLARE_ACCOUNT_ID` 实现时同样注入。
 2. **域名模式**：Custom Domain 默认，Zone 内 >80 个时切 `*.sub.zone/*` 通配路由 + originless DNS（自动，UI 提示）。
 3. **Bot 证据组**：批准进入影子期；删除 `enableSpambotList` 死开关。
 4. **Radar**：批准接入；按 §3.2 经 cloudflare-api 取用，不单独接已废弃服务器。
