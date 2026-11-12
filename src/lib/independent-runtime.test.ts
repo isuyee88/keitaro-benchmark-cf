@@ -49,6 +49,38 @@ async function capability(result: Awaited<ReturnType<typeof prepareIndependentEn
 }
 
 describe("independent Landing/Offer runtime", () => {
+  it("passes the actual Before Click Offer metadata into Landing rendering and refreshes it on entry", async () => {
+    fixture = await independentFixture();
+    await fixture.DB.prepare(
+      "UPDATE offers SET conversion_cap_enabled=1,total_cap=0,alternative_offer_id='5',values_json=? WHERE id=4",
+    )
+      .bind(JSON.stringify([{ name: "brand", value: "wrong" }]))
+      .run();
+    await fixture.DB.prepare("UPDATE offers SET name='Actual',values_json=? WHERE id=5")
+      .bind(JSON.stringify([{ name: "brand", value: "right" }]))
+      .run();
+    const result = await prepareIndependentEntry(fixture.env, independentInput(fixture));
+    expect(result).toMatchObject({ ok: true, selectedOfferId: "4", actualOfferId: "5" });
+    expect(rewrite).toHaveBeenLastCalledWith(
+      runtimeHtml,
+      expect.stringContaining(`${runtimeOrigin}/cta/`),
+      expect.objectContaining({ offerName: "Actual", offerValues: { brand: "right" } }),
+    );
+    await fixture.DB.prepare("UPDATE offers SET name='New name',values_json=NULL WHERE id=5").run();
+    await prepareIndependentEntry(fixture.env, independentInput(fixture));
+    expect(rewrite).toHaveBeenLastCalledWith(
+      runtimeHtml,
+      expect.any(String),
+      expect.objectContaining({ offerName: "New name", offerValues: {} }),
+    );
+  });
+
+  it("does not supply invented Offer metadata to an After Click Landing", async () => {
+    fixture = await independentFixture("after_click");
+    const result = await prepareIndependentEntry(fixture.env, independentInput(fixture));
+    expect(result).toMatchObject({ ok: true, selectedOfferId: "", actualOfferId: "" });
+    expect(rewrite).toHaveBeenLastCalledWith(runtimeHtml, expect.any(String), null);
+  });
   it.each(["before_click", "after_click"] as const)(
     "preserves Campaign attribution and uses the capacity alternative's current Network at %s CTA",
     async (stage) => {

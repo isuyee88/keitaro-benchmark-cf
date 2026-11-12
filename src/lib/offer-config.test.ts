@@ -9,6 +9,38 @@ function makeKv(existing: Record<string, unknown> | null = null) {
 }
 
 describe("Offer click configuration", () => {
+  it("publishes bounded Offer name and Values, clearing stale metadata on update", async () => {
+    const { kv, put } = makeKv({ offerName: "Old", offerValues: { stale: "old" } });
+    await syncOfferConfig(kv, {
+      id: "offer",
+      url: "https://offer.example/",
+      name: "Current",
+      values_json: JSON.stringify([
+        { name: "Brand", value: "first" },
+        { name: "Brand", value: "last" },
+        { name: "brand", value: "lower" },
+      ]),
+    });
+    expect(JSON.parse(put.mock.calls[0][1])).toMatchObject({
+      offerName: "Current",
+      offerValues: { Brand: "last", brand: "lower" },
+    });
+    expect(JSON.parse(put.mock.calls[0][1]).offerValues).not.toHaveProperty("stale");
+    await syncOfferConfig(kv, { id: "offer", url: "https://offer.example/", name: "Renamed", values_json: null });
+    expect(JSON.parse(put.mock.calls[1][1])).toMatchObject({ offerName: "Renamed", offerValues: {} });
+  });
+
+  it.each([
+    ["invalid JSON", "not-json"],
+    ["invalid shape", JSON.stringify({ bad: "shape" })],
+    ["oversize JSON", "x".repeat(20001)],
+    ["oversize value", JSON.stringify([{ name: "bad", value: "x".repeat(2049) }])],
+  ])("does not publish malformed or unbounded Values: %s", async (_label, values_json) => {
+    const { kv, put } = makeKv({ offerValues: { stale: "old" } });
+    await syncOfferConfig(kv, { id: "offer", url: "https://offer.example/", name: "Current", values_json });
+    expect(JSON.parse(put.mock.calls[0][1]).offerValues).toEqual({});
+  });
+
   it.each(["301", "302", "meta", "js"])(
     "publishes %s and preserves existing alias and campaign",
     async (redirectType) => {
