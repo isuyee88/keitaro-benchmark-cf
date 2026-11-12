@@ -1,0 +1,498 @@
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+
+import type { EntityName } from "../web/src/lib/entities";
+import { mockBrandingApi, mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
+
+type Row = { id: string; [key: string]: unknown };
+type ListRequest = { entity: EntityName; limit: number; offset: number; q: string; campaignId: string; state: string };
+
+const ENTITY_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)(\?[^/]*)?$/;
+const ITEM_RE = /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)\/([^/?]+)$/;
+const respond = (route: Route, status: number, body: unknown) => route.fulfill({ status, json: body });
+
+function catalog(prefix: string, label: string, extra: Record<string, unknown> = {}): Row[] {
+  return Array.from({ length: 320 }, (_, index) => {
+    const number = String(index + 1).padStart(3, "0");
+    return { id: `${prefix}${number}`, name: `${label} ${number}`, ...extra };
+  });
+}
+
+/** Every API request is intercepted; this suite cannot reach shared Worker/D1 data. */
+async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[]>> = {}) {
+  let store: Record<EntityName, Row[]> = {
+    campaigns: [
+      { id: "c1", name: "Parent campaign", state: "active" },
+      ...catalog("c", "Campaign", { state: "active" }),
+    ],
+    offers: [
+      { id: "o1", name: "Editable offer", url: "https://offer.example.test", status: "paused", network_id: "n300" },
+      ...catalog("o", "Offer", { url: "https://offer.example.test", status: "active" }),
+    ],
+    flows: [{ id: "f1", name: "Editable flow", campaign_id: "c1", offer_id: "o300", state: "inactive" }],
+    landings: catalog("l", "Landing", { campaign_id: "c1", type: "local", state: "active" }),
+    sources: catalog("s", "Source", { type: "manual", status: "active" }),
+    networks: catalog("n", "Network", { status: "active" }),
+    domains: catalog("d", "Domain").map((row, index) => ({
+      ...row,
+      hostname: `domain-${String(index + 1).padStart(3, "0")}.example.test`,
+      status: "active",
+    })),
+    groups: catalog("g", "Group"),
+    ...seed,
+  };
+  let lists: ListRequest[] = [];
+  let details: string[] = [];
+  let saves: Array<{ entity: EntityName; id: string; body: Record<string, unknown> }> = [];
+  let creates: Array<{ entity: EntityName; body: Record<string, unknown> }> = [];
+  let unexpected: string[] = [];
+
+  await page.route("**/api/**", (route) => {
+    unexpected = [...unexpected, `${route.request().method()} ${new URL(route.request().url()).pathname}`];
+    return respond(route, 503, { ok: false, error: "Unmocked API request" });
+  });
+  await mockBrandingApi(page);
+  await mockCampaignClickApiMetadata(page);
+  await mockSettingsApi(page);
+  await page.route("**/api/admin/auth/me**", (route) =>
+    respond(route, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+  );
+  await page.route("**/api/report/**", (route) => respond(route, 200, { ok: true, rows: [] }));
+  await page.route("**/api/admin/flows/*/monitoring-tasks**", (route) => respond(route, 200, { ok: true, tasks: [] }));
+
+  await page.route(ITEM_RE, (route) => {
+    const [, , , entityPart, rawId] = new URL(route.request().url()).pathname.split("/");
+    const entity = entityPart as EntityName;
+    const id = decodeURIComponent(rawId);
+    const previous = store[entity].find((row) => row.id === id);
+    if (!previous) return respond(route, 404, { ok: false, error: "Object not found" });
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      const row = {
+        ...previous,
+        ...body,
+        ...(entity === "flows" && Array.isArray(body.rows) ? { schema_rows: body.rows } : {}),
+      };
+      store = { ...store, [entity]: store[entity].map((entry) => (entry.id === id ? row : entry)) };
+      saves = [...saves, { entity, id, body }];
+      return respond(route, 200, { ok: true, row });
+    }
+    details = [...details, `${entity}/${id}`];
+    return respond(route, 200, { ok: true, row: previous });
+  });
+
+  await page.route(ENTITY_RE, (route) => {
+    const url = new URL(route.request().url());
+    const entity = url.pathname.split("/")[3] as EntityName;
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      const row = { ...body, id: `created-${entity}-${store[entity].length + 1}` };
+      creates = [...creates, { entity, body }];
+      store = { ...store, [entity]: [...store[entity], row] };
+      return respond(route, 201, { ok: true, row });
+    }
+    const limit = Number(url.searchParams.get("limit") ?? 50);
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const q = url.searchParams.get("q") ?? "";
+    const campaignId = url.searchParams.get("campaign_id") ?? "";
+    const state = url.searchParams.get("state") ?? "";
+    lists = [...lists, { entity, limit, offset, q, campaignId, state }];
+    const rows = store[entity].filter(
+      (row) =>
+        (!q ||
+          String(entity === "domains" ? row.hostname : row.name)
+            .toLowerCase()
+            .includes(q.toLowerCase())) &&
+        (!campaignId || row.campaign_id === campaignId) &&
+        (!state || (row.state ?? row.status) === state),
+    );
+    return respond(route, 200, {
+      ok: true,
+      rows: rows.slice(offset, offset + limit),
+      total: rows.length,
+      limit,
+      offset,
+    });
+  });
+
+  return {
+    get store() {
+      return store;
+    },
+    get lists() {
+      return lists;
+    },
+    get details() {
+      return details;
+    },
+    get saves() {
+      return saves;
+    },
+    get creates() {
+      return creates;
+    },
+    get unexpected() {
+      return unexpected;
+    },
+  };
+}
+
+const combo = (page: Page | Locator, label: string) => page.getByRole("combobox", { name: label, exact: true });
+const options = (page: Page | Locator, label: string) =>
+  page.getByRole("listbox", { name: `${label} options`, exact: true });
+
+async function search(page: Page | Locator, label: string, query: string) {
+  const input = combo(page, label);
+  await input.click();
+  await input.fill(query);
+  return options(page, label);
+}
+
+async function pick(page: Page | Locator, label: string, query: string, option: RegExp) {
+  const list = await search(page, label, query);
+  await list.getByRole("option", { name: option }).click();
+}
+
+test("#292 Flow relation catalogs request bounded pages without eagerly draining later pages", async ({ page }) => {
+  const fixture = await relationFixture(page);
+  await page.goto("/flows/f1");
+  await expect(page.getByLabel("Offer", { exact: true })).toBeEnabled();
+  await page.getByLabel("Offer", { exact: true }).click();
+  await expect.poll(() => fixture.lists.filter((request) => request.entity === "offers").length).toBeGreaterThan(0);
+
+  const catalogs = fixture.lists.filter((request) => ["offers", "landings", "campaigns"].includes(request.entity));
+  expect(
+    catalogs.every((request) => request.limit > 0 && request.limit <= 50),
+    JSON.stringify(catalogs),
+  ).toBe(true);
+  expect(
+    catalogs.every((request) => request.offset === 0),
+    JSON.stringify(catalogs),
+  ).toBe(true);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("#292 searches beyond 200 on the server, persists IDs and refreshes renamed relation labels in the SPA", async ({
+  page,
+}) => {
+  const fixture = await relationFixture(page, {
+    offers: [{ id: "o1", name: "Editable offer", url: "https://offer.example.test", status: "paused" }],
+  });
+  await page.goto("/offers/o1");
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await pick(page, "Affiliate network ID", "Network 300", /^Network 300\b/);
+  expect(
+    fixture.lists.some(
+      (request) => request.entity === "networks" && request.q === "Network 300" && request.limit <= 50,
+    ),
+  ).toBe(true);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Editable offer", exact: true })).toBeVisible();
+  expect(fixture.store.offers[0].network_id).toBe("n300");
+  await page.getByRole("link", { name: "Editable offer", exact: true }).click();
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(combo(page, "Affiliate network ID")).toHaveValue("Network 300");
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+
+  await page.getByRole("link", { name: "Affiliate Networks", exact: true }).click();
+  await page.getByPlaceholder("Search...", { exact: true }).fill("Network 300");
+  await page.getByRole("link", { name: "Network 300", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Renamed network 300");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("link", { name: "Offers", exact: true }).click();
+  await page.getByRole("link", { name: "Editable offer", exact: true }).click();
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(combo(page, "Affiliate network ID")).toHaveValue("Renamed network 300");
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("#292 keeps an off-page selected name, loads more explicitly and supports keyboard selection and Escape", async ({
+  page,
+}) => {
+  const fixture = await relationFixture(page);
+  await page.goto("/offers/o1");
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  const input = combo(page, "Affiliate network ID");
+  await expect(input).toHaveValue("Network 300");
+  expect(fixture.details).toContain("networks/n300");
+  await input.click();
+  const list = options(page, "Affiliate network ID");
+  await expect(list.getByRole("option", { name: /^Network 050\b/ })).toBeVisible();
+  await expect(list.getByRole("option", { name: /^Network 051\b/ })).toHaveCount(0);
+  expect(
+    fixture.lists.filter((request) => request.entity === "networks").every((request) => request.offset === 0),
+  ).toBe(true);
+  await list.getByRole("button", { name: "Load more", exact: true }).click();
+  await expect(list.getByRole("option", { name: /^Network 051\b/ })).toBeVisible();
+  expect(
+    fixture.lists.some((request) => request.entity === "networks" && request.offset === 50 && request.limit === 50),
+  ).toBe(true);
+  await input.fill("Network 099");
+  await expect(list.getByRole("option", { name: /^Network 099\b/ })).toBeVisible();
+  await input.press("Escape");
+  await expect(input).toHaveValue("Network 300");
+  await expect(page).toHaveURL(/\/offers\/o1$/);
+  await search(page, "Affiliate network ID", "Network 099");
+  await expect(list.getByRole("option", { name: /^Network 099\b/ })).toBeVisible();
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(input).toHaveValue("Network 099");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.store.offers[0].network_id).toBe("n099");
+});
+
+test("#292 failed search and later page show retry without clearing the selected relation", async ({ page }) => {
+  const fixture = await relationFixture(page);
+  let searchFailure = true;
+  let pageFailure = true;
+  await page.route(ENTITY_RE, (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/networks") && url.searchParams.get("q") === "Network 299" && searchFailure) {
+      return respond(route, 503, { ok: false, error: "Search temporarily unavailable" });
+    }
+    if (url.pathname.endsWith("/networks") && Number(url.searchParams.get("offset")) === 50 && pageFailure) {
+      return respond(route, 503, { ok: false, error: "Next page temporarily unavailable" });
+    }
+    return route.fallback();
+  });
+  await page.goto("/offers/o1");
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  const input = combo(page, "Affiliate network ID");
+  await expect(input).toHaveValue("Network 300");
+  const list = await search(page, "Affiliate network ID", "Network 299");
+  await expect(page.getByRole("alert").filter({ hasText: "Search temporarily unavailable" })).toBeVisible();
+  searchFailure = false;
+  await list.getByRole("button", { name: /retry/i }).click();
+  await expect(list.getByRole("option", { name: /^Network 299\b/ })).toBeVisible();
+  await input.press("Escape");
+  await expect(input).toHaveValue("Network 300");
+  await input.click();
+  await list.getByRole("button", { name: "Load more", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Next page temporarily unavailable" })).toBeVisible();
+  await expect(list.getByRole("option", { name: /^Network 001\b/ })).toBeVisible();
+  pageFailure = false;
+  await list.getByRole("button", { name: /retry/i }).click();
+  await expect(list.getByRole("option", { name: /^Network 051\b/ })).toBeVisible();
+  await input.press("Escape");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.store.offers[0].network_id).toBe("n300");
+});
+
+for (const detailStatus of [404, 503]) {
+  test(`#292 selected detail ${detailStatus} retains the ID and explicitly reports unavailable detail`, async ({
+    page,
+  }) => {
+    const fixture = await relationFixture(page);
+    let failed = true;
+    await page.route("**/api/admin/networks/n300", (route) =>
+      failed ? respond(route, detailStatus, { ok: false, error: "Selected network unavailable" }) : route.fallback(),
+    );
+    await page.goto("/offers/o1");
+    await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+    const input = combo(page, "Affiliate network ID");
+    await expect(input).toHaveValue(/n300/);
+    await expect(page.getByRole("alert").filter({ hasText: /network.*unavailable|unavailable.*n300/i })).toBeVisible();
+    if (detailStatus === 503) {
+      failed = false;
+      await page.getByRole("button", { name: /retry/i }).click();
+      await expect(input).toHaveValue("Network 300");
+    }
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => fixture.saves.length).toBe(1);
+    expect(fixture.saves[0].body.network_id).toBe("n300");
+  });
+}
+
+for (const target of [
+  { entity: "groups", field: "Group", title: "Group", input: "Name", value: "New inline group", key: "group_name" },
+  {
+    entity: "sources",
+    field: "Source",
+    title: "Source",
+    input: "Name",
+    value: "New inline source",
+    key: "default_source_id",
+  },
+  {
+    entity: "domains",
+    field: "Domain ID",
+    title: "Domain",
+    input: "Domain",
+    value: "new-inline.example.test",
+    key: "domain_id",
+  },
+] as const) {
+  test(`#292 inline Create ${target.title} retries, cancels and preserves the Campaign draft`, async ({ page }) => {
+    const fixture = await relationFixture(page);
+    let failCreate = true;
+    await page.route(ENTITY_RE, (route) => {
+      if (
+        route.request().method() === "POST" &&
+        new URL(route.request().url()).pathname.endsWith(`/${target.entity}`) &&
+        failCreate
+      ) {
+        return respond(route, 503, { ok: false, error: "Creation temporarily unavailable" });
+      }
+      return route.fallback();
+    });
+    await page.goto("/campaigns/c1");
+    await page.getByLabel("Campaign name", { exact: true }).fill("Unsaved parent draft");
+    await combo(page, target.field).click();
+    await page.getByRole("button", { name: `Create ${target.title}`, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Create ${target.title}`, exact: true });
+    await dialog.getByLabel(target.input, { exact: true }).fill(target.value);
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Creation temporarily unavailable");
+    await expect(dialog.getByLabel(target.input, { exact: true })).toHaveValue(target.value);
+    expect(fixture.saves).toEqual([]);
+    failCreate = false;
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(combo(page, target.field)).toHaveValue(target.value);
+    await expect(page.getByLabel("Campaign name", { exact: true })).toHaveValue("Unsaved parent draft");
+    const created = fixture.store[target.entity].find(
+      (row) => (target.entity === "domains" ? row.hostname : row.name) === target.value,
+    )!;
+    expect(created).toBeTruthy();
+
+    await combo(page, target.field).click();
+    await page.getByRole("button", { name: `Create ${target.title}`, exact: true }).click();
+    await dialog.getByLabel(target.input, { exact: true }).fill("Cancelled relation");
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(combo(page, target.field)).toHaveValue(target.value);
+    expect(fixture.creates).toHaveLength(1);
+    expect(fixture.saves).toEqual([]);
+    await page.getByTestId("entity-form-submit").click();
+    await expect.poll(() => fixture.saves.length).toBe(1);
+    expect(fixture.saves[0].body).toMatchObject({
+      name: "Unsaved parent draft",
+      [target.key]: target.entity === "groups" ? target.value : created.id,
+    });
+    expect(fixture.unexpected).toEqual([]);
+  });
+}
+
+test("#292 Flow rows and independent pools search server pages and preserve weights and allocation constraints", async ({
+  page,
+}) => {
+  const fixture = await relationFixture(page);
+  await page.goto("/flows/f1");
+  await pick(page, "Campaign", "Campaign 300", /^Campaign 300\b/);
+  await pick(page, "Offer", "Offer 300", /^Offer 300\b/);
+  await pick(page, "Landing", "Landing 300", /^Landing 300\b/);
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await page.getByRole("button", { name: "Add rotation row", exact: true }).click();
+  await pick(page, "Row 1 landing", "Landing 299", /^Landing 299\b/);
+  await pick(page, "Row 1 offer", "Offer 299", /^Offer 299\b/);
+  await page.getByLabel("Row 1 weight").fill("37");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("link", { name: "Editable flow", exact: true }).click();
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(combo(page, "Row 1 offer")).toHaveValue("Offer 299");
+  await expect(page.getByLabel("Row 1 weight")).toHaveValue("37");
+
+  await page.getByLabel("Landing and Offer allocation").selectOption("independent");
+  await page.getByRole("button", { name: "Add Landing to pool" }).click();
+  await page.getByRole("button", { name: "Add Offer to pool" }).click();
+  await pick(page, "Landing pool 1 target", "Landing 298", /^Landing 298\b/);
+  await pick(page, "Offer pool 1 target", "Offer 298", /^Offer 298\b/);
+  await page.getByLabel("Offer pool 1 weight").fill("27");
+  await page.getByLabel("Offer pool 1 position").fill("4");
+  await page.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(combo(page, "Offer")).toBeDisabled();
+  await expect(combo(page, "Landing")).toBeDisabled();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.saves.length).toBe(2);
+  expect(fixture.saves[1].body).toMatchObject({
+    landing_offer_mode: "independent",
+    offer_id: null,
+    landing_id: null,
+    rows: [],
+    landing_pool: [{ landing_id: "l298", weight: 100, position: 0 }],
+    offer_pool: [{ offer_id: "o298", weight: 27, position: 4 }],
+  });
+  expect(
+    fixture.lists
+      .filter((request) => ["offers", "landings", "campaigns"].includes(request.entity))
+      .every((request) => request.limit <= 50),
+  ).toBe(true);
+});
+
+test("#292 inline Flow keeps paired Landings scoped to its Campaign and permits global independent pools", async ({
+  page,
+}) => {
+  const fixture = await relationFixture(page, {
+    landings: [
+      ...catalog("l", "Landing", { campaign_id: "c1", type: "local", state: "active" }),
+      { id: "outside", name: "External landing", campaign_id: "c300", type: "local", state: "active" },
+    ],
+  });
+  await page.goto("/campaigns/c1");
+  await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create Flow", exact: true });
+  await dialog.getByLabel("Flow name").fill("Inline relation flow");
+  await pick(dialog, "Offer", "Offer 300", /^Offer 300\b/);
+  let list = await search(dialog, "Landing", "External landing");
+  await expect(list.getByRole("option", { name: /^External landing\b/ })).toHaveCount(0);
+  await combo(dialog, "Landing").fill("Landing 300");
+  await list.getByRole("option", { name: /^Landing 300\b/ }).click();
+  expect(
+    fixture.lists.some(
+      (request) =>
+        request.entity === "landings" &&
+        request.q === "Landing 300" &&
+        request.campaignId === "c1" &&
+        request.limit <= 50,
+    ),
+  ).toBe(true);
+  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add rotation row", exact: true }).click();
+  list = await search(dialog, "Row 1 landing", "External landing");
+  await expect(list.getByRole("option", { name: /^External landing\b/ })).toHaveCount(0);
+  await combo(dialog, "Row 1 landing").press("Escape");
+  await dialog.getByLabel("Landing and Offer allocation").selectOption("independent");
+  await dialog.getByRole("button", { name: "Add Landing to pool" }).click();
+  await pick(dialog, "Landing pool 1 target", "External landing", /^External landing\b/);
+  await expect(dialog).toBeVisible();
+  expect(
+    fixture.lists.some(
+      (request) =>
+        request.entity === "landings" && request.q === "External landing" && !request.campaignId && request.limit <= 50,
+    ),
+  ).toBe(true);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("#292 Target Campaign searches active destinations while excluding its own and archived Campaigns", async ({
+  page,
+}) => {
+  const fixture = await relationFixture(page, {
+    campaigns: [
+      { id: "c1", name: "Destination current", state: "active" },
+      ...catalog("c", "Destination", { state: "active" }),
+      { id: "inactive", name: "Destination inactive", state: "inactive" },
+      { id: "archived", name: "Destination archived", state: "active", archived_at: "2026-11-01" },
+    ],
+  });
+  await page.goto("/flows/f1");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await page.getByRole("radio", { name: "Action", exact: true }).check();
+  await page.getByLabel("Action type", { exact: true }).selectOption("send_to_campaign");
+  const list = await search(page, "Target Campaign", "Destination");
+  await expect(
+    list.getByRole("option", { name: /Destination current|Destination inactive|Destination archived/ }),
+  ).toHaveCount(0);
+  await combo(page, "Target Campaign").fill("Destination 300");
+  await list.getByRole("option", { name: /^Destination 300\b/ }).click();
+  expect(
+    fixture.lists.some(
+      (request) =>
+        request.entity === "campaigns" &&
+        request.q === "Destination 300" &&
+        request.state === "active" &&
+        request.limit <= 50,
+    ),
+  ).toBe(true);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.saves.length).toBe(1);
+  expect(fixture.saves[0].body).toMatchObject({ action_type: "send_to_campaign", action_payload: "c300" });
+});
