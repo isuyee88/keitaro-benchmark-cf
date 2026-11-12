@@ -94,7 +94,7 @@ Keitaro 的 BotDB2 是离线 IP/UA 库；我方方案在**每一击**上用实�
 
 ### 3.1 已配置（本次）
 - 项目级 `.mcp.json`（提交入库，OAuth 浏览器授权，不含 token）：`cloudflare-api`（Code Mode，2,500+ 端点）、`cloudflare-docs`、`cloudflare-observability`（Workers 日志/分析排障）、`cloudflare-browser`（Browser Rendering 截图/抓页，用于对标抓取替代本地 CDP 脚本）。
-- Codex 侧 `.codex/config.toml` **保持不变**：仓库策略脚本 `ops/scripts/dev/codex-preflight.mjs` 的 EXPECTED_SERVERS 把项目 MCP 限定为四个只读发现服务器；要接入 cloudflare_api 需同步改策略/smoke/测试/runbook，另立变更，不混入清理 PR。
+- Codex 侧 `.codex/config.toml`：2026-11-12 已将 `cloudflare_api` 纳入仓库白名单（`codex-preflight.mjs` EXPECTED_SERVERS，仅 `search`/`docs`，不放行 `execute`）；smoke 以 oauthOnly 规则判 unavailable。
 - 用户级已有 `cloudflare-api`（bearer token 版）继续可用；项目级 OAuth 版首次使用需在客户端完成授权。
 
 ### 3.2 Radar 数据源（用户 2026-11-12 批准接入）
@@ -109,10 +109,10 @@ Keitaro 的 BotDB2 是离线 IP/UA 库；我方方案在**每一击**上用实�
 ## 4. 排期建议
 - 域名编排：独立 epic，放在波 C′ 之后（依赖 #280 门禁与 D1 迁移）；预计 1.5 周。
 - Bot 证据组影子期：可与波 B′ 并行（只写不拦），1 周实现 + 2 周观察。
-- MCP：已完成，后续按需加 radar。
+- MCP：已完成；Radar 经 cloudflare-api 取用（§3.2），不另接已废弃服务器。
 
 ## 5. 用户裁决（2026-11-12）
-1. **域名 token**：用户授权用现有 token 自行处理。实测现有宽 token（`CLOUDFLARE_API_TOKEN`，id 955394cf…）对 Zone 列表、DNS 读写（TXT 建删往返 OK）、Worker Domains 列表/attach（attach 探针到达业务校验层，返回 10092 而非 9109）、Worker 设置/secrets 读均通过；但**无 API Tokens Write / Account API Tokens Write**（`/user/tokens`、`/accounts/{id}/tokens`、permission_groups 均 9109），无法用它派生最小权限子 token。处置：域名编排的 Worker secret `CF_DOMAIN_TOKEN` 首期直接复用该 token 值（以 `wrangler secret put` 注入，不落仓库）；最小权限 token 需用户在 Dashboard → My Profile → API Tokens 手动签发后替换，模板：Zone Read + DNS Write + Workers Scripts Write，Zone Resources 仅勾选用作跟踪域的 Zone。
+1. **域名 token**：用户授权用现有 token 自行处理。实测现有宽 token（`CLOUDFLARE_API_TOKEN`）对 Zone 列表、DNS 读写（TXT 建删往返 OK）、Worker Domains 列表/attach（attach 探针到达业务校验层，返回 10092 而非 9109）、Worker 设置/secrets 读均通过；但**无 API Tokens Write / Account API Tokens Write**（`/user/tokens`、`/accounts/{id}/tokens`、permission_groups 均 9109），无法用它派生最小权限子 token。处置：域名编排的 Worker secret `CF_DOMAIN_TOKEN` 首期直接复用该 token 值（以 `wrangler secret put` 注入，不落仓库）；最小权限 token 需用户在 Dashboard → My Profile → API Tokens 手动签发后替换，模板：Zone Read + DNS Write + Workers Scripts Write，Zone Resources 仅勾选用作跟踪域的 Zone。
 2. **域名模式**：Custom Domain 默认，Zone 内 >80 个时切 `*.sub.zone/*` 通配路由 + originless DNS（自动，UI 提示）。
 3. **Bot 证据组**：批准进入影子期；删除 `enableSpambotList` 死开关。
 4. **Radar**：批准接入；按 §3.2 经 cloudflare-api 取用，不单独接已废弃服务器。
