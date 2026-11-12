@@ -8,6 +8,18 @@ multi_agent = true
 # MCP policy: project servers are read-only discovery surfaces. Repository writes
 # go through gh; Cloudflare deployment and D1 operations go through ops/run.mjs.
 
+# Cloudflare API MCP (Code Mode: search()/execute()/docs()). OAuth 浏览器授权，不落 token。
+# 只读发现用途；生产写（deploy/D1 migrate/DNS 变更）仍走 ops/run.mjs 与 runbook 门禁。
+[mcp_servers.cloudflare_api]
+url = "https://mcp.cloudflare.com/mcp"
+enabled = true
+enabled_tools = ["search", "docs"]
+
+# Workers 可观测性（logs/analytics 查询），用于生产排障取证。
+[mcp_servers.cloudflare_observability]
+url = "https://observability.mcp.cloudflare.com/mcp"
+enabled = true
+
 [mcp_servers.cloudflare_docs]
 url = "https://docs.mcp.cloudflare.com/mcp"
 enabled = true
