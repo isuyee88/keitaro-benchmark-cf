@@ -4,12 +4,18 @@ import { Line, LineChart, Tooltip } from "recharts";
 
 import DashboardChart from "../components/DashboardChart";
 import { setDisplayCurrency } from "./display-currency";
+import { formatChartTooltipValue } from "./chart-tooltip";
 import type { TimeSeriesPoint } from "./report";
 
 vi.mock("./chart-palette", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./chart-palette")>()),
   useChartTheme: () => "light",
 }));
+
+vi.mock("./display-currency", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./display-currency")>();
+  return { ...original, useDisplayCurrency: () => original.getDisplayCurrency() };
+});
 
 function point(bucket: string, overrides: Partial<TimeSeriesPoint> = {}): TimeSeriesPoint {
   return {
@@ -161,5 +167,13 @@ describe("DashboardChart business-value tooltips", () => {
     for (const value of Object.values(hidden)) expect(JSON.stringify(result.data)).not.toContain(String(value));
     expect(result.display(0, "clicks")).toBe("3");
     expect(result.display(0, "prev_clicks")).toBe("30");
+  });
+
+  it("uses unavailable markers for absent tooltip metadata and retains zero-denominator CR", () => {
+    expect(formatChartTooltipValue(undefined, { clicks: 2 })).toBe("—");
+    expect(formatChartTooltipValue("clicks")).toBe("—");
+    const result = chart({ bucket: "day", points: [point("2026-11-11")] });
+    expect(result.display(0, "clicks")).toBe("0");
+    expect(result.display(0, "cr")).toBe("0.00%");
   });
 });

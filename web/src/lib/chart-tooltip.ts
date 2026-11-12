@@ -1,0 +1,19 @@
+import { fmtMoney, fmtPct } from "./report";
+
+/** Invalid/missing samples remain unavailable in the tooltip and zero in the plot. */
+export function finiteChartValue(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Recharts receives normalized values; display only the separately retained source values. */
+export function formatChartTooltipValue(dataKey: unknown, values?: Readonly<Record<string, unknown>>): string {
+  if (typeof dataKey !== "string") return "—";
+  const value = finiteChartValue(values?.[dataKey]);
+  if (value === null) return "—";
+  const metric = dataKey.startsWith("prev_") ? dataKey.slice(5) : dataKey;
+  if (metric === "cost") return fmtMoney(value, 4);
+  if (metric === "revenue" || metric === "profit") return fmtMoney(value);
+  if (metric === "roi" || metric === "cr") return fmtPct(value);
+  // Sampling can produce fractional count estimates; fmtInt would discard those values.
+  return value.toLocaleString(undefined, { maximumFractionDigits: 20 });
+}
