@@ -14,7 +14,7 @@ const ROWS = [
   {
     name: "Cloudflare Bot Management",
     path: "request.cf.botManagement",
-    status: "Not verified",
+    status: "Not subscribed (Enterprise)",
     type: "Bot detection",
     updated: "—",
   },

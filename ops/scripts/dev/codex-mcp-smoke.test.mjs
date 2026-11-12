@@ -209,7 +209,7 @@ test("missing tools, protocol mismatch and oversized responses cannot become suc
   }
 });
 
-test("all four services are independently reported; a 403 does not hide successful services", async () => {
+test("all five services are independently reported; a 403 does not hide successful services", async () => {
   const servers = Object.fromEntries(Object.keys(SERVER_POLICIES).map((name) => [name, config(name)]));
   const mocks = Object.fromEntries(Object.keys(servers).map((name) => [name, transport(name)]));
   const result = await inspectMcp("/fixture", {
@@ -227,8 +227,10 @@ test("all four services are independently reported; a 403 does not hide successf
       return name === "openaiDeveloperDocs" ? new Response(secret, { status: 403 }) : mocks[name].fetch(url, options);
     },
   });
-  assert.equal(result.results.length, 4);
+  assert.equal(result.results.length, 5);
   assert.equal(result.results.filter((entry) => entry.status === "pass").length, 3);
+  assert.equal(result.results.find((entry) => entry.name === "cloudflare_api").code, "auth.oauth_required");
+  assert.equal(result.results.find((entry) => entry.name === "cloudflare_api").status, "unavailable");
   assert.equal(result.results.find((entry) => entry.name === "openaiDeveloperDocs").code, "http.403");
   assert.equal(result.status, "unavailable");
   assert.equal(smokeExitCode(result), 2);

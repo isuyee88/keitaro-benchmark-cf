@@ -7,6 +7,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 
 export const EXPECTED_SERVERS = Object.freeze({
+  // Cloudflare API MCP（Code Mode）：只放行只读发现工具 search/docs，不放行 execute（可写账户资源）。
+  // OAuth 浏览器授权，配置中不得出现 token；deploy/D1/DNS 写操作仍走 ops/run.mjs 与 runbook。
+  cloudflare_api: { url: "https://mcp.cloudflare.com/mcp", tools: ["search", "docs"] },
   cloudflare_docs: { url: "https://docs.mcp.cloudflare.com/mcp", tools: ["search_cloudflare_documentation"] },
   openaiDeveloperDocs: { url: "https://developers.openai.com/mcp" },
   context7: { url: "https://mcp.context7.com/mcp", tools: ["resolve-library-id", "query-docs"] },

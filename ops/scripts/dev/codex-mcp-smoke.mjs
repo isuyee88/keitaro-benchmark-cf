@@ -6,6 +6,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 
 export const SERVER_POLICIES = Object.freeze({
+  cloudflare_api: {
+    url: "https://mcp.cloudflare.com/mcp",
+    tool: "docs",
+    arguments: { query: "Workers custom domains" },
+    allowedTools: ["search", "docs"],
+    // 仅 OAuth（WWW-Authenticate: Bearer realm="OAuth"）；独立 HTTP 探针无凭据 → unavailable，不计 fail。
+    oauthOnly: true,
+  },
   cloudflare_docs: {
     url: "https://docs.mcp.cloudflare.com/mcp",
     tool: "search_cloudflare_documentation",
@@ -206,6 +214,7 @@ export async function probeServer(
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || !Number.isInteger(maxResponseBytes) || maxResponseBytes < 1)
       return fail("arguments.invalid");
     const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+    if (policy.oauthOnly) return fail("auth.oauth_required", "unavailable");
     if (name === "github") {
       if (typeof env.GITHUB_TOKEN !== "string" || !env.GITHUB_TOKEN.trim()) return fail("auth.missing", "unavailable");
       if (/[^\x21-\x7e]/.test(env.GITHUB_TOKEN)) return fail("auth.invalid");

@@ -100,3 +100,31 @@ test("workflow runs cloud-only checks once and blocks release before migration",
   assert.ok(gate > 0 && gate < deploy.indexOf("expand-only-guard.mjs"));
   assert.ok(gate < deploy.indexOf("d1 migrate staging"));
 });
+test("publish-after-push refuses to publish when the remote never advertises HEAD", (t) => {
+  const { cwd } = repository(t);
+  const bare = mkdtempSync(join(tmpdir(), "preflight-remote-"));
+  t.after(() => rmSync(bare, { recursive: true, force: true }));
+  assert.equal(spawnSync("git", ["init", "--bare", "--quiet", bare], { encoding: "utf8", env: fixtureEnv }).status, 0);
+  assert.equal(
+    spawnSync("git", ["remote", "add", "origin", bare], { cwd, encoding: "utf8", env: fixtureEnv }).status,
+    0,
+  );
+  const result = spawnSync(process.execPath, [script, "--publish-after-push"], {
+    cwd,
+    encoding: "utf8",
+    env: { ...fixtureEnv, PREFLIGHT_PUBLISH_WAIT_MS: "1" },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /never advertised/);
+  assert.doesNotMatch(result.stdout + result.stderr, /Published local\/preflight/);
+});
+test("publish-after-push rejects combination with check flags", (t) => {
+  const { cwd } = repository(t);
+  const result = spawnSync(process.execPath, [script, "--publish-after-push", "--full"], {
+    cwd,
+    encoding: "utf8",
+    env: fixtureEnv,
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--publish cannot be combined/);
+});
