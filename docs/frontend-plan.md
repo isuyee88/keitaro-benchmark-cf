@@ -230,7 +230,7 @@ npm run test:e2e  → 27 passed (32.7s)
 
 ### FE2b · G7b 时间桶（后端 + Trends 接入）— ✅ 已完成 2026-11-04
 **后端**：`timeSeriesReportQuery(since, bucket)`（`src/lib/report.ts`）；`/api/report/over?bucket=hour|day`（dim 可省略、不参与分组），bucket 白名单校验 400，缓存键含 bucket。
-**前端**：`fetchTimeSeriesReport`、`TimeSeriesChart`（懒加载 Recharts）、Trends 范围×时间桶选择，URL 状态可回放。
+**前端**：`fetchTimeSeriesReport`、`TimeSeriesChart`（懒加载 Recharts；2026-11-12 已移除，统一由 `DashboardChart` 承担）、Trends 范围×时间桶选择，URL 状态可回放。
 **实测**
 ```text
 npm run typecheck → exit 0

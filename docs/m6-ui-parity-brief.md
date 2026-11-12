@@ -92,7 +92,7 @@
 
 **结论（更新）**：P0 的布局/控件基线已建立，M6.1 可开工；六态与存量编辑态仍是“100%”声明的未闭环项，列入 M6.5 前置。
 
-> 完整底稿：业务侧 `docs/parity/business-gap-analysis.md`；UI 侧 `docs/parity/ui-gap-analysis.md`。两份底稿是 §2 的证据来源，实施时逐条转成 Parity Card。
+> 完整底稿已于 2026-11-12 由 `docs/platform-capability-parity-plan-2026-11-12.md` 取代（旧 business/ui gap 底稿删除）。原文：两份底稿是 §2 的证据来源，实施时逐条转成 Parity Card。
 
 
 
