@@ -58,6 +58,12 @@ async function call(method: string, path: string, body?: unknown) {
 
 const OFFER = { name: "Offer A", url: "https://example.com/a", payout: 12.5 };
 
+function seedFlowTargets() {
+  DB.raw.exec(
+    "INSERT INTO offers(id,name,url) VALUES(7,'O7','https://offer7.test'),(8,'O8','https://offer8.test'); INSERT INTO landings(id,name) VALUES(7,'L7'),(8,'L8')",
+  );
+}
+
 describe("offers CRUD 闭环", () => {
   it("replaces projected parameters when an Offer changes Network and clears a paused Network", async () => {
     const createNetwork = async (name: string, key: string) =>
@@ -236,10 +242,10 @@ describe("offers CRUD 闭环", () => {
   });
 
   it("#104-S2 flows direct_url：https 入库并入快照；非 https 拒 400；与 rows 互斥 400（POST+PUT）", async () => {
+    seedFlowTargets();
     const ok = await call("POST", "/api/admin/flows", {
       name: "D1",
       campaign_id: "camp-d",
-      offer_id: "o1",
       state: "active",
       direct_url: "https://d.example/lp",
     });
@@ -262,7 +268,7 @@ describe("offers CRUD 闭环", () => {
       name: "D3",
       campaign_id: "camp-d",
       direct_url: "https://d.example/lp",
-      rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
+      rows: [{ landing_id: null, offer_id: "7", weight: 100, position: 0 }],
     });
     expect(mutexPost.status).toBe(400);
 
@@ -270,7 +276,7 @@ describe("offers CRUD 闭环", () => {
       name: "D1",
       campaign_id: "camp-d",
       direct_url: "https://d.example/lp",
-      rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
+      rows: [{ landing_id: null, offer_id: "7", weight: 100, position: 0 }],
     });
     expect(mutexPut.status).toBe(400);
 
@@ -278,7 +284,7 @@ describe("offers CRUD 闭环", () => {
     const withRows = await call("POST", "/api/admin/flows", {
       name: "D4",
       campaign_id: "camp-d",
-      rows: [{ landing_id: null, offer_id: "o1", weight: 100, position: 0 }],
+      rows: [{ landing_id: null, offer_id: "7", weight: 100, position: 0 }],
     });
     expect(withRows.status).toBe(201);
     const rowFlow = ((await withRows.json()) as any).row;
@@ -293,25 +299,28 @@ describe("offers CRUD 闭环", () => {
     const cleared = await call("PUT", `/api/admin/flows/${rowFlow.id}`, {
       name: "D4",
       campaign_id: "camp-d",
+      state: "inactive",
       rows: [],
     });
     expect(cleared.status).toBe(200);
     const afterClear = await call("PUT", `/api/admin/flows/${rowFlow.id}`, {
       name: "D4",
       campaign_id: "camp-d",
+      state: "active",
       direct_url: "https://d.example/lp",
     });
     expect(afterClear.status).toBe(200);
   });
 
   it("#104 Flow 创建 rows 后，详情 GET 回读 Schema 行", async () => {
+    seedFlowTargets();
     const created = await call("POST", "/api/admin/flows", {
       name: "Multi landing",
       campaign_id: "camp-rows",
       state: "active",
       rows: [
-        { landing_id: "l1", offer_id: "o1", weight: 50, position: 0 },
-        { landing_id: "l2", offer_id: "o2", weight: 50, position: 1 },
+        { landing_id: "7", offer_id: "7", weight: 50, position: 0 },
+        { landing_id: "8", offer_id: "8", weight: 50, position: 1 },
       ],
     });
 
@@ -320,13 +329,14 @@ describe("offers CRUD 闭环", () => {
     const detail = await call("GET", `/api/admin/flows/${flow.id}`);
     expect(detail.status).toBe(200);
     expect(((await detail.json()) as any).row.schema_rows).toEqual([
-      { landing_id: "l1", offer_id: "o1", weight: 50, position: 0 },
-      { landing_id: "l2", offer_id: "o2", weight: 50, position: 1 },
+      { landing_id: "7", offer_id: "7", weight: 50, position: 0 },
+      { landing_id: "8", offer_id: "8", weight: 50, position: 1 },
     ]);
   });
 
   it("#158 concurrent Schema writers use CAS and preserve the complete winning parent/children", async () => {
-    const created = await call("POST", "/api/admin/flows", { name: "R", campaign_id: "camp-r" });
+    seedFlowTargets();
+    const created = await call("POST", "/api/admin/flows", { name: "R", campaign_id: "camp-r", state: "inactive" });
     const fid = String(((await created.json()) as any).row.id);
     const batch = DB.batch.bind(DB);
     async function race(first: unknown, second: unknown) {
@@ -354,16 +364,13 @@ describe("offers CRUD 闭环", () => {
       expect((await pending).status).toBe(409);
       DB.batch = batch;
     }
-    await race(
-      { name: "R", direct_url: "https://r.example/a" },
-      { name: "R", rows: [{ offer_id: "o1", weight: 100 }] },
-    );
+    await race({ name: "R", direct_url: "https://r.example/a" }, { name: "R", rows: [{ offer_id: "7", weight: 100 }] });
     expect((await DB.prepare("SELECT direct_url FROM flows WHERE id=?").bind(fid).first()).direct_url).toBeNull();
     expect((await DB.prepare("SELECT weight FROM flow_schema_rows WHERE flow_id=?").bind(fid).first()).weight).toBe(
       100,
     );
     await race(
-      { name: "R", rows: [{ offer_id: "o1", weight: 50 }] },
+      { name: "R", rows: [{ offer_id: "7", weight: 50 }] },
       { name: "R", direct_url: "https://r.example/b", rows: [] },
     );
     expect((await DB.prepare("SELECT direct_url FROM flows WHERE id=?").bind(fid).first()).direct_url).toBe(
@@ -372,10 +379,11 @@ describe("offers CRUD 闭环", () => {
     expect((await DB.prepare("SELECT id FROM flow_schema_rows WHERE flow_id=?").bind(fid).all()).results).toEqual([]);
   });
   it("#163 archived flow PUT returns 404 without changing schema rows", async () => {
+    seedFlowTargets();
     const created = await call("POST", "/api/admin/flows", {
       name: "Archived rows",
       campaign_id: "camp-163",
-      rows: [{ landing_id: null, offer_id: "old-offer", weight: 80, position: 0 }],
+      rows: [{ landing_id: null, offer_id: "7", weight: 80, position: 0 }],
     });
     expect(created.status).toBe(201);
     const flowId = String(((await created.json()) as any).row.id);
@@ -390,12 +398,12 @@ describe("offers CRUD 闭环", () => {
           .all()
       ).results;
     const before = await readRows();
-    expect(before).toEqual([{ landing_id: null, offer_id: "old-offer", weight: 80, position: 0 }]);
+    expect(before).toEqual([{ landing_id: null, offer_id: "7", weight: 80, position: 0 }]);
 
     const replace = await call("PUT", `/api/admin/flows/${flowId}`, {
       name: "Archived rows",
       campaign_id: "camp-163",
-      rows: [{ landing_id: null, offer_id: "new-offer", weight: 20, position: 0 }],
+      rows: [{ landing_id: null, offer_id: "8", weight: 20, position: 0 }],
     });
     expect(replace.status).toBe(404);
     expect(await readRows()).toEqual(before);
@@ -411,7 +419,7 @@ describe("offers CRUD 闭环", () => {
   });
 
   it("#163 raw child insertion followed by cleanup remains a conflict, not a false 404", async () => {
-    const created = await call("POST", "/api/admin/flows", { name: "Race" });
+    const created = await call("POST", "/api/admin/flows", { name: "Race", state: "inactive" });
     const fid = String(((await created.json()) as any).row.id);
     const batch = DB.batch.bind(DB);
     const prepare = DB.prepare.bind(DB);
@@ -429,13 +437,18 @@ describe("offers CRUD 闭环", () => {
       name: "Race",
       direct_url: "https://example.com/race",
     });
-    expect(result.status).toBe(400);
+    expect(result.status).toBe(409);
     expect((await prepare("SELECT direct_url FROM flows WHERE id=?").bind(fid).first()).direct_url).toBeNull();
     DB.batch = batch;
     DB.prepare = prepare;
   });
   it("#106-S1 monitoring tasks：CRUD + 手动 Run（交叉校验 400 / 父 flow 404 / last_result 落库）", async () => {
-    const flow = await call("POST", "/api/admin/flows", { name: "M", campaign_id: "camp-m", state: "active" });
+    const flow = await call("POST", "/api/admin/flows", {
+      name: "M",
+      campaign_id: "camp-m",
+      state: "active",
+      direct_url: "https://monitor.test",
+    });
     expect(flow.status).toBe(201);
     const fid = String(((await flow.json()) as any).row.id);
     const taskPath = `/api/admin/flows/${fid}/monitoring-tasks`;
@@ -580,10 +593,10 @@ describe("offers CRUD 闭环", () => {
   });
 
   it("#104-S3 flows action：合法 type 入库并入快照；界外 type 拒 400；payload 与 404/无 payload 均可", async () => {
+    seedFlowTargets();
     const ok = await call("POST", "/api/admin/flows", {
       name: "A1",
       campaign_id: "camp-a3",
-      offer_id: "o1",
       state: "active",
       action_type: "show_html",
       action_payload: "<b>x</b>",
@@ -631,10 +644,11 @@ describe("offers CRUD 闭环", () => {
   });
 
   it("flows 按 campaign 重建快照；删除后移除（F3）", async () => {
+    seedFlowTargets();
     const f = await call("POST", "/api/admin/flows", {
       name: "F1",
       campaign_id: "camp-x",
-      offer_id: "o1",
+      offer_id: "7",
       state: "active",
       weight: 30,
       filters: '{"country":["US"]}',
@@ -648,7 +662,7 @@ describe("offers CRUD 闭环", () => {
     expect(snapshot[0]).toMatchObject({
       flowId: flow.id,
       campaignId: "camp-x",
-      offerId: "o1",
+      offerId: "7",
       // #101：快照 isDefault 三态数字（0 Regular / 1 Default / 2 Forced）。
       isDefault: 0,
       state: "active",
@@ -659,10 +673,10 @@ describe("offers CRUD 闭环", () => {
     await call("PUT", `/api/admin/flows/${flow.id}`, {
       name: "F1",
       campaign_id: "camp-x",
-      offer_id: "o2",
+      offer_id: "8",
       state: "inactive",
     });
-    expect(JSON.parse(KV.__store.get("flows:camp-x"))[0]).toMatchObject({ offerId: "o2", state: "inactive" });
+    expect(JSON.parse(KV.__store.get("flows:camp-x"))[0]).toMatchObject({ offerId: "8", state: "inactive" });
 
     await call("DELETE", `/api/admin/flows/${flow.id}`);
     expect(KV.__store.has("flows:camp-x")).toBe(false);
@@ -686,7 +700,7 @@ describe("全部 8 对象可建", () => {
   const PAYLOADS: Record<string, Record<string, unknown>> = {
     offers: { name: "o", url: "https://e.com/o" },
     campaigns: { name: "c" },
-    flows: { name: "f", is_default: 1 },
+    flows: { name: "f", is_default: 1, state: "inactive" },
     landings: { name: "l", type: "redirect" },
     sources: { name: "s", type: "cost_pull" },
     networks: { name: "n" },
@@ -788,6 +802,7 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
     const flow = await call("POST", "/api/admin/flows", {
       name: "F-full",
       campaign_id: cId,
+      state: "inactive",
       collect_clicks: 0,
       schema_type: "preload",
       monitoring: 1,
@@ -1155,8 +1170,8 @@ describe("列表参数与鉴权", () => {
     // #55：UI 选项/默认值 250 必须可用（回归：prod 曾因上限 200 对默认列表 400）。
     expect((await call("GET", "/api/admin/offers?limit=250")).status).toBe(200);
     expect((await call("GET", "/api/admin/offers?offset=-1")).status).toBe(400);
-    await call("POST", "/api/admin/offers", { name: "o1", url: "https://e.com/1" });
-    await call("POST", "/api/admin/offers", { name: "o2", url: "https://e.com/2" });
+    await call("POST", "/api/admin/offers", { name: "7", url: "https://e.com/1" });
+    await call("POST", "/api/admin/offers", { name: "8", url: "https://e.com/2" });
     const page = (await (await call("GET", "/api/admin/offers?limit=1&offset=1")).json()) as any;
     expect(page.rows).toHaveLength(1);
   });
@@ -1327,7 +1342,7 @@ describe("#138 offer_selection read-back（0030）", () => {
     const created = await call("POST", "/api/admin/flows", {
       name: "F-os",
       campaign_id: "camp-os",
-      state: "active",
+      state: "inactive",
       offer_selection: "after_click",
     });
     expect(created.status).toBe(201);

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { flowSchemaFormMode, flowSchemaFormError, flowSchemaPayload } from "./flow-schema-form";
+import {
+  flowAllocationChange,
+  flowSchemaModeChange,
+  flowSchemaFormMode,
+  flowSchemaFormError,
+  flowSchemaPayload,
+} from "./flow-schema-form";
 
 describe("Flow Schema form contract", () => {
   const rows = [{ offer_id: "o1", weight: 60, position: 0 }];
@@ -24,12 +30,80 @@ describe("Flow Schema form contract", () => {
     schema_type: "preload",
   });
 
+  it("selecting Direct clears incompatible draft targets immediately", () => {
+    const change = flowSchemaModeChange(conflicting, "direct");
+    expect(change).toMatchObject({
+      fields: {
+        direct_url: "https://target.test",
+        action_type: "",
+        action_payload: "",
+        offer_id: "",
+        landing_id: "",
+        landing_offer_mode: "paired",
+        offer_selection: "before_click",
+      },
+      clearRows: true,
+      clearPools: true,
+    });
+    expect(conflicting.offer_id).toBe("fallback");
+  });
+
+  it("selecting Action keeps its current payload and clears Direct and paired targets", () => {
+    expect(flowSchemaModeChange(conflicting, "action")).toMatchObject({
+      fields: {
+        direct_url: "",
+        action_type: "show_text",
+        action_payload: "text",
+        offer_id: "",
+        landing_id: "",
+      },
+      clearRows: true,
+      clearPools: true,
+    });
+  });
+
+  it("selecting landings preserves only the chosen allocation's targets", () => {
+    expect(flowSchemaModeChange(conflicting, "landings")).toMatchObject({
+      fields: { direct_url: "", action_type: "", action_payload: "", offer_id: "fallback", landing_id: "lp" },
+      clearRows: false,
+      clearPools: true,
+    });
+    expect(flowSchemaModeChange({ ...conflicting, landing_offer_mode: "independent" }, "landings")).toMatchObject({
+      fields: { direct_url: "", action_type: "", offer_id: "", landing_id: "", offer_selection: "after_click" },
+      clearRows: true,
+      clearPools: false,
+    });
+  });
+
+  it.each(["paired", "independent"] as const)(
+    "switching allocation to %s clears incompatible targets in an inactive draft",
+    (mode) => {
+      expect(flowAllocationChange(mode)).toEqual({
+        landing_offer_mode: mode,
+        state: "inactive",
+        offer_id: "",
+        landing_id: "",
+        direct_url: "",
+        action_type: "",
+        action_payload: "",
+        offer_selection: "before_click",
+      });
+    },
+  );
+
   it("requires an explicit choice for conflicting loaded or imported records", () => {
     expect(flowSchemaFormMode(conflicting, rows)).toBeNull();
     expect(flowSchemaFormError(null, conflicting)).toContain("Choose");
     expect(() => flowSchemaPayload(conflicting, rows, null)).toThrow("Choose");
     expect(conflicting.action_type).toBe("show_text");
   });
+
+  it.each([
+    { direct_url: "https://target.test", offer_id: "o1" },
+    { action_type: "show_text", landing_id: "l1" },
+  ])("requires explicit repair before saving legacy hidden single targets: %j", (form) =>
+    expect(flowSchemaFormMode(form, [])).toBeNull(),
+  );
 
   it("requires repair for invalid independent or unknown modes without dropping targets", () => {
     expect(flowSchemaFormMode({ landing_offer_mode: "future-mode" }, [])).toBeNull();

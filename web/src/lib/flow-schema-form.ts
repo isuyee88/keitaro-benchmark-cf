@@ -5,10 +5,44 @@ import {
   inspectFlowSchema,
   validFlowDirectUrl,
   type FlowSchemaMode,
+  type LandingOfferMode,
 } from "../../../shared/flow-schema";
 import { flowPoolError, flowPoolPayload, type FlowPoolDraft } from "./flow-pools";
 
 type SchemaForm = Record<string, unknown>;
+
+/** One explicit Schema choice removes incompatible draft targets before they can be edited again. */
+export function flowSchemaModeChange(form: SchemaForm, mode: FlowSchemaMode) {
+  const independent = mode === "landings" && form.landing_offer_mode === "independent";
+  const paired = mode === "landings" && !independent;
+  return {
+    fields: {
+      direct_url: mode === "direct" ? String(form.direct_url ?? "") : "",
+      action_type: mode === "action" ? String(form.action_type ?? "") : "",
+      action_payload: mode === "action" ? String(form.action_payload ?? "") : "",
+      offer_id: paired ? String(form.offer_id ?? "") : "",
+      landing_id: paired ? String(form.landing_id ?? "") : "",
+      landing_offer_mode: independent ? "independent" : "paired",
+      offer_selection: independent && form.offer_selection === "after_click" ? "after_click" : "before_click",
+    },
+    clearRows: !paired,
+    clearPools: !independent,
+  };
+}
+
+/** Allocation changes start an inactive draft because neither target model can inherit the other's targets. */
+export function flowAllocationChange(mode: LandingOfferMode) {
+  return {
+    landing_offer_mode: mode,
+    state: "inactive",
+    offer_id: "",
+    landing_id: "",
+    direct_url: "",
+    action_type: "",
+    action_payload: "",
+    offer_selection: "before_click",
+  };
+}
 
 export function flowSchemaFormMode(form: SchemaForm, rows: readonly unknown[]): FlowSchemaMode | null {
   if (form.landing_offer_mode != null && !["paired", "independent"].includes(String(form.landing_offer_mode)))
@@ -23,7 +57,8 @@ export function flowSchemaFormMode(form: SchemaForm, rows: readonly unknown[]): 
     offerPool: Array.isArray(form.offer_pool) ? form.offer_pool : [],
     rows,
   });
-  return schema.conflicts ? null : schema.mode;
+  const hiddenDefaults = schema.mode !== "landings" && Boolean(form.offer_id || form.landing_id);
+  return schema.conflicts || hiddenDefaults ? null : schema.mode;
 }
 
 export function flowSchemaFormError(
@@ -56,7 +91,7 @@ export function flowSchemaFormError(
   return "";
 }
 
-/** Switching tabs/modes preserves the draft. An explicit mode choice controls the saved targets. */
+/** Tabs preserve the current draft; explicit mode changes remove incompatible targets before submission. */
 export function flowSchemaPayload(
   form: SchemaForm,
   rows: readonly unknown[],

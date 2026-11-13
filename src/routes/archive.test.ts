@@ -69,6 +69,14 @@ async function archived(name: string): Promise<any[]> {
 }
 
 describe("归档生命周期", () => {
+  it("restores a paired Flow as inactive so stale targets require explicit validated activation", async () => {
+    DB.raw.exec(
+      "INSERT INTO flows(id,name,state,offer_id,archived_at) VALUES(99,'Legacy','active','999','2026-11-01')",
+    );
+    const restored = await call("POST", "/api/admin/archive/flows/99/restore");
+    expect(restored.status).toBe(200);
+    expect(((await restored.json()) as { row: { state: string } }).row.state).toBe("inactive");
+  });
   it("DELETE = 归档：默认列表/详情隐藏，Archive 可见；恢复后回到列表", async () => {
     const row = await create("offers", OFFER);
 
@@ -233,8 +241,8 @@ describe("归档生命周期", () => {
 
   it("flow 归档后不再进入 campaign 的 KV 快照", async () => {
     const campaign = await create("campaigns", { name: "C" });
-    const flow = await create("flows", { campaign_id: campaign.id, name: "F1", is_default: 1 });
-    await call("POST", `/api/admin/flows`, { campaign_id: campaign.id, name: "F2" });
+    const flow = await create("flows", { campaign_id: campaign.id, name: "F1", state: "inactive", is_default: 1 });
+    await call("POST", `/api/admin/flows`, { campaign_id: campaign.id, name: "F2", state: "inactive" });
     expect(JSON.parse(KV.__store.get(`flows:${campaign.id}`))).toHaveLength(2);
 
     await call("DELETE", `/api/admin/flows/${flow.id}`);
@@ -243,9 +251,9 @@ describe("归档生命周期", () => {
     expect(snap[0].flowId).not.toBe(flow.id);
   });
 
-  it("campaign 归档写墓碑、恢复回 active 并重建 flow 快照、永久删除仍留墓碑", async () => {
+  it("campaign 归档写墓碑、恢复为 inactive 并重建 flow 快照、永久删除仍留墓碑", async () => {
     const campaign = await create("campaigns", { name: "C" });
-    const flow = await create("flows", { campaign_id: campaign.id, name: "F1", is_default: 1 });
+    const flow = await create("flows", { campaign_id: campaign.id, name: "F1", state: "inactive", is_default: 1 });
     const config = () => JSON.parse(KV.__store.get(`campaign:${campaign.id}`));
 
     await call("DELETE", `/api/admin/campaigns/${campaign.id}`);
@@ -254,7 +262,7 @@ describe("归档生命周期", () => {
     expect(KV.__store.has(`flows:${campaign.id}`)).toBe(false);
 
     expect((await call("POST", `/api/admin/archive/campaigns/${campaign.id}/restore`)).status).toBe(200);
-    expect(config().state).toBe("active");
+    expect(config().state).toBe("inactive");
     // 恢复必须重建 flow 快照，否则默认 flow/权重/落地页决策静默丢失。
     expect(JSON.parse(KV.__store.get(`flows:${campaign.id}`)).map((f: any) => f.flowId)).toContain(flow.id);
 

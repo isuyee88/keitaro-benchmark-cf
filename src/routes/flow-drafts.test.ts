@@ -355,7 +355,7 @@ describe("independent Flow drafts (#242)", () => {
       }
       return batch(statements);
     };
-    expect((await call("POST", "/api/admin/flows", draft())).status).toBe(400);
+    expect((await call("POST", "/api/admin/flows", draft())).status).toBe(409);
     for (const table of ["flows", "flow_schema_rows", "flow_landing_pool", "flow_offer_pool"]) {
       expect(DB.raw.prepare(`SELECT id FROM ${table}`).all()).toEqual([]);
     }

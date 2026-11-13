@@ -15,6 +15,10 @@ describe("Network parameters from click to conversion", () => {
       try {
         db.exec("INSERT INTO campaigns(id,name) VALUES(1,'Campaign')");
         await db
+          .prepare("UPDATE campaigns SET parameters=? WHERE id=1")
+          .bind(JSON.stringify([{ name: "campaign_tracking", value: "{click_id}" }]))
+          .run();
+        await db
           .prepare(
             "INSERT INTO networks(id,name,postback_url,offer_parameters) VALUES(1,'Original','https://tracker.example/postback',?),(2,'Alternative','https://tracker.example/postback',?)",
           )
@@ -36,6 +40,7 @@ describe("Network parameters from click to conversion", () => {
           "INSERT INTO offers(id,name,url,network_id) VALUES(2,'Alternative','https://alternative.example/path?keep=1#part',2)",
         );
         const flowId = mode === "paired" ? "3" : "";
+        if (flowId) db.exec("INSERT INTO flows(id,campaign_id,name,offer_id) VALUES(3,'1','Paired','1')");
         const cache = new Map([
           [
             "offer:1",

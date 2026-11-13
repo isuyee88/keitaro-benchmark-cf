@@ -6,6 +6,10 @@ import { createCt3 } from "../lib/ct3";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { syncCampaignFlows } from "../lib/flow-config";
 import { syncCampaignConfig } from "../lib/campaign-config";
+import { independentFixture } from "../lib/testing/independent-runtime-fixture";
+import { mutateCampaignClickApiToken } from "../lib/click-api-token";
+import { loadLiveClickConfig } from "../lib/live-click-config";
+import { saveFlowRuntimeVersion, saveLandingRuntimeVersion } from "../lib/runtime-versions";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
 const CLICK_SECRET = "test-click-secret";
@@ -26,9 +30,15 @@ beforeEach(async () => {
     put: async (key: string, value: string) => {
       store.set(key, value);
     },
+    delete: async (key: string) => {
+      store.delete(key);
+    },
   };
 });
-afterEach(() => DB?.close());
+afterEach(() => {
+  vi.useRealTimers();
+  DB?.close();
+});
 
 function env() {
   return {
@@ -92,6 +102,7 @@ async function seedFlow(
       opts.flowType ?? 0,
     )
     .run();
+  await publishCampaign();
 }
 
 async function publishCampaign() {
@@ -101,6 +112,118 @@ async function publishCampaign() {
 }
 
 describe("POST /api/admin/tracking-links", () => {
+  it.each([{}, { offerId: "", flowId: "", landingId: "", sourceId: "", variant: "" }])(
+    "returns a stable readable Campaign entry without a public token: %j",
+    async (selection) => {
+      await seedCampaignAndOffer();
+      const response = await call("/api/admin/tracking-links", { campaignId: "1", ...selection });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        url: "http://localhost/c/1",
+        token: null,
+        campaignId: "1",
+        offerId: "1",
+      });
+    },
+  );
+
+  it.each(["inactive", "archived"])("does not issue an entry for %s Campaigns", async (state) => {
+    await seedCampaignAndOffer();
+    if (state === "archived") await DB.prepare("UPDATE campaigns SET archived_at='2026-11-13' WHERE id=1").run();
+    else await DB.prepare("UPDATE campaigns SET state=? WHERE id=1").bind(state).run();
+    expect((await call("/api/admin/tracking-links", { campaignId: "1" })).status).toBe(404);
+  });
+
+  it.each([{ offerId: "1" }, { landingId: "7" }, { variant: "blue" }, { sourceId: "ads" }])(
+    "preserves explicit nonempty selection in a legacy signed entry: %j",
+    async (selection) => {
+      await seedCampaignAndOffer();
+      const response = await call("/api/admin/tracking-links", { campaignId: "1", ...selection });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { token: string; url: string };
+      expect(body.url).toBe(`http://localhost/c/${body.token}`);
+      expect(await createCt3().verify(body.token, CLICK_SECRET, "")).toMatchObject({ campaignId: "1", ...selection });
+    },
+  );
+
+  it("does not issue an unusable paused default Offer, but permits a runnable Flow fallback", async () => {
+    await seedCampaignAndOffer();
+    await DB.prepare("UPDATE offers SET status='paused' WHERE id=1").run();
+    expect((await call("/api/admin/tracking-links", { campaignId: "1" })).status).toBe(400);
+    expect((await call("/api/admin/tracking-links", { campaignId: "1", offerId: "1" })).status).toBe(404);
+    await seedFlow({ directUrl: "https://direct.example/entry" });
+    const response = await call("/api/admin/tracking-links", { campaignId: "1" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ url: "http://localhost/c/1", token: null });
+  });
+
+  it.each(["missing", "paused", "archived"])(
+    "reports the default Flow's %s Offer instead of hiding it behind the Campaign default",
+    async (state) => {
+      await seedCampaignAndOffer();
+      await seedFlow({ flowType: 1 });
+      await DB.prepare("UPDATE flows SET offer_id='3' WHERE id=1").run();
+      if (state !== "missing") {
+        await DB.prepare(
+          "INSERT INTO offers(id,name,url,status,archived_at) VALUES(3,'Broken','https://broken.example',?,?)",
+        )
+          .bind(state === "paused" ? "paused" : "active", state === "archived" ? "2026-11-13" : null)
+          .run();
+      }
+      const response = await call("/api/admin/tracking-links", { campaignId: "1" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ readiness: { flowId: "1", targetType: "offer", targetId: "3" } });
+    },
+  );
+
+  it.each(
+    ["paired", "independent"].flatMap((mode) => ["missing", "paused", "archived"].map((state) => ({ mode, state }))),
+  )("reports unavailable Landing IDs in a $mode default Flow ($state)", async ({ mode, state }) => {
+    await seedCampaignAndOffer();
+    await seedFlow({ flowType: 1 });
+    await DB.prepare("INSERT INTO landings(id,name,html) VALUES(99,'Unavailable','<p>Landing</p>')").run();
+    if (mode === "paired")
+      await DB.prepare(
+        "INSERT INTO flow_schema_rows(flow_id,landing_id,offer_id,weight) VALUES('1','99','1',100)",
+      ).run();
+    else {
+      await DB.prepare("UPDATE flows SET landing_offer_mode='independent' WHERE id=1").run();
+      await DB.prepare("INSERT INTO flow_landing_pool(flow_id,landing_id) VALUES('1','99')").run();
+      await DB.prepare("INSERT INTO flow_offer_pool(flow_id,offer_id) VALUES('1','1')").run();
+    }
+    if (state === "missing") await DB.prepare("DELETE FROM landings WHERE id=99").run();
+    else if (state === "paused") await DB.prepare("UPDATE landings SET state='paused' WHERE id=99").run();
+    else await DB.prepare("UPDATE landings SET archived_at='2026-11-13' WHERE id=99").run();
+    const response = await call("/api/admin/tracking-links", { campaignId: "1" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ readiness: { flowId: "1", targetType: "landing", targetId: "99" } });
+  });
+
+  it.each([0, 2] as const)("does not hide broken active Flow targets behind filters (type=%s)", async (flowType) => {
+    await seedCampaignAndOffer();
+    await seedFlow({ flowType });
+    await DB.prepare("UPDATE flows SET offer_id='99',filters=? WHERE id=1")
+      .bind(JSON.stringify([{ field: "country", operator: "in", values: ["US"] }]))
+      .run();
+    const response = await call("/api/admin/tracking-links", { campaignId: "1" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ readiness: { flowId: "1", targetType: "offer", targetId: "99" } });
+  });
+
+  it("keeps an empty explicit Flow's valid Campaign-default fallback", async () => {
+    await seedCampaignAndOffer();
+    await seedFlow();
+    expect((await call("/api/admin/tracking-links", { campaignId: "1", flowId: "1" })).status).toBe(200);
+  });
+
+  it("does not require a KV publication to issue a runnable D1 Flow entry", async () => {
+    await seedCampaignAndOffer();
+    await seedFlow({ actionType: "show_text" });
+    await KV.delete("flows:1");
+    const response = await call("/api/admin/tracking-links", { campaignId: "1" });
+    expect(response.status).toBe(200);
+  });
+
   it("匿名 → 401", async () => {
     const res = await app.request("/api/admin/tracking-links", { method: "POST", body: "{}" }, env());
     expect(res.status).toBe(401);
@@ -161,8 +284,10 @@ describe("POST /api/admin/tracking-links", () => {
     const issued = await call("/api/admin/tracking-links", { campaignId: "1", ...(bindFlow ? { flowId: "1" } : {}) });
     expect(issued.status).toBe(200);
     const body = (await issued.json()) as any;
-    const payload = await createCt3().verify(body.token, CLICK_SECRET, "");
-    expect(payload).toMatchObject({ campaignId: "1", offerId: "", flowId: bindFlow ? "1" : "" });
+    if (bindFlow) {
+      const payload = await createCt3().verify(body.token, CLICK_SECRET, "");
+      expect(payload).toMatchObject({ campaignId: "1", offerId: "", flowId: "1" });
+    } else expect(body).toMatchObject({ url: "http://localhost/c/1", token: null });
     const click = await app.request(body.url, { headers: { "user-agent": "Mozilla/5.0" } }, env());
     expect(click.status).toBe(302);
     const target = new URL(click.headers.get("location")!);
@@ -261,8 +386,10 @@ describe("POST /api/admin/tracking-links", () => {
       for (const flowId of ["", "1"]) {
         const issued = await call("/api/admin/tracking-links", { campaignId: "1", flowId });
         expect(issued.status).toBe(200);
-        const body = (await issued.json()) as { token: string; url: string };
-        expect(await createCt3().verify(body.token, CLICK_SECRET, "")).toMatchObject({ offerId: "", flowId });
+        const body = (await issued.json()) as { token: string | null; url: string };
+        if (flowId)
+          expect(await createCt3().verify(body.token!, CLICK_SECRET, "")).toMatchObject({ offerId: "", flowId });
+        else expect(body).toMatchObject({ url: "http://localhost/c/1", token: null });
         const clicked = await app.request(body.url, {}, env());
         expect(clicked.status).toBe(302);
         expect(new URL(clicked.headers.get("location")!).host).toBe("offer.example");
@@ -289,6 +416,342 @@ describe("POST /api/admin/tracking-links", () => {
     expect((await call("/api/admin/tracking-links", { campaignId: "1", flowId: "1" })).status).toBe(200);
     expect((await call("/api/admin/tracking-links", { campaignId: "1", flowId: "1", offerId: "missing" })).status).toBe(
       404,
+    );
+  });
+
+  describe("readable Campaign entry /c/:campaignId", () => {
+    it("reads live settings and configured Source mappings without consulting poisoned KV", async () => {
+      await seedCampaignAndOffer();
+      await DB.prepare("INSERT INTO sources(id,name,inbound_parameters) VALUES(7,'Live Source',?)")
+        .bind(JSON.stringify({ keyword: ["live_kw"] }))
+        .run();
+      await DB.prepare("UPDATE campaigns SET default_source_id='7' WHERE id=1").run();
+      await DB.prepare("INSERT INTO app_settings(key,value) VALUES('privacy',?)")
+        .bind(JSON.stringify({ allowCollectingData: false }))
+        .run();
+      await KV.put(
+        "source:7",
+        JSON.stringify({ sourceId: "7", status: "active", inboundAliases: { keyword: ["old_kw"] } }),
+      );
+      KV.get = vi.fn().mockRejectedValue(new Error("Routing must never consult KV"));
+      const first = await loadLiveClickConfig(DB, "1");
+      expect(first?.sourceAliases).toEqual({ keyword: ["live_kw"] });
+      expect(first?.runtimeSettings.privacy.allowCollectingData).toBe(false);
+      expect(first?.runtimeSettings.privacySnapshotConfirmed).toBe(true);
+      expect((await app.request("/c/1", {}, env())).status).toBe(302);
+      expect(KV.get).not.toHaveBeenCalled();
+      await DB.prepare("UPDATE sources SET inbound_parameters=? WHERE id=7").bind('{"keyword":["next_kw"]}').run();
+      expect((await loadLiveClickConfig(DB, "1"))?.sourceAliases).toEqual({ keyword: ["next_kw"] });
+    });
+
+    it.each(["target-query", "target-routing"])("returns 503 for transfer %s storage failures", async (failure) => {
+      await seedCampaignAndOffer();
+      await seedFlow({ actionType: "send_to_campaign" });
+      await DB.prepare("UPDATE flows SET action_payload='2' WHERE id=1").run();
+      await DB.prepare("INSERT INTO campaigns(id,name) VALUES(2,'Target')").run();
+      const prepare = DB.prepare;
+      const batch = DB.batch;
+      let batches = 0;
+      DB.prepare = (sql: string) => {
+        if (failure === "target-query" && sql === "SELECT * FROM campaigns WHERE id = ? LIMIT 1")
+          throw new Error("private target query failure");
+        return prepare(sql);
+      };
+      DB.batch = (queries: unknown[]) => {
+        if (++batches === 2 && failure === "target-routing") throw new Error("private routing failure");
+        return batch(queries);
+      };
+      const response = await app.request("/c/1", {}, env());
+      expect(response.status).toBe(503);
+      expect(await response.text()).not.toContain("private");
+    });
+
+    it("selects the current immutable Landing version without KV publication or click-time history writes", async () => {
+      const fixture = await independentFixture();
+      try {
+        await fixture.DB.prepare("INSERT INTO flow_landing_pool(flow_id,landing_id) VALUES('2','3')").run();
+        await fixture.DB.prepare("INSERT INTO flow_offer_pool(flow_id,offer_id) VALUES('2','4')").run();
+        expect((await loadLiveClickConfig(fixture.DB, "1"))?.flows[0].flowVersionId).toBe(
+          fixture.version.flowVersionId,
+        );
+        const html = '<h1>Updated now</h1><a href="{offer}">Continue</a>';
+        await fixture.DB.prepare("UPDATE landings SET html=? WHERE id=3").bind(html).run();
+        const landing = (await saveLandingRuntimeVersion(fixture.DB, { landingId: "3", html }))!;
+        const version = await saveFlowRuntimeVersion(fixture.DB, {
+          v: 1,
+          campaignId: fixture.version.campaignId,
+          flowId: fixture.version.flowId,
+          schemaRevision: fixture.version.schemaRevision,
+          offerSelection: fixture.version.offerSelection,
+          offerPool: fixture.version.offerPool,
+          landingPool: [{ landingId: "3", landingVersionId: landing.contentHash, weight: 100, position: 0 }],
+        });
+        const count = await fixture.DB.prepare("SELECT COUNT(*) AS n FROM runtime_flow_versions").first();
+        expect((await loadLiveClickConfig(fixture.DB, "1"))?.flows[0].flowVersionId).toBe(version.flowVersionId);
+        expect(await fixture.DB.prepare("SELECT COUNT(*) AS n FROM runtime_flow_versions").first()).toEqual(count);
+        await saveFlowRuntimeVersion(fixture.DB, {
+          v: 1,
+          campaignId: version.campaignId,
+          flowId: version.flowId,
+          schemaRevision: version.schemaRevision,
+          offerSelection: version.offerSelection,
+          landingPool: version.landingPool,
+          offerPool: [{ offerId: "5", weight: 100, position: 0 }],
+        });
+        const batch = fixture.DB.batch;
+        let returnedVersions = -1;
+        vi.spyOn(fixture.DB, "batch").mockImplementation(async (queries) => {
+          const result = await batch(queries);
+          returnedVersions = result[5]?.results?.length ?? -1;
+          return result;
+        });
+        expect((await loadLiveClickConfig(fixture.DB, "1"))?.flows[0].flowVersionId).toBe(version.flowVersionId);
+        expect(returnedVersions).toBe(1);
+      } finally {
+        fixture.DB.close();
+      }
+    });
+
+    it("uses the live canonical path for authenticated Click API and transfer targets", async () => {
+      await seedCampaignAndOffer();
+      await seedFlow({ actionType: "send_to_campaign" });
+      await DB.prepare("UPDATE flows SET action_payload='2' WHERE id=1").run();
+      await DB.prepare("INSERT INTO campaigns(id,name) VALUES(2,'Target')").run();
+      await DB.prepare(
+        "INSERT INTO flows(id,campaign_id,name,action_type,action_payload) VALUES(2,'2','Live Target','show_text','Live transfer')",
+      ).run();
+      await KV.put("flows:2", "[]");
+      DB.withSession = vi.fn(() => ({ prepare: DB.prepare, batch: DB.batch }));
+      const credential = (await mutateCampaignClickApiToken(DB, "1", "rotate"))!.token!;
+      const response = await app.request(`/click_api/v3?token=${credential}`, {}, env());
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ status: "200", body: "Live transfer" });
+      await DB.prepare("UPDATE flows SET action_payload='Immediately changed' WHERE id=2").run();
+      expect(await (await app.request(`/click_api/v3?token=${credential}`, {}, env())).json()).toMatchObject({
+        body: "Immediately changed",
+      });
+    });
+
+    it.each([null, "", "   "])("keeps paired Offer fallback for active empty Landing HTML (%j)", async (html) => {
+      await seedCampaignAndOffer();
+      await DB.prepare("INSERT INTO landings(id,name,html) VALUES(1,'Empty',?)").bind(html).run();
+      await seedFlow({ flowType: 1 });
+      await DB.prepare("UPDATE flows SET landing_id='1' WHERE id=1").run();
+      await KV.put("landing:1", "<p>Stale cached HTML</p>");
+      const response = await app.request("/c/1", {}, env());
+      expect(response.status).toBe(302);
+      const target = new URL(response.headers.get("location")!);
+      expect(target.host).toBe("offer.example");
+      expect(await createCt3().verify(target.searchParams.get("subid")!, CLICK_SECRET, "")).toMatchObject({
+        landingId: "1",
+        offerId: "1",
+      });
+    });
+
+    it.each(["paused", "missing"])(
+      "rejects %s live Landing instead of falling back to Offer or stale KV",
+      async (state) => {
+        await seedCampaignAndOffer();
+        if (state === "paused")
+          await DB.prepare(
+            "INSERT INTO landings(id,name,html,state) VALUES(1,'Stopped','<p>Current HTML</p>','paused')",
+          ).run();
+        await seedFlow({ flowType: 1 });
+        await DB.prepare("UPDATE flows SET landing_id='1' WHERE id=1").run();
+        await KV.put("landing:1", "<p>Stale cached HTML</p>");
+        const response = await app.request("/c/1", {}, env());
+        expect(response.status).toBe(404);
+        expect(response.headers.get("location")).toBeNull();
+      },
+    );
+
+    it("ignores poisoned Offer URLs and rejects a paused live Landing with cached HTML", async () => {
+      await seedCampaignAndOffer();
+      await KV.put("offer:1", JSON.stringify({ offerId: "1", url: "https://poisoned.example" }));
+      const first = await app.request("/c/1", {}, env());
+      expect(first.status).toBe(302);
+      expect(new URL(first.headers.get("location")!).host).toBe("offer.example");
+      await DB.prepare(
+        "INSERT INTO landings(id,name,html,state) VALUES(1,'Stopped','<p>Current HTML</p>','paused')",
+      ).run();
+      await seedFlow({ flowType: 1 });
+      await DB.prepare("UPDATE flows SET landing_id='1' WHERE id=1").run();
+      await KV.put("landing:1", "<p>Cached HTML must never be served</p>");
+      expect((await app.request("/c/1", {}, env())).status).toBe(404);
+    });
+    it.each(["short", "signed"])("observes live targets and state with poisoned KV for %s entry", async (kind) => {
+      await seedCampaignAndOffer();
+      await seedFlow({ actionType: "show_text" });
+      const issued = await call("/api/admin/tracking-links", {
+        campaignId: "1",
+        ...(kind === "signed" ? { flowId: "1" } : {}),
+      });
+      const { url } = (await issued.json()) as { url: string };
+      await DB.prepare("UPDATE flows SET action_payload='Changed immediately' WHERE id=1").run();
+      await KV.put("campaign:1", JSON.stringify({ campaignId: "1", state: "inactive" }));
+      const response = await app.request(url, {}, env());
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("Changed immediately");
+      await DB.prepare("UPDATE flows SET state='inactive' WHERE id=1").run();
+      if (kind === "signed") expect((await app.request(url, {}, env())).status).toBe(404);
+      await DB.prepare("UPDATE campaigns SET state='inactive' WHERE id=1").run();
+      await KV.put("campaign:1", JSON.stringify({ campaignId: "1", state: "active" }));
+      expect((await app.request(url, {}, env())).status).toBe(404);
+    });
+    it.each(["schema_revision", "runtime_revision"])(
+      "reads live D1 despite an outdated same-ID Flow snapshot (%s)",
+      async (column) => {
+        await seedCampaignAndOffer();
+        await seedFlow({ actionType: "show_text" });
+        await DB.prepare(`UPDATE flows SET ${column}='new-revision' WHERE id=1`).run();
+        const management = await call("/api/admin/tracking-links", { campaignId: "1" });
+        expect(management.status).toBe(200);
+        expect((await app.request("/c/1", {}, env())).status).toBe(200);
+      },
+    );
+
+    it("keeps primary Campaign blacklist enforcement when the Campaign KV is absent", async () => {
+      await seedCampaignAndOffer();
+      await DB.prepare("UPDATE campaigns SET blacklist=? WHERE id=1")
+        .bind(JSON.stringify([{ type: "ip", value: "1.2.3.4" }]))
+        .run();
+      const response = await app.request("/c/1", { headers: { "cf-connecting-ip": "1.2.3.4" } }, env());
+      expect(response.status).toBe(404);
+    });
+
+    it.each([null, "invalid-json", "[]"])(
+      "routes from live D1 when KV is absent or poisoned (%s)",
+      async (snapshot) => {
+        await seedCampaignAndOffer();
+        await seedFlow({ actionType: "show_text" });
+        if (snapshot !== null) await KV.put("flows:1", snapshot);
+        else await KV.delete("flows:1");
+        const response = await app.request("/c/1", {}, env());
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("Campaign action");
+      },
+    );
+    it("reads Campaign state on the primary D1 session for every request", async () => {
+      await seedCampaignAndOffer();
+      DB.withSession = vi.fn(() => ({ prepare: DB.prepare, batch: DB.batch }));
+      expect((await app.request("/c/1", {}, env())).status).toBe(302);
+      await DB.prepare("UPDATE campaigns SET state='inactive' WHERE id=1").run();
+      expect((await app.request("/c/1", {}, env())).status).toBe(404);
+      expect(DB.withSession).toHaveBeenCalledWith("first-primary");
+    });
+
+    it.each(["paired", "independent"])("runs %s Flow delivery through the canonical pipeline", async (mode) => {
+      const fixture = await independentFixture("before_click", true);
+      try {
+        if (mode === "paired")
+          await fixture.DB.prepare("UPDATE flows SET landing_offer_mode='paired' WHERE id=2").run();
+        if (mode === "paired")
+          await fixture.DB.prepare("INSERT INTO flow_schema_rows(flow_id,offer_id,weight) VALUES('2','4',100)").run();
+        else await fixture.DB.prepare("INSERT INTO flow_offer_pool(flow_id,offer_id) VALUES('2','4')").run();
+        const revision = (await fixture.DB.prepare(
+          "SELECT schema_revision,runtime_revision FROM flows WHERE id=2",
+        ).first()) as { schema_revision: string; runtime_revision: string };
+        const cache = new Map<string, string>([
+          [
+            "flows:1",
+            JSON.stringify([
+              {
+                campaignId: "1",
+                flowId: "2",
+                schemaRevision: revision!.schema_revision,
+                runtimeRevision: revision!.runtime_revision,
+                state: "active",
+                landingOfferMode: mode,
+                flowVersionId: fixture.version.flowVersionId,
+                isDefault: 0,
+                weight: 100,
+                position: 0,
+                rows: [{ offerId: "4", landingId: "", weight: 100, position: 0 }],
+              },
+            ]),
+          ],
+        ]);
+        fixture.env.DOMAIN_CONFIG_CACHE = { get: async (key: string) => cache.get(key) ?? null } as KVNamespace;
+        fixture.env.UNIQUE_DO = {
+          idFromName: () => "1",
+          get: () => ({ isUnique: async () => ({ isUnique: true }) }),
+        } as unknown as DurableObjectNamespace;
+        const response = await app.request("https://tracker.example/c/1?offerId=5&flowId=999", {}, fixture.env);
+        expect(response.status).toBe(302);
+        const target = new URL(response.headers.get("location")!);
+        expect(target.origin).toBe("https://offer.example");
+        expect(fixture.writeClick).toHaveBeenCalledOnce();
+        expect(fixture.writeClick.mock.calls[0][0].blobs[2]).toBe("2");
+        expect(fixture.writeClick.mock.calls[0][0].blobs[1]).toBe("4");
+      } finally {
+        fixture.DB.close();
+      }
+    });
+
+    it("uses the current default after a week, with fresh signed attribution on each click", async () => {
+      await seedCampaignAndOffer();
+      const issued = await call("/api/admin/tracking-links", { campaignId: "1" });
+      const { url } = (await issued.json()) as { url: string };
+      const first = await app.request(url, {}, env());
+      expect(first.status).toBe(302);
+      const firstPayload = await createCt3().verify(
+        new URL(first.headers.get("location")!).searchParams.get("subid")!,
+        CLICK_SECRET,
+        "",
+      );
+      await DB.prepare("INSERT INTO offers(id,name,url) VALUES(2,'Updated','https://updated.example/path')").run();
+      await DB.prepare("UPDATE campaigns SET default_offer_id='2' WHERE id=1").run();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.now() + 8 * 86400000);
+      const next = await app.request(
+        url + "?offerId=1&flowId=99&landingId=99&destination=https://evil.example",
+        {},
+        env(),
+      );
+      expect(next.status).toBe(302);
+      const target = new URL(next.headers.get("location")!);
+      expect(target.origin).toBe("https://updated.example");
+      const nextPayload = await createCt3().verify(target.searchParams.get("subid")!, CLICK_SECRET, "");
+      expect(nextPayload).toMatchObject({
+        campaignId: "1",
+        offerId: "2",
+        flowId: "",
+        landingId: "",
+        attributionLocked: true,
+      });
+      expect(nextPayload?.clickId).not.toBe(firstPayload?.clickId);
+      expect(next.headers.get("cache-control")).toBe("no-store");
+    });
+
+    it.each(["missing", "inactive", "archived_at", "no-db", "db-error"])(
+      "fails closed for %s Campaign storage/state",
+      async (condition) => {
+        await seedCampaignAndOffer();
+        // An active cache cannot authorize a disabled or unavailable primary Campaign.
+        await publishCampaign();
+        if (condition === "inactive") await DB.prepare("UPDATE campaigns SET state=? WHERE id=1").bind(condition).run();
+        if (condition === "archived_at")
+          await DB.prepare("UPDATE campaigns SET archived_at='2026-11-13' WHERE id=1").run();
+        const bindings = env();
+        if (condition === "no-db") bindings.DB = null;
+        if (condition === "db-error")
+          bindings.DB = {
+            prepare: () => {
+              throw new Error("unavailable");
+            },
+          };
+        const response = await app.request(condition === "missing" ? "/c/999" : "/c/1", {}, bindings);
+        expect(response.status).toBe(condition === "db-error" ? 503 : 404);
+        expect(bindings.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["0", "01", "-1", "1.0", "1e0", "9007199254740992"])(
+      "does not treat noncanonical ID %s as a Campaign",
+      async (id) => {
+        await seedCampaignAndOffer();
+        expect((await app.request(`/c/${id}`, {}, env())).status).toBe(422);
+      },
     );
   });
 

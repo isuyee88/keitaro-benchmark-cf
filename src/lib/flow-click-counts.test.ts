@@ -11,6 +11,16 @@ const setup = (result: unknown = { data: [row] }) => ({
 afterEach(() => vi.useRealTimers());
 
 describe("bounded multiwindow Flow counters", () => {
+  it("bypasses both cached reads and writes for live routing", async () => {
+    const env = setup();
+    env.AE_STATS_CACHE.get.mockResolvedValue(JSON.stringify({ at: now, data: [{ ...row, per_hour: 1 }] }));
+    expect((await fetchFlowClickCounts(env as never, "c1", { now, bypassCache: true }))?.get("f1")?.per_hour).toBe(2);
+    expect(env.ANALYTICS_SQL.query).toHaveBeenCalledOnce();
+    expect(env.AE_STATS_CACHE.get).not.toHaveBeenCalled();
+    expect(env.AE_STATS_CACHE.put).not.toHaveBeenCalled();
+    env.ANALYTICS_SQL.query.mockRejectedValue(new Error("private SQL failure"));
+    expect(await fetchFlowClickCounts(env as never, "c1", { now, bypassCache: true })).toBeNull();
+  });
   it("queries trailing one hour and 24 hours without claiming retained data is lifetime history", async () => {
     const env = setup();
     expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")).toEqual({

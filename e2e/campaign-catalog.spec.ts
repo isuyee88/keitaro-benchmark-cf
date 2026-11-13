@@ -28,14 +28,16 @@ async function mockCatalog(page: Page, options: { failFlows?: boolean; failOffer
       const offset = Number(url.searchParams.get("offset"));
       const limit = Number(url.searchParams.get("limit") ?? 50);
       const query = url.searchParams.get("q") ?? "";
-      const rows = Array.from({ length: 251 }, (_, i) => ({ id: String(i + 1), name: `Shared offer ${i + 1}` })).filter(
-        (row) => row.name.toLowerCase().includes(query.toLowerCase()),
-      );
+      const rows = Array.from({ length: 251 }, (_, i) => ({
+        id: String(i + 1),
+        name: `Shared offer ${i + 1}`,
+        status: "active",
+      })).filter((row) => row.name.toLowerCase().includes(query.toLowerCase()));
       return route.fulfill({ json: { ok: true, total: rows.length, rows: rows.slice(offset, offset + limit) } });
     }
     if (/^\/api\/admin\/offers\/\d+$/.test(path)) {
       const id = path.split("/").at(-1)!;
-      return route.fulfill({ json: { ok: true, row: { id, name: `Shared offer ${id}` } } });
+      return route.fulfill({ json: { ok: true, row: { id, name: `Shared offer ${id}`, status: "active" } } });
     }
     return route.fulfill({ json: { ok: true, total: 0, rows: [], settings: {} } });
   });
@@ -56,6 +58,7 @@ test("Campaign displays scoped flows after page one and shared offer catalog", a
   await expect(page.getByTestId("campaign-flow-row-251")).toBeVisible();
   expect(flowScopes).toEqual(["c1", "c1"]);
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Schema", exact: true }).click();
   await pickRelation(page, "Offer", "Shared offer 251");
   await expect(page.getByTestId("new-flow-offer-select")).toHaveValue("Shared offer 251");
 });
@@ -75,6 +78,7 @@ test("Create Flow reports a failed Offer search and retries it", async ({ page }
   await page.goto("/campaigns/c1");
   await expect(page.getByTestId("campaign-flow-row-251")).toBeVisible();
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Schema", exact: true }).click();
   await page.getByTestId("new-flow-offer-select").click();
   await expect(page.getByRole("alert").filter({ hasText: "Offer catalog unavailable" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Apply" })).toBeDisabled();
@@ -85,6 +89,7 @@ test("Create Flow reports a failed Offer search and retries it", async ({ page }
     .click();
   await pickRelation(page, "Offer", "Shared offer 251");
   await expect(page.getByTestId("new-flow-offer-select")).toHaveValue("Shared offer 251");
+  await page.getByRole("dialog").getByRole("button", { name: "Main", exact: true }).click();
   await page.getByRole("textbox", { name: "Flow name" }).fill("Recovered Flow");
   await expect(page.getByRole("button", { name: "Apply" })).toBeEnabled();
 });

@@ -5,10 +5,12 @@ export default function FlowPoolEditor({
   label,
   rows,
   onChange,
+  state,
 }: {
   label: "Landing" | "Offer";
   rows: FlowPoolEntry[];
   onChange: (next: FlowPoolEntry[]) => void;
+  state?: string;
 }) {
   const update = (index: number, patch: Partial<FlowPoolEntry>) =>
     onChange(rows.map((row, current) => (current === index ? { ...row, ...patch } : row)));
@@ -29,6 +31,7 @@ export default function FlowPoolEditor({
               label={`${label} pool ${index + 1} target`}
               entity={label === "Landing" ? "landings" : "offers"}
               value={row.target}
+              state={state}
               onChange={(target) => update(index, { target })}
               emptyLabel={`Choose a ${label.toLowerCase()}`}
             />

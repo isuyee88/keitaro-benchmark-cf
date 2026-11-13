@@ -1,6 +1,6 @@
-// flow-config.ts —— Campaign 下全部 Flow 的 KV 快照（F3 点击决策）。
-// D1 是唯一真源；点击热路径一次读 `flows:<campaignId>` 拿到该 campaign 的 flow 列表，
-// 避免逐 flow 读 KV。flow CRUD 后按 campaign 重建整份快照（admin 低频写）。
+// flow-config.ts —— Campaign Flow management reads and compatibility KV publication.
+// Public Campaign entry reads the current graph from D1 via live-click-config;
+// immutable independent versions are prepared before activation, outside the KV lease.
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
 import { attachIndependentRuntimeVersions } from "./runtime-publication";

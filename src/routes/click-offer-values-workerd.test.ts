@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const miniflarePackage: string = "miniflare";
 const esbuildPackage: string = "esbuild";
@@ -69,10 +70,22 @@ describe("paired Landing Offer macros through the production click route in work
     });
     await runtime.ready;
     DB = await runtime.getD1Database("DB");
-    await DB.exec(
-      "CREATE TABLE networks(id INTEGER PRIMARY KEY,status TEXT,archived_at TEXT,offer_parameters TEXT); CREATE TABLE offers(id INTEGER PRIMARY KEY,name TEXT,values_json TEXT,url TEXT,status TEXT DEFAULT 'active',archived_at TEXT,network_id TEXT,conversion_cap_enabled INTEGER DEFAULT 0,daily_cap INTEGER,total_cap INTEGER,conversion_timezone TEXT,alternative_offer_id TEXT,redirect_type TEXT DEFAULT '302'); CREATE TABLE conversions(id TEXT PRIMARY KEY,offer_id TEXT,created_at TEXT,capacity_counted INTEGER)",
-    );
+    // Build the workerd schema from the same migration chain used by route tests.
+    const migrated = await createTestD1();
+    try {
+      const schema = migrated.raw
+        .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL")
+        .all() as { sql: string }[];
+      await DB.batch(schema.map(({ sql }) => DB.prepare(sql)));
+    } finally {
+      migrated.close();
+    }
     await DB.batch([
+      DB.prepare("INSERT INTO campaigns(id,name,state) VALUES(1,'Campaign','active')"),
+      DB.prepare("INSERT INTO flows(id,campaign_id,name,state,landing_id) VALUES(10,'1','Paired','active','20')"),
+      DB.prepare("INSERT INTO landings(id,name,html) VALUES(20,'Landing',?)").bind(
+        '<h1>{offer_name}</h1><p>{offer_value:brand}</p><a href="{offer}">CTA</a>',
+      ),
       DB.prepare(
         "INSERT INTO offers(id,name,values_json,url,conversion_cap_enabled,total_cap,alternative_offer_id) VALUES(1,'Original',?,'https://original.example',1,0,'2')",
       ).bind(JSON.stringify([{ name: "brand", value: "Wrong" }])),

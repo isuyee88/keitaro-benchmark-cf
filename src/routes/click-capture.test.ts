@@ -115,14 +115,19 @@ describe("trusted business capture through the real Campaign and CTA routes", ()
     expect(f.writeProgression).not.toHaveBeenCalled();
   });
 
-  it("does not put an old immutable entry or CTA into a newly enabled schema revision", async () => {
+  it("keeps an old CTA outside new schema capture while new entries use the live revision despite stale KV", async () => {
     await enable();
     const url = await entry();
+    const oldSnapshot = await f.env.DOMAIN_CONFIG_CACHE.get("flows:1");
     f.DB.exec(`UPDATE flows SET schema_revision='55555555-5555-4555-8555-555555555555' WHERE id=2`);
+    await syncCampaignFlows(f.env.DOMAIN_CONFIG_CACHE, f.DB, "1");
+    await f.env.DOMAIN_CONFIG_CACHE.put("flows:1", oldSnapshot!);
     await enable();
     await cta(url);
-    await entry(); // The old KV still references the earlier immutable runtime version.
     expect(f.writeProgression).toHaveBeenCalledTimes(1);
+    await entry();
+    expect(f.writeProgression).toHaveBeenCalledTimes(2);
+    expect(f.writeProgression.mock.calls[1][0].blobs[11]).not.toBe(f.writeProgression.mock.calls[0][0].blobs[11]);
   });
 
   it("disables an active scope through the authenticated mounted control route", async () => {

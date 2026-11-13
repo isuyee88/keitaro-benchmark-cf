@@ -42,6 +42,8 @@ function parseRows(
 }
 
 export interface FlowClickCountOptions {
+  /** Live routing must not reuse or publish cross-request KV count estimates. */
+  bypassCache?: boolean;
   now?: number;
   deadlineMs?: number;
   waitUntil?: (task: Promise<unknown>) => void;
@@ -84,7 +86,7 @@ export async function fetchFlowClickCounts(
       : "short";
     const cacheKey = `flow-click-counts:v3:${clickAeDataset(env.ENVIRONMENT)}:${encodeURIComponent(campaignId)}:${identity}`;
     if (expired) return null;
-    if (env.AE_STATS_CACHE) {
+    if (env.AE_STATS_CACHE && !options.bypassCache) {
       try {
         const raw = await env.AE_STATS_CACHE.get(cacheKey);
         if (raw && raw.length <= 1024 * 1024) {
@@ -145,7 +147,7 @@ export async function fetchFlowClickCounts(
       });
     }
     const counts = new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
-    if (env.AE_STATS_CACHE) {
+    if (env.AE_STATS_CACHE && !options.bypassCache) {
       const data = [...counts].map(([flowId, count]) => ({ flowId, ...count }));
       const write = env.AE_STATS_CACHE.put(cacheKey, JSON.stringify({ at: now, data }), { expirationTtl: 60 }).catch(
         () => {},

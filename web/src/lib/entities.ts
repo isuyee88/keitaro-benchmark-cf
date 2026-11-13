@@ -132,7 +132,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
           { value: "active", label: "active" },
           { value: "inactive", label: "inactive" },
         ],
-        defaultValue: "active",
+        defaultValue: "inactive",
+        helpText: "新活动先保存为 inactive 草稿；配置有效的 Flow 或默认 Offer 后再启用。",
       },
       { key: "parameters", label: "Parameters rows (JSON)", type: "textarea" },
       { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },
@@ -561,18 +562,18 @@ export async function uploadLandingZip(id: string, file: File): Promise<LandingZ
 interface TrackingLinkResponse {
   ok: true;
   url: string;
-  token: string;
+  token: string | null;
   campaignId: string;
   offerId: string;
   issuedAt: string;
 }
 
-/** F1 运营闭环：为 campaign 签发可复用的跟踪链接（点击时每击重新生成 clickId）。 */
-export async function createTrackingLink(campaignId: string, offerId?: string): Promise<TrackingLinkResponse> {
+/** Stable public Campaign entry; target selection and per-click attribution stay on the server. */
+export async function createTrackingLink(campaignId: string): Promise<TrackingLinkResponse> {
   return apiFetch<TrackingLinkResponse>("/api/admin/tracking-links", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ campaignId, ...(offerId ? { offerId } : {}) }),
+    body: JSON.stringify({ campaignId }),
   });
 }
 

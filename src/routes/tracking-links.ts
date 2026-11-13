@@ -1,18 +1,18 @@
 // tracking-links.ts —— 管理侧签发跟踪链接（M6 F1 运营闭环入口）。
-// 链接 = `/c/<ct3 token>`；token 只携引用（campaign/offer/flow/landing），不携目标 URL。
-// 入站 token 的 clickId 是「链接签发 id」；点击热路径会为每一击重新生成 clickId 并重签，
-// 因此同一链接可安全复用（见 src/routes/click.ts）。
+// Ordinary Campaign entry = stable `/c/<id>`; explicit target selections keep legacy signed links.
+// Every click still generates fresh signed downstream attribution (see src/routes/click.ts).
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { resolveFlowTarget } from "../../shared/flow-schema";
+import { trackingReadiness } from "../lib/tracking-readiness";
 
 const ct3 = createCt3();
 
 const createSchema = z.object({
   campaignId: z.string().trim().min(1).max(128),
-  offerId: z.string().trim().min(1).max(128).optional(),
+  offerId: z.string().trim().max(128).optional(),
   flowId: z.string().trim().max(128).default(""),
   landingId: z.string().trim().max(128).default(""),
   variant: z.string().trim().max(64).default(""),
@@ -64,13 +64,17 @@ trackingLinks.post("/", async (c) => {
     );
   }
 
+  if (!c.env.DB) return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
   const campaign = await c.env.DB.prepare(
     "SELECT id, default_offer_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
   )
     .bind(parsed.data.campaignId)
     .first<CampaignRow>();
-  if (!campaign) return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
+  if (!campaign || campaign.state !== "active")
+    return c.json({ ok: false, status: 404, error: "campaign not found or inactive" }, 404);
   const campaignId = String(campaign.id);
+  if (!/^[1-9]\d*$/.test(campaignId) || !Number.isSafeInteger(Number(campaignId)))
+    return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
 
   // An explicit Flow must resolve inside this Campaign, rather than silently falling back to its Offer.
   const flowId = parsed.data.flowId;
@@ -84,9 +88,11 @@ trackingLinks.post("/", async (c) => {
   if (flowId && (!boundFlow || boundFlow.state !== "active"))
     return c.json({ ok: false, status: 404, error: "flow not found or inactive" }, 404);
 
-  let offerId = parsed.data.offerId ?? campaign.default_offer_id ?? "";
+  let offerId = parsed.data.offerId || campaign.default_offer_id || "";
   if (offerId) {
-    const offer = await c.env.DB.prepare("SELECT id FROM offers WHERE id = ? AND archived_at IS NULL")
+    const offer = await c.env.DB.prepare(
+      "SELECT id FROM offers WHERE id = ? AND archived_at IS NULL AND status = 'active'",
+    )
       .bind(offerId)
       .first<{ id: string }>();
     if (!offer && parsed.data.offerId) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
@@ -118,27 +124,47 @@ trackingLinks.post("/", async (c) => {
     }
   }
 
+  const readiness = await trackingReadiness(c.env.DB, campaignId, offerId, flowId, c.req.url);
+  if (readiness)
+    return c.json(
+      {
+        ok: false,
+        status: 409,
+        error: `Flow ${readiness.flowId}: ${readiness.targetType} ${readiness.targetId || "(not configured)"} ${readiness.reason}`,
+        readiness,
+      },
+      409,
+    );
   const issuedAt = new Date().toISOString();
-  const token = await ct3.sign(
-    {
-      // 链接签发 id（非点击 id）：仅用于让 token 结构合法，点击时会被替换。
-      clickId: crypto.randomUUID(),
-      campaignId,
-      offerId,
-      flowId,
-      landingId: parsed.data.landingId,
-      variant: parsed.data.variant,
-      sourceId: parsed.data.sourceId,
-      issuedAt,
-    },
-    c.env.CLICK_TOKEN_SECRET,
-  );
+  const explicitSelection = [
+    parsed.data.offerId,
+    flowId,
+    parsed.data.landingId,
+    parsed.data.variant,
+    parsed.data.sourceId,
+  ].some(Boolean);
+  const token = explicitSelection
+    ? await ct3.sign(
+        {
+          // 链接签发 id（非点击 id）：仅用于让 token 结构合法，点击时会被替换。
+          clickId: crypto.randomUUID(),
+          campaignId,
+          offerId,
+          flowId,
+          landingId: parsed.data.landingId,
+          variant: parsed.data.variant,
+          sourceId: parsed.data.sourceId,
+          issuedAt,
+        },
+        c.env.CLICK_TOKEN_SECRET,
+      )
+    : null;
   const origin = new URL(c.req.url).origin;
 
   return c.json({
     ok: true,
     status: 200,
-    url: `${origin}/c/${token}`,
+    url: `${origin}/c/${token ?? campaignId}`,
     token,
     campaignId,
     offerId,

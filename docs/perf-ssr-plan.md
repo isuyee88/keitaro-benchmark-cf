@@ -143,6 +143,8 @@ A：官方文档：Cache API 不读穿、不合并并发请求、内容不跨数
 
 ### 6.1 分层缓存规划（TTL 矩阵）
 
+**2026-11-13 实时分配边界更新：** 点击、Flow 规则、目标状态、分配所用 Settings / Source 配置从当前 D1 读取；`limit_clicks` 决策不复用 KV 聚合计数。既有发布快照继续服务兼容消费者与历史功能，不能决定新点击。此约定替代本文早期“点击仅读 KV”假设，详见 [公开入口与实时目标配置](parity/tracking-entry-contract.md)。AE 自身的数据可见性延迟仍存在，不能将取消缓存等同于强一致配额。
+
 **层间关系**
 
 ```text
@@ -167,9 +169,9 @@ AE / D1
 | 报表聚合 `/api/report*`（range 除外） | 分钟级 | `no-store` | 禁止 | 120s | 先鉴权；键含 `dim/bucket/since`；仅内部 TTL | ✅ #230 |
 | 范围报表 `/api/report/range` | 实时/纯历史 | `no-store` | 禁止 | 300s / 3600s | 先鉴权；保留时间窗/维度缓存键 | ✅ #230 |
 | 汇总卡 `/api/stats/summary` | 秒~分钟级 | `no-store` | 禁止 | 60s | 先鉴权；键含 `since`；仅内部 TTL | ✅ #230 |
-| Offer/Campaign/Flow/Source/Settings 运行时快照 | 低频 | —（点击响应 no-store） | — | 不自动到期 | CRUD 写穿、归档墓碑；缺失/未完成发布有界修复，Flow 复用租约 | 本轮本地实现，待部署验收 |
-| Landing 内容/配置快照 | 低频 | 跟随页面策略 | — | 不自动到期 | 保留现有版本化页面与更新/删除契约；缺失按页修复 | 本轮本地实现，待部署验收 |
-| 点击 302 `/c/:token` | 实时 | `no-store` | 禁止 | 仅读 offer 配置 | 不缓存响应 | ✅ |
+| Campaign/Flow/目标/决策配置 | 实时分配 | `no-store` | 禁止 | 点击决策不使用 | primary D1 当前数据，一批读取相关父子配置 | 当前交付契约 |
+| Landing 当前内容与资格 | 编辑/启停 | `no-store` | 禁止 | 点击决策不使用 | 当前 D1；不可变 CTA 版本保留既有点击归因 | 当前交付契约 |
+| 点击入口 `/c/:id`、旧签名入口和 Click API | 实时 | `no-store` | 禁止 | 不缓存分配结果 | 统一执行器；逐击独立归因 | 当前交付契约 |
 | postback / 登录 / 鉴权 | 实时 | `no-store` | 禁止 | — | 不缓存 | ✅ |
 | admin CRUD / 点击明细 | 实时 | `no-store` | 禁止 | — | 不缓存 | ✅ |
 | 归因回查 `/api/attribution` | 实时 | `no-store` | 禁止 | — | 不缓存 | ✅ |

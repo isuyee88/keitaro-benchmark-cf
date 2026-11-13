@@ -77,6 +77,23 @@ describe("Source and Campaign inbound map storage to real click decision", () =>
     });
     expect(flow.status).toBe(201);
     const flowRow = ((await flow.json()) as any).row;
+    const fallback = await post("/api/admin/flows", {
+      name: "Unmatched traffic fallback",
+      campaign_id: campaignRow.id,
+      is_default: 1,
+      direct_url: "https://fallback.example/",
+    });
+    expect(fallback.status).toBe(201);
+    const activated = await adminRequest(
+      `/api/admin/campaigns/${campaignRow.id}`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...campaignRow, state: "active" }),
+      },
+      env,
+    );
+    expect(activated.status, await activated.text()).toBe(200);
     const token = await createCt3().sign(
       {
         clickId: "seed",

@@ -59,6 +59,7 @@ describe("Flow favourites (#173)", () => {
     const created = await call("POST", "/api/admin/flows", {
       name: "Copy",
       campaign_id: "2",
+      state: "inactive",
       is_favourite: 1,
     });
     expect(created.status).toBe(201);

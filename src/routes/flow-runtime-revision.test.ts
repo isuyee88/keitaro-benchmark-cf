@@ -46,7 +46,7 @@ describe("Campaign binding generations and Flow edit concurrency", () => {
   });
 
   it("rejects an in-flight non-Schema save after another writer changes the Flow", async () => {
-    const created = await call("POST", "/api/admin/flows", { name: "Original", weight: 100 });
+    const created = await call("POST", "/api/admin/flows", { name: "Original", state: "inactive", weight: 100 });
     const { row } = (await created.json()) as { row: Record<string, unknown> };
     const batch = DB.batch.bind(DB);
     let release!: () => void;
@@ -85,7 +85,7 @@ describe("Campaign binding generations and Flow edit concurrency", () => {
   });
 
   it("accepts current edit revisions, rejects stale revisions, and refuses client-generated creation revisions", async () => {
-    const created = await call("POST", "/api/admin/flows", { name: "Original" });
+    const created = await call("POST", "/api/admin/flows", { name: "Original", state: "inactive" });
     const { row } = (await created.json()) as { row: Record<string, unknown> };
     expect(typeof row.runtime_revision).toBe("string");
     const update = await call("PUT", `/api/admin/flows/${row.id}`, {

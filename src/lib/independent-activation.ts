@@ -1,5 +1,37 @@
 import { hasControlledLandingCta } from "./runtime-versions";
 
+export function independentLandingShapeError(type: unknown, html: unknown): string | null {
+  return type === "local" && typeof html === "string" && hasControlledLandingCta(html)
+    ? null
+    : 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';
+}
+
+export const independentLandingReferences = `SELECT 1 FROM flow_landing_pool p JOIN flows f ON f.id=p.flow_id
+  JOIN campaigns c ON c.id=f.campaign_id WHERE p.landing_id=? AND p.weight>0 AND f.state='active'
+  AND f.archived_at IS NULL AND f.landing_offer_mode='independent' AND c.state='active' AND c.archived_at IS NULL`;
+
+/** Capture validated content so an activation cannot race a Landing edit. */
+export async function independentLandingGuard(
+  db: D1Database,
+  ids: readonly string[],
+): Promise<{ error: string } | { sql: string; params: unknown[] }> {
+  const unique = [...new Set(ids)];
+  const rows: Array<{ id: number | string; html: string; type: string }> = [];
+  for (const id of unique) {
+    const row = await db
+      .prepare("SELECT id,html,type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
+      .bind(id)
+      .first<{ id: number | string; html: string; type: string }>();
+    if (!row || independentLandingShapeError(row.type, row.html))
+      return { error: "independent Landing target changed; local HTML with an explicit CTA is required" };
+    rows.push(row);
+  }
+  return {
+    sql: "NOT EXISTS (SELECT 1 FROM json_each(?) ref WHERE NOT EXISTS (SELECT 1 FROM landings WHERE id=json_extract(ref.value,'$.id') AND type=json_extract(ref.value,'$.type') AND html IS json_extract(ref.value,'$.html') AND state='active' AND archived_at IS NULL))",
+    params: [JSON.stringify(rows)],
+  };
+}
+
 type PoolRow = Record<string, unknown>;
 
 /** Inactive drafts may be incomplete. Activation requires deliverable local content and an active Offer. */
@@ -35,9 +67,7 @@ export async function independentActivationError(
     }>();
   if (
     result.results.length !== landingIds.length ||
-    result.results.some(
-      (row) => row.type !== "local" || typeof row.html !== "string" || !hasControlledLandingCta(row.html),
-    )
+    result.results.some((row) => independentLandingShapeError(row.type, row.html) !== null)
   )
     return 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';
   return result.results.some((row) => row.state === "active")

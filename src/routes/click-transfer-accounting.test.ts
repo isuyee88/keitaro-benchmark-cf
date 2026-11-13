@@ -3,7 +3,6 @@ import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows } from "../lib/flow-config";
-import { defaultRuntimeSettings, runtimeSettingsKey } from "../lib/runtime-settings";
 import { independentFixture, runtimeOrigin, runtimeSecret } from "../lib/testing/independent-runtime-fixture";
 
 describe("Campaign transfer observations and single-entry cost", () => {
@@ -138,14 +137,9 @@ describe("Campaign transfer observations and single-entry cost", () => {
   });
 
   it("continues navigation without any DO or AE access when collection privacy is disabled", async () => {
-    const runtime = defaultRuntimeSettings();
-    values.set(
-      runtimeSettingsKey(fixture.env),
-      JSON.stringify({
-        ...runtime,
-        privacy: { ...runtime.privacy, allowCollectingData: false },
-      }),
-    );
+    await fixture.DB.prepare("INSERT OR REPLACE INTO app_settings(key,value) VALUES('privacy',?)")
+      .bind(JSON.stringify({ allowCollectingData: false }))
+      .run();
     await delivered(await click());
     expect(idFromName).not.toHaveBeenCalled();
     expect(getShard).not.toHaveBeenCalled();

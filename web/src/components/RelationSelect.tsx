@@ -11,6 +11,7 @@ import {
   type EntityRow,
 } from "../lib/entities";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { canSelectEntityReference } from "../lib/entity-reference";
 import Modal from "./Modal";
 
 const PAGE_SIZE = 50;
@@ -114,7 +115,7 @@ export default function RelationSelect({
   });
   const rows = (pages.data?.pages.flatMap((page) => page.rows) ?? []).filter(
     (row, index, all) =>
-      !row.archived_at &&
+      canSelectEntityReference(row, state) &&
       !excludeIds.includes(String(row.id)) &&
       all.findIndex((candidate) => candidate[valueKey] === row[valueKey]) === index,
   );
@@ -122,8 +123,7 @@ export default function RelationSelect({
   const canPin =
     Boolean(value) &&
     !excludeIds.includes(value) &&
-    !detail.data?.archived_at &&
-    (!state || (detail.data?.state ?? detail.data?.status) === state) &&
+    canSelectEntityReference(detail.data, state) &&
     (!campaignId || detail.data?.campaign_id === campaignId);
   const items = [
     ...(query.trim() ? [] : [{ value: "", label: emptyLabel, id: "__clear" }]),
