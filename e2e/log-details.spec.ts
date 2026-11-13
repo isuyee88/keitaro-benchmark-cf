@@ -1,0 +1,206 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { ClickRow } from "../web/src/lib/clicks";
+import type { ConversionRow } from "../web/src/lib/conversions";
+
+const click: ClickRow = {
+  clickId: "click-1",
+  ts: "2026-01-01 00:30:00",
+  campaignId: "campaign-a",
+  offerId: "offer-a",
+  flowId: "flow-a",
+  landingId: null,
+  sourceId: "source-a",
+  subId: null,
+  country: "JP",
+  device: "mobile",
+  os: "iOS",
+  browser: "Safari",
+  isBot: false,
+  isUnique: false,
+  cost: 0,
+  requestContext: { ip: "203.0.113.10", asn: 0, city: "Tokyo" },
+  context: { userAgent: "<img src=x onerror=alert(1)>", authorization: "never-render-secret", rawCf: { secret: true } },
+  subIds: ["广告组一"],
+};
+const conversion: ConversionRow = {
+  id: 1,
+  conversionId: "conversion-1",
+  clickId: "click-1",
+  campaignId: "campaign-a",
+  offerId: "offer-a",
+  flowId: "flow-a",
+  landingId: null,
+  sourceId: "source-a",
+  status: "approved",
+  conversionType: "sale",
+  statusRaw: "sale",
+  revenue: 0,
+  payout: 0,
+  cost: 0,
+  currency: "EUR",
+  isUnique: false,
+  attributed: true,
+  createdAt: "2026-01-01T00:30:00+08:00",
+  contextState: "captured",
+  contextCapturedAt: "2025-12-31T16:20:00Z",
+  requestContext: click.requestContext,
+  context: { userAgent: "fixture-agent" },
+  clickDimensions: { country: "JP", device: "mobile", isBot: false },
+  subIds: click.subIds,
+};
+type Kind = "clicks" | "conversions";
+async function mock(
+  page: Page,
+  kind: Kind,
+  row: ClickRow | ConversionRow,
+  options: { error?: boolean; delay?: Promise<void>; empty?: boolean } = {},
+) {
+  const requests: URL[] = [];
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
+    if (url.pathname === "/api/admin/" + kind) {
+      requests.push(url);
+      if (options.delay) await options.delay;
+      if (options.error) return route.fulfill({ status: 503, json: { ok: false, error: "fixture_unavailable" } });
+      const second = url.searchParams.has("before") || Number(url.searchParams.get("offset")) > 0;
+      return route.fulfill({
+        json: {
+          ok: true,
+          rows: options.empty ? [] : [row],
+          has_more: !second,
+          next_before: second ? null : "2026-01-01T00:00:00Z",
+          next_before_id: second ? null : kind === "clicks" ? "click-1" : 1,
+          context_snapshot_iso: "2026-01-02T00:00:00Z",
+        },
+      });
+    }
+    return route.fulfill({ status: 501, json: { ok: false, error: "unexpected_api" } });
+  });
+  return requests;
+}
+const field = (page: Page, key: string) =>
+  page
+    .getByRole("dialog")
+    .getByTestId("detail-" + key)
+    .locator("dd");
+const title = (kind: Kind) => (kind === "clicks" ? "Click details" : "Conversion details");
+const table = (page: Page, kind: Kind) => page.getByTestId(kind === "clicks" ? "click-table" : "conversion-table");
+
+for (const kind of ["clicks", "conversions"] as const) {
+  test(kind + ": row click and keyboard preserve query, cursor, sort and focus", async ({ page }) => {
+    const requests = await mock(page, kind, kind === "clicks" ? click : conversion);
+    const filters = JSON.stringify([{ field: "campaignId", operator: "EQUALS", values: ["campaign-a"] }]);
+    await page.goto(
+      "/reports/" +
+        kind +
+        "?since=2025-12-01T00:00:00.000Z&until=2026-02-01T00:00:00.000Z&filters=" +
+        encodeURIComponent(filters),
+    );
+    if (kind === "clicks") await page.getByRole("button", { name: "按 Date and time 排序", exact: true }).click();
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(page.getByTestId("page-range")).toHaveText("26–26");
+    const url = page.url();
+    const query = requests.at(-1)!.search;
+    const count = requests.length;
+    const trigger = table(page, kind)
+      .getByRole("button", { name: /View .* details/ })
+      .first();
+    await trigger.focus();
+    await trigger.press("Enter");
+    await expect(page.getByRole("dialog", { name: title(kind), exact: true })).toBeVisible();
+    await expect(field(page, "clickId")).toHaveText("click-1");
+    await expect(page.getByRole("dialog")).toContainText("Times are UTC");
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByTestId("page-range")).toHaveText("26–26");
+    expect(page.url()).toBe(url);
+    expect(requests.at(-1)!.search).toBe(query);
+    expect(requests.length).toBe(count);
+    await trigger.press("Space");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await table(page, kind).locator("tbody tr td").last().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test(kind + ": distinguishes absent values and uncollected fields; text stays inert", async ({ page }, testInfo) => {
+    await mock(page, kind, kind === "clicks" ? click : conversion);
+    await page.goto("/reports/" + kind);
+    await table(page, kind).locator("tbody tr").first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(field(page, kind === "clicks" ? "isUnique" : "unique")).toHaveText(kind === "clicks" ? "0" : "No");
+    await expect(field(page, "ip")).toHaveText("203.0.113.10");
+    await expect(field(page, "asn")).toHaveText("0");
+    await expect(field(page, "subId1")).toHaveText("广告组一");
+    await expect(page.getByRole("dialog")).not.toContainText("never-render-secret");
+    await expect(page.getByRole("dialog").locator("img[src=x]")).toHaveCount(0);
+    await page.getByText("Missing fields", { exact: false }).click();
+    await expect(field(page, "landingId")).toHaveText("No value");
+    await expect(field(page, "networkId")).toHaveText("Not collected");
+    await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-details.png") });
+  });
+
+  test(kind + ": loading, failure, retry and empty data cannot open a phantom detail", async ({ page }) => {
+    let release!: () => void;
+    const options = {
+      error: true,
+      delay: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+      empty: false,
+    };
+    await mock(page, kind, kind === "clicks" ? click : conversion, options);
+    await page.goto("/reports/" + kind);
+    await expect(table(page, kind)).toContainText("Loading…");
+    await expect(table(page, kind).getByRole("button", { name: /View .* details/ })).toHaveCount(0);
+    release();
+    await expect(page.getByText(/failed:/)).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    options.error = false;
+    options.empty = true;
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(table(page, kind)).toContainText(kind === "clicks" ? "No clicks" : "No conversions");
+    await expect(table(page, kind).getByRole("button", { name: /View .* details/ })).toHaveCount(0);
+    options.empty = false;
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await table(page, kind)
+      .getByRole("button", { name: /View .* details/ })
+      .click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+}
+
+for (const state of ["pending", "not_linked", "expired", "unavailable", "legacy_unknown", undefined] as const) {
+  test("conversion context " + state + " never presents stale visitor facts as captured", async ({ page }) => {
+    await mock(page, "conversions", { ...conversion, contextState: state });
+    await page.goto("/reports/conversions");
+    await table(page, "conversions").locator("tbody tr").first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(field(page, "campaignId")).toHaveText("campaign-a");
+    await expect(page.getByRole("dialog")).not.toContainText("203.0.113.10");
+    await page.getByText("Missing fields", { exact: false }).click();
+    await expect(field(page, "ip")).toHaveText("Unavailable");
+    await expect(field(page, "contextState")).not.toHaveText("Linked to original click");
+  });
+}
+
+for (const timezoneId of ["UTC", "Asia/Shanghai", "America/Los_Angeles"]) {
+  test.describe(timezoneId, () => {
+    test.use({ timezoneId });
+    for (const kind of ["clicks", "conversions"] as const) {
+      test(kind + ": full time and date parts agree near midnight", async ({ page }) => {
+        await mock(page, kind, kind === "clicks" ? click : conversion);
+        await page.goto("/reports/" + kind);
+        await table(page, kind).locator("tbody tr").first().click();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await expect(field(page, kind === "clicks" ? "ts" : "createdAt")).toHaveText(
+          kind === "clicks" ? "2026-01-01 00:30:00" : "2025-12-31 16:30:00",
+        );
+        await expect(field(page, "hour")).toHaveText(kind === "clicks" ? "00" : "16");
+        await expect(field(page, "day")).toHaveText(kind === "clicks" ? "01" : "31");
+      });
+    }
+  });
+}

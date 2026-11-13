@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { buildLogDetails, clickDetails, conversionDetails } from "./log-details";
+import type { ClickRow } from "./clicks";
+import type { ConversionRow } from "./conversions";
+
+describe("authorized log details", () => {
+  it("distinguishes values, absent values, uncollected fields and unavailable context", () => {
+    const columns = [
+      { key: "zero", label: "Zero", value: () => 0 },
+      { key: "blank", label: "Blank", value: () => " " },
+      { key: "dash", label: "Dash", value: () => "—" },
+      { key: "nan", label: "NaN", value: () => NaN },
+      { key: "future", label: "Future", missing: true, value: () => "ignored" },
+      { key: "ip", label: "IP", value: () => "stale" },
+    ];
+    const fields = buildLogDetails(columns, {}, new Set(["ip"]));
+    expect(fields.map((field) => field.value)).toEqual([
+      "0",
+      "No value",
+      "No value",
+      "No value",
+      "Not collected",
+      "Unavailable",
+    ]);
+    expect(fields.map((field) => field.state)).toEqual([
+      "available",
+      "empty",
+      "empty",
+      "empty",
+      "not_collected",
+      "unavailable",
+    ]);
+  });
+
+  it("uses only the explicit column readers, never arbitrary request properties", () => {
+    const row = {
+      clickId: "c-1",
+      ts: "2026-01-01 00:30:00",
+      isBot: false,
+      isUnique: false,
+      requestContext: { ip: "203.0.113.10", authorization: "secret" },
+      context: { rawCf: "raw-secret" },
+    } as unknown as ClickRow;
+    const result = clickDetails(row);
+    expect(result.find((field) => field.key === "ip")?.value).toBe("203.0.113.10");
+    expect(result.find((field) => field.key === "isBot")?.value).toBe("No");
+    expect(JSON.stringify(result)).not.toContain("secret");
+  });
+
+  it.each(["captured", "pending", "expired", "not_linked", "unavailable", "legacy_unknown", undefined] as const)(
+    "preserves financial and attribution data with context %s",
+    (contextState) => {
+      const row = {
+        conversionId: "cv-1",
+        clickId: "c-1",
+        campaignId: "camp-1",
+        createdAt: "2026-01-01T00:30:00+08:00",
+        contextState,
+        contextCapturedAt: "2025-12-31T16:00:00Z",
+        requestContext: { ip: "203.0.113.10" },
+        clickDimensions: { isBot: false },
+        conversionType: "sale",
+        status: "approved",
+        revenue: 0,
+        payout: 0,
+        cost: 0,
+        currency: "EUR",
+      } as ConversionRow;
+      const fields = conversionDetails(row);
+      expect(fields.find((field) => field.key === "campaignId")?.value).toBe("camp-1");
+      expect(fields.find((field) => field.key === "revenue")?.value).toBe("€0.00");
+      expect(fields.find((field) => field.key === "ip")?.state).toBe(
+        contextState === "captured" ? "available" : "unavailable",
+      );
+      expect(fields.find((field) => field.key === "contextCapturedAt")?.state).toBe(
+        contextState === "captured" ? "available" : "unavailable",
+      );
+    },
+  );
+});
