@@ -3,7 +3,7 @@ import { normalizeRedirectType, type OfferRedirectType } from "./click-response"
 import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
 import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
 
-const MAX_ALTERNATIVE_HOPS = 8;
+export const MAX_ALTERNATIVE_HOPS = 8;
 const DAY_MS = 86_400_000;
 
 export interface OfferCapacity {

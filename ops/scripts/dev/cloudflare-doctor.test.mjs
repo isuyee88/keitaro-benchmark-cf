@@ -225,9 +225,13 @@ test("CLI returns only structured diagnostics for invalid usage and missing expl
   for (const flags of [["--unsupported"], []]) {
     const result = spawnSync(process.execPath, [script, ...flags], {
       encoding: "utf8",
-      timeout: 15_000,
+      // The missing-account case imports Wrangler before producing diagnostics.
+      // Allow bounded process startup under the parallel ops suite; this is not a remote timeout.
+      timeout: 45_000,
       env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: "" },
     });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
     assert.equal(result.status, 1);
     const report = JSON.parse(result.stdout);
     assert.equal(report.exitCode, 1);
