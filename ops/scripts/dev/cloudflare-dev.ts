@@ -1,6 +1,7 @@
 import type { PluginConfig, WorkerConfig } from "@cloudflare/vite-plugin";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { prepareAnalyticsEngineLifecycle } from "./analytics-engine-lifecycle.mjs";
 
 const remoteConfigPath = ".wrangler.dev-remote.jsonc";
 
@@ -29,6 +30,7 @@ export async function prepareRemoteDevConfig(root: string, mode = "remote"): Pro
   const variables = unstable_getVarsForDev(configPath, undefined, config.vars ?? {}, undefined, true, config.secrets);
   if (variables.ENVIRONMENT?.value !== "prod")
     throw new Error("Remote development requires the effective ENVIRONMENT to be prod.");
+  if (config.analytics_engine_datasets?.some((binding) => binding.remote)) prepareAnalyticsEngineLifecycle(root);
   const content = JSON.stringify(config, null, 2) + "\n";
   const target = resolve(root, remoteConfigPath);
   // Keep the file beside .dev.vars so Wrangler resolves secrets and relative paths normally.

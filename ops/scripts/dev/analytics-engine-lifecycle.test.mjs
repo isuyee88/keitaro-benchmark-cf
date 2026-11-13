@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import { analyticsEngineLifecycleSource, prepareAnalyticsEngineLifecycle } from "./analytics-engine-lifecycle.mjs";
@@ -59,7 +60,11 @@ function fixture(
   put(join(root, "package.json"), '{"type":"module"}');
   put(
     join(plugin, "package.json"),
-    JSON.stringify({ name: "@cloudflare/vite-plugin", version: pluginVersion, exports: "./dist/index.mjs" }),
+    JSON.stringify({
+      name: "@cloudflare/vite-plugin",
+      version: pluginVersion,
+      exports: { ".": { import: "./dist/index.mjs" } },
+    }),
   );
   put(join(plugin, "dist/index.mjs"), "export {};\n");
   put(
@@ -75,7 +80,7 @@ function dataset(source, env, retained, errors) {
   const executable =
     source
       .replace(/^import entrypoints from "cloudflare-internal:workers";\n/, "")
-      .replace(/export \{\n  analytics_engine_worker_default as default\n\};\n$/, "") +
+      .replace(/export \{\n {2}analytics_engine_worker_default as default\n\};\n$/, "") +
     "\nanalytics_engine_worker_default(env);";
   return vm.runInNewContext(executable, {
     env,
@@ -191,9 +196,132 @@ test("startup refuses a symlinked dependency outside this checkout", (t) => {
   assert.equal(readFileSync(other.worker, "utf8"), ORIGINAL);
 });
 
+test("startup refuses a shared node_modules directory outside this checkout", (t) => {
+  const f = fixture(t),
+    other = fixture(t);
+  rmSync(join(f.root, "node_modules"), { recursive: true });
+  symlinkSync(join(other.root, "node_modules"), join(f.root, "node_modules"), "junction");
+  assert.throws(() => prepareAnalyticsEngineLifecycle(f.root), /checkout.*node_modules/i);
+  assert.equal(readFileSync(other.worker, "utf8"), ORIGINAL);
+});
+
+test("startup refuses a resolved module whose package identity is not Miniflare", (t) => {
+  const f = fixture(t);
+  writeFileSync(
+    join(f.miniflare, "package.json"),
+    JSON.stringify({ name: "different-package", main: "dist/src/index.js" }),
+  );
+  assert.throws(() => prepareAnalyticsEngineLifecycle(f.root), /review.*Analytics Engine/i);
+  assert.equal(readFileSync(f.worker, "utf8"), ORIGINAL);
+});
+
 test("startup does not fall back to a global installation when the checkout is incomplete", (t) => {
   const f = fixture(t);
   rmSync(join(f.plugin, "dist"), { recursive: true });
   assert.throws(() => prepareAnalyticsEngineLifecycle(f.root), /Analytics Engine/i);
   assert.ok(existsSync(f.worker));
+});
+
+test("native Miniflare forwards an immediate empty 302 to a loopback collector", { timeout: 20000 }, async (t) => {
+  const pluginRoot = new URL("../../../node_modules/@cloudflare/vite-plugin/", import.meta.url);
+  const requirePlugin = createRequire(new URL("package.json", pluginRoot));
+  const { Miniflare } = requirePlugin("miniflare");
+  const modulePath = join(
+    dirname(requirePlugin.resolve("miniflare")),
+    "workers/analytics-engine/analytics-engine.worker.js",
+  );
+  const fs = requirePlugin("node:fs");
+  const originalRead = fs.readFileSync;
+  let sourceInjections = 0;
+  // The installed module is embedded lazily. Inject only this module's reviewed source in
+  // memory, keeping npm's installed tree untouched even on a clean npm ci installation.
+  t.mock.method(fs, "readFileSync", (path, ...args) => {
+    if (String(path) !== modulePath) return originalRead(path, ...args);
+    sourceInjections++;
+    return analyticsEngineLifecycleSource(ORIGINAL, VERSIONS);
+  });
+  const bundle = originalRead(new URL("dist/index.mjs", pluginRoot), "utf8");
+  const match = bundle.match(/var ProxyServerWorker_default = ("(?:[^"\\]|\\.)*");/);
+  assert.ok(match, "review the retained proxy extraction after plugin changes");
+  const events = [0, 1, 2].map((i) => ({ indexes: ["loopback-only"], blobs: [String(i)], doubles: [i] }));
+  const proxy = JSON.parse(match[1]);
+  let collector, writer;
+  try {
+    collector = new Miniflare({
+      host: "127.0.0.1",
+      port: 0,
+      cf: false,
+      workers: [
+        {
+          config: {
+            name: "ae-lifecycle-collector",
+            compatibilityDate: "2026-11-01",
+            env: {},
+            manifest: {
+              mainModule: "index.mjs",
+              modules: {
+                "index.mjs": {
+                  type: "esm",
+                  contents: `import proxy from './proxy.mjs';
+const writes=[];let upgrades=0;
+class AnalyticsEngine { writeDataPoint(event){writes.push(event);} }
+const dataset=new AnalyticsEngine();
+export default {fetch(request,env,ctx){const url=new URL(request.url);
+if(url.pathname==='/writes')return Response.json({writes,upgrades});
+if(request.headers.get('upgrade')?.toLowerCase()==='websocket')upgrades++;
+return proxy.fetch(request,{EVENTS:dataset},ctx);}};`,
+                },
+                "proxy.mjs": { type: "esm", contents: proxy },
+              },
+            },
+          },
+        },
+      ],
+    });
+    const origin = await collector.ready;
+    assert.equal(origin.hostname, "127.0.0.1");
+    writer = new Miniflare({
+      host: "127.0.0.1",
+      port: 0,
+      cf: false,
+      workers: [
+        {
+          config: {
+            name: "ae-lifecycle-writer",
+            compatibilityDate: "2026-11-01",
+            manifest: {
+              mainModule: "index.mjs",
+              modules: {
+                "index.mjs": {
+                  type: "esm",
+                  contents: `const events=${JSON.stringify(events)};let i=0;
+export default {fetch(request,env){env.EVENTS.writeDataPoint(events[i++]);return new Response(null,{status:302,headers:{Location:'http://localhost/not-followed'}});}};`,
+                },
+              },
+            },
+            env: { EVENTS: { type: "analytics-engine-dataset", name: "loopback-only", dev: { remote: true } } },
+          },
+          dev: { remoteProxyConnectionString: origin },
+        },
+      ],
+    });
+    for (let i = 0; i < events.length; i++) {
+      const response = await writer.dispatchFetch("http://localhost/", { redirect: "manual" });
+      assert.equal(response.status, 302);
+      assert.equal(await response.text(), "");
+    }
+    const deadline = Date.now() + 10000;
+    let observed;
+    do {
+      observed = await (await collector.dispatchFetch(new URL("/writes", origin))).json();
+      if (observed.writes.length === events.length) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } while (Date.now() < deadline);
+    assert.deepEqual(observed.writes, events);
+    assert.equal(observed.upgrades, 3);
+    assert.equal(sourceInjections, 1);
+  } finally {
+    await writer?.dispose();
+    await collector?.dispose();
+  }
 });
