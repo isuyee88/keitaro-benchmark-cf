@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const implementation = await import("./do-lifecycle.mjs").catch((error) => {
   if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
@@ -249,19 +251,8 @@ describe("DO lifecycle failure recovery", () => {
   });
 });
 
-describe("workflow boundary wiring", () => {
-  const workflow = readFileSync(new URL("../../../.github/workflows/deploy.yml", import.meta.url), "utf8");
-  it("plans lifecycle before migration and binds artifact before the one upload", () => {
-    assert.ok(workflow.indexOf("do-lifecycle.mjs prepare") < workflow.indexOf("- id: guard"));
-    assert.match(workflow, /do-lifecycle\.mjs artifact/);
-    assert.match(workflow, /do-lifecycle\.mjs before-upload/);
-  });
-  it("requires the lifecycle recovery decision for rollback", () => {
-    assert.match(workflow, /steps\.reconcile\.outputs\.action == 'rollback'/);
-    assert.match(workflow, /do-lifecycle\.mjs before-rollback/);
-    assert.match(workflow, /向前恢复|forward recovery/);
-  });
-});
+// Full publication ordering is exercised by local-deploy.test.mjs through injected IO.
+// These lifecycle tests prove the underlying decisions and actual artifact guards.
 
 describe("live lifecycle adapter", () => {
   const message = `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`;
@@ -354,7 +345,211 @@ describe("live lifecycle adapter", () => {
   });
 });
 
+describe("explicit secret successor provenance", () => {
+  const referenceVersionId = "66666666-6666-4666-8666-666666666666";
+  const tag = `gh-${baseSha}`;
+  const message = `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`;
+  function fixture() {
+    const resources = {
+      script: {
+        etag: "a".repeat(64),
+        handlers: ["fetch", "scheduled"],
+        named_handlers: [],
+        last_deployed_from: "wrangler",
+      },
+      script_runtime: {
+        migration_tag: "v2-do",
+        compatibility_date: "2026-11-01",
+        compatibility_flags: ["nodejs_compat"],
+        assets: { not_found_handling: "single-page-application" },
+      },
+      bindings: [
+        { name: "DB", type: "d1", id: "database-one" },
+        { name: "SETTING", type: "plain_text", text: "keep" },
+        { name: "KEY", type: "secret_text", text: "never-return-old-secret" },
+      ],
+      future_resource: { must_match: true },
+    };
+    const reference = {
+      id: referenceVersionId,
+      metadata: { created_on: "2026-11-12T15:33:35.000Z" },
+      annotations: { "workers/tag": tag, "workers/message": message },
+      resources: structuredClone(resources),
+    };
+    const current = {
+      id: previous,
+      metadata: { created_on: "2026-11-12T15:47:35.000Z" },
+      annotations: { "workers/triggered_by": "secret" },
+      resources: structuredClone(resources),
+    };
+    current.resources.bindings = [
+      ...current.resources.bindings.filter((binding) => binding.type !== "secret_text"),
+      { name: "NEW_KEY", type: "secret_text", text: "never-return-new-secret" },
+    ];
+    const reads = [];
+    const io = {
+      accountId,
+      token: "fixture-token",
+      baselineVersionId: referenceVersionId,
+      fetchImpl: async () => ({
+        status: 200,
+        json: async () => ({ success: true, result: { default_environment: { script: { migration_tag: "v2-do" } } } }),
+      }),
+      run: async (args) => {
+        reads.push(args);
+        if (args[0] === "deployments")
+          return { id: deploymentId, versions: [{ version_id: previous, percentage: 100 }] };
+        return structuredClone(args[2] === referenceVersionId ? reference : current);
+      },
+    };
+    return { io, current, reference, reads };
+  }
+  it("proves an explicitly selected older code identity while preserving missing real version annotations", async () => {
+    const f = fixture();
+    const actual = await call("inspectRemoteState", f.io);
+    assert.equal(actual.versionId, previous);
+    assert.equal(actual.versionTag, null);
+    assert.equal(actual.versionMessage, null);
+    assert.equal(actual.codeProvenance.source, "secret-successor");
+    assert.equal(actual.codeProvenance.referenceVersionId, referenceVersionId);
+    assert.equal(actual.codeProvenance.tag, tag);
+    assert.equal(actual.codeProvenance.message, message);
+    assert.match(actual.codeProvenance.fingerprint, /^[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(actual).includes("never-return"), false);
+    assert.equal(f.reads.filter((args) => args[0] === "versions").length, 2);
+  });
+  for (const change of [
+    (f) => {
+      f.current.annotations["workers/triggered_by"] = "upload";
+    },
+    (f) => {
+      f.current.annotations["workers/tag"] = "foreign";
+    },
+    (f) => {
+      f.current.annotations["workers/message"] = "unproven";
+    },
+    (f) => {
+      f.io.baselineVersionId = "bad";
+    },
+    (f) => {
+      f.reference.id = next;
+    },
+    (f) => {
+      f.reference.annotations["workers/message"] = localMessage(candidateSha);
+    },
+    (f) => {
+      f.reference.metadata.created_on = f.current.metadata.created_on;
+    },
+    (f) => {
+      f.reference.metadata.created_on = "invalid";
+    },
+    (f) => {
+      f.current.resources.script.etag = "b".repeat(64);
+    },
+    (f) => {
+      f.current.resources.script.etag = "";
+      f.reference.resources.script.etag = "";
+    },
+    (f) => {
+      f.current.resources.script_runtime.compatibility_date = "2026-11-02";
+    },
+    (f) => {
+      f.current.resources.script_runtime.assets.not_found_handling = "404-page";
+    },
+    (f) => {
+      f.current.resources.bindings[0].id = "database-two";
+    },
+    (f) => {
+      f.current.resources.bindings[1].text = "changed";
+    },
+    (f) => {
+      f.current.resources.bindings.push({ name: "NEW_KV", type: "kv_namespace", namespace_id: "other" });
+    },
+    (f) => {
+      f.current.resources.bindings.push({ name: "DB", type: "secret_text" });
+    },
+    (f) => {
+      f.current.resources.future_resource.must_match = false;
+    },
+    (f) => {
+      delete f.current.resources.future_resource;
+    },
+    (f) => {
+      f.current.resources.new_unknown_resource = {};
+    },
+    (f) => {
+      f.current.resources.bindings = null;
+    },
+  ])
+    it("rejects every unproven source, resource difference or invalid reference", async () => {
+      const f = fixture();
+      change(f);
+      await assert.rejects(() => call("inspectRemoteState", f.io));
+    });
+  it("does not use the selected baseline for a normally tagged release or infer one without an explicit selection", async () => {
+    const f = fixture();
+    f.current.annotations = { "workers/tag": tag, "workers/message": message };
+    const actual = await call("inspectRemoteState", f.io);
+    assert.equal(actual.versionTag, tag);
+    assert.equal(actual.codeProvenance ?? null, null);
+    assert.equal(f.reads.filter((args) => args[0] === "versions").length, 1);
+    const unknown = fixture();
+    delete unknown.io.baselineVersionId;
+    const missing = await call("inspectRemoteState", unknown.io);
+    assert.equal(missing.codeProvenance ?? null, null);
+    assert.equal(missing.versionTag, null);
+  });
+  it("plans the actual untagged version and binds the same proof to the pre-upload recheck", async () => {
+    const f = fixture();
+    const proven = await call("inspectRemoteState", f.io);
+    const source = input();
+    source.remote = proven;
+    const plan = call("planLifecycle", source);
+    assert.equal(plan.previousVersionId, previous);
+    assert.equal(plan.previousVersionTag, null);
+    assert.deepEqual(plan.previousCodeProvenance, proven.codeProvenance);
+    const files = new Map([
+      ["do-lifecycle-plan.json", plan],
+      ["do-lifecycle-artifact.json", { artifactSha256: "unchanged" }],
+    ]);
+    const io = {
+      identity: { sha: candidateSha, tree: candidateTree },
+      accountId,
+      file: (name) => name,
+      readJson: (name) => structuredClone(files.get(name)),
+      writeJson: (name, value) => files.set(name, structuredClone(value)),
+      output: () => {},
+      artifactManifest: () => ({ artifactSha256: "unchanged" }),
+      remoteState: async () => structuredClone(proven),
+      git: (args) => {
+        if (args[0] === "merge-base") return "";
+        if (args[0] === "diff") return source.changedPaths.join("\n");
+        if (args[0] === "rev-parse") return baseTree;
+        if (args[0] === "show" && args[1].endsWith(":wrangler.jsonc")) return JSON.stringify(baseConfig);
+        if (args[0] === "show" && args[1].endsWith(":src/index.ts")) return baseIndex;
+        throw new Error("Unexpected Git read");
+      },
+    };
+    files.set("previous-deployment.json", { id: deploymentId, versions: [{ version_id: previous, percentage: 100 }] });
+    await call("executeLifecycle", "prepare", io);
+    assert.deepEqual(files.get("do-lifecycle-plan.json").previousCodeProvenance, proven.codeProvenance);
+    await call("executeLifecycle", "before-upload", io);
+    proven.codeProvenance.fingerprint = "f".repeat(64);
+    await assert.rejects(() => call("executeLifecycle", "before-upload", io), /Production state changed/);
+  });
+});
+
 describe("explicit release provenance", () => {
+  it("refuses the removed Actions CLI instead of silently reporting an operation as passed", () => {
+    const result = spawnSync(process.execPath, ["ops/scripts/ci/do-lifecycle.mjs", "prepare"], {
+      cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+      encoding: "utf8",
+      shell: false,
+      windowsHide: true,
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /guarded local release entry/);
+  });
   it("parses only the repository Actions identity or its exact local PR identity", () => {
     assert.deepEqual(call("parseReleaseProvenance", `gh-${baseSha}`, localMessage()), {
       source: "local",

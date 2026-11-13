@@ -15,6 +15,7 @@ const identity = {
 };
 function fixture({ fail, action = "rollback", rollbackAllowed = true } = {}) {
   const calls = [];
+  const records = [];
   const step =
     (name, result) =>
     async (...args) => {
@@ -48,9 +49,9 @@ function fixture({ fail, action = "rollback", rollbackAllowed = true } = {}) {
     register: step("register"),
     rollback: step("rollback"),
     confirmRollback: step("confirm-rollback"),
-    writeRecord: step("record"),
+    writeRecord: step("record", (value) => records.push(value)),
   };
-  return { calls, io };
+  return { calls, io, records };
 }
 test("local deployment preserves ordered guards and uploads exactly once", async () => {
   const f = fixture();
@@ -152,9 +153,48 @@ test("non-error platform failure still records a safe failure and unlocks", asyn
   assert.equal(f.calls.at(-1), "unlock");
 });
 
+for (const [failure, expectedStep] of [
+  ["prerequisites", "prerequisites"],
+  ["main", "main-before-prepare"],
+  ["snapshot", "snapshot"],
+  ["prepare", "lifecycle-prepare"],
+  ["artifact-check", "artifact-check"],
+  ["artifact", "lifecycle-artifact"],
+  ["drift", "drift"],
+  ["migrate", "migrate"],
+  ["revoke", "capture-revoke"],
+  ["before-upload", "lifecycle-before-upload"],
+  ["upload", "upload"],
+  ["after-upload", "lifecycle-after-upload"],
+  ["release", "release-record"],
+  ["verify", "verify-strict"],
+  ["register", "capture-register"],
+]) {
+  test(`failure record identifies fixed stage ${expectedStep} without serializing the original error`, async () => {
+    const f = fixture({ fail: failure, action: "manual" });
+    await assert.rejects(local.executeLocalDeploy({ identity, proof: {} }, f.io));
+    const record = f.records.at(-1);
+    assert.equal(record.failedStep, expectedStep);
+    assert.equal(record.errorCode, "LOCAL_RELEASE_STEP_FAILED");
+    assert.ok(!JSON.stringify(record).includes(`${failure} failed`));
+  });
+}
+
+test("untrusted error codes and credentials never enter retained failure evidence", async () => {
+  const f = fixture();
+  const secret = "credential-and-response-must-not-be-retained";
+  f.io.drift = async () => {
+    throw Object.assign(new Error(secret), { code: secret, response: { body: secret } });
+  };
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: {} }, f.io));
+  assert.equal(f.records.at(-1).failedStep, "drift");
+  assert.equal(f.records.at(-1).errorCode, "LOCAL_RELEASE_STEP_FAILED");
+  assert.ok(!JSON.stringify(f.records).includes(secret));
+});
+
 function adapterFixture(
   t,
-  { status = "PASS — passed=8 failed=0 skipped=0", failCommand, dirty = false, main = sha } = {},
+  { status = "PASS — passed=8 failed=0 skipped=0", failCommand, dirty = false, main = sha, writeFile } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -275,6 +315,7 @@ function adapterFixture(
     env,
     invoke,
     fetchImpl,
+    ...(writeFile ? { writeFile } : {}),
     api: () => ({ object: { sha: main } }),
   });
   return { root, env, proof, io, calls, snapshot, version, config };
@@ -344,6 +385,30 @@ test("lock is shared and never replaced by a second publisher", async (t) => {
     identity.releaseId,
   );
   await f.io.releaseLock();
+});
+
+test("newly acquired lock is cleaned when evidence-directory initialization fails", async (t) => {
+  const f = adapterFixture(t);
+  mkdirSync(join(f.root, "common/local-releases"));
+  const collision = join(f.root, "common/local-releases", identity.releaseId);
+  writeFileSync(collision, "existing evidence must remain");
+  await assert.rejects(f.io.acquireLock());
+  assert.equal(existsSync(join(f.root, "common/local-release.lock")), false);
+  assert.equal(readFileSync(collision, "utf8"), "existing evidence must remain");
+});
+
+test("newly acquired lock is cleaned when owner-file initialization fails", async (t) => {
+  const f = adapterFixture(t, {
+    writeFile: (path, value) => {
+      if (path.endsWith("owner.json")) {
+        writeFileSync(path, "partial-owner-record");
+        throw new Error("simulated owner write failure");
+      }
+      writeFileSync(path, value);
+    },
+  });
+  await assert.rejects(f.io.acquireLock());
+  assert.equal(existsSync(join(f.root, "common/local-release.lock")), false);
 });
 test("artifact hashing rejects empty directories", (t) => {
   const f = adapterFixture(t);
