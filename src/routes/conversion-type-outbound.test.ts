@@ -104,6 +104,13 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
   const queued = () =>
     db.raw.prepare("SELECT conversion_id,entity_type,url,target_index FROM postback_outbox ORDER BY id").all();
 
+  it("honors the existing default false switches even before Settings has been saved", async () => {
+    expect((await postback("default-disabled", "approved")).status).toBe(200);
+    expect(db.raw.prepare("SELECT conversion_type FROM conversions").get()).toEqual({ conversion_type: "sale" });
+    expect(queued()).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each(["GET", "JSON", "FORM"])(
     "%s preserves a disabled type conversion but creates no Source delivery",
     async (transport) => {

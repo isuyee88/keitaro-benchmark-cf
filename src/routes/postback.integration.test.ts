@@ -193,6 +193,7 @@ describe("Postback outbound integration", () => {
       expect.objectContaining({ id: "camp1" }),
       expect.objectContaining({ id: "src1" }),
       null,
+      expect.any(Array),
     );
 
     expect(writeSpy).toHaveBeenCalledWith(
@@ -236,6 +237,7 @@ describe("Postback outbound integration", () => {
       null,
       expect.objectContaining({ id: "src1" }),
       null,
+      expect.any(Array),
     );
     expect(
       mockCalls.find((call) => call.sql.includes("SELECT id, s2s_postback, s2s_statuses FROM sources"))?.binds,

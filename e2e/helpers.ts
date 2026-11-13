@@ -176,6 +176,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
               includeInConversions: true,
               includeInRevenue: true,
               sendPostback: false,
+              nextStatuses: [],
             },
           ],
         },
@@ -311,7 +312,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
     }),
   );
 
-  await page.route("**/api/admin/rollup/status", (route) =>
+  await page.route("**/api/admin/rollup/status*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",

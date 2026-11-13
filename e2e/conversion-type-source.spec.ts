@@ -1,0 +1,102 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mockBrandingApi, mockSettingsApi } from "./helpers";
+
+async function fixture(page: Page, overrides: Record<string, unknown> = {}) {
+  const unexpected: string[] = [];
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/admin/auth/me") return route.fulfill({ json: { ok: true, sub: "admin" } });
+    if (path === "/api/runtime/currency") return route.fulfill({ json: { currency: "USD" } });
+    unexpected.push(path);
+    return route.fulfill({ status: 501, json: { error: "Unmocked request" } });
+  });
+  await mockBrandingApi(page);
+  const settings = await mockSettingsApi(page, overrides);
+  await page.goto("/settings/conversion-types");
+  return { settings, unexpected };
+}
+
+test("#296 Source callback switch saves both ways and describes its actual dispatch scope", async ({ page }) => {
+  const { settings, unexpected } = await fixture(page);
+  await page.getByRole("button", { name: "Sale", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Conversion type", exact: true });
+  const checkbox = dialog.getByRole("checkbox", { name: "Send postback to traffic source", exact: true });
+  await expect(checkbox).not.toBeChecked();
+  await expect(dialog).toContainText("Campaign callbacks and already queued requests are unaffected");
+  await expect(dialog).toContainText("Disabled by default");
+  await dialog.screenshot({ path: ".gstack/gallery-pagination-20261113/conversion-type-source-scope.png" });
+  await checkbox.check();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => settings.saves.length).toBe(1);
+  await page.getByRole("button", { name: "Sale", exact: true }).click();
+  await expect(checkbox).toBeChecked();
+  await checkbox.uncheck();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => settings.saves.length).toBe(2);
+  expect((settings.saves[0].value as any).items[0].sendPostback).toBe(true);
+  expect((settings.saves[1].value as any).items[0].sendPostback).toBe(false);
+  await page.getByRole("button", { name: "Sale", exact: true }).click();
+  await expect(checkbox).not.toBeChecked();
+  expect(unexpected).toEqual([]);
+});
+
+test("conversion type creation validates required fields and preserves independent policies on edit", async ({
+  page,
+}) => {
+  const { settings, unexpected } = await fixture(page);
+  await page.getByTestId("conversion-type-add").click();
+  const dialog = page.getByRole("dialog", { name: "Conversion type", exact: true });
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("Name", { exact: true }).fill("Signup");
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("Parameter values", { exact: true }).fill("signup, reg");
+  await dialog.getByLabel("Include in conversions", { exact: true }).uncheck();
+  await dialog.getByLabel("Include in revenue", { exact: true }).uncheck();
+  await dialog.getByLabel("Send postback to traffic source", { exact: true }).check();
+  await dialog.getByLabel("Offer capacity", { exact: true }).selectOption("decrease");
+  await dialog.getByTestId("next-status-sale").check();
+  await save.click();
+  await expect.poll(() => settings.saves.length).toBe(1);
+  await page.getByRole("button", { name: "Signup", exact: true }).click();
+  await expect(dialog.getByLabel("Include in conversions", { exact: true })).not.toBeChecked();
+  await expect(dialog.getByLabel("Include in revenue", { exact: true })).not.toBeChecked();
+  await expect(dialog.getByLabel("Offer capacity", { exact: true })).toHaveValue("decrease");
+  await expect(dialog.getByTestId("next-status-sale")).toBeChecked();
+  await dialog.getByTestId("next-status-sale").uncheck();
+  await save.click();
+  await expect.poll(() => settings.saves.length).toBe(2);
+  expect((settings.saves[1].value as any).items[1]).toMatchObject({
+    values: ["signup", "reg"],
+    includeInConversions: false,
+    includeInRevenue: false,
+    sendPostback: true,
+    offerCapacity: "decrease",
+    nextStatuses: [],
+  });
+  await page.getByRole("button", { name: "Signup", exact: true }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("Unsaved name");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Signup", exact: true })).toBeVisible();
+  expect(settings.saves).toHaveLength(2);
+  expect(unexpected).toEqual([]);
+});
+
+test("conversion type deletion can be canceled and an empty catalog remains usable", async ({ page }) => {
+  const { settings, unexpected } = await fixture(page);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "删除 Sale", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sale", exact: true })).toBeVisible();
+  expect(settings.saves).toHaveLength(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "删除 Sale", exact: true }).click();
+  await expect(page.getByTestId("conversion-types-table")).toContainText("No data");
+  await expect.poll(() => settings.saves.length).toBe(1);
+  expect((settings.saves[0].value as any).items).toEqual([]);
+  await page.getByTestId("conversion-type-add").click();
+  const dialog = page.getByRole("dialog", { name: "Conversion type", exact: true });
+  await expect(dialog).toContainText("No other conversion types yet.");
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(unexpected).toEqual([]);
+});

@@ -96,7 +96,9 @@ describe("Source S2S status scope", () => {
         { conversionId: "allowed", clickId: "a", sourceId: "7", status: "approved" },
         { conversionId: "filtered", clickId: "b", sourceId: "7", status: "lead" },
       ];
-      expect(await importConversions(db, rows, false, conversionTypesSchema.parse({}).items)).toMatchObject({
+      // Isolate Source scope behavior: the separate Conversion Type switch must allow these statuses.
+      const enabledTypes = conversionTypesSchema.parse({}).items.map((type) => ({ ...type, sendPostback: true }));
+      expect(await importConversions(db, rows, false, enabledTypes)).toMatchObject({
         inserted: 2,
         failed: 0,
       });
@@ -110,7 +112,7 @@ describe("Source S2S status scope", () => {
           entity_id: "7",
         },
       ]);
-      expect(await importConversions(db, rows, false, conversionTypesSchema.parse({}).items)).toMatchObject({
+      expect(await importConversions(db, rows, false, enabledTypes)).toMatchObject({
         skipped: 2,
       });
       db.exec("UPDATE sources SET s2s_postback='https://changed.example/pb',s2s_statuses='[\"lead\"]' WHERE id=7");

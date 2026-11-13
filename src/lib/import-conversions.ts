@@ -23,7 +23,11 @@ export interface ImportResult {
 /** D1 绑定参数上限保守取 50（官方单查询上限 100，留余量）。 */
 const ID_CHUNK = 50;
 
-async function postbackRequestsFor(db: D1Database, rec: ConversionRecord): Promise<ConversionOutboxRequest[]> {
+async function postbackRequestsFor(
+  db: D1Database,
+  rec: ConversionRecord,
+  conversionTypes: ConversionType[],
+): Promise<ConversionOutboxRequest[]> {
   const [campaign, source] = await Promise.all([
     rec.campaignId
       ? db.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?").bind(rec.campaignId).first<CampaignEntity>()
@@ -35,7 +39,7 @@ async function postbackRequestsFor(db: D1Database, rec: ConversionRecord): Promi
           .first<SourceEntity>()
       : Promise.resolve(null),
   ]);
-  return buildPostbackRequests(rec, campaign, source);
+  return buildPostbackRequests(rec, campaign, source, null, conversionTypes);
 }
 
 async function existingIds(db: D1Database, ids: string[]): Promise<Set<string>> {
@@ -117,7 +121,7 @@ export async function importConversions(
   let writeFailed = 0;
   for (const { rec, row } of valid) {
     try {
-      const requests = await postbackRequestsFor(db, rec);
+      const requests = await postbackRequestsFor(db, rec, conversionTypes);
       const res = await writeConversion(db, rec, requests, conversionTypes);
       if (res.inserted) inserted++;
       else skipped++;

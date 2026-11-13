@@ -4,6 +4,7 @@ import { createCt3 } from "../lib/ct3";
 import { adminRequest } from "../lib/testing/admin-request";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
+import { conversionTypesSchema } from "../lib/settings";
 import type { Env } from "../types";
 
 const SECRET = "source-scope-test-secret";
@@ -61,6 +62,17 @@ describe("Source S2S status scope across real HTTP and SQLite", () => {
   });
 
   it("GET Postback queues only matching normalized statuses, preserves filtered conversions and sends no rejected target", async () => {
+    // The type switch and Source scope are intersected; enable the former to exercise the latter.
+    env = {
+      ...env,
+      DOMAIN_CONFIG_CACHE: {
+        get: async () =>
+          JSON.stringify({
+            conversionTypes: conversionTypesSchema.parse({}).items.map((type) => ({ ...type, sendPostback: true })),
+          }),
+        put: async () => undefined,
+      } as unknown as Env["DOMAIN_CONFIG_CACHE"],
+    };
     db.exec(
       "INSERT INTO sources(id,name,s2s_postback,s2s_statuses) VALUES(7,'Source','https://source.example/pb?status={status}','[\"sale\"]')",
     );

@@ -236,7 +236,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
   } catch {
     return c.json({ ok: false, status: 503, error: "outbound configuration lookup unavailable" }, 503);
   }
-  const requests = buildPostbackRequests(rec, campaign, source, null);
+  const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
 
   try {
     const { inserted, changes, attribution, transitionRejected, currentStatus } = await writePostbackConversion(

@@ -10,6 +10,8 @@ import {
   MAX_POSTBACK_TARGETS,
 } from "./outbound-url";
 import { readSourcePostbackScope } from "../../shared/postback-statuses";
+import { sourcePostbackEnabled } from "./conversion-type-postback";
+import type { ConversionType } from "./settings";
 
 export interface S2SPostback {
   name: string;
@@ -176,6 +178,7 @@ export function buildPostbackRequests(
   campaign: CampaignEntity | null,
   source: SourceEntity | null,
   _network: NetworkEntity | null = null,
+  conversionTypes: ConversionType[] = [],
 ): PostbackRequest[] {
   const requests: PostbackRequest[] = [];
 
@@ -202,6 +205,7 @@ export function buildPostbackRequests(
 
   // 优先级 2：source.s2s_postback（单条 URL 模板）
   if (source?.s2s_postback) {
+    if (!sourcePostbackEnabled(rec.status, conversionTypes)) return [];
     const scope = readSourcePostbackScope(source.s2s_statuses);
     if (!scope.ok || !shouldSend(rec, scope.statuses)) return [];
     const url = appendParams(source.s2s_postback, [], rec);
