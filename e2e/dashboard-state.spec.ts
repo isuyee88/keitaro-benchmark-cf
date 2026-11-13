@@ -130,6 +130,48 @@ test("Campaign and comparison edits survive refresh and browser back/forward", a
   expect(api.unexpected).toEqual([]);
 });
 
+test("Rapid Campaign and comparison edits merge with the already committed URL", async ({ page }) => {
+  const api = await dashboardApi(page);
+  await page.goto(exactUrl("&tag=one&tag=two"));
+  const campaigns = page.getByLabel("Campaigns", { exact: true });
+  const factor = page.getByLabel("对比区间长度", { exact: true });
+  await expect(campaigns.getByRole("option", { name: "Campaign B", exact: true })).toHaveCount(1);
+  // Both changes run in one browser task, before the Router transition renders new handlers.
+  const steps = await page.evaluate(() => {
+    const campaigns = document.querySelector<HTMLSelectElement>('select[aria-label="Campaigns"]')!;
+    const factor = document.querySelector<HTMLSelectElement>('select[aria-label="对比区间长度"]')!;
+    campaigns.value = "23";
+    campaigns.dispatchEvent(new Event("change", { bubbles: true }));
+    const afterCampaign = location.search;
+    factor.value = "7";
+    factor.dispatchEvent(new Event("change", { bubbles: true }));
+    return [afterCampaign, location.search].map((search) => ({
+      campaign: new URLSearchParams(search).get("campaign"),
+      factor: new URLSearchParams(search).get("compareFactor"),
+    }));
+  });
+  expect(steps).toEqual([
+    { campaign: "23", factor: "3" },
+    { campaign: "23", factor: "7" },
+  ]);
+  await expect(campaigns).toHaveValue("23");
+  await expect(factor).toHaveValue("7");
+  await page.reload();
+  await expect(campaigns).toHaveValue("23");
+  await expect(factor).toHaveValue("7");
+  await page.goBack();
+  await expect(campaigns).toHaveValue("23");
+  await expect(factor).toHaveValue("3");
+  await page.goBack();
+  await expect(campaigns).toHaveValue("22");
+  const params = new URL(page.url()).searchParams;
+  expect(params.get("since")).toBe(SINCE);
+  expect(params.get("until")).toBe(UNTIL);
+  expect(params.get("keep")).toBe("bookmark");
+  expect(params.getAll("tag")).toEqual(["one", "two"]);
+  expect(api.unexpected).toEqual([]);
+});
+
 test("Preferences use draft Apply/Cancel, persist all four sections, and restore defaults only on Apply", async ({
   page,
 }) => {
