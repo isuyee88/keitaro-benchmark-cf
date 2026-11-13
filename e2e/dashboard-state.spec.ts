@@ -172,6 +172,44 @@ test("Rapid Campaign and comparison edits merge with the already committed URL",
   expect(api.unexpected).toEqual([]);
 });
 
+test("Rapid Campaign then Refresh never requests the previous scope", async ({ page }) => {
+  const api = await dashboardApi(page);
+  for (const scope of [
+    { url: exactUrl(), crossBucket: false },
+    { url: "/?campaign=22&compare=prev", crossBucket: true },
+  ]) {
+    await page.clock.setFixedTime(new Date("2026-11-12T15:58:00.000Z"));
+    await page.goto(scope.url);
+    await expect(
+      page.getByLabel("Campaigns", { exact: true }).getByRole("option", { name: "Campaign B", exact: true }),
+    ).toHaveCount(1);
+    await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid");
+    await expect(page.getByTestId("kpi-clicks")).toContainText("12");
+    await expect(page.getByText("Comparison · Clicks", { exact: true })).toBeVisible();
+    await expect(page.locator('[data-testid^="panel-"] [role="status"]')).toHaveCount(0);
+    if (scope.crossBucket) await page.clock.setFixedTime(new Date("2026-11-12T16:07:00.000Z"));
+    const before = api.requests.length;
+    const committedCampaign = await page.evaluate(() => {
+      const campaigns = document.querySelector<HTMLSelectElement>('select[aria-label="Campaigns"]')!;
+      campaigns.value = "23";
+      campaigns.dispatchEvent(new Event("change", { bubbles: true }));
+      document.querySelector<HTMLButtonElement>('button[aria-label="刷新"]')!.click();
+      return new URLSearchParams(location.search).get("campaign");
+    });
+    expect(committedCampaign).toBe("23");
+    await expect(page.getByLabel("Campaigns", { exact: true })).toHaveValue("23");
+    await expect
+      .poll(
+        () => api.requests.slice(before).filter((request) => request.searchParams.get("campaign_id") === "23").length,
+      )
+      .toBeGreaterThanOrEqual(9);
+    for (const request of api.requests.slice(before)) {
+      expect(request.searchParams.get("campaign_id"), request.toString()).toBe("23");
+    }
+  }
+  expect(api.unexpected).toEqual([]);
+});
+
 test("Preferences use draft Apply/Cancel, persist all four sections, and restore defaults only on Apply", async ({
   page,
 }) => {
