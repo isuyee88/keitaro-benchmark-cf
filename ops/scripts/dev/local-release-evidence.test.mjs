@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { LOCAL_CHECKS } from "./preflight-evidence.mjs";
 
 const release = await import("./local-release-evidence.mjs").catch(() => ({}));
@@ -43,8 +44,19 @@ function fixture(t, overrides = {}, receipts = {}) {
   const root = mkdtempSync(join(tmpdir(), "local-release-evidence-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, head));
+  const stageReceipt = receipts.stage ?? stage();
+  const business = { ...stageReceipt.business };
+  delete business.evidenceSha256;
+  const report = JSON.stringify(business);
   writeFileSync(join(root, head, "preflight.json"), JSON.stringify(receipts.preflight ?? preflight()));
-  writeFileSync(join(root, head, "stage.json"), JSON.stringify(receipts.stage ?? stage()));
+  writeFileSync(join(root, head, "business.json"), report);
+  writeFileSync(
+    join(root, head, "stage.json"),
+    JSON.stringify({
+      ...stageReceipt,
+      business: { ...stageReceipt.business, evidenceSha256: createHash("sha256").update(report).digest("hex") },
+    }),
+  );
   const data = {
     [prefix + "git/ref/heads/main"]: { object: { sha } },
     [prefix + `commits/${sha}/pulls?per_page=100`]: [[pull]],
@@ -159,6 +171,29 @@ test("open PR preflight can be inspected but can never authorize a release", (t)
   assert.equal(proof.pr.state, "OPEN");
   assert.equal(proof.pr.headRefOid, head);
   assert.equal(release.localReleaseGatePasses(proof, sha), false);
+});
+
+test("stage digest must identify an existing unmodified business record with matching source fields", (t) => {
+  assert.equal(typeof release.readLocalReleaseEvidence, "function");
+  const missing = fixture(t);
+  rmSync(join(missing.receiptRoot, head, "business.json"));
+  assert.throws(() => release.readLocalReleaseEvidence(repo, sha, missing), /Release blocked/);
+  const changed = fixture(t);
+  writeFileSync(join(changed.receiptRoot, head, "business.json"), "{}");
+  assert.throws(() => release.readLocalReleaseEvidence(repo, sha, changed), /Release blocked/);
+  const mismatch = fixture(t);
+  const wrongBusiness = { ...stage().business, sourceTree: sha };
+  delete wrongBusiness.evidenceSha256;
+  const report = JSON.stringify(wrongBusiness);
+  writeFileSync(join(mismatch.receiptRoot, head, "business.json"), report);
+  writeFileSync(
+    join(mismatch.receiptRoot, head, "stage.json"),
+    JSON.stringify({
+      ...stage(),
+      business: { ...stage().business, evidenceSha256: createHash("sha256").update(report).digest("hex") },
+    }),
+  );
+  assert.throws(() => release.readLocalReleaseEvidence(repo, sha, mismatch), /Release blocked/);
 });
 
 test("duplicate associated PR identity and malformed inputs fail before release", (t) => {
