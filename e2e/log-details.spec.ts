@@ -88,6 +88,62 @@ const title = (kind: Kind) => (kind === "clicks" ? "Click details" : "Conversion
 const table = (page: Page, kind: Kind) => page.getByTestId(kind === "clicks" ? "click-table" : "conversion-table");
 
 for (const kind of ["clicks", "conversions"] as const) {
+  test(kind + ": hidden columns retain keyboard details and Missing fields is operable", async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript((kind) => {
+      localStorage.setItem(
+        kind === "clicks" ? "clicklog.columns.v2" : "conversionlog.columns.v2",
+        JSON.stringify(["country"]),
+      );
+    }, kind);
+    await mock(page, kind, kind === "clicks" ? click : conversion);
+    await page.goto("/reports/" + kind);
+    const trigger = table(page, kind).getByRole("button", { name: /View .* details/ });
+    await trigger.focus();
+    await trigger.press("Enter");
+    await expect(page.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
+    const summary = page.getByRole("dialog").locator("summary");
+    await expect(summary).toBeFocused();
+    await summary.press("Enter");
+    await expect(field(page, "networkId")).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(summary).toBeFocused();
+    const bounds = await page.getByRole("dialog").boundingBox();
+    expect(bounds!.width).toBeLessThanOrEqual(390);
+    await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-mobile.png") });
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  });
+
+  test(kind + ": reconnect failure invalidates open details until data is recovered", async ({ page, context }) => {
+    await page.clock.install({ time: new Date("2026-01-02T00:00:00Z") });
+    const options = { error: false };
+    const requests = await mock(page, kind, kind === "clicks" ? click : conversion, options);
+    await page.goto("/reports/" + kind);
+    await table(page, kind)
+      .getByRole("button", { name: /View .* details/ })
+      .click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    const count = requests.length;
+    options.error = true;
+    await context.setOffline(true);
+    await page.clock.fastForward(61000);
+    await context.setOffline(false);
+    await expect.poll(() => requests.length).toBeGreaterThan(count);
+    await expect(page.getByText(/failed:/)).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(table(page, kind).getByRole("button", { name: /View .* details/ })).toBeDisabled();
+    options.error = false;
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await table(page, kind)
+      .getByRole("button", { name: /View .* details/ })
+      .click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
   test(kind + ": row click and keyboard preserve query, cursor, sort and focus", async ({ page }) => {
     const requests = await mock(page, kind, kind === "clicks" ? click : conversion);
     const filters = JSON.stringify([{ field: "campaignId", operator: "EQUALS", values: ["campaign-a"] }]);

@@ -4,6 +4,22 @@ import type { ClickRow } from "./clicks";
 import type { ConversionRow } from "./conversions";
 
 describe("authorized log details", () => {
+  it("preserves a literal dash captured as data instead of treating it as a placeholder", () => {
+    const row = {
+      clickId: "c-1",
+      ts: "",
+      campaignId: "—",
+      subIds: ["—"],
+      requestContext: { city: "—" },
+      context: { userAgent: "—" },
+      referrer: "—",
+    } as unknown as ClickRow;
+    const fields = clickDetails(row);
+    for (const key of ["campaignId", "subId1", "city", "userAgent", "referrer"]) {
+      expect(fields.find((field) => field.key === key)).toMatchObject({ value: "—", state: "available" });
+    }
+    expect(fields.find((field) => field.key === "subId2")?.state).toBe("empty");
+  });
   it("distinguishes values, absent values, uncollected fields and unavailable context", () => {
     const columns = [
       { key: "zero", label: "Zero", value: () => 0 },
