@@ -445,3 +445,59 @@ npm exec playwright -- test e2e/source-s2s-statuses.spec.ts e2e/country-contract
 所有作者冻结后检查完整diff和暂存文件，再提交GREEN及文档。代码提交后对干净确切HEAD运行 `node ops/scripts/dev/preflight-push.mjs`、`npm run build`、`npm run check:bundle` 与关联浏览器。实际SHA/tree、命令、退出码与数量写入忽略目录 `final-verification.md`，Git内部收据副本为 `local-preflight.json`，不沿用上一批3179测试/90浏览器的数字。
 
 本批无新迁移；上批0047仍未应用远端。没有push/merge/deploy，PR/Preview/迁移/发布门禁保持。没有清理远端测试数据，也没有改原D盘其他聊天的工作。
+
+## 12. 日志详情与 UTC 一致性续批（#287 / #288）
+
+本批在同一隔离分支 `codex/gallery-fixes-isolated-20261113` 接续 `f9eba5e`，只推进 V17/V18 的本地实现与验证；第 11 节保留为当时状态。原图库 `CL21-row-detail-click-keitaro.jpg`、`CV07-row-detail-click-keitaro.jpg` 只有详情加载状态，不能据此宣称已核实参考端全部字段。入口缺失及时间差异由当前代码和下面的失败测试分别确认。
+
+### 12.1 已实现的行为及边界
+
+| 差异 | 当前实现 | 保留的边界 |
+| --- | --- | --- |
+| V17 / #287 行详情 | Clicks / Conversions 可点击行或用 Enter/Space 打开实际记录；关闭、Escape 与焦点返回可用。入口放在首个可见列，隐藏 ID 后仍可访问，不增加 CSV 列 | 复用已有日志响应及列 reader；不新增 endpoint，不序列化 raw 对象、Cookie、Authorization 或签名凭据 |
+| 缺失与历史上下文 | 区分 `No value`、`Not collected`、`Unavailable`；Missing fields 可键盘展开。保留 0、false、真实字符串 `—` 和自定义转化类型 `—` | 非 `captured` 的原始访客字段及采集时间保持 unavailable；最终归因、金额、状态仍显示，不把旧访客上下文当作新采集 |
+| 详情生命周期 | 详情绑定当前行引用与查询范围；请求中、刷新、错误、导航、行移除后失效。文本选择不触发误打开 | 不修改现有筛选、排序、游标或查询窗口；断网重连失败后不能继续打开旧详情，恢复查询后可重开 |
+| V18 / #288 时间 | 完整时间和年/月/日/时共用 `logTimestampUtc`；无时区 AE 值按 UTC，带 offset 值转换至 UTC；列表、详情和当前页 CSV 使用同一 reader | 接受完整日期时间及 1–9 位小数秒，拒绝日历滚动、非法时钟/偏移及超出四位 UTC 年。保持原始 API cursor 和查询时间边界，不等同于 #232 用户可配置时区 |
+
+代码主要为 `LogRecordDetails`、`useLogDetails`、`log-details`、`log-timestamp`，及两种日志页面的局部接线。`fmtDateTime` 对无效输入仍返回空串，`logDatePart` 返回占位符；Dashboard、Maintenance Logs 和 CSV 的共享消费者纳入关联回归。`rollup_runs.updated_at` 的实际写入为 ISO 时间，未发现需要保留旧字符串切片的契约。
+
+### 12.2 RED / GREEN 与独立审查
+
+证据保存在 `.gstack/gallery-details-20261113/`，测试检查点 `035e4fe`、`ca12125`、`d1ec364` 和修复检查点 `4ab9f85`、`8a1d931` 均属于当前分支，不借用旧草稿分支的提交。
+
+| 证据 | 结果 |
+| --- | --- |
+| `timestamp-red.log` / `browser-red.log` | 时间 RED：24 失败 / 5 通过；详情入口 RED：两种日志各失败 1 例 |
+| `boundary-unit-red.log` / `boundary-browser-red.log` | 独立初审发现真实 `—` 丢失和 Missing fields 焦点陷阱；分别复现 1 个单测失败、2 个手机键盘旅程失败 |
+| `conversion-dash-red.log` | 跨页复审追加自定义转化类型 `—`：1 失败 / 10 通过，确认表格 reader 与详情来源映射不一致 |
+| `final-unit-coverage.log` | 四个聚焦测试文件 50/50、exit 0，包含时间、详情、列目录及转化上下文 |
+| `coverage-browser-final.log` / `coverage/coverage-evidence.json` | 四套关联浏览器 55/55、exit 0、零重试；逐 entry 核对 sourcemap 与当前源码，记录源码 SHA256 |
+
+历史失败不重写：初次扩展浏览器的 2 例失败源于测试选择了空单元格，改为明确选中 `campaign-a` 后断言实际选中文本；没有据此修改产品代码。首轮联合覆盖为 50 通过 / 5 失败，目标行在 DOM 中实际存在，旧 `cell` 精确名称因新增按钮的 `aria-label` 失配；更新为精确详情按钮并同时断言可见性与完整 ID 文本，游标和查询断言保留。另修正一处旧“记录不存在”断言，避免假通过。完整旧结果保存在 `coverage-attempt-1/`。
+
+独立只读审查覆盖字段白名单、非 captured 上下文、首个可见列、焦点、查询失效及共享 UTC 路径；三个发现均已有失败复现和修复，最终无剩余待修项、无新增 P1/P2。桌面及 390px 手机截图已实际打开检查，属于本地 UI 证据，不能替代真实 API 或 Preview 验收。
+
+覆盖率按环境和文件分别报告，不把 Node 与 Chromium 分母相加，也不冒称全仓覆盖率。纯函数的无效输入、所有上下文状态和特殊值由 Node 测试补足；页面及 hook 的交互覆盖由真实 Chromium 采集，无忽略代码：
+
+| 文件 / 环境 | Statements | Branches | Functions | Lines |
+| --- | --- | --- | --- | --- |
+| `log-timestamp.ts` / Node V8 | 14/14 (100%) | 12/12 (100%) | 1/1 (100%) | 11/11 (100%) |
+| `log-details.ts` / Node V8 | 27/27 (100%) | 37/38 (97.36%) | 11/11 (100%) | 23/23 (100%) |
+| `ClickLog.tsx` / Chromium | 70/74 (94.59%) | 67/76 (88.15%) | 25/26 (96.15%) | 59/59 (100%) |
+| `ConversionLog.tsx` / Chromium | 59/68 (86.76%) | 53/64 (82.81%) | 20/24 (83.33%) | 48/54 (88.88%) |
+| `LogRecordDetails.tsx` / Chromium | 13/13 (100%) | 7/8 (87.50%) | 6/6 (100%) | 10/10 (100%) |
+| `use-log-details.ts` / Chromium | 14/14 (100%) | 16/17 (94.11%) | 4/4 (100%) | 12/12 (100%) |
+
+### 12.3 举一反三与下一批边界
+
+- 日期显示的共享路径已统一，仍需将 #232 的 IANA 时区、DST、API 分桶、URL 与导出作为独立完整契约处理；不能把这次 UTC 修复称为可配置报表时区已完成。
+- #296 的 Campaign Tracking method 当前只切换说明，Code for landing pages 尚未生成实际代码；已有 `tracking-links` 签发、GET/POST 回传和管理侧 `PostbackModal` 应继续复用。优先交付可复制、可运行的落地页片段与服务端回传模板，再验证实际请求。
+- #296 的公开 Pixel/浏览器转化需要独立凭据契约。既有 postback 要求全局 `POSTBACK_KEY` 与签名点击凭据，不能把全局密钥或管理端 Click API 凭据塞进公开脚本；限定 Campaign/事件/有效期、限流与幂等需先定案。
+- #298 当前 `request-log` 只记录路由模板、状态和耗时，Traffic/Received 页面只展示已记录的点击与转化，不能解释验签失败、名单拦截或无可选目标等提前退出。下一步应沿真实分支产生有界 stage/reason/outcome，再接受权限保护的诊断读取；不虚构管线步骤、不写入敏感原始请求、不逐点击全量写 D1。
+- #290 完整结算等其余工作仍按第 4 节和既有 Issue 推进。此次没有新增依赖或迁移，也没有发现可安全删除的孤立生产模块；保留历史审计材料，不清理其他工作树。
+
+### 12.4 最终验证与环境状态
+
+对代码和文档提交后的干净确切 HEAD 执行 `node ops/scripts/dev/preflight-push.mjs`、`npm run build`、`npm run check:bundle`，随后运行 `log-details`、`click-log`、`conversion-log`、`log-query-lifecycle`、`dashboard-recent-fields`、`maintenance-pagination`、`reports` 七套关联浏览器。实际 HEAD/tree、命令、退出码和数量以本批 `final-verification.md`、`local-preflight.json`、`final-results.json` 为准，不沿用上一批数字。
+
+本地浏览器使用 `127.0.0.1:8809` offline 环境，新增用例拦截全部 `/api/**`，未知请求返回 501，重试为 0。`npm audit --omit=dev --json` exit 0、生产依赖 0 漏洞；此前开发依赖 moderate 不在此次修复范围。没有 push、merge、deploy 或远端数据清理，#287/#288 保留后续 PR/Preview 验收，不能仅凭本地结果关闭。
