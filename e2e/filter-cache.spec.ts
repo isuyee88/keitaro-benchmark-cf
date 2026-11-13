@@ -21,7 +21,7 @@ async function fixture(page: Page) {
     const method = route.request().method();
     if (path === "/api/admin/auth/me") return route.fulfill({ json: { ok: true, sub: "admin" } });
     if (path === "/api/health") return route.fulfill({ json: { ok: true } });
-    if (path === "/api/runtime/branding") return route.fulfill({ json: { ok: true, branding: {} } });
+    if (path === "/api/branding") return route.fulfill({ json: { ok: true, branding: {} } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { currency: "USD" } });
     if (path === "/api/admin/clicks" || path === "/api/admin/conversions")
       return route.fulfill({ json: { ok: true, rows: [], has_more: false, next_before: null } });
