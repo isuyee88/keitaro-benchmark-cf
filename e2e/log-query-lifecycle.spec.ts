@@ -140,9 +140,15 @@ for (const kind of ["clicks", "conversions"] as const) {
       expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe("2026-11-10T20:31:00.000Z");
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await expect(page.getByTestId("page-range")).toHaveText("1–25");
-    await expect(
-      page.getByRole("cell", { name: kind === "clicks" ? "new-click" : "new-conversion", exact: true }),
-    ).toBeVisible();
+    const refreshedId = kind === "clicks" ? "new-click" : "new-conversion";
+    const refreshedRecord = page
+      .getByTestId(kind === "clicks" ? "click-table" : "conversion-table")
+      .getByRole("button", {
+        name: `View ${kind === "clicks" ? "click" : "conversion"} details ${refreshedId}`,
+        exact: true,
+      });
+    await expect(refreshedRecord).toBeVisible();
+    await expect(refreshedRecord).toHaveText(refreshedId);
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(REFRESHED);
     expect(requests.at(-1)!.searchParams.has("before")).toBe(false);
     if (kind === "conversions") expect(requests.at(-1)!.searchParams.has("context_snapshot_iso")).toBe(false);

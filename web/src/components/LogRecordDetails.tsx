@@ -45,7 +45,7 @@ export default function LogRecordDetails({
         {available.length > 0 ? <Fields fields={available} /> : <p>No captured details</p>}
         {missing.length > 0 && (
           <details className="mt-4">
-            <summary className="cursor-pointer text-sm text-[var(--tc-link)]">
+            <summary tabIndex={0} className="cursor-pointer text-sm text-[var(--tc-link)]">
               Missing fields ({missing.length})
             </summary>
             <p className="mt-2 text-xs text-[var(--tc-text-muted)]">

@@ -59,6 +59,8 @@ async function mock(
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
+    if (url.pathname === "/api/admin/exports" && route.request().method() === "POST")
+      return route.fulfill({ json: { ok: true, row: { id: "fixture-export" } } });
     if (url.pathname === "/api/admin/" + kind) {
       requests.push(url);
       if (options.delay) await options.delay;
@@ -88,6 +90,45 @@ const title = (kind: Kind) => (kind === "clicks" ? "Click details" : "Conversion
 const table = (page: Page, kind: Kind) => page.getByTestId(kind === "clicks" ? "click-table" : "conversion-table");
 
 for (const kind of ["clicks", "conversions"] as const) {
+  test(kind + ": text selection and browser navigation cannot leave a stale detail open", async ({ page }) => {
+    await mock(page, kind, kind === "clicks" ? click : conversion);
+    await page.goto("/reports/" + kind + "?range=7d");
+    const row = table(page, kind).locator("tbody tr").first();
+    const selected = await row
+      .locator("td")
+      .filter({ hasText: "campaign-a" })
+      .first()
+      .evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        const selected = window.getSelection()?.toString();
+        element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        return selected;
+      });
+    expect(selected).toBe("campaign-a");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    await page.getByTestId("filters").click();
+    const filters = page.getByRole("dialog", { name: "Filters", exact: true });
+    await filters.getByRole("button", { name: "Date range", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Date range", exact: true })
+      .getByRole("button", { name: "Yesterday", exact: true })
+      .click();
+    await filters.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("yesterday");
+    await table(page, kind)
+      .getByRole("button", { name: /View .* details/ })
+      .click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.goForward();
+    await expect(table(page, kind).getByRole("button", { name: /View .* details/ })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
   test(kind + ": hidden columns retain keyboard details and Missing fields is operable", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript((kind) => {
@@ -192,6 +233,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect(field(page, "subId1")).toHaveText("广告组一");
     await expect(page.getByRole("dialog")).not.toContainText("never-render-secret");
     await expect(page.getByRole("dialog").locator("img[src=x]")).toHaveCount(0);
+    await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-overview.png") });
     await page.getByText("Missing fields", { exact: false }).click();
     await expect(field(page, "landingId")).toHaveText("No value");
     await expect(field(page, "networkId")).toHaveText("Not collected");
@@ -247,8 +289,17 @@ for (const timezoneId of ["UTC", "Asia/Shanghai", "America/Los_Angeles"]) {
     test.use({ timezoneId });
     for (const kind of ["clicks", "conversions"] as const) {
       test(kind + ": full time and date parts agree near midnight", async ({ page }) => {
+        await page.addInitScript((kind) => {
+          localStorage.setItem(
+            kind === "clicks" ? "clicklog.columns.v2" : "conversionlog.columns.v2",
+            JSON.stringify([kind === "clicks" ? "ts" : "createdAt", "year", "month", "day", "hour"]),
+          );
+        }, kind);
         await mock(page, kind, kind === "clicks" ? click : conversion);
         await page.goto("/reports/" + kind);
+        await expect(table(page, kind)).toContainText(
+          kind === "clicks" ? "2026-01-01 00:30:00" : "2025-12-31 16:30:00",
+        );
         await table(page, kind).locator("tbody tr").first().click();
         await expect(page.getByRole("dialog")).toBeVisible();
         await expect(field(page, kind === "clicks" ? "ts" : "createdAt")).toHaveText(
@@ -256,6 +307,16 @@ for (const timezoneId of ["UTC", "Asia/Shanghai", "America/Los_Angeles"]) {
         );
         await expect(field(page, "hour")).toHaveText(kind === "clicks" ? "00" : "16");
         await expect(field(page, "day")).toHaveText(kind === "clicks" ? "01" : "31");
+        await page.keyboard.press("Escape");
+        const downloaded = page.waitForEvent("download");
+        await page.getByTestId("export").click();
+        const stream = await (await downloaded).createReadStream();
+        const chunks: Buffer[] = [];
+        for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+        const csv = Buffer.concat(chunks).toString("utf8");
+        expect(csv).toContain(
+          kind === "clicks" ? "2026-01-01 00:30:00,2026,01,01,00" : "2025-12-31 16:30:00,2025,12,31,16",
+        );
       });
     }
   });
