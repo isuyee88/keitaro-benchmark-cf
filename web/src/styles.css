@@ -402,6 +402,11 @@ textarea {
   background: var(--tc-surface);
 }
 
+/* Recharts retains the last hover transform while hidden, which can overflow a resized chart. */
+.tc-dashboard-chart .recharts-tooltip-wrapper[style*="visibility: hidden"] {
+  transform: none !important;
+}
+
 /* Compact shared dimensions; text remains readable if artwork is unavailable. */
 .tc-dimension {
   display: inline-flex;

@@ -2,14 +2,32 @@ import { useEffect, useMemo, useState } from "react";
 import DimensionValue from "../components/DimensionValue";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
+import { countryCode, countryLabel } from "../../../shared/countries";
+import { CONVERSION_METRICS_NOTICE } from "../../../shared/report-capabilities";
 
 import DashboardChart from "../components/DashboardChart";
-import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
+import DashboardPreferences from "../components/DashboardPreferences";
+import DateRange, { rangeBounds } from "../components/DateRange";
 import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
-import ReportGrid from "../components/ReportGrid";
+import ReportGrid, { type GridColumn } from "../components/ReportGrid";
 import { Icon } from "../components/icons";
-import { CLICK_COLUMNS, fetchClicks } from "../lib/clicks";
+import { CLICK_COLUMNS, fetchClicks, type ClickRow } from "../lib/clicks";
 import { listAllEntities } from "../lib/entities";
+import {
+  DASHBOARD_COMPARE_FACTORS,
+  DASHBOARD_PANEL_COLUMN_OPTIONS,
+  DASHBOARD_PANEL_OPTIONS,
+  DASHBOARD_PREFS_KEY,
+  dashboardPanelMetricValue,
+  dashboardQueryParams,
+  parseDashboardPreferences,
+  parseDashboardQuery,
+  serializeDashboardPreferences,
+  type DashboardPanelColumnKey,
+  type DashboardPanelKey,
+  type DashboardPreferences as Preferences,
+  type DashboardQueryState,
+} from "../lib/dashboard-state";
 import {
   RANGES,
   fetchDimensionReport,
@@ -20,34 +38,72 @@ import {
   type Bucket,
   type ReportRow,
   type TimeSeriesPoint,
-  presetRange,
 } from "../lib/report";
-// #120：custom 区间 URL 序列化（YYYY-MM-DD，UTC+8 日界）。
-import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
+import { isoToDateTimeLocal } from "../lib/calendar";
 import { fetchSummary } from "../lib/stats";
 import { summaryDeltas } from "../lib/comparison";
 
-const PANELS = [
-  { dim: "campaignId", title: "Campaign" },
-  { dim: "landingId", title: "Landing page" },
-  { dim: "offerId", title: "Offer" },
-  { dim: "sourceId", title: "Source" },
-] as const;
 const RECENT_CLICK_UUID = CLICK_COLUMNS.find((column) => column.key === "clickId")!;
 const RECENT_CLICK_IP = CLICK_COLUMNS.find((column) => column.key === "ip")!;
+const RECENT_COLUMNS: Array<GridColumn<ClickRow>> = [
+  {
+    key: "id",
+    label: RECENT_CLICK_UUID.label,
+    render: (row) => <span className="font-mono text-xs">{RECENT_CLICK_UUID.value(row)}</span>,
+  },
+  { key: "ts", label: "Date and time", render: (row) => fmtDateTime(row.ts) },
+  { key: "campaign", label: "Campaign", render: (row) => row.campaignId },
+  { key: "os", label: "OS Logo", render: (row) => <DimensionValue kind="os" value={row.os} /> },
+  { key: "browser", label: "Browser", render: (row) => <DimensionValue kind="browser" value={row.browser} /> },
+  {
+    key: "ip",
+    label: RECENT_CLICK_IP.label,
+    render: (row) => <span className="whitespace-nowrap font-mono text-xs">{RECENT_CLICK_IP.value(row)}</span>,
+  },
+  { key: "dest", label: "Destination", render: (row) => row.offerId ?? "—" },
+];
 
-function PanelTable({ title, rows }: { title: string; rows: ReportRow[] }) {
+function PanelTable({
+  dim,
+  title,
+  rows,
+  selectedColumns,
+}: {
+  dim: DashboardPanelKey;
+  title: string;
+  rows: ReportRow[];
+  selectedColumns: DashboardPanelColumnKey[];
+}) {
+  const columns: GridColumn<ReportRow>[] = [
+    {
+      key: "name",
+      label: title,
+      render: (row) => {
+        const code = dim === "country" ? countryCode(row.name) : null;
+        const label = dim === "country" ? `${countryLabel(row.name)}${code ? ` (${code})` : ""}` : row.name;
+        return (
+          <span title={label} className="block max-w-[240px] truncate">
+            {label}
+          </span>
+        );
+      },
+    },
+    ...DASHBOARD_PANEL_COLUMN_OPTIONS.filter((column) => selectedColumns.includes(column.key)).map((column) => ({
+      key: column.key,
+      label: column.label,
+      align: "right" as const,
+      render: (row: ReportRow) => {
+        const value = dashboardPanelMetricValue(dim, column.key, row);
+        return typeof value === "number" ? fmtInt(value) : <span title={CONVERSION_METRICS_NOTICE}>{value}</span>;
+      },
+    })),
+  ];
   return (
     <ReportGrid
       testId={`dashboard-${title.toLowerCase().replaceAll(" ", "-")}`}
       rows={rows.slice(0, 8)}
       getKey={(r) => r.name}
-      columns={[
-        { key: "name", label: title, render: (r) => <span className="block max-w-[240px] truncate">{r.name}</span> },
-        { key: "clicks", label: "Clicks", align: "right", render: (r) => fmtInt(r.clicks) },
-        { key: "uniques", label: "UC (campaign)", align: "right", render: (r) => fmtInt(r.uniques) },
-        { key: "conv", label: "Conv.", align: "right", render: (r) => fmtInt(r.conversions) },
-      ]}
+      columns={columns}
     />
   );
 }
@@ -58,48 +114,99 @@ function DashboardPanel({
   since,
   until,
   campaignId,
+  selectedColumns,
 }: {
-  dim: (typeof PANELS)[number]["dim"];
+  dim: DashboardPanelKey;
   title: string;
   since: string;
   until?: string;
   campaignId: string;
+  selectedColumns: DashboardPanelColumnKey[];
 }) {
   const q = useQuery({
     queryKey: ["dash", "panel", dim, since, until, campaignId],
     queryFn: () =>
       fetchDimensionReport(dim, since, { metrics: true, campaignId: campaignId || undefined, untilIso: until }),
     retry: false,
+    enabled: selectedColumns.length > 0,
   });
   return (
     <section className="tc-panel" data-testid={`panel-${dim}`}>
-      <PanelTable title={title} rows={q.data ?? []} />
+      {selectedColumns.length === 0 || q.isPending || q.isError ? (
+        <>
+          <h2 className="border-b border-[var(--tc-border)] px-3 py-2 text-sm">{title}</h2>
+          {selectedColumns.length === 0 ? (
+            <p className="p-3 text-sm text-[var(--tc-muted)]">No top block columns selected.</p>
+          ) : q.isError ? (
+            <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
+              {title} failed: {q.error.message}
+            </p>
+          ) : (
+            <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
+              Loading {title}…
+            </p>
+          )}
+        </>
+      ) : (
+        <PanelTable dim={dim} title={title} rows={q.data} selectedColumns={selectedColumns} />
+      )}
     </section>
   );
 }
 
 export default function Dashboard() {
   const qc = useQueryClient();
-  // #47：range 入 URL（读一次挂载初值，变更 replace 写回），刷新/分享可恢复。
   const [params, setParams] = useSearchParams();
-  // #84：挂载初值快照不用 useRef 挂载读（refs 规则禁止渲染期访问 ref）——
-  // Dashboard 是 index 路由单例，useState 惰性初始化只在首渲染执行一次，行为等价旧 ref。
-  const [range, setRange] = useState<string>(() => {
-    const r = params.get("range") ?? "24h";
-    return RANGES.some((x) => x.key === r) ? r : "24h";
+  const querySnapshot = useMemo(() => ({ state: parseDashboardQuery(params), now: Date.now() }), [params]);
+  const queryState = querySnapshot.state;
+  const [manualClock, setManualClock] = useState<{ snapshot: typeof querySnapshot; now: number } | null>(null);
+  const { dateValue, campaignId, compare, compareFactor } = queryState;
+  const range = dateValue.kind === "preset" ? dateValue.key : "24h";
+  const updateQuery = (patch: Partial<DashboardQueryState>) => {
+    // Query-only navigation commits the URL before Router's transition renders new handlers.
+    const current = new URLSearchParams(window.location.search);
+    const next = dashboardQueryParams(current, { ...parseDashboardQuery(current), ...patch });
+    if (patch.dateValue && next.toString() === current.toString() && current.toString() === params.toString()) {
+      setManualClock({ snapshot: querySnapshot, now: Date.now() });
+    }
+    setParams(next);
+  };
+  // Normalize invalid owned parameters without keeping a second, stale query-state copy.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
+    const canonical = dashboardQueryParams(params, queryState);
+    if (canonical.toString() !== params.toString()) setParams(canonical, { replace: true });
+  }, [params, queryState, setParams]);
+  const [preferenceState, setPreferenceState] = useState(() => {
+    try {
+      return { value: parseDashboardPreferences(localStorage.getItem(DASHBOARD_PREFS_KEY)), error: "" };
+    } catch (error) {
+      return {
+        value: parseDashboardPreferences(null),
+        error: `Dashboard settings storage could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
   });
-  const [campaignId, setCampaignId] = useState("");
-  const [hiddenKpis, setHiddenKpis] = useState<string[]>([]);
-  // #53：range 值统一走 DateRangeValue（preset=8 预设任一；custom=手选起止）。
-  // #120：custom 区间经 URL since/until 参数（YYYY-MM-DD，UTC+8 日界）持久化——
-  // 读一次挂载初值，非法回退 24h（对齐 #47 非法值语义）。
-  const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
-    const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
-    if (custom) return { kind: "custom", range: custom };
-    return { kind: "preset", key: presetRange(range) ?? "24h" };
-  });
+  const preferences = preferenceState.value;
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const applyPreferences = (draft: Preferences): boolean => {
+    try {
+      const serialized = serializeDashboardPreferences(draft);
+      localStorage.setItem(DASHBOARD_PREFS_KEY, serialized);
+      setPreferenceState({ value: parseDashboardPreferences(serialized), error: "" });
+      return true;
+    } catch (error) {
+      setPreferenceState((current) => ({
+        ...current,
+        error: `Dashboard settings could not be saved to storage: ${error instanceof Error ? error.message : String(error)}`,
+      }));
+      return false;
+    }
+  };
   const [dateOpen, setDateOpen] = useState(false);
-  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
+  // Each URL scope captures one instant; explicit reselect/refresh can advance that same scope.
+  const scopeNow = manualClock?.snapshot === querySnapshot ? manualClock.now : querySnapshot.now;
+  const { since, until } = useMemo(() => rangeBounds(dateValue, scopeNow), [dateValue, scopeNow]);
   const bucket: Bucket =
     dateValue.kind === "custom"
       ? Date.parse(until!) - Date.parse(since) <= 86400_000 * 3
@@ -108,26 +215,6 @@ export default function Dashboard() {
       : range === "24h"
         ? "hour"
         : "day";
-
-  // #51 对比区间：off=关；prev=前一时段（主区间同长）；custom=自定义倍数（对主区间）。
-  // URL 参数 compare=off|prev|custom，刷新/分享可恢复（与 #47 range 入 URL 同模式）。
-  // #84：挂载初值快照同 range（useState 惰性初始化，替代 useRef 挂载读）。
-  const [compare, setCompare] = useState<string>(() => {
-    const c = params.get("compare") ?? "off";
-    return ["off", "prev", "custom"].includes(c) ? c : "off";
-  });
-  const [compareFactor, setCompareFactor] = useState(1);
-  useEffect(() => {
-    const next = new URLSearchParams();
-    // #53/#120：preset 写 range=<key>；custom 写 since/until（YYYY-MM-DD）——互斥不并存。
-    if (dateValue.kind === "custom") {
-      const k = customRangeToQueryValues(dateValue.range);
-      next.set("since", k.since);
-      next.set("until", k.until);
-    } else if (range !== "24h") next.set("range", range);
-    if (compare !== "off") next.set("compare", compare);
-    if (next.toString() !== params.toString()) setParams(next, { replace: true });
-  }, [dateValue, range, compare, params, setParams]);
 
   const compareSinceIso = useMemo(() => {
     if (compare === "off") return null;
@@ -170,8 +257,12 @@ export default function Dashboard() {
   });
 
   const deltas = useMemo(
-    () => summaryDeltas(summaryQuery.data, compareSummaryQuery.data),
-    [summaryQuery.data, compareSummaryQuery.data],
+    () =>
+      summaryDeltas(
+        summaryQuery.isSuccess ? summaryQuery.data : undefined,
+        compareSummaryQuery.isSuccess ? compareSummaryQuery.data : undefined,
+      ),
+    [summaryQuery.isSuccess, summaryQuery.data, compareSummaryQuery.isSuccess, compareSummaryQuery.data],
   );
   const comparePoints: TimeSeriesPoint[] = compareSeriesQuery.data ?? [];
 
@@ -186,28 +277,44 @@ export default function Dashboard() {
     queryKey: ["dash", "recent", since, until, campaignId],
     queryFn: () => fetchClicks({ sinceIso: since, untilIso: until, limit: 10, campaignId: campaignId || undefined }),
     retry: false,
+    enabled: preferences.recentColumns.length > 0,
   });
 
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: ["dash"] });
+    if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
+    const nextNow = Date.now();
+    const nextBounds = rangeBounds(dateValue, nextNow);
+    if (nextBounds.since === since && nextBounds.until === until) {
+      void qc.invalidateQueries({ queryKey: ["dash"] });
+    } else {
+      setManualClock({ snapshot: querySnapshot, now: nextNow });
+    }
   };
 
   const points: TimeSeriesPoint[] = seriesQuery.data ?? [];
+  const hiddenKpis = DASHBOARD_KPIS.filter((metric) => !preferences.metrics.some((key) => key === metric.key)).map(
+    (metric) => metric.key,
+  );
+  const selectedPanels = DASHBOARD_PANEL_OPTIONS.filter((panel) => preferences.panels.includes(panel.key));
+  const recentColumns = RECENT_COLUMNS.filter((column) => preferences.recentColumns.some((key) => key === column.key));
 
   return (
     <section>
-      <header className="relative mb-[24px] h-[30.8px]">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="page-title" style={{ marginBottom: 0 }}>
           Dashboard
         </h1>
-        <div className="absolute right-0 top-[8px] flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
           <select
             aria-label="Campaigns"
-            className="tc-select w-[276px]"
+            className="tc-select min-w-0 flex-1 sm:w-[220px] sm:flex-none"
             value={campaignId}
-            onChange={(e) => setCampaignId(e.target.value)}
+            onChange={(e) => updateQuery({ campaignId: e.target.value })}
           >
             <option value="">Campaigns</option>
+            {campaignId && !campaignsQuery.data?.some((campaign) => String(campaign.id) === campaignId) && (
+              <option value={campaignId}>Campaign {campaignId}</option>
+            )}
             {(campaignsQuery.data ?? []).map((c) => (
               <option key={String(c.id)} value={String(c.id)}>
                 {String(c.name ?? c.id)}
@@ -234,10 +341,7 @@ export default function Dashboard() {
               <DateRange
                 ariaLabel="时间范围"
                 value={dateValue}
-                onChange={(v) => {
-                  setDateValue(v);
-                  if (v.kind === "preset") setRange(v.key);
-                }}
+                onChange={(value) => updateQuery({ dateValue: value })}
                 onClose={() => setDateOpen(false)}
               />
             )}
@@ -246,7 +350,7 @@ export default function Dashboard() {
             aria-label="对比区间"
             className="tc-select w-[170px]"
             value={compare}
-            onChange={(e) => setCompare(e.target.value)}
+            onChange={(e) => updateQuery({ compare: e.target.value as DashboardQueryState["compare"] })}
           >
             <option value="off">No comparison</option>
             <option value="prev">Previous period</option>
@@ -257,9 +361,9 @@ export default function Dashboard() {
               aria-label="对比区间长度"
               className="tc-select w-[130px]"
               value={compareFactor}
-              onChange={(e) => setCompareFactor(Number(e.target.value))}
+              onChange={(e) => updateQuery({ compareFactor: Number(e.target.value) })}
             >
-              {[1, 2, 3, 7, 14, 30].map((f) => (
+              {DASHBOARD_COMPARE_FACTORS.map((f) => (
                 <option key={f} value={f}>
                   {f === 1 ? "Same length" : `${f}x longer`}
                 </option>
@@ -269,95 +373,128 @@ export default function Dashboard() {
           <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
             <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
-          <details className="relative">
-            <summary
-              aria-label="仪表盘设置"
-              className="tc-btn tc-icon-btn block cursor-pointer list-none [&::-webkit-details-marker]:hidden"
-            >
-              <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
-            </summary>
-            <div className="absolute right-0 top-10 z-30 w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg">
-              <p className="mb-2 text-sm font-medium">KPI blocks</p>
-              <div className="space-y-1">
-                {DASHBOARD_KPIS.map((k) => (
-                  <label key={k.key} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={!hiddenKpis.includes(k.key)}
-                      onChange={() =>
-                        setHiddenKpis((cur) => (cur.includes(k.key) ? cur.filter((x) => x !== k.key) : [...cur, k.key]))
-                      }
-                    />
-                    {k.label}
-                  </label>
-                ))}
-              </div>
-            </div>
-          </details>
+          <button
+            type="button"
+            aria-label="仪表盘设置"
+            className="tc-btn tc-icon-btn"
+            onClick={() => {
+              setDateOpen(false);
+              setPreferencesOpen(true);
+            }}
+          >
+            <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
+          </button>
         </div>
       </header>
 
-      <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} deltas={deltas} />
-
-      {summaryQuery.error && (
-        <p className="mt-2 text-xs text-[var(--tc-warning-text)]">
-          Summary failed: {(summaryQuery.error as Error).message}
+      {!preferencesOpen && preferenceState.error && (
+        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
+          {preferenceState.error}
+        </p>
+      )}
+      {campaignsQuery.isError && (
+        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
+          Campaign list failed: {campaignsQuery.error.message}
+        </p>
+      )}
+      {preferences.metrics.length === 0 ? (
+        <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">No metrics selected.</p>
+      ) : summaryQuery.isError ? (
+        <p role="alert" className="text-sm text-[var(--tc-neg)]">
+          Summary failed: {summaryQuery.error.message}
+        </p>
+      ) : summaryQuery.isPending ? (
+        <p role="status" className="text-sm text-[var(--tc-muted)]">
+          Loading metrics…
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <div style={{ minWidth: Math.min(preferences.metrics.length * 92, 640) }}>
+            <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} deltas={deltas} />
+          </div>
+        </div>
+      )}
+      {compare !== "off" && compareSummaryQuery.isError && (
+        <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
+          Comparison summary failed: {compareSummaryQuery.error.message}
         </p>
       )}
 
       <div className="mt-[40px]">
-        <DashboardChart
-          points={points}
-          bucket={bucket}
-          sinceIso={since}
-          untilIso={until}
-          compareSinceIso={compareSinceIso ?? undefined}
-          compareUntilIso={since}
-          comparePoints={compare === "off" ? undefined : comparePoints}
-        />
-        {seriesQuery.error && (
-          <p className="mt-1 text-xs text-[var(--tc-neg)]">Chart failed: {(seriesQuery.error as Error).message}</p>
+        {seriesQuery.isError ? (
+          <p role="alert" className="text-sm text-[var(--tc-neg)]">
+            Chart failed: {seriesQuery.error.message}
+          </p>
+        ) : seriesQuery.isPending ? (
+          <p role="status" className="text-sm text-[var(--tc-muted)]">
+            Loading chart…
+          </p>
+        ) : (
+          <DashboardChart
+            points={points}
+            bucket={bucket}
+            sinceIso={since}
+            untilIso={until}
+            compareSinceIso={compareSinceIso ?? undefined}
+            compareUntilIso={since}
+            comparePoints={compare === "off" || !compareSeriesQuery.isSuccess ? undefined : comparePoints}
+          />
         )}
         {compare !== "off" && compareSeriesQuery.error && (
-          <p className="mt-1 text-xs text-[var(--tc-neg)]">
+          <p role="alert" className="mt-1 text-xs text-[var(--tc-neg)]">
             Comparison failed: {(compareSeriesQuery.error as Error).message}
           </p>
         )}
       </div>
 
       <div className="mt-[14px] grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {PANELS.map((p) => (
-          <DashboardPanel key={p.dim} dim={p.dim} title={p.title} since={since} until={until} campaignId={campaignId} />
+        {selectedPanels.map((panel) => (
+          <DashboardPanel
+            key={panel.key}
+            dim={panel.key}
+            title={panel.label}
+            since={since}
+            until={until}
+            campaignId={campaignId}
+            selectedColumns={preferences.panelColumns}
+          />
         ))}
+        {selectedPanels.length === 0 && (
+          <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">No top blocks selected.</p>
+        )}
       </div>
 
       <section className="tc-panel mt-4">
         <h2 className="flex h-[36.7px] items-center border-b border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-3 text-[13px] text-[var(--tc-muted)]">
           Recent Clicks
         </h2>
-        <ReportGrid
-          rows={recentQuery.data?.rows ?? []}
-          getKey={(r) => r.clickId}
-          testId="recent-clicks"
-          columns={[
-            {
-              key: "id",
-              label: RECENT_CLICK_UUID.label,
-              render: (r) => <span className="font-mono text-xs">{RECENT_CLICK_UUID.value(r)}</span>,
-            },
-            { key: "ts", label: "Date and time", render: (r) => fmtDateTime(r.ts) },
-            { key: "campaign", label: "Campaign", render: (r) => r.campaignId },
-            { key: "os", label: "OS Logo", render: (r) => <DimensionValue kind="os" value={r.os} /> },
-            { key: "browser", label: "Browser", render: (r) => <DimensionValue kind="browser" value={r.browser} /> },
-            {
-              key: "ip",
-              label: RECENT_CLICK_IP.label,
-              render: (r) => <span className="whitespace-nowrap font-mono text-xs">{RECENT_CLICK_IP.value(r)}</span>,
-            },
-            { key: "dest", label: "Destination", render: (r) => r.offerId ?? "—" },
-          ]}
-        />
+        {recentColumns.length === 0 ? (
+          <p className="p-3 text-sm text-[var(--tc-muted)]">No recent click columns selected.</p>
+        ) : recentQuery.isError ? (
+          <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
+            Recent clicks failed: {recentQuery.error.message}
+          </p>
+        ) : recentQuery.isPending ? (
+          <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
+            Loading recent clicks…
+          </p>
+        ) : (
+          <ReportGrid
+            rows={recentQuery.data.rows}
+            getKey={(r) => r.clickId}
+            testId="recent-clicks"
+            columns={recentColumns}
+          />
+        )}
       </section>
+      {preferencesOpen && (
+        <DashboardPreferences
+          value={preferences}
+          error={preferenceState.error}
+          onApply={applyPreferences}
+          onClose={() => setPreferencesOpen(false)}
+        />
+      )}
     </section>
   );
 }
