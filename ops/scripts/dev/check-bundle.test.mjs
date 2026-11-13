@@ -66,3 +66,21 @@ test("bundle gate still rejects an entry exceeding the unchanged 128 KiB gzip bu
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout, /limit=128 kB → FAIL/);
 });
+
+for (const misleading of ['data-src="/assets/small.js"', "data-note=' src=\"/assets/small.js\"'"]) {
+  test(`bundle gate never substitutes metadata for the real src: ${misleading}`, () => {
+    const result = check(`<script type="module" ${misleading} src="/assets/index-large.js"></script>`, {
+      "small.js": "console.log(1);",
+      "index-large.js": `export const data = "${randomBytes(180_000).toString("base64")}";`,
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /index-large\.js raw=.*FAIL/);
+  });
+}
+
+test("bundle gate does not mistake data-type for module type", () => {
+  const result = check('<script data-type="module" src="/assets/index-a.js"></script>', {
+    "index-a.js": "console.log(1);",
+  });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+});
