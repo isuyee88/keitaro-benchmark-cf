@@ -68,7 +68,9 @@ async function dashboardApi(page: Page, fail?: (url: URL) => boolean) {
       return route.fulfill({
         json: {
           ok: true,
-          rows: dim ? [{ [dim]: dim === "country" ? "US" : "22", ...summary }] : [{ bucket: SINCE, ...summary }],
+          rows: dim
+            ? [{ [dim]: dim === "country" ? "US" : "22", ...summary }]
+            : [{ bucket: url.searchParams.get("since_iso") ?? SINCE, ...summary }],
         },
       });
     }
@@ -348,5 +350,74 @@ test("Storage failure is visible and settings remain keyboard accessible at mobi
     .uncheck();
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText(/sav|stor|persist/i);
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Hidden desktop tooltip does not overflow the mobile Dashboard and can reopen", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const api = await dashboardApi(page);
+  await page.goto(exactUrl());
+  await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid");
+  const chart = page.getByTestId("dashboard-chart");
+  const gridLine = chart.locator(".recharts-cartesian-grid-horizontal line").first();
+  await gridLine.waitFor({ state: "attached" });
+  const desktopPlot = await gridLine.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return { x: bounds.x, y: bounds.y, width: bounds.width };
+  });
+  const desktopHoverX = desktopPlot.x + desktopPlot.width * 0.8;
+  expect(desktopHoverX).toBeGreaterThan(390);
+  await page.mouse.move(desktopHoverX, desktopPlot.y + 10);
+  const tooltip = chart.locator(".recharts-tooltip-wrapper");
+  await expect(tooltip).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sidebar = page.getByLabel("切换侧栏", { exact: true });
+  if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
+  await expect(sidebar).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .poll(async () => (await chart.locator(".recharts-wrapper").boundingBox())?.width ?? Infinity)
+    .toBeLessThanOrEqual(390);
+  const widths = await page.evaluate(
+    () =>
+      new Promise<{ scrollWidth: number; viewportWidth: number }[]>((resolve) => {
+        const samples: { scrollWidth: number; viewportWidth: number }[] = [];
+        const started = performance.now();
+        const sample = () => {
+          samples.push({ scrollWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth });
+          if (performance.now() - started >= 300) resolve(samples);
+          else requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      }),
+  );
+  await testInfo.attach("mobile-width-samples", { body: JSON.stringify(widths), contentType: "application/json" });
+  expect(
+    widths.filter(({ scrollWidth, viewportWidth }) => scrollWidth > viewportWidth + 1),
+    "A hidden desktop tooltip must not expand the mobile document",
+  ).toEqual([]);
+
+  await chart.scrollIntoViewIfNeeded();
+  const curve = chart.locator(".recharts-line-curve").first();
+  const position = await curve.evaluate((element) => {
+    const path = element as SVGPathElement;
+    const first = path.getPointAtLength(0);
+    const matrix = path.getScreenCTM();
+    if (!matrix) throw new Error("Chart curve has no screen coordinates");
+    const screen = new DOMPoint(first.x, first.y).matrixTransform(matrix);
+    return { x: screen.x, y: screen.y };
+  });
+  await page.mouse.move(position.x, position.y);
+  await expect(tooltip).toBeVisible();
+  for (const label of ["Clicks", "Comparison · Clicks"]) {
+    await expect(
+      tooltip
+        .locator(".recharts-tooltip-item")
+        .filter({ has: page.getByText(label, { exact: true }) })
+        .locator(".recharts-tooltip-item-value"),
+    ).toHaveText("12");
+  }
   expect(api.unexpected).toEqual([]);
 });
