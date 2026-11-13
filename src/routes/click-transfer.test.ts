@@ -4,7 +4,6 @@ import { independentFixture, runtimeOrigin, runtimeSecret } from "../lib/testing
 import { createCt3 } from "../lib/ct3";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows } from "../lib/flow-config";
-import { runtimeSettingsKey } from "../lib/runtime-settings";
 
 describe("internal Send to Campaign delivery", () => {
   let fixture: Awaited<ReturnType<typeof independentFixture>>;
@@ -19,12 +18,12 @@ describe("internal Send to Campaign delivery", () => {
       UPDATE flows SET landing_offer_mode='paired',action_type='send_to_campaign',action_payload='6' WHERE id=2;
       INSERT INTO campaigns(id,name,cost,default_offer_id,default_source_id) VALUES(6,'Child',99,'4','88');
       INSERT INTO flows(id,campaign_id,name,offer_id) VALUES(7,'6','Child flow','4');
+      INSERT INTO app_settings(key,value) VALUES('privacy','{"allowCollectingData":true}');
     `);
     await fixture.DB.prepare("UPDATE campaigns SET parameters=? WHERE id=6")
       .bind(JSON.stringify([{ name: "cost", value: "{cost}" }]))
       .run();
     values = new Map();
-    values.set(runtimeSettingsKey(fixture.env), JSON.stringify({ version: 1, privacy: { allowCollectingData: true } }));
     fixture.env.DOMAIN_CONFIG_CACHE = {
       get: async (key: string) => values.get(key) ?? null,
       put: async (key: string, value: string) => {

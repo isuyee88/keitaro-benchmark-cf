@@ -18,7 +18,7 @@ describe("Campaign browser affinity through entry and CTA", () => {
   const ct3 = createCt3();
   beforeEach(async () => {
     f = await independentFixture("after_click");
-    f.DB.withSession = vi.fn(() => ({ prepare: f.DB.prepare.bind(f.DB) }));
+    f.DB.withSession = vi.fn(() => ({ prepare: f.DB.prepare.bind(f.DB), batch: f.DB.batch.bind(f.DB) }));
     f.DB.raw.exec(`UPDATE campaigns SET bind_visitors='slo' WHERE id=1;
       UPDATE flows SET offer_selection='after_click' WHERE id=2;
       INSERT INTO flow_landing_pool(flow_id,landing_id) VALUES(2,3);

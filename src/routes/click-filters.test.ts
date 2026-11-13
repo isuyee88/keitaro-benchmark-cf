@@ -24,9 +24,37 @@ async function hit(
     flowCreatedAt?: string;
   } = {},
 ) {
+  const DB = options.db ?? (await createTestD1());
+  const campaign = options.campaign ?? {};
+  await DB.batch([
+    DB.prepare("INSERT INTO campaigns(id,name,state) VALUES(1,'Filter Campaign','active') ON CONFLICT(id) DO NOTHING"),
+    DB.prepare(
+      "UPDATE campaigns SET default_source_id=?,inbound_parameters=?,cost_auto=?,send_query_params=?,parameters=? WHERE id=1",
+    ).bind(
+      campaign.defaultSourceId ?? null,
+      JSON.stringify(campaign.inboundAliases ?? {}),
+      campaign.costAuto ? 1 : 0,
+      campaign.sendQueryParams === false ? 0 : 1,
+      JSON.stringify(campaign.parameters ?? []),
+    ),
+    DB.prepare("INSERT INTO flows(id,campaign_id,name) VALUES(1,'1','Filtered') ON CONFLICT(id) DO NOTHING"),
+    DB.prepare("INSERT INTO flows(id,campaign_id,name) VALUES(2,'1','Default') ON CONFLICT(id) DO NOTHING"),
+    DB.prepare(
+      "UPDATE flows SET state='active',is_default=0,position=0,weight=100,filters=?,direct_url='https://matched.example/',created_at=? WHERE id=1",
+    ).bind(filters, options.flowCreatedAt ?? new Date(Date.now()).toISOString()),
+    DB.prepare(
+      "UPDATE flows SET state='active',is_default=1,position=1,weight=100,direct_url='https://fallback.example/' WHERE id=2",
+    ),
+  ]);
+  if (options.source)
+    await DB.prepare(
+      "INSERT INTO sources(id,name,status,inbound_parameters) VALUES(7,'Source',?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,inbound_parameters=excluded.inbound_parameters",
+    )
+      .bind(options.source.status ?? "active", JSON.stringify(options.source.inboundAliases ?? {}))
+      .run();
   const flows = [
     {
-      flowId: "f-filter",
+      flowId: "1",
       campaignId: "1",
       state: "active",
       isDefault: 0,
@@ -37,7 +65,7 @@ async function hit(
       directUrl: "https://matched.example/",
     },
     {
-      flowId: "f-default",
+      flowId: "2",
       campaignId: "1",
       state: "active",
       isDefault: 1,
@@ -57,6 +85,7 @@ async function hit(
     }),
   };
   const env = {
+    DB,
     ENVIRONMENT: "preview",
     CLICK_TOKEN_SECRET: SECRET,
     CLICK_TOKEN_SECRET_PREVIOUS: "previous-test",
@@ -64,7 +93,6 @@ async function hit(
     CLICK_AE: { writeDataPoint: write },
     UNIQUE_DO: { idFromName: vi.fn(), get: () => ({ isUnique: async () => ({ isUnique: true }) }) },
     ...(options.sql ? { ANALYTICS_SQL: { query: options.sql } } : {}),
-    ...(options.db ? { DB: options.db } : {}),
   };
   const token = await createCt3().sign(
     {
@@ -91,8 +119,12 @@ async function hit(
       asOrganization: "Test ISP",
     },
   });
-  const response = await app.request(request, undefined, env);
-  return { response, write, kv, host: new URL(response.headers.get("location") ?? "https://none.example").hostname };
+  try {
+    const response = await app.request(request, undefined, env);
+    return { response, write, kv, host: new URL(response.headers.get("location") ?? "https://none.example").hostname };
+  } finally {
+    if (!options.db) (DB as Awaited<ReturnType<typeof createTestD1>>).close();
+  }
 }
 
 beforeEach(() => vi.restoreAllMocks());
@@ -106,7 +138,7 @@ describe("full Flow filters at the real click boundary", () => {
       query: "region=US_NY&ip=203.0.113.17",
     });
     expect(rejected.host).toBe("fallback.example");
-    expect(rejected.write.mock.calls[0][0].blobs[2]).toBe("f-default");
+    expect(rejected.write.mock.calls[0][0].blobs[2]).toBe("2");
   });
 
   it("shares Campaign > Source > canonical > global inbound mapping with attribution and outbound macros", async () => {
@@ -176,7 +208,7 @@ describe("full Flow filters at the real click boundary", () => {
     const cutoff = Date.parse("2026-11-10T01:00:00.000Z");
     // Completed history 89.25 + 6.5, plus the disjoint live tail 3.25 = lifetime 99.
     // The first hour is outside 24h, so rolling_24h is only 6.5 + 3.25 = 9.75.
-    const live = { flowId: "f-filter", per_hour: 3.25, rolling_24h: 9.75, tail: 3.25, all_time: 1 };
+    const live = { flowId: "1", per_hour: 3.25, rolling_24h: 9.75, tail: 3.25, all_time: 1 };
     let DB: Awaited<ReturnType<typeof createTestD1>>;
 
     beforeEach(async () => {
@@ -189,7 +221,7 @@ describe("full Flow filters at the real click boundary", () => {
       for (let hour = firstHour; hour < cutoff; hour += 3_600_000) {
         if (hour === skipHour) continue;
         const clicks = hour === firstHour ? 89.25 : hour === cutoff - 3_600_000 ? 6.5 : 0;
-        const data = clicks ? [{ flowId: "f-filter", clicks }] : [];
+        const data = clicks ? [{ flowId: "1", clicks }] : [];
         const result = await rollupFlowClickHour(
           {
             DB,
@@ -269,7 +301,7 @@ describe("full Flow filters at the real click boundary", () => {
     });
   });
 
-  it.each([undefined, { data: null }, { data: [{ flowId: "f-filter", per_hour: -1, rolling_24h: 0, all_time: 0 }] }])(
+  it.each([undefined, { data: null }, { data: [{ flowId: "1", per_hour: -1, rolling_24h: 0, all_time: 0 }] }])(
     "does not treat failed counters as zero: %j",
     async (result) => {
       vi.spyOn(console, "warn").mockImplementation(() => {});

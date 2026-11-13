@@ -100,18 +100,23 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     },
   );
 
-  it("rejects an unpublished independent pointer without falling back to the token Offer", async () => {
+  it("ignores an unpublished KV pointer but rejects a missing live immutable version without Offer fallback", async () => {
     const flows = JSON.parse(values.get("flows:1")!);
     delete flows[0].flowVersionId;
     values.set("flows:1", JSON.stringify(flows));
-    expect((await click()).status).toBe(404);
+    expect((await click()).status).toBe(302);
+    fixture.writeClick.mockClear();
+    await fixture.DB.prepare(
+      "UPDATE flows SET schema_revision='55555555-5555-4555-8555-555555555555' WHERE id=2",
+    ).run();
+    expect((await click()).status).toBe(503);
     expect(fixture.writeClick).not.toHaveBeenCalled();
   });
 
   it.each(["paired", "independent"].flatMap((mode) => ["301", "302", "meta", "js"].map((kind) => [mode, kind])))(
     "Click API wraps the actual %s %s Offer destination and records one click",
     async (mode, kind) => {
-      fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare });
+      fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare, batch: fixture.DB.batch });
       await fixture.DB.prepare("UPDATE offers SET redirect_type=? WHERE id=4").bind(kind).run();
       if (mode === "paired") {
         await fixture.DB.prepare("UPDATE flows SET landing_offer_mode='paired',offer_id='4' WHERE id=2").run();
@@ -149,7 +154,7 @@ describe("Campaign link to independent runtime and primary capacity", () => {
   );
 
   it("Click API treats the origin Landing as metadata when no Flow matches", async () => {
-    fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare });
+    fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare, batch: fixture.DB.batch });
     await fixture.DB.prepare("UPDATE campaigns SET default_offer_id='4' WHERE id=1").run();
     await fixture.DB.prepare("UPDATE flows SET state='disabled' WHERE id=2").run();
     await syncCampaignFlows(fixture.env.DOMAIN_CONFIG_CACHE, fixture.DB, "1");
@@ -175,7 +180,7 @@ describe("Campaign link to independent runtime and primary capacity", () => {
   });
 
   it("Click API preserves the paired Offer failure when its saved URL is malformed", async () => {
-    fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare });
+    fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare, batch: fixture.DB.batch });
     await fixture.DB.prepare("UPDATE offers SET url='https://' WHERE id=4").run();
     await fixture.DB.prepare("UPDATE flows SET landing_offer_mode='paired',offer_id='4' WHERE id=2").run();
     await syncCampaignFlows(fixture.env.DOMAIN_CONFIG_CACHE, fixture.DB, "1");

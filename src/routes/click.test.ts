@@ -513,8 +513,8 @@ describe("GET /c/:token 点击热路径", () => {
     expect(new URL(res.headers.get("location")!).origin).toBe("https://offer.example");
   });
 
-  it("inactive flow 不参与决策 → 回退 token offer，AE 不记该 flow（F3）", async () => {
-    const token = await ct3.sign(makePayload({ flowId: "flow-1" }), SECRET);
+  it("Campaign token 的 inactive flow 不参与决策 → 回退 token offer，AE 不记该 flow（F3）", async () => {
+    const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const inactive = JSON.stringify([
       {
         flowId: "flow-1",
@@ -533,6 +533,11 @@ describe("GET /c/:token 点击热路径", () => {
     expect(dp.blobs[1]).toBe("offer-1");
     expect(dp.blobs[2]).toBe("");
     expect(dp.blobs[3]).toBe("");
+    const bound = await ct3.sign(makePayload({ flowId: "flow-1" }), SECRET);
+    writeDataPoint.mockClear();
+    const inactiveBoundResponse = await app.request(`/c/${bound}`, { headers: { "user-agent": "M" } }, env);
+    expect(inactiveBoundResponse.status).toBe(404);
+    expect(writeDataPoint).not.toHaveBeenCalled();
   });
 
   it("token 未绑定 flow → 用 campaign 默认 flow 的 offer（F3）", async () => {

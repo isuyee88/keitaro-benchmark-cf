@@ -4,6 +4,7 @@ import { UniqueShard } from "../durable/UniqueShard";
 import { createCt3 } from "../lib/ct3";
 import { toFlowConfig, type FlowConfig } from "../lib/flow-config";
 import * as offerCapacity from "../lib/offer-capacity";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const SECRET = "visitor-binding-test";
 const ct3 = createCt3();
@@ -172,11 +173,26 @@ describe("#135 paired Landing/Offer browser affinity", () => {
   );
 
   it("retains the original paired Offer when capacity temporarily sends delivery to an alternative", async () => {
-    const f = pairedFixture("slo");
-    const db = {};
+    const f = fixture("1");
+    const db = await createTestD1();
     Object.assign(f.env, { DB: db });
+    db.raw.exec(`
+      INSERT INTO campaigns(id,name,state,bind_visitors) VALUES(1,'Campaign','active','slo');
+      INSERT INTO flows(id,campaign_id,name,state) VALUES(2,'1','Paired','active');
+      INSERT INTO landings(id,name,html) VALUES(3,'First','<p>L1</p>'),(4,'Second','<p>L2</p>');
+      INSERT INTO offers(id,name,url) VALUES
+        (5,'Original','https://destination.example/original'),
+        (6,'Other','https://destination.example/other'),
+        (7,'Alternative','https://destination.example/alternative');
+      INSERT INTO flow_schema_rows(flow_id,landing_id,offer_id,weight,position)
+        VALUES(2,'3','5',1,0),(2,'4','6',1,1);
+    `);
+    vi.spyOn(crypto, "randomUUID")
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000001")
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000003")
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
     const capacity: offerCapacity.OfferCapacity = {
-      offerId: "O1",
+      offerId: "5",
       enabled: false,
       exhausted: false,
       timezone: "UTC",
@@ -184,20 +200,29 @@ describe("#135 paired Landing/Offer browser affinity", () => {
       total: { used: 0, limit: null, remaining: null },
     };
     const resolve = vi.spyOn(offerCapacity, "resolveCapacityOffer").mockResolvedValue({
-      offerId: "capacity-alternative",
+      offerId: "7",
       url: "https://destination.example/alternative",
       redirectType: "302",
       capacity,
     });
-    const first = await f.hit();
-    expect(first.status).toBe(200);
-    expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs[1]).toBe("capacity-alternative");
-    expect([...f.records].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({ offerId: "O1" });
-    resolve.mockResolvedValue({ offerId: "O1", url: "https://destination.example/O1", redirectType: "302", capacity });
-    const repeat = await f.hit(visitorCookie(first));
-    expect(repeat.status).toBe(200);
-    expect(resolve).toHaveBeenNthCalledWith(2, db, "O1");
-    expect(f.env.CLICK_AE.writeDataPoint.mock.calls[1][0].blobs[1]).toBe("O1");
+    try {
+      const first = await f.hit();
+      expect(first.status).toBe(200);
+      expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs[1]).toBe("7");
+      expect([...f.records].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({ offerId: "5" });
+      resolve.mockResolvedValue({
+        offerId: "5",
+        url: "https://destination.example/original",
+        redirectType: "302",
+        capacity,
+      });
+      const repeat = await f.hit(visitorCookie(first));
+      expect(repeat.status).toBe(200);
+      expect(resolve).toHaveBeenNthCalledWith(2, db, "5");
+      expect(f.env.CLICK_AE.writeDataPoint.mock.calls[1][0].blobs[1]).toBe("5");
+    } finally {
+      db.close();
+    }
   });
 
   it.each(["privacy", "cookies"])("does not persist paired targets when %s disables binding", async (disabled) => {
