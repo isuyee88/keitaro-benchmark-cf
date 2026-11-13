@@ -44,6 +44,14 @@ async function list(query = "") {
 }
 
 describe("#194 export history pagination", () => {
+  it("keeps an empty snapshot empty after a later insertion without truncating valid offsets", async () => {
+    const empty = await list();
+    expect(empty).toMatchObject({ rows: [], total: 0, snapshot_id: 0, has_more: false });
+    await seed(1);
+    expect(await list("snapshot_id=0")).toMatchObject({ rows: [], total: 0, snapshot_id: 0, has_more: false });
+    expect(await list("offset=100001")).toMatchObject({ rows: [], total: 1, offset: 100001, has_more: false });
+  });
+
   it("reaches all 121 records with equal timestamps in stable numeric ID order", async () => {
     await seed(121);
     const first = await list("limit=25");
@@ -91,12 +99,14 @@ describe("#194 export history pagination", () => {
   it.each([
     "offset=-1",
     "offset=1.5",
-    "offset=100001",
+    "offset=9007199254740992",
+    "offset=9007199254740991",
     "offset=oops",
     "snapshot_id=-1",
     "snapshot_id=1.5",
     "snapshot_id=9007199254740992",
     "snapshot_id=oops",
+    "snapshot_id=",
     `q=${"x".repeat(201)}`,
   ])("rejects invalid paging and search parameters: %s", async (query) => {
     const response = await call(`/api/admin/exports?${query}`);
@@ -125,5 +135,18 @@ describe("#194 export history pagination", () => {
     expect(download.status).toBe(200);
     expect(download.headers.get("content-type")).toBe("text/csv; charset=utf-8");
     expect(await download.text()).toBe("currency,date\r\nEUR,2026-11-10\r\n");
+  });
+
+  it("preserves the BOM and Unicode bytes stored by CSV producers through the download API", async () => {
+    const content = "\uFEFFcurrency,date,name\r\nEUR,2026-11-10,报告\r\n";
+    const bytes = new TextEncoder().encode(content);
+    await DB.prepare(
+      "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_at) VALUES ('unicode.csv', 'csv', ?, ?, ?)",
+    )
+      .bind(bytes.length, content, CREATED)
+      .run();
+    const response = await call("/api/admin/exports/1/download");
+    expect(response.status).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   });
 });

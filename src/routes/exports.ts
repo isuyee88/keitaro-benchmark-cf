@@ -50,14 +50,16 @@ exports.get("/", async (c) => {
   )
     return c.json({ ok: false, status: 400, error: "snapshot_id must be a non-negative safe integer" }, 400);
   const rawSearch = c.req.query("q") ?? "";
-  if (rawSearch.length > 200)
-    return c.json({ ok: false, status: 400, error: "q must be at most 200 characters" }, 400);
+  if (rawSearch.length > 200) return c.json({ ok: false, status: 400, error: "q must be at most 200 characters" }, 400);
   const search = rawSearch.trim();
   // An insertion ID bounds membership even for reports recorded with an old created_at.
   // Existing windows keep their bound when a row is removed; refresh starts a new window.
   const snapshotId =
     requestedSnapshot ??
-    Number((await c.env.DB.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM exported_reports").first<{ id: number }>())?.id ?? 0);
+    Number(
+      (await c.env.DB.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM exported_reports").first<{ id: number }>())?.id ??
+        0,
+    );
   const where = "id <= ? AND instr(lower(file_name), lower(?)) > 0";
   // Read count and page in one transaction. Content stays on the separate download endpoint.
   const [count, page] = await c.env.DB.batch([
@@ -68,7 +70,15 @@ exports.get("/", async (c) => {
   ]);
   const total = Number((count.results[0] as { total: number } | undefined)?.total ?? 0);
   const rows = serializeEntityRows(page.results as Record<string, unknown>[]);
-  return c.json({ ok: true, limit, offset, total, has_more: offset + rows.length < total, snapshot_id: snapshotId, rows });
+  return c.json({
+    ok: true,
+    limit,
+    offset,
+    total,
+    has_more: offset + rows.length < total,
+    snapshot_id: snapshotId,
+    rows,
+  });
 });
 
 exports.post("/", async (c) => {
