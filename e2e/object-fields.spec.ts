@@ -644,7 +644,7 @@ test("#253 saving Geo profiles invalidates the narrow projection within the same
   await page.getByTestId("geo-profile-create").click();
   const dialog = page.getByRole("dialog", { name: "Geo profile" });
   await dialog.getByLabel("Name", { exact: true }).fill("Fresh DACH");
-  await dialog.getByLabel("Countries", { exact: true }).fill("DE, AT, CH");
+  await dialog.getByLabel("Countries", { exact: true }).selectOption(["DE", "AT", "CH"]);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const beforeReturn = control.settingsReads.length;
@@ -1227,7 +1227,10 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await offerDialog.getByLabel("Conversion timezone").fill("America/New_York");
   // country 在 Settings tab（note-only 备注）。
   await offerDialog.getByRole("button", { name: "Settings", exact: true }).click();
-  await offerDialog.getByLabel("Countries (JSON, note-only)").fill('["US","DE"]');
+  for (const code of ["US", "DE"]) {
+    await offerDialog.getByRole("searchbox", { name: "Search Countries", exact: true }).fill(code);
+    await offerDialog.getByRole("listbox", { name: "Countries", exact: true }).selectOption(code);
+  }
   await offerDialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect.poll(() => posts.length).toBe(1);
   expect(posts[0].body).toMatchObject({

@@ -4,7 +4,12 @@
 // M7 同步简化：postback 路由内直接 fetch + 可配超时（默认 5s），失败不回滚转化（502 让上游重试）。
 // M7+ 异步队列：Queues or DO Alarms 改造，加指数退避重试。
 import type { ConversionRecord } from "./conversions";
-import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
+import {
+  isAllowedOutboundPostbackDestination,
+  isAllowedOutboundPostbackUrlTemplate,
+  MAX_POSTBACK_TARGETS,
+} from "./outbound-url";
+import { readSourcePostbackScope } from "../../shared/postback-statuses";
 
 export interface S2SPostback {
   name: string;
@@ -22,6 +27,7 @@ export interface CampaignEntity {
 export interface SourceEntity {
   id: string;
   s2s_postback?: string | null; // URL 模板字符串
+  s2s_statuses?: string | null; // JSON status list; missing/empty preserves unrestricted delivery.
 }
 
 export interface NetworkEntity {
@@ -109,13 +115,30 @@ function isS2SPostback(value: unknown): value is S2SPostback {
 }
 
 /** Revalidate JSON at runtime because old rows and direct DB writes bypass entity schemas. */
-function parseS2SPostbacks(json: string | null | undefined): S2SPostback[] {
-  if (!json) return [];
+function parseS2SPostbacks(json: string | null | undefined): { rows: S2SPostback[]; invalidScopedTarget: boolean } {
+  const empty = { rows: [], invalidScopedTarget: false };
+  if (!json) return empty;
   try {
-    const arr = JSON.parse(json);
-    return Array.isArray(arr) ? arr.filter(isS2SPostback).slice(0, MAX_POSTBACK_TARGETS) : [];
+    const arr: unknown = JSON.parse(json);
+    if (!Array.isArray(arr)) return empty;
+    return {
+      rows: arr.filter(isS2SPostback).slice(0, MAX_POSTBACK_TARGETS),
+      // A declared Campaign URL with a corrupt scope is not permission to send to a different Source.
+      invalidScopedTarget: arr.some((value: unknown) => {
+        if (!value || typeof value !== "object") return false;
+        const row = value as Partial<S2SPostback>;
+        return (
+          typeof row.value === "string" &&
+          isAllowedOutboundPostbackUrlTemplate(row.value) &&
+          row.statuses !== undefined &&
+          (!Array.isArray(row.statuses) ||
+            row.statuses.length > 7 ||
+            row.statuses.some((status) => typeof status !== "string"))
+        );
+      }),
+    };
   } catch {
-    return [];
+    return empty;
   }
 }
 
@@ -158,8 +181,8 @@ export function buildPostbackRequests(
 
   // 优先级 1：campaign.s2s_postbacks（数组，可多条）
   const campaignPostbacks = parseS2SPostbacks(campaign?.s2s_postbacks);
-  if (campaignPostbacks.length > 0) {
-    for (const pb of campaignPostbacks) {
+  if (campaignPostbacks.rows.length > 0) {
+    for (const pb of campaignPostbacks.rows) {
       if (!shouldSend(rec, pb.statuses)) continue;
       const method = pb.method === "POST" ? "POST" : "GET";
       const url = appendParams(pb.value, pb.params ?? [], rec);
@@ -175,9 +198,12 @@ export function buildPostbackRequests(
     }
     return requests; // campaign 级非空，忽略 source/network
   }
+  if (campaignPostbacks.invalidScopedTarget) return [];
 
   // 优先级 2：source.s2s_postback（单条 URL 模板）
   if (source?.s2s_postback) {
+    const scope = readSourcePostbackScope(source.s2s_statuses);
+    if (!scope.ok || !shouldSend(rec, scope.statuses)) return [];
     const url = appendParams(source.s2s_postback, [], rec);
     if (url) requests.push({ url: url.toString(), method: "GET", entityType: "source_id", entityId: source.id });
     if (requests.length > 0) return requests;
@@ -200,6 +226,11 @@ export async function sendPostbackRequests(
   const retries = Math.min(Math.max(Math.trunc(maxRetries), 0), 2);
   return Promise.all(
     requests.map(async (req): Promise<PostbackResult> => {
+      // Persisted jobs and manual retries can predate configuration validation.
+      // Enforce the destination policy again at the final fetch boundary.
+      if (!isAllowedOutboundPostbackDestination(req.url)) {
+        return { url: req.url, method: req.method, error: "invalid_outbound_url", latency: 0, attempts: 0 };
+      }
       const start = Date.now();
       let lastError = "network error";
       for (let attempt = 1; attempt <= retries + 1; attempt += 1) {

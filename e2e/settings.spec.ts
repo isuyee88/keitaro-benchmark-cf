@@ -245,7 +245,9 @@ test("Geo profiles：Create 后即时 PUT 并渲染", async ({ page }) => {
   await page.getByTestId("geo-profile-create").click();
   const dialog = page.getByRole("dialog", { name: "Geo profile" });
   await dialog.getByLabel("Name", { exact: true }).fill("DACH");
-  await dialog.getByLabel("Countries", { exact: true }).fill("Germany, Austria, Switzerland");
+  for (const code of ["DE", "AT", "CH"]) {
+    await dialog.getByLabel("Countries", { exact: true }).selectOption(code);
+  }
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(dialog).toBeHidden();
@@ -254,7 +256,7 @@ test("Geo profiles：Create 后即时 PUT 并渲染", async ({ page }) => {
   expect(saved?.key).toBe("geo_profiles");
   expect((saved?.value as any).items.at(-1)).toMatchObject({
     name: "DACH",
-    countries: ["Germany", "Austria", "Switzerland"],
+    countries: ["DE", "AT", "CH"],
   });
 });
 

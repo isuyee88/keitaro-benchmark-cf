@@ -3,17 +3,20 @@ import * as ipaddr from "ipaddr.js";
 const MAX_URL_LENGTH = 2048;
 export const MAX_POSTBACK_TARGETS = 16;
 
-/** Reject internal destinations before a configured callback reaches Worker fetch(). */
+/** Configuration templates keep their own length limit before parameters are expanded. */
 export function isAllowedOutboundPostbackUrlTemplate(value: string): boolean {
   if (value.length === 0 || value.length > MAX_URL_LENGTH) return false;
+  return isAllowedOutboundPostbackDestination(value);
+}
 
+/** Revalidate the actual fetch destination without imposing a template limit on appended parameters. */
+export function isAllowedOutboundPostbackDestination(value: string): boolean {
   const authority = /^https?:\/\/([^/?#]*)/i.exec(value)?.[1];
   if (!authority || authority.includes("{") || authority.includes("}")) return false;
 
-  const probe = value.replace(/\{[a-z][a-z0-9_]*\}/gi, "placeholder");
   let url: URL;
   try {
-    url = new URL(probe);
+    url = new URL(value);
   } catch {
     return false;
   }

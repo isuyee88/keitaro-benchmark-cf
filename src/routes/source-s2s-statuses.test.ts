@@ -50,13 +50,13 @@ describe("Source S2S status scope across real HTTP and SQLite", () => {
     expect(row.s2s_statuses).toBe('["sale","lead"]');
     const path = `/api/admin/sources/${row.id}`;
     expect(await (await api(path)).json()).toMatchObject({ row: { s2s_statuses: '["sale","lead"]' } });
-    expect((await api(path, "PUT", { s2s_statuses: '["rejected"]' })).status).toBe(200);
+    expect((await api(path, "PUT", { ...row, s2s_statuses: '["rejected"]' })).status).toBe(200);
     expect(await (await api(path)).json()).toMatchObject({
       row: { s2s_statuses: '["rejected"]', s2s_postback: "https://source.example/pb" },
     });
-    expect((await api(path, "PUT", { s2s_statuses: null })).status).toBe(200);
+    expect((await api(path, "PUT", { ...row, s2s_statuses: null })).status).toBe(200);
     expect(await (await api(path)).json()).toMatchObject({ row: { s2s_statuses: null } });
-    expect((await api(path, "PUT", { s2s_statuses: '["custom"]' })).status).toBe(400);
+    expect((await api(path, "PUT", { ...row, s2s_statuses: '["custom"]' })).status).toBe(400);
     expect(await (await api(path)).json()).toMatchObject({ row: { s2s_statuses: null } });
   });
 

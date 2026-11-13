@@ -12,6 +12,8 @@ async function mockSourceApi(page: Page, initial?: Source, rejectFirstSave = fal
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === "/api/branding") return route.fulfill({ json: { ok: true, logo: null, favicon: null } });
+    if (path === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
     if (path.startsWith("/api/admin/settings")) return route.fallback();
     if (path === "/api/admin/auth/me")
       return route.fulfill({ json: { ok: true, sub: "admin", iat: 1, exp: 9999999999 } });
@@ -102,7 +104,9 @@ test("#295 malformed saved status scope is visible and cannot silently become un
     s2s_statuses: '["unknown"]',
   });
   await page.goto("/sources/7");
-  await expect(page.getByRole("alert")).toContainText("Invalid saved status scope");
+  await expect(page.getByRole("group", { name: "Send only statuses", exact: true }).getByRole("alert")).toContainText(
+    "Invalid saved status scope",
+  );
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   expect(api.writes).toEqual([]);
   await page.getByRole("button", { name: "Reset status scope", exact: true }).click();

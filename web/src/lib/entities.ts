@@ -70,7 +70,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "settings", label: "Settings rows (JSON)", type: "textarea" },
       { key: "values_json", label: "Values rows (JSON)", type: "textarea" },
       // 0029 对齐 epic（#139 payout 结算口径 + #143 capacity 存储半边 + country 备注）。
-      { key: "country", label: "Countries (JSON, note-only)", type: "textarea", placeholder: '["US","DE"]' },
+      { key: "country", label: "Countries", type: "textarea" },
       {
         key: "payout_type",
         label: "Payout type",
@@ -307,6 +307,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "template", label: "From template", type: "template" },
       { key: "traffic_loss", label: "Traffic loss (%)", type: "number", defaultValue: 0 },
       { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
+      { key: "s2s_statuses", label: "Send only statuses", type: "textarea" },
       // #68：api_config 由 RowsEditor 渲染为结构化 key-value 行（提交时序列化 JSON 存原字段）。
       { key: "api_config", label: "Parameters", type: "textarea" },
       { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },

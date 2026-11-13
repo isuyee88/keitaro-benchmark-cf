@@ -9,6 +9,8 @@ import CampaignLists from "../components/CampaignLists";
 import CampaignClickApi from "../components/CampaignClickApi";
 import TemplateCombobox from "../components/TemplateCombobox";
 import RelationSelect from "../components/RelationSelect";
+import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
+import CountryJsonField from "../components/CountryJsonField";
 import FlowPoolEditor from "../components/FlowPoolEditor";
 import FlowMonitoringPanel from "../components/FlowMonitoringPanel";
 import FlowFiltersEditor from "../components/FlowFiltersEditor";
@@ -43,6 +45,7 @@ import { flowPoolPayload, parseFlowPool, type FlowPoolEntry } from "../lib/flow-
 import { exportFlowSchema, importFlowSchema } from "../lib/flow-schema-transfer";
 import { FLOW_ACTION_TYPES, resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../../shared/postback-statuses";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
 import { flowFiltersFormError, inboundAliasesFormError } from "../lib/flow-filter-form";
@@ -119,7 +122,18 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     "": ["name", "campaign_id", "group_name", "folder", "type", "state", "html"],
   },
   sources: {
-    "": ["name", "group_name", "type", "template", "traffic_loss", "s2s_postback", "inbound_parameters", "api_config"],
+    "": [
+      "name",
+      "status",
+      "group_name",
+      "type",
+      "template",
+      "traffic_loss",
+      "s2s_postback",
+      "s2s_statuses",
+      "inbound_parameters",
+      "api_config",
+    ],
   },
   networks: {
     "": ["name", "status", "group_name", "template", "postback_url", "offer_parameters", "notes"],
@@ -169,7 +183,7 @@ const MAX_ZIP_BYTES = 5 * 1024 * 1024;
 /** #72：Keitaro Statuses 枚举（7 项）——与 Settings → Conversion types 的 6 默认类型
  * （无 new）口径不同：Statuses 是回传过滤状态，含 new（未确认）；落库归一由服务端
  * normalizeConversionStatus 承担，此处只约束存值合法（与服务端 POSTBACK_STATUSES 对齐）。 */
-const S2S_STATUSES = ["new", "sale", "lead", "rejected", "trash", "registration", "deposit"];
+const S2S_STATUSES = POSTBACK_STATUSES;
 const S2S_PARAM_PRESETS = ["Keyword", "Cost", "Currency", "External ID", "Creative ID", "Ad Campaign ID", "Site"];
 
 /** Keitaro Add a postback 行：URL + Method(GET/POST) + Statuses 多选 + 可展开参数矩阵。 */
@@ -1103,11 +1117,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const filterError = name === "flows" ? flowFiltersFormError(String(form.filters ?? "")) : "";
   const inboundError =
     name === "campaigns" || name === "sources" ? inboundAliasesFormError(String(form.inbound_parameters ?? "")) : "";
-  const editorValidationError = schemaError || filterError || inboundError;
+  const sourceScopeError =
+    name === "sources" && !readSourcePostbackScope(form.s2s_statuses ?? "").ok ? "Invalid saved status scope" : "";
+  const editorValidationError = schemaError || filterError || inboundError || sourceScopeError;
   const newFlowFilterError = flowFiltersFormError(flowForm.filters);
 
   const body = () => {
-    if (filterError || inboundError) throw new Error(filterError || inboundError);
+    if (filterError || inboundError || sourceScopeError)
+      throw new Error(filterError || inboundError || sourceScopeError);
     const out: Record<string, unknown> = {};
     for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
@@ -1451,6 +1468,24 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           );
         }
         const rowField = ROW_FIELDS[name]?.[key];
+        if (name === "offers" && key === "country") {
+          return (
+            <CountryJsonField
+              key={key}
+              value={String(form[key] ?? "")}
+              onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+            />
+          );
+        }
+        if (name === "sources" && key === "s2s_statuses") {
+          return (
+            <SourcePostbackStatuses
+              key={key}
+              value={String(form[key] ?? "")}
+              onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+            />
+          );
+        }
         if (name === "campaigns" && key === "s2s_postbacks") {
           return (
             <div key={key} className="space-y-2">

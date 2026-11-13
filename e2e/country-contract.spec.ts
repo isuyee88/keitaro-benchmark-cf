@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { mockBrandingApi, mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
+import { COUNTRY_CODES } from "../shared/countries";
 
 type Row = Record<string, unknown>;
 
@@ -90,20 +91,29 @@ async function choose(page: Page, code: string) {
 
 test("Geo profiles display names, save codes and insert into a saveable Flow within the same SPA", async ({ page }) => {
   const state = await fixture(page);
-  await page.goto("/maintenance/geo-profiles");
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByLabel("Insert from a list 1")).toContainText("Legacy countries");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Maintenance", exact: true }).first().click();
+  await page.getByRole("link", { name: "Geo profiles", exact: true }).first().click();
   await expect(page.getByTestId("geo-profiles-table")).toContainText("United States, Canada");
   await page.getByTestId("geo-profile-create").click();
   const dialog = page.getByRole("dialog", { name: "Geo profile", exact: true });
   await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("DACH");
   for (const code of ["DE", "AT", "CH"]) await choose(page, code);
+  await dialog.screenshot({ path: ".gstack/gallery-analogy-20261113/country-selection.png" });
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
+  await page
+    .getByTestId("geo-profiles-table")
+    .screenshot({ path: ".gstack/gallery-analogy-20261113/geo-profile-country-names.png" });
   const saved = state.settings.saves.at(-1) as {
     key: string;
     value: { items: Array<{ name: string; countries: string[] }> };
   };
   expect(saved.value.items.at(-1)).toMatchObject({ name: "DACH", countries: ["DE", "AT", "CH"] });
-  await page.getByRole("link", { name: "Flows", exact: true }).first().click();
+  await page.goBack();
   await page.getByRole("link", { name: "Country flow", exact: true }).click();
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByLabel("Insert from a list 1").selectOption({ label: "DACH" });
@@ -117,6 +127,42 @@ test("Geo profiles display names, save codes and insert into a saveable Flow wit
   expect(state.unexpected).toEqual([]);
 });
 
+test("Flow insertion rejects profiles exceeding the condition limit without truncating the group", async ({ page }) => {
+  const state = await fixture(page, COUNTRY_CODES.slice(0, 51));
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByLabel("Insert from a list 1").selectOption("legacy");
+  await expect(page.getByTestId("flow-filters-editor").getByRole("alert")).toContainText("50 country values");
+  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR");
+  await page.getByTestId("flow-filters-editor").screenshot({
+    path: ".gstack/gallery-analogy-20261113/country-profile-limit.png",
+  });
+  expect(state.unexpected).toEqual([]);
+});
+
+test("country search, keyboard selection, explicit clear and cancel preserve the saved selection", async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto("/maintenance/geo-profiles");
+  await page.getByRole("button", { name: "Legacy countries", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Geo profile", exact: true });
+  const search = dialog.getByRole("searchbox", { name: "Search Countries", exact: true });
+  await search.fill("No country named Atlantis");
+  await expect(dialog.getByRole("status")).toHaveText("No unselected countries match.");
+  await search.fill("Germany");
+  const choices = dialog.getByRole("listbox", { name: "Countries", exact: true });
+  await choices.focus();
+  await choices.press("ArrowDown");
+  await expect(dialog).toContainText("Germany (DE)");
+  await dialog.getByRole("button", { name: "Clear Countries", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Legacy countries", exact: true }).click();
+  await expect(dialog).toContainText("United States (US)");
+  await expect(dialog).toContainText("Canada (CA)");
+  expect(state.settings.saves).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
 test("country selection retains unknown legacy values, supports removal and keeps draft after failed save", async ({
   page,
 }) => {
@@ -127,6 +173,7 @@ test("country selection retains unknown legacy values, supports removal and keep
   const dialog = page.getByRole("dialog", { name: "Geo profile", exact: true });
   await expect(dialog).toContainText("United States (US)");
   await expect(dialog).toContainText("Atlantis (Unknown country)");
+  await dialog.screenshot({ path: ".gstack/gallery-analogy-20261113/country-unknown-legacy.png" });
   await choose(page, "DE");
   state.setFailSave(true);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();

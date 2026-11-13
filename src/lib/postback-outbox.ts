@@ -200,11 +200,12 @@ export async function drainPostbackOutbox(
       }
 
       const retryable =
-        result.status === undefined ||
-        result.status === 408 ||
-        result.status === 425 ||
-        result.status === 429 ||
-        result.status >= 500;
+        result.error !== "invalid_outbound_url" &&
+        (result.status === undefined ||
+          result.status === 408 ||
+          result.status === 425 ||
+          result.status === 429 ||
+          result.status >= 500);
       const terminal = !retryable || row.attempts >= MAX_ATTEMPTS;
       const nextAttempt = new Date(finishedAtMs + retryDelayMs(row.attempts)).toISOString();
       const update = await db

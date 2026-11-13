@@ -80,9 +80,9 @@ describe("Geo profile country producer/consumer contract", () => {
       );
       expect(put.status).toBe(200);
       const expected = [{ id: "custom", name: "Custom", countries: ["DE", "AT", "CH", "Legacy country"] }];
-      const stored = await DB.prepare("SELECT value FROM app_settings WHERE key = ?")
+      const stored = (await DB.prepare("SELECT value FROM app_settings WHERE key = ?")
         .bind("geo_profiles")
-        .first<{ value: string }>();
+        .first()) as { value: string } | null;
       expect(JSON.parse(stored!.value)).toEqual({ items: expected });
       const settings = await adminRequest("/api/admin/settings", {}, bindings);
       expect(settings.status).toBe(200);

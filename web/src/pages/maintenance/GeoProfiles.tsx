@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Modal from "../../components/Modal";
 import { fetchSettings, newId, saveSettings, type GeoProfile } from "../../lib/settings";
 import { invalidateGeoProfiles } from "../../lib/geo-profiles";
+import CountrySelect from "../../components/CountrySelect";
+import { countryLabel, normalizeCountryValues } from "../../../../shared/countries";
 
 export default function GeoProfiles() {
   const qc = useQueryClient();
@@ -12,7 +14,6 @@ export default function GeoProfiles() {
   const [items, setItems] = useState<GeoProfile[]>([]);
   const [editing, setEditing] = useState<GeoProfile | null>(null);
   const [draft, setDraft] = useState<GeoProfile>({ id: "", name: "", countries: [] });
-  const [countriesText, setCountriesText] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,21 +44,15 @@ export default function GeoProfiles() {
 
   const openNew = () => {
     setDraft({ id: newId("geo"), name: "", countries: [] });
-    setCountriesText("");
     setEditing({ id: "", name: "", countries: [] });
   };
   const openEdit = (item: GeoProfile) => {
-    setDraft({ ...item, countries: [...item.countries] });
-    setCountriesText(item.countries.join(", "));
+    setDraft({ ...item, countries: normalizeCountryValues(item.countries) });
     setEditing(item);
   };
   const commit = () => {
-    const countries = countriesText
-      .split(",")
-      .map((c) => c.trim())
-      .filter(Boolean);
-    if (!draft.name.trim() || countries.length === 0) return;
-    const nextItem = { ...draft, countries };
+    if (!draft.name.trim() || draft.countries.length === 0) return;
+    const nextItem = { ...draft, name: draft.name.trim(), countries: normalizeCountryValues(draft.countries) };
     const next = items.some((i) => i.id === nextItem.id)
       ? items.map((i) => (i.id === nextItem.id ? nextItem : i))
       : [...items, nextItem];
@@ -114,7 +109,9 @@ export default function GeoProfiles() {
                     {item.name}
                   </button>
                 </td>
-                <td className="whitespace-normal py-2 text-[var(--tc-muted)]">{item.countries.join(", ")}</td>
+                <td className="whitespace-normal py-2 text-[var(--tc-muted)]">
+                  {normalizeCountryValues(item.countries).map(countryLabel).join(", ")}
+                </td>
                 <td>
                   <button
                     type="button"
@@ -143,17 +140,11 @@ export default function GeoProfiles() {
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
             </label>
-            <label className="block text-sm">
-              <span className="mb-1 block">Countries</span>
-              <textarea
-                className="min-h-[120px] w-full rounded-md border border-[var(--tc-border)] p-3 text-sm"
-                aria-label="Countries"
-                placeholder="United States, Canada"
-                value={countriesText}
-                onChange={(e) => setCountriesText(e.target.value)}
-              />
-              <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">Comma-separated country names.</span>
-            </label>
+            <CountrySelect
+              value={draft.countries}
+              onChange={(countries) => setDraft({ ...draft, countries })}
+              disabled={saving}
+            />
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
                 Cancel
@@ -161,7 +152,7 @@ export default function GeoProfiles() {
               <button
                 type="button"
                 className="tc-btn tc-btn-primary"
-                disabled={saving || !draft.name.trim() || !countriesText.trim()}
+                disabled={saving || !draft.name.trim() || draft.countries.length === 0}
                 onClick={commit}
               >
                 {saving ? "Saving…" : "Save"}

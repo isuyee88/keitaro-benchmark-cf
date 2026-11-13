@@ -303,4 +303,81 @@ npm exec vitest -- run --project=unit src/lib/offer-landing-metadata.test.ts src
 
 门禁仍是 gzip level 9、字节数除以 1024、**≤128 KiB**，没有提高阈值。当前入口实测 **123.50 KiB**；Vite 控制台的十进制 gzip 数值不能直接与 KiB 门禁混用。
 
-最终完整本地门禁仍以干净 HEAD 的 `local-preflight.json` 收据为准。远程真实点击/回读、完整 Preview E2E、合并与生产发布未被上述本地测试替代；#289/#292/#290 不在此文档中关闭。#290 完整结算、#295 Source 状态范围、#287 明细、#288 时区与其它清单余项继续按第 4 节推进。
+最终完整本地门禁仍以干净 HEAD 的 `local-preflight.json` 收据为准。远程真实点击/回读、完整 Preview E2E、合并与生产发布未被上述本地测试替代；#289/#292/#290 不在此文档中关闭。#295 的续批本地实现见第 10 节；#290 完整结算、#287 明细、#288 时区与其它清单余项继续按第 4 节推进。
+
+## 10. 续批：Source、国家契约与同类排查
+
+本批响应“继续修余下差异，并排查类似页面、接口、技术栈”。沿用隔离工作树，不改原 D 盘其他聊天负责的日期/Offer 自动金额代码。修复对照图库 V09/V13/V25，并沿共享缓存、国家数据、普通/批量回传及历史重试路径检查消费者，避免只补表单字段。
+
+### 10.1 已实现的契约
+
+| 范围 | 根因与修复 | 保留的边界 |
+| --- | --- | --- |
+| Source 状态范围 #295 | 增加 `s2s_statuses`、可选状态 UI、API 白名单和 0047 可空列；普通回传与导入共用入队前过滤 | NULL/空数组继续全部发送；非法显式范围不发送；Campaign 优先；自定义 Conversion Type 政策仍归 #296 |
+| Source 生命周期 | 字段已有但未列入 Source 表单，补 `status` 保存回读入口 | 不由这次 UI 补全新增 paused 对回传的运行含义 |
+| 历史队列目的地 | 旧 outbox 绕过构建期校验，最终 fetch 前补同一目标安全规则；拒绝任务终态失败，不发请求/自动重试 | 不重写历史 URL，不将旧任务发送到后来编辑的新 Source；redirect 继续 manual |
+| 合法长 GET | 独立审查发现 sender 误用 2048 模板长度；拆成模板校验与最终目的地校验 | 保留模板原上限和 IP/协议/主机/端口/凭据规则，允许追加参数后的合法长 URL |
+| Geo 国家组 #300 | 共享代码/名称目录，Settings GET/PUT 与 runtime 共用规范化；UI 名称显示、代码保存 | 未知历史值保留并标记，不猜测或删除；Geo schema 原 300 值上限未改 |
+| Flow 国家组插入 | Geo 允许 300 值而 Flow 单条件最多 50；未知国家或合并超限时整组拒绝并说明，原条件不变 | 不截断组，不提高现有 Flow 上限 |
+| Offer Countries #293 | 用共享搜索多选器替代常规 JSON 输入；提供移除、清空和保存重开 | 仍是 note-only；未编辑的 NULL/原文不变，损坏历史 JSON 显式修复；原 100 值 API 上限不变 |
+| 共享筛选缓存 #209 | FilterDialog 使用独立 `filter-options` 前缀，漏掉实体保存失效；迁入 `entities/<type>/table-filter-options` | 与 RelationSelect/ObjectList 键结构不冲突；不再靠等待 30 秒过期或刷新整页 |
+
+接口契约同步到 [API 规划](api-plan.md)，并纠正 Settings parity card 中“无出站发送器”的过时描述。独立发布审查还发现 D1 技能误称本地 preflight 自动连接远端迁移检查，已改为明确的本地收据与独立远端检查边界。
+
+### 10.2 失败、修复和独立验证
+
+| 证据 | 结果与出处 |
+| --- | --- |
+| 缓存 RED `e9da034` | 4 个浏览器目标失败：Offer/Source/Network 改名及新建 Source 后筛选器目录陈旧 |
+| Source RED `764c7e3` | 34 个目标失败；API/普通回传/导入/编辑器覆盖 |
+| 国家契约 RED `7b350fc` | 6 个目标失败；Settings/runtime 国家名未转成可匹配国家码 |
+| 历史投递 RED `ccf006f` | 13 项中的 12 项失败，私网等历史目标实际到达 fetch |
+| Offer RED `026ce11` | 3 个浏览器旅程失败：结构化选择、损坏原文修复、NULL 保留 |
+| 长 URL RED `97db088` | 28 项中 1 项失败：合法配置生成 2131 字符 URL，却零 fetch |
+| Source/投递 GREEN | 10 个文件实例 **136/136**、exit 0；`long-postback-green.log` |
+| 独立 Worker/安全复跑 | 6 文件 **99/99**、exit 0；长 URL P2 关闭，未发现其他阻断 |
+| 国家后端/Flow 回归 | **93/93**、exit 0；含真实内存 SQLite Settings HTTP/runtime 和 US/DE/FR 过滤匹配 |
+| Source 浏览器 | **4/4**、exit 0、无重试；`source-status-browser-green.log` |
+| 缓存/既有筛选器浏览器 | **16/16**、exit 0、无重试；`../gallery-remaining-20261113/filter-cache-green-final.log` |
+| Country + Offer 浏览器 | **8/8**、exit 0、无重试；`country-browser-coverage/`；六张截图均实际打开检查 |
+
+以上本批证据默认位于 `.gstack/gallery-analogy-20261113/`。浏览器使用独立 offline `127.0.0.1:8809`，新增旅程拦截全部 `/api/**` 并拒绝未匹配请求；这些结果证明本地 UI，不是生产 API 验收。失败用例保留原日志，未用 GREEN 覆盖 RED。
+
+覆盖率分母分别记录，不汇总为全仓百分比：
+
+- 四个后端文件（Source scope、URL policy、outbound、outbox）Node V8：语句 **188/205（91.70%）**、分支 **249/285（87.36%）**、函数 **29/30（96.66%）**、行 **164/171（95.90%）**；各文件各指标均 ≥80%。
+- 国家 helper：语句/函数/行 **100%**，分支 **16/20（80%）**。
+- CountrySelect Chromium V8：语句 **22/22**、分支 **12/12**、函数 **10/10**、行 **20/20**；CountryJsonField：**12/12、8/8、4/4、10/10**。均逐 entry 核对 sourcemap 与源码、记录 SHA，无忽略过滤。
+- SourcePostbackStatuses Chromium V8：语句/行 **9/10（90%）**、分支/函数 **5/6（83.33%）**。
+
+截图：[Geo 选择](../.gstack/gallery-analogy-20261113/country-selection.png)、[国家名称列表](../.gstack/gallery-analogy-20261113/geo-profile-country-names.png)、[未知历史值](../.gstack/gallery-analogy-20261113/country-unknown-legacy.png)、[Flow 超限保留原条件](../.gstack/gallery-analogy-20261113/country-profile-limit.png)、[Offer 国家备注](../.gstack/gallery-analogy-20261113/offer-country-selection.png)、[原文修复](../.gstack/gallery-analogy-20261113/offer-country-json-repair.png)。
+
+### 10.3 举一反三的剩余边界
+
+| 同类范围 | 代码核实与处置 |
+| --- | --- |
+| 关系/目录缓存 | RelationSelect、ObjectList.useFilterOptions、FlowFavouriteInsert 已归入 entities 失效族；本批只修漏掉的 FilterDialog |
+| 所有出站消费者 | 普通 postback、import、Cron drain 与手动 retry 已覆盖；历史任务保持捕获的 URL；ConversionType.sendPostback 仍仅持久化，#296 未实施 |
+| 结构化编辑 | Settings/Values 已有 RowsEditor；Landing 已有 sandbox preview 与 ZIP 存储，不重复造组件；ZIP 不解包、Redirect subtype 仍属 #294 |
+| 历史可达性 | Maintenance Logs 固定加载 100 条，客户端 API 已有 cursor，#193 仍需分页接线；ExportedReports 默认 100 条且后端无分页，#194 仍需前后端闭环 |
+| 金额/技术契约 | #290 的 revenue/payout 独立、缺失金额与显式零、upsell 计数、混合币种与报表成本需要一致策略；本批没有自动改金额或改写历史导入。#135 保留当前成本语义；#291 原目录其他聊天的工作不混入本分支 |
+| 依赖工具链 | `npm audit --json` **exit 1，10 moderate，0 high/critical**；锁文件每个命中 node 均 `dev:true`，根 advisory 为 minimatch globparts 放大，经 ESLint/typescript-eslint 传播。开发/CI 升级风险仍待解决，本批未安装依赖、未 force 降级，不能称 audit clean |
+| AI 接手文档 | API 和 parity 描述纠偏，D1 技能区分本地收据/远端迁移；以代码、实测和发布证据交叉核对，不能将文档字段清单当成运行完成 |
+
+### 10.4 迁移与交付边界
+
+实际只读执行 `node ops/scripts/dev/d1-drift-check.mjs` 与 `node ops/scripts/dev/expand-only-guard.mjs`，两项 **exit 0**：远端已应用 **47 条 ⊆ 本地 48 条**，唯一 pending 为 `0047_source_s2s_statuses.sql`，expand-only 通过。没有 apply 迁移或部署。0047 先增可空列，旧行 NULL 保持原行为；新代码上线必须遵循既有 guard → migrate → Worker upload 的顺序。回滚代码保留新增列，不做删列收缩。
+
+非作者 reviewer 已审查前端/国家/缓存/Worker 最终差异；发布专项 reviewer 确认迁移顺序、PR、Preview、确切提交 status、版本验收与回滚门禁均保留，无新增阻断。
+
+最终在源码提交后串行生成干净 HEAD 收据并运行构建、bundle、关联浏览器组。确切 SHA、tree、命令和实际数字存于忽略目录 `final-verification.md` 及 Git 内部 `local-preflight.json`，避免为了补写摘要再次使收据过期。预期重放命令如下，最终通过以日志和收据为准：
+
+```powershell
+node ops/scripts/dev/preflight-push.mjs
+npm run build
+npm run check:bundle
+$env:PLAYWRIGHT_BASE_URL='http://127.0.0.1:8809'
+npm exec playwright -- test e2e/source-s2s-statuses.spec.ts e2e/country-contract.spec.ts e2e/offer-countries.spec.ts e2e/filter-cache.spec.ts e2e/filter-builder.spec.ts e2e/settings.spec.ts e2e/object-fields.spec.ts e2e/relation-select.spec.ts --retries=0 --workers=4 --output=.gstack/gallery-analogy-20261113/final-playwright
+```
+
+当前本地分支包含前批修复及 TDD 检查点；没有推送、合并或生产部署，不能关闭整个对齐工作项。既有 PR #308 的无关祖先仍须在后续 PR 整理时隔离；不借本轮修复绕过门禁或带入无关变更。

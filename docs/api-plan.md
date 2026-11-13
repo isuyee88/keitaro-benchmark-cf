@@ -7,6 +7,7 @@
 > **#272 S2S 日志读取契约**：新增任务队列和尝试历史两个管理员读取接口；参数、UTC 时间口径、分页/汇总及脱敏规则见 [S2S 日志契约](parity/s2s-log-contract.md)。
 > **2026-11-13，#301 实现契约**：Network 回调参考不再作为出站兜底；Offer 参数进入实际跳转 URL。方向、签名宏、合并优先级与有界快照传播见 [Network / Offer 契约](parity/network-offer-contract.md)，环境验收状态另见图库实施记录。
 > **2026-11-13，#290 前置修复**：GET、表单及 JSON 的金额字段读取已统一；现行 Postback 契约见 §1.1。本次只修输入丢失，不实现 Offer CPA/CPC、固定金额、追加转化或汇率政策。下文 M2/M4 的占位响应、`DO NOTHING` 与拟议 `payout→revenue` 映射属于历史规划，不可作为当前接口用法。
+> **2026-11-13，#295 / #300 本地实现**：Source 新增 `s2s_statuses`，普通回传与批量导入在入队前共用状态过滤；Geo profiles 将已知国家名规范为代码。现行契约见本节国家组说明和 §1.3 Source 小节；0047 尚未应用远端，本地实现不代表生产已上线。
 > **2026-11-09，#230 访问契约更新**：报表、统计、归因、自定义指标公式改为管理员 Bearer 读取，HTTP 一律 `no-store`；内部 KV 聚合缓存保留。下列现行契约覆盖原规划中的匿名公开读取与 HTTP 短缓存策略。
 > **2026-11-10，Flow/Offer 输出契约更新**：Schema 三种模式互斥；Flow 自有 Offer 可在 Campaign 无默认 Offer 时签发链接。Offer 点击响应支持 301/302/Meta/JavaScript，细节与旧 KV 升级边界见 [现行契约](parity/flow-schema-contract.md)。
 > **2026-11-10，#242 独立池草稿契约**：0033 扩展 `landing_offer_mode`、服务端 `schema_revision` 与两个池表；默认 paired，independent 只允许 inactive 草稿，尚不执行流量。PUT 的省略/清空、CAS、JSON v2、显式缺失 Flow 的 404 与回滚底线均以同一份 [现行契约](parity/flow-schema-contract.md#independent-pool-drafts) 为准。
@@ -59,10 +60,13 @@
 坏 JSON、超界数据、绑定或数据库故障均返回安全的 503 `geo_profiles_unavailable`，
 不回落到默认值。读取前限制 JSON 文本大小，再按现有 schema 校验；省略
 `countries` 兼容规范化为 `[]`，国家值继续允许原有 1–80 字符规则，不新增 ISO2
-限制。该端点不读取全量 Settings、不返回 postback key，也不读取或回填 runtime KV
+输入拒绝规则。2026-11-13 起，Settings GET/PUT 与 runtime 投影共用 schema，
+已知英文国家名或代码规范为大写代码并去重，未知历史值保留。Flow 插入国家组时
+拒绝含未知国家或合并后超过单条件 50 值的整组，保留原条件，不静默截断。
+该端点不读取全量 Settings、不返回 postback key，也不读取或回填 runtime KV
 快照。Filters 使用独立的严格有界解析器与查询键，携带取消信号和 `no-store`，
 加载／失败／空态不影响手工编辑；Geo profiles 保存后失效该查询键。现有 Settings
-GET 与其他消费者的行为不在本次变更范围。
+GET 也使用上述国家规范化；其他设置字段的契约保持各自定义。
 
 **#230 调用方与旧 HTTP 缓存收敛**：上述管理数据端点的匿名/坏/过期 Bearer 请求返回 401，且在读取内部缓存或查询 AE/D1 前停止；鉴权配置错误按既有规则 fail-closed。运维脚本通过 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 调用真实登录端点，或显式注入已有 `ADMIN_TOKEN`；不得用 JWT secret 在本地签发管理员 token。六个报表/归因验收脚本共用 `ops/scripts/dev/admin-session.mjs`，校验响应 `Cache-Control: no-store`，只输出状态、行数和形状判据，不打印 token、clickId、出站 URL、公式、财务值或归因明细。
 
@@ -162,6 +166,26 @@ GET 与其他消费者的行为不在本次变更范围。
 - 唯一键：`offers.url`、`domains.hostname`（API 侧先 `.toLowerCase()` + FQDN 正则，再落 UNIQUE 索引）。
 - 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除原为硬删，F7 #7 起改为 `archived_at` 软删（恢复/永久删除见 §1.6）；POST 不返回 `Location` 头（body 内含 `row.id`）。**KV 失效已接入（PERF1）**：点击链路读 `DOMAIN_CONFIG_CACHE`，`offers` 创建/更新写穿 KV（1h TTL）、删除同步移除键；KV 写失败不回滚 D1。
 - 校验：`src/lib/entities.ts` 的 zod schema；URL 仅 http(s)、currency ISO-4217 三位、枚举字段走 `CHECK` + zod 双层。
+
+#### Source 出站状态范围（#295，2026-11-13 本地实现）
+
+`sources` CRUD 新增可空 JSON 文本字段 `s2s_statuses`（0047 迁移），例如
+`"[\"sale\",\"lead\"]"`。仅接受 `new/sale/lead/rejected/trash/registration/deposit`，
+大小写精确匹配，文本最多 512 字符、数组最多 7 项。缺省、NULL、空字符串及空数组
+保留历史“全部发送”；非法显式值返回 400，历史损坏值在运行时不发送。
+PUT 仍是全量替换，遗漏该字段会使用默认 NULL，调用方应回传完整 Source 配置。
+
+普通 `/api/postback` 与 `/api/admin/conversions/import` 在构建出站任务时读取同一配置，
+沿用既有转化状态归一和 Campaign 优先级。Campaign 有有效目标但状态范围类型损坏时，
+不能据此回退到 Source；整段历史坏 JSON 的既有回退行为未改变。
+Source 生命周期 `status` 与这里的发送范围是不同字段；本批只补其编辑保存入口，
+不新增 paused 对出站调度的运行语义。Conversion Type 的 `sendPostback` 消费仍归 #296。
+
+已入队任务按入队时捕获的 URL 投递，之后编辑 Source 不重定向历史任务。
+自动/手动重试都在最终 fetch 前复验目标；不允许的目标记录 `invalid_outbound_url` 并终态失败，
+不实际 fetch 或自动重试。配置模板仍限 2048 字符，参数追加后的合法长 URL 不受该模板限制。
+请求继续使用 `redirect: manual`。完整本地证据和未上线边界见
+[图库实施记录 §10](evidence-gallery-implementation-2026-11-13.md#10-续批source-国家契约与同类排查)。
 
 #### Favourite Flow 共享与插入（#259）
 
