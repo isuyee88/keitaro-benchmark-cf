@@ -186,6 +186,13 @@ describe("DO lifecycle release plan", () => {
       "ops/scripts/dev/prod-smoke.mjs",
       ".github/workflows/deploy.yml",
       "ops/scripts/ci/do-lifecycle.test.mjs",
+      "ops/scripts/ci/release-evidence.mjs",
+      "ops/scripts/dev/local-deploy.mjs",
+      "ops/scripts/dev/local-deploy.test.mjs",
+      "ops/scripts/dev/local-release-evidence.mjs",
+      "ops/scripts/dev/local-release-evidence.test.mjs",
+      "ops/scripts/dev/stage-verify.mjs",
+      "ops/scripts/dev/stage-verify.test.mjs",
     );
     assert.equal(call("planLifecycle", value).mode, "bootstrap");
   });
@@ -406,6 +413,10 @@ describe("explicit secret successor provenance", () => {
   }
   it("proves an explicitly selected older code identity while preserving missing real version annotations", async () => {
     const f = fixture();
+    f.current.resources.bindings.reverse();
+    f.current.annotations["workers/tag"] = null;
+    f.current.annotations["workers/message"] = "";
+    const before = JSON.stringify(f.current);
     const actual = await call("inspectRemoteState", f.io);
     assert.equal(actual.versionId, previous);
     assert.equal(actual.versionTag, null);
@@ -416,6 +427,7 @@ describe("explicit secret successor provenance", () => {
     assert.equal(actual.codeProvenance.message, message);
     assert.match(actual.codeProvenance.fingerprint, /^[a-f0-9]{64}$/);
     assert.equal(JSON.stringify(actual).includes("never-return"), false);
+    assert.equal(JSON.stringify(f.current), before);
     assert.equal(f.reads.filter((args) => args[0] === "versions").length, 2);
   });
   for (const change of [
@@ -442,6 +454,12 @@ describe("explicit secret successor provenance", () => {
     },
     (f) => {
       f.reference.metadata.created_on = "invalid";
+    },
+    (f) => {
+      f.reference.metadata.created_on = 1;
+    },
+    (f) => {
+      f.current.metadata.created_on = "invalid";
     },
     (f) => {
       f.current.resources.script.etag = "b".repeat(64);
@@ -480,6 +498,29 @@ describe("explicit secret successor provenance", () => {
     (f) => {
       f.current.resources.bindings = null;
     },
+    (f) => {
+      f.current.resources.script = null;
+    },
+    (f) => {
+      f.current.resources.script_runtime = {};
+      f.reference.resources.script_runtime = {};
+    },
+    (f) => {
+      f.current.resources.bindings[0].name = "";
+    },
+    (f) => {
+      f.current.resources.bindings[0].type = "";
+    },
+    (f) => {
+      f.reference.resources.bindings.push({ name: "KEY", type: "secret_text" });
+    },
+    (f) => {
+      f.io.baselineVersionId = previous;
+    },
+    (f) => {
+      f.io.baselineVersionId += "\n";
+      f.reference.id = f.io.baselineVersionId;
+    },
   ])
     it("rejects every unproven source, resource difference or invalid reference", async () => {
       const f = fixture();
@@ -489,6 +530,7 @@ describe("explicit secret successor provenance", () => {
   it("does not use the selected baseline for a normally tagged release or infer one without an explicit selection", async () => {
     const f = fixture();
     f.current.annotations = { "workers/tag": tag, "workers/message": message };
+    f.io.baselineVersionId = "ignored-for-a-proven-tagged-release";
     const actual = await call("inspectRemoteState", f.io);
     assert.equal(actual.versionTag, tag);
     assert.equal(actual.codeProvenance ?? null, null);
@@ -537,6 +579,26 @@ describe("explicit secret successor provenance", () => {
     proven.codeProvenance.fingerprint = "f".repeat(64);
     await assert.rejects(() => call("executeLifecycle", "before-upload", io), /Production state changed/);
   });
+  it("rejects malformed proof before planning and does not call a changed proof an unchanged recovery", async () => {
+    const proven = await call("inspectRemoteState", fixture().io);
+    const source = { ...input(), remote: proven };
+    const plan = call("planLifecycle", source);
+    assert.equal(call("recoveryDecision", plan, proven, "unused").action, "none");
+    for (const changed of [
+      { source: "unproven" },
+      { referenceVersionId: previous },
+      { referenceVersionId: "bad" },
+      { fingerprint: "bad" },
+      { fingerprint: proven.codeProvenance.fingerprint + "\n" },
+      { tag: `gh-${candidateSha}` },
+      { message: "bad" },
+    ]) {
+      const current = { ...proven, codeProvenance: { ...proven.codeProvenance, ...changed } };
+      assert.throws(() => call("planLifecycle", { ...source, remote: current }));
+      assert.equal(call("recoveryDecision", plan, current, "unused").action, "manual");
+    }
+    assert.throws(() => call("planLifecycle", { ...source, remote: { ...proven, versionTag: tag } }));
+  });
 });
 
 describe("explicit release provenance", () => {
@@ -574,6 +636,8 @@ describe("explicit release provenance", () => {
       [`gh-${baseSha}`, localMessage().replace("/309 ", "/0 ")],
       [`gh-${baseSha}`, localMessage().replace(releaseId, "bad")],
       [`gh-${baseSha}`, localMessage() + "\nunsafe"],
+      [`gh-${baseSha}`, localMessage() + "\n"],
+      [`gh-${baseSha}`, `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123\r`],
       [`gh-${baseSha}`, `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/`],
       [
         `gh-${baseSha}`,
