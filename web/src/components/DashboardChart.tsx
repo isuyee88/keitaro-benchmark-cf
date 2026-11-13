@@ -94,7 +94,7 @@ export default function DashboardChart({
   });
 
   return (
-    <div style={{ height }} className="w-full" data-testid="dashboard-chart">
+    <div style={{ height }} className="tc-dashboard-chart w-full" data-testid="dashboard-chart">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <CartesianGrid stroke={chrome.grid} vertical={false} />
