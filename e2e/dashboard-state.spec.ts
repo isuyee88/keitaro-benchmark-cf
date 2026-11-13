@@ -1,0 +1,270 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const SINCE = "2026-11-11T01:15:00.000Z";
+const UNTIL = "2026-11-12T02:45:00.000Z";
+const IP = "2001:db8:1234:5678:9abc:def0:1234:5678";
+const summary = {
+  ok: true,
+  clicks: 12,
+  uniques: 10,
+  conversions: 2,
+  rejected: 0,
+  cost: 1,
+  revenue: 6,
+  payout: 2,
+  profit: 5,
+  roi: 5,
+  conversionRate: 1 / 6,
+};
+
+async function dashboardApi(page: Page, fail?: (url: URL) => boolean) {
+  const requests: URL[] = [];
+  const unexpected: string[] = [];
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (fail?.(url)) return route.fulfill({ status: 503, json: { ok: false, error: "fixture unavailable" } });
+    if (path === "/api/admin/campaigns") {
+      return route.fulfill({
+        json: {
+          ok: true,
+          rows: [
+            { id: "22", name: "Campaign A" },
+            { id: "23", name: "Campaign B" },
+          ],
+          total: 2,
+        },
+      });
+    }
+    if (path === "/api/settings" || path === "/api/runtime/settings") {
+      return route.fulfill({ json: { ok: true, settings: {}, items: [] } });
+    }
+    if (path === "/api/runtime/custom-metrics") return route.fulfill({ json: { ok: true, items: [] } });
+    if (["/api/stats/summary", "/api/report/over", "/api/admin/clicks"].includes(path)) {
+      requests.push(url);
+      if (path === "/api/stats/summary") return route.fulfill({ json: summary });
+      if (path === "/api/admin/clicks") {
+        return route.fulfill({
+          json: {
+            ok: true,
+            rows: [
+              {
+                clickId: "original-click-uuid",
+                ts: SINCE,
+                campaignId: url.searchParams.get("campaign_id") ?? "22",
+                offerId: "23",
+                os: "Windows",
+                browser: "Chrome",
+                requestContext: { ip: IP },
+              },
+            ],
+            has_more: false,
+          },
+        });
+      }
+      const dim = url.searchParams.get("dim");
+      return route.fulfill({
+        json: {
+          ok: true,
+          rows: dim ? [{ [dim]: dim === "country" ? "US" : "22", ...summary }] : [{ bucket: SINCE, ...summary }],
+        },
+      });
+    }
+    unexpected.push(path);
+    return route.fulfill({ status: 501, json: { ok: false, error: "Unexpected offline request" } });
+  });
+  return { requests, unexpected };
+}
+
+function exactUrl(extra = "") {
+  return `/?${new URLSearchParams({ campaign: "22", since: SINCE, until: UNTIL, compare: "custom", compareFactor: "3", keep: "bookmark" })}${extra}`;
+}
+
+test("Dashboard restores a shared exact scope and sends it to every data section", async ({ page }) => {
+  const api = await dashboardApi(page);
+  await page.goto(exactUrl());
+  await expect(page.getByLabel("Campaigns", { exact: true })).toHaveValue("22");
+  await expect(page.getByLabel("对比区间长度", { exact: true })).toHaveValue("3");
+  await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid");
+  await expect.poll(() => api.requests.length).toBeGreaterThanOrEqual(9);
+  const comparisonSince = new Date(Date.parse(SINCE) - (Date.parse(UNTIL) - Date.parse(SINCE)) * 3).toISOString();
+  for (const request of api.requests) {
+    expect(request.searchParams.get("campaign_id"), request.pathname).toBe("22");
+    const comparison = request.searchParams.get("since_iso") === comparisonSince;
+    expect(request.searchParams.get("since_iso")).toBe(comparison ? comparisonSince : SINCE);
+    expect(request.searchParams.get("until_iso")).toBe(comparison ? SINCE : UNTIL);
+    if (comparison) expect(["/api/stats/summary", "/api/report/over"]).toContain(request.pathname);
+  }
+  expect(api.requests.filter((u) => u.searchParams.get("since_iso") === comparisonSince)).toHaveLength(2);
+  expect(new URL(page.url()).searchParams.get("keep")).toBe("bookmark");
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Campaign and comparison edits survive refresh and browser back/forward", async ({ page }) => {
+  const api = await dashboardApi(page);
+  await page.goto(exactUrl("&tag=one&tag=two"));
+  const campaigns = page.getByLabel("Campaigns", { exact: true });
+  const factor = page.getByLabel("对比区间长度", { exact: true });
+  await expect(campaigns).toHaveValue("22");
+  await campaigns.selectOption("23");
+  await expect(page).toHaveURL(/campaign=23/);
+  await factor.selectOption("7");
+  await expect(page).toHaveURL(/compareFactor=7/);
+  await page.reload();
+  await expect(campaigns).toHaveValue("23");
+  await expect(factor).toHaveValue("7");
+  await page.goBack();
+  await expect(factor).toHaveValue("3");
+  await expect(campaigns).toHaveValue("23");
+  await page.goBack();
+  await expect(campaigns).toHaveValue("22");
+  await page.goForward();
+  await expect(campaigns).toHaveValue("23");
+  const params = new URL(page.url()).searchParams;
+  expect(params.get("since")).toBe(SINCE);
+  expect(params.get("until")).toBe(UNTIL);
+  expect(params.get("keep")).toBe("bookmark");
+  expect(params.getAll("tag")).toEqual(["one", "two"]);
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Preferences use draft Apply/Cancel, persist all four sections, and restore defaults only on Apply", async ({
+  page,
+}) => {
+  const api = await dashboardApi(page);
+  await page.goto(exactUrl());
+  const open = () => page.getByLabel("仪表盘设置", { exact: true }).click();
+  await open();
+  const dialog = page.getByRole("dialog", { name: "Dashboard settings", exact: true });
+  const metrics = dialog.getByRole("group", { name: "Metrics", exact: true });
+  const entities = dialog.getByRole("group", { name: "Top Blocks / Entities", exact: true });
+  const columns = dialog.getByRole("group", { name: "Top Blocks / Columns", exact: true });
+  const recent = dialog.getByRole("group", { name: "Recent Clicks", exact: true });
+  await expect(dialog).toBeVisible();
+  await metrics.getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
+  await entities.getByRole("checkbox", { name: "Country", exact: true }).check();
+  await expect(page.getByTestId("kpi-clicks")).toBeVisible();
+  await expect(page.getByTestId("panel-country")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByLabel("仪表盘设置", { exact: true })).toBeFocused();
+  await open();
+  await expect(metrics.getByRole("checkbox", { name: "Clicks", exact: true })).toBeChecked();
+  await metrics.getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
+  for (const checkbox of await entities.getByRole("checkbox").all()) await checkbox.uncheck();
+  await entities.getByRole("checkbox", { name: "Country", exact: true }).check();
+  await columns.getByRole("checkbox", { name: "UC (campaign)", exact: true }).uncheck();
+  await recent.getByRole("checkbox", { name: "Browser", exact: true }).uncheck();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("kpi-clicks")).toHaveCount(0);
+  await expect(page.getByTestId("panel-country")).toContainText("US");
+  await expect(page.getByTestId("panel-country").locator("tbody tr").first().locator("td").last()).toHaveText("—");
+  await expect(page.getByTestId("panel-campaignId")).toHaveCount(0);
+  await expect(
+    page.getByTestId("panel-country").getByRole("columnheader", { name: "UC (campaign)", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByTestId("recent-clicks").getByRole("columnheader", { name: "Browser", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId("recent-clicks")).toContainText(IP);
+  const previousRequests = api.requests.length;
+  await page.reload();
+  await expect(page.getByTestId("panel-country")).toBeVisible();
+  await expect(page.getByTestId("kpi-clicks")).toHaveCount(0);
+  expect(
+    api.requests
+      .slice(previousRequests)
+      .filter((u) => u.searchParams.has("dim"))
+      .map((u) => u.searchParams.get("dim")),
+  ).toEqual(["country"]);
+  await open();
+  await dialog.getByRole("button", { name: "Restore to default", exact: true }).click();
+  await expect(metrics.getByRole("checkbox", { name: "Clicks", exact: true })).toBeChecked();
+  await expect(page.getByTestId("kpi-clicks")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await open();
+  await expect(metrics.getByRole("checkbox", { name: "Clicks", exact: true })).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Restore to default", exact: true }).click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByTestId("kpi-clicks")).toBeVisible();
+  await expect(page.getByTestId("panel-country")).toHaveCount(0);
+  await expect(
+    page.getByTestId("recent-clicks").getByRole("columnheader", { name: "Browser", exact: true }),
+  ).toBeVisible();
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Failed requests remain errors rather than empty tables or zero KPIs", async ({ page }) => {
+  await dashboardApi(
+    page,
+    (u) =>
+      u.pathname === "/api/stats/summary" ||
+      u.pathname === "/api/admin/clicks" ||
+      u.searchParams.get("dim") === "campaignId",
+  );
+  await page.goto(exactUrl());
+  await expect(page.getByText(/^Summary failed:/)).toBeVisible();
+  await expect(page.getByTestId("kpi-clicks")).toHaveCount(0);
+  await expect(page.getByTestId("panel-campaignId").getByRole("alert")).toContainText("fixture unavailable");
+  await expect(page.getByText(/Recent clicks failed:/i)).toBeVisible();
+  await expect(page.getByText(/Comparison summary failed:/i)).toBeVisible();
+  await expect(page.getByTestId("kpi-delta-clicks")).toHaveCount(0);
+});
+
+test("Comparison failure does not present an unavailable baseline as zero", async ({ page }) => {
+  const api = await dashboardApi(
+    page,
+    (u) => u.pathname === "/api/stats/summary" && u.searchParams.get("until_iso") === SINCE,
+  );
+  await page.goto(exactUrl());
+  await expect(page.getByTestId("kpi-clicks")).toContainText("12");
+  await expect(page.getByText(/Comparison summary failed:/i)).toBeVisible();
+  await expect(page.getByTestId("kpi-delta-clicks")).toHaveCount(0);
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Empty selections have honest empty states and avoid hidden panel requests", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "dashboard-prefs",
+      JSON.stringify({ metrics: [], panels: [], panelColumns: [], recentColumns: [] }),
+    ),
+  );
+  const api = await dashboardApi(page);
+  await page.goto(exactUrl());
+  await expect(page.getByText(/No metrics selected/i)).toBeVisible();
+  await expect(page.getByText(/No top blocks selected/i)).toBeVisible();
+  await expect(page.getByText(/No recent click columns selected/i)).toBeVisible();
+  expect(api.requests.filter((u) => u.searchParams.has("dim"))).toEqual([]);
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Storage failure is visible and settings remain keyboard accessible at mobile width", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "dashboard-prefs") throw new DOMException("Quota exceeded", "QuotaExceededError");
+      return original.call(this, key, value);
+    };
+  });
+  const api = await dashboardApi(page);
+  await page.goto(exactUrl());
+  const trigger = page.getByLabel("仪表盘设置", { exact: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Dashboard settings", exact: true });
+  await expect(dialog).toBeVisible();
+  const bounds = await dialog.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(391);
+  await dialog
+    .getByRole("group", { name: "Metrics", exact: true })
+    .getByRole("checkbox", { name: "Clicks", exact: true })
+    .uncheck();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(/sav|stor|persist/i);
+  expect(api.unexpected).toEqual([]);
+});
