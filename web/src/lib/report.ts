@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import { logTimestampUtc } from "./log-timestamp";
 import { getDisplayCurrency } from "./display-currency";
 import type { FilterRule } from "../../../shared/table-filters";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
@@ -471,9 +472,7 @@ export function fmtInt(v: number): string {
 
 /** 参考明细表的时间格式："YYYY-MM-DD HH:mm:ss"（UTC，去掉 ISO 的 T/Z/毫秒）。 */
 export function fmtDateTime(v: string): string {
-  if (!v) return "";
-  const [date, time = ""] = v.split("T");
-  return `${date} ${time.slice(0, 8)}`.trim();
+  return logTimestampUtc(v)?.slice(0, 19).replace("T", " ") ?? "";
 }
 
 /** Networks deliberately report by current D1 offer membership, including archived offers. */

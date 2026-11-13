@@ -51,6 +51,14 @@ describe("authorized log details", () => {
     "preserves financial and attribution data with context %s",
     (contextState) => {
       const row = {
+        id: 1,
+        offerId: null,
+        flowId: null,
+        landingId: null,
+        sourceId: null,
+        statusRaw: "sale",
+        isUnique: false,
+        attributed: true,
         conversionId: "cv-1",
         clickId: "c-1",
         campaignId: "camp-1",
@@ -65,7 +73,7 @@ describe("authorized log details", () => {
         payout: 0,
         cost: 0,
         currency: "EUR",
-      } as ConversionRow;
+      } satisfies ConversionRow;
       const fields = conversionDetails(row);
       expect(fields.find((field) => field.key === "campaignId")?.value).toBe("camp-1");
       expect(fields.find((field) => field.key === "revenue")?.value).toBe("€0.00");
