@@ -124,7 +124,7 @@ trackingLinks.post("/", async (c) => {
     }
   }
 
-  const readiness = await trackingReadiness(c.env.DB, campaignId, offerId, flowId, c.req.url);
+  const readiness = await trackingReadiness(c.env.DB, campaignId, offerId, flowId, c.req.url, c.env.TRACKER_ORIGIN);
   if (readiness)
     return c.json(
       {

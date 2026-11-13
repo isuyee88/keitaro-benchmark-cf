@@ -4,6 +4,7 @@ import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from 
 import { independentLandingGuard } from "./independent-activation";
 import { prepareIndependentRuntime } from "./runtime-publication";
 import { parseFlowFilters } from "../../shared/flow-filters";
+import { prepareIndependentOfferTargets, combineIndependentTargetGuards } from "./independent-offer-targets";
 
 const activeFlows =
   "SELECT id,schema_revision,runtime_revision FROM flows WHERE campaign_id=? AND state='active' AND archived_at IS NULL ORDER BY id";
@@ -15,6 +16,7 @@ export async function prepareCampaignActivation(
   requestUrl: string,
   campaignId?: string,
   edit?: { flowId: string; replacement?: Record<string, unknown> },
+  trackerOrigin?: string,
 ): Promise<{ error: string } | { guard: (query: EntityQuery) => EntityQuery }> {
   const generation = campaignId
     ? await db
@@ -36,6 +38,7 @@ export async function prepareCampaignActivation(
   let coversAll = false;
   const independentIds: string[] = [];
   const runtimeGuards: Array<{ sql: string; params: unknown[] }> = [];
+  const offerGuards: Array<Exclude<Awaited<ReturnType<typeof prepareIndependentOfferTargets>>, { error: string }>> = [];
   const details: Array<Record<string, unknown> | null> = [];
   for (const revision of revisions) {
     if (String(revision.id) === edit?.flowId) continue;
@@ -45,10 +48,19 @@ export async function prepareCampaignActivation(
     details.push(edit.replacement);
   for (const detail of details) {
     if (!detail) return { error: "Flow changed; reload Campaign before activating" };
-    const issue = await validatePreparedFlowTargets(db, detail, fallback, requestUrl);
+    const issue = await validatePreparedFlowTargets(db, detail, fallback, requestUrl, {
+      trackerOrigin,
+      campaign: next,
+    });
     if (issue) return { error: `Flow ${issue.flowId} ${issue.targetType} ${issue.targetId}: ${issue.reason}` };
     refs.push(...gatherPreparedFlowTargetReferences(detail, fallback, requestUrl));
     if (detail.landing_offer_mode === "independent") {
+      const offerGuard = await prepareIndependentOfferTargets(db, detail, requestUrl, {
+        trackerOrigin,
+        campaign: next,
+      });
+      if ("error" in offerGuard) return offerGuard;
+      offerGuards.push(offerGuard);
       independentIds.push(
         ...(detail.landing_pool as Array<Record<string, unknown>>)
           .filter((row) => Number(row.weight) > 0)
@@ -82,12 +94,19 @@ export async function prepareCampaignActivation(
     (json_extract(ref.value,'$.type')='offer' AND NOT EXISTS (SELECT 1 FROM offers WHERE id=json_extract(ref.value,'$.id') AND status='active' AND archived_at IS NULL)) OR
     (json_extract(ref.value,'$.type')='landing' AND NOT EXISTS (SELECT 1 FROM landings WHERE id=json_extract(ref.value,'$.id') AND state='active' AND archived_at IS NULL)) OR
     (json_extract(ref.value,'$.type')='campaign' AND NOT EXISTS (SELECT 1 FROM campaigns WHERE id=json_extract(ref.value,'$.id') AND state='active' AND archived_at IS NULL)))`;
+  const offerGuard = combineIndependentTargetGuards(offerGuards);
   return {
     guard(query) {
-      const predicates = [dependencyGuard, contentGuard.sql, ...runtimeGuards.map((guard) => guard.sql)];
+      const predicates = [
+        dependencyGuard,
+        contentGuard.sql,
+        offerGuard.sql,
+        ...runtimeGuards.map((guard) => guard.sql),
+      ];
       const params: unknown[] = [
         JSON.stringify(manifest),
         ...contentGuard.params,
+        ...offerGuard.params,
         ...runtimeGuards.flatMap((guard) => guard.params),
       ];
       if (campaignId) {
@@ -117,6 +136,7 @@ export async function prepareSourceCampaignRoutes(
   before: Record<string, unknown>,
   requestUrl: string,
   replacement?: Record<string, unknown>,
+  trackerOrigin?: string,
 ): Promise<{ error: string; campaignId: string } | { guard: (query: EntityQuery) => EntityQuery }> {
   const campaignId = String(before.campaign_id || "");
   const guardFlow = (query: EntityQuery): EntityQuery => ({
@@ -138,10 +158,17 @@ export async function prepareSourceCampaignRoutes(
   if (!campaign) return { guard: guardFlow };
   const remaining =
     campaign.state === "active"
-      ? await prepareCampaignActivation(db, campaign, requestUrl, campaignId, {
-          flowId: String(before.id),
-          replacement,
-        })
+      ? await prepareCampaignActivation(
+          db,
+          campaign,
+          requestUrl,
+          campaignId,
+          {
+            flowId: String(before.id),
+            replacement,
+          },
+          trackerOrigin,
+        )
       : { guard: (query: EntityQuery) => query };
   if ("error" in remaining)
     return {
@@ -152,7 +179,7 @@ export async function prepareSourceCampaignRoutes(
     guard(query) {
       const guarded = remaining.guard(guardFlow(query));
       return {
-        sql: `${guarded.sql} AND EXISTS (SELECT 1 FROM campaigns WHERE id=? AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND archived_at IS NULL)`,
+        sql: `${guarded.sql} AND EXISTS (SELECT 1 FROM campaigns WHERE id=? AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND domain_id IS ? AND archived_at IS NULL)`,
         params: [
           ...guarded.params,
           campaignId,
@@ -160,6 +187,7 @@ export async function prepareSourceCampaignRoutes(
           campaign.default_offer_id,
           campaign.flow_rotation,
           campaign.bind_visitors,
+          campaign.domain_id,
         ],
       };
     },

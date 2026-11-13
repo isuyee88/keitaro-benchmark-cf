@@ -1,6 +1,7 @@
 import { campaignTransferTargetId, resolveFlowTarget } from "../../shared/flow-schema";
 import { loadFlowDetail, toFlowConfig } from "./flow-config";
 import { independentActivationError } from "./independent-activation";
+import { prepareIndependentOfferTargets, type IndependentTargetContext } from "./independent-offer-targets";
 
 export interface TrackingReadinessIssue {
   flowId: string;
@@ -16,6 +17,7 @@ export async function trackingReadiness(
   fallbackOfferId: string,
   explicitFlowId: string,
   requestUrl: string,
+  trackerOrigin?: string,
 ): Promise<TrackingReadinessIssue | null> {
   const flows = explicitFlowId
     ? [{ id: explicitFlowId }]
@@ -32,7 +34,7 @@ export async function trackingReadiness(
     const detail = await loadFlowDetail(db, flowId);
     if (!detail)
       return { flowId, targetType: "flow", targetId: flowId, reason: "missing or archived; choose an active Flow" };
-    const result = await validatePreparedFlowTargets(db, detail, fallbackOfferId, requestUrl);
+    const result = await validatePreparedFlowTargets(db, detail, fallbackOfferId, requestUrl, { trackerOrigin });
     if (result) return result;
   }
   return null;
@@ -44,6 +46,7 @@ export async function validatePreparedFlowTargets(
   detail: Record<string, unknown>,
   fallbackOfferId: string,
   requestUrl: string,
+  context: IndependentTargetContext = {},
 ): Promise<TrackingReadinessIssue | null> {
   const flowId = String(detail.id ?? "new");
   const campaignId = String(detail.campaign_id ?? "");
@@ -105,6 +108,8 @@ export async function validatePreparedFlowTargets(
       );
   }
   if (flow.landingOfferMode === "independent") {
+    const offerTargets = await prepareIndependentOfferTargets(db, detail, requestUrl, context);
+    if ("error" in offerTargets) return issue("offer", "", offerTargets.error);
     const independentIssue = await independentActivationError(
       db,
       detail.landing_pool as Array<Record<string, unknown>>,

@@ -34,6 +34,11 @@ import { guardTargetLifecycle, liveTargetReferences } from "../lib/target-lifecy
 import { prepareCampaignActivation, prepareSourceCampaignRoutes } from "../lib/campaign-lifecycle";
 import { independentLandingShapeError, independentLandingReferences } from "../lib/independent-activation";
 import { prepareLandingRuntimeUpdate } from "../lib/runtime-publication";
+import {
+  prepareIndependentTargetEdit,
+  guardIndependentOfferLifecycle,
+  independentOfferIsReferenced,
+} from "../lib/independent-offer-targets";
 
 const DEFAULT_LIMIT = 100;
 // #55：UI 页大小选项含 250（range 对象默认页大小），上限须与前端对齐，否则默认列表 400。
@@ -531,7 +536,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (!parsed.success) return validationError(c, parsed.error.issues);
     const activation =
       name === "campaigns" && parsed.data.state === "active"
-        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url)
+        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, undefined, undefined, c.env.TRACKER_ORIGIN)
         : null;
     if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
     const baseQuery = insertEntity(def, undefined, parsed.data);
@@ -613,19 +618,29 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     }
     const routingChanged =
       before &&
-      ["state", "default_offer_id", "flow_rotation", "bind_visitors"].some(
+      ["state", "default_offer_id", "flow_rotation", "bind_visitors", "domain_id"].some(
         (key) => (before[key] ?? null) !== (parsed.data[key] ?? null),
       );
     const activation =
       name === "campaigns" && parsed.data.state === "active" && routingChanged
-        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, id)
+        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, id, undefined, c.env.TRACKER_ORIGIN)
         : null;
     if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
+    const independentTarget =
+      name === "domains" || (name === "offers" && parsed.data.status === "active")
+        ? await prepareIndependentTargetEdit(c.env.DB, name, id, parsed.data, c.req.url, c.env.TRACKER_ORIGIN)
+        : null;
+    if (independentTarget && "error" in independentTarget)
+      return c.json({ ok: false, status: 400, error: independentTarget.error }, 400);
     const guardedTarget =
       (name === "offers" && parsed.data.status !== "active") || (name === "landings" && parsed.data.state !== "active");
-    const lifecycleQuery = guardedTarget
+    const directlyGuardedQuery = guardedTarget
       ? guardTargetLifecycle(baseQuery, name as "offers" | "landings", id, true)
       : baseQuery;
+    const lifecycleQuery =
+      name === "offers" && guardedTarget
+        ? guardIndependentOfferLifecycle(directlyGuardedQuery, id)
+        : directlyGuardedQuery;
     const contentQuery = invalidLandingContent
       ? {
           sql: `${lifecycleQuery.sql} AND NOT EXISTS (${independentLandingReferences})`,
@@ -642,16 +657,18 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           params: [...contentQuery.params, ...preparedLanding.params],
         }
       : contentQuery;
-    const activatedQuery = activation ? activation.guard(runtimeQuery) : runtimeQuery;
+    const targetQuery = independentTarget ? independentTarget.guard(runtimeQuery) : runtimeQuery;
+    const activatedQuery = activation ? activation.guard(targetQuery) : targetQuery;
     const q = before
       ? {
-          sql: `${activatedQuery.sql} AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ?`,
+          sql: `${activatedQuery.sql} AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND domain_id IS ?`,
           params: [
             ...activatedQuery.params,
             before.state,
             before.default_offer_id,
             before.flow_rotation,
             before.bind_visitors,
+            before.domain_id,
           ],
         }
       : activatedQuery;
@@ -666,6 +683,21 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       throw e;
     }
     if (!changes) {
+      if (independentTarget) {
+        const existing = await c.env.DB.prepare(`SELECT id FROM ${def.table} WHERE id=? AND archived_at IS NULL`)
+          .bind(id)
+          .first();
+        return existing
+          ? c.json(
+              {
+                ok: false,
+                status: 409,
+                error: "Offer URL, Campaign domain or dependent independent Flow changed; reload before saving",
+              },
+              409,
+            )
+          : c.json({ ok: false, status: 404, error: "not found" }, 404);
+      }
       if (preparedLanding)
         return c.json(
           { ok: false, status: 409, error: "Landing or dependent Flow changed; reload before saving" },
@@ -680,6 +712,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (guardedTarget) {
         const conflict = await targetLifecycleConflict(c, name as "offers" | "landings", id);
         if (conflict) return conflict;
+        if (name === "offers" && (await independentOfferIsReferenced(c.env.DB, id)))
+          return c.json(
+            { ok: false, status: 409, error: "Offer is required by an active independent Flow capacity alternative" },
+            409,
+          );
       }
       return c.json({ ok: false, status: 404, error: "not found" }, 404);
     }
@@ -723,12 +760,15 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       flowBefore = await loadFlowDetail(c.env.DB, id);
       flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
     }
-    const sourceRoutes = flowBefore ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url) : null;
+    const sourceRoutes = flowBefore
+      ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN)
+      : null;
     if (sourceRoutes && "error" in sourceRoutes)
       return c.json({ ok: false, status: 409, error: sourceRoutes.error }, 409);
     const baseQuery = archiveEntity(def, id);
     const guardedTarget = name === "offers" || name === "landings";
-    const targetQuery = guardedTarget ? guardTargetLifecycle(baseQuery, name, id) : baseQuery;
+    const directTargetQuery = guardedTarget ? guardTargetLifecycle(baseQuery, name, id) : baseQuery;
+    const targetQuery = name === "offers" ? guardIndependentOfferLifecycle(directTargetQuery, id) : directTargetQuery;
     const q = sourceRoutes ? sourceRoutes.guard(targetQuery) : targetQuery;
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
@@ -746,6 +786,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (guardedTarget) {
         const conflict = await targetLifecycleConflict(c, name, id);
         if (conflict) return conflict;
+        if (name === "offers" && (await independentOfferIsReferenced(c.env.DB, id)))
+          return c.json(
+            { ok: false, status: 409, error: "Offer is required by an active independent Flow capacity alternative" },
+            409,
+          );
       }
       return c.json({ ok: false, status: 404, error: "not found" }, 404);
     }

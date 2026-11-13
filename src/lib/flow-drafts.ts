@@ -16,6 +16,7 @@ import { validateCampaignTransferTarget } from "./campaign-transfer";
 import { validatePreparedFlowTargets } from "./tracking-readiness";
 import { prepareIndependentRuntime } from "./runtime-publication";
 import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
+import { prepareIndependentOfferTargets } from "./independent-offer-targets";
 
 type C = Context<{ Bindings: Env }>;
 type Row = Record<string, unknown>;
@@ -196,7 +197,9 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       landing_pool: children.landing_pool,
       offer_pool: children.offer_pool,
     };
-    const problem = await validatePreparedFlowTargets(c.env.DB, prepared, fallbackOfferId, c.req.url);
+    const problem = await validatePreparedFlowTargets(c.env.DB, prepared, fallbackOfferId, c.req.url, {
+      trackerOrigin: c.env.TRACKER_ORIGIN,
+    });
     if (problem)
       return invalid(
         c,
@@ -246,13 +249,19 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       before.weight !== next.weight ||
       before.is_default !== next.is_default);
   const sourceRoutes = sourceChanged
-    ? await prepareSourceCampaignRoutes(c.env.DB, before!, c.req.url, {
-        ...data,
-        id,
-        schema_rows: children.rows,
-        landing_pool: children.landing_pool,
-        offer_pool: children.offer_pool,
-      })
+    ? await prepareSourceCampaignRoutes(
+        c.env.DB,
+        before!,
+        c.req.url,
+        {
+          ...data,
+          id,
+          schema_rows: children.rows,
+          landing_pool: children.landing_pool,
+          offer_pool: children.offer_pool,
+        },
+        c.env.TRACKER_ORIGIN,
+      )
     : null;
   if (sourceRoutes && "error" in sourceRoutes) return invalid(c, sourceRoutes.error, 409);
   const independentActive = next.landing_offer_mode === "independent" && next.state === "active";
@@ -269,6 +278,15 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const guards: string[] = [];
   const guardParams: unknown[] = [];
   if (independentActive) {
+    const targetGuard = await prepareIndependentOfferTargets(
+      c.env.DB,
+      { ...data, offer_pool: children.offer_pool },
+      c.req.url,
+      { trackerOrigin: c.env.TRACKER_ORIGIN },
+    );
+    if ("error" in targetGuard) return invalid(c, targetGuard.error);
+    guards.push(targetGuard.sql);
+    guardParams.push(...targetGuard.params);
     const runtimeGuard = await prepareIndependentRuntime(c.env.DB, {
       ...data,
       id: preparedId,

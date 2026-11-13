@@ -12,6 +12,7 @@ import { INBOUND_PARAMETER_KEYS } from "../../shared/inbound-parameters";
 import { campaignSignedOutboundParams } from "./runtime-outbound";
 import { networkOfferOutboundParams } from "./network-offer-parameters";
 import type { CampaignConfig } from "./campaign-config";
+import { safeIndependentOfferUrl as safeOfferUrl } from "./independent-offer-url";
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
 export interface IndependentTargetChoice {
@@ -121,23 +122,6 @@ function weighted<T extends { weight: number; position: number }>(
     remaining -= entry.weight;
   }
   return null;
-}
-
-function safeOfferUrl(value: string, audience: string): boolean {
-  try {
-    const target = new URL(value);
-    const tracker = new URL(audience);
-    const host = (url: URL) => `${url.hostname.toLowerCase().replace(/\.+$/, "")}:${url.port}`;
-    return (
-      ["https:", "http:"].includes(target.protocol) &&
-      tracker.origin === audience &&
-      !target.username &&
-      !target.password &&
-      host(target) !== host(tracker)
-    );
-  } catch {
-    return false;
-  }
 }
 
 function checkedMacros(input: CtaTokenPayload["macros"]): Record<string, string> {
