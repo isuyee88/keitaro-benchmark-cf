@@ -103,14 +103,14 @@ HTML 内嵌 `evidence-data` 的 checkpoint 为 `2026-11-12T08:24:30.234Z`，源�
 | V11 | Offer 结算组 | UI 字段存在不能证明结算消费；`src/routes/postback.ts` 金额解析与 `src/lib/offer-config.ts` 投影需闭环 | #290 | 明确 payout_type/auto/upsell 优先级，用真实回传对账 |
 | V12 | O11 | Values 行可编辑，但 `{offer_name}` / `{offer_value:NAME}` 运行宏仍是缺口；`src/lib/offer-config.ts` 与 `src/routes/click.ts` 宏链 | #289 | 值保存→快照→跳转消费，未知宏、转义及编码有测试 |
 | V13 | S09 | Source S2S 缺状态范围选择；`EntityEditor.tsx` Source S2S editor | #295 | 保存允许状态并在真实出站调度中消费，其他状态不发送 |
-| V14 | ST16–ST25 | Conversion types 已有状态/统计选项；Tracking Postback/Pixel/Script 片段与 sendPostback 消费仍缺；`ConversionTypes.tsx:173,219,237` | #296 / #145 | 片段产生真实可用回传，sendPostback 状态开关影响调度 |
+| V14 | ST16–ST25 | Conversion types状态/统计已实现；§11补sendPostback的Source消费者；Tracking Postback/Pixel/Script片段仍缺 | #296 / #145 | Source开关已有本地调度证据；片段与远端验收保留 |
 | V15 | M08–M12 | Dashboard 现有 KPI 显隐不足以替代 Top Blocks 实体/列选择；`web/src/pages/Dashboard.tsx` Preferences | #297 余项 | Apply/Cancel、刷新和重开均保持预期，数据范围一致 |
 | V16 | TR02a / CV04 | 日期预设及用户时区不完整；`web/src/lib/report.ts` 日期范围工具 | #232 | 各页统一预设/时区，跨日、夏令时和周起始契约一致 |
 | V17 | CL21 / CV07 | 参考有详情弹层，本地 ClickLog/ConversionLog `<tr>` 无详情入口；`web/src/pages/ClickLog.tsx`、`ConversionLog.tsx` | #287 | 打开实际行详情，区分无数据/未采集/不可用，返回不丢查询 |
 | V18 | Clicks / Conversions 日期组 | `web/src/lib/report.ts` 的 `fmtDateTime` 字符串切片与 `web/src/lib/log-columns.ts` 的 `logDatePart` 浏览器解析不一致 | #288 | UTC/上海/洛杉矶、午夜和偏移输入下完整时间与部件一致 |
 | V19 | Dashboard / Trends / Create report | `Dashboard.tsx:120` URL 仅日期/比较；`Trends.tsx:116` 仅日期；`CreateReport.tsx:247` 仅部分预填 | #141 | Campaign、segment、filters 等查询状态刷新/分享/后退恢复 |
 | V20 | Trends UC(global) | `Trends.tsx:50` 标签为 global；`click.ts:411` UNIQUE_DO 按 Campaign，`src/lib/report.ts:225` 聚合该值 | #141 | 采用真实跨 Campaign 去重或明确 campaign 口径，双 Campaign 差分证明 |
-| V21 | MN09 / MN11 / Exported reports | 维护加载/搜索历史和导出记录超过 100 条可达性有界；`maintenance/Logs.tsx:236` 明示上限，ExportedReports 查询链 | #193 / #194 | >100 条跨页检索、下载范围及 UI 覆盖范围明确 |
+| V21 | MN09 / MN11 / Exported reports | §11补维护日志和导出历史分页、稳定窗口及失败重试，保留当前页搜索/摘要标识 | #193 / #194 | >100条本地跨页及CSV字节一致性已验证；远端验收待执行 |
 | V22 | MN09 / MN11 | 现有日志并非逐步选路 trace；`src/lib/request-log.ts`、`postback-log.ts` 需与实际分支关联；截图 Loading 不单独作证 | #298 | 失败点击及回传展示实际管线原因，不能用虚构步骤填充 |
 | V23 | Settings 隐私组 | `click.ts:489,686,796` 已门控 visitor cookie；但 `:753,858,908,945,1034` 的 ct 仍无条件写入 | #145 | 明确 trackingCookies 全响应语义，覆盖 Direct/Action/LP/Offer/CTA Set-Cookie |
 | V24 | US02–US04 | Users 单管理员；Account/Access 资源矩阵缺；`web/src/pages/Users.tsx` 与服务端鉴权 | #70 / #232 | 服务端资源授权及角色 403 矩阵，偏好独立持久化 |
@@ -357,9 +357,9 @@ npm exec vitest -- run --project=unit src/lib/offer-landing-metadata.test.ts src
 | 同类范围 | 代码核实与处置 |
 | --- | --- |
 | 关系/目录缓存 | RelationSelect、ObjectList.useFilterOptions、FlowFavouriteInsert 已归入 entities 失效族；本批只修漏掉的 FilterDialog |
-| 所有出站消费者 | 普通 postback、import、Cron drain 与手动 retry 已覆盖；历史任务保持捕获的 URL；ConversionType.sendPostback 仍仅持久化，#296 未实施 |
+| 所有出站消费者 | 普通postback、import、Cron drain与手动retry已覆盖；历史任务保持捕获的URL；§11已补ConversionType.sendPostback的Source消费者，Tracking片段仍缺 |
 | 结构化编辑 | Settings/Values 已有 RowsEditor；Landing 已有 sandbox preview 与 ZIP 存储，不重复造组件；ZIP 不解包、Redirect subtype 仍属 #294 |
-| 历史可达性 | Maintenance Logs 固定加载 100 条，客户端 API 已有 cursor，#193 仍需分页接线；ExportedReports 默认 100 条且后端无分页，#194 仍需前后端闭环 |
+| 历史可达性 | §11续批已接通Maintenance复合cursor、System整点cursor与ExportedReports前后端分页；当前页搜索/摘要明确标识；远端验收未替代 |
 | 金额/技术契约 | #290 的 revenue/payout 独立、缺失金额与显式零、upsell 计数、混合币种与报表成本需要一致策略；本批没有自动改金额或改写历史导入。#135 保留当前成本语义；#291 原目录其他聊天的工作不混入本分支 |
 | 依赖工具链 | `npm audit --json` **exit 1，10 moderate，0 high/critical**；锁文件每个命中 node 均 `dev:true`，根 advisory 为 minimatch globparts 放大，经 ESLint/typescript-eslint 传播。开发/CI 升级风险仍待解决，本批未安装依赖、未 force 降级，不能称 audit clean |
 | AI 接手文档 | API 和 parity 描述纠偏，D1 技能区分本地收据/远端迁移；以代码、实测和发布证据交叉核对，不能将文档字段清单当成运行完成 |
@@ -381,3 +381,67 @@ npm exec playwright -- test e2e/source-s2s-statuses.spec.ts e2e/country-contract
 ```
 
 当前本地分支包含前批修复及 TDD 检查点；没有推送、合并或生产部署，不能关闭整个对齐工作项。既有 PR #308 的无关祖先仍须在后续 PR 整理时隔离；不借本轮修复绕过门禁或带入无关变更。
+
+## 11. 续批：历史分页与 Conversion Type 回传开关
+
+继续核实 V14/V21，修复 #193、#194 的历史可达性及 #296 的 Source 开关消费者，并沿 System 日志、CSV 重下载和其他列表排查同类问题。仅在隔离工作树实施，本批没有新迁移、安装依赖、远端数据写入或发布。
+
+### 11.1 已实现行为与边界
+
+| 范围 | 已修复 | 明确保留的范围 |
+| --- | --- | --- |
+| Maintenance Received / Traffic | 接通 timestamp + ID 复合游标，固定七天 since/until；Received 保留 context snapshot；Previous/Next、失败页 Retry、Reload 回首页并更新窗口 | 搜索与摘要只针对当前页，页面明确标识；没有冒充全历史全文搜索或不可变数据库快照 |
+| System 历史 | 原固定48条改为完整整点 hour_utc 游标，API验证 canonical UTC ISO、limit边界；异常返回安全错误码 | 可翻全部保留历史；不限制七天；SSL只读、已有清理操作边界保持，自动测试仅mock清理 |
+| 清理范围说明 | Received读取D1 conversions，原UI/API却误称AE；改为准确的“无清理API”，删去SCOPES未用且错误的source元数据 | postbacks/traffic仍返回403、不清理数据；Traffic保留正确的AE说明 |
+| Exported reports | 后端 offset/q/snapshot_id + total/has_more；created_at/id稳定排序，count/page同一batch；URL恢复页码/大小/搜索/窗口；失败重试、删除尾页恢复 | MAX(id)只冻结新增成员；删除仍会改变列表。新建导出的缓存失效保持当前窗口，显式Refresh或重新进入才更新；无currency/time-range独立元数据列 |
+| CSV 重下载 | Response.text()剥掉BOM；改读字节并显式保留BOM，含中文/CRLF与无BOM文件原文回归 | 原CSV内容由已有生成器负责；不将“历史可达”当成“所有导出都是全量数据” |
+| Conversion Type Source 开关 | 普通postback与import按最终写入的conversion_type判定sendPostback，且与Source状态范围取交集；修正UI过时说明 | 既有默认六类型/schema均false，现在开始生效；未配置历史类型继续兼容；Campaign与既有outbox不受影响；全等重放不补发；Tracking片段仍缺 |
+
+### 11.2 先失败、再修复的证据
+
+默认目录：`.gstack/gallery-pagination-20261113/`。
+
+| 证据 | 实际结果 |
+| --- | --- |
+| `78f1062` + `conversion-type-red.log` | 开关RED：11项中8失败、3通过，exit1 |
+| `14ccfd2` + `export-api-red.log` / `export-browser-red.log` | 分页RED：API14失败、浏览器4失败，均exit1 |
+| `c8421f3` + `logs-api-red.log` / `logs-browser-red.log` | Logs RED：API9失败、浏览器4失败；此提交同时混入37行Export API初版实现，不能称为纯测试提交；原失败日志早于实现，保留历史不重写 |
+| `export-bom-unit-red.log` / `export-bom-browser-red.log` | BOM RED：各1个目标失败；实际下载字节缺239/187/191，中文及CRLF其余字节相同 |
+| `export-reentry-red.log` | SPA重新进入RED：期待新增后122条，缓存仍锁回旧窗口121条；不与“刷新保留页码”混为一种操作 |
+| `logs-browser-coverage/storage-explanation-red.log` / `storage-explanation-green.log` | 清理说明RED：1失败、3通过；纠正后4/4，403和不动数据的断言保持 |
+| `conversion-type-green.log` / `conversion-type-coverage.log` | 聚焦111/111，扩展200/200，exit0；类型归一、默认false、Campaign优先、重放与import |
+| `export-bom-unit-green.log` / `export-bom-browser-green.log` | 最终API/helper33/33、浏览器10/10，exit0；含真实内存D1下载字节与真实浏览器下载字节比较 |
+| `export-reentry-green.log` | 无snapshot初始查询在闲置后立即回收，已绑定snapshot继续缓存；最终导出浏览器11/11、exit0，包含BOM和SPA侧栏返回 |
+| `rollup-coverage.log` / `logs-browser-coverage/browser.log` | API14/14、浏览器7/7，exit0；含失败/空态区分、翻页后重载、清理取消/失败/成功、SSL边界 |
+| `conversion-browser-coverage/browser.log` | 浏览器3/3，exit0；开关双向保存重开、独立策略、取消/删除/空目录 |
+
+首次联合浏览器回归63通过、1失败，原因是共享测试桩缺少真实Settings默认返回的nextStatuses，打开旧类型时展开undefined；补齐测试桩后Source新旅程3/3通过，没有修改生产类型默认值或放宽断言。最终完整关联组记录于下述最终验收文件。
+
+浏览器为 `127.0.0.1:8809` 的本地offline环境，新增用例拦截所有 `/api/**`，未知请求返回501；重试0。截图已实际打开检查：[Traffic第2页](../.gstack/gallery-pagination-20261113/traffic-page-2.png)、[System旧失败](../.gstack/gallery-pagination-20261113/system-page-2.png)、[导出第5页](../.gstack/gallery-pagination-20261113/export-page-five.png)、[导出失败页](../.gstack/gallery-pagination-20261113/export-page-error.png)、[Source说明](../.gstack/gallery-pagination-20261113/conversion-type-source-scope.png)。仅证明本地UI与mock契约，不能替代真实Preview和生产验收。
+
+覆盖率按各自分母报告，不汇总为全仓百分比；下列各生产文件各指标均≥80%。Chromium报告逐entry核对sourcemap与源码完全一致、记录源码SHA，无忽略代码：
+
+| 范围 | Statements | Branches | Functions | Lines |
+| --- | --- | --- | --- | --- |
+| Source后端4文件 Node V8 | 259/273 (94.87%) | 248/278 (89.20%) | 37/39 (94.87%) | 231/236 (97.88%) |
+| Export API/helper Node V8 | 99/101 (98.01%) | 78/85 (91.76%) | 14/14 (100%) | 90/91 (98.90%) |
+| admin-rollup Node V8 | 40/42 (95.23%) | 41/47 (87.23%) | 7/7 (100%) | 35/37 (94.59%) |
+| ExportedReports Chromium | 68/69 (98.55%) | 70/76 (92.10%) | 19/19 (100%) | 63/63 (100%) |
+| Logs Chromium | 101/106 (95.28%) | 133/149 (89.26%) | 32/34 (94.11%) | 87/90 (96.66%) |
+| ConversionTypes Chromium | 59/60 (98.33%) | 31/35 (88.57%) | 26/26 (100%) | 55/55 (100%) |
+
+独立只读reviewer初轮110/110，追加跨页/CSV验证80/80；Worker/data专项47/47，均exit0且无新增P1/P2。这些测试存在重叠，不相加当成独立覆盖数量。
+
+### 11.3 举一反三核实与剩余工作
+
+- Archive的listArchived没有LIMIT，UI展示全部返回行；archive路由的100是墓碑自愈批次，不是列表截断。FlowMonitoring已有20条offset分页、total与Retry。
+- Click/Conversion专页已有复合游标与查询窗口；S2S已有ID keyset和全匹配摘要。当前页CSV复用query rows与visibleColumns，日期/过滤同时进入queryKey和请求；CreateReport使用applied状态，完整分组加载未完成或出错时禁止导出；Trends导出同次响应的全部已加载时间桶。现有 `log-query-lifecycle`、`click-log`、`conversion-log`、`reports` 旅程保留范围验证。
+- `settings/audit` 是最近记录API（默认50、最多200），未发现页面消费者；本轮不误报为已存在页面的历史分页缺陷，也不承诺无限历史能力。
+- `npm audit --omit=dev --json` 本轮exit0、生产依赖0漏洞；完整audit此前10项moderate均在开发依赖，根因minimatch。当前10.x兼容升级不能消除；跨主版本override需要单独验证文件发现、lint和preflight，本批未安装/替换，不能称全量audit clean。
+- #296 Tracking URL/Pixel/JS、#298管线trace、#290完整结算策略、#287明细、#288时区等仍未完成。本地修复不关闭整项或冒称完整替代Keitaro。
+
+### 11.4 最终交付证据
+
+所有作者冻结后检查完整diff和暂存文件，再提交GREEN及文档。代码提交后对干净确切HEAD运行 `node ops/scripts/dev/preflight-push.mjs`、`npm run build`、`npm run check:bundle` 与关联浏览器。实际SHA/tree、命令、退出码与数量写入忽略目录 `final-verification.md`，Git内部收据副本为 `local-preflight.json`，不沿用上一批3179测试/90浏览器的数字。
+
+本批无新迁移；上批0047仍未应用远端。没有push/merge/deploy，PR/Preview/迁移/发布门禁保持。没有清理远端测试数据，也没有改原D盘其他聊天的工作。

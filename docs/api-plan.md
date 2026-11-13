@@ -179,13 +179,40 @@ PUT 仍是全量替换，遗漏该字段会使用默认 NULL，调用方应回�
 沿用既有转化状态归一和 Campaign 优先级。Campaign 有有效目标但状态范围类型损坏时，
 不能据此回退到 Source；整段历史坏 JSON 的既有回退行为未改变。
 Source 生命周期 `status` 与这里的发送范围是不同字段；本批只补其编辑保存入口，
-不新增 paused 对出站调度的运行语义。Conversion Type 的 `sendPostback` 消费仍归 #296。
+不新增 paused 对出站调度的运行语义。
+
+#### Conversion Type 的 Source 回传开关（#296，2026-11-13 本地实现）
+
+普通回传与导入按写入时最终 `conversion_type` 查找 `sendPostback`；已配置类型为 false
+时不创建 Source fallback 任务，为 true 时再与 Source 的 `s2s_statuses` 取交集。
+现有六个默认类型及 schema 默认均为 false，本批开始实际生效；界面说明默认禁用。
+未配置的历史类型保持兼容发送。显式 Campaign 回传优先级不变，不受此 Source 开关控制。
+Tracking URL/Pixel/JS 片段仍未实现，不能据此关闭整个 #296。
 
 已入队任务按入队时捕获的 URL 投递，之后编辑 Source 不重定向历史任务。
+改变类型开关也不取消既有任务；全等重放不补发，后续真实业务变更才按当时配置判断。
 自动/手动重试都在最终 fetch 前复验目标；不允许的目标记录 `invalid_outbound_url` 并终态失败，
 不实际 fetch 或自动重试。配置模板仍限 2048 字符，参数追加后的合法长 URL 不受该模板限制。
 请求继续使用 `redirect: manual`。完整本地证据和未上线边界见
-[图库实施记录 §10](evidence-gallery-implementation-2026-11-13.md#10-续批source-国家契约与同类排查)。
+[图库实施记录 §10](evidence-gallery-implementation-2026-11-13.md#10-续批source-国家契约与同类排查)
+及[§11](evidence-gallery-implementation-2026-11-13.md#11-续批历史分页与-conversion-type-回传开关)。
+
+#### 历史列表分页（#193 / #194，2026-11-13 本地实现）
+
+| 端点 | 请求 | 响应与范围 |
+|---|---|---|
+| `GET /api/admin/exports` | `limit` 默认100、1..200；`offset` 非负 safe integer且与limit相加不溢出；`q` 最多200字符，文件名字面子串；`snapshot_id` 非负 safe integer | `{ok,limit,offset,total,has_more,snapshot_id,rows}`；无snapshot时取MAX(id)，按`created_at DESC,id DESC`稳定排序；count/page一次D1 batch读取，不返回content |
+| `GET /api/admin/rollup/status` | `limit` 默认48、1..200；`before` 为完整UTC整点ISO；`until_iso` 为canonical UTC ISO，缺省当前时刻 | `{ok,runs,limit,until_iso,has_more,next_before}`；`hour_utc`唯一游标、严格小于until/before，错误返回安全`rollup_status_unavailable` |
+
+两者保留管理员鉴权与 no-store。Exported reports 将page/size/q/snapshot保存在URL；
+刷新页面保持窗口，显式Refresh或重新进入页面才捕获新窗口。新增导出导致的缓存失效
+不移动当前窗口；删除尾页会回到有效末页。snapshot只冻结新增成员，不阻止已授权的删除。
+重下载保留原UTF-8 BOM、中文和CRLF；现有schema没有currency/time-range独立元数据列。
+
+Maintenance Received/Traffic使用已有复合timestamp+ID游标，固定七天since/until窗口，
+Received另保留context_snapshot_iso；Reload/切tab重建窗口并回首页。搜索和摘要明确只计算
+当前页；System可翻全部保留历史，不限制七天。失败页可重试，不能显示成空数据。
+完整证据见[图库实施记录 §11](evidence-gallery-implementation-2026-11-13.md#11-续批历史分页与-conversion-type-回传开关)。
 
 #### Favourite Flow 共享与插入（#259）
 

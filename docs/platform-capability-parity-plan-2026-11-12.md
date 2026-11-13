@@ -153,7 +153,7 @@
 | Create report | 分组/度量/过滤器组合（AND、操作符）、分页 | URL 状态持久化（#141）；Connection/IP/Params 维度禁用 |
 | Clicks log | 服务端排序/游标分页/列拖拽显隐持久化/Click UUID/十槽 Sub/网络列/CSV | 行详情视图（#287）；时间戳与派生日期部件时区不一致（#288） |
 | Conversions log | 原点击上下文关联（IPv4 已验）、Visitor context、Payout/Currency/TLS 等列 | IPv6/隔离/历史/缺失状态验收（#281）；行详情（#287）；Sub ID 11–30 列仅 K 有（决策不做） |
-| Exported reports | 列表/下载 | >100 条不可达（#194） |
+| Exported reports | 列表/下载；11-13本地补稳定窗口分页、搜索、失败重试、删除尾页恢复及原CSV字节重下载 | #194本地证据见实施记录§11；远端验收仍待执行，currency/time-range元数据未新增 |
 | 共享 | ColumnPicker + 表头拖拽 + CSV 同序（#283 关） | 日期预设统一（#229 关）；统一时区可配置（#232） |
 
 ### 4.4 设置 / 维护 / 用户 / 集成（M3/M6）
@@ -163,9 +163,9 @@
 | Settings Main/System/Privacy/Bots | 持久化 + 37 别名 + 十槽别名；trackingCookies 已控制 visitor 绑定 | #145 仍有 ct 无条件 Set-Cookie 及其他开关/文案余项；不能说 cookie 开关完全未消费或全部完成；Bot 数据路线 #146/#304；Postback 别名语义待核 |
 | Branding / Appearance | 已实现（Keitaro demo 不开放 Branding；Appearance 为我方独有） | — |
 | Custom metrics | CRUD + 格式 + 高亮规则 | 对齐 |
-| Conversion types | CRUD、include conv/revenue 已影响报表；Next statuses 编辑与服务端转移约束已实现；capacity increase/release | #296 Tracking 片段缺；sendPostback 存而未消费；UI“统计 flags 仅配置”说明过时（#145） |
+| Conversion types | CRUD、include flags、Next statuses、capacity；11-13本地接通sendPostback对Source回传的控制并纠正文案 | #296 Tracking片段仍缺；默认false开始生效，Campaign及历史队列不受影响；远端验收待执行 |
 | Geo DBs | 仅 CF request.cf + Bot Management “Not subscribed (Enterprise)”（2026-11-12 用户裁决不订阅） | 架构边界（见 §3.2） |
-| Maintenance Geo profiles / Logs / S2S logs / Archive / Import | 已实现；S2S delivery tasks + attempt history 比参考丰富 | Logs 搜索/摘要 100 行截断（#193）；Traffic log 缺管线追踪文本（Requested→Searching campaign→No alias…）；Geo profile 显示国家代码非名称（P3） |
+| Maintenance Geo profiles / Logs / S2S logs / Archive / Import | 已实现；S2S delivery tasks + attempt history；11-13本地补Logs分页和范围说明、Geo国家名称 | 搜索/摘要仍为当前页，已明确标识；Traffic log管线追踪文本仍缺（#298）；远端验收待执行 |
 | Maintenance Simulate traffic / Delete statistics | 导航占位 | #67 挂账（高风险） |
 | Users | 单管理员只读 | Account（Role/Language/Time zone/First day of week/Theme）+ Access 资源矩阵缺（#70、#232） |
 | Integrations | 6 卡 + 详情 IA | 账户连接 NOT_PLANNED（#8/#27） |
@@ -189,21 +189,21 @@
 | flow/tab-badges | Filters (n) / Monitoring (n) 计数徽标缺（029、053） | P3 | M2 |
 | flow/create-monitoring | Create Flow 模式 Monitoring 仅一个开关，参考为 Add task 表单（036/061） | P2 | #172 追加评论（图库注释已指向 #172） |
 | landing/zip-folder-preview | 已保存 Landing 有 ZIP/Folder/预览；ZIP 不解包；Redirect 缺 URL/子类型，列表指标待核（L03/L06/L01） | P2 | #294 / #108；复用 LandingZipPanel |
-| source/send-only-statuses | S2S postback 缺 “Send only statuses”（S09） | P2 | M2 与 #137 已关闭实现对齐 |
-| conversion-types/tracking-tabs | 缺 Tracking 片段；sendPostback 无消费者；Next statuses 已编辑且后端校验（ST16–ST25） | P2 | #296 / #145 |
+| source/send-only-statuses | 11-13本地已补范围UI/API/消费者；0047迁移仍待上线（S09） | 本地已修 | #295，实施记录§10 |
+| conversion-types/tracking-tabs | Tracking片段仍缺；sendPostback的Source消费者已本地接通；Next statuses已编辑且后端校验（ST16–ST25） | P2余项 | #296 / #145，实施记录§11 |
 | dashboard/top-blocks-prefs | 设置缺 Top Blocks 实体/Sources/Countries 选择与 Columns、Apply/Cancel 持久化（M08–M12） | P2 | #297 余项 |
 | dashboard/tooltip-float | M03/TR08 与代码确认：默认 tooltip 展示归一比例，不是原点击数；仅格式化小数不足 | P2 数据语义 | #297，本轮限定修复 |
 | dashboard/chunk-load | 本地 main 打开 Dashboard 出现 “This page could not be loaded / Reload page”（M00），与 #205 生产 chunk 失败同型，恢复边界已生效但根因未定 | P2 | M0/M4，需保存 network 日志复现 |
 | reports/date-presets | 缺 This year / Last year / All time / Previous month / Custom time range（CV04、TR02a） | P2 | #232 追加 |
 | maintenance/traffic-log-trace | Traffic log / Received postbacks 缺逐步管线说明（“Click for subid not found”“Payout is auto by offer id”）（MN09/MN11）`[本地内容为 Loading…，未验证实际行]` | P2 | M6 可解释性 |
-| maintenance/geo-profile-names | Geo profile 列表显示 `US, CA` 代码，参考为国家名（MN07） | P3 | M3 |
+| maintenance/geo-profile-names | 11-13本地已用共享国家名称/代码目录修复（MN07） | 本地已修 | #300，实施记录§10 |
 | users/account-prefs | Users 无 Account/Access 两 tab（US02–US04） | P1（权限）/P2（偏好） | #70 + #232 |
 | shell/clock-artifact | 文本提取含 “12:00” `[未验证来源]`，不据此删除 UI | 待补证 | 先定位真实 DOM 与复现条件 |
 
 ### 5.3 被图库再次证实、且已有 Issue 的关键缺陷（优先级参考）
 
 - P1：#301 联盟方向/Offer 参数；#135 成本模型/回写与 Click API 界面；#290 Offer 结算策略；#289 Values 宏；#281 转化上下文边界；#192 范围差分；#209 缓存验收；#280 已统一发布通道的剩余验收。
-- P2：#297 tooltip 数据语义及偏好余项；#108 响应类型余项；#141 查询状态/UC（筛选操作符与搜索已存在）；#145/#146 开关与数据源；#172 Monitoring 矩阵；#190 Filters 真实输入；#193/#194 100 行截断；#228 时区剩余测试；#287/#288 详情与时区；#291 联动参考重拍；#292–#296 对象余项。
+- P2：#297 tooltip 数据语义及偏好余项；#108 响应类型余项；#141 查询状态/UC（筛选操作符与搜索已存在）；#145/#146 开关与数据源；#172 Monitoring 矩阵；#190 Filters 真实输入；#193/#194已本地补分页，待远端验收；#228 时区剩余测试；#287/#288 详情与时区；#291 联动参考重拍；#292–#296 对象余项。
 - P3：#52 帮助链接；#65 来源质量列；#232 时区偏好（跨 P2 口径）。
 
 ---
@@ -250,13 +250,13 @@
 
 ### 波 C′ · 报表口径与偏好（1.5 周）
 
-- 交付：#192 生产差分；#141 完整 URL 查询状态与 UC(global) 口径（操作符/搜索已实现）；#232 时区/周起始与日期预设；#287 详情 + #288 时间一致；#193/#194 分页；#297 Top Blocks 偏好余项。tooltip 原始值属于先行批次，不只是格式化。
+- 交付：#192 生产差分；#141 完整 URL 查询状态与 UC(global) 口径（操作符/搜索已实现）；#232 时区/周起始与日期预设；#287 详情 + #288 时间一致；#193/#194分页已本地修复，待云端验收；#297 Top Blocks 偏好余项。tooltip 原始值属于先行批次，不只是格式化。
 - 判据：双 Campaign 跨窗口差分脚本（`ops/scripts/dev/stats-summary.mjs` 扩展）全部相等；Asia/Shanghai 与 UTC 浏览器下日志时间/小时一致；T7/T8/T9 全绿。
 - 假设：UC(global) 若需新 DO 分片，容量按 UniqueShard 现有预算评估。
 
 ### 波 D′ · 诊断可解释性与结构化编辑器（1.5 周）
 
-- 交付：#298 实际管线 trace 复用 request-log/postback-log；#293 Countries 与布局余项复用已有 Settings/Values RowsEditor；#294 完善已存在的 Landing ZIP/Folder/预览并明确不解包边界；#296 Tracking 片段与 sendPostback 消费（不重建已实现 nextStatuses）；#300 国家名；#52 帮助链接。
+- 交付：#298实际管线trace复用request-log/postback-log；#293 Countries、#300国家名已本地修复，布局余项另验；#294完善已有Landing ZIP/Folder/预览并明确不解包边界；#296 Tracking片段仍缺，sendPostback消费已本地接通（不重建nextStatuses）；#52帮助链接。
 - 判据：任一失败点击在 Traffic log 可读到拒绝原因；T10 全绿；Landing ZIP 上传走 Preview 真实对象。
 - 假设：已存在 KV ZIP 上传；是否增加解包与完整站点部署是另一个运行契约，评估真实大小/资源/回滚后再选型。
 
