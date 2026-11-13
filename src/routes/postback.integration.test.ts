@@ -83,7 +83,7 @@ describe("Postback outbound integration", () => {
                     ]),
                   };
                 }
-                if (sql.includes("SELECT id, s2s_postback FROM sources")) {
+                if (sql.includes("SELECT id, s2s_postback, s2s_statuses FROM sources")) {
                   return { id: "src1", s2s_postback: "https://source.example.com/pb?cid={conversion_id}" };
                 }
                 if (sql.includes("SELECT n.id, n.postback_url, n.offer_parameters FROM networks")) {
@@ -192,7 +192,8 @@ describe("Postback outbound integration", () => {
       }),
       expect.objectContaining({ id: "camp1" }),
       expect.objectContaining({ id: "src1" }),
-      expect.objectContaining({ id: "net1" }),
+      null,
+      expect.any(Array),
     );
 
     expect(writeSpy).toHaveBeenCalledWith(
@@ -236,10 +237,11 @@ describe("Postback outbound integration", () => {
       null,
       expect.objectContaining({ id: "src1" }),
       null,
+      expect.any(Array),
     );
-    expect(mockCalls.find((call) => call.sql.includes("SELECT id, s2s_postback FROM sources"))?.binds).toEqual([
-      "src1",
-    ]);
+    expect(
+      mockCalls.find((call) => call.sql.includes("SELECT id, s2s_postback, s2s_statuses FROM sources"))?.binds,
+    ).toEqual(["src1"]);
   });
 
   it("caps the configured S2S timeout within the background request budget", async () => {

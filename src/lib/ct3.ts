@@ -4,6 +4,14 @@
 import type { Ct3TokenPayload } from "../types";
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
+const SIGNATURE_LENGTH = 22; // 128-bit truncated HMAC encoded as unpadded base64url.
+
+/** Only the separator changes; underscores inside either base64url component remain untouched. */
+export function underscoreCt3Token(token: string): string {
+  return token[SIGNATURE_LENGTH] === "."
+    ? `${token.slice(0, SIGNATURE_LENGTH)}_${token.slice(SIGNATURE_LENGTH + 1)}`
+    : token;
+}
 
 function b64urlFromBytes(bytes: Uint8Array): string {
   let bin = "";
@@ -65,6 +73,11 @@ export function createCt3(): Ct3Service {
 
     async verify(token, currentSecret, previousSecret) {
       if (typeof token !== "string") return null;
+      // {subid:_} is an alternate transport representation of the same signed ct3 payload.
+      // Restore only its fixed-width separator, then run the unchanged signature and TTL checks.
+      if (!token.includes(".") && token[SIGNATURE_LENGTH] === "_") {
+        token = `${token.slice(0, SIGNATURE_LENGTH)}.${token.slice(SIGNATURE_LENGTH + 1)}`;
+      }
       const dot = token.indexOf(".");
       if (dot <= 0 || token.indexOf(".", dot + 1) !== -1) return null;
       const sigB64 = token.slice(0, dot);

@@ -1,4 +1,16 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+
+/** Select a server-searched relation by its visible object name. */
+export async function pickRelation(scope: Page | Locator, label: string, name: string) {
+  const input = scope.getByRole("combobox", { name: label, exact: true });
+  await input.click();
+  await input.fill(name);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await scope
+    .getByRole("listbox", { name: `${label} options`, exact: true })
+    .getByRole("option", { name: new RegExp(`^${escaped}(?:\\s+#|$)`) })
+    .click();
+}
 
 // E2E 公共桩：管理侧实体 API（列表/详情）与本地会话 token。
 // 各路由矩阵只需要「页面能渲染且控制台无错」，不做业务断言（CRUD 断言见 crud.spec.ts）。
@@ -164,6 +176,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
               includeInConversions: true,
               includeInRevenue: true,
               sendPostback: false,
+              nextStatuses: [],
             },
           ],
         },
@@ -299,7 +312,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
     }),
   );
 
-  await page.route("**/api/admin/rollup/status", (route) =>
+  await page.route("**/api/admin/rollup/status*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",

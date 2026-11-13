@@ -54,11 +54,11 @@ GitHub 只记录里程碑归属与 open/closed；具体状态由 Issue 的 open/
 3. 一个 PR 只做一个主题；PR 描述按 `.github/pull_request_template.md` 填测试证据与回滚方式。
 4. 合并前：
    - 本地 lint/typecheck/unit/脚本自检通过，正常 push 后用 `node ops/scripts/dev/preflight-push.mjs --publish` 发布该 HEAD 的 `local/preflight` status；
-   - PR 云端 verify（核验本地 status + build/bundle）、drift 与完整 Preview E2E 通过；GitHub 不重复本地检查；
+   - 本地阶段 build/bundle、真实远端联调通过并归档 exact HEAD/tree、业务记录与产物哈希；GitHub Actions 已停用，不要求旧云端 checks；
    - 功能项打真接口，不用 fixture 冒充；
    - 独立 reviewer 出 `VERDICT: APPROVED`；
    - 提交信息用 Conventional Commits，PR 写 `Closes #N`。
-5. 合并后删除分支；生产 workflow 先验证该 merge commit 对应 PR 的本地与云端证据，再运行迁移守卫、部署和生产验收。Issue 自动关闭（缺云端/生产验收时应保持 OPEN 并记录待验收项）。
+5. 合并后切到精确远端 main，运行唯一的受控本地发布入口；验证 PR head 与 merge tree 相同、本地证据有效后执行迁移、上传、严格生产验收与安全回滚。成功后回填版本和 deployment 证据再清理分支。缺生产验收的 Issue 保持 OPEN，不提前用 Closes 关闭。详见 [本地发布](../ops/runbook/local-release.md)。
 
 ## 6. 状态收口
 

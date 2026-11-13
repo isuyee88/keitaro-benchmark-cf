@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const implementation = await import("./do-lifecycle.mjs").catch((error) => {
   if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
@@ -20,6 +22,9 @@ const previous = "11111111-1111-4111-8111-111111111111",
   next = "22222222-2222-4222-8222-222222222222";
 const deploymentId = "33333333-3333-4333-8333-333333333333";
 const accountId = "1".repeat(32);
+const releaseId = "55555555-5555-4555-8555-555555555555";
+const localMessage = (sha = baseSha) =>
+  `commit=${sha} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/309 release=${releaseId}`;
 const binding = { name: "UNIQUE_DO", class_name: "UniqueShard" };
 const addedBinding = { name: "CLICK_CONTEXT_DO", class_name: "ClickContextShard" };
 const v2 = { tag: "v2-do", new_sqlite_classes: ["UniqueShard"] };
@@ -181,6 +186,13 @@ describe("DO lifecycle release plan", () => {
       "ops/scripts/dev/prod-smoke.mjs",
       ".github/workflows/deploy.yml",
       "ops/scripts/ci/do-lifecycle.test.mjs",
+      "ops/scripts/ci/release-evidence.mjs",
+      "ops/scripts/dev/local-deploy.mjs",
+      "ops/scripts/dev/local-deploy.test.mjs",
+      "ops/scripts/dev/local-release-evidence.mjs",
+      "ops/scripts/dev/local-release-evidence.test.mjs",
+      "ops/scripts/dev/stage-verify.mjs",
+      "ops/scripts/dev/stage-verify.test.mjs",
     );
     assert.equal(call("planLifecycle", value).mode, "bootstrap");
   });
@@ -246,19 +258,8 @@ describe("DO lifecycle failure recovery", () => {
   });
 });
 
-describe("workflow boundary wiring", () => {
-  const workflow = readFileSync(new URL("../../../.github/workflows/deploy.yml", import.meta.url), "utf8");
-  it("plans lifecycle before migration and binds artifact before the one upload", () => {
-    assert.ok(workflow.indexOf("do-lifecycle.mjs prepare") < workflow.indexOf("- id: guard"));
-    assert.match(workflow, /do-lifecycle\.mjs artifact/);
-    assert.match(workflow, /do-lifecycle\.mjs before-upload/);
-  });
-  it("requires the lifecycle recovery decision for rollback", () => {
-    assert.match(workflow, /steps\.reconcile\.outputs\.action == 'rollback'/);
-    assert.match(workflow, /do-lifecycle\.mjs before-rollback/);
-    assert.match(workflow, /向前恢复|forward recovery/);
-  });
-});
+// Full publication ordering is exercised by local-deploy.test.mjs through injected IO.
+// These lifecycle tests prove the underlying decisions and actual artifact guards.
 
 describe("live lifecycle adapter", () => {
   const message = `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`;
@@ -310,6 +311,27 @@ describe("live lifecycle adapter", () => {
     assert.equal(value.versionTag, null);
     assert.equal(value.versionMessage, null);
   });
+  it("accepts explicit local provenance without an invented Actions run", async () => {
+    const io = adapters();
+    const run = io.run;
+    io.run = async (args) =>
+      args[0] === "versions"
+        ? { id: previous, annotations: { "workers/tag": `gh-${baseSha}`, "workers/message": localMessage() } }
+        : run(args);
+    const value = await call("inspectRemoteState", io);
+    assert.equal(value.versionTag, `gh-${baseSha}`);
+    assert.equal(value.versionMessage, localMessage());
+  });
+  it("does not trust an otherwise valid provenance message belonging to another commit", async () => {
+    const io = adapters();
+    const run = io.run;
+    io.run = async (args) =>
+      args[0] === "versions"
+        ? { id: previous, annotations: { "workers/tag": `gh-${candidateSha}`, "workers/message": message } }
+        : run(args);
+    const value = await call("inspectRemoteState", io);
+    assert.equal(value.versionMessage, null);
+  });
   for (const bad of [
     null,
     {},
@@ -327,6 +349,345 @@ describe("live lifecycle adapter", () => {
     io.run = async (args) => (args[0] === "versions" ? { id: next } : run(args));
     await assert.rejects(() => call("inspectRemoteState", io));
     await assert.rejects(() => call("inspectRemoteState", adapters({ accountId: "wrong" })));
+  });
+});
+
+describe("explicit secret successor provenance", () => {
+  const referenceVersionId = "66666666-6666-4666-8666-666666666666";
+  const tag = `gh-${baseSha}`;
+  const message = `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`;
+  function fixture() {
+    const resources = {
+      script: {
+        etag: "a".repeat(64),
+        handlers: ["fetch", "scheduled"],
+        named_handlers: [],
+        last_deployed_from: "wrangler",
+      },
+      script_runtime: {
+        migration_tag: "v2-do",
+        compatibility_date: "2026-11-01",
+        compatibility_flags: ["nodejs_compat"],
+        assets: { not_found_handling: "single-page-application" },
+      },
+      bindings: [
+        { name: "DB", type: "d1", id: "database-one" },
+        { name: "SETTING", type: "plain_text", text: "keep" },
+        { name: "KEY", type: "secret_text", text: "never-return-old-secret" },
+      ],
+      future_resource: { must_match: true },
+    };
+    const reference = {
+      id: referenceVersionId,
+      metadata: { created_on: "2026-11-12T15:33:35.000Z" },
+      annotations: { "workers/tag": tag, "workers/message": message },
+      resources: structuredClone(resources),
+    };
+    const current = {
+      id: previous,
+      metadata: { created_on: "2026-11-12T15:47:35.000Z" },
+      annotations: { "workers/triggered_by": "secret" },
+      resources: structuredClone(resources),
+    };
+    current.resources.bindings = [
+      ...current.resources.bindings.filter((binding) => binding.type !== "secret_text"),
+      { name: "NEW_KEY", type: "secret_text", text: "never-return-new-secret" },
+    ];
+    const reads = [];
+    const io = {
+      accountId,
+      token: "fixture-token",
+      baselineVersionId: referenceVersionId,
+      fetchImpl: async () => ({
+        status: 200,
+        json: async () => ({ success: true, result: { default_environment: { script: { migration_tag: "v2-do" } } } }),
+      }),
+      run: async (args) => {
+        reads.push(args);
+        if (args[0] === "deployments")
+          return { id: deploymentId, versions: [{ version_id: previous, percentage: 100 }] };
+        return structuredClone(args[2] === referenceVersionId ? reference : current);
+      },
+    };
+    return { io, current, reference, reads };
+  }
+  it("proves an explicitly selected older code identity while preserving missing real version annotations", async () => {
+    const f = fixture();
+    f.current.resources.bindings.reverse();
+    f.current.annotations["workers/tag"] = null;
+    f.current.annotations["workers/message"] = "";
+    const before = JSON.stringify(f.current);
+    const actual = await call("inspectRemoteState", f.io);
+    assert.equal(actual.versionId, previous);
+    assert.equal(actual.versionTag, null);
+    assert.equal(actual.versionMessage, null);
+    assert.equal(actual.codeProvenance.source, "secret-successor");
+    assert.equal(actual.codeProvenance.referenceVersionId, referenceVersionId);
+    assert.equal(actual.codeProvenance.tag, tag);
+    assert.equal(actual.codeProvenance.message, message);
+    assert.match(actual.codeProvenance.fingerprint, /^[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(actual).includes("never-return"), false);
+    assert.equal(JSON.stringify(f.current), before);
+    assert.equal(f.reads.filter((args) => args[0] === "versions").length, 2);
+  });
+  for (const change of [
+    (f) => {
+      f.current.annotations["workers/triggered_by"] = "upload";
+    },
+    (f) => {
+      f.current.annotations["workers/tag"] = "foreign";
+    },
+    (f) => {
+      f.current.annotations["workers/message"] = "unproven";
+    },
+    (f) => {
+      f.io.baselineVersionId = "bad";
+    },
+    (f) => {
+      f.reference.id = next;
+    },
+    (f) => {
+      f.reference.annotations["workers/message"] = localMessage(candidateSha);
+    },
+    (f) => {
+      f.reference.metadata.created_on = f.current.metadata.created_on;
+    },
+    (f) => {
+      f.reference.metadata.created_on = "invalid";
+    },
+    (f) => {
+      f.reference.metadata.created_on = 1;
+    },
+    (f) => {
+      f.current.metadata.created_on = "invalid";
+    },
+    (f) => {
+      f.current.resources.script.etag = "b".repeat(64);
+    },
+    (f) => {
+      f.current.resources.script.etag = "";
+      f.reference.resources.script.etag = "";
+    },
+    (f) => {
+      f.current.resources.script_runtime.compatibility_date = "2026-11-02";
+    },
+    (f) => {
+      f.current.resources.script_runtime.assets.not_found_handling = "404-page";
+    },
+    (f) => {
+      f.current.resources.bindings[0].id = "database-two";
+    },
+    (f) => {
+      f.current.resources.bindings[1].text = "changed";
+    },
+    (f) => {
+      f.current.resources.bindings.push({ name: "NEW_KV", type: "kv_namespace", namespace_id: "other" });
+    },
+    (f) => {
+      f.current.resources.bindings.push({ name: "DB", type: "secret_text" });
+    },
+    (f) => {
+      f.current.resources.future_resource.must_match = false;
+    },
+    (f) => {
+      delete f.current.resources.future_resource;
+    },
+    (f) => {
+      f.current.resources.new_unknown_resource = {};
+    },
+    (f) => {
+      f.current.resources.bindings = null;
+    },
+    (f) => {
+      f.current.resources.script = null;
+    },
+    (f) => {
+      f.current.resources.script_runtime = {};
+      f.reference.resources.script_runtime = {};
+    },
+    (f) => {
+      f.current.resources.bindings[0].name = "";
+    },
+    (f) => {
+      f.current.resources.bindings[0].type = "";
+    },
+    (f) => {
+      f.reference.resources.bindings.push({ name: "KEY", type: "secret_text" });
+    },
+    (f) => {
+      f.io.baselineVersionId = previous;
+    },
+    (f) => {
+      f.io.baselineVersionId += "\n";
+      f.reference.id = f.io.baselineVersionId;
+    },
+  ])
+    it("rejects every unproven source, resource difference or invalid reference", async () => {
+      const f = fixture();
+      change(f);
+      await assert.rejects(() => call("inspectRemoteState", f.io));
+    });
+  it("does not use the selected baseline for a normally tagged release or infer one without an explicit selection", async () => {
+    const f = fixture();
+    f.current.annotations = { "workers/tag": tag, "workers/message": message };
+    f.io.baselineVersionId = "ignored-for-a-proven-tagged-release";
+    const actual = await call("inspectRemoteState", f.io);
+    assert.equal(actual.versionTag, tag);
+    assert.equal(actual.codeProvenance ?? null, null);
+    assert.equal(f.reads.filter((args) => args[0] === "versions").length, 1);
+    const unknown = fixture();
+    delete unknown.io.baselineVersionId;
+    const missing = await call("inspectRemoteState", unknown.io);
+    assert.equal(missing.codeProvenance ?? null, null);
+    assert.equal(missing.versionTag, null);
+  });
+  it("plans the actual untagged version and binds the same proof to the pre-upload recheck", async () => {
+    const f = fixture();
+    const proven = await call("inspectRemoteState", f.io);
+    const source = input();
+    source.remote = proven;
+    const plan = call("planLifecycle", source);
+    assert.equal(plan.previousVersionId, previous);
+    assert.equal(plan.previousVersionTag, null);
+    assert.deepEqual(plan.previousCodeProvenance, proven.codeProvenance);
+    const files = new Map([
+      ["do-lifecycle-plan.json", plan],
+      ["do-lifecycle-artifact.json", { artifactSha256: "unchanged" }],
+    ]);
+    const io = {
+      identity: { sha: candidateSha, tree: candidateTree },
+      accountId,
+      file: (name) => name,
+      readJson: (name) => structuredClone(files.get(name)),
+      writeJson: (name, value) => files.set(name, structuredClone(value)),
+      output: () => {},
+      artifactManifest: () => ({ artifactSha256: "unchanged" }),
+      remoteState: async () => structuredClone(proven),
+      git: (args) => {
+        if (args[0] === "merge-base") return "";
+        if (args[0] === "diff") return source.changedPaths.join("\n");
+        if (args[0] === "rev-parse") return baseTree;
+        if (args[0] === "show" && args[1].endsWith(":wrangler.jsonc")) return JSON.stringify(baseConfig);
+        if (args[0] === "show" && args[1].endsWith(":src/index.ts")) return baseIndex;
+        throw new Error("Unexpected Git read");
+      },
+    };
+    files.set("previous-deployment.json", { id: deploymentId, versions: [{ version_id: previous, percentage: 100 }] });
+    await call("executeLifecycle", "prepare", io);
+    assert.deepEqual(files.get("do-lifecycle-plan.json").previousCodeProvenance, proven.codeProvenance);
+    await call("executeLifecycle", "before-upload", io);
+    proven.codeProvenance.fingerprint = "f".repeat(64);
+    await assert.rejects(() => call("executeLifecycle", "before-upload", io), /Production state changed/);
+  });
+  it("rejects malformed proof before planning and does not call a changed proof an unchanged recovery", async () => {
+    const proven = await call("inspectRemoteState", fixture().io);
+    const source = { ...input(), remote: proven };
+    const plan = call("planLifecycle", source);
+    assert.equal(call("recoveryDecision", plan, proven, "unused").action, "none");
+    for (const changed of [
+      { source: "unproven" },
+      { referenceVersionId: previous },
+      { referenceVersionId: "bad" },
+      { fingerprint: "bad" },
+      { fingerprint: proven.codeProvenance.fingerprint + "\n" },
+      { tag: `gh-${candidateSha}` },
+      { message: "bad" },
+    ]) {
+      const current = { ...proven, codeProvenance: { ...proven.codeProvenance, ...changed } };
+      assert.throws(() => call("planLifecycle", { ...source, remote: current }));
+      assert.equal(call("recoveryDecision", plan, current, "unused").action, "manual");
+    }
+    assert.throws(() => call("planLifecycle", { ...source, remote: { ...proven, versionTag: tag } }));
+  });
+});
+
+describe("explicit release provenance", () => {
+  it("refuses the removed Actions CLI instead of silently reporting an operation as passed", () => {
+    const result = spawnSync(process.execPath, ["ops/scripts/ci/do-lifecycle.mjs", "prepare"], {
+      cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+      encoding: "utf8",
+      shell: false,
+      windowsHide: true,
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /guarded local release entry/);
+  });
+  it("parses only the repository Actions identity or its exact local PR identity", () => {
+    assert.deepEqual(call("parseReleaseProvenance", `gh-${baseSha}`, localMessage()), {
+      source: "local",
+      sha: baseSha,
+      prNumber: 309,
+      releaseId,
+    });
+    assert.deepEqual(
+      call(
+        "parseReleaseProvenance",
+        `gh-${baseSha}`,
+        `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`,
+      ),
+      { source: "actions", sha: baseSha, runId: "123" },
+    );
+  });
+  it("rejects missing, foreign, mismatched, malformed and suffixed provenance", () => {
+    for (const [tag, message] of [
+      [null, localMessage()],
+      [`gh-${candidateSha}`, localMessage()],
+      [`gh-${baseSha}`, localMessage().replace("isuyee88/", "foreign/")],
+      [`gh-${baseSha}`, localMessage().replace("/309 ", "/0 ")],
+      [`gh-${baseSha}`, localMessage().replace(releaseId, "bad")],
+      [`gh-${baseSha}`, localMessage() + "\nunsafe"],
+      [`gh-${baseSha}`, localMessage() + "\n"],
+      [`gh-${baseSha}`, `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123\r`],
+      [`gh-${baseSha}`, `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/`],
+      [
+        `gh-${baseSha}`,
+        `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123 extra=1`,
+      ],
+    ])
+      assert.equal(call("parseReleaseProvenance", tag, message), null);
+  });
+  it("creates a local identity only for a clean exact checkout without reading runner environment", () => {
+    const gitRead = (args) => (args[0] === "status" ? "" : args[1] === "HEAD" ? candidateSha : candidateTree);
+    assert.deepEqual(
+      call(
+        "createLocalLifecycleIdentity",
+        { sha: candidateSha, tree: candidateTree, prNumber: 309, releaseId },
+        gitRead,
+      ),
+      {
+        sha: candidateSha,
+        tree: candidateTree,
+        message: localMessage(candidateSha),
+      },
+    );
+    for (const changed of [
+      { sha: "short" },
+      { tree: "short" },
+      { prNumber: 0 },
+      { prNumber: 1.5 },
+      { releaseId: "bad" },
+    ])
+      assert.throws(() =>
+        call(
+          "createLocalLifecycleIdentity",
+          { sha: candidateSha, tree: candidateTree, prNumber: 309, releaseId, ...changed },
+          gitRead,
+        ),
+      );
+    assert.throws(() =>
+      call(
+        "createLocalLifecycleIdentity",
+        { sha: candidateSha, tree: candidateTree, prNumber: 309, releaseId },
+        () => "dirty",
+      ),
+    );
+    assert.throws(() =>
+      call(
+        "createLocalLifecycleIdentity",
+        { sha: candidateSha, tree: candidateTree, prNumber: 309, releaseId },
+        (args) => (args[0] === "status" ? "" : baseSha),
+      ),
+    );
   });
 });
 
@@ -427,6 +788,16 @@ describe("release lifecycle execution", () => {
     await call("executeLifecycle", "before-rollback", f.io);
     f.state.remote.deploymentId = next;
     await assert.rejects(() => call("executeLifecycle", "before-rollback", f.io));
+  });
+  it("plans from a proven local release and rejects malformed Actions provenance before Git lineage reads", async () => {
+    const local = fixture();
+    local.state.remote.versionMessage = localMessage();
+    await call("executeLifecycle", "prepare", local.io);
+    assert.equal(local.files.get("do-lifecycle-plan.json").baseSha, baseSha);
+    const malformed = fixture();
+    malformed.state.remote.versionMessage = `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/not-a-run`;
+    malformed.io.git = () => assert.fail("Unproven provenance must stop before Git lineage reads");
+    await assert.rejects(() => call("executeLifecycle", "prepare", malformed.io), /provenance/);
   });
   it("rejects artifact mutation, changed migration and wrong plan identity before upload", async () => {
     const f = fixture();

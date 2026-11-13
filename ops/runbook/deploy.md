@@ -1,7 +1,6 @@
-# ops/runbook/deploy.md —— track 仓（keitaro-benchmark-cf）部署/运维手册
+# 历史部署/运维手册（Actions 流程已退役）
 
-> 生产发布只有一套执行链：GitHub Actions `deploy.yml`。main 合并自动触发；`node ops/run.mjs deploy prod` 手工触发同一管线并等待结果。
-> 裸 `wrangler deploy` 被 `.claude/hooks/pre-tool-use.js` 硬拦；`wrangler.jsonc` 里的资源 id 必须在下方 §3 填真实值后才能 deploy。
+> **2026-11-13 起停止执行本文历史 Actions/Preview/dispatch 操作。** 当前唯一流程见 [本地验证与 Cloudflare 发布](local-release.md)：真实本地远程联调 → PR → 本地受控发布。下面保留旧事故、资源拓扑和当时的操作记录，资源版本/迁移进度可能已变化，不是当前授权或上线状态。
 
 ---
 

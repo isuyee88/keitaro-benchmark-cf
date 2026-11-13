@@ -132,6 +132,30 @@ describe("#143 fresh Offer capacity and bounded fallback", () => {
     expect(await resolveCapacityOffer(DB, "2", now)).toBeNull();
     expect(await resolveCapacityOffer(DB, "missing", now)).toBeNull();
   });
+  it("reads current name and Values from the actual capacity alternative rather than the original Offer", async () => {
+    await offer(1, "2");
+    await offer(2);
+    await conversion("full");
+    await DB.prepare("UPDATE offers SET name='Original',values_json=? WHERE id=1")
+      .bind(JSON.stringify([{ name: "brand", value: "wrong" }]))
+      .run();
+    await DB.prepare("UPDATE offers SET name='Actual',values_json=? WHERE id=2")
+      .bind(JSON.stringify([{ name: "brand", value: "right" }]))
+      .run();
+    expect(await resolveCapacityOffer(DB, "1", now)).toMatchObject({
+      offerId: "2",
+      offerName: "Actual",
+      offerValues: { brand: "right" },
+    });
+    await DB.prepare("UPDATE offers SET name='Updated',values_json=NULL WHERE id=2").run();
+    expect(await resolveCapacityOffer(DB, "1", now)).toMatchObject({
+      offerId: "2",
+      offerName: "Updated",
+      offerValues: {},
+    });
+    await DB.prepare("UPDATE offers SET status='paused' WHERE id=2").run();
+    expect(await resolveCapacityOffer(DB, "1", now)).toBeNull();
+  });
   it("rejects invalid clocks and zones rather than inventing an empty day", () => {
     expect(() => offerCapacityDay("Mars/Olympus", now)).toThrow();
     expect(() => offerCapacityDay("UTC", NaN)).toThrow();

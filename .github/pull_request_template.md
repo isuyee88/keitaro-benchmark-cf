@@ -27,7 +27,8 @@ exit 0
 
 - [ ] 关联 Issue 已写 `Closes #N`
 - [ ] 本地 preflight 通过，已为该 HEAD 发布 `local/preflight` status
-- [ ] PR 云端 build/bundle、D1 drift、完整 Preview E2E 通过（不重复本地检查）
+- [ ] 本地阶段 build/bundle、实际远端业务验证与产物哈希已归档（不使用 mock 结果代替）
+- [ ] PR head/merge tree 可精确对应；上线由唯一受控本地入口执行，不触发 Actions
 - [ ] bundle 门禁未退化（如调整，已书面说明）
 - [ ] 未提交 secret / 本机绝对路径 / 真实 token
 - [ ] 未手改 `@generated` 文件

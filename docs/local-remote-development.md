@@ -15,6 +15,10 @@
 npm run dev:remote
 ```
 
+远程启动会检查并应用一个限定版本的 Analytics Engine 开发适配器补丁。2026-11-13 在 Vite plugin `1.67.0` 实际解析的 Miniflare `5.20261101.0-beta` 中复现：调用 `writeDataPoint()` 后立即返回空体（包括正常的 `302`）时，本地适配器可能在 RPC 转发前结束请求；非空体对照能写入。补丁仅将开发包装器的原有 RPC Promise 注册到 workerd 的 `waitUntil`，保留同步返回、原错误处理和生产跳转行为。生产 Worker 代码不包含该补丁。
+
+`ops/scripts/dev/analytics-engine-lifecycle.mjs` 从本 checkout 的 Vite plugin 解析实际 Miniflare，只允许本 checkout 的 `node_modules`，同时核对两个版本及原文件/补丁文件的 SHA256；不匹配就中止启动并要求审核，不能手工放宽哈希。首次原子替换，后续识别同一补丁而不重复写入；`npm ci` 恢复原依赖后，下次远程启动会重新应用。普通本地模式、build 和 preview 不触发此步骤。升级到官方修复版时先重跑本地空体 collector 回归和真实 AE 写入验收，再移除此兼容补丁。仅有跳转或 D1 成功不能证明 AE 采集成功。
+
 网络受限时可以先让 Wrangler/Vite 的外部请求走本机代理 `7897`，同时保留本地回环直连：
 
 ```powershell

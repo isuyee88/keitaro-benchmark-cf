@@ -2,6 +2,7 @@
 // 测试范围：占位符替换/优先级决策/statuses 匹配/offer_parameters 消费
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { buildPostbackRequests, sendPostbackRequests } from "./postback-outbound";
+import { campaignSchema } from "./entities";
 import type { ConversionRecord } from "./conversions";
 import type { CampaignEntity, SourceEntity, NetworkEntity } from "./postback-outbound";
 
@@ -69,7 +70,7 @@ describe("postback-outbound", () => {
       expect(reqs[0].method).toBe("GET");
     });
 
-    it("优先级3: campaign/source 无配置用 network", () => {
+    it("does not send to the affiliate network callback when campaign/source have no outbound configuration", () => {
       const campaign: CampaignEntity = { id: "camp_789" };
       const source: SourceEntity = { id: "source_jkl" };
       const network: NetworkEntity = {
@@ -79,9 +80,7 @@ describe("postback-outbound", () => {
 
       const reqs = buildPostbackRequests(mockRec, campaign, source, network);
 
-      expect(reqs).toHaveLength(1);
-      expect(reqs[0].url).toBe("https://net.com/pb?offer=offer_abc");
-      expect(reqs[0].method).toBe("GET");
+      expect(reqs).toEqual([]);
     });
 
     it("三处配置全无返回空数组", () => {
@@ -246,7 +245,7 @@ describe("postback-outbound", () => {
       expect(reqs[0].body).toBe("click=click_456");
     });
 
-    it("offer_parameters 消费: network.offer_parameters 非空附加参数", () => {
+    it("does not turn Network Offer parameters into conversion outbound parameters", () => {
       const network: NetworkEntity = {
         id: "net_1",
         postback_url: "https://net.com/pb",
@@ -258,10 +257,10 @@ describe("postback-outbound", () => {
 
       const reqs = buildPostbackRequests(mockRec, null, null, network);
 
-      expect(reqs[0].url).toBe("https://net.com/pb?aff_offer_id=offer_abc&aff_click_id=click_456");
+      expect(reqs).toEqual([]);
     });
 
-    it("offer_parameters: rec.offerId 缺失不附加", () => {
+    it("does not send to a Network callback even when the conversion has no Offer", () => {
       const recNoOffer: ConversionRecord = { ...mockRec, offerId: undefined };
       const network: NetworkEntity = {
         id: "net_1",
@@ -271,7 +270,7 @@ describe("postback-outbound", () => {
 
       const reqs = buildPostbackRequests(recNoOffer, null, null, network);
 
-      expect(reqs[0].url).toBe("https://net.com/pb");
+      expect(reqs).toEqual([]);
     });
 
     it.each([
@@ -322,6 +321,30 @@ describe("postback-outbound", () => {
   });
 
   describe("sendPostbackRequests", () => {
+    it("delivers a valid GET whose appended parameters extend it beyond the template length limit", async () => {
+      const postbacks = JSON.stringify([
+        {
+          name: "long-get",
+          value: `https://partner.example/${"x".repeat(1900)}`,
+          params: [{ name: "token", value: "a".repeat(200) }],
+        },
+      ]);
+      expect(campaignSchema.shape.s2s_postbacks.safeParse(postbacks).success).toBe(true);
+      const requests = buildPostbackRequests(mockRec, { id: "camp_789", s2s_postbacks: postbacks }, null);
+      expect(requests).toHaveLength(1);
+      expect(requests[0].url.length).toBeGreaterThan(2048);
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const results = await sendPostbackRequests(requests, 100);
+
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        requests[0].url,
+        expect.objectContaining({ method: "GET", redirect: "manual" }),
+      );
+      expect(results).toMatchObject([{ status: 204, attempts: 1 }]);
+    });
+
     it("retries a transient upstream failure and records the successful attempt", async () => {
       const fetchMock = vi
         .fn()

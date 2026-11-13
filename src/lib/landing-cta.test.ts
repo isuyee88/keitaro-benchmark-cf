@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const miniflarePackage: string = "miniflare";
 const esbuildPackage: string = "esbuild";
 const { Miniflare } = await import(miniflarePackage);
-const { transform } = await import(esbuildPackage);
+const { build } = await import(esbuildPackage);
 // @ts-expect-error Node-only runtime test fixture.
 const { readFileSync } = await import("node:fs");
 
@@ -14,8 +14,14 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
     dispatchFetch(url: string, init: RequestInit): Promise<Response>;
   };
   beforeAll(async () => {
-    const source = readFileSync("src/lib/landing-cta.ts", "utf8");
-    const { code } = await transform(source, { loader: "ts", format: "esm" });
+    const { outputFiles } = await build({
+      stdin: { contents: readFileSync("src/lib/landing-cta.ts", "utf8"), resolveDir: "src/lib", loader: "ts" },
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "neutral",
+    });
+    const code = outputFiles[0].text;
     runtime = new Miniflare({
       workers: [
         {
@@ -27,7 +33,7 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
               modules: {
                 "index.js": {
                   type: "esm",
-                  contents: `${code}\nexport default {async fetch(req){return rewriteLandingCta(await req.text(), 'https://tracker.example/cta/capability');}}`,
+                  contents: `${code}\nexport default {async fetch(req){const url=new URL(req.url);const offer=JSON.parse(url.searchParams.get('offer')||'null');const response=rewriteLandingCta(await req.text(), url.searchParams.has('legacy')?null:'https://tracker.example/cta/capability',offer);if(!url.searchParams.has('inspect'))return response;const html=await response.text();const elements=[];await new HTMLRewriter().on('*',{element(e){elements.push({tag:e.tagName,attributes:Object.fromEntries(e.attributes)});}}).transform(new Response(html)).text();return Response.json({html,elements});}}`,
                 },
               },
             },
@@ -52,5 +58,155 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
     expect(output).toContain('href="https://other.example/?q={offer}"');
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  });
+
+  async function render(html: string, offer: unknown = null) {
+    const url = `https://local.test/?offer=${encodeURIComponent(JSON.stringify(offer))}`;
+    return (await runtime.dispatchFetch(url, { method: "POST", body: html })).text();
+  }
+
+  it.each(["{offer_name}", "{offer_value:payload}"])(
+    "does not let a template's bare less-than sign combine with %s into markup",
+    async (macro) => {
+      const offer = { offerName: "img src=x onerror=alert(1)", offerValues: { payload: "img src=x onerror=alert(1)" } };
+      const response = await runtime.dispatchFetch(
+        `https://local.test/?inspect&offer=${encodeURIComponent(JSON.stringify(offer))}`,
+        { method: "POST", body: `<p><${macro}></p>` },
+      );
+      const result = (await response.json()) as {
+        html: string;
+        elements: { tag: string; attributes: Record<string, string> }[];
+      };
+      expect(result.elements.map(({ tag }) => tag)).toEqual(["p"]);
+      expect(result.elements.some(({ attributes }) => Object.hasOwn(attributes, "onerror"))).toBe(false);
+      expect(result.html).toContain("&lt;img src=x onerror=alert(1)>");
+    },
+  );
+
+  it("leaves foreign scripts literal and handles self-closing SVG scripts without a parser exception", async () => {
+    const html = "<svg><script/>{offer_name}</svg><p>{offer_name}</p>";
+    const output = await render(html, { offerName: "Actual", offerValues: {} });
+    expect(output).toBe("<svg><script/>{offer_name}</svg><p>Actual</p>");
+  });
+
+  it.each(["svg", "math"])("handles self-closing %s roots before ordinary HTML", async (tag) => {
+    const html = `<${tag}/><p>{offer_name}</p>`;
+    expect(await render(html, { offerName: "Actual" })).toBe(`<${tag}/><p>Actual</p>`);
+  });
+
+  it("does not expand HTML integration subtrees inside foreign content, then resumes after the root closes", async () => {
+    const html =
+      '<svg><foreignObject><p title="{offer_name}">{offer_name}</p></foreignObject></svg><p>{offer_name}</p>';
+    expect(await render(html, { offerName: "Actual" })).toBe(
+      '<svg><foreignObject><p title="{offer_name}">{offer_name}</p></foreignObject></svg><p>Actual</p>',
+    );
+  });
+
+  it.each([
+    { stage: "Before Click", offer: { offerName: "Actual", offerValues: {} } },
+    { stage: "After Click", offer: null },
+  ])(
+    "rewrites exact CTA links inside foreignObject at $stage while leaving its Offer macros literal",
+    async ({ offer }) => {
+      const html =
+        '<svg><foreignObject><a href="{offer}" aria-label="{offer_name}">Continue {offer_name}</a></foreignObject></svg>';
+      const output = await render(html, offer);
+      expect(output).toContain('href="https://tracker.example/cta/capability"');
+      expect(output).toContain('aria-label="{offer_name}">Continue {offer_name}</a>');
+    },
+  );
+
+  it("renders only the selected Offer's name and case-sensitive Values in ordinary text", async () => {
+    const html =
+      '<h1>{offer_name}</h1><p>{offer_value:Brand}|{offer_value:brand}|{offer_value:missing}|{OFFER_NAME}</p><a href="{offer}">Go</a>';
+    const output = await render(html, { offerName: "Selected", offerValues: { Brand: "Alpha", brand: "Beta" } });
+    expect(output).toContain("<h1>Selected</h1>");
+    expect(output).toContain("<p>Alpha|Beta|{offer_value:missing}|Selected</p>");
+    expect(output).toContain('href="https://tracker.example/cta/capability"');
+  });
+
+  it("escapes inserted text and inert attribute values without interpreting new markup", async () => {
+    const value = "\"><img src=x onerror=alert(1)>&'";
+    const offer = { offerName: value, offerValues: { payload: value } };
+    const inspected = await runtime.dispatchFetch(
+      `https://local.test/?inspect&offer=${encodeURIComponent(JSON.stringify(offer))}`,
+      {
+        method: "POST",
+        body: '<p>Existing &amp; entity: {offer_value:payload}</p><img title="{offer_name}" alt="{offer_value:payload}" aria-label="{offer_name}">',
+      },
+    );
+    const { html: output, elements } = (await inspected.json()) as {
+      html: string;
+      elements: { tag: string; attributes: Record<string, string> }[];
+    };
+    expect(output).toContain("Existing &amp; entity: &quot;&gt;&lt;img src=x onerror=alert(1)&gt;&amp;&#39;");
+    // Parse the rendered response again: the payload must create neither an element nor an event attribute.
+    expect(elements.filter(({ tag }) => tag === "img")).toHaveLength(1);
+    expect(elements.find(({ tag }) => tag === "img")?.attributes).toEqual({
+      title: expect.any(String),
+      alt: expect.any(String),
+      "aria-label": expect.any(String),
+    });
+    expect(elements.some(({ attributes }) => Object.hasOwn(attributes, "onerror"))).toBe(false);
+    expect(output).toContain('title="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&amp;&#39;"');
+    expect(output).toContain('alt="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&amp;&#39;"');
+  });
+
+  it("retains existing entities while expanding inert attributes", async () => {
+    const output = await render(
+      '<p title="Existing &amp; {offer_name}">{offer_value:empty}|{offer_value:constructor}|{offer_value:toString}</p>',
+      { offerName: "A & B", offerValues: { empty: "", constructor: "own key" } },
+    );
+    expect(output).toContain('title="Existing &amp; A &amp; B"');
+    expect(output).toContain(">|own key|{offer_value:toString}</p>");
+  });
+
+  it("does not expand raw-text contexts or re-expand macro-shaped inserted values", async () => {
+    const html =
+      "<textarea>{offer_name}</textarea><title>{offer_name}</title><noscript><p>{offer_name}</p></noscript><p>{offer_name}|{offer_value:brand}</p>";
+    const output = await render(html, { offerName: "{offer_value:brand}", offerValues: { brand: "A" } });
+    expect(output).toBe(
+      "<textarea>{offer_name}</textarea><title>{offer_name}</title><noscript><p>{offer_name}</p></noscript><p>{offer_value:brand}|A</p>",
+    );
+  });
+
+  it("renders legacy paired Landing text without replacing its historical Offer URL macro", async () => {
+    const offer = { offerName: "Actual", offerValues: { brand: "Current" } };
+    const response = await runtime.dispatchFetch(
+      `https://local.test/?legacy&offer=${encodeURIComponent(JSON.stringify(offer))}`,
+      { method: "POST", body: '<p>{offer_name}/{offer_value:brand}</p><a href="{offer}">CTA</a>' },
+    );
+    expect(await response.text()).toBe('<p>Actual/Current</p><a href="{offer}">CTA</a>');
+  });
+
+  it("leaves executable, URL, style and comment contexts as literal macros", async () => {
+    const html =
+      '<script>const x="{offer_name}";</script><style>.a{content:"{offer_name}"}</style><!-- {offer_name} --><a href="{offer_value:url}" onclick="{offer_name}" style="color:{offer_name}">{offer_name}</a>';
+    const output = await render(html, {
+      offerName: "javascript:alert(1)",
+      offerValues: { url: "javascript:alert(2)" },
+    });
+    expect(output).toContain('<script>const x="{offer_name}";</script>');
+    expect(output).toContain('<style>.a{content:"{offer_name}"}</style>');
+    expect(output).toContain("<!-- {offer_name} -->");
+    expect(output).toContain('href="{offer_value:url}" onclick="{offer_name}" style="color:{offer_name}"');
+    expect(output).toContain(">javascript:alert(1)</a>");
+  });
+
+  it("preserves Offer macros when After Click has not selected an Offer", async () => {
+    const html = '<p title="{offer_name}">{offer_name} {offer_value:brand}</p><a href="{offer}">Go</a>';
+    const output = await render(html);
+    expect(output).toContain('<p title="{offer_name}">{offer_name} {offer_value:brand}</p>');
+    expect(output).toContain('href="https://tracker.example/cta/capability"');
+  });
+
+  it("renders a macro even when workerd splits its text node into chunks", async () => {
+    const prefix = "prefix ".repeat(4095);
+    const suffix = " suffix".repeat(4095);
+    const output = await render(`<p>${prefix}{offer_value:brand}${suffix}</p>`, {
+      offerName: "Offer",
+      offerValues: { brand: "Actual" },
+    });
+    expect(output).toBe(`<p>${prefix}Actual${suffix}</p>`);
   });
 });

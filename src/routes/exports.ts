@@ -1,5 +1,5 @@
 // routes/exports.ts —— F7 #34 导出记录（/api/admin/exports）。
-// GET  /            → 导出记录列表（最新在前，limit 1..200）
+// GET  /            → 导出历史（created_at/id 倒序，limit/offset/q/snapshot_id）
 // POST /            → 前端导出完成后记录一行（fileName/format/content）
 // GET  /:id/download→ 以 text/csv 下载该导出内容（BOM + CRLF 由前端写入时统一）
 // DELETE /:id       → 删除一条导出记录
@@ -39,13 +39,46 @@ exports.get("/", async (c) => {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
     return c.json({ ok: false, status: 400, error: `bad ?limit=, 1..${MAX_LIMIT}` }, 400);
   }
-  // 列表不返回 content（大字段省带宽）；下载走单独端点。
-  const res = await c.env.DB.prepare(
-    "SELECT id, file_name, format, size_bytes, created_at FROM exported_reports ORDER BY created_at DESC, id DESC LIMIT ?",
+  const offset = Number(c.req.query("offset") ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(offset + limit))
+    return c.json({ ok: false, status: 400, error: "offset must be a non-negative safe integer" }, 400);
+  const rawSnapshot = c.req.query("snapshot_id");
+  const requestedSnapshot = rawSnapshot === undefined ? undefined : Number(rawSnapshot);
+  if (
+    requestedSnapshot !== undefined &&
+    (!rawSnapshot || !Number.isSafeInteger(requestedSnapshot) || requestedSnapshot < 0)
   )
-    .bind(limit)
-    .all();
-  return c.json({ ok: true, limit, rows: serializeEntityRows((res.results ?? []) as Record<string, unknown>[]) });
+    return c.json({ ok: false, status: 400, error: "snapshot_id must be a non-negative safe integer" }, 400);
+  const rawSearch = c.req.query("q") ?? "";
+  if (rawSearch.length > 200) return c.json({ ok: false, status: 400, error: "q must be at most 200 characters" }, 400);
+  const search = rawSearch.trim();
+  // An insertion ID bounds membership even for reports recorded with an old created_at.
+  // Existing windows keep their bound when a row is removed; refresh starts a new window.
+  const snapshotId =
+    requestedSnapshot ??
+    Number(
+      (await c.env.DB.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM exported_reports").first<{ id: number }>())?.id ??
+        0,
+    );
+  const where = "id <= ? AND instr(lower(file_name), lower(?)) > 0";
+  // Read count and page in one transaction. Content stays on the separate download endpoint.
+  const [count, page] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT COUNT(*) AS total FROM exported_reports WHERE ${where}`).bind(snapshotId, search),
+    c.env.DB.prepare(
+      `SELECT id, file_name, format, size_bytes, created_at FROM exported_reports WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    ).bind(snapshotId, search, limit, offset),
+  ]);
+  const total = Number((count.results[0] as { total: number } | undefined)?.total ?? 0);
+  const rows = serializeEntityRows(page.results as Record<string, unknown>[]);
+  return c.json({
+    ok: true,
+    limit,
+    offset,
+    total,
+    has_more: offset + rows.length < total,
+    snapshot_id: snapshotId,
+    rows,
+  });
 });
 
 exports.post("/", async (c) => {

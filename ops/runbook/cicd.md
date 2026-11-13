@@ -1,6 +1,6 @@
-# ops/runbook/cicd.md —— CI/CD 操作手册（CICD 线 #74–#80）
+# 历史 CI/CD 操作记录（CICD 线 #74–#80）
 
-> 本仓 CI/CD 全量方案见 `docs/cicd-automation-plan.md`；本文只落操作级 SOP。
+> **2026-11-13 起 GitHub Actions 已停用，本文的 workflow、直推示例、CI 门禁和旧红路径演练均为历史材料，不再执行。** 当前 SOP 见 [本地验证与 Cloudflare 发布](local-release.md)。保留以下事故与历史判据用于调查，不能把历史 run 作为新版本验收。
 
 ---
 

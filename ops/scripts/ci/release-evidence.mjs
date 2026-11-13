@@ -167,6 +167,33 @@ function discoverClosedPull(api, prefix, repo, sha) {
   }
   blocked("closed PR scan incomplete at page limit", prefix + "pulls");
 }
+/** Git/PR identity only: local releases must never invent or query Actions success. */
+export function readMergedPull(repo, sha, api = ghApi) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "") || !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/.test(repo ?? ""))
+    throw new Error("Expected release SHA and repository.");
+  const prefix = "repos/" + repo + "/";
+  const endpoint = prefix + "commits/" + sha + "/pulls?per_page=100";
+  const associated = pages(api, endpoint);
+  const numbers = associated.map((pr) => pr?.number).filter(positiveId);
+  if (new Set(numbers).size !== numbers.length) blocked("duplicate associated PR identity", endpoint);
+  const matches = associated.length
+    ? associated.filter((pr) => matchesMergedPull(pr, repo, sha))
+    : [discoverClosedPull(api, prefix, repo, sha)];
+  if (matches.length !== 1) blocked("requires one merged main PR for this repository and exact SHA", endpoint);
+  const candidate = matches[0];
+  const detailUrl = prefix + "pulls/" + candidate.number;
+  const detail = api(detailUrl);
+  if (
+    !validClosedPull(detail, repo) ||
+    !matchesMergedPull(detail, repo, sha) ||
+    detail.merged !== true ||
+    detail.number !== candidate.number ||
+    detail.head.sha !== candidate.head.sha ||
+    detail.merged_at !== candidate.merged_at
+  )
+    blocked("PR detail does not confirm listed identity", detailUrl);
+  return detail;
+}
 export function readReleaseEvidence(repo, sha, api = ghApi) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "") || !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/.test(repo ?? "")) {
     throw new Error("Expected release SHA and GITHUB_REPOSITORY.");

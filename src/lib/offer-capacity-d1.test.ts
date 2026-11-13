@@ -36,7 +36,7 @@ describe("Offer capacity list queries in real D1", () => {
     await runtime.ready;
     DB = await runtime.getD1Database("DB");
     await DB.exec(
-      "CREATE TABLE offers(id INTEGER PRIMARY KEY,url TEXT,status TEXT DEFAULT 'active',archived_at TEXT,conversion_cap_enabled INTEGER,daily_cap INTEGER,total_cap INTEGER,conversion_timezone TEXT,alternative_offer_id TEXT,redirect_type TEXT DEFAULT '302'); CREATE TABLE conversions(id TEXT PRIMARY KEY,offer_id TEXT,created_at TEXT,capacity_counted INTEGER)",
+      "CREATE TABLE networks(id INTEGER PRIMARY KEY,status TEXT DEFAULT 'active',archived_at TEXT,offer_parameters TEXT); CREATE TABLE offers(id INTEGER PRIMARY KEY,url TEXT,status TEXT DEFAULT 'active',archived_at TEXT,network_id TEXT,conversion_cap_enabled INTEGER,daily_cap INTEGER,total_cap INTEGER,conversion_timezone TEXT,alternative_offer_id TEXT,redirect_type TEXT DEFAULT '302'); CREATE TABLE conversions(id TEXT PRIMARY KEY,offer_id TEXT,created_at TEXT,capacity_counted INTEGER)",
     );
     rows = Array.from({ length: 51 }, (_, index) => ({
       id: String(index + 1),

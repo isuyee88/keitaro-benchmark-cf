@@ -3,6 +3,7 @@
 // 说明：D1 保存/读取是单一真源；点击/报表的运行时消费走 runtime-settings.ts 的 KV 写穿快照。
 // 尚未接线的项见 docs/parity/cards/m6.4-settings-users.md §12 与 issue #30。
 import { z } from "zod";
+import { normalizeCountryValues } from "../../shared/countries";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 
@@ -259,7 +260,7 @@ export function isLegalTransition(
 const geoProfileSchema = z.object({
   id: z.string().trim().min(1).max(64),
   name: z.string().trim().min(1).max(100),
-  countries: z.array(z.string().trim().min(1).max(80)).max(300).default([]),
+  countries: z.array(z.string().trim().min(1).max(80)).max(300).default([]).transform(normalizeCountryValues),
 });
 
 // —— #142 Geo profiles 预置：对齐 Keitaro demo v11 全量 14 条口径（modal-geo-profiles-full.txt）——

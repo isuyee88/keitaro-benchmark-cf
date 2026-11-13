@@ -1,5 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { normalizeRedirectType } from "./click-response";
+import { normalizeRedirectType, type OfferRedirectType } from "./click-response";
+import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
+import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
 
 const MAX_ALTERNATIVE_HOPS = 8;
 const DAY_MS = 86_400_000;
@@ -31,6 +33,9 @@ interface CapacityOfferRow {
   conversion_timezone: string | null;
   alternative_offer_id: string | null;
   redirect_type: string;
+  network_offer_parameters?: string | null;
+  name?: string;
+  values_json?: string | null;
 }
 
 /** Civil dates stay ordered across DST; find their actual UTC boundaries without assuming 24-hour days. */
@@ -71,9 +76,10 @@ function cap(value: unknown): number | null {
 }
 
 const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
-const USAGE_SQL = `SELECT o.*, COUNT(c.id) AS total_used,
+const USAGE_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters, COUNT(c.id) AS total_used,
   COALESCE(SUM(CASE WHEN c.created_at >= ? AND c.created_at < ? THEN 1 ELSE 0 END),0) AS day_used
-  FROM offers o LEFT JOIN conversions c ON c.offer_id = CAST(o.id AS TEXT) AND c.capacity_counted = 1
+  FROM offers o LEFT JOIN networks n ON n.id=o.network_id AND n.status='active' AND n.archived_at IS NULL
+  LEFT JOIN conversions c ON c.offer_id = CAST(o.id AS TEXT) AND c.capacity_counted = 1
   WHERE o.id = ? AND o.conversion_timezone IS ? AND o.archived_at IS NULL GROUP BY o.id`;
 type UsageRow = CapacityOfferRow & { total_used: number; day_used: number };
 
@@ -196,7 +202,20 @@ export async function readOfferCapacity(
 }
 
 /** Capacity is based on received conversions, not click reservations. Each Campaign shares the same Offer ledger. */
-export async function resolveCapacityOffer(db: D1Database, offerId: string, nowMs = Date.now()) {
+export async function resolveCapacityOffer(
+  db: D1Database,
+  offerId: string,
+  nowMs = Date.now(),
+): Promise<
+  | (OfferLandingMetadata & {
+      offerId: string;
+      url: string;
+      redirectType: OfferRedirectType;
+      networkOfferParameters?: NetworkOfferParameter[];
+      capacity: OfferCapacity;
+    })
+  | null
+> {
   const seen = new Set<string>();
   for (let hop = 0; hop < MAX_ALTERNATIVE_HOPS && offerId && !seen.has(offerId); hop++) {
     seen.add(offerId);
@@ -204,9 +223,11 @@ export async function resolveCapacityOffer(db: D1Database, offerId: string, nowM
     if (!loaded || loaded.row.archived_at || loaded.row.status !== "active") return null;
     if (!loaded.capacity.exhausted)
       return {
+        ...offerLandingMetadata(loaded.row),
         offerId: String(loaded.row.id),
         url: loaded.row.url,
         redirectType: normalizeRedirectType(loaded.row.redirect_type),
+        networkOfferParameters: parseNetworkOfferParameters(loaded.row.network_offer_parameters),
         capacity: loaded.capacity,
       };
     offerId = loaded.row.alternative_offer_id || "";

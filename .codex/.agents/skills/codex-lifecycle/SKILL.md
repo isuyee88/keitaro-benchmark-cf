@@ -27,7 +27,7 @@ Treat the repository root `AGENTS.md` as its durable operating constitution: it 
 | `.agents/skills/` | Discoverable task entrypoints; canonical workflow bodies live under `.codex/.agents/skills/` | Live account state or permission to bypass a gate |
 | `.codex/agents/` | Bounded specialist roles, scope, and read-only/review boundaries | Unreviewed production operations or broad delegation by default |
 | MCP servers and plugins | External facts or actions within their configured tools and granted scopes | Project policy, change approval, or release evidence |
-| Scripts, hooks, and CI | Deterministic checks that must block unsafe or incomplete changes | Product decisions or judgment that requires an independent review |
+| Scripts and hooks | Deterministic local checks, archived stage evidence and guarded Cloudflare release | Product decisions or judgment that requires an independent review |
 
 Use the narrowest surface that can do the work. Load a skill just in time, delegate only separable work with explicit file/decision ownership, and verify installed plugins and live MCP authentication instead of inferring them from `AGENTS.md`. An enabled MCP entry proves configuration was read, not that its tools are authenticated or usable.
 
@@ -37,8 +37,8 @@ Use the narrowest surface that can do the work. Load a skill just in time, deleg
 |---|---|---|
 | Plan | Search local truth, retrieve only relevant memory categories, read the Issue and constraints, define scope and acceptance | Linked work item or an explicit low-risk exception; acceptance evidence, test layers, rollout boundary, and unresolved assumptions |
 | Do | Select the applicable skill and bounded agent roles; make the smallest change, using TDD for behavior | Focused diff that preserves project invariants and does not widen tool permissions |
-| Check | Run changed-file gates, affected tests, independent review, and the required Preview/staging checks | Command, environment, result, and exit code; separate local, Preview, staging, and production evidence |
-| Act | Merge/release only through the documented path; observe outcome and close the Issue only when acceptance evidence is complete | PR/CI and cloud evidence; durable runbook/skill update or a tracked Issue for remaining process debt |
+| Check | Run focused tests, one final preflight, reviewed local-remote stage checks and independent review | Command, exact HEAD/tree, environment, result and exit code; separate mock, real remote and production evidence |
+| Act | Merge a normal PR, use the guarded local release, and close the Issue only after actual production acceptance | PR, archived local receipts and Cloudflare version evidence; durable runbook/skill update or an Issue for remaining debt |
 
 Do not treat a stage as complete because an agent, skill, MCP call, or local test returned successfully; use the stage's repository acceptance evidence.
 
@@ -50,7 +50,7 @@ Do not treat a stage as complete because an agent, skill, MCP call, or local tes
 | Memory | Query relevant categories before planning with the memory adapter's exact type/category filter (`read_graph` `entityTypes` when using the graph MCP); use `AGENTS.md` and runbooks as stable contracts | Do not assume a generic graph-memory MCP is mem0 or performs session-end extraction. If category filtering is unavailable, say so and use repository sources instead of scanning the full graph. Save only durable categories defined in `AGENTS.md`. |
 | Planning | Linked Issue plus `track-delivery`; `planner` for complex cross-module work; `architect` for platform/data-model decisions; `d1-migrations` for schema work | Define acceptance evidence, test layers, rollout/rollback, and open questions before editing. |
 | Execution | `tdd-workflow` for behavior changes; official Cloudflare skills for platform code; `apply_patch` for file edits | Preserve immutable updates, boundary validation, and the smallest focused change. |
-| Testing | Focused test first, then affected suites; `verification-loop` for evidence; repository pre-push mirror for changed files | Keep local, Preview, staging, and production results separate and report command, environment, outcome, and exit code. |
+| Testing | Focused test first, affected suites, one final exact-HEAD preflight and local-remote stage verification | Reuse unchanged evidence; keep mock, remote binding and production results separate. Use `ops/runbook/local-release.md`, not retired Actions requirements. |
 | Review | Independent `reviewer`; `cloudflare-reviewer` for Worker/data behavior; `release-gate-auditor` for CI/release gates; `security-review` for sensitive boundaries | Read-only project agents report severity and file/line evidence; review never mutates production state. |
 | Retro | GitHub Issue/PR evidence, measured outcomes, then update a runbook or skill only for durable behavior | Capture root-cause/fix pairs and measured results through the mem0 policy; open an Issue for process debt. |
 

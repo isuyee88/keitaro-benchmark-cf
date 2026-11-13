@@ -5,6 +5,9 @@
 
 > 状态：**规划文档**。本轮只做规划，不建/不改任何云资源（不 deploy、不建 KV/D1/AE、不写 D1）。落地以各 M 里程碑为准。
 > **#272 S2S 日志读取契约**：新增任务队列和尝试历史两个管理员读取接口；参数、UTC 时间口径、分页/汇总及脱敏规则见 [S2S 日志契约](parity/s2s-log-contract.md)。
+> **2026-11-13，#301 实现契约**：Network 回调参考不再作为出站兜底；Offer 参数进入实际跳转 URL。方向、签名宏、合并优先级与有界快照传播见 [Network / Offer 契约](parity/network-offer-contract.md)，环境验收状态另见图库实施记录。
+> **2026-11-13，#290 前置修复**：GET、表单及 JSON 的金额字段读取已统一；现行 Postback 契约见 §1.1。本次只修输入丢失，不实现 Offer CPA/CPC、固定金额、追加转化或汇率政策。下文 M2/M4 的占位响应、`DO NOTHING` 与拟议 `payout→revenue` 映射属于历史规划，不可作为当前接口用法。
+> **2026-11-13，#295 / #300 本地实现**：Source 新增 `s2s_statuses`，普通回传与批量导入在入队前共用状态过滤；Geo profiles 将已知国家名规范为代码。现行契约见本节国家组说明和 §1.3 Source 小节；0047 尚未应用远端，本地实现不代表生产已上线。
 > **2026-11-09，#230 访问契约更新**：报表、统计、归因、自定义指标公式改为管理员 Bearer 读取，HTTP 一律 `no-store`；内部 KV 聚合缓存保留。下列现行契约覆盖原规划中的匿名公开读取与 HTTP 短缓存策略。
 > **2026-11-10，Flow/Offer 输出契约更新**：Schema 三种模式互斥；Flow 自有 Offer 可在 Campaign 无默认 Offer 时签发链接。Offer 点击响应支持 301/302/Meta/JavaScript，细节与旧 KV 升级边界见 [现行契约](parity/flow-schema-contract.md)。
 > **2026-11-10，#242 独立池草稿契约**：0033 扩展 `landing_offer_mode`、服务端 `schema_revision` 与两个池表；默认 paired，independent 只允许 inactive 草稿，尚不执行流量。PUT 的省略/清空、CAS、JSON v2、显式缺失 Flow 的 404 与回滚底线均以同一份 [现行契约](parity/flow-schema-contract.md#independent-pool-drafts) 为准。
@@ -34,7 +37,7 @@
 | 路径前缀 | 域 | 鉴权 | 缓存红线 | 已实现 |
 |---|---|---|---|---|
 | `/c/:token` | 点击热路径（公网） | ct3 验签（无状态） | **不缓存** | ✅ M2 |
-| `/api/postback` | 转化回传（S2S，公网→网络方） | `POSTBACK_KEY`（当前）/ M4 强化 | **不缓存** | ✅ M2 占位（M4 真写） |
+| `/api/postback` | 转化回传（联盟/调用方→跟踪平台） | 共享 `POSTBACK_KEY` | **不缓存** | GET / POST 真写 D1；现行契约见 §1.1 |
 | `/api/health` | 健康探针（公网只读） | 无 | **不缓存**（探针需反映实时 DB 状态） | ✅ M1 |
 | `/api/report` 及全部子路径 | 报表读查询（管理员只读） | 管理员 JWT；先鉴权再访问 KV/AE/D1 | HTTP `no-store`；内部 KV 沿用既有 TTL（普通 120s，range 300s/历史 3600s） | ✅ M3.3/3.5、#230 |
 | `/api/attribution` | 归因读回查（管理员只读） | 管理员 JWT | `no-store` | ✅ M3.4、#230 |
@@ -57,10 +60,13 @@
 坏 JSON、超界数据、绑定或数据库故障均返回安全的 503 `geo_profiles_unavailable`，
 不回落到默认值。读取前限制 JSON 文本大小，再按现有 schema 校验；省略
 `countries` 兼容规范化为 `[]`，国家值继续允许原有 1–80 字符规则，不新增 ISO2
-限制。该端点不读取全量 Settings、不返回 postback key，也不读取或回填 runtime KV
+输入拒绝规则。2026-11-13 起，Settings GET/PUT 与 runtime 投影共用 schema，
+已知英文国家名或代码规范为大写代码并去重，未知历史值保留。Flow 插入国家组时
+拒绝含未知国家或合并后超过单条件 50 值的整组，保留原条件，不静默截断。
+该端点不读取全量 Settings、不返回 postback key，也不读取或回填 runtime KV
 快照。Filters 使用独立的严格有界解析器与查询键，携带取消信号和 `no-store`，
 加载／失败／空态不影响手工编辑；Geo profiles 保存后失效该查询键。现有 Settings
-GET 与其他消费者的行为不在本次变更范围。
+GET 也使用上述国家规范化；其他设置字段的契约保持各自定义。
 
 **#230 调用方与旧 HTTP 缓存收敛**：上述管理数据端点的匿名/坏/过期 Bearer 请求返回 401，且在读取内部缓存或查询 AE/D1 前停止；鉴权配置错误按既有规则 fail-closed。运维脚本通过 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 调用真实登录端点，或显式注入已有 `ADMIN_TOKEN`；不得用 JWT secret 在本地签发管理员 token。六个报表/归因验收脚本共用 `ops/scripts/dev/admin-session.mjs`，校验响应 `Cache-Control: no-store`，只输出状态、行数和形状判据，不打印 token、clickId、出站 URL、公式、财务值或归因明细。
 
@@ -81,15 +87,28 @@ GET 与其他消费者的行为不在本次变更范围。
 | 缓存 | **禁止**（红线：点击 302 不缓存） |
 | 附加口径 | `sourceId` 本轮写空串，M3 参数映射后回填；`isUnique` 由 DO 判定 |
 
-#### POST /api/postback — 转化回传（M2 占位 / M4 真写）
+#### GET / POST /api/postback — 转化回传（2026-11-13 代码契约）
 | 项 | 值 |
 |---|---|
-| 入参 | header `x-postback-key` 或 `authorization`；body `{clickId, conversionId, revenue?, status?}` |
-| 成功 | **200** `{ok, meta:{conversionId, clickId, campaignId, status:"idempotence-deferred-M4"}}` |
-| 错误 | 无 key/错 key **401**；结构非法 **400**；clickId 非合法 ct3 **422** |
-| 鉴权 | `POSTBACK_KEY`（共享密钥；M4 走签名字节比对 + 可替换） |
-| 幂等 | 语义预留：M4 落 `conversions` 表 `INSERT ... ON CONFLICT(conversion_id) DO NOTHING`（重复回传 `changes=0`，返回 200 不重复计数） |
+| 入参 | 必需 `clickId`（合法 ct3）、`conversionId`（事务键）；可选 `status`、`revenue`、`payout`、`cost`、`currency`。GET query，POST JSON 或 `application/x-www-form-urlencoded` |
+| 成功 | **200** `{ok:true,status:200,meta:{conversionId,clickId,campaignId,inserted,changes,attribution}}`；全等重放 `changes=0` |
+| 错误 | 限流 **429**；无 key/错 key **401**；非法字段/状态转移 **400**；clickId 非合法 ct3 **422**；事务键归因冲突 **409**；出站配置读取失败 **503**；写入失败 **502** |
+| 鉴权 | header `x-postback-key`、`authorization` 或 query `key`，按此前顺序取首个非空值并与共享 `POSTBACK_KEY` 比较；示例优先使用 header，勿记录密钥 URL |
+| 幂等 | 同一 `conversionId` 全等重放不改数据、不创建新出站版本；允许的状态/金额变化原子更新已有转化及版本化出站任务；归因冲突拒绝 |
 | 缓存 | **禁止**（红线：postback 不缓存） |
+
+金额读取规则由 `src/routes/postback.ts` 的 `normalizedBody` 和 `shared/conversion-input.ts` 定义：
+
+- JSON 非 `undefined` / `null` / `""` 的规范字段优先，其次 query 规范字段，再次 Settings 配置的别名。显式 `0` 是有效输入；非空非法 JSON 不会被 query 的有效值掩盖。
+- GET 与表单先按规范字段名查找，再按别名配置顺序查找；同名参数的首个值优先。表单参数排在 query 前面。这不代表任意表单别名都能覆盖 query 的规范字段。
+- `payout` 支持配置别名；`revenue`、`cost`、`currency` 使用规范字段。某些配置可能将 `revenue` 也列为 payout 别名；显式 `payout=0` 仍优先于该别名。
+- 金额必须是非负有限数，空缺默认为 0；币种空缺为 `USD`，trim 后转大写并验证三位英文字母。当前只验证格式，不检查完整 ISO 币种目录、不换汇。
+- `revenue` 与 `payout` 是两个独立存储字段。仅发送 payout 别名不会生成 revenue；这次修复不把 Keitaro 的结算语义隐式套入现有数据。
+- `isUnique` 和显式归因覆盖字段仍只从 JSON 读取；有签名约束的归因不可被覆盖。本次三种传输一致性仅针对金额及币种，不表示所有 JSON 扩展字段都已支持 GET/表单。
+
+例如三种传输发送同一组 `revenue=12.5&payout=9&cost=0.25&currency=eur`，均写入 `12.5 / 9 / 0.25 / EUR`；同一事务换传输方式重放仍 `changes=0`。使用测试签发的 ct3 和占位密钥，勿把真实 token 或密钥写入文档。
+
+本地证据：RED 检查点 `74e174e`（19 项中 16 个目标失败）；GREEN `41c7e64`（新增文件 22/22，关联回归 92/92，退出码 0）。范围含真实 SQLite 写入、零值优先级、非法值拒绝与跨传输幂等；不代替云端 Preview 和生产验收。Offer `payout_type/payout_auto/payout_upsell` 的政策、历史导入口径与负值/币种转换仍归 #290 后续实现。
 
 #### GET /api/health — 健康探针（M1）
 返回 `{status, version, ts, db?}`；DB 不可用时降级 `status:"degraded"` 仍 200（不破坏探针判据）。**不缓存**（`Cache-Control: no-store`）：探针必须反映当下 DB 可达性，不允许旧副本掩盖故障。
@@ -147,6 +166,53 @@ GET 与其他消费者的行为不在本次变更范围。
 - 唯一键：`offers.url`、`domains.hostname`（API 侧先 `.toLowerCase()` + FQDN 正则，再落 UNIQUE 索引）。
 - 与早期规划差异（以实现为准）：分页用 `limit/offset` 而非 `page/size`；`PATCH` 未实现（用 `PUT` 全量替换）；删除原为硬删，F7 #7 起改为 `archived_at` 软删（恢复/永久删除见 §1.6）；POST 不返回 `Location` 头（body 内含 `row.id`）。**KV 失效已接入（PERF1）**：点击链路读 `DOMAIN_CONFIG_CACHE`，`offers` 创建/更新写穿 KV（1h TTL）、删除同步移除键；KV 写失败不回滚 D1。
 - 校验：`src/lib/entities.ts` 的 zod schema；URL 仅 http(s)、currency ISO-4217 三位、枚举字段走 `CHECK` + zod 双层。
+
+#### Source 出站状态范围（#295，2026-11-13 本地实现）
+
+`sources` CRUD 新增可空 JSON 文本字段 `s2s_statuses`（0047 迁移），例如
+`"[\"sale\",\"lead\"]"`。仅接受 `new/sale/lead/rejected/trash/registration/deposit`，
+大小写精确匹配，文本最多 512 字符、数组最多 7 项。缺省、NULL、空字符串及空数组
+保留历史“全部发送”；非法显式值返回 400，历史损坏值在运行时不发送。
+PUT 仍是全量替换，遗漏该字段会使用默认 NULL，调用方应回传完整 Source 配置。
+
+普通 `/api/postback` 与 `/api/admin/conversions/import` 在构建出站任务时读取同一配置，
+沿用既有转化状态归一和 Campaign 优先级。Campaign 有有效目标但状态范围类型损坏时，
+不能据此回退到 Source；整段历史坏 JSON 的既有回退行为未改变。
+Source 生命周期 `status` 与这里的发送范围是不同字段；本批只补其编辑保存入口，
+不新增 paused 对出站调度的运行语义。
+
+#### Conversion Type 的 Source 回传开关（#296，2026-11-13 本地实现）
+
+普通回传与导入按写入时最终 `conversion_type` 查找 `sendPostback`；已配置类型为 false
+时不创建 Source fallback 任务，为 true 时再与 Source 的 `s2s_statuses` 取交集。
+现有六个默认类型及 schema 默认均为 false，本批开始实际生效；界面说明默认禁用。
+未配置的历史类型保持兼容发送。显式 Campaign 回传优先级不变，不受此 Source 开关控制。
+Tracking URL/Pixel/JS 片段仍未实现，不能据此关闭整个 #296。
+
+已入队任务按入队时捕获的 URL 投递，之后编辑 Source 不重定向历史任务。
+改变类型开关也不取消既有任务；全等重放不补发，后续真实业务变更才按当时配置判断。
+自动/手动重试都在最终 fetch 前复验目标；不允许的目标记录 `invalid_outbound_url` 并终态失败，
+不实际 fetch 或自动重试。配置模板仍限 2048 字符，参数追加后的合法长 URL 不受该模板限制。
+请求继续使用 `redirect: manual`。完整本地证据和未上线边界见
+[图库实施记录 §10](evidence-gallery-implementation-2026-11-13.md#10-续批source-国家契约与同类排查)
+及[§11](evidence-gallery-implementation-2026-11-13.md#11-续批历史分页与-conversion-type-回传开关)。
+
+#### 历史列表分页（#193 / #194，2026-11-13 本地实现）
+
+| 端点 | 请求 | 响应与范围 |
+|---|---|---|
+| `GET /api/admin/exports` | `limit` 默认100、1..200；`offset` 非负 safe integer且与limit相加不溢出；`q` 最多200字符，文件名字面子串；`snapshot_id` 非负 safe integer | `{ok,limit,offset,total,has_more,snapshot_id,rows}`；无snapshot时取MAX(id)，按`created_at DESC,id DESC`稳定排序；count/page一次D1 batch读取，不返回content |
+| `GET /api/admin/rollup/status` | `limit` 默认48、1..200；`before` 为完整UTC整点ISO；`until_iso` 为canonical UTC ISO，缺省当前时刻 | `{ok,runs,limit,until_iso,has_more,next_before}`；`hour_utc`唯一游标、严格小于until/before，错误返回安全`rollup_status_unavailable` |
+
+两者保留管理员鉴权与 no-store。Exported reports 将page/size/q/snapshot保存在URL；
+刷新页面保持窗口，显式Refresh或重新进入页面才捕获新窗口。新增导出导致的缓存失效
+不移动当前窗口；删除尾页会回到有效末页。snapshot只冻结新增成员，不阻止已授权的删除。
+重下载保留原UTF-8 BOM、中文和CRLF；现有schema没有currency/time-range独立元数据列。
+
+Maintenance Received/Traffic使用已有复合timestamp+ID游标，固定七天since/until窗口，
+Received另保留context_snapshot_iso；Reload/切tab重建窗口并回首页。搜索和摘要明确只计算
+当前页；System可翻全部保留历史，不限制七天。失败页可重试，不能显示成空数据。
+完整证据见[图库实施记录 §11](evidence-gallery-implementation-2026-11-13.md#11-续批历史分页与-conversion-type-回传开关)。
 
 #### Favourite Flow 共享与插入（#259）
 

@@ -245,7 +245,9 @@ test("Geo profiles：Create 后即时 PUT 并渲染", async ({ page }) => {
   await page.getByTestId("geo-profile-create").click();
   const dialog = page.getByRole("dialog", { name: "Geo profile" });
   await dialog.getByLabel("Name", { exact: true }).fill("DACH");
-  await dialog.getByLabel("Countries", { exact: true }).fill("Germany, Austria, Switzerland");
+  for (const code of ["DE", "AT", "CH"]) {
+    await dialog.getByLabel("Countries", { exact: true }).selectOption(code);
+  }
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(dialog).toBeHidden();
@@ -254,7 +256,7 @@ test("Geo profiles：Create 后即时 PUT 并渲染", async ({ page }) => {
   expect(saved?.key).toBe("geo_profiles");
   expect((saved?.value as any).items.at(-1)).toMatchObject({
     name: "DACH",
-    countries: ["Germany", "Austria", "Switzerland"],
+    countries: ["DE", "AT", "CH"],
   });
 });
 
@@ -432,10 +434,10 @@ test("#272 Received postbacks uses Approved/Rejected conversion states with no i
   await expect(page.getByTestId("logs-table")).toContainText("c4");
 });
 
-test("#14 Logs Clean log：System 二次确认后删除，AE 来源禁用", async ({ page }) => {
+test("#14 Logs Clean log：System 二次确认后删除，其余日志无清理入口", async ({ page }) => {
   await open(page, "/maintenance/logs");
   // 切到 Received postbacks / Traffic log 会真实打明细端点；返回空页，避免 preview 的 401
-  // 触发 apiFetch 清 token → 跳登录页（真实部署里这两个端点同样在 D1/AE 订阅，不受清理影响）。
+  // 触发 apiFetch 清 token → 跳登录页。Received 读取 D1 转化历史；Traffic 读取 AE。
   for (const path of ["**/api/admin/clicks**", "**/api/admin/conversions**"]) {
     await page.route(path, (r) =>
       r.fulfill({
@@ -468,10 +470,14 @@ test("#14 Logs Clean log：System 二次确认后删除，AE 来源禁用", asyn
   await expect(page.getByTestId("clean-result")).toContainText("Deleted 2 row(s)");
   expect(cleanRequests).toEqual([{ scope: "system", before: "2026-10-29T00:00:00.000Z" }]);
 
-  // Received postbacks / Traffic log：Analytics Engine 无删除 API → 禁用并说明原因。
-  for (const tab of ["Received postbacks", "Traffic log"]) {
+  // 两类历史均无清理入口，说明必须分别符合实际存储与 API 边界。
+  for (const [tab, title] of [
+    ["Received postbacks", "Received conversion history has no clean API"],
+    ["Traffic log", "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only"],
+  ]) {
     await page.getByRole("button", { name: tab, exact: true }).click();
     await expect(page.getByRole("button", { name: "Clean log", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Clean log", exact: true })).toHaveAttribute("title", title);
   }
 });
 

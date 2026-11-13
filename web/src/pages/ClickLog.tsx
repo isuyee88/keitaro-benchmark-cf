@@ -3,6 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
+import LogRecordDetails from "../components/LogRecordDetails";
+import { clickDetails } from "../lib/log-details";
+import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { useLogQuery } from "../lib/use-log-query";
@@ -60,6 +63,11 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
   });
 
   const rows = log.error || !log.ready ? [] : (query.data?.rows ?? []);
+  const details = useLogDetails(
+    rows,
+    JSON.stringify([since, until, filters, pageSize, page, cursor, sort, log.revision]),
+    Boolean(log.error || query.error || query.isFetching || !log.ready),
+  );
   const visibleColumns = useMemo(
     () => orderedColumns(CLICK_COLUMNS, columns.order).filter((column) => visible.includes(column.key)),
     [visible, columns.order],
@@ -106,6 +114,7 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
   return (
     <section>
       <h1 className="page-title">Clicks log</h1>
+      <p className="mt-2 text-xs text-[var(--tc-text-muted)]">Times are UTC. Open a record to view details.</p>
 
       <div className="mt-[24px] flex items-center">
         <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
@@ -190,18 +199,34 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.clickId}>
-                {visibleColumns.map((c) => (
-                  <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
-                    {c.missing ? (
-                      <span title="Not captured yet (F7)">—</span>
-                    ) : dimensionKindForColumn(c.key) ? (
-                      <DimensionValue kind={dimensionKindForColumn(c.key)!} value={c.value(r)} />
-                    ) : (
-                      String(c.value(r))
-                    )}
-                  </td>
-                ))}
+              <tr key={r.clickId} className="cursor-pointer" onClick={(event) => details.onRowClick(event, r)}>
+                {visibleColumns.map((c, index) => {
+                  const content = c.missing ? (
+                    <span title="Not captured yet (F7)">—</span>
+                  ) : dimensionKindForColumn(c.key) ? (
+                    <DimensionValue kind={dimensionKindForColumn(c.key)!} value={c.value(r)} />
+                  ) : (
+                    String(c.value(r))
+                  );
+                  return (
+                    <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
+                      {index === 0 ? (
+                        <button
+                          type="button"
+                          data-log-detail
+                          className="tc-link"
+                          aria-label={"View click details " + r.clickId}
+                          disabled={Boolean(query.error || query.isFetching)}
+                          onClick={() => details.open(r)}
+                        >
+                          {content}
+                        </button>
+                      ) : (
+                        content
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
             {rows.length === 0 && (
@@ -240,6 +265,9 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
           onApply={log.apply}
           onClose={() => setFiltersOpen(false)}
         />
+      )}
+      {details.selected && (
+        <LogRecordDetails title="Click details" fields={clickDetails(details.selected)} onClose={details.close} />
       )}
     </section>
   );

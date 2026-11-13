@@ -192,7 +192,9 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
 
   await page.goto("/reports/clicks");
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
-  await expect(page.getByRole("cell", { name: "c60", exact: true })).toBeVisible();
+  const firstId = page.getByTestId("click-table").getByRole("button", { name: "View click details c60", exact: true });
+  await expect(firstId).toBeVisible();
+  await expect(firstId).toHaveText("c60");
 
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
@@ -200,7 +202,11 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
   const second = requests[1];
   expect(second.searchParams.get("before")).toBe(PAGED_ROWS[24].ts);
   expect(second.searchParams.get("before_id")).toBe(PAGED_ROWS[24].clickId);
-  await expect(page.getByRole("cell", { name: PAGED_ROWS[25].clickId, exact: true })).toBeVisible();
+  const secondPageId = page
+    .getByTestId("click-table")
+    .getByRole("button", { name: `View click details ${PAGED_ROWS[25].clickId}`, exact: true });
+  await expect(secondPageId).toBeVisible();
+  await expect(secondPageId).toHaveText(PAGED_ROWS[25].clickId);
 
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("51–60");

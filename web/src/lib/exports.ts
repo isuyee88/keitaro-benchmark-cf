@@ -15,6 +15,17 @@ export interface ExportListResponse {
   ok: true;
   limit: number;
   rows: ExportRecord[];
+  offset?: number;
+  total?: number;
+  has_more?: boolean;
+  snapshot_id?: number;
+}
+
+export interface ExportPage {
+  rows: ExportRecord[];
+  total: number;
+  hasMore: boolean;
+  snapshotId?: number;
 }
 
 /** RFC 4180 + BOM：供所有导出点复用，避免各自 Blob/BOM。 */
@@ -54,6 +65,28 @@ export async function listExports(limit = 100): Promise<ExportRecord[]> {
   return data.rows ?? [];
 }
 
+/** Keep the full paging envelope; legacy callers can continue requesting just the first rows. */
+export async function listExportsPage({
+  limit = 25,
+  offset = 0,
+  search = "",
+  snapshotId,
+  signal,
+}: {
+  limit?: number;
+  offset?: number;
+  search?: string;
+  snapshotId?: number;
+  signal?: AbortSignal;
+} = {}): Promise<ExportPage> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (search) params.set("q", search);
+  if (snapshotId !== undefined) params.set("snapshot_id", String(snapshotId));
+  const data = await apiFetch<ExportListResponse>(`/api/admin/exports?${params}`, { signal });
+  const rows = data.rows ?? [];
+  return { rows, total: data.total ?? rows.length, hasMore: data.has_more ?? false, snapshotId: data.snapshot_id };
+}
+
 export async function deleteExport(id: string): Promise<void> {
   await apiFetch(`/api/admin/exports/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
@@ -68,7 +101,8 @@ export async function fetchExportContent(id: string): Promise<string> {
     const outcome = await res.text();
     throw new Error(outcome ?? `HTTP ${res.status}`);
   }
-  return res.text();
+  // Response.text() consumes UTF-8 BOM; keep it as data so re-downloads preserve the stored CSV bytes.
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await res.arrayBuffer());
 }
 
 /** 文件大小人性化：B/KB/MB（content 存 UTF-8 字节，此处直接复用 size_bytes）。 */

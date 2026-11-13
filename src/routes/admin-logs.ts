@@ -2,8 +2,9 @@
 // POST /api/admin/logs/clean
 //   body: { scope: "system" | "postbacks" | "traffic", before: ISO }
 //   system  → 删除 rollup_runs 里 updated_at < before 的行（D1，可删）
-//   postbacks / traffic → 403：这两类日志存在 Analytics Engine，只能按保留期自然过期，
-//                         没有删除 API；如实拒绝而不是假装清理（UI 侧同步禁用）。
+//   postbacks → 403：Received 转化历史读取 D1 conversions，此端点不提供清理能力。
+//   traffic   → 403：Analytics Engine 没有删除 API，只能按保留期自然过期。
+//   UI 侧同步禁用这两类历史的清理入口。
 // 鉴权：/api/admin/* 全局 requireAdmin（src/app.ts），本路由不重复。
 import { Hono } from "hono";
 
@@ -32,11 +33,14 @@ for (const [path, view] of [
   });
 }
 
-/** 可清理的日志范围；非 D1 来源显式标记不可删。 */
+/** 此端点支持的清理范围；拒绝原因与各类历史的实际边界一致。 */
 const SCOPES = {
-  system: { deletable: true, source: "d1", table: "rollup_runs" },
-  postbacks: { deletable: false, source: "analytics-engine" },
-  traffic: { deletable: false, source: "analytics-engine" },
+  system: { deletable: true, table: "rollup_runs" },
+  postbacks: { deletable: false, reason: "Received conversion history has no clean API" },
+  traffic: {
+    deletable: false,
+    reason: "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only",
+  },
 } as const;
 
 type Scope = keyof typeof SCOPES;
@@ -69,7 +73,7 @@ adminLogs.post("/clean", async (c) => {
       {
         ok: false,
         status: 403,
-        error: `${body.scope} log is stored in Analytics Engine and cannot be deleted (no delete API); it expires by retention only`,
+        error: scope.reason,
       },
       403,
     );

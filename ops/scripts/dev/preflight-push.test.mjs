@@ -48,6 +48,15 @@ test("CLI reuses only exact clean HEAD receipts without running npm", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Reusing successful local checks/);
 });
+
+test("successful receipts are archived by exact head in the shared Git directory", (t) => {
+  const { cwd, receiptPath } = repository(t);
+  const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+  const result = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: fixtureEnv });
+  assert.equal(result.status, 0, result.stderr);
+  const archived = join(cwd, ".git", "local-release-evidence", receipt.head, "preflight.json");
+  assert.deepEqual(JSON.parse(readFileSync(archived, "utf8")), receipt);
+});
 test("CLI rejects dirty tree even with a previously valid receipt", (t) => {
   const { cwd } = repository(t);
   writeFileSync(join(cwd, "tracked.txt"), "changed");
@@ -80,25 +89,10 @@ test("cloud CLIs reject invalid repository and commit inputs before API calls", 
     assert.match(result.stderr, /Expected/);
   }
 });
-test("workflow runs cloud-only checks once and blocks release before migration", () => {
-  const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
-  assert.match(ci, /on:\s*pull_request:/);
-  assert.doesNotMatch(ci, /^ {2}push:/m);
-  assert.match(ci, /verify-local-preflight\.mjs/);
-  assert.doesNotMatch(ci, /verify-merge-gate\.mjs/);
-  assert.doesNotMatch(ci, /RELEASE_SHA:.*pull_request\.base\.sha/);
-  assert.doesNotMatch(ci, /pull-requests: read|checks: read|actions: read/);
-  assert.doesNotMatch(ci, /run: npm (test|run (lint|typecheck))/);
-  assert.match(ci, /run: npm run build/);
-  assert.match(ci, /run: npm run check:bundle/);
-  assert.match(ci, /preview-e2e:/);
-  assert.match(ci, /d1-drift-check\.mjs/);
-  const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
-  assert.match(deploy, /actions: read/);
-  const gate = deploy.indexOf("verify-merge-gate.mjs");
-  assert.ok(gate > 0, "production deployment must retain merged-PR release evidence validation");
-  assert.ok(gate > 0 && gate < deploy.indexOf("expand-only-guard.mjs"));
-  assert.ok(gate < deploy.indexOf("d1 migrate staging"));
+test("local release has no automatic GitHub workflow that can double deploy", async () => {
+  const { existsSync, readdirSync } = await import("node:fs");
+  const directory = join(root, ".github/workflows");
+  assert.deepEqual(existsSync(directory) ? readdirSync(directory).filter((name) => /\.ya?ml$/.test(name)) : [], []);
 });
 test("publish-after-push refuses to publish when the remote never advertises HEAD", (t) => {
   const { cwd } = repository(t);

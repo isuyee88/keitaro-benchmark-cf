@@ -165,7 +165,9 @@ test("renders the 10 default columns with Click UUID and visitor context status"
   // Click UUID 显示原始点击标识，与转化自身的 Event id 区分。
   const first = page.getByTestId("conversion-table").locator("tbody tr").first();
   await expect(first.locator("td").nth(1)).toHaveText(ROWS[0].clickId);
-  await expect(page.getByRole("cell", { name: "cv5", exact: true })).toBeVisible();
+  const eventId = first.getByRole("button", { name: "View conversion details cv5", exact: true });
+  await expect(eventId).toBeVisible();
+  await expect(eventId).toHaveText("cv5");
 
   expect(errors).toEqual([]);
 });
@@ -184,7 +186,11 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
   const second = requests[1];
   expect(second.searchParams.get("before")).toBe(PAGED_ROWS[24].createdAt);
   expect(second.searchParams.get("before_id")).toBe(String(PAGED_ROWS[24].id));
-  await expect(page.getByRole("cell", { name: PAGED_ROWS[25].conversionId, exact: true })).toBeVisible();
+  const secondPageId = page
+    .getByTestId("conversion-table")
+    .getByRole("button", { name: `View conversion details ${PAGED_ROWS[25].conversionId}`, exact: true });
+  await expect(secondPageId).toBeVisible();
+  await expect(secondPageId).toHaveText(PAGED_ROWS[25].conversionId);
 
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("51–75"); // 120 行 ÷ 25 = 5 页
@@ -223,7 +229,9 @@ test("Filters modal sends status and campaign to the API", async ({ page }) => {
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
 
   await expect(page.getByTestId("page-range")).toHaveText("1–2");
-  await expect(page.getByRole("cell", { name: "cv5", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByTestId("conversion-table").getByRole("button", { name: "View conversion details cv5", exact: true }),
+  ).toHaveCount(0);
   const last = requests[requests.length - 1];
   expect(JSON.parse(last.searchParams.get("filters")!)).toEqual([
     { field: "status", operator: "EQUALS", values: ["rejected"] },

@@ -50,7 +50,7 @@ function EntityValue({
     return () => clearTimeout(timer);
   }, [search]);
   const query = useInfiniteQuery({
-    queryKey: ["filter-options", field.entity, debouncedSearch],
+    queryKey: ["entities", field.entity, "table-filter-options", debouncedSearch],
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) =>
       listEntitiesPage(field.entity!, { search: debouncedSearch, offset: pageParam, limit: 100, signal }),

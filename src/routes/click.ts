@@ -8,7 +8,10 @@ import { createCt3 } from "../lib/ct3";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
+import { networkOfferOutboundParams, type NetworkOfferParameter } from "../lib/network-offer-parameters";
 import { resolveCapacityOffer } from "../lib/offer-capacity";
+import { rewriteLandingCta } from "../lib/landing-cta";
+import type { OfferLandingMetadata } from "../lib/offer-landing-metadata";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { prepareIndependentEntry } from "../lib/independent-runtime";
 import { readTrustedCapture } from "../lib/progression-capture";
@@ -47,13 +50,14 @@ function flowRuntimeUnavailable(flow: FlowConfig): boolean {
   );
 }
 
-interface OfferRecord {
+interface OfferRecord extends OfferLandingMetadata {
   offerId: string;
   alias: string;
   url: string;
   campaignId: string;
   status?: string; // active | paused | archived；旧缓存缺省视为 active
   redirectType?: string; // 旧 KV/界外值按 HTTP 302 处理
+  networkOfferParameters?: NetworkOfferParameter[];
 }
 
 // KV 缓存键：全量 offer 配置（alias→{url, offerId, campaignId}）。M2 由 seed 脚本预置。
@@ -960,7 +964,10 @@ export async function executeClick(
   // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
   const selectedOfferId = rowOfferId || selectedFlow?.offerId || payload.offerId;
   let offerId = selectedOfferId;
-  let offer: Pick<OfferRecord, "url" | "status" | "redirectType"> | null;
+  let offer: Pick<
+    OfferRecord,
+    "url" | "status" | "redirectType" | "networkOfferParameters" | "offerName" | "offerValues"
+  > | null;
   if (env.DB) {
     try {
       const actual = await resolveCapacityOffer(env.DB, selectedOfferId);
@@ -1049,7 +1056,9 @@ export async function executeClick(
       token: clickToken,
       type: "landing",
     });
-    return c.html(landingHtml, 200);
+    const response = rewriteLandingCta(landingHtml, null, offer);
+    response.headers.set("Cache-Control", "no-store");
+    return c.newResponse(response.body, response);
   }
 
   // 6) 按 Offer 跳转方式返回目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
@@ -1068,7 +1077,23 @@ export async function executeClick(
     clickCost,
     normalizedInput,
   );
-  const targetUrl = buildOfferRedirectUrl(offer.url, clickToken, "subid", outboundParams);
+  const targetUrl = buildOfferRedirectUrl(
+    offer.url,
+    clickToken,
+    "subid",
+    outboundParams,
+    networkOfferOutboundParams(offer.networkOfferParameters, clickToken, {
+      ...normalizedInput.canonical,
+      offer_id: offerId,
+      campaign_id: payload.campaignId,
+      flow_id: resolvedFlowId,
+      landing_id: resolvedLandingId,
+      referrer: header("referer"),
+      title: keyword,
+      source: sourceId,
+      cost: decimalClickCost(clickCost),
+    }),
+  );
   const response = createOfferResponse(targetUrl, offer.redirectType);
   reportDecision({
     campaignId: payload.campaignId,

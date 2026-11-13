@@ -17,6 +17,32 @@ const payload: Ct3TokenPayload = {
 const ct3 = createCt3();
 
 describe("ct3 sign/verify", () => {
+  it("accepts the fixed-position underscore separator without changing underscores inside the signature or payload", async () => {
+    let signed = "";
+    let original = payload;
+    for (let index = 0; index < 100; index++) {
+      original = { ...payload, clickId: `underscore-${index}-???` };
+      signed = await ct3.sign(original, SECRET_A);
+      if (signed.slice(0, 22).includes("_")) break;
+    }
+    expect(signed[22]).toBe(".");
+    expect(signed.slice(0, 22)).toContain("_");
+    expect(signed.slice(23)).toContain("_");
+    const networkToken = `${signed.slice(0, 22)}_${signed.slice(23)}`;
+    expect(await ct3.verify(networkToken, SECRET_B, SECRET_A)).toMatchObject(original);
+    expect(await ct3.verify(networkToken, SECRET_B, "")).toBeNull();
+    expect(await ct3.verify(`${networkToken.slice(0, -1)}!`, SECRET_A, SECRET_B)).toBeNull();
+    expect(await ct3.verify(`_${networkToken}`, SECRET_A, SECRET_B)).toBeNull();
+  });
+
+  it("still rejects expired underscore-separated tokens", async () => {
+    const signed = await ct3.sign(
+      { ...payload, issuedAt: new Date(Date.now() - 8 * 86400000).toISOString() },
+      SECRET_A,
+    );
+    expect(await ct3.verify(`${signed.slice(0, 22)}_${signed.slice(23)}`, SECRET_A, SECRET_B)).toBeNull();
+  });
+
   it("malformed signature encoding returns null instead of throwing", async () => {
     await expect(ct3.verify("%.e30", SECRET_A, SECRET_B)).resolves.toBeNull();
     await expect(ct3.verify("a.e30", SECRET_A, SECRET_B)).resolves.toBeNull();

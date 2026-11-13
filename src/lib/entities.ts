@@ -8,6 +8,7 @@ import { flowFilterRowError, parseFlowFilters, parseInboundAliases } from "../..
 import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
 import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { safeMonitoringUrl } from "./monitoring-network";
+import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postback-statuses";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -88,7 +89,6 @@ const jsonRows = (opts: { urlValues?: boolean } = {}) =>
 /** #72：Keitaro Statuses 枚举（7 项，小写 id）。口径说明：与 Settings → Conversion types
  * 的 6 默认类型（无 new）不同——Statuses 是 Keitaro 回传过滤状态，含 new（未确认）；
  * postback 落库时仍经 normalizeConversionStatus 归一，此处只约束存值合法。 */
-const POSTBACK_STATUSES = ["new", "sale", "lead", "rejected", "trash", "registration", "deposit"];
 
 const s2sRows = z
   .string()
@@ -119,7 +119,7 @@ const s2sRows = z
             if (
               !Array.isArray(r.statuses) ||
               r.statuses.length > 7 ||
-              r.statuses.some((s: unknown) => !POSTBACK_STATUSES.includes(String(s)))
+              r.statuses.some((s: unknown) => !POSTBACK_STATUSES.includes(String(s) as never))
             )
               return false;
           }
@@ -504,6 +504,16 @@ export const sourceSchema = z.object({
   template: z.string().trim().max(128).nullable().default(null),
   traffic_loss: z.number().min(0).max(100).default(0),
   s2s_postback: postbackUrl(),
+  s2s_statuses: z
+    .string()
+    .trim()
+    .max(512)
+    .nullable()
+    .default(null)
+    .refine(
+      (value) => readSourcePostbackScope(value).ok,
+      "s2s_statuses must be a JSON array of supported outbound statuses",
+    ),
 });
 
 export const networkSchema = z.object({
@@ -664,6 +674,7 @@ export const ENTITIES = {
       "template",
       "traffic_loss",
       "s2s_postback",
+      "s2s_statuses",
     ],
   },
   networks: {

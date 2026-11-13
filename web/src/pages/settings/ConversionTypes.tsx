@@ -234,8 +234,9 @@ export default function ConversionTypes({
               )}
             </fieldset>
             <p className="text-xs text-[var(--tc-text-muted)]">
-              Parameter values participate in postback status normalization. The includeInConversions / includeInRevenue
-              / sendPostback switches are stored as configuration only (F7).
+              Parameter values determine the conversion type. Include options control report totals. Send postback
+              controls new callbacks to the traffic source, together with its status scope. Campaign callbacks and
+              already queued requests are unaffected. Disabled by default.
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>

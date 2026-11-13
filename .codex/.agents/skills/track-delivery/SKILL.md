@@ -9,14 +9,14 @@ Use this skill for changes or operations in this repository. Start with the curr
 
 ## Project Shape
 
-This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted together through `@cloudflare/vite-plugin`. Runtime data services include D1, Analytics Engine, SQLite-backed Durable Objects, KV, rate-limit bindings, and one Cron trigger. CI builds PR Previews and runs Playwright against them; production deploy is automated from the protected-by-workflow main path.
+This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted together through `@cloudflare/vite-plugin`. Runtime data services include D1, Analytics Engine, SQLite-backed Durable Objects, KV, rate-limit bindings, and one Cron trigger. GitHub Actions is disabled by the user's 2026-11-13 decision. Verify locally against the remote simulated production bindings, merge a normal PR, then use the guarded local Cloudflare release path in `ops/runbook/local-release.md`.
 
 ## Plan
 
 - For planned work, read the linked GitHub Issue and milestone; Issues are the work-state source of truth. Follow `docs/github-workflow.md` for labels, PRs, and acceptance evidence.
 - Retrieve only relevant mem0 categories before planning, then treat `AGENTS.md` and the runbooks as authoritative when memory and repository documents conflict.
 - For a complex feature or cross-module change, delegate a plan to `planner` before editing. For a platform or data-model decision, ask `architect`; for unfamiliar Cloudflare/Wrangler behavior, retrieve the current official docs through the Cloudflare Docs MCP and inspect the installed Wrangler schema.
-- Treat stable constraints in `AGENTS.md`, `ops/runbook/cicd.md`, and `ops/runbook/deploy.md` as release contracts. Do not copy mutable issue lists into planning docs.
+- Treat `AGENTS.md` and `ops/runbook/local-release.md` as current release contracts; the former Actions runbooks are historical. Do not copy mutable issue lists into planning docs.
 
 ## Implement
 
@@ -26,21 +26,21 @@ This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted tog
 
 ## Validate
 
-- Core verification: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run check:bundle`.
-- Run `npm run test:e2e` for UI or browser-flow changes. Keep local checks distinct from remote Preview E2E and production-only review tests.
-- Before pushing, run `node ops/scripts/dev/preflight-push.mjs` for the changed-file checks or `node ops/scripts/dev/preflight-push.mjs --full` for the full local gate. Exit 2 means the remote environment is unavailable; report it as an environment failure, not a code-check pass or failure.
+- Freeze each stage before running `node ops/scripts/dev/preflight-push.mjs` once on its clean exact HEAD. It covers lint, typecheck, unit, ops and Codex checks; the push hook reuses the same HEAD/tree receipt. Use `--full` only when a forced rerun is justified.
+- During implementation, run focused RED/GREEN and affected browser journeys. Reuse unchanged source/environment evidence; do not make each agent rerun the complete suite. Keep mock browser results distinct from actual remote API/data verification.
+- Start `npm run dev:remote` in this checkout on a dedicated port and run `stage-verify.mjs --base <loopback-origin> --check <reviewed-business-script>`. This certifies build/bundle, exact source/artifact hashes and real remote business results. Environment failures and skipped checks are not passes.
 - After code changes, delegate a read-only review to `reviewer`; include `cloudflare-reviewer` for Worker/data changes and `release-gate-auditor` for migrations, workflows, deployment, or release changes. Load `security-review` for auth, outbound requests, secrets, or other security-sensitive changes.
 
 ## PR And Release
 
 - Use `github-ops` and the authenticated `gh` CLI for Issue/PR/check operations. Confirm `gh auth status` without printing credentials. Do not push directly to `main`; use the repository PR workflow.
-- Check PR status with `gh pr checks <number>`. CI must pass verification before Preview/deploy steps. For UI changes, confirm Preview E2E results and review artifacts on failure.
-- Production and shared staging commands use `node ops/run.mjs deploy prod|staging`; both dispatch and await the same guarded main GitHub deployment workflow after exact-commit evidence checks. Feature validation uses the isolated PR Preview. Do not upload the shared Worker locally or run bare `wrangler deploy`. Follow the documented health and explicitly configured click fixture checks; skipped checks are not passes.
-- The user has authorized local development to read and write simulated production data directly, including D1 inserts and updates, without per-write approval or switching to Preview resources. Deletion, purge, and irreversible cleanup require separate explicit approval, including automated test teardown. Production deployment authorization and the applicable migration/release gates remain in force. A Cloudflare MCP tool does not bypass those gates. Normal production deployment proceeds through the repository's CI workflow after merge.
+- Publish the real `local/preflight` status after push. Inspect the PR with `readLocalPrEvidence`, confirm its head contains current main, and record independent review before normal merge. Never fabricate or wait for retired Actions checks.
+- Production and shared staging commands use `node ops/run.mjs deploy prod|staging [--yes]`. Only a clean exact remote main with the actual merged PR, archived local receipts, identical PR/merge trees and verified artifact can upload. The local runner preserves drift, expand-only, DO lifecycle, capture, strict production checks and safe recovery. Never run bare `wrangler deploy`; `--yes` only skips confirmation.
+- The user has authorized local development to read/write simulated production data and phased releases. Reviewed compatible schema expansion may run through `ops/run.mjs d1 migrate prod` before remote stage verification when new code requires it, with real drift/expand-only evidence. Deletion, purge, contraction and irreversible cleanup require separate explicit approval. A Cloudflare MCP tool does not bypass the guarded entrypoints.
 
 ## Verify And Record
 
-- Use the environment-specific health URL with `node ops/run.mjs health <url>` and follow `ops/runbook/deploy.md` for staging or production smoke tests. Keep local-only results separate from remote hard-gate results.
+- Follow `ops/runbook/local-release.md`: strict production verification must confirm eight passes, zero failures and zero skips against the actual version. Follow with the stage's targeted online business acceptance. Record commit, PR, release UUID, Cloudflare version/deployment and remaining limits; only then close accepted scope.
 - Report the exact commands, environment, outcome, and exit code for completed checks. Record only durable project knowledge, decisions, workflows, root-cause/fix pairs, or measured results according to the mem0 policy in `AGENTS.md`.
 
 ## Related Skills

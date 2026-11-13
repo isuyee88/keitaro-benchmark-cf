@@ -23,7 +23,7 @@ export interface FieldConfig {
   defaultValue?: string | number;
   placeholder?: string;
   helpText?: string;
-  /** #73：entityRef 字段的选项来源（offers/landings/campaigns）。 */
+  /** Relation selector source. Values remain object IDs. */
   refEntity?: EntityName;
 }
 
@@ -52,7 +52,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "payout", label: "Payout", type: "number", defaultValue: 0 },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
       { key: "group_name", label: "Group", type: "group" },
-      { key: "network_id", label: "Affiliate network ID", type: "text" },
+      { key: "network_id", label: "Affiliate network ID", type: "entityRef", refEntity: "networks" },
       {
         key: "offer_type",
         label: "Offer type",
@@ -70,7 +70,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "settings", label: "Settings rows (JSON)", type: "textarea" },
       { key: "values_json", label: "Values rows (JSON)", type: "textarea" },
       // 0029 对齐 epic（#139 payout 结算口径 + #143 capacity 存储半边 + country 备注）。
-      { key: "country", label: "Countries (JSON, note-only)", type: "textarea", placeholder: '["US","DE"]' },
+      { key: "country", label: "Countries", type: "textarea" },
       {
         key: "payout_type",
         label: "Payout type",
@@ -92,7 +92,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         helpText: "Lifetime conversion limit. Empty means unlimited; zero blocks delivery.",
       },
       { key: "conversion_timezone", label: "Conversion timezone", type: "text", placeholder: "America/New_York" },
-      { key: "alternative_offer_id", label: "Alternative offer ID", type: "text" },
+      { key: "alternative_offer_id", label: "Alternative offer ID", type: "entityRef", refEntity: "offers" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
@@ -104,9 +104,9 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     listColumns: ["name", "state", "default_offer_id"],
     fields: [
       { key: "name", label: "Campaign name", type: "text", required: true },
-      { key: "default_offer_id", label: "Default offer ID", type: "text" },
-      { key: "default_source_id", label: "Source", type: "text" },
-      { key: "domain_id", label: "Domain ID", type: "text" },
+      { key: "default_offer_id", label: "Default offer ID", type: "entityRef", refEntity: "offers" },
+      { key: "default_source_id", label: "Source", type: "entityRef", refEntity: "sources" },
+      { key: "domain_id", label: "Domain ID", type: "entityRef", refEntity: "domains" },
       { key: "alias", label: "Alias", type: "text" },
       { key: "group_name", label: "Group", type: "group" },
       {
@@ -194,8 +194,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     listColumns: ["name", "campaign_id", "offer_id", "is_default"],
     fields: [
       { key: "name", label: "Flow name", type: "text", required: true },
-      // #73：offer_id/landing_id 改 entityRef 下拉（选项 = 全量 offers/landings，
-      // Campaign 编辑器弹层内按 campaign 归属过滤）；手填 ID 的历史值保留可选。
+      // Relations use server search and explicit pagination; historical IDs remain visible.
       { key: "campaign_id", label: "Campaign", type: "entityRef", refEntity: "campaigns" },
       { key: "offer_id", label: "Offer", type: "entityRef", refEntity: "offers" },
       { key: "landing_id", label: "Landing", type: "entityRef", refEntity: "landings" },
@@ -256,7 +255,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     listColumns: ["name", "type", "campaign_id"],
     fields: [
       { key: "name", label: "Name", type: "text", required: true },
-      { key: "campaign_id", label: "Campaign ID", type: "text" },
+      { key: "campaign_id", label: "Campaign ID", type: "entityRef", refEntity: "campaigns" },
       { key: "group_name", label: "Group", type: "group" },
       { key: "folder", label: "Folder", type: "text" },
       {
@@ -308,6 +307,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "template", label: "From template", type: "template" },
       { key: "traffic_loss", label: "Traffic loss (%)", type: "number", defaultValue: 0 },
       { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
+      { key: "s2s_statuses", label: "Send only statuses", type: "textarea" },
       // #68：api_config 由 RowsEditor 渲染为结构化 key-value 行（提交时序列化 JSON 存原字段）。
       { key: "api_config", label: "Parameters", type: "textarea" },
       { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },
@@ -324,9 +324,22 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
       { key: "group_name", label: "Group", type: "group" },
       { key: "template", label: "Template", type: "template" },
-      { key: "postback_url", label: "Postback URL", type: "text", placeholder: "https://…" },
+      {
+        key: "postback_url",
+        label: "Postback URL",
+        type: "text",
+        placeholder: "https://…",
+        helpText:
+          "Inbound callback reference: configure this URL in the affiliate network. Saving it does not send a postback. Configure outbound postbacks in the Campaign or Traffic Source.",
+      },
       // #68：offer_parameters 由 RowsEditor 渲染为结构化 key-value 行。
-      { key: "offer_parameters", label: "Offer parameters", type: "textarea" },
+      {
+        key: "offer_parameters",
+        label: "Offer parameters",
+        type: "textarea",
+        helpText:
+          "Appended to this network's Offer URLs when visitors are redirected. Use {click_id} or {subid} for the tracking click ID.",
+      },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
@@ -338,7 +351,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     listColumns: ["hostname", "campaign_id", "is_primary"],
     fields: [
       { key: "hostname", label: "Domain", type: "text", required: true, placeholder: "domain.com" },
-      { key: "campaign_id", label: "Campaign ID", type: "text" },
+      { key: "campaign_id", label: "Campaign ID", type: "entityRef", refEntity: "campaigns" },
       { key: "group_name", label: "Group", type: "group" },
       {
         key: "status",
@@ -363,7 +376,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       },
       // 0029 对齐 epic（#147 面一）：404 兜底成对字段 + 索引卫生。
       { key: "catch_not_found", label: "Catch not found", type: "checkbox", defaultValue: 0 },
-      { key: "default_campaign_id", label: "Default campaign ID", type: "text" },
+      { key: "default_campaign_id", label: "Default campaign ID", type: "entityRef", refEntity: "campaigns" },
       { key: "allow_indexing", label: "Allow indexing", type: "checkbox", defaultValue: 0 },
     ],
   },
@@ -474,8 +487,8 @@ export async function listAllEntities(
   throw new Error("Entity catalog exceeds the supported pagination range.");
 }
 
-export async function getEntity(name: EntityName, id: string): Promise<EntityRow> {
-  const data = await apiFetch<RowResponse>(`/api/admin/${name}/${encodeURIComponent(id)}`);
+export async function getEntity(name: EntityName, id: string, signal?: AbortSignal): Promise<EntityRow> {
+  const data = await apiFetch<RowResponse>(`/api/admin/${name}/${encodeURIComponent(id)}`, { signal });
   return data.row;
 }
 

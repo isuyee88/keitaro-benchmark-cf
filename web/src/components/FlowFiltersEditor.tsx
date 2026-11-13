@@ -11,6 +11,7 @@ import {
 } from "../../../shared/flow-filters";
 import { filterRowEditorError } from "../lib/flow-filter-form";
 import { fetchGeoProfiles, geoProfilesQueryKey } from "../lib/geo-profiles";
+import { countryProfileInsertion } from "../../../shared/countries";
 
 type DraftRow = FlowFilterRow & { text: string };
 const draftRow = (row: FlowFilterRow): DraftRow => ({ ...row, text: row.values.join(", ") });
@@ -48,6 +49,7 @@ export default function FlowFiltersEditor({
   onChange: (next: string) => void;
 }) {
   const [draft, setDraft] = useState(() => readDraft(value));
+  const [insertionError, setInsertionError] = useState("");
   if (draft.source !== value) setDraft(readDraft(value));
   const profiles = useQuery({
     queryKey: geoProfilesQueryKey,
@@ -70,6 +72,11 @@ export default function FlowFiltersEditor({
     commit(draft.rows.map((row, current) => (current === index ? { ...row, ...patch } : row)));
   return (
     <div className="space-y-4" data-testid="flow-filters-editor">
+      {insertionError && (
+        <p role="alert" className="text-sm text-[var(--tc-neg)]">
+          {insertionError}
+        </p>
+      )}
       {profiles.isPending ? (
         <p role="status" className="text-sm text-[var(--tc-muted)]">
           Loading Geo profiles… Manual filters remain available.
@@ -288,8 +295,9 @@ export default function FlowFiltersEditor({
                     onChange={(event) => {
                       const profile = geoProfiles.find((item) => item.id === event.target.value);
                       if (!profile) return;
-                      const values = [...new Set([...row.values, ...profile.countries])];
-                      update(index, { values, text: values.join(", ") });
+                      const insertion = countryProfileInsertion(row.values, profile.countries);
+                      setInsertionError(insertion.ok ? "" : insertion.error);
+                      if (insertion.ok) update(index, { values: insertion.values, text: insertion.values.join(", ") });
                     }}
                   >
                     <option value="">Insert from a list…</option>

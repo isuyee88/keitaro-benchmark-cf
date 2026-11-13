@@ -28,6 +28,25 @@ afterEach(() => {
 });
 
 describe("durable postback outbox", () => {
+  it("retains and fails legacy Network callback tasks without sending, including after a manual retry", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [{ ...delivery, entityType: "network_id", entityId: "1" }]);
+      expect(await drainPostbackOutbox(db)).toMatchObject({ attempted: 1, failed: 1, delivered: 0 });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await db.prepare("SELECT state, last_error FROM postback_outbox").first()).toMatchObject({
+        state: "failed",
+        last_error: "callback_reference_not_outbound",
+      });
+      await db.prepare("UPDATE postback_outbox SET state='pending',attempts=0").run();
+      expect(await drainPostbackOutbox(db)).toMatchObject({ failed: 1, delivered: 0 });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
   it("uses the database clock for default eligibility despite a behind-JavaScript clock", async () => {
     const db = await createTestD1();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));

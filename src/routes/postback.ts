@@ -1,7 +1,7 @@
 // Postback（转化回传）端点：POST /api/postback —— M4 落真表。
 // 鉴权：POSTBACK_KEY 共享密钥（header `x-postback-key`|`authorization`，用户拍板方案 A）。
-// 幂等：conversions.conversion_id 唯一键，`INSERT ... ON CONFLICT(conversion_id) DO NOTHING`
-//       （重复 postback → changes=0 → inserted:false，90-PLAN §T04）。
+// 幂等：conversions.conversion_id 唯一键；全等重放 changes=0，合法状态/金额变化原子更新。
+//       归因冲突拒绝写入；有变化的出站任务随同一事务版本化，避免全等重放重复外发。
 // 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
 import { Hono } from "hono";
 import { drainConversionContexts } from "../lib/conversion-context";
@@ -11,12 +11,7 @@ import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus } from "../lib/postback-status";
-import {
-  buildPostbackRequests,
-  type CampaignEntity,
-  type NetworkEntity,
-  type SourceEntity,
-} from "../lib/postback-outbound";
+import { buildPostbackRequests, type CampaignEntity, type SourceEntity } from "../lib/postback-outbound";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 
@@ -60,15 +55,14 @@ function normalizedBody(raw: unknown, params: URLSearchParams, aliases: Record<s
     if (input[name] !== undefined && input[name] !== null && input[name] !== "") return input[name];
     return firstAliasValue(params, [name, ...queryNames]);
   };
-  const aliasedPayout = firstAliasValue(params, aliases.payout ?? []);
   return {
     clickId: field("clickId", ["click_id", ...(aliases.subid ?? [])]) as string | undefined,
     conversionId: field("conversionId", ["conversion_id", ...(aliases.tid ?? [])]) as string | undefined,
     status: field("status", aliases.status ?? []) as string | undefined,
     revenue: field("revenue") as string | number | undefined,
-    payout: (input.payout ?? aliasedPayout) as string | number | undefined,
-    cost: input.cost as number | string | undefined,
-    currency: input.currency as string | undefined,
+    payout: field("payout", aliases.payout ?? []) as string | number | undefined,
+    cost: field("cost") as number | string | undefined,
+    currency: field("currency") as string | undefined,
     isUnique: input.isUnique as boolean | undefined,
     offerId: input.offerId as string | undefined,
     flowId: input.flowId as string | undefined,
@@ -226,29 +220,23 @@ postback.on(["GET", "POST"], "/", async (c) => {
   };
   let campaign: CampaignEntity | null;
   let source: SourceEntity | null;
-  let network: NetworkEntity | null;
   try {
-    [campaign, source, network] = await Promise.all([
+    [campaign, source] = await Promise.all([
       rec.campaignId
         ? env.DB.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?")
             .bind(rec.campaignId)
             .first<CampaignEntity>()
         : Promise.resolve(null),
       rec.sourceId
-        ? env.DB.prepare("SELECT id, s2s_postback FROM sources WHERE id = ?").bind(rec.sourceId).first<SourceEntity>()
-        : Promise.resolve(null),
-      rec.offerId
-        ? env.DB.prepare(
-            "SELECT n.id, n.postback_url, n.offer_parameters FROM networks n JOIN offers o ON o.network_id = n.id WHERE o.id = ?",
-          )
-            .bind(rec.offerId)
-            .first<NetworkEntity>()
+        ? env.DB.prepare("SELECT id, s2s_postback, s2s_statuses FROM sources WHERE id = ?")
+            .bind(rec.sourceId)
+            .first<SourceEntity>()
         : Promise.resolve(null),
     ]);
   } catch {
     return c.json({ ok: false, status: 503, error: "outbound configuration lookup unavailable" }, 503);
   }
-  const requests = buildPostbackRequests(rec, campaign, source, network);
+  const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
 
   try {
     const { inserted, changes, attribution, transitionRejected, currentStatus } = await writePostbackConversion(

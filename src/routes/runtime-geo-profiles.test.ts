@@ -6,6 +6,7 @@ import { geoProfilesSchema } from "../lib/settings";
 
 const path = "/api/runtime/geo-profiles";
 const profile = { id: "custom", name: "Custom countries", countries: ["DE", "United States"] };
+const normalizedProfile = { ...profile, countries: ["DE", "US"] };
 const env = (row: unknown = null) => {
   const first = vi.fn().mockResolvedValue(row);
   const bind = vi.fn().mockReturnValue({ first });
@@ -46,7 +47,7 @@ describe("#253 narrow authenticated Geo profile projection", () => {
       [{ items: [] }, []],
       [
         { items: [{ ...profile, name: "  Custom countries  ", extra: "private" }], postback: { key: "private" } },
-        [profile],
+        [normalizedProfile],
       ],
       [
         { items: [{ id: "no-countries", name: "Compatible empty countries" }] },
@@ -124,7 +125,7 @@ describe("#253 narrow authenticated Geo profile projection", () => {
       const response = await adminRequest(path, {}, { ...e, DB });
       expect(response.status).toBe(200);
       const text = await response.text();
-      expect(JSON.parse(text)).toEqual({ ok: true, items: [profile] });
+      expect(JSON.parse(text)).toEqual({ ok: true, items: [normalizedProfile] });
       expect(text).not.toMatch(/private|postback|settings/);
       expect(e.DOMAIN_CONFIG_CACHE.get).not.toHaveBeenCalled();
       expect(e.DOMAIN_CONFIG_CACHE.put).not.toHaveBeenCalled();

@@ -179,7 +179,7 @@ const CONTEXT_STATE_LABELS: Record<ConversionContextState, string> = {
 };
 
 /** Visitor facts are adapted once; final conversion attribution stays in the base columns. */
-function originalClick(row: ConversionRow): ClickRow {
+export function originalClick(row: ConversionRow): ClickRow {
   const dimensions = row.clickDimensions ?? {};
   const text = (key: string) => (typeof dimensions[key] === "string" ? (dimensions[key] as string) : null);
   return {

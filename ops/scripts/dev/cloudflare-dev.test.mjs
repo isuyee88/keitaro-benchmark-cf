@@ -156,3 +156,15 @@ test("Vite actually uses the mode helper", () => {
   const vite = readFileSync(new URL("../../../vite.config.ts", import.meta.url), "utf8");
   assert.match(vite, /cloudflare\(cloudflareDevOptions\(/);
 });
+
+test("remote AE startup requires the reviewed checkout-local lifecycle adapter before writing config", async () => {
+  const root = mkdtempSync(join(tmpdir(), "track-cf-dev-ae-lifecycle-"));
+  writeFileSync(
+    join(root, "wrangler.jsonc"),
+    JSON.stringify({
+      analytics_engine_datasets: [{ binding: "CLICK_AE", dataset: "fixture" }],
+    }),
+  );
+  await assert.rejects(() => prepareRemoteDevConfig(root), /Analytics Engine/i);
+  assert.throws(() => readFileSync(join(root, ".wrangler.dev-remote.jsonc")), { code: "ENOENT" });
+});

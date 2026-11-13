@@ -42,6 +42,21 @@ describe("validateImportRow", () => {
 });
 
 describe("importConversions", () => {
+  it("does not enqueue a Network callback as outbound when importing an Offer conversion", async () => {
+    const db = await createTestD1();
+    try {
+      db.exec(
+        'INSERT INTO networks(id,name,postback_url,offer_parameters) VALUES(1,\'Affiliate\',\'https://tracker.example/postback\',\'[{"name":"tid","value":"{click_id}"}]\')',
+      );
+      db.exec("INSERT INTO offers(id,name,url,network_id) VALUES(1,'Offer','https://offer.example',1)");
+      expect(
+        await importConversions(db, [{ conversionId: "network-only", clickId: "click-one", offerId: "1" }], false),
+      ).toMatchObject({ inserted: 1, failed: 0 });
+      expect((await db.prepare("SELECT id FROM postback_outbox").all()).results).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
   const rows = [
     { conversionId: "imp-a", clickId: "click-a", status: "sale", revenue: 10, currency: "eur" },
     { conversionId: "imp-b", clickId: "click-b", status: "rejected" },
