@@ -5,7 +5,7 @@
 //   node ops/run.mjs deploy staging|prod [--yes] # → exact-main/PR/local evidence → Cloudflare
 //   node ops/run.mjs d1 migrate staging|prod   # → expand-only 守卫 → 共享生产 D1 apply
 //   node ops/run.mjs health <base>             # curl /api/health 200
-// 详见 ops/runbook/deploy.md。
+// 详见 ops/runbook/local-release.md。
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import readline from "node:readline";

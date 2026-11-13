@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { activeDeployment } from "./release-record.mjs";
-import { createCaptureWrangler } from "./progression-capture-release.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const WORKER = "keitaro-benchmark-cf";
@@ -32,6 +31,13 @@ const BOOTSTRAP_PATHS = new Set([
   "ops/scripts/ci/do-lifecycle.test.mjs",
   "ops/scripts/ci/validate-dispatch.mjs",
   "ops/scripts/ci/progression-capture-release.test.mjs",
+  "ops/scripts/ci/release-evidence.mjs",
+  "ops/scripts/dev/local-deploy.mjs",
+  "ops/scripts/dev/local-deploy.test.mjs",
+  "ops/scripts/dev/local-release-evidence.mjs",
+  "ops/scripts/dev/local-release-evidence.test.mjs",
+  "ops/scripts/dev/stage-verify.mjs",
+  "ops/scripts/dev/stage-verify.test.mjs",
   "ops/scripts/dev/manual-release.mjs",
   "ops/scripts/dev/manual-release.test.mjs",
   "ops/scripts/dev/prod-smoke.mjs",
@@ -74,7 +80,11 @@ export function planLifecycle(input) {
       UUID.test(remote.deploymentId || ""),
     "Unknown production target or deployment identity",
   );
-  requireValue(remote.versionTag === `gh-${baseSha}`, "Production version tag does not identify the compared base");
+  const previousCodeProvenance = secretSuccessorProvenance(remote);
+  requireValue(
+    (previousCodeProvenance?.tag ?? remote.versionTag) === `gh-${baseSha}`,
+    "Production version tag does not identify the compared base",
+  );
   requireValue(baseConfig?.name === WORKER && candidateConfig?.name === WORKER, "Wrong Worker lifecycle configuration");
   const baseMigrations = baseConfig.migrations;
   const candidateMigrations = candidateConfig.migrations;
@@ -154,6 +164,7 @@ export function planLifecycle(input) {
     previousVersionId: remote.versionId,
     previousDeploymentId: remote.deploymentId,
     previousVersionTag: remote.versionTag,
+    previousCodeProvenance,
     previousMigrationTag,
     candidateMigrationTag,
     baseLifecycleFingerprint: digest(canonical(lifecycle(baseConfig))),
@@ -180,6 +191,7 @@ export function recoveryDecision(plan, current, expectedMessage) {
     known &&
     current.versionId === plan.previousVersionId &&
     current.versionTag === plan.previousVersionTag &&
+    equal(current.codeProvenance ?? null, plan.previousCodeProvenance ?? null) &&
     current.migrationTag === plan.previousMigrationTag;
   if (unchanged)
     return {
@@ -234,43 +246,151 @@ function parseConfig(text) {
 function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
-function writeJson(path, value) {
-  writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
-}
-function file(name) {
-  requireValue(process.env.RUNNER_TEMP, "RUNNER_TEMP required");
-  return join(process.env.RUNNER_TEMP, name);
-}
-function output(values) {
-  requireValue(process.env.GITHUB_OUTPUT, "GITHUB_OUTPUT required");
-  for (const [key, value] of Object.entries(values)) {
-    const text = String(value);
-    requireValue(!/[\r\n]/.test(text), "Unsafe lifecycle output");
-    appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${text}\n`);
-  }
-}
-function releaseIdentity() {
-  const sha = process.env.GITHUB_SHA,
-    repository = process.env.GITHUB_REPOSITORY,
-    runId = process.env.GITHUB_RUN_ID;
-  requireValue(
-    SHA.test(sha || "") &&
-      repository === "isuyee88/keitaro-benchmark-cf" &&
-      /^\d+$/.test(runId || "") &&
-      process.env.GITHUB_SERVER_URL === "https://github.com",
-    "Lifecycle must run in the exact project GitHub deployment context",
+/** A source identity is trusted only when the complete message names the tagged commit. */
+export function parseReleaseProvenance(tag, message) {
+  if (typeof tag !== "string" || !/^gh-[a-f0-9]{40}$/.test(tag) || typeof message !== "string") return null;
+  const sha = tag.slice(3);
+  const actions = message.match(
+    /^commit=([a-f0-9]{40}) run=https:\/\/github\.com\/isuyee88\/keitaro-benchmark-cf\/actions\/runs\/([1-9]\d*)$/,
   );
+  if (actions?.[1] === sha) return { source: "actions", sha, runId: actions[2] };
+  const local = message.match(
+    /^commit=([a-f0-9]{40}) source=local pr=https:\/\/github\.com\/isuyee88\/keitaro-benchmark-cf\/pull\/([1-9]\d*) release=([a-f0-9-]{36})$/,
+  );
+  if (local?.[1] !== sha || !UUID.test(local[3]) || !Number.isSafeInteger(Number(local[2]))) return null;
+  return { source: "local", sha, prNumber: Number(local[2]), releaseId: local[3] };
+}
+
+function secretSuccessorProvenance(remote) {
+  const proof = remote?.codeProvenance;
+  if (proof === undefined || proof === null) return null;
   requireValue(
-    git(["rev-parse", "HEAD"]) === sha && !git(["status", "--porcelain", "--untracked-files=normal"]),
-    "Lifecycle requires clean exact release checkout",
+    remote.versionTag === null &&
+      remote.versionMessage === null &&
+      proof.source === "secret-successor" &&
+      UUID.test(proof.referenceVersionId || "") &&
+      proof.referenceVersionId !== remote.versionId &&
+      /^[a-f0-9]{64}$/.test(proof.fingerprint || "") &&
+      parseReleaseProvenance(proof.tag, proof.message),
+    "Secret successor code provenance is invalid",
   );
   return {
-    sha,
-    tree: git(["rev-parse", "HEAD^{tree}"]),
-    message: `commit=${sha} run=https://github.com/${repository}/actions/runs/${runId}`,
+    source: proof.source,
+    referenceVersionId: proof.referenceVersionId,
+    tag: proof.tag,
+    message: proof.message,
+    fingerprint: proof.fingerprint,
   };
 }
-export async function inspectRemoteState({ run, fetchImpl = fetch, accountId, token }) {
+
+const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const migrationTagValid = (value) => typeof value === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(value);
+
+function timestamp(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value)) return NaN;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 19) === value.slice(0, 19) ? parsed : NaN;
+}
+
+/** Compare every resource field except secret values; reject ambiguous binding names before filtering. */
+function nonsecretResources(version) {
+  const resources = version?.resources;
+  requireValue(
+    isRecord(resources) &&
+      isRecord(resources.script) &&
+      typeof resources.script.etag === "string" &&
+      resources.script.etag.trim().length > 0 &&
+      isRecord(resources.script_runtime) &&
+      migrationTagValid(resources.script_runtime.migration_tag) &&
+      typeof resources.script_runtime.compatibility_date === "string" &&
+      Number.isFinite(timestamp(`${resources.script_runtime.compatibility_date}T00:00:00Z`)) &&
+      Array.isArray(resources.script_runtime.compatibility_flags) &&
+      resources.script_runtime.compatibility_flags.every((flag) => typeof flag === "string" && flag.length > 0) &&
+      Array.isArray(resources.bindings),
+    "Secret successor requires complete script, runtime and binding resources",
+  );
+  const names = new Set();
+  for (const binding of resources.bindings) {
+    requireValue(
+      isRecord(binding) &&
+        typeof binding.name === "string" &&
+        binding.name.length > 0 &&
+        typeof binding.type === "string" &&
+        binding.type.length > 0 &&
+        !names.has(binding.name),
+      "Secret successor has invalid or duplicate bindings",
+    );
+    names.add(binding.name);
+  }
+  return {
+    ...resources,
+    bindings: resources.bindings
+      .filter((binding) => binding.type !== "secret_text")
+      .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+  };
+}
+
+async function proveSecretSuccessor(current, baselineVersionId, run) {
+  const absent = (value) => value === undefined || value === null || value === "";
+  requireValue(
+    typeof baselineVersionId === "string" &&
+      UUID.test(baselineVersionId) &&
+      current.id !== baselineVersionId &&
+      absent(current.annotations?.["workers/tag"]) &&
+      absent(current.annotations?.["workers/message"]) &&
+      current.annotations?.["workers/triggered_by"] === "secret",
+    "Explicit secret-only successor and reference version required",
+  );
+  const reference = await run(["versions", "view", baselineVersionId, "--name", WORKER, "--json"]);
+  const tag = reference?.annotations?.["workers/tag"],
+    message = reference?.annotations?.["workers/message"];
+  const created = timestamp(current.metadata?.created_on),
+    referenceCreated = timestamp(reference?.metadata?.created_on);
+  requireValue(
+    reference?.id === baselineVersionId &&
+      parseReleaseProvenance(tag, message) &&
+      Number.isFinite(created) &&
+      Number.isFinite(referenceCreated) &&
+      referenceCreated < created,
+    "Secret successor reference identity or chronology is unproven",
+  );
+  const resources = nonsecretResources(current);
+  requireValue(
+    equal(resources, nonsecretResources(reference)),
+    "Secret successor code, runtime or nonsecret resources differ from reference",
+  );
+  return {
+    source: "secret-successor",
+    referenceVersionId: baselineVersionId,
+    tag,
+    message,
+    fingerprint: digest(canonical(resources)),
+  };
+}
+
+/** Local callers provide their own release identity; no fabricated runner context is accepted. */
+export function createLocalLifecycleIdentity({ sha, tree, prNumber, releaseId }, gitRead = git) {
+  requireValue(
+    SHA.test(sha || "") &&
+      SHA.test(tree || "") &&
+      Number.isSafeInteger(prNumber) &&
+      prNumber > 0 &&
+      typeof releaseId === "string" &&
+      UUID.test(releaseId),
+    "Explicit local commit, tree, PR and release identities required",
+  );
+  requireValue(
+    gitRead(["rev-parse", "HEAD"]) === sha &&
+      gitRead(["rev-parse", "HEAD^{tree}"]) === tree &&
+      !gitRead(["status", "--porcelain", "--untracked-files=normal"]),
+    "Lifecycle requires clean exact local release checkout",
+  );
+  const message = `commit=${sha} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/${prNumber} release=${releaseId}`;
+  requireValue(parseReleaseProvenance(`gh-${sha}`, message), "Invalid local release provenance");
+  return { sha, tree, message };
+}
+
+export async function inspectRemoteState({ run, fetchImpl = fetch, accountId, token, baselineVersionId }) {
   requireValue(
     /^[a-f0-9]{32}$/i.test(accountId || "") && token,
     "Explicit Cloudflare deployment account credentials required",
@@ -284,20 +404,17 @@ export async function inspectRemoteState({ run, fetchImpl = fetch, accountId, to
   requireValue(response.status === 200, "Cloudflare service lifecycle unavailable");
   const service = await response.json();
   const migrationTag = service?.result?.default_environment?.script?.migration_tag;
-  requireValue(
-    service?.success === true && typeof migrationTag === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(migrationTag),
-    "Cloudflare migration tag unavailable",
-  );
+  requireValue(service?.success === true && migrationTagValid(migrationTag), "Cloudflare migration tag unavailable");
   const deployment = activeDeployment(await run(["deployments", "status", "--name", WORKER, "--json"]));
   const version = await run(["versions", "view", deployment.versions[0].version_id, "--name", WORKER, "--json"]);
   requireValue(version?.id === deployment.versions[0].version_id, "Version/deployment snapshot mismatch");
   const tag = version.annotations?.["workers/tag"],
     message = version.annotations?.["workers/message"];
   const versionTag = typeof tag === "string" && /^gh-[a-f0-9]{40}$/.test(tag) ? tag : null;
-  const versionMessage =
-    typeof message === "string" &&
-    /^commit=[a-f0-9]{40} run=https:\/\/github\.com\/isuyee88\/keitaro-benchmark-cf\/actions\/runs\/\d+$/.test(message)
-      ? message
+  const versionMessage = parseReleaseProvenance(versionTag, message) ? message : null;
+  const codeProvenance =
+    !versionMessage && baselineVersionId !== undefined
+      ? await proveSecretSuccessor(version, baselineVersionId, run)
       : null;
   return {
     accountId,
@@ -307,18 +424,8 @@ export async function inspectRemoteState({ run, fetchImpl = fetch, accountId, to
     deploymentId: deployment.id,
     versionTag,
     versionMessage,
+    ...(codeProvenance ? { codeProvenance } : {}),
   };
-}
-async function remoteState() {
-  try {
-    return await inspectRemoteState({
-      run: createCaptureWrangler(ROOT),
-      accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
-      token: process.env.CLOUDFLARE_API_TOKEN,
-    });
-  } catch {
-    throw new Error("Cloudflare lifecycle snapshot unavailable; no raw response was logged");
-  }
 }
 function loadPlan(identity, io) {
   const plan = io.readJson(io.file("do-lifecycle-plan.json"));
@@ -390,14 +497,10 @@ export async function executeLifecycle(action, io) {
   if (action === "prepare") {
     const remote = await remoteState();
     writeJson(file("do-lifecycle-before.json"), { candidateSha: identity.sha, candidateTree: identity.tree, remote });
-    requireValue(remote.versionTag && remote.versionMessage, "Active production release belongs to unknown provenance");
-    const baseSha = remote.versionTag.slice(3);
-    requireValue(
-      remote.versionMessage.startsWith(
-        `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/`,
-      ),
-      "Active production release belongs to unknown provenance",
-    );
+    const proof = secretSuccessorProvenance(remote);
+    const provenance = parseReleaseProvenance(proof?.tag ?? remote.versionTag, proof?.message ?? remote.versionMessage);
+    requireValue(provenance, "Active production release belongs to unknown provenance");
+    const baseSha = provenance.sha;
     git(["merge-base", "--is-ancestor", baseSha, identity.sha]);
     const paths = git(["diff", "--name-only", baseSha, identity.sha]).split("\n").filter(Boolean);
     const get = (ref, path) => git(["show", `${ref}:${path}`]) + "\n";
@@ -475,6 +578,7 @@ export async function executeLifecycle(action, io) {
       current.versionId === plan.previousVersionId &&
         current.deploymentId === plan.previousDeploymentId &&
         current.versionTag === plan.previousVersionTag &&
+        equal(current.codeProvenance ?? null, plan.previousCodeProvenance ?? null) &&
         current.migrationTag === plan.previousMigrationTag,
       "Production state changed before upload; forward review required",
     );
@@ -521,25 +625,7 @@ export async function executeLifecycle(action, io) {
   console.log(`[do-lifecycle] recovery=${decision.action}`);
 }
 
-async function main() {
-  requireValue(process.argv.length === 3, "Invalid lifecycle arguments");
-  await executeLifecycle(process.argv[2], {
-    identity: releaseIdentity(),
-    accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
-    remoteState,
-    writeJson,
-    readJson,
-    file,
-    git,
-    output,
-    artifactManifest,
-  });
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  console.error("[do-lifecycle] Use the guarded local release entry: node ops/run.mjs deploy prod");
+  process.exitCode = 2;
 }
-
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url)
-  main().catch(() => {
-    console.error(
-      "[do-lifecycle] Lifecycle operation failed; review recorded lifecycle evidence. No raw remote response was logged.",
-    );
-    process.exitCode = 2;
-  });

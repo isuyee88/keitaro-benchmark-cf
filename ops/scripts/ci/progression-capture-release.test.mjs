@@ -51,31 +51,25 @@ function fixture() {
 }
 
 describe("progression release registry lifecycle", () => {
-  it("places mandatory closure and exact admission around CI deploy and rollback without relaxing release gates", () => {
-    const workflow = readFileSync(".github/workflows/deploy.yml", "utf8").replace(/\r\n/g, "\n");
-    const migrate = workflow.indexOf("- id: migrate");
-    const revoke = workflow.indexOf("- id: capture_revoke");
-    const deploy = workflow.indexOf("- id: deploy\n");
-    const verify = workflow.indexOf("- id: verify");
-    const register = workflow.indexOf("- id: capture_register");
-    const rollback = workflow.indexOf("- id: rollback");
-    assert.ok(migrate < revoke && revoke < deploy && deploy < verify && verify < register && register < rollback);
-    const rollbackBlock = workflow.slice(rollback, workflow.indexOf("- id: release_summary"));
-    assert.ok(
-      rollbackBlock.indexOf("progression-capture-release.mjs revoke") < rollbackBlock.indexOf("wrangler rollback"),
-    );
-    const reconcile = workflow.indexOf("- id: reconcile");
-    assert.ok(register < reconcile && reconcile < rollback);
-    assert.match(workflow.slice(reconcile, rollback), /if: failure\(\)/);
-    assert.match(rollbackBlock, /do-lifecycle\.mjs before-rollback/);
-    assert.match(workflow, /node ops\/scripts\/ci\/verify-merge-gate\.mjs/);
-    assert.match(workflow, /node ops\/scripts\/dev\/expand-only-guard\.mjs/);
-    assert.match(workflow, /RELEASE_MESSAGE:.*commit=.*run=/);
-    const manual = readFileSync("ops/run.mjs", "utf8");
-    assert.match(manual, /await manualRelease\(\)/);
-    assert.doesNotMatch(manual, /runArgs\(\["deploy"/);
-    assert.match(manual, /prod-ok/);
-    assert.equal(manual.includes("registerCaptureRelease"), false);
+  // local-deploy.test.mjs executes closure/admission/rollback ordering with injected IO.
+  it("admits explicit local provenance against actual version metadata without enabling scopes", async () => {
+    const message = `commit=${"a".repeat(40)} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/309 release=55555555-5555-4555-8555-555555555555`;
+    const f = fixture();
+    const run = async (args) =>
+      args[0] === "versions"
+        ? { ...version, annotations: { "workers/tag": TAG, "workers/message": message } }
+        : f.run(args);
+    try {
+      await call("registerCaptureRelease", target, { ...options, message }, { ...f, run });
+      assert.equal(
+        f.db.prepare("SELECT release_message FROM progression_capture_deployments WHERE revoked_at IS NULL").get()
+          .release_message,
+        message,
+      );
+      assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM progression_capture_epochs").get().n, 0);
+    } finally {
+      f.db.close();
+    }
   });
 
   it("requires the configured production Worker and D1 binding before invoking Wrangler", () => {

@@ -1,8 +1,8 @@
 ﻿#!/usr/bin/env node
-// Local fast checks only. Cloudflare drift and full Preview E2E belong to GitHub.
+// Fast checks are cached by exact HEAD/tree; stage verification and deployment also run locally.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { LOCAL_CHECKS, validReceipt } from "./preflight-evidence.mjs";
 
 function output(command, args) {
@@ -31,6 +31,14 @@ function readReceipt(path) {
     return null;
   }
 }
+function archiveReceipt(path, head, tree) {
+  const receipt = readReceipt(path);
+  if (!validReceipt(receipt, head, tree)) throw new Error("Cannot archive missing or stale local preflight evidence.");
+  const common = resolve(output("git", ["rev-parse", "--git-common-dir"]));
+  const directory = join(common, "local-release-evidence", head);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "preflight.json"), JSON.stringify(receipt, null, 2) + "\n");
+}
 try {
   const flags = new Set(process.argv.slice(2));
   for (const flag of flags)
@@ -46,9 +54,10 @@ try {
   if (flags.has("--publish") || flags.has("--publish-after-push")) {
     if (!validReceipt(readReceipt(path), head, tree))
       throw new Error("Missing or stale local preflight receipt; run preflight first.");
+    archiveReceipt(path, head, tree);
     if (flags.has("--publish-after-push")) {
       // pre-push 钩子在 push 成功前运行，没有 post-push 钩子；等远端出现该 HEAD 再发布，
-      // CI verify 对 PR head 轮询 90 s，这里给 75 s 窗口。远端始终没有该 SHA（push 失败/被拒）则不发布。
+      // 最多给 75 s 窗口。远端始终没有该 SHA（push 失败/被拒）则不发布。
       const remote = output("git", ["remote"]).split(/\r?\n/)[0] || "origin";
       const deadline = Date.now() + Number(process.env.PREFLIGHT_PUBLISH_WAIT_MS ?? 75_000);
       let seen = false;
@@ -102,6 +111,7 @@ try {
     } else {
       console.log(`[preflight] Reusing successful local checks for unchanged HEAD ${head}`);
     }
+    archiveReceipt(path, head, tree);
     if (flags.has("--e2e")) {
       run("npm", ["run", "build"]);
       run("npm", ["run", "check:bundle"]);

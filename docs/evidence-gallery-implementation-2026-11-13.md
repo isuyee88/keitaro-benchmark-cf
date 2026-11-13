@@ -504,19 +504,27 @@ npm exec playwright -- test e2e/source-s2s-statuses.spec.ts e2e/country-contract
 
 ## 13. 阶段上线与验证复用（2026-11-13 用户授权）
 
-用户要求每个可验收阶段完成后提交并部署线上，避免仅积累本地提交和重复回归。第 8–12 节是当时的本地验收状态，保留不重写；本次将累计已验证图库修复作为一个收尾发布阶段，经 PR 和既有生产 workflow 上线，后续每批围绕独立业务结果收敛。排除 PR #308 的无关域名文档差异，保留该 PR 自己的处理路径。
+用户要求每个可验收阶段完成后提交并部署线上，避免仅积累本地提交和重复回归。第 8–12 节是当时的本地验收状态，保留不重写；本次将累计已验证图库修复作为一个收尾发布阶段。用户随后明确取消 GitHub Actions，改为本地真实远程联调、正常 PR 和本地受控 Cloudflare 发布；当前操作源为 `ops/runbook/local-release.md`。排除 PR #308 的无关域名文档差异，保留该 PR 自己的处理路径。
 
 执行约定：
 
 1. 开工先冻结本阶段的 Issue、最小行为契约、受影响消费者、验收矩阵和回滚边界；独立子代理分工实现与审查，不能各自再跑全量测试。
 2. 开发中只跑本条缺陷的 RED/GREEN 和有影响的关联旅程；已有测试证据按提交、源码和环境复用。新增失败必须先分类为产品、测试设置或环境问题，不盲目反复重跑。
 3. 阶段冻结后仅对最终干净 HEAD 认证一次本地 preflight。正常 push 的 hook 复用同一 HEAD/tree 收据，不加 `--full` 或 `--e2e`。改变 HEAD 后必须遵守现有精确提交门禁重新认证；这是证据变化，不以旧 SHA 的结果冒充新结果。
-4. 云端负责一次 build/bundle、当前 D1 drift 与完整 Preview E2E；本地不再重复该全量浏览器矩阵。Preview 补测本阶段实际 API 保存/回读与业务链路，不能靠重复 mock 页面测试代替。
-5. reviewer 明确批准、PR 云端门禁通过后合并；main 合并自动触发一次生产部署。不得合并后再无条件手动 deploy 造成双发，也不改门禁来追求表面效率。
+4. 本地 stage 负责一次 build/bundle、构建产物 hash 与当前真实远程业务验收；迁移保留真实 drift 和 expand-only。已冻结图库源码的 89/89 mock 浏览器结果与定向覆盖证据保留，不为发布脚本修改重复跑该矩阵，也不把 mock 当成真实业务验收。
+5. reviewer 明确批准、精确 PR head 本地归档和远端 local/preflight 核验后正常合并；合并不会自动部署。唯一 `ops/run.mjs deploy prod --yes` 入口核验当前 main/merged PR/相同 tree 后只上传一次。不重试已被账单阻止、没有执行 steps 的旧 Actions run，也不伪造其成功状态。
 6. 生产记录确切 commit、Worker version/tag、deployment ID，并跑一次严格认证/测试点击冒烟及定向真实业务验收。公共 CI 冒烟的 PARTIAL 不算完整业务通过。通过后再进入下一阶段；独立功能和父 Issue 按各自验收范围收口。
 
-本次发布特殊条件：0047 是可空列新增，由生产 workflow 的真实 expand-only guard 和迁移入口先执行，之后才上传 Worker；不额外手工先 apply。发布前只读核实已有 Conversion Type `sendPostback` 和 Source 配置，因为新代码会开始尊重这个既有开关。Network 的旧 KV 投影需要有界修复或真实对象保存后升级，不能仅凭代码上传宣称全部投影更新。
+本次发布特殊条件：0047 是可空列新增，新本地代码依赖该列；经审查和真实 drift/expand-only 后允许通过受控迁移入口先扩展 schema，再进行本地远程联调。正式发布再次检查 drift/守卫，已应用迁移不会重复执行。发布前只读核实已有 Conversion Type `sendPostback` 和 Source 配置，因为新代码会开始尊重这个既有开关。Network 的旧 KV 投影需要有界修复或真实对象保存后升级，不能仅凭代码上传宣称全部投影更新。
 
 回滚保留 0047 新列；新 `_` 分隔点击票据在旧代码中不可读，影响窗口受当前七天 TTL 约束，不能把旧 Worker 回退称为无损。历史 `network_id` 出站任务保留为失败审计，回退后不可随意重启这些任务。生产故障继续由现有生命周期 reconciliation/回滚流程处置，不绕过 DO 边界。
 
-发布实时结果单独存于 `.gstack/gallery-release-20261113/`，GitHub PR/run 和线上验收作为事实源；本文不预先宣称已发布或关闭 Issue。
+发布实时结果存于 `.gstack/gallery-release-20261113/`、`.gstack/local-release-20261113/` 和 Git common-dir 的 `local-release-evidence/`、`local-releases/`；GitHub PR 与 Cloudflare 真实版本/线上验收作为事实源。本文记录实现和验收规则，不预先宣称已发布或关闭 Issue。
+
+### 13.1 本地发布替代范围（#310）
+
+- Actions 仓库开关已设置并回读 `enabled=false`；删除五个自动 workflow、旧 dispatch 校验和失效红路径演练。Git 历史保留原实现与旧事故记录，历史证据解析器不在新授权链。
+- 本地收据按 PR head 归档；真实业务报告按原始字节 hash 绑定 stage，并绑定验收脚本、HEAD/tree 和完整 dist。开放 PR 校验不能授权上传；必须找到真实已合并 PR，且 head/merge tree 相同。
+- 单发布主机及 Git common-dir 排他锁；产物匹配在迁移之前；远端 main 和线上部署在上传前复核。保留 DO 边界、capture、实际 version/tag 和严格 8/0/0 冒烟；上传退出不明也走 reconciliation。
+- 当前线上无标签版本来自 secret 更新。本次只接受显式参考版本与现役版本在完整非 secret 资源上完全相同的证明，保留真实无标签 version；不把控制面 metadata 补写成历史标签。未知来源、脚本或运行时差异继续阻断。
+- 独立审查已推动补齐本次新锁初始化失败清理、安全失败阶段记录、脚本 hash 和回滚健康验收。精确最终测试数量与发布结果记录在本批证据及 PR，不拿前一阶段数量冒充本阶段。

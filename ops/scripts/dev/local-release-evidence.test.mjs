@@ -30,6 +30,7 @@ const stage = () => ({
   tree,
   build: { status: 0, artifactSha256: hash },
   bundle: { status: 0 },
+  check: { sha256: hash },
   business: {
     base: "http://127.0.0.1:8809",
     environment: "remote",
@@ -193,6 +194,25 @@ test("archived local evidence must exist and bind all checks to PR head tree", (
   const missing = fixture(t);
   rmSync(join(missing.receiptRoot, head, "stage.json"));
   assert.throws(() => release.readLocalReleaseEvidence(repo, sha, missing), /Release blocked/);
+});
+
+test("stage and archived release reject missing or malformed business script hash", (t) => {
+  const valid = fixture(t);
+  const proof = release.readLocalReleaseEvidence(repo, sha, valid);
+  for (const check of [
+    undefined,
+    null,
+    {},
+    { sha256: "bad" },
+    { sha256: "A".repeat(64) },
+    { sha256: "d".repeat(63) },
+  ]) {
+    const invalid = { ...stage(), check };
+    assert.equal(release.validLocalStage(invalid, head, tree), false, "invalid script hash accepted");
+    const archived = fixture(t, {}, { stage: invalid });
+    assert.throws(() => release.readLocalReleaseEvidence(repo, sha, archived), /Release blocked/);
+    assert.equal(release.localReleaseGatePasses({ ...proof, stage: invalid }, sha), false);
+  }
 });
 
 test("open PR preflight can be inspected but can never authorize a release", (t) => {

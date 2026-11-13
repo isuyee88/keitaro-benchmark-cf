@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { ProxyAgent } from "undici";
 import ts from "typescript";
 import { executeLifecycle, artifactManifest, inspectRemoteState } from "../ci/do-lifecycle.mjs";
-import { activeDeployment, releaseFromCloudflare } from "../ci/release-record.mjs";
+import { activeDeployment, healthyRelease, releaseFromCloudflare } from "../ci/release-record.mjs";
 import {
   captureReleaseTarget,
   revokeCaptureRelease,
@@ -69,27 +69,32 @@ export function builtArtifactSha256(root = ROOT) {
 export async function executeLocalDeploy({ identity, proof }, io) {
   await io.acquireLock(identity);
   let uploadAttempted = false;
+  let failedStep;
   let plan;
   let previous;
   let recovery;
+  const step = async (name, action) => {
+    failedStep = name;
+    return action();
+  };
   try {
-    await io.assertPrerequisites();
-    await io.assertMain();
-    previous = await io.snapshot();
-    plan = await io.lifecycle("prepare");
-    await io.assertArtifact(proof);
-    await io.lifecycle("artifact");
-    await io.drift();
-    await io.migrate();
-    await io.revoke();
-    await io.assertMain();
-    await io.lifecycle("before-upload");
+    await step("prerequisites", () => io.assertPrerequisites());
+    await step("main-before-prepare", () => io.assertMain());
+    previous = await step("snapshot", () => io.snapshot());
+    plan = await step("lifecycle-prepare", () => io.lifecycle("prepare"));
+    await step("artifact-check", () => io.assertArtifact(proof));
+    await step("lifecycle-artifact", () => io.lifecycle("artifact"));
+    await step("drift", () => io.drift());
+    await step("migrate", () => io.migrate());
+    await step("capture-revoke", () => io.revoke());
+    await step("main-before-upload", () => io.assertMain());
+    await step("lifecycle-before-upload", () => io.lifecycle("before-upload"));
     uploadAttempted = true;
-    await io.upload(identity);
-    await io.lifecycle("after-upload");
-    const release = await io.readRelease(identity);
-    await io.verifyStrict(release);
-    await io.register(identity, release);
+    await step("upload", () => io.upload(identity));
+    await step("lifecycle-after-upload", () => io.lifecycle("after-upload"));
+    const release = await step("release-record", () => io.readRelease(identity));
+    await step("verify-strict", () => io.verifyStrict(release));
+    await step("capture-register", () => io.register(identity, release));
     const result = {
       mode: "local",
       status: "success",
@@ -99,7 +104,7 @@ export async function executeLocalDeploy({ identity, proof }, io) {
       releaseId: identity.releaseId,
       ...release,
     };
-    await io.writeRecord(result);
+    await step("success-record", () => io.writeRecord(result));
     return result;
   } catch (error) {
     if (uploadAttempted) {
@@ -127,6 +132,8 @@ export async function executeLocalDeploy({ identity, proof }, io) {
       prNumber: identity.prNumber,
       releaseId: identity.releaseId,
       uploadAttempted,
+      failedStep,
+      errorCode: "LOCAL_RELEASE_STEP_FAILED",
       recovery: recovery ?? null,
     });
     throw new Error(
@@ -147,6 +154,7 @@ export function createLocalDeployIo({
   env = process.env,
   invoke = spawnSync,
   fetchImpl: fetchOverride,
+  writeFile = writeFileSync,
 }) {
   const run = (program, args, { timeout = 120000, childEnv = env } = {}) => {
     const result = invoke(program, args, {
@@ -170,7 +178,7 @@ export function createLocalDeployIo({
   const directory = join(common, "local-releases", identity.releaseId);
   const file = (name) => join(directory, name);
   const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
-  const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
+  const writeJson = (path, value) => writeFile(path, JSON.stringify(value, null, 2) + "\n");
   const node = (args, options) => run(process.execPath, args, options);
   const wrangler = (args, options) => node([join(root, "node_modules/wrangler/bin/wrangler.js"), ...args], options);
   const wranglerJson = async (args) => {
@@ -222,13 +230,25 @@ export function createLocalDeployIo({
         );
       }
       ownsLock = true;
-      writeJson(join(lock, "owner.json"), {
-        releaseId: identity.releaseId,
-        sha: identity.sha,
-        pid: process.pid,
-        startedAt: new Date().toISOString(),
-      });
-      mkdirSync(directory, { recursive: true });
+      try {
+        writeJson(join(lock, "owner.json"), {
+          releaseId: identity.releaseId,
+          sha: identity.sha,
+          pid: process.pid,
+          startedAt: new Date().toISOString(),
+        });
+        mkdirSync(directory, { recursive: true });
+      } catch (error) {
+        // This invocation created the lock; initialization can fail before owner JSON is complete.
+        try {
+          unlinkSync(join(lock, "owner.json"));
+        } catch (unlinkError) {
+          if (unlinkError.code !== "ENOENT") throw unlinkError;
+        }
+        rmdirSync(lock);
+        ownsLock = false;
+        throw error;
+      }
     },
     releaseLock: async () => {
       await dispatcher?.close();
@@ -371,7 +391,19 @@ export function createLocalDeployIo({
       const current = activeDeployment(await wranglerJson(["deployments", "status", "--name", WORKER, "--json"]));
       if (current.versions[0].version_id !== expected.versions[0].version_id)
         throw new Error("Rollback active version could not be confirmed");
+      const response = await fetchImpl("https://p.isuyee.com/api/health", {
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+      });
+      const health = await response.json().catch(() => null);
+      if (
+        response.status !== 200 ||
+        !healthyRelease(health) ||
+        health.cloudflareVersion?.id !== expected.versions[0].version_id
+      )
+        throw new Error("Rollback edge health and restored version could not be confirmed");
       writeJson(file("rollback-deployment.json"), current);
+      writeJson(file("rollback-health.json"), { status: "ok", versionId: expected.versions[0].version_id });
     },
     writeRecord: async (record) => {
       writeJson(file("release.json"), { ...record, recordedAt: new Date().toISOString() });

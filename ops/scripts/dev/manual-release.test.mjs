@@ -24,6 +24,7 @@ const proof = () => ({
     tree,
     build: { status: 0, artifactSha256: "d".repeat(64) },
     bundle: { status: 0 },
+    check: { sha256: "f".repeat(64) },
     business: {
       base: "http://127.0.0.1:8809",
       environment: "remote",

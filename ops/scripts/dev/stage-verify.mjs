@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { localReceiptRoot, validLocalStage } from "./local-release-evidence.mjs";
+import { validReceipt } from "./preflight-evidence.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const HASH = /^[0-9a-f]{64}$/;
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const blocked = (reason) => {
+  throw new Error("Stage blocked: " + reason);
+};
+const BUSINESS_FIELDS = ["base", "environment", "sourceTree", "remoteBindings", "mocked", "checks"];
+const businessFields = (record) => Object.fromEntries(BUSINESS_FIELDS.map((key) => [key, record?.[key]]));
+function origin(value) {
+  try {
+    const url = new URL(value);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== "/"
+    )
+      throw Error();
+    return url.origin;
+  } catch {
+    throw new Error("A loopback development origin without credentials or query is required.");
+  }
+}
+
+export function parseStageArguments(argv) {
+  if (!Array.isArray(argv) || argv.length !== 4)
+    throw new Error("Usage: stage-verify.mjs --base <loopback-origin> --check <script.mjs>");
+  const values = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    if (
+      !["--base", "--check"].includes(argv[i]) ||
+      Object.hasOwn(values, argv[i]) ||
+      !argv[i + 1] ||
+      argv[i + 1].startsWith("--")
+    )
+      throw new Error("Usage: stage-verify.mjs --base <loopback-origin> --check <script.mjs>");
+    values[argv[i]] = argv[i + 1];
+  }
+  if (!/\.(?:mjs|cjs|js)$/i.test(values["--check"] ?? ""))
+    throw new Error("An explicit Node check script is required.");
+  return { base: origin(values["--base"]), check: values["--check"] };
+}
+
+function sameSource(before, after) {
+  return after?.clean === true && before.head === after.head && before.tree === after.tree;
+}
+function readBusiness(bytes) {
+  try {
+    return JSON.parse(bytes.toString("utf8"));
+  } catch {
+    blocked("business script did not produce a valid JSON evidence record");
+  }
+}
+function recordMatches(stage, bytes) {
+  try {
+    return (
+      digest(bytes) === stage.business.evidenceSha256 &&
+      JSON.stringify(businessFields(readBusiness(bytes))) === JSON.stringify(businessFields(stage.business))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Runs only changed-stage work; unchanged receipts never manufacture more business traffic. */
+export async function executeStageVerification({ base, check }, io) {
+  base = origin(base);
+  if (typeof check !== "string" || !/\.(?:mjs|cjs|js)$/i.test(check))
+    blocked("an explicit Node business check is required");
+  const source = await io.inspect();
+  if (source?.clean !== true || !validReceipt(await io.preflight(source?.head), source?.head, source?.tree))
+    blocked("clean exact HEAD/tree with successful local preflight is required");
+  const scriptHash = await io.checkHash(check);
+  if (!HASH.test(scriptHash ?? "")) blocked("business script hash is unavailable");
+  const cached = await io.cached(source.head);
+  if (
+    validLocalStage(cached?.stage, source.head, source.tree) &&
+    cached.stage.check?.sha256 === scriptHash &&
+    cached.stage.business.base === base &&
+    recordMatches(cached.stage, cached.businessBytes)
+  ) {
+    let currentArtifact;
+    try {
+      currentArtifact = await io.artifactHash();
+    } catch {
+      /* absent or stale dist requires a fresh build */
+    }
+    if (currentArtifact === cached.stage.build.artifactSha256) {
+      if (!sameSource(source, await io.inspect()) || (await io.checkHash(check)) !== scriptHash)
+        blocked("source or business script changed while reusing stage");
+      return { head: source.head, tree: source.tree, reused: true, artifactSha256: currentArtifact };
+    }
+  }
+  // Invalidate before any effect: failed checks must not leave an older success as the current certificate.
+  await io.invalidate(source.head);
+  await io.build();
+  await io.bundle();
+  const artifactSha256 = await io.artifactHash();
+  if (!HASH.test(artifactSha256 ?? "")) blocked("built artifact hash is unavailable");
+  if (!sameSource(source, await io.inspect())) blocked("source changed during build");
+  const businessBytes = await io.runCheck({ base, check, head: source.head, tree: source.tree });
+  const record = readBusiness(businessBytes);
+  const stage = {
+    version: 1,
+    mode: "local-remote",
+    head: source.head,
+    tree: source.tree,
+    build: { status: 0, artifactSha256 },
+    bundle: { status: 0 },
+    check: { sha256: scriptHash },
+    business: { ...businessFields(record), evidenceSha256: digest(businessBytes) },
+    recordedAt: io.now(),
+  };
+  if (record?.base !== base || !validLocalStage(stage, source.head, source.tree))
+    blocked("business evidence must confirm this real local-remote source and passing checks");
+  if (
+    !sameSource(source, await io.inspect()) ||
+    (await io.checkHash(check)) !== scriptHash ||
+    (await io.artifactHash()) !== artifactSha256
+  )
+    blocked("source, business script or built artifact changed during verification");
+  await io.persist(source.head, { stage, businessBytes });
+  return { head: source.head, tree: source.tree, reused: false, artifactSha256 };
+}
+
+export function createStageIo(
+  root = ROOT,
+  { invoke = spawnSync, receiptRoot = localReceiptRoot(root), artifactHash } = {},
+) {
+  const command = (program, args, options = {}) => {
+    const result = invoke(program, args, {
+      cwd: root,
+      encoding: "utf8",
+      shell: false,
+      windowsHide: true,
+      timeout: 300_000,
+      maxBuffer: 2 * 1024 * 1024,
+      ...options,
+    });
+    if (result.error || result.signal || result.status !== 0)
+      blocked("selected verification command failed; no stage was certified");
+    return String(result.stdout ?? "").trim();
+  };
+  const path = (head, name) => join(receiptRoot, head, name);
+  const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+  const nodeScript = (script, args = [], options = {}) => command(process.execPath, [script, ...args], options);
+  const npmCli = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
+  return {
+    inspect: () => ({
+      head: command("git", ["rev-parse", "HEAD"]),
+      tree: command("git", ["rev-parse", "HEAD^{tree}"]),
+      clean: !command("git", ["status", "--porcelain", "--untracked-files=normal"]),
+    }),
+    preflight: (head) => {
+      try {
+        return readJson(path(head, "preflight.json"));
+      } catch {
+        return null;
+      }
+    },
+    checkHash: (check) => digest(readFileSync(resolve(root, check))),
+    cached: (head) => {
+      try {
+        return { stage: readJson(path(head, "stage.json")), businessBytes: readFileSync(path(head, "business.json")) };
+      } catch {
+        return null;
+      }
+    },
+    artifactHash:
+      artifactHash ??
+      (async () => {
+        const { builtArtifactSha256 } = await import("./local-deploy.mjs");
+        return builtArtifactSha256(root);
+      }),
+    invalidate: (head) => {
+      if (existsSync(path(head, "stage.json"))) unlinkSync(path(head, "stage.json"));
+    },
+    build: () => nodeScript(npmCli, ["run", "build"]),
+    bundle: () => nodeScript(npmCli, ["run", "check:bundle"]),
+    runCheck: ({ base, check, head, tree }) => {
+      const temp = mkdtempSync(join(tmpdir(), "track-stage-check-"));
+      const evidenceFile = join(temp, "business.json");
+      try {
+        nodeScript(resolve(root, check), [], {
+          env: {
+            ...process.env,
+            LOCAL_STAGE_BASE_URL: base,
+            LOCAL_STAGE_HEAD: head,
+            LOCAL_STAGE_TREE: tree,
+            LOCAL_STAGE_EVIDENCE_FILE: evidenceFile,
+          },
+        });
+        return readFileSync(evidenceFile);
+      } finally {
+        rmSync(temp, { recursive: true, force: true });
+      }
+    },
+    persist: (head, { stage, businessBytes }) => {
+      mkdirSync(join(receiptRoot, head), { recursive: true });
+      const businessPath = path(head, "business.json"),
+        stagePath = path(head, "stage.json");
+      writeFileSync(businessPath + ".tmp", businessBytes);
+      renameSync(businessPath + ".tmp", businessPath);
+      writeFileSync(stagePath + ".tmp", JSON.stringify(stage, null, 2) + "\n");
+      renameSync(stagePath + ".tmp", stagePath);
+    },
+    now: () => new Date().toISOString(),
+  };
+}
+
+async function main() {
+  const result = await executeStageVerification(parseStageArguments(process.argv.slice(2)), createStageIo());
+  console.log(`[stage] ${result.reused ? "REUSED" : "PASS"} ${result.head}; real local-remote verification recorded`);
+}
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url)
+  main().catch((error) => {
+    console.error(
+      `[stage] FAIL: ${/^(Stage blocked:|Usage:|A loopback|An explicit)/.test(error.message) ? error.message : "verification evidence unavailable; no stage certified"}`,
+    );
+    process.exitCode = 1;
+  });

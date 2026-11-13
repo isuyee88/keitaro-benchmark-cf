@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { LOCAL_CHECKS } from "./preflight-evidence.mjs";
 
 const verify = await import("./stage-verify.mjs").catch(() => ({}));
@@ -178,4 +183,59 @@ test("argument parser requires explicit loopback base and a single selected Node
   ]) {
     assert.throws(() => verify.parseStageArguments(argv), /Usage|loopback|script/);
   }
+});
+
+test("filesystem adapter executes selected Node script with scoped evidence variables and archives real bytes", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "stage-io-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const receipts = join(root, "receipts");
+  mkdirSync(join(receipts, head), { recursive: true });
+  writeFileSync(
+    join(receipts, head, "preflight.json"),
+    JSON.stringify({ version: 1, head, tree, checks: LOCAL_CHECKS.map((name) => ({ name, status: 0 })) }),
+  );
+  const check = join(root, "live-check.mjs");
+  writeFileSync(check, "// selected real check\n");
+  const invoked = [];
+  const invoke = (program, argv, options) => {
+    invoked.push({ program, argv, options });
+    assert.equal(options.shell, false);
+    if (program === "git") return { status: 0, stdout: argv[0] === "status" ? "" : argv[1] === "HEAD" ? head : tree };
+    assert.equal(program, process.execPath);
+    if (argv[0] === check) {
+      assert.equal(options.env.LOCAL_STAGE_BASE_URL, base);
+      assert.equal(options.env.LOCAL_STAGE_HEAD, head);
+      assert.equal(options.env.LOCAL_STAGE_TREE, tree);
+      writeFileSync(options.env.LOCAL_STAGE_EVIDENCE_FILE, JSON.stringify(business()));
+    }
+    return { status: 0, stdout: "not echoed" };
+  };
+  const io = verify.createStageIo(root, { invoke, receiptRoot: receipts, artifactHash: () => artifact });
+  assert.equal((await verify.executeStageVerification({ base, check }, io)).reused, false);
+  const record = readFileSync(join(receipts, head, "business.json"));
+  const stage = JSON.parse(readFileSync(join(receipts, head, "stage.json"), "utf8"));
+  assert.equal(hash(record), stage.business.evidenceSha256);
+  assert.equal(stage.check.sha256, hash(readFileSync(check)));
+  assert.equal((await verify.executeStageVerification({ base, check }, io)).reused, true);
+  assert.equal(invoked.filter((call) => call.argv[0] === check).length, 1);
+  writeFileSync(check, "// changed check\n");
+  const failed = verify.createStageIo(root, {
+    receiptRoot: receipts,
+    artifactHash: () => artifact,
+    invoke: (program, argv, options) =>
+      argv[0] === check ? { status: 1, stdout: "secret" } : invoke(program, argv, options),
+  });
+  await assert.rejects(verify.executeStageVerification({ base, check }, failed), /Stage blocked/);
+  assert.equal(existsSync(join(receipts, head, "stage.json")), false);
+});
+
+test("CLI rejects malformed arguments without a build or business script execution", () => {
+  const script = fileURLToPath(new URL("./stage-verify.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "--base", "https://example.com", "--check", "probe.mjs"], {
+    encoding: "utf8",
+    shell: false,
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /loopback/);
+  assert.doesNotMatch(result.stdout, /PASS|REUSED/);
 });

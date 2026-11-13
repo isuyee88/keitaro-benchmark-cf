@@ -19,24 +19,26 @@ mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆
 ## Codex CLI 工作流（2026-11-08 起）
 
 - 阶段入口：项目 Skills 在 `.agents/skills/`，规范正文在 `.codex/.agents/skills/`；`codex-lifecycle` 路由工具、记忆、计划、执行、验证与评审，`track-delivery` 约束完整交付，`d1-migrations` 约束 D1 变更。
-- 项目 MCP：`.codex/config.toml` 启用 Cloudflare API MCP（仅 search/docs，OAuth）、OpenAI/Cloudflare 官方文档、Context7 和只读 GitHub 工具；GitHub 写操作继续走已认证 `gh` CLI。不得向账户 MCP 注入宽权限 Cloudflare token，也不得绕过迁移、Preview 和发布门禁。
+- 项目 MCP：`.codex/config.toml` 启用 Cloudflare API MCP（仅 search/docs，OAuth）、OpenAI/Cloudflare 官方文档、Context7 和只读 GitHub 工具；GitHub 写操作继续走已认证 `gh` CLI。不得向账户 MCP 注入宽权限 Cloudflare token，也不得绕过迁移、本地阶段验证和发布门禁。
 - 项目审查角色 `.codex/agents/` 为只读。实现后使用 `reviewer`；Worker/D1、CI/发布变更分别加入对应只读专项审查。
-- Codex 配置检查与负向测试由 `npm run check:codex`、`npm run test:codex` 执行；二者纳入精确 HEAD 的 `local/preflight` 收据，CI 验收该收据后继续现有云端门禁。有效合并配置检查为 `npm run check:codex:effective`，实际只读端点烟测为 `npm run smoke:codex`。
-- 配置检查通过仅证明配置策略；工具发现、实际调用、CI/Preview 与生产验收分别记录，不互相替代。Windows 用户配置变更先备份。
+- Codex 配置检查与负向测试由 `npm run check:codex`、`npm run test:codex` 执行；二者纳入精确 HEAD 的 `local/preflight` 收据，本地发布入口核验归档收据及真实联调记录。有效合并配置检查为 `npm run check:codex:effective`，实际只读端点烟测为 `npm run smoke:codex`。
+- 配置检查通过仅证明配置策略；工具发现、实际调用、真实远程联调与生产验收分别记录，不互相替代。Windows 用户配置变更先备份。
 
 ## 模拟生产资源联调授权（2026-11-10 起）
 
-当前生产绑定内的数据是开发测试用的模拟生产数据。用户已授权本地开发服务器直接读写现有生产 Worker/D1/AE 资源，包括新增和更新测试数据；无需逐次申请写入批准，也无需改连 Preview 资源。staging 与生产共享 Worker/D1 是资源拓扑事实，不构成联调写入禁令。删除数据、purge 和其他不可逆清理仍须单独取得用户明确批准；自动化验证不得自动删除远端测试数据。迁移守卫、PR/CI 与发布验收门禁继续生效。开发入口见 [本地远程联调](docs/local-remote-development.md)。
+当前生产绑定内的数据是开发测试用的模拟生产数据。用户已授权本地开发服务器直接读写现有生产 Worker/D1/AE 资源，包括新增和更新测试数据；无需逐次申请写入批准，也无需改连 Preview 资源。staging 与生产共享 Worker/D1 是资源拓扑事实，不构成联调写入禁令。删除数据、purge 和其他不可逆清理仍须单独取得用户明确批准；自动化验证不得自动删除远端测试数据。迁移守卫、PR、本地证据与发布验收门禁继续生效。开发入口见 [本地远程联调](docs/local-remote-development.md)。
 
-## 验证分层（2026-11-08 起）
+## 本地验证、PR 与 Cloudflare 发布（2026-11-13 用户定案）
 
 husky pre-commit 仅运行 lint-staged；pre-push 运行一次本地快速检查：lint（含格式）、typecheck、unit 和 ops 脚本自检。仅对干净工作树的确切 HEAD SHA + tree 写入 Git 内部 receipt，同一 HEAD 再推复用，提交变化自动失效；`--full` 强制重跑。
 
-正常推送后运行 `node ops/scripts/dev/preflight-push.mjs --publish`，将该 SHA 的通过凭据发布为 `local/preflight` commit status。CI 仅在 PR 触发，先确认 head 已包含当前 base，再校验该 status，保留 build/bundle、远程 D1 drift、完整 Preview E2E；不重复 lint/typecheck/unit。
+GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview E2E 作为日常交付前提。GitHub 保留代码、Issue、PR、独立审查和 commit status。正常推送后 `node ops/scripts/dev/preflight-push.mjs --publish` 发布 `local/preflight`；Git common directory 按 HEAD 归档真实收据，不能伪造原 Actions 成功状态。
 
-生产部署在迁移前验证确切 merge commit 所属 main PR 的本地 status 和云端 verify/preview-e2e 均通过，继续执行 expand-only 迁移守卫与生产验收/回滚。独立审查、staging 和迁移约束仍见 runbook。本地快速检查默认不连接远程 D1、不跑完整 Playwright；人工联调使用 `npm run dev:remote` 连接模拟生产资源，`--e2e` 用于主动调试浏览器问题。
+每阶段使用 `npm run dev:remote` 连接模拟生产资源，针对实际业务完成定向验收。`stage-verify.mjs` 记录 build/bundle、真实联调、源树、验收脚本与产物哈希；相同 HEAD/tree、环境、脚本、产物且归档证据匹配时复用，不反复运行全量浏览器。mock 与真实远端、代码测试与发布验收分别记账。
 
-直推 main 仍触发红痕与告警，且缺少已合并 PR 证据时生产发布阻断。`--no-verify` 仅跳过本地 hook，不能生成通过凭据；门禁定义不变时，云端仍拒绝缺证据的发布。细节见 ops/runbook/cicd.md §6。
+经独立审查的 PR 正常合并后，在干净且等于远端 main 的 checkout 运行 `node ops/run.mjs deploy prod --yes`。该唯一入口本地核验 merged PR、PR head/merge tree、收据和产物，执行真实 D1 drift、expand-only 迁移、DO 生命周期、capture 撤销/注册、单次上传、严格生产验收和必要的安全回滚。`--yes` 只免交互，不免门禁；禁止裸 `wrangler deploy`、直推 main、伪造证据和自动删除远端数据。
+
+当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。每阶段验收后实际上线再继续下一阶段。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；旧 Actions runbook仅保留历史调查材料。
 
 ## 清理与替代（2026-11-12 起）
 

@@ -194,7 +194,15 @@ test("untrusted error codes and credentials never enter retained failure evidenc
 
 function adapterFixture(
   t,
-  { status = "PASS — passed=8 failed=0 skipped=0", failCommand, dirty = false, main = sha, writeFile } = {},
+  {
+    status = "PASS — passed=8 failed=0 skipped=0",
+    failCommand,
+    dirty = false,
+    main = sha,
+    writeFile,
+    healthPatch,
+    healthStatus = 200,
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -301,11 +309,17 @@ function adapterFixture(
     return { status: 0, stdout: "ok" };
   };
   const fetchImpl = async (url) => ({
-    status: 200,
+    status: String(url).includes("api.cloudflare.com") ? 200 : healthStatus,
     json: async () =>
       String(url).includes("api.cloudflare.com")
         ? { success: true, result: { default_environment: { script: { migration_tag: "v3-click-context" } } } }
-        : { status: "ok", environment: "prod", db: "1.30.0", cloudflareVersion: { id: active, tag: `gh-${sha}` } },
+        : {
+            status: "ok",
+            environment: "prod",
+            db: "1.30.0",
+            cloudflareVersion: { id: active, tag: `gh-${sha}` },
+            ...healthPatch,
+          },
   });
   const proof = { stage: { build: { artifactSha256: local.builtArtifactSha256(root) } } };
   const io = local.createLocalDeployIo({
@@ -361,6 +375,25 @@ test("adapter rejects partial strict verification and confirms safe rollback", a
   assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 1);
   assert.ok(existsSync(join(f.root, "common/local-releases", identity.releaseId, "rollback-deployment.json")));
 });
+for (const [name, patch] of [
+  ["non-200 health", { healthStatus: 503 }],
+  ["degraded service", { healthPatch: { status: "degraded" } }],
+  ["wrong environment", { healthPatch: { environment: "local-dev" } }],
+  ["unreachable database", { healthPatch: { db: "unreachable" } }],
+  ["missing database version", { healthPatch: { db: "" } }],
+  ["wrong edge version", { healthPatch: { cloudflareVersion: { id: "c1343320-4e60-4b18-9568-473f6e4c1990" } } }],
+]) {
+  test(`rollback requires healthy restored edge: ${name}`, async (t) => {
+    const f = adapterFixture(t, { status: "PARTIAL — passed=4 failed=0 skipped=4", ...patch });
+    await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /recovery=manual/);
+    const record = JSON.parse(
+      readFileSync(join(f.root, "common/local-releases", identity.releaseId, "release.json"), "utf8"),
+    );
+    assert.equal(record.recovery.action, "manual");
+    assert.notEqual(record.recovery.rollback, "confirmed");
+    assert.equal(f.calls.filter((call) => call.args[0].includes("prod-verify")).length, 1);
+  });
+}
 test("adapter command failures withhold sensitive tool output", async (t) => {
   const f = adapterFixture(t, { failCommand: "d1-drift-check" });
   await assert.rejects(

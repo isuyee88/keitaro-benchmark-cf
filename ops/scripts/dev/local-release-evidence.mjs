@@ -54,6 +54,7 @@ export function validLocalStage(stage, head, tree) {
     stage.build?.status === 0 &&
     HASH.test(stage.build.artifactSha256 ?? "") &&
     stage.bundle?.status === 0 &&
+    HASH.test(stage.check?.sha256 ?? "") &&
     business?.environment === "remote" &&
     business.sourceTree === tree &&
     business.remoteBindings === true &&
