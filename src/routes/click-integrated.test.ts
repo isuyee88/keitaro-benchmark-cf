@@ -190,10 +190,15 @@ describe("Campaign link to independent runtime and primary capacity", () => {
       { headers: { authorization: `Bearer ${credentials!.token}` } },
       fixture.env,
     );
-    const body = (await response.json()) as { body: string; status: string; info: Record<string, unknown> };
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.headers.getSetCookie()).toEqual([]);
+    const body = (await response.json()) as { body: string; status: string; headers: string[] };
     expect(body.status).toBe("404");
     expect(body.body).toBe("");
-    expect(body.info).not.toHaveProperty("url");
+    expect(body).not.toHaveProperty("info");
+    expect(body.headers.some((header) => /^(?:location:|set-cookie:\s*ct=)/i.test(header))).toBe(false);
+    expect(fixture.writeClick).not.toHaveBeenCalled();
   });
 
   it("preserves a small positive CPC when the JavaScript number uses exponent notation", async () => {
