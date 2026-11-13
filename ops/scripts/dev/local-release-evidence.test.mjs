@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { createHash } from "node:crypto";
 import { LOCAL_CHECKS } from "./preflight-evidence.mjs";
 
@@ -97,6 +97,8 @@ test("local release reads merged PR and exact archived receipts without any Acti
 test("local stage rejects mock, wrong-source, failed, incomplete and ambiguous evidence", () => {
   assert.equal(typeof release.validLocalStage, "function", "stage predicate must exist");
   assert.equal(release.validLocalStage(stage(), head, tree), true);
+  assert.equal(release.validLocalStage(null, head, tree), false);
+  assert.equal(release.validLocalStage(stage(), "bad", tree), false);
   const changes = [
     (s) => ({ ...s, version: 2 }),
     (s) => ({ ...s, mode: "offline" }),
@@ -123,9 +125,40 @@ test("local stage rejects mock, wrong-source, failed, incomplete and ambiguous e
     }),
     (s) => ({ ...s, business: { ...s.business, base: "https://user:secret@example.com" } }),
     (s) => ({ ...s, business: { ...s.business, base: "https://example.com/?token=secret" } }),
+    (s) => ({ ...s, business: { ...s.business, base: "https://example.com" } }),
+    (s) => ({ ...s, business: { ...s.business, base: "not a URL" } }),
     (s) => ({ ...s, business: { ...s.business, evidenceSha256: "bad" } }),
   ];
   for (const change of changes) assert.equal(release.validLocalStage(change(stage()), head, tree), false);
+});
+
+test("default archive lives in the Git common directory and malformed status or PR inputs fail closed", (t) => {
+  const archive = release.localReceiptRoot();
+  assert.equal(isAbsolute(archive), true);
+  assert.match(archive, /local-release-evidence$/);
+  for (const statuses of [
+    null,
+    [],
+    [{ sha: head, statuses: null }],
+    [{ sha, statuses: [] }],
+    [
+      {
+        sha: head,
+        statuses: [
+          { context: "local/preflight", state: "success" },
+          { context: "local/preflight", state: "success" },
+        ],
+      },
+    ],
+  ]) {
+    const f = fixture(t, { [prefix + `commits/${head}/status?per_page=100`]: statuses });
+    assert.throws(() => release.readLocalReleaseEvidence(repo, sha, f), /Release blocked/);
+  }
+  const wrongTree = fixture(t, { [prefix + `git/commits/${head}`]: { sha: head, tree: { sha: "bad" } } });
+  assert.throws(() => release.readLocalReleaseEvidence(repo, sha, wrongTree), /Release blocked/);
+  const closed = fixture(t);
+  assert.throws(() => release.readLocalPrEvidence(repo, 309, closed), /Release blocked/);
+  assert.throws(() => release.readLocalPrEvidence(repo, 0, { api: () => assert.fail("API called") }), /Expected/);
 });
 
 test("publication stops on main drift, unmerged PR, tree or status mismatch", (t) => {

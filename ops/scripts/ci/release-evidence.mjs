@@ -184,9 +184,14 @@ export function readMergedPull(repo, sha, api = ghApi) {
   const detailUrl = prefix + "pulls/" + candidate.number;
   const detail = api(detailUrl);
   if (
-    !validClosedPull(detail, repo) || !matchesMergedPull(detail, repo, sha) || detail.merged !== true ||
-    detail.number !== candidate.number || detail.head.sha !== candidate.head.sha || detail.merged_at !== candidate.merged_at
-  ) blocked("PR detail does not confirm listed identity", detailUrl);
+    !validClosedPull(detail, repo) ||
+    !matchesMergedPull(detail, repo, sha) ||
+    detail.merged !== true ||
+    detail.number !== candidate.number ||
+    detail.head.sha !== candidate.head.sha ||
+    detail.merged_at !== candidate.merged_at
+  )
+    blocked("PR detail does not confirm listed identity", detailUrl);
   return detail;
 }
 export function readReleaseEvidence(repo, sha, api = ghApi) {

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ghApi, readMergedPull } from "../ci/release-evidence.mjs";
@@ -27,6 +28,7 @@ function validBase(value) {
     const url = new URL(value);
     return (
       ["http:", "https:"].includes(url.protocol) &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
       !url.username &&
       !url.password &&
       !url.search &&
@@ -71,16 +73,26 @@ export function validLocalStage(stage, head, tree) {
 }
 
 function readArchive(receiptRoot, head, tree) {
-  let receipt, stage;
+  let receipt, stage, businessBytes, business;
   try {
     receipt = JSON.parse(readFileSync(join(receiptRoot, head, "preflight.json"), "utf8"));
     stage = JSON.parse(readFileSync(join(receiptRoot, head, "stage.json"), "utf8"));
+    businessBytes = readFileSync(join(receiptRoot, head, "business.json"));
+    business = JSON.parse(businessBytes.toString("utf8"));
   } catch {
     blocked("exact PR head local receipts are missing or invalid");
   }
   if (!validReceipt(receipt, head, tree)) blocked("local preflight does not match the exact PR head and tree");
   if (!validLocalStage(stage, head, tree))
     blocked("real local-remote stage verification does not match the PR head tree");
+  if (createHash("sha256").update(businessBytes).digest("hex") !== stage.business.evidenceSha256)
+    blocked("archived business evidence digest does not match the executed stage record");
+  if (
+    ["base", "environment", "sourceTree", "remoteBindings", "mocked", "checks"].some(
+      (key) => JSON.stringify(business?.[key]) !== JSON.stringify(stage.business[key]),
+    )
+  )
+    blocked("archived business evidence fields differ from the stage record");
   return { receipt, stage };
 }
 

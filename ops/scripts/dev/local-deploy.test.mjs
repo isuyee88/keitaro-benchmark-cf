@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 const local = await import("./local-deploy.mjs").catch(() => ({}));
 const sha = "a".repeat(40),
   tree = "b".repeat(40);
@@ -61,10 +64,10 @@ test("local deployment preserves ordered guards and uploads exactly once", async
     "main",
     "snapshot",
     "prepare",
-    "drift",
-    "migrate",
     "artifact-check",
     "artifact",
+    "drift",
+    "migrate",
     "revoke",
     "main",
     "before-upload",
@@ -127,4 +130,226 @@ test("failed lock acquisition never unlocks another publisher's lock", async () 
   assert.equal(typeof local.executeLocalDeploy, "function");
   await assert.rejects(local.executeLocalDeploy({ identity, proof: {} }, f.io));
   assert.deepEqual(f.calls, ["lock"]);
+});
+
+test("unconfirmed recovery is retained as manual and never retries upload", async () => {
+  const f = fixture({ fail: "recover" });
+  f.io.upload = async () => {
+    f.calls.push("upload");
+    throw new Error("unconfirmed upload");
+  };
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: {} }, f.io), /recovery=manual/);
+  assert.ok(!f.calls.includes("rollback"));
+  assert.equal(f.calls.filter((call) => call === "upload").length, 1);
+});
+
+test("non-error platform failure still records a safe failure and unlocks", async () => {
+  const f = fixture({ action: "manual" });
+  f.io.upload = async () => {
+    throw "unknown platform result";
+  };
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: {} }, f.io), /Operation failed/);
+  assert.equal(f.calls.at(-1), "unlock");
+});
+
+function adapterFixture(
+  t,
+  { status = "PASS — passed=8 failed=0 skipped=0", failCommand, dirty = false, main = sha } = {},
+) {
+  const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const path of ["dist", ".wrangler/deploy", "common"]) mkdirSync(join(root, path), { recursive: true });
+  const config = {
+    name: "keitaro-benchmark-cf",
+    migrations: [{ tag: "v3-click-context", new_sqlite_classes: ["ClickContextShard"] }],
+    durable_objects: { bindings: [] },
+    d1_databases: [
+      { binding: "DB", database_name: "keitaro-benchmark-db", database_id: "a1343320-4e60-4b18-9568-473f6e4c1990" },
+    ],
+  };
+  writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify(config));
+  writeFileSync(join(root, "dist/wrangler.json"), JSON.stringify(config));
+  writeFileSync(join(root, "dist/index.js"), "export default {};");
+  writeFileSync(join(root, ".wrangler/deploy/config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }));
+  writeFileSync(join(root, "auth.vars"), "ADMIN_USERNAME=test\nADMIN_PASSWORD=fixture-only\n");
+  writeFileSync(
+    join(root, "smoke.json"),
+    JSON.stringify({
+      campaignId: "test",
+      flowId: "flow",
+      offerId: "offer",
+      expectedLocationOrigin: "https://example.com",
+    }),
+  );
+  const env = {
+    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+    CLOUDFLARE_API_TOKEN: "fixture-only",
+    AUTH_VARS_FILE: join(root, "auth.vars"),
+    SMOKE_CLICK_FIXTURE_FILE: join(root, "smoke.json"),
+    PROXY_URL: "",
+  };
+  const before = "b1343320-4e60-4b18-9568-473f6e4c1990",
+    after = "c1343320-4e60-4b18-9568-473f6e4c1990";
+  const deploymentBefore = "d1343320-4e60-4b18-9568-473f6e4c1990",
+    deploymentAfter = "e1343320-4e60-4b18-9568-473f6e4c1990";
+  let active = before,
+    registered = false;
+  const calls = [];
+  const snapshot = () => ({
+    id: active === before ? deploymentBefore : deploymentAfter,
+    versions: [{ version_id: active, percentage: 100 }],
+  });
+  const version = () => ({
+    id: active,
+    annotations: {
+      "workers/tag": `gh-${active === before ? "c".repeat(40) : sha}`,
+      "workers/message":
+        active === before
+          ? `commit=${"c".repeat(40)} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`
+          : identity.message,
+    },
+  });
+  const invoke = (program, args, options) => {
+    calls.push({ program, args, options });
+    if (program === "git") {
+      let stdout = "";
+      if (args[0] === "status") stdout = dirty ? " M source" : "";
+      else if (args[0] === "rev-parse")
+        stdout = args[1] === "--git-common-dir" ? join(root, "common") : args[1].includes("tree") ? tree : sha;
+      else if (args[0] === "show")
+        stdout = args[1].endsWith("wrangler.jsonc") ? JSON.stringify(config) : "export default {};";
+      return { status: 0, stdout };
+    }
+    const script = args[0].replaceAll("\\", "/");
+    if (failCommand && (script.includes(failCommand) || args[1] === failCommand))
+      return { status: 1, stdout: "SENSITIVE RAW OUTPUT", stderr: "SENSITIVE RAW ERROR" };
+    if (!script.includes("wrangler.js"))
+      return { status: 0, stdout: script.includes("prod-verify") ? `[prod-verify] ${status}` : "ok" };
+    const a = args.slice(1);
+    if (a[0] === "deployments") return { status: 0, stdout: JSON.stringify(snapshot()) };
+    if (a[0] === "versions") return { status: 0, stdout: JSON.stringify(version()) };
+    if (a[0] === "deploy") {
+      active = after;
+      return { status: 0, stdout: "uploaded" };
+    }
+    if (a[0] === "rollback") {
+      active = before;
+      return { status: 0, stdout: "restored" };
+    }
+    if (a[0] === "d1" && a[1] === "execute") {
+      const sql = a[a.indexOf("--command") + 1];
+      if (sql.startsWith("UPDATE")) registered = false;
+      if (sql.startsWith("INSERT")) registered = true;
+      const results = sql.startsWith("SELECT COUNT")
+        ? [{ active: registered ? 1 : 0 }]
+        : sql.startsWith("SELECT id,")
+          ? [
+              {
+                id: deploymentAfter,
+                resource_role: "production",
+                worker_version_id: after,
+                worker_version_tag: `gh-${sha}`,
+                release_message: identity.message,
+                evidence: `deployment:${deploymentAfter}`,
+                revoked_at: null,
+                active: 1,
+              },
+            ]
+          : [];
+      return { status: 0, stdout: JSON.stringify([{ success: true, results }]) };
+    }
+    return { status: 0, stdout: "ok" };
+  };
+  const fetchImpl = async (url) => ({
+    status: 200,
+    json: async () =>
+      String(url).includes("api.cloudflare.com")
+        ? { success: true, result: { default_environment: { script: { migration_tag: "v3-click-context" } } } }
+        : { status: "ok", environment: "prod", db: "1.30.0", cloudflareVersion: { id: active, tag: `gh-${sha}` } },
+  });
+  const proof = { stage: { build: { artifactSha256: local.builtArtifactSha256(root) } } };
+  const io = local.createLocalDeployIo({
+    identity,
+    proof,
+    root,
+    env,
+    invoke,
+    fetchImpl,
+    api: () => ({ object: { sha: main } }),
+  });
+  return { root, env, proof, io, calls, snapshot, version, config };
+}
+test("real local adapter executes guarded release using injected transports without Actions", async (t) => {
+  const f = adapterFixture(t);
+  const result = await local.executeLocalDeploy({ identity, proof: f.proof }, f.io);
+  assert.equal(result.status, "success");
+  const record = JSON.parse(
+    readFileSync(join(f.root, "common/local-releases", identity.releaseId, "release.json"), "utf8"),
+  );
+  assert.equal(record.version_id, "c1343320-4e60-4b18-9568-473f6e4c1990");
+  assert.equal(existsSync(join(f.root, "common/local-release.lock")), false);
+  assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+  assert.ok(f.calls.every((call) => call.options.shell === false));
+  assert.ok(!f.calls.some((call) => call.program === "gh"));
+});
+test("adapter rejects changed build before migration and never uploads", async (t) => {
+  const f = adapterFixture(t);
+  writeFileSync(join(f.root, "dist/index.js"), "changed");
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /artifact changed/);
+  assert.ok(!f.calls.some((call) => call.args.includes("apply") || call.args[1] === "deploy"));
+});
+for (const [name, patch] of [
+  ["dirty checkout", { dirty: true }],
+  ["advanced main", { main: "d".repeat(40) }],
+])
+  test(`adapter blocks ${name} before remote snapshot`, async (t) => {
+    const f = adapterFixture(t, patch);
+    await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io));
+    assert.ok(!f.calls.some((call) => call.args[1] === "deployments"));
+  });
+for (const field of ["CLOUDFLARE_API_TOKEN", "AUTH_VARS_FILE", "SMOKE_CLICK_FIXTURE_FILE"])
+  test(`adapter blocks missing ${field} before any platform call`, async (t) => {
+    const f = adapterFixture(t);
+    delete f.env[field];
+    await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io));
+    assert.ok(!f.calls.some((call) => call.args[0].includes("wrangler.js")));
+  });
+test("adapter rejects partial strict verification and confirms safe rollback", async (t) => {
+  const f = adapterFixture(t, { status: "PARTIAL — passed=4 failed=0 skipped=4" });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /rollback confirmed/);
+  assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 1);
+  assert.ok(existsSync(join(f.root, "common/local-releases", identity.releaseId, "rollback-deployment.json")));
+});
+test("adapter command failures withhold sensitive tool output", async (t) => {
+  const f = adapterFixture(t, { failCommand: "d1-drift-check" });
+  await assert.rejects(
+    local.executeLocalDeploy({ identity, proof: f.proof }, f.io),
+    (error) => !error.message.includes("SENSITIVE") && error.message.includes("before upload"),
+  );
+});
+test("lock is shared and never replaced by a second publisher", async (t) => {
+  const f = adapterFixture(t);
+  await f.io.acquireLock();
+  const second = local.createLocalDeployIo({
+    identity: { ...identity, releaseId: "a7343320-4e60-4b18-9568-473f6e4c1990" },
+    proof: f.proof,
+    root: f.root,
+    env: f.env,
+    invoke: (program, args) => ({ status: 0, stdout: args[1] === "--git-common-dir" ? join(f.root, "common") : "" }),
+    api: () => {},
+  });
+  await assert.rejects(second.acquireLock(), /repository lock/);
+  assert.equal(
+    JSON.parse(readFileSync(join(f.root, "common/local-release.lock/owner.json"), "utf8")).releaseId,
+    identity.releaseId,
+  );
+  await f.io.releaseLock();
+});
+test("artifact hashing rejects empty directories", (t) => {
+  const f = adapterFixture(t);
+  assert.match(local.builtArtifactSha256(f.root), /^[a-f0-9]{64}$/);
+  const empty = mkdtempSync(join(tmpdir(), "artifact-empty-"));
+  t.after(() => rmSync(empty, { recursive: true, force: true }));
+  mkdirSync(join(empty, "dist"));
+  assert.throws(() => local.builtArtifactSha256(empty), /empty/);
 });

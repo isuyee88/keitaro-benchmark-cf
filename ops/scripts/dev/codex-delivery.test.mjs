@@ -30,3 +30,10 @@ test("production confirmation refusal stops before build and Wrangler", () => {
   assert.match(r.stderr, /未确认/);
   assert.doesNotMatch(r.stdout, /> wrangler|> npm run build/);
 });
+
+test("unsupported deploy flags cannot bypass evidence or platform guards", () => {
+  const r = invoke(["deploy", "prod", "--skip-checks"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /仅支持 --yes/);
+  assert.doesNotMatch(r.stdout, /> wrangler|> npm run build/);
+});

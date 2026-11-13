@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { ghApi, readReleaseEvidence } from "../ci/release-evidence.mjs";
-import { mergeGatePasses } from "./preflight-evidence.mjs";
+import { ghApi } from "../ci/release-evidence.mjs";
+import { readLocalReleaseEvidence, localReleaseGatePasses } from "./local-release-evidence.mjs";
+import { deployLocalRelease } from "./local-deploy.mjs";
 
 const REPO = "isuyee88/keitaro-benchmark-cf";
 const SHA = /^[0-9a-f]{40}$/;
@@ -17,12 +18,12 @@ function command(invoke, program, args, { inherit = false } = {}) {
   return String(result.stdout ?? "").trim();
 }
 
-/** Manual execution uses the same serialized CI deployment, verification and rollback implementation. */
+/** Local release is a separate explicit mode; it never creates or impersonates Actions evidence. */
 export async function manualRelease({
   invoke = spawnSync,
   api = ghApi,
-  evidence = readReleaseEvidence,
-  sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+  evidence = readLocalReleaseEvidence,
+  deploy = deployLocalRelease,
   id = randomUUID,
 } = {}) {
   if (command(invoke, "git", ["status", "--porcelain", "--untracked-files=normal"]))
@@ -31,57 +32,24 @@ export async function manualRelease({
   const main = api(`repos/${REPO}/git/ref/heads/main`);
   if (!SHA.test(sha) || main?.object?.sha !== sha)
     throw new Error("Release blocked: the clean local HEAD must equal the current remote main commit.");
-  const proof = evidence(REPO, sha);
-  if (!mergeGatePasses(proof.pr, sha, proof.local, proof.trees))
-    throw new Error("Release blocked: merged PR, exact-head preflight, CI and matching source tree required.");
-  const dispatchId = id();
-  if (!/^[0-9a-f-]{36}$/.test(dispatchId)) throw new Error("Invalid release dispatch identity.");
-  command(invoke, "gh", [
-    "workflow",
-    "run",
-    "deploy.yml",
-    "--repo",
-    REPO,
-    "--ref",
-    "main",
-    "-f",
-    `release_sha=${sha}`,
-    "-f",
-    `dispatch_id=${dispatchId}`,
-  ]);
-  // Never redispatch on a lookup timeout; a submitted job may already be changing production.
-  for (let attempt = 0; attempt < 12; attempt++) {
-    const payload = api(`repos/${REPO}/actions/workflows/deploy.yml/runs?event=workflow_dispatch&per_page=100`);
-    if (!Array.isArray(payload?.workflow_runs)) throw new Error("Invalid deployment run lookup after dispatch.");
-    const matching = payload.workflow_runs.filter((run) => run.display_title === `deploy ${sha} ${dispatchId}`);
-    if (matching.length > 1) throw new Error("Ambiguous deployment run identity after dispatch.");
-    if (matching.length === 1) {
-      const run = matching[0];
-      if (
-        !Number.isSafeInteger(run.id) ||
-        run.id <= 0 ||
-        run.event !== "workflow_dispatch" ||
-        run.head_sha !== sha ||
-        run.path !== ".github/workflows/deploy.yml" ||
-        run.repository?.full_name !== REPO
-      )
-        throw new Error("Deployment run identity differs from the requested release; inspect GitHub before retrying.");
-      command(invoke, "gh", ["run", "watch", String(run.id), "--repo", REPO, "--exit-status"], { inherit: true });
-      return { sha, runId: run.id, url: `https://github.com/${REPO}/actions/runs/${run.id}` };
-    }
-    if (attempt < 11) await sleep(5000);
-  }
-  throw new Error(`Deployment submitted (${dispatchId}) but run lookup timed out; inspect GitHub before retrying.`);
-}
-
-export function validateDispatch(env = process.env) {
-  if (env.GITHUB_EVENT_NAME !== "workflow_dispatch") return;
-  if (
-    env.GITHUB_REF !== "refs/heads/main" ||
-    !SHA.test(env.DISPATCH_RELEASE_SHA ?? "") ||
-    env.DISPATCH_RELEASE_SHA !== env.GITHUB_SHA
-  )
-    throw new Error("Release blocked: manual dispatch must use main and its exact current commit.");
+  const proof = await evidence(REPO, sha, { api });
+  if (!localReleaseGatePasses(proof, sha))
+    throw new Error(
+      "Release blocked: merged PR, exact local receipts, real remote business checks and matching tree required.",
+    );
+  const tree = command(invoke, "git", ["rev-parse", "HEAD^{tree}"]);
+  if (tree !== proof.trees.merge) throw new Error("Release checkout tree differs from the verified merged PR.");
+  const releaseId = id();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(releaseId))
+    throw new Error("Invalid local release identity.");
+  const identity = {
+    sha,
+    tree,
+    prNumber: proof.number,
+    releaseId,
+    message: `commit=${sha} source=local pr=https://github.com/${REPO}/pull/${proof.number} release=${releaseId}`,
+  };
+  return deploy({ identity, proof }, { api });
 }
 
 /** Both staging and prod address the same production database. Mock evidence is never accepted here. */
