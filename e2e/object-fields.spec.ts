@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 
-import { mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
+import { mockCampaignClickApiMetadata, mockSettingsApi, pickRelation } from "./helpers";
 
 // F7 #3/#15–#21：对象编辑器字段补齐的 UI 契约。
 // 数据为脱敏 fixture；SQL/校验语义由 src/routes/admin.test.ts 覆盖。
@@ -152,7 +152,7 @@ test("#209 Flow reopens complete schema after a partial mutation response", asyn
   await page.getByRole("link", { name: "Flow schema", exact: true }).click();
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(page.getByLabel("Row 1 weight")).toHaveValue("30");
-  await expect(page.getByLabel("Row 1 offer")).toHaveValue("o1");
+  await expect(page.getByLabel("Row 1 offer")).toHaveValue("Offer");
 });
 
 test("#209 reopening stale detail waits for refresh before allowing edits", async ({ page }) => {
@@ -191,13 +191,15 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   const store = await mockEntities(page, {
     campaigns: [{ id: "c1", name: "Campaign 1", state: "active", default_offer_id: null }],
     groups: [{ id: "g1", name: "Group A" }],
+    domains: [{ id: "dom-1", hostname: "campaign.example.test" }],
+    sources: [{ id: "fb-ads", name: "Facebook Ads" }],
   });
   await page.goto("/campaigns/c1");
 
-  await page.getByLabel("Domain ID").fill("dom-1");
+  await pickRelation(page, "Domain ID", "campaign.example.test");
   await page.getByLabel("Alias").fill("cmp-alias");
-  await page.getByLabel("Group").selectOption("Group A");
-  await page.getByLabel("Source").fill("fb-ads");
+  await pickRelation(page, "Group", "Group A");
+  await pickRelation(page, "Source", "Facebook Ads");
   await page.getByLabel("Flow rotation").selectOption("random");
   await page.getByLabel("Cost model").selectOption("cpa");
   await page.getByLabel("Cost", { exact: true }).fill("12.5");
@@ -250,7 +252,7 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   ]);
 
   await page.reload();
-  await expect(page.getByLabel("Domain ID")).toHaveValue("dom-1");
+  await expect(page.getByLabel("Domain ID")).toHaveValue("campaign.example.test");
   await expect(page.getByLabel("Alias")).toHaveValue("cmp-alias");
   await expect(page.getByLabel("Flow rotation")).toHaveValue("random");
   await expect(page.getByLabel("Cost", { exact: true })).toHaveValue("12.5");
@@ -284,8 +286,8 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
 
   await page.goto("/offers/o1");
   await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByLabel("Group").selectOption("Group O");
-  await page.getByLabel("Affiliate network ID").fill("n1");
+  await pickRelation(page, "Group", "Group O");
+  await pickRelation(page, "Affiliate network ID", "Network 1");
   await expect(page.getByLabel("Redirect type")).toHaveCount(0);
   await page.getByLabel("Offer type").selectOption("redirect");
   await expect(page.getByLabel("Redirect type")).toBeVisible();
@@ -449,8 +451,8 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(page.getByTestId("flow-rotation-panel")).toBeVisible();
   await expect(page.getByTestId("flow-rows-editor")).toBeVisible();
-  await expect(page.getByLabel("Row 1 landing")).toHaveValue("l1");
-  await expect(page.getByLabel("Row 1 offer")).toHaveValue("o1");
+  await expect(page.getByLabel("Row 1 landing")).toHaveValue("Landing A");
+  await expect(page.getByLabel("Row 1 offer")).toHaveValue("Offer A");
   await expect(page.getByLabel("Row 1 weight")).toHaveValue("100");
   await expect(page.getByTestId("flow-rotation-panel")).toContainText("Direct URL");
 
@@ -732,18 +734,18 @@ test("#104-S1 Flow 多行 rotation 编辑与保存回读", async ({ page }) => {
 
   const editor = page.getByTestId("flow-rows-editor");
   await expect(editor).toBeVisible();
-  await expect(page.getByLabel("Row 1 landing")).toHaveValue("l1");
+  await expect(page.getByLabel("Row 1 landing")).toHaveValue("Landing A");
   await expect(page.getByLabel("Row 1 weight")).toHaveValue("70");
 
   // Add rotation row → 第二行（weight 100、position 按行序），改 landing 留空=继承 flow 顶层。
   await page.getByRole("button", { name: "Add rotation row" }).click();
   await expect(page.getByLabel("Row 2 weight")).toHaveValue("100");
-  await page.getByLabel("Row 2 offer").selectOption("o1");
+  await pickRelation(page, "Row 2 offer", "Offer A");
   await page.getByLabel("Row 2 weight").fill("30");
 
   // Remove row 1 → 剩余行重排为 Row 1（原第 2 行）。
   await page.getByRole("button", { name: "Remove row 1" }).click();
-  await expect(page.getByLabel("Row 1 offer")).toHaveValue("o1");
+  await expect(page.getByLabel("Row 1 offer")).toHaveValue("Offer A");
   await expect(page.getByLabel("Row 1 weight")).toHaveValue("30");
 
   // 保存 → PUT body 含 rows 键（整组替换口径）。position=1 是原行序（删除不重排，后端按 position 排序）。
@@ -1008,7 +1010,7 @@ test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page
   });
 
   await page.goto("/landings/l1");
-  await page.getByLabel("Group").selectOption("Group L");
+  await pickRelation(page, "Group", "Group L");
   await page.getByLabel("Folder").fill("promo/2026");
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByTestId("landing-preview")).toBeVisible();
@@ -1027,7 +1029,7 @@ test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page
   expect(store.landings[0]).toMatchObject({ group_name: "Group L", folder: "promo/2026" });
 
   await page.goto("/domains/d1");
-  await page.getByLabel("Group").selectOption("Group D");
+  await pickRelation(page, "Group", "Group D");
   await page.getByLabel("Status").selectOption("paused");
   await page.getByLabel("Crawlers").uncheck();
   await page.getByLabel("Admin dashboard").check();
@@ -1193,7 +1195,10 @@ test("#106-S1 Flow Monitoring 任务 CRUD + 手动 Run", async ({ page }) => {
 // 前端 POST body 断言新字段。zod/SQL 语义由 src/routes/admin.test.ts #schema-alignment
 // read-back 覆盖（真 D1 真写/更新真/400），此处只打死「编辑器带新字段出请求」半边。
 test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body 携带", async ({ page }) => {
-  const store = await mockEntities(page, { groups: [] });
+  const store = await mockEntities(page, {
+    groups: [],
+    campaigns: [{ id: "7", name: "Fallback campaign", state: "active" }],
+  });
 
   const posts: Array<{ name: string; body: Row }> = [];
   await page.route(ENTITY_RE, async (route) => {
@@ -1281,7 +1286,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await expect(domainDialog).toBeVisible();
   await domainDialog.getByLabel("Domain", { exact: true }).fill("align.example.com");
   await domainDialog.getByLabel("Catch not found").check();
-  await domainDialog.getByLabel("Default campaign ID").fill("7");
+  await pickRelation(domainDialog, "Default campaign ID", "Fallback campaign");
   await domainDialog.getByLabel("Allow indexing").check();
   await domainDialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect.poll(() => posts.length).toBe(5);

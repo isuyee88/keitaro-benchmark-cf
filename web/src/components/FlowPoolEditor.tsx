@@ -1,14 +1,13 @@
 import type { FlowPoolEntry } from "../lib/flow-pools";
+import RelationSelect from "./RelationSelect";
 
 export default function FlowPoolEditor({
   label,
   rows,
-  options,
   onChange,
 }: {
   label: "Landing" | "Offer";
   rows: FlowPoolEntry[];
-  options: Array<{ value: string; label: string }>;
   onChange: (next: FlowPoolEntry[]) => void;
 }) {
   const update = (index: number, patch: Partial<FlowPoolEntry>) =>
@@ -26,22 +25,13 @@ export default function FlowPoolEditor({
         <div key={index} className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 flex-1 space-y-1 text-xs">
             <span>{label} target</span>
-            <select
-              aria-label={`${label} pool ${index + 1} target`}
-              className="tc-select w-full"
+            <RelationSelect
+              label={`${label} pool ${index + 1} target`}
+              entity={label === "Landing" ? "landings" : "offers"}
               value={row.target}
-              onChange={(event) => update(index, { target: event.target.value })}
-            >
-              <option value="">Choose a {label.toLowerCase()}</option>
-              {options.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-              {row.target && !options.some((option) => option.value === row.target) && (
-                <option value={row.target}>{row.target} (unavailable)</option>
-              )}
-            </select>
+              onChange={(target) => update(index, { target })}
+              emptyLabel={`Choose a ${label.toLowerCase()}`}
+            />
           </label>
           <label className="space-y-1 text-xs">
             <span>Weight</span>

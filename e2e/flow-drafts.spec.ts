@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { mockSettingsApi } from "./helpers";
+import { mockSettingsApi, pickRelation } from "./helpers";
 
 // UI contract fixtures only; real D1/CAS behavior is covered by backend integration tests.
 type Row = Record<string, unknown>;
@@ -72,10 +72,10 @@ async function independentEditor(page: Page) {
 }
 async function addPools(scope: Page | ReturnType<Page["getByRole"]>) {
   await scope.getByRole("button", { name: "Add Landing to pool", exact: true }).click();
-  await scope.getByLabel("Landing pool 1 target").selectOption("l1");
+  await pickRelation(scope, "Landing pool 1 target", "Landing one");
   await scope.getByLabel("Landing pool 1 weight").fill("35");
   await scope.getByRole("button", { name: "Add Offer to pool", exact: true }).click();
-  await scope.getByLabel("Offer pool 1 target").selectOption("o2");
+  await pickRelation(scope, "Offer pool 1 target", "Offer two");
   await scope.getByLabel("Offer pool 1 weight").fill("65");
 }
 
@@ -106,7 +106,7 @@ test("#242 standalone independent draft saves and reopens both pools with CAS", 
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(page.getByLabel("Landing and Offer allocation")).toHaveValue("independent");
   await expect(page.getByLabel("Landing pool 1 weight")).toHaveValue("35");
-  await expect(page.getByLabel("Offer pool 1 target")).toHaveValue("o2");
+  await expect(page.getByLabel("Offer pool 1 target")).toHaveValue("Offer two");
   await page.getByRole("button", { name: "Main", exact: true }).click();
   await expect(page.getByLabel("Status", { exact: true }).locator('option[value="active"]')).not.toHaveAttribute(
     "disabled",
@@ -200,7 +200,7 @@ test("#242 incomplete schema blocks saving and explicit reload recovers complete
   incomplete = false;
   await expect(page.getByRole("button", { name: "Reload Flow schema", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reload Flow schema", exact: true }).click();
-  await expect(page.getByLabel("Offer pool 1 target")).toHaveValue("o1");
+  await expect(page.getByLabel("Offer pool 1 target")).toHaveValue("Offer one");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Reload Flow schema", exact: true })).toHaveCount(0);
 });
@@ -264,7 +264,7 @@ test("#242 v1 import keeps paired correlation and explicitly clears independent 
     ),
   });
   await expect(page.getByLabel("Landing and Offer allocation")).toHaveValue("paired");
-  await expect(page.getByLabel("Row 1 landing")).toHaveValue("l1");
+  await expect(page.getByLabel("Row 1 landing")).toHaveValue("Landing one");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/flows$/);
   expect(writes[0]).toMatchObject({

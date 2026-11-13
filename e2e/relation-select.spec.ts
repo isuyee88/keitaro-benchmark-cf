@@ -57,6 +57,7 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
     respond(route, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
   );
   await page.route("**/api/report/**", (route) => respond(route, 200, { ok: true, rows: [] }));
+  await page.route("**/api/runtime/currency", (route) => respond(route, 200, { currency: "USD", rates: { USD: 1 } }));
   await page.route("**/api/admin/flows/*/monitoring-tasks**", (route) => respond(route, 200, { ok: true, tasks: [] }));
 
   await page.route(ITEM_RE, (route) => {
@@ -179,7 +180,10 @@ test("#292 searches beyond 200 on the server, persists IDs and refreshes renamed
   });
   await page.goto("/offers/o1");
   await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
-  await pick(page, "Affiliate network ID", "Network 300", /^Network 300\b/);
+  const searchResults = await search(page, "Affiliate network ID", "Network 300");
+  await expect(searchResults.getByRole("option", { name: /^Network 300\b/ })).toBeVisible();
+  await page.screenshot({ path: ".gstack/gallery-remaining-20261113/relation-search-300.png", fullPage: true });
+  await searchResults.getByRole("option", { name: /^Network 300\b/ }).click();
   expect(
     fixture.lists.some(
       (request) => request.entity === "networks" && request.q === "Network 300" && request.limit <= 50,
@@ -194,7 +198,10 @@ test("#292 searches beyond 200 on the server, persists IDs and refreshes renamed
   await page.getByRole("button", { name: "关闭", exact: true }).click();
 
   await page.getByRole("link", { name: "Affiliate Networks", exact: true }).click();
-  await page.getByPlaceholder("Search...", { exact: true }).fill("Network 300");
+  await page
+    .getByTestId("object-list-networks")
+    .getByRole("textbox", { name: "搜索", exact: true })
+    .fill("Network 300");
   await page.getByRole("link", { name: "Network 300", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("Renamed network 300");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -216,6 +223,7 @@ test("#292 keeps an off-page selected name, loads more explicitly and supports k
   expect(fixture.details).toContain("networks/n300");
   await input.click();
   const list = options(page, "Affiliate network ID");
+  await expect(list.getByRole("option", { name: /^Network 300\b/ })).toHaveAttribute("aria-selected", "true");
   await expect(list.getByRole("option", { name: /^Network 050\b/ })).toBeVisible();
   await expect(list.getByRole("option", { name: /^Network 051\b/ })).toHaveCount(0);
   expect(
@@ -223,11 +231,13 @@ test("#292 keeps an off-page selected name, loads more explicitly and supports k
   ).toBe(true);
   await list.getByRole("button", { name: "Load more", exact: true }).click();
   await expect(list.getByRole("option", { name: /^Network 051\b/ })).toBeVisible();
+  await page.screenshot({ path: ".gstack/gallery-remaining-20261113/relation-pagination.png", fullPage: true });
   expect(
     fixture.lists.some((request) => request.entity === "networks" && request.offset === 50 && request.limit === 50),
   ).toBe(true);
   await input.fill("Network 099");
   await expect(list.getByRole("option", { name: /^Network 099\b/ })).toBeVisible();
+  await expect(list.getByRole("option", { name: /^Network 300\b/ })).toHaveCount(0);
   await input.press("Escape");
   await expect(input).toHaveValue("Network 300");
   await expect(page).toHaveURL(/\/offers\/o1$/);
@@ -238,6 +248,33 @@ test("#292 keeps an off-page selected name, loads more explicitly and supports k
   await expect(input).toHaveValue("Network 099");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => fixture.store.offers[0].network_id).toBe("n099");
+});
+
+test("#292 keyboard navigation scrolls the active option into view and Group names stay unique", async ({ page }) => {
+  await relationFixture(page, {
+    groups: [
+      { id: "duplicate-1", name: "Duplicate group" },
+      { id: "duplicate-2", name: "Duplicate group" },
+    ],
+  });
+  await page.goto("/offers/o1");
+  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  const input = combo(page, "Affiliate network ID");
+  await expect(input).toHaveValue("Network 300");
+  await input.click();
+  const list = options(page, "Affiliate network ID");
+  await expect(list.getByRole("option", { name: /^Network 050\b/ })).toBeVisible();
+  for (let index = 0; index < 52; index++) await input.press("ArrowDown");
+  const activeId = await input.getAttribute("aria-activedescendant");
+  const active = page.locator(`[id="${activeId}"]`);
+  await expect(active).toContainText("Network 050");
+  const optionBox = await active.boundingBox();
+  const listBox = await list.boundingBox();
+  expect(optionBox!.y).toBeGreaterThanOrEqual(listBox!.y);
+  expect(optionBox!.y + optionBox!.height).toBeLessThanOrEqual(listBox!.y + listBox!.height + 1);
+  await input.press("Escape");
+  const groups = await search(page, "Group", "Duplicate");
+  await expect(groups.getByRole("option", { name: "Duplicate group", exact: true })).toHaveCount(1);
 });
 
 test("#292 failed search and later page show retry without clearing the selected relation", async ({ page }) => {
@@ -340,6 +377,9 @@ for (const target of [
     await page.getByRole("button", { name: `Create ${target.title}`, exact: true }).click();
     const dialog = page.getByRole("dialog", { name: `Create ${target.title}`, exact: true });
     await dialog.getByLabel(target.input, { exact: true }).fill(target.value);
+    if (target.entity === "groups") {
+      await page.screenshot({ path: ".gstack/gallery-remaining-20261113/relation-inline-create.png", fullPage: true });
+    }
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("Creation temporarily unavailable");
     await expect(dialog.getByLabel(target.input, { exact: true })).toHaveValue(target.value);
@@ -417,6 +457,59 @@ test("#292 Flow rows and independent pools search server pages and preserve weig
   ).toBe(true);
 });
 
+test("#292 nested Group creation traps focus, closes only the child and keeps the Offer draft", async ({ page }) => {
+  const fixture = await relationFixture(page);
+  await page.goto("/offers/o1");
+  const editor = page.getByTestId("entity-modal");
+  await editor.getByLabel("Offer name", { exact: true }).fill("Unsaved Offer draft");
+  await editor.getByRole("button", { name: "Settings", exact: true }).click();
+  await combo(editor, "Group").click();
+  await editor.getByRole("button", { name: "Create Group", exact: true }).click();
+  const child = page.getByRole("dialog", { name: "Create Group", exact: true });
+  await child.getByLabel("Name", { exact: true }).fill("Cancelled group");
+  await child.getByLabel("Name", { exact: true }).press("Tab");
+  await expect(child.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await child.getByRole("button", { name: "Cancel", exact: true }).press("Tab");
+  await expect(child.getByRole("button", { name: "Create", exact: true })).toBeFocused();
+  await child.getByRole("button", { name: "Create", exact: true }).press("Tab");
+  await expect(child.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(child).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(page).toHaveURL(/\/offers\/o1$/);
+  expect(fixture.creates).toEqual([]);
+  expect(fixture.saves).toEqual([]);
+
+  let release: (() => void) | undefined;
+  await page.route(ENTITY_RE, async (route) => {
+    if (route.request().method() !== "POST" || !new URL(route.request().url()).pathname.endsWith("/groups"))
+      return route.fallback();
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return route.fallback();
+  });
+  await combo(editor, "Group").click();
+  await editor.getByRole("button", { name: "Create Group", exact: true }).click();
+  await child.getByLabel("Name", { exact: true }).fill("Nested saved group");
+  await child.getByRole("button", { name: "Create", exact: true }).click();
+  try {
+    await expect(child.getByRole("button", { name: "Creating…", exact: true })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(child).toBeVisible();
+  } finally {
+    release?.();
+  }
+  await expect(child).toHaveCount(0);
+  await expect(combo(editor, "Group")).toHaveValue("Nested saved group");
+  await editor.getByRole("button", { name: "Main", exact: true }).click();
+  await expect(editor.getByLabel("Offer name", { exact: true })).toHaveValue("Unsaved Offer draft");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.saves.length).toBe(1);
+  expect(fixture.saves[0].body).toMatchObject({ name: "Unsaved Offer draft", group_name: "Nested saved group" });
+  expect(fixture.unexpected).toEqual([]);
+});
+
 test("#292 inline Flow keeps paired Landings scoped to its Campaign and permits global independent pools", async ({
   page,
 }) => {
@@ -468,7 +561,7 @@ test("#292 Target Campaign searches active destinations while excluding its own 
   const fixture = await relationFixture(page, {
     campaigns: [
       { id: "c1", name: "Destination current", state: "active" },
-      ...catalog("c", "Destination", { state: "active" }),
+      ...catalog("c", "Destination", { state: "active" }).map((row, index) => ({ ...row, id: String(index + 1) })),
       { id: "inactive", name: "Destination inactive", state: "inactive" },
       { id: "archived", name: "Destination archived", state: "active", archived_at: "2026-11-01" },
     ],
@@ -494,5 +587,5 @@ test("#292 Target Campaign searches active destinations while excluding its own 
   ).toBe(true);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => fixture.saves.length).toBe(1);
-  expect(fixture.saves[0].body).toMatchObject({ action_type: "send_to_campaign", action_payload: "c300" });
+  expect(fixture.saves[0].body).toMatchObject({ action_type: "send_to_campaign", action_payload: "300" });
 });

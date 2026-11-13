@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { pickRelation } from "./helpers";
 
 async function mockCatalog(page: Page, options: { failFlows?: boolean; failOffers?: boolean } = {}) {
   let failingFlows = options.failFlows ?? false;
@@ -25,8 +26,16 @@ async function mockCatalog(page: Page, options: { failFlows?: boolean; failOffer
     if (path === "/api/admin/offers") {
       if (failingOffers) return route.fulfill({ status: 503, json: { ok: false, error: "Offer catalog unavailable" } });
       const offset = Number(url.searchParams.get("offset"));
-      const rows = Array.from({ length: 251 }, (_, i) => ({ id: String(i + 1), name: `Shared offer ${i + 1}` }));
-      return route.fulfill({ json: { ok: true, total: rows.length, rows: rows.slice(offset, offset + 250) } });
+      const limit = Number(url.searchParams.get("limit") ?? 50);
+      const query = url.searchParams.get("q") ?? "";
+      const rows = Array.from({ length: 251 }, (_, i) => ({ id: String(i + 1), name: `Shared offer ${i + 1}` })).filter(
+        (row) => row.name.toLowerCase().includes(query.toLowerCase()),
+      );
+      return route.fulfill({ json: { ok: true, total: rows.length, rows: rows.slice(offset, offset + limit) } });
+    }
+    if (/^\/api\/admin\/offers\/\d+$/.test(path)) {
+      const id = path.split("/").at(-1)!;
+      return route.fulfill({ json: { ok: true, row: { id, name: `Shared offer ${id}` } } });
     }
     return route.fulfill({ json: { ok: true, total: 0, rows: [], settings: {} } });
   });
@@ -47,8 +56,8 @@ test("Campaign displays scoped flows after page one and shared offer catalog", a
   await expect(page.getByTestId("campaign-flow-row-251")).toBeVisible();
   expect(flowScopes).toEqual(["c1", "c1"]);
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
-  await page.getByTestId("new-flow-offer-select").selectOption("251");
-  await expect(page.getByTestId("new-flow-offer-select")).toHaveValue("251");
+  await pickRelation(page, "Offer", "Shared offer 251");
+  await expect(page.getByTestId("new-flow-offer-select")).toHaveValue("Shared offer 251");
 });
 
 test("Campaign distinguishes flow query failure from empty state and can retry", async ({ page }) => {
@@ -61,16 +70,21 @@ test("Campaign distinguishes flow query failure from empty state and can retry",
   await expect(page.getByTestId("campaign-flow-row-251")).toBeVisible();
 });
 
-test("Create Flow blocks an incomplete Offer catalog and retries it", async ({ page }) => {
+test("Create Flow reports a failed Offer search and retries it", async ({ page }) => {
   const catalog = await mockCatalog(page, { failOffers: true });
   await page.goto("/campaigns/c1");
   await expect(page.getByTestId("campaign-flow-row-251")).toBeVisible();
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+  await page.getByTestId("new-flow-offer-select").click();
   await expect(page.getByRole("alert").filter({ hasText: "Offer catalog unavailable" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Apply" })).toBeDisabled();
   catalog.recoverOffers();
-  await page.getByRole("alert").filter({ hasText: "Offers unavailable" }).getByRole("button").click();
-  await expect(page.getByTestId("new-flow-offer-select")).toContainText("Shared offer 251 (251)");
+  await page
+    .getByRole("listbox", { name: "Offer options", exact: true })
+    .getByRole("button", { name: "Retry", exact: true })
+    .click();
+  await pickRelation(page, "Offer", "Shared offer 251");
+  await expect(page.getByTestId("new-flow-offer-select")).toHaveValue("Shared offer 251");
   await page.getByRole("textbox", { name: "Flow name" }).fill("Recovered Flow");
   await expect(page.getByRole("button", { name: "Apply" })).toBeEnabled();
 });

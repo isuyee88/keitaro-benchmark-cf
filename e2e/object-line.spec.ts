@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
+import { mockCampaignClickApiMetadata, mockSettingsApi, pickRelation } from "./helpers";
 
 test("related filter options paginate beyond 200 and preserve saved IDs", async ({ page }) => {
   await mockObjects(page, {
@@ -496,9 +496,8 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   // #73：Offer/Landing 改下拉选择器（选项 = 本 campaign 归属的 offers/landings）。
   const offerSelect = dialog.getByTestId("new-flow-offer-select");
   await expect(offerSelect).toBeVisible();
-  await expect(offerSelect.locator("option")).toHaveCount(2); // "—" + Offer A
-  await offerSelect.selectOption("o1");
-  await dialog.getByTestId("new-flow-landing-select").selectOption("l1");
+  await pickRelation(dialog, "Offer", "Offer A");
+  await pickRelation(dialog, "Landing", "Landing A");
   // #73：Forced 三态 radio。
   await dialog.getByTestId("new-flow-type-forced").click();
 
@@ -506,8 +505,8 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await dialog.getByText("Advanced legacy delivery", { exact: true }).click();
   await dialog.getByLabel("Legacy delivery").selectOption("preload");
   await dialog.getByLabel("Add rotation row").click();
-  await dialog.getByLabel("Row 1 landing").selectOption("l1");
-  await dialog.getByLabel("Row 1 offer").selectOption("o1");
+  await pickRelation(dialog, "Row 1 landing", "Landing A");
+  await pickRelation(dialog, "Row 1 offer", "Offer A");
 
   await dialog.getByRole("button", { name: "Monitoring", exact: true }).click();
   await dialog.getByLabel("Monitoring").check();
@@ -1079,7 +1078,7 @@ test("#22 Groups：创建 Group → 对象分配 → 列表按 Group 过滤", as
   // 对象分配：Campaign 编辑器的 Group 下拉来自 Groups 对象。
   await page.goto("/campaigns/c2");
   await page.getByRole("button", { name: "General", exact: true }).click();
-  await page.getByLabel("Group").selectOption("VIP");
+  await pickRelation(page, "Group", "VIP");
   await page.getByRole("button", { name: "Save", exact: true }).first().click();
   await expect.poll(() => store.campaigns.find((c) => c.id === "c2")?.group_name).toBe("VIP");
 

@@ -2,12 +2,13 @@
 // 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
 import { useEffect, useId, useMemo, useState } from "react";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router";
 
 import CampaignLists from "../components/CampaignLists";
 import CampaignClickApi from "../components/CampaignClickApi";
 import TemplateCombobox from "../components/TemplateCombobox";
+import RelationSelect from "../components/RelationSelect";
 import FlowPoolEditor from "../components/FlowPoolEditor";
 import FlowMonitoringPanel from "../components/FlowMonitoringPanel";
 import FlowFiltersEditor from "../components/FlowFiltersEditor";
@@ -471,8 +472,6 @@ interface FlowRowEntry {
   position: number;
 }
 
-type RefOption = { value: string; label: string };
-
 function parseFlowRows(value: unknown): FlowRowEntry[] {
   if (!Array.isArray(value)) return [];
   return value.map((r: Record<string, unknown>) => ({
@@ -496,42 +495,32 @@ function flowRowsToJson(rows: FlowRowEntry[]): Array<Record<string, unknown>> {
 function FlowRowsEditor({
   rows,
   onChange,
-  landingOptions,
-  offerOptions,
+  landingCampaignId,
 }: {
   rows: FlowRowEntry[];
   onChange: (next: FlowRowEntry[]) => void;
-  landingOptions: RefOption[];
-  offerOptions: RefOption[];
+  landingCampaignId?: string;
 }) {
   const commit = (next: FlowRowEntry[]) => onChange(next);
-  const refSelect = (ariaLabel: string, value: string, opts: RefOption[], onSet: (v: string) => void) => (
-    <select
-      aria-label={ariaLabel}
-      className="tc-select min-w-0 flex-1"
-      value={value}
-      onChange={(e) => onSet(e.target.value)}
-    >
-      <option value="">— (inherit flow) —</option>
-      {opts.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-      {/* 历史值（已删除对象）保留可回显 */}
-      {value && !opts.some((o) => o.value === value) && <option value={value}>{value}</option>}
-    </select>
-  );
   return (
     <div className="space-y-2" data-testid="flow-rows-editor">
       {rows.map((row, idx) => (
         <div key={idx} className="flex flex-wrap items-center gap-2">
-          {refSelect(`Row ${idx + 1} landing`, row.landing_id, landingOptions, (v) =>
-            commit(rows.map((r, i) => (i === idx ? { ...r, landing_id: v } : r))),
-          )}
-          {refSelect(`Row ${idx + 1} offer`, row.offer_id, offerOptions, (v) =>
-            commit(rows.map((r, i) => (i === idx ? { ...r, offer_id: v } : r))),
-          )}
+          <RelationSelect
+            label={`Row ${idx + 1} landing`}
+            entity="landings"
+            value={row.landing_id}
+            campaignId={landingCampaignId}
+            emptyLabel="— (inherit flow) —"
+            onChange={(landing_id) => commit(rows.map((r, i) => (i === idx ? { ...r, landing_id } : r)))}
+          />
+          <RelationSelect
+            label={`Row ${idx + 1} offer`}
+            entity="offers"
+            value={row.offer_id}
+            emptyLabel="— (inherit flow) —"
+            onChange={(offer_id) => commit(rows.map((r, i) => (i === idx ? { ...r, offer_id } : r)))}
+          />
           <input
             aria-label={`Row ${idx + 1} weight`}
             type="number"
@@ -734,12 +723,7 @@ function FlowSchemaFields({
   onLandingPoolChange,
   onOfferPoolChange,
   allowLegacyAfter,
-  landingOptions,
-  offerOptions,
-  campaignOptions,
-  campaignsLoading,
-  campaignsError,
-  onReloadCampaigns,
+  landingCampaignId,
 }: {
   form: Record<string, string | number>;
   mode: FlowSchemaMode | null;
@@ -752,16 +736,10 @@ function FlowSchemaFields({
   onLandingPoolChange: (rows: FlowPoolEntry[]) => void;
   onOfferPoolChange: (rows: FlowPoolEntry[]) => void;
   allowLegacyAfter?: boolean;
-  landingOptions: Array<{ value: string; label: string }>;
-  offerOptions: Array<{ value: string; label: string }>;
-  campaignOptions: Array<{ value: string; label: string }>;
-  campaignsLoading: boolean;
-  campaignsError: boolean;
-  onReloadCampaigns: () => void;
+  landingCampaignId?: string;
 }) {
   const group = useId();
   const independent = form.landing_offer_mode === "independent";
-  const availableCampaigns = campaignOptions.filter((campaign) => campaign.value !== String(form.campaign_id ?? ""));
   const error = flowSchemaFormError(mode, form, window.location.href, { landingPool, offerPool, allowLegacyAfter });
   const runtime = resolveFlowTarget(
     { directUrl: String(form.direct_url ?? ""), actionType: String(form.action_type ?? "") },
@@ -850,21 +828,11 @@ function FlowSchemaFields({
                 Landing pages require local HTML with an explicit {`<a href="{offer}">`} link. Leave the Landing pool
                 empty to go directly to an Offer.
               </p>
-              <FlowPoolEditor
-                label="Landing"
-                rows={landingPool}
-                onChange={onLandingPoolChange}
-                options={landingOptions}
-              />
-              <FlowPoolEditor label="Offer" rows={offerPool} onChange={onOfferPoolChange} options={offerOptions} />
+              <FlowPoolEditor label="Landing" rows={landingPool} onChange={onLandingPoolChange} />
+              <FlowPoolEditor label="Offer" rows={offerPool} onChange={onOfferPoolChange} />
             </>
           ) : (
-            <FlowRowsEditor
-              rows={rows}
-              onChange={onRowsChange}
-              landingOptions={landingOptions}
-              offerOptions={offerOptions}
-            />
+            <FlowRowsEditor rows={rows} onChange={onRowsChange} landingCampaignId={landingCampaignId} />
           )}
           <label className="block space-y-2 text-sm">
             <span>Offer selection</span>
@@ -924,36 +892,17 @@ function FlowSchemaFields({
             <div className="space-y-2 text-sm">
               <label className="block space-y-2">
                 <span>Target Campaign</span>
-                <select
-                  aria-label="Target Campaign"
-                  data-testid="flow-target-campaign"
-                  className="tc-select w-full"
+                <RelationSelect
+                  label="Target Campaign"
+                  entity="campaigns"
+                  testId="flow-target-campaign"
                   value={String(form.action_payload ?? "").trim()}
-                  disabled={campaignsLoading || campaignsError}
-                  onChange={(event) => onChange({ action_payload: event.target.value })}
-                >
-                  <option value="">{campaignsLoading ? "Loading Campaigns…" : "Choose a target Campaign"}</option>
-                  {String(form.action_payload ?? "").trim() &&
-                    !availableCampaigns.some((campaign) => campaign.value === String(form.action_payload).trim()) && (
-                      <option value={String(form.action_payload).trim()} disabled>
-                        Unavailable Campaign ({String(form.action_payload).trim()})
-                      </option>
-                    )}
-                  {availableCampaigns.map((campaign) => (
-                    <option key={campaign.value} value={campaign.value}>
-                      {campaign.label} (#{campaign.value})
-                    </option>
-                  ))}
-                </select>
+                  state="active"
+                  excludeIds={[String(form.campaign_id ?? "")]}
+                  emptyLabel="Choose a target Campaign"
+                  onChange={(action_payload) => onChange({ action_payload })}
+                />
               </label>
-              {campaignsError && (
-                <span role="alert" className="block text-[var(--tc-neg)]">
-                  Could not load Campaigns.{" "}
-                  <button type="button" className="underline" onClick={onReloadCampaigns}>
-                    Retry
-                  </button>
-                </span>
-              )}
               <span className="block text-xs text-[var(--tc-muted)]">
                 Continue in an active Campaign while retaining the original traffic parameters.
               </span>
@@ -1300,42 +1249,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     return out;
   }, [flowStatsQ.data]);
 
-  // #73：Create Flow 弹层的 Offer/Landing 选择器——选项来自本 campaign 归属的对象（campaign_id 过滤）。
-  const offersQ = useQuery({
-    queryKey: ["entities", "offers"],
-    queryFn: () => listAllEntities("offers"),
-    enabled: name === "campaigns" && !isNew,
-    retry: false,
-  });
-  const transferCampaignsQ = useQuery({
-    queryKey: ["entities", "campaigns"],
-    queryFn: () => listAllEntities("campaigns"),
-    enabled: name === "flows" || (name === "campaigns" && !isNew),
-    retry: false,
-  });
-  const transferCampaignOptions = (transferCampaignsQ.data ?? [])
-    .filter((campaign) => campaign.state === "active" && !campaign.archived_at)
-    .map((campaign) => ({ value: String(campaign.id), label: String(campaign.name ?? campaign.id) }));
-  const landingsQ = useQuery({
-    queryKey: ["entities", "landings"],
-    queryFn: () => listAllEntities("landings"),
-    enabled: name === "campaigns" && !isNew,
-    retry: false,
-  });
-  const campaignOffers = offersQ.data ?? [];
-  const campaignLandings = useMemo(
-    () => (landingsQ.data ?? []).filter((l) => String(l.campaign_id ?? "") === String(id)),
-    [landingsQ.data, id],
-  );
-
-  // #22：Group 字段的下拉选项来自 Groups 对象；历史值不在列表时仍保留为可选项。
-  const groupsQ = useQuery({
-    queryKey: ["entities", "groups"],
-    queryFn: () => listAllEntities("groups"),
-    enabled: config.fields.some((f) => f.type === "group"),
-    retry: false,
-  });
-
   // 模板字段的选项来自 settings → Templates 的模板库；与 Group 下拉一样，历史值保留可选。
   const templatesQ = useQuery({
     queryKey: ["settings"],
@@ -1344,45 +1257,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     retry: false,
   });
 
-  // #73：entityRef 字段（flows 的 campaign_id/offer_id/landing_id）——选项来自对应对象全量列表，
-  // 历史值（手填 ID 或已删除对象）不在列表时保留为可选项。
-  const entityRefEntities = useMemo(() => {
-    const ents = new Set<EntityName>();
-    for (const f of config.fields) if (f.type === "entityRef" && f.refEntity) ents.add(f.refEntity);
-    return [...ents];
-  }, [config.fields]);
-  const refQs = useQueries({
-    queries: entityRefEntities.map((ent) => ({
-      queryKey: ["entities", ent],
-      queryFn: () => listAllEntities(ent),
-      retry: false,
-      enabled: entityRefEntities.length > 0,
-    })),
-  });
-  const refOptions = useMemo(() => {
-    const out: Partial<Record<EntityName, Array<{ value: string; label: string }>>> = {};
-    entityRefEntities.forEach((ent, i) => {
-      out[ent] = (refQs[i]?.data ?? []).map((r) => ({
-        value: String(r.id ?? ""),
-        label: String(r.name ?? r.id ?? ""),
-      }));
-    });
-    return out;
-  }, [entityRefEntities, refQs]);
-
-  const hasGroupField = config.fields.some((f) => f.type === "group");
   const hasTemplateField = config.fields.some((f) => f.type === "template");
-  const selectorCatalogLoading =
-    (hasGroupField && groupsQ.isLoading) ||
-    (hasTemplateField && templatesQ.isLoading) ||
-    refQs.some((query) => query.isLoading);
-  const selectorCatalogError =
-    (hasGroupField && groupsQ.isError) ||
-    (hasTemplateField && templatesQ.isError) ||
-    refQs.some((query) => query.isError);
-  const selectorCatalogBlocked = selectorCatalogLoading || selectorCatalogError;
-  const flowDestinationCatalogLoading = offersQ.isLoading || landingsQ.isLoading;
-  const flowDestinationCatalogError = offersQ.isError || landingsQ.isError;
+  const selectorCatalogBlocked = hasTemplateField && (templatesQ.isLoading || templatesQ.isError);
 
   const createFlow = useMutation({
     mutationFn: () =>
@@ -1460,35 +1336,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       );
     }
     if (f.type === "group") {
-      const current = String(form[f.key] ?? "");
-      const names = (groupsQ.data ?? []).map((g) => String(g.name ?? "")).filter(Boolean);
-      if (current && !names.includes(current)) names.push(current);
       return (
-        <>
-          {groupsQ.isLoading && <p role="status">Loading groups…</p>}
-          {groupsQ.isError && (
-            <p role="alert" className="text-[var(--tc-danger)]">
-              Groups unavailable: {(groupsQ.error as Error).message}{" "}
-              <button type="button" className="tc-link" onClick={() => void groupsQ.refetch()}>
-                Retry groups
-              </button>
-            </p>
-          )}
-          <select
-            aria-label={f.label}
-            className="tc-select w-full"
-            value={current}
-            disabled={groupsQ.isLoading || groupsQ.isError}
-            onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
-          >
-            <option value="">—</option>
-            {names.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </>
+        <RelationSelect
+          label={f.label}
+          entity="groups"
+          valueKey="name"
+          allowCreate
+          value={String(form[f.key] ?? "")}
+          onChange={(value) => setForm((s) => ({ ...s, [f.key]: value }))}
+        />
       );
     }
     if (f.type === "template") {
@@ -1533,43 +1389,20 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       );
     }
     if (f.type === "entityRef") {
-      const current = String(form[f.key] ?? "");
-      const opts = [...(refOptions[f.refEntity ?? "offers"] ?? [])];
-      if (current && !opts.some((o) => o.value === current)) opts.push({ value: current, label: current });
-      const query = refQs[entityRefEntities.indexOf(f.refEntity ?? "offers")];
       return (
-        <>
-          {query?.isLoading && <p role="status">Loading {f.refEntity}…</p>}
-          {query?.isError && (
-            <p role="alert" className="text-[var(--tc-danger)]">
-              {f.refEntity} unavailable: {(query.error as Error).message}{" "}
-              <button type="button" className="tc-link" onClick={() => void query.refetch()}>
-                Retry {f.refEntity}
-              </button>
-            </p>
-          )}
-          <select
-            aria-label={f.label}
-            className="tc-select w-full"
-            value={current}
-            disabled={
-              query?.isLoading ||
-              query?.isError ||
-              (name === "flows" &&
-                schemaMode === "landings" &&
-                form.landing_offer_mode === "independent" &&
-                ["offer_id", "landing_id"].includes(f.key))
-            }
-            onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
-          >
-            <option value="">—</option>
-            {opts.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </>
+        <RelationSelect
+          label={f.label}
+          entity={f.refEntity ?? "offers"}
+          value={String(form[f.key] ?? "")}
+          allowCreate={f.refEntity === "sources" || f.refEntity === "domains"}
+          disabled={
+            name === "flows" &&
+            schemaMode === "landings" &&
+            form.landing_offer_mode === "independent" &&
+            ["offer_id", "landing_id"].includes(f.key)
+          }
+          onChange={(value) => setForm((s) => ({ ...s, [f.key]: value }))}
+        />
       );
     }
     if (f.type === "checkbox") {
@@ -1801,12 +1634,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 onLandingPoolChange={setLandingPool}
                 onOfferPoolChange={setOfferPool}
                 allowLegacyAfter={poolDraft.allowLegacyAfter}
-                landingOptions={refOptions.landings ?? []}
-                offerOptions={refOptions.offers ?? []}
-                campaignOptions={transferCampaignOptions}
-                campaignsLoading={transferCampaignsQ.isLoading}
-                campaignsError={transferCampaignsQ.isError}
-                onReloadCampaigns={() => void transferCampaignsQ.refetch()}
               />
             </div>
           );
@@ -2367,65 +2194,26 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     </fieldset>
                     <label className="block space-y-2 text-sm">
                       <span>Offer</span>
-                      {offersQ.isLoading && <p role="status">Loading offers…</p>}
-                      {offersQ.isError && (
-                        <p role="alert" className="text-[var(--tc-danger)]">
-                          Offers unavailable: {(offersQ.error as Error).message}{" "}
-                          <button type="button" className="tc-link" onClick={() => void offersQ.refetch()}>
-                            Retry offers
-                          </button>
-                        </p>
-                      )}
-                      <select
-                        aria-label="Offer"
-                        data-testid="new-flow-offer-select"
-                        className="tc-select w-full"
-                        disabled={
-                          offersQ.isLoading ||
-                          offersQ.isError ||
-                          (newFlowMode === "landings" && flowForm.landing_offer_mode === "independent")
-                        }
+                      <RelationSelect
+                        label="Offer"
+                        entity="offers"
+                        testId="new-flow-offer-select"
                         value={flowForm.offer_id}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, offer_id: e.target.value }))}
-                      >
-                        <option value="">—</option>
-                        {(campaignOffers ?? []).map((o) => (
-                          <option key={o.id} value={String(o.id)}>
-                            {String(o.name ?? o.id)} ({String(o.id)})
-                          </option>
-                        ))}
-                      </select>
+                        disabled={newFlowMode === "landings" && flowForm.landing_offer_mode === "independent"}
+                        onChange={(offer_id) => setFlowForm((s) => ({ ...s, offer_id }))}
+                      />
                     </label>
                     <label className="block space-y-2 text-sm">
                       <span>Landing</span>
-                      {landingsQ.isLoading && <p role="status">Loading landings…</p>}
-                      {landingsQ.isError && (
-                        <p role="alert" className="text-[var(--tc-danger)]">
-                          Landings unavailable: {(landingsQ.error as Error).message}{" "}
-                          <button type="button" className="tc-link" onClick={() => void landingsQ.refetch()}>
-                            Retry landings
-                          </button>
-                        </p>
-                      )}
-                      <select
-                        aria-label="Landing"
-                        data-testid="new-flow-landing-select"
-                        className="tc-select w-full"
-                        disabled={
-                          landingsQ.isLoading ||
-                          landingsQ.isError ||
-                          (newFlowMode === "landings" && flowForm.landing_offer_mode === "independent")
-                        }
+                      <RelationSelect
+                        label="Landing"
+                        entity="landings"
+                        testId="new-flow-landing-select"
+                        campaignId={String(id)}
                         value={flowForm.landing_id}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, landing_id: e.target.value }))}
-                      >
-                        <option value="">—</option>
-                        {(campaignLandings ?? []).map((l) => (
-                          <option key={l.id} value={String(l.id)}>
-                            {String(l.name ?? l.id)} ({String(l.id)})
-                          </option>
-                        ))}
-                      </select>
+                        disabled={newFlowMode === "landings" && flowForm.landing_offer_mode === "independent"}
+                        onChange={(landing_id) => setFlowForm((s) => ({ ...s, landing_id }))}
+                      />
                     </label>
                     <label className="block space-y-2 text-sm">
                       <span>Position</span>
@@ -2461,21 +2249,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     offerPool={newOfferPool}
                     onLandingPoolChange={setNewLandingPool}
                     onOfferPoolChange={setNewOfferPool}
-                    landingOptions={(flowForm.landing_offer_mode === "independent"
-                      ? (landingsQ.data ?? [])
-                      : campaignLandings
-                    ).map((l) => ({
-                      value: String(l.id),
-                      label: String(l.name ?? l.id),
-                    }))}
-                    offerOptions={(campaignOffers ?? []).map((o) => ({
-                      value: String(o.id),
-                      label: String(o.name ?? o.id),
-                    }))}
-                    campaignOptions={transferCampaignOptions}
-                    campaignsLoading={transferCampaignsQ.isLoading}
-                    campaignsError={transferCampaignsQ.isError}
-                    onReloadCampaigns={() => void transferCampaignsQ.refetch()}
+                    landingCampaignId={String(id)}
                   />
                 )}
                 <div hidden={flowTab !== "Filters"}>
@@ -2513,12 +2287,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     {(createFlow.error as Error).message}
                   </p>
                 )}
-                {flowDestinationCatalogLoading && <p role="status">Loading Flow destinations…</p>}
-                {flowDestinationCatalogError && (
-                  <p role="alert" className="text-sm text-[var(--tc-danger)]">
-                    Flow destinations are incomplete. Retry the failed catalog before creating this Flow.
-                  </p>
-                )}
               </div>
               <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
                 <button type="button" className="tc-btn" onClick={() => setFlowOpen(false)}>
@@ -2529,8 +2297,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   className="tc-btn tc-btn-primary"
                   disabled={
                     createFlow.isPending ||
-                    flowDestinationCatalogLoading ||
-                    flowDestinationCatalogError ||
                     Boolean(newFlowFilterError) ||
                     Boolean(
                       flowSchemaFormError(
@@ -2543,8 +2309,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     !flowForm.name.trim()
                   }
                   onClick={() => {
-                    if (!flowDestinationCatalogLoading && !flowDestinationCatalogError && !newFlowFilterError)
-                      createFlow.mutate();
+                    if (!newFlowFilterError) createFlow.mutate();
                   }}
                 >
                   {createFlow.isPending ? "Applying…" : "Apply"}

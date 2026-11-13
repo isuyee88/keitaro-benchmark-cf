@@ -339,7 +339,10 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
   await page.route(ENTITY_DETAIL_RE, (r) => {
     const parts = new URL(r.request().url()).pathname.split("/");
     const key = `${parts[parts.length - 2]}/${decodeURIComponent(parts[parts.length - 1])}`;
-    const row = ENTITY_DETAILS[key];
+    const entity = parts[parts.length - 2];
+    const id = decodeURIComponent(parts[parts.length - 1]);
+    const row =
+      ENTITY_DETAILS[key] ?? ENTITY_ROWS[entity]?.find((entry) => (entry as Record<string, unknown>).id === id);
     if (!row) {
       return r.fulfill({
         status: 404,

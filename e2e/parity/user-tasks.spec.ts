@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 
+import { pickRelation } from "../helpers";
 import { mockParityApi, stabilize } from "./fixtures";
 
 // M6.5 PA-10：10 条标准用户任务（脚本化复跑）。
@@ -208,7 +209,7 @@ test.describe("M6.5 PA-10 用户任务", () => {
     await test.step("填写名称与默认 Offer", async () => {
       await page.getByLabel("Campaign name").fill("Task Campaign");
       await page.getByRole("button", { name: "Tracking", exact: true }).click();
-      await page.getByLabel("Default offer ID").fill("offer-demo-1");
+      await pickRelation(page, "Default offer ID", "Demo Offer One");
       await page.getByTestId("entity-form-submit").click();
     });
     await test.step("列表可见并回读默认 Offer", async () => {
@@ -216,7 +217,7 @@ test.describe("M6.5 PA-10 用户任务", () => {
       await expect(page.getByRole("link", { name: "Task Campaign" })).toBeVisible();
       await page.getByRole("link", { name: "Task Campaign" }).click();
       await page.getByRole("button", { name: "Tracking", exact: true }).click();
-      await expect(page.getByLabel("Default offer ID")).toHaveValue("offer-demo-1");
+      await expect(page.getByLabel("Default offer ID")).toHaveValue("Demo Offer One");
     });
     expect(errors).toEqual([]);
   });
@@ -234,7 +235,7 @@ test.describe("M6.5 PA-10 用户任务", () => {
     await test.step("填写名称与 Campaign", async () => {
       await page.getByLabel("Flow name").fill("Task Flow");
       // #73：flows 的 campaign_id/offer_id/landing_id 改 entityRef 下拉（手填 ID 历史值仍可选）。
-      await page.getByLabel("Campaign", { exact: true }).selectOption({ label: "Demo Campaign One" });
+      await pickRelation(page, "Campaign", "Demo Campaign One");
       await page.getByRole("button", { name: "Apply", exact: true }).click();
     });
     await test.step("列表可见新 Flow", async () => {
