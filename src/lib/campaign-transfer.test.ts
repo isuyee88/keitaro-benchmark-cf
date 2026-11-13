@@ -80,7 +80,7 @@ describe("Campaign transfer target validation", () => {
     };
     expect(await validateCampaignTransferTarget(brokenSession as unknown as D1Database, "2", "1")).toEqual({
       ok: false,
-      reason: "target_unavailable",
+      reason: "storage_unavailable",
     });
     const brokenQuery = {
       prepare: () => {
@@ -89,7 +89,7 @@ describe("Campaign transfer target validation", () => {
     };
     expect(await validateCampaignTransferTarget(brokenQuery as unknown as D1Database, "2", "1")).toEqual({
       ok: false,
-      reason: "target_unavailable",
+      reason: "storage_unavailable",
     });
   });
 });
@@ -184,7 +184,7 @@ describe("internal Campaign transfer traversal", () => {
     } as unknown as D1Database;
     expect(await followCampaignTransfers(db, { root, initialDecision: transfer("2") }, select)).toMatchObject({
       ok: false,
-      reason: "target_unavailable",
+      reason: "storage_unavailable",
       path: ["1"],
     });
     expect(select).not.toHaveBeenCalled();

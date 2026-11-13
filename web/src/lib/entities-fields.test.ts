@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { ENTITY_CONFIGS, fieldValue, type EntityName } from "./entities";
+import { ENTITY_CONFIGS, fieldValue, rowToForm, type EntityName } from "./entities";
+
+it("starts new Campaigns as inactive drafts without changing existing active Campaigns", () => {
+  expect(rowToForm(ENTITY_CONFIGS.campaigns).state).toBe("inactive");
+  expect(rowToForm(ENTITY_CONFIGS.campaigns, { id: "1", state: "active" }).state).toBe("active");
+});
 
 describe("entity relation field contracts", () => {
   it.each<[EntityName, string, EntityName]>([

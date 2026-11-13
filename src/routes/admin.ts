@@ -30,6 +30,10 @@ import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain } from "../lib/domain-check";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
 import { syncSourceConfig } from "../lib/source-config";
+import { guardTargetLifecycle, liveTargetReferences } from "../lib/target-lifecycle";
+import { prepareCampaignActivation, prepareSourceCampaignRoutes } from "../lib/campaign-lifecycle";
+import { independentLandingShapeError, independentLandingReferences } from "../lib/independent-activation";
+import { prepareLandingRuntimeUpdate } from "../lib/runtime-publication";
 
 const DEFAULT_LIMIT = 100;
 // #55：UI 页大小选项含 250（range 对象默认页大小），上限须与前端对齐，否则默认列表 400。
@@ -102,6 +106,25 @@ async function syncOfferCache(
   } catch {
     console.warn("[runtime] snapshot publication deferred", { entity: name, id: String(row.id) });
   }
+}
+
+async function targetLifecycleConflict(c: Context<{ Bindings: Env }>, name: "offers" | "landings", id: string) {
+  const query = liveTargetReferences(name, id);
+  const references = (
+    await c.env.DB.prepare(query.sql)
+      .bind(...query.params)
+      .all<{ campaignId: string; flowId: string }>()
+  ).results;
+  if (!references.length) return null;
+  return c.json(
+    {
+      ok: false,
+      status: 409,
+      error: `${name === "offers" ? "Offer" : "Landing"} ${id} is used by active delivery. Replace its target or stop the listed Flow/Campaign before disabling or archiving it.`,
+      references,
+    },
+    409,
+  );
 }
 
 export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
@@ -506,12 +529,20 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (name === "flows") return writeFlow(c, body);
     const parsed = def.schema.safeParse(body);
     if (!parsed.success) return validationError(c, parsed.error.issues);
-    const q = insertEntity(def, undefined, parsed.data);
+    const activation =
+      name === "campaigns" && parsed.data.state === "active"
+        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url)
+        : null;
+    if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
+    const baseQuery = insertEntity(def, undefined, parsed.data);
+    const q = activation ? activation.guard(baseQuery) : baseQuery;
     let newId: number;
     try {
       const result = await c.env.DB.prepare(q.sql)
         .bind(...q.params)
         .run();
+      if (Number(result.meta?.changes ?? 0) === 0)
+        return c.json({ ok: false, status: 409, error: "Campaign targets changed; reload before saving" }, 409);
       newId = Number(result.meta?.last_row_id ?? 0);
     } catch (e) {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
@@ -563,7 +594,67 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         .first();
       return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
     }
-    const q = updateEntity(def, id, parsed.data);
+    const baseQuery = updateEntity(def, id, parsed.data);
+    const before =
+      name === "campaigns"
+        ? await c.env.DB.prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
+            .bind(id)
+            .first<Record<string, unknown>>()
+        : null;
+    if (name === "campaigns" && !before) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    const invalidLandingContent =
+      name === "landings" && independentLandingShapeError(parsed.data.type, parsed.data.html);
+    if (invalidLandingContent && parsed.data.state === "active") {
+      const dependent = await c.env.DB.prepare(`${independentLandingReferences} LIMIT 1`).bind(id).first();
+      if (dependent) {
+        const error = independentLandingShapeError(parsed.data.type, parsed.data.html);
+        if (error) return c.json({ ok: false, status: 400, error }, 400);
+      }
+    }
+    const routingChanged =
+      before &&
+      ["state", "default_offer_id", "flow_rotation", "bind_visitors"].some(
+        (key) => (before[key] ?? null) !== (parsed.data[key] ?? null),
+      );
+    const activation =
+      name === "campaigns" && parsed.data.state === "active" && routingChanged
+        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, id)
+        : null;
+    if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
+    const guardedTarget =
+      (name === "offers" && parsed.data.status !== "active") || (name === "landings" && parsed.data.state !== "active");
+    const lifecycleQuery = guardedTarget
+      ? guardTargetLifecycle(baseQuery, name as "offers" | "landings", id, true)
+      : baseQuery;
+    const contentQuery = invalidLandingContent
+      ? {
+          sql: `${lifecycleQuery.sql} AND NOT EXISTS (${independentLandingReferences})`,
+          params: [...lifecycleQuery.params, id],
+        }
+      : lifecycleQuery;
+    const preparedLanding =
+      name === "landings" && !invalidLandingContent && parsed.data.state === "active"
+        ? await prepareLandingRuntimeUpdate(c.env.DB, id, parsed.data)
+        : null;
+    const runtimeQuery = preparedLanding
+      ? {
+          sql: `${contentQuery.sql} AND ${preparedLanding.sql}`,
+          params: [...contentQuery.params, ...preparedLanding.params],
+        }
+      : contentQuery;
+    const activatedQuery = activation ? activation.guard(runtimeQuery) : runtimeQuery;
+    const q = before
+      ? {
+          sql: `${activatedQuery.sql} AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ?`,
+          params: [
+            ...activatedQuery.params,
+            before.state,
+            before.default_offer_id,
+            before.flow_rotation,
+            before.bind_visitors,
+          ],
+        }
+      : activatedQuery;
     let changes: number;
     try {
       const result = await c.env.DB.prepare(q.sql)
@@ -574,7 +665,24 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;
     }
-    if (!changes) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    if (!changes) {
+      if (preparedLanding)
+        return c.json(
+          { ok: false, status: 409, error: "Landing or dependent Flow changed; reload before saving" },
+          409,
+        );
+      if (invalidLandingContent) {
+        const conflict = await targetLifecycleConflict(c, "landings", id);
+        if (conflict) return conflict;
+      }
+      if (before)
+        return c.json({ ok: false, status: 409, error: "Campaign or targets changed; reload before saving" }, 409);
+      if (guardedTarget) {
+        const conflict = await targetLifecycleConflict(c, name as "offers" | "landings", id);
+        if (conflict) return conflict;
+      }
+      return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    }
     const g = getEntityById(def, id);
     const row = await c.env.DB.prepare(g.sql)
       .bind(...g.params)
@@ -610,17 +718,35 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     // F7 #7：DELETE = 归档（软删除），永久删除走 /api/admin/archive/*。
     // flow 归档前先取 campaign_id，归档后才能重建快照。
     let flowCampaign: string | null = null;
+    let flowBefore: Record<string, unknown> | null = null;
     if (name === "flows") {
-      const prev = await c.env.DB.prepare("SELECT campaign_id FROM flows WHERE id = ?")
-        .bind(id)
-        .first<{ campaign_id: string | null }>();
-      flowCampaign = prev?.campaign_id ?? null;
+      flowBefore = await loadFlowDetail(c.env.DB, id);
+      flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
     }
-    const q = archiveEntity(def, id);
+    const sourceRoutes = flowBefore ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url) : null;
+    if (sourceRoutes && "error" in sourceRoutes)
+      return c.json({ ok: false, status: 409, error: sourceRoutes.error }, 409);
+    const baseQuery = archiveEntity(def, id);
+    const guardedTarget = name === "offers" || name === "landings";
+    const targetQuery = guardedTarget ? guardTargetLifecycle(baseQuery, name, id) : baseQuery;
+    const q = sourceRoutes ? sourceRoutes.guard(targetQuery) : targetQuery;
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .run();
     if (Number(res.meta?.changes ?? 0) === 0) {
+      if (sourceRoutes)
+        return c.json(
+          {
+            ok: false,
+            status: 409,
+            error: `Campaign ${flowCampaign} routing changed; reload before removing its Flow, configure a fallback Offer or deactivate the Campaign first`,
+          },
+          409,
+        );
+      if (guardedTarget) {
+        const conflict = await targetLifecycleConflict(c, name, id);
+        if (conflict) return conflict;
+      }
       return c.json({ ok: false, status: 404, error: "not found" }, 404);
     }
     if (name === "offers") {

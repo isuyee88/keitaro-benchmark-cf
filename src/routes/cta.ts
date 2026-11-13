@@ -44,7 +44,10 @@ export function createCtaRouter(options: CtaRouterOptions = {}) {
         },
         binding: await options.binding?.(c.req.raw, c.env, capability),
       });
-      if (!result.ok) return c.json({ ok: false, status: 404 }, 404);
+      if (!result.ok) {
+        const status = result.reason === "storage_unavailable" ? 503 : 404;
+        return c.json({ ok: false, status }, status);
+      }
       return c.newResponse(result.response.body, result.response);
     } catch {
       return c.json({ ok: false, status: 404 }, 404);

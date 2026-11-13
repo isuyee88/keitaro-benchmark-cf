@@ -1,7 +1,7 @@
 // runtime-settings.ts —— 设置运行时读取层（#30）。
 // 写入：settings 路由 GET/PUT 后把「D1 合并结果」发布为持久 KV 快照。
-// 读取：点击热路径只读 KV，不查 D1；缺失/损坏/读取失败一律回落代码默认值并告警（fail-open）。
-// KV 未命中时不会回源 D1；管理保存和有界 Cron 修复负责回填。
+// 点击实时分配通过 live-click-config 从 primary D1 读取，再复用 buildRuntimeSettings。
+// 此处 KV loader 保留给其他消费者和无 DB 的单测；未命中时由管理保存与 Cron 回填。
 import type { Env } from "../types";
 import {
   botSettingsSchema,

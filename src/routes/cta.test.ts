@@ -88,7 +88,7 @@ describe("GET /cta/:capability", () => {
       throw new Error("secret storage SQL");
     });
     const response = await app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env);
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(503);
     expect(await response.text()).not.toContain("secret storage");
     expect(f.writeProgression).not.toHaveBeenCalled();
   });

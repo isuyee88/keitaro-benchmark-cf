@@ -13,6 +13,7 @@ describe("Flow persistence failure boundaries (#195)", () => {
 
   beforeEach(async () => {
     DB = await createTestD1();
+    DB.raw.exec("INSERT INTO offers(id,name,url) VALUES(7,'O7','https://offer7.test'),(8,'O8','https://offer8.test')");
     authorization = `Bearer ${(await signJwt("admin", secret)).token}`;
     vi.clearAllMocks();
   });
@@ -47,7 +48,7 @@ describe("Flow persistence failure boundaries (#195)", () => {
 
   it("rolls back the parent and every child after an insert failure; a retry creates only one Flow", async () => {
     rejectChildInsert();
-    const body = { name: "Atomic Flow", campaign_id: "1", rows: [{ weight: 60 }, { weight: 13 }] };
+    const body = { name: "Atomic Flow", campaign_id: "1", state: "inactive", rows: [{ weight: 60 }, { weight: 13 }] };
     const failed = await request("POST", "", body);
     expect(failed.status).toBe(500);
     expect(DB.raw.prepare("SELECT id FROM flows").all()).toEqual([]);
@@ -93,7 +94,7 @@ describe("Flow persistence failure boundaries (#195)", () => {
   });
 
   it("keeps the previous parent and rows when a PUT child replacement fails", async () => {
-    DB.raw.exec("INSERT INTO flows (id, name, campaign_id) VALUES (1, 'Original', '1')");
+    DB.raw.exec("INSERT INTO flows (id, name, campaign_id,state) VALUES (1, 'Original', '1','inactive')");
     DB.raw.exec("INSERT INTO flow_schema_rows (flow_id, weight) VALUES ('1', 75)");
     rejectChildInsert();
     const response = await request("PUT", "/1", { name: "Changed", rows: [{ weight: 13 }] });
@@ -136,6 +137,7 @@ describe("Flow persistence failure boundaries (#195)", () => {
   it("keeps omitted rows, clears explicit empty rows, and preserves children when archived", async () => {
     const created = await request("POST", "", {
       name: "Lifecycle",
+      state: "inactive",
       campaign_id: "1",
       rows: [{ offer_id: "7", weight: 75 }],
     });
@@ -155,7 +157,7 @@ describe("Flow persistence failure boundaries (#195)", () => {
 
   it("keeps consecutive creates and their children distinct", async () => {
     for (const weight of [25, 75]) {
-      const response = await request("POST", "", { name: `Flow ${weight}`, rows: [{ weight }] });
+      const response = await request("POST", "", { name: `Flow ${weight}`, state: "inactive", rows: [{ weight }] });
       expect(response.status).toBe(201);
       const { row } = (await response.json()) as { row: { id: string } };
       expect(DB.raw.prepare("SELECT weight FROM flow_schema_rows WHERE flow_id = ?").all(row.id)).toEqual([{ weight }]);

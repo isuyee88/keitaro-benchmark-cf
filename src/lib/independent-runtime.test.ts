@@ -49,6 +49,26 @@ async function capability(result: Awaited<ReturnType<typeof prepareIndependentEn
 }
 
 describe("independent Landing/Offer runtime", () => {
+  it("distinguishes entry and continuation storage failures from unavailable targets", async () => {
+    const { fixture: f, result } = await entry();
+    const token = await capability(result);
+    vi.spyOn(f.DB, "prepare").mockImplementation(() => {
+      throw new Error("private SQL failure");
+    });
+    expect(await prepareIndependentEntry(f.env, independentInput(f))).toEqual({
+      ok: false,
+      reason: "storage_unavailable",
+    });
+    expect(
+      await prepareIndependentContinuation(f.env, {
+        capability: token,
+        audience: runtimeOrigin,
+        captureGeneration: null,
+        dimensions: runtimeDimensions,
+        nowMs: runtimeNow,
+      }),
+    ).toEqual({ ok: false, reason: "storage_unavailable" });
+  });
   it("passes the actual Before Click Offer metadata into Landing rendering and refreshes it on entry", async () => {
     fixture = await independentFixture();
     await fixture.DB.prepare(

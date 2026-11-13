@@ -1,10 +1,11 @@
 import { extractClickRequestContext } from "../lib/click-request-context";
 import { buildClickContext, captureClickContext } from "../lib/click-context-store";
-// 点击热路径：GET /c/:token —— 验签 → 去重(DO) → 写 AE → 302 到 offer URL。
-// token 只携 offerId 引用；目标 URL 仅从 offers 表（KV 缓存）alias→URL 映射解析。
+// Public Campaign IDs resolve from D1; legacy signed entries keep their existing validation.
+// Both enter the same Flow, uniqueness, delivery and signed attribution path.
 import { Hono, type Context } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
+import { loadLiveClickConfig } from "../lib/live-click-config";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
@@ -113,10 +114,21 @@ async function loadCampaignFlows(env: Env, campaignId: string): Promise<FlowConf
   }
 }
 
-/** 落地页 HTML（F3）：未预置返回 null，点击回退 offer 302。 */
-async function loadLandingHtml(env: Env, landingId: string): Promise<string | null> {
+/** Read current active Landing HTML from primary D1; no-DB legacy tests may use KV. */
+async function loadLandingHtml(
+  env: Env,
+  landingId: string,
+): Promise<{ available: boolean; html: string | null } | null> {
   if (!landingId) return null;
-  return await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId));
+  if (env.DB) {
+    const db = typeof env.DB.withSession === "function" ? env.DB.withSession("first-primary") : env.DB;
+    const row = await db
+      .prepare("SELECT html FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
+      .bind(landingId)
+      .first<{ html: string | null }>();
+    return { available: !!row, html: row?.html?.trim() ? row.html : null };
+  }
+  return { available: true, html: await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId)) };
 }
 
 /** All click paths share the validated v2/legacy filter evaluator. Unavailable rules never admit a Flow. */
@@ -232,6 +244,8 @@ export interface ClickExecutionRequest {
 export interface ClickExecutionOptions {
   input?: ClickExecutionRequest;
   onDecision?: (decision: ClickDecisionInfo) => void;
+  /** Public Campaign IDs resolve their default target on each live routing read. */
+  publicCampaignEntry?: boolean;
 }
 
 /** #135 per-click cost 解析（plan §11 优先级口径，对齐 SourceParameters.cost placeholder 语义）：
@@ -261,6 +275,28 @@ export function resolveClickCost(
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
+  if (/^[1-9]\d*$/.test(token) && Number.isSafeInteger(Number(token))) {
+    // Public IDs are not capabilities: primary Campaign state must authorize every click.
+    // Query parameters describe inbound traffic and never select the delivery target.
+    if (!env.DB) {
+      const status = ["prod", "staging"].includes(env.ENVIRONMENT) ? 503 : 404;
+      return c.json({ ok: false, status }, status);
+    }
+    return executeClick(
+      c,
+      {
+        clickId: crypto.randomUUID(),
+        campaignId: token,
+        offerId: "",
+        sourceId: "",
+        flowId: "",
+        landingId: "",
+        variant: "",
+        issuedAt: new Date().toISOString(),
+      },
+      { publicCampaignEntry: true },
+    );
+  }
   // 1) 验签（失败统一 422，不回显原因）
   const entryPayload: Ct3TokenPayload | null = await ct3.verify(
     token,
@@ -306,18 +342,35 @@ export async function executeClick(
     header("referer"),
   );
 
-  // 2) 并行读取 campaign 配置、flow 快照、token 绑定的 offer 与运行时设置（各 1 次 KV get）。
-  //    campaign 配置缺失视为历史数据（fail-open）；配置存在且非 active → 404，不跳转。
-  //    运行时设置缺失/损坏时回落代码默认值（loadRuntimeSettings 内部告警，不阻断点击）。
+  // Mutable routing is read from primary D1 on every click; KV fallback is test/legacy-only without DB.
+  // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
+  if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
+    return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
+  let live: Awaited<ReturnType<typeof loadLiveClickConfig>> = null;
+  try {
+    if (env.DB) live = await loadLiveClickConfig(env.DB, entryPayload.campaignId);
+  } catch {
+    return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
+  }
+  if (env.DB && !live) return c.json({ ok: false, status: 404 }, 404);
+  if (options.publicCampaignEntry && live)
+    entryPayload = {
+      ...entryPayload,
+      offerId: String(live.campaign.default_offer_id ?? ""),
+      sourceId: String(live.campaign.default_source_id ?? ""),
+    };
   const [entryTokenOffer, entryCampaignCfg, entryFlows, runtime] = await Promise.all([
-    loadOffer(env, entryPayload.offerId),
-    loadCampaignConfig(env, entryPayload.campaignId),
-    loadCampaignFlows(env, entryPayload.campaignId),
-    loadRuntimeSettings(env),
+    env.DB ? null : loadOffer(env, entryPayload.offerId),
+    live ? live.campaignConfig : loadCampaignConfig(env, entryPayload.campaignId),
+    live ? live.flows : loadCampaignFlows(env, entryPayload.campaignId),
+    live ? live.runtimeSettings : loadRuntimeSettings(env),
   ]);
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
   const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
-  if (entryPayload.flowId && (!explicitFlow || flowRuntimeUnavailable(explicitFlow))) {
+  if (
+    entryPayload.flowId &&
+    (!explicitFlow || explicitFlow.state !== "active" || flowRuntimeUnavailable(explicitFlow))
+  ) {
     return c.json({ ok: false, status: 404 }, 404);
   }
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
@@ -363,7 +416,9 @@ export async function executeClick(
     ip: ip === "0.0.0.0" ? undefined : ip,
     isBot,
     campaignAliases: entryCampaignCfg?.inboundAliases,
-    sourceAliases: await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE, entryCampaignCfg?.defaultSourceId, env.DB),
+    sourceAliases: live
+      ? live.sourceAliases
+      : await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE, entryCampaignCfg?.defaultSourceId, env.DB),
     globalAliases: Object.fromEntries(
       INBOUND_PARAMETER_KEYS.map((key) => [key, (runtime.main.aliases as Record<string, string>)[key] ?? ""]),
     ),
@@ -453,13 +508,14 @@ export async function executeClick(
         );
       })
       .map((flow) => ({ flowId: flow.flowId, createdAt: flow.createdAt ?? "" }));
-    // One request-level read supplies all configured windows; KV cache is dataset-scoped and expires after five seconds.
+    // Routing bypasses cross-request KV counts; AE itself remains an eventually aggregated estimate.
     const flowClickCounts = flows.some((flow) => {
       if (flow.state !== "active" || flow.isDefault === 1) return false;
       const parsed = parseFlowFilters(flow.filters);
       return parsed.ok && parsed.config.rows.some((row) => row.type === "limit_clicks" && row.values.length);
     })
       ? await fetchFlowClickCounts(env, payload.campaignId, {
+          bypassCache: true,
           lifetimeFlows,
           waitUntil: (task) => {
             try {
@@ -547,6 +603,7 @@ export async function executeClick(
     }
     return { kind: "terminal", value };
   };
+  let routingStorageUnavailable = false;
   let terminal: Selection;
   try {
     const first = await selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer);
@@ -562,12 +619,17 @@ export async function executeClick(
         },
         initialDecision: decision(first),
       },
-      async (campaignId, _root, campaign) => {
-        const [campaignCfg, flows, tokenOffer] = await Promise.all([
-          loadCampaignConfig(env, campaignId),
-          loadCampaignFlows(env, campaignId),
-          loadOffer(env, String(campaign.default_offer_id ?? "")),
-        ]);
+      async (campaignId) => {
+        let current: Awaited<ReturnType<typeof loadLiveClickConfig>>;
+        try {
+          current = await loadLiveClickConfig(env.DB, campaignId);
+        } catch {
+          routingStorageUnavailable = true;
+          throw new Error("Live routing storage unavailable");
+        }
+        if (!current) return null;
+        const { campaignConfig: campaignCfg, flows } = current;
+        const tokenOffer = null;
         if (
           !campaignCfg ||
           campaignCfg.campaignId !== campaignId ||
@@ -589,7 +651,7 @@ export async function executeClick(
               campaignId,
               flowId: "",
               landingId: "",
-              offerId: String(campaign.default_offer_id ?? ""),
+              offerId: String(current.campaign.default_offer_id ?? ""),
               sourceId,
             },
             campaignCfg,
@@ -599,10 +661,14 @@ export async function executeClick(
         );
       },
     );
-    if (!traversal.ok) return c.json({ ok: false, status: 404 }, 404);
+    if (!traversal.ok)
+      return c.json(
+        { ok: false, status: traversal.reason === "storage_unavailable" || routingStorageUnavailable ? 503 : 404 },
+        traversal.reason === "storage_unavailable" || routingStorageUnavailable ? 503 : 404,
+      );
     terminal = traversal.value;
   } catch {
-    return c.json({ ok: false, status: 404 }, 404);
+    return c.json({ ok: false, status: routingStorageUnavailable ? 503 : 404 }, routingStorageUnavailable ? 503 : 404);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
   if (env.CLICK_CONTEXT_DO && runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed && uniqueStub) {
@@ -682,7 +748,12 @@ export async function executeClick(
 
   if (selectedFlow?.landingOfferMode === "independent") {
     try {
-      const version = await loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!);
+      let version: Awaited<ReturnType<typeof loadFlowRuntimeVersion>>;
+      try {
+        version = await loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!);
+      } catch {
+        return c.json({ ok: false, status: 503 }, 503);
+      }
       if (!version || version.campaignId !== payload.campaignId) return c.json({ ok: false, status: 404 }, 404);
       const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
       const browser =
@@ -730,7 +801,10 @@ export async function executeClick(
           )?.generation ?? null,
         binding: targetBinding,
       });
-      if (!result.ok) return c.json({ ok: false, status: 404 }, 404);
+      if (!result.ok) {
+        const status = result.reason === "storage_unavailable" ? 503 : 404;
+        return c.json({ ok: false, status }, status);
+      }
       if (uniqueStub && selectedFlow.collectClicks !== false) {
         writeClickDataPoint(env.CLICK_AE, {
           ...collection,
@@ -974,7 +1048,7 @@ export async function executeClick(
       offer = actual;
       offerId = actual?.offerId ?? "";
     } catch {
-      return c.json({ ok: false, status: 404 }, 404);
+      return c.json({ ok: false, status: 503, error: "Live offer storage unavailable" }, 503);
     }
   } else {
     offer = selectedOfferId === payload.offerId ? tokenOffer : await loadOffer(env, selectedOfferId);
@@ -992,6 +1066,15 @@ export async function executeClick(
   // #104-S1：命中行时 AE 记实际命中的行值；未命中行回退 flow 顶层（与旧行为一致）。
   const resolvedLandingId =
     rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
+  let landing: Awaited<ReturnType<typeof loadLandingHtml>>;
+  try {
+    landing = await loadLandingHtml(env, resolvedLandingId);
+  } catch {
+    return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);
+  }
+  if (env.DB && landing && !landing.available) return c.json({ ok: false, status: 404 }, 404);
+  // Active paired Landings without HTML keep their established Offer fallback and attribution.
+  const landingHtml = landing?.html ?? null;
 
   // 3) 写 AE（非阻塞，不 await）。判重已在 2.1 前完成（#102 Uniqueness filter 需要；
   //    privacy.allowCollectingData=false 时不判重也不写 AE，只做跳转）。
@@ -1041,9 +1124,7 @@ export async function executeClick(
   const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
   c.header("Set-Cookie", cookieVal, { append: true });
 
-  // 5.1 LP 路由（F3）：flow 绑定 landing 且 KV 有预渲染 HTML → 200 HTML；
-  //     缺失时回退下面的 offer 302（不让点击落空）。
-  const landingHtml = await loadLandingHtml(env, resolvedLandingId);
+  // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
   if (landingHtml) {
     const workerMs = performance.now() - t0;
     c.header("Cache-Control", "no-store");

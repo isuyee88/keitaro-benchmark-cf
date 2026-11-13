@@ -3,6 +3,7 @@ import { createTestD1 } from "./testing/sqlite-d1";
 import { adminRequest } from "./testing/admin-request";
 import { syncCampaignFlows, type FlowConfig } from "./flow-config";
 import { loadFlowRuntimeVersion, loadLandingRuntimeVersion } from "./runtime-versions";
+import { loadLiveClickConfig } from "./live-click-config";
 
 describe("immutable independent runtime publication", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
@@ -32,6 +33,113 @@ describe("immutable independent runtime publication", () => {
   });
   afterEach(() => DB.close());
   const snapshot = () => JSON.parse(values.get("flows:1")!)[0] as FlowConfig & { flowVersionId?: string | null };
+
+  it.each(["flow", "landing", "create"])(
+    "prepares latest %s runtime even while the KV publication lease is occupied",
+    async (kind) => {
+      await syncCampaignFlows(kv, DB, "1");
+      const old = snapshot().flowVersionId;
+      DB.raw.exec(
+        "UPDATE flow_campaign_publications SET lease_token='other-writer',lease_until='2099-01-01' WHERE campaign_id='1'",
+      );
+      const body =
+        kind === "landing"
+          ? { name: "Landing", html: '<a href="{offer}">New content</a>' }
+          : {
+              name: "Flow",
+              campaign_id: "1",
+              state: "active",
+              landing_offer_mode: "independent",
+              offer_selection: "after_click",
+              landing_pool: [{ landing_id: "1" }],
+              offer_pool: [{ offer_id: "1" }],
+              ...(kind === "flow" ? { schema_revision: "edit-1" } : {}),
+            };
+      const response = await adminRequest(
+        kind === "landing" ? "/api/admin/landings/1" : `/api/admin/flows${kind === "flow" ? "/1" : ""}`,
+        {
+          method: kind === "create" ? "POST" : "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        { DB, DOMAIN_CONFIG_CACHE: kv },
+      );
+      expect(response.status).toBe(kind === "create" ? 201 : 200);
+      const { row } = (await response.json()) as { row: { id: string } };
+      const live = await loadLiveClickConfig(DB, "1");
+      const flow = live!.flows.find((entry) => entry.flowId === (kind === "landing" ? "1" : row.id))!;
+      expect(flow.flowVersionId).toMatch(/^[a-f0-9]{64}$/);
+      expect(flow.flowVersionId).not.toBe(old);
+      expect(snapshot().flowVersionId).toBe(old);
+    },
+  );
+
+  it.each(["flow", "landing"])("keeps the previous active %s unchanged if immutable storage fails", async (kind) => {
+    await syncCampaignFlows(kv, DB, "1");
+    const old = snapshot().flowVersionId;
+    const prepare = DB.prepare;
+    DB.prepare = ((sql: string) => {
+      if (sql.startsWith("INSERT INTO runtime_")) throw new Error("Runtime storage offline");
+      return prepare(sql);
+    }) as typeof DB.prepare;
+    const response = await adminRequest(
+      kind === "flow" ? "/api/admin/flows/1" : "/api/admin/landings/1",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          kind === "flow"
+            ? { name: "Flow", schema_revision: "edit-1", offer_selection: "after_click" }
+            : { name: "Landing", html: '<a href="{offer}">New</a>' },
+        ),
+      },
+      { DB, DOMAIN_CONFIG_CACHE: kv },
+    );
+    expect(response.status).toBe(500);
+    const live = await loadLiveClickConfig(DB, "1");
+    expect(live!.flows[0].flowVersionId).toBe(old);
+    expect(live!.flows[0].offerSelection).toBe("before_click");
+    expect(DB.raw.prepare("SELECT html FROM landings WHERE id=1").get()).toEqual({
+      html: '<a href="{offer}">Old content</a>',
+    });
+  });
+
+  it("returns 409 for a concurrent candidate ID winner without altering either existing Flow", async () => {
+    await syncCampaignFlows(kv, DB, "1");
+    const prepare = DB.prepare;
+    let injected = false;
+    DB.prepare = ((sql: string) => {
+      if (!injected && sql.startsWith("INSERT INTO flows (id,")) {
+        injected = true;
+        DB.raw.exec(
+          "INSERT INTO flows(id,campaign_id,name,offer_id,schema_revision) VALUES(2,'1','Concurrent winner','1','winner-revision')",
+        );
+      }
+      return prepare(sql);
+    }) as typeof DB.prepare;
+    const response = await adminRequest(
+      "/api/admin/flows",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Loser",
+          campaign_id: "1",
+          landing_offer_mode: "independent",
+          landing_pool: [{ landing_id: "1" }],
+          offer_pool: [{ offer_id: "1" }],
+        }),
+      },
+      { DB, DOMAIN_CONFIG_CACHE: kv },
+    );
+    expect(response.status).toBe(409);
+    expect(DB.raw.prepare("SELECT id,name,schema_revision FROM flows ORDER BY id").all()).toEqual([
+      { id: 1, name: "Flow", schema_revision: "edit-1" },
+      { id: 2, name: "Concurrent winner", schema_revision: "winner-revision" },
+    ]);
+    const live = await loadLiveClickConfig(DB, "1");
+    expect(live!.flows.find((flow) => flow.flowId === "2")!.landingOfferMode).toBe("paired");
+  });
 
   it("persists original Landing and Flow versions before publishing their content pointer", async () => {
     expect(await syncCampaignFlows(kv, DB, "1")).toBe(true);

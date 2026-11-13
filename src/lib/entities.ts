@@ -246,7 +246,7 @@ export const campaignSchema = z.object({
   name,
   default_offer_id: idRef,
   default_source_id: idRef, // F2：点击时 sourceId 的第三优先级（查询参数 > token > 本值）
-  state: z.enum(["active", "inactive"]).default("active"),
+  state: z.enum(["active", "inactive"]).default("inactive"),
   blacklist: listRulesJson,
   whitelist: listRulesJson,
   list_mode: z.enum(["blacklist", "whitelist"]).default("blacklist"),

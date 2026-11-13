@@ -55,21 +55,31 @@ export type IndependentRuntimeResult =
       url?: string;
       selectionStage: "before" | "after";
     }
-  | { ok: false; reason: "unavailable" };
+  | { ok: false; reason: "unavailable" | "storage_unavailable" };
 const unavailable = (): IndependentRuntimeResult => ({ ok: false, reason: "unavailable" });
+class RuntimeStorageError extends Error {}
+async function storageRead<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch {
+    throw new RuntimeStorageError("Independent routing storage unavailable");
+  }
+}
 const ct3 = createCt3();
 const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
 type CurrentFlow = { collect_clicks: number; parameters: string | null; use_title_as_keyword: number };
 
 async function currentFlow(db: D1Database, version: FlowRuntimeVersion): Promise<CurrentFlow | null> {
-  return primary(db)
-    .prepare(
-      `SELECT f.collect_clicks,c.parameters,c.use_title_as_keyword FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+  return storageRead(() =>
+    primary(db)
+      .prepare(
+        `SELECT f.collect_clicks,c.parameters,c.use_title_as_keyword FROM flows f JOIN campaigns c ON c.id=f.campaign_id
     WHERE f.id=? AND c.id=? AND f.state='active' AND c.state='active'
     AND f.archived_at IS NULL AND c.archived_at IS NULL AND f.landing_offer_mode='independent'`,
-    )
-    .bind(version.flowId, version.campaignId)
-    .first<CurrentFlow>();
+      )
+      .bind(version.flowId, version.campaignId)
+      .first<CurrentFlow>(),
+  );
 }
 
 async function eligibleIds(db: D1Database, kind: "landing" | "offer", ids: readonly string[]): Promise<Set<string>> {
@@ -79,11 +89,14 @@ async function eligibleIds(db: D1Database, kind: "landing" | "offer", ids: reado
     kind === "landing"
       ? `SELECT id FROM landings WHERE id IN (${marks}) AND archived_at IS NULL AND state='active' AND type='local'`
       : `SELECT id FROM offers WHERE id IN (${marks}) AND archived_at IS NULL AND status='active'`;
-  const result = await primary(db)
-    .prepare(sql)
-    .bind(...ids)
-    .all<{ id: number | string }>();
-  if (!result.success || !Array.isArray(result.results)) throw new Error("Runtime eligibility unavailable");
+  const result = await storageRead(() =>
+    primary(db)
+      .prepare(sql)
+      .bind(...ids)
+      .all<{ id: number | string }>(),
+  );
+  if (!result.success || !Array.isArray(result.results))
+    throw new RuntimeStorageError("Runtime eligibility unavailable");
   return new Set(result.results.map((row) => String(row.id)));
 }
 
@@ -240,7 +253,7 @@ async function offerResponse(
   enabled: boolean,
   nowMs: number,
 ): Promise<IndependentRuntimeResult> {
-  const actual = await resolveCapacityOffer(env.DB, selectedOfferId, nowMs);
+  const actual = await storageRead(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs));
   if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
   const entryToken = await ct3.sign(
     {
@@ -303,7 +316,9 @@ export async function prepareIndependentEntry(
     const nowMs = input.nowMs ?? Date.now();
     if (!Number.isFinite(nowMs)) return unavailable();
     const macros = checkedMacros(input.macros);
-    const version = await loadFlowRuntimeVersion(env.DB, input.version.flowId, input.version.flowVersionId);
+    const version = await storageRead(() =>
+      loadFlowRuntimeVersion(env.DB, input.version.flowId, input.version.flowVersionId),
+    );
     if (
       !version ||
       input.root.campaignId !== version.campaignId ||
@@ -359,9 +374,12 @@ export async function prepareIndependentEntry(
     if (!landingId)
       return await offerResponse(env, input, version, input.root, selectedOfferId, "", macros, current, enabled, nowMs);
     const reference = version.landingPool.find((row) => row.landingId === landingId)!;
-    const landing = await loadLandingRuntimeVersion(env.DB, landingId, reference.landingVersionId);
+    const landing = await storageRead(() => loadLandingRuntimeVersion(env.DB, landingId, reference.landingVersionId));
     if (!landing) return unavailable();
-    const actual = selectionStage === "before" ? await resolveCapacityOffer(env.DB, selectedOfferId, nowMs) : null;
+    const actual =
+      selectionStage === "before"
+        ? await storageRead(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs))
+        : null;
     if (selectionStage === "before" && (!actual || !safeOfferUrl(actual.url, input.audience))) return unavailable();
     const issuedAt = Math.floor(nowMs / 1000);
     const token = await signCtaToken(
@@ -411,8 +429,8 @@ export async function prepareIndependentEntry(
       entryToken,
       selectionStage,
     };
-  } catch {
-    return unavailable();
+  } catch (error) {
+    return error instanceof RuntimeStorageError ? { ok: false, reason: "storage_unavailable" } : unavailable();
   }
 }
 
@@ -434,7 +452,7 @@ export async function prepareIndependentContinuation(
       !["before_click", "after_click"].includes(p.stage)
     )
       return unavailable();
-    const version = await loadFlowRuntimeVersion(env.DB, p.flowId, p.flowVersionId);
+    const version = await storageRead(() => loadFlowRuntimeVersion(env.DB, p.flowId, p.flowVersionId));
     if (
       !version ||
       version.campaignId !== p.campaignId ||
@@ -450,7 +468,7 @@ export async function prepareIndependentContinuation(
     if (
       !reference ||
       !(await eligibleIds(env.DB, "landing", [p.landingId])).has(p.landingId) ||
-      !(await loadLandingRuntimeVersion(env.DB, p.landingId, p.landingVersionId))
+      !(await storageRead(() => loadLandingRuntimeVersion(env.DB, p.landingId, p.landingVersionId)))
     )
       return unavailable();
     const eligible = await eligibleIds(
@@ -507,7 +525,7 @@ export async function prepareIndependentContinuation(
       p.privacy && p.collectClicks && current.collect_clicks !== 0,
       nowMs,
     );
-  } catch {
-    return unavailable();
+  } catch (error) {
+    return error instanceof RuntimeStorageError ? { ok: false, reason: "storage_unavailable" } : unavailable();
   }
 }

@@ -156,6 +156,8 @@ async function pick(page: Page | Locator, label: string, query: string, option: 
 test("#292 Flow relation catalogs request bounded pages without eagerly draining later pages", async ({ page }) => {
   const fixture = await relationFixture(page);
   await page.goto("/flows/f1");
+  await expect(page.getByLabel("Offer", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(page.getByLabel("Offer", { exact: true })).toBeEnabled();
   await page.getByLabel("Offer", { exact: true }).click();
   await expect.poll(() => fixture.lists.filter((request) => request.entity === "offers").length).toBeGreaterThan(0);
@@ -169,6 +171,23 @@ test("#292 Flow relation catalogs request bounded pages without eagerly draining
     catalogs.every((request) => request.offset === 0),
     JSON.stringify(catalogs),
   ).toBe(true);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("active Flow target search excludes paused Offers while inactive drafts may retain them", async ({ page }) => {
+  const fixture = await relationFixture(page);
+  await page.goto("/flows/f1");
+  await page.getByLabel("Status", { exact: true }).selectOption("active");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  let list = await search(page, "Offer", "Editable offer");
+  await expect(list.getByRole("option", { name: /^Editable offer\b/ })).toHaveCount(0);
+  await combo(page, "Offer").press("Escape");
+  await page.getByRole("button", { name: "Main", exact: true }).click();
+  await page.getByLabel("Status", { exact: true }).selectOption("inactive");
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  list = await search(page, "Offer", "Editable offer");
+  await expect(list.getByRole("option", { name: /^Editable offer\b/ })).toBeVisible();
+  expect(fixture.saves).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
 
@@ -417,6 +436,7 @@ test("#292 Flow rows and independent pools search server pages and preserve weig
   const fixture = await relationFixture(page);
   await page.goto("/flows/f1");
   await pick(page, "Campaign", "Campaign 300", /^Campaign 300\b/);
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
   await pick(page, "Offer", "Offer 300", /^Offer 300\b/);
   await pick(page, "Landing", "Landing 300", /^Landing 300\b/);
   await page.getByRole("button", { name: "Schema", exact: true }).click();
@@ -438,8 +458,8 @@ test("#292 Flow rows and independent pools search server pages and preserve weig
   await page.getByLabel("Offer pool 1 weight").fill("27");
   await page.getByLabel("Offer pool 1 position").fill("4");
   await page.getByRole("button", { name: "Main", exact: true }).click();
-  await expect(combo(page, "Offer")).toBeDisabled();
-  await expect(combo(page, "Landing")).toBeDisabled();
+  await expect(combo(page, "Offer")).toHaveCount(0);
+  await expect(combo(page, "Landing")).toHaveCount(0);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => fixture.saves.length).toBe(2);
   expect(fixture.saves[1].body).toMatchObject({
@@ -523,6 +543,8 @@ test("#292 inline Flow keeps paired Landings scoped to its Campaign and permits 
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create Flow", exact: true });
   await dialog.getByLabel("Flow name").fill("Inline relation flow");
+  await expect(combo(dialog, "Offer")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
   await pick(dialog, "Offer", "Offer 300", /^Offer 300\b/);
   let list = await search(dialog, "Landing", "External landing");
   await expect(list.getByRole("option", { name: /^External landing\b/ })).toHaveCount(0);

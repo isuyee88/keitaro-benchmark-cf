@@ -193,11 +193,8 @@ archive.post("/:entity/:id/restore", async (c) => {
   const q = restoreEntity(def, c.req.param("id"));
   // Corrupt/imported drafts cannot become executable through Archive restore.
   const restoreSql =
-    name === "flows"
-      ? q.sql.replace(
-          "SET archived_at",
-          "SET state = CASE WHEN landing_offer_mode = 'independent' THEN 'inactive' ELSE state END, archived_at",
-        )
+    name === "flows" || name === "campaigns"
+      ? q.sql.replace("SET archived_at", "SET state = 'inactive', archived_at")
       : q.sql;
   const res = await c.env.DB.prepare(restoreSql)
     .bind(...q.params)

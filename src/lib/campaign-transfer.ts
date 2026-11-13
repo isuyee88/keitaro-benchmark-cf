@@ -11,7 +11,7 @@ export interface CampaignTransferCampaign extends Readonly<Record<string, unknow
   readonly archived_at: string | null;
 }
 
-type TargetFailure = "invalid_target" | "self_transfer" | "target_unavailable";
+type TargetFailure = "invalid_target" | "self_transfer" | "target_unavailable" | "storage_unavailable";
 type TransferFailure = TargetFailure | "cycle" | "hop_limit" | "selection_unavailable";
 type TargetResult = { ok: true; campaign: CampaignTransferCampaign } | { ok: false; reason: TargetFailure };
 type Database = Pick<D1Database, "prepare"> & Partial<Pick<D1Database, "withSession">>;
@@ -37,7 +37,7 @@ async function readTarget(db: Pick<D1Database, "prepare">, target: string): Prom
       return { ok: false, reason: "target_unavailable" };
     return { ok: true, campaign };
   } catch {
-    return { ok: false, reason: "target_unavailable" };
+    return { ok: false, reason: "storage_unavailable" };
   }
 }
 
@@ -53,7 +53,7 @@ export async function validateCampaignTransferTarget(
   try {
     return await readTarget(primary(db), target);
   } catch {
-    return { ok: false, reason: "target_unavailable" };
+    return { ok: false, reason: "storage_unavailable" };
   }
 }
 
@@ -86,7 +86,7 @@ export async function followCampaignTransfers<Root extends TransferRoot, T>(
     try {
       session ??= primary(db);
     } catch {
-      return { ok: false, reason: "target_unavailable", ...state() };
+      return { ok: false, reason: "storage_unavailable", ...state() };
     }
     const checked = await readTarget(session, target);
     if (!checked.ok) return { ...checked, ...state() };

@@ -458,27 +458,28 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
 
 test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({ page }) => {
   const store = await mockObjects(page, {
-    campaigns: [campaign(1)],
-    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "c1" }],
-    landings: [{ id: "l1", name: "Landing A", campaign_id: "c1" }],
+    campaigns: [{ ...campaign(1), id: "1", default_offer_id: "o1" }],
+    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", campaign_id: "1", status: "active" }],
+    landings: [{ id: "l1", name: "Landing A", campaign_id: "1", state: "active" }],
     flows: [],
   });
-  // #71：跟踪链接签发桩——URL query 展示依赖签发响应的 url。
-  await page.route("**/api/admin/tracking-links", (route) =>
-    route.fulfill({
+  const trackingRequests: unknown[] = [];
+  await page.route("**/api/admin/tracking-links", (route) => {
+    trackingRequests.push(route.request().postDataJSON());
+    return route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         ok: true,
-        url: "https://t.demo.example/ct3",
-        token: "ct3",
-        campaignId: "c1",
+        url: "https://t.demo.example/c/1",
+        token: null,
+        campaignId: "1",
         offerId: "o1",
         issuedAt: "2026-11-06T00:00:00.000Z",
       }),
-    }),
-  );
-  await page.goto("/campaigns/c1");
+    });
+  });
+  await page.goto("/campaigns/1");
 
   await expect(page.getByTestId("campaign-editor")).toBeVisible();
   for (const tab of ["General", "Tracking", "Parameters", "S2S postbacks", "Notes"]) {
@@ -493,15 +494,15 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
     await expect(dialog.getByRole("button", { name: tab, exact: true })).toBeVisible();
   }
   await dialog.getByLabel("Flow name").fill("Flow 1");
-  // #73：Offer/Landing 改下拉选择器（选项 = 本 campaign 归属的 offers/landings）。
+  await expect(dialog.getByLabel("Offer", { exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel("Landing", { exact: true })).toHaveCount(0);
+  await dialog.getByTestId("new-flow-type-forced").click();
+  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
+  // All targets belong to the selected Schema mode.
   const offerSelect = dialog.getByTestId("new-flow-offer-select");
   await expect(offerSelect).toBeVisible();
   await pickRelation(dialog, "Offer", "Offer A");
   await pickRelation(dialog, "Landing", "Landing A");
-  // #73：Forced 三态 radio。
-  await dialog.getByTestId("new-flow-type-forced").click();
-
-  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
   await dialog.getByText("Advanced legacy delivery", { exact: true }).click();
   await dialog.getByLabel("Legacy delivery").selectOption("preload");
   await dialog.getByLabel("Add rotation row").click();
@@ -538,10 +539,14 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
 
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
   await expect(page.getByTestId("tracking-link-button")).toBeVisible();
+  await expect(page.getByTestId("campaign-fallback-help")).toContainText("仅作兜底");
 
-  // #71：签发跟踪链接 → URL query 展示（此时三开关均 0，仅 subid/token 恒在）。
+  // The reusable Campaign entry does not freeze its current default Offer into the request.
   await page.getByTestId("tracking-link-button").click();
-  await expect(page.getByTestId("tracking-link-url")).toHaveValue("https://t.demo.example/ct3");
+  await expect(page.getByTestId("tracking-link-url")).toHaveValue("https://t.demo.example/c/1");
+  expect(trackingRequests).toEqual([{ campaignId: "1" }]);
+  await expect(page.getByTestId("tracking-link-panel")).toContainText("已保存的 Campaign / Flow 配置");
+  await expect(page.getByTestId("tracking-link-panel")).toContainText("无需手动填写");
 
   // #71：Tracking method 切换（JS link / landing code），aria-pressed 反映选中态。
   const jsBtn = page.getByTestId("tracking-method-js");
@@ -555,23 +560,33 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await jsBtn.click();
   await expect(jsBtn).toHaveAttribute("aria-pressed", "true");
 
-  // #71：URL query 只读展示——随三开关联动（subid/token 恒在，se_referrer 随开关出现）。
+  // Outbound credentials are generated per click, never derived from the public entry path.
   const urlQuery = page.getByTestId("tracking-url-query");
   await expect(urlQuery).toBeVisible();
-  await expect(urlQuery).toContainText("subid=");
-  await expect(urlQuery).toContainText("token=ct3");
+  await expect(urlQuery).toContainText("subid=%7BclickToken%7D");
+  await expect(urlQuery).not.toContainText("token=");
   await expect(urlQuery).not.toContainText("se_referrer=");
   await page.getByLabel("Send se_referrer").check();
   await expect(urlQuery).toContainText("se_referrer=%7Breferrer%7D");
   await page.getByLabel("Use <title> as keyword").check();
-  await expect(urlQuery).toContainText("keyword=%7Btitle%7D");
+  await expect(urlQuery).toContainText("keyword=%7Bkeyword%7D");
   await page.getByLabel("Send query params").check();
-  await expect(urlQuery).toContainText("q_params=1");
+  await expect(urlQuery).not.toContainText("q_params=");
+  await expect(page.getByTestId("tracking-query-forwarding")).toContainText("透传允许的实际入站参数");
   await expect(page.getByTestId("tracking-copy-button")).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (value: string) => sessionStorage.setItem("tracking-copied", value) },
+    });
+  });
+  await page.getByTestId("tracking-copy-button").click();
+  await expect(page.getByTestId("tracking-copy-button")).toHaveText("已复制");
+  expect(await page.evaluate(() => sessionStorage.getItem("tracking-copied"))).toBe("https://t.demo.example/c/1");
 
   // #71：三开关 Save 后回读一致（PUT 合并进 mock store，重新挂载后 checked 反映存储值）。
   await page.getByTestId("entity-form-submit").click();
-  await page.goto("/campaigns/c1");
+  await page.goto("/campaigns/1");
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
   await expect(page.getByLabel("Send se_referrer")).toBeChecked();
   await expect(page.getByLabel("Use <title> as keyword")).toBeChecked();

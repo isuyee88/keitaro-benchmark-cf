@@ -11,8 +11,11 @@ import {
 } from "./entities";
 import { loadFlowDetail, syncCampaignFlows } from "./flow-config";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
-import { independentActivationError } from "./independent-activation";
+import { independentActivationError, independentLandingGuard } from "./independent-activation";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
+import { validatePreparedFlowTargets } from "./tracking-readiness";
+import { prepareIndependentRuntime } from "./runtime-publication";
+import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
 
 type C = Context<{ Bindings: Env }>;
 type Row = Record<string, unknown>;
@@ -60,7 +63,7 @@ function issues(c: C, key: string, errors: { path: PropertyKey[]; message: strin
   );
 }
 
-async function validTargets(c: C, key: "landing_pool" | "offer_pool", rows: Row[]) {
+async function validTargets(c: C, key: "landing_pool" | "offer_pool", rows: Row[], requireActive = false) {
   const column = key === "landing_pool" ? "landing_id" : "offer_id";
   const table = key === "landing_pool" ? "landings" : "offers";
   const state = key === "landing_pool" ? "state" : "status";
@@ -68,7 +71,7 @@ async function validTargets(c: C, key: "landing_pool" | "offer_pool", rows: Row[
   if (new Set(ids).size !== ids.length) return false;
   if (!ids.length) return true;
   const result = await c.env.DB.prepare(
-    `SELECT id FROM ${table} WHERE archived_at IS NULL AND ${state} <> 'archived' AND id IN (${ids.map(() => "?").join(",")})`,
+    `SELECT id FROM ${table} WHERE archived_at IS NULL AND ${state} ${requireActive ? "= 'active'" : "<> 'archived'"} AND id IN (${ids.map(() => "?").join(",")})`,
   )
     .bind(...ids)
     .all();
@@ -102,6 +105,22 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     if (!child.success) return issues(c, collection.key, child.error.issues);
     children[collection.key] = child.data as Row[];
   }
+  const targetChanged =
+    !before ||
+    schemaFields.some((key) => !equal(before[key], next[key])) ||
+    collections.some((collection) => !equal(before[collection.result] ?? [], children[collection.key]));
+  const activating = before?.state !== "active" && next.state === "active";
+  const checkDelivery =
+    next.state === "active" &&
+    (targetChanged ||
+      activating ||
+      (Number(before?.weight) === 0 && Number(next.weight) > 0) ||
+      (before?.is_default !== next.is_default && Number(next.is_default) > 0));
+  if ((targetChanged || activating) && (next.direct_url || next.action_type) && (next.offer_id || next.landing_id))
+    return invalid(
+      c,
+      "Direct URL and Action cannot contain Offer or Landing targets; clear the previous targets or choose Landings & Offers",
+    );
   if (next.direct_url && !validFlowDirectUrl(String(next.direct_url), c.req.url))
     return invalid(c, "direct_url must be an external HTTPS URL without credentials");
   if (
@@ -130,20 +149,161 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   for (const key of ["landing_pool", "offer_pool"] as const)
     if (!(await validTargets(c, key, children[key])))
       return invalid(c, `${key} targets must be distinct, exist and not be archived`);
+  const referenceChecks: { pool: "offer_pool" | "landing_pool"; ids: string[]; active: boolean }[] = (
+    ["offer_pool", "landing_pool"] as const
+  ).map((pool) => ({
+    pool,
+    ids: children[pool].map((row) => String(row[pool === "offer_pool" ? "offer_id" : "landing_id"])),
+    active: false,
+  }));
+  if (next.landing_offer_mode === "paired") {
+    for (const [column, pool] of [
+      ["offer_id", "offer_pool"],
+      ["landing_id", "landing_pool"],
+    ] as const) {
+      // Metadata edits may preserve legacy references so operators can still repair the Flow.
+      // Active delivery requires active targets; inactive drafts may retain paused objects.
+      const references = [
+        ...(!before || activating || !equal(before[column], next[column]) ? [next[column]] : []),
+        ...(!before || activating || !equal(before.schema_rows ?? [], children.rows)
+          ? children.rows.map((row) => row[column])
+          : []),
+      ].filter((value) => value !== null && value !== undefined && value !== "");
+      const targets = [...new Set(references.map(String))].map((value) => ({ [column]: value }));
+      if (!(await validTargets(c, pool, targets, next.state === "active")))
+        return invalid(
+          c,
+          `${column} targets must exist, not be archived${next.state === "active" ? " and be active" : ""}`,
+        );
+      referenceChecks.push({ pool, ids: targets.map((row) => row[column]), active: next.state === "active" });
+    }
+  }
+  let fallbackOfferId = "";
+  let usesCampaignFallback = false;
+  if (checkDelivery) {
+    if (next.campaign_id) {
+      const campaign = await c.env.DB.prepare(
+        "SELECT default_offer_id FROM campaigns WHERE id=? AND archived_at IS NULL",
+      )
+        .bind(next.campaign_id)
+        .first<{ default_offer_id: string | null }>();
+      fallbackOfferId = campaign?.default_offer_id ?? "";
+    }
+    const prepared = {
+      ...next,
+      id: id ?? "new",
+      schema_rows: children.rows,
+      landing_pool: children.landing_pool,
+      offer_pool: children.offer_pool,
+    };
+    const problem = await validatePreparedFlowTargets(c.env.DB, prepared, fallbackOfferId, c.req.url);
+    if (problem)
+      return invalid(
+        c,
+        `${problem.targetType} ${problem.targetId || "target"}: ${problem.reason}; choose a runnable target or save this Flow as inactive`,
+      );
+    if (!next.direct_url && !next.action_type) {
+      if (next.landing_offer_mode === "independent") {
+        for (const pool of ["offer_pool", "landing_pool"] as const)
+          referenceChecks.push({
+            pool,
+            ids: children[pool]
+              .filter((row) => Number(row.weight) > 0)
+              .map((row) => String(row[pool === "offer_pool" ? "offer_id" : "landing_id"])),
+            active: true,
+          });
+      } else {
+        const positive = children.rows.filter((row) => Number(row.weight) > 0);
+        const rows = positive.length ? positive : [{}];
+        usesCampaignFallback = rows.some((row) => !row.offer_id && !next.offer_id);
+        referenceChecks.push({
+          pool: "offer_pool",
+          ids: rows.map((row) => String(row.offer_id || next.offer_id || fallbackOfferId)),
+          active: true,
+        });
+        referenceChecks.push({
+          pool: "landing_pool",
+          ids: rows.map((row) => String(row.landing_id || next.landing_id || "")).filter(Boolean),
+          active: true,
+        });
+      }
+    }
+  }
   if (next.landing_offer_mode === "independent" && next.state === "active") {
     if (!next.campaign_id) return invalid(c, "active independent Flows require a Campaign");
     const error = await independentActivationError(c.env.DB, children.landing_pool, children.offer_pool);
     if (error) return invalid(c, error);
   }
-  const changed =
-    !before ||
-    schemaFields.some((k) => !equal(before[k], next[k])) ||
-    collections.some((x) => !equal(before[x.result] ?? [], children[x.key]));
+  const changed = targetChanged;
   const revision = changed ? crypto.randomUUID() : String(before!.schema_revision);
   const runtimeRevision = crypto.randomUUID();
   const data = { ...next, schema_revision: revision, runtime_revision: runtimeRevision };
-  const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, undefined, data);
+  const sourceChanged =
+    before &&
+    (before.campaign_id !== next.campaign_id ||
+      before.state !== next.state ||
+      before.filters !== next.filters ||
+      before.weight !== next.weight ||
+      before.is_default !== next.is_default);
+  const sourceRoutes = sourceChanged
+    ? await prepareSourceCampaignRoutes(c.env.DB, before!, c.req.url, {
+        ...data,
+        id,
+        schema_rows: children.rows,
+        landing_pool: children.landing_pool,
+        offer_pool: children.offer_pool,
+      })
+    : null;
+  if (sourceRoutes && "error" in sourceRoutes) return invalid(c, sourceRoutes.error, 409);
+  const independentActive = next.landing_offer_mode === "independent" && next.state === "active";
+  // A prepared immutable payload needs its final public Flow ID before activation.
+  // The explicit INSERT remains protected by the primary key under concurrent creates.
+  const candidate =
+    !id && independentActive
+      ? await c.env.DB.prepare(
+          "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='flows'),0),COALESCE((SELECT MAX(id) FROM flows),0))+1 AS id",
+        ).first<{ id: number }>()
+      : null;
+  const preparedId = id ?? (candidate ? String(candidate.id) : undefined);
+  const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, preparedId, data);
   const guards: string[] = [];
+  const guardParams: unknown[] = [];
+  if (independentActive) {
+    const runtimeGuard = await prepareIndependentRuntime(c.env.DB, {
+      ...data,
+      id: preparedId,
+      landing_pool: children.landing_pool,
+      offer_pool: children.offer_pool,
+    });
+    guards.push(runtimeGuard.sql);
+    guardParams.push(...runtimeGuard.params);
+  }
+  if (next.landing_offer_mode === "independent" && next.state === "active") {
+    const contentGuard = await independentLandingGuard(
+      c.env.DB,
+      children.landing_pool.filter((row) => Number(row.weight ?? 100) > 0).map((row) => String(row.landing_id)),
+    );
+    if ("error" in contentGuard) return invalid(c, contentGuard.error);
+    guards.push(contentGuard.sql);
+    guardParams.push(...contentGuard.params);
+  }
+  for (const reference of referenceChecks) {
+    if (!reference.ids.length) continue;
+    const table = reference.pool === "offer_pool" ? "offers" : "landings";
+    const state = reference.pool === "offer_pool" ? "status" : "state";
+    guards.push(
+      `NOT EXISTS (SELECT 1 FROM json_each(?) AS ref WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE id=ref.value AND archived_at IS NULL AND ${state} ${reference.active ? "='active'" : "<>'archived'"}))`,
+    );
+    guardParams.push(JSON.stringify([...new Set(reference.ids)]));
+  }
+  if (usesCampaignFallback) {
+    guards.push("EXISTS (SELECT 1 FROM campaigns WHERE id=? AND archived_at IS NULL AND default_offer_id IS ?)");
+    guardParams.push(next.campaign_id, fallbackOfferId);
+  }
+  if (next.action_type === "send_to_campaign") {
+    guards.push("EXISTS (SELECT 1 FROM campaigns WHERE id=? AND id<>? AND state='active' AND archived_at IS NULL)");
+    guardParams.push(String(next.action_payload).trim(), String(next.campaign_id ?? ""));
+  }
   if (id) {
     if (
       (next.direct_url || next.action_type || next.landing_offer_mode === "independent") &&
@@ -155,11 +315,18 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         if (equal(before![collection.result] ?? [], children[collection.key]))
           guards.push(`NOT EXISTS (SELECT 1 FROM ${collection.table} WHERE flow_id = flows.id)`);
   }
-  const parentSql = id
+  const unguardedParentSql = id
     ? q.sql + " AND schema_revision = ? AND runtime_revision = ?" + guards.map((g) => ` AND ${g}`).join("")
-    : q.sql;
-  const parentParams = id ? [...q.params, before!.schema_revision, before!.runtime_revision] : q.params;
-  const statements = [c.env.DB.prepare(parentSql).bind(...parentParams)];
+    : guards.length
+      ? q.sql.replace(/ VALUES \((.*)\)$/, ` SELECT $1 WHERE ${guards.join(" AND ")}`)
+      : q.sql;
+  const parentParams = id
+    ? [...q.params, before!.schema_revision, before!.runtime_revision, ...guardParams]
+    : [...q.params, ...guardParams];
+  const parentQuery = sourceRoutes
+    ? sourceRoutes.guard({ sql: unguardedParentSql, params: parentParams })
+    : { sql: unguardedParentSql, params: parentParams };
+  const statements = [c.env.DB.prepare(parentQuery.sql).bind(...parentQuery.params)];
   for (const collection of collections) {
     if (before && equal(before[collection.result] ?? [], children[collection.key])) continue;
     // New revision is unique to this successful schema CAS. A loser can never alter children.
@@ -188,14 +355,30 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     if (/unique constraint/i.test(String(error))) return invalid(c, "unique constraint violated", 409);
     throw error;
   }
+  if (!id && Number(results[0].meta.changes) === 0)
+    return invalid(
+      c,
+      "Flow targets changed during save; refresh target states and try again, or save as inactive",
+      409,
+    );
   if (id && Number(results[0].meta.changes) === 0) {
+    if (sourceRoutes)
+      return invalid(
+        c,
+        `Campaign ${String(before?.campaign_id)} routing changed; reload before removing its Flow, configure a fallback Offer or deactivate the Campaign first`,
+        409,
+      );
     const live = await c.env.DB.prepare(
       "SELECT id, schema_revision, runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL",
     )
       .bind(id)
       .first<{ id: number; schema_revision: string; runtime_revision: string }>();
     if (live && live.schema_revision === before!.schema_revision && live.runtime_revision === before!.runtime_revision)
-      return invalid(c, "schema children changed during save; reload the Flow");
+      return invalid(
+        c,
+        "Flow targets or schema children changed during save; reload the Flow and select active targets",
+        409,
+      );
     return invalid(c, live ? "Flow revision changed during save; reload the Flow" : "not found", live ? 409 : 404);
   }
   const flowId = id ?? String(results[0].meta.last_row_id);

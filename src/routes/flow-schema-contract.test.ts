@@ -70,7 +70,7 @@ describe("Flow Schema writes are exclusive and atomic", () => {
         return batch(statements);
       },
     };
-    expect((await write("PUT", { action_type: "show_404" }, db)).status).toBe(400);
+    expect((await write("PUT", { action_type: "show_404" }, db)).status).toBe(409);
     original();
   });
 });

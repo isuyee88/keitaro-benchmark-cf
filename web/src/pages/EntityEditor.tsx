@@ -21,6 +21,7 @@ import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
 import FlowFavouriteInsert from "../components/FlowFavouriteInsert";
 import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
+import { trackingOutboundPreview } from "../lib/tracking-link-preview";
 import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
 import {
@@ -40,7 +41,13 @@ import {
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
 import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
-import { flowSchemaFormError, flowSchemaFormMode, flowSchemaPayload } from "../lib/flow-schema-form";
+import {
+  flowAllocationChange,
+  flowSchemaModeChange,
+  flowSchemaFormError,
+  flowSchemaFormMode,
+  flowSchemaPayload,
+} from "../lib/flow-schema-form";
 import { flowPoolPayload, parseFlowPool, type FlowPoolEntry } from "../lib/flow-pools";
 import { exportFlowSchema, importFlowSchema } from "../lib/flow-schema-transfer";
 import { FLOW_ACTION_TYPES, resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
@@ -101,17 +108,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     Notes: ["notes"],
   },
   flows: {
-    Main: [
-      "name",
-      "is_default",
-      "state",
-      "weight",
-      "position",
-      "offer_id",
-      "landing_id",
-      "campaign_id",
-      "collect_clicks",
-    ],
+    Main: ["name", "is_default", "state", "weight", "position", "campaign_id", "collect_clicks"],
     Schema: ["rotation_panel"],
     Filters: ["filters"],
     Monitoring: ["monitoring", "monitoring_panel"],
@@ -510,10 +507,12 @@ function FlowRowsEditor({
   rows,
   onChange,
   landingCampaignId,
+  state,
 }: {
   rows: FlowRowEntry[];
   onChange: (next: FlowRowEntry[]) => void;
   landingCampaignId?: string;
+  state?: string;
 }) {
   const commit = (next: FlowRowEntry[]) => onChange(next);
   return (
@@ -525,12 +524,14 @@ function FlowRowsEditor({
             entity="landings"
             value={row.landing_id}
             campaignId={landingCampaignId}
+            state={state}
             emptyLabel="— (inherit flow) —"
             onChange={(landing_id) => commit(rows.map((r, i) => (i === idx ? { ...r, landing_id } : r)))}
           />
           <RelationSelect
             label={`Row ${idx + 1} offer`}
             entity="offers"
+            state={state}
             value={row.offer_id}
             emptyLabel="— (inherit flow) —"
             onChange={(offer_id) => commit(rows.map((r, i) => (i === idx ? { ...r, offer_id } : r)))}
@@ -777,14 +778,13 @@ function FlowSchemaFields({
               value={value}
               checked={mode === value}
               onChange={() => {
+                const change = flowSchemaModeChange(form, value);
                 onModeChange(value);
-                if (value !== "landings") {
-                  onChange({ landing_offer_mode: "paired" });
+                onChange(change.fields);
+                if (change.clearRows) onRowsChange([]);
+                if (change.clearPools) {
                   onLandingPoolChange([]);
                   onOfferPoolChange([]);
-                } else if (independent) {
-                  onChange({ offer_id: "", landing_id: "", direct_url: "", action_type: "", action_payload: "" });
-                  onRowsChange([]);
                 }
               }}
             />
@@ -792,14 +792,88 @@ function FlowSchemaFields({
           </label>
         ))}
       </fieldset>
+      <p data-testid="flow-mode-help" className="text-xs text-[var(--tc-muted)]">
+        Choose one target mode. Switching clears incompatible targets from this unsaved draft. Save or Apply commits the
+        change; Cancel keeps the saved configuration.
+      </p>
       {error && (
         <p role="alert" data-testid="flow-schema-error" className="text-sm text-[var(--tc-neg)]">
           {error}
           {mode === null &&
-            ` Existing click behavior: ${runtime.mode === "direct" ? "Direct URL" : runtime.mode === "action" ? `Action (${runtime.actionType})` : "Landing pages & offers"}. All configured targets are shown below; saving a selected mode removes its inactive targets.`}
+            ` Existing click behavior: ${runtime.mode === "direct" ? "Direct URL" : runtime.mode === "action" ? `Action (${runtime.actionType})` : "Landing pages & offers"}. Review the saved targets below, then choose one mode to edit. Choosing a mode clears incompatible targets from the draft before saving.`}
         </p>
       )}
-      {(mode === "landings" || mode === null) && (
+      {mode === null && (
+        <section
+          aria-label="Conflicting target snapshot"
+          data-testid="flow-conflict-targets"
+          className="space-y-2 rounded border border-[var(--tc-border)] p-3 text-sm"
+        >
+          <h3 className="font-medium">Current target draft (read-only)</h3>
+          <dl className="space-y-2 break-words">
+            {form.direct_url && (
+              <div>
+                <dt className="text-xs text-[var(--tc-muted)]">Direct URL</dt>
+                <dd>{String(form.direct_url)}</dd>
+              </div>
+            )}
+            {form.action_type && (
+              <div>
+                <dt className="text-xs text-[var(--tc-muted)]">Action</dt>
+                <dd>{String(form.action_type)}</dd>
+                {form.action_payload && <dd className="whitespace-pre-wrap">{String(form.action_payload)}</dd>}
+              </div>
+            )}
+            {(form.offer_id || form.landing_id) && (
+              <div>
+                <dt className="text-xs text-[var(--tc-muted)]">Default paired targets</dt>
+                <dd>
+                  Landing: {String(form.landing_id || "none")} · Offer: {String(form.offer_id || "none")}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt className="text-xs text-[var(--tc-muted)]">Allocation / Offer selection</dt>
+              <dd>
+                {independent ? "Independent pools" : "Paired rows"} · {String(form.offer_selection || "before_click")}
+              </dd>
+            </div>
+          </dl>
+          {rows.length > 0 && (
+            <div>
+              <p className="text-xs text-[var(--tc-muted)]">Paired rows</p>
+              <ul className="list-inside list-disc">
+                {rows.map((row, index) => (
+                  <li key={index}>
+                    Landing: {row.landing_id || "none"} · Offer: {row.offer_id || "none"} · Weight: {row.weight} ·
+                    Position: {row.position}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {(
+            [
+              ["Landing pool", landingPool],
+              ["Offer pool", offerPool],
+            ] as const
+          ).map(([label, entries]) =>
+            entries.length ? (
+              <div key={label}>
+                <p className="text-xs text-[var(--tc-muted)]">{label}</p>
+                <ul className="list-inside list-disc">
+                  {entries.map((row, index) => (
+                    <li key={index}>
+                      {row.target} · Weight: {row.weight} · Position: {row.position}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null,
+          )}
+        </section>
+      )}
+      {mode === "landings" && (
         <>
           <label className="block space-y-2 text-sm">
             <span>Landing and Offer allocation</span>
@@ -808,25 +882,11 @@ function FlowSchemaFields({
               className="tc-select w-full"
               value={independent ? "independent" : "paired"}
               onChange={(event) => {
-                const next = event.target.value;
-                onChange({
-                  landing_offer_mode: next,
-                  ...(next === "independent"
-                    ? {
-                        state: "inactive",
-                        offer_id: "",
-                        landing_id: "",
-                        direct_url: "",
-                        action_type: "",
-                        action_payload: "",
-                      }
-                    : {}),
-                });
-                if (next === "independent") onRowsChange([]);
-                else {
-                  onLandingPoolChange([]);
-                  onOfferPoolChange([]);
-                }
+                const next = event.target.value === "independent" ? "independent" : "paired";
+                onChange(flowAllocationChange(next));
+                onRowsChange([]);
+                onLandingPoolChange([]);
+                onOfferPoolChange([]);
               }}
             >
               <option value="paired">Paired rows (existing behavior)</option>
@@ -834,7 +894,8 @@ function FlowSchemaFields({
             </select>
           </label>
           <p className="text-xs text-[var(--tc-muted)]">
-            Changing allocation clears conflicting targets. Paired rows are never split into independent pools.
+            Changing allocation clears the previous target sets and starts an inactive draft. Configure its targets
+            before activating it.
           </p>
           {independent ? (
             <>
@@ -842,11 +903,61 @@ function FlowSchemaFields({
                 Landing pages require local HTML with an explicit {`<a href="{offer}">`} link. Leave the Landing pool
                 empty to go directly to an Offer.
               </p>
-              <FlowPoolEditor label="Landing" rows={landingPool} onChange={onLandingPoolChange} />
-              <FlowPoolEditor label="Offer" rows={offerPool} onChange={onOfferPoolChange} />
+              <FlowPoolEditor
+                label="Landing"
+                rows={landingPool}
+                onChange={onLandingPoolChange}
+                state={form.state === "active" ? "active" : undefined}
+              />
+              <FlowPoolEditor
+                label="Offer"
+                rows={offerPool}
+                onChange={onOfferPoolChange}
+                state={form.state === "active" ? "active" : undefined}
+              />
             </>
           ) : (
-            <FlowRowsEditor rows={rows} onChange={onRowsChange} landingCampaignId={landingCampaignId} />
+            <>
+              <fieldset
+                className="space-y-3 rounded border border-[var(--tc-border)] p-3"
+                aria-label="Default paired targets"
+              >
+                <legend className="px-1 text-sm font-medium">Default targets</legend>
+                <label className="block space-y-2 text-sm">
+                  <span>Offer</span>
+                  <RelationSelect
+                    label="Offer"
+                    entity="offers"
+                    testId="new-flow-offer-select"
+                    value={String(form.offer_id ?? "")}
+                    state={form.state === "active" ? "active" : undefined}
+                    onChange={(offer_id) => onChange({ offer_id })}
+                  />
+                </label>
+                <label className="block space-y-2 text-sm">
+                  <span>Landing</span>
+                  <RelationSelect
+                    label="Landing"
+                    entity="landings"
+                    testId="new-flow-landing-select"
+                    value={String(form.landing_id ?? "")}
+                    campaignId={landingCampaignId}
+                    state={form.state === "active" ? "active" : undefined}
+                    onChange={(landing_id) => onChange({ landing_id })}
+                  />
+                </label>
+                <p className="text-xs text-[var(--tc-muted)]">
+                  Rotation rows use their own targets first, then these defaults. An empty Landing sends traffic
+                  directly to the Offer. Active Flows require active targets.
+                </p>
+              </fieldset>
+              <FlowRowsEditor
+                rows={rows}
+                onChange={onRowsChange}
+                landingCampaignId={landingCampaignId}
+                state={form.state === "active" ? "active" : undefined}
+              />
+            </>
           )}
           <label className="block space-y-2 text-sm">
             <span>Offer selection</span>
@@ -870,7 +981,7 @@ function FlowSchemaFields({
           )}
         </>
       )}
-      {(mode === "direct" || mode === null) && (
+      {mode === "direct" && (
         <label className="block space-y-2 text-sm">
           <span>Direct URL</span>
           <input
@@ -883,7 +994,7 @@ function FlowSchemaFields({
           />
         </label>
       )}
-      {(mode === "action" || mode === null) && (
+      {mode === "action" && (
         <>
           <label className="block space-y-2 text-sm">
             <span>Action type</span>
@@ -1174,21 +1285,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   });
 
   const tracking = useMutation({
-    mutationFn: () => createTrackingLink(id!, String(form.default_offer_id ?? "") || undefined),
+    mutationFn: () => createTrackingLink(id!),
   });
-  // #71：URL query 只读展示——点击侧把参数拼到 Offer URL 后（与 ct3 token 参数一一对应）。
-  // 开关关闭的参数不出现（Keitaro 语义：只列启用项），se_referrer 空值不渲染。
-  const trackingQuery = useMemo(() => {
-    if (!tracking.data) return "";
-    const u = new URL(tracking.data.url);
-    const token = u.pathname.split("/").pop() ?? "";
-    const params = new URLSearchParams({ subid: "{clickId}" });
-    if (form.send_se_referrer === 1) params.set("se_referrer", "{referrer}");
-    if (form.use_title_as_keyword === 1) params.set("keyword", "{title}");
-    if (form.send_query_params === 1) params.set("q_params", "1");
-    params.set("token", token);
-    return params.toString();
-  }, [tracking.data, form.send_se_referrer, form.use_title_as_keyword, form.send_query_params]);
+  const trackingQuery = trackingOutboundPreview(form);
 
   // #69：批量提交——首行走 save（带全部字段），余下 hostname 行只带 hostname 循环 POST；
   // 单条失败不中断其他，结束后给 {created, failed} 明细。
@@ -1412,12 +1511,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           entity={f.refEntity ?? "offers"}
           value={String(form[f.key] ?? "")}
           allowCreate={f.refEntity === "sources" || f.refEntity === "domains"}
-          disabled={
-            name === "flows" &&
-            schemaMode === "landings" &&
-            form.landing_offer_mode === "independent" &&
-            ["offer_id", "landing_id"].includes(f.key)
-          }
+          state={name === "campaigns" && f.key === "default_offer_id" && form.state === "active" ? "active" : undefined}
           onChange={(value) => setForm((s) => ({ ...s, [f.key]: value }))}
         />
       );
@@ -1681,11 +1775,22 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           ) : null;
         }
         const first = keys[0] === key;
+        const fallbackOffer = name === "campaigns" && key === "default_offer_id";
+        const field =
+          fallbackOffer && campaignFlows.some((flow) => flow.state === "active")
+            ? { ...f, label: `${f.label} (fallback)` }
+            : f;
         return (
           <label key={key} className="block space-y-2 text-sm">
-            <span className="block text-[var(--tc-text)]">{f.label}</span>
-            {renderField(f, first)}
+            <span className="block text-[var(--tc-text)]">{field.label}</span>
+            {renderField(field, first)}
             {f.helpText && <span className="block text-xs text-[var(--tc-muted)]">{f.helpText}</span>}
+            {fallbackOffer && (
+              <span data-testid="campaign-fallback-help" className="block text-xs text-[var(--tc-muted)]">
+                Campaign 默认 Offer 仅作兜底：Landing/Offer 模式按所选轮换行 Offer → Flow 默认 Offer → 此处选择解析。
+                Direct URL、Action 和独立池由所选 Flow 执行，不由此字段覆盖。
+              </span>
+            )}
           </label>
         );
       })}
@@ -1860,8 +1965,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     </div>
                     <p className="text-xs text-[var(--tc-muted)]">
                       {trackingMethod === "js"
-                        ? "链接可复用：每次点击都会生成新的 clickId，并作为 <code>subid</code> 传给 Offer。"
-                        : "把这段代码放到外部落地页，它会生成带参数的链接。"}
+                        ? "稳定投放地址可重复使用，目标按已保存的 Campaign / Flow 配置实时选择。"
+                        : "外部落地页可使用同一稳定投放地址，目标按已保存的 Campaign / Flow 配置选择。"}
+                    </p>
+                    <p className="text-xs text-[var(--tc-muted)]">
+                      subid 是系统为每次点击生成的签名归因凭据，无需手动填写；公开跟踪链接不需要附加 token。
                     </p>
                     <button
                       type="button"
@@ -1908,11 +2016,18 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         </div>
                         {/* #71：URL query 只读展示——发给 Offer 的参数清单。 */}
                         <div data-testid="tracking-url-query" className="rounded-md bg-[var(--tc-surface)] px-3 py-2">
-                          <span className="block text-xs text-[var(--tc-text-muted)]">URL query</span>
+                          <span className="block text-xs text-[var(--tc-text-muted)]">
+                            Offer 参数示意（保存配置后生效）
+                          </span>
                           <code className="block break-all font-mono text-xs text-[var(--tc-text)]">
                             {trackingQuery}
                           </code>
                         </div>
+                        {form.send_query_params === 1 && (
+                          <p data-testid="tracking-query-forwarding" className="text-xs text-[var(--tc-muted)]">
+                            启用 Send query params 后透传允许的实际入站参数；归因参数由系统自动管理。
+                          </p>
+                        )}
                       </div>
                     )}
                   </section>
@@ -2227,29 +2342,6 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         Forced flows take priority by position before regular rotation.
                       </p>
                     </fieldset>
-                    <label className="block space-y-2 text-sm">
-                      <span>Offer</span>
-                      <RelationSelect
-                        label="Offer"
-                        entity="offers"
-                        testId="new-flow-offer-select"
-                        value={flowForm.offer_id}
-                        disabled={newFlowMode === "landings" && flowForm.landing_offer_mode === "independent"}
-                        onChange={(offer_id) => setFlowForm((s) => ({ ...s, offer_id }))}
-                      />
-                    </label>
-                    <label className="block space-y-2 text-sm">
-                      <span>Landing</span>
-                      <RelationSelect
-                        label="Landing"
-                        entity="landings"
-                        testId="new-flow-landing-select"
-                        campaignId={String(id)}
-                        value={flowForm.landing_id}
-                        disabled={newFlowMode === "landings" && flowForm.landing_offer_mode === "independent"}
-                        onChange={(landing_id) => setFlowForm((s) => ({ ...s, landing_id }))}
-                      />
-                    </label>
                     <label className="block space-y-2 text-sm">
                       <span>Position</span>
                       <input
