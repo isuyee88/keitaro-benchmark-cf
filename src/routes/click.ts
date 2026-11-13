@@ -1092,6 +1092,48 @@ export async function executeClick(
     },
     env.CLICK_TOKEN_SECRET,
   );
+  // Validate the actual post-capacity delivery before recording a successful target or ct cookie.
+  // Empty active Landing HTML takes this same Offer fallback. Healthy 301/302 are successful too.
+  let response: Response;
+  let targetUrl: string | undefined;
+  if (landingHtml) {
+    response = rewriteLandingCta(landingHtml, null, offer);
+    response.headers.set("Cache-Control", "no-store");
+  } else {
+    const outboundParams = campaignOutboundParams(
+      campaignCfg,
+      requestUrl,
+      runtime,
+      clickToken,
+      header("referer"),
+      sourceId,
+      subId,
+      keyword,
+      clickCost,
+      normalizedInput,
+    );
+    targetUrl = buildOfferRedirectUrl(
+      offer.url,
+      clickToken,
+      "subid",
+      outboundParams,
+      networkOfferOutboundParams(offer.networkOfferParameters, clickToken, {
+        ...normalizedInput.canonical,
+        offer_id: offerId,
+        campaign_id: payload.campaignId,
+        flow_id: resolvedFlowId,
+        landing_id: resolvedLandingId,
+        referrer: header("referer"),
+        title: keyword,
+        source: sourceId,
+        cost: decimalClickCost(clickCost),
+      }),
+    );
+    response = createOfferResponse(targetUrl, offer.redirectType);
+  }
+  c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+  if (response.status < 200 || response.status >= 400) return c.newResponse(response.body, response);
+
   if (uniqueStub && selectedFlow?.collectClicks !== false) {
     // 4) 写 AE（非阻塞，不 await）。
     const row: ClickAnalyticsRow = {
@@ -1124,9 +1166,6 @@ export async function executeClick(
 
   // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
   if (landingHtml) {
-    const workerMs = performance.now() - t0;
-    c.header("Cache-Control", "no-store");
-    c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
     reportDecision({
       campaignId: payload.campaignId,
       flowId: resolvedFlowId,
@@ -1135,45 +1174,11 @@ export async function executeClick(
       token: clickToken,
       type: "landing",
     });
-    const response = rewriteLandingCta(landingHtml, null, offer);
-    response.headers.set("Cache-Control", "no-store");
     return c.newResponse(response.body, response);
   }
 
   // 6) 按 Offer 跳转方式返回目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
   //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
-  const workerMs = performance.now() - t0;
-  c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
-  const outboundParams = campaignOutboundParams(
-    campaignCfg,
-    requestUrl,
-    runtime,
-    clickToken,
-    header("referer"),
-    sourceId,
-    subId,
-    keyword,
-    clickCost,
-    normalizedInput,
-  );
-  const targetUrl = buildOfferRedirectUrl(
-    offer.url,
-    clickToken,
-    "subid",
-    outboundParams,
-    networkOfferOutboundParams(offer.networkOfferParameters, clickToken, {
-      ...normalizedInput.canonical,
-      offer_id: offerId,
-      campaign_id: payload.campaignId,
-      flow_id: resolvedFlowId,
-      landing_id: resolvedLandingId,
-      referrer: header("referer"),
-      title: keyword,
-      source: sourceId,
-      cost: decimalClickCost(clickCost),
-    }),
-  );
-  const response = createOfferResponse(targetUrl, offer.redirectType);
   reportDecision({
     campaignId: payload.campaignId,
     flowId: resolvedFlowId,

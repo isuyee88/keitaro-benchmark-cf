@@ -2,6 +2,7 @@ import { campaignTransferTargetId, resolveFlowTarget } from "../../shared/flow-s
 import { loadFlowDetail, toFlowConfig } from "./flow-config";
 import { independentActivationError } from "./independent-activation";
 import { prepareIndependentOfferTargets, type IndependentTargetContext } from "./independent-offer-targets";
+import { prepareOfferUrlTargets } from "./offer-url-targets";
 
 export interface TrackingReadinessIssue {
   flowId: string;
@@ -29,6 +30,11 @@ export async function trackingReadiness(
           .bind(campaignId)
           .all<{ id: string | number }>()
       ).results;
+  if (!flows.length && fallbackOfferId) {
+    const fallback = await prepareOfferUrlTargets(db, [fallbackOfferId]);
+    if ("error" in fallback)
+      return { flowId: "", targetType: "offer", targetId: fallback.offerId, reason: fallback.error };
+  }
   for (const entry of flows) {
     const flowId = String(entry.id);
     const detail = await loadFlowDetail(db, flowId);
@@ -116,6 +122,12 @@ export async function validatePreparedFlowTargets(
       detail.offer_pool as Array<Record<string, unknown>>,
     );
     if (independentIssue) return issue("landing", "", independentIssue);
+  } else {
+    const offers = await prepareOfferUrlTargets(
+      db,
+      refs.filter((ref) => ref.type === "offer").map((ref) => ref.id),
+    );
+    if ("error" in offers) return issue("offer", offers.offerId, offers.error);
   }
   return null;
 }

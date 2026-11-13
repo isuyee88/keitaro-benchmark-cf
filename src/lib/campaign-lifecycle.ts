@@ -5,6 +5,7 @@ import { independentLandingGuard } from "./independent-activation";
 import { prepareIndependentRuntime } from "./runtime-publication";
 import { parseFlowFilters } from "../../shared/flow-filters";
 import { prepareIndependentOfferTargets, combineIndependentTargetGuards } from "./independent-offer-targets";
+import { prepareOfferUrlTargets } from "./offer-url-targets";
 
 const activeFlows =
   "SELECT id,schema_revision,runtime_revision FROM flows WHERE campaign_id=? AND state='active' AND archived_at IS NULL ORDER BY id";
@@ -95,18 +96,25 @@ export async function prepareCampaignActivation(
     (json_extract(ref.value,'$.type')='landing' AND NOT EXISTS (SELECT 1 FROM landings WHERE id=json_extract(ref.value,'$.id') AND state='active' AND archived_at IS NULL)) OR
     (json_extract(ref.value,'$.type')='campaign' AND NOT EXISTS (SELECT 1 FROM campaigns WHERE id=json_extract(ref.value,'$.id') AND state='active' AND archived_at IS NULL)))`;
   const offerGuard = combineIndependentTargetGuards(offerGuards);
+  const originalOffers = await prepareOfferUrlTargets(
+    db,
+    manifest.filter((ref) => ref.type === "offer").map((ref) => ref.id),
+  );
+  if ("error" in originalOffers) return { error: `Offer ${originalOffers.offerId}: ${originalOffers.error}` };
   return {
     guard(query) {
       const predicates = [
         dependencyGuard,
         contentGuard.sql,
         offerGuard.sql,
+        originalOffers.sql,
         ...runtimeGuards.map((guard) => guard.sql),
       ];
       const params: unknown[] = [
         JSON.stringify(manifest),
         ...contentGuard.params,
         ...offerGuard.params,
+        ...originalOffers.params,
         ...runtimeGuards.flatMap((guard) => guard.params),
       ];
       if (campaignId) {

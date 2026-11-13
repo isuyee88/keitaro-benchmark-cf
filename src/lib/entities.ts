@@ -9,6 +9,7 @@ import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./
 import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { safeMonitoringUrl } from "./monitoring-network";
 import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postback-statuses";
+import { validOfferUrl } from "./offer-url";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -148,11 +149,7 @@ const s2sRows = z
 
 export const offerSchema = z.object({
   name,
-  url: z
-    .string()
-    .trim()
-    .max(2048)
-    .refine((v) => /^https?:\/\//i.test(v), "url must be http(s)://"),
+  url: z.string().trim().max(2048).refine(validOfferUrl, "url must be an absolute HTTP(S) URL with a hostname"),
   currency: z
     .string()
     .trim()

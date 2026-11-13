@@ -115,6 +115,38 @@ runbook's rollback boundary.
 
 ## Offer delivery
 
+### Original URL readiness and successful delivery
+
+Offer create/update requires a nonempty absolute HTTP(S) URL with a hostname.
+Validation preserves the stored path/query macro template rather than replacing
+it with URL serialization. Offer API input retains its existing boundary trim;
+stored references with boundary whitespace or embedded C0/DEL controls are
+invalid, rather than relying on URL parsing to silently remove them. Paired
+syntax validation does not adopt independent
+mode's separate credential or tracker-domain restrictions and makes no external
+health request.
+
+Creating, activating or changing routing targets requires every effective
+original Offer URL to be valid (positive row, Flow and Campaign fallback order).
+This includes a Campaign default used without any Flow. A currently exhausted
+cap and healthy alternative do not exempt the original URL: resetting capacity
+can send traffic back to it. The exact checked original URL, active state and
+archive state are guarded again inside the management write. A concurrent target
+change rejects the save; it cannot commit new Flow children with an unvalidated
+parent. Historical pure name/notes edits retain the existing repair workflow,
+without changing routing or promising that the configuration is ready. Tracking
+link diagnostics always check readiness, including after those metadata edits.
+
+Historical runtime data follows a different boundary: preserve the original
+tuple and affinity, resolve capacity alternatives first, then validate the actual
+delivery response. Both no Landing and an active Landing with null/empty HTML
+use the direct Offer fallback. HTTP 200 through 399 is successful delivery,
+including normal 301/302 redirects. A failed final response retains 404 and
+no-store but emits no terminal target AE, no successful decision callback and no
+ct cookie. With binding disabled it emits no cookies; an SL/SLO browser identity
+and previously recorded uniqueness/affinity may already exist. This is not a
+zero-write guarantee or a rollback of visitor binding.
+
 ### Current paired target eligibility
 
 Each click reads mutable Campaign and Flow configuration from primary D1. For
@@ -160,12 +192,14 @@ analytics event. Landing HTML still takes precedence; Direct Flow remains 302.
 HTML attributes and JavaScript strings use separate escaping, and invalid or
 non-HTTP(S) legacy KV destinations are rejected.
 
-Old snapshots without a recognized redirect type retain 302 behavior. The click
-path uses primary D1 capacity/eligibility resolution for the final Offer; an
-alternative Offer supplies its own response type and destination. KV expiry
-alone does not republish changed configuration fields.
-Historic non-302 Offers need a normal save or a separately controlled snapshot
-rebuild before their new response behavior can be accepted.
+With a D1 binding, the paired click path resolves the final Offer's current
+destination and redirect type through primary D1 capacity/eligibility checks;
+an alternative Offer supplies its own response type and destination. Redirect
+type changes do not depend on republishing the KV snapshot on that path.
+Only the legacy no-DB/KV fallback uses snapshot redirect metadata: old snapshots
+without a recognized type retain 302 behavior, and historic non-302 Offers need
+a normal save or a separately controlled snapshot rebuild. KV expiry alone
+does not republish changed configuration fields.
 
 ## Comparison and remaining work
 

@@ -13,10 +13,11 @@ import { loadFlowDetail, syncCampaignFlows } from "./flow-config";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
 import { independentActivationError, independentLandingGuard } from "./independent-activation";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
-import { validatePreparedFlowTargets } from "./tracking-readiness";
+import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from "./tracking-readiness";
 import { prepareIndependentRuntime } from "./runtime-publication";
 import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
 import { prepareIndependentOfferTargets } from "./independent-offer-targets";
+import { prepareOfferUrlTargets } from "./offer-url-targets";
 
 type C = Context<{ Bindings: Env }>;
 type Row = Record<string, unknown>;
@@ -277,6 +278,20 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, preparedId, data);
   const guards: string[] = [];
   const guardParams: unknown[] = [];
+  if (checkDelivery && next.landing_offer_mode === "paired" && !next.direct_url && !next.action_type) {
+    const references = gatherPreparedFlowTargetReferences(
+      { ...next, schema_rows: children.rows },
+      fallbackOfferId,
+      c.req.url,
+    );
+    const originalOffers = await prepareOfferUrlTargets(
+      c.env.DB,
+      references.filter((ref) => ref.type === "offer").map((ref) => ref.id),
+    );
+    if ("error" in originalOffers) return invalid(c, `Offer ${originalOffers.offerId}: ${originalOffers.error}`);
+    guards.push(originalOffers.sql);
+    guardParams.push(...originalOffers.params);
+  }
   if (independentActive) {
     const targetGuard = await prepareIndependentOfferTargets(
       c.env.DB,
