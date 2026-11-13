@@ -91,8 +91,10 @@ test("Dashboard reselects Today and restores a preset from browser history with 
   await selectPreset(page, "Today");
   await expectUnifiedBounds(api.requests, "2026-11-12T16:00:00.000Z", "2026-11-12T16:05:00.000Z", before);
 
+  const beforeSevenDays = api.requests.length;
   await selectPreset(page, "Last 7 days");
   await expect(page.getByRole("button", { name: "时间范围", exact: true })).toContainText("Last 7 days");
+  await expectUnifiedBounds(api.requests, "2026-11-05T16:05:00.000Z", "2026-11-12T16:05:00.000Z", beforeSevenDays);
   await page.clock.setFixedTime(new Date("2026-11-12T16:12:00.000Z"));
   const beforeHistory = api.requests.length;
   await page.goBack();

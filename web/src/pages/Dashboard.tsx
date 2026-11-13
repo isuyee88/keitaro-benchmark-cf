@@ -157,14 +157,23 @@ function DashboardPanel({
 export default function Dashboard() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const queryState = useMemo(() => parseDashboardQuery(params), [params]);
+  const querySnapshot = useMemo(() => ({ state: parseDashboardQuery(params), now: Date.now() }), [params]);
+  const queryState = querySnapshot.state;
+  const [manualClock, setManualClock] = useState<{ snapshot: typeof querySnapshot; now: number } | null>(null);
   const { dateValue, campaignId, compare, compareFactor } = queryState;
   const range = dateValue.kind === "preset" ? dateValue.key : "24h";
   const updateQuery = (patch: Partial<DashboardQueryState>) => {
-    setParams((current) => dashboardQueryParams(current, { ...parseDashboardQuery(current), ...patch }));
+    // Query-only navigation commits the URL before Router's transition renders new handlers.
+    const current = new URLSearchParams(window.location.search);
+    const next = dashboardQueryParams(current, { ...parseDashboardQuery(current), ...patch });
+    if (patch.dateValue && next.toString() === current.toString() && current.toString() === params.toString()) {
+      setManualClock({ snapshot: querySnapshot, now: Date.now() });
+    }
+    setParams(next);
   };
   // Normalize invalid owned parameters without keeping a second, stale query-state copy.
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
     const canonical = dashboardQueryParams(params, queryState);
     if (canonical.toString() !== params.toString()) setParams(canonical, { replace: true });
   }, [params, queryState, setParams]);
@@ -195,8 +204,9 @@ export default function Dashboard() {
     }
   };
   const [dateOpen, setDateOpen] = useState(false);
-  const [refreshAt, setRefreshAt] = useState(() => Date.now());
-  const { since, until } = useMemo(() => rangeBounds(dateValue, refreshAt), [dateValue, refreshAt]);
+  // Each URL scope captures one instant; explicit reselect/refresh can advance that same scope.
+  const scopeNow = manualClock?.snapshot === querySnapshot ? manualClock.now : querySnapshot.now;
+  const { since, until } = useMemo(() => rangeBounds(dateValue, scopeNow), [dateValue, scopeNow]);
   const bucket: Bucket =
     dateValue.kind === "custom"
       ? Date.parse(until!) - Date.parse(since) <= 86400_000 * 3
@@ -276,7 +286,7 @@ export default function Dashboard() {
     if (nextBounds.since === since && nextBounds.until === until) {
       void qc.invalidateQueries({ queryKey: ["dash"] });
     } else {
-      setRefreshAt(nextNow);
+      setManualClock({ snapshot: querySnapshot, now: nextNow });
     }
   };
 
