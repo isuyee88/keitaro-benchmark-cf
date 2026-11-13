@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import vm from "node:vm";
+import { analyticsEngineLifecycleSource, prepareAnalyticsEngineLifecycle } from "./analytics-engine-lifecycle.mjs";
+
+// Exact upstream 5.20261101.0-beta module, including its trailing newline.
+const ORIGINAL = `// src/workers/analytics-engine/analytics-engine.worker.ts
+var LocalAnalyticsEngineDataset = class {
+  constructor(env) {
+    this.env = env;
+  }
+  env;
+  writeDataPoint(event) {
+    this.env.remote && this.env.remote.writeDataPoint(event).catch((error) => {
+      console.error(
+        \`Failed to write data point to Analytics Engine dataset "\${this.env.dataset}":\`,
+        error
+      );
+    });
+  }
+};
+function analytics_engine_worker_default(env) {
+  return new LocalAnalyticsEngineDataset(env);
+}
+export {
+  analytics_engine_worker_default as default
+};
+`;
+const VERSIONS = { pluginVersion: "1.67.0", miniflareVersion: "5.20261101.0-beta" };
+const HASH = (source) => createHash("sha256").update(source).digest("hex");
+const PATCHED_HASH = "42b004b482d12382839d6b96e9e88ca257edb122b66ea2af51fec3bc9649507f";
+
+function fixture(
+  t,
+  { source = ORIGINAL, pluginVersion = VERSIONS.pluginVersion, miniflareVersion = VERSIONS.miniflareVersion } = {},
+) {
+  const root = mkdtempSync(join(tmpdir(), "track-ae-lifecycle-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const plugin = join(root, "node_modules/@cloudflare/vite-plugin");
+  const miniflare = join(plugin, "node_modules/miniflare");
+  const worker = join(miniflare, "dist/src/workers/analytics-engine/analytics-engine.worker.js");
+  const put = (path, content) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+  };
+  put(join(root, "package.json"), '{"type":"module"}');
+  put(
+    join(plugin, "package.json"),
+    JSON.stringify({ name: "@cloudflare/vite-plugin", version: pluginVersion, exports: "./dist/index.mjs" }),
+  );
+  put(join(plugin, "dist/index.mjs"), "export {};\n");
+  put(
+    join(miniflare, "package.json"),
+    JSON.stringify({ name: "miniflare", version: miniflareVersion, main: "dist/src/index.js" }),
+  );
+  put(join(miniflare, "dist/src/index.js"), "");
+  put(worker, source);
+  return { root, plugin, miniflare, worker };
+}
+
+function dataset(source, env, retained, errors) {
+  const executable =
+    source
+      .replace(/^import entrypoints from "cloudflare-internal:workers";\n/, "")
+      .replace(/export \{\n  analytics_engine_worker_default as default\n\};\n$/, "") +
+    "\nanalytics_engine_worker_default(env);";
+  return vm.runInNewContext(executable, {
+    env,
+    entrypoints: { waitUntil: (promise) => retained.push(promise) },
+    console: { error: (...args) => errors.push(args) },
+  });
+}
+
+test("patch preserves the reviewed exact module and is idempotent", () => {
+  const patched = analyticsEngineLifecycleSource(ORIGINAL, VERSIONS);
+  assert.equal(HASH(patched), PATCHED_HASH);
+  assert.equal(analyticsEngineLifecycleSource(patched, VERSIONS), patched);
+});
+
+test("empty-response lifecycle regression: original loses forwarding, patched retains it without awaiting", async () => {
+  for (const [source, expected] of [
+    [ORIGINAL, 0],
+    [analyticsEngineLifecycleSource(ORIGINAL, VERSIONS), 1],
+  ]) {
+    const retained = [],
+      errors = [],
+      received = [];
+    let active = true;
+    const env = {
+      dataset: "loopback",
+      remote: {
+        writeDataPoint: (event) =>
+          new Promise((resolve) =>
+            setImmediate(() => {
+              if (active) received.push(event);
+              resolve();
+            }),
+          ),
+      },
+    };
+    const binding = dataset(source, env, retained, errors);
+    const event = { blobs: ["local-only"] };
+    assert.equal(binding.writeDataPoint(event), undefined);
+    if (retained.length === 0) active = false; // A null response immediately ends the request.
+    await new Promise((resolve) => setImmediate(resolve));
+    await Promise.all(retained);
+    assert.equal(received.length, expected);
+    assert.equal(retained.length, expected);
+    assert.equal(errors.length, 0);
+  }
+});
+
+test("patch leaves offline writes as a synchronous no-op", () => {
+  const retained = [],
+    errors = [];
+  const binding = dataset(analyticsEngineLifecycleSource(ORIGINAL, VERSIONS), { dataset: "offline" }, retained, errors);
+  assert.equal(binding.writeDataPoint({ blobs: ["discarded"] }), undefined);
+  assert.equal(retained.length, 0);
+  assert.equal(errors.length, 0);
+});
+
+test("forwarding rejection is retained and handled by the existing catch", async () => {
+  const retained = [],
+    errors = [];
+  const failure = new Error("fixture transport failed");
+  const binding = dataset(
+    analyticsEngineLifecycleSource(ORIGINAL, VERSIONS),
+    { dataset: "fixture", remote: { writeDataPoint: () => Promise.reject(failure) } },
+    retained,
+    errors,
+  );
+  assert.equal(binding.writeDataPoint({}), undefined);
+  assert.equal(retained.length, 1);
+  await Promise.all(retained);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0][1], failure);
+});
+
+test("unknown versions or altered source fail closed", () => {
+  for (const versions of [
+    { ...VERSIONS, pluginVersion: "1.68.0" },
+    { ...VERSIONS, miniflareVersion: "5.20261103.0-beta" },
+  ]) {
+    assert.throws(() => analyticsEngineLifecycleSource(ORIGINAL, versions), /review.*Analytics Engine/i);
+  }
+  assert.throws(() => analyticsEngineLifecycleSource(ORIGINAL + "\n", VERSIONS), /review.*Analytics Engine/i);
+});
+
+test("startup applies the exact patch once and leaves no partial temporary file", (t) => {
+  const f = fixture(t);
+  const before = readFileSync(join(f.plugin, "dist/index.mjs"), "utf8");
+  assert.equal(prepareAnalyticsEngineLifecycle(f.root).state, "applied");
+  assert.equal(HASH(readFileSync(f.worker)), PATCHED_HASH);
+  assert.equal(prepareAnalyticsEngineLifecycle(f.root).state, "already-applied");
+  assert.equal(readFileSync(join(f.plugin, "dist/index.mjs"), "utf8"), before);
+  assert.deepEqual(readdirSync(dirname(f.worker)), ["analytics-engine.worker.js"]);
+});
+
+test("startup rejects dependency drift before changing any file", (t) => {
+  for (const options of [
+    { pluginVersion: "9.0.0" },
+    { miniflareVersion: "9.0.0" },
+    { source: ORIGINAL + "// drift\n" },
+  ]) {
+    const f = fixture(t, options);
+    const before = readFileSync(f.worker, "utf8");
+    assert.throws(() => prepareAnalyticsEngineLifecycle(f.root), /review.*Analytics Engine/i);
+    assert.equal(readFileSync(f.worker, "utf8"), before);
+  }
+});
+
+test("startup refuses a symlinked dependency outside this checkout", (t) => {
+  const f = fixture(t),
+    other = fixture(t);
+  rmSync(f.miniflare, { recursive: true });
+  symlinkSync(other.miniflare, f.miniflare, "junction");
+  assert.throws(() => prepareAnalyticsEngineLifecycle(f.root), /checkout.*node_modules/i);
+  assert.equal(readFileSync(other.worker, "utf8"), ORIGINAL);
+});
+
+test("startup does not fall back to a global installation when the checkout is incomplete", (t) => {
+  const f = fixture(t);
+  rmSync(join(f.plugin, "dist"), { recursive: true });
+  assert.throws(() => prepareAnalyticsEngineLifecycle(f.root), /Analytics Engine/i);
+  assert.ok(existsSync(f.worker));
+});
