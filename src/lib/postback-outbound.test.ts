@@ -2,6 +2,7 @@
 // 测试范围：占位符替换/优先级决策/statuses 匹配/offer_parameters 消费
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { buildPostbackRequests, sendPostbackRequests } from "./postback-outbound";
+import { campaignSchema } from "./entities";
 import type { ConversionRecord } from "./conversions";
 import type { CampaignEntity, SourceEntity, NetworkEntity } from "./postback-outbound";
 
@@ -320,6 +321,30 @@ describe("postback-outbound", () => {
   });
 
   describe("sendPostbackRequests", () => {
+    it("delivers a valid GET whose appended parameters extend it beyond the template length limit", async () => {
+      const postbacks = JSON.stringify([
+        {
+          name: "long-get",
+          value: `https://partner.example/${"x".repeat(1900)}`,
+          params: [{ name: "token", value: "a".repeat(200) }],
+        },
+      ]);
+      expect(campaignSchema.shape.s2s_postbacks.safeParse(postbacks).success).toBe(true);
+      const requests = buildPostbackRequests(mockRec, { id: "camp_789", s2s_postbacks: postbacks }, null);
+      expect(requests).toHaveLength(1);
+      expect(requests[0].url.length).toBeGreaterThan(2048);
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const results = await sendPostbackRequests(requests, 100);
+
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        requests[0].url,
+        expect.objectContaining({ method: "GET", redirect: "manual" }),
+      );
+      expect(results).toMatchObject([{ status: 204, attempts: 1 }]);
+    });
+
     it("retries a transient upstream failure and records the successful attempt", async () => {
       const fetchMock = vi
         .fn()
