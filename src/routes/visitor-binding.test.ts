@@ -114,6 +114,12 @@ function visitorCookie(response: Response): string {
   );
 }
 
+function expectNoStore(response: Response) {
+  const cacheControl = response.headers.get("cache-control") ?? "";
+  expect(cacheControl).toMatch(/(?:^|,\s*)no-store(?:,|$)/);
+  expect(cacheControl).not.toMatch(/public|max-age|s-maxage/);
+}
+
 function pairedFixture(policy: "s" | "sl" | "slo", sameLanding = false, extra: Partial<FlowConfig> = {}) {
   const f = fixture();
   f.campaign.bindVisitors = policy;
@@ -167,6 +173,44 @@ async function livePairedFixture(policy: "sl" | "slo" | null) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("#144 live paired eligibility", () => {
+  it.each([
+    { policy: null, table: "landings" },
+    { policy: "slo" as const, table: "offers" },
+  ])(
+    "returns 503 before attribution or binding when $table eligibility storage fails ($policy)",
+    async ({ policy, table }) => {
+      const f = await livePairedFixture(policy);
+      const prepare = f.db.prepare.bind(f.db);
+      const failure = vi.fn(() => {
+        throw new Error("test metadata storage failure");
+      });
+      const bundle = vi.spyOn(f.shard, "selectVisitorBundle");
+      vi.spyOn(f.db, "prepare").mockImplementation((...args: unknown[]) => {
+        const sql = String(args[0]);
+        // Intercept only the actual candidate metadata query, leaving initial live routing reads intact.
+        if (sql.startsWith(`SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`)) return failure();
+        return prepare(sql);
+      });
+      try {
+        const response = await app.request("/c/1", {}, f.env);
+        expect(failure).toHaveBeenCalledOnce();
+        expect(response.status).toBe(503);
+        expectNoStore(response);
+        expect(await response.json()).toMatchObject({ ok: false, status: 503 });
+        expect(response.headers.get("location")).toBeNull();
+        // Flow affinity may already establish browser identity; no successful target click is issued.
+        const cookies = response.headers.getSetCookie();
+        expect(cookies.some((cookie) => cookie.startsWith("ct="))).toBe(false);
+        expect(cookies.every((cookie) => policy === "slo" && cookie.startsWith("__Host-cvb="))).toBe(true);
+        expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+        expect(bundle).not.toHaveBeenCalled();
+        expect([...f.records.keys()].some((key) => key.startsWith("visitor_bundle:v1:"))).toBe(false);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
   it("keeps a healthy legacy signed Offer fallback even when it differs from the Campaign default", async () => {
     const f = await livePairedFixture(null);
     vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
@@ -177,6 +221,7 @@ describe("#144 live paired eligibility", () => {
       // Both row and Flow Offer are absent: this signed entry must use Offer 5, not default Offer 7.
       const response = await f.hit("", "", "", "5");
       expect(response.status).toBe(200);
+      expectNoStore(response);
       expect(await response.text()).toBe("<p>L1</p>");
       expect(f.env.CLICK_AE.writeDataPoint).toHaveBeenCalledOnce();
       expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs.slice(1, 4)).toEqual(["5", "2", "3"]);
@@ -204,6 +249,7 @@ describe("#144 live paired eligibility", () => {
           await f.db.prepare("UPDATE flow_schema_rows SET offer_id='999' WHERE position=1").run();
         const response = await app.request("/c/1", {}, f.env);
         expect(response.status).toBe(200);
+        expectNoStore(response);
         expect(await response.text()).toBe("<p>L1</p>");
         expect(f.env.CLICK_AE.writeDataPoint).toHaveBeenCalledOnce();
         expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs.slice(1, 4)).toEqual(["5", "2", "3"]);
@@ -226,6 +272,7 @@ describe("#144 live paired eligibility", () => {
       try {
         const first = await f.hit();
         expect(first.status).toBe(200);
+        expectNoStore(first);
         expect(await first.text()).toBe("<p>L1</p>");
         const cookie = visitorCookie(first);
         expect(cookie).not.toBe("");
@@ -238,6 +285,7 @@ describe("#144 live paired eligibility", () => {
         f.env.CLICK_AE.writeDataPoint.mockClear();
         const repeat = await f.hit(cookie);
         expect(repeat.status).toBe(200);
+        expectNoStore(repeat);
         expect(await repeat.text()).toBe("<p>L2</p>");
         expect(visitorCookie(repeat)).toBe(cookie);
         expect(f.env.CLICK_AE.writeDataPoint).toHaveBeenCalledOnce();
@@ -274,6 +322,7 @@ describe("#144 live paired eligibility", () => {
         await f.db.prepare("UPDATE landings SET state='paused' WHERE id IN (3,4)").run();
         const response = entry === "explicit" ? await f.hit("", "2") : await app.request("/c/1", {}, f.env);
         expect(response.status).toBe(404);
+        expectNoStore(response);
         expect(response.headers.get("location")).toBeNull();
         expect(response.headers.getSetCookie()).toEqual([]);
         expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
