@@ -89,6 +89,27 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
     expect(output).toBe("<svg><script/>{offer_name}</svg><p>Actual</p>");
   });
 
+  it.each(["svg", "math"])("handles self-closing %s roots before ordinary HTML", async (tag) => {
+    const html = `<${tag}/><p>{offer_name}</p>`;
+    expect(await render(html, { offerName: "Actual" })).toBe(`<${tag}/><p>Actual</p>`);
+  });
+
+  it("does not expand HTML integration subtrees inside foreign content, then resumes after the root closes", async () => {
+    const html =
+      '<svg><foreignObject><p title="{offer_name}">{offer_name}</p></foreignObject></svg><p>{offer_name}</p>';
+    expect(await render(html, { offerName: "Actual" })).toBe(
+      '<svg><foreignObject><p title="{offer_name}">{offer_name}</p></foreignObject></svg><p>Actual</p>',
+    );
+  });
+
+  it("rewrites exact CTA links inside foreignObject while leaving its Offer macros literal", async () => {
+    const html =
+      '<svg><foreignObject><a href="{offer}" aria-label="{offer_name}">Continue {offer_name}</a></foreignObject></svg>';
+    const output = await render(html, { offerName: "Actual", offerValues: {} });
+    expect(output).toContain('href="https://tracker.example/cta/capability"');
+    expect(output).toContain('aria-label="{offer_name}">Continue {offer_name}</a>');
+  });
+
   it("renders only the selected Offer's name and case-sensitive Values in ordinary text", async () => {
     const html =
       '<h1>{offer_name}</h1><p>{offer_value:Brand}|{offer_value:brand}|{offer_value:missing}|{OFFER_NAME}</p><a href="{offer}">Go</a>';
