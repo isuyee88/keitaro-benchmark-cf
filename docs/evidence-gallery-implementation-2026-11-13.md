@@ -501,3 +501,22 @@ npm exec playwright -- test e2e/source-s2s-statuses.spec.ts e2e/country-contract
 对代码和文档提交后的干净确切 HEAD 执行 `node ops/scripts/dev/preflight-push.mjs`、`npm run build`、`npm run check:bundle`，随后运行 `log-details`、`click-log`、`conversion-log`、`log-query-lifecycle`、`dashboard-recent-fields`、`maintenance-pagination`、`reports` 七套关联浏览器。实际 HEAD/tree、命令、退出码和数量以本批 `final-verification.md`、`local-preflight.json`、`final-results.json` 为准，不沿用上一批数字。
 
 本地浏览器使用 `127.0.0.1:8809` offline 环境，新增用例拦截全部 `/api/**`，未知请求返回 501，重试为 0。`npm audit --omit=dev --json` exit 0、生产依赖 0 漏洞；此前开发依赖 moderate 不在此次修复范围。没有 push、merge、deploy 或远端数据清理，#287/#288 保留后续 PR/Preview 验收，不能仅凭本地结果关闭。
+
+## 13. 阶段上线与验证复用（2026-11-13 用户授权）
+
+用户要求每个可验收阶段完成后提交并部署线上，避免仅积累本地提交和重复回归。第 8–12 节是当时的本地验收状态，保留不重写；本次将累计已验证图库修复作为一个收尾发布阶段，经 PR 和既有生产 workflow 上线，后续每批围绕独立业务结果收敛。排除 PR #308 的无关域名文档差异，保留该 PR 自己的处理路径。
+
+执行约定：
+
+1. 开工先冻结本阶段的 Issue、最小行为契约、受影响消费者、验收矩阵和回滚边界；独立子代理分工实现与审查，不能各自再跑全量测试。
+2. 开发中只跑本条缺陷的 RED/GREEN 和有影响的关联旅程；已有测试证据按提交、源码和环境复用。新增失败必须先分类为产品、测试设置或环境问题，不盲目反复重跑。
+3. 阶段冻结后仅对最终干净 HEAD 认证一次本地 preflight。正常 push 的 hook 复用同一 HEAD/tree 收据，不加 `--full` 或 `--e2e`。改变 HEAD 后必须遵守现有精确提交门禁重新认证；这是证据变化，不以旧 SHA 的结果冒充新结果。
+4. 云端负责一次 build/bundle、当前 D1 drift 与完整 Preview E2E；本地不再重复该全量浏览器矩阵。Preview 补测本阶段实际 API 保存/回读与业务链路，不能靠重复 mock 页面测试代替。
+5. reviewer 明确批准、PR 云端门禁通过后合并；main 合并自动触发一次生产部署。不得合并后再无条件手动 deploy 造成双发，也不改门禁来追求表面效率。
+6. 生产记录确切 commit、Worker version/tag、deployment ID，并跑一次严格认证/测试点击冒烟及定向真实业务验收。公共 CI 冒烟的 PARTIAL 不算完整业务通过。通过后再进入下一阶段；独立功能和父 Issue 按各自验收范围收口。
+
+本次发布特殊条件：0047 是可空列新增，由生产 workflow 的真实 expand-only guard 和迁移入口先执行，之后才上传 Worker；不额外手工先 apply。发布前只读核实已有 Conversion Type `sendPostback` 和 Source 配置，因为新代码会开始尊重这个既有开关。Network 的旧 KV 投影需要有界修复或真实对象保存后升级，不能仅凭代码上传宣称全部投影更新。
+
+回滚保留 0047 新列；新 `_` 分隔点击票据在旧代码中不可读，影响窗口受当前七天 TTL 约束，不能把旧 Worker 回退称为无损。历史 `network_id` 出站任务保留为失败审计，回退后不可随意重启这些任务。生产故障继续由现有生命周期 reconciliation/回滚流程处置，不绕过 DO 边界。
+
+发布实时结果单独存于 `.gstack/gallery-release-20261113/`，GitHub PR/run 和线上验收作为事实源；本文不预先宣称已发布或关闭 Issue。
