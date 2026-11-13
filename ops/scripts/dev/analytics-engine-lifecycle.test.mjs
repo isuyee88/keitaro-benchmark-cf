@@ -89,6 +89,28 @@ function dataset(source, env, retained, errors) {
   });
 }
 
+function assertCollectedEvents(actual, expected) {
+  assert.equal(actual.length, expected.length);
+  // Independent waitUntil forwards may finish in any order. Keep every field and
+  // duplicate in the comparison; neither a dropped nor a repeated event can pass.
+  const key = (event) => JSON.stringify([event.indexes, event.blobs, event.doubles]);
+  const compare = (left, right) => key(left).localeCompare(key(right));
+  assert.deepEqual(actual.toSorted(compare), expected.toSorted(compare));
+}
+
+test("loopback collector requires exact-once complete events without imposing completion order", () => {
+  const expected = [0, 1, 2].map((i) => ({ indexes: ["loopback-only"], blobs: [String(i)], doubles: [i] }));
+  assertCollectedEvents([expected[2], expected[0], expected[1]], expected);
+  for (const invalid of [
+    expected.slice(1),
+    [...expected, expected[0]],
+    [expected[0], expected[0], expected[2]],
+    [expected[0], { ...expected[1], doubles: [99] }, expected[2]],
+    [expected[0], { ...expected[1], indexes: ["wrong-dataset"] }, expected[2]],
+  ])
+    assert.throws(() => assertCollectedEvents(invalid, expected), assert.AssertionError);
+});
+
 test("patch preserves the reviewed exact module and is idempotent", () => {
   const patched = analyticsEngineLifecycleSource(ORIGINAL, VERSIONS);
   assert.equal(HASH(patched), PATCHED_HASH);
@@ -317,7 +339,7 @@ export default {fetch(request,env){env.EVENTS.writeDataPoint(events[i++]);return
       if (observed.writes.length === events.length) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     } while (Date.now() < deadline);
-    assert.deepEqual(observed.writes, events);
+    assertCollectedEvents(observed.writes, events);
     assert.equal(observed.upgrades, 3);
     assert.equal(sourceInjections, 1);
   } finally {
