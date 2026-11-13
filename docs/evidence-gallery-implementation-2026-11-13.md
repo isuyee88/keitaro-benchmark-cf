@@ -2,7 +2,7 @@
 
 本方案把 `.gstack/campaign-audit-20261111-live/evidence-gallery.html` 转成有依赖、代码归属和验收条件的实施批次，沿用 [模块交付契约](module-delivery-plan.md) 与 #233。Issue 是工作项状态的唯一事实源；本文记录本次判断和执行范围，不维护另一份实时看板。
 
-用户于 2026-11-13 授权继续核实并修复。首批收敛到 #301 联盟方向与 Offer 参数、#297 图表 tooltip 原始值；本文不是完成声明。历史证据保持原样，新验证另存，不能用新结果覆盖旧失败。
+用户于 2026-11-13 授权继续核实并修复。首批为 #301 联盟方向与 Offer 参数、#297 图表 tooltip 原始值；续批为 #292 关系选择器、#289 Offer Landing 变量和 #290 的回传金额输入修复。各批本地证据另记，不代表云端完成。历史证据保持原样，新验证另存，不能用新结果覆盖旧失败。
 
 ## 1. 如何解释原文档
 
@@ -224,3 +224,83 @@ node ops/scripts/dev/preflight-push.mjs
 ```
 
 最终 HEAD、tree 和上述本地门禁结果读取 `git rev-parse --git-path local-preflight.json` 指向的收据；文档本身不能替代收据。本次记录不包含推送后的 `local/preflight` status、远端 D1 drift、完整 Preview E2E 或生产发布证据，因此不关闭 #301/#297，也不把本批本地通过标为生产上线。
+
+## 9. 续批：关系选择、Offer 变量与金额输入
+
+续批沿用同一隔离工作树和现有 Issue；原工作目录内另一个任务的日志时间与 Offer 自动金额改动保持原状。后端和前端按文件归属并行，所有 Git 检查点均在写入冻结后串行完成。
+
+### 9.1 回传金额输入（#290 前置，V11）
+
+复现结果：GET/表单忽略规范 `payout`、`cost`、`currency`，可能把 `revenue` 别名当 payout、成本写成 0、币种写成 USD；同一转化改用另一传输方式重放会改变金额。这是接口读取缺陷，与 Offer 结算策略尚未消费是两个问题。
+
+修复复用已有 `field` 优先级，将三字段接入 JSON/规范 query/配置别名的统一路径。显式零优先；空/null JSON 可回退，非空非法值仍拒绝。现行接口说明已更新到 [API 规划 §1.1](api-plan.md#11-已上线公网端点锁定契约)，并标记被替代的历史占位响应与 `DO NOTHING` 规划。
+
+| 证据 | 本地结果 |
+| --- | --- |
+| RED `74e174e` | `postback-money-input.test.ts` 19 项：16 个目标失败、3 通过，exit 1 |
+| GREEN `41c7e64` | 新增文件 22/22；Postback / integration / import 回归 5 个文件实例、92/92，exit 0 |
+| 独立审查 | 非作者 Cloudflare reviewer 复跑新增文件 22/22，exit 0；未发现阻断 |
+| `postback.ts` Node V8 覆盖 | Statements 104/109（95.41%）；Lines 98/102（96.07%）；Branches 112/124（90.32%）；Functions 9/10（90%） |
+
+重放命令（隔离工作树）：
+
+```powershell
+npm exec vitest -- run src/routes/postback-money-input.test.ts src/routes/postback.test.ts src/routes/postback.integration.test.ts src/lib/import-conversions.test.ts --coverage --coverage.include=src/routes/postback.ts --coverage.reporter=text --coverage.reporter=json-summary --coverage.reportsDirectory=.gstack/gallery-remaining-20261113/postback-coverage
+```
+
+当前 `revenue`、`payout` 分开存储，金额非负，currency 只是经格式验证的标签。本次不修改 `payout_type` / `payout_auto` / `payout_upsell`，不增加换汇、不把 payout 自动当 revenue、不用当前 Offer 策略覆盖历史导入。#290 后续仍需明确金额来源优先级、CPA/CPC 触发时机、缺失金额及币种/追加转化政策，并验证报表对账；此项不关闭。
+
+### 9.2 关系选择器（#292，V08）
+
+GREEN 检查点 `54209b5`，RED `e5ed85a`（8 个字段单测失败、12 个浏览器旅程失败）。八个裸 ID 字段与 Flow 既有关系字段已统一使用 `RelationSelect`：
+
+- 每页 50 条、输入防抖后服务端 `q` 搜索、显式 Load more；删去 Offer/Landing/目标 Campaign 的全目录预加载。Campaign 内已有 Flow 管理列表仍沿用其原有加载逻辑，不混称为全部列表都已改造。
+- 已选对象通过详情接口取名；不在当前页时保留为选项，详情失败保留 ID 并给出重试。沿用 `entities` / `entity` 缓存失效，保存和 SPA 重开可读取重命名后的名称。
+- Group 按既有 name 存储，其余关系保存 ID；可内联创建 Group/Source/Domain，失败、取消和 pending 状态保留父草稿。子窗口复用现有 Modal 焦点管理。
+- 轮换行、独立池和 Target Campaign 同步迁移；保留 paired Landing 的 Campaign 范围、独立池全局范围、active transfer 目标和自排除、权重与位置语义。
+- 方向键、Enter、Escape、Tab、可见选项滚动、加载/空态/搜索和后续页失败都纳入浏览器验证。
+
+本地浏览器使用独立 offline `127.0.0.1:8809`、`--retries=0`。新关系测试的所有 `/api/**` 请求均被 mock，未匹配请求直接失败，不进入远端。初轮相关 94 项为 91 通过、3 失败；两项旧 parity fixture 缺少新增详情请求、另一项键盘滚动触发鼠标高亮，均已修复。随后新关系 14 项及 parity 用户旅程 10 项共 **24/24** 通过；非作者独立复测关系 **14/14**、exit 0。
+
+此前“父 Modal 会夺取内联创建焦点、Escape 误关父层”的静态假设被实际浏览器复现推翻：EntityEditor 使用自己的容器。该判断撤回，不计为已修缺陷；新增层级机制的验收依据是实际 Tab 焦点限制、关闭子窗口和保留父草稿。
+
+截图为本地 mock UI 证据，可查看 [搜索第 300 项](../.gstack/gallery-remaining-20261113/relation-search-300.png)、[分页](../.gstack/gallery-remaining-20261113/relation-pagination.png)、[内联创建](../.gstack/gallery-remaining-20261113/relation-inline-create.png)。它们不代替真实后端联调或 Keitaro 双端保存验收。
+
+Chromium 原生 V8 覆盖另通过临时 wrapper 重放同一组 14 项测试，依据 Vite inline sourcemap 归回 `RelationSelect.tsx`，并逐字节核对 sourcesContent 与当前源码。未过滤代码：Statements **128/132（96.96%）**、Branches **141/152（92.76%）**、Functions **40/40（100%）**、Lines **117/120（97.50%）**。这是该单组件的浏览器覆盖率，不是全前端覆盖率；报告与源码 SHA 在 `.gstack/gallery-remaining-20261113/relation-browser-coverage/`。
+
+```powershell
+$env:PLAYWRIGHT_BASE_URL='http://127.0.0.1:8809'
+npm exec playwright -- test e2e/relation-select.spec.ts e2e/campaign-catalog.spec.ts e2e/object-fields.spec.ts e2e/object-line.spec.ts e2e/flow-drafts.spec.ts e2e/parity/user-tasks.spec.ts --retries=0 --workers=4
+```
+
+### 9.3 Offer 名称与 Values 渲染（#289，V12）
+
+GREEN 检查点 `108446c`，初始 RED `4af61e0`（95 项中的 12 个目标失败）。Offer CRUD/repair 快照及容量结果现在携带有界名称/Values；Before Click 与旧 paired/KV Landing 使用实际选择、包括容量替代后的 Offer，复用已有读取，不增加逐点击元数据查询。
+
+| 契约 | 当前实现 |
+| --- | --- |
+| 宏 | `{offer_name}`、`{offer_value:NAME}`；宏拼写不区分大小写，Values key 精确区分大小写并保留存储拼写 |
+| 空值/重复/未知 | 合法空字符串可展开为空；同名取最后有效行；未知 key 保持字面宏，不读取对象原型属性 |
+| 点击阶段 | Before/paired 使用实际 Offer；After Click 尚未选 Offer 时保持字面宏 |
+| HTML 上下文 | 普通正文及 `title` / `alt` / `aria-label`；script/style/rawtext、SVG/MathML 子树、URL/event/CSS 属性不展开 metadata |
+| CTA | 独立 handler 保持旧精确 `a[href="{offer}"]` 行为，含 foreignObject 内的已有 CTA；旧 paired Landing 的历史链接保持原行为 |
+| 更新 | D1 名称/Values 更新、清空及 KV 发布失败后的有界 repair 均覆盖，旧字段不得残留 |
+
+安全审查在实现阶段抓到并修复两类渲染问题：原文本裸 `<` 与变量拼接成标签、自闭合 SVG/MathML 的 end-tag 异常。随后独立审查发现 namespace 屏蔽误伤旧 CTA，补 RED `3cc865d` 后将 CTA 与 metadata handler 分离。安全回归检查点为 `fb54b32`；测试保留二次解析后的元素/属性检查，不仅比较字符串。
+
+本地聚焦业务回归 **137/137**；最终真实 workerd 渲染和完整 paired click route **19/19**，包括替代 Offer、名称更新/清空、Cookie、Server-Timing 和点击归因。非作者独立复跑元数据/容量/repair **120/120** 和 workerd **19/19**，均 exit 0、无剩余阻断。原 1000 次加权采样曾在并行负载下超时，随后原样单独重跑通过，未减少样本或放宽阈值。
+
+四个后端库的 Node V8 覆盖聚焦测试 **127/127**：Statements **94.82%**、Branches **94%**、Functions **100%**、Lines **97.3%**；新增 metadata helper 四项均 **100%**。HTMLRewriter 和 paired route 是实际 workerd 验证，不将它们混计为 Node 覆盖率或远程生产验收。
+
+```powershell
+npm exec vitest -- run --project=unit src/lib/landing-cta.test.ts src/routes/click-offer-values-workerd.test.ts --maxWorkers=1 --testTimeout=20000
+npm exec vitest -- run --project=unit src/lib/offer-landing-metadata.test.ts src/lib/offer-config.test.ts src/lib/offer-capacity.test.ts src/lib/independent-runtime.test.ts src/lib/runtime-snapshot-reconciliation.test.ts src/lib/runtime-snapshot-repair.test.ts --maxWorkers=1 --testTimeout=20000
+```
+
+### 9.4 构建门禁与交付边界
+
+新增共享 chunk 恰好也名为 `index-*.js`，暴露旧包体脚本用文件名前缀猜入口的缺陷。`99969ad` 改为读取构建 HTML 中唯一真实 module 入口，完整解析属性名与引号内容；缺失、多个、外部、越界路径或不存在的入口失败关闭。RED `a67ebca` 记录 8 个目标失败；审查补充的伪属性误匹配 RED `4a7f9cc` 记录 3 个失败；最终 **12/12**，独立发布门禁审查通过。
+
+门禁仍是 gzip level 9、字节数除以 1024、**≤128 KiB**，没有提高阈值。当前入口实测 **123.50 KiB**；Vite 控制台的十进制 gzip 数值不能直接与 KiB 门禁混用。
+
+最终完整本地门禁仍以干净 HEAD 的 `local-preflight.json` 收据为准。远程真实点击/回读、完整 Preview E2E、合并与生产发布未被上述本地测试替代；#289/#292/#290 不在此文档中关闭。#290 完整结算、#295 Source 状态范围、#287 明细、#288 时区与其它清单余项继续按第 4 节推进。

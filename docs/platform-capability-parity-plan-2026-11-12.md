@@ -1,6 +1,6 @@
 # 平台能力 / 边界 / 缺陷梳理与 Keitaro 对齐实施方案（2026-11-12）
 
-> 2026-11-13 复核入口：[证据图库实施方案与 40 项核实清单](evidence-gallery-implementation-2026-11-13.md)。本文现状已按开工 HEAD `d6d5afe` 修正；历史生产样本不等于当前全面验收。本轮只实施 #301 联盟方向/Offer 参数及 #297 tooltip 原始值，其余仍在后续队列。
+> 2026-11-13 复核入口：[证据图库实施方案与 40 项核实清单](evidence-gallery-implementation-2026-11-13.md)。本文能力盘点以开工 HEAD `d6d5afe` 为基线；后续本地实现与测试证据集中记录在该实施方案。首批为 #301 联盟方向/Offer 参数及 #297 tooltip，续批推进 #292 关系选择器、#289 Offer Landing 变量和 #290 的回传金额输入修复；不把本地改动或历史生产样本当作全面上线验收。
 
 > 性质：规划文档（需求精炼 + 现状盘点 + 分波实施 + 验收口径）。工作项实时状态以 GitHub Issue/#233 为准，本文不另设状态源。
 > 证据基线：`.gstack/campaign-audit-20261111-live/evidence-gallery.html`（内嵌 JSON checkpoint `2026-11-12T08:24:30Z`）；本地侧 = `main@75212cb`（PR #286，生产 Worker `8d1e1276`，`127.0.0.1:8798`）；参考侧 = `demo.keitaro.io`。
