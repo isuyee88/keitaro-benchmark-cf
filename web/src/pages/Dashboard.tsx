@@ -281,6 +281,7 @@ export default function Dashboard() {
   });
 
   const refresh = () => {
+    if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
     const nextNow = Date.now();
     const nextBounds = rangeBounds(dateValue, nextNow);
     if (nextBounds.since === since && nextBounds.until === until) {
