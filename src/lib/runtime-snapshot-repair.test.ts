@@ -134,6 +134,8 @@ describe("bounded runtime snapshot repair", () => {
       );
       const { env, map } = fixture(db);
       const matching = JSON.stringify({
+        offerName: "one",
+        offerValues: {},
         offerId: "1",
         url: "https://a.example",
         status: "active",

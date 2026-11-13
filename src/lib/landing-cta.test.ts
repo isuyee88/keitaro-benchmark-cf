@@ -102,13 +102,19 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
     );
   });
 
-  it("rewrites exact CTA links inside foreignObject while leaving its Offer macros literal", async () => {
-    const html =
-      '<svg><foreignObject><a href="{offer}" aria-label="{offer_name}">Continue {offer_name}</a></foreignObject></svg>';
-    const output = await render(html, { offerName: "Actual", offerValues: {} });
-    expect(output).toContain('href="https://tracker.example/cta/capability"');
-    expect(output).toContain('aria-label="{offer_name}">Continue {offer_name}</a>');
-  });
+  it.each([
+    { stage: "Before Click", offer: { offerName: "Actual", offerValues: {} } },
+    { stage: "After Click", offer: null },
+  ])(
+    "rewrites exact CTA links inside foreignObject at $stage while leaving its Offer macros literal",
+    async ({ offer }) => {
+      const html =
+        '<svg><foreignObject><a href="{offer}" aria-label="{offer_name}">Continue {offer_name}</a></foreignObject></svg>';
+      const output = await render(html, offer);
+      expect(output).toContain('href="https://tracker.example/cta/capability"');
+      expect(output).toContain('aria-label="{offer_name}">Continue {offer_name}</a>');
+    },
+  );
 
   it("renders only the selected Offer's name and case-sensitive Values in ordinary text", async () => {
     const html =

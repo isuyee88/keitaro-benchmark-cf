@@ -63,6 +63,8 @@ describe("Offer click configuration", () => {
         url: row.url,
         status: "active",
         redirectType,
+        offerName: "",
+        offerValues: {},
       });
       expect(existing.redirectType).toBe("302");
       expect(existing.status).toBe("paused");
@@ -86,6 +88,8 @@ describe("Offer click configuration", () => {
       offerId: "new",
       url: "https://offer.example/",
       redirectType: "301",
+      offerName: "",
+      offerValues: {},
     });
   });
 

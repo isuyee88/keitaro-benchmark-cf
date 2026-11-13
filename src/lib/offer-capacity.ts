@@ -1,6 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { normalizeRedirectType, type OfferRedirectType } from "./click-response";
 import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
+import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
 
 const MAX_ALTERNATIVE_HOPS = 8;
 const DAY_MS = 86_400_000;
@@ -33,6 +34,8 @@ interface CapacityOfferRow {
   alternative_offer_id: string | null;
   redirect_type: string;
   network_offer_parameters?: string | null;
+  name?: string;
+  values_json?: string | null;
 }
 
 /** Civil dates stay ordered across DST; find their actual UTC boundaries without assuming 24-hour days. */
@@ -203,13 +206,16 @@ export async function resolveCapacityOffer(
   db: D1Database,
   offerId: string,
   nowMs = Date.now(),
-): Promise<{
-  offerId: string;
-  url: string;
-  redirectType: OfferRedirectType;
-  networkOfferParameters?: NetworkOfferParameter[];
-  capacity: OfferCapacity;
-} | null> {
+): Promise<
+  | (OfferLandingMetadata & {
+      offerId: string;
+      url: string;
+      redirectType: OfferRedirectType;
+      networkOfferParameters?: NetworkOfferParameter[];
+      capacity: OfferCapacity;
+    })
+  | null
+> {
   const seen = new Set<string>();
   for (let hop = 0; hop < MAX_ALTERNATIVE_HOPS && offerId && !seen.has(offerId); hop++) {
     seen.add(offerId);
@@ -217,6 +223,7 @@ export async function resolveCapacityOffer(
     if (!loaded || loaded.row.archived_at || loaded.row.status !== "active") return null;
     if (!loaded.capacity.exhausted)
       return {
+        ...offerLandingMetadata(loaded.row),
         offerId: String(loaded.row.id),
         url: loaded.row.url,
         redirectType: normalizeRedirectType(loaded.row.redirect_type),

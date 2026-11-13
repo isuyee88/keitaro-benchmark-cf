@@ -187,7 +187,11 @@ describe("independent Landing/Offer runtime", () => {
       actualOfferId: "4",
       selectionStage: "before",
     });
-    expect(rewrite).toHaveBeenCalledWith(runtimeHtml, expect.stringContaining(`${runtimeOrigin}/cta/`));
+    expect(rewrite).toHaveBeenCalledWith(
+      runtimeHtml,
+      expect.stringContaining(`${runtimeOrigin}/cta/`),
+      expect.objectContaining({ offerName: "Offer", offerValues: {} }),
+    );
     const p = await capability(result);
     expect(p).toMatchObject({
       stage: "before_click",

@@ -400,7 +400,7 @@ export async function prepareIndependentEntry(
       },
       env.CLICK_TOKEN_SECRET,
     );
-    const response = rewriteLandingCta(landing.html, `${input.audience}/cta/${token}`);
+    const response = rewriteLandingCta(landing.html, `${input.audience}/cta/${token}`, actual);
     observe(env, input, version, input.root.clickId, input.root.sourceId || "", landingId, "", "html", enabled, nowMs);
     return {
       ok: true,

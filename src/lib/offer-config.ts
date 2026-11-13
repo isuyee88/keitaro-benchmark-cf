@@ -5,8 +5,9 @@
 // 点击侧只读 KV，不回源 D1。缺失快照由管理保存或有界 Cron 修复重建。
 import { normalizeRedirectType, type OfferRedirectType } from "./click-response";
 import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
+import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
 
-export interface OfferConfig {
+export interface OfferConfig extends OfferLandingMetadata {
   offerId: string;
   url: string;
   alias?: string;
@@ -46,6 +47,7 @@ export function buildOfferConfig(
   const networkOfferParameters = parseNetworkOfferParameters(row.network_offer_parameters);
   return {
     ...existing,
+    ...offerLandingMetadata(row),
     offerId: row.id,
     url: row.url,
     redirectType: normalizeRedirectType(row.redirect_type),

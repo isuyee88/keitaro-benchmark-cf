@@ -61,6 +61,49 @@ async function fixture() {
 }
 
 describe("D1 runtime reconciliation after publication failures", () => {
+  it("repairs current Offer name and Values after failed updates and clears old Values on the next repair", async () => {
+    const f = await fixture();
+    try {
+      const initial = {
+        name: "Original",
+        url: "https://offer.example",
+        values_json: JSON.stringify([{ name: "brand", value: "old" }]),
+      };
+      const create = await f.request("POST", "/api/admin/offers", initial);
+      expect(create.status).toBe(201);
+      const { row } = (await create.json()) as { row: { id: string } };
+      const snapshot = () => JSON.parse(f.values.get(`offer:${row.id}`)!);
+      expect(snapshot()).toMatchObject({ offerName: "Original", offerValues: { brand: "old" } });
+      f.failKv(true);
+      const updated = { ...initial, name: "Renamed", values_json: JSON.stringify([{ name: "Brand", value: "new" }]) };
+      expect((await f.request("PUT", `/api/admin/offers/${row.id}`, updated)).status).toBe(200);
+      expect(snapshot()).toMatchObject({ offerName: "Original", offerValues: { brand: "old" } });
+      f.failKv(false);
+      expect(await repairRuntimeSnapshots(f.env, { kind: "offers", cursor: "" })).toMatchObject({
+        repaired: 1,
+        failed: 0,
+      });
+      expect(snapshot()).toMatchObject({ offerName: "Renamed", offerValues: { Brand: "new" } });
+      expect(snapshot().offerValues).not.toHaveProperty("brand");
+      f.failKv(true);
+      expect(
+        (await f.request("PUT", `/api/admin/offers/${row.id}`, { ...updated, name: "Cleared", values_json: null }))
+          .status,
+      ).toBe(200);
+      f.failKv(false);
+      expect(await repairRuntimeSnapshots(f.env, { kind: "offers", cursor: "" })).toMatchObject({
+        repaired: 1,
+        failed: 0,
+      });
+      expect(snapshot()).toMatchObject({ offerName: "Cleared", offerValues: {} });
+      expect(await repairRuntimeSnapshots(f.env, { kind: "offers", cursor: "" })).toMatchObject({
+        repaired: 0,
+        failed: 0,
+      });
+    } finally {
+      f.DB.close();
+    }
+  });
   it("repairs Network parameter changes and pause after immediate Offer publication fails", async () => {
     const f = await fixture();
     try {
