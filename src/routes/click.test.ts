@@ -1732,12 +1732,29 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     const analyticsSql = {
       query: vi.fn().mockResolvedValue({ data: [{ flowId: "f-cap", per_hour: 1, rolling_24h: 10, all_time: 20 }] }),
     };
-    const { env, writeDataPoint } = makeEnv({ ANALYTICS_SQL: analyticsSql }, OFFER_JSON, null, flows);
+    // Cache-age-fresh but contrary stale counts would admit f-cap (0 < 5); current SQL must reject it (10 >= 5).
+    const statsCache = {
+      get: vi
+        .fn()
+        .mockResolvedValue(
+          JSON.stringify({ at: Date.now(), data: [{ flowId: "f-cap", per_hour: 0, rolling_24h: 0, all_time: 0 }] }),
+        ),
+      put: vi.fn().mockResolvedValue(undefined),
+    };
+    const { env, writeDataPoint } = makeEnv(
+      { ANALYTICS_SQL: analyticsSql, AE_STATS_CACHE: statsCache },
+      OFFER_JSON,
+      null,
+      flows,
+    );
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
+    expect(res.headers.get("cache-control")).toBe("no-store");
     // 门控触发：按 campaign 维度聚合（blob3=flowId 契约、24h 窗口）。
     expect(analyticsSql.query).toHaveBeenCalledTimes(1);
+    expect(statsCache.get).not.toHaveBeenCalled();
+    expect(statsCache.put).not.toHaveBeenCalled();
     expect(analyticsSql.query.mock.calls[0][0].params).toMatchObject({ campaign: "camp-1" });
     // 计数 10 ≥ 上限 5 → 唯一 flow 失配 → 回退 token offer（offer-1）→ b3 不记 flow。
     const dp = writeDataPoint.mock.calls[0][0];

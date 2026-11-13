@@ -64,12 +64,12 @@ function fixture(campaignId = "camp-1") {
     },
     UNIQUE_DO: { idFromName: vi.fn(() => ({})), get: vi.fn(() => shard) },
   };
-  const hit = async (cookie = "", explicitFlow = "", url = "") => {
+  const hit = async (cookie = "", explicitFlow = "", url = "", offerId = "") => {
     const token = await ct3.sign(
       {
         clickId: "seed",
         campaignId,
-        offerId: "",
+        offerId,
         landingId: "",
         flowId: explicitFlow,
         variant: "v1",
@@ -143,7 +143,251 @@ function pairedFixture(policy: "s" | "sl" | "slo", sameLanding = false, extra: P
   return f;
 }
 
+// Historical broken references belong only in this per-test SQLite D1 fixture.
+// Reuse fixture() for the real UniqueShard, cookie, attribution and request path.
+async function livePairedFixture(policy: "sl" | "slo" | null) {
+  const f = fixture("1");
+  const db = await createTestD1();
+  Object.assign(f.env, { DB: db });
+  db.raw.exec(
+    "INSERT INTO campaigns(id,name,state) VALUES(1,'Historical paired fixture','active');" +
+      "INSERT INTO flows(id,campaign_id,name,state) VALUES(2,'1','Paired','active');" +
+      "INSERT INTO landings(id,name,html) VALUES(3,'First','<p>L1</p>'),(4,'Second','<p>L2</p>');" +
+      "INSERT INTO offers(id,name,url) VALUES" +
+      "(5,'First','https://destination.example/first')," +
+      "(6,'Second','https://destination.example/second')," +
+      "(7,'Fallback','https://destination.example/fallback');" +
+      "INSERT INTO flow_schema_rows(flow_id,landing_id,offer_id,weight,position)" +
+      " VALUES(2,'3','5',1,0),(2,'4','6',1,1);",
+  );
+  await db.prepare("UPDATE campaigns SET bind_visitors=? WHERE id=1").bind(policy).run();
+  return { ...f, db };
+}
+
 afterEach(() => vi.restoreAllMocks());
+
+describe("#144 live paired eligibility", () => {
+  it("keeps a healthy legacy signed Offer fallback even when it differs from the Campaign default", async () => {
+    const f = await livePairedFixture(null);
+    vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
+    try {
+      await f.db.prepare("UPDATE campaigns SET default_offer_id='7' WHERE id=1").run();
+      await f.db.prepare("UPDATE flows SET offer_id=NULL WHERE id=2").run();
+      await f.db.prepare("UPDATE flow_schema_rows SET offer_id=NULL WHERE flow_id='2'").run();
+      // Both row and Flow Offer are absent: this signed entry must use Offer 5, not default Offer 7.
+      const response = await f.hit("", "", "", "5");
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("<p>L1</p>");
+      expect(f.env.CLICK_AE.writeDataPoint).toHaveBeenCalledOnce();
+      expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs.slice(1, 4)).toEqual(["5", "2", "3"]);
+    } finally {
+      f.db.close();
+    }
+  });
+
+  it.each(["landing-paused", "landing-archived", "landing-missing", "offer-paused", "offer-archived", "offer-missing"])(
+    "keeps the healthy original sibling instead of drawing a %s target",
+    async (broken) => {
+      const f = await livePairedFixture(null);
+      // The existing equal-row contract maps this click ID to the second (broken) row.
+      vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000002");
+      try {
+        if (broken === "landing-paused") await f.db.prepare("UPDATE landings SET state='paused' WHERE id=4").run();
+        if (broken === "landing-archived")
+          await f.db.prepare("UPDATE landings SET archived_at='2026-11-13' WHERE id=4").run();
+        if (broken === "landing-missing")
+          await f.db.prepare("UPDATE flow_schema_rows SET landing_id='999' WHERE position=1").run();
+        if (broken === "offer-paused") await f.db.prepare("UPDATE offers SET status='paused' WHERE id=6").run();
+        if (broken === "offer-archived")
+          await f.db.prepare("UPDATE offers SET archived_at='2026-11-13' WHERE id=6").run();
+        if (broken === "offer-missing")
+          await f.db.prepare("UPDATE flow_schema_rows SET offer_id='999' WHERE position=1").run();
+        const response = await app.request("/c/1", {}, f.env);
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("<p>L1</p>");
+        expect(f.env.CLICK_AE.writeDataPoint).toHaveBeenCalledOnce();
+        expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs.slice(1, 4)).toEqual(["5", "2", "3"]);
+        expect([...f.records.keys()].some((key) => key.startsWith("visitor_bundle:v1:"))).toBe(false);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+  it.each(["sl", "slo"] as const)(
+    "%s replaces an old unavailable tuple with its healthy original sibling",
+    async (policy) => {
+      const f = await livePairedFixture(policy);
+      vi.spyOn(crypto, "randomUUID")
+        .mockReturnValueOnce("00000000-0000-4000-8000-000000000001")
+        .mockReturnValueOnce("00000000-0000-4000-8000-000000000003")
+        .mockReturnValue("00000000-0000-4000-8000-000000000002");
+      const bundle = vi.spyOn(f.shard, "selectVisitorBundle");
+      try {
+        const first = await f.hit();
+        expect(first.status).toBe(200);
+        expect(await first.text()).toBe("<p>L1</p>");
+        const cookie = visitorCookie(first);
+        expect(cookie).not.toBe("");
+        expect([...f.records].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({
+          landingId: "3",
+          offerId: policy === "slo" ? "5" : "",
+        });
+        // Deliberately local persisted-history fixture, never a management API or remote target mutation.
+        await f.db.prepare("UPDATE landings SET state='paused' WHERE id=3").run();
+        f.env.CLICK_AE.writeDataPoint.mockClear();
+        const repeat = await f.hit(cookie);
+        expect(repeat.status).toBe(200);
+        expect(await repeat.text()).toBe("<p>L2</p>");
+        expect(visitorCookie(repeat)).toBe(cookie);
+        expect(f.env.CLICK_AE.writeDataPoint).toHaveBeenCalledOnce();
+        expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs.slice(1, 4)).toEqual(["6", "2", "4"]);
+        expect(bundle).toHaveBeenCalledTimes(2);
+        expect(bundle.mock.calls[1][0].pairedRows).toEqual([{ landingId: "4", offerId: "6", weight: 1 }]);
+        expect(bundle.mock.calls[1][0].flowVersionId).not.toBe(bundle.mock.calls[0][0].flowVersionId);
+        expect([...f.records].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({
+          landingId: "4",
+          offerId: policy === "slo" ? "6" : "",
+        });
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+  it.each(["campaign", "explicit", "forced", "default"])(
+    "keeps %s all-unavailable tuples fail-closed instead of enabling healthy top-level or Campaign fallback",
+    async (entry) => {
+      const f = await livePairedFixture(null);
+      try {
+        await f.db.prepare("UPDATE campaigns SET default_offer_id='7' WHERE id=1").run();
+        await f.db
+          .prepare("UPDATE flows SET offer_id='7',is_default=? WHERE id=2")
+          .bind(entry === "forced" ? 2 : entry === "default" ? 1 : 0)
+          .run();
+        if (entry !== "default")
+          await f.db
+            .prepare(
+              "INSERT INTO flows(id,campaign_id,name,state,is_default,offer_id) VALUES(8,'1','Default','active',1,'7')",
+            )
+            .run();
+        await f.db.prepare("UPDATE landings SET state='paused' WHERE id IN (3,4)").run();
+        const response = entry === "explicit" ? await f.hit("", "2") : await app.request("/c/1", {}, f.env);
+        expect(response.status).toBe(404);
+        expect(response.headers.get("location")).toBeNull();
+        expect(response.headers.getSetCookie()).toEqual([]);
+        expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+        expect([...f.records.keys()].some((key) => key.startsWith("visitor_bundle:v1:"))).toBe(false);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+});
+
+describe("#144 paired fallback composition", () => {
+  it("uses the destination current default for paired transfer fallback without reusing source or signed Offers", async () => {
+    const f = await livePairedFixture(null);
+    try {
+      f.db.raw.exec(
+        "UPDATE campaigns SET default_offer_id='5' WHERE id=1;" +
+          "INSERT INTO offers(id,name,url) VALUES(10,'Signed source','https://destination.example/signed-source');" +
+          "DELETE FROM flow_schema_rows WHERE flow_id='2';" +
+          "UPDATE flows SET action_type='send_to_campaign',action_payload='8' WHERE id=2;" +
+          "INSERT INTO campaigns(id,name,state,default_offer_id) VALUES(8,'Destination','active','7');" +
+          "INSERT INTO flows(id,campaign_id,name,state) VALUES(9,'8','Destination paired','active');" +
+          "INSERT INTO flow_schema_rows(flow_id,landing_id,offer_id,weight,position)" +
+          " VALUES(9,'3',NULL,1,0),(9,'4',NULL,1,1);",
+      );
+      const token = await ct3.sign(
+        {
+          clickId: "seed",
+          campaignId: "1",
+          offerId: "10",
+          landingId: "",
+          flowId: "",
+          variant: "v1",
+          issuedAt: new Date().toISOString(),
+        },
+        SECRET,
+      );
+      const url = `https://track.example/c/${token}`;
+      const destinationClicks: string[] = [];
+      for (const expectedOffer of ["7", "6"]) {
+        if (expectedOffer === "6") await f.db.prepare("UPDATE campaigns SET default_offer_id='6' WHERE id=8").run();
+        f.env.CLICK_AE.writeDataPoint.mockClear();
+        // Exact same URL and running app, no cookie binding, KV publication, restart or cache-buster.
+        const response = await app.request(url, { headers: { "user-agent": "Mozilla/5.0" } }, f.env);
+        expect(response.status).toBe(200);
+        const html = await response.text();
+        expect(html).toMatch(/^<p>L[12]<\/p>$/);
+        expect(response.headers.get("cache-control")).toMatch(/(?:^|,\s*)no-store(?:,|$)/);
+        const points = f.env.CLICK_AE.writeDataPoint.mock.calls.map(([point]) => point);
+        const parent = points.filter((point) => point.indexes[0] === "1");
+        const child = points.filter((point) => point.indexes[0] === "8");
+        expect(parent).toHaveLength(1);
+        expect(parent[0].blobs.slice(1, 4)).toEqual(["", "2", ""]);
+        expect(child).toHaveLength(1);
+        expect(child[0].blobs.slice(1, 4)).toEqual([expectedOffer, "9", html === "<p>L1</p>" ? "3" : "4"]);
+        expect(child[0].blobs[0]).toBe(parent[0].blobs[0]);
+        destinationClicks.push(child[0].blobs[0]);
+        expect([...f.records.keys()].some((key) => key.startsWith("visitor_bundle:v1:"))).toBe(false);
+      }
+      expect(destinationClicks[1]).not.toBe(destinationClicks[0]);
+    } finally {
+      f.db.close();
+    }
+  });
+
+  it("keeps an empty-URL original paired Offer eligible until real capacity alternative resolution and final delivery validation", async () => {
+    const f = await livePairedFixture("slo");
+    vi.spyOn(crypto, "randomUUID")
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000001")
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000003")
+      .mockReturnValue("00000000-0000-4000-8000-000000000002");
+    const bundle = vi.spyOn(f.shard, "selectVisitorBundle");
+    try {
+      // A zero lifetime cap is immediately exhausted: no clock mocking or extra postback fixture is needed.
+      f.db.raw.exec(
+        "UPDATE flow_schema_rows SET weight=0 WHERE flow_id='2' AND position=1;" +
+          "UPDATE offers SET url='',conversion_cap_enabled=1,total_cap=0," +
+          " conversion_timezone='UTC',alternative_offer_id='7' WHERE id=5;",
+      );
+      // Deliberately do not mock resolveCapacityOffer: canonical click must execute its real D1 path.
+      const first = await f.hit();
+      expect(first.status).toBe(200);
+      expect(await first.text()).toBe("<p>L1</p>");
+      expect(first.headers.get("cache-control")).toMatch(/(?:^|,\s*)no-store(?:,|$)/);
+      expect(f.env.CLICK_AE.writeDataPoint).toHaveBeenCalledOnce();
+      expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs.slice(1, 4)).toEqual(["7", "2", "3"]);
+      expect(bundle).toHaveBeenCalledOnce();
+      expect(bundle.mock.calls[0][0].pairedRows).toEqual([{ landingId: "3", offerId: "5", weight: 1 }]);
+      expect([...f.records].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({
+        landingId: "3",
+        offerId: "5",
+      });
+      const cookie = visitorCookie(first);
+      expect(cookie).not.toBe("");
+      // Without exhausted capacity the same original empty URL must still fail at final delivery validation.
+      await f.db.prepare("UPDATE offers SET conversion_cap_enabled=0 WHERE id=5").run();
+      f.env.CLICK_AE.writeDataPoint.mockClear();
+      const repeat = await f.hit(cookie);
+      expect(repeat.status).toBe(404);
+      expect(repeat.headers.get("location")).toBeNull();
+      expect(repeat.headers.get("cache-control")).toMatch(/(?:^|,\s*)no-store(?:,|$)/);
+      expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+      expect(bundle).toHaveBeenCalledTimes(2);
+      expect(bundle.mock.calls[1][0].pairedRows).toEqual(bundle.mock.calls[0][0].pairedRows);
+      expect(bundle.mock.calls[1][0].flowVersionId).toBe(bundle.mock.calls[0][0].flowVersionId);
+      expect([...f.records].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({
+        landingId: "3",
+        offerId: "5",
+      });
+    } finally {
+      f.db.close();
+    }
+  });
+});
 
 describe("#135 paired Landing/Offer browser affinity", () => {
   it.each(["explicit", "forced", "default", "random", "sequential"])(
@@ -199,6 +443,7 @@ describe("#135 paired Landing/Offer browser affinity", () => {
       day: { localDate: "2026-11-10", since: "", until: "", used: 0, limit: null, remaining: null },
       total: { used: 0, limit: null, remaining: null },
     };
+    const bundle = vi.spyOn(f.shard, "selectVisitorBundle");
     const resolve = vi.spyOn(offerCapacity, "resolveCapacityOffer").mockResolvedValue({
       offerId: "7",
       url: "https://destination.example/alternative",
@@ -210,6 +455,10 @@ describe("#135 paired Landing/Offer browser affinity", () => {
       expect(first.status).toBe(200);
       expect(f.env.CLICK_AE.writeDataPoint.mock.calls[0][0].blobs[1]).toBe("7");
       expect([...f.records].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({ offerId: "5" });
+      expect(bundle.mock.calls[0][0].pairedRows).toEqual([
+        { landingId: "3", offerId: "5", weight: 1 },
+        { landingId: "4", offerId: "6", weight: 1 },
+      ]);
       resolve.mockResolvedValue({
         offerId: "5",
         url: "https://destination.example/original",
@@ -220,6 +469,9 @@ describe("#135 paired Landing/Offer browser affinity", () => {
       expect(repeat.status).toBe(200);
       expect(resolve).toHaveBeenNthCalledWith(2, db, "5");
       expect(f.env.CLICK_AE.writeDataPoint.mock.calls[1][0].blobs[1]).toBe("5");
+      expect(bundle).toHaveBeenCalledTimes(2);
+      expect(bundle.mock.calls[1][0].pairedRows).toEqual(bundle.mock.calls[0][0].pairedRows);
+      expect(bundle.mock.calls[1][0].flowVersionId).toBe(bundle.mock.calls[0][0].flowVersionId);
     } finally {
       db.close();
     }

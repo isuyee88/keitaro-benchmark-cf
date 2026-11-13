@@ -598,6 +598,63 @@ describe("POST /api/admin/tracking-links", () => {
       await KV.put("campaign:1", JSON.stringify({ campaignId: "1", state: "active" }));
       expect((await app.request(url, {}, env())).status).toBe(404);
     });
+    it("reselects healthy Regular Flows from live filters and weights on the same unbound short URL despite stale KV", async () => {
+      await seedCampaignAndOffer();
+      await seedFlow();
+      await DB.prepare("UPDATE campaigns SET bind_visitors=NULL,flow_rotation='weighted' WHERE id=1").run();
+      await DB.prepare("INSERT INTO offers(id,name,url) VALUES(2,'Second','https://second.example/landing')").run();
+      await DB.prepare("UPDATE flows SET offer_id='1',weight=100,filters=? WHERE id=1")
+        .bind(JSON.stringify({ keyword: ["cache-probe"] }))
+        .run();
+      await DB.prepare(
+        "INSERT INTO flows(id,campaign_id,name,state,is_default,offer_id,weight,filters) VALUES(2,'1','Second','active',0,'2',1,?)",
+      )
+        .bind(JSON.stringify({ keyword: ["never-match"] }))
+        .run();
+      // Freeze the initial Flow snapshot; it must not override the later live filter/weight switch.
+      await publishCampaign();
+      await KV.put("campaign:1", JSON.stringify({ campaignId: "1", state: "inactive" }));
+      const kvGet = vi.spyOn(KV, "get");
+      const bindings = env();
+      const url = "https://tracker.test/c/1?keyword=cache-probe";
+      const clickIds: string[] = [];
+      for (const [index, expectedFlow, expectedOffer, expectedHost] of [
+        [0, "1", "1", "offer.example"],
+        [1, "2", "2", "second.example"],
+      ] as const) {
+        if (index === 1) {
+          // Both remain healthy and positive-weight; exactly one matches the identical request in each phase.
+          await DB.prepare("UPDATE flows SET weight=1,filters=? WHERE id=1")
+            .bind(JSON.stringify({ keyword: ["never-match"] }))
+            .run();
+          await DB.prepare("UPDATE flows SET weight=100,filters=? WHERE id=2")
+            .bind(JSON.stringify({ keyword: ["cache-probe"] }))
+            .run();
+        }
+        // Same app, env, original URL and headers. No cookies, publication, restart, or cache-buster between visits.
+        const response = await app.request(url, { headers: { "user-agent": "Mozilla/5.0" } }, bindings);
+        expect(response.status).toBe(302);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        const target = new URL(response.headers.get("location")!);
+        expect(target.host).toBe(expectedHost);
+        const payload = await createCt3().verify(target.searchParams.get("subid")!, CLICK_SECRET, "");
+        expect(payload).toMatchObject({
+          campaignId: "1",
+          flowId: expectedFlow,
+          offerId: expectedOffer,
+          landingId: "",
+          attributionLocked: true,
+        });
+        expect(bindings.CLICK_AE.writeDataPoint).toHaveBeenCalledTimes(index + 1);
+        const point = bindings.CLICK_AE.writeDataPoint.mock.calls[index][0];
+        expect(point.indexes).toEqual(["1"]);
+        expect(point.blobs.slice(1, 4)).toEqual([expectedOffer, expectedFlow, ""]);
+        expect(point.blobs[0]).toBe(payload!.clickId);
+        clickIds.push(payload!.clickId);
+      }
+      expect(clickIds[1]).not.toBe(clickIds[0]);
+      expect(kvGet).not.toHaveBeenCalled();
+    });
     it.each(["schema_revision", "runtime_revision"])(
       "reads live D1 despite an outdated same-ID Flow snapshot (%s)",
       async (column) => {
