@@ -40,6 +40,8 @@ async function dashboardApi(page: Page, fail?: (url: URL) => boolean) {
       return route.fulfill({ json: { ok: true, settings: {}, items: [] } });
     }
     if (path === "/api/runtime/custom-metrics") return route.fulfill({ json: { ok: true, items: [] } });
+    if (path === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
+    if (path === "/api/branding") return route.fulfill({ json: { ok: true, branding: {} } });
     if (["/api/stats/summary", "/api/report/over", "/api/admin/clicks"].includes(path)) {
       requests.push(url);
       if (path === "/api/stats/summary") return route.fulfill({ json: summary });

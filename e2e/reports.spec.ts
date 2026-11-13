@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-import { mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockEntityApi, mockSettingsApi } from "./helpers";
 
 // M6.2 报表线 UI：参考 Keitaro 的 Dashboard / Trends / Create report 布局与指标口径。
 // 用路由拦截喂固定 fixture，断言确定性渲染与空/错三态；后端加权口径由单测覆盖。
@@ -103,6 +103,8 @@ const SUMMARY = {
 
 async function mockReport(page: Page) {
   await mockEntityApi(page);
+  await mockBrandingApi(page);
+  await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
   // 自定义指标投影默认空列表（个别用例自行覆盖）；不打真实 Worker，保证确定性。
   await page.route("**/api/runtime/custom-metrics**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, items: [] }) }),
