@@ -4,6 +4,32 @@ import type { ClickRow } from "./clicks";
 import type { ConversionRow } from "./conversions";
 
 describe("authorized log details", () => {
+  it("preserves a literal dash used as a custom conversion type", () => {
+    const row: ConversionRow = {
+      id: 1,
+      conversionId: "cv-1",
+      clickId: "c-1",
+      campaignId: "camp-1",
+      offerId: null,
+      flowId: null,
+      landingId: null,
+      sourceId: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      status: "approved",
+      statusRaw: "—",
+      conversionType: "—",
+      revenue: 0,
+      payout: 0,
+      cost: 0,
+      currency: "USD",
+      isUnique: false,
+      attributed: true,
+    };
+    expect(conversionDetails(row).find((field) => field.key === "status")).toMatchObject({
+      value: "—",
+      state: "available",
+    });
+  });
   it("preserves a literal dash captured as data instead of treating it as a placeholder", () => {
     const row = {
       clickId: "c-1",
@@ -19,6 +45,14 @@ describe("authorized log details", () => {
       expect(fields.find((field) => field.key === key)).toMatchObject({ value: "—", state: "available" });
     }
     expect(fields.find((field) => field.key === "subId2")?.state).toBe("empty");
+    const fallback = clickDetails({
+      ...row,
+      subIds: undefined,
+      context: { subIds: ["—"] },
+      requestContext: { userAgent: "—", xRequestedWith: "—", keyword: "—", searchEngine: "—" },
+    });
+    for (const key of ["subId1", "userAgent", "requestedWith", "keyword", "searchEngine"])
+      expect(fallback.find((field) => field.key === key)).toMatchObject({ value: "—", state: "available" });
   });
   it("distinguishes values, absent values, uncollected fields and unavailable context", () => {
     const columns = [
@@ -81,7 +115,9 @@ describe("authorized log details", () => {
         createdAt: "2026-01-01T00:30:00+08:00",
         contextState,
         contextCapturedAt: "2025-12-31T16:00:00Z",
-        requestContext: { ip: "203.0.113.10" },
+        requestContext: { ip: "203.0.113.10", city: "—" },
+        context: { userAgent: "—" },
+        subIds: ["—"],
         clickDimensions: { isBot: false },
         conversionType: "sale",
         status: "approved",
@@ -93,6 +129,10 @@ describe("authorized log details", () => {
       const fields = conversionDetails(row);
       expect(fields.find((field) => field.key === "campaignId")?.value).toBe("camp-1");
       expect(fields.find((field) => field.key === "revenue")?.value).toBe("€0.00");
+      for (const key of ["city", "userAgent", "subId1"])
+        expect(fields.find((field) => field.key === key)?.value).toBe(
+          contextState === "captured" ? "—" : "Unavailable",
+        );
       expect(fields.find((field) => field.key === "ip")?.state).toBe(
         contextState === "captured" ? "available" : "unavailable",
       );
