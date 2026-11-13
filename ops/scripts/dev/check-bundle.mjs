@@ -1,5 +1,6 @@
 // check-bundle.mjs —— F05 首屏包体预算门禁：entry JS gzip ≤ LIMIT_KB。
-// 读取 vite build 产物 dist/client/assets，找 index-*.js（入口），gzip 后与阈值比较。
+// 从 vite build 的 index.html 读取唯一 module 入口，gzip 后与阈值比较。
+// 共享 chunk 也可能命名为 index-*.js，文件名前缀不能代表页面入口。
 // 用法：npm run build && npm run check:bundle
 // 预算依据（#81 二分，2026-11-06）：原 120 在 F7 收口时已用至 119.99（余量 0.01），
 // 属无余量预算；54c3cfa 起正常功能增量累计 +0.6 kB 越线。调 128 = 留 6% 缓冲；
@@ -9,33 +10,58 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 const LIMIT_KB = 128;
-const ASSETS = join(process.cwd(), "dist", "client", "assets");
+const CLIENT = join(process.cwd(), "dist", "client");
+const ASSETS = join(CLIENT, "assets");
 
 let files;
+let html;
 try {
   files = readdirSync(ASSETS);
+  html = readFileSync(join(CLIENT, "index.html"), "utf8");
 } catch {
-  console.error(`[bundle] 缺少 ${ASSETS}，先跑 npm run build`);
+  console.error(`[bundle] 缺少构建 HTML 或 ${ASSETS}，先跑 npm run build`);
   process.exit(2);
 }
 
-const entry = files.filter((f) => /^index-.*\.js$/.test(f));
-if (entry.length !== 1) {
-  console.error(`[bundle] 期望 1 个入口 index-*.js，实际 ${entry.length}: ${entry.join(", ")}`);
+// Consume complete quoted attribute values so data-src and embedded text cannot spoof src.
+// Read entire script elements, skipping bootstrap script contents and HTML comments.
+const entries = [
+  ...html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<script\b((?:[^"'<>]|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi),
+]
+  .map(([, attributes]) => {
+    const values = new Map();
+    for (const [, name, doubleQuoted, singleQuoted, unquoted] of attributes.matchAll(
+      /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g,
+    )) {
+      const key = name.toLowerCase();
+      // HTML uses the first duplicate attribute; match that interpretation.
+      if (!values.has(key)) values.set(key, doubleQuoted ?? singleQuoted ?? unquoted);
+    }
+    return values;
+  })
+  .filter((attributes) => attributes.get("type")?.toLowerCase() === "module")
+  .map((attributes) => attributes.get("src") ?? "");
+if (entries.length !== 1) {
+  console.error(`[bundle] 构建 HTML 必须包含 1 个 module 入口，实际 ${entries.length}`);
+  process.exit(2);
+}
+const entry = /^\/?assets\/([A-Za-z0-9_.-]+\.js)$/.exec(entries[0])?.[1];
+if (!entry || !files.includes(entry)) {
+  console.error("[bundle] HTML 入口必须指向 assets 中存在的本地 JavaScript 文件");
   process.exit(2);
 }
 
-const raw = readFileSync(join(ASSETS, entry[0]));
+const raw = readFileSync(join(ASSETS, entry));
 const gz = gzipSync(raw, { level: 9 }).length;
 const kb = gz / 1024;
 const pass = kb <= LIMIT_KB;
 console.log(
-  `[bundle] ${entry[0]} raw=${(raw.length / 1024).toFixed(2)} kB gzip=${kb.toFixed(2)} kB limit=${LIMIT_KB} kB → ${pass ? "PASS" : "FAIL"}`,
+  `[bundle] ${entry} raw=${(raw.length / 1024).toFixed(2)} kB gzip=${kb.toFixed(2)} kB limit=${LIMIT_KB} kB → ${pass ? "PASS" : "FAIL"}`,
 );
 
 // 附：懒加载 chunk 清单（不计入首屏预算，供人工核对）
 const chunks = files
-  .filter((f) => f.endsWith(".js") && !f.startsWith("index-"))
+  .filter((f) => f.endsWith(".js") && f !== entry)
   .map((f) => {
     const b = readFileSync(join(ASSETS, f));
     return { f, gzipKb: +(gzipSync(b, { level: 9 }).length / 1024).toFixed(2) };
