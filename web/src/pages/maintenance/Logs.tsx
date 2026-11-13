@@ -1,6 +1,6 @@
 // Logs.tsx —— Maintenance → Logs（System / Received postbacks / S2S / Traffic / SSL）。
 // S2S task/attempt records have separate read-only views.
-// Clean log：仅 System（D1 rollup_runs）可删；Received/Traffic 存在 Analytics Engine，无删除 API（#14）。
+// Clean log：仅 System（D1 rollup_runs）可删；Received（D1 conversions）无清理入口，Traffic（AE）无删除 API（#14）。
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -18,6 +18,18 @@ interface RollupRun {
   error: string | null;
   updatedAt: string;
 }
+
+interface HistoryCursor {
+  before: string;
+  beforeId?: string | number;
+  contextSnapshotIso?: string;
+}
+const newWindow = () => ({
+  snapshot: Date.now(),
+  revision: crypto.randomUUID(),
+  page: 0,
+  cursors: [undefined] as Array<HistoryCursor | undefined>,
+});
 
 interface LogRow {
   ts: string;
@@ -38,8 +50,6 @@ const EMPTY_SUMMARY: LogSummary = { total: 0, success: 0, failed: 0 };
 const TABS = ["System", "Received postbacks", "S2S postbacks", "Traffic log", "SSL"] as const;
 type Tab = (typeof TABS)[number];
 
-const SINCE_7D = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
-
 /** Clean log 的服务端 scope；S2S 保留独立记录，无清理入口。 */
 const CLEAN_SCOPE: Partial<Record<Tab, "system" | "postbacks" | "traffic">> = {
   System: "system",
@@ -47,7 +57,7 @@ const CLEAN_SCOPE: Partial<Record<Tab, "system" | "postbacks" | "traffic">> = {
   "Traffic log": "traffic",
 };
 
-/** 清理截止时间：保留最近 7 天，删除更早的行（与列表窗口一致）。 */
+/** 清理截止时间：默认保留最近 7 天，不限制历史只读列表的可达性。 */
 function defaultCutoff(): string {
   return new Date(Date.now() - 7 * 24 * 3600_000).toISOString().slice(0, 10);
 }
@@ -59,23 +69,49 @@ export default function Logs() {
   const [cutoff, setCutoff] = useState(defaultCutoff);
   const [cleaning, setCleaning] = useState(false);
   const [cleanResult, setCleanResult] = useState<string | null>(null);
+  const [window, setWindow] = useState(newWindow);
   const qc = useQueryClient();
+  const cursor = window.cursors[window.page];
+  const untilIso = new Date(window.snapshot).toISOString();
+  const sinceIso = new Date(window.snapshot - 7 * 24 * 3600_000).toISOString();
+  const pageSize = tab === "System" ? 48 : 100;
+  const rollupParams = new URLSearchParams({ limit: "48", until_iso: untilIso });
+  if (cursor) rollupParams.set("before", cursor.before);
 
   const rollup = useQuery({
-    queryKey: ["rollup-status"],
-    queryFn: () => apiFetch<{ ok: true; runs: RollupRun[] }>("/api/admin/rollup/status"),
+    queryKey: ["rollup-status", "maintenance", window.revision, window.page, cursor],
+    queryFn: ({ signal }) =>
+      apiFetch<{ ok: true; runs: RollupRun[]; next_before?: string | null }>(
+        `/api/admin/rollup/status?${rollupParams}`,
+        { signal },
+      ),
     retry: false,
     enabled: tab === "System",
   });
   const conversions = useQuery({
-    queryKey: ["maintenance-received"],
-    queryFn: () => fetchConversions({ sinceIso: SINCE_7D, limit: 100 }),
+    queryKey: ["maintenance-received", window.revision, window.page, cursor],
+    queryFn: () =>
+      fetchConversions({
+        sinceIso,
+        untilIso,
+        limit: 100,
+        cursor: cursor ? { before: cursor.before, beforeId: Number(cursor.beforeId) || undefined } : undefined,
+        contextSnapshotIso: cursor?.contextSnapshotIso,
+      }),
     retry: false,
     enabled: tab === "Received postbacks",
   });
   const clicks = useQuery({
-    queryKey: ["maintenance-traffic"],
-    queryFn: () => fetchClicks({ sinceIso: SINCE_7D, limit: 100 }),
+    queryKey: ["maintenance-traffic", window.revision, window.page, cursor],
+    queryFn: () =>
+      fetchClicks({
+        sinceIso,
+        untilIso,
+        limit: 100,
+        cursor: cursor
+          ? { before: cursor.before, beforeId: cursor.beforeId === undefined ? undefined : String(cursor.beforeId) }
+          : undefined,
+      }),
     retry: false,
     enabled: tab === "Traffic log",
   });
@@ -151,14 +187,41 @@ export default function Logs() {
           ? clicks.isLoading
           : false;
 
+  const nextCursor: HistoryCursor | undefined =
+    tab === "System"
+      ? rollup.data?.next_before
+        ? { before: rollup.data.next_before }
+        : undefined
+      : tab === "Received postbacks"
+        ? conversions.data?.nextBefore
+          ? {
+              before: conversions.data.nextBefore,
+              beforeId: conversions.data.nextBeforeId ?? undefined,
+              contextSnapshotIso: conversions.data.contextSnapshotIso,
+            }
+          : undefined
+        : tab === "Traffic log" && clicks.data?.nextBefore
+          ? { before: clicks.data.nextBefore, beforeId: clicks.data.nextBeforeId ?? undefined }
+          : undefined;
+  const next = () => {
+    if (!nextCursor || active?.isFetching || error) return;
+    setWindow((current) => ({
+      ...current,
+      page: current.page + 1,
+      cursors: [...current.cursors.slice(0, current.page + 1), nextCursor],
+    }));
+  };
+
   const scope = CLEAN_SCOPE[tab];
-  // 只有 D1 的 System 日志能真删；其余禁用并给出原因，不假装清理。
+  // 仅 System 支持清理；其余禁用并给出各自的 API 边界。
   const canClean = scope === "system";
   const cleanTitle = !scope
     ? `${tab} has no log store to clean`
     : canClean
       ? "Delete System log entries older than the chosen date"
-      : `${tab} is stored in Analytics Engine and cannot be deleted; it expires by retention only`;
+      : scope === "postbacks"
+        ? "Received conversion history has no clean API"
+        : "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only";
 
   const clean = async () => {
     if (!scope) return;
@@ -195,7 +258,13 @@ export default function Logs() {
           <button
             key={t}
             type="button"
-            onClick={() => setTab(t)}
+            onClick={() => {
+              if (t !== tab) {
+                setTab(t);
+                setSearch("");
+                setWindow(newWindow());
+              }
+            }}
             className={`-mb-px border-b-2 px-1 pb-2 ${
               tab === t
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
@@ -233,8 +302,16 @@ export default function Logs() {
           )}
           {showSummary && (
             <p className="mb-3 text-sm text-[var(--tc-muted)]">
-              Conversion states in the loaded rows (up to 100 from the last 7 days), filtered by search. These are not
-              outbound delivery results.
+              Conversion states on the current page, filtered by search. These are not outbound delivery results.
+            </p>
+          )}
+
+          {active && (
+            <p className="mb-3 text-sm text-[var(--tc-muted)]">
+              Search and summary apply to the current page only. Use Next log page to browse older records.
+              {tab === "System"
+                ? " Hourly rollup records, newest first."
+                : ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded).`}
             </p>
           )}
 
@@ -242,11 +319,11 @@ export default function Logs() {
             <input
               aria-label="日志搜索"
               className="tc-input w-[464px]"
-              placeholder="Search loaded records"
+              placeholder="Search current page"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <button type="button" className="tc-btn ml-auto" onClick={() => void active?.refetch()} disabled={!active}>
+            <button type="button" className="tc-btn ml-auto" onClick={() => setWindow(newWindow())} disabled={!active}>
               Reload
             </button>
             <button
@@ -304,6 +381,14 @@ export default function Logs() {
           {error && (
             <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
               Load failed: {(error as Error).message}
+              <button
+                type="button"
+                className="tc-btn ml-2"
+                disabled={active?.isFetching}
+                onClick={() => void active?.refetch()}
+              >
+                Retry page
+              </button>
             </p>
           )}
 
@@ -323,7 +408,7 @@ export default function Logs() {
                     <td colSpan={4}>Loading…</td>
                   </tr>
                 )}
-                {!loading && filtered.length === 0 && (
+                {!loading && !error && filtered.length === 0 && (
                   <tr>
                     <td colSpan={4} className="py-6 text-center text-[var(--tc-text-muted)]">
                       {tab === "SSL" ? "" : "No data"}
@@ -331,6 +416,7 @@ export default function Logs() {
                   </tr>
                 )}
                 {!loading &&
+                  !error &&
                   filtered.map((r, i) => (
                     <tr key={`${r.ts}-${i}`}>
                       <td className="align-top">{r.ts ? fmtDateTime(r.ts) : "—"}</td>
@@ -350,6 +436,33 @@ export default function Logs() {
               </tbody>
             </table>
           </div>
+          {active && (
+            <nav aria-label="Log pages" className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                className="tc-btn"
+                aria-label="Previous log page"
+                disabled={window.page === 0 || active.isFetching}
+                onClick={() => setWindow((current) => ({ ...current, page: Math.max(0, current.page - 1) }))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="tc-btn"
+                aria-label="Next log page"
+                disabled={!nextCursor || active.isFetching || !!error}
+                onClick={next}
+              >
+                Next
+              </button>
+              <span data-testid="logs-page-range" className="text-sm text-[var(--tc-muted)]">
+                {!loading && !error && rows.length > 0
+                  ? `${window.page * pageSize + 1}–${window.page * pageSize + rows.length}`
+                  : ""}
+              </span>
+            </nav>
+          )}
         </>
       )}
     </section>

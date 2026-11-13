@@ -53,4 +53,21 @@ describe("System rollup history pagination", () => {
     const response = await get(`until_iso=${until}&before=2020-01-01T00:00:00.000Z`);
     expect(await response.json()).toMatchObject({ runs: [], has_more: false, next_before: null });
   });
+
+  it("keeps database failures explicit without exposing internal SQL details", async () => {
+    const response = await adminRequest(
+      "/api/admin/rollup/status",
+      {},
+      {
+        DB: {
+          prepare: () => {
+            throw new Error("private database path");
+          },
+        },
+      },
+    );
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ ok: false, error: "rollup_status_unavailable" });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
 });

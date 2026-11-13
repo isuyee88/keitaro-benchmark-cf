@@ -88,6 +88,10 @@ async function fixture(page: Page) {
 test("#193 Traffic search explicitly covers the current page and can find record 103", async ({ page }) => {
   const state = await fixture(page);
   await page.getByRole("button", { name: "Traffic log", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Clean log", exact: true })).toHaveAttribute(
+    "title",
+    "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only",
+  );
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await expect(page.getByText(/Search and summary apply to the current page only/)).toBeVisible();
   await page.getByLabel("日志搜索").fill("late-needle");
@@ -95,6 +99,9 @@ test("#193 Traffic search explicitly covers the current page and can find record
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("101–103");
   await expect(page.getByTestId("logs-table")).toContainText("late-needle");
+  await page
+    .getByTestId("maintenance-logs")
+    .screenshot({ path: ".gstack/gallery-pagination-20261113/traffic-page-2.png" });
   const request = state.requests.at(-1)!;
   expect(request.searchParams.get("before")).toBe(TS);
   expect(request.searchParams.get("before_id")).toBe("0004");
@@ -109,6 +116,11 @@ test("#193 Received postbacks retry the failed page with both cursor fields and 
 }) => {
   const state = await fixture(page);
   await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Clean log", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Clean log", exact: true })).toHaveAttribute(
+    "title",
+    "Received conversion history has no clean API",
+  );
   await expect(page.getByTestId("logs-summary-total")).toHaveText(/100/);
   state.failOnePage();
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
@@ -148,10 +160,99 @@ test("System history exposes old failures beyond 48 records and resets when swit
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
   await expect(page.getByTestId("logs-table")).toContainText("old-system-failure");
+  await page
+    .getByTestId("maintenance-logs")
+    .screenshot({ path: ".gstack/gallery-pagination-20261113/system-page-2.png" });
   await page.getByLabel("日志搜索").fill("old-system-failure");
   await page.getByRole("button", { name: "Traffic log", exact: true }).click();
   await expect(page.getByLabel("日志搜索")).toHaveValue("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   expect(state.requests.at(-1)!.searchParams.has("before")).toBe(false);
+  expect(state.unexpected).toEqual([]);
+});
+
+test("empty history and a failed first load remain distinct and recoverable", async ({ page }) => {
+  const state = await fixture(page);
+  let fail = true;
+  await page.route("**/api/admin/clicks?**", (route) =>
+    route.fulfill(
+      fail
+        ? { status: 503, json: { error: "History unavailable" } }
+        : { json: { ok: true, rows: [], next_before: null } },
+    ),
+  );
+  await page.getByRole("button", { name: "Traffic log", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("History unavailable");
+  await expect(page.getByRole("cell", { name: "No data", exact: true })).toHaveCount(0);
+  fail = false;
+  await page.getByRole("button", { name: "Retry page", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "No data", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next log page", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("logs-page-range")).toHaveText("");
+  expect(state.unexpected).toEqual([]);
+});
+
+test("System cleanup cancellation, failure, and retry preserve the chosen cutoff and history page", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  const cleanRequests: Array<{ scope: string; before: string }> = [];
+  let fail = true;
+  await page.route("**/api/admin/logs/clean", (route) => {
+    cleanRequests.push(route.request().postDataJSON());
+    return route.fulfill(
+      fail ? { status: 503, json: { error: "Cleanup unavailable" } } : { json: { ok: true, deleted: 2 } },
+    );
+  });
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–48");
+  await page.getByRole("button", { name: "Next log page", exact: true }).click();
+  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  const clean = page.getByRole("button", { name: "Clean log", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Clean log", exact: true });
+  await clean.click();
+  await expect(dialog.getByLabel("Delete entries before")).toHaveValue("2026-11-06");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(cleanRequests).toEqual([]);
+  await clean.click();
+  await dialog.getByLabel("Delete entries before").fill("");
+  await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await dialog.getByLabel("Delete entries before").fill("2026-11-01");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByTestId("clean-result")).toContainText("Clean failed: Cleanup unavailable");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("Delete entries before")).toHaveValue("2026-11-01");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  fail = false;
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByTestId("clean-result")).toContainText("Deleted 2 row(s) older than 2026-11-01.");
+  await expect(dialog).toHaveCount(0);
+  expect(cleanRequests).toEqual([
+    { scope: "system", before: "2026-11-01T00:00:00.000Z" },
+    { scope: "system", before: "2026-11-01T00:00:00.000Z" },
+  ]);
+  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  expect(state.unexpected).toEqual([]);
+});
+
+test("SSL remains read-only and switching back starts a fresh System history window", async ({ page }) => {
+  const state = await fixture(page);
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–48");
+  await page.getByRole("button", { name: "Next log page", exact: true }).click();
+  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  await page.getByRole("button", { name: "SSL", exact: true }).click();
+  await expect(page.getByTestId("logs-table")).toContainText("TLS certificate and renewal are managed by Cloudflare");
+  await expect(page.getByRole("navigation", { name: "Log pages" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Clean log", exact: true })).toBeDisabled();
+  await page.getByLabel("日志搜索").fill("does-not-match");
+  await expect(page.getByTestId("logs-table")).not.toContainText("TLS certificate");
+  await page.clock.setFixedTime(new Date(LATER));
+  await page.getByRole("button", { name: "System", exact: true }).click();
+  await expect(page.getByLabel("日志搜索")).toHaveValue("");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–48");
+  const latest = state.requests.at(-1)!;
+  expect(latest.searchParams.get("until_iso")).toBe(LATER);
+  expect(latest.searchParams.has("before")).toBe(false);
   expect(state.unexpected).toEqual([]);
 });

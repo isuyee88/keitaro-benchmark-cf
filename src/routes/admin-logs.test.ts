@@ -1,5 +1,5 @@
 // admin-logs.test.ts —— #14 Maintenance → Logs 清理入口。
-// 只有 D1 的 System（rollup_runs）可删；Analytics Engine 来源（postbacks/traffic）如实 403。
+// 仅 System（rollup_runs）支持清理；Received 转化历史与 Traffic 日志如实 403。
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 
 import { app } from "../app";
@@ -48,11 +48,15 @@ describe("POST /api/admin/logs/clean", () => {
     expect(left.results.map((r: any) => r.hour_utc)).toEqual(["2026-11-01T00:00:00.000Z"]);
   });
 
-  it("postbacks / traffic：Analytics Engine 无删除 API → 403 且不动数据", async () => {
-    for (const scope of ["postbacks", "traffic"]) {
+  it("postbacks / traffic：按真实清理边界返回 403 且不动数据", async () => {
+    for (const [scope, error] of [
+      ["postbacks", "Received conversion history has no clean API"],
+      ["traffic", "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only"],
+    ]) {
       const res = await clean({ scope, before: "2026-06-01T00:00:00.000Z" });
       expect(res.status).toBe(403);
-      expect(((await res.json()) as any).error).toContain("Analytics Engine");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toMatchObject({ ok: false, status: 403, error });
     }
     expect((await DB.prepare("SELECT COUNT(*) AS n FROM rollup_runs").first()).n).toBe(2);
   });
