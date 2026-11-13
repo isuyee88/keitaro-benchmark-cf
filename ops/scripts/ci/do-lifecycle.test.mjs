@@ -20,6 +20,9 @@ const previous = "11111111-1111-4111-8111-111111111111",
   next = "22222222-2222-4222-8222-222222222222";
 const deploymentId = "33333333-3333-4333-8333-333333333333";
 const accountId = "1".repeat(32);
+const releaseId = "55555555-5555-4555-8555-555555555555";
+const localMessage = (sha = baseSha) =>
+  `commit=${sha} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/309 release=${releaseId}`;
 const binding = { name: "UNIQUE_DO", class_name: "UniqueShard" };
 const addedBinding = { name: "CLICK_CONTEXT_DO", class_name: "ClickContextShard" };
 const v2 = { tag: "v2-do", new_sqlite_classes: ["UniqueShard"] };
@@ -310,6 +313,27 @@ describe("live lifecycle adapter", () => {
     assert.equal(value.versionTag, null);
     assert.equal(value.versionMessage, null);
   });
+  it("accepts explicit local provenance without an invented Actions run", async () => {
+    const io = adapters();
+    const run = io.run;
+    io.run = async (args) =>
+      args[0] === "versions"
+        ? { id: previous, annotations: { "workers/tag": `gh-${baseSha}`, "workers/message": localMessage() } }
+        : run(args);
+    const value = await call("inspectRemoteState", io);
+    assert.equal(value.versionTag, `gh-${baseSha}`);
+    assert.equal(value.versionMessage, localMessage());
+  });
+  it("does not trust an otherwise valid provenance message belonging to another commit", async () => {
+    const io = adapters();
+    const run = io.run;
+    io.run = async (args) =>
+      args[0] === "versions"
+        ? { id: previous, annotations: { "workers/tag": `gh-${candidateSha}`, "workers/message": message } }
+        : run(args);
+    const value = await call("inspectRemoteState", io);
+    assert.equal(value.versionMessage, null);
+  });
   for (const bad of [
     null,
     {},
@@ -327,6 +351,84 @@ describe("live lifecycle adapter", () => {
     io.run = async (args) => (args[0] === "versions" ? { id: next } : run(args));
     await assert.rejects(() => call("inspectRemoteState", io));
     await assert.rejects(() => call("inspectRemoteState", adapters({ accountId: "wrong" })));
+  });
+});
+
+describe("explicit release provenance", () => {
+  it("parses only the repository Actions identity or its exact local PR identity", () => {
+    assert.deepEqual(call("parseReleaseProvenance", `gh-${baseSha}`, localMessage()), {
+      source: "local",
+      sha: baseSha,
+      prNumber: 309,
+      releaseId,
+    });
+    assert.deepEqual(
+      call(
+        "parseReleaseProvenance",
+        `gh-${baseSha}`,
+        `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`,
+      ),
+      { source: "actions", sha: baseSha, runId: "123" },
+    );
+  });
+  it("rejects missing, foreign, mismatched, malformed and suffixed provenance", () => {
+    for (const [tag, message] of [
+      [null, localMessage()],
+      [`gh-${candidateSha}`, localMessage()],
+      [`gh-${baseSha}`, localMessage().replace("isuyee88/", "foreign/")],
+      [`gh-${baseSha}`, localMessage().replace("/309 ", "/0 ")],
+      [`gh-${baseSha}`, localMessage().replace(releaseId, "bad")],
+      [`gh-${baseSha}`, localMessage() + "\nunsafe"],
+      [`gh-${baseSha}`, `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/`],
+      [
+        `gh-${baseSha}`,
+        `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123 extra=1`,
+      ],
+    ])
+      assert.equal(call("parseReleaseProvenance", tag, message), null);
+  });
+  it("creates a local identity only for a clean exact checkout without reading runner environment", () => {
+    const gitRead = (args) => (args[0] === "status" ? "" : args[1] === "HEAD" ? candidateSha : candidateTree);
+    assert.deepEqual(
+      call(
+        "createLocalLifecycleIdentity",
+        { sha: candidateSha, tree: candidateTree, prNumber: 309, releaseId },
+        gitRead,
+      ),
+      {
+        sha: candidateSha,
+        tree: candidateTree,
+        message: localMessage(candidateSha),
+      },
+    );
+    for (const changed of [
+      { sha: "short" },
+      { tree: "short" },
+      { prNumber: 0 },
+      { prNumber: 1.5 },
+      { releaseId: "bad" },
+    ])
+      assert.throws(() =>
+        call(
+          "createLocalLifecycleIdentity",
+          { sha: candidateSha, tree: candidateTree, prNumber: 309, releaseId, ...changed },
+          gitRead,
+        ),
+      );
+    assert.throws(() =>
+      call(
+        "createLocalLifecycleIdentity",
+        { sha: candidateSha, tree: candidateTree, prNumber: 309, releaseId },
+        () => "dirty",
+      ),
+    );
+    assert.throws(() =>
+      call(
+        "createLocalLifecycleIdentity",
+        { sha: candidateSha, tree: candidateTree, prNumber: 309, releaseId },
+        (args) => (args[0] === "status" ? "" : baseSha),
+      ),
+    );
   });
 });
 
@@ -427,6 +529,16 @@ describe("release lifecycle execution", () => {
     await call("executeLifecycle", "before-rollback", f.io);
     f.state.remote.deploymentId = next;
     await assert.rejects(() => call("executeLifecycle", "before-rollback", f.io));
+  });
+  it("plans from a proven local release and rejects malformed Actions provenance before Git lineage reads", async () => {
+    const local = fixture();
+    local.state.remote.versionMessage = localMessage();
+    await call("executeLifecycle", "prepare", local.io);
+    assert.equal(local.files.get("do-lifecycle-plan.json").baseSha, baseSha);
+    const malformed = fixture();
+    malformed.state.remote.versionMessage = `commit=${baseSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/not-a-run`;
+    malformed.io.git = () => assert.fail("Unproven provenance must stop before Git lineage reads");
+    await assert.rejects(() => call("executeLifecycle", "prepare", malformed.io), /provenance/);
   });
   it("rejects artifact mutation, changed migration and wrong plan identity before upload", async () => {
     const f = fixture();
