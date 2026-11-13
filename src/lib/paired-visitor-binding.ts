@@ -30,8 +30,9 @@ export async function pairedVisitorBinding(
   flow: FlowConfig,
   tokenOfferId: string,
   seed: number,
+  rows: readonly VisitorPairedRow[] = pairedRows(flow, tokenOfferId),
 ): Promise<{ landingId: string; offerId: string }> {
-  const rows = pairedRows(flow, tokenOfferId);
+  if (!rows.length) throw new Error("No eligible paired targets");
   const proposed = pickPairedRow(rows, seed);
   if (!context.privacy || !context.trackingCookies || (context.policy !== "sl" && context.policy !== "slo"))
     return proposed;

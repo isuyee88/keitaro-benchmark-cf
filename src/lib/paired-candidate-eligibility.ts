@@ -1,0 +1,34 @@
+import type { VisitorPairedRow } from "./visitor-binding";
+
+/** Filter original complete tuples from current metadata without fetching content or changing affinity targets. */
+export async function loadEligiblePairedRows(
+  database: D1Database,
+  rows: readonly VisitorPairedRow[],
+): Promise<readonly VisitorPairedRow[]> {
+  const db = typeof database.withSession === "function" ? database.withSession("first-primary") : database;
+  const landingIds = [...new Set(rows.map((row) => row.landingId).filter(Boolean))];
+  const offerIds = [...new Set(rows.map((row) => row.offerId).filter(Boolean))];
+  const results = await db.batch<{ id: string | number }>([
+    db
+      .prepare(
+        "SELECT id FROM landings WHERE id IN (SELECT value FROM json_each(?)) AND state='active' AND archived_at IS NULL",
+      )
+      .bind(JSON.stringify(landingIds)),
+    db
+      .prepare(
+        "SELECT id FROM offers WHERE id IN (SELECT value FROM json_each(?)) AND status='active' AND archived_at IS NULL",
+      )
+      .bind(JSON.stringify(offerIds)),
+  ]);
+  if (
+    !Array.isArray(results) ||
+    results.length !== 2 ||
+    results.some((result) => result?.success !== true || !Array.isArray(result.results))
+  )
+    throw new Error("Live paired target storage unavailable");
+  const availableLandings = new Set(results[0].results.map((row) => String(row.id)));
+  const availableOffers = new Set(results[1].results.map((row) => String(row.id)));
+  return rows.filter(
+    (row) => (!row.landingId || availableLandings.has(row.landingId)) && availableOffers.has(row.offerId),
+  );
+}

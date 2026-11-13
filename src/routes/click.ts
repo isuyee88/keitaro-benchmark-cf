@@ -17,7 +17,8 @@ import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { prepareIndependentEntry } from "../lib/independent-runtime";
 import { readTrustedCapture } from "../lib/progression-capture";
 import { independentVisitorBinding } from "../lib/independent-visitor-binding";
-import { pairedVisitorBinding } from "../lib/paired-visitor-binding";
+import { pairedRows, pairedVisitorBinding, pickPairedRow } from "../lib/paired-visitor-binding";
+import { loadEligiblePairedRows } from "../lib/paired-candidate-eligibility";
 import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
@@ -845,23 +846,20 @@ export async function executeClick(
     }
   }
 
-  // 2.1.1 #104-S1：多行 rotation 二级抽行（Keitaro streams.html「Schema」）。
-  //  行权重为相对权重（行和≠100 允许）；全 0 或无行 → 回退 flow 顶层 offer/landing。
-  //  行 offerId/landingId 缺省 → 回退 flow 顶层值（再往下 2.2 还有 payload.offerId 兜底）。
+  // Paired rows resolve configured fallbacks before eligibility; an empty filtered set stays unavailable.
+  const schemaTarget = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
   let rowOfferId: string | null = null;
   let rowLandingId: string | null = null;
-  const rows = (selectedFlow?.rows ?? []).filter((r) => r.weight > 0);
-  if (rows.length > 0) {
-    const total = rows.reduce((sum, r) => sum + r.weight, 0);
-    let r = hash32(`${clickId}:row`) % total;
-    let picked = rows[rows.length - 1];
-    for (const row of rows) {
-      if (r < row.weight) {
-        picked = row;
-        break;
-      }
-      r -= row.weight;
+  let eligibleRows: ReturnType<typeof pairedRows> | undefined;
+  if (selectedFlow && schemaTarget.mode === "landings") {
+    const originalRows = pairedRows(selectedFlow, payload.offerId);
+    try {
+      eligibleRows = env.DB ? await loadEligiblePairedRows(env.DB, originalRows) : originalRows;
+    } catch {
+      return c.json({ ok: false, status: 503, error: "Live paired target storage unavailable" }, 503);
     }
+    if (!eligibleRows.length) return c.json({ ok: false, status: 404 }, 404);
+    const picked = pickPairedRow(eligibleRows, hash32(`${clickId}:row`));
     rowOfferId = picked.offerId;
     rowLandingId = picked.landingId;
   }
@@ -869,7 +867,7 @@ export async function executeClick(
   // Paired affinity selects a complete legal row atomically; capacity fallback is resolved afterwards.
   if (
     selectedFlow &&
-    resolveFlowTarget(selectedFlow, requestUrl.toString()).mode === "landings" &&
+    eligibleRows &&
     campaignCfg?.bindingGeneration &&
     runtime.main.trackingCookies &&
     uniqueStub &&
@@ -891,6 +889,7 @@ export async function executeClick(
         selectedFlow,
         payload.offerId,
         hash32(`${clickId}:row`),
+        eligibleRows,
       );
       rowLandingId = pair.landingId;
       rowOfferId = pair.offerId;
@@ -903,7 +902,6 @@ export async function executeClick(
   // 2.1.2 #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策，
   //  不走 offer/LP（与 rows 互斥，写入层已拦）。点击侧防御性校验：仅 https 且非本域（防把流量弹回
   //  自身造成回环）；不合规 → 回退下方 offer 链（不让点击落空）。AE 沿用 #107 collectClicks 判定。
-  const schemaTarget = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
   if (selectedFlow && schemaTarget.mode === "direct") {
     const tsDirect = new Date().toISOString();
     // Direct URL 无 offer/landing 维度：token 与 AE 记空串（归因记 flow 级）。

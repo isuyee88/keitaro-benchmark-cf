@@ -115,6 +115,43 @@ runbook's rollback boundary.
 
 ## Offer delivery
 
+### Current paired target eligibility
+
+Each click reads mutable Campaign and Flow configuration from primary D1. For
+the selected paired Landing/Offer Flow, effective original tuples are expanded
+first (row, Flow and entry Offer fallbacks), then filtered before weighted
+selection. One bounded primary metadata batch checks Landing state and Offer
+status, existence and archive flags. It does not read Landing content or cache
+an allocation decision in KV. Campaign transfers use the destination's current
+default; legacy signed entries retain their explicit Offer fallback.
+
+The remaining tuples keep their original order, relative weights and pair
+identity. Empty Landing means Offer-only delivery. Empty active Landing HTML
+retains its existing direct-Offer fallback. An active original Offer with no URL
+is not excluded before capacity resolution: a valid capacity alternative may
+still supply the final destination. Final live Landing and actual Offer checks
+remain in place.
+
+Ordinary selection and SL/SLO visitor binding use the same eligible tuple set,
+including the proposal, version hash and Durable Object request. Eligibility
+changes invalidate the prior target-set version. Capacity alternatives never
+replace the original configured Offer in affinity. Existing Flow affinity and
+uniqueness records are business state, not response caches.
+
+A metadata read failure returns 503, without successful target attribution or
+a new target bundle. Flow selection may already have established browser
+identity. If every configured positive tuple is unavailable, the selected Flow
+remains fail-closed (404); it does not silently switch to another Flow or invent
+a Campaign-default tuple. Management guards continue to reject new invalid
+active configurations. Click responses remain `no-store`, and Flow click-limit
+decisions bypass the report statistics KV cache.
+
+This runtime slice of #144 does not complete Landing type-specific behavior or
+the associated Offer count column. Its local, remote and production evidence
+must be recorded separately before claiming accepted scope.
+
+### Final response
+
 Normal Offer saves publish `redirect_type` in the KV snapshot as `redirectType`.
 The resolved Offer controls the final response: HTTP 301/302, Meta refresh, or
 JavaScript `location.replace`. All use `Cache-Control: no-store`. The final URL
