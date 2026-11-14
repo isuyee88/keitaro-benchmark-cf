@@ -158,6 +158,85 @@ async function pendingEditor(page: Page, entry: Entry) {
 }
 
 for (const entry of ["standalone", "inline"] as const) {
+  test(`Default Flow ${entry} preserves dormant drafts through type changes and retries the exact original creation`, async ({
+    page,
+  }) => {
+    const control = await creationApi(page);
+    const editor = await openCreation(page, entry);
+    const apply = editor.getByRole("button", { name: "Apply", exact: true });
+    const filters = editor.getByRole("button", { name: "Filters", exact: true });
+    await editor.getByRole("button", { name: "Main", exact: true }).click();
+    await editor.getByLabel("Position", { exact: true }).fill("19");
+    if (entry === "standalone") await editor.getByLabel("Weight", { exact: true }).fill("37");
+    await filters.click();
+    await editor.getByTestId("flow-filters-add").click();
+    await editor.getByLabel("Filter type 1").selectOption("parameter");
+    await editor.getByLabel("Filter values 1").fill("draft, ");
+    await expect(apply).toBeDisabled();
+    await editor.getByRole("button", { name: "Main", exact: true }).click();
+    await editor.getByRole("radio", { name: "Default", exact: true }).check();
+    await expect(editor.getByRole("radio", { name: "Regular", exact: true })).not.toBeChecked();
+    await expect(editor.getByRole("radio", { name: "Forced", exact: true })).not.toBeChecked();
+    await expect(filters).toBeHidden();
+    await expect(editor.getByLabel("Position", { exact: true })).toBeHidden();
+    await expect(editor.getByLabel("Weight", { exact: true })).toBeHidden();
+    await expect(editor.getByTestId("flow-filters-editor")).toHaveCount(1);
+    await expect(editor.getByTestId("flow-filters-editor")).toBeHidden();
+    await expect(apply).toBeEnabled();
+    await editor.getByRole("radio", { name: "Forced", exact: true }).check();
+    await expect(editor.getByRole("radio", { name: "Default", exact: true })).not.toBeChecked();
+    await expect(editor.getByRole("radio", { name: "Regular", exact: true })).not.toBeChecked();
+    await expect(editor.getByLabel("Position", { exact: true })).toHaveValue("19");
+    if (entry === "standalone") await expect(editor.getByLabel("Weight", { exact: true })).toHaveValue("37");
+    await expect(apply).toBeDisabled();
+    await editor.getByRole("radio", { name: "Regular", exact: true }).check();
+    await expect(editor.getByRole("radio", { name: "Default", exact: true })).not.toBeChecked();
+    await expect(editor.getByRole("radio", { name: "Forced", exact: true })).not.toBeChecked();
+    await expect(filters).toHaveText("Filters (1)");
+    await filters.click();
+    await expect(editor.getByLabel("Filter configuration JSON")).toHaveCount(0);
+    await expect(editor.getByLabel("Filter values 1")).toHaveValue("draft, ");
+    await expect(editor.getByLabel("Filter parameter 1")).toHaveValue("");
+    await expect(apply).toBeDisabled();
+    await editor.getByRole("button", { name: "Main", exact: true }).click();
+    await editor.getByRole("radio", { name: "Default", exact: true }).check();
+    control.create = async (route, body) => {
+      if (control.creates.length === 1) return route.abort("failed");
+      await route.fulfill({ status: 201, json: creationReply(body) });
+    };
+    await apply.click();
+    await expect(editor.getByRole("button", { name: "Retry original creation", exact: true })).toBeEnabled();
+    expect(control.creates).toHaveLength(1);
+    const original = control.creates[0];
+    expect(original).toMatchObject({ is_default: 1, position: 19, direct_url: DESTINATION });
+    expect(JSON.parse(String(original.filters)).rows).toEqual([
+      expect.objectContaining({ type: "parameter", values: ["draft"], parameter: "" }),
+    ]);
+    if (entry === "standalone") expect(original.weight).toBe(37);
+    await page.reload();
+    const restored = await pendingEditor(page, entry);
+    await restored.getByRole("button", { name: "Main", exact: true }).click();
+    await expect(restored.getByRole("radio", { name: "Default", exact: true })).toBeChecked();
+    await expect(restored.getByRole("radio", { name: "Default", exact: true })).toBeDisabled();
+    await expect(restored.getByLabel("Flow name", { exact: true })).toBeDisabled();
+    await expect(restored.getByRole("button", { name: "Filters", exact: true })).toBeHidden();
+    await expect(restored.getByLabel("Position", { exact: true })).toBeHidden();
+    await expect(restored.getByLabel("Weight", { exact: true })).toBeHidden();
+    await restored.getByRole("button", { name: "Schema", exact: true }).click();
+    await expect(restored.getByRole("textbox", { name: "Direct URL", exact: true })).toHaveValue(DESTINATION);
+    await restored.getByRole("button", { name: "Retry original creation", exact: true }).click();
+    await expect(restored).toBeHidden();
+    expect(control.creates).toHaveLength(2);
+    expect(control.creates[1]).toEqual(original);
+    expect(control.apiWrites).toEqual(["POST /api/admin/flows", "POST /api/admin/flows"]);
+    expect(control.taskRequests).toEqual([]);
+    expect(control.unexpected).toEqual([]);
+    const key = `flow-creation:v2:${entry === "standalone" ? "standalone" : "inline:1"}`;
+    expect(await page.evaluate((recoveryKey) => sessionStorage.getItem(recoveryKey), key)).toBeNull();
+  });
+}
+
+for (const entry of ["standalone", "inline"] as const) {
   test(`#172 ${entry} creates one complete Flow payload with Monitoring drafts preserved across tabs`, async ({
     page,
   }) => {

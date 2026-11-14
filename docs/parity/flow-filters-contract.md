@@ -31,6 +31,25 @@ emits a structured warning without raw query values. Default Flow remains an
 unfiltered fallback. Explicit link and visitor-binding selection retain their
 own selection rules.
 
+## Default Flow configuration
+
+The standalone and Campaign inline editors hide Filters and Position for Default;
+the standalone editor also hides Weight because it does not affect fallback
+selection. These fields remain stored. Switching back to Regular or Forced
+restores the same draft, including incomplete filter inputs. The Filters editor
+stays mounted while hidden. The original position-based comparison screenshots
+prove the Filters/Position difference; they do not establish weight-based parity.
+
+All API Flow types accept only `string | null` Filters with at most 32768 UTF-16
+code units before the existing trim normalization. Default may retain bounded
+unknown or malformed dormant conditions. Regular and Forced must pass executable
+filter validation, including when inactive. PUT validates the final merged type;
+changing only the type revalidates the inherited conditions. Inserting a Favourite
+as Regular also revalidates its formerly dormant conditions. Position and Weight
+remain integers from 0 to 10000. Hidden storage errors are shown on Main with a
+path to temporarily choose Regular and repair the fields. Creation recovery
+retries its original payload and UUID without rebuilding it.
+
 ## Official feature comparison
 
 | Family | Current input and behavior | Limits / differences |
@@ -41,7 +60,7 @@ own selection rules.
 | Country, region, city, continent | Trusted Cloudflare request metadata; country alpha-2, region `COUNTRY_REGION` | Missing metadata is unavailable, not an empty country |
 | IP / IPv6 | Trusted edge IP only; address, CIDR, ordered full-address range; mapped IPv6 normalized | Query and X-Forwarded-For cannot override it; IP masks/PCRE are not supported |
 | ISP / ASN | Cloudflare organization and numeric ASN | Organization does not establish a mobile operator |
-| Proxy, mobile operator, connection type | Existing rows remain visible with provider-required explanations | No configured trusted provider; new choices disabled; existing rows must be removed before save |
+| Proxy, mobile operator, connection type | Existing rows remain visible with provider-required explanations | No configured trusted provider; new choices disabled; the editor blocks executable saves until these rows are removed, while Default can retain them dormant |
 | Device, model, OS/version, browser/version | Parsed request User-Agent and configured Bot rules | Unidentified fields remain unavailable; this is observable metadata, not device attestation |
 | UserAgent, language, browser locale | Request headers; Accept-Language quality ordering | Bounded normalized strings |
 | Bot / Campaign uniqueness | Actual Bot rule decision / actual uniqueness result | Boolean value sets retain every value and their AND/OR relation |
@@ -64,9 +83,11 @@ a numeric lifetime total; unknown or expired gaps never become zero. SQL COUNT/S
 nonnegative and within safe numeric bounds; known totals must be monotonic. Duplicate rows, truncated
 results (more than 1000 groups), invalid responses and read timeouts are
 unavailable. A validated empty AE response establishes short-window zero; lifetime
-zero also requires complete ledger coverage. The logical cache age is
-five seconds; a 1.5-second deadline covers cache and SQL reads. Late SQL completion
-cannot publish the expired result. AE sampling, ingestion delay and caching mean
+zero also requires complete ledger coverage. Non-routing callers may reuse the
+five-second logical cache; real-time click allocation explicitly bypasses both
+KV reads and writes. The mutable routing graph is loaded from primary D1 on each
+click, and click/CTA responses use `no-store`. A 1.5-second deadline covers count
+reads. Late SQL completion cannot publish the expired result. AE sampling and ingestion delay mean
 these limits can overshoot; they cannot serve as a billing/capacity ledger.
 
 ## Inbound mapping and lifecycle
@@ -99,8 +120,9 @@ Chromium fixtures cover structured editing, invalid save gates, multivalue
 booleans, incomplete drafts across Tabs and independent Source/Campaign maps.
 Fixture browser results do not prove remote schema or business availability.
 
-The unified PR still requires final exact-HEAD checks, migration guard/drift,
-Preview and deployment verification. The final live filter-to-destination browser
-matrix, permanent-ledger coverage and any provider-backed parity remain
-explicit acceptance gaps. Do not close #190 from unit tests or visible controls
-alone.
+Each delivery stage requires exact-HEAD local preflight and real remote-binding
+acceptance, a reviewed PR, and the guarded production release with drift/migration
+checks and online business verification. Actions/Preview is not a release gate.
+The full live filter-to-destination matrix, permanent-ledger coverage and
+provider-backed parity need their own evidence; Default configuration acceptance
+does not establish these wider capabilities. Issue state remains in GitHub.
