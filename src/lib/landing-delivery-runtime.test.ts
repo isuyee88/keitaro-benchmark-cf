@@ -189,6 +189,27 @@ async function pairedVersion(f: Fixture, pairs: Extract<FlowDeliveryVersionInput
     }),
   };
 }
+async function tiedPairedFixture(stage: Stage) {
+  const base = await fixture({ mode: "paired", stage });
+  await base.DB.batch(
+    Array.from({ length: 12 }, (_, index) =>
+      base.DB.prepare("INSERT INTO offers(id,name,url) VALUES(?,?,?)").bind(
+        100 + index,
+        `Tied Offer ${index}`,
+        `https://offer-${100 + index}.example/`,
+      ),
+    ),
+  );
+  const pairs = Array.from({ length: 12 }, (_, index) => ({
+    rowId: `row:${index}`,
+    landingId: "3",
+    landingVersionId: base.landing.landingVersionId,
+    offerId: String(100 + index),
+    weight: 1,
+    position: 0,
+  }));
+  return { ...(await pairedVersion(base, pairs)), pairs };
+}
 
 describe("immutable v2 Landing delivery executor", () => {
   for (const mode of ["paired", "independent"] as const) {
@@ -395,6 +416,35 @@ describe("immutable v2 Landing delivery executor", () => {
     const binding = vi.fn(async (_choice: unknown) => ({ landingId: "3", offerId: "5" }));
     expect((await continueFrom(f, payload, "external", { binding })).ok).toBe(false);
     expect(binding.mock.calls[0]?.[0]).toMatchObject({ eligibleOfferIds: ["4"], proposedOfferId: "4" });
+  });
+
+  it("preserves all 12 original same-position paired rows at entry rather than sorting row IDs lexically", async () => {
+    const f = await tiedPairedFixture("before_click");
+    const binding = vi.fn(async (choice: { proposedLandingId: string; proposedOfferId: string }) => ({
+      landingId: choice.proposedLandingId,
+      offerId: choice.proposedOfferId,
+    }));
+    const result = await enter(f, { binding });
+    // The fixed root's pair seed falls into original row 2, not lexically reordered row 10.
+    expect(result).toMatchObject({ ok: true, selectedOfferId: "102", actualOfferId: "102" });
+    expect(binding.mock.calls[0]?.[0]).toMatchObject({
+      pairedRows: f.pairs.map(({ landingId, offerId, weight }) => ({ landingId, offerId, weight })),
+    });
+  });
+
+  it("preserves all 12 original same-position paired rows when choosing the After CTA Offer", async () => {
+    const f = await tiedPairedFixture("after_click");
+    const { payload } = await capability(f, await enter(f));
+    const binding = vi.fn(async (choice: { proposedLandingId: string; proposedOfferId: string }) => ({
+      landingId: choice.proposedLandingId,
+      offerId: choice.proposedOfferId,
+    }));
+    const result = await continueFrom(f, payload, "external", { binding });
+    // The fixed root's Offer seed falls into original row 8, not lexically reordered row 6.
+    expect(result).toMatchObject({ ok: true, selectedOfferId: "108", actualOfferId: "108" });
+    expect(binding.mock.calls[0]?.[0]).toMatchObject({
+      pairedRows: f.pairs.map(({ landingId, offerId, weight }) => ({ landingId, offerId, weight })),
+    });
   });
 
   it("paired After accepts its no-Landing group without mixing another group's Offer", async () => {

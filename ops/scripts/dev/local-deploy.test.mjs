@@ -202,6 +202,8 @@ function adapterFixture(
     writeFile,
     healthPatch,
     healthStatus = 200,
+    publisher = "1",
+    deliveryProtocol = { reader: 2, publisher: Number(publisher) },
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
@@ -209,6 +211,7 @@ function adapterFixture(
   for (const path of ["dist", ".wrangler/deploy", "common"]) mkdirSync(join(root, path), { recursive: true });
   const config = {
     name: "keitaro-benchmark-cf",
+    vars: { LANDING_DELIVERY_PUBLISHER: publisher },
     migrations: [{ tag: "v3-click-context", new_sqlite_classes: ["ClickContextShard"] }],
     durable_objects: { bindings: [] },
     d1_databases: [
@@ -318,6 +321,7 @@ function adapterFixture(
             environment: "prod",
             db: "1.30.0",
             cloudflareVersion: { id: active, tag: `gh-${sha}` },
+            ...(active === after ? { landingDeliveryProtocol: deliveryProtocol } : {}),
             ...healthPatch,
           },
   });
@@ -346,6 +350,22 @@ test("real local adapter executes guarded release using injected transports with
   assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
   assert.ok(f.calls.every((call) => call.options.shell === false));
   assert.ok(!f.calls.some((call) => call.program === "gh"));
+});
+
+test("real adapter blocks v2 publication until the deployed version has an accepted reader floor", async (t) => {
+  const f = adapterFixture(t, { publisher: "2" });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /protocol|reader|publisher/i);
+  assert.equal(
+    f.calls.some((call) => call.args[1] === "deploy"),
+    false,
+  );
+});
+
+test("real adapter refuses to confirm a successful upload whose running reader differs from source", async (t) => {
+  const f = adapterFixture(t, { deliveryProtocol: { reader: 1, publisher: 1 } });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /protocol|reader|recovery/i);
+  assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+  assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 0);
 });
 test("adapter rejects changed build before migration and never uploads", async (t) => {
   const f = adapterFixture(t);

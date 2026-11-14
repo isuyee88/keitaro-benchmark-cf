@@ -32,8 +32,9 @@ async function setup(
   stage: "before_click" | "after_click",
   kind: "local" | "redirect",
   cookies = true,
+  noLanding = false,
 ) {
-  const f = await independentFixture(stage);
+  const f = await independentFixture(stage, noLanding);
   fixtures.push(f);
   f.DB.exec(`UPDATE flows SET landing_offer_mode='${mode}',offer_selection='${stage}' WHERE id=2;
     INSERT INTO app_settings(key,value) VALUES('privacy','{"allowCollectingData":true}');`);
@@ -70,8 +71,8 @@ async function setup(
           pairs: [
             {
               rowId: "row:0",
-              landingId: "3",
-              landingVersionId: landing.landingVersionId,
+              landingId: noLanding ? "" : "3",
+              landingVersionId: noLanding ? null : landing.landingVersionId,
               offerId: "4",
               weight: 100,
               position: 0,
@@ -80,7 +81,9 @@ async function setup(
         }
       : {
           ...identity,
-          landingPool: [{ landingId: "3", landingVersionId: landing.landingVersionId, weight: 100, position: 0 }],
+          landingPool: noLanding
+            ? []
+            : [{ landingId: "3", landingVersionId: landing.landingVersionId, weight: 100, position: 0 }],
           offerPool: [{ offerId: "4", weight: 100, position: 0 }],
         },
   );
@@ -166,25 +169,30 @@ describe("v2 public entry route and accounting", () => {
     expect(entry.headers.getSetCookie()).toEqual([]);
   });
 
-  it.each([
-    {
-      name: "privacy",
-      sql: `UPDATE app_settings SET value='{"allowCollectingData":false}' WHERE key='privacy'`,
-      clicks: 0,
-    },
-    { name: "Flow collection", sql: "UPDATE flows SET collect_clicks=0 WHERE id=2", clicks: 0 },
-    {
-      name: "tracking cookies",
-      sql: `INSERT INTO app_settings(key,value) VALUES('main','{"trackingCookies":false}')`,
-      clicks: 1,
-    },
-  ])("honors $name disabled after the first live snapshot", async ({ sql, clicks }) => {
-    const f = await setup("paired", "after_click", "redirect");
-    // The route retains its earlier allowed snapshot; the delivery primary read observes this change.
-    f.DB.exec(sql);
-    const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
-    expect(entry.status).toBe(200);
-    expect(f.writeClick).toHaveBeenCalledTimes(clicks);
-    expect(entry.headers.getSetCookie()).toEqual([]);
-  });
+  for (const mode of ["paired", "independent"] as const)
+    for (const noLanding of [false, true])
+      it.each([
+        {
+          name: "privacy",
+          sql: `UPDATE app_settings SET value='{"allowCollectingData":false}' WHERE key='privacy'`,
+          clicks: 0,
+        },
+        { name: "Flow collection", sql: "UPDATE flows SET collect_clicks=0 WHERE id=2", clicks: 0 },
+        {
+          name: "tracking cookies",
+          sql: `INSERT INTO app_settings(key,value) VALUES('main','{"trackingCookies":false}')`,
+          clicks: 1,
+        },
+      ])(
+        `${mode} ${noLanding ? "Offer-only" : "Landing"} honors $name disabled after the first live snapshot`,
+        async ({ sql, clicks }) => {
+          const f = await setup(mode, "after_click", "redirect", true, noLanding);
+          // The route retains its earlier allowed snapshot; the delivery primary read observes this change.
+          f.DB.exec(sql);
+          const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
+          expect(entry.status).toBe(noLanding ? 302 : 200);
+          expect(f.writeClick).toHaveBeenCalledTimes(clicks);
+          expect(entry.headers.getSetCookie()).toEqual([]);
+        },
+      );
 });

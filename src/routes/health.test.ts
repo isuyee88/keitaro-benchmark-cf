@@ -14,6 +14,15 @@ function env(versionMetadata?: { id: string; tag: string; timestamp: string }) {
 }
 
 describe("GET /api/health", () => {
+  it("reports the compiled Landing reader and defaults publication to the compatibility floor", async () => {
+    const response = await health.request("/", {}, env());
+    expect(await response.json()).toMatchObject({ landingDeliveryProtocol: { reader: 2, publisher: 1 } });
+  });
+  it("reports only a valid explicit v2 publisher and never accepts a configured reader override", async () => {
+    const configured = { ...env(), LANDING_DELIVERY_PUBLISHER: "2", LANDING_DELIVERY_READER: "99" };
+    const response = await health.request("/", {}, configured as never);
+    expect(await response.json()).toMatchObject({ landingDeliveryProtocol: { reader: 2, publisher: 2 } });
+  });
   it("reports degraded health when the database request fails", async () => {
     const response = await health.request("/", {}, {
       ENVIRONMENT: "preview",

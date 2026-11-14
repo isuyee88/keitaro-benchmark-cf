@@ -64,6 +64,74 @@ describe("Landing delivery management and immutable publication", () => {
     expect(response.status).toBe(201);
     return ((await response.json()) as { row: Row }).row;
   };
+  const captureParentBindings = (pattern: RegExp) => {
+    const counts: number[] = [];
+    const prepare = DB.prepare;
+    DB.prepare = ((sql: string) => {
+      const statement = prepare(sql);
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...params: unknown[]) => {
+        if (pattern.test(sql)) counts.push(params.length);
+        return bind(...params);
+      };
+      return statement;
+    }) as typeof DB.prepare;
+    return counts;
+  };
+  const seedSharedLocalFlows = (count: number) => {
+    for (let index = 0; index < count; index++) {
+      const id = 1000 + index;
+      DB.raw
+        .prepare(
+          "INSERT INTO flows(id,campaign_id,name,state,landing_offer_mode,schema_revision) VALUES(?,'1',?,'active','independent',?)",
+        )
+        .run(id, `Shared ${index}`, `shared-${index}`);
+      DB.raw.prepare("INSERT INTO flow_landing_pool(flow_id,landing_id,weight,position) VALUES(?,'2',100,0)").run(id);
+      DB.raw.prepare("INSERT INTO flow_offer_pool(flow_id,offer_id,weight,position) VALUES(?,'1',100,0)").run(id);
+    }
+  };
+
+  it("keeps the final 50-Landing independent Flow write within D1's 100 parameter limit", async () => {
+    const prefix = '<a href="{offer}">Continue</a>';
+    const largestHtml = prefix + '"'.repeat(1_048_576 - new TextEncoder().encode(prefix).length);
+    const landingPool = Array.from({ length: 50 }, (_value, index) => ({ landing_id: String(100 + index) }));
+    for (const [index, row] of landingPool.entries())
+      DB.raw
+        .prepare("INSERT INTO landings(id,name,type,html) VALUES(?,'Pool','local',?)")
+        .run(row.landing_id, index === 0 ? largestHtml : localHtml);
+    const counts = captureParentBindings(/^INSERT INTO flows\b/);
+    await create(flow("independent", "before_click", { landing_pool: landingPool }));
+    expect(counts.length).toBeGreaterThan(0);
+    expect(Math.max(...counts)).toBeLessThanOrEqual(100);
+  });
+
+  it("keeps a multi-Flow Campaign activation write within D1's 100 parameter limit", async () => {
+    seedSharedLocalFlows(40);
+    DB.raw.exec("UPDATE campaigns SET state='inactive' WHERE id=1");
+    const counts = captureParentBindings(/^UPDATE campaigns SET/);
+    const response = await call("PUT", "/api/admin/campaigns/1", {
+      name: "Activated together",
+      state: "active",
+      default_offer_id: "1",
+    });
+    expect(response.status).toBe(200);
+    expect(counts.length).toBeGreaterThan(0);
+    expect(Math.max(...counts)).toBeLessThanOrEqual(100);
+  });
+
+  it("keeps a shared Landing update across many live Flows within D1's 100 parameter limit", async () => {
+    seedSharedLocalFlows(40);
+    const counts = captureParentBindings(/^UPDATE landings SET/);
+    const response = await call("PUT", "/api/admin/landings/2", {
+      name: "Shared edited local",
+      type: "local",
+      html: '<a href="{offer}">Updated</a>',
+      state: "active",
+    });
+    expect(response.status).toBe(200);
+    expect(counts.length).toBeGreaterThan(0);
+    expect(Math.max(...counts)).toBeLessThanOrEqual(100);
+  });
 
   it("preserves the documented one MiB UTF-8 local HTML boundary without JSON-escape inflation", async () => {
     const prefix = '<a href="{offer}">Continue</a>';
