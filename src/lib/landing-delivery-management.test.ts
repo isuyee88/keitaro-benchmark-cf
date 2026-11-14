@@ -5,6 +5,7 @@ import { loadLiveClickConfig } from "./live-click-config";
 import { syncCampaignFlows, type FlowConfig } from "./flow-config";
 import { loadFlowDeliveryVersion, loadLandingDeliveryVersion } from "./runtime-delivery-versions";
 import { loadFlowRuntimeVersion } from "./runtime-versions";
+import { independentLandingGuard } from "./independent-activation";
 
 type Row = Record<string, unknown>;
 const origin = "https://tracker.example";
@@ -289,6 +290,21 @@ describe("Landing delivery management and immutable publication", () => {
     const response = await call("PUT", "/api/admin/domains/1", { hostname: "landing.example", status: "active" });
     expect(response.status).toBe(400);
     expect(DB.raw.prepare("SELECT hostname FROM domains WHERE id=1").get()).toEqual({ hostname: "campaign.example" });
+  });
+
+  it("keeps one MiB HTML activation guard bindings below D1's string limit", async () => {
+    const prefix = '<a href="{offer}">Continue</a>';
+    const html = prefix + '"'.repeat(1_048_576 - new TextEncoder().encode(prefix).length);
+    DB.raw.prepare("UPDATE landings SET html=? WHERE id=2").run(html);
+    const guard = await independentLandingGuard(DB, ["2"]);
+    if ("error" in guard) throw new Error(guard.error);
+    const largest = Math.max(
+      ...guard.params
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => new TextEncoder().encode(value).length),
+    );
+    expect(largest).toBeLessThanOrEqual(2_000_000);
+    expect(DB.raw.prepare(`SELECT ${guard.sql} AS valid`).get(...guard.params).valid).toBe(1);
   });
 
   it("does not require an unused top-level Redirect to execute overridden local Before pairs", async () => {
