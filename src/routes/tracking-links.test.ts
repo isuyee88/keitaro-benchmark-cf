@@ -655,6 +655,32 @@ describe("POST /api/admin/tracking-links", () => {
       expect(clickIds[1]).not.toBe(clickIds[0]);
       expect(kvGet).not.toHaveBeenCalled();
     });
+    it("Default Flow ignores dormant filters, position and weight using live primary D1 (#328)", async () => {
+      await seedCampaignAndOffer({ defaultOffer: false });
+      await seedFlow({ flowType: 1 });
+      await DB.prepare("UPDATE campaigns SET bind_visitors=NULL,flow_rotation='position' WHERE id=1").run();
+      await DB.prepare("UPDATE flows SET offer_id='1',filters='{broken',position=10000,weight=0 WHERE id=1").run();
+      await DB.prepare(
+        "INSERT INTO flows(id,campaign_id,name,state,is_default,offer_id,filters,position,weight) VALUES(2,'1','Nonmatching Regular','active',0,'1',?,0,100)",
+      )
+        .bind(JSON.stringify({ keyword: ["never-match"] }))
+        .run();
+      const session = vi.fn(() => ({ prepare: DB.prepare, batch: DB.batch }));
+      DB.withSession = session;
+      const kvGet = vi.spyOn(KV, "get");
+      const response = await app.request("https://tracker.test/c/1?keyword=default-probe", {}, env());
+      expect(response.status).toBe(302);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const target = new URL(response.headers.get("location")!);
+      expect(target.host).toBe("offer.example");
+      expect(await createCt3().verify(target.searchParams.get("subid")!, CLICK_SECRET, "")).toMatchObject({
+        campaignId: "1",
+        flowId: "1",
+        offerId: "1",
+      });
+      expect(session).toHaveBeenCalledWith("first-primary");
+      expect(kvGet).not.toHaveBeenCalled();
+    });
     it.each(["schema_revision", "runtime_revision"])(
       "reads live D1 despite an outdated same-ID Flow snapshot (%s)",
       async (column) => {

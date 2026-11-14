@@ -123,6 +123,92 @@ test("#299 malformed saved Filters expose an unavailable count instead of zero",
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 });
 
+test("Default Flow type switches preserve incomplete Filters and dormant Position and Weight", async ({ page }) => {
+  const state = await editorApi(page, "flows", { is_default: 0, position: 17, weight: 43 });
+  await page.goto("/flows/1");
+  const editor = page.getByRole("dialog");
+  const save = editor.getByRole("button", { name: "Save", exact: true });
+  const filters = editor.getByRole("button", { name: "Filters", exact: true });
+  await expect(editor.getByRole("radio", { name: "Regular", exact: true })).toBeChecked();
+  await expect(editor.getByLabel("Position", { exact: true })).toHaveValue("17");
+  await expect(editor.getByLabel("Weight", { exact: true })).toHaveValue("43");
+  await filters.click();
+  await editor.getByTestId("flow-filters-add").click();
+  await editor.getByLabel("Filter type 1").selectOption("parameter");
+  await editor.getByLabel("Filter values 1").fill("unfinished, ");
+  await expect(save).toBeDisabled();
+  await editor.getByRole("button", { name: "Main", exact: true }).click();
+  await editor.getByRole("radio", { name: "Default", exact: true }).check();
+  await expect(editor.getByRole("radio", { name: "Regular", exact: true })).not.toBeChecked();
+  await expect(editor.getByRole("radio", { name: "Forced", exact: true })).not.toBeChecked();
+  await expect(filters).toBeHidden();
+  await expect(editor.getByLabel("Position", { exact: true })).toBeHidden();
+  await expect(editor.getByLabel("Weight", { exact: true })).toBeHidden();
+  await expect(editor.getByTestId("flow-filters-editor")).toHaveCount(1);
+  await expect(editor.getByTestId("flow-filters-editor")).toBeHidden();
+  await expect(save).toBeEnabled();
+  await editor.getByRole("radio", { name: "Forced", exact: true }).check();
+  await expect(editor.getByRole("radio", { name: "Default", exact: true })).not.toBeChecked();
+  await expect(editor.getByRole("radio", { name: "Regular", exact: true })).not.toBeChecked();
+  await expect(editor.getByLabel("Position", { exact: true })).toHaveValue("17");
+  await expect(editor.getByLabel("Weight", { exact: true })).toHaveValue("43");
+  await expect(filters).toHaveText("Filters (1)");
+  await filters.click();
+  await expect(editor.getByLabel("Filter configuration JSON")).toHaveCount(0);
+  await expect(editor.getByLabel("Filter values 1")).toHaveValue("unfinished, ");
+  await expect(editor.getByLabel("Filter parameter 1")).toHaveValue("");
+  await expect(save).toBeDisabled();
+  await editor.getByLabel("Filter parameter 1").fill("creative");
+  await expect(save).toBeEnabled();
+  expect(state.writes).toHaveLength(0);
+});
+
+test("Default Flow saves and reopens dormant malformed Filters without clearing other configuration", async ({
+  page,
+}) => {
+  const dormant = "{broken legacy filters";
+  const state = await editorApi(page, "flows", {
+    is_default: "1",
+    filters: dormant,
+    position: 31,
+    weight: 27,
+    notes: "Preserved Default notes",
+    monitoring: 1,
+  });
+  await page.goto("/flows/1");
+  const editor = page.getByRole("dialog");
+  const save = editor.getByRole("button", { name: "Save", exact: true });
+  await expect(editor.getByRole("radio", { name: "Default", exact: true })).toBeChecked();
+  await expect(editor.getByRole("button", { name: "Filters", exact: true })).toBeHidden();
+  await expect(editor.getByLabel("Position", { exact: true })).toBeHidden();
+  await expect(editor.getByLabel("Weight", { exact: true })).toBeHidden();
+  await expect(save).toBeEnabled();
+  await editor.getByRole("button", { name: "Notes", exact: true }).click();
+  await expect(editor.getByLabel("Notes", { exact: true })).toHaveValue("Preserved Default notes");
+  await editor.getByLabel("Notes", { exact: true }).fill("Updated Default notes");
+  await save.click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(state.writes[0]).toMatchObject({
+    is_default: 1,
+    filters: dormant,
+    position: 31,
+    weight: 27,
+    monitoring: 1,
+    direct_url: "https://target.example/",
+    notes: "Updated Default notes",
+  });
+  await page.goto("/flows/1");
+  await expect(editor.getByRole("radio", { name: "Default", exact: true })).toBeChecked();
+  await expect(editor.getByRole("button", { name: "Filters", exact: true })).toBeHidden();
+  await editor.getByRole("radio", { name: "Regular", exact: true }).check();
+  await expect(editor.getByLabel("Position", { exact: true })).toHaveValue("31");
+  await expect(editor.getByLabel("Weight", { exact: true })).toHaveValue("27");
+  await editor.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(editor.getByLabel("Filter configuration JSON")).toHaveValue(dormant);
+  await expect(save).toBeDisabled();
+  expect(state.writes).toHaveLength(1);
+});
+
 test("#299 Flow tab count labels remain separated at mobile and desktop widths", async ({ page }) => {
   await editorApi(page, "flows", { filters: JSON.stringify({ country: ["US", "CA"] }) });
   for (const width of [390, 1440]) {
