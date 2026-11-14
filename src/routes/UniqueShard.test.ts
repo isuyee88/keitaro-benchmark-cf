@@ -154,6 +154,155 @@ describe("paired original-row visitor bundles", () => {
     proposedOfferId: pairs[seed % pairs.length].offerId,
     ...extra,
   });
+  const afterEntry = (seed = 0, extra: Partial<VisitorBundleBindingRequest> = {}) =>
+    request(seed, { selectionStage: "after", proposedOfferId: "", ...extra });
+  const afterCta = (seed = 0, extra: Partial<VisitorBundleBindingRequest> = {}) =>
+    request(seed, {
+      stage: "cta",
+      selectionStage: "after",
+      eligibleLandingIds: ["L1"],
+      eligibleOfferIds: ["O1", "O2"],
+      pairedRows: pairs.slice(0, 2),
+      proposedLandingId: "L1",
+      proposedOfferId: seed % 2 === 0 ? "O1" : "O2",
+      ...extra,
+    });
+
+  it("defers paired After Offer selection while preserving the weighted Landing and affinity", async () => {
+    const { shard, reopen, map } = makeShard();
+    expect(await shard.selectVisitorBundle(afterEntry())).toEqual({ landingId: "L1", offerId: "" });
+    expect(await reopen().selectVisitorBundle(afterEntry(2))).toEqual({ landingId: "L1", offerId: "" });
+    expect([...map].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({
+      landingId: "L1",
+      offerId: "",
+    });
+    expect(await shard.selectVisitorBundle(afterCta(1))).toEqual({ landingId: "L1", offerId: "O2" });
+    expect(await shard.selectVisitorBundle(afterEntry(2))).toEqual({ landingId: "L1", offerId: "" });
+    expect(await reopen().selectVisitorBundle(afterCta())).toEqual({ landingId: "L1", offerId: "O2" });
+  });
+
+  it("keeps paired After SL on one Landing while allowing its sibling Offers to rotate", async () => {
+    const { shard, map } = makeShard();
+    await shard.selectVisitorBundle(afterEntry(0, { policy: "sl" }));
+    expect(await shard.selectVisitorBundle(afterEntry(2, { policy: "sl" }))).toEqual({ landingId: "L1", offerId: "" });
+    expect(await shard.selectVisitorBundle(afterCta(1, { policy: "sl" }))).toEqual({ landingId: "L1", offerId: "O2" });
+    expect(await shard.selectVisitorBundle(afterCta(0, { policy: "sl" }))).toEqual({ landingId: "L1", offerId: "O1" });
+    expect([...map].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({ offerId: "" });
+  });
+
+  it("replaces an ineligible deferred Offer only from the bound Landing's current pairs", async () => {
+    const { shard } = makeShard();
+    await shard.selectVisitorBundle(afterEntry());
+    await shard.selectVisitorBundle(afterCta());
+    expect(
+      await shard.selectVisitorBundle(
+        afterCta(0, {
+          pairedRows: [{ landingId: "L1", offerId: "O2", weight: 1 }],
+          eligibleOfferIds: ["O2"],
+          proposedOfferId: "O2",
+        }),
+      ),
+    ).toEqual({ landingId: "L1", offerId: "O2" });
+  });
+
+  it("selects an Offer at entry for an After Offer-only branch without creating a Landing", async () => {
+    const { shard } = makeShard();
+    const offerOnly = {
+      eligibleLandingIds: [],
+      eligibleOfferIds: ["O1", "O2"],
+      proposedLandingId: "",
+      pairedRows: [
+        { landingId: "", offerId: "O1", weight: 1 },
+        { landingId: "", offerId: "O2", weight: 1 },
+      ],
+    };
+    expect(await shard.selectVisitorBundle(afterEntry(0, { ...offerOnly, proposedOfferId: "O1" }))).toEqual({
+      landingId: "",
+      offerId: "O1",
+    });
+    expect(await shard.selectVisitorBundle(afterEntry(1, { ...offerOnly, proposedOfferId: "O2" }))).toEqual({
+      landingId: "",
+      offerId: "O1",
+    });
+  });
+
+  it("uses the sum of paired Landing weights even when a group exceeds a single-row weight limit", async () => {
+    const { shard } = makeShard();
+    const large = pairs.map((row) => ({ ...row, weight: 10_000 }));
+    const outcomes = await Promise.all(
+      [0, 10_000, 20_000].map((seed, index) =>
+        shard.selectVisitorBundle(
+          afterEntry(seed, {
+            visitorKey: String(index + 1).repeat(64),
+            pairedRows: large,
+            proposedLandingId: index === 2 ? "L2" : "L1",
+          }),
+        ),
+      ),
+    );
+    expect(outcomes).toEqual([
+      { landingId: "L1", offerId: "" },
+      { landingId: "L1", offerId: "" },
+      { landingId: "L2", offerId: "" },
+    ]);
+  });
+
+  it.each([{ flowVersionId: "c".repeat(64) }, { generation: "new-generation" }])(
+    "finishes historical paired CTA without overwriting a newer entry: %j",
+    async (changed) => {
+      const { shard, map } = makeShard();
+      await shard.selectVisitorBundle(afterEntry());
+      await shard.selectVisitorBundle(afterEntry(2, changed));
+      const before = structuredClone([...map]);
+      expect(await shard.selectVisitorBundle(afterCta(1))).toEqual({ landingId: "L1", offerId: "O2" });
+      expect([...map]).toEqual(before);
+    },
+  );
+
+  it("finishes paired CTA after a same-version Landing change without replacing the newer Landing", async () => {
+    const { shard, map } = makeShard();
+    await shard.selectVisitorBundle(afterEntry());
+    const available = [{ landingId: "L2", offerId: "O3", weight: 1 }];
+    await shard.selectVisitorBundle(
+      afterEntry(0, {
+        pairedRows: available,
+        eligibleLandingIds: ["L2"],
+        eligibleOfferIds: ["O3"],
+        proposedLandingId: "L2",
+      }),
+    );
+    const before = structuredClone([...map]);
+    expect(await shard.selectVisitorBundle(afterCta())).toEqual({ landingId: "L1", offerId: "O1" });
+    expect([...map]).toEqual(before);
+  });
+
+  it("accepts a paired Before CTA restricted to its signed chosen Offer without target writes", async () => {
+    const { shard, map } = makeShard();
+    await shard.selectVisitorBundle(request());
+    const before = structuredClone([...map]);
+    expect(
+      await shard.selectVisitorBundle(
+        afterCta(0, {
+          selectionStage: "before",
+          eligibleOfferIds: ["O1"],
+          pairedRows: [{ landingId: "L1", offerId: "O1", weight: 1 }],
+        }),
+      ),
+    ).toEqual({ landingId: "L1", offerId: "O1" });
+    expect([...map]).toEqual(before);
+  });
+
+  it.each([
+    { pairedRows: pairs },
+    { eligibleLandingIds: ["L1", "L2"] },
+    { pairedRows: [{ landingId: "", offerId: "O1", weight: 1 }] },
+    { selectionStage: "before" as const },
+    { proposedOfferId: "O3" },
+  ])("rejects paired CTA proposals outside its single-Landing/Before contract: %j", async (changed) => {
+    const { shard, map } = makeShard();
+    await expect(shard.selectVisitorBundle(afterCta(0, changed))).rejects.toThrow("Invalid visitor bundle request");
+    expect(map.size).toBe(0);
+  });
   it("concurrent first visits converge on one legal complete pair and survive restart", async () => {
     const { shard, reopen } = makeShard();
     expect(await Promise.all([shard.selectVisitorBundle(request()), shard.selectVisitorBundle(request(2))])).toEqual([
