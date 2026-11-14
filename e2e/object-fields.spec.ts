@@ -381,7 +381,7 @@ test("#17 Flow Schema/Monitoring/Notes 保存后读回", async ({ page }) => {
   await page.getByText("Advanced legacy delivery", { exact: true }).click();
   await page.getByLabel("Legacy delivery").selectOption("preload");
   await page.getByRole("button", { name: "Monitoring", exact: true }).click();
-  await page.getByLabel("Monitoring").check();
+  await page.getByRole("checkbox", { name: "Monitoring", exact: true }).check();
   await page.getByRole("button", { name: "Notes", exact: true }).click();
   await page.getByLabel("Notes").fill("flow note");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -963,7 +963,7 @@ for (const context of ["standalone", "Campaign inline"] as const) {
   });
 }
 
-test("#104 legacy and imported Schema conflicts retain every target until an explicit mode choice", async ({
+test("#299 #104 legacy and imported Schema conflicts retain every target until an explicit mode choice", async ({
   page,
 }) => {
   const store = await mockEntities(page, {
@@ -983,7 +983,7 @@ test("#104 legacy and imported Schema conflicts retain every target until an exp
   });
   await page.goto("/flows/legacy");
   await page.getByRole("button", { name: "Schema", exact: true }).click();
-  await expect(page.getByTestId("flow-schema-error")).toContainText("Existing click behavior: Action (show_text)");
+  await expect(page.getByTestId("flow-schema-error")).toContainText("Existing click behavior: Action (Show as text)");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   const snapshot = page.getByTestId("flow-conflict-targets");
   await expect(snapshot).toContainText("https://");

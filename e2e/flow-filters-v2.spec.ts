@@ -133,12 +133,14 @@ test("#299 Flow tab count labels remain separated at mobile and desktop widths",
     const monitoring = dialog.getByRole("button", { name: "Monitoring", exact: true });
     await expect(filters).toHaveText("Filters (1)");
     await expect(monitoring).toHaveText("Monitoring (0)");
-    const tabs = await dialog.locator("button[aria-pressed]").evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const rect = button.getBoundingClientRect();
-        return { text: button.textContent, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-      }),
-    );
+    const tabs = await dialog
+      .getByRole("button", { name: /^(Main|Schema|Filters|Monitoring|Notes)$/ })
+      .evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const rect = button.getBoundingClientRect();
+          return { text: button.textContent, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        }),
+      );
     expect(tabs).toHaveLength(5);
     for (const [index, tab] of tabs.entries()) {
       expect(tab.left, `${width}px ${tab.text} left edge`).toBeGreaterThanOrEqual(0);

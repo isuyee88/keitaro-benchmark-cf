@@ -224,6 +224,29 @@ test("#299 Monitoring task loading and errors expose unknown totals instead of z
   }
 });
 
+test("#299 malformed Monitoring task responses stay unavailable and recover without losing the editor", async ({
+  page,
+}) => {
+  await monitoringApi(page);
+  let payload: unknown = { tasks: "invalid" };
+  await page.route("**/api/admin/flows/1/monitoring-tasks", (route) => route.fulfill({ json: payload }));
+  for (const malformed of [{ tasks: "invalid" }, {}, { tasks: null }, { tasks: [null] }]) {
+    payload = malformed;
+    await page.goto("/flows/1");
+    const monitoring = page.getByRole("button", { name: "Monitoring", exact: true });
+    await expect(monitoring).toHaveText("Monitoring (?)");
+    await monitoring.click();
+    await expect(page.getByTestId("flow-monitoring-panel").getByRole("alert")).toContainText(
+      "Invalid monitoring tasks response",
+    );
+    await expect(page.getByTestId("flow-monitoring-empty")).toHaveCount(0);
+    payload = { tasks: [] };
+    await page.getByRole("button", { name: "Retry tasks", exact: true }).click();
+    await expect(monitoring).toHaveText("Monitoring (0)");
+    await expect(page.getByTestId("flow-monitoring-empty")).toBeVisible();
+  }
+});
+
 test("#172 Monitoring distinguishes matched conditions from unapplied actions and shows history", async ({ page }) => {
   const { control, fixture } = await monitoringApi(page);
   control.tasks = [fixture];
