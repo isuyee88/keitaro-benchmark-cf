@@ -61,6 +61,7 @@ const MIGRATIONS = [
   "0046_conversion_click_context.sql",
   "0047_source_s2s_statuses.sql",
   "0048_flow_creation_receipts.sql",
+  "0049_landing_delivery_versions.sql",
 ];
 
 interface SqliteStatement {

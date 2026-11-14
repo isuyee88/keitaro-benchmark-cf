@@ -207,6 +207,27 @@ describe("versioned Landing delivery CTA capabilities", () => {
     ).toEqual(payload);
   });
 
+  it("rejects an oversized wire capability even when every individual field is bounded", async () => {
+    const payload = {
+      ...base,
+      aud: `https://${"a".repeat(60)}.${"b".repeat(60)}.${"c.".repeat(850)}example`,
+      campaignId: "c".repeat(128),
+      flowId: "f".repeat(128),
+      schemaRevision: "r".repeat(128),
+      landingId: "l".repeat(128),
+      rootClickId: "x".repeat(128),
+      chosenOfferId: "o".repeat(128),
+      sourceId: "s".repeat(128),
+      macros: Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`sub_id_${i + 1}`, "x".repeat(512)])),
+    };
+    const token = await rawToken(payload);
+    expect(payload.aud.length).toBeLessThanOrEqual(2048);
+    expect(bytes(JSON.stringify(payload.macros)).length).toBeLessThanOrEqual(4096);
+    expect(token.length).toBeGreaterThan(CTA_TOKEN_MAX_LENGTH);
+    await expect(signCtaDeliveryToken(payload, secret)).rejects.toThrow("Invalid CTA");
+    expect(await verifyCtaDeliveryToken(token, secret, "", { audience: payload.aud, now })).toBeNull();
+  });
+
   it.each([
     ["empty", ""],
     ["prefix only", "cta2"],

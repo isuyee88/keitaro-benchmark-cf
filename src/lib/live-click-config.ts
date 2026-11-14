@@ -29,6 +29,7 @@ export async function loadLiveClickConfig(database: D1Database, campaignId: stri
       ROW_NUMBER() OVER (PARTITION BY v.flow_id ORDER BY v.created_at DESC,v.flow_version_id) AS version_rank
       FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id
       WHERE f.campaign_id=? AND f.archived_at IS NULL AND f.landing_offer_mode='independent'
+      AND json_type(v.payload_json,'$.v')='integer' AND json_extract(v.payload_json,'$.v')=1
       AND v.schema_revision=f.schema_revision
       AND json_extract(v.payload_json,'$.campaignId')=CAST(f.campaign_id AS TEXT)
       AND json_extract(v.payload_json,'$.offerSelection')=f.offer_selection

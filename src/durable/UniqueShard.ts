@@ -104,8 +104,6 @@ function validBundleRequest(input: VisitorBundleBindingRequest): boolean {
     return false;
   if (input.pairedRows !== undefined || input.rowSeed !== undefined) {
     if (
-      input.stage !== "entry" ||
-      input.selectionStage !== "before" ||
       !Number.isInteger(input.rowSeed) ||
       input.rowSeed! < 0 ||
       input.rowSeed! > 0xffff_ffff ||
@@ -123,8 +121,21 @@ function validBundleRequest(input: VisitorBundleBindingRequest): boolean {
       )
     )
       return false;
+    if (
+      input.stage === "cta" &&
+      (input.eligibleLandingIds.length !== 1 ||
+        input.proposedLandingId === "" ||
+        input.eligibleLandingIds[0] !== input.proposedLandingId ||
+        !input.pairedRows.every((row) => row.landingId === input.proposedLandingId) ||
+        (input.selectionStage === "before" && input.eligibleOfferIds.length !== 1))
+    )
+      return false;
     const proposed = pickPairedRow(input.pairedRows, input.rowSeed!);
-    return proposed.landingId === input.proposedLandingId && proposed.offerId === input.proposedOfferId;
+    const deferred = input.stage === "entry" && input.selectionStage === "after" && proposed.landingId !== "";
+    return (
+      proposed.landingId === input.proposedLandingId &&
+      (deferred ? input.proposedOfferId === "" : proposed.offerId === input.proposedOfferId)
+    );
   }
   if (
     input.eligibleLandingIds.length
@@ -433,25 +444,47 @@ export class UniqueShard extends DurableObject {
         const cursor = page.size < CLEANUP_BATCH ? "" : [...page.keys()][page.size - 1];
         const ordinaryLandingId =
           reusable && input.eligibleLandingIds.includes(stored.landingId) ? stored.landingId : input.proposedLandingId;
-        const selectingOffer = input.proposedOfferId !== "";
+        const proposedSelectingOffer = input.proposedOfferId !== "";
         const ordinaryOfferId =
-          selectingOffer && input.policy === "slo" && reusable && input.eligibleOfferIds.includes(stored.offerId)
+          proposedSelectingOffer &&
+          input.policy === "slo" &&
+          reusable &&
+          input.eligibleOfferIds.includes(stored.offerId)
             ? stored.offerId
             : input.proposedOfferId;
         const paired = input.pairedRows
-          ? ((reusable && input.policy === "slo"
-              ? input.pairedRows.find((row) => row.landingId === stored.landingId && row.offerId === stored.offerId)
-              : undefined) ??
-            pickPairedRow(
-              reusable && input.policy === "sl" && input.pairedRows.some((row) => row.landingId === stored.landingId)
-                ? input.pairedRows.filter((row) => row.landingId === stored.landingId)
-                : input.pairedRows,
-              input.rowSeed!,
-            ))
+          ? (() => {
+              const rows = input.pairedRows!;
+              const boundRows = reusable ? rows.filter((row) => row.landingId === stored.landingId) : [];
+              if (input.stage === "entry" && input.selectionStage === "after") {
+                // Picking a complete row gives each Landing its original summed weight.
+                // A real Landing defers its Offer; an Offer-only branch delivers immediately.
+                const selected = pickPairedRow(boundRows.length ? boundRows : rows, input.rowSeed!);
+                if (selected.landingId) return { ...selected, offerId: "" };
+                return (
+                  (reusable && input.policy === "slo"
+                    ? boundRows.find((row) => row.offerId === stored.offerId)
+                    : undefined) ?? selected
+                );
+              }
+              return (
+                (reusable && input.policy === "slo"
+                  ? boundRows.find((row) => row.offerId === stored.offerId)
+                  : undefined) ??
+                pickPairedRow(input.policy === "sl" && boundRows.length ? boundRows : rows, input.rowSeed!)
+              );
+            })()
           : null;
         const landingId = paired?.landingId ?? ordinaryLandingId;
         const offerId = paired?.offerId ?? ordinaryOfferId;
-        const deferredOffer = reusable && stored.landingId === landingId ? stored.offerId : "";
+        const selectingOffer = paired ? offerId !== "" : proposedSelectingOffer;
+        const deferredOffer =
+          reusable &&
+          stored.landingId === landingId &&
+          (!input.pairedRows ||
+            input.pairedRows.some((row) => row.landingId === landingId && row.offerId === stored.offerId))
+            ? stored.offerId
+            : "";
         const record: BundleRecord = {
           generation: input.generation,
           flowVersionId: input.flowVersionId,

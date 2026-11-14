@@ -226,6 +226,63 @@ describe("paired original-row visitor bundles", () => {
     });
   });
 
+  it("keeps a paired After SL Offer-only group when a later proposal would choose a Landing", async () => {
+    const { shard, map } = makeShard();
+    const mixed = [
+      { landingId: "", offerId: "O1", weight: 1 },
+      { landingId: "", offerId: "O2", weight: 1 },
+      { landingId: "L2", offerId: "O3", weight: 1 },
+    ];
+    await shard.selectVisitorBundle(
+      afterEntry(0, { policy: "sl", pairedRows: mixed, proposedLandingId: "", proposedOfferId: "O1" }),
+    );
+    expect(await shard.selectVisitorBundle(afterEntry(5, { policy: "sl", pairedRows: mixed }))).toEqual({
+      landingId: "",
+      offerId: "O2",
+    });
+    expect([...map].find(([key]) => key.startsWith("visitor_bundle:v1:"))?.[1]).toMatchObject({
+      landingId: "",
+      offerId: "",
+    });
+  });
+
+  it.each(["sl", "slo"] as const)(
+    "keeps a paired After %s Landing when a later proposal would choose an Offer-only row",
+    async (policy) => {
+      const { shard } = makeShard();
+      const mixed = [
+        { landingId: "L1", offerId: "O1", weight: 1 },
+        { landingId: "", offerId: "O2", weight: 1 },
+      ];
+      await shard.selectVisitorBundle(afterEntry(0, { policy, pairedRows: mixed }));
+      expect(
+        await shard.selectVisitorBundle(
+          afterEntry(1, { policy, pairedRows: mixed, proposedLandingId: "", proposedOfferId: "O2" }),
+        ),
+      ).toEqual({ landingId: "L1", offerId: "" });
+    },
+  );
+
+  it("converges concurrent paired After CTA on one sibling Offer and rolls back a failed write", async () => {
+    let fail = false;
+    const { shard, map } = makeShard(undefined, async (key, value, storage) => {
+      if (key === "visitor_bundle_meta:v1" && fail) {
+        fail = false;
+        throw new Error("paired metadata write failed");
+      }
+      storage.set(key, value);
+    });
+    await shard.selectVisitorBundle(afterEntry());
+    const before = structuredClone([...map]);
+    fail = true;
+    await expect(shard.selectVisitorBundle(afterCta(1))).rejects.toThrow("paired metadata write failed");
+    expect([...map]).toEqual(before);
+    expect(await Promise.all([shard.selectVisitorBundle(afterCta()), shard.selectVisitorBundle(afterCta(1))])).toEqual([
+      { landingId: "L1", offerId: "O1" },
+      { landingId: "L1", offerId: "O1" },
+    ]);
+  });
+
   it("uses the sum of paired Landing weights even when a group exceeds a single-row weight limit", async () => {
     const { shard } = makeShard();
     const large = pairs.map((row) => ({ ...row, weight: 10_000 }));

@@ -38,7 +38,8 @@ export interface VisitorBundleBindingRequest {
   proposedLandingId: string;
   proposedOfferId: string;
   ttlSeconds: number;
-  /** Paired entry chooses atomically from these complete original rows, never their Cartesian product. */
+  /** Complete eligible pairs, never their Cartesian product. After entry returns only the Landing;
+   * CTA rows are restricted to its one Landing and Before's signed chosen Offer, if applicable. */
   pairedRows?: readonly VisitorPairedRow[];
   rowSeed?: number;
 }

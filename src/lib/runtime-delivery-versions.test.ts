@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import {
   loadFlowRuntimeVersion,
@@ -75,7 +75,10 @@ describe("versioned Landing delivery and paired/independent Flow snapshots", () 
   beforeEach(async () => {
     DB = await createTestD1();
   });
-  afterEach(() => DB?.close());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    DB?.close();
+  });
 
   it("expands Landing configuration without changing historical local defaults", () => {
     DB.raw.exec("INSERT INTO landings(id,name,html) VALUES(1,'Existing','<p>legacy</p>')");
@@ -373,4 +376,27 @@ describe("versioned Landing delivery and paired/independent Flow snapshots", () 
     await expect(loadLandingDeliveryVersion(DB, "3", version)).rejects.toThrow(invalidMessage);
     await expect(loadFlowDeliveryVersion(DB, "2", version)).rejects.toThrow(invalidMessage);
   });
+
+  it.each(["landing", "flow"])("rejects unsuccessful %s D1 batches even if a row is returned", async (kind) => {
+    vi.spyOn(DB, "batch").mockResolvedValueOnce([
+      { success: false, results: [] },
+      { success: true, results: [{}] },
+    ]);
+    await expect(
+      kind === "landing" ? saveLandingDeliveryVersion(DB, local) : saveFlowDeliveryVersion(DB, paired),
+    ).rejects.toThrow("Runtime delivery storage unavailable");
+  });
+
+  it.each(["landing", "flow"])(
+    "refuses to publish %s versions when their read-after-write row is missing",
+    async (kind) => {
+      vi.spyOn(DB, "batch").mockResolvedValueOnce([
+        { success: true, results: [] },
+        { success: true, results: [] },
+      ]);
+      await expect(
+        kind === "landing" ? saveLandingDeliveryVersion(DB, local) : saveFlowDeliveryVersion(DB, paired),
+      ).rejects.toThrow("Runtime delivery version conflict");
+    },
+  );
 });
