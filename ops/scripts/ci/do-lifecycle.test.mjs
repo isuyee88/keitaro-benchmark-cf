@@ -87,6 +87,17 @@ function remote(plan, extra = {}) {
 }
 
 describe("DO lifecycle release plan", () => {
+  it("requires an exported const compiled Landing reader rather than a mutable declaration", () => {
+    const health =
+      'import { landingDeliveryProtocol } from "../../shared/landing-delivery-release"; const result={landingDeliveryProtocol:landingDeliveryProtocol(c.env)};';
+    assert.throws(
+      () =>
+        call("deliveryProtocolSource", "export let LANDING_DELIVERY_READER = 2;", health, {
+          vars: { LANDING_DELIVERY_PUBLISHER: "1" },
+        }),
+      /compiled constant/,
+    );
+  });
   it("requires an already deployed reader before enabling Landing v2 publication", () => {
     assert.equal(typeof implementation.planDeliveryProtocol, "function");
     assert.throws(
