@@ -153,6 +153,68 @@ async function pick(page: Page | Locator, label: string, query: string, option: 
   await list.getByRole("option", { name: option }).click();
 }
 
+/** #318: measure rendered inputs, not just page overflow; reuse the existing mock fixture. */
+async function expectTargetRowLayout(
+  page: Page,
+  row: Locator,
+  targets: readonly string[],
+  numericFields: readonly string[],
+  removeName: string,
+  artifact: string,
+  widths: readonly number[] = [320, 390, 768, 1440],
+) {
+  const controls = [
+    ...targets.map((label) => combo(row, label)),
+    ...numericFields.map((label) => row.getByLabel(label, { exact: true })),
+    row.getByRole("button", { name: removeName, exact: true }),
+  ];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const control of controls) {
+      await expect(control).toBeVisible();
+      await expect(control).toBeEnabled();
+    }
+    await row.scrollIntoViewIfNeeded();
+    await row.screenshot({ path: test.info().outputPath(`${artifact}-${width}.png`) });
+    const bounds = await row.boundingBox();
+    expect(bounds, `row bounds at ${width}`).not.toBeNull();
+    const boxes = await Promise.all(controls.map((control) => control.boundingBox()));
+    await test.info().attach(`${artifact}-${width}-geometry`, {
+      body: Buffer.from(JSON.stringify({ width, bounds, boxes })),
+      contentType: "application/json",
+    });
+    for (const [index, box] of boxes.entries()) {
+      expect(box, `control ${index} bounds at ${width}`).not.toBeNull();
+      if (!box || !bounds) throw new Error("Visible row/control has no rendered bounds");
+      expect(box.width, `readable control ${index} at ${width}`).toBeGreaterThanOrEqual(
+        index < targets.length ? 160 : 60,
+      );
+      expect(box.height, `operable control ${index} at ${width}`).toBeGreaterThanOrEqual(32);
+      expect(box.x).toBeGreaterThanOrEqual(Math.max(0, bounds.x) - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(Math.min(width, bounds.x + bounds.width) + 1);
+    }
+    for (let left = 0; left < boxes.length; left++) {
+      for (let right = left + 1; right < boxes.length; right++) {
+        const a = boxes[left],
+          b = boxes[right];
+        if (!a || !b) throw new Error("Visible controls have no rendered bounds");
+        const overlapWidth = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const overlapHeight = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        expect(overlapWidth > 1 && overlapHeight > 1, `overlap ${left}/${right} at ${width}`).toBe(false);
+      }
+    }
+    if (width === 1440) {
+      const centers = boxes.map((box) => {
+        if (!box) throw new Error("Visible desktop control has no rendered bounds");
+        return box.y + box.height / 2;
+      });
+      expect(Math.max(...centers) - Math.min(...centers), "desktop controls stay on one row").toBeLessThanOrEqual(2);
+    }
+  }
+  // The single selection/save journey is mobile; viewport changes do not repeat writes.
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
 test("#292 Flow relation catalogs request bounded pages without eagerly draining later pages", async ({ page }) => {
   const fixture = await relationFixture(page);
   await page.goto("/flows/f1");
@@ -430,10 +492,11 @@ for (const target of [
   });
 }
 
-test("#292 Flow rows and independent pools search server pages and preserve weights and allocation constraints", async ({
+test("#292/#318 Flow rows and independent pools remain readable and preserve weights and allocation constraints", async ({
   page,
 }) => {
   const fixture = await relationFixture(page);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/flows/f1");
   await pick(page, "Campaign", "Campaign 300", /^Campaign 300\b/);
   await page.getByRole("button", { name: "Schema", exact: true }).click();
@@ -441,14 +504,29 @@ test("#292 Flow rows and independent pools search server pages and preserve weig
   await pick(page, "Landing", "Landing 300", /^Landing 300\b/);
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await page.getByRole("button", { name: "Add rotation row", exact: true }).click();
+  await expectTargetRowLayout(
+    page,
+    page.getByTestId("flow-rows-editor").locator(":scope > div").first(),
+    ["Row 1 landing", "Row 1 offer"],
+    ["Row 1 weight", "Row 1 position"],
+    "Remove row 1",
+    "flow-paired",
+  );
   await pick(page, "Row 1 landing", "Landing 299", /^Landing 299\b/);
   await pick(page, "Row 1 offer", "Offer 299", /^Offer 299\b/);
   await page.getByLabel("Row 1 weight").fill("37");
+  await page.getByLabel("Row 1 position").fill("5");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("link", { name: "Editable flow", exact: true }).click();
   await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(combo(page, "Row 1 landing")).toHaveValue("Landing 299");
   await expect(combo(page, "Row 1 offer")).toHaveValue("Offer 299");
   await expect(page.getByLabel("Row 1 weight")).toHaveValue("37");
+  await expect(page.getByLabel("Row 1 position")).toHaveValue("5");
+  expect(fixture.saves[0].body).toMatchObject({
+    landing_offer_mode: "paired",
+    rows: [{ landing_id: "l299", offer_id: "o299", weight: 37, position: 5 }],
+  });
 
   await page.getByLabel("Landing and Offer allocation").selectOption("independent");
   await page.getByRole("button", { name: "Add Landing to pool" }).click();
@@ -457,6 +535,14 @@ test("#292 Flow rows and independent pools search server pages and preserve weig
   await pick(page, "Offer pool 1 target", "Offer 298", /^Offer 298\b/);
   await page.getByLabel("Offer pool 1 weight").fill("27");
   await page.getByLabel("Offer pool 1 position").fill("4");
+  await expectTargetRowLayout(
+    page,
+    page.getByRole("group", { name: "Offer pool", exact: true }).locator(":scope > div").first(),
+    ["Offer pool 1 target"],
+    ["Offer pool 1 weight", "Offer pool 1 position"],
+    "Remove Offer pool 1",
+    "flow-offer-pool",
+  );
   await page.getByRole("button", { name: "Main", exact: true }).click();
   await expect(combo(page, "Offer")).toHaveCount(0);
   await expect(combo(page, "Landing")).toHaveCount(0);
@@ -470,6 +556,14 @@ test("#292 Flow rows and independent pools search server pages and preserve weig
     landing_pool: [{ landing_id: "l298", weight: 100, position: 0 }],
     offer_pool: [{ offer_id: "o298", weight: 27, position: 4 }],
   });
+  await page.getByRole("link", { name: "Editable flow", exact: true }).click();
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(combo(page, "Landing pool 1 target")).toHaveValue("Landing 298");
+  await expect(combo(page, "Offer pool 1 target")).toHaveValue("Offer 298");
+  await expect(page.getByLabel("Offer pool 1 weight")).toHaveValue("27");
+  await expect(page.getByLabel("Offer pool 1 position")).toHaveValue("4");
+  await expect(page.getByLabel("Row 1 weight", { exact: true })).toHaveCount(0);
+  expect(fixture.unexpected).toEqual([]);
   expect(
     fixture.lists
       .filter((request) => ["offers", "landings", "campaigns"].includes(request.entity))
@@ -530,7 +624,7 @@ test("#292 nested Group creation traps focus, closes only the child and keeps th
   expect(fixture.unexpected).toEqual([]);
 });
 
-test("#292 inline Flow keeps paired Landings scoped to its Campaign and permits global independent pools", async ({
+test("#292/#318 inline Flow keeps paired Landings scoped and narrow-screen target controls readable", async ({
   page,
 }) => {
   const fixture = await relationFixture(page, {
@@ -539,6 +633,7 @@ test("#292 inline Flow keeps paired Landings scoped to its Campaign and permits 
       { id: "outside", name: "External landing", campaign_id: "c300", type: "local", state: "active" },
     ],
   });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/campaigns/c1");
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create Flow", exact: true });
@@ -561,12 +656,30 @@ test("#292 inline Flow keeps paired Landings scoped to its Campaign and permits 
   ).toBe(true);
   await dialog.getByRole("button", { name: "Schema", exact: true }).click();
   await dialog.getByRole("button", { name: "Add rotation row", exact: true }).click();
+  await expectTargetRowLayout(
+    page,
+    dialog.getByTestId("flow-rows-editor").locator(":scope > div").first(),
+    ["Row 1 landing", "Row 1 offer"],
+    ["Row 1 weight", "Row 1 position"],
+    "Remove row 1",
+    "inline-paired",
+    [390],
+  );
   list = await search(dialog, "Row 1 landing", "External landing");
   await expect(list.getByRole("option", { name: /^External landing\b/ })).toHaveCount(0);
   await combo(dialog, "Row 1 landing").press("Escape");
   await dialog.getByLabel("Landing and Offer allocation").selectOption("independent");
   await dialog.getByRole("button", { name: "Add Landing to pool" }).click();
   await pick(dialog, "Landing pool 1 target", "External landing", /^External landing\b/);
+  await expectTargetRowLayout(
+    page,
+    dialog.getByRole("group", { name: "Landing pool", exact: true }).locator(":scope > div").first(),
+    ["Landing pool 1 target"],
+    ["Landing pool 1 weight", "Landing pool 1 position"],
+    "Remove Landing pool 1",
+    "inline-landing-pool",
+    [390],
+  );
   await expect(dialog).toBeVisible();
   expect(
     fixture.lists.some(
