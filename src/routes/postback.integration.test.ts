@@ -83,7 +83,7 @@ describe("Postback outbound integration", () => {
                     ]),
                   };
                 }
-                if (sql.includes("SELECT id, s2s_postback FROM sources")) {
+                if (sql.includes("SELECT id, s2s_postback, s2s_postback_statuses FROM sources")) {
                   return { id: "src1", s2s_postback: "https://source.example.com/pb?cid={conversion_id}" };
                 }
                 if (sql.includes("SELECT n.id, n.postback_url, n.offer_parameters FROM networks")) {
@@ -237,9 +237,81 @@ describe("Postback outbound integration", () => {
       expect.objectContaining({ id: "src1" }),
       null,
     );
-    expect(mockCalls.find((call) => call.sql.includes("SELECT id, s2s_postback FROM sources"))?.binds).toEqual([
-      "src1",
-    ]);
+    expect(
+      mockCalls.find((call) => call.sql.includes("SELECT id, s2s_postback, s2s_postback_statuses FROM sources"))?.binds,
+    ).toEqual(["src1"]);
+  });
+
+  it("#295 filters the source postback by Send only statuses", async () => {
+    // campaign 查无配置 → 降级 source；source 带 s2s_postback_statuses=["sale"]。
+    mockDb.prepare = vi.fn((sql: string) => {
+      const call = { sql, binds: [] as any[] };
+      mockCalls.push(call);
+      return {
+        bind: vi.fn((...args: any[]) => {
+          call.binds = args;
+          return {
+            first: vi.fn(async () => {
+              if (sql.includes("SELECT id, s2s_postbacks FROM campaigns")) return null;
+              if (sql.includes("SELECT id, s2s_postback, s2s_postback_statuses FROM sources")) {
+                return {
+                  id: "src1",
+                  s2s_postback: "https://source.example.com/pb?cid={conversion_id}",
+                  s2s_postback_statuses: JSON.stringify(["sale"]),
+                };
+              }
+              return null;
+            }),
+            run: vi.fn(async () => ({ success: true, meta: { changes: 1 } })),
+            all: vi.fn(async () => ({ results: [], success: true })),
+          };
+        }),
+      };
+    });
+    const writeSpy = vi.spyOn(conversions, "writePostbackConversion");
+
+    const send = (status: string) =>
+      requestWithBackground(
+        "/",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-postback-key": "test-key" },
+          body: JSON.stringify({
+            clickId: "valid-ct3-token",
+            conversionId: `conv-src-status-${status}`,
+            campaignId: "camp1",
+            sourceId: "src1",
+            status,
+          }),
+        },
+        mockEnv,
+      );
+
+    // 状态不在 Send only statuses 内：source 请求被过滤，出站队列为空。
+    const filtered = await send("lead");
+    expect(filtered.status).toBe(200);
+    expect(writeSpy).toHaveBeenLastCalledWith(
+      mockDb,
+      expect.objectContaining({ status: "lead" }),
+      [],
+      expect.any(Array),
+    );
+
+    // 状态命中：source 级请求进入 durable outbox。
+    const matched = await send("sale");
+    expect(matched.status).toBe(200);
+    expect(writeSpy).toHaveBeenLastCalledWith(
+      mockDb,
+      expect.objectContaining({ status: "sale" }),
+      [
+        expect.objectContaining({
+          url: "https://source.example.com/pb?cid=conv-src-status-sale",
+          entityType: "source_id",
+          entityId: "src1",
+        }),
+      ],
+      expect.any(Array),
+    );
   });
 
   it("caps the configured S2S timeout within the background request budget", async () => {

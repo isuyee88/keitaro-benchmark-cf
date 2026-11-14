@@ -200,6 +200,77 @@ describe("postback-outbound", () => {
       expect(reqs).toHaveLength(1);
     });
 
+    // #295：source 列级 Send only statuses——语义与 campaign 行级 statuses 一致
+    // （空=全发，非空=大小写不敏感精确匹配）。
+    it("#295 source statuses: rec.status 不在 statuses 内不产生请求", () => {
+      const source: SourceEntity = {
+        id: "source_jkl",
+        s2s_postback: "https://source.com/pb",
+        s2s_postback_statuses: JSON.stringify(["sale"]),
+      };
+
+      expect(buildPostbackRequests({ ...mockRec, status: "lead" }, null, source, null)).toEqual([]);
+    });
+
+    it("#295 source statuses: rec.status 在 statuses 内发送", () => {
+      const source: SourceEntity = {
+        id: "source_jkl",
+        s2s_postback: "https://source.com/pb",
+        s2s_postback_statuses: JSON.stringify(["sale"]),
+      };
+
+      const reqs = buildPostbackRequests({ ...mockRec, status: "sale" }, null, source, null);
+
+      expect(reqs).toHaveLength(1);
+      expect(reqs[0]).toMatchObject({
+        url: "https://source.com/pb",
+        method: "GET",
+        entityType: "source_id",
+        entityId: "source_jkl",
+      });
+    });
+
+    it("#295 source statuses: 空数组/undefined=全发", () => {
+      for (const statuses of ["[]", undefined]) {
+        const source: SourceEntity = {
+          id: "source_jkl",
+          s2s_postback: "https://source.com/pb",
+          s2s_postback_statuses: statuses,
+        };
+
+        expect(buildPostbackRequests({ ...mockRec, status: "lead" }, null, source, null)).toHaveLength(1);
+      }
+    });
+
+    it("#295 source statuses: 大小写不敏感", () => {
+      const source: SourceEntity = {
+        id: "source_jkl",
+        s2s_postback: "https://source.com/pb",
+        s2s_postback_statuses: JSON.stringify(["SALE"]),
+      };
+
+      expect(buildPostbackRequests({ ...mockRec, status: "sale" }, null, source, null)).toHaveLength(1);
+    });
+
+    // #295 列级非法值（非 JSON/非数组/超 7 项/非字符串项）按 undefined=全发处理：
+    // campaign 行级非法是丢弃该行（该出站目标消失）；source 是整列单条配置，
+    // 没有「丢弃行」的中间态，且存量行为就是无过滤全发——脏值只可能来自绕过
+    // schema 校验的直写 DB，回退全发保持旧行为，不静默掐断已配置的回传。
+    it.each([
+      "{invalid json",
+      '{"sale":true}',
+      JSON.stringify(["sale", "lead", "rejected", "trash", "registration", "deposit", "new", "sale"]),
+      JSON.stringify(["sale", 1]),
+    ])("#295 source statuses: 非法值 %s 视为全发", (raw) => {
+      const source: SourceEntity = {
+        id: "source_jkl",
+        s2s_postback: "https://source.com/pb",
+        s2s_postback_statuses: raw,
+      };
+
+      expect(buildPostbackRequests({ ...mockRec, status: "lead" }, null, source, null)).toHaveLength(1);
+    });
+
     it("params 数组追加到 URL（GET）", () => {
       const campaign: CampaignEntity = {
         id: "camp_789",

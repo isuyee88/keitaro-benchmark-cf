@@ -307,7 +307,17 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       // settings → Templates 的模板库是这些字段的选项来源；该字段存模板 id，不是上游记录名。
       { key: "template", label: "From template", type: "template" },
       { key: "traffic_loss", label: "Traffic loss (%)", type: "number", defaultValue: 0 },
-      { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
+      {
+        key: "s2s_postback",
+        label: "S2S postback URL",
+        type: "text",
+        placeholder: "https://…",
+        helpText:
+          "Outbound conversion callback for this source. It is only used when the campaign has no S2S postbacks of its own. Use placeholders like {click_id}, {conversion_id} or {status}. Leave empty to disable.",
+      },
+      // #295：Send only statuses（空=全发）——不出通用输入框，由 EntityEditor 渲染为
+      // S2S_STATUSES 多选（仅 s2s_postback 非空时显示）；存 JSON 数组字符串。
+      { key: "s2s_postback_statuses", label: "Send only statuses", type: "text" },
       // #68：api_config 由 RowsEditor 渲染为结构化 key-value 行（提交时序列化 JSON 存原字段）。
       { key: "api_config", label: "Parameters", type: "textarea" },
       { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },

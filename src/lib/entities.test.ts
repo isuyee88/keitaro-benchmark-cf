@@ -62,6 +62,36 @@ describe("schemas", () => {
     expect(sourceSchema.parse({ name: "s" }).type).toBe("manual");
     expect(sourceSchema.safeParse({ name: "s", type: "ftp" }).success).toBe(false);
   });
+
+  it("#295 source s2s_postback_statuses：合法 JSON 数组接受，缺省 null", () => {
+    expect(sourceSchema.parse({ name: "s" }).s2s_postback_statuses).toBeNull();
+    expect(sourceSchema.parse({ name: "s", s2s_postback_statuses: "" }).s2s_postback_statuses).toBe("");
+    expect(sourceSchema.parse({ name: "s", s2s_postback_statuses: '["sale","new"]' }).s2s_postback_statuses).toBe(
+      '["sale","new"]',
+    );
+  });
+
+  it("#295 source s2s_postback_statuses：非法值拒绝（非 JSON/非数组/超 7 项/非枚举/非字符串项）", () => {
+    const bad: unknown[] = [
+      "{not-json",
+      '{"sale":true}',
+      JSON.stringify(["sale", "lead", "rejected", "trash", "registration", "deposit", "new", "sale"]),
+      JSON.stringify(["confirmed"]), // 与 #72 行级口径一致：仅 7 项枚举
+      JSON.stringify(["sale", 1]),
+    ];
+    for (const v of bad) {
+      expect(sourceSchema.safeParse({ name: "s", s2s_postback_statuses: v }).success, String(v)).toBe(false);
+    }
+  });
+
+  it("#295 sources fields 写链：INSERT/UPDATE 列含 s2s_postback_statuses（zod 接受即落列）", () => {
+    const row = sourceSchema.parse({ name: "s", s2s_postback_statuses: '["sale"]' });
+    const ins = insertEntity(ENTITIES.sources, "src-1", row);
+    expect(ins.sql).toContain("s2s_postback_statuses");
+    expect(ins.params).toContain('["sale"]');
+    const upd = updateEntity(ENTITIES.sources, "src-1", row);
+    expect(upd.sql).toContain("s2s_postback_statuses");
+  });
 });
 
 describe("SQL builders", () => {

@@ -90,6 +90,29 @@ const jsonRows = (opts: { urlValues?: boolean } = {}) =>
  * postback 落库时仍经 normalizeConversionStatus 归一，此处只约束存值合法。 */
 const POSTBACK_STATUSES = ["new", "sale", "lead", "rejected", "trash", "registration", "deposit"];
 
+/** #295：source S2S postback 的 Send only statuses——JSON 字符串数组（如 ["sale","lead"]），
+ * NULL/空 = 全发。校验对齐 campaign s2s_postbacks 行级 statuses（#72 七项枚举、≤7 项）；
+ * 项数/长度上限同源（7 项 × 最长 12 字符 + 分隔符），超限按非法拒绝保存（4xx）。 */
+const sourceS2sStatuses = z
+  .string()
+  .trim()
+  .max(200)
+  .nullable()
+  .default(null)
+  .refine((v) => {
+    if (v == null || v === "") return true;
+    try {
+      const o = JSON.parse(v);
+      return (
+        Array.isArray(o) &&
+        o.length <= 7 &&
+        o.every((s: unknown) => typeof s === "string" && POSTBACK_STATUSES.includes(s))
+      );
+    } catch {
+      return false;
+    }
+  }, "s2s_postback_statuses must be a JSON array of postback statuses (new/sale/lead/rejected/trash/registration/deposit, max 7)");
+
 const s2sRows = z
   .string()
   .trim()
@@ -504,6 +527,8 @@ export const sourceSchema = z.object({
   template: z.string().trim().max(128).nullable().default(null),
   traffic_loss: z.number().min(0).max(100).default(0),
   s2s_postback: postbackUrl(),
+  // #295：Send only statuses（空=全发），语义对齐 campaign s2s_postbacks 行级 statuses。
+  s2s_postback_statuses: sourceS2sStatuses,
 });
 
 export const networkSchema = z.object({
@@ -664,6 +689,9 @@ export const ENTITIES = {
       "template",
       "traffic_loss",
       "s2s_postback",
+      // #295：Send only statuses 必须入 fields——insertEntity/updateEntity 只按 fields 落列
+      //（同 #138 offer_selection 教训：漏登则 zod 接受后静默丢弃，API 200 但值不落库）。
+      "s2s_postback_statuses",
     ],
   },
   networks: {

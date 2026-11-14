@@ -57,4 +57,19 @@ describe("Network Offer parameter boundary", () => {
     expect(url.searchParams.get("keep")).toBe("a&b");
     expect(url.hash).toBe("#section");
   });
+  // §3A 契约明确要求重复键有定义：Object.fromEntries 末行胜出（URLSearchParams.set 覆盖），
+  // 管理员在行编辑器里后写的行生效——写入顺序即业务意图。
+  it("resolves duplicate parameter names with last row wins", () => {
+    const params = networkOfferOutboundParams(
+      JSON.stringify([
+        { name: "tid", value: "first" },
+        { name: "tid", value: "second" },
+      ]),
+      "signed-token",
+      {},
+    );
+    expect(Object.entries(params)).toEqual([["tid", "second"]]);
+    const url = new URL(buildOfferRedirectUrl("https://offer.example/", "signed-token", "subid", params));
+    expect(url.searchParams.getAll("tid")).toEqual(["second"]);
+  });
 });

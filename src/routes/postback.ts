@@ -229,7 +229,9 @@ postback.on(["GET", "POST"], "/", async (c) => {
             .first<CampaignEntity>()
         : Promise.resolve(null),
       rec.sourceId
-        ? env.DB.prepare("SELECT id, s2s_postback FROM sources WHERE id = ?").bind(rec.sourceId).first<SourceEntity>()
+        ? env.DB.prepare("SELECT id, s2s_postback, s2s_postback_statuses FROM sources WHERE id = ?")
+            .bind(rec.sourceId)
+            .first<SourceEntity>()
         : Promise.resolve(null),
     ]);
   } catch {

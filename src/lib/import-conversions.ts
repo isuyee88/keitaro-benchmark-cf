@@ -29,7 +29,10 @@ async function postbackRequestsFor(db: D1Database, rec: ConversionRecord): Promi
       ? db.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?").bind(rec.campaignId).first<CampaignEntity>()
       : Promise.resolve(null),
     rec.sourceId
-      ? db.prepare("SELECT id, s2s_postback FROM sources WHERE id = ?").bind(rec.sourceId).first<SourceEntity>()
+      ? db
+          .prepare("SELECT id, s2s_postback, s2s_postback_statuses FROM sources WHERE id = ?")
+          .bind(rec.sourceId)
+          .first<SourceEntity>()
       : Promise.resolve(null),
   ]);
   return buildPostbackRequests(rec, campaign, source);

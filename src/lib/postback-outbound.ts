@@ -22,6 +22,8 @@ export interface CampaignEntity {
 export interface SourceEntity {
   id: string;
   s2s_postback?: string | null; // URL 模板字符串
+  // #295：Send only statuses——JSON 数组字符串（如 ["sale"]）；NULL/空/未设置 = 全发。
+  s2s_postback_statuses?: string | null;
 }
 
 export interface NetworkEntity {
@@ -143,9 +145,29 @@ function shouldSend(rec: ConversionRecord, statuses: string[] | undefined): bool
   return statuses.some((s) => s.toLowerCase() === normalized);
 }
 
+/** #295：source 列级 Send only statuses 解析。
+ * 非法值（非 JSON/非数组/超 7 项/非字符串项）一律视为 undefined=全发：
+ * campaign 行级非法是丢弃该行（isS2SPostback 过滤，该出站目标消失）；source 是
+ * 整列单条配置，没有「丢弃行」的中间态，且存量行为就是无过滤全发——脏值只可能
+ * 来自绕过 sourceSchema 的直写 DB，回退全发保持旧行为，不静默掐断已配置的回传。
+ * （写入口 sourceSchema 会拒绝非法值，这里只兜运行时读到的历史/直写数据。）
+ */
+function parseSourceStatuses(json: string | null | undefined): string[] | undefined {
+  if (!json) return undefined;
+  try {
+    const arr = JSON.parse(json);
+    if (!Array.isArray(arr) || arr.length > 7 || arr.length === 0 || arr.some((s) => typeof s !== "string")) {
+      return undefined;
+    }
+    return arr as string[];
+  } catch {
+    return undefined;
+  }
+}
+
 /** 构建显式 postback 请求数组（优先级：campaign > source）。
  * - campaign.s2s_postbacks 非空 → 只发 campaign 级
- * - campaign 无则降级 source.s2s_postback
+ * - campaign 无则降级 source.s2s_postback（#295：source.s2s_postback_statuses 过滤，空=全发）
  * - Network 兼容参数仅供旧调用方传入，绝不建立出站请求。
  */
 export function buildPostbackRequests(
@@ -178,8 +200,11 @@ export function buildPostbackRequests(
 
   // 优先级 2：source.s2s_postback（单条 URL 模板）
   if (source?.s2s_postback) {
-    const url = appendParams(source.s2s_postback, [], rec);
-    if (url) requests.push({ url: url.toString(), method: "GET", entityType: "source_id", entityId: source.id });
+    // #295：source 列级 Send only statuses——复用 campaign 行级 shouldSend 语义（空=全发）。
+    if (shouldSend(rec, parseSourceStatuses(source.s2s_postback_statuses))) {
+      const url = appendParams(source.s2s_postback, [], rec);
+      if (url) requests.push({ url: url.toString(), method: "GET", entityType: "source_id", entityId: source.id });
+    }
     if (requests.length > 0) return requests;
   }
 

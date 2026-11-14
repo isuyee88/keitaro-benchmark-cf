@@ -118,7 +118,18 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     "": ["name", "campaign_id", "group_name", "folder", "type", "state", "html"],
   },
   sources: {
-    "": ["name", "group_name", "type", "template", "traffic_loss", "s2s_postback", "inbound_parameters", "api_config"],
+    "": [
+      "name",
+      "group_name",
+      "type",
+      "template",
+      "traffic_loss",
+      "s2s_postback",
+      // #295：Send only statuses 紧跟 postback URL（URL 为空时不渲染，见 formBody 特例）。
+      "s2s_postback_statuses",
+      "inbound_parameters",
+      "api_config",
+    ],
   },
   networks: {
     "": ["name", "status", "group_name", "template", "postback_url", "offer_parameters", "notes"],
@@ -1161,6 +1172,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     if (filterError || inboundError) throw new Error(filterError || inboundError);
     const out: Record<string, unknown> = {};
     for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
+    // #295：postback URL 清空后 statuses 无消费对象，随提交置 null，
+    // 避免遗留「有过滤、无出站」的脏配置（多选 UI 在 URL 为空时已隐藏）。
+    if (name === "sources" && !out.s2s_postback) out.s2s_postback_statuses = null;
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
     if (name === "flows") {
       if (schemaLoadError) throw new Error(schemaLoadError);
@@ -1615,6 +1629,42 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               value={String(form[key] ?? "")}
               onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
             />
+          );
+        }
+        // #295：source Send only statuses 多选——复用 S2S_STATUSES 枚举（与服务端
+        // POSTBACK_STATUSES 对齐）；空选 = 全发（存 null）。仅在填了 postback URL 时显示
+        // （Keitaro 同款联动：没有 URL 的状态过滤没有消费对象）。
+        if (name === "sources" && key === "s2s_postback_statuses") {
+          if (!String(form.s2s_postback ?? "").trim()) return null;
+          let selected: string[] = [];
+          try {
+            const parsed = JSON.parse(String(form[key] ?? ""));
+            if (Array.isArray(parsed)) selected = parsed.map(String).filter((s) => S2S_STATUSES.includes(s));
+          } catch {
+            selected = []; // 历史脏值按全发呈现（与服务端运行时回退语义一致）
+          }
+          return (
+            <fieldset key={key} className="space-y-2" data-testid="source-s2s-statuses">
+              <legend className="text-sm text-[var(--tc-text)]">{f.label}</legend>
+              <div className="flex flex-wrap gap-1" role="group" aria-label={f.label}>
+                {S2S_STATUSES.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="tc-btn"
+                    aria-pressed={selected.includes(s)}
+                    aria-label={`status ${s}`}
+                    onClick={() => {
+                      const next = selected.includes(s) ? selected.filter((x) => x !== s) : [...selected, s];
+                      setForm((cur) => ({ ...cur, [key]: next.length === 0 ? "" : JSON.stringify(next) }));
+                    }}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-[var(--tc-muted)]">Leave empty to send every status (default).</p>
+            </fieldset>
           );
         }
         const rowField = ROW_FIELDS[name]?.[key];
