@@ -418,7 +418,7 @@ function adapterFixture(
     ...(writeFile ? { writeFile } : {}),
     api: () => ({ object: { sha: main } }),
   });
-  return { root, env, proof, io, calls, snapshot, version, config, floorDirectory, hash };
+  return { root, env, proof, io, calls, snapshot, version, config, floorDirectory, hash, invoke, fetchImpl };
 }
 test("real local adapter executes guarded release using injected transports without Actions", async (t) => {
   const f = adapterFixture(t);
@@ -535,6 +535,59 @@ test("real adapter reconciles failed upload which already activated v2 and resto
   await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /rollback confirmed/);
   assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
   assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 1);
+});
+test("real adapter prepares the next release after an accepted reader2 was restored by a verified rollback deployment", async (t) => {
+  const f = adapterFixture(t, {
+    publisher: "2",
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+    acceptedFloor: true,
+    uploadActivatedFailure: true,
+  });
+  const acceptedA = JSON.parse(readFileSync(join(f.floorDirectory, "release.json"), "utf8"));
+  assert.equal(acceptedA.status, "success");
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /rollback confirmed/);
+  const releaseB = join(f.root, "common/local-releases", identity.releaseId);
+  const failedB = JSON.parse(readFileSync(join(releaseB, "release.json"), "utf8"));
+  const restored = JSON.parse(readFileSync(join(releaseB, "rollback-deployment.json"), "utf8"));
+  assert.equal(failedB.recovery.rollback, "confirmed");
+  assert.equal(restored.versions[0].version_id, acceptedA.version_id);
+  assert.notEqual(restored.id, acceptedA.deployment_id);
+  assert.deepEqual(f.snapshot(), restored);
+
+  const nextIdentity = {
+    ...identity,
+    sha: "e".repeat(40),
+    prNumber: 334,
+    releaseId: "b7343320-4e60-4b18-9568-473f6e4c1990",
+    message: `commit=${"e".repeat(40)} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/334 release=b7343320-4e60-4b18-9568-473f6e4c1990`,
+  };
+  const next = local.createLocalDeployIo({
+    identity: nextIdentity,
+    proof: f.proof,
+    root: f.root,
+    env: f.env,
+    fetchImpl: f.fetchImpl,
+    invoke: (program, args, options) =>
+      program === "git" && args[0] === "rev-parse" && args[1] === "HEAD"
+        ? { status: 0, stdout: nextIdentity.sha }
+        : f.invoke(program, args, options),
+    api: () => ({ object: { sha: nextIdentity.sha } }),
+  });
+  await next.acquireLock();
+  try {
+    await next.assertPrerequisites();
+    await next.assertMain();
+    await next.snapshot();
+    const plan = await next.lifecycle("prepare");
+    assert.equal(plan.previousDeploymentId, restored.id);
+    assert.equal(plan.previousVersionId, acceptedA.version_id);
+    assert.deepEqual(plan.deliveryProtocol.previous, { reader: 2, publisher: 1 });
+    assert.deepEqual(plan.deliveryProtocol.candidate, { reader: 2, publisher: 2 });
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+  } finally {
+    await next.releaseLock();
+  }
 });
 test("adapter rejects changed build before migration and never uploads", async (t) => {
   const f = adapterFixture(t);
