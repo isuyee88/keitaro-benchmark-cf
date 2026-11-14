@@ -125,6 +125,12 @@ describe("Landing reader2 publisher1 compatibility stage", () => {
     expect(v2Flows()).toBe(0);
   });
 
+  it("never treats an unsupported After Landing as an eligible local legacy Flow", async () => {
+    seedLegacy();
+    DB.raw.exec("UPDATE landings SET type='preload' WHERE id=1");
+    await expect(loadLiveClickConfig(DB, "1")).rejects.toThrow(/immutable runtime|delivery/i);
+  });
+
   it("allows an unrelated legacy After Flow edit without silently publishing v2", async () => {
     seedLegacy();
     const response = await call(

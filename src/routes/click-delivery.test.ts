@@ -33,11 +33,18 @@ async function setup(
   kind: "local" | "redirect",
   cookies = true,
   noLanding = false,
+  binding?: "s" | "sl" | "slo",
 ) {
   const f = await independentFixture(stage, noLanding);
   fixtures.push(f);
   f.DB.exec(`UPDATE flows SET landing_offer_mode='${mode}',offer_selection='${stage}' WHERE id=2;
     INSERT INTO app_settings(key,value) VALUES('privacy','{"allowCollectingData":true}');`);
+  if (binding)
+    await f.DB.prepare(
+      "UPDATE campaigns SET bind_visitors=?,binding_generation='delivery-controls-test',flow_rotation='weighted' WHERE id=1",
+    )
+      .bind(binding)
+      .run();
   if (kind === "redirect")
     f.DB.exec(
       "UPDATE landings SET type='redirect',html=NULL,url='https://landing.example/page',redirect_type='double_meta' WHERE id=3",
@@ -100,20 +107,106 @@ async function setup(
       costAuto: false,
     },
     flows: [{ ...toFlowConfig(flow), flowVersionId: version.flowVersionId, flowDeliveryVersion: 2 }],
-    runtimeSettings: { ...settings, main: { ...settings.main, trackingCookies: cookies } },
+    runtimeSettings: {
+      ...settings,
+      privacySnapshotConfirmed: !!binding,
+      main: { ...settings.main, trackingCookies: cookies },
+    },
     sourceAliases: {},
   } as Awaited<ReturnType<typeof live.loadLiveClickConfig>>);
   const isUnique = vi.fn().mockResolvedValue({ isUnique: true });
-  f.env.UNIQUE_DO = { idFromName: () => "campaign", get: () => ({ isUnique }) } as unknown as Env["UNIQUE_DO"];
+  const selectVisitorFlow = vi.fn().mockResolvedValue({ flowId: "2" });
+  const selectVisitorBundle = vi.fn(async (choice: { proposedLandingId: string; proposedOfferId: string }) => ({
+    landingId: choice.proposedLandingId,
+    offerId: choice.proposedOfferId,
+  }));
+  f.env.UNIQUE_DO = {
+    idFromName: () => "campaign",
+    get: () => ({ isUnique, selectVisitorFlow, selectVisitorBundle }),
+  } as unknown as Env["UNIQUE_DO"];
+  const putContext = vi.fn().mockResolvedValue({ status: "captured" });
+  if (binding)
+    f.env.CLICK_CONTEXT_DO = {
+      idFromName: () => "context",
+      get: () => ({ putContext }),
+    } as unknown as Env["CLICK_CONTEXT_DO"];
   f.env.DOMAIN_CONFIG_CACHE = { get: vi.fn().mockResolvedValue(null) } as unknown as KVNamespace;
   const app = new Hono<{ Bindings: Env }>()
     .route("/c", click)
     .route("/cta", createCtaRouter())
     .route("/lp-redirect", createLandingBridgeRouter());
-  return { ...f, app, isUnique };
+  return { ...f, app, isUnique, selectVisitorFlow, selectVisitorBundle, putContext };
 }
 
 describe("v2 public entry route and accounting", () => {
+  for (const mode of ["paired", "independent"] as const)
+    it(`${mode} weighted affinity and raw context suppress uniqueness when current global privacy is disabled`, async () => {
+      const f = await setup(mode, "after_click", "redirect", true, false, "s");
+      f.DB.exec(`UPDATE app_settings SET value='{"allowCollectingData":false}' WHERE key='privacy'`);
+      const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
+      expect(entry.status).toBe(200);
+      expect(f.isUnique).not.toHaveBeenCalled();
+    });
+
+  for (const mode of ["paired", "independent"] as const)
+    for (const binding of ["s", "sl", "slo"] as const) {
+      it(`${mode} ${binding} weighted affinity and raw context execute while all current controls allow`, async () => {
+        const f = await setup(mode, "after_click", "redirect", true, false, binding);
+        const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
+        expect(entry.status).toBe(200);
+        expect(f.isUnique).toHaveBeenCalledOnce();
+        expect(f.selectVisitorFlow).toHaveBeenCalledOnce();
+        expect(f.selectVisitorBundle).toHaveBeenCalledTimes(binding === "s" ? 0 : 1);
+        expect(f.putContext).toHaveBeenCalledOnce();
+        expect(f.putContext.mock.calls[0][0]).toMatchObject({ campaignIds: ["1"] });
+        expect(entry.headers.getSetCookie().some((cookie) => cookie.startsWith("__Host-cvb="))).toBe(true);
+        expect(f.writeClick).toHaveBeenCalledOnce();
+      });
+
+      it.each([
+        {
+          name: "privacy",
+          sql: `UPDATE app_settings SET value='{"allowCollectingData":false}' WHERE key='privacy'`,
+          clicks: 0,
+          contexts: 0,
+        },
+        {
+          name: "Flow collection",
+          sql: "UPDATE flows SET collect_clicks=0 WHERE id=2",
+          clicks: 0,
+          contexts: 0,
+        },
+        {
+          name: "tracking cookies",
+          sql: `INSERT INTO app_settings(key,value) VALUES('main','{"trackingCookies":false}')`,
+          clicks: 1,
+          contexts: 1,
+        },
+      ])(
+        `${mode} ${binding} weighted affinity and raw context honor $name disabled after confirmed initial privacy snapshot`,
+        async ({ sql, clicks, contexts }) => {
+          const f = await setup(mode, "after_click", "redirect", true, false, binding);
+          // The mocked first live snapshot authorizes collection; primary state now revokes one control.
+          f.DB.exec(sql);
+          const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
+          expect(entry.status).toBe(200);
+          expect({
+            clickWrites: f.writeClick.mock.calls.length,
+            visitorFlowWrites: f.selectVisitorFlow.mock.calls.length,
+            visitorBundleWrites: f.selectVisitorBundle.mock.calls.length,
+            rawContextWrites: f.putContext.mock.calls.length,
+            cookies: entry.headers.getSetCookie(),
+          }).toEqual({
+            clickWrites: clicks,
+            visitorFlowWrites: 0,
+            visitorBundleWrites: 0,
+            rawContextWrites: contexts,
+            cookies: [],
+          });
+        },
+      );
+    }
+
   for (const mode of ["paired", "independent"] as const)
     for (const stage of ["before_click", "after_click"] as const)
       it.each(["local", "redirect"] as const)(
