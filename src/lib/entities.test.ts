@@ -62,6 +62,31 @@ describe("schemas", () => {
     expect(sourceSchema.parse({ name: "s" }).type).toBe("manual");
     expect(sourceSchema.safeParse({ name: "s", type: "ftp" }).success).toBe(false);
   });
+
+  // #293：重复键拒绝保存（而非 last-wins 静默丢配置，与 Keitaro 行为一致）；
+  // settings/values_json 共用 jsonRows 校验，错误指明行号便于运营定位。
+  it("offer settings/values_json 重复行名拒绝并指明行号", () => {
+    const rows = JSON.stringify([
+      { name: "cap", value: "a" },
+      { name: "cap", value: "b" },
+    ]);
+    for (const key of ["settings", "values_json"] as const) {
+      const parsed = offerSchema.safeParse({ name: "o", url: "https://e.com", [key]: rows });
+      expect(parsed.success, key).toBe(false);
+      if (!parsed.success) {
+        expect(JSON.stringify(parsed.error.issues)).toContain(
+          'duplicate row name at row 2: \\"cap\\" (first seen at row 1)',
+        );
+      }
+    }
+  });
+
+  it("offer country 重复码拒绝（大小写不敏感）；无重复照常接受", () => {
+    expect(offerSchema.safeParse({ name: "o", url: "https://e.com", country: '["US","DE"]' }).success).toBe(true);
+    const bad = offerSchema.safeParse({ name: "o", url: "https://e.com", country: '["US","us"]' });
+    expect(bad.success).toBe(false);
+    if (!bad.success) expect(JSON.stringify(bad.error.issues)).toContain("duplicate codes");
+  });
 });
 
 describe("SQL builders", () => {

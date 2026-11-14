@@ -85,7 +85,32 @@ const jsonRows = (opts: { urlValues?: boolean } = {}) =>
       opts.urlValues
         ? "rows must be JSON array of {name, value: http(s) URL}"
         : "rows must be JSON array of {name, value}",
-    );
+    )
+    // #293：重复键拒绝保存（而非 last-wins 静默丢配置，与 Keitaro 行为一致）；
+    // 错误信息指明第几行重复与键名，便于运营定位。空行名不参与查重
+    //（UI 提交前已过滤未命名行；此处仅约束手工 JSON 编辑）。
+    .superRefine((v, ctx) => {
+      if (v == null || v === "") return;
+      try {
+        const o: unknown = JSON.parse(v);
+        if (!Array.isArray(o)) return;
+        const seen = new Map<string, number>();
+        for (let i = 0; i < o.length; i++) {
+          const name = String((o[i] as { name?: unknown } | null)?.name ?? "").trim();
+          const prev = seen.get(name);
+          if (prev !== undefined) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `duplicate row name at row ${i + 1}: "${name}" (first seen at row ${prev + 1})`,
+            });
+          } else {
+            seen.set(name, i);
+          }
+        }
+      } catch {
+        /* 结构合法性由上方 refine 承担 */
+      }
+    });
 
 /** #72：Keitaro Statuses 枚举（7 项，小写 id）。口径说明：与 Settings → Conversion types
  * 的 6 默认类型（无 new）不同——Statuses 是 Keitaro 回传过滤状态，含 new（未确认）；
@@ -195,21 +220,46 @@ export const offerSchema = z.object({
 
 /** 0029：country 备注 JSON string[]——2 字母国家码，≤100 项（官方语义 note-only）。 */
 function countryList() {
-  return z
-    .string()
-    .trim()
-    .max(1200)
-    .nullable()
-    .default(null)
-    .refine((v) => {
-      if (v == null || v === "") return true;
-      try {
-        const o = JSON.parse(v);
-        return Array.isArray(o) && o.length <= 100 && o.every((c) => typeof c === "string" && /^[A-Za-z]{2}$/.test(c));
-      } catch {
-        return false;
-      }
-    }, "country must be JSON array of 2-letter codes (note-only, targeting via flow filters)");
+  return (
+    z
+      .string()
+      .trim()
+      .max(1200)
+      .nullable()
+      .default(null)
+      .refine((v) => {
+        if (v == null || v === "") return true;
+        try {
+          const o = JSON.parse(v);
+          return (
+            Array.isArray(o) && o.length <= 100 && o.every((c) => typeof c === "string" && /^[A-Za-z]{2}$/.test(c))
+          );
+        } catch {
+          return false;
+        }
+      }, "country must be JSON array of 2-letter codes (note-only, targeting via flow filters)")
+      // #293：重复码拒绝（大小写不敏感）——避免 UI 多选与人工 JSON 编辑混入冗余项。
+      .superRefine((v, ctx) => {
+        if (v == null || v === "") return;
+        try {
+          const o: unknown = JSON.parse(v);
+          if (!Array.isArray(o)) return;
+          const seen = new Set<string>();
+          for (let i = 0; i < o.length; i++) {
+            const code = String(o[i]).toUpperCase();
+            if (seen.has(code)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: `country must not contain duplicate codes: "${String(o[i])}" at row ${i + 1}`,
+              });
+            }
+            seen.add(code);
+          }
+        } catch {
+          /* 结构合法性由上方 refine 承担 */
+        }
+      })
+  );
 }
 
 /** F7 #9：黑白名单 JSON 字符串（数组 [{type,value}]），逐条校验类型/IPv4 CIDR/国家码。 */
