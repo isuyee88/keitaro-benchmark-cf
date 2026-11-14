@@ -143,6 +143,9 @@ async function fixture(t, options = {}) {
   let remote = options.existing ? { ...previous } : { exists: false };
   let uploaded = false,
     rolledBack = false;
+  let zoneReads = 0,
+    domainReads = 0,
+    dnsReads = 0;
   const invoke = (command, args, settings) => {
     calls.push({ command, args, settings });
     if (command === "git") {
@@ -221,12 +224,22 @@ async function fixture(t, options = {}) {
               result: { default_environment: { script: { migration_tag: remote.migrationTag } } },
             })
           : response({ success: false, errors: [{ code: 10090 }] }, 404);
-      if (u.pathname.endsWith("/zones"))
+      if (u.pathname.endsWith("/zones")) {
+        const value = {
+          id: zone,
+          name: "isuyee.com",
+          status: "active",
+          account: { id: account },
+          development_mode: 0,
+          paused: false,
+          type: "full",
+        };
         return response({
           success: true,
-          result: [{ id: zone, name: "isuyee.com", status: "active", account: { id: account } }],
+          result: [options.zoneRecord ? options.zoneRecord(value, ++zoneReads) : value],
           result_info: { page: 1, per_page: 50, count: 1, total_pages: 1, total_count: 1 },
         });
+      }
       if (u.pathname.endsWith("/workers/domains")) {
         const result = [
           ...Array.from({ length: options.otherDomains ?? 0 }, (_, index) => ({
@@ -246,19 +259,22 @@ async function fixture(t, options = {}) {
               ]
             : []),
         ];
-        const info = { page: 1, per_page: 100, count: result.length, total_count: result.length, total_pages: 1 };
+        const values = options.domainRecords ? options.domainRecords(result, ++domainReads) : result;
+        const info = { page: 1, per_page: 100, count: values.length, total_count: values.length, total_pages: 1 };
         return response({
           success: true,
-          result,
+          result: values,
           result_info: options.domainInfo ? options.domainInfo(info) : info,
         });
       }
-      if (u.pathname.endsWith("/dns_records"))
+      if (u.pathname.endsWith("/dns_records")) {
+        const result = options.dnsRecords ? options.dnsRecords(++dnsReads) : [];
         return response({
           success: true,
-          result: [],
-          result_info: { page: 1, per_page: 100, count: 0, total_count: 0, total_pages: 1 },
+          result,
+          result_info: { page: 1, per_page: 100, count: result.length, total_count: result.length, total_pages: 1 },
         });
+      }
       throw new Error("Unexpected CF read " + u.pathname);
     }
     assert.equal(u.hostname, "landing-qa.isuyee.com");
@@ -415,6 +431,101 @@ for (const [name, domainInfo] of [
     assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 0);
     assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 0);
     assert.equal(existsSync(join(f.common, "local-release.lock")), false);
+  });
+
+for (const [before, after] of [
+  [-110643283, -110643441],
+  [0, -1],
+  [-1, 0],
+  [3600, 3599],
+])
+  test(`resource stability permits development mode timer ${before} to ${after} without altering raw archive`, async (t) => {
+    const f = await fixture(t, {
+      zoneRecord: (value, read) => ({ ...value, development_mode: read === 1 ? before : after }),
+    });
+    assert.equal((await executeQaRelease(identity, f.io)).status, "success");
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+    assert.equal(JSON.parse(readFileSync(join(f.archive, "before.json"))).resources.zone.development_mode, before);
+  });
+
+for (const [before, after] of [
+  [0, 3600],
+  [-1, 3600],
+  [3600, 0],
+  [3600, -1],
+])
+  test(`resource stability blocks development mode switch ${before} to ${after} before upload`, async (t) => {
+    const f = await fixture(t, {
+      zoneRecord: (value, read) => ({ ...value, development_mode: read === 1 ? before : after }),
+    });
+    await assert.rejects(executeQaRelease(identity, f.io), /QA_RELEASE_FAILED/);
+    assert.equal(f.readRecord().failedStep, "assertStable");
+    assert.equal(f.readRecord().uploadAttempted, false);
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 0);
+  });
+
+for (const [name, value] of [
+  ["missing", undefined],
+  ["null", null],
+  ["string", "0"],
+  ["boolean", false],
+  ["fraction", 0.5],
+  ["unsafe", Number.MAX_SAFE_INTEGER + 1],
+])
+  test(`resource stability rejects ${name} development mode metadata before upload`, async (t) => {
+    const f = await fixture(t, { zoneRecord: (record) => ({ ...record, development_mode: value }) });
+    await assert.rejects(executeQaRelease(identity, f.io), /QA_RELEASE_FAILED/);
+    assert.equal(f.readRecord().uploadAttempted, false);
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 0);
+  });
+
+for (const [name, changed] of [
+  ["zone identity", { id: "9".repeat(32) }],
+  ["zone account", { account: { id: "9".repeat(32) } }],
+  ["zone status", { status: "pending" }],
+  ["zone paused", { paused: true }],
+  ["zone type", { type: "partial" }],
+  ["other zone metadata", { modified_on: "2026-11-14T00:00:00Z" }],
+])
+  test(`resource stability still rejects ${name} drift before upload`, async (t) => {
+    const f = await fixture(t, { zoneRecord: (value, read) => ({ ...value, ...(read > 1 ? changed : {}) }) });
+    await assert.rejects(executeQaRelease(identity, f.io), /QA_RELEASE_FAILED/);
+    assert.equal(f.readRecord().failedStep, "assertStable");
+    assert.equal(f.readRecord().uploadAttempted, false);
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 0);
+  });
+
+for (const [name, changed] of [
+  ["domain service", { service: "another-worker" }],
+  ["domain environment", { environment: "staging" }],
+  ["domain zone", { zone_id: "9".repeat(32) }],
+  ["domain hostname", { hostname: "another.isuyee.com" }],
+])
+  test(`resource stability still rejects ${name} drift before upload`, async (t) => {
+    const f = await fixture(t, {
+      existing: true,
+      domainRecords: (values, read) => values.map((value) => ({ ...value, ...(read > 1 ? changed : {}) })),
+    });
+    await assert.rejects(executeQaRelease(identity, f.io), /QA_RELEASE_FAILED/);
+    assert.equal(f.readRecord().failedStep, "assertStable");
+    assert.equal(f.readRecord().uploadAttempted, false);
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 0);
+  });
+
+const scopedDns = { id: "4".repeat(32), name: "landing-qa.isuyee.com", type: "A", content: "192.0.2.1", proxied: true };
+for (const [name, after] of [
+  ["DNS type", [{ ...scopedDns, type: "CNAME" }]],
+  ["DNS target", [{ ...scopedDns, content: "192.0.2.2" }]],
+  ["DNS proxy", [{ ...scopedDns, proxied: false }]],
+  ["DNS removal", []],
+  ["DNS addition", [scopedDns, { ...scopedDns, id: "5".repeat(32) }]],
+])
+  test(`resource stability still rejects ${name} drift before upload`, async (t) => {
+    const f = await fixture(t, { existing: true, dnsRecords: (read) => (read === 1 ? [scopedDns] : after) });
+    await assert.rejects(executeQaRelease(identity, f.io), /QA_RELEASE_FAILED/);
+    assert.equal(f.readRecord().failedStep, "assertStable");
+    assert.equal(f.readRecord().uploadAttempted, false);
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 0);
   });
 
 test("real adapter upload error after activation preserves first DO and never retries", async (t) => {
