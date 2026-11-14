@@ -15,7 +15,8 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProxyAgent } from "undici";
 import { ghApi } from "../ci/release-evidence.mjs";
-import { activeDeployment } from "../ci/release-record.mjs";
+import { createQaProtectedReader, withQaWranglerConfig } from "./landing-qa-readonly.mjs";
+export { assertQaResourceScope } from "./landing-qa-readonly.mjs";
 import {
   qaAcceptedArchiveBase,
   readQaArchiveProof,
@@ -25,8 +26,6 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const REPO = "isuyee88/keitaro-benchmark-cf";
-const WORKER = "keitaro-landing-qa";
-const HOST = "landing-qa.isuyee.com";
 const MIGRATION = "landing-qa-v1";
 const VERIFY_CHECKS = QA_ARCHIVE_VERIFY_CHECKS;
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -157,30 +156,6 @@ export function qaRecoveryDecision(previous, current, identity) {
     : { action: "manual" };
 }
 
-export function assertQaResourceScope(snapshot, accountId) {
-  const { zone, domains, dns, serviceExists } = snapshot;
-  assert.equal(zone?.name, "isuyee.com");
-  assert.equal(zone.status, "active");
-  assert.equal(zone.account?.id, accountId);
-  assert.match(zone.id, /^[a-f0-9]{32}$/);
-  assert.ok(Array.isArray(domains) && Array.isArray(dns));
-  if (!serviceExists) {
-    assert.equal(domains.length, 0, "QA hostname belongs to an existing service");
-    assert.equal(dns.length, 0, "QA hostname already has DNS");
-    return;
-  }
-  assert.equal(domains.length, 1, "Exactly one owned QA Custom Domain is required");
-  const domain = domains[0];
-  assert.equal(domain.hostname, HOST);
-  assert.equal(domain.service, WORKER);
-  assert.equal(domain.environment, "production");
-  assert.equal(domain.zone_id, zone.id);
-  assert.ok(
-    dns.length <= 1 && dns.every((record) => record.name === HOST && record.proxied === true),
-    "QA DNS scope changed",
-  );
-}
-
 export async function executeQaRelease(identity, io) {
   await io.acquireLock();
   let failedStep,
@@ -269,10 +244,11 @@ export async function createQaReleaseIo(
   const common = resolve(root, git(["rev-parse", "--git-common-dir"]));
   const lock = join(common, "local-release.lock");
   const archive = join(common, "local-qa-releases", identity.releaseId);
-  const config = join(archive, "artifact", "wrangler.json");
   const write = (name, value) => writeFileSync(join(archive, name), JSON.stringify(value, null, 2) + "\n");
   const wrangler = (args) =>
-    run(process.execPath, [join(root, "node_modules/wrangler/bin/wrangler.js"), ...args, "--config", config]);
+    withQaWranglerConfig(archive, (config) =>
+      run(process.execPath, [join(root, "node_modules/wrangler/bin/wrangler.js"), ...args, "--config", config]),
+    );
   const wranglerJson = (args) => JSON.parse(wrangler(args));
   let ownsLock = false,
     dispatcher,
@@ -308,120 +284,14 @@ export async function createQaReleaseIo(
     assert.equal(data.success, true);
     return data;
   };
-  const list = async (path) => {
-    const data = await cf(path);
-    assert.ok(Array.isArray(data.result));
-    const info = data.result_info;
-    assert.ok(info && typeof info === "object" && !Array.isArray(info), "Cloudflare list metadata missing");
-    for (const key of ["page", "per_page", "count", "total_count"])
-      assert.ok(Number.isSafeInteger(info[key]) && info[key] >= 0, "Cloudflare list metadata invalid");
-    assert.equal(info.page, 1, "Cloudflare list did not start at page one");
-    assert.equal(info.count, data.result.length, "Cloudflare page count mismatch");
-    assert.equal(info.total_count, data.result.length, "Cloudflare inventory is incomplete");
-    assert.ok(info.per_page >= info.count, "Cloudflare page size mismatch");
-    // Custom Domains omits total_pages; equal page and total counts still prove completeness.
-    if (Object.hasOwn(info, "total_pages"))
-      assert.ok(
-        Number.isSafeInteger(info.total_pages) &&
-          (info.total_pages === 1 || (info.total_pages === 0 && info.total_count === 0)),
-        "Cloudflare inventory spans multiple pages or has invalid metadata",
-      );
-    return data.result;
-  };
-  const resources = async (serviceExists) => {
-    const zones = await list(`zones?name=isuyee.com&account.id=${account}&per_page=50`);
-    assert.equal(zones.length, 1);
-    const domains = await list(`accounts/${account}/workers/domains?page=1&per_page=100`);
-    const relevant = domains.filter((item) => item.hostname === HOST || item.service === WORKER);
-    const dns = await list(`zones/${zones[0].id}/dns_records?name=${HOST}&per_page=100`);
-    const result = { zone: zones[0], domains: relevant, dns, serviceExists };
-    assertQaResourceScope(result, account);
-    return result;
-  };
-  const inspect = async () => {
-    const service = await cf(`accounts/${account}/workers/services/${WORKER}`, true);
-    if (!service) return { exists: false };
-    const migrationTag = service.result?.default_environment?.script?.migration_tag;
-    assert.equal(migrationTag, MIGRATION, "QA DO migration boundary changed");
-    const deployment = activeDeployment(wranglerJson(["deployments", "status", "--name", WORKER, "--json"]));
-    const version = wranglerJson(["versions", "view", deployment.versions[0].version_id, "--name", WORKER, "--json"]);
-    assert.equal(version.id, deployment.versions[0].version_id);
-    const bindings = version.resources?.bindings;
-    assert.ok(Array.isArray(bindings) && bindings.length === 4, "QA bindings differ from the fixed resource contract");
-    assert.deepEqual(bindings.map((b) => [b.name, b.type]).sort(), [
-      ["CF_VERSION_METADATA", "version_metadata"],
-      ["QA_ADMIN_TOKEN", "secret_text"],
-      ["QA_JOURNAL", "durable_object_namespace"],
-      ["QA_RECEIVER_TOKEN", "secret_text"],
-    ]);
-    const journal = bindings.find((b) => b.name === "QA_JOURNAL");
-    assert.equal(journal.class_name, "LandingQaJournal");
-    assert.match(journal.namespace_id, /^[a-f0-9]{32}$/);
-    assert.ok(!journal.script_name || journal.script_name === WORKER);
-    return {
-      exists: true,
-      migrationTag,
-      namespaceId: journal.namespace_id,
-      deploymentId: deployment.id,
-      versionId: version.id,
-      versionTag: version.annotations?.["workers/tag"] ?? null,
-      versionMessage: version.annotations?.["workers/message"] ?? null,
-    };
-  };
-  const edge = async (path, authorization, form) => {
-    const response = await fetcher(`https://${HOST}${path}`, {
-      method: form ? "POST" : "GET",
-      body: form?.toString(),
-      headers: {
-        ...(authorization ? { authorization } : {}),
-        ...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(20000),
-    });
-    assert.match(response.headers.get("cache-control") ?? "", /(?:^|,)\s*no-store(?:\s*,|$)/);
-    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
-    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
-    assert.equal(response.headers.get("location"), null);
-    return { status: response.status, body: await response.json() };
-  };
-  const healthy = async (current) => {
-    const value = await edge("/health");
-    assert.equal(value.status, 200);
-    assert.equal(value.body.ok, true);
-    assert.equal(value.body.service, WORKER);
-    assert.equal(value.body.protocol, 1);
-    assert.equal(value.body.version, current.versionId);
-    assert.equal(value.body.tag, current.versionTag);
-    assert.equal(value.body.execution, "versioned");
-    return value.body;
-  };
-  const verifyProtected = async (state) => {
-    await healthy(state);
-    const run = "qarelease-" + identity.releaseId.replaceAll("-", "");
-    const path = "/admin/runs/" + run;
-    const denied = await edge(path);
-    assert.equal(denied.status, 401);
-    assert.equal(denied.body.error, "unauthorized");
-    const missing = await edge(path, `Bearer ${secrets.QA_ADMIN_TOKEN}`);
-    assert.equal(missing.status, 404);
-    assert.equal(missing.body.error, "run_not_found");
-    const receiverPath = `/receive/${run}/auth`;
-    const rejected = await edge(receiverPath);
-    assert.equal(rejected.status, 401);
-    assert.equal(rejected.body.error, "unauthorized");
-    const form = new URLSearchParams({
-      key: secrets.QA_RECEIVER_TOKEN,
-      click_id: identity.releaseId,
-      conversion_id: "release-auth",
-      campaign_id: "1",
-      offer_id: "1",
-      status: "sale",
-    });
-    const receiver = await edge(receiverPath, undefined, form);
-    assert.equal(receiver.status, 404);
-    assert.equal(receiver.body.error, "run_not_found");
-  };
+  const { resources, inspect, verifyProtected } = createQaProtectedReader({
+    account,
+    cf,
+    wranglerJson,
+    fetcher,
+    identity,
+    readSecrets: () => secrets,
+  });
   return {
     acquireLock: async () => {
       mkdirSync(lock);

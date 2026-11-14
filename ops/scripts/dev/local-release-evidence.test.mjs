@@ -95,6 +95,19 @@ test("local release reads merged PR and exact archived receipts without any Acti
   );
 });
 
+test("historical merged evidence preserves its identity and cannot authorize a new upload", (t) => {
+  assert.equal(typeof release.readHistoricalLocalReleaseEvidence, "function");
+  const f = fixture(t, { [prefix + "git/ref/heads/main"]: { object: { sha: "f".repeat(40) } } });
+  const proof = release.readHistoricalLocalReleaseEvidence(repo, sha, f);
+  assert.equal(proof.kind, "historical-merged");
+  assert.equal(proof.mergeSha, sha);
+  assert.equal(proof.number, 309);
+  assert.equal(proof.mainSha, undefined);
+  assert.equal(release.localReleaseGatePasses(proof, sha), false);
+  assert.ok(!f.calls.some((c) => c.path.endsWith("git/ref/heads/main")));
+  assert.throws(() => release.readLocalReleaseEvidence(repo, sha, f), /current remote main/);
+});
+
 test("local stage rejects mock, wrong-source, failed, incomplete and ambiguous evidence", () => {
   assert.equal(typeof release.validLocalStage, "function", "stage predicate must exist");
   assert.equal(release.validLocalStage(stage(), head, tree), true);

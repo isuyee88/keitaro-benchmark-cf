@@ -11,9 +11,11 @@
 | preflight | lint/format、typecheck、unit、ops/Codex 自检 | 远程绑定、真实数据与生产部署 |
 | local-remote stage | build/bundle、真实远程业务、源树与构建产物 hash | 本地模拟 DO/限流等于生产行为 |
 | PR | 精确 head 的证据、独立审查、正常 main 合并 | GitHub 未运行的 Actions 通过 |
-| production | 真实 version/tag、8/0/0 严格冒烟、定向业务验收 | 未列入本阶段的功能全部完成 |
+| production | 真实 version/deployment/tag/message、健康、关键绑定与 DO namespace 连续性的只读核验 | 重新执行模块业务、全站 HTML 对标或点击/转化测试 |
 
 已有 mock UI 回归按源码/环境复用，但不能代替真实保存、回读、点击、归因和回传。变更影响哪些边界，就补哪些用例；不要让各 agent 重复执行全套测试。
+
+按 2026-11-15 定案，以完整业务模块为交付单位：在 `dev:remote` 完成该模块所有业务流程并正常合并 PR 后发布，线上仅做最小只读核验。一个模块收口后再进入下个模块；全部模块完成后只运行一次全系统 HTML 对标，不把它附加到每次部署。
 
 ## 2. 本地远程联调
 
@@ -69,26 +71,26 @@ PR 描述应列出关联 Issue、环境、命令、退出码、独立审查与�
 
 ## 5. 唯一生产发布入口
 
-发布前提供已存在、已验真的专用 Campaign/Flow/Offer fixture 文件和管理认证文件路径；内容均留在忽略目录。设置 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`，不在命令行或日志回显值。
+发布前设置 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`，不在命令行或日志回显值。默认 `deployment-smoke` 复用本次生命周期/version/health 实证，不要求管理认证和 Campaign/Flow/Offer 点击 fixture。
 
 ```powershell
-$env:AUTH_VARS_FILE = '<本地忽略的认证文件>'
-$env:SMOKE_CLICK_FIXTURE_FILE = '<本地忽略的 fixture.json>'
 node ops/run.mjs deploy prod --yes
 ```
 
-fixture 字段是 `campaignId`、`flowId`、`offerId`、`expectedLocationOrigin`。`--yes` 只省略终端确认，不省门禁。`deploy staging` 是共享生产资源的兼容别名，不是独立环境。禁止裸 `wrangler deploy`。
+`--yes` 只省略终端确认，不省门禁。`deploy staging` 是共享生产资源的兼容别名，不是独立环境。禁止裸 `wrangler deploy`。
 
 入口按顺序执行：
 
-1. common-dir 排他锁、认证/fixture 前置、精确远端 main 和已合并 PR 证据。
+1. common-dir 排他锁、Cloudflare 认证前置、精确远端 main 和已合并 PR 证据。
 2. 原部署快照、DO 生命周期与 Landing 协议计划、stage 产物匹配与 artifact manifest。
 3. 真实 D1 drift、expand-only 与待执行迁移；撤销旧 capture 发布资格。
 4. 再次核实 main、产物和线上基线，只上传一次。
-5. 读取实际 Cloudflare version/deployment；严格冒烟要求 `passed=8 failed=0 skipped=0`，并匹配真实 version/tag。
-6. 注册新 capture 资格，写本地发布记录；补充本阶段定向线上业务验收后才收口。
+5. 复用实际 Cloudflare version/deployment 与生命周期健康观测，执行 `deployment-smoke`：`release-version`、`health`、`key-bindings`、`do-continuity` 四项具名只读检查，真实 `passed=4 failed=0 skipped=0`。绑定精确源树、stage/脚本、产物、Git 配置及前序版本；允许候选配置明确增加绑定，保留既有 DO namespace 身份。
+6. 注册新 capture 资格并写本地发布记录。模块业务以发布前 `dev:remote` 验收为准；部署不再登录管理端或发出点击/转化。
 
 tag 为 `gh-<merge SHA>`；message 明确 `commit=… source=local pr=… release=<UUID>`，不冒充 GitHub run。证据在 common-dir 的 `local-releases/<UUID>/`，失败包含固定 `failedStep`、安全错误码和恢复状态。不要把 token 或原始平台响应复制进 PR。
+
+历史 `verification.json` 的严格 8/0/0 继续按原口径解释，不能把四项冒烟伪记为八项。显式 `RELEASE_VERIFICATION_PROFILE=strict-eight` 仅保留旧严格检查的兼容入口；它才要求 `AUTH_VARS_FILE`、`SMOKE_CLICK_FIXTURE_FILE`，其中 fixture 字段为 `campaignId`、`flowId`、`offerId`、`expectedLocationOrigin`。不自动运行该配置，也不把它作为日常部署前提。新冒烟归档包含实际具名结果和可重算观测，计数或 profile 字符串本身不能授予资格。
 
 ## 6. 并发、历史版本与恢复
 
@@ -104,11 +106,31 @@ upload 即使非零退出也要核实 Cloudflare 的真实结果。仅确认同�
 
 A 经真实远端联调、正常 PR 合并、守卫发布和生产验收成功后，才能通过独立 PR 发布 B，把 publisher 改成 2。B 的实际前序版本必须已是 reader2，因此 B 签发的 `cta2` / `cte2` 在失败回滚到 A 后仍可执行。不得将只有 parser、未完成 executor 的构建当作 A，也不得把 A 的 publisher1 验收描述为 v2 真实远端签发已通过。
 
-守卫要求 candidate reader 不低于现役 reader、candidate publisher 不高于现役 reader。reader 来源是精确 Git 源码中的编译常量，不接受环境变量自报能力；同时绑定健康端点真实 version/tag、源树、stage 产物及生成部署配置。`delivery-protocol-plan.json` 记录基线/候选协议与源码哈希；reader2 基线还须有对应 `release.json` 成功记录、`verification.json` 的 8/0/0、协议计划和 artifact 归档，匹配实际 Cloudflare 版本。仅已核实的旧版本 `c680e05290be95207f189fe89824a6aa70b96e90` 可以通过真实健康及版本证据识别为 reader1；未知旧构建缺少声明会阻断，不能默认为 reader1。
+守卫要求 candidate reader 不低于现役 reader、candidate publisher 不高于现役 reader。reader 来源是精确 Git 源码中的编译常量，不接受环境变量自报能力；同时绑定健康端点真实 version/tag、源树、stage 产物及生成部署配置。`delivery-protocol-plan.json` 记录基线/候选协议与源码哈希；reader2 基线还须有对应成功发布、完整 `deployment-smoke` 实证（或历史严格 8/0/0）、协议计划和 artifact 归档。新冒烟同时归档 `local-source-evidence.json`，重读时校验对应 merged PR 与 stage/source/artifact 绑定。仅已核实的旧版本 `c680e05290be95207f189fe89824a6aa70b96e90` 可以通过真实健康及版本证据识别为 reader1；未知旧构建缺少声明会阻断，不能默认为 reader1。
 
 上传前、上传后、失败上传 reconciliation、回滚前和回滚确认都重验协议证据。DO 同边界本身不再足以授权回滚；实际 candidate 协议或已验收 reader floor 不明时保留人工恢复状态，不重复上传。D1 扩展 schema 保留，密钥保留窗口仍覆盖所有未过期 capability。
 
 成功回滚会保留恢复后的真实 deployment ID，不能假称回到原 deployment。确认后在失败发布归档写入 `rollback-protocol.json`、恢复 deployment 与 health 证据，并在 common-dir 的 `local-release-restorations/<实际 deployment UUID>.json` 建立哈希索引。后续发布只有在原成功 reader floor、失败发布归属、已确认恢复、协议及同一 DO 边界完整匹配时，才接受此恢复部署；单独 version 相等、缺失或篡改归档均会阻断。连续恢复按完整归档链验证，循环或过长链拒绝自动处理。
+
+### 已上传跟踪版本的独立确认
+
+仅限原始归档证明单次上传完成、在 `lifecycle-after-upload` 失败且保留 `manual` 恢复状态的同 DO 边界发布。正常 `deploy` 失败后不可盲目重发。新的、独立审查并合并的 ops PR 必须完成自己的确切 HEAD preflight 和真实只读目标 stage；干净 checkout 等于远端 main，且安装版本至工具版本只含明确允许的运维路径。
+
+```powershell
+node ops/run.mjs confirm-upload <原始-release-UUID> --yes
+# INSERT 结果或本地最终落盘不明时，只读续验；不可再运行普通确认重放效果。
+node ops/run.mjs confirm-upload <原始-release-UUID> --observe
+```
+
+该入口与 deploy/QA 共用 common-dir 锁，不上传、不迁移、不回滚、不撤销 capture。它完整重验原始 merged PR、stage/script/产物、旧成功 reader floor；再核实精确账户、Worker、100% deployment/version、tag/message、DO migration/namespace、非秘密资源与真实健康。原始失败归档八个文件保持字节不变。
+
+首次确认先落盘并 fsync 验证意图（保留历史 journal 名称 `strict-intent`），默认复用前序 snapshot/health 执行四项 `deployment-smoke`，不登录、不点击，也不读取 auth/fixture 文件。结果明确记录实际 profile、四项结果、精确版本/协议和 stage/source/artifact/Git 配置绑定；历史 `strict-*` 文件名不表示运行了严格业务检查。重新核实目标与 capture 关闭状态后，先落盘并 fsync `capture-intent`，只执行一次精确候选 INSERT。旧 capture 行必须已撤销，且没有候选行或其他生产 active 行。INSERT 超时视为可能已生效，不重试、不声称关闭，不调用会撤销全体 active 行的原注册 catch 路径。
+
+`--observe` 只在已封存的成功验证输出和 capture-intent 存在时读取后续状态，沿同一 profile 重算已封存证据，绝不重跑业务验证或 INSERT；无法证明则保持未完成。最终核对唯一 active 候选、远端稳定和完整归档后，先 fsync 所有证据，再排他发布最后的 deployment 索引。失败或部分落盘不能授予资格。
+
+新增证据位于 `local-upload-confirmations/<原始-release-UUID>/`，authority 种类为独立的 `confirmed-upload`；最终索引位于 `local-upload-confirmed-deployments/<deployment-UUID>.json`。它不把原 `release.json` 改成 success。后继发布通过完整原始/工具双身份、源码、前序 floor、journal、strict、capture、健康与索引链承认该 reader floor。定向业务验收使用独立检查脚本及 `readTrackerUploadAuthority` 本地 API，不能改写或冒用旧冻结 stage 脚本。
+
+Cloudflare deployment/version/service 快照只对精确白名单只读请求的明确 timeout 有限重试，最多三次；401/403/404、身份/JSON/协议错误均立即阻断。上传、D1 写与严格验收没有自动重试。
 
 ## 7. 隔离的 Landing QA 辅助服务
 
@@ -133,9 +155,21 @@ node ops/scripts/dev/landing-qa-release.mjs --yes
 
 发布前重新检查账户 Zone、固定服务及域名占用；升级、异常结果对账和回滚均保持 DO namespace 身份。线上验收要求实际版本健康、管理接口拒绝匿名/允许认证 SQLite 查询、receiver 拒绝匿名/允许认证查询不存在的 run。凭据不进入 URL、版本消息或成功/失败报告。
 
-首次 SQLite DO 创建不能通过删除资源或跨创建回滚撤销；上传状态不明时只读对账并保留前滚/人工处理记录，禁止盲目重发。既有已验收版本的同边界回滚必须重新验证认证和资源，记录真实新 deployment ID。后续发布仅接受原始成功归档和完整已确认恢复链，不能仅凭 version 相同或一份成功 JSON 接受基线。
+首次 SQLite DO 创建不能通过删除资源或跨创建回滚撤销；上传状态不明时只读对账并保留前滚/人工处理记录，禁止盲目重发。既有已验收版本的同边界回滚必须重新验证认证和资源，记录真实新 deployment ID。后续发布仅接受原始成功归档、严格的首次失败确认和完整已确认恢复链，不能仅凭 version 相同或一份成功 JSON 接受基线。
 
-QA 上线只证明接收器可用。随后仍须独立完成真实外部 LP → CTA → Offer → conversion/outbound 的生产验收，才可关闭相应 Landing 需求。
+仅当原首次上传已完成、失败恰在 `verify`、原 `before.state.exists=false` 且 recovery 为保留首次 DO 的 `forward` 时，才可在独立审查后使用确认入口。该入口没有上传、迁移、回滚、资源删除或注册业务 fixture 能力；它不会重新部署，也不会把原 `release.json` 改成成功。命令必须绑定原 release UUID：
+
+```powershell
+node ops/scripts/dev/landing-qa-confirm.mjs --release <原失败-release-UUID> --yes
+```
+
+执行时须为干净的当前远端 `main`，原 merged PR/head/tree、本地 preflight、原 QA stage、原验收脚本及最终产物全链仍有效。当前 `qa/landing-receiver/`、package/lock/tsconfig、QA stage 与构建证据脚本必须与原 merge 的 Git 对象和工作字节一致；无关跟踪平台变更不要求假称重新部署 QA。新的确认 validator 单独归档并哈希，不能冒充原 `verify-local.mjs` 的 stage 结果。
+
+确认与发布共用 common-dir 排他锁，拒绝已有确认或歧义记录。原 cloudflare/reconciliation 与实际 deployment ID、version、tag/message、DO namespace、migration 和固定绑定必须相同；同 version 的新 deployment 不能复用确认。完整五项线上检查使用诚实应用 User-Agent、JSON 和安全响应头断言，明确拒绝 Challenge Page；认证 receiver 的唯一 POST 仍只查询原 release 专属不存在 run，不注册或写入业务 fixture。
+
+源、secrets 文件、原归档及新 validator 的原始字节哈希须在验证前后及持久化前一致，实际资源快照亦须一致。成功记录和 validator 源码写入独立 `local-qa-confirmations/<confirmation-UUID>/`，以 `wx` 创建并 `fsync` 后才将 pending 记录发布为 `confirmation.json`；失败只留下新的 failure/pending 诊断，原失败归档保持原样。共享 `readQaAcceptedArchive` / `qaAcceptedArchiveBase` authority 重新核验全部证据后才接受确认基线，业务 consumer 不得只筛选原 `release.status=success`，也不得另造成功文件。确认仍为 `trackerChainTested:false`，不是外部 Landing 链验收。
+
+QA 上线只证明接收器可用。真实外部 LP → CTA → Offer → conversion/outbound 在所属业务模块的本地远程联调中统一验收；最终线上全系统复查覆盖边缘与跨模块行为，不能凭接收器健康关闭相应 Landing 需求。
 
 ## 8. 退役清单
 

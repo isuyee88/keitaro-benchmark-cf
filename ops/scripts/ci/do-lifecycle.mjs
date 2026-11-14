@@ -379,7 +379,7 @@ function timestamp(value) {
 }
 
 /** Compare every resource field except secret values; reject ambiguous binding names before filtering. */
-function nonsecretResources(version) {
+export function nonsecretResources(version) {
   const resources = version?.resources;
   requireValue(
     isRecord(resources) &&

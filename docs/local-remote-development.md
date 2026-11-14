@@ -7,6 +7,8 @@
 
 远程模式把 `ENVIRONMENT` 固定为项目规范值 `prod`，因此点击报表、明细、归因和小时汇总查询都使用 `keitaro_click_events`，progression 查询使用 `keitaro_progression_events`，各自与写入数据集一致。资源内是用于联调的模拟生产数据，允许本地代码读写；删除、purge 或清理操作仍需单独批准。
 
+2026-11-14 用户修订：这里是模块完整业务验收的主要环境。同一模块用一组受控对象贯通编辑/保存/重开、入口/Flow/CTA、回传与查询，结果可同时支撑关联 Issue，不为每项重复造数据、登录、点击和外发。模块冻结后一次性归档最终 HEAD 的结果，正常 PR 合并和部署。每次上线只核验实际版本、健康和关键资源；全部模块完成后，再对照原 HTML 做一次完整线上复查，覆盖真实边缘路由、WAF、DO、限流等本地不能证明的行为。详见 [模块交付契约](module-delivery-plan.md) 和 [本地发布手册](../ops/runbook/local-release.md)。
+
 完整切换、配置生成和 `cf` 只读诊断说明见 [Cloudflare 联调手册](../ops/runbook/cloudflare-dev.md)。资源 ID、dataset、迁移目录和相对路径以根配置为唯一来源；改绑定后重启开发进程，普通源码继续热更新。构建与 preview 不启用开发覆盖，即使继承 `CF_REMOTE_BINDINGS=1` 或传入 `--mode remote`。
 
 启动前将本地开发密钥写入被 `.gitignore` 忽略的 `.dev.vars`。远程模式的 D1/AE 操作是真实写入模拟生产数据，测试前记录对象 ID、预期写入和回滚方式；不得执行未获批准的删除或 purge。
