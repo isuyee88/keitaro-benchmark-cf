@@ -43,6 +43,13 @@ const STATE_KEYS = [
 ];
 const stateOnly = (value) => Object.fromEntries(STATE_KEYS.map((key) => [key, value[key]]));
 
+function stableResources(snapshot) {
+  const timer = snapshot.zone?.development_mode;
+  assert.ok(Number.isSafeInteger(timer), "QA development mode metadata is invalid");
+  // This API timer changes between reads. Compare its on/off state, preserving every other field.
+  return { ...snapshot, zone: { ...snapshot.zone, development_mode: timer > 0 } };
+}
+
 function regularJson(directory, name) {
   const file = join(directory, name),
     stat = lstatSync(file);
@@ -504,7 +511,7 @@ export async function createQaReleaseIo(
       const state = await inspect();
       const { accepted: _accepted, ...baseline } = previous;
       assert.deepEqual(state, baseline);
-      assert.deepEqual(await resources(state.exists), previousResources);
+      assert.deepEqual(stableResources(await resources(state.exists)), stableResources(previousResources));
     },
     upload: async () => {
       const output = wrangler([
