@@ -77,3 +77,76 @@ describe("entity numeric field serialization", () => {
     ).toBe(0);
   });
 });
+
+describe("#325 entity checkbox defaults", () => {
+  const checkboxes = Object.values(ENTITY_CONFIGS).flatMap((config) =>
+    config.fields
+      .filter((field) => field.type === "checkbox")
+      .map((field) => ({ entity: config.name, key: field.key, config, field })),
+  );
+
+  it.each<[EntityName, string]>([
+    ["flows", "collect_clicks"],
+    ["domains", "crawlers"],
+    ["domains", "https_only"],
+  ])("initializes declared enabled %s.%s without a user toggle", (entity, key) => {
+    const config = ENTITY_CONFIGS[entity];
+    const field = config.fields.find((candidate) => candidate.key === key)!;
+
+    expect(field).toMatchObject({ type: "checkbox", defaultValue: 1 });
+    expect(rowToForm(config)[key]).toBe(1);
+    expect(fieldValue(field, rowToForm(config)[key])).toBe(1);
+  });
+
+  it.each(checkboxes.filter(({ field }) => field.defaultValue === 0))(
+    "keeps declared disabled $entity / $key off for a new object",
+    ({ config, field, key }) => {
+      expect(rowToForm(config)[key]).toBe(0);
+      expect(fieldValue(field, rowToForm(config)[key])).toBe(0);
+    },
+  );
+
+  it.each(checkboxes)("preserves explicit saved zero and one for $entity / $key", ({ config, field, key }) => {
+    for (const value of [0, 1, "0", "1"]) {
+      const form = rowToForm(config, { id: "23", [key]: value });
+
+      expect(form[key]).toBe(Number(value));
+      expect(fieldValue(field, form[key])).toBe(Number(value));
+    }
+  });
+
+  it.each(checkboxes)("uses field defaults for nullish $entity / $key", ({ config, field, key }) => {
+    for (const value of [undefined, null]) {
+      const form = rowToForm(config, { id: "23", [key]: value });
+      const expected = Number(field.defaultValue) === 1 ? 1 : 0;
+
+      expect(form[key]).toBe(expected);
+      expect(fieldValue(field, form[key])).toBe(expected);
+    }
+  });
+
+  it.each([0, 1, "0", "1"])(
+    "normalizes declared checkbox default %j without overriding saved values",
+    (defaultValue) => {
+      const config = {
+        ...ENTITY_CONFIGS.domains,
+        fields: [{ key: "toggle", label: "Toggle", type: "checkbox" as const, defaultValue }],
+      };
+      expect(rowToForm(config).toggle).toBe(Number(defaultValue));
+      for (const value of [undefined, null])
+        expect(rowToForm(config, { toggle: value }).toggle).toBe(Number(defaultValue));
+      for (const value of [0, 1, "0", "1"]) expect(rowToForm(config, { toggle: value }).toggle).toBe(Number(value));
+    },
+  );
+
+  it("leaves an undeclared checkbox default off for absent, undefined and null values", () => {
+    const config = {
+      ...ENTITY_CONFIGS.domains,
+      fields: [{ key: "optional_toggle", label: "Optional toggle", type: "checkbox" as const }],
+    };
+
+    expect(rowToForm(config).optional_toggle).toBe(0);
+    expect(rowToForm(config, { optional_toggle: undefined }).optional_toggle).toBe(0);
+    expect(rowToForm(config, { optional_toggle: null }).optional_toggle).toBe(0);
+  });
+});
