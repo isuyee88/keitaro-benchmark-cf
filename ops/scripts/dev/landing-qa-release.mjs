@@ -304,17 +304,27 @@ export async function createQaReleaseIo(
   const list = async (path) => {
     const data = await cf(path);
     assert.ok(Array.isArray(data.result));
-    if (data.result_info) {
-      assert.ok(data.result_info.total_pages <= 1);
-      if (Number.isSafeInteger(data.result_info.total_count))
-        assert.equal(data.result.length, data.result_info.total_count);
-    }
+    const info = data.result_info;
+    assert.ok(info && typeof info === "object" && !Array.isArray(info), "Cloudflare list metadata missing");
+    for (const key of ["page", "per_page", "count", "total_count"])
+      assert.ok(Number.isSafeInteger(info[key]) && info[key] >= 0, "Cloudflare list metadata invalid");
+    assert.equal(info.page, 1, "Cloudflare list did not start at page one");
+    assert.equal(info.count, data.result.length, "Cloudflare page count mismatch");
+    assert.equal(info.total_count, data.result.length, "Cloudflare inventory is incomplete");
+    assert.ok(info.per_page >= info.count, "Cloudflare page size mismatch");
+    // Custom Domains omits total_pages; equal page and total counts still prove completeness.
+    if (Object.hasOwn(info, "total_pages"))
+      assert.ok(
+        Number.isSafeInteger(info.total_pages) &&
+          (info.total_pages === 1 || (info.total_pages === 0 && info.total_count === 0)),
+        "Cloudflare inventory spans multiple pages or has invalid metadata",
+      );
     return data.result;
   };
   const resources = async (serviceExists) => {
     const zones = await list(`zones?name=isuyee.com&account.id=${account}&per_page=50`);
     assert.equal(zones.length, 1);
-    const domains = await list(`accounts/${account}/workers/domains`);
+    const domains = await list(`accounts/${account}/workers/domains?page=1&per_page=100`);
     const relevant = domains.filter((item) => item.hostname === HOST || item.service === WORKER);
     const dns = await list(`zones/${zones[0].id}/dns_records?name=${HOST}&per_page=100`);
     const result = { zone: zones[0], domains: relevant, dns, serviceExists };
