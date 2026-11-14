@@ -210,6 +210,7 @@ function adapterFixture(
     baselineProtocol,
     acceptedFloor = false,
     uploadActivatedFailure = false,
+    smoke = false,
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
@@ -224,6 +225,7 @@ function adapterFixture(
       { binding: "DB", database_name: "keitaro-benchmark-db", database_id: "a1343320-4e60-4b18-9568-473f6e4c1990" },
     ],
   };
+  if (smoke) Object.assign(config, { compatibility_date: "2026-11-01", compatibility_flags: ["nodejs_compat"] });
   writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify(config));
   writeFileSync(join(root, "dist/wrangler.json"), JSON.stringify(config));
   writeFileSync(join(root, "dist/index.js"), "export default {};");
@@ -239,12 +241,14 @@ function adapterFixture(
     }),
   );
   const env = {
+    RELEASE_VERIFICATION_PROFILE: "strict-eight",
     CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
     CLOUDFLARE_API_TOKEN: "fixture-only",
     AUTH_VARS_FILE: join(root, "auth.vars"),
     SMOKE_CLICK_FIXTURE_FILE: join(root, "smoke.json"),
     PROXY_URL: "",
   };
+  if (smoke) delete env.RELEASE_VERIFICATION_PROFILE;
   const before = "b1343320-4e60-4b18-9568-473f6e4c1990",
     after = "c1343320-4e60-4b18-9568-473f6e4c1990";
   const floorReleaseId = "a7343320-4e60-4b18-9568-473f6e4c1990";
@@ -274,12 +278,33 @@ function adapterFixture(
     id: active === before ? (rolledBack ? "f1343320-4e60-4b18-9568-473f6e4c1990" : deploymentBefore) : deploymentAfter,
     versions: [{ version_id: active, percentage: 100 }],
   });
-  const version = () => ({
-    id: active,
+  const version = (requested = active) => ({
+    id: requested,
     annotations: {
-      "workers/tag": `gh-${active === before ? baselineSha : sha}`,
-      "workers/message": active === before ? baselineMessage : identity.message,
+      "workers/tag": `gh-${requested === before ? baselineSha : sha}`,
+      "workers/message": requested === before ? baselineMessage : identity.message,
     },
+    ...(smoke
+      ? {
+          resources: {
+            script: { etag: "offline-api-shape" },
+            script_runtime: {
+              migration_tag: "v3-click-context",
+              compatibility_date: config.compatibility_date,
+              compatibility_flags: config.compatibility_flags,
+            },
+            bindings: [
+              { name: "DB", type: "d1", id: config.d1_databases[0].database_id },
+              { name: "ENVIRONMENT", type: "plain_text", text: "prod" },
+              {
+                name: "LANDING_DELIVERY_PUBLISHER",
+                type: "plain_text",
+                text: requested === before ? String(baselineProtocol?.publisher ?? 1) : publisher,
+              },
+            ],
+          },
+        }
+      : {}),
   });
   const invoke = (program, args, options) => {
     calls.push({ program, args, options });
@@ -302,10 +327,17 @@ function adapterFixture(
     if (failCommand && (script.includes(failCommand) || args[1] === failCommand))
       return { status: 1, stdout: "SENSITIVE RAW OUTPUT", stderr: "SENSITIVE RAW ERROR" };
     if (!script.includes("wrangler.js"))
-      return { status: 0, stdout: script.includes("prod-verify") ? `[prod-verify] ${status}` : "ok" };
+      return {
+        status: 0,
+        stdout: script.includes("prod-verify")
+          ? ["health", "spa-deeplink", "static-asset", "anon-401", "login", "me", "conversions-authed", "click-302"]
+              .map((n) => `[prod-verify] ✅ ${n} — ok`)
+              .join("\n") + `\n[prod-verify] ${status}`
+          : "ok",
+      };
     const a = args.slice(1);
     if (a[0] === "deployments") return { status: 0, stdout: JSON.stringify(snapshot()) };
-    if (a[0] === "versions") return { status: 0, stdout: JSON.stringify(version()) };
+    if (a[0] === "versions") return { status: 0, stdout: JSON.stringify(version(a[2])) };
     if (a[0] === "deploy") {
       active = after;
       if (uploadActivatedFailure) return { status: 1, stdout: "ambiguous activation result" };
@@ -358,7 +390,41 @@ function adapterFixture(
             ...(rolledBack ? healthPatch : {}),
           },
   });
-  const proof = { stage: { build: { artifactSha256: local.builtArtifactSha256(root) } } };
+  const head = "1".repeat(40),
+    artifactSha256 = local.builtArtifactSha256(root);
+  const proof = smoke
+    ? {
+        number: identity.prNumber,
+        mainSha: sha,
+        pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
+        local: { sha: head, statuses: [{ context: "local/preflight", state: "success" }] },
+        trees: { head: tree, merge: tree },
+        receipt: {
+          version: 1,
+          head,
+          tree,
+          checks: ["lint", "typecheck", "unit", "scripts", "codex"].map((name) => ({ name, status: 0 })),
+        },
+        stage: {
+          version: 1,
+          mode: "local-remote",
+          head,
+          tree,
+          build: { status: 0, artifactSha256 },
+          bundle: { status: 0 },
+          check: { sha256: "d".repeat(64) },
+          business: {
+            environment: "remote",
+            sourceTree: tree,
+            remoteBindings: true,
+            mocked: false,
+            base: "http://127.0.0.1:8798",
+            evidenceSha256: "e".repeat(64),
+            checks: [{ name: "offline-test-synthetic-receipt", status: 0 }],
+          },
+        },
+      }
+    : { stage: { build: { artifactSha256 } } };
   const floorDirectory = join(root, "common/local-releases", floorReleaseId);
   if (acceptedFloor) {
     mkdirSync(floorDirectory, { recursive: true });
@@ -741,4 +807,38 @@ test("artifact hashing rejects empty directories", (t) => {
   t.after(() => rmSync(empty, { recursive: true, force: true }));
   mkdirSync(join(empty, "dist"));
   assert.throws(() => local.builtArtifactSha256(empty), /empty/);
+});
+
+test("default deployment smoke skips auth/click and its exact source archive becomes a reader floor", async (t) => {
+  const f = adapterFixture(t, { smoke: true });
+  delete f.env.AUTH_VARS_FILE;
+  delete f.env.SMOKE_CLICK_FIXTURE_FILE;
+  const result = await local.executeLocalDeploy({ identity, proof: f.proof }, f.io);
+  assert.equal(result.status, "success");
+  assert.equal(f.calls.filter((c) => c.args[1] === "deploy").length, 1);
+  assert.ok(!f.calls.some((c) => c.program !== "git" && String(c.args[0]).includes("prod-verify")));
+  const directory = join(f.root, "common/local-releases", identity.releaseId),
+    read = (path) => JSON.parse(readFileSync(path, "utf8"));
+  const verification = read(join(directory, "verification.json"));
+  assert.equal(verification.profile, "deployment-smoke");
+  assert.equal(verification.passed, 4);
+  const { createAcceptedReaderFloor } = await import("./local-reader-floor.mjs");
+  const sourceProtocol = () =>
+    deliveryProtocolSource(
+      readFileSync(new URL("../../../shared/landing-delivery-release.ts", import.meta.url), "utf8"),
+      readFileSync(new URL("../../../src/routes/health.ts", import.meta.url), "utf8"),
+      f.config,
+    );
+  const floor = createAcceptedReaderFloor({
+    common: join(f.root, "common"),
+    readJson: read,
+    sourceProtocol,
+    gitRead: (args) => f.invoke("git", args).stdout,
+  });
+  const plan = { baseSha: identity.sha, baseTree: identity.tree };
+  assert.match(floor(plan, verification.target, sourceProtocol()), /^[a-f0-9]{64}$/);
+  const bad = structuredClone(verification);
+  bad.source.stageHead = "0".repeat(40);
+  writeFileSync(join(directory, "verification.json"), JSON.stringify(bad));
+  assert.throws(() => floor(plan, verification.target, sourceProtocol()), /reader floor/);
 });

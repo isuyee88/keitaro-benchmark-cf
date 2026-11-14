@@ -1,0 +1,145 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtempSync,
+  existsSync,
+  rmSync,
+  readFileSync,
+  openSync,
+  closeSync,
+  writeFileSync,
+  fsyncSync,
+  linkSync,
+  unlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const api = await import("./local-upload-confirmation-evidence.mjs").catch(() => ({}));
+const id = "11111111-1111-4111-8111-111111111111",
+  old = "22222222-2222-4222-8222-222222222222",
+  version = "33333333-3333-4333-8333-333333333333",
+  sha = "a".repeat(40),
+  message = "fixed-message";
+const context = {
+  expectedRemote: { deploymentId: id, versionId: version, versionTag: "gh-" + sha, versionMessage: message },
+  previousRemote: { deploymentId: old },
+};
+const active = {
+  id,
+  resource_role: "production",
+  worker_version_id: version,
+  worker_version_tag: "gh-" + sha,
+  release_message: message,
+  evidence: "deployment:" + id,
+  revoked_at: null,
+};
+test("capture before proves revoked old release and no candidate or active row", () => {
+  assert.equal(typeof api.assertCaptureState, "function");
+  api.assertCaptureState(
+    [{ id: old, resource_role: "production", revoked_at: "2026-11-14T00:00:00Z" }],
+    context,
+    "before",
+  );
+  for (const rows of [
+    [],
+    [active],
+    [{ id: old, resource_role: "production", revoked_at: null }],
+    [{ id: old, resource_role: "production", revoked_at: "x" }, active],
+  ])
+    assert.throws(() => api.assertCaptureState(rows, context, "before"));
+});
+test("capture after requires exactly one matching active deployment and keeps old release revoked", () => {
+  assert.equal(typeof api.assertCaptureState, "function");
+  const revoked = { id: old, resource_role: "production", revoked_at: "2026-11-14T00:00:00Z" };
+  api.assertCaptureState([revoked, active], context, "after");
+  for (const patch of [
+    { worker_version_id: old },
+    { worker_version_tag: "wrong" },
+    { release_message: "wrong" },
+    { evidence: "wrong" },
+    { revoked_at: "revoked" },
+    { resource_role: "other" },
+  ])
+    assert.throws(() => api.assertCaptureState([revoked, { ...active, ...patch }], context, "after"));
+  assert.throws(() => api.assertCaptureState([revoked, active, { ...active, id: version }], context, "after"));
+});
+test("strict output requires eight named passes, exact final summary and zero skipped or failed", () => {
+  assert.equal(typeof api.strictVerificationProof, "function");
+  const output =
+    ["health", "spa-deeplink", "static-asset", "anon-401", "login", "me", "conversions-authed", "click-302"]
+      .map((n) => "[prod-verify] ✅ " + n + " — passed")
+      .join("\n") + "\n[prod-verify] PASS — passed=8 failed=0 skipped=0";
+  assert.equal(api.strictVerificationProof(output).passed, 8);
+  for (const text of [
+    output.replace("passed=8", "passed=7"),
+    output.replace("✅", "❌"),
+    output + "\n[prod-verify] SKIP missing",
+    output.replace("spa-deeplink", "health"),
+  ])
+    assert.throws(() => api.strictVerificationProof(text));
+});
+
+test("confirmed-upload authority reader exists separately from ordinary success records", () => {
+  assert.equal(typeof api.readConfirmedUpload, "function");
+  assert.throws(() => api.readConfirmedUpload({ common: "missing", releaseId: "invalid" }), /confirmation/);
+});
+test("authority file publication occurs only after successful write and fsync, exclusively", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "confirm-durable-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const fail of ["writeFileSync", "fsyncSync", "linkSync"]) {
+    const path = join(dir, fail + ".json");
+    const fs = {
+      openSync,
+      closeSync,
+      writeFileSync,
+      fsyncSync,
+      linkSync,
+      unlinkSync,
+      [fail]: () => {
+        throw Error("disk failure");
+      },
+    };
+    assert.throws(() => api.durableExclusive(path, "data", fs));
+    assert.equal(existsSync(path), false);
+  }
+  const path = join(dir, "good.json");
+  api.durableExclusive(path, "first");
+  assert.equal(readFileSync(path, "utf8"), "first");
+  assert.throws(() => api.durableExclusive(path, "second"));
+  assert.equal(readFileSync(path, "utf8"), "first");
+  const cleanup = join(dir, "cleanup.json");
+  api.durableExclusive(cleanup, "published", {
+    openSync,
+    closeSync,
+    writeFileSync,
+    fsyncSync,
+    linkSync,
+    unlinkSync: () => {
+      throw Error("cleanup");
+    },
+  });
+  assert.equal(readFileSync(cleanup, "utf8"), "published");
+});
+test("event journal is append-only and detects altered or removed sequence", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "confirm-events-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  api.appendConfirmationEvent(dir, "strict-intent", { contextSha256: "a".repeat(64) });
+  api.appendConfirmationEvent(dir, "strict-passed", {});
+  assert.equal(api.readConfirmationEvents(dir).length, 2);
+  const first = join(dir, "0000-strict-intent.json"),
+    bytes = readFileSync(first);
+  writeFileSync(first, JSON.stringify({ ...JSON.parse(bytes), data: { bad: true } }));
+  assert.throws(() => api.readConfirmationEvents(dir), /event_chain/);
+  writeFileSync(first, bytes);
+  unlinkSync(first);
+  assert.throws(() => api.readConfirmationEvents(dir), /event_chain/);
+});
+test("strict proof rejects invented check names and conflicting extra summaries", () => {
+  const output =
+    ["health", "spa-deeplink", "static-asset", "anon-401", "login", "me", "conversions-authed", "click-302"]
+      .map((n) => "[prod-verify] ✅ " + n + " — ok")
+      .join("\n") + "\n[prod-verify] PASS — passed=8 failed=0 skipped=0";
+  assert.equal(api.strictVerificationProof(output).passed, 8);
+  assert.throws(() => api.strictVerificationProof(output.replace("click-302", "invented-check")));
+  assert.throws(() => api.strictVerificationProof(output + "\n[prod-verify] FAIL — passed=7 failed=1 skipped=0"));
+});

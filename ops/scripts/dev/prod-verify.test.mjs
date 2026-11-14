@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { createHmac } from "node:crypto";
+import { createHmac, createHash } from "node:crypto";
 
 function clickToken(patch = {}) {
   const payload = JSON.stringify({
@@ -28,6 +28,8 @@ async function verify({
   strict = false,
   offerStatus = "active",
   actualOfferId = "18",
+  deploymentInput,
+  profile = "strict-eight",
 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "track-smoke-"));
   const requests = [];
@@ -35,7 +37,7 @@ async function verify({
     requests.push(req.url);
     if (req.url === "/api/health") {
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ status: "ok", environment: "prod", db: "1.30.0" }));
+      res.end(JSON.stringify(deploymentInput?.snapshot.health ?? { status: "ok", environment: "prod", db: "1.30.0" }));
     } else if (req.url === "/api/admin/auth/login") {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ token: "test-token" }));
@@ -107,6 +109,8 @@ async function verify({
       );
     const env = {
       ...process.env,
+      RELEASE_VERIFICATION_PROFILE: profile,
+      DEPLOYMENT_SMOKE_INPUT_FILE: deploymentInput ? join(directory, "smoke-input.json") : "",
       PROXY_URL: "",
       AUTH_VARS_FILE: join(directory, "vars"),
       SMOKE_CLICK_FIXTURE_FILE: fixture ? join(directory, "fixture.json") : "",
@@ -115,6 +119,10 @@ async function verify({
     };
     delete env.EXPECTED_VERSION_ID;
     delete env.EXPECTED_VERSION_TAG;
+    if (deploymentInput) {
+      writeFileSync(join(directory, "smoke-input.json"), JSON.stringify(deploymentInput));
+      if (profile === "default") delete env.RELEASE_VERIFICATION_PROFILE;
+    }
     const child = spawn(
       process.execPath,
       ["ops/scripts/dev/prod-verify.mjs", `http://127.0.0.1:${server.address().port}`],
@@ -169,4 +177,89 @@ test("CLI fails a same-origin redirect to a different actual Offer", async () =>
   assert.match(r.output, /FAIL — passed=7 failed=1 skipped=0/);
   assert.equal(r.requests.filter((path) => path.startsWith("/c/")).length, 1);
   assert.doesNotMatch(r.output, /link-issuance-id|actual-click-id|test-token|test-password/);
+});
+
+function deploymentFixture() {
+  // Offline response-shaped evidence. It is never a production acceptance receipt.
+  const uuid = (n) => `${String(n).padStart(8, "0")}-1111-4111-8111-111111111111`,
+    sha = "a".repeat(40),
+    protocol = { reader: 2, publisher: 1 };
+  const configText = JSON.stringify({
+    name: "keitaro-benchmark-cf",
+    compatibility_date: "2026-11-01",
+    compatibility_flags: [],
+    migrations: [{ tag: "v3-click-context" }],
+  });
+  const expected = {
+    accountId: "a".repeat(32),
+    workerName: "keitaro-benchmark-cf",
+    deploymentId: uuid(1),
+    versionId: uuid(2),
+    versionTag: `gh-${sha}`,
+    versionMessage: `commit=${sha} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/337 release=${uuid(3)}`,
+    migrationTag: "v3-click-context",
+  };
+  const version = {
+    id: expected.versionId,
+    annotations: { "workers/tag": expected.versionTag, "workers/message": expected.versionMessage },
+    resources: {
+      script: { etag: "offline-response" },
+      script_runtime: {
+        migration_tag: expected.migrationTag,
+        compatibility_date: "2026-11-01",
+        compatibility_flags: [],
+      },
+      bindings: [{ name: "ENVIRONMENT", type: "plain_text", text: "prod" }],
+    },
+  };
+  return {
+    expected,
+    protocol,
+    configText,
+    previousVersionId: uuid(4),
+    source: {
+      sha,
+      tree: "b".repeat(40),
+      stageHead: "c".repeat(40),
+      stageScriptSha256: "d".repeat(64),
+      artifactSha256: "e".repeat(64),
+      configSha256: createHash("sha256").update(configText).digest("hex"),
+    },
+    snapshot: {
+      remote: expected,
+      deployment: { id: expected.deploymentId, versions: [{ version_id: expected.versionId, percentage: 100 }] },
+      version,
+      baselineVersion: { ...version, id: uuid(4) },
+      health: {
+        status: "ok",
+        environment: "prod",
+        db: "1.30.0",
+        cloudflareVersion: { id: expected.versionId, tag: expected.versionTag },
+        landingDeliveryProtocol: protocol,
+      },
+    },
+  };
+}
+
+test("default deployment CLI uses only health GET even when business auth and click fixtures exist", async () => {
+  const r = await verify({ profile: "default", auth: true, fixture: true, deploymentInput: deploymentFixture() });
+  assert.equal(r.code, 0);
+  assert.match(r.output, /PASS — passed=4 failed=0 skipped=0/);
+  assert.match(r.output, /"profile":"deployment-smoke"/);
+  assert.deepEqual(r.requests, ["/api/health"]);
+  assert.doesNotMatch(r.output, /test-password|test-token/);
+});
+
+test("deployment CLI fails closed before business calls if release evidence or actual version is wrong", async () => {
+  const missing = await verify({ profile: "deployment-smoke", auth: true, fixture: true });
+  assert.equal(missing.code, 2);
+  assert.deepEqual(missing.requests, []);
+  const input = deploymentFixture();
+  input.snapshot.health.cloudflareVersion = {
+    id: "00000009-1111-4111-8111-111111111111",
+    tag: input.expected.versionTag,
+  };
+  const wrong = await verify({ profile: "default", deploymentInput: input, auth: true, fixture: true });
+  assert.equal(wrong.code, 2);
+  assert.deepEqual(wrong.requests, ["/api/health"]);
 });

@@ -28,17 +28,17 @@ mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆
 
 当前生产绑定内的数据是开发测试用的模拟生产数据。用户已授权本地开发服务器直接读写现有生产 Worker/D1/AE 资源，包括新增和更新测试数据；无需逐次申请写入批准，也无需改连 Preview 资源。staging 与生产共享 Worker/D1 是资源拓扑事实，不构成联调写入禁令。删除数据、purge 和其他不可逆清理仍须单独取得用户明确批准；自动化验证不得自动删除远端测试数据。迁移守卫、PR、本地证据与发布验收门禁继续生效。开发入口见 [本地远程联调](docs/local-remote-development.md)。
 
-## 本地验证、PR 与 Cloudflare 发布（2026-11-13 用户定案）
+## 本地验证、PR 与 Cloudflare 发布（2026-11-14 用户修订）
 
 husky pre-commit 仅运行 lint-staged；pre-push 运行一次本地快速检查：lint（含格式）、typecheck、unit 和 ops 脚本自检。仅对干净工作树的确切 HEAD SHA + tree 写入 Git 内部 receipt，同一 HEAD 再推复用，提交变化自动失效；`--full` 强制重跑。
 
 GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview E2E 作为日常交付前提。GitHub 保留代码、Issue、PR、独立审查和 commit status。正常推送后 `node ops/scripts/dev/preflight-push.mjs --publish` 发布 `local/preflight`；Git common directory 按 HEAD 归档真实收据，不能伪造原 Actions 成功状态。
 
-每阶段使用 `npm run dev:remote` 连接模拟生产资源，针对实际业务完成定向验收。`stage-verify.mjs` 记录 build/bundle、真实联调、源树、验收脚本与产物哈希；相同 HEAD/tree、环境、脚本、产物且归档证据匹配时复用，不反复运行全量浏览器。mock 与真实远端、代码测试与发布验收分别记账。
+剩余差异按完整业务模块归并，同模块的页面、API、存储和运行消费者统一设计、实现及验收，不按单个 Issue、字段或节点逐次发布。使用 `npm run dev:remote` 连接模拟生产资源，集中完成创建/保存/重开、实际投放、回传及查询的模块业务链。`stage-verify.mjs` 记录 build/bundle、真实联调、源树、验收脚本与产物哈希；相同 HEAD/tree、环境、脚本、产物且归档证据匹配时复用，不反复运行全量浏览器。mock 与真实远端、代码测试与发布核验分别记账。模块归属及交接见 [模块交付契约](docs/module-delivery-plan.md)。
 
-经独立审查的 PR 正常合并后，在干净且等于远端 main 的 checkout 运行 `node ops/run.mjs deploy prod --yes`。该唯一入口本地核验 merged PR、PR head/merge tree、收据和产物，执行真实 D1 drift、expand-only 迁移、DO 生命周期、capture 撤销/注册、单次上传、严格生产验收和必要的安全回滚。`--yes` 只免交互，不免门禁；禁止裸 `wrangler deploy`、直推 main、伪造证据和自动删除远端数据。
+经独立审查的模块 PR 正常合并后，在干净且等于远端 main 的 checkout 运行 `node ops/run.mjs deploy prod --yes`。该唯一入口核验 merged PR、PR head/merge tree、收据和产物，执行真实 D1 drift、expand-only 迁移、DO 生命周期、capture 撤销/注册、单次上传和必要的安全回滚。每次上线只做真实版本/健康/关键绑定的最小只读核验，不重复运行已在本地远程阶段通过的业务矩阵；全部模块完成后，对照原 HTML 和业务任务做一次全系统线上验收。历史 strict 8/0/0 证据保留原样，新的最小核验不得伪称执行了点击、转化或全流程。`--yes` 只免交互，不免门禁；禁止裸 `wrangler deploy`、直推 main、伪造证据和自动删除远端数据。
 
-当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。每阶段验收后实际上线再继续下一阶段。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；旧 Actions runbook仅保留历史调查材料。
+当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。按可独立回退的完整模块批次发布；仅协议读写兼容、不可逆迁移或实际依赖需要时拆批，并写明原因。发布脚本必须在审查后落实上述核验策略才能使用，不能用手工跳过旧门禁代替改代码。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；旧 Actions runbook仅保留历史调查材料。
 
 隔离的 Landing QA 接收器使用固定辅助入口 `node ops/scripts/dev/landing-qa-release.mjs --yes`，只允许 `keitaro-landing-qa` / `landing-qa.isuyee.com` 和单个 SQLite DO，共用上述发布锁及 PR/preflight 门禁。其独立本地 workerd/浏览器 stage 不代表跟踪平台远程业务验收；不得通过该入口发布跟踪 Worker、绑定其数据资源或执行删除。完整约束见本地发布手册第 7 节。
 

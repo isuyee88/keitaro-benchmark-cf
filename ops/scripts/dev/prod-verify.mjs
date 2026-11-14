@@ -8,6 +8,11 @@ import { readFileSync } from "node:fs";
 import { ProxyAgent } from "undici";
 import { healthyRelease } from "../ci/release-record.mjs";
 import { verifyConfiguredClick, summarizeVerification } from "./prod-smoke.mjs";
+import {
+  verificationProfile,
+  deploymentSmokeVerification,
+  renderVerificationOutput,
+} from "./release-verification-profile.mjs";
 
 const BASE = process.argv[2] || process.env.CLICK_BASE || "https://p.isuyee.com";
 // PROXY_URL 语义修正（CI-5 绿路径三轮 fetch failed 实证）：空串 = 显式禁用代理（GHA runner
@@ -57,6 +62,20 @@ function skip(name, detail) {
 }
 
 async function main() {
+  // Deployments reuse the exact release observations; no SPA, login, conversion or click request.
+  if (verificationProfile(process.env.RELEASE_VERIFICATION_PROFILE) === "deployment-smoke") {
+    if (!process.env.DEPLOYMENT_SMOKE_INPUT_FILE)
+      throw new Error("DEPLOYMENT_SMOKE_INPUT_FILE required for exact release/source/artifact evidence");
+    const input = JSON.parse(readFileSync(process.env.DEPLOYMENT_SMOKE_INPUT_FILE, "utf8"));
+    const health = await req("/api/health", { redirect: "error" });
+    if (health.status !== 200) throw new Error("Deployment health HTTP check failed");
+    const record = deploymentSmokeVerification({
+      ...input,
+      snapshot: { ...input.snapshot, health: await health.json() },
+    });
+    process.stdout.write(renderVerificationOutput(record));
+    return;
+  }
   // A. 健康——部署后边缘传播有界重试（#110 rerun#1 误杀实证：部署完成 2.2s 内 health 命中
   // 旧边缘快照 env=local-dev → 误判回滚）。30s 窗口等边缘收敛；真竞态（僵尸裸部署抢占 prod
   // 槽位，env=local-dev/unknown 常驻）不受影响，依旧如实 FAIL 回滚。

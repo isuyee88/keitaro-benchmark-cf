@@ -35,10 +35,10 @@ Use the narrowest surface that can do the work. Load a skill just in time, deleg
 
 | Loop | Lifecycle work | Required evidence |
 |---|---|---|
-| Plan | Search local truth, retrieve only relevant memory categories, read the Issue and constraints, define scope and acceptance | Linked work item or an explicit low-risk exception; acceptance evidence, test layers, rollout boundary, and unresolved assumptions |
+| Plan | Search local truth, group related Issues into complete business modules, read constraints and define shared acceptance | Linked work items, reused evidence, missing functionality, one module journey, rollout boundary and unresolved assumptions |
 | Do | Select the applicable skill and bounded agent roles; make the smallest change, using TDD for behavior | Focused diff that preserves project invariants and does not widen tool permissions |
 | Check | Run focused tests, one final preflight, reviewed local-remote stage checks and independent review | Command, exact HEAD/tree, environment, result and exit code; separate mock, real remote and production evidence |
-| Act | Merge a normal PR, use the guarded local release, and close the Issue only after actual production acceptance | PR, archived local receipts and Cloudflare version evidence; durable runbook/skill update or an Issue for remaining debt |
+| Act | Merge the module PR and use the guarded release with minimal read-only deployment verification; run full online acceptance once after all modules | Real local-remote module acceptance, PR and deployed version evidence; unresolved final-system scope remains open |
 
 Do not treat a stage as complete because an agent, skill, MCP call, or local test returned successfully; use the stage's repository acceptance evidence.
 
@@ -50,7 +50,7 @@ Do not treat a stage as complete because an agent, skill, MCP call, or local tes
 | Memory | Query relevant categories before planning with the memory adapter's exact type/category filter (`read_graph` `entityTypes` when using the graph MCP); use `AGENTS.md` and runbooks as stable contracts | Do not assume a generic graph-memory MCP is mem0 or performs session-end extraction. If category filtering is unavailable, say so and use repository sources instead of scanning the full graph. Save only durable categories defined in `AGENTS.md`. |
 | Planning | Linked Issue plus `track-delivery`; `planner` for complex cross-module work; `architect` for platform/data-model decisions; `d1-migrations` for schema work | Define acceptance evidence, test layers, rollout/rollback, and open questions before editing. |
 | Execution | `tdd-workflow` for behavior changes; official Cloudflare skills for platform code; `apply_patch` for file edits | Preserve immutable updates, boundary validation, and the smallest focused change. |
-| Testing | Focused test first, affected suites, one final exact-HEAD preflight and local-remote stage verification | Reuse unchanged evidence; keep mock, remote binding and production results separate. Use `ops/runbook/local-release.md`, not retired Actions requirements. |
+| Testing | Focused test first, affected suites, one final exact-HEAD preflight and shared local-remote module journey | Reuse unchanged evidence. Do not repeat business matrices after each deployment; final online system acceptance follows all modules. Keep mock, remote and deployment results separate. |
 | Review | Independent `reviewer`; `cloudflare-reviewer` for Worker/data behavior; `release-gate-auditor` for CI/release gates; `security-review` for sensitive boundaries | Read-only project agents report severity and file/line evidence; review never mutates production state. |
 | Retro | GitHub Issue/PR evidence, measured outcomes, then update a runbook or skill only for durable behavior | Capture root-cause/fix pairs and measured results through the mem0 policy; open an Issue for process debt. |
 

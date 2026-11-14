@@ -32,6 +32,14 @@ import {
 } from "../ci/progression-capture-release.mjs";
 import { parseSmokeFixture } from "./prod-smoke.mjs";
 import { guardedMigration } from "./manual-release.mjs";
+import { createAcceptedReaderFloor } from "./local-reader-floor.mjs";
+import { isSnapshotCommand, readonlyCommand, snapshotCommandError } from "./cloudflare-readonly.mjs";
+import {
+  verificationProfile,
+  deploymentSmokeVerification,
+  parseVerificationOutput,
+  renderVerificationOutput,
+} from "./release-verification-profile.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const WORKER = "keitaro-benchmark-cf";
@@ -177,14 +185,11 @@ export function createLocalDeployIo({
       timeout,
       maxBuffer: 8 * 1024 * 1024,
     });
-    if (result.error || result.signal || result.status !== 0)
-      throw new Error(
-        `Local release command ${args[0] ?? program} failed (exit ${result.status ?? "unknown"}); raw output withheld.`,
-      );
+    if (result.error || result.signal || result.status !== 0) throw snapshotCommandError(result);
     const output = String(result.stdout ?? "");
     return trim ? output.trim() : output;
   };
-  const git = (args) => run("git", args);
+  const git = (args, trim = true) => run("git", args, { trim });
   const common = resolve(root, git(["rev-parse", "--git-common-dir"]));
   const lock = join(common, "local-release.lock");
   const directory = join(common, "local-releases", identity.releaseId);
@@ -194,7 +199,8 @@ export function createLocalDeployIo({
   const node = (args, options) => run(process.execPath, args, options);
   const wrangler = (args, options) => node([join(root, "node_modules/wrangler/bin/wrangler.js"), ...args], options);
   const wranglerJson = async (args) => {
-    const out = wrangler([...args, "--config", join(root, "wrangler.jsonc")]);
+    const invokeOnce = () => wrangler([...args, "--config", join(root, "wrangler.jsonc")]);
+    const out = isSnapshotCommand(args) ? await readonlyCommand(args, invokeOnce) : invokeOnce();
     try {
       return JSON.parse(out);
     } catch {
@@ -205,7 +211,7 @@ export function createLocalDeployIo({
   if (parsed.error || !parsed.config) throw new Error("Release configuration invalid");
   const target = captureReleaseTarget(parsed.config);
   const proxy = env.PROXY_URL === undefined ? "http://127.0.0.1:7897" : env.PROXY_URL;
-  let dispatcher;
+  let dispatcher, releaseSnapshot, protocolHealth;
   const fetchImpl = (url, options) => {
     if (fetchOverride) return fetchOverride(url, options);
     if (proxy && !dispatcher) dispatcher = new ProxyAgent(proxy);
@@ -267,175 +273,9 @@ export function createLocalDeployIo({
       canonical(await remoteState()) === canonical(remote),
       "Landing protocol deployment changed during health verification",
     );
+    protocolHealth = { remote, health };
   };
-  const acceptedReaderFloor = (plan, remote, source, seen = new Set()) => {
-    assert(
-      !seen.has(remote.deploymentId) && seen.size < 16,
-      "Landing reader floor restoration chain is cyclic or too long",
-    );
-    const visited = new Set([...seen, remote.deploymentId]);
-    const provenance = parseReleaseProvenance(
-      remote.codeProvenance?.tag ?? remote.versionTag,
-      remote.codeProvenance?.message ?? remote.versionMessage,
-    );
-    assert(
-      provenance?.source === "local" && provenance.sha === plan.baseSha,
-      "Landing reader floor lacks a guarded local release",
-    );
-    const archive = (name) => readJson(join(common, "local-releases", provenance.releaseId, name));
-    const release = archive("release.json"),
-      verification = archive("verification.json");
-    const protocolPlan = archive("delivery-protocol-plan.json"),
-      artifact = archive("do-lifecycle-artifact.json");
-    const cloudflare = archive("cloudflare-release.json");
-    const expectedVersion = remote.codeProvenance?.referenceVersionId ?? remote.versionId;
-    const transition = planDeliveryProtocol(protocolPlan.previous, protocolPlan.candidate);
-    assert(
-      release.status === "success" &&
-        release.mode === "local" &&
-        release.sha === plan.baseSha &&
-        release.tree === plan.baseTree &&
-        release.releaseId === provenance.releaseId &&
-        release.version_id === expectedVersion &&
-        release.version_tag === `gh-${plan.baseSha}` &&
-        release.version_message === (remote.codeProvenance?.message ?? remote.versionMessage) &&
-        release.prNumber === provenance.prNumber &&
-        cloudflare.version_id === release.version_id &&
-        cloudflare.version_tag === release.version_tag &&
-        cloudflare.version_message === release.version_message &&
-        cloudflare.deployment_id === release.deployment_id &&
-        verification.status === "all-passed" &&
-        verification.passed === 8 &&
-        verification.failed === 0 &&
-        verification.skipped === 0 &&
-        protocolPlan.schemaVersion === 1 &&
-        protocolPlan.candidateSha === plan.baseSha &&
-        protocolPlan.candidateTree === plan.baseTree &&
-        canonical(transition.candidate) === canonical(source.protocol) &&
-        protocolPlan.rollbackAllowed === transition.rollbackAllowed &&
-        canonical(protocolPlan.source) === canonical(source) &&
-        artifact.candidateSha === plan.baseSha &&
-        artifact.candidateTree === plan.baseTree &&
-        canonical(artifact.deliveryProtocol) === canonical(source.protocol) &&
-        release.deliveryProtocol?.planSha256 === digest(canonical(protocolPlan)) &&
-        release.deliveryProtocol?.artifactSha256 === artifact.artifactSha256 &&
-        canonical(release.deliveryProtocol?.protocol) === canonical(source.protocol),
-      "Landing reader floor lacks exact successful release, protocol, artifact or strict acceptance evidence",
-    );
-    const successfulFloorSha256 = digest(canonical({ release, verification, protocolPlan, artifact, cloudflare }));
-    if (remote.codeProvenance?.source === "secret-successor" || release.deployment_id === remote.deploymentId)
-      return successfulFloorSha256;
-
-    // A rollback creates a new deployment of the accepted version. Admit that deployment only
-    // through the complete, successfully confirmed restoration archive, not version equality.
-    const indexPath = join(common, "local-release-restorations", `${remote.deploymentId}.json`);
-    assert(existsSync(indexPath), "Landing reader floor deployment has no verified rollback archive");
-    const index = readJson(indexPath);
-    assert(
-      index.schemaVersion === 1 &&
-        /^[a-f0-9-]{36}$/.test(index.releaseId || "") &&
-        /^[a-f0-9]{64}$/.test(index.proofSha256 || ""),
-      "Landing reader floor rollback index is invalid",
-    );
-    const rollbackArchive = (name) => readJson(join(common, "local-releases", index.releaseId, name));
-    const restoration = rollbackArchive("rollback-protocol.json");
-    const failed = rollbackArchive("release.json");
-    const failedPlan = rollbackArchive("do-lifecycle-plan.json");
-    const failedProtocol = rollbackArchive("delivery-protocol-plan.json");
-    const recovery = rollbackArchive("do-lifecycle-recovery.json");
-    const previous = rollbackArchive("do-lifecycle-before.json").remote;
-    const deployment = activeDeployment(rollbackArchive("rollback-deployment.json"));
-    const health = rollbackArchive("rollback-health.json");
-    const { rollback, ...recordedRecovery } = failed.recovery ?? {};
-    const failedIdentity = parseReleaseProvenance(recovery.current?.versionTag, recovery.current?.versionMessage);
-    assert(
-      restoration.schemaVersion === 1 &&
-        restoration.releaseId === index.releaseId &&
-        index.proofSha256 === digest(canonical(restoration)) &&
-        canonical(restoration.restored) === canonical(remote) &&
-        restoration.successfulFloorSha256 === successfulFloorSha256 &&
-        restoration.floorSha === plan.baseSha &&
-        restoration.floorTree === plan.baseTree &&
-        canonical(restoration.protocol) === canonical(source.protocol) &&
-        failed.status === "failure" &&
-        failed.mode === "local" &&
-        failed.uploadAttempted === true &&
-        failed.releaseId === index.releaseId &&
-        rollback === "confirmed" &&
-        canonical(recordedRecovery) === canonical(recovery) &&
-        recovery.action === "rollback" &&
-        recovery.mode === "ordinary" &&
-        recovery.rollbackAllowed === true &&
-        recovery.current?.accountId === remote.accountId &&
-        recovery.current?.workerName === remote.workerName &&
-        failedIdentity?.source === "local" &&
-        failedIdentity.sha === failed.sha &&
-        failedIdentity.releaseId === failed.releaseId &&
-        failedIdentity.prNumber === failed.prNumber &&
-        failedPlan.mode === "ordinary" &&
-        failedPlan.rollbackAllowed === true &&
-        /^[a-f0-9]{64}$/.test(failedPlan.lifecycleFingerprint || "") &&
-        failedPlan.baseLifecycleFingerprint === failedPlan.lifecycleFingerprint &&
-        failedPlan.accountId === remote.accountId &&
-        failedPlan.workerName === remote.workerName &&
-        failedPlan.candidateSha === failed.sha &&
-        failedPlan.candidateTree === failed.tree &&
-        failedPlan.baseSha === plan.baseSha &&
-        failedPlan.baseTree === plan.baseTree &&
-        failedPlan.previousVersionId === previous.versionId &&
-        failedPlan.previousDeploymentId === previous.deploymentId &&
-        failedPlan.previousVersionTag === previous.versionTag &&
-        previous.versionId === remote.versionId &&
-        previous.versionTag === remote.versionTag &&
-        previous.versionMessage === remote.versionMessage &&
-        previous.migrationTag === remote.migrationTag &&
-        failedPlan.previousMigrationTag === remote.migrationTag &&
-        failedPlan.candidateMigrationTag === remote.migrationTag &&
-        recovery.current?.migrationTag === remote.migrationTag &&
-        recovery.previousVersionId === remote.versionId &&
-        recovery.previousMigrationTag === remote.migrationTag &&
-        recovery.candidateMigrationTag === remote.migrationTag &&
-        restoration.lifecyclePlanSha256 === digest(canonical(failedPlan)) &&
-        restoration.protocolPlanSha256 === digest(canonical(failedProtocol)) &&
-        restoration.recoverySha256 === digest(canonical(recovery)) &&
-        failedProtocol.schemaVersion === 1 &&
-        failedProtocol.candidateSha === failed.sha &&
-        failedProtocol.candidateTree === failed.tree &&
-        failedProtocol.previousVersionId === previous.versionId &&
-        failedProtocol.previousDeploymentId === previous.deploymentId &&
-        failedProtocol.previousVersionTag === previous.versionTag &&
-        canonical(failedProtocol.previousSource) === canonical(source) &&
-        canonical(failedProtocol.source) === canonical(sourceProtocol(failed.sha)) &&
-        canonical(failedProtocol.candidate) === canonical(failedProtocol.source.protocol) &&
-        canonical(planDeliveryProtocol(failedProtocol.previous, failedProtocol.candidate)) ===
-          canonical(failedPlan.deliveryProtocol) &&
-        canonical(failedProtocol.previous) === canonical(source.protocol) &&
-        failedProtocol.floorEvidenceSha256 === acceptedReaderFloor(plan, previous, source, visited) &&
-        deployment.id === remote.deploymentId &&
-        deployment.versions[0].version_id === remote.versionId &&
-        health.status === "ok" &&
-        health.versionId === remote.versionId &&
-        health.versionTag === remote.versionTag &&
-        canonical(health.landingDeliveryProtocol) === canonical(source.protocol) &&
-        restoration.deploymentSha256 === digest(canonical(deployment)) &&
-        restoration.healthSha256 === digest(canonical(health)),
-      "Landing reader floor rollback archive does not prove this exact restored deployment",
-    );
-    return digest(
-      canonical({
-        successfulFloorSha256,
-        restoration,
-        index,
-        failed,
-        failedPlan,
-        failedProtocol,
-        recovery,
-        previous,
-        deployment,
-        health,
-      }),
-    );
-  };
+  const acceptedReaderFloor = createAcceptedReaderFloor({ common, sourceProtocol, readJson, gitRead: git });
   const verifyFloor = async (plan, protocolPlan, remote, restored = false) => {
     const legacy = plan.baseSha === LEGACY_DELIVERY_SHA;
     const baseline = readJson(file("do-lifecycle-before.json")).remote;
@@ -558,22 +398,26 @@ export function createLocalDeployIo({
       if (!/^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID ?? "") || !env.CLOUDFLARE_API_TOKEN)
         throw new Error("Explicit Cloudflare account credentials required");
       if (Object.hasOwn(env, "EOG_MOCK_APPLIED")) throw new Error("Local release refuses mock migration evidence");
-      if (!env.AUTH_VARS_FILE || !env.SMOKE_CLICK_FIXTURE_FILE)
-        throw new Error(
-          "Strict production verification requires AUTH_VARS_FILE and SMOKE_CLICK_FIXTURE_FILE before release",
+      const profile = verificationProfile(env.RELEASE_VERIFICATION_PROFILE);
+      if (profile === "strict-eight") {
+        if (!env.AUTH_VARS_FILE || !env.SMOKE_CLICK_FIXTURE_FILE)
+          throw new Error(
+            "Strict production verification requires AUTH_VARS_FILE and SMOKE_CLICK_FIXTURE_FILE before release",
+          );
+        const vars = Object.fromEntries(
+          readFileSync(env.AUTH_VARS_FILE, "utf8")
+            .split(/\r?\n/)
+            .flatMap((line) => {
+              const match = line.match(/^([A-Z_]+)=(.*)$/);
+              return match ? [[match[1], match[2]]] : [];
+            }),
         );
-      const vars = Object.fromEntries(
-        readFileSync(env.AUTH_VARS_FILE, "utf8")
-          .split(/\r?\n/)
-          .flatMap((line) => {
-            const match = line.match(/^([A-Z_]+)=(.*)$/);
-            return match ? [[match[1], match[2]]] : [];
-          }),
-      );
-      if (!vars.ADMIN_USERNAME || !vars.ADMIN_PASSWORD)
-        throw new Error("Strict production authentication prerequisites missing");
-      parseSmokeFixture(readJson(env.SMOKE_CLICK_FIXTURE_FILE));
+        if (!vars.ADMIN_USERNAME || !vars.ADMIN_PASSWORD)
+          throw new Error("Strict production authentication prerequisites missing");
+        parseSmokeFixture(readJson(env.SMOKE_CLICK_FIXTURE_FILE));
+      }
       if (!proof?.stage?.build?.artifactSha256) throw new Error("Verified build artifact required");
+      if (profile === "deployment-smoke") writeJson(file("local-source-evidence.json"), proof);
     },
     assertMain: async () => {
       if (
@@ -660,6 +504,7 @@ export function createLocalDeployIo({
       writeJson(file("cloudflare-release.json"), release);
       const { protocolPlan } = loadProtocolPlan();
       const artifact = readJson(file("do-lifecycle-artifact.json"));
+      releaseSnapshot = { deployment: snapshot, version, remote: readJson(file("do-lifecycle-after.json")) };
       return {
         ...release,
         deliveryProtocol: {
@@ -670,18 +515,47 @@ export function createLocalDeployIo({
       };
     },
     verifyStrict: async (release) => {
+      if (verificationProfile(env.RELEASE_VERIFICATION_PROFILE) === "deployment-smoke") {
+        const configText = git(["show", `${identity.sha}:wrangler.jsonc`], false),
+          before = readJson(file("do-lifecycle-before.json")).remote,
+          baselineVersion = await wranglerJson(["versions", "view", before.versionId, "--name", WORKER, "--json"]),
+          { protocolPlan } = loadProtocolPlan();
+        assert(
+          releaseSnapshot && canonical(releaseSnapshot.remote) === canonical(protocolHealth?.remote),
+          "Deployment smoke lacks exact lifecycle health observation",
+        );
+        const verification = deploymentSmokeVerification({
+          expected: releaseSnapshot.remote,
+          protocol: protocolPlan.candidate,
+          source: {
+            sha: identity.sha,
+            tree: identity.tree,
+            stageHead: proof.pr.headRefOid,
+            stageScriptSha256: proof.stage.check.sha256,
+            artifactSha256: proof.stage.build.artifactSha256,
+            configSha256: digest(configText),
+          },
+          configText,
+          snapshot: { ...releaseSnapshot, baselineVersion, health: protocolHealth.health },
+          previousVersionId: before.versionId,
+          environment: "prod",
+        });
+        writeJson(file("verification.json"), verification);
+        writeFile(file("verification-output.txt"), renderVerificationOutput(verification));
+        return;
+      }
       const out = node(["ops/scripts/dev/prod-verify.mjs", "https://p.isuyee.com"], {
         timeout: 180000,
         childEnv: {
           ...env,
+          RELEASE_VERIFICATION_PROFILE: "strict-eight",
           SMOKE_REQUIRE_AUTH: "1",
           SMOKE_REQUIRE_CLICK: "1",
           EXPECTED_VERSION_ID: release.version_id,
           EXPECTED_VERSION_TAG: release.version_tag,
         },
       });
-      if (!/\[prod-verify\] PASS — passed=8 failed=0 skipped=0/.test(out))
-        throw new Error("Strict production verification did not confirm all eight checks");
+      parseVerificationOutput(out);
       writeJson(file("verification.json"), { status: "all-passed", passed: 8, failed: 0, skipped: 0 });
     },
     register: async () =>
@@ -744,24 +618,9 @@ export function createLocalDeployIo({
       const baseline = readJson(file("do-lifecycle-before.json")).remote;
       const floor =
         plan.baseSha === LEGACY_DELIVERY_SHA ? null : acceptedReaderFloor(plan, baseline, protocolPlan.previousSource);
-      // The successful floor hash stays stable across any earlier confirmed restoration chain.
-      const originalProvenance = parseReleaseProvenance(
-        baseline.codeProvenance?.tag ?? baseline.versionTag,
-        baseline.codeProvenance?.message ?? baseline.versionMessage,
-      );
-      let successfulFloorSha256 = null;
-      if (floor !== null) {
-        const original = (name) => readJson(join(common, "local-releases", originalProvenance.releaseId, name));
-        successfulFloorSha256 = digest(
-          canonical({
-            release: original("release.json"),
-            verification: original("verification.json"),
-            protocolPlan: original("delivery-protocol-plan.json"),
-            artifact: original("do-lifecycle-artifact.json"),
-            cloudflare: original("cloudflare-release.json"),
-          }),
-        );
-      }
+      // Both ordinary success and confirmed-upload are revalidated leaves; no success files are fabricated.
+      const leaf = floor === null ? null : acceptedReaderFloor.leaf(plan, baseline, protocolPlan.previousSource);
+      const successfulFloorSha256 = leaf?.successfulFloorSha256 ?? null;
       const restoration = {
         schemaVersion: 1,
         releaseId: identity.releaseId,
@@ -769,6 +628,7 @@ export function createLocalDeployIo({
         floorSha: plan.baseSha,
         floorTree: plan.baseTree,
         successfulFloorSha256,
+        ...(leaf?.kind === "confirmed-upload" ? { floorKind: leaf.kind } : {}),
         protocol: protocolPlan.previous,
         lifecyclePlanSha256: digest(canonical(plan)),
         protocolPlanSha256: digest(canonical(protocolPlan)),

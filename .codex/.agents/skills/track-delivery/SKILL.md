@@ -17,6 +17,7 @@ This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted tog
 - Retrieve only relevant mem0 categories before planning, then treat `AGENTS.md` and the runbooks as authoritative when memory and repository documents conflict.
 - For a complex feature or cross-module change, delegate a plan to `planner` before editing. For a platform or data-model decision, ask `architect`; for unfamiliar Cloudflare/Wrangler behavior, retrieve the current official docs through the Cloudflare Docs MCP and inspect the installed Wrangler schema.
 - Treat `AGENTS.md` and `ops/runbook/local-release.md` as current release contracts; the former Actions runbooks are historical. Do not copy mutable issue lists into planning docs.
+- Apply the user's 2026-11-14 revision: group related gaps by business module across UI, API, persistence and runtime. One Issue is not one release. Reuse implemented behavior and accepted evidence; assign each gap one owner and one shared journey. Follow `docs/module-delivery-plan.md` for stable scope routing.
 
 ## Implement
 
@@ -26,21 +27,22 @@ This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted tog
 
 ## Validate
 
-- Freeze each stage before running `node ops/scripts/dev/preflight-push.mjs` once on its clean exact HEAD. It covers lint, typecheck, unit, ops and Codex checks; the push hook reuses the same HEAD/tree receipt. Use `--full` only when a forced rerun is justified.
+- Freeze the complete module batch before running `node ops/scripts/dev/preflight-push.mjs` once on its clean exact HEAD. It covers lint, typecheck, unit, ops and Codex checks; the push hook reuses the same HEAD/tree receipt. Use `--full` only when a forced rerun is justified.
 - During implementation, run focused RED/GREEN and affected browser journeys. Reuse unchanged source/environment evidence; do not make each agent rerun the complete suite. Keep mock browser results distinct from actual remote API/data verification.
-- Start `npm run dev:remote` in this checkout on a dedicated port and run `stage-verify.mjs --base <loopback-origin> --check <reviewed-business-script>`. This certifies build/bundle, exact source/artifact hashes and real remote business results. Environment failures and skipped checks are not passes.
+- Start `npm run dev:remote` in this checkout on a dedicated port and run `stage-verify.mjs --base <loopback-origin> --check <reviewed-business-script>`. Cover the complete module journey with one shared fixture set and reuse unaffected evidence. This certifies build/bundle, exact source/artifact hashes and real remote business results. Environment failures and skipped checks are not passes. D1/KV/AE use remote bindings; local DO/rate-limit execution is not proof of their deployed behavior.
 - After code changes, delegate a read-only review to `reviewer`; include `cloudflare-reviewer` for Worker/data changes and `release-gate-auditor` for migrations, workflows, deployment, or release changes. Load `security-review` for auth, outbound requests, secrets, or other security-sensitive changes.
 
 ## PR And Release
 
 - Use `github-ops` and the authenticated `gh` CLI for Issue/PR/check operations. Confirm `gh auth status` without printing credentials. Do not push directly to `main`; use the repository PR workflow.
 - Publish the real `local/preflight` status after push. Inspect the PR with `readLocalPrEvidence`, confirm its head contains current main, and record independent review before normal merge. Never fabricate or wait for retired Actions checks.
-- Production and shared staging commands use `node ops/run.mjs deploy prod|staging [--yes]`. Only a clean exact remote main with the actual merged PR, archived local receipts, identical PR/merge trees and verified artifact can upload. The local runner preserves drift, expand-only, DO lifecycle, capture, strict production checks and safe recovery. Never run bare `wrangler deploy`; `--yes` only skips confirmation.
+- Production and shared staging commands use `node ops/run.mjs deploy prod|staging [--yes]`. Only a clean exact remote main with the actual merged PR, archived local receipts, identical PR/merge trees and verified artifact can upload. Preserve drift, expand-only, DO lifecycle, capture, single upload and safe recovery. Each release uses explicit read-only version/health/resource verification; do not repeat the module's business matrix online. Change and review the existing runner to enforce this policy, never bypass gates manually or run bare `wrangler deploy`.
 - The user has authorized local development to read/write simulated production data and phased releases. Reviewed compatible schema expansion may run through `ops/run.mjs d1 migrate prod` before remote stage verification when new code requires it, with real drift/expand-only evidence. Deletion, purge, contraction and irreversible cleanup require separate explicit approval. A Cloudflare MCP tool does not bypass the guarded entrypoints.
 
 ## Verify And Record
 
-- Follow `ops/runbook/local-release.md`: strict production verification must confirm eight passes, zero failures and zero skips against the actual version. Follow with the stage's targeted online business acceptance. Record commit, PR, release UUID, Cloudflare version/deployment and remaining limits; only then close accepted scope.
+- Follow `ops/runbook/local-release.md`: record the actual deployment verification profile, commit, PR, release UUID and version/deployment. Keep historical strict 8/0/0 records unchanged; a read-only deployment check does not claim clicks or conversions were tested. A module's accepted scope requires real local-remote business evidence and verified deployment; scope needing final online or cloud-only behavior remains open.
+- After the remaining modules are delivered, perform one consolidated online system review against the HTML reference and complete user journeys. During that review include edge routes/WAF/cache headers, real DO/rate limits and cross-module attribution that local remote-data testing cannot establish. Reuse unchanged results and rerun only failed or changed paths; do not restart the whole review for every fix.
 - Report the exact commands, environment, outcome, and exit code for completed checks. Record only durable project knowledge, decisions, workflows, root-cause/fix pairs, or measured results according to the mem0 policy in `AGENTS.md`.
 
 ## Related Skills

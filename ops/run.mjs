@@ -3,6 +3,7 @@
 // staging 与 prod 共享 Worker，本地远程联调负责阶段验证。
 // 用法：
 //   node ops/run.mjs deploy staging|prod [--yes] # → exact-main/PR/local evidence → Cloudflare
+//   node ops/run.mjs confirm-upload <release-uuid> [--observe] [--yes]
 //   node ops/run.mjs d1 migrate staging|prod   # → expand-only 守卫 → 共享生产 D1 apply
 //   node ops/run.mjs health <base>             # curl /api/health 200
 // 详见 ops/runbook/local-release.md。
@@ -10,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import readline from "node:readline";
 import { guardedMigration, manualRelease } from "./scripts/dev/manual-release.mjs";
+import { parseUploadConfirmationArgs } from "./scripts/dev/local-upload-confirmation.mjs";
 
 const WRANGLER = resolve("node_modules/wrangler/bin/wrangler.js");
 const rest = process.argv.slice(2); // 去掉 node run.mjs
@@ -52,6 +54,23 @@ async function deployShared(target) {
   console.log(`[deploy] 本地发布通过 ${result.sha}；version=${result.version_id}；release=${result.releaseId}`);
 }
 
+async function confirmUpload(args) {
+  const input = parseUploadConfirmationArgs(args);
+  if (!input.yes && !input.observe) {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await new Promise((done) =>
+      rl.question("确认执行一次生产验收及 capture 注册，输入 confirm-upload-ok > ", done),
+    );
+    rl.close();
+    if (answer.trim() !== "confirm-upload-ok") throw new Error("confirmation_not_approved");
+  }
+  const { confirmUploadedRelease } = await import("./scripts/dev/local-upload-confirmation-adapter.mjs");
+  const result = await confirmUploadedRelease(input);
+  console.log(
+    `[confirm-upload] ${result.kind}；version=${result.context.expectedRemote.versionId}；release=${input.releaseId}；evidence=${result.evidenceSha256}`,
+  );
+}
+
 function d1Migrate(env) {
   return guardedMigration(env, {
     runNode: (args) => execFileSync(process.execPath, args, { stdio: "inherit", shell: false }),
@@ -71,6 +90,8 @@ try {
     if (arg === "staging") await deployShared("staging");
     else if (arg === "prod") await deployShared("prod");
     else throw new Error("deploy 环境须为 staging 或 prod，got: " + arg);
+  } else if (cmd === "confirm-upload") {
+    await confirmUpload(rest.slice(1));
   } else if (cmd === "d1") {
     const d1sub = rest[1]; // "migrate"
     const env = rest[2];
@@ -85,6 +106,7 @@ try {
     console.log(`ops/run.mjs 用法：
   node ops/run.mjs deploy staging
   node ops/run.mjs deploy prod
+  node ops/run.mjs confirm-upload <original-release-uuid> [--observe] [--yes]
   node ops/run.mjs d1 migrate staging|prod
   node ops/run.mjs health <base>`);
   }

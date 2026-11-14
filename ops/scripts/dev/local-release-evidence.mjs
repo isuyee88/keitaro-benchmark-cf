@@ -138,6 +138,15 @@ export function readLocalReleaseEvidence(repo, mergeSha, { api = ghApi, receiptR
   const prefix = `repos/${repo}/`;
   const main = api(prefix + "git/ref/heads/main");
   if (main?.object?.sha !== mergeSha) blocked("release commit is not the current remote main");
+  const historical = readHistoricalLocalReleaseEvidence(repo, mergeSha, { api, receiptRoot });
+  const { kind: _kind, mergeSha: _mergeSha, ...fields } = historical;
+  return { ...fields, mainSha: mergeSha };
+}
+
+/** Historical proof never satisfies localReleaseGatePasses or authorizes uploading an old commit. */
+export function readHistoricalLocalReleaseEvidence(repo, mergeSha, { api = ghApi, receiptRoot } = {}) {
+  if (!validRepository(repo) || !SHA.test(mergeSha ?? "")) throw new Error("Expected release SHA and repository.");
+  const prefix = `repos/${repo}/`;
   const pull = readMergedPull(repo, mergeSha, api);
   const head = pull.head.sha;
   const evidence = headEvidence(repo, head, api);
@@ -153,7 +162,8 @@ export function readLocalReleaseEvidence(repo, mergeSha, { api = ghApi, receiptR
     ...readArchive(receiptRoot ?? localReceiptRoot(), head, evidence.tree),
   };
   if (!localReleaseGatePasses(proof, mergeSha)) blocked("local release evidence is incomplete");
-  return proof;
+  const { mainSha: _mainSha, ...fields } = proof;
+  return { ...fields, kind: "historical-merged", mergeSha };
 }
 
 /** Inspect pre-merge evidence for review; only readLocalReleaseEvidence can authorize upload. */

@@ -1,0 +1,71 @@
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const WORKER = "keitaro-benchmark-cf";
+
+export function isSnapshotCommand(args) {
+  return (
+    Array.isArray(args) &&
+    (JSON.stringify(args) === JSON.stringify(["deployments", "status", "--name", WORKER, "--json"]) ||
+      (args.length === 6 &&
+        args[0] === "versions" &&
+        args[1] === "view" &&
+        UUID.test(args[2]) &&
+        args[3] === "--name" &&
+        args[4] === WORKER &&
+        args[5] === "--json"))
+  );
+}
+
+export function transientSnapshotTimeout(error) {
+  return (
+    error?.code === "ETIMEDOUT" ||
+    error?.name === "TimeoutError" ||
+    error?.cause?.code === "UND_ERR_CONNECT_TIMEOUT" ||
+    error?.cause?.code === "ETIMEDOUT"
+  );
+}
+
+export function snapshotCommandError(result) {
+  const stderr = String(result?.stderr ?? "");
+  const timeout =
+    !/\b(?:401|403|404)\b/.test(stderr) &&
+    (result?.error?.code === "ETIMEDOUT" ||
+      /(?:UND_ERR_CONNECT_TIMEOUT|\bETIMEDOUT\b|\brequest timed out\b|The request to Cloudflare's API timed out)/i.test(
+        stderr,
+      ));
+  return Object.assign(new Error("Cloudflare command failed; raw output withheld"), {
+    code: timeout ? "ETIMEDOUT" : "SNAPSHOT_REJECTED",
+  });
+}
+
+async function retrySnapshot(
+  operation,
+  invoke,
+  { delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), onAttempt = () => {} } = {},
+) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await invoke();
+    } catch (error) {
+      const timeout = transientSnapshotTimeout(error);
+      onAttempt({ operation, attempt, code: timeout ? "SNAPSHOT_TIMEOUT" : "SNAPSHOT_REJECTED" });
+      if (!timeout || attempt === 3)
+        throw new Error(`${operation}: ${timeout ? "SNAPSHOT_TIMEOUT" : "SNAPSHOT_REJECTED"}`);
+      await delay(attempt * 250);
+    }
+  }
+}
+
+/** Argument-level allowlist: mutation commands never reach the retry loop. */
+export async function readonlyCommand(args, invoke, options) {
+  if (!isSnapshotCommand(args)) throw new Error("snapshot_command_not_allowed");
+  return retrySnapshot(args[0] + "-" + args[1], () => invoke(args), options);
+}
+
+export async function readonlyService(accountId, invoke, options) {
+  if (!/^[a-f0-9]{32}$/i.test(accountId ?? "")) throw new Error("snapshot_account_invalid");
+  return retrySnapshot(
+    "service-lifecycle",
+    () => invoke(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/services/${WORKER}`),
+    options,
+  );
+}

@@ -18,7 +18,7 @@
 | 优先级 | `p0` / `p1` / `p2` | P0 阻断主路径或数据正确性；P1 完整后台面必需；P2 可延后 |
 | 类型 | `bug` / `enhancement` / `debt` / `ops` / `documentation` | 缺陷 / 新能力 / 债务与差距 / 部署运维 / 文档 |
 | 领域 | `area/click-path` / `area/reports` / `area/objects` / `area/settings` / `area/auth` / `area/parity` | 点击链路 / 报表 / 对象 / 设置维护 / 认证权限 / 对标验收 |
-| 状态 | `status/needs-verification` / `status/partial` | 代码已完成，等待云端或生产冒烟 / 部分实现且仍有验收缺口；两者都**不得据此关闭 Issue** |
+| 状态 | `status/needs-verification` / `status/partial` | 等待真实本地远程验收、发布核验或明确的最终系统验收 / 部分实现且仍有缺口；标签本身不是关闭证据 |
 
 一个 Issue 至少有一个优先级标签、一个领域标签；类型标签按实际选一个（缺陷可同时带 `debt`）。
 
@@ -50,20 +50,21 @@ GitHub 只记录里程碑归属与 open/closed；具体状态由 Issue 的 open/
 ## 5. PR 流程
 
 1. Issue 先行；没有 Issue 的改动先补 Issue（低风险单行修复除外）。
-2. 从 `main` 建分支，命名 `feat|fix|docs|chore/<issue>-<slug>`。
-3. 一个 PR 只做一个主题；PR 描述按 `.github/pull_request_template.md` 填测试证据与回滚方式。
+2. 从当前 `main` 建分支，Codex 分支使用 `codex/<module>-<slug>`。
+3. 一个 PR 对应一个完整业务模块或兼容的模块批次，可以关联多项 Issue；不按字段/页面/节点拆 PR。共享数据契约与跨页衔接一起审查，独立回退或协议兼容需要才拆批；PR 按 `.github/pull_request_template.md` 填联合测试证据与回滚方式。
 4. 合并前：
    - 本地 lint/typecheck/unit/脚本自检通过，正常 push 后用 `node ops/scripts/dev/preflight-push.mjs --publish` 发布该 HEAD 的 `local/preflight` status；
    - 本地阶段 build/bundle、真实远端联调通过并归档 exact HEAD/tree、业务记录与产物哈希；GitHub Actions 已停用，不要求旧云端 checks；
    - 功能项打真接口，不用 fixture 冒充；
    - 独立 reviewer 出 `VERDICT: APPROVED`；
-   - 提交信息用 Conventional Commits，PR 写 `Closes #N`。
-5. 合并后切到精确远端 main，运行唯一的受控本地发布入口；验证 PR head 与 merge tree 相同、本地证据有效后执行迁移、上传、严格生产验收与安全回滚。成功后回填版本和 deployment 证据再清理分支。缺生产验收的 Issue 保持 OPEN，不提前用 Closes 关闭。详见 [本地发布](../ops/runbook/local-release.md)。
+   - 提交信息用 Conventional Commits；仍需部署或验收的 Issue 写 `Refs #N`，避免合并时自动提前关闭。
+5. 合并后切到精确远端 main，运行唯一的受控本地发布入口；验证 PR head 与 merge tree 相同、本地证据有效后执行迁移、单次上传、最小只读版本/健康/资源核验与必要恢复。每次上线不重跑本地远程已通过的业务矩阵；所有模块完成后统一做一次线上全系统对标。回填真实 profile、version/deployment 和未覆盖边界，按下节收口。详见 [本地发布](../ops/runbook/local-release.md)。
 
 ## 6. 状态收口
 
-- `status/needs-verification`：代码与单测完成，但缺少云端/生产冒烟。此时 Issue 保持 OPEN。
-- 冒烟证据（命令 + 输出 + 退出码 + 环境）贴在 Issue 评论；通过后移除标签并关闭。
+- `status/needs-verification`：明确写缺的是本地远程业务、发布存活核验还是最终线上验收，不能统一写成“未实现”。
+- 按 2026-11-14 用户决定，模块级业务验收以真实 `dev:remote` 流程为准；通过并完成发布最小核验后，可关闭已满足范围的子项，无须再跑一遍线上同流程。Issue 要有命令、退出码、环境、PR、版本及复用证据。
+- 尚缺功能/业务语义/真实远程结果的子项保持 OPEN。必须在边缘/真实 DO/限流验证的范围与父项 #233/#277 留到最终线上全系统验收，不能用本地模拟或最小发布核验提前关闭。
 - 生产事故、回归、数据错误必须开 Issue，不允许只在会话里处理。
 
 ## 7. 与文档的关系
