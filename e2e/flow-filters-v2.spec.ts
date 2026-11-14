@@ -3,6 +3,7 @@ import { mockSettingsApi } from "./helpers";
 
 async function editorApi(page: Page, entity = "flows", extra: Record<string, unknown> = {}) {
   await mockSettingsApi(page);
+  const campaign = { id: "1", name: "Filter fixture campaign", state: "active", archived_at: null };
   const state = {
     writes: [] as Record<string, unknown>[],
     row: {
@@ -39,6 +40,12 @@ async function editorApi(page: Page, entity = "flows", extra: Record<string, unk
       }
       return route.fulfill({ json: { ok: true, row: state.row } });
     }
+    if (url.pathname === "/api/admin/campaigns/1" && route.request().method() === "GET")
+      return route.fulfill({ json: { ok: true, row: campaign } });
+    if (url.pathname === "/api/admin/campaigns" && route.request().method() === "GET")
+      return route.fulfill({
+        json: { ok: true, rows: [entity === "campaigns" ? state.row : campaign], total: 1, limit: 250, offset: 0 },
+      });
     return route.fulfill({
       json: {
         ok: true,

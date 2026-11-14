@@ -5,6 +5,7 @@ import {
   parseFlowFilters,
   type FlowFilterRow,
 } from "../../../shared/flow-filters";
+import { flowTypeForm } from "./flow-type-form";
 
 export function filterRowEditorError(row: FlowFilterRow): string | null {
   const definition = flowFilterDefinition(row.type);
@@ -14,7 +15,9 @@ export function filterRowEditorError(row: FlowFilterRow): string | null {
   return flowFilterRowError(row);
 }
 
-export function flowFiltersFormError(value: string): string {
+export function flowFiltersFormError(value: string, type: unknown = 0): string {
+  if (value.length > 32768) return "Filters must contain no more than 32768 characters.";
+  if (flowTypeForm(type).isDefault) return "";
   const parsed = parseFlowFilters(value);
   if (!parsed.ok)
     return parsed.issues.map((issue) => `${issue.path ? `${issue.path}: ` : ""}${issue.message}`).join("; ");

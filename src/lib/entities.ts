@@ -282,16 +282,14 @@ export const campaignSchema = z.object({
 });
 
 /** Shared parser accepts v2 and known legacy rows. Unknown or invalid rows cannot be saved as executable rules. */
+// Limit stored input before the existing trim normalization. Default keeps dormant
+// conditions; only Regular/Forced execute them (validated on the final Flow below).
 const flowFilters = z
   .string()
+  .refine((value) => value.length <= 32768, "filters must contain no more than 32768 characters")
   .trim()
-  .max(32768)
   .nullable()
-  .default(null)
-  .refine((v) => {
-    const parsed = parseFlowFilters(v);
-    return parsed.ok && parsed.config.rows.every((row) => flowFilterRowError(row) === null);
-  }, "filters must satisfy the shared Flow filter contract");
+  .default(null);
 
 /** #104-S1：Flow 多行 rotation 行（新表 flow_schema_rows）。API 传输为行数组，
  * 不落 flows 列；admin flows PUT 事务内整组替换。行 offer 缺省时点击侧回退 flow.offer_id。 */
@@ -382,6 +380,15 @@ export const flowSchema = z
     notes,
   })
   .superRefine((value, ctx) => {
+    if (value.is_default !== 1) {
+      const parsed = parseFlowFilters(value.filters);
+      if (!parsed.ok || !parsed.config.rows.every((row) => flowFilterRowError(row) === null))
+        ctx.addIssue({
+          code: "custom",
+          path: ["filters"],
+          message: "filters must satisfy the shared Flow filter contract",
+        });
+    }
     if (value.action_type !== "send_to_campaign") return;
     const error = campaignTransferTargetError(value.action_payload, value.campaign_id);
     if (error) ctx.addIssue({ code: "custom", path: ["action_payload"], message: error });
