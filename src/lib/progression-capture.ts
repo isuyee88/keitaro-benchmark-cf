@@ -7,6 +7,7 @@ import {
   type ProgressionRange,
 } from "../../shared/progression-report-contract";
 import { progressionDataset } from "./progression-query";
+import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
 
 export interface TrustedCapture {
   generation: string;
@@ -68,10 +69,38 @@ function privacyAllowed(value: unknown): boolean {
 }
 const PRIVACY = `CASE WHEN json_valid(p.value) THEN json_type(p.value)='object'
   AND json_type(p.value,'$.allowCollectingData')='true' ELSE 0 END`;
+const PUBLICATION_JOIN = `LEFT JOIN runtime_flow_versions v ON f.landing_offer_mode='paired'
+  AND (${currentDeliveryVersionSql("f", "v")})`;
+const PUBLICATION_COLUMNS = `f.landing_offer_mode AS delivery_mode,
+  v.flow_version_id AS delivery_version_id,v.payload_json AS delivery_payload_json`;
 const ELIGIBILITY = `f.campaign_id=c.id AND f.state='active' AND c.state='active'
   AND f.archived_at IS NULL AND c.archived_at IS NULL
-  AND f.landing_offer_mode='independent' AND f.collect_clicks=1 AND f.schema_revision<>'legacy'
+  AND (f.landing_offer_mode='independent' OR (f.landing_offer_mode='paired' AND v.flow_version_id IS NOT NULL))
+  AND f.collect_clicks=1 AND f.schema_revision<>'legacy'
   AND (${PRIVACY})`;
+
+/** SQL matches the current graph; the immutable payload still needs full schema/hash authentication. */
+async function verifiedPublication(
+  db: D1DatabaseSession,
+  row: Record<string, unknown>,
+  scope: ProgressionScope,
+): Promise<boolean> {
+  if (row.delivery_mode === "independent") return true;
+  if (
+    row.delivery_mode !== "paired" ||
+    typeof row.delivery_version_id !== "string" ||
+    typeof row.delivery_payload_json !== "string"
+  )
+    return false;
+  const version = await loadAuthenticatedDeliveryVersion(db, scope.flowId, row.delivery_version_id);
+  return Boolean(
+    version &&
+    version.mode === "paired" &&
+    version.campaignId === scope.campaignId &&
+    version.flowId === scope.flowId &&
+    version.schemaRevision === row.schema_revision,
+  );
+}
 
 /** This proof comes only from the trusted release workflow, never from an HTTP enable request. */
 function releaseProof(value: unknown, environment: string) {
@@ -209,19 +238,37 @@ export async function readTrustedCapture(
   )
     return null;
   try {
-    const row = await boundedRead(
-      primary(env)
+    const db = primary(env);
+    const current = (session: D1DatabaseSession) =>
+      session
         .prepare(
-          `SELECT e.generation,e.enabled_at,d.evidence,p.value AS privacy_value,f.schema_revision
+          `SELECT e.generation,e.enabled_at,d.evidence,p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
       FROM progression_capture_epochs e JOIN progression_capture_deployments d ON d.id=e.deployment_id
       JOIN flows f ON CAST(f.id AS TEXT)=e.flow_id JOIN campaigns c ON CAST(c.id AS TEXT)=e.campaign_id
       JOIN app_settings p ON p.key='privacy'
+      ${PUBLICATION_JOIN}
       WHERE e.resource_role=? AND e.campaign_id=? AND e.flow_id=? AND e.disabled_at IS NULL AND e.enabled_at<=${NOW}
       AND d.resource_role=e.resource_role AND d.revoked_at IS NULL AND d.verified_at<=e.enabled_at
       AND d.worker_version_id=? AND d.worker_version_tag=? AND (${ELIGIBILITY}) LIMIT 1`,
         )
         .bind(role, scope.campaignId, scope.flowId, version.id, version.tag)
-        .first<Record<string, unknown>>(),
+        .first<Record<string, unknown>>();
+    const row = await boundedRead(
+      (async () => {
+        const candidate = await current(db);
+        if (!candidate || !(await verifiedPublication(db, candidate, scope))) return null;
+        if (candidate.delivery_mode === "independent") return candidate;
+        // Hash reads yield to concurrent graph/privacy/release changes. Recheck
+        // current authority on a fresh primary, within the original deadline.
+        const confirmed = await current(primary(env));
+        return confirmed &&
+          confirmed.generation === candidate.generation &&
+          confirmed.schema_revision === candidate.schema_revision &&
+          confirmed.delivery_version_id === candidate.delivery_version_id &&
+          confirmed.delivery_payload_json === candidate.delivery_payload_json
+          ? confirmed
+          : null;
+      })(),
     );
     if (
       !row ||
@@ -249,8 +296,11 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
     const db = primary(env);
     const candidate = await db
       .prepare(
-        `SELECT p.value AS privacy_value,f.schema_revision FROM flows f JOIN campaigns c ON c.id=f.campaign_id
-      JOIN app_settings p ON p.key='privacy' WHERE CAST(f.id AS TEXT)=? AND CAST(c.id AS TEXT)=? AND (${ELIGIBILITY})`,
+        `SELECT p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
+      FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+      JOIN app_settings p ON p.key='privacy' ${PUBLICATION_JOIN}
+      WHERE CAST(f.id AS TEXT)=? AND CAST(c.id AS TEXT)=? AND (${ELIGIBILITY})
+      ORDER BY v.created_at DESC,v.flow_version_id LIMIT 1`,
       )
       .bind(scope.flowId, scope.campaignId)
       .first<Record<string, unknown>>();
@@ -258,7 +308,8 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
       !candidate ||
       !privacyAllowed(candidate.privacy_value) ||
       typeof candidate.schema_revision !== "string" ||
-      !UUID.test(candidate.schema_revision)
+      !UUID.test(candidate.schema_revision) ||
+      !(await verifiedPublication(db, candidate, scope))
     )
       return failed();
     const generation = `business:${crypto.randomUUID()}`;
@@ -267,8 +318,11 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
         `INSERT INTO progression_capture_epochs(generation,resource_role,campaign_id,flow_id,deployment_id)
       SELECT ?,?,CAST(c.id AS TEXT),CAST(f.id AS TEXT),d.id FROM flows f JOIN campaigns c ON c.id=f.campaign_id
       JOIN app_settings p ON p.key='privacy' JOIN progression_capture_deployments d ON d.resource_role=? AND d.revoked_at IS NULL
+      ${PUBLICATION_JOIN}
       WHERE CAST(f.id AS TEXT)=? AND CAST(c.id AS TEXT)=? AND d.worker_version_id=? AND d.worker_version_tag=?
       AND d.verified_at<=${NOW} AND (${ELIGIBILITY})
+      AND f.schema_revision=? AND f.landing_offer_mode=?
+      AND (f.landing_offer_mode='independent' OR (v.flow_version_id=? AND v.payload_json=?))
       AND NOT EXISTS(SELECT 1 FROM progression_capture_epochs old WHERE old.resource_role=? AND old.campaign_id=? AND old.flow_id=? AND old.disabled_at IS NULL)`,
       )
       .bind(
@@ -279,6 +333,10 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
         scope.campaignId,
         version.id,
         version.tag,
+        candidate.schema_revision,
+        candidate.delivery_mode,
+        candidate.delivery_version_id ?? null,
+        candidate.delivery_payload_json ?? null,
         role,
         scope.campaignId,
         scope.flowId,

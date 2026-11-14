@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
+import { landingDeliveryProtocol } from "../../shared/landing-delivery-release";
 
 // /api/health：健康检查。M1 只读探测 app_meta（若 DB binding 可用）。
 // DB 不可用时降级 degraded 但仍返回 200 —— 不破坏 M1 判据「dev 起 200」。
@@ -12,7 +13,8 @@ health.get("/", async (c) => {
     version: "0.1.0",
     ts: new Date().toISOString(),
     environment: c.env.ENVIRONMENT || "unknown",
-  } as Record<string, string>;
+    landingDeliveryProtocol: landingDeliveryProtocol(c.env),
+  };
   const cloudflareVersion = metadata
     ? { id: metadata.id, tag: metadata.tag, timestamp: metadata.timestamp }
     : undefined;

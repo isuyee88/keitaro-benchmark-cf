@@ -2,10 +2,11 @@ import type { EntityQuery } from "./entities";
 import { loadFlowDetail } from "./flow-config";
 import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from "./tracking-readiness";
 import { independentLandingGuard } from "./independent-activation";
-import { prepareIndependentRuntime } from "./runtime-publication";
+import { prepareFlowDeliveryRuntime, type LandingPublicationEnvironment } from "./runtime-publication";
 import { parseFlowFilters } from "../../shared/flow-filters";
 import { prepareIndependentOfferTargets, combineIndependentTargetGuards } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
+import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
 
 const activeFlows =
   "SELECT id,schema_revision,runtime_revision FROM flows WHERE campaign_id=? AND state='active' AND archived_at IS NULL ORDER BY id";
@@ -18,6 +19,7 @@ export async function prepareCampaignActivation(
   campaignId?: string,
   edit?: { flowId: string; replacement?: Record<string, unknown> },
   trackerOrigin?: string,
+  environment: LandingPublicationEnvironment = {},
 ): Promise<{ error: string } | { guard: (query: EntityQuery) => EntityQuery }> {
   const generation = campaignId
     ? await db
@@ -38,7 +40,7 @@ export async function prepareCampaignActivation(
   if (fallback) refs.push({ type: "offer", id: fallback });
   let coversAll = false;
   const independentIds: string[] = [];
-  const runtimeGuards: Array<{ sql: string; params: unknown[] }> = [];
+  const runtimeGuards: LandingPublicationGuard[] = [];
   const offerGuards: Array<Exclude<Awaited<ReturnType<typeof prepareIndependentOfferTargets>>, { error: string }>> = [];
   const details: Array<Record<string, unknown> | null> = [];
   for (const revision of revisions) {
@@ -67,8 +69,17 @@ export async function prepareCampaignActivation(
           .filter((row) => Number(row.weight) > 0)
           .map((row) => String(row.landing_id)),
       );
-      runtimeGuards.push(await prepareIndependentRuntime(db, detail));
     }
+    if (!detail.direct_url && !detail.action_type)
+      runtimeGuards.push(
+        await prepareFlowDeliveryRuntime(db, detail, {
+          fallbackOfferId: fallback,
+          requestUrl,
+          trackerOrigin,
+          campaign: next,
+          LANDING_DELIVERY_PUBLISHER: environment.LANDING_DELIVERY_PUBLISHER,
+        }),
+      );
     const filters = parseFlowFilters(detail.filters);
     const unconditional = filters.ok && filters.config.rows.length === 0;
     const kind = Number(detail.is_default ?? 0);
@@ -80,6 +91,7 @@ export async function prepareCampaignActivation(
   const manifest = [...new Map(refs.map((ref) => [`${ref.type}:${ref.id}`, ref])).values()];
   const contentGuard = await independentLandingGuard(db, independentIds);
   if ("error" in contentGuard) return { error: contentGuard.error };
+  const deliveryGuard = combineLandingPublicationGuards([...runtimeGuards, contentGuard]);
   for (const ref of manifest) {
     const table = ref.type === "offer" ? "offers" : ref.type === "landing" ? "landings" : "campaigns";
     const state = ref.type === "offer" ? "status" : "state";
@@ -103,19 +115,12 @@ export async function prepareCampaignActivation(
   if ("error" in originalOffers) return { error: `Offer ${originalOffers.offerId}: ${originalOffers.error}` };
   return {
     guard(query) {
-      const predicates = [
-        dependencyGuard,
-        contentGuard.sql,
-        offerGuard.sql,
-        originalOffers.sql,
-        ...runtimeGuards.map((guard) => guard.sql),
-      ];
+      const predicates = [dependencyGuard, deliveryGuard.sql, offerGuard.sql, originalOffers.sql];
       const params: unknown[] = [
         JSON.stringify(manifest),
-        ...contentGuard.params,
+        ...deliveryGuard.params,
         ...offerGuard.params,
         ...originalOffers.params,
-        ...runtimeGuards.flatMap((guard) => guard.params),
       ];
       if (campaignId) {
         predicates.push("(SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?");
@@ -145,6 +150,7 @@ export async function prepareSourceCampaignRoutes(
   requestUrl: string,
   replacement?: Record<string, unknown>,
   trackerOrigin?: string,
+  environment: LandingPublicationEnvironment = {},
 ): Promise<{ error: string; campaignId: string } | { guard: (query: EntityQuery) => EntityQuery }> {
   const campaignId = String(before.campaign_id || "");
   const guardFlow = (query: EntityQuery): EntityQuery => ({
@@ -176,6 +182,7 @@ export async function prepareSourceCampaignRoutes(
             replacement,
           },
           trackerOrigin,
+          environment,
         )
       : { guard: (query: EntityQuery) => query };
   if ("error" in remaining)

@@ -3,7 +3,7 @@
 // immutable independent versions are prepared before activation, outside the KV lease.
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
-import { attachIndependentRuntimeVersions } from "./runtime-publication";
+import { attachIndependentRuntimeVersions, type LandingPublicationEnvironment } from "./runtime-publication";
 export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
@@ -42,6 +42,7 @@ export interface FlowConfig {
   createdAt?: string;
   /** Content hash published after the complete immutable Landing/Flow history is durable. */
   flowVersionId?: string | null;
+  flowDeliveryVersion?: 1 | 2;
   landingPool?: { landingId: string; weight: number; position: number }[];
   offerPool?: { offerId: string; weight: number; position: number }[];
 }
@@ -116,7 +117,12 @@ export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Re
 }
 
 /** Only the shared publication lease may call this complete-snapshot writer. */
-async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campaignId: string): Promise<void> {
+async function writeCampaignFlowSnapshot(
+  kv: KVNamespace,
+  db: D1Database,
+  campaignId: string,
+  environment: LandingPublicationEnvironment = {},
+): Promise<void> {
   // One D1 read transaction prevents old parent revisions from being paired with new children.
   const liveCampaign = `NOT EXISTS (SELECT 1 FROM flow_campaign_publications AS publication
     WHERE publication.campaign_id = flows.campaign_id AND publication.suppressed = 1)`;
@@ -142,10 +148,13 @@ async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campai
       .bind(campaignId),
     db
       .prepare(
-        `SELECT id, html FROM landings WHERE archived_at IS NULL AND state <> 'archived'
-      AND id IN (SELECT landing_id FROM flow_landing_pool WHERE ${scope})`,
+        `SELECT id, html,type,url,redirect_type FROM landings WHERE archived_at IS NULL AND state <> 'archived'
+      AND (id IN (SELECT landing_id FROM flow_landing_pool WHERE ${scope})
+        OR id IN (SELECT landing_id FROM flow_schema_rows WHERE ${scope})
+        OR id IN (SELECT landing_id FROM flows WHERE campaign_id=? AND archived_at IS NULL))`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId, campaignId),
+    db.prepare("SELECT default_offer_id FROM campaigns WHERE id=?").bind(campaignId),
   ]);
   const children = (i: number, id: string) => (results[i].results ?? []).filter((r) => String(r.flow_id) === id);
   const flows = (results[0].results ?? []).map((r) => {
@@ -180,25 +189,32 @@ async function writeCampaignFlowSnapshot(kv: KVNamespace, db: D1Database, campai
     db,
     flows,
     (results[4].results ?? []) as { id: unknown; html: unknown }[],
+    String(results[5].results?.[0]?.default_offer_id || ""),
+    environment,
   );
   await kv.put(key, JSON.stringify(published));
 }
 
 /** Landing edits change content hashes even when the Flow edit revision stays the same. */
-export async function syncLandingFlowVersions(kv: KVNamespace | undefined, db: D1Database, landingId: string) {
+export async function syncLandingFlowVersions(
+  kv: KVNamespace | undefined,
+  db: D1Database,
+  landingId: string,
+  environment: LandingPublicationEnvironment = {},
+) {
   if (!kv) return;
   const references = await db
     .prepare(
       `SELECT DISTINCT campaign_id FROM flows
-    WHERE archived_at IS NULL AND landing_offer_mode = 'independent'
-      AND id IN (SELECT flow_id FROM flow_landing_pool WHERE landing_id = ?)`,
+    WHERE archived_at IS NULL AND (landing_id=? OR id IN (SELECT flow_id FROM flow_landing_pool WHERE landing_id = ?)
+      OR id IN (SELECT flow_id FROM flow_schema_rows WHERE landing_id=?))`,
     )
-    .bind(landingId)
+    .bind(landingId, landingId, landingId)
     .all<{ campaign_id: string }>();
   let failed = false;
   for (const row of references.results) {
     try {
-      await syncCampaignFlows(kv, db, String(row.campaign_id));
+      await syncCampaignFlows(kv, db, String(row.campaign_id), environment);
     } catch {
       failed = true;
     }
@@ -211,18 +227,19 @@ export async function syncCampaignFlows(
   kv: KVNamespace | undefined,
   db: D1Database | undefined,
   campaignId: string | null | undefined,
+  environment: LandingPublicationEnvironment = {},
 ): Promise<boolean> {
   if (!kv || !db || !campaignId) return false;
-  return publishCampaignFlows(db, campaignId, (id) => writeCampaignFlowSnapshot(kv, db, id));
+  return publishCampaignFlows(db, campaignId, (id) => writeCampaignFlowSnapshot(kv, db, id, environment));
 }
 
 export async function drainCampaignFlowPublications(
   kv: KVNamespace | undefined,
   db: D1Database,
-  options: { limit?: number } = {},
+  options: { limit?: number; environment?: LandingPublicationEnvironment } = {},
 ) {
   if (!kv) return { attempted: 0, published: 0 };
-  return drainCampaignPublications(db, (id) => writeCampaignFlowSnapshot(kv, db, id), options);
+  return drainCampaignPublications(db, (id) => writeCampaignFlowSnapshot(kv, db, id, options.environment), options);
 }
 
 export async function removeCampaignFlows(

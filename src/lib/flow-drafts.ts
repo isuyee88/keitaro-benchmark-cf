@@ -14,10 +14,11 @@ import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema"
 import { independentActivationError, independentLandingGuard } from "./independent-activation";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
 import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from "./tracking-readiness";
-import { prepareIndependentRuntime } from "./runtime-publication";
+import { prepareFlowDeliveryRuntime } from "./runtime-publication";
 import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
 import { prepareIndependentOfferTargets } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
+import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
 import {
   parseFlowCreation,
   flowCreationPayload,
@@ -311,14 +312,16 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
           offer_pool: children.offer_pool,
         },
         c.env.TRACKER_ORIGIN,
+        c.env,
       )
     : null;
   if (sourceRoutes && "error" in sourceRoutes) return invalid(c, sourceRoutes.error, 409);
   const independentActive = next.landing_offer_mode === "independent" && next.state === "active";
+  const deliveryActive = next.state === "active" && !next.direct_url && !next.action_type;
   // A prepared immutable payload needs its final public Flow ID before activation.
   // The explicit INSERT remains protected by the primary key under concurrent creates.
   const candidate =
-    !id && independentActive
+    !id && deliveryActive
       ? await c.env.DB.prepare(
           "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='flows'),0),COALESCE((SELECT MAX(id) FROM flows),0))+1 AS id",
         ).first<{ id: number }>()
@@ -327,6 +330,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, preparedId, data);
   const guards: string[] = [];
   const guardParams: unknown[] = [];
+  const deliveryGuards: LandingPublicationGuard[] = [];
   if (checkDelivery && next.landing_offer_mode === "paired" && !next.direct_url && !next.action_type) {
     const references = gatherPreparedFlowTargetReferences(
       { ...next, schema_rows: children.rows },
@@ -351,14 +355,24 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     if ("error" in targetGuard) return invalid(c, targetGuard.error);
     guards.push(targetGuard.sql);
     guardParams.push(...targetGuard.params);
-    const runtimeGuard = await prepareIndependentRuntime(c.env.DB, {
-      ...data,
-      id: preparedId,
-      landing_pool: children.landing_pool,
-      offer_pool: children.offer_pool,
-    });
-    guards.push(runtimeGuard.sql);
-    guardParams.push(...runtimeGuard.params);
+  }
+  if (deliveryActive) {
+    const runtimeGuard = await prepareFlowDeliveryRuntime(
+      c.env.DB,
+      {
+        ...data,
+        id: preparedId,
+        schema_rows: children.rows,
+        landing_pool: children.landing_pool,
+        offer_pool: children.offer_pool,
+      },
+      {
+        requestUrl: c.req.url,
+        trackerOrigin: c.env.TRACKER_ORIGIN,
+        LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
+      },
+    );
+    deliveryGuards.push(runtimeGuard);
   }
   if (next.landing_offer_mode === "independent" && next.state === "active") {
     const contentGuard = await independentLandingGuard(
@@ -366,9 +380,11 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       children.landing_pool.filter((row) => Number(row.weight ?? 100) > 0).map((row) => String(row.landing_id)),
     );
     if ("error" in contentGuard) return invalid(c, contentGuard.error);
-    guards.push(contentGuard.sql);
-    guardParams.push(...contentGuard.params);
+    deliveryGuards.push(contentGuard);
   }
+  const deliveryGuard = combineLandingPublicationGuards(deliveryGuards);
+  guards.push(deliveryGuard.sql);
+  guardParams.push(...deliveryGuard.params);
   for (const reference of referenceChecks) {
     if (!reference.ids.length) continue;
     const table = reference.pool === "offer_pool" ? "offers" : "landings";
@@ -478,7 +494,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   for (const campaign of campaigns)
     if (campaign)
       try {
-        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(campaign));
+        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(campaign), c.env);
       } catch {
         /* Preserve the previous complete snapshot. */
       }

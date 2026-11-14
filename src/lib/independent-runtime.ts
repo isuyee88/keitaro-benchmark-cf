@@ -13,6 +13,7 @@ import { campaignSignedOutboundParams } from "./runtime-outbound";
 import { networkOfferOutboundParams } from "./network-offer-parameters";
 import type { CampaignConfig } from "./campaign-config";
 import { safeIndependentOfferUrl as safeOfferUrl } from "./independent-offer-url";
+import type { VisitorPairedRow } from "./visitor-binding";
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
 export interface IndependentTargetChoice {
@@ -23,6 +24,8 @@ export interface IndependentTargetChoice {
   eligibleOfferIds: readonly string[];
   proposedLandingId: string;
   proposedOfferId: string;
+  pairedRows?: readonly VisitorPairedRow[];
+  rowSeed?: number;
 }
 export type IndependentTargetBinding = (
   choice: IndependentTargetChoice,
@@ -58,7 +61,7 @@ export type IndependentRuntimeResult =
     }
   | { ok: false; reason: "unavailable" | "storage_unavailable" };
 const unavailable = (): IndependentRuntimeResult => ({ ok: false, reason: "unavailable" });
-class RuntimeStorageError extends Error {}
+export class RuntimeStorageError extends Error {}
 async function storageRead<T>(read: () => Promise<T>): Promise<T> {
   try {
     return await read();
@@ -69,6 +72,10 @@ async function storageRead<T>(read: () => Promise<T>): Promise<T> {
 const ct3 = createCt3();
 const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
 type CurrentFlow = { collect_clicks: number; parameters: string | null; use_title_as_keyword: number };
+export type RuntimeOfferVersion = Pick<
+  FlowRuntimeVersion,
+  "campaignId" | "flowId" | "schemaRevision" | "offerSelection"
+>;
 
 async function currentFlow(db: D1Database, version: FlowRuntimeVersion): Promise<CurrentFlow | null> {
   return storageRead(() =>
@@ -141,7 +148,7 @@ function checkedMacros(input: CtaTokenPayload["macros"]): Record<string, string>
 
 function outbound(
   current: CurrentFlow,
-  version: FlowRuntimeVersion,
+  version: RuntimeOfferVersion,
   token: string,
   macros: Record<string, string>,
 ): Record<string, string> {
@@ -182,7 +189,7 @@ function outbound(
 function observe(
   env: Env,
   context: EventContext,
-  version: FlowRuntimeVersion,
+  version: RuntimeOfferVersion,
   rootClickId: string,
   sourceId: string,
   landingId: string,
@@ -225,10 +232,10 @@ function observe(
   }
 }
 
-async function offerResponse(
+export async function prepareRuntimeOfferResponse(
   env: Env,
   context: EventContext,
-  version: FlowRuntimeVersion,
+  version: RuntimeOfferVersion,
   root: Ct3TokenPayload,
   selectedOfferId: string,
   landingId: string,
@@ -356,7 +363,18 @@ export async function prepareIndependentEntry(
     }
     const enabled = input.privacy && input.collectClicks && current.collect_clicks !== 0;
     if (!landingId)
-      return await offerResponse(env, input, version, input.root, selectedOfferId, "", macros, current, enabled, nowMs);
+      return await prepareRuntimeOfferResponse(
+        env,
+        input,
+        version,
+        input.root,
+        selectedOfferId,
+        "",
+        macros,
+        current,
+        enabled,
+        nowMs,
+      );
     const reference = version.landingPool.find((row) => row.landingId === landingId)!;
     const landing = await storageRead(() => loadLandingRuntimeVersion(env.DB, landingId, reference.landingVersionId));
     if (!landing) return unavailable();
@@ -488,7 +506,7 @@ export async function prepareIndependentContinuation(
         return unavailable();
       selectedOfferId = choice.offerId;
     }
-    return await offerResponse(
+    return await prepareRuntimeOfferResponse(
       env,
       input,
       version,

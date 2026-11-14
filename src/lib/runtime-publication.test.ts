@@ -34,6 +34,25 @@ describe("immutable independent runtime publication", () => {
   afterEach(() => DB.close());
   const snapshot = () => JSON.parse(values.get("flows:1")!)[0] as FlowConfig & { flowVersionId?: string | null };
 
+  it.each([2, 3, "1", null])("does not let a newer version %j shadow an executable v1 Flow", async (format) => {
+    await syncCampaignFlows(kv, DB, "1");
+    const old = snapshot().flowVersionId!;
+    const stored = DB.raw
+      .prepare("SELECT payload_json FROM runtime_flow_versions WHERE flow_id='1' AND flow_version_id=?")
+      .get(old);
+    const next = { ...JSON.parse(stored.payload_json), v: format, mode: "independent" };
+    DB.raw
+      .prepare(
+        "INSERT INTO runtime_flow_versions(flow_id,flow_version_id,schema_revision,payload_json,created_at) VALUES(?,?,?,?,?)",
+      )
+      .run("1", "f".repeat(64), "edit-1", JSON.stringify(next), "2099-01-01T00:00:00.000Z");
+
+    const live = await loadLiveClickConfig(DB, "1");
+    expect(live!.flows[0].flowVersionId).toBe(old);
+    expect(await loadFlowRuntimeVersion(DB, "1", live!.flows[0].flowVersionId!)).toMatchObject({ v: 1 });
+    expect(DB.raw.prepare("SELECT COUNT(*) AS n FROM runtime_flow_versions").get().n).toBe(2);
+  });
+
   it.each(["flow", "landing", "create"])(
     "prepares latest %s runtime even while the KV publication lease is occupied",
     async (kind) => {

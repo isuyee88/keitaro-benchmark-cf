@@ -2,6 +2,7 @@ import { buildCampaignConfig } from "./campaign-config";
 import { toFlowConfig, type FlowConfig } from "./flow-config";
 import { buildRuntimeSettings } from "./runtime-settings";
 import { storedInboundAliases } from "./source-config";
+import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
 
 type Row = Record<string, unknown>;
 /** One primary batch captures the mutable routing graph; no KV reads or history writes. */
@@ -29,6 +30,7 @@ export async function loadLiveClickConfig(database: D1Database, campaignId: stri
       ROW_NUMBER() OVER (PARTITION BY v.flow_id ORDER BY v.created_at DESC,v.flow_version_id) AS version_rank
       FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id
       WHERE f.campaign_id=? AND f.archived_at IS NULL AND f.landing_offer_mode='independent'
+      AND json_type(v.payload_json,'$.v')='integer' AND json_extract(v.payload_json,'$.v')=1
       AND v.schema_revision=f.schema_revision
       AND json_extract(v.payload_json,'$.campaignId')=CAST(f.campaign_id AS TEXT)
       AND json_extract(v.payload_json,'$.offerSelection')=f.offer_selection
@@ -37,13 +39,40 @@ export async function loadLiveClickConfig(database: D1Database, campaignId: stri
       AND NOT EXISTS (SELECT 1 FROM json_each(v.payload_json,'$.landingPool') j
         LEFT JOIN runtime_landing_versions lv ON lv.landing_id=json_extract(j.value,'$.landingId') AND lv.content_hash=json_extract(j.value,'$.landingVersionId')
         LEFT JOIN landings l ON l.id=lv.landing_id
-        WHERE lv.html IS NOT l.html OR l.id IS NULL))
+        WHERE lv.html IS NOT l.html OR l.id IS NULL OR l.type<>'local' OR l.url IS NOT NULL OR l.state<>'active' OR l.archived_at IS NOT NULL))
       SELECT flow_id,flow_version_id,schema_revision,payload_json FROM current_versions WHERE version_rank=1`,
       )
       .bind(campaignId),
     db.prepare("SELECT key,value FROM app_settings"),
     db
       .prepare("SELECT s.* FROM sources s JOIN campaigns c ON c.default_source_id=CAST(s.id AS TEXT) WHERE c.id=?")
+      .bind(campaignId),
+    db
+      .prepare(
+        `WITH current_versions AS (SELECT v.*,ROW_NUMBER() OVER (PARTITION BY v.flow_id ORDER BY v.created_at DESC,v.flow_version_id) version_rank
+      FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id WHERE f.campaign_id=? AND f.archived_at IS NULL AND ${currentDeliveryVersionSql()})
+      SELECT flow_id,flow_version_id,payload_json FROM current_versions WHERE version_rank=1`,
+      )
+      .bind(campaignId),
+    db
+      .prepare(
+        `SELECT f.id, EXISTS (SELECT 1 FROM runtime_flow_versions v WHERE v.flow_id=f.id
+        AND json_type(v.payload_json,'$.v')='integer' AND json_extract(v.payload_json,'$.v')=2) AS had_delivery_version,
+        ((NOT EXISTS (SELECT 1 FROM flow_schema_rows WHERE flow_id=f.id AND weight>0)
+          AND NULLIF(f.landing_id,'') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM landings l WHERE l.id=f.landing_id
+            AND l.type='local' AND l.url IS NULL AND l.state='active' AND l.archived_at IS NULL))
+          OR EXISTS (SELECT 1 FROM flow_schema_rows r LEFT JOIN landings l
+            ON l.id=COALESCE(NULLIF(r.landing_id,''),f.landing_id)
+            AND l.type='local' AND l.url IS NULL AND l.state='active' AND l.archived_at IS NULL
+            WHERE r.flow_id=f.id AND r.weight>0
+              AND NULLIF(COALESCE(NULLIF(r.landing_id,''),f.landing_id),'') IS NOT NULL
+              AND l.id IS NULL)) AS has_nonlegacy_landing
+      FROM flows f WHERE f.campaign_id=? AND f.archived_at IS NULL AND f.landing_offer_mode='paired'
+      AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')='' AND (f.offer_selection='after_click'
+        OR EXISTS (SELECT 1 FROM landings l WHERE l.type='redirect' AND (
+          (NOT EXISTS (SELECT 1 FROM flow_schema_rows WHERE flow_id=f.id AND weight>0) AND l.id=f.landing_id)
+          OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0 AND l.id=COALESCE(NULLIF(r.landing_id,''),f.landing_id)))))`,
+      )
       .bind(campaignId),
   ]);
   if (results.some((result) => !result.success)) throw new Error("Live routing storage unavailable");
@@ -71,8 +100,10 @@ export async function loadLiveClickConfig(database: D1Database, campaignId: stri
     const landingPool = pool(3, id, "landingId") as unknown as NonNullable<FlowConfig["landingPool"]>;
     const offerPool = pool(4, id, "offerId") as unknown as NonNullable<FlowConfig["offerPool"]>;
     const base = toFlowConfig(row);
+    const delivery = (results[8].results ?? []).find((item) => String(item.flow_id) === id);
     const version =
-      base.landingOfferMode !== "independent"
+      delivery ??
+      (base.landingOfferMode !== "independent"
         ? null
         : (results[5].results ?? []).find((item) => {
             if (String(item.flow_id) !== id) return false;
@@ -85,8 +116,14 @@ export async function loadLiveClickConfig(database: D1Database, campaignId: stri
               canonicalPool(payload.offerPool as Row[], "offerId") ===
                 canonicalPool(offerPool as unknown as Row[], "offerId")
             );
-          });
-    if (base.landingOfferMode === "independent" && base.state === "active" && !version)
+          }));
+    const pairedRequirement = (results[9].results ?? []).find((item) => String(item.id) === id);
+    // The reader rollout cannot upgrade an old local After Flow by itself. Once
+    // a v2 version has existed, however, a mismatch must never downgrade it.
+    const requiresPairedVersion =
+      pairedRequirement &&
+      (Number(pairedRequirement.had_delivery_version) === 1 || Number(pairedRequirement.has_nonlegacy_landing) === 1);
+    if ((base.landingOfferMode === "independent" || requiresPairedVersion) && base.state === "active" && !version)
       throw new Error(`Flow ${id} immutable runtime is not ready`);
     return {
       ...base,
@@ -99,8 +136,16 @@ export async function loadLiveClickConfig(database: D1Database, campaignId: stri
       landingPool,
       offerPool,
       flowVersionId: version ? String(version.flow_version_id) : null,
+      ...(delivery ? { flowDeliveryVersion: 2 as const } : {}),
     };
   });
+  for (const flow of flows) {
+    if (
+      flow.flowDeliveryVersion === 2 &&
+      !(await loadAuthenticatedDeliveryVersion(db, flow.flowId, flow.flowVersionId!))
+    )
+      throw new Error(`Flow ${flow.flowId} delivery publication is unavailable`);
+  }
   const settingsRows = (results[6].results ?? []).map((row) => ({ key: String(row.key), value: String(row.value) }));
   const settings = buildRuntimeSettings(settingsRows);
   let privacySnapshotConfirmed = false;

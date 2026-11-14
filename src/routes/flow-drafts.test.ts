@@ -248,7 +248,8 @@ describe("independent Flow drafts (#242)", () => {
     const batch = vi.fn(DB.batch.bind(DB));
     await syncCampaignFlows({ put, delete: del } as never, { ...DB, batch }, "1");
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.mock.calls[0][0]).toHaveLength(5);
+    // Campaign fallback is part of the same routing snapshot as parent and children.
+    expect(batch.mock.calls[0][0]).toHaveLength(6);
   });
   it("keeps pools on archive/restore and removes them on permanent purge", async () => {
     const row = await create();

@@ -287,6 +287,20 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         defaultValue: "active",
       },
       { key: "html", label: "HTML", type: "textarea" },
+      { key: "url", label: "Landing URL", type: "text", placeholder: "https://landing.example/page?keyword={keyword}" },
+      {
+        key: "redirect_type",
+        label: "Redirect type",
+        type: "select",
+        defaultValue: "302",
+        options: [
+          { value: "302", label: "HTTP 302" },
+          { value: "meta", label: "Meta refresh" },
+          { value: "js", label: "JavaScript redirect" },
+          { value: "double_meta", label: "Double meta refresh" },
+          { value: "without_referrer", label: "Without referrer" },
+        ],
+      },
     ],
   },
   sources: {

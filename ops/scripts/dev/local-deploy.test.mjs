@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { deliveryProtocolSource } from "../ci/do-lifecycle.mjs";
 const local = await import("./local-deploy.mjs").catch(() => ({}));
 const sha = "a".repeat(40),
   tree = "b".repeat(40);
@@ -202,6 +204,12 @@ function adapterFixture(
     writeFile,
     healthPatch,
     healthStatus = 200,
+    publisher = "1",
+    deliveryProtocol = { reader: 2, publisher: Number(publisher) },
+    baselineSha = "c680e05290be95207f189fe89824a6aa70b96e90",
+    baselineProtocol,
+    acceptedFloor = false,
+    uploadActivatedFailure = false,
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
@@ -209,6 +217,7 @@ function adapterFixture(
   for (const path of ["dist", ".wrangler/deploy", "common"]) mkdirSync(join(root, path), { recursive: true });
   const config = {
     name: "keitaro-benchmark-cf",
+    vars: { LANDING_DELIVERY_PUBLISHER: publisher },
     migrations: [{ tag: "v3-click-context", new_sqlite_classes: ["ClickContextShard"] }],
     durable_objects: { bindings: [] },
     d1_databases: [
@@ -238,23 +247,38 @@ function adapterFixture(
   };
   const before = "b1343320-4e60-4b18-9568-473f6e4c1990",
     after = "c1343320-4e60-4b18-9568-473f6e4c1990";
+  const floorReleaseId = "a7343320-4e60-4b18-9568-473f6e4c1990";
+  const baseConfig = { ...config, vars: { LANDING_DELIVERY_PUBLISHER: String(baselineProtocol?.publisher ?? 1) } };
+  const baselineMessage = baselineProtocol
+    ? `commit=${baselineSha} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/332 release=${floorReleaseId}`
+    : `commit=${baselineSha} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`;
+  const protocolSource = readFileSync(new URL("../../../shared/landing-delivery-release.ts", import.meta.url), "utf8");
+  const healthSource = readFileSync(new URL("../../../src/routes/health.ts", import.meta.url), "utf8");
+  const canonical = (value) =>
+    Array.isArray(value)
+      ? `[${value.map(canonical).join(",")}]`
+      : value && typeof value === "object"
+        ? `{${Object.keys(value)
+            .sort()
+            .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
+            .join(",")}}`
+        : JSON.stringify(value);
+  const hash = (value) => createHash("sha256").update(canonical(value)).digest("hex");
   const deploymentBefore = "d1343320-4e60-4b18-9568-473f6e4c1990",
     deploymentAfter = "e1343320-4e60-4b18-9568-473f6e4c1990";
   let active = before,
-    registered = false;
+    registered = false,
+    rolledBack = false;
   const calls = [];
   const snapshot = () => ({
-    id: active === before ? deploymentBefore : deploymentAfter,
+    id: active === before ? (rolledBack ? "f1343320-4e60-4b18-9568-473f6e4c1990" : deploymentBefore) : deploymentAfter,
     versions: [{ version_id: active, percentage: 100 }],
   });
   const version = () => ({
     id: active,
     annotations: {
-      "workers/tag": `gh-${active === before ? "c".repeat(40) : sha}`,
-      "workers/message":
-        active === before
-          ? `commit=${"c".repeat(40)} run=https://github.com/isuyee88/keitaro-benchmark-cf/actions/runs/123`
-          : identity.message,
+      "workers/tag": `gh-${active === before ? baselineSha : sha}`,
+      "workers/message": active === before ? baselineMessage : identity.message,
     },
   });
   const invoke = (program, args, options) => {
@@ -265,7 +289,13 @@ function adapterFixture(
       else if (args[0] === "rev-parse")
         stdout = args[1] === "--git-common-dir" ? join(root, "common") : args[1].includes("tree") ? tree : sha;
       else if (args[0] === "show")
-        stdout = args[1].endsWith("wrangler.jsonc") ? JSON.stringify(config) : "export default {};";
+        stdout = args[1].endsWith("wrangler.jsonc")
+          ? JSON.stringify(args[1].startsWith(baselineSha) ? baseConfig : config)
+          : args[1].endsWith("shared/landing-delivery-release.ts")
+            ? protocolSource
+            : args[1].endsWith("src/routes/health.ts")
+              ? healthSource
+              : "export default {};";
       return { status: 0, stdout };
     }
     const script = args[0].replaceAll("\\", "/");
@@ -278,10 +308,12 @@ function adapterFixture(
     if (a[0] === "versions") return { status: 0, stdout: JSON.stringify(version()) };
     if (a[0] === "deploy") {
       active = after;
+      if (uploadActivatedFailure) return { status: 1, stdout: "ambiguous activation result" };
       return { status: 0, stdout: "uploaded" };
     }
     if (a[0] === "rollback") {
       active = before;
+      rolledBack = true;
       return { status: 0, stdout: "restored" };
     }
     if (a[0] === "d1" && a[1] === "execute") {
@@ -309,7 +341,7 @@ function adapterFixture(
     return { status: 0, stdout: "ok" };
   };
   const fetchImpl = async (url) => ({
-    status: String(url).includes("api.cloudflare.com") ? 200 : healthStatus,
+    status: String(url).includes("api.cloudflare.com") ? 200 : rolledBack ? healthStatus : 200,
     json: async () =>
       String(url).includes("api.cloudflare.com")
         ? { success: true, result: { default_environment: { script: { migration_tag: "v3-click-context" } } } }
@@ -317,11 +349,65 @@ function adapterFixture(
             status: "ok",
             environment: "prod",
             db: "1.30.0",
-            cloudflareVersion: { id: active, tag: `gh-${sha}` },
-            ...healthPatch,
+            cloudflareVersion: { id: active, tag: `gh-${active === before ? baselineSha : sha}` },
+            ...(active === after
+              ? { landingDeliveryProtocol: deliveryProtocol }
+              : baselineProtocol
+                ? { landingDeliveryProtocol: baselineProtocol }
+                : {}),
+            ...(rolledBack ? healthPatch : {}),
           },
   });
   const proof = { stage: { build: { artifactSha256: local.builtArtifactSha256(root) } } };
+  const floorDirectory = join(root, "common/local-releases", floorReleaseId);
+  if (acceptedFloor) {
+    mkdirSync(floorDirectory, { recursive: true });
+    const source = deliveryProtocolSource(protocolSource, healthSource, baseConfig);
+    const protocolPlan = {
+      schemaVersion: 1,
+      candidateSha: baselineSha,
+      candidateTree: tree,
+      source,
+      previous: { reader: 1, publisher: 1 },
+      candidate: source.protocol,
+      rollbackAllowed: true,
+    };
+    const artifact = {
+      schemaVersion: 1,
+      candidateSha: baselineSha,
+      candidateTree: tree,
+      deliveryProtocol: source.protocol,
+      artifactSha256: "f".repeat(64),
+    };
+    const cloudflare = {
+      version_id: before,
+      version_tag: `gh-${baselineSha}`,
+      version_message: baselineMessage,
+      deployment_id: deploymentBefore,
+    };
+    const release = {
+      ...cloudflare,
+      status: "success",
+      mode: "local",
+      sha: baselineSha,
+      tree,
+      releaseId: floorReleaseId,
+      prNumber: 332,
+      deliveryProtocol: {
+        protocol: source.protocol,
+        planSha256: hash(protocolPlan),
+        artifactSha256: artifact.artifactSha256,
+      },
+    };
+    for (const [name, value] of Object.entries({
+      "delivery-protocol-plan.json": protocolPlan,
+      "do-lifecycle-artifact.json": artifact,
+      "cloudflare-release.json": cloudflare,
+      "release.json": release,
+      "verification.json": { status: "all-passed", passed: 8, failed: 0, skipped: 0 },
+    }))
+      writeFileSync(join(floorDirectory, name), JSON.stringify(value));
+  }
   const io = local.createLocalDeployIo({
     identity,
     proof,
@@ -332,7 +418,7 @@ function adapterFixture(
     ...(writeFile ? { writeFile } : {}),
     api: () => ({ object: { sha: main } }),
   });
-  return { root, env, proof, io, calls, snapshot, version, config };
+  return { root, env, proof, io, calls, snapshot, version, config, floorDirectory, hash, invoke, fetchImpl };
 }
 test("real local adapter executes guarded release using injected transports without Actions", async (t) => {
   const f = adapterFixture(t);
@@ -347,6 +433,211 @@ test("real local adapter executes guarded release using injected transports with
   assert.ok(f.calls.every((call) => call.options.shell === false));
   assert.ok(!f.calls.some((call) => call.program === "gh"));
 });
+
+test("real adapter blocks v2 publication until the deployed version has an accepted reader floor", async (t) => {
+  const f = adapterFixture(t, { publisher: "2" });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /protocol|reader|publisher/i);
+  assert.equal(
+    f.calls.some((call) => call.args[1] === "deploy"),
+    false,
+  );
+});
+
+test("real adapter refuses to confirm a successful upload whose running reader differs from source", async (t) => {
+  const f = adapterFixture(t, { deliveryProtocol: { reader: 1, publisher: 1 } });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /protocol|reader|recovery/i);
+  assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+  assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 0);
+});
+test("real adapter admits v2 publication only above the exact accepted reader2 release", async (t) => {
+  const f = adapterFixture(t, {
+    publisher: "2",
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+    acceptedFloor: true,
+  });
+  const result = await local.executeLocalDeploy({ identity, proof: f.proof }, f.io);
+  assert.equal(result.status, "success");
+  assert.deepEqual(result.deliveryProtocol.protocol, { reader: 2, publisher: 2 });
+});
+test("real adapter rejects an undeclared unknown legacy release instead of assuming reader1", async (t) => {
+  const f = adapterFixture(t, { baselineSha: "d".repeat(40) });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io));
+  assert.equal(
+    f.calls.some((call) => call.args[1] === "deploy"),
+    false,
+  );
+});
+test("real adapter rejects missing or partial reader floor acceptance before upload", async (t) => {
+  const f = adapterFixture(t, {
+    publisher: "2",
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+    acceptedFloor: true,
+  });
+  writeFileSync(
+    join(f.floorDirectory, "verification.json"),
+    JSON.stringify({ status: "all-passed", passed: 7, failed: 0, skipped: 1 }),
+  );
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /reader floor/);
+  assert.equal(
+    f.calls.some((call) => call.args[1] === "deploy"),
+    false,
+  );
+});
+test("real adapter rejects reader floor evidence whose actual deployment differs", async (t) => {
+  const f = adapterFixture(t, {
+    publisher: "2",
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+    acceptedFloor: true,
+  });
+  for (const name of ["release.json", "cloudflare-release.json"]) {
+    const path = join(f.floorDirectory, name),
+      value = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...value, deployment_id: "a1343320-4e60-4b18-9568-473f6e4c1990" }));
+  }
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /reader floor/);
+  assert.equal(
+    f.calls.some((call) => call.args[1] === "deploy"),
+    false,
+  );
+});
+test("real adapter rejects a resealed floor receipt with an impossible publication transition", async (t) => {
+  const f = adapterFixture(t, {
+    publisher: "2",
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+    acceptedFloor: true,
+  });
+  const path = join(f.floorDirectory, "delivery-protocol-plan.json"),
+    protocolPlan = JSON.parse(readFileSync(path, "utf8"));
+  protocolPlan.previous = { reader: 2, publisher: 3 };
+  writeFileSync(path, JSON.stringify(protocolPlan));
+  const releasePath = join(f.floorDirectory, "release.json"),
+    release = JSON.parse(readFileSync(releasePath, "utf8"));
+  release.deliveryProtocol.planSha256 = f.hash(protocolPlan);
+  writeFileSync(releasePath, JSON.stringify(release));
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /protocol|publisher|reader/i);
+  assert.equal(
+    f.calls.some((call) => call.args[1] === "deploy"),
+    false,
+  );
+});
+test("real adapter reconciles failed upload which already activated v2 and restores accepted reader2", async (t) => {
+  const f = adapterFixture(t, {
+    publisher: "2",
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+    acceptedFloor: true,
+    uploadActivatedFailure: true,
+  });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /rollback confirmed/);
+  assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+  assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 1);
+});
+async function restoredReaderFloorFixture(t) {
+  const f = adapterFixture(t, {
+    publisher: "2",
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+    acceptedFloor: true,
+    uploadActivatedFailure: true,
+  });
+  const acceptedA = JSON.parse(readFileSync(join(f.floorDirectory, "release.json"), "utf8"));
+  assert.equal(acceptedA.status, "success");
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /rollback confirmed/);
+  const releaseB = join(f.root, "common/local-releases", identity.releaseId);
+  const failedB = JSON.parse(readFileSync(join(releaseB, "release.json"), "utf8"));
+  const restored = JSON.parse(readFileSync(join(releaseB, "rollback-deployment.json"), "utf8"));
+  assert.equal(failedB.recovery.rollback, "confirmed");
+  assert.equal(restored.versions[0].version_id, acceptedA.version_id);
+  assert.notEqual(restored.id, acceptedA.deployment_id);
+  assert.deepEqual(f.snapshot(), restored);
+
+  const nextIdentity = {
+    ...identity,
+    sha: "e".repeat(40),
+    prNumber: 334,
+    releaseId: "b7343320-4e60-4b18-9568-473f6e4c1990",
+    message: `commit=${"e".repeat(40)} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/334 release=b7343320-4e60-4b18-9568-473f6e4c1990`,
+  };
+  const next = local.createLocalDeployIo({
+    identity: nextIdentity,
+    proof: f.proof,
+    root: f.root,
+    env: f.env,
+    fetchImpl: f.fetchImpl,
+    invoke: (program, args, options) =>
+      program === "git" && args[0] === "rev-parse" && args[1] === "HEAD"
+        ? { status: 0, stdout: nextIdentity.sha }
+        : f.invoke(program, args, options),
+    api: () => ({ object: { sha: nextIdentity.sha } }),
+  });
+  return { f, next, acceptedA, releaseB, restored };
+}
+test("real adapter prepares the next release after an accepted reader2 was restored by a verified rollback deployment", async (t) => {
+  const { f, next, acceptedA, restored } = await restoredReaderFloorFixture(t);
+  await next.acquireLock();
+  try {
+    await next.assertPrerequisites();
+    await next.assertMain();
+    await next.snapshot();
+    const plan = await next.lifecycle("prepare");
+    assert.equal(plan.previousDeploymentId, restored.id);
+    assert.equal(plan.previousVersionId, acceptedA.version_id);
+    assert.deepEqual(plan.deliveryProtocol.previous, { reader: 2, publisher: 1 });
+    assert.deepEqual(plan.deliveryProtocol.candidate, { reader: 2, publisher: 2 });
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+  } finally {
+    await next.releaseLock();
+  }
+});
+for (const defect of [
+  "missing index",
+  "unconfirmed rollback",
+  "degraded restored health",
+  "different restored deployment",
+  "different successful floor",
+  "different DO boundary",
+]) {
+  test(`real adapter rejects restored reader floor evidence with ${defect}`, async (t) => {
+    const { f, next, releaseB, restored } = await restoredReaderFloorFixture(t);
+    const path = (name) => join(releaseB, name);
+    const read = (name) => JSON.parse(readFileSync(path(name), "utf8"));
+    const write = (name, value) => writeFileSync(path(name), JSON.stringify(value));
+    const indexPath = join(f.root, "common/local-release-restorations", `${restored.id}.json`);
+    if (defect === "missing index") rmSync(indexPath);
+    else if (defect === "unconfirmed rollback") {
+      const record = read("release.json");
+      write("release.json", { ...record, recovery: { ...record.recovery, rollback: "unconfirmed" } });
+    } else if (defect === "degraded restored health")
+      write("rollback-health.json", { ...read("rollback-health.json"), status: "degraded" });
+    else {
+      const proof = read("rollback-protocol.json");
+      if (defect === "different restored deployment")
+        proof.restored.deploymentId = "a1343320-4e60-4b18-9568-473f6e4c1990";
+      if (defect === "different successful floor") proof.successfulFloorSha256 = "0".repeat(64);
+      if (defect === "different DO boundary") {
+        const plan = read("do-lifecycle-plan.json");
+        plan.previousMigrationTag = "unrelated-migration";
+        write("do-lifecycle-plan.json", plan);
+        proof.lifecyclePlanSha256 = f.hash(plan);
+      }
+      write("rollback-protocol.json", proof);
+      const index = JSON.parse(readFileSync(indexPath, "utf8"));
+      writeFileSync(indexPath, JSON.stringify({ ...index, proofSha256: f.hash(proof) }));
+    }
+    await next.acquireLock();
+    try {
+      await next.snapshot();
+      await assert.rejects(next.lifecycle("prepare"), /reader floor|rollback archive/i);
+      assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+    } finally {
+      await next.releaseLock();
+    }
+  });
+}
 test("adapter rejects changed build before migration and never uploads", async (t) => {
   const f = adapterFixture(t);
   writeFileSync(join(f.root, "dist/index.js"), "changed");

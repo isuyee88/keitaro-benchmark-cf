@@ -82,7 +82,7 @@ fixture 字段是 `campaignId`、`flowId`、`offerId`、`expectedLocationOrigin`
 入口按顺序执行：
 
 1. common-dir 排他锁、认证/fixture 前置、精确远端 main 和已合并 PR 证据。
-2. 原部署快照、DO 生命周期计划、stage 产物匹配与 artifact manifest。
+2. 原部署快照、DO 生命周期与 Landing 协议计划、stage 产物匹配与 artifact manifest。
 3. 真实 D1 drift、expand-only 与待执行迁移；撤销旧 capture 发布资格。
 4. 再次核实 main、产物和线上基线，只上传一次。
 5. 读取实际 Cloudflare version/deployment；严格冒烟要求 `passed=8 failed=0 skipped=0`，并匹配真实 version/tag。
@@ -97,6 +97,18 @@ tag 为 `gh-<merge SHA>`；message 明确 `commit=… source=local pr=… releas
 只有线上版本明确由 secret 更新创建、无 tag/message，且一个显式指定的更早合法版本与其完整资源一致（只排除 `secret_text` bindings），才接受历史来源证明。操作人可设置 `LOCAL_RELEASE_BASELINE_VERSION=<已核实参考 version UUID>`；未知字段、脚本、运行时、非 secret 绑定或 etag 不一致都阻断。保留真实现役 version/tag 原貌，回滚目标仍是实际部署前版本，不改成参考版本。
 
 upload 即使非零退出也要核实 Cloudflare 的真实结果。仅确认同一发布归属且 DO 边界允许时自动回滚；不确定或跨 DO migration 边界则停止并保留人工恢复证据。回滚前再次核验与撤销 capture，之后须实际目标 version UUID 与边缘健康（prod、数据库可用、版本一致）均通过才确认恢复。D1 扩展列不回退，数据/票据格式兼容影响必须单独写入阶段说明。没有证据时不得盲目重发或宣称恢复成功。
+
+### Landing v2 的两阶段兼容发布
+
+先发布 A：完整执行器编译 `LANDING_DELIVERY_READER=2`，配置 `LANDING_DELIVERY_PUBLISHER="1"`。A 支持既有 v1/v2 配置及有效 continuation，但阻止新 v2 配置和 capability 发布。publisher 只控制新发布，不控制既有配置执行。缺失或无效 publisher 在运行时保守返回 1；发布入口要求源码与产物显式声明 1 或 2。
+
+A 经真实远端联调、正常 PR 合并、守卫发布和生产验收成功后，才能通过独立 PR 发布 B，把 publisher 改成 2。B 的实际前序版本必须已是 reader2，因此 B 签发的 `cta2` / `cte2` 在失败回滚到 A 后仍可执行。不得将只有 parser、未完成 executor 的构建当作 A，也不得把 A 的 publisher1 验收描述为 v2 真实远端签发已通过。
+
+守卫要求 candidate reader 不低于现役 reader、candidate publisher 不高于现役 reader。reader 来源是精确 Git 源码中的编译常量，不接受环境变量自报能力；同时绑定健康端点真实 version/tag、源树、stage 产物及生成部署配置。`delivery-protocol-plan.json` 记录基线/候选协议与源码哈希；reader2 基线还须有对应 `release.json` 成功记录、`verification.json` 的 8/0/0、协议计划和 artifact 归档，匹配实际 Cloudflare 版本。仅已核实的旧版本 `c680e05290be95207f189fe89824a6aa70b96e90` 可以通过真实健康及版本证据识别为 reader1；未知旧构建缺少声明会阻断，不能默认为 reader1。
+
+上传前、上传后、失败上传 reconciliation、回滚前和回滚确认都重验协议证据。DO 同边界本身不再足以授权回滚；实际 candidate 协议或已验收 reader floor 不明时保留人工恢复状态，不重复上传。D1 扩展 schema 保留，密钥保留窗口仍覆盖所有未过期 capability。
+
+成功回滚会保留恢复后的真实 deployment ID，不能假称回到原 deployment。确认后在失败发布归档写入 `rollback-protocol.json`、恢复 deployment 与 health 证据，并在 common-dir 的 `local-release-restorations/<实际 deployment UUID>.json` 建立哈希索引。后续发布只有在原成功 reader floor、失败发布归属、已确认恢复、协议及同一 DO 边界完整匹配时，才接受此恢复部署；单独 version 相等、缺失或篡改归档均会阻断。连续恢复按完整归档链验证，循环或过长链拒绝自动处理。
 
 ## 7. 退役清单
 

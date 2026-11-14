@@ -10,10 +10,19 @@ function env(versionMetadata?: { id: string; tag: string; timestamp: string }) {
       })),
     },
     ...(versionMetadata ? { CF_VERSION_METADATA: versionMetadata } : {}),
-  } as never;
+  };
 }
 
 describe("GET /api/health", () => {
+  it("reports the compiled Landing reader and defaults publication to the compatibility floor", async () => {
+    const response = await health.request("/", {}, env() as never);
+    expect(await response.json()).toMatchObject({ landingDeliveryProtocol: { reader: 2, publisher: 1 } });
+  });
+  it("reports only a valid explicit v2 publisher and never accepts a configured reader override", async () => {
+    const configured = { ...env(), LANDING_DELIVERY_PUBLISHER: "2", LANDING_DELIVERY_READER: "99" };
+    const response = await health.request("/", {}, configured as never);
+    expect(await response.json()).toMatchObject({ landingDeliveryProtocol: { reader: 2, publisher: 2 } });
+  });
   it("reports degraded health when the database request fails", async () => {
     const response = await health.request("/", {}, {
       ENVIRONMENT: "preview",
@@ -38,7 +47,7 @@ describe("GET /api/health", () => {
         tag: "gh-abcdef123456",
         timestamp: "2026-11-09T01:02:03.000Z",
         unexpected: "must not leak",
-      } as never),
+      } as never) as never,
     );
     const body = await response.json();
 
@@ -58,7 +67,7 @@ describe("GET /api/health", () => {
   });
 
   it("keeps local health responses working when the metadata binding is absent", async () => {
-    const response = await health.request("/", {}, env());
+    const response = await health.request("/", {}, env() as never);
     const body = await response.json();
 
     expect(response.status).toBe(200);

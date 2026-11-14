@@ -3,9 +3,13 @@ import { z } from "zod";
 export const CTA_TOKEN_MAX_LENGTH = 8192;
 export const CTA_TOKEN_MAX_TTL_SECONDS = 86400;
 const CLOCK_SKEW_SECONDS = 300;
-const DOMAIN = "track:cta:v1\n";
+const DOMAINS = { 1: "track:cta:v1\n", 2: "track:cta:v2\n" } as const;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+const externalDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const externalKeySalt = "track:external-landing-cta:key:v2";
+const externalKeyInfo = "track:external-landing-cta:aes-256-gcm:v2";
+const externalAudienceDomain = "track:external-landing-cta:v2\n";
 const internalId = z
   .string()
   .min(1)
@@ -53,40 +57,50 @@ function validOrigin(value: string): boolean {
   }
 }
 
+const payloadFields = {
+  purpose: z.literal("landing-cta"),
+  aud: z.string().max(2048).refine(validOrigin),
+  campaignId: internalId,
+  flowId: internalId,
+  schemaRevision: internalId,
+  flowVersionId: hash,
+  landingId: internalId,
+  landingVersionId: hash,
+  rootClickId: internalId,
+  nonce: z.uuid(),
+  stage: z.enum(["before_click", "after_click"]),
+  chosenOfferId: internalId.optional(),
+  sourceId,
+  macros: macroInput.pipe(z.partialRecord(z.enum(macroNames), z.string().max(512))).refine((values) => {
+    if (encoder.encode(JSON.stringify(values)).length > 4096) return false;
+    const cost = values.cost;
+    return (
+      cost === undefined ||
+      (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cost) && Number.isFinite(Number(cost)) && Number(cost) >= 0)
+    );
+  }),
+  privacy: z.boolean(),
+  collectClicks: z.boolean(),
+  issuedAt: timestamp,
+  expiresAt: timestamp,
+};
+const validLifetime = (p: { issuedAt: number; expiresAt: number }) =>
+  p.expiresAt > p.issuedAt && p.expiresAt - p.issuedAt <= CTA_TOKEN_MAX_TTL_SECONDS;
+const validSelection = (p: { stage: "before_click" | "after_click"; chosenOfferId?: string }) =>
+  p.stage === "before_click" ? p.chosenOfferId !== undefined : p.chosenOfferId === undefined;
 const payloadSchema = z
-  .strictObject({
-    v: z.literal(1),
-    purpose: z.literal("landing-cta"),
-    aud: z.string().max(2048).refine(validOrigin),
-    campaignId: internalId,
-    flowId: internalId,
-    schemaRevision: internalId,
-    flowVersionId: hash,
-    landingId: internalId,
-    landingVersionId: hash,
-    rootClickId: internalId,
-    nonce: z.uuid(),
-    stage: z.enum(["before_click", "after_click"]),
-    chosenOfferId: internalId.optional(),
-    sourceId,
-    macros: macroInput.pipe(z.partialRecord(z.enum(macroNames), z.string().max(512))).refine((values) => {
-      if (encoder.encode(JSON.stringify(values)).length > 4096) return false;
-      const cost = values.cost;
-      return (
-        cost === undefined ||
-        (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cost) && Number.isFinite(Number(cost)) && Number(cost) >= 0)
-      );
-    }),
-    privacy: z.boolean(),
-    collectClicks: z.boolean(),
-    issuedAt: timestamp,
-    expiresAt: timestamp,
-  })
-  .refine((p) => p.expiresAt > p.issuedAt && p.expiresAt - p.issuedAt <= CTA_TOKEN_MAX_TTL_SECONDS)
-  .refine((p) => (p.stage === "before_click" ? p.chosenOfferId !== undefined : p.chosenOfferId === undefined));
+  .strictObject({ v: z.literal(1), ...payloadFields })
+  .refine(validLifetime)
+  .refine(validSelection);
+const deliveryPayloadSchema = z
+  .strictObject({ v: z.literal(2), mode: z.enum(["paired", "independent"]), ...payloadFields })
+  .refine(validLifetime)
+  .refine(validSelection);
 
 /** The nonce identifies a Landing capability; it is not a replay ledger. */
 export type CtaTokenPayload = z.infer<typeof payloadSchema>;
+/** Delivery v2 binds the allocation mode as well as its immutable configuration. */
+export type CtaDeliveryTokenPayload = z.infer<typeof deliveryPayloadSchema>;
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -107,7 +121,7 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromBase64(value: string): Uint8Array {
+function fromBase64(value: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) throw new Error("Invalid CTA");
   const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4));
   const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
@@ -123,31 +137,36 @@ async function key(secret: string, usage: "sign" | "verify"): Promise<CryptoKey>
   return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 }
 
-/** Sign validated references, never destination URLs, request IPs or User-Agents. */
-export async function signCtaToken(payload: CtaTokenPayload, secret: string): Promise<string> {
-  const parsed = payloadSchema.safeParse(payload);
+async function signPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload>(
+  payload: T,
+  secret: string,
+  schema: z.ZodType<T>,
+  version: 1 | 2,
+): Promise<string> {
+  const parsed = schema.safeParse(payload);
   if (!parsed.success || !validSecret(secret)) throw new Error("Invalid CTA");
   const body = toBase64(encoder.encode(canonical(parsed.data)));
   const signature = new Uint8Array(
-    await crypto.subtle.sign("HMAC", await key(secret, "sign"), encoder.encode(DOMAIN + body)),
+    await crypto.subtle.sign("HMAC", await key(secret, "sign"), encoder.encode(DOMAINS[version] + body)),
   );
-  const token = `cta1.${body}.${toBase64(signature)}`;
+  const token = `cta${version}.${body}.${toBase64(signature)}`;
   if (token.length > CTA_TOKEN_MAX_LENGTH) throw new Error("Invalid CTA");
   return token;
 }
 
-/** All malformed, unauthenticated, wrong-audience and expired tokens return null. */
-export async function verifyCtaToken(
+async function verifyPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload>(
   token: string,
   current: string,
   previous: string,
   options: { audience: string; now?: number },
-): Promise<CtaTokenPayload | null> {
+  schema: z.ZodType<T>,
+  version: 1 | 2,
+): Promise<T | null> {
   if (typeof token !== "string" || token.length > CTA_TOKEN_MAX_LENGTH) return null;
   const now = options.now ?? Math.floor(Date.now() / 1000);
   if (!Number.isSafeInteger(now) || now < 0 || !validOrigin(options.audience)) return null;
   const parts = token.split(".");
-  if (parts.length !== 3 || parts[0] !== "cta1") return null;
+  if (parts.length !== 3 || parts[0] !== `cta${version}`) return null;
   try {
     const body = fromBase64(parts[1]);
     const signature = fromBase64(parts[2]);
@@ -157,7 +176,12 @@ export async function verifyCtaToken(
       if (!validSecret(secret)) continue;
       // WebCrypto performs the MAC comparison; raw signature bytes are never compared in JS.
       if (
-        await crypto.subtle.verify("HMAC", await key(secret, "verify"), signature, encoder.encode(DOMAIN + parts[1]))
+        await crypto.subtle.verify(
+          "HMAC",
+          await key(secret, "verify"),
+          signature,
+          encoder.encode(DOMAINS[version] + parts[1]),
+        )
       ) {
         authenticated = true;
         break;
@@ -165,7 +189,129 @@ export async function verifyCtaToken(
     }
     if (!authenticated) return null;
     const json = decoder.decode(body);
-    const parsed = payloadSchema.safeParse(JSON.parse(json));
+    const parsed = schema.safeParse(JSON.parse(json));
+    if (!parsed.success) return null;
+    const payload = parsed.data;
+    if (
+      canonical(payload) !== json ||
+      payload.aud !== options.audience ||
+      payload.expiresAt <= now ||
+      payload.issuedAt > now + CLOCK_SKEW_SECONDS
+    )
+      return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+/** Sign validated v1 references with the original wire format and signing domain. */
+export async function signCtaToken(payload: CtaTokenPayload, secret: string): Promise<string> {
+  return signPayload(payload, secret, payloadSchema, 1);
+}
+
+/** All malformed, unauthenticated, wrong-audience and expired v1 tokens return null. */
+export async function verifyCtaToken(
+  token: string,
+  current: string,
+  previous: string,
+  options: { audience: string; now?: number },
+): Promise<CtaTokenPayload | null> {
+  return verifyPayload(token, current, previous, options, payloadSchema, 1);
+}
+
+/** Sign delivery v2 references; this does not authorize an arbitrary destination URL. */
+export async function signCtaDeliveryToken(payload: CtaDeliveryTokenPayload, secret: string): Promise<string> {
+  return signPayload(payload, secret, deliveryPayloadSchema, 2);
+}
+
+/** Delivery capabilities never fall back to the v1 schema or signing domain. */
+export async function verifyCtaDeliveryToken(
+  token: string,
+  current: string,
+  previous: string,
+  options: { audience: string; now?: number },
+): Promise<CtaDeliveryTokenPayload | null> {
+  return verifyPayload(token, current, previous, options, deliveryPayloadSchema, 2);
+}
+
+async function externalKey(secret: string, usage: "encrypt" | "decrypt"): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: encoder.encode(externalKeySalt),
+      info: encoder.encode(externalKeyInfo),
+    },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    [usage],
+  );
+}
+
+/** Encrypt complete v2 context for an external Landing; its URL still carries a bearer capability. */
+export async function encryptExternalCtaToken(payload: CtaDeliveryTokenPayload, secret: string): Promise<string> {
+  const parsed = deliveryPayloadSchema.safeParse(payload);
+  if (!parsed.success || !validSecret(secret)) throw new Error("Invalid CTA");
+  const plaintext = encoder.encode(canonical(parsed.data));
+  // cte2 + separators + 16 base64url IV characters; ciphertext includes the 16-byte GCM tag.
+  if (22 + Math.ceil(((plaintext.length + 16) * 4) / 3) > CTA_TOKEN_MAX_LENGTH) throw new Error("Invalid CTA");
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        tagLength: 128,
+        additionalData: encoder.encode(externalAudienceDomain + parsed.data.aud),
+      },
+      await externalKey(secret, "encrypt"),
+      plaintext,
+    ),
+  );
+  return `cte2.${toBase64(iv)}.${toBase64(ciphertext)}`;
+}
+
+/** Decrypt external v2 only; authentication failures never fall back to a signed format. */
+export async function decryptExternalCtaToken(
+  token: string,
+  current: string,
+  previous: string,
+  options: { audience: string; now?: number },
+): Promise<CtaDeliveryTokenPayload | null> {
+  if (typeof token !== "string" || token.length > CTA_TOKEN_MAX_LENGTH) return null;
+  const now = options.now ?? Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(now) || now < 0 || !validOrigin(options.audience)) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== "cte2") return null;
+  try {
+    const iv = fromBase64(parts[1]);
+    const ciphertext = fromBase64(parts[2]);
+    if (iv.length !== 12 || ciphertext.length <= 16) return null;
+    let plaintext: ArrayBuffer | undefined;
+    for (const secret of [current, previous]) {
+      if (!validSecret(secret)) continue;
+      try {
+        plaintext = await crypto.subtle.decrypt(
+          {
+            name: "AES-GCM",
+            iv,
+            tagLength: 128,
+            additionalData: encoder.encode(externalAudienceDomain + options.audience),
+          },
+          await externalKey(secret, "decrypt"),
+          ciphertext,
+        );
+        break;
+      } catch {
+        // A valid in-flight capability may have been issued with the previous key.
+      }
+    }
+    if (!plaintext) return null;
+    const json = externalDecoder.decode(plaintext);
+    const parsed = deliveryPayloadSchema.safeParse(JSON.parse(json));
     if (!parsed.success) return null;
     const payload = parsed.data;
     if (

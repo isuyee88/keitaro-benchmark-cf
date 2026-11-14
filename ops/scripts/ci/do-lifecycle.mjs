@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import { activeDeployment } from "./release-record.mjs";
+import { activeDeployment, healthyRelease } from "./release-record.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const WORKER = "keitaro-benchmark-cf";
@@ -65,6 +65,92 @@ const lifecycle = (config) => ({
   bindings: config.durable_objects,
   previewBindings: config.previews?.durable_objects,
 });
+
+function validDeliveryProtocol(value) {
+  return value && [1, 2].includes(value.reader) && [1, 2].includes(value.publisher) && value.publisher <= value.reader;
+}
+
+/** A publisher may emit only formats understood by the actual rollback target. */
+export function planDeliveryProtocol(previous, candidate) {
+  requireValue(
+    validDeliveryProtocol(previous) && validDeliveryProtocol(candidate),
+    "Invalid Landing delivery protocol declaration",
+  );
+  requireValue(candidate.reader >= previous.reader, "Landing delivery reader downgrade is forbidden");
+  requireValue(candidate.publisher <= previous.reader, "Landing delivery publisher exceeds the deployed reader floor");
+  return { previous: { ...previous }, candidate: { ...candidate }, rollbackAllowed: true };
+}
+
+export function verifyDeliveryProtocolHealth(body, versionId, versionTag, expected) {
+  requireValue(
+    healthyRelease(body) &&
+      body.cloudflareVersion?.id === versionId &&
+      (body.cloudflareVersion?.tag ?? null) === versionTag &&
+      validDeliveryProtocol(expected) &&
+      equal(body.landingDeliveryProtocol, expected),
+    "Actual Landing delivery protocol, health or version does not match the source plan",
+  );
+  return { ...expected };
+}
+
+/** Inspect the exact Git source, never an environment-controlled reader marker. */
+export function deliveryProtocolSource(source, healthSource, config) {
+  requireValue(typeof source === "string" && typeof healthSource === "string", "Landing protocol source unavailable");
+  const ast = ts.createSourceFile("landing-delivery-release.ts", source, ts.ScriptTarget.Latest, true);
+  const readers = ast.statements.flatMap((statement) =>
+    ts.isVariableStatement(statement) &&
+    (statement.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+    statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+      ? statement.declarationList.declarations.filter(
+          (declaration) => declaration.name.getText(ast) === "LANDING_DELIVERY_READER",
+        )
+      : [],
+  );
+  requireValue(
+    readers.length === 1 &&
+      readers[0].initializer &&
+      ts.isNumericLiteral(readers[0].initializer) &&
+      readers[0].initializer.text === "2",
+    "Landing delivery reader must be a reviewed compiled constant",
+  );
+  const health = ts.createSourceFile("health.ts", healthSource, ts.ScriptTarget.Latest, true);
+  let importFound = false,
+    callFound = false;
+  const visit = (node) => {
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.moduleSpecifier.text === "../../shared/landing-delivery-release"
+    )
+      importFound ||=
+        node.importClause?.namedBindings &&
+        ts.isNamedImports(node.importClause.namedBindings) &&
+        node.importClause.namedBindings.elements.some((element) => element.name.text === "landingDeliveryProtocol");
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.getText(health) === "landingDeliveryProtocol" &&
+      ts.isCallExpression(node.initializer)
+    )
+      callFound ||=
+        node.initializer.expression.getText(health) === "landingDeliveryProtocol" &&
+        node.initializer.arguments.length === 1 &&
+        node.initializer.arguments[0].getText(health) === "c.env";
+    ts.forEachChild(node, visit);
+  };
+  visit(health);
+  requireValue(importFound && callFound, "Health must report the compiled Landing delivery protocol");
+  const publisher = config?.vars?.LANDING_DELIVERY_PUBLISHER;
+  requireValue(
+    publisher === "1" || publisher === "2",
+    "Landing delivery publisher must be explicitly declared as 1 or 2",
+  );
+  return {
+    protocol: { reader: 2, publisher: Number(publisher) },
+    sourceSha256: digest(normalized(source)),
+    healthSourceSha256: digest(normalized(healthSource)),
+    configSha256: digest(canonical(config)),
+  };
+}
 
 export function planLifecycle(input) {
   const { baseSha, baseTree, candidateSha, candidateTree, baseConfig, candidateConfig, remote } = input;
@@ -478,11 +564,17 @@ export function artifactManifest(plan, workspace = ROOT) {
     built.name === WORKER && digest(canonical(lifecycle(built))) === plan.lifecycleFingerprint,
     "Built lifecycle differs from reviewed source plan",
   );
+  if (plan.deliveryProtocol)
+    requireValue(
+      built.vars?.LANDING_DELIVERY_PUBLISHER === String(plan.deliveryProtocol.candidate.publisher),
+      "Built Landing delivery publisher differs from reviewed source plan",
+    );
   return {
     schemaVersion: 1,
     candidateSha: plan.candidateSha,
     candidateTree: plan.candidateTree,
     lifecycleFingerprint: plan.lifecycleFingerprint,
+    ...(plan.deliveryProtocol ? { deliveryProtocol: plan.deliveryProtocol.candidate } : {}),
     artifactSha256: digest(canonical(files)),
     deployConfigPath: inside.replaceAll("\\", "/"),
     files,

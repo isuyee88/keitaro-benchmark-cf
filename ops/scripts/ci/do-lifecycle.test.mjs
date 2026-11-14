@@ -87,6 +87,64 @@ function remote(plan, extra = {}) {
 }
 
 describe("DO lifecycle release plan", () => {
+  it("requires an exported const compiled Landing reader rather than a mutable declaration", () => {
+    const health =
+      'import { landingDeliveryProtocol } from "../../shared/landing-delivery-release"; const result={landingDeliveryProtocol:landingDeliveryProtocol(c.env)};';
+    assert.throws(
+      () =>
+        call("deliveryProtocolSource", "export let LANDING_DELIVERY_READER = 2;", health, {
+          vars: { LANDING_DELIVERY_PUBLISHER: "1" },
+        }),
+      /compiled constant/,
+    );
+  });
+  it("requires an already deployed reader before enabling Landing v2 publication", () => {
+    assert.equal(typeof implementation.planDeliveryProtocol, "function");
+    assert.throws(
+      () => implementation.planDeliveryProtocol({ reader: 1, publisher: 1 }, { reader: 2, publisher: 2 }),
+      /reader|publisher|protocol/i,
+    );
+    assert.deepEqual(implementation.planDeliveryProtocol({ reader: 1, publisher: 1 }, { reader: 2, publisher: 1 }), {
+      previous: { reader: 1, publisher: 1 },
+      candidate: { reader: 2, publisher: 1 },
+      rollbackAllowed: true,
+    });
+    assert.equal(
+      implementation.planDeliveryProtocol({ reader: 2, publisher: 1 }, { reader: 2, publisher: 2 }).rollbackAllowed,
+      true,
+    );
+  });
+  it("rejects reader downgrade and malformed publication declarations", () => {
+    assert.equal(typeof implementation.planDeliveryProtocol, "function");
+    for (const value of [{ reader: 1, publisher: 1 }, { reader: 2, publisher: 3 }, { reader: "2", publisher: 2 }, null])
+      assert.throws(() => implementation.planDeliveryProtocol({ reader: 2, publisher: 2 }, value));
+  });
+  it("checks actual health version and code protocol rather than trusting a publisher marker", () => {
+    assert.equal(typeof implementation.verifyDeliveryProtocolHealth, "function");
+    const body = {
+      status: "ok",
+      environment: "prod",
+      db: "1.4",
+      cloudflareVersion: { id: previous, tag: `gh-${baseSha}` },
+      landingDeliveryProtocol: { reader: 2, publisher: 1 },
+    };
+    assert.deepEqual(
+      implementation.verifyDeliveryProtocolHealth(body, previous, `gh-${baseSha}`, { reader: 2, publisher: 1 }),
+      { reader: 2, publisher: 1 },
+    );
+    for (const changed of [
+      { landingDeliveryProtocol: undefined },
+      { landingDeliveryProtocol: { reader: 1, publisher: 1 } },
+      { cloudflareVersion: { id: next, tag: `gh-${candidateSha}` } },
+      { environment: "preview" },
+    ])
+      assert.throws(() =>
+        implementation.verifyDeliveryProtocolHealth({ ...body, ...changed }, previous, `gh-${baseSha}`, {
+          reader: 2,
+          publisher: 1,
+        }),
+      );
+  });
   it("permits ordinary releases only with identical lifecycle and the matching live tag", () => {
     const value = call("planLifecycle", input());
     assert.equal(value.mode, "ordinary");

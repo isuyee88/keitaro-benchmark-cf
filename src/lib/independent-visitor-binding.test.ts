@@ -23,6 +23,25 @@ const choice: IndependentTargetChoice = {
 };
 
 describe("independent visitor bundle adapter", () => {
+  it("preserves authorized paired rows and seed without forwarding extra target authority", async () => {
+    const stub = { selectVisitorBundle: vi.fn().mockResolvedValue({ landingId: "L1", offerId: "O1" }) };
+    const binding = (await adapter())(stub, context);
+    const pairedRows = [
+      { landingId: "L1", offerId: "O1", weight: 40 },
+      { landingId: "L2", offerId: "O2", weight: 60 },
+    ];
+    await binding({ ...choice, pairedRows, rowSeed: 0.5, visitorKey: "forged", destination: "https://evil.example" });
+    expect(stub.selectVisitorBundle.mock.calls[0][0]).toEqual({
+      ...choice,
+      pairedRows,
+      rowSeed: 0.5,
+      visitorKey: context.visitorKey,
+      generation: context.generation,
+      flowId: context.flowId,
+      policy: context.policy,
+      ttlSeconds: context.ttlSeconds,
+    });
+  });
   it("forwards only authenticated identity, policy and IDs and preserves the runtime's snapshot version", async () => {
     const stub = { selectVisitorBundle: vi.fn().mockResolvedValue({ landingId: "L1", offerId: "O1" }) };
     const binding = (await adapter())(stub, context);

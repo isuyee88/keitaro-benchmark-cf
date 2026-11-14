@@ -9,12 +9,21 @@ import {
   rmdirSync,
   realpathSync,
   statSync,
+  existsSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProxyAgent } from "undici";
 import ts from "typescript";
-import { executeLifecycle, artifactManifest, inspectRemoteState } from "../ci/do-lifecycle.mjs";
+import {
+  executeLifecycle,
+  artifactManifest,
+  inspectRemoteState,
+  parseReleaseProvenance,
+  planDeliveryProtocol,
+  verifyDeliveryProtocolHealth,
+  deliveryProtocolSource,
+} from "../ci/do-lifecycle.mjs";
 import { activeDeployment, healthyRelease, releaseFromCloudflare } from "../ci/release-record.mjs";
 import {
   captureReleaseTarget,
@@ -27,6 +36,8 @@ import { guardedMigration } from "./manual-release.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const WORKER = "keitaro-benchmark-cf";
 const REPO = "isuyee88/keitaro-benchmark-cf";
+// Reviewed PR #332 is the only pre-protocol binary admitted as a v1 compatibility floor.
+const LEGACY_DELIVERY_SHA = "c680e05290be95207f189fe89824a6aa70b96e90";
 const canonical = (value) =>
   Array.isArray(value)
     ? `[${value.map(canonical).join(",")}]`
@@ -156,7 +167,7 @@ export function createLocalDeployIo({
   fetchImpl: fetchOverride,
   writeFile = writeFileSync,
 }) {
-  const run = (program, args, { timeout = 120000, childEnv = env } = {}) => {
+  const run = (program, args, { timeout = 120000, childEnv = env, trim = true } = {}) => {
     const result = invoke(program, args, {
       cwd: root,
       env: childEnv,
@@ -170,7 +181,8 @@ export function createLocalDeployIo({
       throw new Error(
         `Local release command ${args[0] ?? program} failed (exit ${result.status ?? "unknown"}); raw output withheld.`,
       );
-    return String(result.stdout ?? "").trim();
+    const output = String(result.stdout ?? "");
+    return trim ? output.trim() : output;
   };
   const git = (args) => run("git", args);
   const common = resolve(root, git(["rev-parse", "--git-common-dir"]));
@@ -217,6 +229,288 @@ export function createLocalDeployIo({
     git,
     output: () => {},
     artifactManifest: (plan) => artifactManifest(plan, root),
+  };
+  const assert = (condition, message) => {
+    if (!condition) throw new Error(message);
+  };
+  const sourceProtocol = (sha) => {
+    const source = (path) => run("git", ["show", `${sha}:${path}`], { trim: false });
+    const text = source("wrangler.jsonc");
+    const config = ts.parseConfigFileTextToJson("wrangler.jsonc", text);
+    assert(!config.error && config.config, "Landing protocol Git configuration unavailable");
+    return deliveryProtocolSource(
+      source("shared/landing-delivery-release.ts"),
+      source("src/routes/health.ts"),
+      config.config,
+    );
+  };
+  const readHealth = async () => {
+    const response = await fetchImpl("https://p.isuyee.com/api/health", {
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    });
+    assert(response.status === 200, "Landing protocol edge health unavailable");
+    return response.json();
+  };
+  const verifyRemoteProtocol = async (remote, protocol, legacy = false) => {
+    const health = await readHealth();
+    if (legacy) {
+      assert(
+        healthyRelease(health) &&
+          health.cloudflareVersion?.id === remote.versionId &&
+          (health.cloudflareVersion?.tag ?? null) === remote.versionTag &&
+          health.landingDeliveryProtocol === undefined,
+        "Known legacy Landing reader health or actual version is unproven",
+      );
+    } else verifyDeliveryProtocolHealth(health, remote.versionId, remote.versionTag, protocol);
+    assert(
+      canonical(await remoteState()) === canonical(remote),
+      "Landing protocol deployment changed during health verification",
+    );
+  };
+  const acceptedReaderFloor = (plan, remote, source, seen = new Set()) => {
+    assert(
+      !seen.has(remote.deploymentId) && seen.size < 16,
+      "Landing reader floor restoration chain is cyclic or too long",
+    );
+    const visited = new Set([...seen, remote.deploymentId]);
+    const provenance = parseReleaseProvenance(
+      remote.codeProvenance?.tag ?? remote.versionTag,
+      remote.codeProvenance?.message ?? remote.versionMessage,
+    );
+    assert(
+      provenance?.source === "local" && provenance.sha === plan.baseSha,
+      "Landing reader floor lacks a guarded local release",
+    );
+    const archive = (name) => readJson(join(common, "local-releases", provenance.releaseId, name));
+    const release = archive("release.json"),
+      verification = archive("verification.json");
+    const protocolPlan = archive("delivery-protocol-plan.json"),
+      artifact = archive("do-lifecycle-artifact.json");
+    const cloudflare = archive("cloudflare-release.json");
+    const expectedVersion = remote.codeProvenance?.referenceVersionId ?? remote.versionId;
+    const transition = planDeliveryProtocol(protocolPlan.previous, protocolPlan.candidate);
+    assert(
+      release.status === "success" &&
+        release.mode === "local" &&
+        release.sha === plan.baseSha &&
+        release.tree === plan.baseTree &&
+        release.releaseId === provenance.releaseId &&
+        release.version_id === expectedVersion &&
+        release.version_tag === `gh-${plan.baseSha}` &&
+        release.version_message === (remote.codeProvenance?.message ?? remote.versionMessage) &&
+        release.prNumber === provenance.prNumber &&
+        cloudflare.version_id === release.version_id &&
+        cloudflare.version_tag === release.version_tag &&
+        cloudflare.version_message === release.version_message &&
+        cloudflare.deployment_id === release.deployment_id &&
+        verification.status === "all-passed" &&
+        verification.passed === 8 &&
+        verification.failed === 0 &&
+        verification.skipped === 0 &&
+        protocolPlan.schemaVersion === 1 &&
+        protocolPlan.candidateSha === plan.baseSha &&
+        protocolPlan.candidateTree === plan.baseTree &&
+        canonical(transition.candidate) === canonical(source.protocol) &&
+        protocolPlan.rollbackAllowed === transition.rollbackAllowed &&
+        canonical(protocolPlan.source) === canonical(source) &&
+        artifact.candidateSha === plan.baseSha &&
+        artifact.candidateTree === plan.baseTree &&
+        canonical(artifact.deliveryProtocol) === canonical(source.protocol) &&
+        release.deliveryProtocol?.planSha256 === digest(canonical(protocolPlan)) &&
+        release.deliveryProtocol?.artifactSha256 === artifact.artifactSha256 &&
+        canonical(release.deliveryProtocol?.protocol) === canonical(source.protocol),
+      "Landing reader floor lacks exact successful release, protocol, artifact or strict acceptance evidence",
+    );
+    const successfulFloorSha256 = digest(canonical({ release, verification, protocolPlan, artifact, cloudflare }));
+    if (remote.codeProvenance?.source === "secret-successor" || release.deployment_id === remote.deploymentId)
+      return successfulFloorSha256;
+
+    // A rollback creates a new deployment of the accepted version. Admit that deployment only
+    // through the complete, successfully confirmed restoration archive, not version equality.
+    const indexPath = join(common, "local-release-restorations", `${remote.deploymentId}.json`);
+    assert(existsSync(indexPath), "Landing reader floor deployment has no verified rollback archive");
+    const index = readJson(indexPath);
+    assert(
+      index.schemaVersion === 1 &&
+        /^[a-f0-9-]{36}$/.test(index.releaseId || "") &&
+        /^[a-f0-9]{64}$/.test(index.proofSha256 || ""),
+      "Landing reader floor rollback index is invalid",
+    );
+    const rollbackArchive = (name) => readJson(join(common, "local-releases", index.releaseId, name));
+    const restoration = rollbackArchive("rollback-protocol.json");
+    const failed = rollbackArchive("release.json");
+    const failedPlan = rollbackArchive("do-lifecycle-plan.json");
+    const failedProtocol = rollbackArchive("delivery-protocol-plan.json");
+    const recovery = rollbackArchive("do-lifecycle-recovery.json");
+    const previous = rollbackArchive("do-lifecycle-before.json").remote;
+    const deployment = activeDeployment(rollbackArchive("rollback-deployment.json"));
+    const health = rollbackArchive("rollback-health.json");
+    const { rollback, ...recordedRecovery } = failed.recovery ?? {};
+    const failedIdentity = parseReleaseProvenance(recovery.current?.versionTag, recovery.current?.versionMessage);
+    assert(
+      restoration.schemaVersion === 1 &&
+        restoration.releaseId === index.releaseId &&
+        index.proofSha256 === digest(canonical(restoration)) &&
+        canonical(restoration.restored) === canonical(remote) &&
+        restoration.successfulFloorSha256 === successfulFloorSha256 &&
+        restoration.floorSha === plan.baseSha &&
+        restoration.floorTree === plan.baseTree &&
+        canonical(restoration.protocol) === canonical(source.protocol) &&
+        failed.status === "failure" &&
+        failed.mode === "local" &&
+        failed.uploadAttempted === true &&
+        failed.releaseId === index.releaseId &&
+        rollback === "confirmed" &&
+        canonical(recordedRecovery) === canonical(recovery) &&
+        recovery.action === "rollback" &&
+        recovery.mode === "ordinary" &&
+        recovery.rollbackAllowed === true &&
+        recovery.current?.accountId === remote.accountId &&
+        recovery.current?.workerName === remote.workerName &&
+        failedIdentity?.source === "local" &&
+        failedIdentity.sha === failed.sha &&
+        failedIdentity.releaseId === failed.releaseId &&
+        failedIdentity.prNumber === failed.prNumber &&
+        failedPlan.mode === "ordinary" &&
+        failedPlan.rollbackAllowed === true &&
+        /^[a-f0-9]{64}$/.test(failedPlan.lifecycleFingerprint || "") &&
+        failedPlan.baseLifecycleFingerprint === failedPlan.lifecycleFingerprint &&
+        failedPlan.accountId === remote.accountId &&
+        failedPlan.workerName === remote.workerName &&
+        failedPlan.candidateSha === failed.sha &&
+        failedPlan.candidateTree === failed.tree &&
+        failedPlan.baseSha === plan.baseSha &&
+        failedPlan.baseTree === plan.baseTree &&
+        failedPlan.previousVersionId === previous.versionId &&
+        failedPlan.previousDeploymentId === previous.deploymentId &&
+        failedPlan.previousVersionTag === previous.versionTag &&
+        previous.versionId === remote.versionId &&
+        previous.versionTag === remote.versionTag &&
+        previous.versionMessage === remote.versionMessage &&
+        previous.migrationTag === remote.migrationTag &&
+        failedPlan.previousMigrationTag === remote.migrationTag &&
+        failedPlan.candidateMigrationTag === remote.migrationTag &&
+        recovery.current?.migrationTag === remote.migrationTag &&
+        recovery.previousVersionId === remote.versionId &&
+        recovery.previousMigrationTag === remote.migrationTag &&
+        recovery.candidateMigrationTag === remote.migrationTag &&
+        restoration.lifecyclePlanSha256 === digest(canonical(failedPlan)) &&
+        restoration.protocolPlanSha256 === digest(canonical(failedProtocol)) &&
+        restoration.recoverySha256 === digest(canonical(recovery)) &&
+        failedProtocol.schemaVersion === 1 &&
+        failedProtocol.candidateSha === failed.sha &&
+        failedProtocol.candidateTree === failed.tree &&
+        failedProtocol.previousVersionId === previous.versionId &&
+        failedProtocol.previousDeploymentId === previous.deploymentId &&
+        failedProtocol.previousVersionTag === previous.versionTag &&
+        canonical(failedProtocol.previousSource) === canonical(source) &&
+        canonical(failedProtocol.source) === canonical(sourceProtocol(failed.sha)) &&
+        canonical(failedProtocol.candidate) === canonical(failedProtocol.source.protocol) &&
+        canonical(planDeliveryProtocol(failedProtocol.previous, failedProtocol.candidate)) ===
+          canonical(failedPlan.deliveryProtocol) &&
+        canonical(failedProtocol.previous) === canonical(source.protocol) &&
+        failedProtocol.floorEvidenceSha256 === acceptedReaderFloor(plan, previous, source, visited) &&
+        deployment.id === remote.deploymentId &&
+        deployment.versions[0].version_id === remote.versionId &&
+        health.status === "ok" &&
+        health.versionId === remote.versionId &&
+        health.versionTag === remote.versionTag &&
+        canonical(health.landingDeliveryProtocol) === canonical(source.protocol) &&
+        restoration.deploymentSha256 === digest(canonical(deployment)) &&
+        restoration.healthSha256 === digest(canonical(health)),
+      "Landing reader floor rollback archive does not prove this exact restored deployment",
+    );
+    return digest(
+      canonical({
+        successfulFloorSha256,
+        restoration,
+        index,
+        failed,
+        failedPlan,
+        failedProtocol,
+        recovery,
+        previous,
+        deployment,
+        health,
+      }),
+    );
+  };
+  const verifyFloor = async (plan, protocolPlan, remote, restored = false) => {
+    const legacy = plan.baseSha === LEGACY_DELIVERY_SHA;
+    const baseline = readJson(file("do-lifecycle-before.json")).remote;
+    if (restored)
+      assert(
+        remote.versionId === baseline.versionId &&
+          remote.versionTag === baseline.versionTag &&
+          remote.versionMessage === baseline.versionMessage &&
+          remote.migrationTag === baseline.migrationTag &&
+          canonical(remote.codeProvenance ?? null) === canonical(baseline.codeProvenance ?? null),
+        "Restored Landing reader does not match the recorded rollback target",
+      );
+    if (!legacy) {
+      const source = sourceProtocol(plan.baseSha);
+      assert(canonical(source) === canonical(protocolPlan.previousSource), "Landing reader floor source changed");
+      assert(
+        acceptedReaderFloor(plan, restored ? baseline : remote, source) === protocolPlan.floorEvidenceSha256,
+        "Landing reader floor acceptance changed",
+      );
+    }
+    await verifyRemoteProtocol(remote, protocolPlan.previous, legacy);
+  };
+  const prepareProtocol = async () => {
+    const plan = readJson(file("do-lifecycle-plan.json"));
+    const remote = readJson(file("do-lifecycle-before.json")).remote;
+    const source = sourceProtocol(identity.sha);
+    const legacy = plan.baseSha === LEGACY_DELIVERY_SHA;
+    const previousSource = legacy ? null : sourceProtocol(plan.baseSha);
+    const previous = legacy ? { reader: 1, publisher: 1 } : previousSource.protocol;
+    const compatibility = planDeliveryProtocol(previous, source.protocol);
+    const protocolPlan = {
+      schemaVersion: 1,
+      candidateSha: identity.sha,
+      candidateTree: identity.tree,
+      previousVersionId: remote.versionId,
+      previousDeploymentId: remote.deploymentId,
+      previousVersionTag: remote.versionTag,
+      ...compatibility,
+      source,
+      previousSource,
+      floorEvidenceSha256: legacy ? null : acceptedReaderFloor(plan, remote, previousSource),
+    };
+    await verifyFloor(plan, protocolPlan, remote);
+    writeJson(file("delivery-protocol-plan.json"), protocolPlan);
+    writeJson(file("do-lifecycle-plan.json"), { ...plan, deliveryProtocol: compatibility });
+  };
+  const loadProtocolPlan = () => {
+    const plan = readJson(file("do-lifecycle-plan.json"));
+    const protocolPlan = readJson(file("delivery-protocol-plan.json"));
+    assert(
+      protocolPlan.schemaVersion === 1 &&
+        protocolPlan.candidateSha === identity.sha &&
+        protocolPlan.candidateTree === identity.tree &&
+        protocolPlan.previousVersionId === plan.previousVersionId &&
+        protocolPlan.previousDeploymentId === plan.previousDeploymentId &&
+        protocolPlan.previousVersionTag === plan.previousVersionTag &&
+        canonical(protocolPlan.source) === canonical(sourceProtocol(identity.sha)) &&
+        canonical(planDeliveryProtocol(protocolPlan.previous, protocolPlan.candidate)) ===
+          canonical(plan.deliveryProtocol),
+      "Landing protocol plan does not belong to this exact release",
+    );
+    return { plan, protocolPlan };
+  };
+  const checkCandidateProtocol = async (remote, plan, protocolPlan) => {
+    assert(
+      remote?.versionTag === `gh-${identity.sha}` && remote.versionMessage === identity.message,
+      "Landing protocol release ownership is unproven",
+    );
+    if (plan.baseSha !== LEGACY_DELIVERY_SHA)
+      assert(
+        acceptedReaderFloor(plan, readJson(file("do-lifecycle-before.json")).remote, protocolPlan.previousSource) ===
+          protocolPlan.floorEvidenceSha256,
+        "Landing rollback reader acceptance changed",
+      );
+    await verifyRemoteProtocol(remote, protocolPlan.candidate);
   };
   let ownsLock = false;
   return {
@@ -299,8 +593,32 @@ export function createLocalDeployIo({
     },
     lifecycle: async (action) => {
       await executeLifecycle(action, lifecycleIo);
-      if (action === "prepare") return readJson(file("do-lifecycle-plan.json"));
-      if (action === "recover") return readJson(file("do-lifecycle-recovery.json"));
+      if (action === "prepare") {
+        await prepareProtocol();
+        return readJson(file("do-lifecycle-plan.json"));
+      }
+      const { plan, protocolPlan } = loadProtocolPlan();
+      if (action === "before-upload")
+        await verifyFloor(plan, protocolPlan, readJson(file("do-lifecycle-before.json")).remote);
+      if (action === "after-upload")
+        await checkCandidateProtocol(readJson(file("do-lifecycle-after.json")), plan, protocolPlan);
+      if (action === "before-rollback")
+        await checkCandidateProtocol(readJson(file("do-lifecycle-recovery.json")).current, plan, protocolPlan);
+      if (action === "recover") {
+        let recovery = readJson(file("do-lifecycle-recovery.json"));
+        try {
+          if (recovery.action === "rollback") await checkCandidateProtocol(recovery.current, plan, protocolPlan);
+          else if (recovery.action === "none") await verifyFloor(plan, protocolPlan, recovery.current);
+        } catch {
+          recovery = {
+            ...recovery,
+            action: "manual",
+            reason: "Landing delivery protocol or accepted rollback reader is unproven; preserve release evidence",
+          };
+          writeJson(file("do-lifecycle-recovery.json"), recovery);
+        }
+        return recovery;
+      }
     },
     drift: async () => {
       node(["ops/scripts/dev/d1-drift-check.mjs"]);
@@ -340,7 +658,16 @@ export function createLocalDeployIo({
       if (current.id !== release.deployment_id || current.versions[0].version_id !== release.version_id)
         throw new Error("Active deployment changed while recording local release");
       writeJson(file("cloudflare-release.json"), release);
-      return release;
+      const { protocolPlan } = loadProtocolPlan();
+      const artifact = readJson(file("do-lifecycle-artifact.json"));
+      return {
+        ...release,
+        deliveryProtocol: {
+          protocol: protocolPlan.candidate,
+          planSha256: digest(canonical(protocolPlan)),
+          artifactSha256: artifact.artifactSha256,
+        },
+      };
     },
     verifyStrict: async (release) => {
       const out = node(["ops/scripts/dev/prod-verify.mjs", "https://p.isuyee.com"], {
@@ -402,8 +729,65 @@ export function createLocalDeployIo({
         health.cloudflareVersion?.id !== expected.versions[0].version_id
       )
         throw new Error("Rollback edge health and restored version could not be confirmed");
+      const { plan, protocolPlan } = loadProtocolPlan();
+      const restored = await remoteState();
+      await verifyFloor(plan, protocolPlan, restored, true);
+      assert(current.id === restored.deploymentId, "Restored Landing deployment changed before recording evidence");
+      const recovery = readJson(file("do-lifecycle-recovery.json"));
+      assert(recovery.action === "rollback", "Landing restoration lacks a verified rollback decision");
+      const healthEvidence = {
+        status: "ok",
+        versionId: restored.versionId,
+        versionTag: restored.versionTag,
+        landingDeliveryProtocol: protocolPlan.previous,
+      };
+      const baseline = readJson(file("do-lifecycle-before.json")).remote;
+      const floor =
+        plan.baseSha === LEGACY_DELIVERY_SHA ? null : acceptedReaderFloor(plan, baseline, protocolPlan.previousSource);
+      // The successful floor hash stays stable across any earlier confirmed restoration chain.
+      const originalProvenance = parseReleaseProvenance(
+        baseline.codeProvenance?.tag ?? baseline.versionTag,
+        baseline.codeProvenance?.message ?? baseline.versionMessage,
+      );
+      let successfulFloorSha256 = null;
+      if (floor !== null) {
+        const original = (name) => readJson(join(common, "local-releases", originalProvenance.releaseId, name));
+        successfulFloorSha256 = digest(
+          canonical({
+            release: original("release.json"),
+            verification: original("verification.json"),
+            protocolPlan: original("delivery-protocol-plan.json"),
+            artifact: original("do-lifecycle-artifact.json"),
+            cloudflare: original("cloudflare-release.json"),
+          }),
+        );
+      }
+      const restoration = {
+        schemaVersion: 1,
+        releaseId: identity.releaseId,
+        restored,
+        floorSha: plan.baseSha,
+        floorTree: plan.baseTree,
+        successfulFloorSha256,
+        protocol: protocolPlan.previous,
+        lifecyclePlanSha256: digest(canonical(plan)),
+        protocolPlanSha256: digest(canonical(protocolPlan)),
+        recoverySha256: digest(canonical(recovery)),
+        deploymentSha256: digest(canonical(current)),
+        healthSha256: digest(canonical(healthEvidence)),
+      };
       writeJson(file("rollback-deployment.json"), current);
-      writeJson(file("rollback-health.json"), { status: "ok", versionId: expected.versions[0].version_id });
+      writeJson(file("rollback-health.json"), healthEvidence);
+      writeJson(file("rollback-protocol.json"), restoration);
+      const restorations = join(common, "local-release-restorations");
+      mkdirSync(restorations, { recursive: true });
+      const index = { schemaVersion: 1, releaseId: identity.releaseId, proofSha256: digest(canonical(restoration)) };
+      const indexPath = join(restorations, `${restored.deploymentId}.json`);
+      assert(
+        !existsSync(indexPath) || canonical(readJson(indexPath)) === canonical(index),
+        "Landing restoration deployment already has different evidence",
+      );
+      writeJson(indexPath, index);
     },
     writeRecord: async (record) => {
       writeJson(file("release.json"), { ...record, recordedAt: new Date().toISOString() });

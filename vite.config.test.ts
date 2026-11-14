@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cloudflare } from "@cloudflare/vite-plugin";
 // Load the real configuration parser before timing individual binding contracts.
 // The first remote case otherwise also pays Wrangler's one-time module startup.
-import "wrangler";
+import { unstable_readConfig } from "wrangler";
 import { readFileSync } from "node:fs";
 import { progressionDataset } from "./src/lib/progression-query";
 import { clickAeDataset } from "./src/lib/ae-dataset";
@@ -24,6 +24,16 @@ async function bindingOptions(command: "serve" | "build", mode: string, isPrevie
 }
 
 describe("local remote bindings stay within development sessions", () => {
+  it("routes every continuation through the Worker before the production and development SPA fallback", async () => {
+    const release = unstable_readConfig({ config: "wrangler.jsonc" });
+    expect(release.assets?.run_worker_first).toEqual(
+      expect.arrayContaining(["/c/*", "/cta/*", "/lp-redirect/*", "/api/*", "/click_api/*"]),
+    );
+    await bindingOptions("serve", "remote");
+    const remote = JSON.parse(readFileSync(new URL("./.wrangler.dev-remote.jsonc", import.meta.url), "utf8"));
+    expect(remote.assets.run_worker_first).toEqual(release.assets?.run_worker_first);
+  });
+
   it("uses the production role for both remote analytics datasets", async () => {
     await bindingOptions("serve", "remote");
     const remote = JSON.parse(readFileSync(new URL("./.wrangler.dev-remote.jsonc", import.meta.url), "utf8"));
