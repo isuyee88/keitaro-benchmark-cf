@@ -36,6 +36,8 @@ import {
   type FieldConfig,
 } from "../lib/entities";
 import { ENTITY_UI } from "../lib/entity-ui";
+// #293：Offer Countries 结构化多选目录（ISO alpha-2 + 英文名 + 往返序列化）。
+import { COUNTRIES, COUNTRY_NAMES, countryCodesToJson, parseCountryCodes } from "../lib/countries";
 import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
 import { flowSchemaFormError, flowSchemaFormMode, flowSchemaPayload } from "../lib/flow-schema-form";
 import { flowPoolPayload, parseFlowPool, type FlowPoolEntry } from "../lib/flow-pools";
@@ -599,6 +601,74 @@ function FlowRowsEditor({
       <p className="text-xs text-[var(--tc-muted)]">
         Weight is relative (rows need not sum to 100). All-zero weights fall back to the flow's top-level offer /
         landing.
+      </p>
+    </div>
+  );
+}
+
+// #293：Offer Countries 结构化多选（ISO alpha-2 目录 + 过滤）。
+// 存储沿用 JSON 码数组字符串；目录外历史码保留为已选 chips（可移除，不静默丢弃）。
+function CountriesEditor({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const selected = parseCountryCodes(value);
+  const q = filter.trim().toUpperCase();
+  const visible = COUNTRIES.filter((c) => !q || c.code.includes(q) || c.name.toUpperCase().includes(q));
+  const unknown = selected.filter((code) => !COUNTRY_NAMES.has(code));
+  const toggle = (code: string) => {
+    const next = selected.includes(code) ? selected.filter((x) => x !== code) : [...selected, code];
+    onChange(countryCodesToJson(next));
+  };
+  return (
+    <div className="space-y-2" data-testid="offer-countries">
+      <input
+        aria-label={`${label} filter`}
+        className="tc-input w-full"
+        placeholder="Filter countries…"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+      />
+      {unknown.length > 0 && (
+        <div className="flex flex-wrap gap-1" aria-label={`${label} custom codes`}>
+          {unknown.map((code) => (
+            <button
+              key={code}
+              type="button"
+              className="tc-btn"
+              aria-pressed="true"
+              aria-label={`country ${code}`}
+              onClick={() => toggle(code)}
+            >
+              {code} ×
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex max-h-56 flex-wrap gap-1 overflow-y-auto" role="group" aria-label={label}>
+        {visible.map((c) => (
+          <button
+            key={c.code}
+            type="button"
+            className="tc-btn"
+            aria-pressed={selected.includes(c.code)}
+            aria-label={`country ${c.code}`}
+            title={c.name}
+            onClick={() => toggle(c.code)}
+          >
+            {c.code}
+          </button>
+        ))}
+        {visible.length === 0 && <p className="text-xs text-[var(--tc-muted)]">No countries match.</p>}
+      </div>
+      <p className="text-xs text-[var(--tc-muted)]">
+        Leave empty for all countries. Stored as a JSON list of ISO country codes.
       </p>
     </div>
   );
@@ -1446,6 +1516,16 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       "aria-label": f.label,
       className: "tc-input w-full",
     };
+    // #293：Countries 结构化多选——存储仍是 JSON 码数组字符串（服务端 note-only 契约不变）。
+    if (f.type === "countries") {
+      return (
+        <CountriesEditor
+          label={f.label}
+          value={String(form[f.key] ?? "")}
+          onChange={(next) => setForm((s) => ({ ...s, [f.key]: next }))}
+        />
+      );
+    }
     if (f.type === "textarea") {
       return (
         <textarea

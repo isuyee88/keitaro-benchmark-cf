@@ -11,6 +11,9 @@ import DragHandle from "../components/DragHandle";
 import FilterDialog from "../components/FilterDialog";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
+import RowDetailsDialog from "../lib/row-details-dialog";
+import { conversionDetailSections } from "../lib/row-details";
+import type { ConversionRow } from "../lib/conversions";
 import { downloadCsvAndRecord } from "../lib/exports";
 import {
   ALL_CONVERSION_COLUMN_KEYS,
@@ -34,6 +37,8 @@ function ConversionLogView() {
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState<ConversionColumnKey[]>(() => loadConversionColumns());
+  // #287 行详情：本地 state 弹层，关闭不触碰 URL query（查询状态保留）。
+  const [detailRow, setDetailRow] = useState<ConversionRow | null>(null);
   const columns = useTableColumnOrder("conversion-table", ALL_CONVERSION_COLUMN_KEYS, visible);
   const associationKey = JSON.stringify([since, until, filters, pageSize, log.revision]);
   const association = useRef<{ key: string; snapshot?: string }>({ key: associationKey });
@@ -164,8 +169,20 @@ function ConversionLogView() {
           <tbody>
             {rows.map((r) => (
               <tr key={r.conversionId}>
-                {visibleColumns.map((c) => (
+                {visibleColumns.map((c, index) => (
                   <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
+                    {index === 0 && (
+                      // 行详情热区：首列内嵌 chevron 按钮，避免与列序拖拽冲突。
+                      <button
+                        type="button"
+                        className="tc-icon-btn mr-1 align-middle"
+                        aria-label="View conversion details"
+                        title="View details"
+                        onClick={() => setDetailRow(r)}
+                      >
+                        <Icon name="chevron" width={14} height={14} className="text-[var(--tc-text-muted)]" />
+                      </button>
+                    )}
                     {c.missing ? <span title="Not stored yet (F5/F7)">—</span> : String(c.value(r))}
                   </td>
                 ))}
@@ -206,6 +223,14 @@ function ConversionLogView() {
           dateRange={dateRange}
           onApply={log.apply}
           onClose={() => setFiltersOpen(false)}
+        />
+      )}
+
+      {detailRow && (
+        <RowDetailsDialog
+          title="Conversion details"
+          sections={conversionDetailSections(detailRow)}
+          onClose={() => setDetailRow(null)}
         />
       )}
     </section>

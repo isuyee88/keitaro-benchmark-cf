@@ -13,6 +13,9 @@ import DragHandle from "../components/DragHandle";
 import FilterDialog from "../components/FilterDialog";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
+import RowDetailsDialog from "../lib/row-details-dialog";
+import { clickDetailSections } from "../lib/row-details";
+import type { ClickRow } from "../lib/clicks";
 import { downloadCsvAndRecord } from "../lib/exports";
 import { useDisplayCurrency } from "../lib/display-currency";
 import {
@@ -42,6 +45,8 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState<ClickColumnKey[]>(() => loadVisibleColumns());
+  // #287 行详情：详情只用行内已有数据，关闭不触碰 URL query（弹层为本地 state）。
+  const [detailRow, setDetailRow] = useState<ClickRow | null>(null);
   const columns = useTableColumnOrder("click-table", ALL_COLUMN_KEYS, visible);
 
   const query = useQuery({
@@ -191,8 +196,20 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
           <tbody>
             {rows.map((r) => (
               <tr key={r.clickId}>
-                {visibleColumns.map((c) => (
+                {visibleColumns.map((c, index) => (
                   <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
+                    {index === 0 && (
+                      // 行详情热区：首列内嵌 chevron 按钮，避免与表头排序/列序拖拽冲突。
+                      <button
+                        type="button"
+                        className="tc-icon-btn mr-1 align-middle"
+                        aria-label="View click details"
+                        title="View details"
+                        onClick={() => setDetailRow(r)}
+                      >
+                        <Icon name="chevron" width={14} height={14} className="text-[var(--tc-text-muted)]" />
+                      </button>
+                    )}
                     {c.missing ? (
                       <span title="Not captured yet (F7)">—</span>
                     ) : dimensionKindForColumn(c.key) ? (
@@ -239,6 +256,14 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
           dateRange={dateRange}
           onApply={log.apply}
           onClose={() => setFiltersOpen(false)}
+        />
+      )}
+
+      {detailRow && (
+        <RowDetailsDialog
+          title="Click details"
+          sections={clickDetailSections(detailRow)}
+          onClose={() => setDetailRow(null)}
         />
       )}
     </section>
