@@ -243,7 +243,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "filters", label: "Filters", type: "textarea" },
       { key: "notes", label: "Notes", type: "textarea" },
       // #73：Schema/Monitoring tab 面板承载键——formBody 显式分支拦截渲染，
-      // 不走通用 renderField；提交值 null 由服务端 z.object 剥离，不入库。
+      // 不走通用 renderField；提交时从请求中排除这两个 UI 伪字段。
       { key: "rotation_panel", label: "Rotation", type: "text" },
       { key: "monitoring_panel", label: "Monitoring panel", type: "text" },
     ],
@@ -594,7 +594,7 @@ export function fieldValue(field: FieldConfig, raw: string | number | boolean): 
   return s === "" ? null : s;
 }
 
-export function rowToForm(config: EntityConfig, row?: EntityRow): Record<string, string | number> {
+export function rowToForm(config: EntityConfig, row?: Partial<EntityRow>): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   for (const f of config.fields) {
     const v = row?.[f.key];

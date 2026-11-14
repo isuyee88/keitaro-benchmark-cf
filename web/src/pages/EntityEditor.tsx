@@ -13,6 +13,10 @@ import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
 import CountryJsonField from "../components/CountryJsonField";
 import FlowPoolEditor from "../components/FlowPoolEditor";
 import FlowMonitoringPanel from "../components/FlowMonitoringPanel";
+import FlowMonitoringDrafts, { type MonitoringDraft } from "../components/FlowMonitoringDrafts";
+import FlowCreationRecovery from "../components/FlowCreationRecovery";
+import { useFlowCreation } from "../lib/use-flow-creation";
+import { monitoringTaskFormError, monitoringTaskPayload, taskToForm } from "../lib/monitoring-task-form";
 import FlowFiltersEditor from "../components/FlowFiltersEditor";
 import InboundParametersEditor from "../components/InboundParametersEditor";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
@@ -1194,6 +1198,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [newFlowRows, setNewFlowRows] = useState<FlowRowEntry[]>([]);
   const [newLandingPool, setNewLandingPool] = useState<FlowPoolEntry[]>([]);
   const [newOfferPool, setNewOfferPool] = useState<FlowPoolEntry[]>([]);
+  const [monitoringDrafts, setMonitoringDrafts] = useState<MonitoringDraft[]>([]);
+  const [validateMonitoring, setValidateMonitoring] = useState(false);
   // #105：Flows 面板运营统计时间范围（AE 按 flowId 聚合）。
   const [statsRange, setStatsRange] = useState<FlowStatsRange>("24h");
   const [progressionFlowId, setProgressionFlowId] = useState<string | null>(null);
@@ -1262,11 +1268,70 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       ? { status: q.isError ? "error" : "loading" }
       : flowFilterCount(String(form.filters ?? ""), filterDraftCount);
   const savedMonitoringCount: FlowCountState = isNew
-    ? { status: "known", count: 0 }
+    ? { status: "known", count: monitoringDrafts.length }
     : q.isError
       ? { status: "error" }
       : flowMonitoringCount(monitoringTasks);
   const newFilterCount = flowFilterCount(flowForm.filters, newFilterDraftCount);
+
+  const resetInlineFlow = () => {
+    setFlowOpen(false);
+    setFlowForm(EMPTY_FLOW);
+    setNewFilterDraftCount(undefined);
+    setNewFlowRows([]);
+    setNewLandingPool([]);
+    setNewOfferPool([]);
+    setNewFlowMode("landings");
+    setFlowTab("Main");
+    setMonitoringDrafts([]);
+    setValidateMonitoring(false);
+  };
+  const creation = useFlowCreation(
+    name === "flows" && isNew ? "standalone" : name === "campaigns" && !isNew ? `inline:${id}` : null,
+    () => {
+      void refreshEntityCache(qc, "flows");
+      if (name === "campaigns") resetInlineFlow();
+      else navigate(config.path);
+    },
+  );
+  const restoreCreationDraft = (payload: NonNullable<typeof creation.recovery.payload>) => {
+    setMonitoringDrafts(payload.monitoring_tasks.map((task) => ({ key: crypto.randomUUID(), form: taskToForm(task) })));
+    if (name === "campaigns") {
+      setFlowForm({
+        ...EMPTY_FLOW,
+        ...rowToForm(entityConfig("flows"), payload),
+        landing_offer_mode: String(payload.landing_offer_mode ?? EMPTY_FLOW.landing_offer_mode),
+        is_default: Number(payload.is_default ?? EMPTY_FLOW.is_default),
+        position: Number(payload.position ?? EMPTY_FLOW.position),
+        collect_clicks: Number(payload.collect_clicks ?? EMPTY_FLOW.collect_clicks),
+        monitoring: Number(payload.monitoring ?? EMPTY_FLOW.monitoring),
+      } as FlowForm);
+      setNewFlowRows(parseFlowRows(payload.rows));
+      setNewLandingPool(parseFlowPool(payload.landing_pool, "landing_id"));
+      setNewOfferPool(parseFlowPool(payload.offer_pool, "offer_id"));
+      setNewFlowMode(flowSchemaFormMode(payload, parseFlowRows(payload.rows)) ?? "landings");
+    } else {
+      setForm({ ...rowToForm(config, payload), landing_offer_mode: String(payload.landing_offer_mode ?? "paired") });
+      setSchemaRows(parseFlowRows(payload.rows));
+      setLandingPool(parseFlowPool(payload.landing_pool, "landing_id"));
+      setOfferPool(parseFlowPool(payload.offer_pool, "offer_id"));
+      setSchemaMode(flowSchemaFormMode(payload, parseFlowRows(payload.rows)));
+    }
+  };
+  const [seenRecovery, setSeenRecovery] = useState<unknown>(null);
+  if (creation.recovery.payload && seenRecovery !== creation.recovery.payload) {
+    setSeenRecovery(creation.recovery.payload);
+    restoreCreationDraft(creation.recovery.payload);
+  }
+  const validateTaskDrafts = () => {
+    setValidateMonitoring(true);
+    if (monitoringDrafts.some((draft) => monitoringTaskFormError(draft.form))) {
+      if (name === "campaigns") setFlowTab("Monitoring");
+      else setTab("Monitoring");
+      return false;
+    }
+    return true;
+  };
 
   const close = () => navigate(config.path);
 
@@ -1304,7 +1369,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     if (filterError || inboundError || sourceScopeError)
       throw new Error(filterError || inboundError || sourceScopeError);
     const out: Record<string, unknown> = {};
-    for (const f of config.fields) out[f.key] = fieldValue(f, form[f.key] ?? "");
+    for (const f of config.fields) {
+      if (name === "flows" && ["rotation_panel", "monitoring_panel"].includes(f.key)) continue;
+      out[f.key] = fieldValue(f, form[f.key] ?? "");
+    }
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
     if (name === "flows") {
       if (schemaLoadError) throw new Error(schemaLoadError);
@@ -1443,38 +1511,28 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const hasTemplateField = config.fields.some((f) => f.type === "template");
   const selectorCatalogBlocked = hasTemplateField && (templatesQ.isLoading || templatesQ.isError);
 
-  const createFlow = useMutation({
-    mutationFn: () =>
-      createEntity("flows", {
-        campaign_id: id,
-        name: flowForm.name,
-        state: flowForm.state,
-        is_default: flowForm.is_default,
-        position: flowForm.position,
-        collect_clicks: flowForm.collect_clicks,
-        schema_type: flowForm.schema_type,
-        filters: flowForm.filters || null,
-        monitoring: flowForm.monitoring,
-        notes: flowForm.notes || null,
-        ...flowSchemaPayload(
-          { ...flowForm, campaign_id: String(id) },
-          flowRowsToJson(newFlowRows),
-          newFlowMode,
-          inlinePoolDraft,
-        ),
-      }),
-    onSuccess: () => {
-      void refreshEntityCache(qc, "flows");
-      setFlowOpen(false);
-      setFlowForm(EMPTY_FLOW);
-      setNewFilterDraftCount(undefined);
-      setNewFlowRows([]);
-      setNewLandingPool([]);
-      setNewOfferPool([]);
-      setNewFlowMode("landings");
-      setFlowTab("Main");
-    },
-  });
+  const createFlow = () => {
+    if (!validateTaskDrafts()) return;
+    void creation.submit(() => ({
+      campaign_id: id,
+      name: flowForm.name,
+      state: flowForm.state,
+      is_default: flowForm.is_default,
+      position: flowForm.position,
+      collect_clicks: flowForm.collect_clicks,
+      schema_type: flowForm.schema_type,
+      filters: flowForm.filters || null,
+      monitoring: flowForm.monitoring,
+      notes: flowForm.notes || null,
+      ...flowSchemaPayload(
+        { ...flowForm, campaign_id: String(id) },
+        flowRowsToJson(newFlowRows),
+        newFlowMode,
+        inlinePoolDraft,
+      ),
+      monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
+    }));
+  };
 
   const err = q.error ?? save.error ?? remove.error;
   const detailBlocked = !isNew && (!q.isSuccess || seenQData === null);
@@ -1836,11 +1894,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           );
         }
         if (name === "flows" && key === "monitoring_panel") {
-          return isNew ? (
-            <p key={key} className="text-sm">
-              Save this Flow before adding monitoring tasks.
-            </p>
-          ) : null;
+          return null;
         }
         const first = keys[0] === key;
         const fallbackOffer = name === "campaigns" && key === "default_offer_id";
@@ -1885,7 +1939,13 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       <button
         type="submit"
         className="tc-btn tc-btn-primary"
-        disabled={save.isPending || Boolean(editorValidationError) || detailBlocked || selectorCatalogBlocked}
+        disabled={
+          save.isPending ||
+          (name === "flows" && isNew && (creation.isPending || creation.locked)) ||
+          Boolean(editorValidationError) ||
+          detailBlocked ||
+          selectorCatalogBlocked
+        }
         form="entity-form"
       >
         {save.isPending ? "Saving…" : label}
@@ -2144,6 +2204,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   setNewOfferPool([]);
                   setNewFlowMode("landings");
                   setFlowTab("Main");
+                  setMonitoringDrafts([]);
+                  setValidateMonitoring(false);
+                  if (creation.recovery.payload) restoreCreationDraft(creation.recovery.payload);
                   setFlowOpen(true);
                 }}
               >
@@ -2326,12 +2389,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             >
               <header className="flex items-center justify-between px-6 pb-2 pt-5">
                 <h2 className="text-[18px] font-medium">Create Flow</h2>
-                <button
-                  type="button"
-                  aria-label="关闭"
-                  className="tc-btn tc-icon-btn"
-                  onClick={() => setFlowOpen(false)}
-                >
+                <button type="button" aria-label="关闭" className="tc-btn tc-icon-btn" onClick={resetInlineFlow}>
                   <Icon name="close" width={18} height={18} />
                 </button>
               </header>
@@ -2345,155 +2403,161 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       tab === "Filters"
                         ? newFilterCount
                         : tab === "Monitoring"
-                          ? { status: "known", count: 0 }
+                          ? { status: "known", count: monitoringDrafts.length }
                           : undefined
                     }
                     onClick={() => setFlowTab(tab)}
                   />
                 ))}
               </div>
-              <div className="max-h-[60vh] space-y-5 overflow-y-auto px-6 py-4">
-                {flowTab === "Main" && (
-                  <>
-                    <label className="block space-y-2 text-sm">
-                      <span>Flow name</span>
-                      <input
-                        aria-label="Flow name"
-                        className="tc-input w-full"
-                        autoFocus
-                        value={flowForm.name}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
-                      />
-                    </label>
-                    <label className="block space-y-2 text-sm">
-                      <span>Status</span>
-                      <select
-                        aria-label="Status"
-                        className="tc-select w-full"
-                        value={flowForm.state}
-                        onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
-                      >
-                        <option value="active">active</option>
-                        <option value="inactive">inactive</option>
-                      </select>
-                    </label>
-                    <fieldset className="space-y-2 text-sm">
-                      <legend>Flow type</legend>
-                      <label className="mr-5 inline-flex items-center gap-2">
+              <div className="max-h-[60vh] overflow-y-auto px-6 py-4">
+                <FlowCreationRecovery creation={creation} />
+                <fieldset disabled={creation.isPending || creation.locked} className="min-w-0 space-y-5 border-0 p-0">
+                  {flowTab === "Main" && (
+                    <>
+                      <label className="block space-y-2 text-sm">
+                        <span>Flow name</span>
                         <input
-                          type="radio"
-                          name="new-flow-type"
-                          checked={flowForm.is_default === 0}
-                          onChange={() => setFlowForm((s) => ({ ...s, is_default: 0 }))}
+                          aria-label="Flow name"
+                          className="tc-input w-full"
+                          autoFocus
+                          value={flowForm.name}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
                         />
-                        Regular
                       </label>
-                      <label className="mr-5 inline-flex items-center gap-2">
+                      <label className="block space-y-2 text-sm">
+                        <span>Status</span>
+                        <select
+                          aria-label="Status"
+                          className="tc-select w-full"
+                          value={flowForm.state}
+                          onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
+                        >
+                          <option value="active">active</option>
+                          <option value="inactive">inactive</option>
+                        </select>
+                      </label>
+                      <fieldset className="space-y-2 text-sm">
+                        <legend>Flow type</legend>
+                        <label className="mr-5 inline-flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="new-flow-type"
+                            checked={flowForm.is_default === 0}
+                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 0 }))}
+                          />
+                          Regular
+                        </label>
+                        <label className="mr-5 inline-flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="new-flow-type"
+                            checked={flowForm.is_default === 1}
+                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 1 }))}
+                          />
+                          Default
+                        </label>
+                        <label className="inline-flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="new-flow-type"
+                            data-testid="new-flow-type-forced"
+                            checked={flowForm.is_default === 2}
+                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
+                          />
+                          Forced
+                        </label>
+                        <p className="text-xs text-[var(--tc-muted)]">
+                          Forced flows take priority by position before regular rotation.
+                        </p>
+                      </fieldset>
+                      <label className="block space-y-2 text-sm">
+                        <span>Position</span>
                         <input
-                          type="radio"
-                          name="new-flow-type"
-                          checked={flowForm.is_default === 1}
-                          onChange={() => setFlowForm((s) => ({ ...s, is_default: 1 }))}
+                          aria-label="Position"
+                          type="number"
+                          min={0}
+                          className="tc-input w-full"
+                          value={flowForm.position}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
                         />
-                        Default
                       </label>
-                      <label className="inline-flex items-center gap-2">
+                      <label className="flex items-center gap-2 text-sm">
                         <input
-                          type="radio"
-                          name="new-flow-type"
-                          data-testid="new-flow-type-forced"
-                          checked={flowForm.is_default === 2}
-                          onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
+                          type="checkbox"
+                          aria-label="Collect clicks"
+                          checked={flowForm.collect_clicks === 1}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
                         />
-                        Forced
+                        Collect clicks
                       </label>
-                      <p className="text-xs text-[var(--tc-muted)]">
-                        Forced flows take priority by position before regular rotation.
-                      </p>
-                    </fieldset>
-                    <label className="block space-y-2 text-sm">
-                      <span>Position</span>
-                      <input
-                        aria-label="Position"
-                        type="number"
-                        min={0}
-                        className="tc-input w-full"
-                        value={flowForm.position}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
-                      />
-                    </label>
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        aria-label="Collect clicks"
-                        checked={flowForm.collect_clicks === 1}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
-                      />
-                      Collect clicks
-                    </label>
-                  </>
-                )}
-                {flowTab === "Schema" && (
-                  <FlowSchemaFields
-                    form={{ ...flowForm, campaign_id: String(id) }}
-                    mode={newFlowMode}
-                    onModeChange={setNewFlowMode}
-                    onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
-                    rows={newFlowRows}
-                    onRowsChange={setNewFlowRows}
-                    landingPool={newLandingPool}
-                    offerPool={newOfferPool}
-                    onLandingPoolChange={setNewLandingPool}
-                    onOfferPoolChange={setNewOfferPool}
-                    landingCampaignId={String(id)}
-                  />
-                )}
-                <div hidden={flowTab !== "Filters"}>
-                  <FlowFiltersEditor
-                    value={flowForm.filters}
-                    active={flowTab === "Filters"}
-                    onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
-                    onCountChange={setNewFilterDraftCount}
-                  />
-                </div>
-                {flowTab === "Monitoring" && (
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      aria-label="Monitoring"
-                      checked={flowForm.monitoring === 1}
-                      onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
+                    </>
+                  )}
+                  {flowTab === "Schema" && (
+                    <FlowSchemaFields
+                      form={{ ...flowForm, campaign_id: String(id) }}
+                      mode={newFlowMode}
+                      onModeChange={setNewFlowMode}
+                      onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
+                      rows={newFlowRows}
+                      onRowsChange={setNewFlowRows}
+                      landingPool={newLandingPool}
+                      offerPool={newOfferPool}
+                      onLandingPoolChange={setNewLandingPool}
+                      onOfferPoolChange={setNewOfferPool}
+                      landingCampaignId={String(id)}
                     />
-                    Monitoring
-                  </label>
-                )}
-                {flowTab === "Notes" && (
-                  <label className="block space-y-2 text-sm">
-                    <span>Notes</span>
-                    <textarea
-                      aria-label="Notes"
-                      rows={5}
-                      className="tc-input h-auto w-full py-2 text-sm"
-                      value={flowForm.notes}
-                      onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
+                  )}
+                  <div hidden={flowTab !== "Filters"}>
+                    <FlowFiltersEditor
+                      value={flowForm.filters}
+                      active={flowTab === "Filters"}
+                      onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
+                      onCountChange={setNewFilterDraftCount}
                     />
-                  </label>
-                )}
-                {createFlow.error && (
-                  <p role="alert" className="text-sm text-[var(--tc-neg)]">
-                    {(createFlow.error as Error).message}
-                  </p>
-                )}
+                  </div>
+                  {flowTab === "Monitoring" && (
+                    <div className="space-y-4">
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          aria-label="Monitoring"
+                          checked={flowForm.monitoring === 1}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
+                        />
+                        Monitoring
+                      </label>
+                      <FlowMonitoringDrafts
+                        tasks={monitoringDrafts}
+                        onChange={setMonitoringDrafts}
+                        validate={validateMonitoring}
+                      />
+                    </div>
+                  )}
+                  {flowTab === "Notes" && (
+                    <label className="block space-y-2 text-sm">
+                      <span>Notes</span>
+                      <textarea
+                        aria-label="Notes"
+                        rows={5}
+                        className="tc-input h-auto w-full py-2 text-sm"
+                        value={flowForm.notes}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
+                      />
+                    </label>
+                  )}
+                </fieldset>
               </div>
               <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
-                <button type="button" className="tc-btn" onClick={() => setFlowOpen(false)}>
+                <button type="button" className="tc-btn" onClick={resetInlineFlow}>
                   Cancel
                 </button>
                 <button
                   type="button"
                   className="tc-btn tc-btn-primary"
                   disabled={
-                    createFlow.isPending ||
+                    creation.isPending ||
+                    creation.locked ||
                     Boolean(newFlowFilterError) ||
                     Boolean(
                       flowSchemaFormError(
@@ -2506,10 +2570,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     !flowForm.name.trim()
                   }
                   onClick={() => {
-                    if (!newFlowFilterError) createFlow.mutate();
+                    if (!newFlowFilterError) createFlow();
                   }}
                 >
-                  {createFlow.isPending ? "Applying…" : "Apply"}
+                  {creation.isPending ? "Applying…" : "Apply"}
                 </button>
               </footer>
             </div>
@@ -2520,7 +2584,16 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   }
 
   // —— 普通对象：居中 800px 弹层 ——
-  const submit = name === "domains" && isNew ? batchSave : () => save.mutate();
+  const submit = () => {
+    if (name === "flows" && isNew) {
+      if (!creation.locked && validateTaskDrafts())
+        void creation.submit(() => ({
+          ...body(),
+          monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
+        }));
+    } else if (name === "domains" && isNew) void batchSave();
+    else save.mutate();
+  };
   return (
     <section>
       <h1 className="sr-only">{config.singular} 编辑器</h1>
@@ -2592,6 +2665,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             <form
               id="entity-form"
               data-testid="entity-form"
+              noValidate={name === "flows" && isNew}
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!selectorCatalogBlocked) void submit();
@@ -2633,73 +2707,88 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 {name === "offers" && !isNew && tab === "Main" && (
                   <OfferCapacityStatus offerId={id!} enabled={Number(q.data?.conversion_cap_enabled) === 1} />
                 )}
-                {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
-                {name === "flows" && (
-                  <div hidden={tab !== "Filters"} className="space-y-2">
-                    <span className="block text-sm text-[var(--tc-text)]">Filters</span>
-                    <FlowFiltersEditor
-                      value={String(form.filters ?? "")}
-                      active={tab === "Filters"}
-                      onChange={(filters) => setForm((current) => ({ ...current, filters }))}
-                      onCountChange={setFilterDraftCount}
-                    />
-                  </div>
-                )}
-                {name === "flows" && !isNew && (
-                  <div hidden={tab !== "Monitoring"} className="mt-4">
-                    <FlowMonitoringPanel
-                      flowId={id!}
-                      active={tab === "Monitoring"}
-                      tasks={monitoringTasks}
-                      flowChanged={monitoringFlowChanged}
-                      onFlowChanged={() => {
-                        setMonitoringFlowChanged(true);
-                        setSchemaLoadError(
-                          "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
-                        );
-                        void refreshEntityCache(qc, "flows", [id!]).then(() =>
-                          qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
-                        );
-                      }}
-                      onReloadFlow={async () => {
-                        const result = await q.refetch();
-                        if (result.error) throw result.error;
-                        setSeenQData(null);
-                      }}
-                    />
-                  </div>
-                )}
-                {name === "domains" && isNew && (
-                  <div className="mt-4 space-y-2" data-testid="domain-add-more">
-                    {moreHosts.map((h, i) => (
-                      <div key={i} className="flex items-center gap-2">
-                        <input
-                          aria-label={`Add more domain ${i + 2}`}
-                          className="tc-input w-full"
-                          placeholder="domain.com"
-                          value={h}
-                          onChange={(e) => setMoreHosts((s) => s.map((x, idx) => (idx === i ? e.target.value : x)))}
-                        />
-                        <button
-                          type="button"
-                          aria-label={`Remove more domain ${i + 2}`}
-                          className="tc-btn"
-                          onClick={() => setMoreHosts((s) => s.filter((_, idx) => idx !== i))}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      aria-label="Add more"
-                      onClick={() => setMoreHosts((s) => [...s, ""])}
-                    >
-                      Add more
-                    </button>
-                  </div>
-                )}
+                {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
+                <fieldset
+                  disabled={name === "flows" && isNew && (creation.isPending || creation.locked)}
+                  className="min-w-0 border-0 p-0"
+                >
+                  {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
+                  {name === "flows" && isNew && tab === "Monitoring" && (
+                    <div className="mt-4">
+                      <FlowMonitoringDrafts
+                        tasks={monitoringDrafts}
+                        onChange={setMonitoringDrafts}
+                        validate={validateMonitoring}
+                      />
+                    </div>
+                  )}
+                  {name === "flows" && (
+                    <div hidden={tab !== "Filters"} className="space-y-2">
+                      <span className="block text-sm text-[var(--tc-text)]">Filters</span>
+                      <FlowFiltersEditor
+                        value={String(form.filters ?? "")}
+                        active={tab === "Filters"}
+                        onChange={(filters) => setForm((current) => ({ ...current, filters }))}
+                        onCountChange={setFilterDraftCount}
+                      />
+                    </div>
+                  )}
+                  {name === "flows" && !isNew && (
+                    <div hidden={tab !== "Monitoring"} className="mt-4">
+                      <FlowMonitoringPanel
+                        flowId={id!}
+                        active={tab === "Monitoring"}
+                        tasks={monitoringTasks}
+                        flowChanged={monitoringFlowChanged}
+                        onFlowChanged={() => {
+                          setMonitoringFlowChanged(true);
+                          setSchemaLoadError(
+                            "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
+                          );
+                          void refreshEntityCache(qc, "flows", [id!]).then(() =>
+                            qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
+                          );
+                        }}
+                        onReloadFlow={async () => {
+                          const result = await q.refetch();
+                          if (result.error) throw result.error;
+                          setSeenQData(null);
+                        }}
+                      />
+                    </div>
+                  )}
+                  {name === "domains" && isNew && (
+                    <div className="mt-4 space-y-2" data-testid="domain-add-more">
+                      {moreHosts.map((h, i) => (
+                        <div key={i} className="flex items-center gap-2">
+                          <input
+                            aria-label={`Add more domain ${i + 2}`}
+                            className="tc-input w-full"
+                            placeholder="domain.com"
+                            value={h}
+                            onChange={(e) => setMoreHosts((s) => s.map((x, idx) => (idx === i ? e.target.value : x)))}
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Remove more domain ${i + 2}`}
+                            className="tc-btn"
+                            onClick={() => setMoreHosts((s) => s.filter((_, idx) => idx !== i))}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="tc-btn"
+                        aria-label="Add more"
+                        onClick={() => setMoreHosts((s) => [...s, ""])}
+                      >
+                        Add more
+                      </button>
+                    </div>
+                  )}
+                </fieldset>
                 {name === "landings" && !isNew && <LandingZipPanel id={id!} html={String(form.html ?? "")} />}
                 {name === "domains" && (
                   <p className="mt-4 text-xs text-[var(--tc-muted)]">

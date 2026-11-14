@@ -47,9 +47,9 @@ async function draftApi(page: Page, independent = false) {
     if (req.method() === "POST") {
       const body = req.postDataJSON() as Row;
       writes.push(body);
-      const row = { ...body, id: "f2", schema_rows: body.rows, schema_revision: "created-revision" };
+      const row = { ...body, id: "2", schema_rows: body.rows, schema_revision: "created-revision" };
       store[entity].push(row);
-      return json(201, { ok: true, row });
+      return json(201, { ok: true, row, monitoring_tasks: [] });
     }
     const row = store[entity].find((entry) => entry.id === id);
     if (req.method() === "PUT") {
@@ -163,7 +163,7 @@ test("#242 Campaign inline draft shares the pool editor, cancel never writes and
     offer_pool: [{ offer_id: "o2", weight: 65, position: 0 }],
   });
   expect(writes[0]).not.toHaveProperty("schema_revision");
-  await page.goto("/flows/f2");
+  await page.goto("/flows/2");
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(page.getByLabel("Landing pool 1 weight")).toHaveValue("35");
   await expect(page.getByLabel("Offer pool 1 weight")).toHaveValue("65");

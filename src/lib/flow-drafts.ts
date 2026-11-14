@@ -18,6 +18,15 @@ import { prepareIndependentRuntime } from "./runtime-publication";
 import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
 import { prepareIndependentOfferTargets } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
+import {
+  parseFlowCreation,
+  flowCreationPayload,
+  loadFlowCreationReceipt,
+  flowCreationStatements,
+  MAX_FLOW_CREATION_PAYLOAD_BYTES,
+  type FlowCreationResponse,
+  type FlowCreationReceipt,
+} from "./flow-creation";
 
 type C = Context<{ Bindings: Env }>;
 type Row = Record<string, unknown>;
@@ -59,10 +68,31 @@ function issues(c: C, key: string, errors: { path: PropertyKey[]; message: strin
       ok: false,
       status: 400,
       error: "validation failed",
-      issues: errors.map((e) => ({ path: [key, ...e.path].filter(Boolean).join("."), message: e.message })),
+      issues: errors.map((e) => ({
+        path: [key, ...e.path].filter((part) => part !== "").join("."),
+        message: e.message,
+      })),
     },
     400,
   );
+}
+
+function creationReplay(c: C, receipt: FlowCreationReceipt, payload: string): Response {
+  if (receipt.payload_json !== payload)
+    return c.json(
+      {
+        ok: false,
+        status: 409,
+        code: "flow_create_request_conflict",
+        error: "create_request_id was already used with a different Flow configuration",
+      },
+      409,
+    );
+  return c.json(JSON.parse(receipt.response_json) as FlowCreationResponse, 201);
+}
+
+function creationNotCommitted(c: C, error: string): Response {
+  return c.json({ ok: false, status: 409, code: "flow_create_not_committed", error }, 409);
 }
 
 async function validTargets(c: C, key: "landing_pool" | "offer_pool", rows: Row[], requireActive = false) {
@@ -82,6 +112,9 @@ async function validTargets(c: C, key: "landing_pool" | "offer_pool", rows: Row[
 
 /** The only writer for Flow parents and all three child collections. */
 export async function writeFlow(c: C, body: Row, id?: string): Promise<Response> {
+  const envelope = parseFlowCreation(body, id !== undefined);
+  if (!envelope.success) return issues(c, "", envelope.issues);
+  const creation = envelope.creation;
   const before = id ? await loadFlowDetail(c.env.DB, id) : null;
   if (id && !before) return invalid(c, "not found", 404);
   if (!id && owns(body, "schema_revision")) return invalid(c, "schema_revision is generated for each new Flow");
@@ -106,6 +139,22 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     const child = poolSchemas[collection.key].safeParse(raw);
     if (!child.success) return issues(c, collection.key, child.error.issues);
     children[collection.key] = child.data as Row[];
+  }
+  const creationPayload = creation ? flowCreationPayload(next, children, creation) : null;
+  if (creation) {
+    if (new TextEncoder().encode(creationPayload!).length > MAX_FLOW_CREATION_PAYLOAD_BYTES)
+      return c.json(
+        {
+          ok: false,
+          status: 400,
+          code: "FLOW_CREATE_PAYLOAD_TOO_LARGE",
+          max_bytes: MAX_FLOW_CREATION_PAYLOAD_BYTES,
+          error: `Flow creation configuration must be at most ${MAX_FLOW_CREATION_PAYLOAD_BYTES} UTF-8 bytes; reduce the configuration or Monitoring alternative URLs`,
+        },
+        400,
+      );
+    const receipt = await loadFlowCreationReceipt(c.env.DB, creation.requestId);
+    if (receipt) return creationReplay(c, receipt, creationPayload!);
   }
   const targetChanged =
     !before ||
@@ -380,20 +429,26 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         ).bind(...collection.columns.map((col) => row[col] ?? null), ...guardParams),
       );
   }
-  let results: D1Result[];
+  if (creation) statements.push(...flowCreationStatements(c.env.DB, creation, creationPayload!, revision));
+  let results: D1Result<Row>[];
   try {
-    results = await c.env.DB.batch(statements);
+    results = await c.env.DB.batch<Row>(statements);
   } catch (error) {
+    if (creation) {
+      // A competing transaction may have committed this request while ours was waiting.
+      const receipt = await loadFlowCreationReceipt(c.env.DB, creation.requestId);
+      if (receipt) return creationReplay(c, receipt, creationPayload!);
+      if (/unique constraint/i.test(String(error)))
+        return creationNotCommitted(c, "Flow creation conflicted with another insert; refresh targets and retry");
+    }
     if (/invalid independent pool target/.test(String(error))) return invalid(c, "pool target changed during save");
     if (/unique constraint/i.test(String(error))) return invalid(c, "unique constraint violated", 409);
     throw error;
   }
-  if (!id && Number(results[0].meta.changes) === 0)
-    return invalid(
-      c,
-      "Flow targets changed during save; refresh target states and try again, or save as inactive",
-      409,
-    );
+  if (!id && Number(results[0].meta.changes) === 0) {
+    const error = "Flow targets changed during save; refresh target states and try again, or save as inactive";
+    return creation ? creationNotCommitted(c, error) : invalid(c, error, 409);
+  }
   if (id && Number(results[0].meta.changes) === 0) {
     if (sourceRoutes)
       return invalid(
@@ -415,7 +470,10 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     return invalid(c, live ? "Flow revision changed during save; reload the Flow" : "not found", live ? 409 : 404);
   }
   const flowId = id ?? String(results[0].meta.last_row_id);
-  const row = await loadFlowDetail(c.env.DB, flowId);
+  const created = creation
+    ? (JSON.parse(String(results.at(-1)?.results?.[0]?.response_json)) as FlowCreationResponse)
+    : null;
+  const row = created?.row ?? (await loadFlowDetail(c.env.DB, flowId));
   const campaigns = new Set([before?.campaign_id, row?.campaign_id]);
   for (const campaign of campaigns)
     if (campaign)
@@ -424,5 +482,5 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       } catch {
         /* Preserve the previous complete snapshot. */
       }
-  return c.json({ ok: true, row }, id ? 200 : 201);
+  return c.json(created ?? { ok: true, row }, id ? 200 : 201);
 }
