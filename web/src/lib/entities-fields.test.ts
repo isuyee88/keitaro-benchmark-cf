@@ -9,6 +9,71 @@ it("starts new Campaigns as inactive drafts without changing existing active Cam
   );
 });
 
+describe("#330 readable entity enum labels preserve wire values", () => {
+  const cases = [
+    {
+      entity: "offers" as const,
+      key: "redirect_type",
+      defaultValue: "302",
+      options: [
+        { value: "301", label: "HTTP 301 — Permanent redirect" },
+        { value: "302", label: "HTTP 302 — Temporary redirect" },
+        { value: "meta", label: "HTML meta refresh" },
+        { value: "js", label: "JavaScript redirect" },
+      ],
+    },
+    {
+      entity: "campaigns" as const,
+      key: "flow_rotation",
+      defaultValue: "weighted",
+      options: [
+        { value: "weighted", label: "Weight-based" },
+        { value: "sequential", label: "Position-based (first match)" },
+        { value: "random", label: "Random (equal weight)" },
+      ],
+    },
+  ];
+
+  it.each(cases)("shows readable options in the existing order for $entity.$key", ({ entity, key, options }) => {
+    const field = ENTITY_CONFIGS[entity].fields.find((candidate) => candidate.key === key)!;
+
+    expect(field.type).toBe("select");
+    expect(field.options).toEqual(options);
+  });
+
+  it.each(cases)("keeps the existing new-object default for $entity.$key", ({ entity, key, defaultValue }) => {
+    const config = ENTITY_CONFIGS[entity];
+    const field = config.fields.find((candidate) => candidate.key === key)!;
+
+    expect(field.defaultValue).toBe(defaultValue);
+    expect(rowToForm(config)[key]).toBe(defaultValue);
+    expect(fieldValue(field, rowToForm(config)[key])).toBe(defaultValue);
+  });
+
+  it.each(cases)("round-trips stored values instead of display labels for $entity.$key", ({ entity, key, options }) => {
+    const config = ENTITY_CONFIGS[entity];
+    const field = config.fields.find((candidate) => candidate.key === key)!;
+
+    for (const { value } of options) {
+      const form = rowToForm(config, { id: "23", [key]: value });
+
+      expect(form[key]).toBe(value);
+      expect(fieldValue(field, form[key])).toBe(value);
+    }
+  });
+
+  it.each(cases)("does not replace an unknown stored $entity.$key with a guessed default", ({ entity, key }) => {
+    const config = ENTITY_CONFIGS[entity];
+    const field = config.fields.find((candidate) => candidate.key === key)!;
+    const legacyValue = "legacy-unknown-mode";
+    const form = rowToForm(config, { id: "23", [key]: legacyValue });
+
+    expect(form[key]).toBe(legacyValue);
+    expect(fieldValue(field, form[key])).toBe(legacyValue);
+    expect(field.options?.some((option) => option.value === legacyValue)).toBe(false);
+  });
+});
+
 describe("entity relation field contracts", () => {
   it.each<[EntityName, string, EntityName]>([
     ["campaigns", "domain_id", "domains"],
