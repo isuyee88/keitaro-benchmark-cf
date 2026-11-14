@@ -1,0 +1,100 @@
+import { test, expect, type Page } from "@playwright/test";
+
+type Row = Record<string, unknown>;
+async function fixture(page: Page, seed?: Row) {
+  const saved: Row[] = seed ? [seed] : [];
+  const writes: Row[] = [];
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    let body: unknown = { ok: true, rows: [], settings: {} };
+    if (path === "/api/admin/auth/me") body = { ok: true, sub: "admin", exp: 9999999999 };
+    else if (/\/api\/admin\/landings\/[^/]+$/.test(path)) {
+      if (request.method() === "PUT") {
+        const next = request.postDataJSON() as Row;
+        writes.push(next);
+        saved[0] = { ...saved[0], ...next };
+      }
+      body = { ok: true, row: saved[0] };
+    } else if (path === "/api/admin/landings") {
+      if (request.method() === "POST") {
+        const next = request.postDataJSON() as Row;
+        writes.push(next);
+        saved.push({ ...next, id: "1" });
+        body = { ok: true, row: saved.at(-1) };
+      } else body = { ok: true, limit: 100, offset: 0, rows: saved };
+    } else if (path.endsWith("/zip")) body = { ok: true, zip: null };
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+  });
+  return { saved, writes };
+}
+
+test("Landing type switching preserves drafts and submits only the selected variant", async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto("/landings/new");
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("External journey");
+  await page.getByRole("textbox", { name: "HTML", exact: true }).fill('<a href="{offer}">Continue</a>');
+  await page
+    .getByRole("group", { name: "Type", exact: true })
+    .getByRole("button", { name: /^redirect$/i })
+    .click();
+  await expect(page.getByRole("textbox", { name: "HTML", exact: true })).toHaveCount(0);
+  const url = page.getByRole("textbox", { name: "Landing URL", exact: true });
+  await url.fill("javascript:alert(1)");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(page.getByRole("alert").filter({ hasText: /external HTTPS/i })).toBeVisible();
+  await url.fill("https://landing.example/journey?keyword={keyword}#section");
+  await page.getByRole("combobox", { name: "Redirect type", exact: true }).selectOption("double_meta");
+  await page
+    .getByRole("group", { name: "Type", exact: true })
+    .getByRole("button", { name: /^local$/i })
+    .click();
+  await expect(page.getByRole("textbox", { name: "HTML", exact: true })).toHaveValue('<a href="{offer}">Continue</a>');
+  await page
+    .getByRole("group", { name: "Type", exact: true })
+    .getByRole("button", { name: /^redirect$/i })
+    .click();
+  await expect(url).toHaveValue("https://landing.example/journey?keyword={keyword}#section");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(state.writes[0]).toMatchObject({
+    type: "redirect",
+    html: null,
+    url: "https://landing.example/journey?keyword={keyword}#section",
+    redirect_type: "double_meta",
+  });
+  await page.goto("/landings/1");
+  await expect(url).toHaveValue("https://landing.example/journey?keyword={keyword}#section");
+  await expect(page.getByRole("combobox", { name: "Redirect type", exact: true })).toHaveValue("double_meta");
+  await expect(page.getByText("ZIP archive", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/fixed Tracker CTA endpoint/i)).toBeVisible();
+});
+
+for (const subtype of ["302", "meta", "js", "double_meta", "without_referrer"]) {
+  test(`Landing Redirect ${subtype} reopens and preserves its subtype on save`, async ({ page }) => {
+    const state = await fixture(page, {
+      id: "1",
+      name: "External",
+      type: "redirect",
+      html: null,
+      url: "https://landing.example/page",
+      redirect_type: subtype,
+      state: "active",
+    });
+    await page.goto("/landings/1");
+    await expect(page.getByRole("textbox", { name: "Landing URL", exact: true })).toHaveValue(
+      "https://landing.example/page",
+    );
+    await expect(page.getByRole("combobox", { name: "Redirect type", exact: true })).toHaveValue(subtype);
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Renamed");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    expect(state.writes[0]).toMatchObject({
+      name: "Renamed",
+      type: "redirect",
+      html: null,
+      url: "https://landing.example/page",
+      redirect_type: subtype,
+    });
+  });
+}

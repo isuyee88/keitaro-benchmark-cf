@@ -173,6 +173,83 @@ describe("paired capture needs an authenticated current v2 publication", () => {
     expect(await readTrustedCapture(env as never, scope)).toMatchObject({ generation });
   });
 
+  it("rejects a valid Flow hash referencing a forged Landing hash even when current HTML matches", async () => {
+    const { DB, env, input } = await fixture();
+    const forgedId = "0".repeat(64);
+    const metadata = canonical({
+      v: 2,
+      landingId: "3",
+      delivery: { kind: "local", cta: { kind: "anchor_href", placeholder: "{offer}" } },
+    });
+    DB.raw
+      .prepare(
+        "INSERT INTO runtime_landing_delivery_versions(landing_id,delivery_version_id,payload_json,html) VALUES(?,?,?,?)",
+      )
+      .run("3", forgedId, metadata, localHtml);
+    await saveFlowDeliveryVersion(DB, {
+      ...input,
+      pairs: input.pairs.map((pair) => ({ ...pair, landingVersionId: forgedId })),
+    });
+    expect(await enableProgressionCapture(env as never, scope)).toEqual({ ok: false, code: "capture_unavailable" });
+    expect(DB.raw.prepare("SELECT COUNT(*) AS n FROM progression_capture_epochs").get().n).toBe(0);
+    seedEpoch(DB);
+    expect(await readTrustedCapture(env as never, scope)).toBeNull();
+  });
+
+  it("shares one trusted-read deadline across primary lookup and publication authentication", async () => {
+    const { DB, env, input } = await fixture();
+    await saveFlowDeliveryVersion(DB, input);
+    seedEpoch(DB);
+    const prepare = DB.prepare;
+    const stalledPublication = vi.fn(() => new Promise(() => {}));
+    vi.spyOn(DB, "prepare").mockImplementation((sql: unknown) => {
+      if (typeof sql !== "string") throw new Error("Expected SQL text");
+      if (sql.startsWith("SELECT flow_id,flow_version_id"))
+        return { bind: () => ({ first: stalledPublication }) } as never;
+      if (sql.includes("FROM progression_capture_epochs e JOIN"))
+        return {
+          bind: (...bindings: unknown[]) => ({
+            first: async () => {
+              await new Promise((resolve) => setTimeout(resolve, 700));
+              return prepare(sql)
+                .bind(...bindings)
+                .first();
+            },
+          }),
+        } as never;
+      return prepare(sql);
+    });
+    vi.useFakeTimers();
+    try {
+      const read = readTrustedCapture(env as never, scope);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(stalledPublication).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(await read).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not return capture revoked while authenticating a paired publication", async () => {
+    const { DB, env, input } = await fixture();
+    await saveFlowDeliveryVersion(DB, input);
+    seedEpoch(DB);
+    const prepare = DB.prepare;
+    let changed = false;
+    vi.spyOn(DB, "prepare").mockImplementation((sql: unknown) => {
+      if (typeof sql !== "string") throw new Error("Expected SQL text");
+      if (!changed && sql.startsWith("SELECT flow_id,flow_version_id")) {
+        changed = true;
+        DB.exec("UPDATE flow_schema_rows SET weight=99 WHERE id=5");
+      }
+      return prepare(sql);
+    });
+    expect(await readTrustedCapture(env as never, scope)).toBeNull();
+    expect(changed).toBe(true);
+    expect(DB.raw.prepare("SELECT disabled_at FROM progression_capture_epochs").get().disabled_at).not.toBeNull();
+  });
+
   it.each([
     "missing",
     "legacy",
@@ -246,7 +323,8 @@ describe("paired capture needs an authenticated current v2 publication", () => {
     await saveFlowDeliveryVersion(DB, input);
     const prepare = DB.prepare;
     let changed = false;
-    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+    vi.spyOn(DB, "prepare").mockImplementation((sql: unknown) => {
+      if (typeof sql !== "string") throw new Error("Expected SQL text");
       if (!changed && /INSERT INTO progression_capture_epochs/i.test(sql)) {
         changed = true;
         DB.exec("UPDATE flow_schema_rows SET weight=99 WHERE id=5");
