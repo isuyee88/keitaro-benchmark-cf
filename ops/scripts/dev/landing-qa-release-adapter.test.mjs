@@ -175,6 +175,16 @@ test("same common-directory lock collision does not remove another release lock"
   assert.equal(f.calls.some(call => call.args[1] === "deploy"), false);
 });
 
+test("release identity collision preserves the earlier archive and releases only its own lock", async t => {
+  const f = await fixture(t);
+  const prior = { status: "success", preserved: true };
+  f.putJson(`.git/local-qa-releases/${identity.releaseId}/release.json`, prior);
+  await assert.rejects(executeQaRelease(identity, f.io));
+  assert.deepEqual(f.readRecord(), prior);
+  assert.equal(existsSync(join(f.common, "local-release.lock")), false);
+  assert.equal(f.calls.some(call => call.args[1] === "deploy"), false);
+});
+
 for (const failure of ["outside", "extra-key", "same-secret", "artifact-changed"]) test("real adapter rejects " + failure + " before upload", async t => {
   const f = await fixture(t);
   if (failure === "outside") f.env.QA_RELEASE_SECRETS_FILE = f.putJson("outside.json", f.secrets);
