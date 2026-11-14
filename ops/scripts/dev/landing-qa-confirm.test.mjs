@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LOCAL_CHECKS } from "./preflight-evidence.mjs";
 import { qaArtifactSha256 } from "./landing-qa-evidence.mjs";
+import { createQaReleaseIo } from "./landing-qa-release.mjs";
 
 const confirmation = await import("./landing-qa-confirm.mjs").catch(() => ({}));
 const archive = await import("./landing-qa-archive.mjs").catch(() => ({}));
@@ -369,6 +370,14 @@ async function adapter(t, options = {}) {
       return { status: 0, stdout };
     }
     assert.equal(command, process.execPath);
+    if (options.wranglerCache) {
+      const config = args[args.indexOf("--config") + 1];
+      for (const file of ["worker.js", "wrangler.json"])
+        assert.deepEqual(readFileSync(join(dirname(config), file)), readFileSync(join(f.directory, "artifact", file)));
+      mkdirSync(join(dirname(config), ".wrangler", "tmp"), { recursive: true });
+      writeFileSync(join(dirname(config), ".wrangler", "tmp", "owned-cache"), "offline CLI cache");
+      if (options.wranglerFailure) return { status: 1, stdout: "", stderr: "offline read failure" };
+    }
     const cmd = args[1];
     if (cmd === "deployments")
       return {
@@ -853,4 +862,70 @@ for (const target of ["", "validator", "confirmation.json", "validator/landing-q
     }
     symlinkSync(destination, path, process.platform === "win32" || isDirectory ? "junction" : "file");
     assert.throws(() => archive.readQaAcceptedArchive(f.common, f.current));
+  });
+
+for (const failure of [false, true])
+  test("confirmation isolates Wrangler archive cache when command " + (failure ? "fails" : "succeeds"), async (t) => {
+    const f = await adapter(t, { wranglerCache: true, wranglerFailure: failure });
+    const before = archive.readQaFirstFailure(f.common, releaseId);
+    if (failure) await assert.rejects(confirmation.executeQaConfirmation({ releaseId, confirmationId }, f.io));
+    else await confirmation.executeQaConfirmation({ releaseId, confirmationId }, f.io);
+    const commands = f.commands.filter(({ command }) => command === process.execPath);
+    assert.ok(commands.length > 0);
+    for (const { args } of commands) {
+      const config = args[args.indexOf("--config") + 1];
+      assert.notEqual(dirname(config), join(f.directory, "artifact"));
+      assert.equal(existsSync(dirname(config)), false, "Owned command directory must be cleaned");
+    }
+    assert.deepEqual(archive.readQaFirstFailure(f.common, releaseId), before);
+  });
+
+for (const failure of [false, true])
+  test("release isolates Wrangler archive cache when command " + (failure ? "fails" : "succeeds"), async (t) => {
+    const f = fixture(t);
+    const secretFile = join(f.root, ".gstack", "offline-release.private.json");
+    write(secretFile, { QA_ADMIN_TOKEN: "a".repeat(32), QA_RECEIVER_TOKEN: "b".repeat(32) });
+    const identity = {
+      sha,
+      tree,
+      prNumber: 334,
+      releaseId: confirmationId,
+      message: `commit=${sha} source=local-qa pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/334 release=${confirmationId}`,
+    };
+    const directory = join(f.common, "local-qa-releases", confirmationId);
+    const configs = [];
+    const invoke = (command, args) => {
+      if (command === "git") return { status: 0, stdout: args[0] === "rev-parse" ? f.common : "" };
+      assert.equal(command, process.execPath);
+      assert.equal(args[1], "deploy");
+      const config = args[args.indexOf("--config") + 1];
+      configs.push(config);
+      for (const file of ["worker.js", "wrangler.json"])
+        assert.deepEqual(readFileSync(join(dirname(config), file)), readFileSync(join(directory, "artifact", file)));
+      mkdirSync(join(dirname(config), ".wrangler", "tmp"), { recursive: true });
+      writeFileSync(join(dirname(config), ".wrangler", "tmp", "owned-cache"), "offline CLI cache");
+      return { status: failure ? 1 : 0, stdout: "offline-only upload stub" };
+    };
+    const io = await createQaReleaseIo(identity, f.proof, {
+      root: f.root,
+      invoke,
+      env: {
+        CLOUDFLARE_ACCOUNT_ID: account,
+        CLOUDFLARE_API_TOKEN: "offline-only",
+        QA_RELEASE_SECRETS_FILE: secretFile,
+      },
+    });
+    await io.acquireLock();
+    try {
+      await io.prerequisites();
+      const before = archive.readQaArchiveProof(directory);
+      if (failure) await assert.rejects(io.upload());
+      else await io.upload();
+      assert.equal(configs.length, 1);
+      assert.notEqual(dirname(configs[0]), join(directory, "artifact"));
+      assert.equal(existsSync(dirname(configs[0])), false, "Owned command directory must be cleaned");
+      assert.deepEqual(archive.readQaArchiveProof(directory), before);
+    } finally {
+      await io.releaseLock();
+    }
   });

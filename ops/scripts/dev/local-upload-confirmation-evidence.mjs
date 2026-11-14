@@ -96,7 +96,9 @@ export const TRACKER_CONFIRMATION_PATHS = Object.freeze(
     "docs/github-workflow.md",
     "docs/local-remote-development.md",
     "docs/module-delivery-plan.md",
-    ...["archive", "release", "confirm", "confirm.test", "readonly"].map((n) => `ops/scripts/dev/landing-qa-${n}.mjs`),
+    ...["archive", "release", "release-adapter.test", "confirm", "confirm.test", "readonly"].map(
+      (n) => `ops/scripts/dev/landing-qa-${n}.mjs`,
+    ),
   ]),
 );
 

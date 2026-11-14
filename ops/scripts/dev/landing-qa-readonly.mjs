@@ -1,9 +1,46 @@
 import assert from "node:assert/strict";
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { activeDeployment } from "../ci/release-record.mjs";
 
 const WORKER = "keitaro-landing-qa";
 const HOST = "landing-qa.isuyee.com";
 const MIGRATION = "landing-qa-v1";
+
+/** Wrangler may create .wrangler/tmp beside its config, including during read-only commands. */
+export function withQaWranglerConfig(archive, action) {
+  assert.equal(typeof action, "function");
+  const artifact = join(archive, "artifact"),
+    files = ["worker.js", "wrangler.json"];
+  assert.ok(lstatSync(artifact).isDirectory() && !lstatSync(artifact).isSymbolicLink());
+  assert.deepEqual(readdirSync(artifact).sort(), files);
+  const original = files.map((name) => {
+    const file = join(artifact, name),
+      stat = lstatSync(file);
+    assert.ok(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 16 * 1024 * 1024);
+    const bytes = readFileSync(file);
+    assert.equal(bytes.length, stat.size);
+    return { name, bytes };
+  });
+  const parent = resolve(tmpdir()),
+    temporary = mkdtempSync(join(parent, "landing-qa-wrangler-"));
+  try {
+    for (const { name, bytes } of original) {
+      const target = join(temporary, name);
+      writeFileSync(target, bytes, { flag: "wx", mode: 0o600 });
+      assert.deepEqual(readFileSync(target), bytes, "QA command copy differs from the archived artifact");
+    }
+    const result = action(join(temporary, "wrangler.json"));
+    assert.ok(!result || typeof result.then !== "function", "QA Wrangler callback must be synchronous");
+    return result;
+  } finally {
+    // Delete only the exclusive temporary directory allocated by this invocation.
+    const owned = resolve(temporary);
+    assert.ok(dirname(owned) === parent && basename(owned).startsWith("landing-qa-wrangler-"));
+    rmSync(owned, { recursive: true, force: true });
+  }
+}
 
 export function stableQaResources(snapshot) {
   const timer = snapshot.zone?.development_mode;

@@ -27,7 +27,7 @@ import {
   readQaFirstFailure,
 } from "./landing-qa-archive.mjs";
 import { qaToolchain } from "./landing-qa-evidence.mjs";
-import { createQaProtectedReader, stableQaResources } from "./landing-qa-readonly.mjs";
+import { createQaProtectedReader, stableQaResources, withQaWranglerConfig } from "./landing-qa-readonly.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const REPO = "isuyee88/keitaro-benchmark-cf";
@@ -187,13 +187,10 @@ export async function createQaConfirmationIo(
           args.slice(3).join(" ") === "--name keitaro-landing-qa --json"),
       "Only fixed read-only Wrangler queries are allowed",
     );
-    return JSON.parse(
-      run(process.execPath, [
-        join(root, "node_modules/wrangler/bin/wrangler.js"),
-        ...args,
-        "--config",
-        join(common, "local-qa-releases", identity.releaseId, "artifact/wrangler.json"),
-      ]),
+    return withQaWranglerConfig(join(common, "local-qa-releases", identity.releaseId), (config) =>
+      JSON.parse(
+        run(process.execPath, [join(root, "node_modules/wrangler/bin/wrangler.js"), ...args, "--config", config]),
+      ),
     );
   };
   const reader = createQaProtectedReader({ account, cf, wranglerJson, fetcher, identity, readSecrets: () => secrets });

@@ -162,6 +162,15 @@ async function fixture(t, options = {}) {
     }
     assert.equal(command, process.execPath);
     assert.equal(settings.shell, false);
+    if (options.wranglerCache) {
+      const config = args[args.indexOf("--config") + 1],
+        artifact = join(common, "local-qa-releases", identity.releaseId, "artifact");
+      for (const file of ["worker.js", "wrangler.json"])
+        assert.deepEqual(readFileSync(join(dirname(config), file)), readFileSync(join(artifact, file)));
+      mkdirSync(join(dirname(config), ".wrangler", "tmp"), { recursive: true });
+      writeFileSync(join(dirname(config), ".wrangler", "tmp", "owned-cache"), "offline CLI cache");
+      assert.equal(existsSync(join(artifact, ".wrangler")), false);
+    }
     const cmd = args[1];
     if (cmd === "deploy") {
       uploaded = true;
@@ -367,11 +376,14 @@ async function fixture(t, options = {}) {
 }
 
 test("real release adapter uploads fixed archived artifact and two secrets exactly once", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, { wranglerCache: true });
   const record = await executeQaRelease(identity, f.io);
   assert.equal(record.status, "success");
   const deploys = f.calls.filter((call) => call.args[1] === "deploy");
   assert.equal(deploys.length, 1);
+  const commandConfig = deploys[0].args.at(-1);
+  assert.notEqual(commandConfig, join(f.archive, "artifact", "wrangler.json"));
+  assert.equal(existsSync(dirname(commandConfig)), false, "Owned CLI copy and cache must be cleaned");
   assert.deepEqual(deploys[0].args.slice(1), [
     "deploy",
     "--no-bundle",
@@ -384,7 +396,7 @@ test("real release adapter uploads fixed archived artifact and two secrets exact
     "--message",
     identity.message,
     "--config",
-    join(f.archive, "artifact", "wrangler.json"),
+    commandConfig,
   ]);
   assert.equal(existsSync(join(f.common, "local-release.lock")), false);
   assert.deepEqual(JSON.parse(readFileSync(join(f.archive, "verification.json"))).checks, checks);

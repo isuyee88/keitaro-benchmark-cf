@@ -15,7 +15,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProxyAgent } from "undici";
 import { ghApi } from "../ci/release-evidence.mjs";
-import { createQaProtectedReader } from "./landing-qa-readonly.mjs";
+import { createQaProtectedReader, withQaWranglerConfig } from "./landing-qa-readonly.mjs";
 export { assertQaResourceScope } from "./landing-qa-readonly.mjs";
 import {
   qaAcceptedArchiveBase,
@@ -244,10 +244,11 @@ export async function createQaReleaseIo(
   const common = resolve(root, git(["rev-parse", "--git-common-dir"]));
   const lock = join(common, "local-release.lock");
   const archive = join(common, "local-qa-releases", identity.releaseId);
-  const config = join(archive, "artifact", "wrangler.json");
   const write = (name, value) => writeFileSync(join(archive, name), JSON.stringify(value, null, 2) + "\n");
   const wrangler = (args) =>
-    run(process.execPath, [join(root, "node_modules/wrangler/bin/wrangler.js"), ...args, "--config", config]);
+    withQaWranglerConfig(archive, (config) =>
+      run(process.execPath, [join(root, "node_modules/wrangler/bin/wrangler.js"), ...args, "--config", config]),
+    );
   const wranglerJson = (args) => JSON.parse(wrangler(args));
   let ownsLock = false,
     dispatcher,

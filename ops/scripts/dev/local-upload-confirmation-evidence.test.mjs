@@ -15,6 +15,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const api = await import("./local-upload-confirmation-evidence.mjs").catch(() => ({}));
+test("confirmation permits the reviewed QA cache regression but excludes application changes", () => {
+  assert.ok(api.TRACKER_CONFIRMATION_PATHS.has("ops/scripts/dev/landing-qa-release-adapter.test.mjs"));
+  assert.equal(api.TRACKER_CONFIRMATION_PATHS.has("qa/landing-receiver/src/worker.ts"), false);
+  assert.equal(api.TRACKER_CONFIRMATION_PATHS.has("src/app.ts"), false);
+  assert.equal(api.TRACKER_CONFIRMATION_PATHS.has("package-lock.json"), false);
+});
 const id = "11111111-1111-4111-8111-111111111111",
   old = "22222222-2222-4222-8222-222222222222",
   version = "33333333-3333-4333-8333-333333333333",
