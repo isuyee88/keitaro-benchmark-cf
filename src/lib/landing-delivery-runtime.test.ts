@@ -225,6 +225,7 @@ describe("immutable v2 Landing delivery executor", () => {
           const onward = await continueFrom(f, payload, transport);
           expect(onward).toMatchObject({ ok: true, landingId: "3", selectedOfferId: "4", actualOfferId: "4" });
           if (!onward.ok) return;
+          expect(onward.response.headers.get("referrer-policy")).toBe("no-referrer");
           const url = new URL(onward.url!);
           expect(url.origin).toBe("https://offer.example");
           expect(await createCt3().verify(url.searchParams.get("subid")!, runtimeSecret, "")).toMatchObject({
@@ -295,7 +296,10 @@ describe("immutable v2 Landing delivery executor", () => {
       const f = await fixture({ mode, noLanding: true, stage: "after_click" });
       const result = await enter(f);
       expect(result).toMatchObject({ ok: true, landingId: "", actualOfferId: "4", selectedOfferId: "4" });
-      if (result.ok) expect(new URL(result.url!).searchParams.has("_cta")).toBe(false);
+      if (result.ok) {
+        expect(result.response.headers.get("referrer-policy")).toBe("no-referrer");
+        expect(new URL(result.url!).searchParams.has("_cta")).toBe(false);
+      }
       expect(rewrite).not.toHaveBeenCalled();
       expect(f.writeProgression).toHaveBeenCalledTimes(1);
       expect(f.writeProgression.mock.calls[0][0].blobs).toContain("offer_visit");
@@ -711,7 +715,7 @@ describe("immutable v2 Landing delivery executor", () => {
     expect((await enter(f, { binding: async () => ({ landingId: "999", offerId: "" }) })).ok).toBe(false);
     const { payload } = await capability(f, await enter(f));
     expect((await continueFrom(f, payload, "internal", { nowMs: Number.POSITIVE_INFINITY })).ok).toBe(false);
-    expect(
+    await expect(
       (await runtime()).prepareLandingBridge(f.env, {
         capability: payload,
         audience: runtimeOrigin,

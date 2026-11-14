@@ -185,7 +185,7 @@ describe("delivery v2 continuation HTTP boundary", () => {
     expect(f.writeProgression).not.toHaveBeenCalled();
     expect(f.unique).not.toHaveBeenCalled();
     expect((await app.request(`${runtimeOrigin}/lp-redirect/${f.token}x`, {}, f.env)).status).toBe(422);
-    await f.DB.prepare("UPDATE landings SET state='disabled' WHERE id=3").run();
+    await f.DB.prepare("UPDATE landings SET state='paused' WHERE id=3").run();
     expect((await app.request(`${runtimeOrigin}/lp-redirect/${f.token}`, {}, f.env)).status).toBe(404);
   });
 });

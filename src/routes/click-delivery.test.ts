@@ -84,8 +84,8 @@ async function setup(
           offerPool: [{ offerId: "4", weight: 100, position: 0 }],
         },
   );
-  const campaign = (await f.DB.prepare("SELECT * FROM campaigns WHERE id=1").first<Record<string, unknown>>())!;
-  const flow = (await f.DB.prepare("SELECT * FROM flows WHERE id=2").first<Record<string, unknown>>())!;
+  const campaign = (await f.DB.prepare("SELECT * FROM campaigns WHERE id=1").first()) as Record<string, unknown>;
+  const flow = (await f.DB.prepare("SELECT * FROM flows WHERE id=2").first()) as Record<string, unknown>;
   const settings = defaultRuntimeSettings();
   // This suite isolates route dispatch/accounting from the separately tested live publication matcher.
   vi.spyOn(live, "loadLiveClickConfig").mockResolvedValue({
@@ -155,7 +155,7 @@ describe("v2 public entry route and accounting", () => {
           });
           expect(f.writeClick).toHaveBeenCalledTimes(1);
           expect(f.isUnique).toHaveBeenCalledTimes(1);
-          expect(f.writeClick.mock.calls[0][0].doubles[2]).toBe(1.25);
+          expect(f.writeClick.mock.calls[0][0].doubles.slice(0, 3)).toEqual([1, 1.25, 0]);
         },
       );
 
