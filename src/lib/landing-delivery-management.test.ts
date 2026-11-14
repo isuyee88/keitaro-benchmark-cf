@@ -44,7 +44,7 @@ describe("Landing delivery management and immutable publication", () => {
         method,
         ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       },
-      { DB, DOMAIN_CONFIG_CACHE: kv, TRACKER_ORIGIN: origin },
+      { DB, DOMAIN_CONFIG_CACHE: kv, TRACKER_ORIGIN: origin, LANDING_DELIVERY_PUBLISHER: "2" },
     );
   const flow = (mode: "paired" | "independent", selection: "before_click" | "after_click", overrides: Row = {}) => ({
     name: "Deliverable",
@@ -232,6 +232,75 @@ describe("Landing delivery management and immutable publication", () => {
     const copied = latest(String(clone.id));
     expect(copied.flowVersionId).not.toBe(saved.flowVersionId);
     expect((await loadFlowDeliveryVersion(DB, String(clone.id), copied.flowVersionId!))!.mode).toBe("paired");
+  });
+
+  describe("paired row ordering before leased KV publication", () => {
+    const scenarios = [
+      {
+        name: "reversed positions",
+        rows: [
+          { landing_id: "2", offer_id: "1", weight: 100, position: 2 },
+          { landing_id: "2", offer_id: "2", weight: 100, position: 1 },
+        ],
+        expected: [
+          ["row:0", "2", "2", 100, 1],
+          ["row:1", "2", "1", 100, 2],
+        ],
+      },
+      {
+        name: "zero-weight slots, duplicate tuples and tied positions",
+        rows: [
+          { landing_id: "2", offer_id: "1", weight: 20, position: 3 },
+          { landing_id: "2", offer_id: "2", weight: 0, position: 1 },
+          { landing_id: "2", offer_id: "2", weight: 40, position: 2 },
+          { landing_id: "2", offer_id: "1", weight: 30, position: 2 },
+          { landing_id: "2", offer_id: "1", weight: 30, position: 2 },
+        ],
+        expected: [
+          ["row:1", "2", "2", 40, 2],
+          ["row:2", "2", "1", 30, 2],
+          ["row:3", "2", "1", 30, 2],
+          ["row:4", "2", "1", 20, 3],
+        ],
+      },
+    ];
+    it.each(
+      scenarios.flatMap((scenario) => (["create", "update"] as const).map((operation) => ({ ...scenario, operation }))),
+    )("keeps $operation immediately readable with $name while the KV lease is busy", async (scenario) => {
+      const previous =
+        scenario.operation === "update"
+          ? await create(flow("paired", "after_click", { rows: [{ landing_id: "2", offer_id: "1" }] }))
+          : null;
+      const previousKv = values.get("flows:1");
+      const historyBefore = Number(DB.raw.prepare("SELECT COUNT(*) n FROM runtime_flow_versions").get().n);
+      DB.raw.exec(
+        "UPDATE flow_campaign_publications SET lease_token='busy',lease_until='2099-01-01' WHERE campaign_id='1'",
+      );
+      const response = await call(
+        previous ? "PUT" : "POST",
+        previous ? `/api/admin/flows/${previous.id}` : "/api/admin/flows",
+        flow("paired", "after_click", {
+          rows: scenario.rows,
+          ...(previous ? { schema_revision: previous.schema_revision } : {}),
+        }),
+      );
+      expect(response.status).toBe(previous ? 200 : 201);
+      const { row } = (await response.json()) as { row: Row };
+      expect(values.get("flows:1")).toBe(previousKv);
+      expect(
+        DB.raw.prepare("SELECT lease_token FROM flow_campaign_publications WHERE campaign_id='1'").get(),
+      ).toMatchObject({ lease_token: "busy" });
+      expect(Number(DB.raw.prepare("SELECT COUNT(*) n FROM runtime_flow_versions").get().n)).toBe(historyBefore + 1);
+      const live = await loadLiveClickConfig(DB, "1");
+      const saved = live!.flows.find((entry) => entry.flowId === String(row.id));
+      expect(saved).toMatchObject({ flowDeliveryVersion: 2, schemaRevision: row.schema_revision });
+      const version = await loadFlowDeliveryVersion(DB, String(row.id), saved!.flowVersionId!);
+      expect(version!.mode).toBe("paired");
+      if (version!.mode !== "paired") throw new Error("Expected paired delivery");
+      expect(
+        version!.pairs.map((pair) => [pair.rowId, pair.landingId, pair.offerId, pair.weight, pair.position]),
+      ).toEqual(scenario.expected);
+    });
   });
 
   it("preserves legacy paired Before arbitrary HTML and empty HTML fallback without requiring controlled CTA", async () => {
