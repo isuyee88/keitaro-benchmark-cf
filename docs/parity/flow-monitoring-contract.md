@@ -42,6 +42,32 @@ runtime action invalidates cached detail and blocks an obsolete Flow Save; only
 explicit Reload replaces its draft. History is independently paginated in stable
 pages of 20 with visible unavailable/retry states.
 
+Both standalone Create Flow and Campaign inline Create Flow allow directly
+editable Monitoring task cards before the parent exists. Add immediately counts
+the new card, Remove discards that card, and outer Apply validates all cards and
+saves the Flow and tasks together. Cancel before submission makes no writes.
+The Monitoring switch controls execution; it is independent of the task count.
+
+Atomic creation accepts `create_request_id` (UUID) and up to 50
+`monitoring_tasks` on `POST /api/admin/flows`. Parent, Schema collections, tasks
+and an immutable creation receipt commit in the same D1 batch. Retrying the same
+UUID and normalized payload returns the original response, even after later
+configuration edits or an explicitly authorized purge; it never recreates that
+historical Flow. Reusing a key for different input returns
+`flow_create_request_conflict`. A guarded create known to have written nothing
+returns `flow_create_not_committed`; the first such response permits correction.
+These fields are rejected on Flow updates; saved tasks retain their existing
+revision guarded endpoints.
+
+Before sending, the browser stores the submitted payload in session storage,
+separately for standalone creation and each inline Campaign. Unknown results
+lock the submitted configuration and offer Retry original creation, including
+after refresh. A later ordinary rejection cannot discard an earlier unknown
+outcome. Storage failure prevents the first network write. No automatic remote
+cleanup is part of creation or recovery. The expansion migration retains
+receipts independently of Flow lifetime; rollout evidence belongs to the stage
+and PR, not to these source-level guarantees.
+
 Local real-SQL tests include 404/410 landing removal, disable/replace/grab actions,
 normal API alternatives-only execution, AV zero-fetch behavior, lease/Flow
 conflicts, publication failure and late-write races. Chromium fixture tests cover
