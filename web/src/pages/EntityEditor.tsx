@@ -51,6 +51,15 @@ import {
 import { flowPoolPayload, parseFlowPool, type FlowPoolEntry } from "../lib/flow-pools";
 import { exportFlowSchema, importFlowSchema } from "../lib/flow-schema-transfer";
 import { FLOW_ACTION_TYPES, resolveFlowTarget, type FlowSchemaMode } from "../../../shared/flow-schema";
+import { schemaActionLabel } from "../../../shared/flow-display-labels";
+import {
+  flowFilterCount,
+  flowMonitoringCount,
+  flowTabCount,
+  type FlowCountState,
+  type FlowFilterDraftCount,
+} from "../lib/flow-display";
+import { useFlowMonitoringTasks } from "../lib/flow-monitoring";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../../shared/postback-statuses";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
@@ -804,7 +813,7 @@ function FlowSchemaFields({
         <p role="alert" data-testid="flow-schema-error" className="text-sm text-[var(--tc-neg)]">
           {error}
           {mode === null &&
-            ` Existing click behavior: ${runtime.mode === "direct" ? "Direct URL" : runtime.mode === "action" ? `Action (${runtime.actionType})` : "Landing pages & offers"}. Review the saved targets below, then choose one mode to edit. Choosing a mode clears incompatible targets from the draft before saving.`}
+            ` Existing click behavior: ${runtime.mode === "direct" ? "Direct URL" : runtime.mode === "action" ? `Action (${schemaActionLabel(runtime.actionType ?? "")})` : "Landing pages & offers"}. Review the saved targets below, then choose one mode to edit. Choosing a mode clears incompatible targets from the draft before saving.`}
         </p>
       )}
       {mode === null && (
@@ -824,7 +833,7 @@ function FlowSchemaFields({
             {form.action_type && (
               <div>
                 <dt className="text-xs text-[var(--tc-muted)]">Action</dt>
-                <dd>{String(form.action_type)}</dd>
+                <dd>{schemaActionLabel(String(form.action_type))}</dd>
                 {form.action_payload && <dd className="whitespace-pre-wrap">{String(form.action_payload)}</dd>}
               </div>
             )}
@@ -1012,7 +1021,7 @@ function FlowSchemaFields({
               <option value="">Choose an Action</option>
               {FLOW_ACTION_TYPES.map((value) => (
                 <option key={value} value={value}>
-                  {value === "send_to_campaign" ? "Send to Campaign" : value}
+                  {schemaActionLabel(value)}
                 </option>
               ))}
             </select>
@@ -1119,6 +1128,42 @@ const EMPTY_FLOW: FlowForm = {
 type FlowStatsRange = "24h" | "7d" | "30d";
 const FLOW_STATS_HOURS: Record<FlowStatsRange, number> = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
 
+function EditorTabButton({
+  label,
+  active,
+  count,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  count?: FlowCountState;
+  onClick: () => void;
+}) {
+  const descriptionId = useId();
+  const display = count && (label === "Filters" || label === "Monitoring") ? flowTabCount(label, count) : undefined;
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={display ? label : undefined}
+        aria-describedby={display ? descriptionId : undefined}
+        aria-pressed={active}
+        className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
+          active ? "border-[var(--tc-text)] text-[var(--tc-text)]" : "border-transparent text-[var(--tc-muted)]"
+        }`}
+        onClick={onClick}
+      >
+        {display?.text ?? label}
+      </button>
+      {display && (
+        <span id={descriptionId} className="sr-only">
+          {display.description}
+        </span>
+      )}
+    </>
+  );
+}
+
 export default function EntityEditor({ name }: { name: EntityName }) {
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
@@ -1142,6 +1187,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const [flowOpen, setFlowOpen] = useState(false);
   const [favouriteFlowsOnly, setFavouriteFlowsOnly] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
+  const [filterDraftCount, setFilterDraftCount] = useState<FlowFilterDraftCount>();
+  const [newFilterDraftCount, setNewFilterDraftCount] = useState<FlowFilterDraftCount>();
   const [flowTab, setFlowTab] = useState("Main");
   const [newFlowMode, setNewFlowMode] = useState<FlowSchemaMode>("landings");
   const [newFlowRows, setNewFlowRows] = useState<FlowRowEntry[]>([]);
@@ -1180,6 +1227,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     // #104-S1：flows 编辑回显多行 rotation 行（GET /:id 附带 schema_rows）。
     const rd = q.data as Record<string, unknown>;
     if (name === "flows") {
+      setFilterDraftCount(undefined);
       setMonitoringFlowChanged(false);
       setSchemaLoadError("");
       setForm({ ...rowToForm(config, q.data), landing_offer_mode: String(rd.landing_offer_mode ?? "paired") });
@@ -1204,6 +1252,21 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       setSchemaMode(flowSchemaFormMode(rd, rows));
     }
   }
+
+  const monitoringTasks = useFlowMonitoringTasks(
+    name === "flows" && !isNew ? id : undefined,
+    name === "flows" && !isNew && seenQData !== null && !q.isError,
+  );
+  const savedFilterCount: FlowCountState =
+    !isNew && seenQData === null
+      ? { status: q.isError ? "error" : "loading" }
+      : flowFilterCount(String(form.filters ?? ""), filterDraftCount);
+  const savedMonitoringCount: FlowCountState = isNew
+    ? { status: "known", count: 0 }
+    : q.isError
+      ? { status: "error" }
+      : flowMonitoringCount(monitoringTasks);
+  const newFilterCount = flowFilterCount(flowForm.filters, newFilterDraftCount);
 
   const close = () => navigate(config.path);
 
@@ -1404,6 +1467,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       void refreshEntityCache(qc, "flows");
       setFlowOpen(false);
       setFlowForm(EMPTY_FLOW);
+      setNewFilterDraftCount(undefined);
       setNewFlowRows([]);
       setNewLandingPool([]);
       setNewOfferPool([]);
@@ -2074,6 +2138,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 title={isNew ? "Save the campaign first" : undefined}
                 onClick={() => {
                   setFlowForm(EMPTY_FLOW);
+                  setNewFilterDraftCount(undefined);
                   setNewFlowRows([]);
                   setNewLandingPool([]);
                   setNewOfferPool([]);
@@ -2270,21 +2335,21 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   <Icon name="close" width={18} height={18} />
                 </button>
               </header>
-              <div className="flex flex-wrap gap-x-4 border-b border-[var(--tc-border)] px-6">
+              <div className="flex flex-wrap gap-x-4 gap-y-2 border-b border-[var(--tc-border)] px-6">
                 {["Main", "Schema", "Filters", "Monitoring", "Notes"].map((tab) => (
-                  <button
+                  <EditorTabButton
                     key={tab}
-                    type="button"
-                    aria-pressed={flowTab === tab}
-                    className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
-                      flowTab === tab
-                        ? "border-[var(--tc-text)] text-[var(--tc-text)]"
-                        : "border-transparent text-[var(--tc-muted)]"
-                    }`}
+                    label={tab}
+                    active={flowTab === tab}
+                    count={
+                      tab === "Filters"
+                        ? newFilterCount
+                        : tab === "Monitoring"
+                          ? { status: "known", count: 0 }
+                          : undefined
+                    }
                     onClick={() => setFlowTab(tab)}
-                  >
-                    {tab}
-                  </button>
+                  />
                 ))}
               </div>
               <div className="max-h-[60vh] space-y-5 overflow-y-auto px-6 py-4">
@@ -2388,6 +2453,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     value={flowForm.filters}
                     active={flowTab === "Filters"}
                     onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
+                    onCountChange={setNewFilterDraftCount}
                   />
                 </div>
                 {flowTab === "Monitoring" && (
@@ -2494,21 +2560,23 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           </header>
 
           {ui.tabs && (
-            <div className="flex flex-wrap gap-x-4 border-b border-[var(--tc-border)] px-6">
+            <div className="flex flex-wrap gap-x-4 gap-y-2 border-b border-[var(--tc-border)] px-6">
               {ui.tabs.map((t) => (
-                <button
+                <EditorTabButton
                   key={t}
-                  type="button"
-                  aria-pressed={tab === t}
-                  className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
-                    tab === t
-                      ? "border-[var(--tc-text)] text-[var(--tc-text)]"
-                      : "border-transparent text-[var(--tc-muted)]"
-                  }`}
+                  label={t}
+                  active={tab === t}
+                  count={
+                    name === "flows"
+                      ? t === "Filters"
+                        ? savedFilterCount
+                        : t === "Monitoring"
+                          ? savedMonitoringCount
+                          : undefined
+                      : undefined
+                  }
                   onClick={() => setTab(t)}
-                >
-                  {t}
-                </button>
+                />
               ))}
             </div>
           )}
@@ -2573,6 +2641,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       value={String(form.filters ?? "")}
                       active={tab === "Filters"}
                       onChange={(filters) => setForm((current) => ({ ...current, filters }))}
+                      onCountChange={setFilterDraftCount}
                     />
                   </div>
                 )}
@@ -2581,6 +2650,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     <FlowMonitoringPanel
                       flowId={id!}
                       active={tab === "Monitoring"}
+                      tasks={monitoringTasks}
                       flowChanged={monitoringFlowChanged}
                       onFlowChanged={() => {
                         setMonitoringFlowChanged(true);

@@ -12,6 +12,7 @@ import {
 import { filterRowEditorError } from "../lib/flow-filter-form";
 import { fetchGeoProfiles, geoProfilesQueryKey } from "../lib/geo-profiles";
 import { countryProfileInsertion } from "../../../shared/countries";
+import type { FlowFilterDraftCount } from "../lib/flow-display";
 
 type DraftRow = FlowFilterRow & { text: string };
 const draftRow = (row: FlowFilterRow): DraftRow => ({ ...row, text: row.values.join(", ") });
@@ -43,10 +44,12 @@ export default function FlowFiltersEditor({
   value,
   active,
   onChange,
+  onCountChange,
 }: {
   value: string;
   active: boolean;
   onChange: (next: string) => void;
+  onCountChange?: (next: FlowFilterDraftCount) => void;
 }) {
   const [draft, setDraft] = useState(() => readDraft(value));
   const [insertionError, setInsertionError] = useState("");
@@ -67,6 +70,7 @@ export default function FlowFiltersEditor({
     const source = JSON.stringify({ version: 2, mode, rows: rows.map(({ text: _text, ...row }) => row) });
     setDraft({ source, rows, mode, error: "" });
     onChange(source);
+    onCountChange?.({ source, status: "known", count: rows.length });
   };
   const update = (index: number, patch: Partial<DraftRow>) =>
     commit(draft.rows.map((row, current) => (current === index ? { ...row, ...patch } : row)));

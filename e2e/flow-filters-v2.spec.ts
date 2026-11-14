@@ -57,9 +57,7 @@ async function editorApi(page: Page, entity = "flows", extra: Record<string, unk
   return state;
 }
 
-test("#190 Filters preserve duplicate rows, per-value relations, safe masks and explicit empty matches", async ({
-  page,
-}) => {
+test("#299 #190 Filters count duplicate rows while preserving per-value relations and metadata", async ({ page }) => {
   const filters = {
     version: 2,
     mode: "OR",
@@ -84,7 +82,10 @@ test("#190 Filters preserve duplicate rows, per-value relations, safe masks and 
   };
   const state = await editorApi(page, "flows", { filters: JSON.stringify(filters) });
   await page.goto("/flows/1");
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const filtersTab = page.getByRole("button", { name: "Filters", exact: true });
+  await expect(filtersTab).toHaveText("Filters (2)");
+  await expect(filtersTab).toHaveAccessibleDescription("2 filters");
+  await filtersTab.click();
   await expect(page.getByLabel("Filter type 1")).toHaveValue("parameter");
   await expect(page.getByLabel("Filter type 2")).toHaveValue("parameter");
   await expect(page.getByLabel("Filter parameter 1")).toHaveValue("creative");
@@ -93,12 +94,64 @@ test("#190 Filters preserve duplicate rows, per-value relations, safe masks and 
   await expect(page.getByLabel("Filter value relation 2")).toHaveValue("AND");
   await expect(page.getByLabel("Filter mode 2")).toHaveValue("reject");
   await page.getByLabel("Filter values 2").fill("blocked, fraud");
+  await expect(filtersTab).toHaveText("Filters (2)");
+  await page.getByTestId("flow-filters-add").click();
+  await expect(page.getByLabel("Filter values 3")).toHaveValue("");
+  await expect(filtersTab).toHaveText("Filters (3)");
+  await expect(filtersTab).toHaveAccessibleDescription("3 filters");
+  await page.getByRole("button", { name: "Main", exact: true }).click();
+  await filtersTab.click();
+  await expect(page.getByLabel("Filter values 3")).toHaveValue("");
+  await expect(filtersTab).toHaveText("Filters (3)");
+  await page.getByRole("button", { name: "Remove filter 3", exact: true }).click();
+  await expect(filtersTab).toHaveText("Filters (2)");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(JSON.parse(String(state.writes[0].filters))).toEqual({
     ...filters,
     rows: [filters.rows[0], { ...filters.rows[1], values: ["blocked", "fraud"] }],
   });
+});
+
+test("#299 malformed saved Filters expose an unavailable count instead of zero", async ({ page }) => {
+  await editorApi(page, "flows", { filters: "{broken" });
+  await page.goto("/flows/1");
+  const filters = page.getByRole("button", { name: "Filters", exact: true });
+  await expect(filters).toHaveText("Filters (?)");
+  await expect(filters).toHaveAccessibleDescription("Filter count unavailable");
+  await filters.click();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+});
+
+test("#299 Flow tab count labels remain separated at mobile and desktop widths", async ({ page }) => {
+  await editorApi(page, "flows", { filters: JSON.stringify({ country: ["US", "CA"] }) });
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/flows/1");
+    const dialog = page.getByRole("dialog");
+    const filters = dialog.getByRole("button", { name: "Filters", exact: true });
+    const monitoring = dialog.getByRole("button", { name: "Monitoring", exact: true });
+    await expect(filters).toHaveText("Filters (1)");
+    await expect(monitoring).toHaveText("Monitoring (0)");
+    const tabs = await dialog
+      .getByRole("button", { name: /^(Main|Schema|Filters|Monitoring|Notes)$/ })
+      .evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const rect = button.getBoundingClientRect();
+          return { text: button.textContent, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        }),
+      );
+    expect(tabs).toHaveLength(5);
+    for (const [index, tab] of tabs.entries()) {
+      expect(tab.left, `${width}px ${tab.text} left edge`).toBeGreaterThanOrEqual(0);
+      expect(tab.right, `${width}px ${tab.text} right edge`).toBeLessThanOrEqual(width);
+      for (const other of tabs.slice(index + 1)) {
+        const overlapWidth = Math.min(tab.right, other.right) - Math.max(tab.left, other.left);
+        const overlapHeight = Math.min(tab.bottom, other.bottom) - Math.max(tab.top, other.top);
+        expect(overlapWidth <= 0 || overlapHeight <= 0, `${width}px ${tab.text} overlaps ${other.text}`).toBe(true);
+      }
+    }
+  }
 });
 
 test("#190 Filters expose trusted-input limits and disable provider-only choices with reasons", async ({ page }) => {

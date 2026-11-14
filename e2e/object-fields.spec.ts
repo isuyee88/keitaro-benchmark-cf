@@ -381,7 +381,7 @@ test("#17 Flow Schema/Monitoring/Notes 保存后读回", async ({ page }) => {
   await page.getByText("Advanced legacy delivery", { exact: true }).click();
   await page.getByLabel("Legacy delivery").selectOption("preload");
   await page.getByRole("button", { name: "Monitoring", exact: true }).click();
-  await page.getByLabel("Monitoring").check();
+  await page.getByRole("checkbox", { name: "Monitoring", exact: true }).check();
   await page.getByRole("button", { name: "Notes", exact: true }).click();
   await page.getByLabel("Notes").fill("flow note");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -856,7 +856,7 @@ test("#104-S2 Flow Schema 显式切换 Direct URL 后清空 inactive targets", a
 });
 
 // #104-S3：Flow Action——选 show_html 出 payload 文本域、保存回读；do_nothing 无 payload 框。
-test("#104-S3 Flow Action 类型与 payload 保存回读", async ({ page }) => {
+test("#299 #104-S3 Flow Action readable labels preserve values and payload", async ({ page }) => {
   const store = await mockEntities(page, {
     flows: [
       {
@@ -886,6 +886,17 @@ test("#104-S3 Flow Action 类型与 payload 保存回读", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   // 默认无 action → payload 框不存在；选 do_nothing 也不出现。
   const typeSel = page.getByTestId("flow-action-type");
+  await expect(typeSel.locator("option")).toHaveText([
+    "Choose an Action",
+    "Show as text",
+    "Show as HTML",
+    "404 NotFound",
+    "Do nothing",
+    "Send to campaign",
+  ]);
+  expect(
+    await typeSel.locator("option").evaluateAll((options) => options.map((option) => option.getAttribute("value"))),
+  ).toEqual(["", "show_text", "show_html", "show_404", "do_nothing", "send_to_campaign"]);
   await expect(typeSel).toHaveValue("");
   await expect(page.getByTestId("flow-action-payload")).toHaveCount(0);
   await typeSel.selectOption("do_nothing");
@@ -905,7 +916,54 @@ test("#104-S3 Flow Action 类型与 payload 保存回读", async ({ page }) => {
   await expect(page.getByTestId("flow-action-payload")).toHaveValue("<b>Action LP</b>");
 });
 
-test("#104 legacy and imported Schema conflicts retain every target until an explicit mode choice", async ({
+for (const context of ["standalone", "Campaign inline"] as const) {
+  test(`#299 ${context} creation shows readable Action options and counts unsaved filter rows only`, async ({
+    page,
+  }) => {
+    await mockEntities(page, { campaigns: [{ id: "c1", name: "Count campaign", state: "inactive" }] });
+    const inline = context === "Campaign inline";
+    await page.goto(inline ? "/campaigns/c1" : "/flows/new");
+    if (inline) await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    const filters = dialog.getByRole("button", { name: "Filters", exact: true });
+    const monitoring = dialog.getByRole("button", { name: "Monitoring", exact: true });
+    await expect(filters).toHaveText("Filters (0)");
+    await expect(filters).toHaveAccessibleDescription("0 filters");
+    await expect(monitoring).toHaveText("Monitoring (0)");
+    await expect(monitoring).toHaveAccessibleDescription("0 monitoring tasks");
+    await dialog.getByRole("button", { name: "Schema", exact: true }).click();
+    await dialog.getByRole("radio", { name: "Action", exact: true }).check();
+    const action = dialog.getByTestId("flow-action-type");
+    await expect(action.locator("option")).toHaveText([
+      "Choose an Action",
+      "Show as text",
+      "Show as HTML",
+      "404 NotFound",
+      "Do nothing",
+      "Send to campaign",
+    ]);
+    expect(
+      await action.locator("option").evaluateAll((options) => options.map((option) => option.getAttribute("value"))),
+    ).toEqual(["", "show_text", "show_html", "show_404", "do_nothing", "send_to_campaign"]);
+    await filters.click();
+    await dialog.getByTestId("flow-filters-add").click();
+    await expect(dialog.getByLabel("Filter values 1")).toHaveValue("");
+    await expect(filters).toHaveText("Filters (1)");
+    await expect(filters).toHaveAccessibleDescription("1 filter");
+    await monitoring.click();
+    await dialog.getByRole("checkbox", { name: "Monitoring", exact: true }).check();
+    await expect(monitoring).toHaveText("Monitoring (0)");
+    await expect(monitoring).toHaveAccessibleDescription("0 monitoring tasks");
+    await filters.click();
+    await expect(dialog.getByLabel("Filter values 1")).toHaveValue("");
+    await expect(filters).toHaveText("Filters (1)");
+    await dialog.getByRole("button", { name: "Remove filter 1", exact: true }).click();
+    await expect(filters).toHaveText("Filters (0)");
+    await expect(filters).toHaveAccessibleDescription("0 filters");
+  });
+}
+
+test("#299 #104 legacy and imported Schema conflicts retain every target until an explicit mode choice", async ({
   page,
 }) => {
   const store = await mockEntities(page, {
@@ -925,7 +983,7 @@ test("#104 legacy and imported Schema conflicts retain every target until an exp
   });
   await page.goto("/flows/legacy");
   await page.getByRole("button", { name: "Schema", exact: true }).click();
-  await expect(page.getByTestId("flow-schema-error")).toContainText("Existing click behavior: Action (show_text)");
+  await expect(page.getByTestId("flow-schema-error")).toContainText("Existing click behavior: Action (Show as text)");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   const snapshot = page.getByTestId("flow-conflict-targets");
   await expect(snapshot).toContainText("https://");

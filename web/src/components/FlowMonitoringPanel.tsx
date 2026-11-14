@@ -1,23 +1,13 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
-
-interface MonitoringTask {
-  id: number;
-  target_type: string;
-  target_value: string;
-  condition_type: string;
-  condition_value: string | null;
-  action_type: string;
-  action_value: string | null;
-  alternative_urls?: string;
-  scan_page?: number;
-  interval_minutes: number;
-  state: string;
-  task_revision?: string;
-  last_run_at: string | null;
-  last_result: string | null;
-}
+import type { FlowMonitoringTasks, MonitoringTask } from "../lib/flow-monitoring";
+import {
+  MONITORING_ACTION_LABELS,
+  MONITORING_CONDITION_LABELS,
+  monitoringActionLabel,
+  monitoringConditionLabel,
+} from "../../../shared/flow-display-labels";
 
 interface MonitoringRun {
   outcome: string;
@@ -73,12 +63,14 @@ const HISTORY_LIMIT = 20;
 export default function FlowMonitoringPanel({
   flowId,
   active,
+  tasks,
   flowChanged,
   onFlowChanged,
   onReloadFlow,
 }: {
   flowId: string;
   active: boolean;
+  tasks: FlowMonitoringTasks;
   flowChanged: boolean;
   onFlowChanged: () => void;
   onReloadFlow: () => Promise<void>;
@@ -89,12 +81,6 @@ export default function FlowMonitoringPanel({
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<MonitoringRun | null>(null);
   const [offset, setOffset] = useState(0);
-  const tasks = useQuery({
-    queryKey: ["monitoring-tasks", flowId],
-    queryFn: ({ signal }) =>
-      apiFetch<{ tasks: MonitoringTask[] }>(`/api/admin/flows/${flowId}/monitoring-tasks`, { signal }),
-    retry: false,
-  });
   const history = useQuery({
     queryKey: ["monitoring-events", flowId, offset],
     enabled: active,
@@ -257,9 +243,9 @@ export default function FlowMonitoringPanel({
                   {task.target_type === "url" ? task.target_value : `Offer #${task.target_value}`}
                 </span>
                 <span className="text-[var(--tc-muted)]">
-                  {task.condition_type}
-                  {task.condition_value ? ` "${task.condition_value}"` : ""} → {task.action_type} · every{" "}
-                  {task.interval_minutes}m
+                  {monitoringConditionLabel(task.condition_type)}
+                  {task.condition_value ? ` "${task.condition_value}"` : ""} → {monitoringActionLabel(task.action_type)}{" "}
+                  · every {task.interval_minutes}m
                 </span>
                 {task.state === "paused" && (
                   <span className="rounded bg-[var(--tc-border)] px-1.5 py-0.5 text-xs">Paused</span>
@@ -337,12 +323,11 @@ export default function FlowMonitoringPanel({
                 value={taskForm.condition_type}
                 onChange={(event) => updateForm({ condition_type: event.target.value })}
               >
-                <option value="not_respond">Does not respond</option>
-                <option value="url_is_down">URL is down (legacy)</option>
-                <option value="contains">Contains</option>
-                <option value="not_contains">Not contains</option>
-                <option value="av_detected">Antivirus detected</option>
-                <option value="always">Always</option>
+                {Object.entries(MONITORING_CONDITION_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </label>
             {needsConditionValue && (
@@ -370,11 +355,11 @@ export default function FlowMonitoringPanel({
                 value={taskForm.action_type}
                 onChange={(event) => updateForm({ action_type: event.target.value })}
               >
-                <option value="disable_flow">Disable flow</option>
-                <option value="do_nothing">Do nothing</option>
-                <option value="replace_direct_url">Replace to</option>
-                <option value="grab_from_page">Grab from page</option>
-                <option value="webhook">Webhook</option>
+                {Object.entries(MONITORING_ACTION_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </label>
             {!["disable_flow", "do_nothing"].includes(taskForm.action_type) && (

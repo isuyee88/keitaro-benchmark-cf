@@ -510,7 +510,7 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await pickRelation(dialog, "Row 1 offer", "Offer A");
 
   await dialog.getByRole("button", { name: "Monitoring", exact: true }).click();
-  await dialog.getByLabel("Monitoring").check();
+  await dialog.getByRole("checkbox", { name: "Monitoring", exact: true }).check();
 
   await dialog.getByRole("button", { name: "Filters", exact: true }).click();
   await dialog.getByTestId("flow-filters-add").click();

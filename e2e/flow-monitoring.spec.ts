@@ -124,6 +124,129 @@ test("#172 Monitoring creates complete settings and edits with the loaded task r
   expect(control.writes[1]).toMatchObject({ task_revision: "task-next", state: "paused" });
 });
 
+test("#299 Monitoring counts paused tasks and changes totals only after successful mutations and refetch", async ({
+  page,
+}) => {
+  const { fixture } = await monitoringApi(page);
+  let tasks = [fixture, { ...fixture, id: 2, state: "paused" }];
+  let reads = 0;
+  let failCreate = true;
+  let failDelete = true;
+  await page.route("**/api/admin/flows/1/monitoring-tasks**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      if (failCreate)
+        return route.fulfill({ status: 503, json: { ok: false, error: "Task creation temporarily unavailable" } });
+      const task = { ...fixture, ...request.postDataJSON(), id: 3 };
+      tasks = [...tasks, task];
+      return route.fulfill({ status: 201, json: { ok: true, task } });
+    }
+    if (request.method() === "DELETE") {
+      if (failDelete)
+        return route.fulfill({ status: 503, json: { ok: false, error: "Task deletion temporarily unavailable" } });
+      tasks = tasks.filter((task) => task.id !== 3);
+      return route.fulfill({ json: { ok: true } });
+    }
+    reads++;
+    return route.fulfill({ json: { ok: true, tasks } });
+  });
+  await page.goto("/flows/1");
+  const monitoring = page.getByRole("button", { name: "Monitoring", exact: true });
+  await expect(monitoring).toHaveText("Monitoring (2)");
+  await expect(monitoring).toHaveAccessibleDescription("2 monitoring tasks");
+  await monitoring.click();
+  await expect(page.getByTestId("monitoring-task-2")).toContainText("Paused");
+  await page.getByTestId("monitoring-add").click();
+  await page.getByLabel("Target", { exact: true }).fill("https://third.example/");
+  await page.getByTestId("monitoring-save").click();
+  await expect(page.getByTestId("flow-monitoring-panel").getByRole("alert")).toContainText(
+    "Task creation temporarily unavailable",
+  );
+  await expect(monitoring).toHaveText("Monitoring (2)");
+  await expect(monitoring).toHaveAccessibleDescription("2 monitoring tasks");
+  expect(reads).toBe(1);
+  failCreate = false;
+  await page.getByTestId("monitoring-save").click();
+  await expect.poll(() => reads).toBe(2);
+  await expect(page.getByTestId("monitoring-task-3")).toBeVisible();
+  await expect(monitoring).toHaveText("Monitoring (3)");
+  await expect(monitoring).toHaveAccessibleDescription("3 monitoring tasks");
+  await page.getByTestId("monitoring-delete-3").click();
+  await expect(page.getByTestId("flow-monitoring-panel").getByRole("alert")).toContainText(
+    "Task deletion temporarily unavailable",
+  );
+  await expect(monitoring).toHaveText("Monitoring (3)");
+  expect(reads).toBe(2);
+  failDelete = false;
+  await page.getByTestId("monitoring-delete-3").click();
+  await expect.poll(() => reads).toBe(3);
+  await expect(page.getByTestId("monitoring-task-3")).toHaveCount(0);
+  await expect(monitoring).toHaveText("Monitoring (2)");
+  await expect(monitoring).toHaveAccessibleDescription("2 monitoring tasks");
+});
+
+test("#299 Monitoring task loading and errors expose unknown totals instead of zero and recover on retry", async ({
+  page,
+}) => {
+  await monitoringApi(page);
+  let release: (() => void) | undefined;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let fail = true;
+  await page.route("**/api/admin/flows/1/monitoring-tasks", async (route) => {
+    await pending;
+    return route.fulfill(
+      fail
+        ? { status: 503, json: { ok: false, error: "Tasks temporarily unavailable" } }
+        : { json: { ok: true, tasks: [] } },
+    );
+  });
+  try {
+    await page.goto("/flows/1");
+    const monitoring = page.getByRole("button", { name: "Monitoring", exact: true });
+    await expect(monitoring).toHaveText("Monitoring (…)");
+    await expect(monitoring).toHaveAccessibleDescription("Monitoring task count loading");
+    await monitoring.click();
+    await expect(page.getByTestId("flow-monitoring-panel")).toContainText("Loading monitoring tasks");
+    release!();
+    await expect(monitoring).toHaveText("Monitoring (?)");
+    await expect(monitoring).toHaveAccessibleDescription("Monitoring task count unavailable");
+    await expect(page.getByTestId("flow-monitoring-panel").getByRole("alert")).toContainText(
+      "Tasks temporarily unavailable",
+    );
+    fail = false;
+    await page.getByRole("button", { name: "Retry tasks", exact: true }).click();
+    await expect(monitoring).toHaveText("Monitoring (0)");
+    await expect(monitoring).toHaveAccessibleDescription("0 monitoring tasks");
+  } finally {
+    release!();
+  }
+});
+
+test("#299 malformed Monitoring task responses stay unavailable and recover without losing the editor", async ({
+  page,
+}) => {
+  await monitoringApi(page);
+  let payload: unknown = { tasks: "invalid" };
+  await page.route("**/api/admin/flows/1/monitoring-tasks", (route) => route.fulfill({ json: payload }));
+  for (const malformed of [{ tasks: "invalid" }, {}, { tasks: null }, { tasks: [null] }]) {
+    payload = malformed;
+    await page.goto("/flows/1");
+    const monitoring = page.getByRole("button", { name: "Monitoring", exact: true });
+    await expect(monitoring).toHaveText("Monitoring (?)");
+    await monitoring.click();
+    await expect(page.getByTestId("flow-monitoring-panel").getByRole("alert")).toContainText(
+      "Invalid monitoring tasks response",
+    );
+    await expect(page.getByTestId("flow-monitoring-empty")).toHaveCount(0);
+    payload = { tasks: [] };
+    await page.getByRole("button", { name: "Retry tasks", exact: true }).click();
+    await expect(monitoring).toHaveText("Monitoring (0)");
+    await expect(page.getByTestId("flow-monitoring-empty")).toBeVisible();
+  }
+});
+
 test("#172 Monitoring distinguishes matched conditions from unapplied actions and shows history", async ({ page }) => {
   const { control, fixture } = await monitoringApi(page);
   control.tasks = [fixture];
