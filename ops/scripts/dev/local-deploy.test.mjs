@@ -271,7 +271,7 @@ function adapterFixture(
     rolledBack = false;
   const calls = [];
   const snapshot = () => ({
-    id: active === before ? deploymentBefore : deploymentAfter,
+    id: active === before ? (rolledBack ? "f1343320-4e60-4b18-9568-473f6e4c1990" : deploymentBefore) : deploymentAfter,
     versions: [{ version_id: active, percentage: 100 }],
   });
   const version = () => ({

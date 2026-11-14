@@ -102,6 +102,21 @@ describe("Landing reader2 publisher1 compatibility stage", () => {
     expect(v2Flows()).toBe(0);
   });
 
+  it("does not let an inactive draft bypass the new active v2 publication gate", async () => {
+    const draft = await call("POST", "/api/admin/flows", paired({ state: "inactive" }), "1");
+    expect(draft.status).toBe(201);
+    const row = ((await draft.json()) as { row: Row }).row;
+    const activated = await call(
+      "PUT",
+      `/api/admin/flows/${row.id}`,
+      paired({ schema_revision: row.schema_revision }),
+      "1",
+    );
+    expect(activated.status).toBe(409);
+    expect(await activated.json()).toMatchObject({ code: "landing_delivery_publisher_required" });
+    expect(DB.raw.prepare("SELECT state FROM flows WHERE id=?").get(row.id).state).toBe("inactive");
+  });
+
   it("preserves the live legacy path for an existing local paired After with no v2 pointer", async () => {
     seedLegacy();
     const live = await loadLiveClickConfig(DB, "1");
