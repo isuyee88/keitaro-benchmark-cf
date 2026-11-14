@@ -6,6 +6,10 @@ const CLOCK_SKEW_SECONDS = 300;
 const DOMAINS = { 1: "track:cta:v1\n", 2: "track:cta:v2\n" } as const;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+const externalDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const externalKeySalt = "track:external-landing-cta:key:v2";
+const externalKeyInfo = "track:external-landing-cta:aes-256-gcm:v2";
+const externalAudienceDomain = "track:external-landing-cta:v2\n";
 const internalId = z
   .string()
   .min(1)
@@ -117,7 +121,7 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromBase64(value: string): Uint8Array {
+function fromBase64(value: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) throw new Error("Invalid CTA");
   const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4));
   const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
@@ -229,4 +233,96 @@ export async function verifyCtaDeliveryToken(
   options: { audience: string; now?: number },
 ): Promise<CtaDeliveryTokenPayload | null> {
   return verifyPayload(token, current, previous, options, deliveryPayloadSchema, 2);
+}
+
+async function externalKey(secret: string, usage: "encrypt" | "decrypt"): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: encoder.encode(externalKeySalt),
+      info: encoder.encode(externalKeyInfo),
+    },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    [usage],
+  );
+}
+
+/** Encrypt complete v2 context for an external Landing; its URL still carries a bearer capability. */
+export async function encryptExternalCtaToken(payload: CtaDeliveryTokenPayload, secret: string): Promise<string> {
+  const parsed = deliveryPayloadSchema.safeParse(payload);
+  if (!parsed.success || !validSecret(secret)) throw new Error("Invalid CTA");
+  const plaintext = encoder.encode(canonical(parsed.data));
+  // cte2 + separators + 16 base64url IV characters; ciphertext includes the 16-byte GCM tag.
+  if (22 + Math.ceil(((plaintext.length + 16) * 4) / 3) > CTA_TOKEN_MAX_LENGTH) throw new Error("Invalid CTA");
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        tagLength: 128,
+        additionalData: encoder.encode(externalAudienceDomain + parsed.data.aud),
+      },
+      await externalKey(secret, "encrypt"),
+      plaintext,
+    ),
+  );
+  return `cte2.${toBase64(iv)}.${toBase64(ciphertext)}`;
+}
+
+/** Decrypt external v2 only; authentication failures never fall back to a signed format. */
+export async function decryptExternalCtaToken(
+  token: string,
+  current: string,
+  previous: string,
+  options: { audience: string; now?: number },
+): Promise<CtaDeliveryTokenPayload | null> {
+  if (typeof token !== "string" || token.length > CTA_TOKEN_MAX_LENGTH) return null;
+  const now = options.now ?? Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(now) || now < 0 || !validOrigin(options.audience)) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== "cte2") return null;
+  try {
+    const iv = fromBase64(parts[1]);
+    const ciphertext = fromBase64(parts[2]);
+    if (iv.length !== 12 || ciphertext.length <= 16) return null;
+    let plaintext: ArrayBuffer | undefined;
+    for (const secret of [current, previous]) {
+      if (!validSecret(secret)) continue;
+      try {
+        plaintext = await crypto.subtle.decrypt(
+          {
+            name: "AES-GCM",
+            iv,
+            tagLength: 128,
+            additionalData: encoder.encode(externalAudienceDomain + options.audience),
+          },
+          await externalKey(secret, "decrypt"),
+          ciphertext,
+        );
+        break;
+      } catch {
+        // A valid in-flight capability may have been issued with the previous key.
+      }
+    }
+    if (!plaintext) return null;
+    const json = externalDecoder.decode(plaintext);
+    const parsed = deliveryPayloadSchema.safeParse(JSON.parse(json));
+    if (!parsed.success) return null;
+    const payload = parsed.data;
+    if (
+      canonical(payload) !== json ||
+      payload.aud !== options.audience ||
+      payload.expiresAt <= now ||
+      payload.issuedAt > now + CLOCK_SKEW_SECONDS
+    )
+      return null;
+    return payload;
+  } catch {
+    return null;
+  }
 }

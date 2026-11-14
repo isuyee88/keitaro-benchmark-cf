@@ -42,6 +42,13 @@ const landingSchema = z.strictObject({
   landingId: id,
   delivery: z.discriminatedUnion("kind", [localDelivery, redirectDelivery]),
 });
+// Keep local HTML out of JSON storage: escaping a valid 1 MiB HTML string can
+// exceed D1's 2,000,000-byte string/row limit. Its full bytes still enter the hash.
+const landingMetadataSchema = z.strictObject({
+  v: z.literal(2),
+  landingId: id,
+  delivery: z.discriminatedUnion("kind", [localDelivery.omit({ html: true }), redirectDelivery]),
+});
 const landingEntry = z.strictObject({ landingId: id, landingVersionId: hash, weight, position });
 const offerEntry = z.strictObject({ offerId: id, weight, position });
 const pairEntry = z
@@ -79,7 +86,16 @@ const pairedSchema = z.strictObject({
   pairs: z
     .array(pairEntry)
     .max(50)
-    .refine((pairs) => new Set(pairs.map((entry) => entry.rowId)).size === pairs.length),
+    .refine((pairs) => new Set(pairs.map((entry) => entry.rowId)).size === pairs.length)
+    .refine((pairs) => {
+      const versions = new Map<string, string | null>();
+      for (const pair of pairs) {
+        if (!pair.landingId) continue;
+        if (versions.has(pair.landingId) && versions.get(pair.landingId) !== pair.landingVersionId) return false;
+        versions.set(pair.landingId, pair.landingVersionId);
+      }
+      return true;
+    }),
 });
 const flowSchema = z.discriminatedUnion("mode", [independentSchema, pairedSchema]);
 
@@ -123,6 +139,7 @@ interface LandingRow {
   landing_id: string;
   delivery_version_id: string;
   payload_json: string;
+  html: string | null;
 }
 interface FlowRow {
   flow_id: string;
@@ -142,17 +159,26 @@ function decoded(json: string): unknown {
 /** Management-only configuration history; this function does not establish target eligibility. */
 export async function saveLandingDeliveryVersion(db: D1Database, input: unknown): Promise<LandingDeliveryVersion> {
   const payload = parseLanding(input);
-  const json = canonical(payload);
-  const landingVersionId = await digest(json);
+  const landingVersionId = await digest(canonical(payload));
+  const html = payload.delivery.kind === "local" ? payload.delivery.html : null;
+  const metadata =
+    payload.delivery.kind === "local"
+      ? {
+          v: payload.v,
+          landingId: payload.landingId,
+          delivery: { kind: payload.delivery.kind, cta: payload.delivery.cta },
+        }
+      : payload;
+  const json = canonical(metadata);
   const results = await db.batch<LandingRow>([
     db
       .prepare(
-        "INSERT INTO runtime_landing_delivery_versions(landing_id,delivery_version_id,payload_json) VALUES (?,?,?) ON CONFLICT(landing_id,delivery_version_id) DO NOTHING",
+        "INSERT INTO runtime_landing_delivery_versions(landing_id,delivery_version_id,payload_json,html) VALUES (?,?,?,?) ON CONFLICT(landing_id,delivery_version_id) DO NOTHING",
       )
-      .bind(payload.landingId, landingVersionId, json),
+      .bind(payload.landingId, landingVersionId, json, html),
     db
       .prepare(
-        "SELECT landing_id,delivery_version_id,payload_json FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
+        "SELECT landing_id,delivery_version_id,payload_json,html FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
       )
       .bind(payload.landingId, landingVersionId),
   ]);
@@ -162,7 +188,8 @@ export async function saveLandingDeliveryVersion(db: D1Database, input: unknown)
     !row ||
     row.landing_id !== payload.landingId ||
     row.delivery_version_id !== landingVersionId ||
-    row.payload_json !== json
+    row.payload_json !== json ||
+    row.html !== html
   )
     throw new Error("Runtime delivery version conflict");
   return { ...payload, landingVersionId };
@@ -177,18 +204,24 @@ export async function loadLandingDeliveryVersion(
   if (!id.safeParse(landingId).success || !hash.safeParse(landingVersionId).success) invalid();
   const row = await db
     .prepare(
-      "SELECT landing_id,delivery_version_id,payload_json FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
+      "SELECT landing_id,delivery_version_id,payload_json,html FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
     )
     .bind(landingId, landingVersionId)
     .first<LandingRow>();
   if (!row) return null;
-  const payload = parseLanding(decoded(row.payload_json));
+  const parsed = landingMetadataSchema.safeParse(decoded(row.payload_json));
+  if (!parsed.success) invalid();
+  const metadata = parsed.data;
+  if (metadata.delivery.kind === "local" ? typeof row.html !== "string" : row.html !== null) invalid();
+  const payload = parseLanding(
+    metadata.delivery.kind === "local" ? { ...metadata, delivery: { ...metadata.delivery, html: row.html } } : metadata,
+  );
   if (
     row.landing_id !== landingId ||
     payload.landingId !== landingId ||
     row.delivery_version_id !== landingVersionId ||
-    canonical(payload) !== row.payload_json ||
-    (await digest(row.payload_json)) !== landingVersionId
+    canonical(metadata) !== row.payload_json ||
+    (await digest(canonical(payload))) !== landingVersionId
   )
     invalid();
   return { ...payload, landingVersionId };

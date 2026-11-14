@@ -33,6 +33,11 @@ are not a substitute for that contract.
 - Keep existing HTML/v1 history, hashes and `cta1` tokens unchanged.
 - Add a Landing delivery v2 table with a full canonical payload hash. Never place
   Redirect configuration inside the old HTML column or mutate migration 0042.
+- Keep local HTML in a separate nullable TEXT column and canonical delivery
+  metadata in `payload_json`. The version hash still covers the complete input,
+  including HTML. This preserves the 1 MiB UTF-8 HTML limit without JSON escaping
+  exceeding D1's row limit. Reads and immutable-insert guards compare both
+  columns; Redirect versions must have NULL HTML.
 - A v2 Landing contains either controlled local HTML with the explicit
   `a[href="{offer}"]` contract, or a Redirect URL, subtype and reserved `_cta`
   continuation parameter. Inactive fields must not coexist in a stored variant.
@@ -42,6 +47,8 @@ are not a substitute for that contract.
 - Flow v2 reuses `runtime_flow_versions`, with an explicit `mode` discriminant.
   Independent pools remain separate. Paired snapshots preserve effective rows,
   row identity, order, position, weight and original Landing/Offer pairing.
+  All rows referring to the same nonempty Landing must use its same immutable
+  delivery version; repeated original pairs are not flattened or deduplicated.
 - Legacy live selection explicitly accepts numeric v1 only. New/unknown rows in
   the same history table must not displace a usable v1 pointer. A dedicated v2
   reader validates the complete payload, identity and hash before execution.
@@ -64,20 +71,46 @@ not an acceptable substitute for implementing it.
    select/deliver an Offer at entry. Never create the Cartesian product of pools.
 3. Independent After chooses from its immutable Offer pool at CTA time.
 4. SL/SLO binding must support paired entry and CTA stages in the Durable Object,
-   including current eligibility and old/new entry ordering. Changing only the
-   caller's stage flag is insufficient: the current DO rejects these requests.
+   including current eligibility and old/new entry ordering. The new DO support
+   has focused implementation evidence; callers and full navigation still need
+   integration and real-environment acceptance.
 5. `cta2` has a separate cryptographic domain and strict mode/version binding.
    Before requires a chosen Offer; After forbids one. Keep audience, bounded TTL,
    key rotation, root click, source, macros, privacy and collection context.
 6. Old valid CTA revisions may finish against their immutable snapshot, subject
    to current Campaign/Flow mode and active target checks. Do not expire normal
    in-flight navigation merely because a newer schema revision was saved.
-7. The external-page transport must retain attribution across multiple tabs and
-   must not use a last-click cookie. The existing best-effort ClickContext store
-   cannot be the required navigation store. Signed payloads are not encrypted;
-   exposing macros in an external-page URL is a data boundary to resolve before
-   enabling issuance. A short handle requires acknowledged durable storage, not
-   KV or a best-effort diagnostic record.
+7. External pages receive `cte2.<iv>.<ciphertext-and-tag>` in `_cta`. Encrypt the
+   canonical v2 payload directly with AES-256-GCM, a random 96-bit IV and 128-bit
+   tag. Derive the key from the current/previous CLICK secret using HKDF-SHA256,
+   salt `track:external-landing-cta:key:v2` and info
+   `track:external-landing-cta:aes-256-gcm:v2`. AAD is
+   `track:external-landing-cta:v2\n` followed by the canonical Tracker audience.
+   Keep internal `cta2` and historical `cta1` separate; no fallback across formats.
+   Decryption still validates schema, mode, audience, lifetime and canonical JSON.
+8. Keep the 8192-character capability limit and a 16384-byte fully serialized
+   destination URL limit. Reserve the full capability budget during configuration
+   validation; recheck after macro expansion. Never truncate attribution, choose
+   another Offer or report successful navigation when the destination is too long.
+   External delivery uses HTTPS, with HTTP allowed only for loopback fixtures.
+   Reject Tracker-origin destinations and preexisting `_cta` query parameters.
+9. Offer-link examples relay the single nonempty opaque `_cta` only to a fixed,
+   trusted Tracker continuation endpoint. They never accept a destination origin
+   or Offer override from query input. Tracker responses and external-page examples
+   use `no-referrer`; logs must not record complete capabilities. Explicit URL
+   macros remain data deliberately shared with the external page. Encryption
+   conceals payload contents, but the capability remains replayable until expiry.
+10. Double-meta uses an initial meta refresh to `/lp-redirect/<cte2>` and a second
+    meta refresh directly to the external destination. The intermediate endpoint
+    verifies the capability, immutable delivery and current eligibility; it never
+    reselects a target, binds a visitor or records another entry/landing event.
+    It accepts only double-meta deliveries and cannot redirect back to the Tracker.
+    No top-level `data:` navigation is used.
+
+The external transport adds no per-click storage dependency. It preserves
+multi-tab attribution without last-click cookies or the best-effort ClickContext
+store. Ship the complete `cta1`/`cta2`/`cte2` executor before issuing v2 capabilities;
+the rollback floor and key retention must cover every still-live token format.
 
 ## Configuration and accounting boundaries
 
