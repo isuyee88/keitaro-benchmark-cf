@@ -208,3 +208,20 @@ test("existing baseline requires archived artifact evidence, not just success JS
     await assert.rejects(f.io.snapshot(), /archive|evidence|artifact/i);
   } finally { await f.io.releaseLock(); }
 });
+
+test("confirmed rollback is accepted on the next release with its new deployment identity", async t => {
+  const f = await fixture(t, { existing: true, uploadError: true });
+  await assert.rejects(executeQaRelease(identity, f.io));
+  assert.deepEqual(f.readRecord().recovery, { action: "rollback", confirmed: true });
+  const next = { ...identity, releaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
+  next.message = `commit=${next.sha} source=local-qa pr=https://github.com/${repo}/pull/334 release=${next.releaseId}`;
+  const io = await createQaReleaseIo(next, f.proof, f);
+  await io.acquireLock();
+  try {
+    await io.prerequisites();
+    const accepted = await io.snapshot();
+    assert.equal(accepted.accepted, true);
+    assert.equal(accepted.deploymentId, f.getRemote().deploymentId);
+    assert.notEqual(accepted.deploymentId, previous.deploymentId);
+  } finally { await io.releaseLock(); }
+});
