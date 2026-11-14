@@ -63,6 +63,18 @@ describe("Landing delivery management and immutable publication", () => {
     return ((await response.json()) as { row: Row }).row;
   };
 
+  it("preserves the documented one MiB UTF-8 local HTML boundary without JSON-escape inflation", async () => {
+    const prefix = '<a href="{offer}">Continue</a>';
+    const html = prefix + '"'.repeat(1_048_576 - new TextEncoder().encode(prefix).length);
+    expect(new TextEncoder().encode(html).length).toBe(1_048_576);
+    const response = await call("POST", "/api/admin/landings", { name: "Large local", type: "local", html });
+    expect(response.status).toBe(201);
+    expect(((await response.json()) as { row: Row }).row.html).toBe(html);
+    const rejected = await call("POST", "/api/admin/landings", { name: "Too large", type: "local", html: html + "中" });
+    expect(rejected.status).toBe(400);
+    expect(DB.raw.prepare("SELECT id FROM landings WHERE name='Too large'").all()).toEqual([]);
+  });
+
   it.each(["302", "meta", "js", "double_meta", "without_referrer"])(
     "saves, reopens and copies Redirect subtype %s without HTML",
     async (redirectType) => {

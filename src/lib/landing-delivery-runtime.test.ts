@@ -546,6 +546,29 @@ describe("immutable v2 Landing delivery executor", () => {
     noEntryAccounting(f);
   });
 
+  it.each(["privacy", "collectClicks"] as const)(
+    "signs the effective current %s opt-out so a later global enable cannot revive it",
+    async (flag) => {
+      const f = await fixture({ stage: "after_click" });
+      if (flag === "privacy")
+        await f.DB.prepare(
+          "INSERT INTO app_settings(key,value) VALUES('privacy',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        )
+          .bind(JSON.stringify({ allowCollectingData: false }))
+          .run();
+      else await f.DB.prepare("UPDATE flows SET collect_clicks=0 WHERE id=2").run();
+      const { payload } = await capability(f, await enter(f));
+      expect(payload[flag]).toBe(false);
+      if (flag === "privacy")
+        await f.DB.prepare("UPDATE app_settings SET value=? WHERE key='privacy'")
+          .bind(JSON.stringify({ allowCollectingData: true }))
+          .run();
+      else await f.DB.prepare("UPDATE flows SET collect_clicks=1 WHERE id=2").run();
+      expect((await continueFrom(f, payload)).ok).toBe(true);
+      expect(f.writeProgression).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["privacy", "collectClicks"] as const)("retains the signed %s opt-out at continuation", async (flag) => {
     const f = await fixture({ stage: "after_click" });
     const result = await enter(f, { [flag]: false });
@@ -655,6 +678,47 @@ describe("immutable v2 Landing delivery executor", () => {
       ).ok,
     ).toBe(false);
     expect(resolve).not.toHaveBeenCalled();
+    expect(f.writeProgression).toHaveBeenCalledTimes(1);
+  });
+
+  it("bridge rejects a different encrypted root and expired or mismatched authority", async () => {
+    const f = await fixture({ redirectType: "double_meta" });
+    const { payload, token } = await capability(f, await enter(f));
+    const mismatched = await encryptExternalCtaToken({ ...payload, rootClickId: crypto.randomUUID() }, runtimeSecret);
+    const bridge = (externalToken: string, extra: Record<string, unknown> = {}) =>
+      runtime().then((executor) =>
+        executor.prepareLandingBridge(f.env, {
+          audience: runtimeOrigin,
+          capability: payload,
+          externalToken,
+          nowMs: runtimeNow,
+          ...extra,
+        }),
+      );
+    expect((await bridge(mismatched)).ok).toBe(false);
+    expect((await bridge(token, { nowMs: payload.expiresAt * 1000 })).ok).toBe(false);
+    await f.DB.prepare("UPDATE flows SET direct_url='https://direct.example/' WHERE id=2").run();
+    expect((await bridge(token)).ok).toBe(false);
+    noEntryAccounting(f);
+  });
+
+  it("rejects invalid clocks, malformed macros and unauthorized binding without an observation", async () => {
+    const f = await fixture({ kind: "local", stage: "after_click" });
+    expect((await enter(f, { nowMs: Number.NaN })).ok).toBe(false);
+    expect((await enter(f, { macros: { cost: "Infinity" } })).ok).toBe(false);
+    expect((await enter(f, { macros: { keyword: "x".repeat(513) } })).ok).toBe(false);
+    expect((await enter(f, { macros: { destination: "https://evil.example/" } })).ok).toBe(false);
+    expect((await enter(f, { binding: async () => ({ landingId: "999", offerId: "" }) })).ok).toBe(false);
+    const { payload } = await capability(f, await enter(f));
+    expect((await continueFrom(f, payload, "internal", { nowMs: Number.POSITIVE_INFINITY })).ok).toBe(false);
+    expect(
+      (await runtime()).prepareLandingBridge(f.env, {
+        capability: payload,
+        audience: runtimeOrigin,
+        externalToken: "bad",
+        nowMs: Number.NaN,
+      }),
+    ).resolves.toMatchObject({ ok: false });
     expect(f.writeProgression).toHaveBeenCalledTimes(1);
   });
 });
