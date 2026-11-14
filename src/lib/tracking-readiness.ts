@@ -1,6 +1,7 @@
 import { campaignTransferTargetId, resolveFlowTarget } from "../../shared/flow-schema";
 import { loadFlowDetail, toFlowConfig } from "./flow-config";
-import { independentActivationError } from "./independent-activation";
+import { independentActivationError, independentLandingShapeError } from "./independent-activation";
+import { isLandingRedirectTemplate } from "./click-response";
 import { prepareIndependentOfferTargets, type IndependentTargetContext } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 
@@ -112,6 +113,38 @@ export async function validatePreparedFlowTargets(
         ref.id,
         "missing, paused or archived; restore this object or select an active replacement",
       );
+  }
+  const campaign =
+    context.campaign ??
+    (campaignId
+      ? await db.prepare("SELECT domain_id FROM campaigns WHERE id=?").bind(campaignId).first<Record<string, unknown>>()
+      : null);
+  const domain = campaign?.domain_id
+    ? await db.prepare("SELECT hostname FROM domains WHERE id=?").bind(campaign.domain_id).first<{ hostname: string }>()
+    : null;
+  const audiences = [
+    new URL(requestUrl).origin,
+    ...(context.trackerOrigin ? [new URL(context.trackerOrigin).origin] : []),
+    ...(domain?.hostname ? [new URL(`https://${domain.hostname}`).origin] : []),
+  ];
+  for (const id of [...new Set(refs.filter((ref) => ref.type === "landing").map((ref) => ref.id))]) {
+    const landing = await db
+      .prepare("SELECT type,html,url,redirect_type FROM landings WHERE id=?")
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!landing) return issue("landing", id, "Landing is unavailable");
+    if (!["local", "redirect"].includes(String(landing.type)))
+      return issue("landing", id, "unsupported Landing delivery type");
+    if (
+      landing.type === "redirect" &&
+      audiences.some((audience) => typeof landing.url !== "string" || !isLandingRedirectTemplate(landing.url, audience))
+    )
+      return issue("landing", id, "Redirect URL must be external to the tracker and Campaign domains");
+    if (
+      (flow.landingOfferMode === "independent" || flow.offerSelection === "after_click") &&
+      independentLandingShapeError(landing.type, landing.html, landing.url, landing.redirect_type)
+    )
+      return issue("landing", id, "use local HTML with an explicit CTA or a valid Redirect URL");
   }
   if (flow.landingOfferMode === "independent") {
     const offerTargets = await prepareIndependentOfferTargets(db, detail, requestUrl, context);

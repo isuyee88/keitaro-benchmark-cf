@@ -33,7 +33,12 @@ import { syncSourceConfig } from "../lib/source-config";
 import { guardTargetLifecycle, liveTargetReferences } from "../lib/target-lifecycle";
 import { prepareCampaignActivation, prepareSourceCampaignRoutes } from "../lib/campaign-lifecycle";
 import { independentLandingShapeError, independentLandingReferences } from "../lib/independent-activation";
-import { prepareLandingRuntimeUpdate } from "../lib/runtime-publication";
+import {
+  prepareLandingRuntimeUpdate,
+  prepareDeliveryDomainEdit,
+  LandingDeliveryPublisherRequiredError,
+} from "../lib/runtime-publication";
+import { isLandingRedirectTemplate } from "../lib/click-response";
 import {
   prepareIndependentTargetEdit,
   guardIndependentOfferLifecycle,
@@ -103,9 +108,9 @@ async function syncOfferCache(
     else if (name === "networks") await syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id));
     else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "flows")
-      await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null);
+      await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null, c.env);
     else if (name === "landings") {
-      await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id));
+      await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id), c.env);
       await syncLandingConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     } else if (name === "sources") await syncSourceConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
@@ -135,6 +140,11 @@ async function targetLifecycleConflict(c: Context<{ Bindings: Env }>, name: "off
 export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   const def: EntityDef = ENTITIES[name];
   const r = new Hono<{ Bindings: Env }>();
+  r.onError((error, c) => {
+    if (error instanceof LandingDeliveryPublisherRequiredError)
+      return c.json({ ok: false, status: 409, code: error.code, error: error.message }, 409);
+    throw error;
+  });
 
   r.get("/", async (c) => {
     const includeCapacity = c.req.query("include_capacity");
@@ -534,9 +544,25 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (name === "flows") return writeFlow(c, body);
     const parsed = def.schema.safeParse(body);
     if (!parsed.success) return validationError(c, parsed.error.issues);
+    if (
+      name === "landings" &&
+      parsed.data.type === "redirect" &&
+      [new URL(c.req.url).origin, ...(c.env.TRACKER_ORIGIN ? [new URL(c.env.TRACKER_ORIGIN).origin] : [])].some(
+        (origin) => !isLandingRedirectTemplate(String(parsed.data.url), origin),
+      )
+    )
+      return c.json({ ok: false, status: 400, error: "Landing Redirect URL must be external to the tracker" }, 400);
     const activation =
       name === "campaigns" && parsed.data.state === "active"
-        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, undefined, undefined, c.env.TRACKER_ORIGIN)
+        ? await prepareCampaignActivation(
+            c.env.DB,
+            parsed.data,
+            c.req.url,
+            undefined,
+            undefined,
+            c.env.TRACKER_ORIGIN,
+            c.env,
+          )
         : null;
     if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
     const baseQuery = insertEntity(def, undefined, parsed.data);
@@ -567,6 +593,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (name === "flows") return writeFlow(c, body, c.req.param("id"));
     const parsed = def.schema.safeParse(body);
     if (!parsed.success) return validationError(c, parsed.error.issues);
+    if (
+      name === "landings" &&
+      parsed.data.type === "redirect" &&
+      [new URL(c.req.url).origin, ...(c.env.TRACKER_ORIGIN ? [new URL(c.env.TRACKER_ORIGIN).origin] : [])].some(
+        (origin) => !isLandingRedirectTemplate(String(parsed.data.url), origin),
+      )
+    )
+      return c.json({ ok: false, status: 400, error: "Landing Redirect URL must be external to the tracker" }, 400);
 
     const id = c.req.param("id");
     // #22：Group 改名与对象引用级联放在同一 batch（事务），避免改名成功、引用悬空。
@@ -608,11 +642,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         : null;
     if (name === "campaigns" && !before) return c.json({ ok: false, status: 404, error: "not found" }, 404);
     const invalidLandingContent =
-      name === "landings" && independentLandingShapeError(parsed.data.type, parsed.data.html);
+      name === "landings" &&
+      independentLandingShapeError(parsed.data.type, parsed.data.html, parsed.data.url, parsed.data.redirect_type);
     if (invalidLandingContent && parsed.data.state === "active") {
       const dependent = await c.env.DB.prepare(`${independentLandingReferences} LIMIT 1`).bind(id).first();
       if (dependent) {
-        const error = independentLandingShapeError(parsed.data.type, parsed.data.html);
+        const error = independentLandingShapeError(
+          parsed.data.type,
+          parsed.data.html,
+          parsed.data.url,
+          parsed.data.redirect_type,
+        );
         if (error) return c.json({ ok: false, status: 400, error }, 400);
       }
     }
@@ -623,7 +663,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       );
     const activation =
       name === "campaigns" && parsed.data.state === "active" && routingChanged
-        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, id, undefined, c.env.TRACKER_ORIGIN)
+        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, id, undefined, c.env.TRACKER_ORIGIN, c.env)
         : null;
     if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
     const independentTarget =
@@ -632,6 +672,16 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         : null;
     if (independentTarget && "error" in independentTarget)
       return c.json({ ok: false, status: 400, error: independentTarget.error }, 400);
+    const landingDomainGuard =
+      name === "domains"
+        ? await prepareDeliveryDomainEdit(c.env.DB, id, parsed.data, {
+            requestUrl: c.req.url,
+            trackerOrigin: c.env.TRACKER_ORIGIN,
+            LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
+          })
+        : null;
+    if (landingDomainGuard && "error" in landingDomainGuard)
+      return c.json({ ok: false, status: 400, error: landingDomainGuard.error }, 400);
     const guardedTarget =
       (name === "offers" && parsed.data.status !== "active") || (name === "landings" && parsed.data.state !== "active");
     const directlyGuardedQuery = guardedTarget
@@ -648,8 +698,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         }
       : lifecycleQuery;
     const preparedLanding =
-      name === "landings" && !invalidLandingContent && parsed.data.state === "active"
-        ? await prepareLandingRuntimeUpdate(c.env.DB, id, parsed.data)
+      name === "landings" && parsed.data.state === "active"
+        ? await prepareLandingRuntimeUpdate(c.env.DB, id, parsed.data, {
+            requestUrl: c.req.url,
+            trackerOrigin: c.env.TRACKER_ORIGIN,
+            LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
+          })
         : null;
     const runtimeQuery = preparedLanding
       ? {
@@ -657,7 +711,13 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           params: [...contentQuery.params, ...preparedLanding.params],
         }
       : contentQuery;
-    const targetQuery = independentTarget ? independentTarget.guard(runtimeQuery) : runtimeQuery;
+    const domainQuery = landingDomainGuard
+      ? {
+          sql: `${runtimeQuery.sql} AND ${landingDomainGuard.sql}`,
+          params: [...runtimeQuery.params, ...landingDomainGuard.params],
+        }
+      : runtimeQuery;
+    const targetQuery = independentTarget ? independentTarget.guard(domainQuery) : domainQuery;
     const activatedQuery = activation ? activation.guard(targetQuery) : targetQuery;
     const q = before
       ? {
@@ -761,7 +821,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
     }
     const sourceRoutes = flowBefore
-      ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN)
+      ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN, c.env)
       : null;
     if (sourceRoutes && "error" in sourceRoutes)
       return c.json({ ok: false, status: 409, error: sourceRoutes.error }, 409);
@@ -810,7 +870,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       }
     } else if (name === "flows") {
       try {
-        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, flowCampaign);
+        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, flowCampaign, c.env);
       } catch {
         console.warn("[runtime] archive publication deferred", { entity: name, id });
       }

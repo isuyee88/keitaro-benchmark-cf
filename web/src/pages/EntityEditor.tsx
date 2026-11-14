@@ -70,6 +70,7 @@ import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
 import { flowFiltersFormError, inboundAliasesFormError } from "../lib/flow-filter-form";
 import { flowRoutingFormError, flowTypeForm } from "../lib/flow-type-form";
+import { landingFormError, landingVariantPayload, externalLandingOfferExample } from "../lib/landing-delivery-form";
 import {
   networkTemplateOptions,
   networkTemplateRows,
@@ -130,7 +131,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
   },
   landings: {
     // 0029 对齐 epic（#144）：state 三态进表单（默认 active）。
-    "": ["name", "campaign_id", "group_name", "folder", "type", "state", "html"],
+    "": ["name", "campaign_id", "group_name", "type", "redirect_type", "url", "state", "folder", "html"],
   },
   sources: {
     "": [
@@ -1189,6 +1190,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   const flowType = flowTypeForm(form.is_default, requestedTab);
   const tab = name === "flows" ? flowType.effectiveTab : requestedTab;
   const [copied, setCopied] = useState(false);
+  const [landingExampleCopied, setLandingExampleCopied] = useState(false);
   // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
@@ -1369,13 +1371,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     name === "campaigns" || name === "sources" ? inboundAliasesFormError(String(form.inbound_parameters ?? "")) : "";
   const sourceScopeError =
     name === "sources" && !readSourcePostbackScope(form.s2s_statuses ?? "").ok ? "Invalid saved status scope" : "";
-  const editorValidationError = schemaError || flowRulesError || inboundError || sourceScopeError;
+  const landingError = name === "landings" ? landingFormError(form, window.location.origin) : "";
+  const editorValidationError = schemaError || flowRulesError || inboundError || sourceScopeError || landingError;
   const newFlowRulesError =
     flowFiltersFormError(flowForm.filters, flowForm.is_default) || flowRoutingFormError(flowForm);
 
   const body = () => {
-    if (flowRulesError || inboundError || sourceScopeError)
-      throw new Error(flowRulesError || inboundError || sourceScopeError);
+    if (flowRulesError || inboundError || sourceScopeError || landingError)
+      throw new Error(flowRulesError || inboundError || sourceScopeError || landingError);
     const out: Record<string, unknown> = {};
     for (const f of config.fields) {
       if (name === "flows" && ["rotation_panel", "monitoring_panel"].includes(f.key)) continue;
@@ -1386,7 +1389,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       if (schemaLoadError) throw new Error(schemaLoadError);
       return { ...out, ...flowSchemaPayload(form, flowRowsToJson(schemaRows), schemaMode, poolDraft) };
     }
-    return out;
+    return name === "landings" ? landingVariantPayload(form, out) : out;
   };
 
   const save = useMutation({
@@ -1682,6 +1685,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       {keys.map((key) => {
         const f = fieldByKey(key);
         if (!f) return null;
+        if (name === "landings") {
+          const redirect = form.type === "redirect";
+          if ((redirect && ["html", "folder"].includes(key)) || (!redirect && ["url", "redirect_type"].includes(key)))
+            return null;
+        }
         if (
           name === "flows" &&
           ((key === "position" && !flowType.showPosition) || (key === "weight" && !flowType.showWeight))
@@ -2636,7 +2644,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           role="dialog"
           aria-modal="true"
           aria-label={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-          className="max-h-[calc(100vh-80px)] w-[800px] max-w-[calc(100vw-32px)] overflow-hidden rounded-md bg-[var(--tc-surface)] shadow-xl"
+          className={`max-h-[calc(100vh-80px)] w-[800px] max-w-[calc(100vw-32px)] overflow-hidden rounded-md bg-[var(--tc-surface)] shadow-xl ${name === "landings" ? "flex flex-col" : ""}`}
           onClick={(e) => e.stopPropagation()}
           data-testid="entity-modal"
         >
@@ -2697,13 +2705,16 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             <form
               id="entity-form"
               data-testid="entity-form"
+              className={name === "landings" ? "flex min-h-0 flex-col" : undefined}
               noValidate={name === "flows" && isNew}
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!selectorCatalogBlocked) void submit();
               }}
             >
-              <div className="max-h-[55vh] overflow-y-auto px-6 py-5">
+              <div
+                className={`${name === "landings" ? "min-h-0 overflow-y-auto" : "max-h-[55vh] overflow-y-auto"} px-6 py-5`}
+              >
                 {selectorCatalogBlocked && (
                   <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
                     A selector catalog is still loading or unavailable. Retry it before saving.
@@ -2714,9 +2725,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     {(err as Error).message}
                   </p>
                 )}
-                {(flowRulesError || inboundError) && (
+                {(flowRulesError || inboundError || landingError) && (
                   <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                    {flowRulesError || inboundError}{" "}
+                    {flowRulesError || inboundError || landingError}{" "}
                     {name === "flows" &&
                       flowType.isDefault &&
                       flowRulesError &&
@@ -2825,7 +2836,37 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     </div>
                   )}
                 </fieldset>
-                {name === "landings" && !isNew && <LandingZipPanel id={id!} html={String(form.html ?? "")} />}
+                {name === "landings" && form.type === "local" && !isNew && (
+                  <LandingZipPanel id={id!} html={String(form.html ?? "")} />
+                )}
+                {name === "landings" && form.type === "redirect" && (
+                  <details className="mt-5 space-y-3 rounded border border-[var(--tc-border)] p-4" open>
+                    <summary className="cursor-pointer text-sm font-medium">External Landing Offer link</summary>
+                    <p className="text-xs text-[var(--tc-muted)]">
+                      Forward the single _cta capability to this fixed Tracker CTA endpoint. Do not provide an Offer URL
+                      or take the tracker origin from query parameters. Keep the no-referrer policy on the external
+                      page.
+                    </p>
+                    <pre
+                      className="overflow-x-auto whitespace-pre-wrap break-words text-xs"
+                      data-testid="external-landing-offer-example"
+                    >
+                      {externalLandingOfferExample(window.location.origin)}
+                    </pre>
+                    <button
+                      type="button"
+                      className="tc-btn"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(externalLandingOfferExample(window.location.origin))
+                          .then(() => setLandingExampleCopied(true))
+                          .catch(() => setLandingExampleCopied(false));
+                      }}
+                    >
+                      {landingExampleCopied ? "Copied" : "Copy Offer link code"}
+                    </button>
+                  </details>
+                )}
                 {name === "domains" && (
                   <p className="mt-4 text-xs text-[var(--tc-muted)]">
                     DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.

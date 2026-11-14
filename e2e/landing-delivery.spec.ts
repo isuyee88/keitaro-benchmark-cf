@@ -29,7 +29,7 @@ async function fixture(page: Page, seed?: Row) {
   return { saved, writes };
 }
 
-test("Landing type switching preserves drafts and submits only the selected variant", async ({ page }) => {
+test("Landing type switching preserves drafts and submits only the selected variant", async ({ page }, testInfo) => {
   const state = await fixture(page);
   await page.goto("/landings/new");
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("External journey");
@@ -68,6 +68,10 @@ test("Landing type switching preserves drafts and submits only the selected vari
   await expect(page.getByRole("combobox", { name: "Redirect type", exact: true })).toHaveValue("double_meta");
   await expect(page.getByText("ZIP archive", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/fixed Tracker CTA endpoint/i)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("landing-redirect-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("combobox", { name: "Redirect type", exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("landing-redirect-mobile.png"), fullPage: true });
 });
 
 for (const subtype of ["302", "meta", "js", "double_meta", "without_referrer"]) {

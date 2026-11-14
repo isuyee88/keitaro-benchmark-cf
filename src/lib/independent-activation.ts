@@ -1,7 +1,27 @@
 import { hasControlledLandingCta } from "./runtime-versions";
+import { isLandingRedirectTemplate } from "./click-response";
+import {
+  landingPublicationGuard,
+  saveLandingPublicationSnapshot,
+  type LandingPublicationGuard,
+} from "./landing-publication-guard";
 
-export function independentLandingShapeError(type: unknown, html: unknown): string | null {
-  return type === "local" && typeof html === "string" && hasControlledLandingCta(html)
+export function independentLandingShapeError(
+  type: unknown,
+  html: unknown,
+  url?: unknown,
+  redirectType: unknown = "302",
+  audience = "https://tracker.invalid",
+): string | null {
+  return (type === "local" &&
+    (url === null || url === undefined) &&
+    typeof html === "string" &&
+    hasControlledLandingCta(html)) ||
+    (type === "redirect" &&
+      (html === null || html === undefined) &&
+      typeof url === "string" &&
+      ["302", "meta", "js", "double_meta", "without_referrer"].includes(String(redirectType)) &&
+      isLandingRedirectTemplate(url, audience))
     ? null
     : 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';
 }
@@ -14,22 +34,29 @@ export const independentLandingReferences = `SELECT 1 FROM flow_landing_pool p J
 export async function independentLandingGuard(
   db: D1Database,
   ids: readonly string[],
-): Promise<{ error: string } | { sql: string; params: unknown[] }> {
+): Promise<{ error: string } | LandingPublicationGuard> {
   const unique = [...new Set(ids)];
-  const rows: Array<{ id: number | string; html: string; type: string }> = [];
+  const rows: Array<{
+    id: number | string;
+    html: string | null;
+    type: string;
+    url: string | null;
+    redirect_type: string;
+  }> = [];
   for (const id of unique) {
     const row = await db
-      .prepare("SELECT id,html,type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
+      .prepare(
+        "SELECT id,html,type,url,redirect_type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+      )
       .bind(id)
-      .first<{ id: number | string; html: string; type: string }>();
-    if (!row || independentLandingShapeError(row.type, row.html))
+      .first<{ id: number | string; html: string | null; type: string; url: string | null; redirect_type: string }>();
+    if (!row || independentLandingShapeError(row.type, row.html, row.url, row.redirect_type))
       return { error: "independent Landing target changed; local HTML with an explicit CTA is required" };
     rows.push(row);
   }
-  return {
-    sql: "NOT EXISTS (SELECT 1 FROM json_each(?) ref WHERE NOT EXISTS (SELECT 1 FROM landings WHERE id=json_extract(ref.value,'$.id') AND type=json_extract(ref.value,'$.type') AND html IS json_extract(ref.value,'$.html') AND state='active' AND archived_at IS NULL))",
-    params: [JSON.stringify(rows)],
-  };
+  const references = [];
+  for (const row of rows) references.push(await saveLandingPublicationSnapshot(db, row));
+  return landingPublicationGuard(references);
 }
 
 type PoolRow = Record<string, unknown>;
@@ -55,7 +82,7 @@ export async function independentActivationError(
   if (!landingIds.length) return "active independent Flows require a positive-weight Landing or an empty Landing pool";
   const result = await db
     .prepare(
-      `SELECT id,html,type,state FROM landings WHERE archived_at IS NULL
+      `SELECT id,html,type,url,redirect_type,state FROM landings WHERE archived_at IS NULL
     AND id IN (${landingIds.map(() => "?").join(",")})`,
     )
     .bind(...landingIds)
@@ -63,11 +90,13 @@ export async function independentActivationError(
       id: string;
       html: string | null;
       type: string;
+      url: string | null;
+      redirect_type: string;
       state: string;
     }>();
   if (
     result.results.length !== landingIds.length ||
-    result.results.some((row) => independentLandingShapeError(row.type, row.html) !== null)
+    result.results.some((row) => independentLandingShapeError(row.type, row.html, row.url, row.redirect_type) !== null)
   )
     return 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';
   return result.results.some((row) => row.state === "active")

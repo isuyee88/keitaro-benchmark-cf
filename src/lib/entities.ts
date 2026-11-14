@@ -10,10 +10,10 @@ import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./ou
 import { safeMonitoringUrl } from "./monitoring-network";
 import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postback-statuses";
 import { validOfferUrl } from "./offer-url";
+import { isLandingRedirectTemplate } from "./click-response";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
-const optionalText = z.string().max(20000).nullable().default(null);
 
 const name = z.string().trim().min(1).max(200);
 const status = z.enum(["active", "paused", "archived"]).default("active");
@@ -482,18 +482,43 @@ export const monitoringTaskSchema = z
     }
   });
 
-export const landingSchema = z.object({
-  campaign_id: idRef,
-  name,
-  html: optionalText,
-  type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
-  // 0029 #144：state 三态对齐 offers（active/paused/archived）——维护期临时下线。
-  // 点击链消费（paused/archived 被 flow 选中时跳过+权重归一）挂 #144 运行时。
-  state: z.enum(["active", "paused", "archived"]).default("active"),
-  // F7 #20：Group / Folder（ZIP 内容存 KV，不在此表）。
-  group_name: z.string().trim().max(200).nullable().default(null),
-  folder: z.string().trim().max(500).nullable().default(null),
-});
+export const landingSchema = z
+  .object({
+    campaign_id: idRef,
+    name,
+    html: z
+      .string()
+      .max(1_048_576)
+      .refine(
+        (value) => new TextEncoder().encode(value).length <= 1_048_576,
+        "Landing HTML must not exceed one MiB of UTF-8",
+      )
+      .nullable()
+      .default(null),
+    url: z.string().max(8192).nullable().default(null),
+    redirect_type: z.enum(["302", "meta", "js", "double_meta", "without_referrer"]).default("302"),
+    type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
+    // 0029 #144：state 三态对齐 offers（active/paused/archived）——维护期临时下线。
+    // 点击链消费（paused/archived 被 flow 选中时跳过+权重归一）挂 #144 运行时。
+    state: z.enum(["active", "paused", "archived"]).default("active"),
+    // F7 #20：Group / Folder（ZIP 内容存 KV，不在此表）。
+    group_name: z.string().trim().max(200).nullable().default(null),
+    folder: z.string().trim().max(500).nullable().default(null),
+  })
+  .superRefine((value, ctx) => {
+    if (value.type === "redirect") {
+      if (value.html !== null)
+        ctx.addIssue({ code: "custom", path: ["html"], message: "Redirect Landing cannot contain HTML" });
+      if (!value.url || !isLandingRedirectTemplate(value.url, "https://tracker.invalid"))
+        ctx.addIssue({
+          code: "custom",
+          path: ["url"],
+          message: "Redirect Landing requires a valid external HTTPS URL",
+        });
+    } else if (value.url !== null) {
+      ctx.addIssue({ code: "custom", path: ["url"], message: "Only Redirect Landing can contain a URL" });
+    }
+  });
 
 export const sourceSchema = z.object({
   name,
@@ -663,7 +688,7 @@ export const ENTITIES = {
     table: "landings",
     schema: landingSchema,
     // 0029 对齐 epic：state（#144）。
-    fields: ["campaign_id", "name", "html", "type", "state", "group_name", "folder"],
+    fields: ["campaign_id", "name", "html", "url", "redirect_type", "type", "state", "group_name", "folder"],
   },
   sources: {
     table: "sources",

@@ -197,7 +197,7 @@ export async function saveLandingDeliveryVersion(db: D1Database, input: unknown)
 
 /** Only v2 is accepted; v1 HTML retains its separate table and byte-hash contract. */
 export async function loadLandingDeliveryVersion(
-  db: D1Database,
+  db: Pick<D1Database, "prepare">,
   landingId: string,
   landingVersionId: string,
 ): Promise<LandingDeliveryVersion | null> {
@@ -259,7 +259,7 @@ export async function saveFlowDeliveryVersion(db: D1Database, input: unknown): P
 
 /** Unknown versions fail closed instead of being interpreted as legacy independent pools. */
 export async function loadFlowDeliveryVersion(
-  db: D1Database,
+  db: Pick<D1Database, "prepare">,
   flowId: string,
   flowVersionId: string,
 ): Promise<FlowDeliveryVersion | null> {

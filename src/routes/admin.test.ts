@@ -701,7 +701,7 @@ describe("全部 8 对象可建", () => {
     offers: { name: "o", url: "https://e.com/o" },
     campaigns: { name: "c" },
     flows: { name: "f", is_default: 1, state: "inactive" },
-    landings: { name: "l", type: "redirect" },
+    landings: { name: "l", type: "redirect", url: "https://landing.example/page" },
     sources: { name: "s", type: "cost_pull" },
     networks: { name: "n" },
     domains: { hostname: "P.Example.COM" },
