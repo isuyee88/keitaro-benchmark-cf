@@ -35,10 +35,10 @@
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
   // not_found_handling=SPA：非静态、非 Worker-first 的深链返回 index.html，供 React Router 接管。
-  // run_worker_first：点击、CTA 与 API 路径始终先走 Worker，不被静态 fallback 吞掉。
+  // run_worker_first：点击、CTA、中间跳转与 API 路径始终先走 Worker，不被静态 fallback 吞掉。
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/c/*", "/cta/*", "/api/*", "/click_api/*"],
+    "run_worker_first": ["/c/*", "/cta/*", "/lp-redirect/*", "/api/*", "/click_api/*"],
   },
   "d1_databases": [
     {
