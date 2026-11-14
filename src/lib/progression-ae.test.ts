@@ -137,7 +137,7 @@ describe("progression.v1 isolated event encoding", () => {
     { actualOfferId: "4" },
     { landingId: "" },
     { fromLanding: true },
-    { responseKind: "http302" },
+    { responseKind: "http301" },
     { country: "usa" },
     { device: "fingerprint" },
     { os: "o".repeat(65) },
