@@ -142,3 +142,40 @@ HTML 内嵌 `evidence-data` 的 checkpoint 为 `2026-11-12T08:24:30.234Z`，源�
 | V40 | 全部 351 对 / M0/M5 | `PAIRED_CAPTURE_ONLY` 不能证明保存/运行；M0/M5 无截图；HTML checkpoint 与旧 module-coverage.json 不同 | #233 / 各模块 | 保存/回读/真实点击回传及平台门禁独立留证，不能以配对率宣称业务完成 |
 
 本轮文档核实不关闭上述工作项。提交与部署前仍以代码评审、有效测试和对应环境的实际证据决定状态。
+
+## 8. 执行记录与多代理分派（2026-11-15）
+
+用户批准的执行形态：剩余未对齐事项与 GitHub Issue 对齐分类后，子代理按不相交写作用域并行修复，主代理（lead）串行管理 Git 与集成门禁，QA 代理只读验证审查。子代理不切分支、不提交、不推送。
+
+### 8.1 波次 1（已收口 2026-11-15）
+
+| 流 | Issue | 内容 | 代理 | 状态 |
+| --- | --- | --- | --- | --- |
+| A | #301 | Network 回调方向错位 + Offer 参数拼入 Offer URL | lead | 已提交 07d1eae |
+| B | #297 | Dashboard 图表 tooltip 展示原始业务值 | lead | 已提交 f58ecb5 |
+| C | #288 | fmtDateTime/logDatePart 统一严格 UTC 解析 + CSV CRLF | sub-288 起草 + lead 收尾 | 已提交 7fed00a；单测 19/19、e2e 3 时区 3/3 绿 |
+| D | #295 | Source S2S postback Send only statuses（迁移 0047） | sub-295 | 已提交 6c71797；定向 119/119、全量 3054/3054 绿 |
+| E | 批次1 验收 | #301/#297 按 §3/§5.5 七项审查 | qa-batch1 | 完成：无 P1，可推送质量 |
+
+QA findings 处置（无 P1/P2 阻断项）：
+- P3 独立池覆盖：QA 检索遗漏，d83e6a9 已含 dual-stage + capacity fallback + 归档清除用例（53/53 绿），已满足。
+- P3 重复键 last-wins：lead 补充 network-offer-parameters.test.ts 显式断言（6c71797 内）。
+- P3 同名遮蔽未文档化：保留为后续项（管理员双侧配置的优先级语义，签名键不受影响）。
+- P2 缓存陈旧窗口（>10 Offer 的网络参数变更收敛 ≈ ⌈N/10⌉×11 分钟，自愈有界）：当前规模放行，sweep 全覆盖列为后续优化。
+
+批次 1 执行证据：
+- 修复了 offer-capacity-d1.test.ts 夹具缺 networks 表的问题（07d1eae 内）。
+- 提交前验证：typecheck 通过；eslint 0 error（30 条存量警告）；prettier 已格式化；定向测试 5 文件 36 用例全绿（network-offer-parameters 10、chart-tooltip 5、network-offer-runtime 2、offer-capacity-d1 7、postback.integration 其余）。
+- 全量单测基线：3041 用例中除 #288 红检查点 17 例外全部通过。
+- #288 收尾决策：CSV 记录分隔符统一 CRLF（RFC 4180——单元格内可含转义换行，LF 分隔会产生记录边界歧义；与已提交红测试规格一致），clicks/conversions 两处 join 及旧断言同步更新。子代理交接产物：strict-timestamp.ts（sub-288 起草）、#295 红测试（sub-295 起草，语义论证含非法值=全发）。
+
+### 8.2 后续波次候选（按 §4 次序，待波次 1 集成后放出）
+
+| 波次 | Issue | 触发条件 |
+| --- | --- | --- |
+| 2a | #287 Click/Conversion 行详情弹层（V17） | 波次 1 集成完成 |
+| 2b | #293 Offer Settings 分组与 Values 重复键（V09/V26） | 波次 1 集成完成（与 2a 写域不交） |
+| 2c | #289/#290 Offer Values 宏与结算消费 | 需先冻结金额来源与币种契约（§4），未决前不并行 |
+| 3 | #141/#193/#194/#232/#298 报表与诊断 | 排队 |
+| 4+ | #303/#304/#70/#67 原生能力与权限 | 排队，沿各自方案 |
+
