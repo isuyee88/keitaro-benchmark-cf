@@ -1,5 +1,7 @@
 // entities.ts（web）—— 8 个对象（含 #22 Groups）的表单/列表配置 + CRUD 客户端。
 // 字段键与后端一致（snake_case），值形态：文本/数字/0-1。
+import { CAMPAIGN_FLOW_ROTATION_LABELS, OFFER_REDIRECT_TYPE_LABELS } from "../../../shared/entity-display-labels";
+
 import { apiFetch } from "./api";
 import { readInboundAliasText } from "./inbound-parameters-form";
 
@@ -64,7 +66,10 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         key: "redirect_type",
         label: "Redirect type",
         type: "select",
-        options: ["301", "302", "meta", "js"].map((v) => ({ value: v, label: v })),
+        options: (["301", "302", "meta", "js"] as const).map((v) => ({
+          value: v,
+          label: OFFER_REDIRECT_TYPE_LABELS[v],
+        })),
         defaultValue: "302",
       },
       { key: "settings", label: "Settings rows (JSON)", type: "textarea" },
@@ -113,7 +118,10 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         key: "flow_rotation",
         label: "Flow rotation",
         type: "select",
-        options: ["weighted", "sequential", "random"].map((v) => ({ value: v, label: v })),
+        options: (["weighted", "sequential", "random"] as const).map((v) => ({
+          value: v,
+          label: CAMPAIGN_FLOW_ROTATION_LABELS[v],
+        })),
         defaultValue: "weighted",
       },
       {

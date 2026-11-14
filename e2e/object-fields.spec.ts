@@ -87,7 +87,18 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     const name = new URL(route.request().url()).pathname.split("/")[3];
     const rows = store[name] ?? (store[name] = []);
     if (route.request().method() === "POST") {
-      const row = { id: `${name}-${rows.length + 1}`, ...((await route.request().postDataJSON()) as Row) };
+      const body = (await route.request().postDataJSON()) as Row;
+      if (name === "flows") {
+        // Inline Schema cases create no tasks; nonempty drafts use the dedicated Monitoring fixture.
+        if (!Array.isArray(body.monitoring_tasks) || body.monitoring_tasks.length !== 0)
+          return json(route, 501, { ok: false, error: "This fixture only supports Flow creation without tasks" });
+        const numericIds = rows.map((row) => Number(row.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+        const { create_request_id: _requestId, monitoring_tasks: _tasks, ...fields } = body;
+        const row = { ...fields, id: String(Math.max(0, ...numericIds) + 1) };
+        rows.push(row);
+        return json(route, 201, { ok: true, row, monitoring_tasks: [] });
+      }
+      const row = { id: `${name}-${rows.length + 1}`, ...body };
       rows.push(row);
       return json(route, 201, { ok: true, row });
     }

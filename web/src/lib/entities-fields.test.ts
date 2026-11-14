@@ -34,14 +34,14 @@ describe("#330 readable entity enum labels preserve wire values", () => {
     },
   ];
 
-  it.each(cases)("shows readable options in the existing order for $entity.$key", ({ entity, key, options }) => {
+  it.each(cases)("shows readable options in the existing order for $entity / $key", ({ entity, key, options }) => {
     const field = ENTITY_CONFIGS[entity].fields.find((candidate) => candidate.key === key)!;
 
     expect(field.type).toBe("select");
     expect(field.options).toEqual(options);
   });
 
-  it.each(cases)("keeps the existing new-object default for $entity.$key", ({ entity, key, defaultValue }) => {
+  it.each(cases)("keeps the existing new-object default for $entity / $key", ({ entity, key, defaultValue }) => {
     const config = ENTITY_CONFIGS[entity];
     const field = config.fields.find((candidate) => candidate.key === key)!;
 
@@ -50,19 +50,22 @@ describe("#330 readable entity enum labels preserve wire values", () => {
     expect(fieldValue(field, rowToForm(config)[key])).toBe(defaultValue);
   });
 
-  it.each(cases)("round-trips stored values instead of display labels for $entity.$key", ({ entity, key, options }) => {
-    const config = ENTITY_CONFIGS[entity];
-    const field = config.fields.find((candidate) => candidate.key === key)!;
+  it.each(cases)(
+    "round-trips stored values instead of display labels for $entity / $key",
+    ({ entity, key, options }) => {
+      const config = ENTITY_CONFIGS[entity];
+      const field = config.fields.find((candidate) => candidate.key === key)!;
 
-    for (const { value } of options) {
-      const form = rowToForm(config, { id: "23", [key]: value });
+      for (const { value } of options) {
+        const form = rowToForm(config, { id: "23", [key]: value });
 
-      expect(form[key]).toBe(value);
-      expect(fieldValue(field, form[key])).toBe(value);
-    }
-  });
+        expect(form[key]).toBe(value);
+        expect(fieldValue(field, form[key])).toBe(value);
+      }
+    },
+  );
 
-  it.each(cases)("does not replace an unknown stored $entity.$key with a guessed default", ({ entity, key }) => {
+  it.each(cases)("does not replace an unknown stored $entity / $key with a guessed default", ({ entity, key }) => {
     const config = ENTITY_CONFIGS[entity];
     const field = config.fields.find((candidate) => candidate.key === key)!;
     const legacyValue = "legacy-unknown-mode";
