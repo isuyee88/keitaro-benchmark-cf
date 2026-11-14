@@ -11,6 +11,11 @@ vi.mock("./chart-palette", async (importOriginal) => ({
   useChartTheme: () => "light",
 }));
 
+vi.mock("./display-currency", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./display-currency")>();
+  return { ...original, useDisplayCurrency: () => original.getDisplayCurrency() };
+});
+
 function point(bucket: string, overrides: Partial<TimeSeriesPoint> = {}): TimeSeriesPoint {
   return {
     name: "",

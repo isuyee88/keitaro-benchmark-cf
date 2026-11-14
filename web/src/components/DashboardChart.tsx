@@ -4,6 +4,8 @@ import type { Bucket, TimeSeriesPoint } from "../lib/report";
 import { fillChartBuckets } from "../lib/chart-series";
 import { bucketLabel } from "../lib/report";
 import { CHART_CHROME, CHART_SERIES, useChartTheme } from "../lib/chart-palette";
+import { finiteChartValue, formatChartTooltipValue } from "../lib/chart-tooltip";
+import { useDisplayCurrency } from "../lib/display-currency";
 import { isReportMetricAvailable } from "../../../shared/report-capabilities";
 
 const SERIES = [
@@ -19,7 +21,7 @@ const SERIES = [
 /**
  * 7 序列双轴图。参考左轴 0–1「Volume or %」，但 7 个指标量纲不同：
  * 每条序列按窗口内最大绝对值归一（保留负值）（全 0 保持 0），右轴画每个桶的 CR（-1..1，与参考轴一致）。
- * 归一化只是为了同图可读，原始值仍在 KPI 与表格中展示。
+ * 归一化只是为了同图可读，提示框通过独立元数据展示原始业务值。
  * #51 对比序列：comparePoints 同 key 叠加为虚线（"prev" 前缀），图例标注 Comparison；
  * 对比窗口按自身最大值独立归一（两窗口量级差异不吞曲线），虚线次色取调色板下一位。
  */
@@ -45,6 +47,7 @@ export default function DashboardChart({
   compareSinceIso?: string;
   compareUntilIso?: string;
 }) {
+  useDisplayCurrency();
   const theme = useChartTheme();
   const palette = CHART_SERIES[theme];
   const chrome = CHART_CHROME[theme];
@@ -52,35 +55,39 @@ export default function DashboardChart({
   const filled = fillChartBuckets(points, bucket, sinceIso, untilIso);
   const comparison = comparePoints ? fillChartBuckets(comparePoints, bucket, compareSinceIso, compareUntilIso) : [];
   const max = Object.fromEntries(
-    series.map((s) => [s.key, filled.reduce((max, p) => Math.max(max, Math.abs(Number(p[s.key]) || 0)), 0)]),
+    series.map((s) => [s.key, filled.reduce((max, p) => Math.max(max, Math.abs(finiteChartValue(p[s.key]) ?? 0)), 0)]),
   ) as Record<(typeof SERIES)[number]["key"], number>;
   const compareMax = Object.fromEntries(
-    series.map((s) => [s.key, comparison.reduce((max, p) => Math.max(max, Math.abs(Number(p[s.key]) || 0)), 0)]),
+    series.map((s) => [
+      s.key,
+      comparison.reduce((max, p) => Math.max(max, Math.abs(finiteChartValue(p[s.key]) ?? 0)), 0),
+    ]),
   ) as Record<(typeof SERIES)[number]["key"], number>;
 
-  const data = filled.map((p) => {
-    const row: Record<string, string | number> = {
-      bucket: bucketLabel(p.bucket, bucket),
-      ...(conversionsAvailable ? { cr: p.clicks > 0 ? p.conversions / p.clicks : 0 } : {}),
-    };
-    for (const s of series) {
-      const m = max[s.key];
-      row[s.key] = m > 0 ? (Number(p[s.key]) || 0) / m : 0;
-    }
-    return row;
-  });
-  // 先补齐时间桶，再按各窗口相对桶下标合并（recharts 单 data 数组）；桶 label 对齐主区间时序轴。
   const hasCompare = !!comparePoints;
-  if (hasCompare) {
-    for (let i = 0; i < data.length; i++) {
-      const cp = comparison[i];
-      if (!cp) continue;
-      for (const s of series) {
-        const m = compareMax[s.key];
-        data[i][`prev_${s.key}`] = m > 0 ? (Number(cp[s.key]) || 0) / m : 0;
-      }
-    }
-  }
+  // Fill windows before matching relative bucket positions; retain only available metrics.
+  const data = filled.map((p, index) => {
+    const cp = comparison[index];
+    const values = Object.fromEntries(series.map((s) => [s.key, finiteChartValue(p[s.key])]));
+    const previous = cp ? Object.fromEntries(series.map((s) => [`prev_${s.key}`, finiteChartValue(cp[s.key])])) : {};
+    const clicks = finiteChartValue(p.clicks);
+    const conversions = finiteChartValue(p.conversions);
+    const cr = clicks === null || conversions === null ? null : clicks > 0 ? finiteChartValue(conversions / clicks) : 0;
+    return {
+      bucket: bucketLabel(p.bucket, bucket),
+      tooltipValues: { ...values, ...previous, ...(conversionsAvailable ? { cr } : {}) },
+      ...Object.fromEntries(series.map((s) => [s.key, max[s.key] > 0 ? (values[s.key] ?? 0) / max[s.key] : 0])),
+      ...(cp
+        ? Object.fromEntries(
+            series.map((s) => [
+              `prev_${s.key}`,
+              compareMax[s.key] > 0 ? (previous[`prev_${s.key}`] ?? 0) / compareMax[s.key] : 0,
+            ]),
+          )
+        : {}),
+      ...(conversionsAvailable ? { cr: cr ?? 0 } : {}),
+    };
+  });
 
   return (
     <div style={{ height }} className="w-full" data-testid="dashboard-chart">
@@ -112,7 +119,9 @@ export default function DashboardChart({
               label={{ value: "CR", angle: -90, position: "insideRight", fontSize: 11, fill: chrome.tick }}
             />
           )}
-          <Tooltip />
+          <Tooltip
+            formatter={(_value, _name, item) => formatChartTooltipValue(item.dataKey, item.payload?.tooltipValues)}
+          />
           <Legend verticalAlign="bottom" iconType="square" wrapperStyle={{ fontSize: 13 }} itemSorter={null} />
           {series.map((s) => (
             <Line
