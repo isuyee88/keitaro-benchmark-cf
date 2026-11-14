@@ -12,6 +12,7 @@ import {
   validateQaConfig,
 } from "./landing-qa-evidence.mjs";
 import { localStatusPasses, validReceipt } from "./preflight-evidence.mjs";
+import { assertQaResourceScope, stableQaResources } from "./landing-qa-readonly.mjs";
 
 export const QA_ARCHIVE_VERIFY_CHECKS = Object.freeze([
   "actual-version-health",
@@ -334,13 +335,233 @@ function currentIdentity(current) {
   return { sha: match[1], prNumber, releaseId: match[3] };
 }
 
+export const QA_CONFIRM_INPUTS = Object.freeze([
+  "qa/landing-receiver",
+  "package.json",
+  "package-lock.json",
+  "tsconfig.json",
+  "ops/scripts/dev/landing-qa-stage.mjs",
+  "ops/scripts/dev/landing-qa-evidence.mjs",
+]);
+export const QA_CONFIRM_VALIDATORS = Object.freeze([
+  "ops/scripts/dev/landing-qa-confirm.mjs",
+  "ops/scripts/dev/landing-qa-archive.mjs",
+  "ops/scripts/dev/landing-qa-readonly.mjs",
+  "ops/scripts/dev/landing-qa-evidence.mjs",
+  "ops/scripts/dev/preflight-evidence.mjs",
+  "ops/scripts/dev/local-release-evidence.mjs",
+  "ops/scripts/ci/release-evidence.mjs",
+  "ops/scripts/ci/release-record.mjs",
+]);
+const FIRST_FAILURE_FILES = Object.freeze(
+  [
+    "before.json",
+    "cloudflare.json",
+    "evidence.json",
+    "reconciliation.json",
+    "release.json",
+    "upload.json",
+    ...QA_ARTIFACT_FILES.map((path) => "artifact/" + path),
+    ...PROOF_FILES,
+  ].sort(),
+);
+
+/** Original first-upload failure remains a failure; this grants no accepted authority. */
+export function readQaFirstFailure(common, releaseId) {
+  return guard(() => {
+    assert.match(releaseId, UUID);
+    const directory = safePath(common, join("local-qa-releases", releaseId), true);
+    assert.deepEqual(
+      readdirSync(directory).sort(),
+      [
+        "artifact",
+        "proof",
+        "before.json",
+        "cloudflare.json",
+        "evidence.json",
+        "reconciliation.json",
+        "release.json",
+        "upload.json",
+      ].sort(),
+    );
+    const proof = readQaArchiveProof(directory),
+      release = parsed(directory, "release.json");
+    allowedKeys(release, [
+      "kind",
+      "status",
+      "sha",
+      "tree",
+      "prNumber",
+      "releaseId",
+      "message",
+      "failedStep",
+      "uploadAttempted",
+      "recovery",
+      "errorCode",
+    ]);
+    assert.equal(release.kind, "landing-qa-release");
+    assert.equal(release.status, "failure");
+    assert.equal(release.failedStep, "verify");
+    assert.equal(release.uploadAttempted, true);
+    assert.equal(release.errorCode, "QA_RELEASE_FAILED");
+    assert.deepEqual(release.recovery, {
+      action: "forward",
+      reason: "Initial SQLite DO creation cannot be undone; preserve resources",
+    });
+    assert.equal(release.releaseId, releaseId);
+    assert.equal(release.sha, proof.mergeSha);
+    assert.equal(release.tree, proof.tree);
+    assert.equal(release.prNumber, proof.pr);
+    const state = parsed(directory, "cloudflare.json");
+    assert.deepEqual(Object.keys(state).sort(), [...STATE_KEYS].sort());
+    const identity = currentIdentity(state);
+    assert.deepEqual(identity, { sha: release.sha, prNumber: release.prNumber, releaseId });
+    assert.equal(release.message, state.versionMessage);
+    assert.deepEqual(parsed(directory, "reconciliation.json"), state);
+    const before = parsed(directory, "before.json"),
+      upload = parsed(directory, "upload.json");
+    assert.deepEqual(Object.keys(before).sort(), ["resources", "state"]);
+    assert.deepEqual(before.state, { exists: false });
+    assert.equal(before.resources.serviceExists, false);
+    assertQaResourceScope(before.resources, before.resources.zone.account.id);
+    allowedKeys(upload, ["completed", "outputSha256"]);
+    assert.equal(upload.completed, true);
+    assert.match(upload.outputSha256, HASH);
+    return {
+      identity,
+      state,
+      proof,
+      before,
+      files: FIRST_FAILURE_FILES.map((path) => record(path, bytes(directory, path))),
+    };
+  });
+}
+
+/** Discover final records only; failed/pending attempts never authorize a baseline. */
+export function qaConfirmationCandidates(common, releaseId) {
+  assert.match(releaseId, UUID);
+  const base = join(common, "local-qa-confirmations");
+  try {
+    lstatSync(base);
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  safePath(common, "local-qa-confirmations", true);
+  const matches = [];
+  for (const entry of readdirSync(base, { withFileTypes: true })) {
+    if (!UUID.test(entry.name)) continue;
+    assert.ok(entry.isDirectory() && !entry.isSymbolicLink());
+    const directory = safePath(base, entry.name, true);
+    try {
+      lstatSync(join(directory, "confirmation.json"));
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    const value = parsed(directory, "confirmation.json");
+    if (value.releaseId === releaseId) matches.push({ directory, value, confirmationId: entry.name });
+  }
+  return matches;
+}
+
+export function readQaFirstConfirmation(common, releaseId) {
+  return guard(() => {
+    const matches = qaConfirmationCandidates(common, releaseId);
+    assert.equal(matches.length, 1, "Expected exactly one QA confirmation");
+    const { directory, value, confirmationId } = matches[0];
+    assert.deepEqual(readdirSync(directory).sort(), ["confirmation.json", "validator"]);
+    assert.deepEqual(bytes(directory, "confirmation.json"), encode(value));
+    allowedKeys(value, [
+      "version",
+      "kind",
+      "status",
+      "releaseId",
+      "confirmationId",
+      "at",
+      "original",
+      "context",
+      "before",
+      "after",
+      "verification",
+    ]);
+    assert.equal(value.version, 1);
+    assert.equal(value.kind, "landing-qa-first-upload-confirmation");
+    assert.equal(value.status, "success");
+    assert.equal(value.confirmationId, confirmationId);
+    assert.equal(new Date(value.at).toISOString(), value.at);
+    const original = readQaFirstFailure(common, releaseId);
+    assert.deepEqual(value.original, original);
+    assert.deepEqual(value.before, value.after);
+    assert.deepEqual(Object.keys(value.before).sort(), ["resources", "state"]);
+    assert.deepEqual(value.before.state, original.state);
+    assertQaResourceScope(value.before.resources, original.before.resources.zone.account.id);
+    assert.equal(value.before.resources.zone.id, original.before.resources.zone.id);
+    assert.deepEqual(stableQaResources(value.before.resources), value.before.resources);
+    assert.deepEqual(value.verification, {
+      status: "all-passed",
+      versionId: original.state.versionId,
+      deploymentId: original.state.deploymentId,
+      checks: QA_ARCHIVE_VERIFY_CHECKS,
+      trackerChainTested: false,
+    });
+    const context = value.context;
+    allowedKeys(context, ["source", "secretsSha256", "archive", "validator", "toolchain"]);
+    assert.match(context.secretsSha256, HASH);
+    assert.deepEqual(context.archive, original.files);
+    assert.equal(context.source.mergeSha, original.proof.mergeSha);
+    allowedKeys(context.source, ["sha", "tree", "mergeSha", "inputs"]);
+    assert.match(context.source.sha, SHA);
+    assert.match(context.source.tree, SHA);
+    const inputPaths = context.source.inputs.map((item) => item.path);
+    assert.deepEqual(inputPaths, [...new Set(inputPaths)].sort());
+    for (const required of QA_CONFIRM_INPUTS.filter((path) => path !== "qa/landing-receiver"))
+      assert.ok(inputPaths.includes(required));
+    assert.ok(inputPaths.includes(QA_CHECK_PATH) && inputPaths.includes("qa/landing-receiver/src/worker.ts"));
+    for (const item of context.source.inputs) {
+      allowedKeys(item, ["path", "oid", "bytes", "sha256"]);
+      assert.ok(QA_CONFIRM_INPUTS.includes(item.path) || /^qa\/landing-receiver\/[A-Za-z0-9_./-]+$/.test(item.path));
+      assert.ok(!item.path.split("/").includes(".."));
+      assert.match(item.oid, SHA);
+      assert.match(item.sha256, HASH);
+      assert.ok(Number.isSafeInteger(item.bytes) && item.bytes >= 0);
+    }
+    assert.equal(
+      context.source.inputs.find((item) => item.path === QA_CHECK_PATH).sha256,
+      original.proof.files.find((item) => item.path === "proof/verify-local.mjs").sha256,
+    );
+    assert.equal(context.validator.kind, "landing-qa-confirmation-v1");
+    allowedKeys(context.validator, ["kind", "files"]);
+    assert.deepEqual(
+      context.validator.files.map((item) => item.path),
+      QA_CONFIRM_VALIDATORS,
+    );
+    assert.deepEqual(
+      readdirSync(safePath(directory, "validator", true)).sort(),
+      QA_CONFIRM_VALIDATORS.map((path) => basename(path)).sort(),
+    );
+    for (const item of context.validator.files)
+      assert.deepEqual(item, record(item.path, bytes(directory, "validator/" + basename(item.path))));
+    allowedKeys(context.toolchain, ["node", "wrangler"]);
+    assert.match(context.toolchain.node, /^v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/);
+    assert.match(context.toolchain.wrangler, /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/);
+    return value;
+  });
+}
+
 /** Return the accepted original state, including its original deploymentId. No new deployment is accepted. */
 export function qaAcceptedArchiveBase(common, current) {
   return guard(() => {
     const identity = currentIdentity(current),
       directory = safePath(common, join("local-qa-releases", identity.releaseId), true);
+    const release = parsed(directory, "release.json");
+    if (release.status === "failure") {
+      const confirmed = readQaFirstConfirmation(common, identity.releaseId),
+        state = confirmed.after.state;
+      for (const key of STATE_KEYS.filter((key) => key !== "deploymentId")) assert.equal(state[key], current[key]);
+      return { ...state, accepted: true };
+    }
     const proof = readQaArchiveProof(directory),
-      release = parsed(directory, "release.json"),
       verified = parsed(directory, "verification.json"),
       observed = parsed(directory, "cloudflare.json");
     assert.equal(release.kind, "landing-qa-release");

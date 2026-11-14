@@ -133,7 +133,19 @@ node ops/scripts/dev/landing-qa-release.mjs --yes
 
 发布前重新检查账户 Zone、固定服务及域名占用；升级、异常结果对账和回滚均保持 DO namespace 身份。线上验收要求实际版本健康、管理接口拒绝匿名/允许认证 SQLite 查询、receiver 拒绝匿名/允许认证查询不存在的 run。凭据不进入 URL、版本消息或成功/失败报告。
 
-首次 SQLite DO 创建不能通过删除资源或跨创建回滚撤销；上传状态不明时只读对账并保留前滚/人工处理记录，禁止盲目重发。既有已验收版本的同边界回滚必须重新验证认证和资源，记录真实新 deployment ID。后续发布仅接受原始成功归档和完整已确认恢复链，不能仅凭 version 相同或一份成功 JSON 接受基线。
+首次 SQLite DO 创建不能通过删除资源或跨创建回滚撤销；上传状态不明时只读对账并保留前滚/人工处理记录，禁止盲目重发。既有已验收版本的同边界回滚必须重新验证认证和资源，记录真实新 deployment ID。后续发布仅接受原始成功归档、严格的首次失败确认和完整已确认恢复链，不能仅凭 version 相同或一份成功 JSON 接受基线。
+
+仅当原首次上传已完成、失败恰在 `verify`、原 `before.state.exists=false` 且 recovery 为保留首次 DO 的 `forward` 时，才可在独立审查后使用确认入口。该入口没有上传、迁移、回滚、资源删除或注册业务 fixture 能力；它不会重新部署，也不会把原 `release.json` 改成成功。命令必须绑定原 release UUID：
+
+```powershell
+node ops/scripts/dev/landing-qa-confirm.mjs --release <原失败-release-UUID> --yes
+```
+
+执行时须为干净的当前远端 `main`，原 merged PR/head/tree、本地 preflight、原 QA stage、原验收脚本及最终产物全链仍有效。当前 `qa/landing-receiver/`、package/lock/tsconfig、QA stage 与构建证据脚本必须与原 merge 的 Git 对象和工作字节一致；无关跟踪平台变更不要求假称重新部署 QA。新的确认 validator 单独归档并哈希，不能冒充原 `verify-local.mjs` 的 stage 结果。
+
+确认与发布共用 common-dir 排他锁，拒绝已有确认或歧义记录。原 cloudflare/reconciliation 与实际 deployment ID、version、tag/message、DO namespace、migration 和固定绑定必须相同；同 version 的新 deployment 不能复用确认。完整五项线上检查使用诚实应用 User-Agent、JSON 和安全响应头断言，明确拒绝 Challenge Page；认证 receiver 的唯一 POST 仍只查询原 release 专属不存在 run，不注册或写入业务 fixture。
+
+源、secrets 文件、原归档及新 validator 的原始字节哈希须在验证前后及持久化前一致，实际资源快照亦须一致。成功记录和 validator 源码写入独立 `local-qa-confirmations/<confirmation-UUID>/`，以 `wx` 创建并 `fsync` 后才将 pending 记录发布为 `confirmation.json`；失败只留下新的 failure/pending 诊断，原失败归档保持原样。共享 `readQaAcceptedArchive` / `qaAcceptedArchiveBase` authority 重新核验全部证据后才接受确认基线，业务 consumer 不得只筛选原 `release.status=success`，也不得另造成功文件。确认仍为 `trackerChainTested:false`，不是外部 Landing 链验收。
 
 QA 上线只证明接收器可用。随后仍须独立完成真实外部 LP → CTA → Offer → conversion/outbound 的生产验收，才可关闭相应 Landing 需求。
 
