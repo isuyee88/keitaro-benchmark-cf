@@ -519,23 +519,27 @@ function FlowRowsEditor({
     <div className="space-y-2" data-testid="flow-rows-editor">
       {rows.map((row, idx) => (
         <div key={idx} className="flex flex-wrap items-center gap-2">
-          <RelationSelect
-            label={`Row ${idx + 1} landing`}
-            entity="landings"
-            value={row.landing_id}
-            campaignId={landingCampaignId}
-            state={state}
-            emptyLabel="— (inherit flow) —"
-            onChange={(landing_id) => commit(rows.map((r, i) => (i === idx ? { ...r, landing_id } : r)))}
-          />
-          <RelationSelect
-            label={`Row ${idx + 1} offer`}
-            entity="offers"
-            state={state}
-            value={row.offer_id}
-            emptyLabel="— (inherit flow) —"
-            onChange={(offer_id) => commit(rows.map((r, i) => (i === idx ? { ...r, offer_id } : r)))}
-          />
+          <div className="min-w-0 basis-full md:basis-0 md:flex-1">
+            <RelationSelect
+              label={`Row ${idx + 1} landing`}
+              entity="landings"
+              value={row.landing_id}
+              campaignId={landingCampaignId}
+              state={state}
+              emptyLabel="— (inherit flow) —"
+              onChange={(landing_id) => commit(rows.map((r, i) => (i === idx ? { ...r, landing_id } : r)))}
+            />
+          </div>
+          <div className="min-w-0 basis-full md:basis-0 md:flex-1">
+            <RelationSelect
+              label={`Row ${idx + 1} offer`}
+              entity="offers"
+              state={state}
+              value={row.offer_id}
+              emptyLabel="— (inherit flow) —"
+              onChange={(offer_id) => commit(rows.map((r, i) => (i === idx ? { ...r, offer_id } : r)))}
+            />
+          </div>
           <input
             aria-label={`Row ${idx + 1} weight`}
             type="number"
