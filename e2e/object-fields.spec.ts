@@ -87,7 +87,18 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     const name = new URL(route.request().url()).pathname.split("/")[3];
     const rows = store[name] ?? (store[name] = []);
     if (route.request().method() === "POST") {
-      const row = { id: `${name}-${rows.length + 1}`, ...((await route.request().postDataJSON()) as Row) };
+      const body = (await route.request().postDataJSON()) as Row;
+      if (name === "flows") {
+        // Inline Schema cases create no tasks; nonempty drafts use the dedicated Monitoring fixture.
+        if (!Array.isArray(body.monitoring_tasks) || body.monitoring_tasks.length !== 0)
+          return json(route, 501, { ok: false, error: "This fixture only supports Flow creation without tasks" });
+        const numericIds = rows.map((row) => Number(row.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+        const { create_request_id: _requestId, monitoring_tasks: _tasks, ...fields } = body;
+        const row = { ...fields, id: String(Math.max(0, ...numericIds) + 1) };
+        rows.push(row);
+        return json(route, 201, { ok: true, row, monitoring_tasks: [] });
+      }
+      const row = { id: `${name}-${rows.length + 1}`, ...body };
       rows.push(row);
       return json(route, 201, { ok: true, row });
     }
@@ -208,7 +219,15 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   await page.getByLabel("Alias").fill("cmp-alias");
   await pickRelation(page, "Group", "Group A");
   await pickRelation(page, "Source", "Facebook Ads");
-  await page.getByLabel("Flow rotation").selectOption("random");
+  const rotation = page.getByLabel("Flow rotation", { exact: true });
+  await expect(rotation).toHaveValue("weighted");
+  await expect(rotation.locator("option")).toHaveText([
+    "Weight-based",
+    "Position-based (first match)",
+    "Random (equal weight)",
+  ]);
+  await rotation.selectOption({ label: "Random (equal weight)" });
+  await expect(rotation).toHaveValue("random");
   await page.getByLabel("Cost model").selectOption("cpa");
   await page.getByLabel("Cost", { exact: true }).fill("12.5");
 
@@ -231,7 +250,13 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   await page.getByLabel("S2S postback param value 1.1").fill("{keyword}");
   await page.getByLabel("S2S postback param value 1.2").fill("{cost}");
 
-  await page.getByTestId("entity-form-submit").click();
+  const [campaignWrite] = await Promise.all([
+    page.waitForRequest(
+      (request) => request.method() === "PUT" && new URL(request.url()).pathname === "/api/admin/campaigns/c1",
+    ),
+    page.getByTestId("entity-form-submit").click(),
+  ]);
+  expect(campaignWrite.postDataJSON().flow_rotation).toBe("random");
   await expect.poll(() => store.campaigns[0]?.alias).toBe("cmp-alias");
 
   const saved = store.campaigns.find((r) => r.id === "c1")!;
@@ -263,6 +288,7 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   await expect(page.getByLabel("Domain ID")).toHaveValue("campaign.example.test");
   await expect(page.getByLabel("Alias")).toHaveValue("cmp-alias");
   await expect(page.getByLabel("Flow rotation")).toHaveValue("random");
+  await expect(page.getByLabel("Flow rotation").locator("option:checked")).toHaveText("Random (equal weight)");
   await expect(page.getByLabel("Cost", { exact: true })).toHaveValue("12.5");
 
   // #72：reload 后 Method/Statuses/参数矩阵回读一致。
@@ -298,8 +324,17 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
   await pickRelation(page, "Affiliate network ID", "Network 1");
   await expect(page.getByLabel("Redirect type")).toHaveCount(0);
   await page.getByLabel("Offer type").selectOption("redirect");
-  await expect(page.getByLabel("Redirect type")).toBeVisible();
-  await page.getByLabel("Redirect type").selectOption("301");
+  const redirect = page.getByLabel("Redirect type", { exact: true });
+  await expect(redirect).toBeVisible();
+  await expect(redirect).toHaveValue("302");
+  await expect(redirect.locator("option")).toHaveText([
+    "HTTP 301 — Permanent redirect",
+    "HTTP 302 — Temporary redirect",
+    "HTML meta refresh",
+    "JavaScript redirect",
+  ]);
+  await redirect.selectOption({ label: "HTTP 301 — Permanent redirect" });
+  await expect(redirect).toHaveValue("301");
   await page.getByRole("button", { name: "Add Setting" }).click();
   await page.getByLabel("Setting name 1").fill("use_https");
   await page.getByLabel("Setting value 1").fill("1");
@@ -307,13 +342,21 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
   await page.getByRole("button", { name: "Add Value" }).click();
   await page.getByLabel("Value name 1").fill("payout");
   await page.getByLabel("Value value 1").fill("3.5");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const [offerWrite] = await Promise.all([
+    page.waitForRequest(
+      (request) => request.method() === "PUT" && new URL(request.url()).pathname === "/api/admin/offers/o1",
+    ),
+    page.getByRole("button", { name: "Save", exact: true }).click(),
+  ]);
+  expect(offerWrite.postDataJSON().redirect_type).toBe("301");
   await expect(page).toHaveURL(/\/offers$/);
+  expect(store.offers[0].redirect_type).toBe("301");
 
   await page.goto("/offers/o1");
   await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByLabel("Group")).toHaveValue("Group O");
   await expect(page.getByLabel("Redirect type")).toHaveValue("301");
+  await expect(page.getByLabel("Redirect type").locator("option:checked")).toHaveText("HTTP 301 — Permanent redirect");
   await expect(page.getByLabel("Setting name 1")).toHaveValue("use_https");
 
   await page.goto("/sources/s1");
