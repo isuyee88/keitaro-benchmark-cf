@@ -5,7 +5,7 @@ export { PROGRESSION_SCHEMA, PROGRESSION_DATASETS, PROGRESSION_PROBE_PREFIX } fr
 /** Independent of the entry CLICK_AE contract. Slot changes require a new version. */
 export const progressionProbeId = z.uuid();
 
-// New independent-mode objects have numeric internal IDs. No truncation or free text.
+// Capture-eligible objects have numeric internal IDs. No truncation or free text.
 const id = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const optionalId = z.union([id, z.literal("")]);
 const machineLabel = z
@@ -47,7 +47,7 @@ export const progressionEventSchema = z
   .strict()
   .refine((event) =>
     event.kind === "landing_view"
-      ? event.landingId !== "" && event.actualOfferId === "" && !event.fromLanding && event.responseKind === "html"
+      ? event.landingId !== "" && event.actualOfferId === "" && !event.fromLanding && event.responseKind !== "http301"
       : event.actualOfferId !== "" && event.responseKind !== "html" && event.fromLanding === (event.landingId !== ""),
   );
 
