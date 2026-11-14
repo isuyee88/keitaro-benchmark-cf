@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../types";
 import * as live from "../lib/live-click-config";
 import * as capacity from "../lib/offer-capacity";
+import * as delivery from "../lib/landing-delivery-runtime";
 import { toFlowConfig } from "../lib/flow-config";
 import { buildCampaignConfig } from "../lib/campaign-config";
 import { defaultRuntimeSettings } from "../lib/runtime-settings";
@@ -186,6 +187,63 @@ describe("v2 public entry route and accounting", () => {
       if (authority === "allowed") expect(f.putContext.mock.calls[0][0]).toMatchObject({ campaignIds: ["6"] });
     },
   );
+
+  it.each([
+    "allowed",
+    "privacy disabled",
+    "parent collection disabled",
+    "parent collection enabled",
+    "primary unavailable",
+  ] as const)("successful v2 terminal reauthorizes every observed parent raw context: %s", async (authority) => {
+    const f = await setup("paired", "before_click", "redirect", true, false, "s");
+    f.DB.exec(`INSERT INTO campaigns(id,name,state) VALUES(6,'Entry parent','active'),(8,'Middle parent','active');
+      INSERT INTO flows(id,campaign_id,name,state,action_type,action_payload)
+        VALUES(7,'6','Send to middle','active','send_to_campaign','8'),
+          (9,'8','Send to terminal','active','send_to_campaign','1'),
+          (10,'6','Unselected collecting sibling','active','send_to_campaign','1');`);
+    if (authority === "parent collection enabled") f.DB.exec("UPDATE flows SET collect_clicks=0 WHERE id=7");
+    for (const [campaignId, flowId] of [["6", "7"], ["8", "9"]]) {
+      const campaign = (await f.DB.prepare("SELECT * FROM campaigns WHERE id=?").bind(campaignId).first()) as Record<
+        string,
+        unknown
+      >;
+      const flow = (await f.DB.prepare("SELECT * FROM flows WHERE id=?").bind(flowId).first()) as Record<string, unknown>;
+      vi.mocked(live.loadLiveClickConfig).mockResolvedValueOnce({
+        campaign,
+        campaignConfig: buildCampaignConfig({ ...campaign, id: campaignId })!,
+        flows: [toFlowConfig(flow)],
+        runtimeSettings: { ...defaultRuntimeSettings(), privacySnapshotConfirmed: true },
+        sourceAliases: {},
+      } as Awaited<ReturnType<typeof live.loadLiveClickConfig>>);
+    }
+    const prepareEntry = delivery.prepareDeliveryEntry;
+    const terminalSuccess = vi.spyOn(delivery, "prepareDeliveryEntry").mockImplementation(async (...args) => {
+      const result = await prepareEntry(...args);
+      expect(result.ok).toBe(true);
+      expect(f.writeClick.mock.calls.map(([point]) => point.indexes)).toEqual(
+        authority === "parent collection enabled" ? [["8"]] : [["6"], ["8"]],
+      );
+      // Revoke after the real terminal response succeeds, before route-level raw-context capture.
+      if (authority === "privacy disabled")
+        f.DB.exec(`UPDATE app_settings SET value='{"allowCollectingData":false}' WHERE key='privacy'`);
+      if (authority === "parent collection disabled") f.DB.exec("UPDATE flows SET collect_clicks=0 WHERE id=7");
+      if (authority === "parent collection enabled") f.DB.exec("UPDATE flows SET collect_clicks=1 WHERE id=7");
+      if (authority === "primary unavailable")
+        f.DB.withSession = vi.fn(() => {
+          throw new Error("Primary authorization unavailable after terminal success");
+        });
+      return result;
+    });
+    const entry = await f.app.request(`${runtimeOrigin}/c/6`, {}, f.env);
+    expect(entry.status).toBe(200);
+    expect(terminalSuccess).toHaveBeenCalledOnce();
+    const captures = authority !== "privacy disabled" && authority !== "primary unavailable";
+    expect(f.putContext).toHaveBeenCalledTimes(captures ? 1 : 0);
+    if (captures)
+      expect(f.putContext.mock.calls[0][0]).toMatchObject({
+        campaignIds: authority === "allowed" ? ["1", "6", "8"] : ["1", "8"],
+      });
+  });
 
   for (const mode of ["paired", "independent"] as const)
     it(`${mode} weighted affinity and raw context suppress uniqueness when current global privacy is disabled`, async () => {

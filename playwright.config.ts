@@ -13,6 +13,8 @@ export default defineConfig({
   testIgnore: [
     "**/prod-review.spec.ts",
     "**/_capture-*.spec.ts",
+    // Real workerd navigation has a dedicated config; avoid rerunning it in the UI suite.
+    "**/landing-navigation-workerd.spec.ts",
     // Screenshot baselines are generated on Windows and are not portable to Ubuntu Preview runners.
     ...(REMOTE ? ["**/parity/visual.spec.ts"] : []),
   ],
