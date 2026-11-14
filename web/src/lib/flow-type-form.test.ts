@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowTypeForm } from "./flow-type-form";
+import { flowRoutingFormError, flowTypeForm } from "./flow-type-form";
 
 describe("Default Flow form capabilities", () => {
   it.each([1, "1"])(
@@ -35,5 +35,22 @@ describe("Default Flow form capabilities", () => {
   it("uses Main when no tab has been requested", () => {
     expect(flowTypeForm(1).effectiveTab).toBe("Main");
     expect(flowTypeForm(0).effectiveTab).toBe("Main");
+  });
+});
+
+describe("Flow routing fields retain storage bounds even when dormant", () => {
+  it.each([undefined, "", 0, "0", 10000, "10000"])("accepts boundary/default field value %s", (value) => {
+    expect(flowRoutingFormError({ position: value, weight: value })).toBe("");
+  });
+
+  it.each([-1, "-1", 10001, "10001", 1.5, "1.5", "broken", Number.NaN, Number.POSITIVE_INFINITY])(
+    "rejects invalid Position %s with a named error",
+    (position) => {
+      expect(flowRoutingFormError({ position, weight: 100 })).toMatch(/Position.*integer.*0.*10000/i);
+    },
+  );
+
+  it.each([-1, 10001, 1.5, "broken"])("rejects invalid Weight %s with a named error", (weight) => {
+    expect(flowRoutingFormError({ position: 0, weight })).toMatch(/Weight.*integer.*0.*10000/i);
   });
 });

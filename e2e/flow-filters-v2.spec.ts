@@ -209,6 +209,38 @@ test("Default Flow saves and reopens dormant malformed Filters without clearing 
   expect(state.writes).toHaveLength(1);
 });
 
+test("Default Flow exposes storage errors on Main with a reachable repair path", async ({ page }) => {
+  const state = await editorApi(page, "flows", {
+    is_default: 1,
+    filters: " ".repeat(32769),
+    position: -1,
+    weight: 10001,
+  });
+  await page.goto("/flows/1");
+  const editor = page.getByRole("dialog");
+  const save = editor.getByRole("button", { name: "Save", exact: true });
+  await expect(editor.getByRole("radio", { name: "Default", exact: true })).toBeChecked();
+  await expect(editor.getByRole("alert")).toContainText("32768");
+  await expect(editor.getByRole("alert")).toContainText("Regular");
+  await expect(save).toBeDisabled();
+  await editor.getByRole("radio", { name: "Regular", exact: true }).check();
+  await editor.getByRole("button", { name: "Filters", exact: true }).click();
+  await editor.getByTestId("flow-filters-add").click();
+  await editor.getByRole("button", { name: "Main", exact: true }).click();
+  await editor.getByRole("radio", { name: "Default", exact: true }).check();
+  await expect(editor.getByRole("alert")).toContainText(/Position.*integer/i);
+  await expect(editor.getByRole("alert")).toContainText("Regular");
+  await editor.getByRole("radio", { name: "Regular", exact: true }).check();
+  await editor.getByLabel("Position", { exact: true }).fill("17");
+  await editor.getByRole("radio", { name: "Default", exact: true }).check();
+  await expect(editor.getByRole("alert")).toContainText(/Weight.*integer/i);
+  await editor.getByRole("radio", { name: "Regular", exact: true }).check();
+  await editor.getByLabel("Weight", { exact: true }).fill("43");
+  await editor.getByRole("radio", { name: "Default", exact: true }).check();
+  await expect(save).toBeEnabled();
+  expect(state.writes).toHaveLength(0);
+});
+
 test("#299 Flow tab count labels remain separated at mobile and desktop widths", async ({ page }) => {
   await editorApi(page, "flows", { filters: JSON.stringify({ country: ["US", "CA"] }) });
   for (const width of [390, 1440]) {

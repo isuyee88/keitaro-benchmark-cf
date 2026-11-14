@@ -20,6 +20,20 @@ describe("#190 filter editor validation", () => {
       filterRowEditorError({ type: "country", values: ["US"], mode: "IS", match: "exact", valueMode: "OR" }),
     ).toBeNull();
   });
+
+  it.each([1, "1"])("keeps bounded dormant Filters for Default type %s", (type) => {
+    for (const value of ["{broken", '{"unknown_filter":["keep"]}', '{"keyword":["@regexp /vpn/"]}']) {
+      expect(flowFiltersFormError(value, type)).toBe("");
+      expect(flowFiltersFormError(value, 0)).not.toBe("");
+      expect(flowFiltersFormError(value, 2)).not.toBe("");
+    }
+  });
+
+  it.each([0, 1, 2, "1"])("checks raw Filters storage length before parsing or trimming for type %s", (type) => {
+    expect(flowFiltersFormError(" ".repeat(32768), type)).toBe("");
+    expect(flowFiltersFormError(" ".repeat(32769), type)).toMatch(/32768/);
+    expect(flowFiltersFormError("{".repeat(32769), type)).toMatch(/32768/);
+  });
 });
 
 describe("#190 inbound map form boundary", () => {
