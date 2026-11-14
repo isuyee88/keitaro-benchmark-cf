@@ -280,4 +280,23 @@ describe("Landing delivery management and immutable publication", () => {
     await expect(loadLiveClickConfig(DB, "1")).rejects.toThrow(/immutable runtime|delivery/i);
     expect(DB.raw.prepare("SELECT name FROM flows WHERE id=?").get(created.id)).toEqual({ name: "Deliverable" });
   });
+
+  it("rejects editing a Campaign domain to become an active paired Redirect destination", async () => {
+    DB.raw.exec(
+      "INSERT INTO domains(id,hostname,status) VALUES(1,'campaign.example','active'); UPDATE campaigns SET domain_id='1' WHERE id=1",
+    );
+    await create(flow("paired", "after_click"));
+    const response = await call("PUT", "/api/admin/domains/1", { hostname: "landing.example", status: "active" });
+    expect(response.status).toBe(400);
+    expect(DB.raw.prepare("SELECT hostname FROM domains WHERE id=1").get()).toEqual({ hostname: "campaign.example" });
+  });
+
+  it("does not require an unused top-level Redirect to execute overridden local Before pairs", async () => {
+    DB.raw.exec(
+      "INSERT INTO flows(id,campaign_id,name,state,landing_id,offer_id,landing_offer_mode,offer_selection) VALUES(1,'1','Legacy','active','1','1','paired','before_click'); INSERT INTO flow_schema_rows(flow_id,landing_id,offer_id,weight,position) VALUES(1,'2','1',100,0)",
+    );
+    await syncCampaignFlows(kv, DB, "1");
+    const live = await loadLiveClickConfig(DB, "1");
+    expect(live!.flows[0].flowVersionId ?? null).toBeNull();
+  });
 });
