@@ -224,6 +224,103 @@ describe("versioned Landing delivery and paired/independent Flow snapshots", () 
     expect("offerPool" in result).toBe(false);
   });
 
+  it("rejects conflicting versions for the same paired Landing before storing an ambiguous After group", async () => {
+    const input = {
+      ...paired,
+      pairs: [paired.pairs[0], { ...paired.pairs[1], landingVersionId: "b".repeat(64) }],
+    };
+    await expect(saveFlowDeliveryVersion(DB, input)).rejects.toThrow(invalidMessage);
+    expect(DB.raw.prepare("SELECT COUNT(*) AS n FROM runtime_flow_versions").get()).toEqual({ n: 0 });
+  });
+
+  it("rejects historical paired snapshots whose same Landing refers to multiple versions", async () => {
+    const input = {
+      ...paired,
+      pairs: [paired.pairs[0], { ...paired.pairs[1], landingVersionId: "b".repeat(64) }],
+    };
+    const flowVersionId = await hash(input);
+    DB.raw
+      .prepare(
+        "INSERT INTO runtime_flow_versions(flow_id,flow_version_id,schema_revision,payload_json) VALUES(?,?,?,?)",
+      )
+      .run("2", flowVersionId, input.schemaRevision, canonical(input));
+    await expect(loadFlowDeliveryVersion(DB, "2", flowVersionId)).rejects.toThrow(invalidMessage);
+  });
+
+  it.each(["quotes", "nul", "multibyte"])(
+    "preserves the full 1 MiB HTML limit within D1 row limits: %s",
+    async (kind) => {
+      const prefix = '<a href="{offer}">Continue</a>';
+      const remaining = 1_048_576 - new TextEncoder().encode(prefix).length;
+      const tail =
+        kind === "quotes"
+          ? '"'.repeat(remaining)
+          : kind === "nul"
+            ? "\u0000".repeat(remaining)
+            : `${"界".repeat(Math.floor(remaining / 3))}${"a".repeat(remaining % 3)}`;
+      const fullHtml = `${prefix}${tail}`;
+      const input = { ...local, delivery: { ...local.delivery, html: fullHtml } };
+      expect(new TextEncoder().encode(fullHtml).length).toBe(1_048_576);
+      const result = await saveLandingDeliveryVersion(DB, input);
+      const row = DB.raw
+        .prepare("SELECT * FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?")
+        .get("3", result.landingVersionId);
+      const storedBytes = Object.values(row).reduce<number>(
+        (sum, value) => sum + (typeof value === "string" ? new TextEncoder().encode(value).length : 0),
+        0,
+      );
+      expect(storedBytes).toBeLessThan(2_000_000);
+      expect(row.html === fullHtml).toBe(true);
+      expect(JSON.parse(row.payload_json)).toEqual({
+        v: 2,
+        landingId: "3",
+        delivery: { kind: "local", cta: local.delivery.cta },
+      });
+      const loaded = await loadLandingDeliveryVersion(DB, "3", result.landingVersionId);
+      expect(loaded?.landingVersionId).toBe(await hash(input));
+      expect(loaded?.delivery.kind).toBe("local");
+      expect(loaded?.delivery.kind === "local" && loaded.delivery.html === fullHtml).toBe(true);
+    },
+  );
+
+  it.each(["html", "metadata", "embedded_html", "missing_html", "redirect_html"])(
+    "rejects split metadata/HTML corruption: %s",
+    async (defect) => {
+      const input = defect === "redirect_html" ? redirect : local;
+      const version = await hash(input);
+      const metadata =
+        defect === "redirect_html"
+          ? redirect
+          : { v: 2, landingId: "3", delivery: { kind: "local", cta: local.delivery.cta } };
+      const storedMetadata =
+        defect === "metadata" ? { ...metadata, landingId: "4" } : defect === "embedded_html" ? local : metadata;
+      const storedHtml = defect === "missing_html" ? null : defect === "html" ? `${html}changed` : html;
+      DB.raw
+        .prepare(
+          "INSERT INTO runtime_landing_delivery_versions(landing_id,delivery_version_id,payload_json,html) VALUES(?,?,?,?)",
+        )
+        .run("3", version, canonical(storedMetadata), storedHtml);
+      await expect(loadLandingDeliveryVersion(DB, "3", version)).rejects.toThrow(invalidMessage);
+    },
+  );
+
+  it("protects the separate HTML column against conflicting same-hash REPLACE", async () => {
+    const result = await saveLandingDeliveryVersion(DB, local);
+    const row = DB.raw
+      .prepare(
+        "SELECT payload_json FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
+      )
+      .get("3", result.landingVersionId);
+    expect(() =>
+      DB.raw
+        .prepare(
+          "INSERT OR REPLACE INTO runtime_landing_delivery_versions(landing_id,delivery_version_id,payload_json,html) VALUES(?,?,?,?)",
+        )
+        .run("3", result.landingVersionId, row.payload_json, `${html}changed`),
+    ).toThrow("Runtime delivery version conflict");
+    expect(await loadLandingDeliveryVersion(DB, "3", result.landingVersionId)).toEqual(result);
+  });
+
   it("hashes paired order, weights, position, identities, stage and immutable Landing reference", async () => {
     const variants = [
       paired,
@@ -231,7 +328,12 @@ describe("versioned Landing delivery and paired/independent Flow snapshots", () 
       { ...paired, pairs: [{ ...paired.pairs[0], weight: 101 }, ...paired.pairs.slice(1)] },
       { ...paired, pairs: [{ ...paired.pairs[0], position: 3 }, ...paired.pairs.slice(1)] },
       { ...paired, pairs: [{ ...paired.pairs[0], rowId: "another-row" }, ...paired.pairs.slice(1)] },
-      { ...paired, pairs: [{ ...paired.pairs[0], landingVersionId: "b".repeat(64) }, ...paired.pairs.slice(1)] },
+      {
+        ...paired,
+        pairs: paired.pairs.map((pair) =>
+          pair.landingId === "3" ? { ...pair, landingVersionId: "b".repeat(64) } : pair,
+        ),
+      },
       { ...paired, schemaRevision: "revision-2" },
       { ...paired, offerSelection: "before_click" as const },
     ];
