@@ -6,6 +6,7 @@ import { syncCampaignFlows, type FlowConfig } from "./flow-config";
 import { loadFlowDeliveryVersion, loadLandingDeliveryVersion } from "./runtime-delivery-versions";
 import { loadFlowRuntimeVersion } from "./runtime-versions";
 import { independentLandingGuard } from "./independent-activation";
+import { prepareLandingRuntimeUpdate } from "./runtime-publication";
 
 type Row = Record<string, unknown>;
 const origin = "https://tracker.example";
@@ -314,5 +315,25 @@ describe("Landing delivery management and immutable publication", () => {
     await syncCampaignFlows(kv, DB, "1");
     const live = await loadLiveClickConfig(DB, "1");
     expect(live!.flows[0].flowVersionId ?? null).toBeNull();
+  });
+
+  it("does not guard an unrelated Flow when every positive paired row overrides its top-level Landing", async () => {
+    DB.raw.exec(
+      "INSERT INTO flows(id,campaign_id,name,state,landing_id,offer_id,landing_offer_mode,offer_selection) VALUES(1,'1','Overridden','active','1','1','paired','before_click'); INSERT INTO flow_schema_rows(flow_id,landing_id,offer_id,weight,position) VALUES(1,'2','1',100,0)",
+    );
+    const guard = await prepareLandingRuntimeUpdate(
+      DB,
+      "1",
+      {
+        name: "Edited unused Landing",
+        type: "redirect",
+        html: null,
+        url: "https://landing.example/new",
+        redirect_type: "302",
+      },
+      { trackerOrigin: origin },
+    );
+    DB.raw.exec("UPDATE flows SET name='Unrelated edit' WHERE id=1");
+    expect(DB.raw.prepare(`SELECT ${guard.sql} AS valid`).get(...guard.params).valid).toBe(1);
   });
 });
