@@ -40,6 +40,13 @@ describe("Default Flow storage and executable filter boundary (#328)", () => {
     );
     expect(flowSchema.parse({ name: "Default", is_default: 1, filters: " ".repeat(32768) }).filters).toBe("");
   });
+  it("uses the shared parser UTF-16 length boundary for astral Unicode", () => {
+    expect(flowSchema.parse({ name: "Default", is_default: 1, filters: "😀".repeat(16384) }).filters).toHaveLength(
+      32768,
+    );
+    for (const is_default of [0, 1, 2])
+      expect(flowSchema.safeParse({ name: "Unicode", is_default, filters: "😀".repeat(16385) }).success).toBe(false);
+  });
   it("keeps numeric storage and unrelated Action validation on Default", () => {
     for (const key of ["position", "weight"])
       for (const value of [-1, 0.5, 10001, "4", null])

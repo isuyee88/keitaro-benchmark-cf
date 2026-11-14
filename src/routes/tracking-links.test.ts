@@ -658,7 +658,7 @@ describe("POST /api/admin/tracking-links", () => {
     it("Default Flow ignores dormant filters, position and weight using live primary D1 (#328)", async () => {
       await seedCampaignAndOffer({ defaultOffer: false });
       await seedFlow({ flowType: 1 });
-      await DB.prepare("UPDATE campaigns SET bind_visitors=NULL,flow_rotation='position' WHERE id=1").run();
+      await DB.prepare("UPDATE campaigns SET bind_visitors=NULL,flow_rotation='sequential' WHERE id=1").run();
       await DB.prepare("UPDATE flows SET offer_id='1',filters='{broken',position=10000,weight=0 WHERE id=1").run();
       await DB.prepare(
         "INSERT INTO flows(id,campaign_id,name,state,is_default,offer_id,filters,position,weight) VALUES(2,'1','Nonmatching Regular','active',0,'1',?,0,100)",
