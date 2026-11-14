@@ -1668,6 +1668,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         {...common}
         autoFocus={autoFocus}
         type={f.type === "number" ? "number" : "text"}
+        disabled={name === "offers" && (f.key === "payout" || f.key === "currency") && Number(form.payout_auto) === 1}
         required={f.required}
         placeholder={f.placeholder}
         value={String(form[f.key] ?? "")}

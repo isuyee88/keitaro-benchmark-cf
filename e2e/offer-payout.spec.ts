@@ -56,6 +56,12 @@ test("#291 new Offer auto payout disables static inputs and preserves their valu
   await auto.check();
   await expect(payout).toBeDisabled();
   await expect(currency).toBeDisabled();
+  await expect(page.getByLabel("Offer name", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("URL", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Status", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Payout type", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Payout upsell", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Daily cap", { exact: true })).toBeEnabled();
   await expect(payout).toHaveValue("2.5");
   await expect(currency).toHaveValue("EUR");
   await auto.uncheck();
