@@ -1,5 +1,5 @@
 import type { Env } from "../types";
-import type { CtaTokenPayload } from "./cta-token";
+import type { CtaTokenPayload, CtaDeliveryTokenPayload } from "./cta-token";
 import type { IndependentTargetBinding } from "./independent-runtime";
 import { independentVisitorBinding } from "./independent-visitor-binding";
 import { mainSettingsSchema, privacySettingsSchema } from "./settings";
@@ -75,7 +75,7 @@ async function existingVisitor(request: Request, env: Env): Promise<string | nul
 export async function ctaVisitorBinding(
   request: Request,
   env: Env,
-  capability: CtaTokenPayload,
+  capability: CtaTokenPayload | CtaDeliveryTokenPayload,
 ): Promise<IndependentTargetBinding | undefined> {
   if (!capability.privacy || !capability.collectClicks) return undefined;
   try {

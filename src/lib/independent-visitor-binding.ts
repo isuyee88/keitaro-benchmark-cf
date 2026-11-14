@@ -35,5 +35,7 @@ export function independentVisitorBinding(
       eligibleOfferIds: choice.eligibleOfferIds,
       proposedLandingId: choice.proposedLandingId,
       proposedOfferId: choice.proposedOfferId,
+      ...(choice.pairedRows === undefined ? {} : { pairedRows: choice.pairedRows }),
+      ...(choice.rowSeed === undefined ? {} : { rowSeed: choice.rowSeed }),
     });
 }

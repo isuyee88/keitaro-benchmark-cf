@@ -14,7 +14,17 @@ import { resolveCapacityOffer } from "../lib/offer-capacity";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import type { OfferLandingMetadata } from "../lib/offer-landing-metadata";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
-import { prepareIndependentEntry } from "../lib/independent-runtime";
+import { loadFlowDeliveryVersion } from "../lib/runtime-delivery-versions";
+import {
+  prepareIndependentEntry,
+  type IndependentDimensions,
+  type IndependentRuntimeResult,
+} from "../lib/independent-runtime";
+import {
+  loadDeliverySideEffectControls,
+  prepareDeliveryEntry,
+  type DeliveryRuntimeResult,
+} from "../lib/landing-delivery-runtime";
 import { readTrustedCapture } from "../lib/progression-capture";
 import { independentVisitorBinding } from "../lib/independent-visitor-binding";
 import { pairedRows, pairedVisitorBinding, pickPairedRow } from "../lib/paired-visitor-binding";
@@ -48,7 +58,8 @@ const ct3 = createCt3();
 function flowRuntimeUnavailable(flow: FlowConfig): boolean {
   return (
     flowModeUnavailable(flow.landingOfferMode) ||
-    (flow.landingOfferMode === "independent" && !/^[a-f0-9]{64}$/.test(flow.flowVersionId ?? ""))
+    ((flow.landingOfferMode === "independent" || flow.flowDeliveryVersion === 2) &&
+      !/^[a-f0-9]{64}$/.test(flow.flowVersionId ?? ""))
   );
 }
 
@@ -467,7 +478,16 @@ export async function executeClick(
   };
   let unique = true;
   let uniqueStub: UniqueStub | null = null;
-  if (runtime.privacy.allowCollectingData) {
+  let entryDeliveryControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
+  if (entryFlows.some((flow) => flow.flowDeliveryVersion === 2)) {
+    try {
+      entryDeliveryControls = await loadDeliverySideEffectControls(env.DB, entryPayload.campaignId);
+    } catch {
+      return c.json({ ok: false, status: 503, error: "Live delivery authorization unavailable" }, 503);
+    }
+  }
+  // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
+  if (runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(entryPayload.campaignId)) as unknown as UniqueStub;
     uniqueStub = stub;
     // #135：TTL/bindVisitors 按 campaign 快照配置（旧快照无字段 → undefined → DO 回退 30min/仅 ip_ua）。
@@ -543,11 +563,25 @@ export async function executeClick(
     //   random     = 等权随机（忽略 weight）；
     //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
     const rotation = campaignCfg?.flowRotation ?? "weighted";
+    let sideEffectControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
+    if (flows.some((flow) => flow.flowDeliveryVersion === 2)) {
+      try {
+        // Filter evaluation may await other services; renew authorization immediately before affinity writes.
+        sideEffectControls = await loadDeliverySideEffectControls(env.DB, payload.campaignId);
+      } catch (error) {
+        routingStorageUnavailable = true;
+        throw error;
+      }
+    }
+    const bindingAllowed = (flow: FlowConfig) =>
+      flow.flowDeliveryVersion !== 2 || !!sideEffectControls?.collectingFlowIds.includes(flow.flowId);
     const bindingEnabled =
       !payload.flowId &&
       !forcedFlow &&
       uniqueStub &&
       runtime.main.trackingCookies &&
+      sideEffectControls?.privacy !== false &&
+      sideEffectControls?.cookies !== false &&
       (campaignCfg?.bindVisitors === "s" ||
         campaignCfg?.bindVisitors === "sl" ||
         campaignCfg?.bindVisitors === "slo") &&
@@ -562,7 +596,12 @@ export async function executeClick(
           ? pickRandom(rotationPool, clickId)
           : pickWeighted(rotationPool, clickId);
     let selectedRegular = pickedRegular;
-    if (bindingEnabled && uniqueStub && campaignCfg?.bindingGeneration) {
+    if (
+      bindingEnabled &&
+      uniqueStub &&
+      campaignCfg?.bindingGeneration &&
+      (!pickedRegular || bindingAllowed(pickedRegular))
+    ) {
       // Refuse an unavailable new weighted candidate before the RPC can persist a browser binding.
       if (pickedRegular && flowRuntimeUnavailable(pickedRegular)) throw new Error("Flow unavailable");
       const browser = await identity();
@@ -573,6 +612,7 @@ export async function executeClick(
           flow.campaignId === payload.campaignId &&
           flow.state === "active" &&
           flow.isDefault === 0 &&
+          bindingAllowed(flow) &&
           !flowRuntimeUnavailable(flow),
       );
       const bindingStub =
@@ -672,17 +712,21 @@ export async function executeClick(
     return c.json({ ok: false, status: routingStorageUnavailable ? 503 : 404 }, routingStorageUnavailable ? 503 : 404);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
-  if (env.CLICK_CONTEXT_DO && runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed && uniqueStub) {
+  let observedParents: readonly Selection[] = [];
+  const captureContext = async (
+    terminalAllowed = true,
+    privacyAllowed = runtime.privacy.allowCollectingData,
+    parentCampaignIds: readonly string[] = parents
+      .filter((parent) => parent.selectedFlow?.collectClicks !== false)
+      .map((parent) => parent.payload.campaignId),
+  ) => {
+    if (!env.CLICK_CONTEXT_DO || !privacyAllowed || !runtime.privacySnapshotConfirmed || !uniqueStub) return;
     const target = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
     const capturesTerminal =
+      terminalAllowed &&
       selectedFlow?.collectClicks !== false &&
       !(target.mode === "action" && ["show_404", "do_nothing"].includes(target.actionType));
-    const campaignIds = [
-      ...parents
-        .filter((parent) => parent.selectedFlow?.collectClicks !== false)
-        .map((parent) => parent.payload.campaignId),
-      ...(capturesTerminal ? [payload.campaignId] : []),
-    ];
+    const campaignIds = [...parentCampaignIds, ...(capturesTerminal ? [payload.campaignId] : [])];
     if (campaignIds.length) {
       let status = "unavailable";
       try {
@@ -710,7 +754,36 @@ export async function executeClick(
       collection = { ...collection, context: { ...collection.context, clickContextStatus: status } };
       if (status !== "captured") console.warn({ event: "click-context-capture", status });
     }
-  }
+  };
+  const loadCurrentParentCampaignIds = async (): Promise<readonly string[] | null> => {
+    try {
+      let campaignIds: readonly string[] = [];
+      // Only emitted parents may retain raw context; current primary authority can remove, never add, scopes.
+      for (const parent of observedParents) {
+        const controls = await loadDeliverySideEffectControls(env.DB, parent.payload.campaignId);
+        if (!controls.privacy) return null;
+        if (parent.selectedFlow && controls.collectingFlowIds.includes(parent.selectedFlow.flowId))
+          campaignIds = [...campaignIds, parent.payload.campaignId];
+      }
+      return campaignIds;
+    } catch {
+      return null;
+    }
+  };
+  const captureFailedDeliveryParents = async () => {
+    if (
+      selectedFlow?.flowDeliveryVersion !== 2 ||
+      !env.CLICK_CONTEXT_DO ||
+      !runtime.privacySnapshotConfirmed ||
+      !uniqueStub ||
+      !observedParents.length
+    )
+      return;
+    const campaignIds = await loadCurrentParentCampaignIds();
+    if (campaignIds) await captureContext(false, true, campaignIds);
+  };
+  // Legacy routes keep their original capture point; v2 waits for the runtime's final primary authorization.
+  if (selectedFlow?.flowDeliveryVersion !== 2) await captureContext();
   const entryCost = parents.length ? 0 : clickCost;
   // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
   const reportDecision = (value: Omit<ClickDecisionInfo, "clickId" | "unique" | "isBot" | "cookiesTtlSeconds">) => {
@@ -745,21 +818,34 @@ export async function executeClick(
         cost: index === 0 ? clickCost : 0,
         revenue: 0,
       });
+      observedParents = [...observedParents, parent];
     }
 
-  if (selectedFlow?.landingOfferMode === "independent") {
+  if (selectedFlow && (selectedFlow.flowDeliveryVersion === 2 || selectedFlow.landingOfferMode === "independent")) {
     try {
-      let version: Awaited<ReturnType<typeof loadFlowRuntimeVersion>>;
+      let version: Awaited<ReturnType<typeof loadFlowRuntimeVersion | typeof loadFlowDeliveryVersion>>;
       try {
-        version = await loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!);
+        version =
+          selectedFlow.flowDeliveryVersion === 2
+            ? await loadFlowDeliveryVersion(
+                typeof env.DB.withSession === "function" ? env.DB.withSession("first-primary") : env.DB,
+                selectedFlow.flowId,
+                selectedFlow.flowVersionId!,
+              )
+            : await loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!);
       } catch {
+        await captureFailedDeliveryParents();
         return c.json({ ok: false, status: 503 }, 503);
       }
-      if (!version || version.campaignId !== payload.campaignId) return c.json({ ok: false, status: 404 }, 404);
+      if (!version || version.campaignId !== payload.campaignId) {
+        await captureFailedDeliveryParents();
+        return c.json({ ok: false, status: 404 }, 404);
+      }
       const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
       const browser =
         campaignCfg?.bindingGeneration &&
         runtime.main.trackingCookies &&
+        selectedFlow.collectClicks !== false &&
         uniqueStub &&
         (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
           ? await identity()
@@ -779,19 +865,19 @@ export async function executeClick(
               },
             )
           : undefined;
-      const result = await prepareIndependentEntry(env, {
-        version,
+      const dimensions: IndependentDimensions = {
+        country: dims.country,
+        device: isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device,
+        os: dims.os,
+        browser: dims.browser,
+      };
+      const deliveryInput = {
         root: { ...payload, clickId, flowId: selectedFlow.flowId, sourceId, issuedAt: new Date().toISOString() },
         audience: requestUrl.origin,
         macros: { ...macros, source: sourceId, cost: decimalClickCost(clickCost) },
         privacy: runtime.privacy.allowCollectingData,
         collectClicks: selectedFlow.collectClicks !== false,
-        dimensions: {
-          country: dims.country,
-          device: isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device,
-          os: dims.os,
-          browser: dims.browser,
-        },
+        dimensions,
         captureGeneration:
           (
             await readTrustedCapture(env, {
@@ -801,12 +887,28 @@ export async function executeClick(
             })
           )?.generation ?? null,
         binding: targetBinding,
-      });
+      };
+      const prepared:
+        { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult } =
+        version.v === 2
+          ? { kind: "v2", result: await prepareDeliveryEntry(env, { ...deliveryInput, version }) }
+          : { kind: "legacy", result: await prepareIndependentEntry(env, { ...deliveryInput, version }) };
+      const result = prepared.result;
       if (!result.ok) {
+        await captureFailedDeliveryParents();
         const status = result.reason === "storage_unavailable" ? 503 : 404;
+        // Preserve the empty terminal delivery failure used by paired Offer responses and Click API.
+        if (version.v === 2 && status === 404) return c.body(null, 404);
         return c.json({ ok: false, status }, status);
       }
-      if (uniqueStub && selectedFlow.collectClicks !== false) {
+      const finalControls = prepared.kind === "v2" && prepared.result.ok ? prepared.result.deliveryControls : null;
+      const finalObserve = prepared.kind !== "v2" || finalControls?.observe === true;
+      const finalCookies = prepared.kind !== "v2" || finalControls?.cookies === true;
+      if (prepared.kind === "v2") {
+        const parentCampaignIds = await loadCurrentParentCampaignIds();
+        if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
+      }
+      if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
         writeClickDataPoint(env.CLICK_AE, {
           ...collection,
           campaignId: payload.campaignId,
@@ -828,8 +930,10 @@ export async function executeClick(
           revenue: 0,
         });
       }
-      if (browser && targetBinding) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
-      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+      if (browser && targetBinding && finalCookies)
+        c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+      if (runtime.main.trackingCookies && uniqueStub && selectedFlow.collectClicks !== false && finalCookies)
+        c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
       reportDecision({
         campaignId: payload.campaignId,
@@ -842,6 +946,7 @@ export async function executeClick(
       });
       return c.newResponse(result.response.body, result.response);
     } catch {
+      await captureFailedDeliveryParents();
       return c.json({ ok: false, status: 404 }, 404);
     }
   }

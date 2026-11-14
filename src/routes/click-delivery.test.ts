@@ -202,12 +202,18 @@ describe("v2 public entry route and accounting", () => {
           (9,'8','Send to terminal','active','send_to_campaign','1'),
           (10,'6','Unselected collecting sibling','active','send_to_campaign','1');`);
     if (authority === "parent collection enabled") f.DB.exec("UPDATE flows SET collect_clicks=0 WHERE id=7");
-    for (const [campaignId, flowId] of [["6", "7"], ["8", "9"]]) {
+    for (const [campaignId, flowId] of [
+      ["6", "7"],
+      ["8", "9"],
+    ]) {
       const campaign = (await f.DB.prepare("SELECT * FROM campaigns WHERE id=?").bind(campaignId).first()) as Record<
         string,
         unknown
       >;
-      const flow = (await f.DB.prepare("SELECT * FROM flows WHERE id=?").bind(flowId).first()) as Record<string, unknown>;
+      const flow = (await f.DB.prepare("SELECT * FROM flows WHERE id=?").bind(flowId).first()) as Record<
+        string,
+        unknown
+      >;
       vi.mocked(live.loadLiveClickConfig).mockResolvedValueOnce({
         campaign,
         campaignConfig: buildCampaignConfig({ ...campaign, id: campaignId })!,

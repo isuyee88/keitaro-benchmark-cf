@@ -1,0 +1,695 @@
+import type { Ct3TokenPayload, Env } from "../types";
+import { INBOUND_PARAMETER_KEYS } from "../../shared/inbound-parameters";
+import { PROGRESSION_SCHEMA } from "../../shared/progression-contract";
+import {
+  loadFlowDeliveryVersion,
+  loadLandingDeliveryVersion,
+  type FlowDeliveryVersion,
+  type LandingDeliveryVersion,
+} from "./runtime-delivery-versions";
+import {
+  decryptExternalCtaToken,
+  encryptExternalCtaToken,
+  signCtaDeliveryToken,
+  CTA_TOKEN_MAX_TTL_SECONDS,
+  type CtaDeliveryTokenPayload,
+} from "./cta-token";
+import {
+  prepareRuntimeOfferResponse,
+  RuntimeStorageError,
+  type IndependentDimensions,
+  type IndependentRuntimeResult,
+  type IndependentTargetBinding,
+  type IndependentTargetChoice,
+} from "./independent-runtime";
+import { buildLandingRedirectUrl, createLandingRedirectResponse } from "./click-response";
+import { createCt3 } from "./ct3";
+import { resolveCapacityOffer } from "./offer-capacity";
+import { safeIndependentOfferUrl } from "./independent-offer-url";
+import { rewriteLandingCta } from "./landing-cta";
+import { writeProgressionEvent } from "./progression-ae";
+import { mainSettingsSchema, privacySettingsSchema } from "./settings";
+import type { VisitorPairedRow } from "./visitor-binding";
+
+export type DeliveryTargetChoice = IndependentTargetChoice;
+export type DeliveryTargetBinding = IndependentTargetBinding;
+interface DeliveryContext {
+  audience: string;
+  dimensions: IndependentDimensions;
+  captureGeneration: string | null;
+  nowMs?: number;
+  binding?: DeliveryTargetBinding;
+}
+export interface DeliveryEntryInput extends DeliveryContext {
+  version: FlowDeliveryVersion;
+  root: Ct3TokenPayload;
+  macros: CtaDeliveryTokenPayload["macros"];
+  privacy: boolean;
+  collectClicks: boolean;
+}
+export interface DeliveryContinuationInput extends DeliveryContext {
+  capability: CtaDeliveryTokenPayload;
+  transport: "internal" | "external";
+}
+export interface LandingBridgeInput {
+  audience: string;
+  capability: CtaDeliveryTokenPayload;
+  externalToken: string;
+  nowMs?: number;
+}
+type DeliveryControls = Readonly<{ privacy: boolean; observe: boolean; cookies: boolean }>;
+export type DeliveryRuntimeResult =
+  | (Extract<IndependentRuntimeResult, { ok: true }> & { deliveryControls: DeliveryControls })
+  | Extract<IndependentRuntimeResult, { ok: false }>;
+export type LandingBridgeResult =
+  { ok: true; response: Response; url: string } | { ok: false; reason: "unavailable" | "storage_unavailable" };
+
+type CurrentFlow = {
+  collect_clicks: number;
+  parameters: string | null;
+  use_title_as_keyword: number;
+  privacy_key: string | null;
+  privacy_value: unknown;
+  main_key: string | null;
+  main_value: unknown;
+};
+type Pair = Extract<FlowDeliveryVersion, { mode: "paired" }>["pairs"][number];
+type LandingReference = { landingId: string; landingVersionId: string };
+type OfferReference = { offerId: string; weight: number; position: number };
+type Allocation = { landingId: string; offerId: string; reference?: LandingReference; choice: DeliveryTargetChoice };
+const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
+const unavailable = () => ({ ok: false as const, reason: "unavailable" as const });
+const ct3 = createCt3();
+const defaultPrivacy = privacySettingsSchema.parse({}).allowCollectingData;
+const defaultTrackingCookies = mainSettingsSchema.parse({}).trackingCookies;
+
+async function storage<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch {
+    throw new RuntimeStorageError("Landing delivery storage unavailable");
+  }
+}
+function failure(error: unknown) {
+  return error instanceof RuntimeStorageError
+    ? { ok: false as const, reason: "storage_unavailable" as const }
+    : unavailable();
+}
+function settingAllowed(key: string | null, value: unknown, field: string, fallback: boolean): boolean {
+  if (key === null) return fallback;
+  if (typeof value !== "string" || value.length > 65536) return false;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return (
+      !!parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>)[field] === true
+    );
+  } catch {
+    return false;
+  }
+}
+function controls(current: CurrentFlow, input: { privacy: boolean; collectClicks: boolean }) {
+  const privacy =
+    input.privacy && settingAllowed(current.privacy_key, current.privacy_value, "allowCollectingData", defaultPrivacy);
+  const collectClicks = input.collectClicks && current.collect_clicks === 1;
+  const observe = privacy && collectClicks;
+  return {
+    privacy,
+    collectClicks,
+    observe,
+    bind: observe && settingAllowed(current.main_key, current.main_value, "trackingCookies", defaultTrackingCookies),
+  };
+}
+/** Authorize pre-delivery DO effects from primary state without changing Flow filter/rotation semantics. */
+export async function loadDeliverySideEffectControls(database: D1Database, campaignId: string) {
+  type ControlRow = {
+    privacy_key: string | null;
+    privacy_value: unknown;
+    main_key: string | null;
+    main_value: unknown;
+    flow_id?: string | number;
+  };
+  const db = primary(database);
+  const reads = await storage(() =>
+    db.batch<ControlRow>([
+      db.prepare(`SELECT p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
+        FROM (SELECT 1) scope LEFT JOIN app_settings p ON p.key='privacy'
+        LEFT JOIN app_settings m ON m.key='main'`),
+      db
+        .prepare(
+          `SELECT f.id AS flow_id FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+          WHERE c.id=? AND c.state='active' AND c.archived_at IS NULL
+            AND f.state='active' AND f.archived_at IS NULL AND f.collect_clicks=1`,
+        )
+        .bind(campaignId),
+    ]),
+  );
+  const settings = reads[0]?.results?.[0];
+  const flows = reads[1]?.results;
+  if (reads.some((read) => !read.success) || !settings || !Array.isArray(flows))
+    throw new RuntimeStorageError("Landing delivery authorization unavailable");
+  return {
+    privacy: settingAllowed(settings.privacy_key, settings.privacy_value, "allowCollectingData", defaultPrivacy),
+    cookies: settingAllowed(settings.main_key, settings.main_value, "trackingCookies", defaultTrackingCookies),
+    collectingFlowIds: flows.map((row) => String(row.flow_id)),
+  };
+}
+async function prepareDeliveryOfferResponse(
+  flags: ReturnType<typeof controls>,
+  ...input: Parameters<typeof prepareRuntimeOfferResponse>
+): Promise<DeliveryRuntimeResult> {
+  const result = await prepareRuntimeOfferResponse(...input);
+  if (!result.ok) return result;
+  const headers = new Headers(result.response.headers);
+  headers.set("Referrer-Policy", "no-referrer");
+  return {
+    ...result,
+    deliveryControls: { privacy: flags.privacy, observe: flags.observe, cookies: flags.bind },
+    response: new Response(result.response.body, {
+      status: result.response.status,
+      statusText: result.response.statusText,
+      headers,
+    }),
+  };
+}
+async function currentFlow(db: D1Database, version: FlowDeliveryVersion): Promise<CurrentFlow | null> {
+  return storage(() =>
+    primary(db)
+      .prepare(
+        `
+    SELECT f.collect_clicks,c.parameters,c.use_title_as_keyword,
+      p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
+    FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+    LEFT JOIN app_settings p ON p.key='privacy' LEFT JOIN app_settings m ON m.key='main'
+    WHERE f.id=? AND c.id=? AND f.state='active' AND c.state='active'
+      AND f.archived_at IS NULL AND c.archived_at IS NULL AND f.landing_offer_mode=?
+      AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')=''
+  `,
+      )
+      .bind(version.flowId, version.campaignId, version.mode)
+      .first<CurrentFlow>(),
+  );
+}
+async function eligible(db: D1Database, kind: "landing" | "offer", ids: readonly string[]): Promise<Set<string>> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return new Set();
+  const marks = unique.map(() => "?").join(",");
+  const result = await storage(() =>
+    primary(db)
+      .prepare(
+        kind === "landing"
+          ? `SELECT id FROM landings WHERE id IN (${marks}) AND state='active' AND archived_at IS NULL AND type IN ('local','redirect')`
+          : `SELECT id FROM offers WHERE id IN (${marks}) AND status='active' AND archived_at IS NULL`,
+      )
+      .bind(...unique)
+      .all<{ id: string | number }>(),
+  );
+  if (!result.success || !Array.isArray(result.results))
+    throw new RuntimeStorageError("Landing eligibility unavailable");
+  return new Set(result.results.map((row) => String(row.id)));
+}
+function seed(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+function weighted<T extends { weight: number }>(rows: readonly T[], value: number): T | undefined {
+  const total = rows.reduce((sum, row) => sum + row.weight, 0);
+  if (!total) return undefined;
+  let remaining = value % total;
+  for (const row of rows) {
+    if (remaining < row.weight) return row;
+    remaining -= row.weight;
+  }
+  return undefined;
+}
+function macrosChecked(input: CtaDeliveryTokenPayload["macros"]): Record<string, string> {
+  const entries = Object.entries(input);
+  if (
+    entries.some(
+      ([key, value]) => !INBOUND_PARAMETER_KEYS.includes(key) || typeof value !== "string" || value.length > 512,
+    ) ||
+    new TextEncoder().encode(JSON.stringify(input)).length > 4096 ||
+    (input.cost !== undefined &&
+      (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(input.cost) || !Number.isFinite(Number(input.cost))))
+  )
+    throw new Error("Invalid Landing delivery macros");
+  return Object.fromEntries(entries as [string, string][]);
+}
+function ordered<T extends { position: number }>(rows: readonly T[], id: (row: T) => string): T[] {
+  return [...rows].sort((a, b) => a.position - b.position || id(a).localeCompare(id(b)));
+}
+function orderedPairs(rows: readonly Pair[]): Pair[] {
+  // Array.sort is stable: equal positions retain the immutable original tuple order.
+  return [...rows].sort((a, b) => a.position - b.position);
+}
+function pairedRows(pairs: readonly Pair[]): VisitorPairedRow[] {
+  return pairs.map(({ landingId, offerId, weight }) => ({ landingId, offerId, weight }));
+}
+function uniqueIds(ids: readonly string[]): string[] {
+  return [...new Set(ids.filter(Boolean))];
+}
+async function allocateEntry(
+  db: D1Database,
+  version: FlowDeliveryVersion,
+  clickId: string,
+): Promise<Allocation | null> {
+  const before = version.offerSelection === "before_click";
+  if (version.mode === "paired") {
+    const rows = orderedPairs(version.pairs.filter((row) => row.weight > 0));
+    const [landings, offers] = await Promise.all([
+      eligible(
+        db,
+        "landing",
+        rows.map((row) => row.landingId),
+      ),
+      eligible(
+        db,
+        "offer",
+        rows.filter((row) => before || !row.landingId).map((row) => row.offerId),
+      ),
+    ]);
+    const pairs = rows.filter(
+      (row) =>
+        (!row.landingId || landings.has(row.landingId)) && (!before && row.landingId ? true : offers.has(row.offerId)),
+    );
+    const rowSeed = seed(`${clickId}:pair`);
+    const row = weighted(pairs, rowSeed);
+    if (!row) return null;
+    const offerId = before || !row.landingId ? row.offerId : "";
+    return {
+      landingId: row.landingId,
+      offerId,
+      ...(row.landingId ? { reference: { landingId: row.landingId, landingVersionId: row.landingVersionId! } } : {}),
+      choice: {
+        flowVersionId: version.flowVersionId,
+        stage: "entry",
+        selectionStage: before ? "before" : "after",
+        eligibleLandingIds: uniqueIds(pairs.map((pair) => pair.landingId)),
+        eligibleOfferIds: uniqueIds(pairs.map((pair) => pair.offerId)),
+        proposedLandingId: row.landingId,
+        proposedOfferId: offerId,
+        pairedRows: pairedRows(pairs),
+        rowSeed,
+      },
+    };
+  }
+  const needsOffer = before || version.landingPool.length === 0;
+  const [landingIds, offerIds] = await Promise.all([
+    eligible(
+      db,
+      "landing",
+      version.landingPool.map((row) => row.landingId),
+    ),
+    needsOffer
+      ? eligible(
+          db,
+          "offer",
+          version.offerPool.map((row) => row.offerId),
+        )
+      : Promise.resolve(new Set<string>()),
+  ]);
+  const landings = ordered(
+    version.landingPool.filter((row) => row.weight > 0 && landingIds.has(row.landingId)),
+    (row) => row.landingId,
+  );
+  const offers = ordered(
+    version.offerPool.filter((row) => row.weight > 0 && offerIds.has(row.offerId)),
+    (row) => row.offerId,
+  );
+  const landing = weighted(landings, seed(`${clickId}:landing`));
+  const offer = needsOffer ? weighted(offers, seed(`${clickId}:offer`)) : undefined;
+  if ((version.landingPool.length && !landing) || (needsOffer && !offer)) return null;
+  return {
+    landingId: landing?.landingId || "",
+    offerId: offer?.offerId || "",
+    reference: landing,
+    choice: {
+      flowVersionId: version.flowVersionId,
+      stage: "entry",
+      selectionStage: before ? "before" : "after",
+      eligibleLandingIds: landings.map((row) => row.landingId),
+      eligibleOfferIds: offers.map((row) => row.offerId),
+      proposedLandingId: landing?.landingId || "",
+      proposedOfferId: offer?.offerId || "",
+    },
+  };
+}
+function entryBindingValid(
+  version: FlowDeliveryVersion,
+  allocation: Allocation,
+  target: { landingId: string; offerId: string },
+): boolean {
+  if (version.mode === "paired")
+    return !!allocation.choice.pairedRows?.some(
+      (row) =>
+        row.landingId === target.landingId &&
+        (version.offerSelection === "after_click" && row.landingId
+          ? target.offerId === ""
+          : row.offerId === target.offerId),
+    );
+  return (
+    (version.landingPool.length
+      ? allocation.choice.eligibleLandingIds.includes(target.landingId)
+      : target.landingId === "") &&
+    (version.offerSelection === "before_click" || !version.landingPool.length
+      ? allocation.choice.eligibleOfferIds.includes(target.offerId)
+      : target.offerId === "")
+  );
+}
+function referenceFor(version: FlowDeliveryVersion, landingId: string): LandingReference | undefined {
+  if (version.mode === "independent")
+    return version.landingPool.find((row) => row.weight > 0 && row.landingId === landingId);
+  const pair = version.pairs.find((row) => row.weight > 0 && row.landingId === landingId);
+  return pair?.landingVersionId ? { landingId, landingVersionId: pair.landingVersionId } : undefined;
+}
+async function landingFor(db: D1Database, reference: LandingReference): Promise<LandingDeliveryVersion | null> {
+  const landing = await storage(() =>
+    loadLandingDeliveryVersion(primary(db), reference.landingId, reference.landingVersionId),
+  );
+  if (!landing) return null;
+  const current = await storage(() =>
+    primary(db)
+      .prepare("SELECT type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
+      .bind(reference.landingId)
+      .first<{ type: string }>(),
+  );
+  return current?.type === landing.delivery.kind ? landing : null;
+}
+function observeLanding(
+  env: Env,
+  input: DeliveryContext,
+  version: FlowDeliveryVersion,
+  root: Ct3TokenPayload,
+  landingId: string,
+  kind: "html" | "http302" | "meta" | "js",
+  enabled: boolean,
+  nowMs: number,
+): void {
+  const generation = input.captureGeneration;
+  if (
+    !enabled ||
+    !generation ||
+    !/^[A-Za-z0-9:_-]{1,128}$/.test(generation) ||
+    generation.startsWith("probe:") ||
+    typeof env.PROGRESSION_AE?.writeDataPoint !== "function"
+  )
+    return;
+  try {
+    writeProgressionEvent(env.PROGRESSION_AE, {
+      schema: PROGRESSION_SCHEMA,
+      kind: "landing_view",
+      eventId: crypto.randomUUID(),
+      clickId: root.clickId,
+      campaignId: version.campaignId,
+      flowId: version.flowId,
+      landingId,
+      actualOfferId: "",
+      sourceId: root.sourceId || "",
+      occurredAt: new Date(nowMs).toISOString(),
+      flowSchemaRevision: version.schemaRevision,
+      selectionStage: version.offerSelection === "before_click" ? "before" : "after",
+      captureGeneration: generation,
+      responseKind: kind,
+      ...input.dimensions,
+      fromLanding: false,
+    });
+  } catch {
+    /* A failed observation never repeats navigation. */
+  }
+}
+function capabilityMatches(
+  p: CtaDeliveryTokenPayload,
+  version: FlowDeliveryVersion,
+  audience: string,
+  nowMs: number,
+): boolean {
+  const now = Math.floor(nowMs / 1000);
+  return (
+    p.v === 2 &&
+    p.aud === audience &&
+    p.mode === version.mode &&
+    p.campaignId === version.campaignId &&
+    p.flowId === version.flowId &&
+    p.flowVersionId === version.flowVersionId &&
+    p.schemaRevision === version.schemaRevision &&
+    p.stage === version.offerSelection &&
+    p.expiresAt > now &&
+    p.issuedAt <= now + 300 &&
+    p.expiresAt > p.issuedAt &&
+    p.expiresAt - p.issuedAt <= CTA_TOKEN_MAX_TTL_SECONDS &&
+    (p.stage === "before_click" ? !!p.chosenOfferId : p.chosenOfferId === undefined)
+  );
+}
+function continuationOffers(version: FlowDeliveryVersion, p: CtaDeliveryTokenPayload): OfferReference[] {
+  const rows =
+    version.mode === "paired"
+      ? orderedPairs(
+          version.pairs.filter(
+            (row) => row.landingId === p.landingId && row.landingVersionId === p.landingVersionId && row.weight > 0,
+          ),
+        )
+      : ordered(
+          version.offerPool.filter((row) => row.weight > 0),
+          (row) => row.offerId,
+        );
+  return rows.filter((row) => p.stage === "after_click" || row.offerId === p.chosenOfferId);
+}
+
+/** Immutable snapshots control targets; current primary authority controls whether they may execute. */
+export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput): Promise<DeliveryRuntimeResult> {
+  try {
+    const nowMs = input.nowMs ?? Date.now();
+    if (!Number.isFinite(nowMs)) return unavailable();
+    const macros = macrosChecked(input.macros);
+    const version = await storage(() =>
+      loadFlowDeliveryVersion(primary(env.DB), input.version.flowId, input.version.flowVersionId),
+    );
+    if (
+      !version ||
+      version.campaignId !== input.root.campaignId ||
+      (input.root.flowId && version.flowId !== input.root.flowId)
+    )
+      return unavailable();
+    const current = await currentFlow(env.DB, version);
+    if (!current) return unavailable();
+    const flags = controls(current, input);
+    const allocation = await allocateEntry(env.DB, version, input.root.clickId);
+    if (!allocation) return unavailable();
+    const target =
+      flags.bind && input.binding
+        ? await input.binding(allocation.choice)
+        : { landingId: allocation.landingId, offerId: allocation.offerId };
+    if (!entryBindingValid(version, allocation, target)) return unavailable();
+    const { landingId, offerId: selectedOfferId } = target;
+    if (!landingId)
+      return await prepareDeliveryOfferResponse(
+        flags,
+        env,
+        input,
+        version,
+        input.root,
+        selectedOfferId,
+        "",
+        macros,
+        current,
+        flags.observe,
+        nowMs,
+      );
+    const reference = referenceFor(version, landingId);
+    if (!reference) return unavailable();
+    const landing = await landingFor(env.DB, reference);
+    if (!landing) return unavailable();
+    const before = version.offerSelection === "before_click";
+    const actual = before ? await storage(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs)) : null;
+    if (before && (!actual || !safeIndependentOfferUrl(actual.url, input.audience))) return unavailable();
+    const issuedAt = Math.floor(nowMs / 1000);
+    const payload: CtaDeliveryTokenPayload = {
+      v: 2,
+      mode: version.mode,
+      purpose: "landing-cta",
+      aud: input.audience,
+      campaignId: version.campaignId,
+      flowId: version.flowId,
+      schemaRevision: version.schemaRevision,
+      flowVersionId: version.flowVersionId,
+      landingId,
+      landingVersionId: reference.landingVersionId,
+      rootClickId: input.root.clickId,
+      nonce: crypto.randomUUID(),
+      stage: version.offerSelection,
+      ...(before ? { chosenOfferId: selectedOfferId } : {}),
+      sourceId: input.root.sourceId || "",
+      macros,
+      privacy: flags.privacy,
+      collectClicks: flags.collectClicks,
+      issuedAt,
+      expiresAt: issuedAt + CTA_TOKEN_MAX_TTL_SECONDS,
+    };
+    const entryToken = await ct3.sign(
+      {
+        ...input.root,
+        campaignId: version.campaignId,
+        flowId: version.flowId,
+        landingId,
+        offerId: actual?.offerId || "",
+        issuedAt: new Date(nowMs).toISOString(),
+        attributionLocked: true,
+      },
+      env.CLICK_TOKEN_SECRET,
+    );
+    let response: Response;
+    let url: string | undefined;
+    let responseKind: "html" | "http302" | "meta" | "js" = "html";
+    if (landing.delivery.kind === "local") {
+      const token = await signCtaDeliveryToken(payload, env.CLICK_TOKEN_SECRET);
+      response = rewriteLandingCta(landing.delivery.html, `${input.audience}/cta/${token}`, actual);
+    } else {
+      const token = await encryptExternalCtaToken(payload, env.CLICK_TOKEN_SECRET);
+      url = buildLandingRedirectUrl(landing.delivery.url, token, input.audience, macros);
+      response = createLandingRedirectResponse(url, landing.delivery.redirectType, input.audience, token);
+      responseKind =
+        landing.delivery.redirectType === "302" ? "http302" : landing.delivery.redirectType === "js" ? "js" : "meta";
+    }
+    observeLanding(env, input, version, input.root, landingId, responseKind, flags.observe, nowMs);
+    return {
+      ok: true,
+      deliveryControls: { privacy: flags.privacy, observe: flags.observe, cookies: flags.bind },
+      response,
+      landingId,
+      selectedOfferId,
+      actualOfferId: actual?.offerId || "",
+      entryToken,
+      ...(url ? { url } : {}),
+      selectionStage: before ? "before" : "after",
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** The route authenticates the exact internal/external capability before calling this executor. */
+export async function prepareDeliveryContinuation(
+  env: Env,
+  input: DeliveryContinuationInput,
+): Promise<DeliveryRuntimeResult> {
+  try {
+    const nowMs = input.nowMs ?? Date.now();
+    if (!Number.isFinite(nowMs)) return unavailable();
+    const p = input.capability;
+    const macros = macrosChecked(p.macros);
+    const version = await storage(() => loadFlowDeliveryVersion(primary(env.DB), p.flowId, p.flowVersionId));
+    if (!version || !capabilityMatches(p, version, input.audience, nowMs)) return unavailable();
+    const current = await currentFlow(env.DB, version);
+    const reference = referenceFor(version, p.landingId);
+    if (!current || !reference || reference.landingVersionId !== p.landingVersionId) return unavailable();
+    const landing = await landingFor(env.DB, reference);
+    if (!landing || input.transport !== (landing.delivery.kind === "local" ? "internal" : "external"))
+      return unavailable();
+    const candidates = continuationOffers(version, p);
+    const active = await eligible(
+      env.DB,
+      "offer",
+      candidates.map((row) => row.offerId),
+    );
+    const offers = candidates.filter((row) => active.has(row.offerId));
+    const rowSeed = seed(`${p.rootClickId}:offer`);
+    const selected = weighted(offers, rowSeed);
+    if (!selected) return unavailable();
+    const before = p.stage === "before_click";
+    const flags = controls(current, p);
+    const choice: DeliveryTargetChoice = {
+      flowVersionId: version.flowVersionId,
+      stage: "cta",
+      selectionStage: before ? "before" : "after",
+      eligibleLandingIds: [p.landingId],
+      eligibleOfferIds: before ? [selected.offerId] : uniqueIds(offers.map((row) => row.offerId)),
+      proposedLandingId: p.landingId,
+      proposedOfferId: selected.offerId,
+      ...(version.mode === "paired"
+        ? {
+            pairedRows: offers.map((row) => ({ landingId: p.landingId, offerId: row.offerId, weight: row.weight })),
+            rowSeed,
+          }
+        : {}),
+    };
+    const target =
+      flags.bind && input.binding ? await input.binding(choice) : { landingId: p.landingId, offerId: selected.offerId };
+    if (target.landingId !== p.landingId || !choice.eligibleOfferIds.includes(target.offerId)) return unavailable();
+    return await prepareDeliveryOfferResponse(
+      flags,
+      env,
+      input,
+      version,
+      {
+        clickId: p.rootClickId,
+        campaignId: p.campaignId,
+        flowId: p.flowId,
+        landingId: p.landingId,
+        offerId: "",
+        sourceId: p.sourceId,
+        variant: "",
+        issuedAt: new Date(nowMs).toISOString(),
+      },
+      target.offerId,
+      p.landingId,
+      macros,
+      current,
+      flags.observe,
+      nowMs,
+    );
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Double-meta's second hop only verifies its fixed Landing destination; it never allocates or records. */
+export async function prepareLandingBridge(env: Env, input: LandingBridgeInput): Promise<LandingBridgeResult> {
+  try {
+    const nowMs = input.nowMs ?? Date.now();
+    if (!Number.isFinite(nowMs)) return unavailable();
+    const p = input.capability;
+    const authenticated = await decryptExternalCtaToken(
+      input.externalToken,
+      env.CLICK_TOKEN_SECRET,
+      env.CLICK_TOKEN_SECRET_PREVIOUS,
+      { audience: input.audience, now: Math.floor(nowMs / 1000) },
+    );
+    if (
+      !authenticated ||
+      Object.keys(authenticated).some(
+        (key) =>
+          JSON.stringify(authenticated[key as keyof CtaDeliveryTokenPayload]) !==
+          JSON.stringify(p[key as keyof CtaDeliveryTokenPayload]),
+      )
+    )
+      return unavailable();
+    const version = await storage(() => loadFlowDeliveryVersion(primary(env.DB), p.flowId, p.flowVersionId));
+    if (!version || !capabilityMatches(p, version, input.audience, nowMs) || !continuationOffers(version, p).length)
+      return unavailable();
+    if (!(await currentFlow(env.DB, version))) return unavailable();
+    const reference = referenceFor(version, p.landingId);
+    if (!reference || reference.landingVersionId !== p.landingVersionId) return unavailable();
+    const landing = await landingFor(env.DB, reference);
+    if (!landing || landing.delivery.kind !== "redirect" || landing.delivery.redirectType !== "double_meta")
+      return unavailable();
+    const url = buildLandingRedirectUrl(
+      landing.delivery.url,
+      input.externalToken,
+      input.audience,
+      macrosChecked(p.macros),
+    );
+    return {
+      ok: true,
+      url,
+      response: createLandingRedirectResponse(url, "double_meta", input.audience, input.externalToken, "bridge"),
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}

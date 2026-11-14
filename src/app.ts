@@ -6,7 +6,7 @@ import { health } from "./routes/health";
 import { click } from "./routes/click";
 import { clickApi } from "./routes/click-api";
 import { campaignClickApi } from "./routes/campaign-click-api";
-import { createCtaRouter } from "./routes/cta";
+import { createCtaRouter, createLandingBridgeRouter } from "./routes/cta";
 import { ctaVisitorBinding } from "./lib/cta-visitor-binding";
 import { readTrustedCapture } from "./lib/progression-capture";
 import { progressionCapture } from "./routes/progression-capture";
@@ -61,6 +61,7 @@ app.use("/cta/*", async (c, next) => {
 app.route("/api/health", health);
 app.route("/click_api", clickApi);
 app.route("/c", click);
+app.route("/lp-redirect", createLandingBridgeRouter());
 app.route(
   "/cta",
   createCtaRouter({
