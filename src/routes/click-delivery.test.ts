@@ -165,4 +165,26 @@ describe("v2 public entry route and accounting", () => {
     expect(entry.status).toBe(200);
     expect(entry.headers.getSetCookie()).toEqual([]);
   });
+
+  it.each([
+    {
+      name: "privacy",
+      sql: `UPDATE app_settings SET value='{"allowCollectingData":false}' WHERE key='privacy'`,
+      clicks: 0,
+    },
+    { name: "Flow collection", sql: "UPDATE flows SET collect_clicks=0 WHERE id=2", clicks: 0 },
+    {
+      name: "tracking cookies",
+      sql: `INSERT INTO app_settings(key,value) VALUES('main','{"trackingCookies":false}')`,
+      clicks: 1,
+    },
+  ])("honors $name disabled after the first live snapshot", async ({ sql, clicks }) => {
+    const f = await setup("paired", "after_click", "redirect");
+    // The route retains its earlier allowed snapshot; the delivery primary read observes this change.
+    f.DB.exec(sql);
+    const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
+    expect(entry.status).toBe(200);
+    expect(f.writeClick).toHaveBeenCalledTimes(clicks);
+    expect(entry.headers.getSetCookie()).toEqual([]);
+  });
 });

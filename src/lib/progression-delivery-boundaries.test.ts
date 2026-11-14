@@ -124,6 +124,30 @@ describe("delivery graph mutation closes capture coverage without rewriting depl
 });
 
 describe("capture boundaries follow only the effective delivery graph", () => {
+  it.each(["landing_id='3'", "offer_id='4'"])(
+    "ignores target-only edits on an unused zero-weight paired row: %s",
+    async (change) => {
+      const DB = await fixture(
+        "paired",
+        "INSERT INTO flow_schema_rows(id,flow_id,landing_id,offer_id,weight,position) VALUES(6,2,'7','6',0,1)",
+      );
+      DB.exec(`UPDATE flow_schema_rows SET ${change} WHERE id=6`);
+      expect(closed(DB)).toBe(false);
+    },
+  );
+
+  it.each(["weight=1", "position=-1"])(
+    "closes when a zero-weight draft changes effective allocation or row identity: %s",
+    async (change) => {
+      const DB = await fixture(
+        "paired",
+        "INSERT INTO flow_schema_rows(id,flow_id,landing_id,offer_id,weight,position) VALUES(6,2,'7','6',0,1)",
+      );
+      DB.exec(`UPDATE flow_schema_rows SET ${change} WHERE id=6`);
+      expect(closed(DB)).toBe(true);
+    },
+  );
+
   it.each([
     "UPDATE flows SET landing_id='3' WHERE id=2",
     "UPDATE flows SET offer_id='4' WHERE id=2",
