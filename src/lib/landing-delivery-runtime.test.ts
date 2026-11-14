@@ -470,7 +470,7 @@ describe("immutable v2 Landing delivery executor", () => {
   it.each([
     "UPDATE flows SET state='paused' WHERE id=2",
     "UPDATE flows SET archived_at='2026-11-14' WHERE id=2",
-    "UPDATE campaigns SET state='paused' WHERE id=1",
+    "UPDATE campaigns SET state='inactive' WHERE id=1",
     "UPDATE campaigns SET archived_at='2026-11-14' WHERE id=1",
     "UPDATE flows SET landing_offer_mode='paired' WHERE id=2",
     "UPDATE flows SET direct_url='https://direct.example/' WHERE id=2",

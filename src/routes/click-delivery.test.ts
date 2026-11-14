@@ -1,0 +1,168 @@
+import { Hono } from "hono";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Env } from "../types";
+import * as live from "../lib/live-click-config";
+import { toFlowConfig } from "../lib/flow-config";
+import { buildCampaignConfig } from "../lib/campaign-config";
+import { defaultRuntimeSettings } from "../lib/runtime-settings";
+import { saveFlowDeliveryVersion, saveLandingDeliveryVersion } from "../lib/runtime-delivery-versions";
+import { decryptExternalCtaToken, verifyCtaDeliveryToken } from "../lib/cta-token";
+import { createCt3 } from "../lib/ct3";
+import {
+  independentFixture,
+  runtimeOrigin,
+  runtimeSecret,
+  runtimeHtml,
+} from "../lib/testing/independent-runtime-fixture";
+import { click } from "./click";
+import { createCtaRouter, createLandingBridgeRouter } from "./cta";
+
+vi.mock("../lib/landing-cta", () => ({
+  rewriteLandingCta: (_html: string, url: string) => new Response(JSON.stringify({ url })),
+}));
+vi.mock("../lib/progression-capture", () => ({ readTrustedCapture: vi.fn().mockResolvedValue(null) }));
+const fixtures: Awaited<ReturnType<typeof independentFixture>>[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const f of fixtures.splice(0)) f.DB.close();
+});
+
+async function setup(
+  mode: "paired" | "independent",
+  stage: "before_click" | "after_click",
+  kind: "local" | "redirect",
+  cookies = true,
+) {
+  const f = await independentFixture(stage);
+  fixtures.push(f);
+  f.DB.exec(`UPDATE flows SET landing_offer_mode='${mode}',offer_selection='${stage}' WHERE id=2;
+    INSERT INTO app_settings(key,value) VALUES('privacy','{"allowCollectingData":true}');`);
+  if (kind === "redirect")
+    f.DB.exec(
+      "UPDATE landings SET type='redirect',html=NULL,url='https://landing.example/page',redirect_type='double_meta' WHERE id=3",
+    );
+  const landing = await saveLandingDeliveryVersion(f.DB, {
+    v: 2,
+    landingId: "3",
+    delivery:
+      kind === "local"
+        ? { kind, html: runtimeHtml, cta: { kind: "anchor_href", placeholder: "{offer}" } }
+        : {
+            kind,
+            url: "https://landing.example/page",
+            redirectType: "double_meta",
+            cta: { kind: "external_query", parameter: "_cta" },
+          },
+  });
+  const identity = {
+    v: 2,
+    mode,
+    campaignId: "1",
+    flowId: "2",
+    schemaRevision: f.version.schemaRevision,
+    offerSelection: stage,
+  };
+  const version = await saveFlowDeliveryVersion(
+    f.DB,
+    mode === "paired"
+      ? {
+          ...identity,
+          pairs: [
+            {
+              rowId: "row:0",
+              landingId: "3",
+              landingVersionId: landing.landingVersionId,
+              offerId: "4",
+              weight: 100,
+              position: 0,
+            },
+          ],
+        }
+      : {
+          ...identity,
+          landingPool: [{ landingId: "3", landingVersionId: landing.landingVersionId, weight: 100, position: 0 }],
+          offerPool: [{ offerId: "4", weight: 100, position: 0 }],
+        },
+  );
+  const campaign = (await f.DB.prepare("SELECT * FROM campaigns WHERE id=1").first<Record<string, unknown>>())!;
+  const flow = (await f.DB.prepare("SELECT * FROM flows WHERE id=2").first<Record<string, unknown>>())!;
+  const settings = defaultRuntimeSettings();
+  // This suite isolates route dispatch/accounting from the separately tested live publication matcher.
+  vi.spyOn(live, "loadLiveClickConfig").mockResolvedValue({
+    campaign,
+    campaignConfig: {
+      ...buildCampaignConfig({ ...campaign, id: "1" })!,
+      cost: 1.25,
+      costModel: "cpc",
+      costAuto: false,
+    },
+    flows: [{ ...toFlowConfig(flow), flowVersionId: version.flowVersionId, flowDeliveryVersion: 2 }],
+    runtimeSettings: { ...settings, main: { ...settings.main, trackingCookies: cookies } },
+    sourceAliases: {},
+  } as Awaited<ReturnType<typeof live.loadLiveClickConfig>>);
+  const isUnique = vi.fn().mockResolvedValue({ isUnique: true });
+  f.env.UNIQUE_DO = { idFromName: () => "campaign", get: () => ({ isUnique }) } as unknown as Env["UNIQUE_DO"];
+  f.env.DOMAIN_CONFIG_CACHE = { get: vi.fn().mockResolvedValue(null) } as unknown as KVNamespace;
+  const app = new Hono<{ Bindings: Env }>()
+    .route("/c", click)
+    .route("/cta", createCtaRouter())
+    .route("/lp-redirect", createLandingBridgeRouter());
+  return { ...f, app, isUnique };
+}
+
+describe("v2 public entry route and accounting", () => {
+  for (const mode of ["paired", "independent"] as const)
+    for (const stage of ["before_click", "after_click"] as const)
+      it.each(["local", "redirect"] as const)(
+        `${mode} ${stage} %s traverses once from readable entry through CTA`,
+        async (kind) => {
+          const f = await setup(mode, stage, kind);
+          const entry = await f.app.request(
+            `${runtimeOrigin}/c/1?keyword=entry-word`,
+            { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "203.0.113.10" } },
+            f.env,
+          );
+          expect(entry.status).toBe(200);
+          let token: string;
+          if (kind === "local") token = new URL(((await entry.json()) as { url: string }).url).pathname.slice(5);
+          else {
+            const html = await entry.text();
+            token = html.match(/\/lp-redirect\/(cte2\.[A-Za-z0-9_.-]+)/)![1];
+            const second = await f.app.request(`${runtimeOrigin}/lp-redirect/${token}`, {}, f.env);
+            expect(second.status).toBe(200);
+            expect(await second.text()).toContain("https://landing.example/page?");
+          }
+          const payload = await (kind === "local" ? verifyCtaDeliveryToken : decryptExternalCtaToken)(
+            token,
+            runtimeSecret,
+            "",
+            { audience: runtimeOrigin },
+          );
+          expect(payload).toMatchObject({
+            mode,
+            stage,
+            campaignId: "1",
+            landingId: "3",
+            macros: { cost: "1.25", keyword: "entry-word" },
+          });
+          const target = await f.app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env);
+          expect(target.status).toBe(302);
+          const offer = new URL(target.headers.get("location")!);
+          expect(await createCt3().verify(offer.searchParams.get("subid")!, runtimeSecret, "")).toMatchObject({
+            clickId: payload!.rootClickId,
+            offerId: "4",
+            landingId: "3",
+          });
+          expect(f.writeClick).toHaveBeenCalledTimes(1);
+          expect(f.isUnique).toHaveBeenCalledTimes(1);
+          expect(f.writeClick.mock.calls[0][0].doubles[2]).toBe(1.25);
+        },
+      );
+
+  it("honors the current tracking-cookie switch on the v2 entry", async () => {
+    const f = await setup("paired", "after_click", "redirect", false);
+    const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
+    expect(entry.status).toBe(200);
+    expect(entry.headers.getSetCookie()).toEqual([]);
+  });
+});
