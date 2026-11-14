@@ -25,7 +25,7 @@ export default function FlowPoolEditor({
       )}
       {rows.map((row, index) => (
         <div key={index} className="flex flex-wrap items-end gap-2">
-          <label className="min-w-0 flex-1 space-y-1 text-xs">
+          <label className="min-w-0 basis-full space-y-1 text-xs md:basis-0 md:flex-1">
             <span>{label} target</span>
             <RelationSelect
               label={`${label} pool ${index + 1} target`}
