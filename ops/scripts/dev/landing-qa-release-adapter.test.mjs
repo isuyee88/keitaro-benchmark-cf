@@ -225,12 +225,17 @@ async function fixture(t, options = {}) {
         return response({
           success: true,
           result: [{ id: zone, name: "isuyee.com", status: "active", account: { id: account } }],
-          result_info: { total_pages: 1, total_count: 1 },
+          result_info: { page: 1, per_page: 50, count: 1, total_pages: 1, total_count: 1 },
         });
-      if (u.pathname.endsWith("/workers/domains"))
-        return response({
-          success: true,
-          result: remote.exists
+      if (u.pathname.endsWith("/workers/domains")) {
+        const result = [
+          ...Array.from({ length: options.otherDomains ?? 0 }, (_, index) => ({
+            hostname: `other-${index}.isuyee.com`,
+            service: `other-${index}`,
+            environment: "production",
+            zone_id: zone,
+          })),
+          ...(remote.exists
             ? [
                 {
                   hostname: "landing-qa.isuyee.com",
@@ -239,9 +244,21 @@ async function fixture(t, options = {}) {
                   zone_id: zone,
                 },
               ]
-            : [],
+            : []),
+        ];
+        const info = { page: 1, per_page: 100, count: result.length, total_count: result.length, total_pages: 1 };
+        return response({
+          success: true,
+          result,
+          result_info: options.domainInfo ? options.domainInfo(info) : info,
         });
-      if (u.pathname.endsWith("/dns_records")) return response({ success: true, result: [] });
+      }
+      if (u.pathname.endsWith("/dns_records"))
+        return response({
+          success: true,
+          result: [],
+          result_info: { page: 1, per_page: 100, count: 0, total_count: 0, total_pages: 1 },
+        });
       throw new Error("Unexpected CF read " + u.pathname);
     }
     assert.equal(u.hostname, "landing-qa.isuyee.com");
@@ -357,6 +374,48 @@ test("real release adapter uploads fixed archived artifact and two secrets exact
   assert.deepEqual(JSON.parse(readFileSync(join(f.archive, "verification.json"))).checks, checks);
   assert.equal(JSON.stringify(f.readRecord()).includes(f.secrets.QA_ADMIN_TOKEN), false);
 });
+
+for (const otherDomains of [0, 20])
+  test(`real adapter accepts complete domain pagination without total_pages (${otherDomains} existing domains)`, async (t) => {
+    const f = await fixture(t, {
+      otherDomains,
+      domainInfo: ({ total_pages: _pages, ...info }) => ({ ...info, per_page: info.count }),
+    });
+    const record = await executeQaRelease(identity, f.io);
+    assert.equal(record.status, "success");
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+    const inventories = f.requests.filter(({ url }) => new URL(url).pathname.endsWith("/workers/domains"));
+    assert.ok(inventories.length >= 3, "inventory is checked before and after upload");
+    for (const { url } of inventories) {
+      assert.equal(new URL(url).searchParams.get("page"), "1");
+      assert.equal(new URL(url).searchParams.get("per_page"), "100");
+    }
+  });
+
+for (const [name, domainInfo] of [
+  ["missing metadata", () => undefined],
+  ["missing total", ({ total_count: _total, ...info }) => info],
+  ["string total", (info) => ({ ...info, total_count: String(info.total_count) })],
+  ["negative total", (info) => ({ ...info, total_count: -1 })],
+  ["partial list", (info) => ({ ...info, total_count: info.count + 1 })],
+  ["wrong current page", (info) => ({ ...info, page: 2 })],
+  ["missing current page", ({ page: _page, ...info }) => info],
+  ["wrong page count", (info) => ({ ...info, count: info.count + 1 })],
+  ["missing page count", ({ count: _count, ...info }) => info],
+  ["undersized page", (info) => ({ ...info, per_page: info.count - 1 })],
+  ["negative pages", (info) => ({ ...info, total_pages: -1 })],
+  ["string pages", (info) => ({ ...info, total_pages: "1" })],
+  ["multiple pages", (info) => ({ ...info, total_pages: 2 })],
+])
+  test(`real adapter rejects ${name} before any upload`, async (t) => {
+    const f = await fixture(t, { otherDomains: 20, domainInfo });
+    await assert.rejects(executeQaRelease(identity, f.io), /QA_RELEASE_FAILED/);
+    assert.equal(f.readRecord().failedStep, "snapshot");
+    assert.equal(f.readRecord().uploadAttempted, false);
+    assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 0);
+    assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 0);
+    assert.equal(existsSync(join(f.common, "local-release.lock")), false);
+  });
 
 test("real adapter upload error after activation preserves first DO and never retries", async (t) => {
   const f = await fixture(t, { uploadError: true });
