@@ -12,7 +12,8 @@ export interface EntityRow {
   [key: string]: unknown;
 }
 
-export type FieldType = "text" | "textarea" | "number" | "select" | "checkbox" | "group" | "template" | "entityRef";
+export type FieldType =
+  "text" | "textarea" | "number" | "select" | "checkbox" | "group" | "template" | "entityRef" | "countries";
 
 export interface FieldConfig {
   key: string;
@@ -69,8 +70,10 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       },
       { key: "settings", label: "Settings rows (JSON)", type: "textarea" },
       { key: "values_json", label: "Values rows (JSON)", type: "textarea" },
-      // 0029 对齐 epic（#139 payout 结算口径 + #143 capacity 存储半边 + country 备注）。
-      { key: "country", label: "Countries (JSON, note-only)", type: "textarea", placeholder: '["US","DE"]' },
+      // #293：Countries 结构化多选（ISO alpha-2 目录）——存储沿用 JSON 字符串数组
+      // （服务端 note-only 契约不变，见 src/lib/entities.ts countryList 注释）；
+      // 由 EntityEditor 渲染为带过滤的多选按钮组（role=group + aria-pressed）。
+      { key: "country", label: "Countries", type: "countries" },
       {
         key: "payout_type",
         label: "Payout type",

@@ -84,7 +84,55 @@ describe("schemas", () => {
     }
   });
 
-  it("#295 sources fields 写链：INSERT/UPDATE 列含 s2s_postback_statuses（zod 接受即落列）", () => {
+  it("#293 offer country：合法 JSON 数组/空/NULL 接受（note-only 契约不变）", () => {
+    expect(offerSchema.parse({ name: "o", url: "https://e.com" }).country).toBeNull();
+    expect(offerSchema.parse({ name: "o", url: "https://e.com", country: "" }).country).toBe("");
+    expect(offerSchema.parse({ name: "o", url: "https://e.com", country: '["US","DE"]' }).country).toBe('["US","DE"]');
+  });
+
+  it("#293 offer country：非法结构与非 2 字母码拒绝", () => {
+    const bad: unknown[] = [
+      "{not-json",
+      '{"US":true}',
+      JSON.stringify(["USA"]), // 非 alpha-2
+      JSON.stringify(["U"]), // 长度不符
+      JSON.stringify(["US", 1]), // 非字符串项
+    ];
+    for (const v of bad) {
+      expect(offerSchema.safeParse({ name: "o", url: "https://e.com", country: v }).success, String(v)).toBe(false);
+    }
+  });
+
+  it("#293 offer country：重复国家码拒绝（含大小写不敏感重复）", () => {
+    expect(offerSchema.safeParse({ name: "o", url: "https://e.com", country: '["US","US"]' }).success).toBe(false);
+    expect(offerSchema.safeParse({ name: "o", url: "https://e.com", country: '["US","us"]' }).success).toBe(false);
+    expect(offerSchema.safeParse({ name: "o", url: "https://e.com", country: '["US","DE","FR"]' }).success).toBe(true);
+  });
+
+  it("#293 offer settings/values_json：重复键拒绝（错误信息指明行号）", () => {
+    for (const field of ["settings", "values_json"] as const) {
+      const dup = JSON.stringify([
+        { name: "cap", value: "1" },
+        { name: "other", value: "2" },
+        { name: "cap", value: "3" },
+      ]);
+      const r = offerSchema.safeParse({ name: "o", url: "https://e.com", [field]: dup });
+      expect(r.success, field).toBe(false);
+      if (!r.success) {
+        const msg = r.error.issues.map((i) => i.message).join("; ");
+        expect(msg, field).toMatch(/row 3/);
+        expect(msg, field).toContain("cap");
+      }
+    }
+    // 无重复仍接受（存量结构不变）
+    const ok = JSON.stringify([
+      { name: "a", value: "1" },
+      { name: "b", value: "2" },
+    ]);
+    expect(offerSchema.parse({ name: "o", url: "https://e.com", settings: ok }).settings).toBe(ok);
+  });
+
+  it("#293 sources fields 写链：INSERT/UPDATE 列含 s2s_postback_statuses（zod 接受即落列）", () => {
     const row = sourceSchema.parse({ name: "s", s2s_postback_statuses: '["sale"]' });
     const ins = insertEntity(ENTITIES.sources, "src-1", row);
     expect(ins.sql).toContain("s2s_postback_statuses");
