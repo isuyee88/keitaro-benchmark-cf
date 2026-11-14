@@ -40,7 +40,7 @@ async function deployShared(target) {
   if (target === "staging") console.warn("[deploy] staging 与生产共享 Worker，使用同一受保护的本地发布入口。");
   if (rest.slice(2).some((flag) => flag !== "--yes") || rest.filter((flag) => flag === "--yes").length > 1)
     throw new Error("deploy 仅支持 --yes 确认参数，所有发布门禁仍必须通过。");
-  console.warn("[deploy] 将核验 main、已合并 PR、本地真实联调与产物证据，再发布并严格验收 Cloudflare。");
+  console.warn("[deploy] 将核验 main、已合并 PR、本地真实联调与产物证据，再发布并执行最小只读核验。");
   if (!rest.includes("--yes")) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const answer = await new Promise((done) => rl.question("确认输入 prod-ok > ", done));

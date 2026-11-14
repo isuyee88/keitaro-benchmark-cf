@@ -49,6 +49,7 @@ async function retrySnapshot(
       const timeout = transientSnapshotTimeout(error);
       onAttempt({ operation, attempt, code: timeout ? "SNAPSHOT_TIMEOUT" : "SNAPSHOT_REJECTED" });
       if (!timeout || attempt === 3)
+        // eslint-disable-next-line preserve-caught-error -- Provider causes may contain credentials; only fixed categories may escape.
         throw new Error(`${operation}: ${timeout ? "SNAPSHOT_TIMEOUT" : "SNAPSHOT_REJECTED"}`);
       await delay(attempt * 250);
     }
