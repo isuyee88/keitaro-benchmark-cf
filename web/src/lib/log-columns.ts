@@ -1,4 +1,5 @@
 /** Shared reference catalog. Availability is supplied by each log's read model. */
+import { parseStrictTimestamp } from "./strict-timestamp";
 const DIMENSIONS = [
   ["eventType", "Event type"],
   ["campaignName", "Campaign"],
@@ -68,10 +69,8 @@ export function optionalLogColumns<R>(
     }));
 }
 
-/** Date parts use UTC, matching the stored event timestamp; invalid timestamps stay unavailable. */
+/** Date parts use UTC, matching the stored event timestamp; invalid timestamps stay unavailable.
+ * #288：与 fmtDateTime 共用 strict-timestamp 解析，分列与完整时间必然同源。 */
 export function logDatePart(timestamp: string, part: "year" | "month" | "day" | "hour"): string {
-  if (!timestamp || !Number.isFinite(Date.parse(timestamp))) return "—";
-  const iso = new Date(timestamp).toISOString();
-  const ranges = { year: [0, 4], month: [5, 7], day: [8, 10], hour: [11, 13] } as const;
-  return iso.slice(...ranges[part]);
+  return parseStrictTimestamp(timestamp)?.[part] ?? "—";
 }

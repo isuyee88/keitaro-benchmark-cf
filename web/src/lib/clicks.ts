@@ -266,5 +266,6 @@ export function saveVisibleColumns(cols: ClickColumnKey[]): void {
 export function clicksToCsv(rows: ClickRow[], columns: ClickColumn[]): string {
   const head = columns.map((c) => csvCell(c.label)).join(",");
   const body = rows.map((r) => columns.map((c) => csvCell(c.value(r))).join(","));
-  return [head, ...body].join("\n");
+  // #288：记录分隔符统一 CRLF（RFC 4180）——单元格内可含转义换行，LF 分隔会让记录边界有歧义。
+  return [head, ...body].join("\r\n");
 }

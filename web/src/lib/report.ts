@@ -2,6 +2,7 @@ import { apiFetch } from "./api";
 import { getDisplayCurrency } from "./display-currency";
 import type { FilterRule } from "../../../shared/table-filters";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
+import { parseStrictTimestamp } from "./strict-timestamp";
 
 // 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
 export type Dim =
@@ -469,11 +470,10 @@ export function fmtInt(v: number): string {
   return Math.round(v || 0).toLocaleString();
 }
 
-/** 参考明细表的时间格式："YYYY-MM-DD HH:mm:ss"（UTC，去掉 ISO 的 T/Z/毫秒）。 */
+/** 参考明细表的时间格式："YYYY-MM-DD HH:mm:ss"（UTC，去掉 ISO 的 T/Z/毫秒）。
+ * #288：解析统一走 strict-timestamp（±HH:MM 偏移换算 + 严格校验），不可用显示 "—"，与日志分列口径一致。 */
 export function fmtDateTime(v: string): string {
-  if (!v) return "";
-  const [date, time = ""] = v.split("T");
-  return `${date} ${time.slice(0, 8)}`.trim();
+  return parseStrictTimestamp(v)?.dateTime ?? "—";
 }
 
 /** Networks deliberately report by current D1 offer membership, including archived offers. */
