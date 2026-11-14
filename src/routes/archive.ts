@@ -15,7 +15,7 @@ import {
   serializeEntityRow,
   serializeEntityRows,
 } from "../lib/entities";
-import { syncOfferConfig, removeOfferConfig } from "../lib/offer-config";
+import { syncOfferConfig, removeOfferConfig, syncNetworkOffers } from "../lib/offer-config";
 import { campaignConfigKey, syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows, removeCampaignFlows } from "../lib/flow-config";
 import { syncLandingConfig, removeLandingConfig } from "../lib/landing-config";
@@ -81,7 +81,8 @@ async function purgeExpiredAll(env: Env, days: number): Promise<number> {
 /** Restore publication failures are recovered by bounded D1/KV reconciliation. */
 async function resync(env: Env, name: EntityName, row: Record<string, unknown>): Promise<void> {
   try {
-    if (name === "offers") await syncOfferConfig(env.DOMAIN_CONFIG_CACHE, row);
+    if (name === "offers") await syncOfferConfig(env.DOMAIN_CONFIG_CACHE, row, env.DB);
+    else if (name === "networks") await syncNetworkOffers(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id));
     else if (name === "campaigns") {
       await syncCampaignConfig(env.DOMAIN_CONFIG_CACHE, row);
       // 归档 campaign 时删过 flow 快照，恢复必须重建，否则流量决策静默降级。
@@ -99,6 +100,7 @@ async function resync(env: Env, name: EntityName, row: Record<string, unknown>):
 async function dropCache(env: Env, name: EntityName, row: Record<string, unknown>): Promise<void> {
   try {
     if (name === "offers") await removeOfferConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
+    else if (name === "networks") await syncNetworkOffers(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id));
     else if (name === "campaigns") {
       // 永久删除同样留墓碑：删键会让点击侧 fail-open，已签发链接重新可跑。
       await tombstoneCampaignConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));

@@ -117,6 +117,28 @@ export async function drainPostbackOutbox(
 
   const results = await Promise.all(
     claimed.map(async (row): Promise<PostbackResult> => {
+      // Older versions persisted an inbound callback reference as an outbound target.
+      // Keep those tasks for audit, but prevent Cron, replays and manual retries from sending them.
+      if (row.entity_type === "network_id") {
+        const update = await db
+          .prepare(
+            `UPDATE postback_outbox SET state='failed', last_error='callback_reference_not_outbound',
+            lease_token=NULL, lease_expires_at=NULL, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE id=? AND state='in_flight' AND lease_token=?`,
+          )
+          .bind(row.id, row.lease_token)
+          .run();
+        return {
+          url: row.url,
+          method: row.method,
+          latency: 0,
+          attempts: row.attempts,
+          entityType: "network_id",
+          entityId: row.entity_id ?? undefined,
+          error: "callback_reference_not_outbound",
+          queueState: Number(update.meta?.changes ?? 0) === 1 ? "failed" : "lease_lost",
+        };
+      }
       const remainingMs = Math.min(timeoutMs, deadline - now());
       if (remainingMs <= 0) {
         const update = await db

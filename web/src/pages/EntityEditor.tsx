@@ -1640,6 +1640,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 value={String(form[key] ?? "")}
                 onChange={(next) => setForm((s) => ({ ...s, [key]: next }))}
               />
+              {f.helpText && <p className="text-xs text-[var(--tc-muted)]">{f.helpText}</p>}
             </div>
           );
         }
