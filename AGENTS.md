@@ -40,6 +40,8 @@ GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview
 
 当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。每阶段验收后实际上线再继续下一阶段。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；旧 Actions runbook仅保留历史调查材料。
 
+隔离的 Landing QA 接收器使用固定辅助入口 `node ops/scripts/dev/landing-qa-release.mjs --yes`，只允许 `keitaro-landing-qa` / `landing-qa.isuyee.com` 和单个 SQLite DO，共用上述发布锁及 PR/preflight 门禁。其独立本地 workerd/浏览器 stage 不代表跟踪平台远程业务验收；不得通过该入口发布跟踪 Worker、绑定其数据资源或执行删除。完整约束见本地发布手册第 7 节。
+
 ## 清理与替代（2026-11-12 起）
 
 - 无用即删：孤立/无引用/已被后继覆盖的代码、脚本、文档、分支、Issue 直接清理，交付说明附清理清单与判定证据（引用检索、PR 合并记录、Issue 覆盖关系）。

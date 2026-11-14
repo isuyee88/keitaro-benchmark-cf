@@ -12,6 +12,7 @@ shots/
 .wrangler.dev-remote.jsonc
 .dev.vars
 dist/
+coverage/
 
 # Playwright 产物
 test-results/

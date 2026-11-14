@@ -110,7 +110,34 @@ A 经真实远端联调、正常 PR 合并、守卫发布和生产验收成功�
 
 成功回滚会保留恢复后的真实 deployment ID，不能假称回到原 deployment。确认后在失败发布归档写入 `rollback-protocol.json`、恢复 deployment 与 health 证据，并在 common-dir 的 `local-release-restorations/<实际 deployment UUID>.json` 建立哈希索引。后续发布只有在原成功 reader floor、失败发布归属、已确认恢复、协议及同一 DO 边界完整匹配时，才接受此恢复部署；单独 version 相等、缺失或篡改归档均会阻断。连续恢复按完整归档链验证，循环或过长链拒绝自动处理。
 
-## 7. 退役清单
+## 7. 隔离的 Landing QA 辅助服务
+
+`keitaro-landing-qa` 是固定在 `landing-qa.isuyee.com` 的验收接收器，不是跟踪 Worker 的替代发布路径。其唯一状态资源为一个 SQLite DO；禁止绑定跟踪平台的 D1、AE、KV、Cron 或其他服务。行为及容量边界见 `docs/parity/landing-qa-acceptance.md`。
+
+该服务首次发布前没有远端实例，因此独立 QA stage 验证最终编译产物在真实本地 workerd、SQLite 和 Chromium 中的行为。报告明确 `trackerChainTested: false`、`remoteBindings: false`；不能用它代替跟踪平台真实远程联调或外部 Landing 完整业务验收。
+
+```powershell
+node ops/scripts/dev/preflight-push.mjs
+node ops/scripts/dev/landing-qa-stage.mjs
+git push
+node ops/scripts/dev/preflight-push.mjs --publish
+```
+
+通过独立审查并正常合并 QA PR 后，检出干净且等于远端 main 的合并提交。设置现有 Cloudflare 认证变量，并令 `QA_RELEASE_SECRETS_FILE` 指向本工作区被忽略的 `.gstack` 内 JSON 文件；只含两个不同的 URL-safe 秘密 `QA_ADMIN_TOKEN`、`QA_RECEIVER_TOKEN`，各 32–128 字符。仅执行固定辅助入口：
+
+```powershell
+node ops/scripts/dev/landing-qa-release.mjs --yes
+```
+
+入口与跟踪 Worker 共用 Git common-dir 发布锁，核对真实 merged PR、同树、本地 status、preflight、QA stage 及固定双文件产物，使用归档产物和 secrets-file 单次上传。归档位于 `local-qa-release-evidence/<PR-head>/` 与 `local-qa-releases/<release-id>/`；后者保留原始收据、验收脚本、产物及其哈希。不能直接运行 Wrangler 发布或借 QA 入口发布跟踪 Worker。
+
+发布前重新检查账户 Zone、固定服务及域名占用；升级、异常结果对账和回滚均保持 DO namespace 身份。线上验收要求实际版本健康、管理接口拒绝匿名/允许认证 SQLite 查询、receiver 拒绝匿名/允许认证查询不存在的 run。凭据不进入 URL、版本消息或成功/失败报告。
+
+首次 SQLite DO 创建不能通过删除资源或跨创建回滚撤销；上传状态不明时只读对账并保留前滚/人工处理记录，禁止盲目重发。既有已验收版本的同边界回滚必须重新验证认证和资源，记录真实新 deployment ID。后续发布仅接受原始成功归档和完整已确认恢复链，不能仅凭 version 相同或一份成功 JSON 接受基线。
+
+QA 上线只证明接收器可用。随后仍须独立完成真实外部 LP → CTA → Offer → conversion/outbound 的生产验收，才可关闭相应 Landing 需求。
+
+## 8. 退役清单
 
 移除 `ci.yml`、`deploy.yml`、`ci-autofix.yml`、`issue-verify.yml`、`push-main-guard.yml`，以及无人调用的 dispatch 校验脚本。旧 Actions 只读证据解析和历史测试可保留作历史核查；它们不在本地发布授权链。旧红路径演练依赖已退役 workflow，已由 local-deploy、local-release-evidence、stage-verify 和 preflight 的执行型负向测试替代。
 

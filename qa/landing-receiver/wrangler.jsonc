@@ -1,0 +1,24 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "keitaro-landing-qa",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-10",
+  "workers_dev": false,
+  "preview_urls": false,
+  "logpush": false,
+  "observability": {
+    "enabled": false,
+    "redact_query_string": true,
+    "logs": { "enabled": false, "invocation_logs": false },
+    "traces": { "enabled": false },
+    "issues": { "enabled": false },
+  },
+  "limits": { "cpu_ms": 50 },
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  "routes": [{ "pattern": "landing-qa.isuyee.com", "custom_domain": true }],
+  "secrets": { "required": ["QA_ADMIN_TOKEN", "QA_RECEIVER_TOKEN"] },
+  "durable_objects": {
+    "bindings": [{ "name": "QA_JOURNAL", "class_name": "LandingQaJournal" }],
+  },
+  "migrations": [{ "tag": "landing-qa-v1", "new_sqlite_classes": ["LandingQaJournal"] }],
+}
