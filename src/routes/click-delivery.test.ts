@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../types";
 import * as live from "../lib/live-click-config";
+import * as capacity from "../lib/offer-capacity";
 import { toFlowConfig } from "../lib/flow-config";
 import { buildCampaignConfig } from "../lib/campaign-config";
 import { defaultRuntimeSettings } from "../lib/runtime-settings";
@@ -139,6 +140,53 @@ async function setup(
 }
 
 describe("v2 public entry route and accounting", () => {
+  it.each(["allowed", "privacy disabled", "parent collection disabled", "primary unavailable"] as const)(
+    "failed v2 terminal preserves only currently authorized parent raw context: %s",
+    async (authority) => {
+      const f = await setup("paired", "before_click", "redirect", true, false, "s");
+      f.DB.exec(`INSERT INTO campaigns(id,name,state) VALUES(6,'Entry parent','active');
+        INSERT INTO flows(id,campaign_id,name,state,action_type,action_payload)
+          VALUES(7,'6','Send to child','active','send_to_campaign','1');
+        UPDATE offers SET conversion_cap_enabled=1,daily_cap=0,alternative_offer_id=NULL WHERE id=4;`);
+      const parentCampaign = (await f.DB.prepare("SELECT * FROM campaigns WHERE id=6").first()) as Record<
+        string,
+        unknown
+      >;
+      const parentFlow = (await f.DB.prepare("SELECT * FROM flows WHERE id=7").first()) as Record<string, unknown>;
+      vi.mocked(live.loadLiveClickConfig).mockResolvedValueOnce({
+        campaign: parentCampaign,
+        campaignConfig: { ...buildCampaignConfig({ ...parentCampaign, id: "6" })!, cost: 1.25 },
+        flows: [toFlowConfig(parentFlow)],
+        runtimeSettings: { ...defaultRuntimeSettings(), privacySnapshotConfirmed: true },
+        sourceAliases: {},
+      } as Awaited<ReturnType<typeof live.loadLiveClickConfig>>);
+      const resolveOffer = capacity.resolveCapacityOffer;
+      const terminalFailure = vi.spyOn(capacity, "resolveCapacityOffer").mockImplementation(async (...args) => {
+        const result = await resolveOffer(...args);
+        expect(f.writeClick).toHaveBeenCalledOnce();
+        expect(f.writeClick.mock.calls[0][0].indexes).toEqual(["6"]);
+        expect(result).toBeNull();
+        // Change authority only after runtime's initial primary controls and real terminal capacity failure.
+        if (authority === "privacy disabled")
+          f.DB.exec(`UPDATE app_settings SET value='{"allowCollectingData":false}' WHERE key='privacy'`);
+        if (authority === "parent collection disabled") f.DB.exec("UPDATE flows SET collect_clicks=0 WHERE id=7");
+        if (authority === "primary unavailable")
+          f.DB.withSession = vi.fn(() => {
+            throw new Error("Primary authorization unavailable after terminal failure");
+          });
+        return result;
+      });
+      const entry = await f.app.request(`${runtimeOrigin}/c/6`, {}, f.env);
+      expect(entry.status).toBe(404);
+      expect(await entry.text()).toBe("");
+      expect(terminalFailure).toHaveBeenCalledOnce();
+      expect(f.writeClick).toHaveBeenCalledOnce();
+      expect(f.writeClick.mock.calls[0][0].indexes).toEqual(["6"]);
+      expect(f.putContext).toHaveBeenCalledTimes(authority === "allowed" ? 1 : 0);
+      if (authority === "allowed") expect(f.putContext.mock.calls[0][0]).toMatchObject({ campaignIds: ["6"] });
+    },
+  );
+
   for (const mode of ["paired", "independent"] as const)
     it(`${mode} weighted affinity and raw context suppress uniqueness when current global privacy is disabled`, async () => {
       const f = await setup(mode, "after_click", "redirect", true, false, "s");
@@ -184,12 +232,13 @@ describe("v2 public entry route and accounting", () => {
         },
       ])(
         `${mode} ${binding} weighted affinity and raw context honor $name disabled after confirmed initial privacy snapshot`,
-        async ({ sql, clicks, contexts }) => {
+        async ({ name, sql, clicks, contexts }) => {
           const f = await setup(mode, "after_click", "redirect", true, false, binding);
           // The mocked first live snapshot authorizes collection; primary state now revokes one control.
           f.DB.exec(sql);
           const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
           expect(entry.status).toBe(200);
+          expect(f.isUnique).toHaveBeenCalledTimes(name === "privacy" ? 0 : 1);
           expect({
             clickWrites: f.writeClick.mock.calls.length,
             visitorFlowWrites: f.selectVisitorFlow.mock.calls.length,
