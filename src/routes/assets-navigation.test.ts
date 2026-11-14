@@ -92,7 +92,8 @@ describe("production assets routing with browser navigation headers", () => {
     const response = await runtime.dispatchFetch(`${ORIGIN}/cta/invalid`, { headers });
     expect(response.status).toBe(422);
     expect(response.headers.get("content-type")).toContain("application/json");
-    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(await response.json()).toEqual({ ok: false, status: 422 });
   });
 
@@ -124,7 +125,8 @@ describe("production assets routing with browser navigation headers", () => {
     const response = await runtime.dispatchFetch(`${ORIGIN}/cta/${token}`, { headers });
     expect(response.status).toBe(404);
     expect(response.headers.get("content-type")).toContain("application/json");
-    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(await response.json()).toEqual({ ok: false, status: 404 });
   });
 
