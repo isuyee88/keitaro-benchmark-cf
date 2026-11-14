@@ -598,7 +598,7 @@ export function rowToForm(config: EntityConfig, row?: Partial<EntityRow>): Recor
   const out: Record<string, string | number> = {};
   for (const f of config.fields) {
     const v = row?.[f.key];
-    if (f.type === "checkbox") out[f.key] = Number(v) === 1 ? 1 : 0;
+    if (f.type === "checkbox") out[f.key] = Number(v ?? f.defaultValue ?? 0) === 1 ? 1 : 0;
     else if (f.key === "inbound_parameters" && v !== null && typeof v === "object") out[f.key] = JSON.stringify(v);
     else out[f.key] = v == null ? (f.defaultValue ?? "") : String(v);
   }
