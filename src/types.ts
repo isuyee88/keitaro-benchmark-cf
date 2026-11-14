@@ -51,6 +51,7 @@ export interface Env {
   // 普通 vars + secrets（.dev.vars 本地 / wrangler secret M4 生产）
   ENVIRONMENT: string;
   TRACKER_ORIGIN?: string;
+  LANDING_DELIVERY_PUBLISHER?: string;
   CLICK_TOKEN_SECRET: string;
   CLICK_TOKEN_SECRET_PREVIOUS: string;
   POSTBACK_KEY: string;

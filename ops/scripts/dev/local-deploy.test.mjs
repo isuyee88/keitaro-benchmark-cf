@@ -536,7 +536,7 @@ test("real adapter reconciles failed upload which already activated v2 and resto
   assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
   assert.equal(f.calls.filter((call) => call.args[1] === "rollback").length, 1);
 });
-test("real adapter prepares the next release after an accepted reader2 was restored by a verified rollback deployment", async (t) => {
+async function restoredReaderFloorFixture(t) {
   const f = adapterFixture(t, {
     publisher: "2",
     baselineSha: "d".repeat(40),
@@ -574,6 +574,10 @@ test("real adapter prepares the next release after an accepted reader2 was resto
         : f.invoke(program, args, options),
     api: () => ({ object: { sha: nextIdentity.sha } }),
   });
+  return { f, next, acceptedA, releaseB, restored };
+}
+test("real adapter prepares the next release after an accepted reader2 was restored by a verified rollback deployment", async (t) => {
+  const { f, next, acceptedA, restored } = await restoredReaderFloorFixture(t);
   await next.acquireLock();
   try {
     await next.assertPrerequisites();
@@ -589,6 +593,51 @@ test("real adapter prepares the next release after an accepted reader2 was resto
     await next.releaseLock();
   }
 });
+for (const defect of [
+  "missing index",
+  "unconfirmed rollback",
+  "degraded restored health",
+  "different restored deployment",
+  "different successful floor",
+  "different DO boundary",
+]) {
+  test(`real adapter rejects restored reader floor evidence with ${defect}`, async (t) => {
+    const { f, next, releaseB, restored } = await restoredReaderFloorFixture(t);
+    const path = (name) => join(releaseB, name);
+    const read = (name) => JSON.parse(readFileSync(path(name), "utf8"));
+    const write = (name, value) => writeFileSync(path(name), JSON.stringify(value));
+    const indexPath = join(f.root, "common/local-release-restorations", `${restored.id}.json`);
+    if (defect === "missing index") rmSync(indexPath);
+    else if (defect === "unconfirmed rollback") {
+      const record = read("release.json");
+      write("release.json", { ...record, recovery: { ...record.recovery, rollback: "unconfirmed" } });
+    } else if (defect === "degraded restored health")
+      write("rollback-health.json", { ...read("rollback-health.json"), status: "degraded" });
+    else {
+      const proof = read("rollback-protocol.json");
+      if (defect === "different restored deployment")
+        proof.restored.deploymentId = "a1343320-4e60-4b18-9568-473f6e4c1990";
+      if (defect === "different successful floor") proof.successfulFloorSha256 = "0".repeat(64);
+      if (defect === "different DO boundary") {
+        const plan = read("do-lifecycle-plan.json");
+        plan.previousMigrationTag = "unrelated-migration";
+        write("do-lifecycle-plan.json", plan);
+        proof.lifecyclePlanSha256 = f.hash(plan);
+      }
+      write("rollback-protocol.json", proof);
+      const index = JSON.parse(readFileSync(indexPath, "utf8"));
+      writeFileSync(indexPath, JSON.stringify({ ...index, proofSha256: f.hash(proof) }));
+    }
+    await next.acquireLock();
+    try {
+      await next.snapshot();
+      await assert.rejects(next.lifecycle("prepare"), /reader floor|rollback archive/i);
+      assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
+    } finally {
+      await next.releaseLock();
+    }
+  });
+}
 test("adapter rejects changed build before migration and never uploads", async (t) => {
   const f = adapterFixture(t);
   writeFileSync(join(f.root, "dist/index.js"), "changed");

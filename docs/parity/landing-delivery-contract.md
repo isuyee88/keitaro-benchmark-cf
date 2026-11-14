@@ -138,6 +138,26 @@ including paired DO behavior. An earlier parser-only build is not a safe rollbac
 target. Keep expanded D1 schema on rollback; the permitted binary floor must
 understand every issued configuration and unexpired capability.
 
+Release this contract in two stages. A installs the complete compiled reader2
+executor with `LANDING_DELIVERY_PUBLISHER="1"`; it blocks new v2 publication while
+continuing to execute already published v2 deliveries and continuations. Only
+after A has an actual successful guarded production release and acceptance may B
+set publisher2. B then rolls back to A, which understands every newly issued v2
+configuration and capability. A's publisher1 acceptance is not evidence of real
+remote v2 issuance. Neither a parser-only build nor a source/env marker alone is
+an accepted rollback floor.
+
+The local release guard binds exact source/config and artifact hashes, observed
+Cloudflare deployment/version/tag, compiled health protocol and A's archived
+successful release with strict 8/0/0 verification. It rechecks before and after
+upload, during failed-command reconciliation, immediately before rollback, and
+after restoration. Candidate readers cannot decrease; candidate publishers
+cannot exceed the actual previous reader. Unknown old binaries without a
+protocol declaration are blocked rather than inferred as reader1. The explicitly
+reviewed legacy commit and its live version/health evidence form the sole initial
+reader1 exception. Existing DO ownership, lifecycle and capture checks still
+apply.
+
 | Boundary | Required evidence before accepted delivery |
 | --- | --- |
 | Version history | v1 golden compatibility; v2 canonical hashes; strict variants; immutable UPDATE/DELETE/REPLACE; v1/v2 coexistence |

@@ -30,6 +30,7 @@
   "workers_dev": true,
   "vars": {
     "TRACKER_ORIGIN": "https://p.isuyee.com",
+    "LANDING_DELIVERY_PUBLISHER": "1",
     "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
   },
   "preview_urls": true,
@@ -128,6 +129,7 @@
     "vars": {
       "ENVIRONMENT": "preview",
       "TRACKER_ORIGIN": "https://p.isuyee.com",
+      "LANDING_DELIVERY_PUBLISHER": "1",
       "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
     },
     "d1_databases": [
