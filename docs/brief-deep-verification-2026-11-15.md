@@ -76,3 +76,11 @@
 - 流水线机制（子代理并行+QA+lead 集成发布+stage/发布门禁）全部保留——它们是 A2/A5 的执行器。
 - 当前在途：#141 余项等既有队列 → 并入 Phase B2。
 - 首个动作建议：A1 语义 oracle 清单（纯分析，可并行派 agent 抽取 OpenAPI 语义）+ A5 真实回调（用户既有平台授权范围内）。
+
+## 3. Phase A/B 执行记录（2026-11-15 当日）
+
+- A1/A2 交付随 PR #345 合并发布（version 3305b6b9）；差异表 30 条（14 一致/15 不一致/1 无法判定）。
+- B1 分组 Issue：#346（资金口径，P1）、#347（uniqueness+时区）、#348（S2S 宏/redirect）。
+- B 执行：#346 随 PR #349 发布（version 9e9627e4）关闭；#347 Phase 1 + #348 + #141 排序随 PR #350 发布（version 76b751c2）；#141 缺口 B（ConversionLog 服务端排序）随 PR #351 发布（version 7a3260e8/active）关闭 #141。
+- **发布归档异常记录**：release 56e90c55（PR #351 内容）本地 context.json 写入 ENOENT（.git/local-upload-confirmations），归档标记 failure，但 Cloudflare 实际部署成功（7a3260e8 active 100%，功能探针 #350/#351 特性均确认，db=1.30.0）。这是「upload 非零退出必须核实云端真实结果」护栏的正例；归档缺口与 ENOENT 根因（疑似 .git 目录并发写入锁）待查，confirm-upload 流程因归档形状不完整不可用——以功能探针 + 平台 deployment 记录作为该版本的证据。
+- 环境经验：TUN 直连稳定后，7897 代理双跳成为新抖动源（gh/REST 间歇 EOF）；deploy-retry 护栏（pre-upload 自动重试、upload 不明即停）实测有效。
