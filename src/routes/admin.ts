@@ -28,6 +28,8 @@ import { writeFlow } from "../lib/flow-drafts";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain } from "../lib/domain-check";
+import { attachDomain, createCloudflareClient, detachDomain, type CloudflareClient } from "../lib/domain-orchestration";
+import { loadDomainForCf } from "../lib/domain-orchestration";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
 import { syncSourceConfig } from "../lib/source-config";
 import { guardTargetLifecycle, liveTargetReferences } from "../lib/target-lifecycle";
@@ -372,6 +374,77 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   // 健康三列由探测写入、不进 domainSchema 白名单（PUT 全量替换不清空健康列）；
   // 不存在/已归档 404；探测即刻落库，不碰 updated_at。
   if (name === "domains") {
+    // #147/#303 Cloudflare 附挂编排（external 登记 ≠ attached）：
+    // attach/detach/reattach 走 domain-orchestration 显式状态机，带平台约束与部分失败补偿。
+    // 真实现需 env secrets CF_API_TOKEN/CF_ACCOUNT_ID/CF_WORKER_NAME（未配置 → 502 明确文案）；
+    // 测试可注入 env.CF_CLIENT = 假 CloudflareClient（契约 seam，不落生产路径）。
+    const clientFor = (ctx: Context<{ Bindings: Env }>) =>
+      (ctx.env as unknown as { CF_CLIENT?: CloudflareClient }).CF_CLIENT ?? createCloudflareClient(ctx.env);
+
+    r.get("/:id/cloudflare", async (c) => {
+      const id = c.req.param("id");
+      const row = await loadDomainForCf(c.env.DB, id);
+      if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      return c.json({
+        ok: true,
+        hostname: row.hostname,
+        cf_status: row.cf_status ?? "external",
+        cf_zone_id: row.cf_zone_id,
+        cf_domain_id: row.cf_domain_id,
+        cf_err_note: row.cf_err_note,
+        cf_attached_at: row.cf_attached_at,
+        cf_updated_at: row.cf_updated_at,
+      });
+    });
+
+    r.post("/:id/attach", async (c) => {
+      const out = await attachDomain(c.env.DB, clientFor(c), c.req.param("id"));
+      return c.json(
+        {
+          ok: out.ok,
+          id: out.id,
+          hostname: out.hostname,
+          cf_status: out.status,
+          ...(out.error ? { error: out.error } : {}),
+          ...(out.compensation ? { compensation: out.compensation } : {}),
+          ...(out.zoneId ? { cf_zone_id: out.zoneId } : {}),
+        },
+        out.httpStatus,
+      );
+    });
+
+    r.post("/:id/detach", async (c) => {
+      const out = await detachDomain(c.env.DB, clientFor(c), c.req.param("id"));
+      return c.json(
+        {
+          ok: out.ok,
+          id: out.id,
+          hostname: out.hostname,
+          cf_status: out.status,
+          ...(out.error ? { error: out.error } : {}),
+          ...(out.compensation ? { compensation: out.compensation } : {}),
+        },
+        out.httpStatus,
+      );
+    });
+
+    // reattach = attach（幂等）：归档 restore 之后调用即完成「归档 detach → 恢复 reattach」旅程。
+    r.post("/:id/reattach", async (c) => {
+      const out = await attachDomain(c.env.DB, clientFor(c), c.req.param("id"));
+      return c.json(
+        {
+          ok: out.ok,
+          id: out.id,
+          hostname: out.hostname,
+          cf_status: out.status,
+          ...(out.error ? { error: out.error } : {}),
+          ...(out.compensation ? { compensation: out.compensation } : {}),
+          ...(out.zoneId ? { cf_zone_id: out.zoneId } : {}),
+        },
+        out.httpStatus,
+      );
+    });
+
     r.post("/:id/check", async (c) => {
       const id = c.req.param("id");
       const row = await c.env.DB.prepare("SELECT id, hostname FROM domains WHERE id = ? AND archived_at IS NULL")

@@ -1,0 +1,239 @@
+// host-policy.ts —— #147 Domains 运行时消费：真实 Host 入口策略（安全优先）。
+// 让已存字段在「真实 Host 入口」生效，而不是仅改 app.notFound：
+//   - admin_dashboard  （默认关）：仅当开启才允许在跟踪域暴露管理面板入口（显式判定，不靠隐藏前端冒充受控）。
+//   - catch_not_found =1：未知路径兜底到 default_campaign_id 的 Campaign（缺失/停用/归档须回退 404 并审计）。
+//   - allow_indexing  =false：输出 X-Robots-Tag: noindex + robots.txt Disallow。
+//   - https_only（ssl_redirect）：http 请求 301 → https。
+// 消费判定集中在 resolveHostPolicy（纯函数，无 DB），中间件按域加载 hosts 并解释该策略。
+
+import type { Context } from "hono";
+import type { Env } from "../types";
+
+export interface HostTrackingDomainRow {
+  hostname: string;
+  campaign_id?: string | null;
+  status?: string | null; // active|paused
+  admin_dashboard?: number | null; // 1=开放管理面板
+  catch_not_found?: number | null; // 1=未知路径兜底默认 Campaign
+  default_campaign_id?: string | null;
+  allow_indexing?: number | null; // 1=允许索引
+  https_only?: number | null; // 1=强制 https（ssl_redirect）
+  index_page?: string | null; // disabled|index|redirect
+  cf_status?: string | null;
+  archived_at?: string | null;
+}
+
+export interface HostRequestInfo {
+  /** 小写 host（去端口）；无 Host 头时为空串。 */
+  host: string;
+  /** URL pathname（"" 或 "/"）。 */
+  path: string;
+  scheme: "http" | "https";
+}
+
+export interface HostPolicy {
+  /** Host 命中一条已登记（未归档）的 tracking 域。 */
+  matched: boolean;
+  /** 域处于服务态 = active 且 Cloudflare 已附挂（attached）；否则 worker 本不应接该域流量。 */
+  served: boolean;
+  /** admin_dashboard===1 且 served；此为「是否允许暴露管理面板入口」的唯一判定。 */
+  adminDashboardAllowed: boolean;
+  /** https_only===1 且请求为 http → 301 到 https。 */
+  redirectToHttps: boolean;
+  /** allow_indexing!==1 → X-Robots-Tag: noindex 与 robots.txt Disallow。 */
+  noindex: boolean;
+  /** catch_not_found===1（无论默认 id 是否配齐）；用于区分「缺默认 campaign」的显式 404。 */
+  catchEnabled: boolean;
+  /** catch_not_found===1 时的兜底 Campaign id；1 但缺 id 时返回 null（回退 404）。 */
+  catchNotFoundCampaignId: string | null;
+  indexPage: string;
+}
+
+const bool01 = (v: number | null | undefined): number => (Number(v) === 1 ? 1 : 0);
+const num = (v: unknown): number | null => (v == null || v === "" ? null : Number(v));
+
+/** 已知服务前缀：这些路径交给既有路由处理，不参与「catch not found」兜底。 */
+const SERVICE_PREFIXES = ["/api/", "/c/", "/cta/", "/click_api", "/lp-redirect"];
+
+/** 管理面板入口路径集（跟踪域上要 gate 的 SPA 入口 / 静态资产）。 */
+export function isAdminEntryPath(path: string): boolean {
+  const p = path || "/";
+  return p === "/" || p === "/index.html" || p === "/login" || p === "/assets/" || p.startsWith("/assets/");
+}
+
+/** 已知服务路径（由本 app 既有路由消费，tracking 域上也不例外）。 */
+export function isServicePath(path: string): boolean {
+  const p = path || "/";
+  return SERVICE_PREFIXES.some((pre) => p === pre || p.startsWith(pre));
+}
+
+/** 纯策略判定：把 domain row + 请求映射为 Host 决策。不触 DB，任何边界都显式回退。 */
+export function resolveHostPolicy(domain: HostTrackingDomainRow | null, req: HostRequestInfo): HostPolicy {
+  if (!domain || domain.hostname !== req.host) {
+    return {
+      matched: false,
+      served: false,
+      adminDashboardAllowed: false,
+      redirectToHttps: false,
+      noindex: false,
+      catchEnabled: false,
+      catchNotFoundCampaignId: null,
+      indexPage: "disabled",
+    };
+  }
+  const served = domain.status === "active" && domain.cf_status === "attached" && !domain.archived_at;
+  const adminDashboardAllowed = served && bool01(domain.admin_dashboard) === 1;
+  const redirectToHttps = served && bool01(domain.https_only) === 1 && req.scheme === "http";
+  const noindex = num(domain.allow_indexing) !== 1;
+  const catchEnabled = served && bool01(domain.catch_not_found) === 1;
+  const catchNotFoundCampaignId = catchEnabled ? domain.default_campaign_id || null : null;
+  return {
+    matched: true,
+    served,
+    adminDashboardAllowed,
+    redirectToHttps,
+    noindex,
+    catchEnabled,
+    catchNotFoundCampaignId,
+    indexPage: domain.index_page || "disabled",
+  };
+}
+
+export function robotsTxtBody(noindex: boolean): string {
+  if (noindex) return "User-agent: *\nDisallow: /\n";
+  return "User-agent: *\nAllow: /\n";
+}
+
+/** 依据请求 host 查已登记 tracking 域（只读 D1；DB 缺失 → null，中间件退化为 passthrough）。 */
+export async function loadDomainForHostPolicy(env: Env, host: string): Promise<HostTrackingDomainRow | null> {
+  if (!host || !env.DB) return null;
+  const row = await env.DB.prepare(
+    `SELECT hostname, campaign_id, status, admin_dashboard, catch_not_found,
+            default_campaign_id, allow_indexing, https_only, index_page, cf_status, archived_at
+       FROM domains WHERE hostname = ?`,
+  )
+    .bind(host)
+    .first<HostTrackingDomainRow>();
+  return row ?? null;
+}
+
+/** Host 策略缓存：命中和未命中都缓存，避免每个 SPA 请求都读 D1（60s TTL）。
+ *  清单变更后最多 60s 生效；安全侧默认关（缺省 noindex/无 catch/无 admin 入口）不受延迟影响放大。 */
+const HOST_POLICY_CACHE_TTL = 60;
+const hostPolicyCacheKey = (host: string) => `hostpolicy:v1:${host}`;
+type HostPolicyCache = {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, opts?: unknown): Promise<void>;
+};
+
+export async function loadHostPolicyCached(
+  env: Env,
+  host: string,
+  loader: HostPolicyLoader = loadDomainForHostPolicy,
+  cache: HostPolicyCache | null = (env.DOMAIN_CONFIG_CACHE as unknown as HostPolicyCache | undefined) ?? null,
+): Promise<HostTrackingDomainRow | null> {
+  const key = hostPolicyCacheKey(host);
+  if (cache) {
+    try {
+      const hit = await cache.get(key);
+      if (hit !== null && hit !== undefined) return hit === "" ? null : (JSON.parse(hit) as HostTrackingDomainRow);
+    } catch {
+      /* 缓存故障不影响读取正确性：退化为 D1。 */
+    }
+  }
+  const row = await loader(env, host);
+  if (cache) {
+    try {
+      await cache.put(key, row ? JSON.stringify(row) : "", { expirationTtl: HOST_POLICY_CACHE_TTL });
+    } catch {
+      /* 缓存写失败不影响本次请求。 */
+    }
+  }
+  return row;
+}
+
+function hostOf(url: string, header?: string | null): string {
+  if (header) {
+    const h = header.toLowerCase().split(":")[0]?.trim() ?? "";
+    return h;
+  }
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+export type HostPolicyLoader = (env: Env, host: string) => Promise<HostTrackingDomainRow | null>;
+
+/** Host 策略中间件工厂。loader 可注入（测试）；默认走「KV 缓存 → D1」。 */
+export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomainForHostPolicy) {
+  return async function hostPolicyMiddleware(c: Context<{ Bindings: Env }>, next: () => Promise<void>) {
+    const host = hostOf(c.req.url, c.req.header("host"));
+    const url = new URL(c.req.url);
+    // 服务路径（/api、/c、/cta、/click_api 等既有路由）不需要 Host 策略：它们由各自路由处理，
+    // 且认证/点击热路径不得因策略中间件多一次 D1 读（会破坏「无凭证不触库」与热点性能）。
+    // https 强制在 Cloudflare 边缘用 Always Use HTTPS 原生规则完成，优于每请求查库。
+    if (isServicePath(url.pathname)) return next();
+    const req: HostRequestInfo = {
+      host,
+      path: url.pathname,
+      scheme: url.protocol === "http:" ? "http" : "https",
+    };
+    let policy: HostPolicy;
+    try {
+      const domain = await loadHostPolicyCached(c.env, host, loader);
+      policy = resolveHostPolicy(domain, req);
+    } catch {
+      // DB 故障：不把跟踪域错误扩散成 5xx，退化为 passthrough（fail-open read；写入面另有强判）。
+      policy = resolveHostPolicy(null, req);
+    }
+
+    if (!policy.matched) return next();
+    // 安全/防误拦：只对「服务态」域应用 Host 策略。非服务态（external/detached/error/暂停/归档）
+    // 的域不会路由到本 Worker，直接 passthrough——未配置域策略时零行为变化（既有路由/热点不受影响）。
+    if (!policy.served) return next();
+
+    const path = req.path;
+
+    // 1) robots.txt：先于一切，返回显式 robots 内容（allow_indexing 决定 Disallow/Allow）。
+    if (path === "/robots.txt") {
+      return c.newResponse(robotsTxtBody(policy.noindex), {
+        status: 200,
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" },
+      });
+    }
+
+    // 2) ssl_redirect（https_only）：http → https 301，保留 path+query。
+    if (policy.redirectToHttps) {
+      const target = `https://${host}${url.pathname}${url.search}`;
+      return c.redirect(target, 301);
+    }
+
+    // X-Robots-Tag 落到所有被服务域响应（managed 域不索引）。
+    if (policy.noindex) c.header("X-Robots-Tag", "noindex");
+
+    // 3) 管理面板入口 gate：仅 adminDashboardAllowed 才放行 SPA 入口/静态资产；否则显式 404。
+    if (isAdminEntryPath(path)) {
+      return policy.adminDashboardAllowed
+        ? next()
+        : c.json({ ok: false, status: 404, error: "admin panel is not enabled on this domain" }, 404);
+    }
+
+    // 4) catch_not_found：未知（非服务、非管理入口）路径兜底到默认 Campaign。
+    if (!isServicePath(path)) {
+      if (policy.catchEnabled) {
+        if (policy.catchNotFoundCampaignId) {
+          const target = `/c/${policy.catchNotFoundCampaignId}${url.search}`;
+          return c.redirect(target, 302);
+        }
+        // 1 但缺 default_campaign_id：显式回退 404（不放流量），并给出可操作文案。
+        return c.json({ ok: false, status: 404, error: "catch_not_found enabled but no default campaign is set" }, 404);
+      }
+      // 未开启 catch_not_found：保持 404（交给 app.notFound）。
+      return next();
+    }
+
+    return next();
+  };
+}

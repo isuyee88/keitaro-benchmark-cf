@@ -1560,4 +1560,48 @@ describe("#schema-alignment 新字段 read-back（0029）", () => {
     });
     expect(bad.status).toBe(400);
   });
+
+  it("domains：#303 attach/detach 经路由生效（注入假 CF_CLIENT），attach 幂等", async () => {
+    const created = await call("POST", "/api/admin/domains", { hostname: "cf.example.com" });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.cf_status).toBe("external");
+
+    const cfClient = {
+      ensureAttached: vi.fn(async () => ({ ok: true, zoneId: "zone-cf", domainId: "dom-cf" })),
+      ensureDetached: vi.fn(async () => ({ ok: true })),
+    };
+    const cfEnv = { ...env(), CF_CLIENT: cfClient } as any;
+
+    const attach = await app.request(`/api/admin/domains/${row.id}/attach`, { method: "POST", ...AUTH }, cfEnv);
+    expect(attach.status).toBe(200);
+    const attached = (await attach.json()) as any;
+    expect(attached.cf_status).toBe("attached");
+    expect(attached.cf_zone_id).toBe("zone-cf");
+
+    // 幂等：已 attached 再 attach 不再打 CF。
+    await app.request(`/api/admin/domains/${row.id}/attach`, { method: "POST", ...AUTH }, cfEnv);
+    expect(cfClient.ensureAttached).toHaveBeenCalledTimes(1);
+
+    const detach = await app.request(`/api/admin/domains/${row.id}/detach`, { method: "POST", ...AUTH }, cfEnv);
+    expect(detach.status).toBe(200);
+    expect(((await detach.json()) as any).cf_status).toBe("detached");
+    expect(cfClient.ensureDetached).toHaveBeenCalledOnce();
+
+    // 状态读回。
+    const status = await app.request(`/api/admin/domains/${row.id}/cloudflare`, { ...AUTH }, env());
+    expect(status.status).toBe(200);
+    expect(((await status.json()) as any).cf_status).toBe("detached");
+  });
+
+  it("domains：#303 未配置 CF_CLIENT → attach 502 明确文案（无需真实凭据也不伪造成功）", async () => {
+    const created = await call("POST", "/api/admin/domains", { hostname: "nocc.example.com" });
+    const row = ((await created.json()) as any).row;
+    // env() 无 CF_API_TOKEN/CF_ACCOUNT_ID/CF_WORKER_NAME → createCloudflareClient 未配置分支。
+    const attach = await app.request(`/api/admin/domains/${row.id}/attach`, { method: "POST", ...AUTH }, env());
+    expect(attach.status).toBe(502);
+    const body = (await attach.json()) as any;
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/not configured/);
+  });
 });

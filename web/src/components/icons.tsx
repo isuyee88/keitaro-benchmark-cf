@@ -31,7 +31,10 @@ export type IconName =
   | "copy"
   | "external"
   | "sun"
-  | "moon";
+  | "moon"
+  // #147/#303：Cloudflare 附挂动作图标。
+  | "link"
+  | "link-off";
 
 export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGElement>) {
   return (
@@ -218,4 +221,18 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   moon: <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />,
+  // #147/#303：附挂（link）/ 解除附挂（link-off，链断）。
+  link: (
+    <>
+      <path d="M10 14a4 4 0 0 0 5.5.5l3-3a4 4 0 0 0-5.7-5.7l-1.6 1.6" />
+      <path d="M14 10a4 4 0 0 0-5.5-.5l-3 3a4 4 0 0 0 5.7 5.7l1.6-1.6" />
+    </>
+  ),
+  "link-off": (
+    <>
+      <path d="M10 14a4 4 0 0 0 5.5.5l2-2" />
+      <path d="M14 10a4 4 0 0 0-5.5-.5l-2 2" />
+      <path d="M4 4l16 16" />
+    </>
+  ),
 };
