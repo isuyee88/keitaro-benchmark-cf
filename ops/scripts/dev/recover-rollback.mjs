@@ -87,6 +87,24 @@ export function assertRecoveryPreconditions({ release, plan, protocol, before, r
   return { previous };
 }
 
+/** 恢复「成功版本」的索引（该版本没有失败归档，因此不能套用失败恢复的形状）。
+ *  门禁在 local-reader-floor 用同一 kind 做等价核验：restored 精确等于当前 active 部署。 */
+export function buildSuccessRestoreIndex({ releaseId, remote, successfulFloorSha256, deployment, health }) {
+  const active = activeDeployment(deployment);
+  const core = {
+    schemaVersion: 1,
+    kind: "success-release-restore",
+    releaseId,
+    successfulFloorSha256,
+    restoredSha256: digest(canonical(remote)),
+    deployment,
+    health,
+    deploymentSha256: digest(canonical(active)),
+    healthSha256: digest(canonical(health)),
+  };
+  return { ...core, proofSha256: digest(canonical(core)) };
+}
+
 /** 与 local-deploy confirmRollback 写出的 restoration 形状逐字段一致。 */
 export function buildRestoration({
   releaseId,
@@ -179,6 +197,17 @@ export async function recoverRollback({
     accountId = env.CLOUDFLARE_ACCOUNT_ID || env.CF_ACCOUNT_ID;
   if (!token) fail("缺少 CLOUDFLARE_API_TOKEN");
   const common = resolve(cwd, git(["rev-parse", "--git-common-dir"]));
+  /** 读取指定提交的 Landing 交付协议（与门禁同一来源）。 */
+  const protocolAt = (sha) => {
+    const sourceAt = (path) => git(["show", `${sha}:${path}`], false);
+    const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", sourceAt("wrangler.jsonc"));
+    if (parsed.error || !parsed.config) fail("Landing 协议 Git 配置不可读");
+    return deliveryProtocolSource(
+      sourceAt("shared/landing-delivery-release.ts"),
+      sourceAt("src/routes/health.ts"),
+      parsed.config,
+    );
+  };
 
   // 1) 干净 checkout + 已合并 PR + 该 HEAD 的真实收据
   if (git(["status", "--porcelain", "--untracked-files=normal"]) !== "")
@@ -206,20 +235,66 @@ export async function recoverRollback({
     const plan = readJson(file("do-lifecycle-plan.json"));
     const protocol = readJson(file("delivery-protocol-plan.json"));
     const before = readJson(file("do-lifecycle-before.json"));
+
+    // 分支：恢复「未失败的成功版本」（受控/手工回滚）。该版本没有 recovery 记录，不能套用失败恢复形状。
+    if (release.status === "success") {
+      const source = protocolAt(plan.baseSha);
+      if (!(
+        release.version_id === remote.versionId &&
+        release.version_tag === remote.versionTag &&
+        release.version_message === remote.versionMessage &&
+        release.sha === plan.candidateSha &&
+        release.tree === plan.candidateTree &&
+        activeDeployment(wrangler(["deployments", "status", "--name", WORKER, "--json"])).id === remote.deploymentId
+      ))
+        fail("线上部署不是该成功版本的精确恢复");
+      const response = await fetchImpl("https://p.isuyee.com/api/health", {
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+      });
+      if (response.status !== 200) fail("边缘健康不可用");
+      const health = await response.json();
+      if (!healthyRelease(health) || health.cloudflareVersion?.id !== remote.versionId)
+        fail("边缘健康未证明恢复后的 exact 版本");
+      verifyDeliveryProtocolHealth(health, remote.versionId, remote.versionTag, source.protocol);
+      const reader = createAcceptedReaderFloor({ common, sourceProtocol: () => source, readJson, gitRead: git });
+      const leaf = reader.leaf(plan, remote, source);
+      if (!leaf) fail("reader floor 缺少叶子证据");
+      const deployment = wrangler(["deployments", "status", "--name", WORKER, "--json"]);
+      const index = buildSuccessRestoreIndex({
+        releaseId,
+        remote,
+        successfulFloorSha256: leaf.successfulFloorSha256,
+        deployment,
+        health: {
+          status: "ok",
+          versionId: remote.versionId,
+          versionTag: remote.versionTag,
+          landingDeliveryProtocol: source.protocol,
+        },
+      });
+      const restorations = join(common, "local-release-restorations");
+      mkdirSync(restorations, { recursive: true });
+      const indexPath = join(restorations, `${remote.deploymentId}.json`);
+      if (existsSync(indexPath)) {
+        if (canonical(readJson(indexPath)) === canonical(index)) {
+          log(`[recover-rollback] 已存在一致的成功版本恢复证据；deployment=${remote.deploymentId}`);
+          return { kind: "already-recorded", indexPath };
+        }
+        fail("该部署已有不同的恢复证据，拒绝覆盖");
+      }
+      durableJson(indexPath, index);
+      log(
+        `[recover-rollback] 已记录成功版本恢复；release=${releaseId}；version=${remote.versionId}；deployment=${remote.deploymentId}`,
+      );
+      return { kind: "success-release-restore", indexPath };
+    }
+
     const recovery = readJson(file("do-lifecycle-recovery.json"));
     const { previous } = assertRecoveryPreconditions({ release, plan, protocol, before, remote, recovery });
 
     // 4) 用门禁同一套 reader 精确重算 floor 与 leaf
-    const source = (() => {
-      const sourceAt = (path) => git(["show", `${plan.baseSha}:${path}`], false);
-      const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", sourceAt("wrangler.jsonc"));
-      if (parsed.error || !parsed.config) fail("Landing 协议 Git 配置不可读");
-      return deliveryProtocolSource(
-        sourceAt("shared/landing-delivery-release.ts"),
-        sourceAt("src/routes/health.ts"),
-        parsed.config,
-      );
-    })();
+    const source = protocolAt(plan.baseSha);
     const acceptedReaderFloor = createAcceptedReaderFloor({
       common,
       sourceProtocol: () => source,

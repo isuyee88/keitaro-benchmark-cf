@@ -139,6 +139,29 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
     const indexPath = join(common, "local-release-restorations", `${remote.deploymentId}.json`);
     assert(existsSync(indexPath), "Landing reader floor deployment has no verified rollback archive");
     const index = readJson(indexPath);
+    // 恢复成功版本的目录（手工/受控回滚到未失败的上一个成功版本）走较轻但等价的核验：
+    // 该版本没有失败归档，因此不能要求 failure/recovery 证据，只核验「当前部署就是该成功版本的
+    // 精确恢复」+ 自洽哈希 + 同一 floor 证明。由 recover-rollback 在完整只读核验后写入。
+    if (index.kind === "success-release-restore") {
+      const restoredProvenance = parseReleaseProvenance(remote.versionTag, remote.versionMessage);
+      assert(
+        index.schemaVersion === 1 &&
+          restoredProvenance?.source === "local" &&
+          index.releaseId === restoredProvenance.releaseId &&
+          index.successfulFloorSha256 === successfulFloorSha256 &&
+          index.restoredSha256 === digest(canonical(remote)) &&
+          /^[a-f0-9]{64}$/.test(index.proofSha256 || "") &&
+          index.deploymentSha256 === digest(canonical(activeDeployment(index.deployment))) &&
+          index.healthSha256 === digest(canonical(index.health)) &&
+          index.health.status === "ok" &&
+          index.health.versionId === remote.versionId &&
+          index.health.versionTag === remote.versionTag &&
+          index.deployment.id === remote.deploymentId &&
+          activeDeployment(index.deployment).versions[0].version_id === remote.versionId,
+        "Landing reader floor success-restore archive does not prove this exact restored deployment",
+      );
+      return digest(canonical({ index, successfulFloorSha256, remote }));
+    }
     assert(
       index.schemaVersion === 1 &&
         /^[a-f0-9-]{36}$/.test(index.releaseId || "") &&
