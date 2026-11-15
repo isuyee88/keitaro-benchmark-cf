@@ -68,7 +68,9 @@ export function loadConfig({ env = process.env, cwd = process.cwd() } = {}) {
     token,
     account,
     databaseId: extractJsoncValue(wrangler, "database_id"),
-    aeTable: 'events.analyticsEngine."keitaro_click_events"',
+    // AE SQL API 的表引用是单段 dataset 名（binding 方言同款）；三段式 compound identifier
+    // 会被 422 拒绝（首次生产实测发现）。
+    aeTable: "keitaro_click_events",
   };
 }
 
@@ -335,9 +337,12 @@ function classifyOutboxViolation(row, staleCutoff) {
 export async function runReconciliation(config, options) {
   const { window, nowMs, ratioThreshold, staleLeaseMs } = options;
   const staleCutoff = new Date(nowMs - staleLeaseMs).toISOString();
+  // AE SQL 的 timestamp 是 DateTime 类型：裸字符串字面量会被 422 拒绝
+  // （「cannot combine the DateTime and String types」——首次生产实测），需 toDateTime() 包装。
+  // 正则仍锁严格 ISO，防注入面不变。
   const aeIsoLiteral = (v) => {
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)) throw new Error(`AE 时间字面量非严格 ISO：${v}`);
-    return `'${v}'`;
+    return `toDateTime('${v.slice(0, 19).replace("T", " ")}')`;
   };
 
   // I1
