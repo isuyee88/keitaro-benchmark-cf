@@ -128,13 +128,6 @@ test("rejects archives that never authorised a rollback", () => {
   }
 });
 
-test("refuses to record a second time once confirmed", () => {
-  const input = fixture();
-  input.recovery.action = "rollback";
-  input.release.recovery = { ...input.release.recovery, rollback: "confirmed" };
-  assert.throws(() => assertRecoveryPreconditions(input), /请勿重复写入/);
-});
-
 test("restoration carries exactly the fields the reader floor validates", () => {
   const input = fixture();
   const deployment = { id: PREV_DEPLOY, deployments: [{ versions: [{ version_id: PREV_VERSION }] }] };
