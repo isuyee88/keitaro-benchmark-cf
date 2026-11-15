@@ -280,3 +280,68 @@ describe("归档生命周期", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 });
+
+// #209：alternate 写路径（归档/恢复/永久删除）× landing 引用 campaign 的 flows 快照。
+// guard 只拦截「活跃引用」的 landing 归档；inactive flow 的引用允许归档，而这部分
+// campaign 的快照在编辑路径由 syncLandingFlowVersions 重发布——alternate 路径缺同款
+// 失效调用时，快照里的 landing 运行时版本（flowVersionId）会陈旧，且 repair cron 的
+// flows kind 只修「缺失键」不修陈旧内容，无收敛兜底。
+describe("#209 landing 生命周期 × 引用 campaign 快照", () => {
+  /** 独立模式 flow（inactive）经 landing pool 引用 landing 1；
+   * 借 flows POST 触发首次快照发布，校验运行时版本已挂载。 */
+  async function landingReferenceFixture() {
+    DB.raw.exec(`
+      INSERT INTO offers(id,name,url) VALUES(1,'Offer','https://offer.example');
+      INSERT INTO landings(id,name,html) VALUES(1,'Landing','<a href="{offer}">Buy</a>');
+      INSERT INTO campaigns(id,name,default_offer_id) VALUES(1,'Campaign','1');
+      INSERT INTO flows(id,campaign_id,name,state,landing_offer_mode,schema_revision)
+        VALUES(1,'1','F','inactive','independent','r1');
+      INSERT INTO flow_offer_pool(flow_id,offer_id,weight,position) VALUES('1','1',100,0);
+      INSERT INTO flow_landing_pool(flow_id,landing_id,weight,position) VALUES('1','1',100,0);
+    `);
+    const res = await call("POST", "/api/admin/flows", { campaign_id: "1", name: "Trigger", state: "inactive" });
+    expect(res.status).toBe(201);
+    const snapshot = () => JSON.parse(KV.__store.get("flows:1")) as any[];
+    const flowEntry = () => snapshot().find((f) => f.flowId === "1");
+    expect(flowEntry()?.flowVersionId).toBeTruthy();
+    return { flowEntry };
+  }
+
+  it("landing 归档重发布引用 campaign 的 flows 快照（inactive 引用尾部）", async () => {
+    const { flowEntry } = await landingReferenceFixture();
+    KV.put.mockClear();
+
+    const del = await call("DELETE", "/api/admin/landings/1");
+    expect(del.status).toBe(200);
+
+    // 失效调用缺失即红：归档必须与编辑路径（syncOfferCache→syncLandingFlowVersions）同语义。
+    expect(KV.put.mock.calls.some((c: unknown[]) => c[0] === "flows:1")).toBe(true);
+    // 语义：已归档 landing 不再向快照提供运行时版本。
+    expect(flowEntry()?.flowVersionId).toBeNull();
+  });
+
+  it("landing 恢复重建引用 campaign 的 flows 快照", async () => {
+    const { flowEntry } = await landingReferenceFixture();
+    await call("DELETE", "/api/admin/landings/1");
+    KV.put.mockClear();
+
+    const restored = await call("POST", "/api/admin/archive/landings/1/restore");
+    expect(restored.status).toBe(200);
+
+    expect(KV.put.mock.calls.some((c: unknown[]) => c[0] === "flows:1")).toBe(true);
+    expect(flowEntry()?.flowVersionId).toBeTruthy();
+  });
+
+  it("landing 永久删除后重发布引用 campaign 的 flows 快照", async () => {
+    const { flowEntry } = await landingReferenceFixture();
+    await call("DELETE", "/api/admin/landings/1");
+    KV.put.mockClear();
+
+    const purge = await call("DELETE", "/api/admin/archive/landings/1");
+    expect(purge.status).toBe(200);
+
+    expect(KV.put.mock.calls.some((c: unknown[]) => c[0] === "flows:1")).toBe(true);
+    // 语义：悬空引用不再携带运行时版本。
+    expect(flowEntry()?.flowVersionId).toBeNull();
+  });
+});

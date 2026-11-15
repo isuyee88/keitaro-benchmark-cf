@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { offerConfigKey, removeOfferConfig, syncOfferConfig } from "./offer-config";
+import { offerConfigKey, removeOfferConfig, resolveConversionPayout, syncOfferConfig } from "./offer-config";
 
 function makeKv(existing: Record<string, unknown> | null = null) {
   const get = vi.fn().mockResolvedValue(existing);
@@ -113,5 +113,58 @@ describe("Offer click configuration", () => {
     await removeOfferConfig(kv, "offer");
     expect(del).toHaveBeenCalledWith("offer:offer");
     await removeOfferConfig(undefined, "offer");
+  });
+});
+
+// #290 结算策略裁决（Keitaro creating-offer 口径；出处见 resolveConversionPayout 注释）。
+describe("#290 resolveConversionPayout", () => {
+  const policy = (over: Partial<Parameters<typeof resolveConversionPayout>[0]> = {}) => ({
+    payout: 2.5,
+    currency: "EUR",
+    payoutType: "CPA" as const,
+    payoutAuto: false,
+    ...over,
+  });
+
+  it("fixed（auto=0）覆盖回报金额与币种", () => {
+    expect(resolveConversionPayout(policy(), { payout: 9, currency: "USD" })).toEqual({
+      payout: 2.5,
+      currency: "EUR",
+    });
+  });
+
+  it("auto=1（From param）取回报金额/币种并忽略静态值", () => {
+    expect(resolveConversionPayout(policy({ payoutAuto: true }), { payout: 7, currency: "GBP" })).toEqual({
+      payout: 7,
+      currency: "GBP",
+    });
+  });
+
+  it("payout_type 未配置（null，存量 #139 行）→ 现行为：请求参数原样", () => {
+    expect(resolveConversionPayout(policy({ payoutType: null }), { payout: 9, currency: "USD" })).toEqual({
+      payout: 9,
+      currency: "USD",
+    });
+  });
+
+  it("fixed 模式但未配置金额（payout=null）→ 不造 0，回落请求参数", () => {
+    expect(resolveConversionPayout(policy({ payout: null }), { payout: 0.9, currency: null })).toEqual({
+      payout: 0.9,
+      currency: null,
+    });
+  });
+
+  it("offer 缺失（policy=null）→ 请求参数原样", () => {
+    expect(resolveConversionPayout(null, { payout: 1.25, currency: "USD" })).toEqual({
+      payout: 1.25,
+      currency: "USD",
+    });
+  });
+
+  it("fixed 模式 offer 未配币种 → 回落请求币种（currency 不造默认，落库层另有 USD 兜底）", () => {
+    expect(resolveConversionPayout(policy({ currency: null }), { payout: 9, currency: "USD" })).toEqual({
+      payout: 2.5,
+      currency: "USD",
+    });
   });
 });

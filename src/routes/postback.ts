@@ -8,6 +8,7 @@ import { drainConversionContexts } from "../lib/conversion-context";
 import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
+import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus } from "../lib/postback-status";
@@ -224,8 +225,12 @@ postback.on(["GET", "POST"], "/", async (c) => {
   };
   let campaign: CampaignEntity | null;
   let source: SourceEntity | null;
+  // #290：归因 Offer 的结算策略行（payout/payout_type/payout_auto/currency）。
+  // 入账路径非点击热路径（每转化一次 D1 读，与 campaign/source 查询同批并行）；offer 缺失/归档
+  // → null → 请求参数原样入账（现行为）。
+  let offerPolicy: OfferPayoutPolicy | null = null;
   try {
-    [campaign, source] = await Promise.all([
+    const [campaignResult, sourceResult, offerResult] = await Promise.all([
       rec.campaignId
         ? env.DB.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?")
             .bind(rec.campaignId)
@@ -236,10 +241,38 @@ postback.on(["GET", "POST"], "/", async (c) => {
             .bind(rec.sourceId)
             .first<SourceEntity>()
         : Promise.resolve(null),
+      rec.offerId
+        ? env.DB.prepare(
+            "SELECT payout, currency, payout_type, payout_auto FROM offers WHERE id = ? AND archived_at IS NULL",
+          )
+            .bind(rec.offerId)
+            .first<{
+              payout: number | null;
+              currency: string | null;
+              payout_type: string | null;
+              payout_auto: number | null;
+            }>()
+        : Promise.resolve(null),
     ]);
+    campaign = campaignResult;
+    source = sourceResult;
+    if (offerResult && (offerResult.payout_type === "CPA" || offerResult.payout_type === "CPC")) {
+      offerPolicy = {
+        payout: typeof offerResult.payout === "number" ? offerResult.payout : null,
+        currency: typeof offerResult.currency === "string" && offerResult.currency ? offerResult.currency : null,
+        payoutType: offerResult.payout_type,
+        payoutAuto: Number(offerResult.payout_auto) === 1,
+      };
+    }
   } catch {
     return c.json({ ok: false, status: 503, error: "outbound configuration lookup unavailable" }, 503);
   }
+  // #290：结算策略消费——payout/currency 默认值按 Offer 配置裁决（Keitaro creating-offer 口径，
+  // 见 resolveConversionPayout）；落库与出站 S2S（buildPostbackRequests 的 {payout}/{currency} 宏）
+  // 共用同一裁决值，保证内外一致。
+  const settled = resolveConversionPayout(offerPolicy, { payout, currency });
+  rec.payout = settled.payout;
+  rec.currency = settled.currency ?? currency;
   const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
 
   try {
