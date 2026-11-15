@@ -5,6 +5,13 @@
 //      聚合的「实际值」逐日比对。本仓 conversions 无独立 rollup 表（点击才有 click_stats_hourly），
 //      报表与入账同源同表——本不变量机检的是「报表 SQL 的 CASE 语义」与「原始账本」的映射一致性，
 //      防报表口径漂移；差异按桶归因（status 过滤 / capacity_counted=0 仍计入报表 / created_at 边界）。
+//      #346 资金口径兼容性（附注，非硬桶）：
+//      ① 负值行（rejected 扣回对冲）：I1 两侧对同一行集求 SUM，负 revenue/payout 对称地进入
+//         两侧合计，天然扣减、不产生误报，无需新增负值桶（evaluateConversionLedger 有 fixture 固定）。
+//      ② 币种维度：刻意不作为 I1 分桶——两侧查询聚合的是完全相同的行集，currency 不参与任何
+//         WHERE/CASE，混合币种只会让 SUM 语义「不可比」，不会让两侧不一致（对账比对的是映射
+//         一致性而非币种可比性）。多币种的「混算」提示由报表面（stats summary currencies 字段
+//         + web KPI 提示）承担；若未来引入换汇（汇率源待用户决策），I1 两侧同步换算后仍对称。
 //   I2 outbox 状态机封闭：状态域 pending/in_flight/delivered/failed（0032 迁移 CHECK）；
 //      由 postback-outbox.ts 状态机推出的字段约束——delivered/failed/pending 必须 lease 双字段为 NULL、
 //      delivered 必有 delivered_at、failed 必有 last_error、in_flight 必有 lease；in_flight 租约过期

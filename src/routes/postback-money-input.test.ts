@@ -104,16 +104,37 @@ describe("Postback monetary fields across supported transports", () => {
   for (const transport of ["GET", "form"] as const) {
     it.each([
       ["payout", "no-money"],
-      ["payout", "-1"],
-      ["cost", "Infinity"],
-      ["cost", "-2"],
+      ["payout", "Infinity"],
       ["currency", "EURO"],
+      // #346 极端负值（溢出/精度风险）：绝对值超 MAX_ABS_MONEY 仍拒绝，沿用类型/精度校验风格。
+      ["payout", "-1000000000001"],
+      ["cost", "-1000000000001"],
     ])(`validates invalid canonical ${transport} %s=%s before writes`, async (field, value) => {
       const response = await send(transport, { [field]: value });
       expect(response.status).toBe(400);
       expect(await stored()).toBeNull();
     });
   }
+
+  // #346 Keitaro 口径（docs.keitaro.io postback.html Optional Parameters）：
+  // 「Positive and negative values are supported」——负值 revenue/payout = rejected 扣回对冲，
+  // 必须 200 入账，报表 SUM 自然扣减（此前负值被 400 拒绝，与 Keitaro 不一致）。
+  it.each<Transport>(["GET", "form", "json"])(
+    "accepts negative revenue/payout as rejected-clawback entries from %s",
+    async (transport) => {
+      const response = await send(transport, { revenue: "-4.5", payout: "-9", status: "sale" });
+      expect(response.status).toBe(200);
+      expect(await stored()).toEqual({ revenue: -4.5, payout: -9, cost: 0, currency: "USD" });
+    },
+  );
+
+  it("updates the same tid to rejected with negative payout (Keitaro clawback on an existing conversion)", async () => {
+    const first = await send("json", { revenue: 12.5, payout: 9, status: "sale" });
+    expect(first.status).toBe(200);
+    const second = await send("json", { revenue: -12.5, payout: -9, status: "rejected" });
+    expect(second.status).toBe(200);
+    expect(await stored()).toEqual({ revenue: -12.5, payout: -9, cost: 0, currency: "USD" });
+  });
 
   it("preserves a configured amount alias without synthesizing revenue", async () => {
     const response = await send("GET", { amount: "5.25" });

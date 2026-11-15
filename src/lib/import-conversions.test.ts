@@ -14,8 +14,12 @@ describe("validateImportRow", () => {
     expect(validateImportRow({ clickId: "k" }, 2)).toMatchObject({
       error: { row: 2, field: "conversionId" },
     });
-    expect(validateImportRow({ conversionId: "c", clickId: "k", revenue: -1 }, 3)).toMatchObject({
+    expect(validateImportRow({ conversionId: "c", clickId: "k", revenue: "bad" }, 3)).toMatchObject({
       error: { field: "revenue" },
+    });
+    // #346：负值合法（rejected 扣回对冲，Keitaro 口径），不再逐行报错。
+    expect(validateImportRow({ conversionId: "c2", clickId: "k2", revenue: -1 }, 3)).toMatchObject({
+      rec: { revenue: -1 },
     });
     expect(validateImportRow({ conversionId: "c", clickId: "k", currency: "EURO" }, 4)).toMatchObject({
       error: { field: "currency" },

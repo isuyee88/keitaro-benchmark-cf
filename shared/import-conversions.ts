@@ -72,12 +72,13 @@ export function validateImportRow(raw: unknown, row: number): { rec: ValidatedIm
   const revenue = parseMoney(r.revenue);
   const payout = parseMoney(r.payout);
   const cost = parseMoney(r.cost);
+  // #346：负值合法（rejected 扣回对冲，Keitaro 口径），parseMoney 只挡非有限数与超界值。
   if (revenue === null)
-    return { error: { row, conversionId, field: "revenue", message: "revenue must be a non-negative number" } };
+    return { error: { row, conversionId, field: "revenue", message: "revenue must be a finite number within ±1e12" } };
   if (payout === null)
-    return { error: { row, conversionId, field: "payout", message: "payout must be a non-negative number" } };
+    return { error: { row, conversionId, field: "payout", message: "payout must be a finite number within ±1e12" } };
   if (cost === null)
-    return { error: { row, conversionId, field: "cost", message: "cost must be a non-negative number" } };
+    return { error: { row, conversionId, field: "cost", message: "cost must be a finite number within ±1e12" } };
   const currency = normalizeCurrency(r.currency);
   if (currency === null) {
     return { error: { row, conversionId, field: "currency", message: "currency must be ISO-4217 (3 letters)" } };

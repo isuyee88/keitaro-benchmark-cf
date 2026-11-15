@@ -88,6 +88,21 @@ describe("I1 evaluateConversionLedger", () => {
     expect(result.pass).toBe(false);
     expect(result.diffBuckets.some((d) => d.day === "2026-11-14" && d.actual === 5 && d.expected === 0)).toBe(true);
   });
+
+  // #346：负值行（rejected 扣回对冲）与多币种行在对账口径内可解释——
+  // I1 两侧（原始账本分桶 / 报表 CASE 口径）对同一行集求和，负值与币种不参与分桶，
+  // 因此负 revenue 与混合 currency 都不会造成误报；此用例固定该性质防止未来漂移。
+  it("reconciles negative-revenue clawbacks and mixed-currency rows without false diffs", () => {
+    const buckets = [
+      ledgerBucket({ count: 2, revenue: 6 }), // approved：10 + (-4)，负值计入 SUM
+      ledgerBucket({ status: "rejected", conversionType: "rejected", count: 1, revenue: -9 }), // 扣回负 payout 存 rejected 行
+    ];
+    const reportDays: ReportDay[] = [{ day: "2026-11-14", conversions: 2, rejected: 1, revenue: 6 }];
+    const result = evaluateConversionLedger(buckets, reportDays, WINDOW);
+    expect(result.pass).toBe(true);
+    expect(result.ledgerRevenue).toBe(-3);
+    expect(result.reportRevenue).toBe(6);
+  });
 });
 
 describe("I2 evaluateOutboxViolations", () => {

@@ -5,10 +5,12 @@ import type { ReportRow } from "./report";
 import {
   CONVERSION_DIM_COL,
   conversionBucketQuery,
+  conversionCurrencyQuery,
   conversionDimensionQuery,
   groupedConversionQuery,
   mergeBucketMetrics,
   mergeDimensionMetrics,
+  queryConversionCurrencies,
   withDerivedMetrics,
 } from "./report-metrics";
 
@@ -136,6 +138,53 @@ describe("withDerivedMetrics / merge", () => {
     expect(out[0].roi).toBeCloseTo(1.5);
     expect(out[1].conversions).toBe(0);
     expect(out[1].profit).toBe(0);
+  });
+});
+
+describe("#346 payout 负值对冲与币种分桶", () => {
+  it("approved 负值行在 revenue/payout SUM 中正确扣减（rejected 扣回）", async () => {
+    const { createTestD1 } = await import("./testing/sqlite-d1");
+    const db = await createTestD1();
+    await db
+      .prepare(
+        "INSERT INTO conversions(conversion_id,click_id,campaign_id,status,conversion_type,revenue,payout,created_at) VALUES " +
+          "('neg-1','c1','camp','approved','sale',10,5,'2026-11-02T00:00:00Z')," +
+          "('neg-2','c2','camp','approved','sale',-4,0,'2026-11-02T01:00:00Z')",
+      )
+      .run();
+    const q = conversionDimensionQuery("campaignId", "2026-11-01T00:00:00Z")!;
+    // SUM 天然支持负值：10 + (-4) = 6，扣减不丢符号。
+    expect(
+      await db
+        .prepare(q.sql)
+        .bind(...q.params)
+        .first(),
+    ).toMatchObject({ conversions: 2, revenue: 6, payout: 5 });
+  });
+
+  it("conversionCurrencyQuery 按 currency 分桶（可选维度，同 CASE 口径，支持 until/campaign）", async () => {
+    const { createTestD1 } = await import("./testing/sqlite-d1");
+    const db = await createTestD1();
+    await db
+      .prepare(
+        "INSERT INTO conversions(conversion_id,click_id,campaign_id,status,conversion_type,revenue,payout,currency,created_at) VALUES " +
+          "('cur-1','c1','camp','approved','sale',10,2,'EUR','2026-11-02T00:00:00Z')," +
+          "('cur-2','c2','camp','approved','sale',-4,0,'EUR','2026-11-02T01:00:00Z')," +
+          "('cur-3','c3','camp','approved','sale',2.5,1,'USD','2026-11-02T02:00:00Z')," +
+          "('cur-4','c4','camp','rejected','rejected',9,9,'USD','2026-11-02T03:00:00Z')",
+      )
+      .run();
+    const rows = await queryConversionCurrencies(db, "2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", "camp");
+    // 多币种窗口不混算：EUR = 10-4=6，USD approved = 2.5（rejected 行不计 revenue）。
+    expect(rows).toEqual([
+      { currency: "EUR", conversions: 2, sales: 2, leads: 0, rejected: 0, revenue: 6, payout: 2 },
+      { currency: "USD", conversions: 1, sales: 1, leads: 0, rejected: 1, revenue: 2.5, payout: 1 },
+    ]);
+    const q = conversionCurrencyQuery("2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", "camp");
+    expect(q.sql).toContain("GROUP BY currency");
+    expect(q.sql).toContain("ORDER BY currency ASC");
+    expect(q.sql).toContain("campaign_id = ?");
+    expect(q.params).toEqual(["2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", "camp"]);
   });
 });
 
