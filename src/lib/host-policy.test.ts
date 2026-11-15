@@ -244,3 +244,28 @@ describe("#147 gate 硬化：扩展名路径不得绕过管理入口 gate（QA M
     for (const p of ["/api", "/c", "/cta", "/click_api", "/lp-redirect"]) expect(isServicePath(p)).toBe(true);
   });
 });
+
+describe("#147 语义：管理面板开启时 catch 不得劫持 SPA 深链", () => {
+  it("admin_dashboard=1 + catch_not_found=1：未知深链交给 SPA（不 302 到 Campaign）", async () => {
+    await seedDomain("track.example.com", {
+      admin_dashboard: 1,
+      catch_not_found: 1,
+      default_campaign_id: "42",
+    });
+    const res = await app.request("https://track.example.com/campaigns/42/flows/new", {}, { DB } as never);
+    // 管理面板开启 → 深链由 SPA 接管；测试环境无 ASSETS 绑定，下游 JSON 404 且无 catch 重定向。
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(404);
+  });
+
+  it("admin_dashboard=0 + catch_not_found=1：仍按策略兜底到 Campaign（对照）", async () => {
+    await seedDomain("track.example.com", {
+      admin_dashboard: 0,
+      catch_not_found: 1,
+      default_campaign_id: "42",
+    });
+    const res = await app.request("https://track.example.com/campaigns/42/flows/new", {}, { DB } as never);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/c/42");
+  });
+});
