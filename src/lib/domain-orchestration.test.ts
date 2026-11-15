@@ -109,7 +109,7 @@ describe("attachDomain：部分失败补偿（定向）", () => {
     expect(out.compensation).toBe("cf_rolled_back");
     // 补偿：CF 侧 ensureDetached 被调用，避免孤立自定义域名。
     expect(client.ensureDetached).toHaveBeenCalledOnce();
-    expect(client.ensureDetached).toHaveBeenCalledWith("track.example.com");
+    expect(client.ensureDetached).toHaveBeenCalledWith("track.example.com", { domainId: "dom-1" });
     const row = await DB.prepare("SELECT cf_status, cf_err_note FROM domains WHERE id='1'").first();
     expect(row.cf_status).toBe("error");
     expect(row.cf_err_note).toMatch(/cf_attached_d1_failed/);
@@ -183,13 +183,29 @@ describe("detachDomain：状态机与部分失败补偿", () => {
   });
 });
 
-describe("createCloudflareClient（真实现端点语义，stub fetch 定向）", () => {
+describe("createCloudflareClient（真实契约，stub fetch 定向）", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  /** 收窄 union：失败分支取 error。 */
   const errOf = (r: { ok: boolean; error?: string }): string => (r.ok ? "unexpected ok" : (r.error ?? "no error"));
-
   const ENV = { CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct", CF_WORKER_NAME: "keitaro-benchmark-cf" } as never;
+
+  /** 按 URL/method 分发的 stub fetch：记录 calls，按 handler 返回。 */
+  function mockFetch(handler: (url: string, method: string) => { status: number; body: unknown }) {
+    const calls: { url: string; method: string; body?: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, opts: { method?: string; body?: string }) => {
+        const method = opts?.method ?? "GET";
+        calls.push({ url: String(url), method, body: opts?.body });
+        const r = handler(String(url), method);
+        return new Response(JSON.stringify(r.body), {
+          status: r.status,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    return calls;
+  }
 
   it("未配置凭据 → 未配置错误（不伪造成功）", async () => {
     const client = createCloudflareClient({} as never);
@@ -198,65 +214,145 @@ describe("createCloudflareClient（真实现端点语义，stub fetch 定向）"
     expect(errOf(a)).toMatch(/not configured/);
   });
 
-  it("attach 用 PUT /workers/domains/{hostname} + {hostname,service} body，success 返回 ok", async () => {
-    const calls: { url: string; opts: { method?: string; body?: string } }[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, opts: { method?: string; body?: string }) => {
-        calls.push({ url: String(url), opts });
-        return new Response(
-          JSON.stringify({ success: true, result: { id: "qa.example.com", zone_id: "zone-abc", status: "pending" } }),
-          {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          },
-        );
-      }),
-    );
+  it("attach：先按 hostname 反查 zone，再 POST /workers/domains（含 zone_id）", async () => {
+    const calls = mockFetch((url, _method) => {
+      if (url.includes("/zones")) {
+        return { status: 200, body: { success: true, result: [{ id: "zone-isuyee", name: "qa.example.com" }] } };
+      }
+      return {
+        status: 200,
+        body: { success: true, result: { id: "dom-42", zone_id: "zone-isuyee", status: "pending" } },
+      };
+    });
     const client = createCloudflareClient(ENV);
     const out = await client.ensureAttached("qa.example.com");
     expect(out.ok).toBe(true);
-    expect(calls[0].url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/workers/domains/qa.example.com");
-    expect(calls[0].opts.method).toBe("PUT");
-    expect(JSON.parse(calls[0].opts.body ?? "{}")).toEqual({
+    if (!out.ok) throw new Error("expected ok");
+    expect(out.zoneId).toBe("zone-isuyee");
+    expect(calls[0].url).toContain("/zones");
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/workers/domains");
+    expect(post && JSON.parse(post.body ?? "{}")).toEqual({
       hostname: "qa.example.com",
       service: "keitaro-benchmark-cf",
+      zone_id: "zone-isuyee",
+      environment: "production",
     });
   });
 
-  it("业务校验错误（如 10092）→ error 回显 [code] 文案", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({ success: false, errors: [{ code: 10092, message: "invalid worker domain" }] }),
-            {
-              status: 400,
-              headers: { "content-type": "application/json" },
-            },
-          ),
-      ),
-    );
+  it("attach：无归属 zone → 失败（明确文案），不打 create", async () => {
+    const calls = mockFetch(() => ({ status: 200, body: { success: true, result: [] } }));
+    const client = createCloudflareClient(ENV);
+    const out = await client.ensureAttached("qa.example.com");
+    expect(out.ok).toBe(false);
+    expect(errOf(out)).toMatch(/no owned Cloudflare zone/);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("attach：业务校验错误（如 10092）→ error 回显 [code] 文案", async () => {
+    mockFetch((url, _method) => {
+      if (url.includes("/zones"))
+        return { status: 200, body: { success: true, result: [{ id: "z", name: "qa.example.com" }] } };
+      return { status: 400, body: { success: false, errors: [{ code: 10092, message: "invalid worker domain" }] } };
+    });
     const client = createCloudflareClient(ENV);
     const out = await client.ensureAttached("qa.example.com");
     expect(out.ok).toBe(false);
     expect(errOf(out)).toMatch(/\[10092\]/);
   });
 
-  it("detach 走 DELETE；404（本就不存在）幂等为 ok", async () => {
-    const calls: { opts: { method?: string } }[] = [];
-    const fetchMock = vi.fn(async (_url: string, opts: { method?: string }) => {
-      calls.push({ opts });
-      return new Response(JSON.stringify({ success: true }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+  it("detach：所有权 pre-check——List 显示他人 service → 拒绝（不 DELETE）", async () => {
+    const calls = mockFetch(() => ({
+      status: 200,
+      body: { success: true, result: [{ id: "foreign-id", hostname: "prod.example.com", service: "other-worker" }] },
+    }));
     const client = createCloudflareClient(ENV);
-    const absent = await client.ensureDetached("gone.example.com");
-    expect(absent.ok).toBe(true);
-    expect(calls[0].opts.method).toBe("DELETE");
+    const out = await client.ensureDetached("prod.example.com");
+    expect(out.ok).toBe(false);
+    expect(errOf(out)).toMatch(/refusing to detach/);
+    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
+  });
+
+  it("detach：List 确认属本 Worker → DELETE 用 List 的 id（非 hostname）", async () => {
+    const calls = mockFetch(() => ({
+      status: 200,
+      body: { success: true, result: [{ id: "dom-7", hostname: "qa.example.com", service: "keitaro-benchmark-cf" }] },
+    }));
+    const client = createCloudflareClient(ENV);
+    const out = await client.ensureDetached("qa.example.com");
+    expect(out.ok).toBe(true);
+    const del = calls.find((c) => c.method === "DELETE");
+    expect(del?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/workers/domains/dom-7");
+  });
+
+  it("detach：List 确认缺席且无兜底 id → 幂等 ok（不打 DELETE）", async () => {
+    const calls = mockFetch(() => ({ status: 200, body: { success: true, result: [] } }));
+    const client = createCloudflareClient(ENV);
+    const out = await client.ensureDetached("gone.example.com");
+    expect(out.ok).toBe(true);
+    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
+  });
+});
+
+describe("attachDomain 回滚：可用性区分（QA Major-1）", () => {
+  beforeEach(async () => {
+    DB = await createTestD1();
+  });
+
+  it("CF 成功 + D1 提交失败 + 回滚失败 → compensation=cf_rollback_failed（据实审计）", async () => {
+    await seed("1", "qa.example.com", "external");
+    const client = makeClient({
+      ensureDetached: vi.fn(async () => ({ ok: false, error: "rollback network error" })),
+    });
+    let updates = 0;
+    const orig = DB.prepare.bind(DB);
+    DB.prepare = (sql: string) => {
+      const stmt = orig(sql);
+      if (/\bUPDATE domains\b/i.test(sql)) {
+        updates += 1;
+        if (updates === 2)
+          return {
+            bind: () => ({
+              run: () => {
+                throw new Error("d1 committed failed");
+              },
+            }),
+          };
+      }
+      return stmt;
+    };
+    const out = await attachDomain(DB, client, "1");
+    expect(out.ok).toBe(false);
+    expect(out.httpStatus).toBe(502);
+    expect(out.compensation).toBe("cf_rollback_failed");
+    expect(out.error ?? "").toMatch(/rollback failed/);
+    const row = await DB.prepare("SELECT cf_status, cf_err_note FROM domains WHERE id='1'").first();
+    expect(row.cf_status).toBe("error");
+    expect(row.cf_err_note).toMatch(/cf_attached_d1_failed: rollback failed/);
+  });
+
+  it("CF 成功 + D1 提交失败 + 回滚成功 → compensation=cf_rolled_back", async () => {
+    await seed("1", "qa.example.com", "external");
+    const client = makeClient(); // ensureDetached → ok（假 client 默认 ok）
+    let updates = 0;
+    const orig = DB.prepare.bind(DB);
+    DB.prepare = (sql: string) => {
+      const stmt = orig(sql);
+      if (/\bUPDATE domains\b/i.test(sql)) {
+        updates += 1;
+        if (updates === 2)
+          return {
+            bind: () => ({
+              run: () => {
+                throw new Error("d1 committed failed");
+              },
+            }),
+          };
+      }
+      return stmt;
+    };
+    const out = await attachDomain(DB, client, "1");
+    expect(out.ok).toBe(false);
+    expect(out.compensation).toBe("cf_rolled_back");
   });
 });
