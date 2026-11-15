@@ -5,6 +5,10 @@
 import { listModeOf, parseListRules, type ListRule } from "./list-rules";
 import { storedInboundAliases } from "./source-config";
 import type { InboundAliases } from "../../shared/flow-filters";
+// #135 成本类型单一真源（算法见 cost-model.ts，此段只投影保存字段）。
+import type { CostModel } from "./cost-model";
+
+export type { CostModel } from "./cost-model";
 
 export interface CampaignConfig {
   campaignId: string;
@@ -20,7 +24,7 @@ export interface CampaignConfig {
   flowRotation?: "weighted" | "sequential" | "random";
   // #135 运行时消费（0029 存储列已上 main）。旧缓存/墓碑无新字段 → undefined，
   // 点击侧按默认回退（cost 0 / 判重 TTL 30min / 无真实 visitor 绑定）。
-  costModel?: "cpc" | "cpm" | "cpa" | "fixed";
+  costModel?: CostModel;
   cost?: number; // 静态成本原值；per-click 折算在点击侧（cpm /1000）
   costAuto?: boolean; // true = 出站 cost 别名参数命中时优先于静态 cost
   cookiesTtl?: number | null; // 秒（1–31536000）；null = 判重 30min / 独立 visitor 绑定 24h
