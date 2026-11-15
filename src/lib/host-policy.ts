@@ -54,6 +54,20 @@ const num = (v: unknown): number | null => (v == null || v === "" ? null : Numbe
 
 /** 已知服务前缀：这些路径交给既有路由处理，不参与「catch not found」兜底。 */
 const SERVICE_PREFIXES = ["/api/", "/c/", "/cta/", "/click_api", "/lp-redirect"];
+/** 不带斜杠的精确服务路径（/api、/c 等）同样不得回落 SPA，否则与路由语义不一致。 */
+const SERVICE_EXACT = new Set(["/api", "/c", "/cta", "/click_api", "/lp-redirect"]);
+
+/** 显式静态文件白名单：这些路径与 SPA 外壳无关，可无条件服务（不含管理 UI 语义）。
+ *  注意：**不得**按「任意扩展名」放行——`/anything.html` 会拿到 SPA 外壳并绕过管理入口 gate。 */
+const ASSET_EXACT = new Set([
+  "/favicon.ico",
+  "/favicon.svg",
+  "/favicon-16x16.png",
+  "/favicon-32x32.png",
+  "/apple-touch-icon.png",
+  "/site.webmanifest",
+  "/manifest.webmanifest",
+]);
 
 /** 管理面板入口路径集（跟踪域上要 gate 的 SPA 入口 / 静态资产）。 */
 export function isAdminEntryPath(path: string): boolean {
@@ -64,7 +78,13 @@ export function isAdminEntryPath(path: string): boolean {
 /** 已知服务路径（由本 app 既有路由消费，tracking 域上也不例外）。 */
 export function isServicePath(path: string): boolean {
   const p = path || "/";
-  return SERVICE_PREFIXES.some((pre) => p === pre || p.startsWith(pre));
+  return SERVICE_EXACT.has(p) || SERVICE_PREFIXES.some((pre) => p === pre || p.startsWith(pre));
+}
+
+/** 静态资产路径：只认 `/assets/*` 与显式白名单（防止扩展名路径绕过管理入口 gate）。 */
+export function isAssetPath(path: string): boolean {
+  const p = path || "/";
+  return p.startsWith("/assets/") || ASSET_EXACT.has(p);
 }
 
 /** 纯策略判定：把 domain row + 请求映射为 Host 决策。不触 DB，任何边界都显式回退。 */
@@ -181,12 +201,6 @@ function hostOf(url: string, header?: string | null): string {
 
 export type HostPolicyLoader = (env: Env, host: string) => Promise<HostTrackingDomainRow | null>;
 
-/** 资产路径（静态文件或 /assets/*）：任何域都可服务，不含管理 UI 语义，但仍受 noindex 约束。 */
-export function isAssetPath(path: string): boolean {
-  const p = path || "/";
-  return p.startsWith("/assets/") || /\.[a-z0-9]+$/i.test(p);
-}
-
 /** Host 策略中间件工厂。loader 可注入（测试）；默认走「KV 缓存 → D1」。 */
 export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomainForHostPolicy) {
   return async function hostPolicyMiddleware(
@@ -239,7 +253,8 @@ export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomain
     // 把策略暴露给 app 兜底：notFound 里的 ASSETS 响应不会自动继承 c.header，需显式复制。
     c.set("hostPolicy", policy);
 
-    // 3) 静态资产：不含管理 UI 语义，任何服务态域都可服务（noindex 已按策略设置）。
+    // 3) 静态资产：只认 `/assets/*` 与显式白名单。**不得**按任意扩展名放行：
+    //    `/anything.html` 会经 notFound 的 ASSETS fallback 拿到 SPA 外壳，从而绕过下面的管理入口 gate。
     if (isAssetPath(path)) return next();
 
     // 4) 管理面板入口 gate：仅 adminDashboardAllowed 才放行 SPA 入口；否则显式 404。

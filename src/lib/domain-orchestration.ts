@@ -58,12 +58,13 @@ export interface DomainCloudflareRow {
 /** 与 Cloudflare 交互的端口。真实现走 CF REST API（见 createCloudflareClient）；
  *  测试注入 fake，驱动状态机与补偿路径。 */
 export interface CloudflareClient {
-  /** 幂等地把 hostname 附挂为当前 Worker 的自定义域名；已存在则返回现有。 */
+  /** 把 hostname 附挂为当前 Worker 的自定义域名（POST + zone_id；已存在且属本 Worker 视为已附挂）。 */
   ensureAttached(
     hostname: string,
   ): Promise<{ ok: true; zoneId: string; domainId?: string } | { ok: false; error: string }>;
-  /** 幂等地移除 hostname 的自定义域名；不存在也视为成功。 */
-  ensureDetached(hostname: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  /** 解除附挂：先确认 hostname 的 worker-domain 记录属本 Worker（所有权 pre-check）再 DELETE；
+   *  记录不存在/已移除 → ok（确认「本就不存在」才幂等）；所有权不符 → ok:false（拒绝误删他人服务域）。 */
+  ensureDetached(hostname: string, opts?: { domainId?: string }): Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 export interface DomainOrchestrationOutcome {
@@ -76,7 +77,7 @@ export interface DomainOrchestrationOutcome {
   zoneId?: string | null;
   error?: string;
   /** 补偿动作记录（供审计/UI 呈现已回滚）。 */
-  compensation?: "cf_rolled_back" | "drift";
+  compensation?: "cf_rolled_back" | "cf_rollback_failed" | "drift";
 }
 
 const WILDCARD_RE = /\*/;
@@ -264,14 +265,22 @@ export async function attachDomain(
   });
   if (!committed) {
     // CF 成功 + D1 失败 → 补偿：回滚 CF，避免孤立自定义域名。
-    await client.ensureDetached(row.hostname).catch(() => {});
-    const note = "cf_attached_d1_failed: rolled back Cloudflare custom domain";
+    // 用 create 返回的 domainId 兜底（list 可能还未收敛）；捕获回滚结果，据实写审计。
+    const rollback = await client.ensureDetached(row.hostname, { domainId: attached.domainId }).catch(() => ({
+      ok: false as const,
+      error: "rollback invocation failed",
+    }));
+    const rolledBack = rollback.ok;
+    const compensation = rolledBack ? "cf_rolled_back" : "cf_rollback_failed";
+    const note = rolledBack
+      ? "cf_attached_d1_failed: rolled back Cloudflare custom domain"
+      : `cf_attached_d1_failed: rollback failed: ${rollback.error}`.slice(0, 500);
     await applyCfPatch(db, id, { status: "error", errNote: note });
     await audit(db, id, "domain_attach", {
       ok: false,
       status: "error",
       error: note,
-      compensation: "cf_rolled_back",
+      compensation,
       httpStatus: 502,
     });
     return {
@@ -281,7 +290,7 @@ export async function attachDomain(
       status: "error",
       httpStatus: 502,
       error: note,
-      compensation: "cf_rolled_back",
+      compensation,
     };
   }
 
@@ -377,11 +386,17 @@ export const reattachDomain = attachDomain;
 /**
  * 真实现：走 Cloudflare REST API（Workers Custom Domains）。
  * 凭据：token = CF_API_TOKEN | CF_DOMAIN_TOKEN | CLOUDFLARE_API_TOKEN；account = CF_ACCOUNT_ID | CLOUDFLARE_ACCOUNT_ID。
- * 端点（本仓 Cloudflare 原生优势方案落地，见 docs/cloudflare-native-advantage-plan.md；2026-11-16 用真实 attach 探针校准）：
- *   Attach（幂等 upsert）：PUT  /accounts/{account}/workers/domains/{hostname}   body {hostname, service}
- *   Detach（幂等）：        DELETE /accounts/{account}/workers/domains/{hostname}
- * 无凭据时所有操作为「未配置」错误，绝不静默伪成功。CF 业务校验错误（如 10092）经错误码+文案回显。
- * 注意：attach 成功后 CF 需异步签发证书（custom domain status pending→active）；host 可访问需 active，
+ *
+ * 真实契约（官方 API 参考「Workers → Domains」，访问日 2026-11-16；另用真实 token 校准 2026-11-16）：
+ *   List:   GET    /accounts/{account}/workers/domains                     → [{id, zone_id, zone_name, hostname, service, ...}]
+ *   Attach: POST   /accounts/{account}/workers/domains                     body {hostname, service, zone_id, environment}
+ *   Detach: DELETE /accounts/{account}/workers/domains/{id}                （id 为 List 返回的不透明 id，非 hostname）
+ *   Update: PUT    /accounts/{account}/workers/domains/{id}                仅改已有域；按 hostname 当 id → 404/100114
+ * 实测校准：PUT .../workers/domains/{hostname} 返回 HTTP 404 code 100114「Origin not found」→ 不是 upsert，create 必须 POST。
+ * 所有权 pre-check（防误删他人服务域）：detach/回滚前走 List 确认 hostname 记录的 service === 本 Worker，
+ * 一致才 DELETE；记录不存在=已移除（确认后才幂等 ok）；不一致 → 拒绝（ok:false）。
+ * 100114 不被当作「本就不存在」：只有 List 确认缺席或 DELETE 命中真实 404 才幂等 ok。
+ * 注意：attach 成功后 CF 异步签发证书（status pending→active）；host 可访问需 active，
  * 本模块 cf_status="attached" 表示 CF 已接受创建（非证书 active），异步就绪见报告说明。
  */
 export function createCloudflareClient(env: Env): CloudflareClient {
@@ -400,10 +415,8 @@ export function createCloudflareClient(env: Env): CloudflareClient {
   };
   if (!configured) return notConfigured;
 
+  const base = "https://api.cloudflare.com/client/v4";
   const headers = { Authorization: `Bearer ${token!}`, "Content-Type": "application/json" };
-  const domainUrl = (hostname: string) =>
-    `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/domains/${encodeURIComponent(hostname)}`;
-
   const errorText = (body: { errors?: { message?: string; code?: number }[] } | null, status: number): string => {
     const joined = (body?.errors ?? [])
       .filter((e) => e?.message)
@@ -412,13 +425,61 @@ export function createCloudflareClient(env: Env): CloudflareClient {
     return joined || `HTTP ${status}`;
   };
 
+  // hostname → 归属 zone_id（列 zones，取最长后缀匹配；本仓多 Zone 场景）。
+  const resolveZoneId = async (
+    hostname: string,
+  ): Promise<{ ok: true; zoneId: string } | { ok: false; error: string }> => {
+    try {
+      const res = await fetch(`${base}/zones?per_page=100`, { headers });
+      const body = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        result?: { id: string; name: string }[];
+        errors?: { message?: string; code?: number }[];
+      } | null;
+      if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status) };
+      const h = hostname.toLowerCase();
+      const match = (body.result ?? [])
+        .filter((z) => h === z.name.toLowerCase() || h.endsWith(`.${z.name.toLowerCase()}`))
+        .sort((a, b) => b.name.length - a.name.length)[0];
+      if (!match) return { ok: false, error: `no owned Cloudflare zone for hostname '${hostname}'` };
+      return { ok: true, zoneId: match.id };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  };
+
+  // List worker domains（可选按 hostname 过滤"存在性"）。
+  const listDomains = async (): Promise<
+    { ok: true; domains: { id: string; hostname: string; service?: string }[] } | { ok: false; error: string }
+  > => {
+    try {
+      const res = await fetch(`${base}/accounts/${accountId}/workers/domains?per_page=100`, { headers });
+      const body = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        result?: { id: string; hostname: string; service?: string }[];
+        errors?: { message?: string; code?: number }[];
+      } | null;
+      if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status) };
+      return { ok: true, domains: body.result ?? [] };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  };
+
   return {
     ensureAttached: async (hostname) => {
+      const zone = await resolveZoneId(hostname);
+      if (!zone.ok) return { ok: false, error: zone.error };
       try {
-        const res = await fetch(domainUrl(hostname), {
-          method: "PUT",
+        const res = await fetch(`${base}/accounts/${accountId}/workers/domains`, {
+          method: "POST",
           headers,
-          body: JSON.stringify({ hostname, service: workerName }),
+          body: JSON.stringify({
+            hostname,
+            service: workerName,
+            zone_id: zone.zoneId,
+            environment: "production",
+          }),
         });
         const body = (await res.json().catch(() => null)) as {
           success?: boolean;
@@ -428,17 +489,36 @@ export function createCloudflareClient(env: Env): CloudflareClient {
         if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status) };
         return {
           ok: true,
-          zoneId: body.result?.zone_id ?? "",
+          zoneId: body.result?.zone_id ?? zone.zoneId,
           domainId: body.result?.id ?? body.result?.hostname ?? hostname,
         };
       } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : String(e) };
       }
     },
-    ensureDetached: async (hostname) => {
+    ensureDetached: async (hostname, opts) => {
+      // ① List 确认存在性与所有权。
+      const list = await listDomains();
+      if (!list.ok) return { ok: false, error: list.error };
+      const rec = list.domains.find((d) => d.hostname === hostname);
+      if (rec && rec.service && rec.service !== workerName) {
+        // 所有权不符：拒绝误删他人服务域。
+        return {
+          ok: false,
+          error: `refusing to detach '${hostname}': served by '${rec.service}', not '${workerName}'`,
+        };
+      }
+      const idToDelete = rec?.id ?? opts?.domainId;
+      if (!idToDelete) {
+        // List 确认缺席且无 create 返回的兜底 id → 本就不存在 → 幂等 ok。
+        return { ok: true };
+      }
       try {
-        const res = await fetch(domainUrl(hostname), { method: "DELETE", headers });
-        // 404 = 域名本就不存在 → 视为已移除（幂等）。
+        const res = await fetch(`${base}/accounts/${accountId}/workers/domains/${encodeURIComponent(idToDelete)}`, {
+          method: "DELETE",
+          headers,
+        });
+        // 仅真实 404（已移除/不存在）才幂等 ok；其余错误据实回显。
         if (res.status === 404) return { ok: true };
         const body = (await res.json().catch(() => null)) as {
           success?: boolean;
