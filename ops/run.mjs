@@ -4,7 +4,7 @@
 // 用法：
 //   node ops/run.mjs deploy staging|prod [--yes] # → exact-main/PR/local evidence → Cloudflare
 //   node ops/run.mjs confirm-upload <release-uuid> [--observe] [--yes]
-//   node ops/run.mjs recover-rollback [--yes]  # 只读核实人工恢复；补写 rollback 证据与恢复索引
+//   node ops/run.mjs recover-rollback <release-uuid> [--yes]  # 只读核实人工恢复；补写 rollback 证据与恢复索引
 //   node ops/run.mjs d1 migrate staging|prod   # → expand-only 守卫 → 共享生产 D1 apply
 //   node ops/run.mjs health <base>             # curl /api/health 200
 // 详见 ops/runbook/local-release.md。
@@ -95,8 +95,9 @@ try {
     await confirmUpload(rest.slice(1));
   } else if (cmd === "recover-rollback") {
     if (!rest.includes("--yes")) throw new Error("recover-rollback 需要 --yes 明确确认");
+    const releaseId = rest.slice(1).find((a) => !a.startsWith("--"));
     const { recoverRollback } = await import("./scripts/dev/recover-rollback.mjs");
-    const result = await recoverRollback();
+    const result = await recoverRollback({ releaseId });
     console.log(`[recover-rollback] ${result.kind}`);
   } else if (cmd === "d1") {
     const d1sub = rest[1]; // "migrate"
@@ -113,7 +114,7 @@ try {
   node ops/run.mjs deploy staging
   node ops/run.mjs deploy prod
   node ops/run.mjs confirm-upload <original-release-uuid> [--observe] [--yes]
-  node ops/run.mjs recover-rollback [--yes]
+  node ops/run.mjs recover-rollback <release-uuid> [--yes]
   node ops/run.mjs d1 migrate staging|prod
   node ops/run.mjs health <base>`);
   }

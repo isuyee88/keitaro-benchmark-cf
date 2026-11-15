@@ -43,14 +43,15 @@ export function assertRecoveryPreconditions({ release, plan, protocol, before, r
     fail("恢复目标账户或 Worker 与失败归档不一致");
   if (!(plan.candidateMigrationTag === remote.migrationTag && plan.previousMigrationTag === remote.migrationTag))
     fail("候选或前序迁移标签与线上不一致：跨 DO 边界，拒绝记录恢复");
+  // 回滚会为同一版本创建新的 deployment id；门禁正是通过恢复索引承认新 deployment，
+  // 因此比较版本身份（version/tag/message/migration），不比较 deployment id。
   if (!(
-    remote.deploymentId === previous.deploymentId &&
     remote.versionId === previous.versionId &&
     remote.versionTag === previous.versionTag &&
     remote.versionMessage === previous.versionMessage &&
     remote.migrationTag === previous.migrationTag
   ))
-    fail("线上部署不是失败归档记录的 exact 回滚目标");
+    fail("线上部署不是失败归档记录的 exact 回滚版本");
   if (!(
     protocol.schemaVersion === 1 &&
     protocol.candidateSha === release.sha &&
@@ -61,12 +62,21 @@ export function assertRecoveryPreconditions({ release, plan, protocol, before, r
     HASH.test(protocol.floorEvidenceSha256 ?? "")
   ))
     fail("交付协议计划与失败归档或回滚目标不一致");
+  // 失败候选身份必须由归档记录的自身 release message 证明（线上已换成 previous，不能再从 active 反推）。
+  const candidate = recovery.current ?? release.recovery?.current ?? {};
+  const failedIdentity = parseReleaseProvenance(candidate.versionTag, candidate.versionMessage);
+  if (!(
+    failedIdentity?.source === "local" &&
+    failedIdentity.sha === release.sha &&
+    failedIdentity.releaseId === release.releaseId &&
+    failedIdentity.prNumber === release.prNumber
+  ))
+    fail("失败候选版本来源与归档不一致");
   if (!(
     recovery.mode === "ordinary" &&
     recovery.rollbackAllowed === true &&
     recovery.current?.accountId === remote.accountId &&
     recovery.current?.workerName === remote.workerName &&
-    recovery.current?.versionId === release.recovery?.current?.versionId &&
     recovery.current?.migrationTag === remote.migrationTag &&
     recovery.previousVersionId === remote.versionId &&
     recovery.previousMigrationTag === remote.migrationTag &&
@@ -126,11 +136,14 @@ const replaceJson = (path, value) => {
 };
 
 export async function recoverRollback({
+  releaseId,
   env = process.env,
   cwd = process.cwd(),
   fetchImpl = fetch,
   log = console.log,
 } = {}) {
+  if (!/^[a-f0-9-]{36}$/.test(releaseId ?? ""))
+    fail("需要明确的失败发布 UUID：人工恢复后线上已不是候选版本，不能从 active 版本反推");
   const git = (args, trim = true) => {
     const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, shell: false });
     if (r.error || r.status !== 0) fail(`git 失败：${args.join(" ")}：${String(r.stderr).slice(-200)}`);
@@ -173,11 +186,8 @@ export async function recoverRollback({
       },
     );
 
-    // 3) 线上真实状态
+    // 3) 线上真实状态；失败发布由操作人显式指定，工具只校验线上等于该归档记录的 previous。
     const remote = await inspectRemoteState({ run: wrangler, accountId, token, fetchImpl });
-    const provenance = parseReleaseProvenance(remote.versionTag, remote.versionMessage);
-    if (!provenance) fail("线上版本的发布来源不可解析");
-    const releaseId = provenance.releaseId;
     const file = (name) => join(common, "local-releases", releaseId, name);
     const release = readJson(file("release.json"));
     const plan = readJson(file("do-lifecycle-plan.json"));
@@ -280,7 +290,7 @@ if (process.argv[1] && process.argv[1].endsWith("recover-rollback.mjs")) {
     process.exit(3);
   }
   try {
-    await recoverRollback();
+    await recoverRollback({ releaseId: args.find((a) => !a.startsWith("--")) });
   } catch (error) {
     console.error("[recover-rollback] " + error.message);
     process.exit(2);

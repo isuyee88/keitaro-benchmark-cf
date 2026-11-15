@@ -23,7 +23,7 @@ const previous = {
   versionId: PREV_VERSION,
   deploymentId: PREV_DEPLOY,
   versionTag: `gh-${sha("d")}`,
-  versionMessage: `commit=${sha("d")} source=local pr=https://github.com/x/y/pull/350 release=${UUID}`,
+  versionMessage: `commit=${sha("d")} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/350 release=${UUID}`,
 };
 const fixture = () => ({
   release: {
@@ -67,7 +67,14 @@ const fixture = () => ({
   recovery: {
     mode: "ordinary",
     rollbackAllowed: true,
-    current: { accountId, workerName: WORKER, versionId: CANDIDATE, migrationTag: "v3-click-context" },
+    current: {
+      accountId,
+      workerName: WORKER,
+      versionId: CANDIDATE,
+      migrationTag: "v3-click-context",
+      versionTag: `gh-${sha("a")}`,
+      versionMessage: `commit=${sha("a")} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/351 release=${UUID}`,
+    },
     previousVersionId: PREV_VERSION,
     previousMigrationTag: "v3-click-context",
     candidateMigrationTag: "v3-click-context",
@@ -81,9 +88,8 @@ test("accepts a failed upload restored to its recorded previous version", () => 
   assert.deepEqual(assertRecoveryPreconditions(input), { previous });
 });
 
-test("rejects any remote state that is not the recorded rollback target", () => {
+test("rejects any remote state that is not the recorded rollback version", () => {
   for (const patch of [
-    { deploymentId: "55555555-5555-4555-8555-555555555555" },
     { versionId: "66666666-6666-4666-8666-666666666666" },
     { versionTag: `gh-${sha("9")}` },
     { versionMessage: "other" },
@@ -91,8 +97,14 @@ test("rejects any remote state that is not the recorded rollback target", () => 
   ]) {
     const input = fixture();
     input.remote = { ...input.remote, ...patch };
-    assert.throws(() => assertRecoveryPreconditions(input), /exact 回滚目标|跨 DO 边界/);
+    assert.throws(() => assertRecoveryPreconditions(input), /exact 回滚版本|跨 DO 边界/);
   }
+});
+
+test("accepts the new deployment a rollback creates for the same version", () => {
+  const input = fixture();
+  input.remote = { ...input.remote, deploymentId: "99999999-9999-4999-8999-999999999999" };
+  assert.deepEqual(assertRecoveryPreconditions(input), { previous });
 });
 
 test("rejects archives that never authorised a rollback", () => {
@@ -105,7 +117,7 @@ test("rejects archives that never authorised a rollback", () => {
     (i) => (i.protocol.floorEvidenceSha256 = "short"),
     (i) => (i.protocol.previousVersionId = "77777777-7777-4777-8777-777777777777"),
     (i) => (i.recovery.candidateMigrationTag = "v4"),
-    (i) => (i.recovery.current.versionId = "88888888-8888-4888-8888-888888888888"),
+    (i) => (i.recovery.current.versionMessage = `commit=${sha("a")} source=local pr=x release=${CANDIDATE}`),
   ]) {
     const input = fixture();
     mutate(input);
