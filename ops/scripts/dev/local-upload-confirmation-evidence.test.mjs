@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  mkdirSync,
   mkdtempSync,
   existsSync,
   rmSync,
@@ -148,4 +149,36 @@ test("strict proof rejects invented check names and conflicting extra summaries"
   assert.equal(api.strictVerificationProof(output).passed, 8);
   assert.throws(() => api.strictVerificationProof(output.replace("click-302", "invented-check")));
   assert.throws(() => api.strictVerificationProof(output + "\n[prod-verify] FAIL — passed=7 failed=1 skipped=0"));
+});
+
+test("original archive reader accepts the exact capture-register failure shape", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "confirm-original-capture-fail-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { ORIGINAL_FILES, CAPTURE_FAIL_FILES, readOriginalArchive } = api;
+  assert.equal(typeof readOriginalArchive, "function");
+  const releaseId = "11111111-1111-4111-8111-111111111111";
+  for (const name of CAPTURE_FAIL_FILES) {
+    const value =
+      name === "release.json" ? { releaseId, failedStep: "capture-register", uploadAttempted: true } : { name };
+    writeFileSync(join(dir, name), JSON.stringify(value));
+  }
+  // API expects <common>/local-releases/<id>
+  const common = mkdtempSync(join(tmpdir(), "confirm-common-"));
+  t.after(() => rmSync(common, { recursive: true, force: true }));
+  const archiveDir = join(common, "local-releases", releaseId);
+  mkdirSync(archiveDir, { recursive: true });
+  for (const name of CAPTURE_FAIL_FILES) writeFileSync(join(archiveDir, name), readFileSync(join(dir, name)));
+  const result = readOriginalArchive(common, releaseId);
+  assert.equal(result.shape, "capture-register-failed");
+  assert.deepEqual(
+    result.files.map((f) => f.path),
+    [...CAPTURE_FAIL_FILES].sort(),
+  );
+  assert.equal(result.records["release.json"].failedStep, "capture-register");
+  // Original eight-file lifecycle-after-upload shape remains accepted.
+  const uploadId = "22222222-2222-4222-8222-222222222222";
+  const uploadDir = join(common, "local-releases", uploadId);
+  mkdirSync(uploadDir, { recursive: true });
+  for (const name of ORIGINAL_FILES) writeFileSync(join(uploadDir, name), JSON.stringify({ releaseId: uploadId }));
+  assert.equal(readOriginalArchive(common, uploadId).shape, "upload-failed");
 });

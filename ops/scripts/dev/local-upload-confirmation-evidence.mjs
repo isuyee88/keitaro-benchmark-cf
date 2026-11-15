@@ -59,6 +59,16 @@ export const ORIGINAL_FILES = Object.freeze([
   "release.json",
   "upload-result.json",
 ]);
+/** capture-register 失败的归档天然比 upload 失败多四件：流程已走过 verification（strict 冒烟）
+ *  与 cloudflare-release 读取，才在 capture INSERT 处失败（runbook §121-127 明确该场景可续验，
+ *  但本工具此前只认 upload 失败形状——2026-11-15 release 56e90c55 实测暴露）。 */
+export const CAPTURE_FAIL_EXTRA_FILES = Object.freeze([
+  "cloudflare-release.json",
+  "do-lifecycle-after.json",
+  "verification.json",
+  "verification-output.txt",
+]);
+export const CAPTURE_FAIL_FILES = Object.freeze([...ORIGINAL_FILES, ...CAPTURE_FAIL_EXTRA_FILES].sort());
 export const AUTHORITY_MODULES = Object.freeze(
   [
     "local-upload-confirmation.mjs",
@@ -131,14 +141,20 @@ export function readOriginalArchive(common, releaseId) {
   assert.match(releaseId ?? "", UUID, "original_release_id");
   const directory = join(common, "local-releases", releaseId);
   assertNoSymlink(directory);
-  same(readdirSync(directory).sort(), ORIGINAL_FILES, "original_archive_shape");
-  const files = ORIGINAL_FILES.map((path) => {
+  const present = readdirSync(directory).sort();
+  // 两种合法失败形状：upload 阶段失败（八文件）或 capture-register 阶段失败（多四件验证产物）。
+  const isUploadShape = canonical(present) === canonical([...ORIGINAL_FILES].sort());
+  const isCaptureShape = canonical(present) === canonical(CAPTURE_FAIL_FILES);
+  assert.ok(isUploadShape || isCaptureShape, "original_archive_shape");
+  const shape = isUploadShape ? "upload-failed" : "capture-register-failed";
+  const manifestNames = isUploadShape ? ORIGINAL_FILES : CAPTURE_FAIL_FILES;
+  const files = manifestNames.map((path) => {
     const bytes = readSafeBytes(join(directory, path));
     return { path, sha256: digest(bytes), bytes: bytes.length };
   });
-  const records = Object.fromEntries(ORIGINAL_FILES.map((path) => [path, readJson(join(directory, path))]));
+  const records = Object.fromEntries(manifestNames.map((path) => [path, readJson(join(directory, path))]));
   assert.equal(records["release.json"].releaseId, releaseId, "original_archive_release_id");
-  return { files, records };
+  return { files, records, shape };
 }
 
 /** Only the known completed-upload/failed-after-upload boundary is eligible. */
@@ -153,7 +169,9 @@ export function validateOriginalUpload({ original, historicalProof, source, prev
     release.mode === "local" &&
       release.status === "failure" &&
       release.uploadAttempted === true &&
-      release.failedStep === "lifecycle-after-upload" &&
+      // 两种可续验边界：lifecycle-after-upload（上传确认中断）与 capture-register（capture INSERT
+      // 前后结果不明）——runbook §115-127 的 confirm-upload 两条入口。
+      (release.failedStep === "lifecycle-after-upload" || release.failedStep === "capture-register") &&
       release.errorCode === "LOCAL_RELEASE_STEP_FAILED" &&
       release.recovery?.action === "manual",
     "original_failure_boundary",
