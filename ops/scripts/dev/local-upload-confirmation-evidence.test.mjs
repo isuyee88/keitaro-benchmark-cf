@@ -160,7 +160,11 @@ test("original archive reader accepts the exact capture-register failure shape",
   for (const name of CAPTURE_FAIL_FILES) {
     const value =
       name === "release.json" ? { releaseId, failedStep: "capture-register", uploadAttempted: true } : { name };
-    writeFileSync(join(dir, name), JSON.stringify(value));
+    writeFileSync(
+      join(dir, name),
+      // verification-output.txt 是 strict 冒烟文本日志，真实归档里不是 JSON——必须只进字节清单。
+      name.endsWith(".json") ? JSON.stringify(value) : "[prod-verify] PASS — passed=4\n",
+    );
   }
   // API expects <common>/local-releases/<id>
   const common = mkdtempSync(join(tmpdir(), "confirm-common-"));
@@ -175,6 +179,9 @@ test("original archive reader accepts the exact capture-register failure shape",
     [...CAPTURE_FAIL_FILES].sort(),
   );
   assert.equal(result.records["release.json"].failedStep, "capture-register");
+  // 文本产物只记字节，不解析为 JSON 记录（否则 Unexpected token 报错）。
+  assert.equal(result.records["verification-output.txt"], undefined);
+  assert.ok(result.files.some((f) => f.path === "verification-output.txt" && f.bytes > 0));
   // Original eight-file lifecycle-after-upload shape remains accepted.
   const uploadId = "22222222-2222-4222-8222-222222222222";
   const uploadDir = join(common, "local-releases", uploadId);
