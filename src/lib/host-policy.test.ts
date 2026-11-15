@@ -8,6 +8,7 @@ import {
   resolveHostPolicy,
   robotsTxtBody,
   isAdminEntryPath,
+  isAssetPath,
   isServicePath,
   type HostTrackingDomainRow,
 } from "./host-policy";
@@ -193,5 +194,53 @@ describe("Host 策略中间件（真实 Host 入口，集成 app.request）", ()
     const caught = await app.request("https://track.example.com/junk", {}, env() as never);
     expect(caught.status).toBe(302);
     expect(caught.headers.get("location")).toBe("/c/7");
+  });
+});
+
+describe("#147 gate 硬化：扩展名路径不得绕过管理入口 gate（QA Major）", () => {
+  const env = () => ({ DB });
+
+  it("isAssetPath 只认 /assets/* 与显式白名单，不再按任意扩展名放行", () => {
+    expect(isAssetPath("/assets/index-abc.js")).toBe(true);
+    expect(isAssetPath("/favicon.ico")).toBe(true);
+    expect(isAssetPath("/anything.html")).toBe(false);
+    expect(isAssetPath("/x.js")).toBe(false);
+    expect(isAssetPath("/index.html")).toBe(false);
+  });
+
+  it("served + admin_dashboard=0：/anything.html 显式 404（不返回 SPA 外壳）", async () => {
+    await seedDomain("track.example.com", { admin_dashboard: 0 });
+    const res = await app.request("https://track.example.com/anything.html", {}, env() as never);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toContain("application/json");
+  });
+
+  it("served + admin_dashboard=0：/assets/* 仍可服务（不属于管理入口）", async () => {
+    await seedDomain("track.example.com", { admin_dashboard: 0 });
+    const res = await app.request("https://track.example.com/assets/app.js", {}, env() as never);
+    // 下游 notFound 在测试环境无 ASSETS 绑定 → JSON 404；关键断言是未被 gate 提前拦截为入口 404。
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.error).toBeUndefined();
+  });
+
+  it("served + admin_dashboard=1：/anything.html 交给下游（不被 gate 拦截）", async () => {
+    await seedDomain("track.example.com", { admin_dashboard: 1 });
+    const res = await app.request("https://track.example.com/anything.html", {}, env() as never);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.error).toBeUndefined();
+  });
+
+  it("catch 域扩展名路径仍走 catch 兜底（不被误判为资产）", async () => {
+    await seedDomain("track.example.com", { catch_not_found: 1, default_campaign_id: "9" });
+    const res = await app.request("https://track.example.com/page.html", {}, env() as never);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/c/9");
+  });
+
+  it("精确服务路径 /api /c /cta /click_api 不再回落 SPA", () => {
+    for (const p of ["/api", "/c", "/cta", "/click_api", "/lp-redirect"]) expect(isServicePath(p)).toBe(true);
   });
 });

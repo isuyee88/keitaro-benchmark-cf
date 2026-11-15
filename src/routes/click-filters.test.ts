@@ -311,6 +311,64 @@ describe("full Flow filters at the real click boundary", () => {
   );
 });
 
+describe("real request input matrix at the click boundary (issue #190)", () => {
+  it("evaluates UA-derived device/OS/browser, GEO enrichment, referrer and headers from the real request", async () => {
+    const filters = config([
+      row("os", ["ios"]),
+      row("device", ["mobile"]),
+      row("device_model", ["iphone"]),
+      row("os_version", ["17.0"]),
+      row("browser", ["safari"]),
+      row("browser_version", ["17.0"]),
+      row("bot", ["false"]),
+      row("city", ["new york"]),
+      row("continent", ["NA"]),
+      row("isp", ["test isp"]),
+      row("asn", ["123"]),
+      row("language", ["en"]),
+      row("user_agent", ["iphone"], { match: "contains" }),
+      row("x_requested_with", ["XMLHttpRequest"]),
+      row("referrer", ["google"], { match: "contains" }),
+      row("site", ["www.google.com"]),
+      row("search_engine", ["google"]),
+      row("empty_referrer", ["false"]),
+    ]);
+    expect(
+      (
+        await hit(filters, {
+          headers: {
+            Referer: "https://www.google.com/search?q=shoes",
+            "Accept-Language": "en-US,en;q=0.9",
+            "X-Requested-With": "XMLHttpRequest",
+          },
+        })
+      ).host,
+    ).toBe("matched.example");
+  });
+
+  it("lets a real UA/geo mismatch fall through instead of trusting forged query parameters", async () => {
+    // OS differs -> no match even though the query pretends the trusted enrichment is a match.
+    const filters = config([row("os", ["windows"]), row("region", ["US_NY"])]);
+    const result = await hit(filters, {
+      cf: { country: "US", regionCode: "NY" },
+      query: "os=windows&region=US_NY&city=new+york&ip=8.8.8.8",
+    });
+    expect(result.host).toBe("fallback.example");
+  });
+
+  it("ignores query-forged IP/geo and trusts only the edge IP and CF enrichment", async () => {
+    const filters = config([row("ip", ["203.0.113.0/24"]), row("region", ["US_NY"])]);
+    // Query claims a spoofed IP and region; trusted edge IP (header) and CF region still choose the row.
+    expect(
+      (await hit(filters, { cf: { country: "US", regionCode: "NY" }, query: "ip=8.8.8.8&region=US_CA" })).host,
+    ).toBe("matched.example");
+    // Reverse: trusted CF region is CA but the query forges US_NY -> the forged value must not admit the row.
+    expect(
+      (await hit(filters, { cf: { country: "US", regionCode: "CA" }, query: "ip=203.0.113.17&region=US_NY" })).host,
+    ).toBe("fallback.example");
+  });
+});
+
 describe("Flow API and inbound alias schemas use the same contract", () => {
   it("accepts and preserves v2 rows and legacy known filters", () => {
     const filters = config([row("sub_id_30", ["x"]), row("region", ["US_NY"])]);

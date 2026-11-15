@@ -140,6 +140,20 @@ node ops/run.mjs recover-rollback <失败发布-release-UUID> --yes
 
 该入口只读：不上传、不迁移、不改流量、不撤销 capture、不改 D1。它要求干净 checkout 等于远端 main 且该 HEAD 有已合并 PR 与真实 preflight/stage 收据；随后从线上 active 版本的 release message 定位失败归档，重新验算 `rollbackAllowed`、同 DO 边界、精确回滚目标（version/deployment/tag/message/migration tag）、用门禁同一 reader 重算 floor 与叶子哈希并与归档记录的 `floorEvidenceSha256` 比对、真实边缘健康与 active deployment 快照。全部通过后它只把恢复决定从 `manual` 标为 `rollback`、写入三件套与索引；任一不一致即拒绝写入并保持现场。它不能替代正常 deploy，也不能把失败发布改成 success。
 
+#### 恢复「成功版本」的索引（2026-11-16 新增）
+
+手工回滚可能落在**从未失败的成功版本**上（例如为在线事故止血）。该场景没有失败归档与 recovery 记录，`failed + confirmed rollback` 形状不可用。此时同一入口按 `release.status === "success"` 走另一分支：
+
+```powershell
+node ops/run.mjs recover-rollback <成功发布-release-UUID> --yes
+```
+
+它只读核验：线上 active 版本的 version id/tag/message 与该成功发布记录一致、当前 active deployment 快照一致、真实边缘健康与协议一致，并用**合成 plan**（`base=candidate=release.sha`）按门禁同一 reader 计算该版本自身的 floor 叶子哈希。通过后写入 `local-release-restorations/<deployment-UUID>.json`，`kind` 为 `success-release-restore`；不修改原归档、不改流量。
+
+门禁读取该索引时执行等价核验：`restored` 精确等于当前 active、deployment 与 health 快照哈希自洽、`successfulFloorSha256` 与叶子口径一致。该分支只承认「当前部署就是该成功版本的精确恢复」，不能用于把任意版本说成恢复。
+
+注意：该索引只解除 reader floor 死锁，不改变「干净 checkout == 远端 main + 已合并 PR + 收据」等发布前置。
+
 Cloudflare deployment/version/service 快照只对精确白名单只读请求的明确 timeout 有限重试，最多三次；401/403/404、身份/JSON/协议错误均立即阻断。上传、D1 写与严格验收没有自动重试。
 
 ## 7. 隔离的 Landing QA 辅助服务

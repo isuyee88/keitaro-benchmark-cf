@@ -112,7 +112,6 @@ app.route("/api/admin/exports", exports);
 app.route("/api/admin/flows", flowFavourites);
 app.route("/api/admin/campaigns", campaignClickApi);
 app.route("/api/admin/cost", cost);
-app.route("/api/admin/campaigns", campaignClickApi);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 // 兜底：service/API 路径保持 JSON 404；其余交给静态资产 binding（含 not_found_handling=SPA 深链）。
@@ -120,13 +119,16 @@ for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(na
 app.notFound(async (c) => {
   const path = new URL(c.req.url).pathname;
   if (isServicePath(path) || path === "/api") return c.json({ ok: false, status: 404 }, 404);
+  const policy = c.get("hostPolicy");
+  // 纵深防御：服务态且管理入口关闭的域，不得经 ASSETS SPA fallback 吐出管理外壳
+  // （中间件已拦截入口与未知路径；这里兜住未来新增路径/中间件顺序变化）。
+  if (policy?.matched && policy.served && !policy.adminDashboardAllowed) return c.json({ ok: false, status: 404 }, 404);
   const assets = c.env.ASSETS;
   if (!assets) return c.json({ ok: false, status: 404 }, 404);
   const response = await assets.fetch(c.req.raw);
   // 必须重建 Response：ASSETS 响应头是 immutable，后续中间件（timing/requestLogger）
   // 写入 Server-Timing 会抛 "Can't modify immutable headers" → 500（2026-11-16 生产实测）。
   const headers = new Headers(response.headers);
-  const policy = c.get("hostPolicy");
   if (policy?.noindex) headers.set("X-Robots-Tag", "noindex");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 });
