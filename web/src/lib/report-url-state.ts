@@ -89,3 +89,35 @@ export function createReportQueryParams(
   }
   return next;
 }
+
+/**
+ * #141 余项：日志页排序入 URL。键名 sort/order 与 clicks 服务端排序契约一致，
+ * 页面 URL 可原样透传给 API；key 必须命中调用方传入的白名单（非白名单/非法方向
+ * 一律回落 null=默认排序），陈旧书签不会把 400 带进查询。表示层状态，忽略即可，
+ * 不像 filters 走 fail-closed。
+ */
+export interface LogSortState {
+  key: string;
+  dir: "asc" | "desc";
+}
+
+export function parseLogSortParams(params: URLSearchParams, sortableKeys: readonly string[]): LogSortState | null {
+  const key = params.get("sort");
+  if (!key || !sortableKeys.includes(key)) return null;
+  const dir = params.get("order");
+  if (dir !== null && dir !== "asc" && dir !== "desc") return null;
+  // order 缺省 = asc，与 clicks 路由「order 空默认 asc」的约定一致。
+  return { key, dir: dir === "desc" ? "desc" : "asc" };
+}
+
+/** 写入或清除 sort/order 两个自有键；其余参数保持原样（filters/range 等由各自模块负责）。 */
+export function appendLogSortParams(target: URLSearchParams, sort: LogSortState | null): URLSearchParams {
+  if (sort) {
+    target.set("sort", sort.key);
+    target.set("order", sort.dir);
+  } else {
+    target.delete("sort");
+    target.delete("order");
+  }
+  return target;
+}

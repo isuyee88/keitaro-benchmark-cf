@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "react-router";
+import { useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import LogRecordDetails from "../components/LogRecordDetails";
@@ -30,13 +30,24 @@ import {
   type ClickColumnKey,
   type ClickCursor,
 } from "../lib/clicks";
+import { appendLogSortParams, parseLogSortParams } from "../lib/report-url-state";
 
 type ClickLogSort = { key: ClickColumnKey; dir: "asc" | "desc" } | null;
 
 export default function ClickLog() {
-  const { search } = useLocation();
-  const [sort, setSort] = useState<ClickLogSort>(null);
-  return <ClickLogView key={search} sort={sort} onSortChange={setSort} />;
+  const [params, setParams] = useSearchParams();
+  // #141 余项：排序入 URL——刷新/分享/后退恢复；白名单校验失败回落默认排序（表示层状态 fail-open）。
+  // parse 返回的 key 是 string，此处用 CLICK_SORTABLE_KEYS 的字面量类型收窄（白名单本身即 ClickColumnKey 子集）。
+  const parsed = parseLogSortParams(params, CLICK_SORTABLE_KEYS);
+  const sort: ClickLogSort =
+    parsed && (CLICK_SORTABLE_KEYS as readonly string[]).includes(parsed.key)
+      ? { key: parsed.key as ClickColumnKey, dir: parsed.dir }
+      : null;
+  const onSortChange = (next: ClickLogSort) => {
+    // key={search} 的视图重挂载自动重置分页/游标（与筛选应用同一机制），无需再手动 resetPage。
+    setParams(appendLogSortParams(new URLSearchParams(params), next));
+  };
+  return <ClickLogView key={params.toString()} sort={sort} onSortChange={onSortChange} />;
 }
 
 function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange: (next: ClickLogSort) => void }) {
