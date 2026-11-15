@@ -31,7 +31,7 @@ import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
 import { requestLogger } from "./lib/request-log";
-import { createHostPolicyMiddleware, isServicePath, type HostPolicy } from "./lib/host-policy";
+import { createHostPolicyMiddleware, isAssetPath, isServicePath, type HostPolicy } from "./lib/host-policy";
 import { analyticsProgression } from "./routes/analytics-progression";
 import { reportProgression, reportProgressionDiagnostic } from "./routes/report-progression";
 import { flowFavourites } from "./routes/flow-favourites";
@@ -122,7 +122,9 @@ app.notFound(async (c) => {
   const policy = c.get("hostPolicy");
   // 纵深防御：服务态且管理入口关闭的域，不得经 ASSETS SPA fallback 吐出管理外壳
   // （中间件已拦截入口与未知路径；这里兜住未来新增路径/中间件顺序变化）。
-  if (policy?.matched && policy.served && !policy.adminDashboardAllowed) return c.json({ ok: false, status: 404 }, 404);
+  // 静态资产（/assets/* 与显式白名单）不属于管理外壳，必须放行——否则跟踪域上脚本/图标全 404。
+  if (policy?.matched && policy.served && !policy.adminDashboardAllowed && !isAssetPath(path))
+    return c.json({ ok: false, status: 404 }, 404);
   const assets = c.env.ASSETS;
   if (!assets) return c.json({ ok: false, status: 404 }, 404);
   const response = await assets.fetch(c.req.raw);
