@@ -274,14 +274,20 @@ describe("POST /api/admin/conversions/import", () => {
     const r = await post({ rows }, db);
     expect(r.status).toBe(200);
     const body: any = await r.json();
-    expect(body).toMatchObject({ ok: true, dryRun: false, total: 2, valid: 1, inserted: 1, skipped: 0, failed: 1 });
-    expect(body.errors[0]).toMatchObject({ row: 2, field: "cost" });
+    // #346：cost=-1 现在合法（rejected 扣回对冲，Keitaro 口径），两行均入账。
+    expect(body).toMatchObject({ ok: true, dryRun: false, total: 2, valid: 2, inserted: 2, skipped: 0, failed: 0 });
     expect(
       await db
         .prepare("SELECT conversion_type, currency FROM conversions WHERE conversion_id = ?")
         .bind("bulk-a")
         .first(),
     ).toEqual({ conversion_type: "sale", currency: "EUR" });
+    expect(
+      await db
+        .prepare("SELECT conversion_type, currency, cost FROM conversions WHERE conversion_id = ?")
+        .bind("bulk-b")
+        .first(),
+    ).toEqual({ conversion_type: "sale", currency: "USD", cost: -1 });
 
     const again = (await (await post({ rows: [rows[0]] }, db)).json()) as any;
     expect(again).toMatchObject({ inserted: 0, skipped: 1, failed: 0 });

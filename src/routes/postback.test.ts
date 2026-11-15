@@ -498,12 +498,16 @@ describe("POST /api/postback 回传（M4 真写）", () => {
 
   it("非法 currency/cost/isUnique → 400，不落库", async () => {
     const clickToken = await ct3.sign(makePayload(), SECRET);
-    for (const bad of [{ currency: "EURO" }, { currency: "E1R" }, { cost: -1 }, { cost: "abc" }, { isUnique: "yes" }]) {
+    // #346：负值金额已放开（rejected 扣回对冲，Keitaro 口径）；非数字/坏币种/坏布尔仍 400。
+    for (const bad of [{ currency: "EURO" }, { currency: "E1R" }, { cost: "abc" }, { isUnique: "yes" }]) {
       const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
       const res = await postBody({ clickId: clickToken, conversionId: "conv-bad", ...bad }, env);
       expect(res.status, JSON.stringify(bad)).toBe(400);
       expect((env as any).DB.__calls.length).toBe(0);
     }
+    const ok = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
+    const okRes = await postBody({ clickId: clickToken, conversionId: "conv-neg", cost: -1, payout: -1 }, ok);
+    expect(okRes.status).toBe(200);
   });
 
   it("rejected keywords → status 归一 rejected (api-plan §5.4 #4)", async () => {

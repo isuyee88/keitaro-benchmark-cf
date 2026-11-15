@@ -167,11 +167,15 @@ postback.on(["GET", "POST"], "/", async (c) => {
   const createdAt = normalizeConversionDate(body.createdAt);
   if (createdAt === null) return c.json({ ok: false, status: 400, error: "date must be ISO-8601" }, 400);
   // F5：金额/币种/唯一标记严格校验；非法值明确 400，不静默落 0。
+  // #346（Keitaro 口径，docs.keitaro.io postback.html Optional Parameters）：revenue/payout
+  // 「Positive and negative values are supported」——负值 = rejected 扣回对冲，入账后报表 SUM
+  // 自然扣减（此前非负校验无法表达拒绝对冲，Revenue 对账偏高）。类型/精度校验保留：
+  // 非有限数与绝对值超 MAX_ABS_MONEY（溢出/精度风险）仍 400。
   const revenue = parseMoney(body.revenue);
   const payout = parseMoney(body.payout);
   const cost = parseMoney(body.cost);
   if (revenue === null || payout === null || cost === null) {
-    return c.json({ ok: false, status: 400, error: "revenue/payout/cost must be non-negative numbers" }, 400);
+    return c.json({ ok: false, status: 400, error: "revenue/payout/cost must be finite numbers within ±1e12" }, 400);
   }
   const currency = normalizeCurrency(body.currency);
   if (currency === null) {

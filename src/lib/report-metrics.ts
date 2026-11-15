@@ -1,6 +1,8 @@
 // report-metrics.ts —— 维度/时间桶的转化与收入合并（F4）。
 // 点击与成本来自 AE；已确认转化/收入/payout 来自 D1 approved；类型计数分别聚合。
 // 维度白名单只覆盖 D1 真实拥有的 5 个归因列；其余维度没有转化数据，不伪造 0 之外的映射。
+// #346：revenue/payout 允许负值（rejected 扣回对冲，Keitaro 口径）——SUM 天然支持扣减，
+// 各查询的 COALESCE(SUM(...), 0) 对负值行同样成立，无「非负」假设。
 import {
   conversionMetricConditions,
   type Bucket,
@@ -345,6 +347,79 @@ export interface GroupedConversionRow extends ConversionCounts {
   conversions: number;
   revenue: number;
   payout: number;
+}
+
+/** #346 币种分桶行：逐币种的转化/收入（多币种窗口不混算的核对口径）。 */
+export interface ConversionCurrencyRow extends ConversionCounts {
+  currency: string;
+  conversions: number;
+  revenue: number;
+  payout: number;
+}
+
+/**
+ * #346 币种携带（A1 差异表 #23）：按 currency 分桶的可选分组维度，与维度/时间桶查询共用
+ * conversionMetricConditions 的 CASE 口径。口径边界（不做静默换汇）：我方按原币存储 revenue
+ * （Keitaro 是 tracker 单一货币换汇，汇率每日两次外部源）；汇率源需用户决策
+ * （settings 日汇率表 / 外部 API / 网络回调自带），决策前报表合计是「混算」值——
+ * 调用方应以 DISTINCT currency>1 提示「多币种混算」，逐币种数值以本查询为准。
+ */
+export function conversionCurrencyQuery(
+  sinceISO: string,
+  untilISO?: string,
+  campaignId?: string,
+  types?: MetricConversionType[],
+): MetricQuery {
+  const { conversions, revenue } = conversionMetricConditions(types);
+  const where = ["created_at >= ?"];
+  const params: string[] = [sinceISO];
+  if (untilISO) {
+    where.push("created_at < ?");
+    params.push(untilISO);
+  }
+  if (campaignId) {
+    where.push("campaign_id = ?");
+    params.push(campaignId);
+  }
+  return {
+    sql: `
+SELECT
+  currency,
+  SUM(CASE WHEN ${conversions} THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
+  SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
+FROM conversions
+WHERE ${where.join("\n  AND ")}
+GROUP BY currency
+ORDER BY currency ASC`,
+    params,
+  };
+}
+
+export async function queryConversionCurrencies(
+  db: D1Database,
+  sinceISO: string,
+  untilISO?: string,
+  campaignId?: string,
+  types?: MetricConversionType[],
+): Promise<ConversionCurrencyRow[]> {
+  const q = conversionCurrencyQuery(sinceISO, untilISO, campaignId, types);
+  const res = await db
+    .prepare(q.sql)
+    .bind(...q.params)
+    .all<Record<string, unknown>>();
+  return (res?.results ?? []).map((r) => ({
+    currency: String(r.currency ?? ""),
+    conversions: Number(r.conversions) || 0,
+    sales: Number(r.sales) || 0,
+    leads: Number(r.leads) || 0,
+    rejected: Number(r.rejected) || 0,
+    revenue: Number(r.revenue) || 0,
+    payout: Number(r.payout) || 0,
+  }));
 }
 
 export async function queryGroupedConversions(

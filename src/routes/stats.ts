@@ -10,6 +10,8 @@ import { CACHE_TTL } from "../lib/cache";
 import { requireAdmin } from "../lib/auth";
 import { sinceFromQuery } from "../lib/time";
 import { SUMMARY_CONVERSIONS_SQL, conversionsSummarySql, queryReport, summaryClicksQuery } from "../lib/report";
+import { queryConversionCurrencies, type ConversionCurrencyRow } from "../lib/report-metrics";
+import type { MetricConversionType } from "../lib/report";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { clickAeDataset } from "../lib/ae-dataset";
 
@@ -88,16 +90,20 @@ stats.get("/summary", async (c) => {
     // #49 口径开关：conversion types 的 includeInConversions / includeInRevenue 接入汇总。
     // 设置读失败回落默认（全 true）→ SQL 与旧 approved 口径等价，不阻汇总。
     // DOMAIN_CONFIG_CACHE 缺失（纯单测环境）时用旧 SQL，indexes.test 的覆盖索引断言不受影响。
-    const summarySql = c.env.DOMAIN_CONFIG_CACHE
-      ? conversionsSummarySql((await loadRuntimeSettings(c.env)).conversionTypes)
-      : SUMMARY_CONVERSIONS_SQL;
+    let types: MetricConversionType[] | undefined;
+    let summarySql = SUMMARY_CONVERSIONS_SQL;
+    if (c.env.DOMAIN_CONFIG_CACHE) {
+      types = (await loadRuntimeSettings(c.env)).conversionTypes;
+      summarySql = conversionsSummarySql(types);
+    }
     const filteredSummarySql = `${summarySql}${until ? "\n  AND created_at < ?" : ""}${campaignId ? "\n  AND campaign_id = ?" : ""}`;
     const bindings = [since, ...(until ? [until] : []), ...(campaignId ? [campaignId] : [])];
-    const [clickRows, conv] = await Promise.all([
+    const [clickRows, conv, currencyRows] = await Promise.all([
       queryReport<ClickRow>(c.env.ANALYTICS_SQL, summaryClicksQuery(since, until, campaignId, dataset)),
       c.env.DB.prepare(filteredSummarySql)
         .bind(...bindings)
         .first<ConversionRow>(),
+      queryConversionCurrencies(c.env.DB, since, until, campaignId, types),
     ]);
     const click = clickRows[0];
     const clicks = Number(click?.clicks) || 0;
@@ -108,6 +114,10 @@ stats.get("/summary", async (c) => {
     const revenue = Number(conv?.revenue) || 0;
     const payout = Number(conv?.payout) || 0;
     const profit = revenue - cost;
+    // #346 币种携带（A1 差异表 #23）：不做静默换汇（汇率源待用户决策），revenue 按原币存储。
+    // 多币种窗口的合计是「混算」值——向 UI 透出去重币种列表与逐币种 breakdown，
+    // 由前端在 DISTINCT currency>1 时提示「多币种混算」，不做任何换算。
+    const currencies = currencyRows.map((row) => row.currency);
     const body = {
       ok: true,
       since,
@@ -123,6 +133,9 @@ stats.get("/summary", async (c) => {
       profit,
       roi: cost > 0 ? Math.round((profit / cost) * 10000) / 10000 : 0,
       conversionRate: clicks > 0 ? Math.round((conversions / clicks) * 10000) / 10000 : 0,
+      currencies,
+      // 逐币种核对口径；单币种窗口仍返回（通常只有 ["USD"]），不伪造缺失。
+      currencyBreakdown: currencyRows as ConversionCurrencyRow[],
     };
     if (kv) {
       try {

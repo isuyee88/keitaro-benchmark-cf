@@ -6,9 +6,12 @@ import { validateImportRow } from "../../../shared/import-conversions";
 describe("shared conversion input contract", () => {
   it("normalizes money and rejects non-numeric values", () => {
     for (const input of [undefined, null, "", " ", 0]) expect(parseMoney(input)).toBe(0);
-    for (const input of [false, {}, [], Infinity, NaN, -1, "bad"]) expect(parseMoney(input)).toBeNull();
+    // #346：负值合法（rejected 扣回对冲，Keitaro 口径）；NaN/Infinity/超界仍拒绝。
+    for (const input of [false, {}, [], Infinity, NaN, "bad"]) expect(parseMoney(input)).toBeNull();
+    for (const input of [-1, "-1", -0.01]) expect(parseMoney(input)).toBe(Number(input));
     expect(parseMoney("1.25")).toBe(1.25);
     expect(parseMoney(2)).toBe(2);
+    expect(parseMoney("-1000000000001")).toBeNull();
   });
 
   it("normalizes currency and rejects invalid currency", () => {
@@ -30,8 +33,12 @@ describe("shared conversion input contract", () => {
     expect(validateImportRow({ conversionId: 123, clickId: 456 }, 1)).toMatchObject({
       rec: { conversionId: "123", clickId: "456" },
     });
-    expect(validateImportRow({ conversionId: "c", clickId: "k", payout: -1 }, 2)).toMatchObject({
+    expect(validateImportRow({ conversionId: "c", clickId: "k", payout: "bad" }, 2)).toMatchObject({
       error: { row: 2, field: "payout" },
+    });
+    // #346：负 payout 合法（rejected 扣回对冲），不再报错。
+    expect(validateImportRow({ conversionId: "c2", clickId: "k2", payout: -1 }, 2)).toMatchObject({
+      rec: { conversionId: "c2", clickId: "k2", payout: -1 },
     });
     expect(validateImportRow({ conversionId: "c", clickId: "k", status: {} }, 3)).toMatchObject({
       error: { row: 3, field: "status" },

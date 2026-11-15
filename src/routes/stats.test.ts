@@ -3,11 +3,12 @@ import { describe, it, expect, vi } from "vitest";
 
 import { adminRequest } from "../lib/testing/admin-request";
 
-function mockDb(row: unknown) {
+function mockDb(row: unknown, rows: unknown[] = []) {
   const first = vi.fn().mockResolvedValue(row);
-  const bind = vi.fn().mockReturnValue({ first });
+  const all = vi.fn().mockResolvedValue({ results: rows });
+  const bind = vi.fn().mockReturnValue({ first, all });
   const prepare = vi.fn().mockReturnValue({ bind });
-  return { prepare, bind, first };
+  return { prepare, bind, first, all };
 }
 
 describe("GET /api/stats/summary", () => {
@@ -212,6 +213,26 @@ describe("GET /api/stats/summary", () => {
       {},
     );
     expect(r.status).toBe(400);
+  });
+
+  it("#346 多币种窗口透出 currencies 与逐币种 breakdown（不做静默换汇）", async () => {
+    const breakdown = [
+      { currency: "EUR", conversions: 1, sales: 1, leads: 0, rejected: 0, revenue: 5, payout: 0 },
+      { currency: "USD", conversions: 1, sales: 1, leads: 0, rejected: 0, revenue: 2.5, payout: 0 },
+    ];
+    const db = mockDb({ conversions: 2, rejected: 0, revenue: 7.5, payout: 0 }, breakdown);
+    const query = vi.fn().mockResolvedValue({ data: [] });
+    const r = await adminRequest(
+      "/api/stats/summary?since_iso=2026-11-01T00:00:00Z&until_iso=2026-11-02T00:00:00Z",
+      {},
+      { ANALYTICS_SQL: { query }, DB: db },
+    );
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { currencies?: string[]; currencyBreakdown?: unknown[] };
+    expect(body.currencies).toEqual(["EUR", "USD"]);
+    expect(body.currencyBreakdown).toEqual(breakdown);
+    // 币种查询与汇总共用同一组绑定（同窗口/同 campaign）。
+    expect(db.bind).toHaveBeenCalledWith("2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z");
   });
 
   it("KV 命中 → 不查 AE/D1，不重复回填", async () => {

@@ -46,7 +46,9 @@ describe("import mapping", () => {
       sourceId: "",
       isUnique: "",
     };
-    expect(validateRows([{ ...base, cost: "-2" }])[0]).toMatchObject({ field: "cost" });
+    // #346：负值合法（rejected 扣回对冲，Keitaro 口径）；非数字仍报错。
+    expect(validateRows([{ ...base, cost: "bad" }])[0]).toMatchObject({ field: "cost" });
+    expect(validateRows([{ ...base, cost: "-2" }])).toEqual([]);
     expect(validateRows([{ ...base, currency: "EURO" }])[0]).toMatchObject({ field: "currency" });
     expect(validateRows([{ ...base, isUnique: "maybe" }])[0]).toMatchObject({ field: "isUnique" });
     expect(validateRows([{ ...base, currency: "eur", isUnique: "yes" }])).toEqual([]);

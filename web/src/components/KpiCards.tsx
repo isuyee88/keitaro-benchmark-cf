@@ -56,29 +56,44 @@ export default function KpiCards({
     } satisfies Summary);
 
   return (
-    <div className="flex gap-2" data-testid="dashboard-kpis">
-      {DASHBOARD_KPIS.map((k, i) => ({ k, i }))
-        .filter(({ k }) => !hidden.includes(k.key))
-        .map(({ k, i }) => {
-          const d = deltas.find((x) => x.key === k.key);
-          const text = d ? deltaText(d) : "";
-          return (
-            <article
-              key={k.key}
-              data-testid={`kpi-${k.key}`}
-              className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-[var(--tc-text-invert)]"
-              style={{ backgroundColor: palette[i] }}
-            >
-              <span className="truncate text-[14px] leading-[18px]">{k.label}</span>
-              <span className="mt-1 truncate text-[18px] font-medium leading-[18px] tabular-nums">{k.value(s)}</span>
-              {text && (
-                <span className="truncate text-[11px] leading-[13px] tabular-nums" data-testid={`kpi-delta-${k.key}`}>
-                  {text}
-                </span>
-              )}
-            </article>
-          );
-        })}
+    <div data-testid="dashboard-kpis-wrap">
+      <div className="flex gap-2" data-testid="dashboard-kpis">
+        {DASHBOARD_KPIS.map((k, i) => ({ k, i }))
+          .filter(({ k }) => !hidden.includes(k.key))
+          .map(({ k, i }) => {
+            const d = deltas.find((x) => x.key === k.key);
+            const text = d ? deltaText(d) : "";
+            return (
+              <article
+                key={k.key}
+                data-testid={`kpi-${k.key}`}
+                className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-[var(--tc-text-invert)]"
+                style={{ backgroundColor: palette[i] }}
+                // #346：多币种混算时在金额卡片上给出原生 tooltip 说明口径。
+                title={
+                  s.currencies && s.currencies.length > 1
+                    ? `多币种混算：${s.currencies.join(" / ")}（未换汇，金额按原币相加）`
+                    : undefined
+                }
+              >
+                <span className="truncate text-[14px] leading-[18px]">{k.label}</span>
+                <span className="mt-1 truncate text-[18px] font-medium leading-[18px] tabular-nums">{k.value(s)}</span>
+                {text && (
+                  <span className="truncate text-[11px] leading-[13px] tabular-nums" data-testid={`kpi-delta-${k.key}`}>
+                    {text}
+                  </span>
+                )}
+              </article>
+            );
+          })}
+      </div>
+      {/* #346 币种携带：不做静默换汇（汇率源待用户决策），窗口内 DISTINCT currency>1
+          时合计为混算值，必须显式提示，不得让用户误以为单一货币。 */}
+      {s.currencies && s.currencies.length > 1 && (
+        <p className="mt-1 text-[11px] text-[var(--tc-text-muted)]" data-testid="kpi-currency-mixed">
+          多币种混算：{s.currencies.join(" / ")}（未换汇，金额按原币相加；逐币种口径见 summary.currencyBreakdown）
+        </p>
+      )}
     </div>
   );
 }
