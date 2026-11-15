@@ -1,6 +1,8 @@
 import { apiFetch } from "./api";
 import { logTimestampUtc } from "./log-timestamp";
 import { getDisplayCurrency } from "./display-currency";
+// #232 追加：年/全时段预设的纯函数契约在 report-range.ts（单向依赖，避免循环）。
+import { yearKeyRange } from "./report-range";
 import type { FilterRule } from "../../../shared/table-filters";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
 
@@ -340,6 +342,11 @@ export const RANGES = [
   { key: "30d", hours: 24 * 30, label: "Last 30 days" },
   { key: "this_month", dayKey: "this_month", label: "This month" },
   { key: "last_month", dayKey: "last_month", label: "Last month" },
+  // #232 追加：年/全时段预设（Keitaro 对标 reports/date-presets 缺口）。窗口语义
+  // 见 report-range.ts 头注释；键名沿用 range=<key> URL 契约，既有键不动。
+  { key: "this_year", dayKey: "this_year", label: "This year" },
+  { key: "last_year", dayKey: "last_year", label: "Last year" },
+  { key: "all", dayKey: "all", label: "All time" },
 ] as const;
 
 export type RangeKey = (typeof RANGES)[number]["key"];
@@ -406,6 +413,10 @@ export function dayKeyRange(key: string, now = Date.now()): { sinceIso: string; 
   // 把本月已过天数混进上月复盘窗口——跨月对账数字错误）。
   if (key === "last_month") {
     return { sinceIso: bucketIso(monthStartShift(todayStart, 1)), untilIso: bucketIso(monthStartShift(todayStart, 0)) };
+  }
+  // #232 追加：年/全时段预设委托 report-range.ts（契约单一来源），既有键行为不变。
+  if (key === "this_year" || key === "last_year" || key === "all") {
+    return yearKeyRange(key, now);
   }
   const sinceMs = todayStart - 86400_000;
   return { sinceIso: new Date(sinceMs).toISOString(), untilIso: bucketIso(todayStart) };

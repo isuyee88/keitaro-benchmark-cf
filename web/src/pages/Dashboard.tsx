@@ -214,7 +214,11 @@ export default function Dashboard() {
         : "day"
       : range === "24h"
         ? "hour"
-        : "day";
+        : // #232：年窗口按天分桶会产生 ~365 行，图表/表格不可读——年预设配月桶
+          //（与 Trends 的 Months 粒度语义一致），其余预设维持既有 day。
+          range === "this_year" || range === "last_year"
+          ? "month"
+          : "day";
 
   const compareSinceIso = useMemo(() => {
     if (compare === "off") return null;

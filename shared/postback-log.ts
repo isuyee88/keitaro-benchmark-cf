@@ -10,8 +10,18 @@ export interface S2SLogRow {
   method: string | null;
   destination: string;
   status: number | null;
-  error: "timeout" | "network_error" | "http_error" | "delivery_error" | null;
+  // #298：扩展 outbox 真实写入的 last_error 代码，不再折叠进 delivery_error。
+  error:
+    | "timeout"
+    | "network_error"
+    | "http_error"
+    | "delivery_error"
+    | "callback_reference_not_outbound"
+    | "invalid_outbound_url"
+    | null;
   state: string;
+  /** 真实分支的可读英文文案；成功/干净行缺省为 null（UI 显示 —）。 */
+  reason?: string | null;
   attempts: number | null;
   queueState: string | null;
   conversionId?: string;

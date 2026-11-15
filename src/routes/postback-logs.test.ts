@@ -235,4 +235,51 @@ describe("S2S read APIs (#272)", () => {
     expect(attempts.summary).toEqual({ total: 2, succeeded: 1, failed: 1 });
     expect(JSON.stringify([tasks, attempts])).not.toContain("private-");
   });
+
+  // #298：S2S 日志保留 outbox 真实写入的分支代码并给出可读 reason；未知串仍折叠为 delivery_error。
+  it("surfaces actual outbox branch codes with readable reasons (#298)", async () => {
+    for (const [index, [state, attempts, lastError]] of [
+      ["failed", 2, "callback_reference_not_outbound"],
+      ["pending", 1, "invalid_outbound_url"],
+      ["pending", 0, null],
+      ["delivered", 1, null],
+    ].entries()) {
+      await db
+        .prepare(
+          `INSERT INTO postback_outbox (conversion_id, target_index, method, url, entity_type, entity_id, state, attempts, last_error, created_at) VALUES (?, 0, 'POST', 'https://partner.example/private-path', 'campaign_id', '298', ?, ?, ?, '2026-11-10T00:00:00.000Z')`,
+        )
+        .bind(`reason-${index}`, state, attempts, lastError)
+        .run();
+    }
+    const body = (await (await get("/queue?entity_id=298")).json()) as any;
+    // id DESC：reason-3(delivered)、reason-2(waiting)、reason-1(retry_pending)、reason-0(failed)。
+    expect(body.rows.map((row: any) => [row.state, row.error, row.reason])).toEqual([
+      ["delivered", null, null],
+      ["waiting", null, "Waiting for the first delivery attempt"],
+      ["retry_pending", "invalid_outbound_url", "Configured postback URL is invalid; a retry is scheduled"],
+      ["failed", "callback_reference_not_outbound", "Conversion is not linked to an outbound postback reference"],
+    ]);
+  });
+
+  it("reports readable attempt failure reasons and keeps unknown errors unclassified (#298)", async () => {
+    for (const [status, error] of [
+      [500, null],
+      [204, null],
+      [null, "private-error"],
+    ] as const) {
+      await db
+        .prepare(
+          `INSERT INTO admin_logs (category, action, entity_type, entity_id, method, url, status, error, created_at) VALUES ('postback', 'outbound_fetch', 'campaign_id', '298', 'GET', 'https://partner.example/private-path', ?, ?, '2026-11-10T00:00:00.000Z')`,
+        )
+        .bind(status, error)
+        .run();
+    }
+    const body = (await (await get("?entity_id=298")).json()) as any;
+    // id DESC = 后插入在前：未分类错误折叠 delivery_error、succeeded(204)、http_error(500)。
+    expect(body.rows.map((row: any) => [row.state, row.error, row.reason])).toEqual([
+      ["failed", "delivery_error", "Delivery failed with an unclassified error"],
+      ["succeeded", null, null],
+      ["failed", "http_error", "Destination responded with a non-2xx status"],
+    ]);
+  });
 });

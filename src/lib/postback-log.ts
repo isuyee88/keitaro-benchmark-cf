@@ -8,6 +8,7 @@ import {
   type S2SView,
 } from "../../shared/postback-log";
 import { redactOutboundPostbackUrl } from "./outbound-url";
+import { s2sAttemptReason, s2sQueueReason, type S2SReasonError } from "./log-reasons";
 
 const KEYS = ["limit", "before_id", "since", "until", "entity_type", "entity_id", "state"];
 export interface LogFilters {
@@ -81,7 +82,13 @@ interface StoredRow {
   updated_at?: string;
   latency_ms?: number | null;
 }
+// #298：outbox 真实写入的 last_error 代码（callback_reference_not_outbound / invalid_outbound_url）
+// 直接透传为独立分类；其余未知串仍折叠为 delivery_error，不臆造。
+const KNOWN_OUTBOX_ERRORS: readonly S2SReasonError[] = ["callback_reference_not_outbound", "invalid_outbound_url"];
 function safeError(error: string | null, status: number | null): S2SLogRow["error"] {
+  if (error !== null && (KNOWN_OUTBOX_ERRORS as readonly string[]).includes(error)) {
+    return error as S2SLogRow["error"];
+  }
   if (status !== null && (status < 200 || status >= 300)) return "http_error";
   if (error === "timeout") return "timeout";
   if (error === "network error") return "network_error";
@@ -149,26 +156,33 @@ export async function readPostbackLogs(db: D1Database, view: S2SView, filters: L
     }),
     emptySummary,
   );
-  const rows = records.slice(0, filters.limit).map((row): S2SLogRow => ({
-    id: row.id,
-    createdAt: row.created_at,
-    entityType: row.entity_type,
-    entityId: row.entity_id,
-    method: row.method,
-    destination: redactOutboundPostbackUrl(row.url),
-    status: row.status,
-    error: safeError(row.error, row.status),
-    state: row.display_state,
-    ...(view === "queue"
-      ? {
-          attempts: row.attempts ?? 0,
-          queueState: null,
-          conversionId: row.conversion_id,
-          availableAt: row.available_at,
-          deliveredAt: row.delivered_at,
-          updatedAt: row.updated_at,
-        }
-      : { ...safeMetadata(row.metadata), latencyMs: row.latency_ms ?? null }),
-  }));
+  const rows = records.slice(0, filters.limit).map((row): S2SLogRow => {
+    // #298：reason 由本行真实字段（display_state + 分类后错误代码）映射，不臆造。
+    const error = safeError(row.error, row.status);
+    const reason =
+      view === "queue" ? s2sQueueReason(row.error, row.display_state) : s2sAttemptReason(error, row.display_state);
+    return {
+      id: row.id,
+      createdAt: row.created_at,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      method: row.method,
+      destination: redactOutboundPostbackUrl(row.url),
+      status: row.status,
+      error,
+      state: row.display_state,
+      reason: reason?.text ?? null,
+      ...(view === "queue"
+        ? {
+            attempts: row.attempts ?? 0,
+            queueState: null,
+            conversionId: row.conversion_id,
+            availableAt: row.available_at,
+            deliveredAt: row.delivered_at,
+            updatedAt: row.updated_at,
+          }
+        : { ...safeMetadata(row.metadata), latencyMs: row.latency_ms ?? null }),
+    };
+  });
   return { ok: true, rows, summary, nextCursor: records.length > filters.limit ? rows.at(-1)!.id : null };
 }
