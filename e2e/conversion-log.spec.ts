@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { parseCsv } from "../web/src/lib/csv";
 
 // M6.2 Conversion log：参考 Keitaro 的转化明细列、Filters 弹层、底部游标分页与 CSV。
 // 后端 SQL/游标语义由 src/routes/conversions.test.ts（真实 SQLite）覆盖；此处用路由拦截喂 fixture。
@@ -313,8 +314,10 @@ test("CSV header matches visible columns and row count", async ({ page }, testIn
       await page.waitForTimeout(500);
     }
   }
-  const csvHeader = (csv ?? "").split("\n")[0].split(",");
-  expect(csvHeader).toEqual(headers);
-  expect((csv ?? "").split("\n")).toHaveLength(ROWS.length + 1);
+  // #341 CSV 记录分隔符为 CRLF：裸 split("\n") 会在行尾残留 \r，且引号内逗号会被切错。
+  // 改用与产品同一套 RFC 4180 解析（parseCsv）对齐，表头与行数都按解析结果断言。
+  const parsed = parseCsv(csv ?? "");
+  expect(parsed[0]).toEqual(headers);
+  expect(parsed).toHaveLength(ROWS.length + 1);
   expect(errors).toEqual([]);
 });
