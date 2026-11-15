@@ -123,9 +123,10 @@ app.notFound(async (c) => {
   const assets = c.env.ASSETS;
   if (!assets) return c.json({ ok: false, status: 404 }, 404);
   const response = await assets.fetch(c.req.raw);
-  const policy = c.get("hostPolicy");
-  if (!policy?.noindex) return response;
+  // 必须重建 Response：ASSETS 响应头是 immutable，后续中间件（timing/requestLogger）
+  // 写入 Server-Timing 会抛 "Can't modify immutable headers" → 500（2026-11-16 生产实测）。
   const headers = new Headers(response.headers);
-  headers.set("X-Robots-Tag", "noindex");
+  const policy = c.get("hostPolicy");
+  if (policy?.noindex) headers.set("X-Robots-Tag", "noindex");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 });
