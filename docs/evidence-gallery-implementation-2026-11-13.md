@@ -550,3 +550,27 @@ AE 查询可见性在本次真实实验中超过 60 秒；验收改为最多 180
 独立源码审查已批准。正式交付继续按第 13 节：冻结确切 HEAD，一次 preflight，真实远端只读页面验收，正常 PR、受控发布及线上复核。真实验收复用 Flow 24/Campaign 10 及其暂停任务，草稿操作后 Cancel，对完整前后记录做比较，不新增测试配置。版本、发布结果和最终验收以本阶段证据及 PR/Issue 为准。
 
 本阶段仅覆盖 #299 的 Flow 标签和数量部分；全站语言/其他对象枚举、Default Flow 编辑边界及 #172 新建时配置 Monitoring 任务继续独立验收，不能因本批通过关闭整个 #299 或图库总目标。
+
+## 15. 多代理流水线批次：#301/#297/#288/#295/#287/#293/#141（2026-11-15）
+
+用户批准的执行形态：子代理按不相交写作用域并行修复（QA 只读审查），主代理串行管理 Git、集成审查与发布。DSH 会话内子代理全部执行纪律良好：不改 Git、交接产物经集成审查。
+
+### 15.1 议题裁决与两线归并
+
+本会话分支 codex/gallery-verified-fixes-20261113 与已合并的 PR #309 平行线覆盖了同批 Issue。逐议题对比后按「落后即换」裁决：保留 main 的更完整实现（shared/countries、log-timestamp、LogRecordDetails、s2s_statuses 列名等），我方重复实现废弃留档；确认 main 缺失的增量并入 PR #341（jsonRows 重复键拒绝、country 重复码拒绝、CSV CRLF 记录分隔符）。
+
+### 15.2 环境根因（重要经验）
+
+dev:remote 阶段 D1/KV 全部 42 秒超时 + internal error 的根因是 **workerd 原生 fetch 不走 Node 代理环境变量**（docs/local-remote-development.md §36-53 既有记录）：REST/CLI 经 7897 代理验证成功造成链路正常的误判。**TUN 模式接管 workerd 出站后一切恢复**（health 896ms status=ok db=1.30.0）。发布脚本 local-deploy 默认经本机 7897 ProxyAgent 调生产 health，TUN 下设 PROXY_URL="" 改直连更稳（第一次发布 capture-register 因链路瞬时失败安全回滚，第二次直连成功）。
+
+### 15.3 交付与发布证据
+
+- PR #340（波次 1+2 全集）、#341（增量）、#342（#141 Trends/CreateReport URL 状态）均已合并；main@46932ea。
+- stage 真实业务验收 7/7 PASS（admin 登录、D1 绑定、重复行名 400、重复国家码 400、合法 Offer 保存读回、导出 CRLF 保真、capacity 投影抽查），归档 local-release-evidence/9dbc21a。
+- 生产发布：node ops/run.mjs deploy prod --yes → version 860ed704（tag gh-b1699ec，release 456209ce，deployment-smoke 4/4 passed，health db=1.30.0）。首次发布 capture-register 网络失败自动回滚（recovery=rollback confirmed），链路恢复后二次发布成功——门禁的回滚保护实测有效。
+- 生产后验：p.isuyee.com/api/health status=ok version=860ed704；重复行名 POST 实测 400 + duplicate row name CONFIRMED。
+- Issue 关闭：#301/#293/#295/#297/#287/#288（各附生产证据）；#141 的 URL 状态部分已交付，组合筛选与 UC 口径余项仍在 Issue 跟踪。
+
+### 15.4 后续
+
+下一波按 §4 次序推进：#232 报表时区统一、#298 管线追踪文本、#287 生产样本回验；全部模块完成后按 §45 做一次全系统线上 HTML 对标（真实边缘/WAF/DO/限流），届时再评估「领先 Keitaro」目标。
