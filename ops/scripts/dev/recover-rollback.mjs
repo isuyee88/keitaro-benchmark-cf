@@ -238,7 +238,18 @@ export async function recoverRollback({
 
     // 分支：恢复「未失败的成功版本」（受控/手工回滚）。该版本没有 recovery 记录，不能套用失败恢复形状。
     if (release.status === "success") {
-      const source = protocolAt(plan.baseSha);
+      // 该版本的 floor 是「它自己作为候选」时的叶子：用合成 plan（base=candidate=release 自身）
+      // 与 release.sha 处的协议复算，与后续发布时的 reader 口径完全一致。
+      const source = protocolAt(release.sha);
+      const leafPlan = {
+        ...plan,
+        baseSha: release.sha,
+        baseTree: release.tree,
+        candidateSha: release.sha,
+        candidateTree: release.tree,
+        baseLifecycleFingerprint: plan.lifecycleFingerprint,
+        previousMigrationTag: plan.candidateMigrationTag,
+      };
       if (!(
         release.version_id === remote.versionId &&
         release.version_tag === remote.versionTag &&
@@ -258,7 +269,7 @@ export async function recoverRollback({
         fail("边缘健康未证明恢复后的 exact 版本");
       verifyDeliveryProtocolHealth(health, remote.versionId, remote.versionTag, source.protocol);
       const reader = createAcceptedReaderFloor({ common, sourceProtocol: () => source, readJson, gitRead: git });
-      const leaf = reader.leaf(plan, remote, source);
+      const leaf = reader.leaf(leafPlan, remote, source);
       if (!leaf) fail("reader floor 缺少叶子证据");
       const deployment = wrangler(["deployments", "status", "--name", WORKER, "--json"]);
       const index = buildSuccessRestoreIndex({
