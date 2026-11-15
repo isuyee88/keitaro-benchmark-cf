@@ -13,5 +13,13 @@ export default defineConfig(async (env) => {
   return {
     cacheDir: ".wrangler/vite-cache",
     plugins: [react(), cloudflare(cloudflareDevOptions(env)), tailwindcss()],
+    server: {
+      watch: {
+        // Windows 上 chokidar watch 到「刚创建即被改名/删除的临时文件」会 EBUSY 崩掉
+        // dev server（uncaught FSWatcher error，已两次实证：stage 脚本 tmpdir 与子代理
+        // 编辑产生的 .tmp 写入）。忽略写入型临时文件与本地抓取缓存目录。
+        ignored: ["**/*.tmp", "**/*.tmpdir/**", "**/tmp/**", "**/.wrangler/**"],
+      },
+    },
   };
 });

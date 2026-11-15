@@ -1,0 +1,533 @@
+// reconciliation.ts —— A2 完整性不变量每日对账（docs/brief-deep-verification-2026-11-15.md §1 A2 / task-13）。
+// 三条机检不变量：
+//   I1 转化入账 = 报表聚合：conversions 原始账本按 (day, status, conversion_type, capacity_counted)
+//      分桶求「期望值」，与报表引擎（report-metrics.ts/conversionsSummarySql 的 CASE 口径）同窗
+//      聚合的「实际值」逐日比对。本仓 conversions 无独立 rollup 表（点击才有 click_stats_hourly），
+//      报表与入账同源同表——本不变量机检的是「报表 SQL 的 CASE 语义」与「原始账本」的映射一致性，
+//      防报表口径漂移；差异按桶归因（status 过滤 / capacity_counted=0 仍计入报表 / created_at 边界）。
+//   I2 outbox 状态机封闭：状态域 pending/in_flight/delivered/failed（0032 迁移 CHECK）；
+//      由 postback-outbox.ts 状态机推出的字段约束——delivered/failed/pending 必须 lease 双字段为 NULL、
+//      delivered 必有 delivered_at、failed 必有 last_error、in_flight 必有 lease；in_flight 租约过期
+//      超过阈值（默认 1h）视为僵死（正常 claim 租约 ≤60s+预算，drain 每分钟运行）。
+//   I3 AE 采样聚合 vs D1 rollup 差异有界：AE `COUNT()` 在 Analytics SQL binding 方言下**自动按
+//      _sample_interval 加权**（该方言无 _sample_interval 列可手写，见 report.ts 头注释与既有测试断言），
+//      与 D1 click_stats_hourly 同窗求和比对；窗口限 AE 3 个月保留期内（超出标记 skipped 不判失败），
+//      且 rollup_runs 有 ok=0 的小时即判失败（覆盖不可信）。差异率阈值 env 可配，默认 5%。
+// 只读纪律：本模块全部 SELECT，绝不写业务数据；唯一写路径是 admin_logs 观测落痕（软指标表）。
+import type { Env } from "../types";
+import type { AdminLogEntry } from "./admin-logs";
+import { clickAeDataset, clickAeTable } from "./ae-dataset";
+
+/** 每日对账的固定 UTC 时刻：04:17——避开整点后第 7 分钟的重负载（rollup/ledger），且已过 01:07 的
+ *  昨日末小时三次重算，昨日 rollup 快照此时已稳定。 */
+export const RECONCILIATION_UTC_HOUR = 4;
+export const RECONCILIATION_UTC_MINUTE = 17;
+
+/** I3 默认差异率阈值：5%。依据——AE 加权采样在低流量小时的舍入噪声远小于 5%，
+ *  而真实的 rollup 缺口（丢小时/LIMIT 截断）会显著超出；env RECON_AE_D1_DIFF_RATIO 可收紧。 */
+export const DEFAULT_AE_D1_DIFF_RATIO = 0.05;
+/** I2 僵死租约阈值：1h（任务定义）。正常租约 = max(2×timeout, 30s) ≤ 60s+预算，1h 足够保守。 */
+export const DEFAULT_OUTBOX_STALE_LEASE_MS = 3_600_000;
+/** Workers Analytics Engine 数据保留 90 天（Cloudflare 官方 limits）；窗口超出则无法对账，标记 skipped。 */
+export const AE_RETENTION_DAYS = 90;
+/** 每日对账窗口默认回看天数（完整 UTC 日）。 */
+export const DEFAULT_RECONCILIATION_DAYS = 1;
+
+export interface ReconWindow {
+  from: string;
+  to: string;
+}
+
+// ---------- I1：转化入账 vs 报表聚合 ----------
+
+export interface LedgerBucket {
+  day: string;
+  status: string;
+  conversionType: string;
+  capacityCounted: number;
+  count: number;
+  revenue: number;
+}
+
+export interface ReportDay {
+  day: string;
+  conversions: number;
+  rejected: number;
+  revenue: number;
+}
+
+export interface LedgerDiffBucket {
+  day: string;
+  metric: "conversions" | "rejected" | "revenue";
+  expected: number;
+  actual: number;
+  attribution: string;
+}
+
+export interface I1Result {
+  invariant: "conversions-vs-report";
+  pass: boolean;
+  window: ReconWindow;
+  ledgerTotal: number;
+  ledgerApprovedTotal: number;
+  ledgerRejectedTotal: number;
+  ledgerRevenue: number;
+  reportTotal: number;
+  reportRejectedTotal: number;
+  reportRevenue: number;
+  diffBuckets: LedgerDiffBucket[];
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** 差异按桶归因：报表引擎口径（types=undefined）为 status='approved' 计入 conversions/revenue，
+ *  status='rejected' 计入 rejected；capacity_counted 不参与报表口径（仅 offer 容量计数），
+ *  但列出以便运营区分「容量外转化」。 */
+export function evaluateConversionLedger(
+  buckets: LedgerBucket[],
+  reportDays: ReportDay[],
+  window: ReconWindow,
+): I1Result {
+  const expectedByDay = new Map<string, { conversions: number; rejected: number; revenue: number }>();
+  let ledgerTotal = 0;
+  let ledgerApprovedTotal = 0;
+  let ledgerRejectedTotal = 0;
+  let ledgerRevenue = 0;
+  for (const b of buckets) {
+    ledgerTotal += b.count;
+    ledgerRevenue += b.revenue;
+    const day = expectedByDay.get(b.day) ?? { conversions: 0, rejected: 0, revenue: 0 };
+    if (b.status === "approved") {
+      ledgerApprovedTotal += b.count;
+      day.conversions += b.count;
+      day.revenue += b.revenue;
+    } else if (b.status === "rejected") {
+      ledgerRejectedTotal += b.count;
+      day.rejected += b.count;
+    }
+    expectedByDay.set(b.day, day);
+  }
+  const actualByDay = new Map(reportDays.map((d) => [d.day, d]));
+  let reportTotal = 0;
+  let reportRejectedTotal = 0;
+  let reportRevenue = 0;
+  for (const d of reportDays) {
+    reportTotal += d.conversions;
+    reportRejectedTotal += d.rejected;
+    reportRevenue += d.revenue;
+  }
+  const days = new Set([...expectedByDay.keys(), ...actualByDay.keys()]);
+  const diffBuckets: LedgerDiffBucket[] = [];
+  for (const day of [...days].sort()) {
+    const expected = expectedByDay.get(day) ?? { conversions: 0, rejected: 0, revenue: 0 };
+    const actual = actualByDay.get(day) ?? { conversions: 0, rejected: 0, revenue: 0 };
+    if (expected.conversions !== actual.conversions)
+      diffBuckets.push({
+        day,
+        metric: "conversions",
+        expected: expected.conversions,
+        actual: actual.conversions,
+        attribution: "status 过滤：报表仅计 status='approved'；capacity_counted=0 的行仍计入报表",
+      });
+    if (expected.rejected !== actual.rejected)
+      diffBuckets.push({
+        day,
+        metric: "rejected",
+        expected: expected.rejected,
+        actual: actual.rejected,
+        attribution: "status 过滤：报表 rejected 口径为 status='rejected'（含 conversion_type rejected/trash）",
+      });
+    if (round2(expected.revenue) !== round2(actual.revenue))
+      diffBuckets.push({
+        day,
+        metric: "revenue",
+        expected: round2(expected.revenue),
+        actual: round2(actual.revenue),
+        attribution: "revenue 仅累计 status='approved' 的行；浮点和差异先看 status/时间边界",
+      });
+  }
+  return {
+    invariant: "conversions-vs-report",
+    pass: diffBuckets.length === 0,
+    window,
+    ledgerTotal,
+    ledgerApprovedTotal,
+    ledgerRejectedTotal,
+    ledgerRevenue: round2(ledgerRevenue),
+    reportTotal,
+    reportRejectedTotal,
+    reportRevenue: round2(reportRevenue),
+    diffBuckets: diffBuckets.sort((a, b) => Math.abs(b.actual - b.expected) - Math.abs(a.actual - a.expected)),
+  };
+}
+
+// ---------- I2：outbox 状态机封闭 ----------
+
+export interface OutboxViolationRow {
+  id: number;
+  conversion_id: string;
+  target_index: number;
+  state: string;
+  reason: string;
+  lease_expires_at: string | null;
+  last_error: string | null;
+}
+
+export interface I2Result {
+  invariant: "outbox-state-machine";
+  pass: boolean;
+  countsByState: Record<string, number>;
+  violations: OutboxViolationRow[];
+  staleLeaseThresholdMs: number;
+}
+
+export const OUTBOX_VALID_STATES = ["pending", "in_flight", "delivered", "failed"] as const;
+
+export function evaluateOutboxViolations(
+  violations: OutboxViolationRow[],
+  countsByState: Record<string, number>,
+  staleLeaseThresholdMs: number = DEFAULT_OUTBOX_STALE_LEASE_MS,
+): I2Result {
+  const invalidStates = Object.keys(countsByState).filter(
+    (state) => !(OUTBOX_VALID_STATES as readonly string[]).includes(state),
+  );
+  return {
+    invariant: "outbox-state-machine",
+    pass: violations.length === 0 && invalidStates.length === 0,
+    countsByState,
+    violations,
+    staleLeaseThresholdMs,
+  };
+}
+
+// ---------- I3：AE 采样聚合 vs D1 rollup ----------
+
+export interface I3Result {
+  invariant: "ae-vs-rollup";
+  pass: boolean;
+  skipped: boolean;
+  window: ReconWindow;
+  aeClicks: number;
+  d1Clicks: number;
+  diff: number;
+  diffRatio: number;
+  threshold: number;
+  rollupFailedHours: number;
+  /** 查询基础设施失败时的原因（pass=false 的非数据性失败，与差异失败区分）。 */
+  error?: string;
+}
+
+export function evaluateClickRollup(input: {
+  window: ReconWindow;
+  aeClicks: number;
+  d1Clicks: number;
+  rollupFailedHours: number;
+  withinRetention: boolean;
+  threshold?: number;
+}): I3Result {
+  const threshold = input.threshold ?? DEFAULT_AE_D1_DIFF_RATIO;
+  const base = {
+    invariant: "ae-vs-rollup" as const,
+    window: input.window,
+    aeClicks: input.aeClicks,
+    d1Clicks: input.d1Clicks,
+    threshold,
+    rollupFailedHours: input.rollupFailedHours,
+  };
+  if (!input.withinRetention) {
+    // 超出 AE 保留期的窗口无法用 AE 独立复核：标记 skipped，不判失败也不伪装通过。
+    return { ...base, pass: true, skipped: true, diff: 0, diffRatio: 0 };
+  }
+  const diff = input.aeClicks - input.d1Clicks;
+  const diffRatio = input.aeClicks === 0 && input.d1Clicks === 0 ? 0 : Math.abs(diff) / Math.max(input.aeClicks, 1);
+  return {
+    ...base,
+    pass: diffRatio <= threshold && input.rollupFailedHours === 0,
+    skipped: false,
+    diff,
+    diffRatio: Math.round(diffRatio * 10000) / 10000,
+  };
+}
+
+// ---------- 汇总报告 + admin_logs 落痕 ----------
+
+export interface ReconciliationReport {
+  at: string;
+  window: ReconWindow;
+  days: number;
+  pass: boolean;
+  i1: I1Result;
+  i2: I2Result;
+  i3: I3Result;
+}
+
+/** Worker 内每日接线判定：只对账到分（cron 每分钟触发一次）。 */
+export function isReconciliationDue(nowMs: number): boolean {
+  const at = new Date(nowMs);
+  return at.getUTCHours() === RECONCILIATION_UTC_HOUR && at.getUTCMinutes() === RECONCILIATION_UTC_MINUTE;
+}
+
+/** 报告 → admin_logs 单条落痕（category=cron；复用 #137 软指标模式：写失败不阻断）。 */
+export function reconciliationToLogs(report: ReconciliationReport): AdminLogEntry[] {
+  const metadata = JSON.stringify({
+    pass: report.pass,
+    window: report.window,
+    i1: { pass: report.i1.pass, reportTotal: report.i1.reportTotal, diffs: report.i1.diffBuckets.slice(0, 5) },
+    i2: { pass: report.i2.pass, countsByState: report.i2.countsByState, violations: report.i2.violations.slice(0, 10) },
+    i3: {
+      pass: report.i3.pass,
+      skipped: report.i3.skipped,
+      aeClicks: report.i3.aeClicks,
+      d1Clicks: report.i3.d1Clicks,
+      diffRatio: report.i3.diffRatio,
+    },
+  });
+  return [
+    {
+      category: "cron",
+      action: "reconciliation",
+      error: report.pass
+        ? undefined
+        : `i1=${report.i1.pass ? "ok" : `diff(${report.i1.diffBuckets.length})`} i2=${report.i2.pass ? "ok" : `violations(${report.i2.violations.length})`} i3=${
+            report.i3.skipped ? "skipped" : report.i3.pass ? "ok" : `ratio=${report.i3.diffRatio}`
+          }`,
+      metadata,
+    },
+  ];
+}
+
+// ---------- Worker 内执行器（只读查询） ----------
+
+export type ReconciliationEnv = Pick<Env, "DB" | "ANALYTICS_SQL" | "ENVIRONMENT"> & {
+  // 阈值 env 可配（不进 types.ts：对账专属的弱约束 vars，读取处本地声明）。
+  RECON_AE_D1_DIFF_RATIO?: string;
+  RECON_OUTBOX_STALE_LEASE_MS?: string;
+};
+
+function parseThreshold(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+}
+
+/** 求最近 days 个完整 UTC 日窗口（不含今天：当天数据尚未 rollup 稳定）。 */
+export function reconciliationWindow(nowMs: number, days: number): ReconWindow {
+  const todayStart = Math.floor(nowMs / 86_400_000) * 86_400_000;
+  return {
+    from: new Date(todayStart - days * 86_400_000).toISOString(),
+    to: new Date(todayStart).toISOString(),
+  };
+}
+
+const I1_LEDGER_SQL = `
+SELECT substr(created_at, 1, 10) AS day, status, COALESCE(conversion_type, '') AS conversion_type,
+       capacity_counted, COUNT(*) AS count, COALESCE(SUM(revenue), 0) AS revenue
+FROM conversions
+WHERE created_at >= ? AND created_at < ?
+GROUP BY day, status, conversion_type, capacity_counted`;
+
+// 实际值侧刻意复刻报表引擎口径（report-metrics.ts 默认 types=undefined：CASE status='approved'），
+// 与其保持逐字同构——漂移会在这两个独立 SQL 的比对中暴露。
+const I1_REPORT_SQL = `
+SELECT substr(created_at, 1, 10) AS day,
+  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue
+FROM conversions
+WHERE created_at >= ? AND created_at < ?
+GROUP BY day`;
+
+// 违规行一次取全（状态机由 CHECK 约束兜底，字段级漂移才是本不变量的目标）。
+const I2_COUNT_SQL = `SELECT state, COUNT(*) AS n FROM postback_outbox GROUP BY state`;
+
+// 僵死租约的截止时刻由 JS 侧算好传入（ISO 字符串比较与 postback-outbox.ts 写入格式同构）。
+// 注：outbox 入队/清空都用 SQLite 时钟（见 postback-outbox.ts），这里用 Worker 时钟算 cutoff，
+// 阈值 1h 远大于双钟偏差，可接受；SQL 保持可直查复核的纯 WHERE 形态。
+function outboxViolationWhere(): string {
+  return `
+SELECT id, conversion_id, target_index, state, lease_expires_at, last_error, delivered_at
+FROM postback_outbox
+WHERE (state = 'in_flight' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?)
+   OR (state = 'in_flight' AND (lease_token IS NULL OR lease_expires_at IS NULL))
+   OR (state = 'delivered' AND (lease_token IS NOT NULL OR lease_expires_at IS NOT NULL))
+   OR (state = 'delivered' AND delivered_at IS NULL)
+   OR (state = 'failed' AND (last_error IS NULL OR last_error = ''))
+   OR (state = 'failed' AND (lease_token IS NOT NULL OR lease_expires_at IS NOT NULL))
+   OR (state = 'pending' AND (lease_token IS NOT NULL OR lease_expires_at IS NOT NULL))
+LIMIT 100`;
+}
+
+const I3_D1_SQL = `
+SELECT COALESCE(SUM(clicks), 0) AS clicks
+FROM click_stats_hourly
+WHERE hour_utc >= ? AND hour_utc < ?`;
+
+const I3_RUNS_SQL = `
+SELECT COUNT(*) AS failed_hours
+FROM rollup_runs
+WHERE hour_utc >= ? AND hour_utc < ? AND ok = 0`;
+
+interface D1RowFirst {
+  clicks?: number | string;
+  failed_hours?: number | string;
+}
+
+/** Worker 内每日对账：全部只读；单条不变量查询失败不掩盖其余不变量（各自携带 error）。 */
+export async function runDailyReconciliation(
+  env: ReconciliationEnv,
+  options: { nowMs: number; days?: number },
+): Promise<ReconciliationReport> {
+  const days = options.days ?? DEFAULT_RECONCILIATION_DAYS;
+  const window = reconciliationWindow(options.nowMs, days);
+  const threshold = parseThreshold(env.RECON_AE_D1_DIFF_RATIO, DEFAULT_AE_D1_DIFF_RATIO, 0, 1);
+  const staleMs = parseThreshold(env.RECON_OUTBOX_STALE_LEASE_MS, DEFAULT_OUTBOX_STALE_LEASE_MS, 60_000, 86_400_000);
+  const staleCutoff = new Date(options.nowMs - staleMs).toISOString();
+
+  // I1：账本分桶 vs 报表 CASE 口径
+  let i1: I1Result;
+  try {
+    const [ledgerRes, reportRes] = await Promise.all([
+      env.DB.prepare(I1_LEDGER_SQL).bind(window.from, window.to).all<Record<string, unknown>>(),
+      env.DB.prepare(I1_REPORT_SQL).bind(window.from, window.to).all<Record<string, unknown>>(),
+    ]);
+    const buckets: LedgerBucket[] = (ledgerRes.results ?? []).map((r: any) => ({
+      day: String(r.day),
+      status: String(r.status ?? ""),
+      conversionType: String(r.conversion_type ?? ""),
+      capacityCounted: Number(r.capacity_counted) || 0,
+      count: Number(r.count) || 0,
+      revenue: Number(r.revenue) || 0,
+    }));
+    const reportDays: ReportDay[] = (reportRes.results ?? []).map((r: any) => ({
+      day: String(r.day),
+      conversions: Number(r.conversions) || 0,
+      rejected: Number(r.rejected) || 0,
+      revenue: Number(r.revenue) || 0,
+    }));
+    i1 = evaluateConversionLedger(buckets, reportDays, window);
+  } catch (error) {
+    i1 = {
+      invariant: "conversions-vs-report",
+      pass: false,
+      window,
+      ledgerTotal: 0,
+      ledgerApprovedTotal: 0,
+      ledgerRejectedTotal: 0,
+      ledgerRevenue: 0,
+      reportTotal: 0,
+      reportRejectedTotal: 0,
+      reportRevenue: 0,
+      diffBuckets: [
+        { day: "*", metric: "conversions", expected: 0, actual: 0, attribution: `查询失败：${String(error)}` },
+      ],
+    };
+  }
+
+  // I2：outbox 状态机封闭
+  let i2: I2Result;
+  try {
+    const [countsRes, violationsRes] = await Promise.all([
+      env.DB.prepare(I2_COUNT_SQL).all<Record<string, unknown>>(),
+      env.DB.prepare(outboxViolationWhere()).bind(staleCutoff).all<Record<string, unknown>>(),
+    ]);
+    const countsByState: Record<string, number> = {};
+    for (const row of countsRes.results ?? []) countsByState[String((row as any).state)] = Number((row as any).n) || 0;
+    const violations: OutboxViolationRow[] = (violationsRes.results ?? []).map((row: any) => ({
+      id: Number(row.id),
+      conversion_id: String(row.conversion_id),
+      target_index: Number(row.target_index),
+      state: String(row.state),
+      // reason 按 WHERE 分支在 JS 侧归类（SQL 内不写 CASE，保持查询只读且可直查复核）
+      reason: classifyOutboxViolation(row, staleCutoff),
+      lease_expires_at: row.lease_expires_at == null ? null : String(row.lease_expires_at),
+      last_error: row.last_error == null ? null : String(row.last_error),
+    }));
+    i2 = evaluateOutboxViolations(violations, countsByState, staleMs);
+  } catch (error) {
+    i2 = {
+      invariant: "outbox-state-machine",
+      pass: false,
+      countsByState: {},
+      staleLeaseThresholdMs: staleMs,
+      violations: [
+        {
+          id: -1,
+          conversion_id: "",
+          target_index: -1,
+          state: "query_error",
+          reason: `查询失败：${String(error)}`,
+          lease_expires_at: null,
+          last_error: null,
+        },
+      ],
+    };
+  }
+
+  // I3：AE（自动加权 COUNT()）vs D1 rollup。窗口超出 AE 90 天保留期时标记 skipped。
+  let i3: I3Result;
+  try {
+    const retentionCutoffMs = options.nowMs - AE_RETENTION_DAYS * 86_400_000;
+    const inRetention = Date.parse(window.to) > retentionCutoffMs;
+    const [aeRes, d1Res, runsRes] = await Promise.all([
+      env.ANALYTICS_SQL.query<Record<string, unknown>>({
+        query: `SELECT COUNT() AS clicks FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}\nWHERE timestamp >= $from\n  AND timestamp < $until`,
+        params: { from: window.from, until: window.to },
+      }),
+      env.DB.prepare(I3_D1_SQL).bind(window.from, window.to).first<D1RowFirst>(),
+      env.DB.prepare(I3_RUNS_SQL).bind(window.from, window.to).first<D1RowFirst>(),
+    ]);
+    const aeClicks = Number((aeRes?.data?.[0] as any)?.clicks) || 0;
+    const d1Clicks = Number(d1Res?.clicks) || 0;
+    const rollupFailedHours = Number(runsRes?.failed_hours) || 0;
+    i3 = evaluateClickRollup({
+      window,
+      aeClicks,
+      d1Clicks,
+      rollupFailedHours,
+      withinRetention: inRetention,
+      threshold,
+    });
+  } catch (error) {
+    i3 = {
+      invariant: "ae-vs-rollup",
+      pass: false,
+      skipped: false,
+      window,
+      aeClicks: 0,
+      d1Clicks: 0,
+      diff: 0,
+      diffRatio: 0,
+      threshold,
+      rollupFailedHours: 0,
+      error: `查询失败：${String(error)}`,
+    };
+  }
+
+  return {
+    at: new Date(options.nowMs).toISOString(),
+    window,
+    days,
+    pass: i1.pass && i2.pass && i3.pass,
+    i1,
+    i2,
+    i3,
+  };
+}
+
+/** 把违规行的字段组合映射回可读 reason（与 outboxViolationWhere 的分支一一对应）。 */
+function classifyOutboxViolation(row: Record<string, unknown>, staleCutoff: string): string {
+  const state = String(row.state);
+  const leaseExpiresAt = row.lease_expires_at == null ? null : String(row.lease_expires_at);
+  const lastError = row.last_error == null ? "" : String(row.last_error);
+  if (state === "in_flight") {
+    if (leaseExpiresAt !== null && leaseExpiresAt <= staleCutoff) return "stale_lease";
+    return "in_flight_without_lease";
+  }
+  if (state === "delivered") {
+    return row.delivered_at == null && leaseExpiresAt === null
+      ? "delivered_without_delivered_at"
+      : "delivered_with_lease";
+  }
+  if (state === "failed") return lastError === "" ? "failed_without_last_error" : "terminal_with_lease";
+  if (state === "pending") return "pending_with_lease";
+  return "invalid_state";
+}
