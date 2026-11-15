@@ -5,6 +5,7 @@ import { loadRuntimeSettings } from "../lib/runtime-settings";
 // GET /api/report/over      ?dim=campaignId|offerId|... → 全局某维度聚合
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
+import type { D1Database } from "@cloudflare/workers-types";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
 import { CACHE_TTL } from "../lib/cache";
@@ -31,6 +32,8 @@ import {
   BUCKETS,
 } from "../lib/report";
 import {
+  applyCostCorrections,
+  CONVERSION_DIM_COL,
   mergeBucketMetrics,
   mergeDimensionMetrics,
   mergeGroupedMetrics,
@@ -38,6 +41,7 @@ import {
   queryConversionDimension,
   queryGroupedConversions,
 } from "../lib/report-metrics";
+import { loadLedgerOverlay } from "../lib/cost-ledger";
 import { clickAeDataset } from "../lib/ae-dataset";
 
 export const report = new Hono<{ Bindings: Env }>();
@@ -221,7 +225,7 @@ report.get("/over", async (c) => {
             campaignId,
             c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
           );
-          return mergeDimensionMetrics(ae, conv, dim);
+          return mergeDimensionMetrics(await overlayCosts(ae, dim, c.env.DB, since, until), conv, dim);
         },
       );
       return c.json({ ok: true, dim, since, until, metrics, rows: mapRows(rows) });
@@ -254,7 +258,7 @@ report.get("/over", async (c) => {
           campaignId,
           c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
         );
-        return mergeDimensionMetrics(ae, conv, dim as Dim);
+        return mergeDimensionMetrics(await overlayCosts(ae, dim as Dim, c.env.DB, since), conv, dim as Dim);
       },
       undefined,
       metrics,
@@ -276,6 +280,29 @@ function parseFilters(c: { req: { query: (k: string) => string | undefined } }):
     out[dim] = v;
   }
   return out;
+}
+
+/**
+ * #135 成本回写 overlay：在维度/指标合并前，把账本里与 [from, until) 重叠的最新 run
+ * 按维度键把 AE 成本绝对覆盖一次（applyCostCorrections）。账本缺失/读取失败 → 原样返回
+ * （报表在 overlay 故障时降级，不阻塞）。
+ */
+async function overlayCosts(
+  rows: ReportRow[],
+  dim: Dim,
+  db: D1Database | undefined,
+  from: string,
+  until?: string,
+): Promise<ReportRow[]> {
+  // 只在 D1 归因维度上应用（成本 overlay 绑定财务/归因路径；非归因维度不触碰 DB）。
+  if (!db || rows.length === 0 || !CONVERSION_DIM_COL[dim]) return rows;
+  try {
+    const overlay = await loadLedgerOverlay(db, { fromISO: from, untilISO: until });
+    if (Object.keys(overlay).length === 0) return rows;
+    return applyCostCorrections(rows, overlay, (r) => String(r[dim] ?? ""));
+  } catch {
+    return rows;
+  }
 }
 
 async function filterCacheKey(filters: ReportFilters): Promise<string> {

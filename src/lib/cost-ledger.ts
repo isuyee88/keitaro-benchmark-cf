@@ -1,0 +1,215 @@
+// cost-ledger.ts —— #135 成本回写账本存储（migration 0054）。
+// 幂等键 = basis_fingerprint（costWritebackFingerprint），PRIMARY KEY 即 UNIQUE：
+// 同 scope 同口径重复写入天然被去重（INSERT OR IGNORE → inserted=false，不重复累加）。
+// 与 cost-writeback.ts / admin_logs.entity_id 严格同一指纹契约，不建第二套。
+// entity_id 仅为文档化/检索用的 scope 复合标识，不参与幂等。
+import type { D1Database } from "@cloudflare/workers-types";
+import type { CostWritebackResolution } from "./cost-writeback";
+
+export interface CostLedgerRow {
+  basisFingerprint: string;
+  entityType: string;
+  entityId: string;
+  periodFrom: string;
+  periodUntil: string | null;
+  operator: string;
+  source: "auto_param" | "static" | "explicit";
+  basisModel: string;
+  basisStaticCost: number;
+  basisCostAuto: boolean;
+  skipBotCost: boolean;
+  filtersJson: string | null;
+  clicksCount: number;
+  totalOriginal: number;
+  totalCorrected: number;
+  excludedBotsCount: number;
+  explicitAppliedCount: number;
+  correctionsJson: string;
+  aggregatedJson: string;
+  auditLogFingerprint: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** scope 复合标识（from/until/filters 摘要）——文档化检索键，非幂等契约。 */
+export function costScopeEntityId(
+  fromISO: string,
+  untilISO: string | undefined,
+  filters?: Record<string, string>,
+): string {
+  const canonical = JSON.stringify({
+    from: fromISO,
+    until: untilISO ?? null,
+    filters: filters ?? null,
+  });
+  let h = 0x811c9dc5;
+  for (let i = 0; i < canonical.length; i++) {
+    h ^= canonical.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `scope:${(h >>> 0).toString(16)}`;
+}
+
+/** 把一次确定求解结果投影为账本行（含逐点击 corrections 与 aggrega overlay 源）。 */
+export function toCostLedgerRow(resolution: CostWritebackResolution, opts: { skipBotCost?: boolean }): CostLedgerRow {
+  const r = resolution.request;
+  const corrections = resolution.corrections;
+  return {
+    basisFingerprint: resolution.fingerprint,
+    entityType: "cost_scope",
+    entityId: costScopeEntityId(r.fromISO, r.untilISO, r.filters),
+    periodFrom: r.fromISO,
+    periodUntil: r.untilISO ?? null,
+    operator: r.operator,
+    source: r.source,
+    basisModel: r.basis.model ?? "cpc",
+    basisStaticCost: r.basis.staticCost ?? 0,
+    basisCostAuto: r.basis.costAuto ?? false,
+    skipBotCost: r.skipBotCost ?? opts.skipBotCost ?? false,
+    filtersJson: r.filters ? JSON.stringify(r.filters) : null,
+    clicksCount: corrections.length,
+    totalOriginal: resolution.totalOriginal,
+    totalCorrected: resolution.totalCorrected,
+    excludedBotsCount: corrections.filter((c) => c.excluded).length,
+    explicitAppliedCount: corrections.filter((c) => c.source === "explicit").length,
+    correctionsJson: JSON.stringify(corrections),
+    aggregatedJson: JSON.stringify(resolution.aggregated),
+    auditLogFingerprint: resolution.fingerprint,
+    createdAt: serializedNow(),
+    updatedAt: serializedNow(),
+  };
+}
+
+function serializedNow(): string {
+  return new Date().toISOString();
+}
+
+function rowFromRecord(r: Record<string, unknown>): CostLedgerRow {
+  return {
+    basisFingerprint: String(r.basis_fingerprint ?? ""),
+    entityType: String(r.entity_type ?? "cost_scope"),
+    entityId: String(r.entity_id ?? ""),
+    periodFrom: String(r.period_from ?? ""),
+    periodUntil: r.period_until == null ? null : String(r.period_until),
+    operator: String(r.operator ?? ""),
+    source: (r.source as CostLedgerRow["source"]) ?? "static",
+    basisModel: String(r.basis_model ?? "cpc"),
+    basisStaticCost: Number(r.basis_static_cost) || 0,
+    basisCostAuto: Number(r.basis_cost_auto) === 1,
+    skipBotCost: Number(r.skip_bot_cost) === 1,
+    filtersJson: r.filters_json == null ? null : String(r.filters_json),
+    clicksCount: Number(r.clicks_count) || 0,
+    totalOriginal: Number(r.total_original) || 0,
+    totalCorrected: Number(r.total_corrected) || 0,
+    excludedBotsCount: Number(r.excluded_bots_count) || 0,
+    explicitAppliedCount: Number(r.explicit_applied_count) || 0,
+    correctionsJson: String(r.corrections_json ?? "[]"),
+    aggregatedJson: String(r.aggregated_json ?? "[]"),
+    auditLogFingerprint: String(r.audit_log_fingerprint ?? ""),
+    createdAt: String(r.created_at ?? ""),
+    updatedAt: String(r.updated_at ?? ""),
+  };
+}
+
+/** 幂等写入：PRIMARY KEY(basis_fingerprint) 冲突 → inserted=false（不重复累加）。 */
+export async function insertCostLedgerRow(db: D1Database, row: CostLedgerRow): Promise<{ inserted: boolean }> {
+  const res = await db
+    .prepare(
+      `INSERT OR IGNORE INTO cost_writeback_ledger
+        (basis_fingerprint, entity_type, entity_id, period_from, period_until, operator, source,
+         basis_model, basis_static_cost, basis_cost_auto, skip_bot_cost, filters_json,
+         clicks_count, total_original, total_corrected, excluded_bots_count, explicit_applied_count,
+         corrections_json, aggregated_json, audit_log_fingerprint)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .bind(
+      row.basisFingerprint,
+      row.entityType,
+      row.entityId,
+      row.periodFrom,
+      row.periodUntil,
+      row.operator,
+      row.source,
+      row.basisModel,
+      row.basisStaticCost,
+      row.basisCostAuto ? 1 : 0,
+      row.skipBotCost ? 1 : 0,
+      row.filtersJson,
+      row.clicksCount,
+      row.totalOriginal,
+      row.totalCorrected,
+      row.excludedBotsCount,
+      row.explicitAppliedCount,
+      row.correctionsJson,
+      row.aggregatedJson,
+      row.auditLogFingerprint,
+    )
+    .run();
+  return { inserted: Number(res.meta?.changes ?? 0) === 1 };
+}
+
+export async function getCostLedgerByFingerprint(db: D1Database, fingerprint: string): Promise<CostLedgerRow | null> {
+  const r = await db
+    .prepare("SELECT * FROM cost_writeback_ledger WHERE basis_fingerprint = ?")
+    .bind(fingerprint)
+    .first<Record<string, unknown>>();
+  return r ? rowFromRecord(r) : null;
+}
+
+export async function listCostLedgers(
+  db: D1Database,
+  opts: { from?: string; until?: string; limit?: number } = {},
+): Promise<CostLedgerRow[]> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (opts.from) {
+    // 左闭区间：ledger 区间右端（或无穷）须在查询起点之后 且 左端在查询终点之前 → 重叠。
+    where.push("(period_until IS NULL OR period_until > ?)");
+    params.push(opts.from);
+  }
+  if (opts.until) {
+    where.push("(period_from <= ?)");
+    params.push(opts.until);
+  }
+  const limit = opts.limit && Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, 1000) : 50;
+  const sql = `SELECT * FROM cost_writeback_ledger${where.length ? " WHERE " + where.join(" AND ") : ""}
+    ORDER BY created_at DESC
+    LIMIT ${limit}`;
+  const res = await db
+    .prepare(sql)
+    .bind(...params)
+    .all<Record<string, unknown>>();
+  return (res?.results ?? []).map(rowFromRecord);
+}
+
+/**
+ * 报表 overlay：把与查询窗口重叠的账本行按「最新 run 每 key 取一次」聚合成 key→costCorrected。
+ * 返回的对象由 withDerivedMetrics/applyCostCorrections 在共享成本边界应用一次（绝对设值），
+ * 重复读取结果恒同，不重复累加。
+ */
+export async function loadLedgerOverlay(
+  db: D1Database,
+  opts: { fromISO?: string; untilISO?: string } = {},
+): Promise<Record<string, number>> {
+  const { fromISO, untilISO } = opts;
+  const rows = await listCostLedgers(db, { from: fromISO, until: untilISO, limit: 1000 });
+  const overlay: Record<string, number> = {};
+  // rows 已按 created_at DESC（最新在前）；每 key 首次出现即采用（最新 run）。
+  for (const row of rows) {
+    const aggregated = parseAggregatedJson(row.aggregatedJson);
+    for (const agg of aggregated) {
+      if (!agg || typeof agg.key !== "string" || !Number.isFinite(agg.costCorrected)) continue;
+      if (!(agg.key in overlay)) overlay[agg.key] = agg.costCorrected;
+    }
+  }
+  return overlay;
+}
+
+function parseAggregatedJson(raw: string): Array<{ key: string; costCorrected: number }> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Array<{ key: string; costCorrected: number }>) : [];
+  } catch {
+    return [];
+  }
+}
