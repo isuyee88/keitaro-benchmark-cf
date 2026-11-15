@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   runDueMonitoringTasks: vi.fn(),
   drainFlowRuntimePublications: vi.fn(),
   repairRuntimeSnapshots: vi.fn(),
+  runDailyReconciliation: vi.fn(),
+  reconciliationToLogs: vi.fn(),
+  isReconciliationDue: vi.fn(),
 }));
 
 vi.mock("./lib/postback-outbox", () => ({ drainPostbackOutbox: mocks.drainPostbackOutbox }));
@@ -24,6 +27,11 @@ vi.mock("./lib/domain-check", () => ({ runDomainChecks: mocks.runDomainChecks })
 vi.mock("./lib/monitoring", () => ({ runDueMonitoringTasks: mocks.runDueMonitoringTasks }));
 vi.mock("./lib/flow-runtime-mutation", () => ({ drainFlowRuntimePublications: mocks.drainFlowRuntimePublications }));
 vi.mock("./lib/runtime-snapshot-repair", () => ({ repairRuntimeSnapshots: mocks.repairRuntimeSnapshots }));
+vi.mock("./lib/reconciliation", () => ({
+  runDailyReconciliation: mocks.runDailyReconciliation,
+  reconciliationToLogs: mocks.reconciliationToLogs,
+  isReconciliationDue: mocks.isReconciliationDue,
+}));
 
 import { scheduled } from "./cron";
 import type { Env } from "./types";
@@ -45,6 +53,7 @@ describe("scheduled worker tasks", () => {
       cursor: "",
       errors: [],
     });
+    mocks.isReconciliationDue.mockReturnValue(false);
   });
 
   it("runs a bounded runtime repair page each minute without blocking hourly jobs on failure", async () => {
@@ -163,5 +172,63 @@ describe("scheduled worker tasks", () => {
     expect(DB.prepare).toHaveBeenCalled();
     expect(AE_STATS_CACHE.get).toHaveBeenCalledWith("flow-click-ledger:cursor:production");
     expect(mocks.runRollup).toHaveBeenCalledOnce();
+  });
+
+  it("runs the daily read-only reconciliation at the fixed UTC minute and lands an admin log", async () => {
+    const env = { DB: { marker: "db" } } as unknown as Env;
+    const report = {
+      at: "2026-11-15T04:17:00.000Z",
+      window: { from: "2026-11-14T00:00:00.000Z", to: "2026-11-15T00:00:00.000Z" },
+      days: 1,
+      pass: true,
+      i1: { invariant: "conversions-vs-report", pass: true, diffBuckets: [] },
+      i2: { invariant: "outbox-state-machine", pass: true, violations: [] },
+      i3: { invariant: "ae-vs-rollup", pass: true, skipped: false, diffRatio: 0.01, threshold: 0.05 },
+    };
+    const log = [{ category: "cron", action: "reconciliation" }];
+    mocks.isReconciliationDue.mockReturnValueOnce(true);
+    mocks.runDailyReconciliation.mockResolvedValueOnce(report);
+    mocks.reconciliationToLogs.mockReturnValueOnce(log);
+
+    await scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:17:00.000Z") } as ScheduledController,
+      env,
+      {} as ExecutionContext,
+    );
+
+    expect(mocks.runDailyReconciliation).toHaveBeenCalledWith(env, { nowMs: Date.parse("2026-11-15T04:17:00.000Z") });
+    expect(mocks.reconciliationToLogs).toHaveBeenCalledWith(report);
+    expect(mocks.batchInsertAdminLogs).toHaveBeenCalledWith(env.DB, log);
+    // 对账不写业务数据：只读纪律由 runDailyReconciliation 的 mock 契约承载
+  });
+
+  it("skips reconciliation outside the daily UTC minute", async () => {
+    const env = { DB: {} } as Env;
+    await scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:16:00.000Z") } as ScheduledController,
+      env,
+      {} as ExecutionContext,
+    );
+    expect(mocks.runDailyReconciliation).not.toHaveBeenCalled();
+    expect(mocks.batchInsertAdminLogs).not.toHaveBeenCalled();
+  });
+
+  it("isolates reconciliation failures from the rest of the cron chain", async () => {
+    mocks.isReconciliationDue.mockReturnValueOnce(true);
+    mocks.runDailyReconciliation.mockRejectedValueOnce(new Error("analytics unavailable"));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await scheduled(
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:17:00.000Z") } as ScheduledController,
+        { DB: {} } as Env,
+        {} as ExecutionContext,
+      );
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("reconciliation"));
+      expect(JSON.stringify(log.mock.calls)).toContain("analytics unavailable");
+      // 分钟 17 不触发 rollup（既有 UTC 分钟分工不受影响）
+      expect(mocks.runRollup).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 });

@@ -11,6 +11,7 @@ import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
 import { runFlowClickLedger } from "./lib/flow-click-ledger-schedule";
 import { repairRuntimeSnapshots } from "./lib/runtime-snapshot-repair";
 import { drainConversionContexts } from "./lib/conversion-context";
+import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -82,6 +83,41 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     console.warn(
       JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, error: "snapshot-repair-unavailable" }),
     );
+  }
+
+  // A2（task-13）每日完整性对账：UTC 04:17 跑一次，只读查询（conversions/outbox/AE vs rollup），
+  // 结果落 admin_logs（category=cron, action=reconciliation）+ 结构化日志。对账失败不阻断后续任务，
+  // 也不写任何业务数据——告警消费方是运维（admin Logs 页 + Workers Logs 检索 event=reconciliation）。
+  if (isReconciliationDue(nowMs)) {
+    try {
+      const report = await runDailyReconciliation(env, { nowMs });
+      console.log(
+        JSON.stringify({
+          event: "reconciliation",
+          cron: controller.cron,
+          at: report.at,
+          pass: report.pass,
+          i1: { pass: report.i1.pass, diffs: report.i1.diffBuckets.length },
+          i2: { pass: report.i2.pass, violations: report.i2.violations.length },
+          i3: {
+            pass: report.i3.pass,
+            skipped: report.i3.skipped,
+            diffRatio: report.i3.diffRatio,
+            threshold: report.i3.threshold,
+          },
+        }),
+      );
+      await batchInsertAdminLogs(env.DB, reconciliationToLogs(report));
+    } catch (e) {
+      console.log(
+        JSON.stringify({
+          event: "reconciliation",
+          cron: controller.cron,
+          at: new Date(nowMs).toISOString(),
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      );
+    }
   }
 
   if (new Date(nowMs).getUTCMinutes() !== 7) return;
