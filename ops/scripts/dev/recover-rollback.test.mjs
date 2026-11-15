@@ -4,9 +4,12 @@ import {
   WORKER,
   assertRecoveryPreconditions,
   buildRestoration,
+  deploymentHash,
+  existingEvidenceIsSelfConsistent,
   buildRestorationIndex,
   markRecovered,
 } from "./recover-rollback.mjs";
+import { canonical, digest } from "./local-upload-confirmation-evidence.mjs";
 
 const sha = (c) => c.repeat(40),
   hash = (c) => c.repeat(64),
@@ -194,4 +197,29 @@ test("recovery decision keeps archived bytes and only labels the confirmed rollb
   const { rollback, ...recorded } = releaseRecovery;
   assert.equal(rollback, "confirmed");
   assert.deepEqual(recorded, decision, "reader compares release.recovery minus rollback with the decision file");
+});
+
+test("hashes the activeDeployment view and only repairs self-inconsistent records", () => {
+  const payload = {
+    id: PREV_DEPLOY,
+    created_on: "2026-11-15T09:22:54Z",
+    source: "wrangler",
+    versions: [{ version_id: PREV_VERSION, percentage: 100 }],
+  };
+  const healthEvidence = { status: "ok", versionId: PREV_VERSION };
+  const honest = { deploymentSha256: deploymentHash(payload), healthSha256: digest(canonical(healthEvidence)) };
+  assert.equal(
+    existingEvidenceIsSelfConsistent({ restoration: honest, deploymentPayload: payload, healthEvidence }),
+    true,
+  );
+  const rawPayloadHash = { ...honest, deploymentSha256: digest(canonical(payload)) };
+  assert.equal(
+    existingEvidenceIsSelfConsistent({ restoration: rawPayloadHash, deploymentPayload: payload, healthEvidence }),
+    false,
+    "raw wrangler payload hash is self-inconsistent with the reader view",
+  );
+  assert.equal(
+    existingEvidenceIsSelfConsistent({ restoration: null, deploymentPayload: payload, healthEvidence }),
+    false,
+  );
 });

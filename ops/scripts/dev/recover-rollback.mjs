@@ -122,6 +122,20 @@ export function buildRestorationIndex(releaseId, restoration) {
   return { schemaVersion: 1, releaseId, proofSha256: digest(canonical(restoration)) };
 }
 
+/** 门禁对 rollback-deployment.json 取的是 activeDeployment 视图的哈希，不是原始 wrangler payload。 */
+export function deploymentHash(payload) {
+  return digest(canonical(activeDeployment(payload)));
+}
+
+/** 已有证据若与自身落盘文件哈希不符，属可修的自相矛盾，而不是"另一套有效证据"。 */
+export function existingEvidenceIsSelfConsistent({ restoration, deploymentPayload, healthEvidence }) {
+  return (
+    !!restoration &&
+    restoration.deploymentSha256 === deploymentHash(deploymentPayload ?? {}) &&
+    restoration.healthSha256 === digest(canonical(healthEvidence ?? {}))
+  );
+}
+
 /** 恢复决定：只改动作标签，其余字节保持不变，保证 reader 的 recorded === decision 断言成立。 */
 export function markRecovered(recovery) {
   const decision = { ...recovery, action: "rollback" };
@@ -249,17 +263,25 @@ export async function recoverRollback({
       remote,
       successfulFloorSha256: leaf.successfulFloorSha256,
       floorKind: leaf.kind,
-      deployment,
+      deployment: activeDeployment(deployment),
       healthEvidence,
     });
     const index = buildRestorationIndex(releaseId, restoration);
     const restorations = join(common, "local-release-restorations");
     mkdirSync(restorations, { recursive: true });
     const indexPath = join(restorations, `${remote.deploymentId}.json`);
+    let repairing = false;
     if (existsSync(indexPath)) {
-      if (canonical(readJson(indexPath)) !== canonical(index)) fail("该部署已有不同的恢复证据，拒绝覆盖");
-      log(`[recover-rollback] 已存在一致证据；deployment=${remote.deploymentId}`);
-      return { kind: "already-recorded", indexPath, restoration };
+      if (canonical(readJson(indexPath)) === canonical(index)) {
+        log(`[recover-rollback] 已存在一致证据；deployment=${remote.deploymentId}`);
+        return { kind: "already-recorded", indexPath, restoration };
+      }
+      // 只允许修复"自身哈希与落盘文件不符"的记录；另一套自洽证据一律拒绝。
+      const existing = readJson(file("rollback-protocol.json"));
+      if (existingEvidenceIsSelfConsistent({ restoration: existing, deploymentPayload: deployment, healthEvidence }))
+        fail("该部署已有不同的自洽恢复证据，拒绝覆盖");
+      repairing = true;
+      log("[recover-rollback] 现有证据与自身落盘文件不一致（自相矛盾），按修复模式重写");
     }
     const { decision, releaseRecovery } = markRecovered(recovery);
     durableJson(file("rollback-deployment.json"), deployment);
@@ -268,11 +290,11 @@ export async function recoverRollback({
     // 决定与发布记录最后写：失败中止时不留下半套索引。
     replaceJson(file("do-lifecycle-recovery.json"), decision);
     replaceJson(file("release.json"), { ...release, recovery: releaseRecovery });
-    durableJson(indexPath, index);
+    replaceJson(indexPath, index);
     log(
-      `[recover-rollback] 已记录确认回滚；release=${releaseId}；version=${remote.versionId}；deployment=${remote.deploymentId}`,
+      `[recover-rollback] ${repairing ? "已修复" : "已记录"}确认回滚；release=${releaseId}；version=${remote.versionId}；deployment=${remote.deploymentId}`,
     );
-    return { kind: "recorded", indexPath, restoration };
+    return { kind: repairing ? "repaired" : "recorded", indexPath, restoration };
   } finally {
     try {
       unlinkSync(join(lock, "owner.json"));
