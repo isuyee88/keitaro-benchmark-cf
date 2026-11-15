@@ -148,6 +148,22 @@ describe("conversionLogQuery", () => {
     expect(bucketQ.params).toEqual(["2026-11-01T00:00:00Z", "rejected", 11]);
   });
 
+  it("#141-B 排序模式：白名单列 + (created_at, id) 同向兜底构成全序，LIMIT/OFFSET 全绑定", () => {
+    const { sql, params } = conversionLogQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      limit: 10,
+      sortCol: "revenue",
+      sortDir: "desc",
+      offset: 25,
+    });
+    expect(sql).toContain("ORDER BY c.revenue DESC, c.created_at DESC, c.id DESC");
+    expect(sql).toContain("LIMIT ?");
+    expect(sql).toContain("OFFSET ?");
+    expect(params.slice(-2)).toEqual([11, 25]);
+    // 排序列必须来自白名单映射，不允许原始用户输入进 ORDER BY。
+    expect(sql).not.toContain("revenue;DROP");
+  });
+
   it("mapConversionRows 归一数值/布尔/null", () => {
     const [row] = mapConversionRows([
       {
@@ -467,5 +483,45 @@ describe("GET /api/admin/conversions", () => {
     };
     const r = await app.request(url("limit=10"), AUTH, env(db));
     expect(r.status).toBe(502);
+  });
+
+  // #141-B 服务端排序：白名单键 + asc/desc + OFFSET 分页；默认排序保持存量不变。
+  it("#141-B 排序参数校验：未知 sort / 非法 order / 非法 offset → 400", async () => {
+    const db = await seed();
+    for (const qs of [
+      "sort=blob7", // 原始列名不在白名单
+      "sort=revenue;DROP TABLE conversions", // 拼接注入必须被白名单拒绝
+      "sort=revenue&order=down",
+      "sort=revenue&offset=-1",
+      "sort=revenue&offset=abc",
+    ]) {
+      const r = await app.request(url(`limit=10&${qs}`), AUTH, env(db));
+      expect(r.status, qs).toBe(400);
+    }
+  });
+
+  it("#141-B sort=revenue&order=asc 按收入升序，sort 模式走 OFFSET 翻页", async () => {
+    const db = await seed();
+    const p1 = await app.request(url("limit=2&sort=revenue&order=asc"), AUTH, env(db));
+    expect(p1.status).toBe(200);
+    const b1: any = await p1.json();
+    expect(b1.rows.map((r: any) => r.conversionId)).toEqual(["conv-b", "conv-c"]); // 0, 5
+    // 第 2 页：offset=2 取最后一条
+    const p2 = await app.request(url("limit=2&sort=revenue&order=asc&offset=2"), AUTH, env(db));
+    const b2: any = await p2.json();
+    expect(b2.rows.map((r: any) => r.conversionId)).toEqual(["conv-a"]); // 10
+  });
+
+  it("#141-B sort 模式忽略 before 游标（游标只对默认 created_at 排序有效）", async () => {
+    const db = await seed();
+    const r = await app.request(
+      url(`limit=10&sort=revenue&order=asc&before=${encodeURIComponent("2026-11-03T09:30:00.000Z")}&before_id=1`),
+      AUTH,
+      env(db),
+    );
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    // before 若生效会过滤掉 conv-c/conv-a；排序模式必须返回全量 3 行升序。
+    expect(body.rows.map((x: any) => x.conversionId)).toEqual(["conv-b", "conv-c", "conv-a"]);
   });
 });

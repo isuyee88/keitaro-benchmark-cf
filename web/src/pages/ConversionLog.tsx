@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "react-router";
+import { useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import LogRecordDetails from "../components/LogRecordDetails";
@@ -18,7 +18,9 @@ import { downloadCsvAndRecord } from "../lib/exports";
 import {
   ALL_CONVERSION_COLUMN_KEYS,
   CONVERSION_COLUMNS,
+  CONVERSION_SORTABLE_KEYS,
   DEFAULT_CONVERSION_COLUMNS,
+  conversionSortKey,
   conversionsToCsv,
   fetchConversions,
   loadConversionColumns,
@@ -26,30 +28,52 @@ import {
   type ConversionColumnKey,
   type ConversionCursor,
 } from "../lib/conversions";
+import { appendLogSortParams, parseLogSortParams } from "../lib/report-url-state";
+
+type ConversionLogSort = { key: ConversionColumnKey; dir: "asc" | "desc" } | null;
 
 export default function ConversionLog() {
-  const { search } = useLocation();
-  return <ConversionLogView key={search} />;
+  const [params, setParams] = useSearchParams();
+  // #141-B：排序入 URL（与 ClickLog 同一契约）——刷新/分享/后退恢复；白名单外回落默认排序。
+  const parsed = parseLogSortParams(params, CONVERSION_SORTABLE_KEYS);
+  const sort: ConversionLogSort =
+    parsed && (CONVERSION_SORTABLE_KEYS as readonly string[]).includes(parsed.key)
+      ? { key: parsed.key as ConversionColumnKey, dir: parsed.dir }
+      : null;
+  const onSortChange = (next: ConversionLogSort) => {
+    // key={search} 的视图重挂载自动重置分页/游标（与筛选应用同一机制）。
+    setParams(appendLogSortParams(new URLSearchParams(params), next));
+  };
+  return <ConversionLogView key={params.toString()} sort={sort} onSortChange={onSortChange} />;
 }
 
-function ConversionLogView() {
+function ConversionLogView({
+  sort,
+  onSortChange,
+}: {
+  sort: ConversionLogSort;
+  onSortChange: (next: ConversionLogSort) => void;
+}) {
   const log = useLogQuery<ConversionCursor & { contextSnapshotIso?: string }>("conversions");
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [visible, setVisible] = useState<ConversionColumnKey[]>(() => loadConversionColumns());
   const columns = useTableColumnOrder("conversion-table", ALL_CONVERSION_COLUMN_KEYS, visible);
-  const associationKey = JSON.stringify([since, until, filters, pageSize, log.revision]);
+  const associationKey = JSON.stringify([since, until, filters, pageSize, sort, log.revision]);
   const association = useRef<{ key: string; snapshot?: string }>({ key: associationKey });
 
   const query = useQuery({
-    queryKey: ["conversions", since, until, filters, pageSize, cursor, page, log.revision],
+    // #141-B：sort 属请求契约——变化换缓存键并重置分页（游标只对默认 created_at 排序有效）。
+    queryKey: ["conversions", since, until, filters, pageSize, cursor, page, sort, log.revision],
     queryFn: async () => {
       if (association.current.key !== associationKey) association.current = { key: associationKey };
       const contextSnapshotIso = cursor?.contextSnapshotIso ?? association.current.snapshot;
       const result = await fetchConversions({
         sinceIso: since,
         untilIso: until,
-        cursor,
+        ...(sort
+          ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir, offset: page * pageSize }
+          : { cursor }),
         filters,
         limit: pageSize,
         contextSnapshotIso,
@@ -96,12 +120,23 @@ function ConversionLogView() {
   const next = () => {
     const d = query.data;
     if (!d?.nextBefore) return;
+    if (sort) {
+      // #141-B：排序模式 = OFFSET 分页，页码即偏移，无需游标（与 ClickLog #35 同一契约）。
+      log.next();
+      return;
+    }
     const nextCursor = {
       before: d.nextBefore,
       beforeId: d.nextBeforeId ?? undefined,
       contextSnapshotIso: d.contextSnapshotIso,
     };
     log.next(nextCursor);
+  };
+
+  // #141-B：仅白名单列可排序（missing 列无值不可排，派生诊断列不在服务端白名单）。
+  const toggleSort = (key: ConversionColumnKey) => {
+    if (!CONVERSION_SORTABLE_KEYS.includes(key)) return;
+    onSortChange(sort?.key === key ? { key, dir: sort.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" });
   };
 
   return (
@@ -155,7 +190,24 @@ function ConversionLogView() {
                   className={reorder.over === c.key ? "tc-th-drop" : ""}
                 >
                   <span className="inline-flex items-center gap-1">
-                    {c.label}
+                    {CONVERSION_SORTABLE_KEYS.includes(c.key) ? (
+                      <button
+                        type="button"
+                        aria-label={`按 ${c.label} 排序`}
+                        className="inline-flex items-center gap-1"
+                        onClick={() => toggleSort(c.key)}
+                      >
+                        {c.label}
+                        {sort?.key === c.key ? (
+                          <span className="text-[9px] text-[var(--tc-muted)]" aria-hidden="true">
+                            {sort.dir === "asc" ? "▲" : "▼"}
+                          </span>
+                        ) : null}
+                      </button>
+                    ) : (
+                      // missing/派生列无服务端排序白名单键，退化为纯表头。
+                      <span className="inline-flex items-center gap-1">{c.label}</span>
+                    )}
                     <button
                       type="button"
                       className="tc-drag-handle"

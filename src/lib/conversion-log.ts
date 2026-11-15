@@ -25,12 +25,44 @@ export interface ConversionLogFilters {
   conversionId?: string;
   filters?: readonly FilterRule[];
   limit: number;
+  /**
+   * #141-B 服务端排序（白名单键）。给出即进入 OFFSET 分页模式（调用方路由须剔除
+   * before/before_id——复合游标只对默认 created_at 排序有效）。
+   */
+  sortCol?: ConversionSortKey;
+  sortDir?: "asc" | "desc";
+  /** #141-B：OFFSET 分页偏移（已校验非负整数，路由负责）。绑定参数，不做字面量内插。 */
+  offset?: number;
 }
 
 export interface ConversionLogQuery {
   sql: string;
   params: Array<string | number>;
 }
+
+// #141-B 排序白名单：API sort key → D1 列。拼 ORDER BY 前必须经此映射（未知列由路由 400），
+// 禁止把用户输入带进 ORDER BY；contextState/subIds 等派生表达式列不进白名单（诊断列，非事实排序口径）。
+const ATTRIBUTED_SQL = "CASE WHEN a.click_id IS NULL THEN 0 ELSE 1 END";
+export const CONVERSION_SORT_COLUMNS = {
+  conversionId: "c.conversion_id",
+  clickId: "c.click_id",
+  campaignId: "c.campaign_id",
+  offerId: "c.offer_id",
+  flowId: "c.flow_id",
+  landingId: "c.landing_id",
+  sourceId: "c.source_id",
+  status: "c.status",
+  conversionType: "c.conversion_type",
+  statusRaw: "c.status_raw",
+  revenue: "c.revenue",
+  payout: "c.payout",
+  cost: "c.cost",
+  currency: "c.currency",
+  isUnique: "c.is_unique",
+  createdAt: "c.created_at",
+  attributed: ATTRIBUTED_SQL,
+} as const;
+export type ConversionSortKey = keyof typeof CONVERSION_SORT_COLUMNS;
 
 export interface ConversionLogRow {
   contextState: ConversionContextState;
@@ -103,6 +135,14 @@ export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery 
   const compiled = conversionFilterSql(f.filters ?? []);
   where.push(...compiled.where);
   params.push(...compiled.params);
+  // #141-B：排序模式用白名单列 + 同向 (created_at, id) 兜底构成全序（id 唯一），OFFSET 翻页
+  // 不重不漏；默认排序保持存量 created_at DESC, id DESC 不变（复合游标依赖该固定顺序）。
+  const orderBy = f.sortCol
+    ? `ORDER BY ${CONVERSION_SORT_COLUMNS[f.sortCol]} ${f.sortDir === "desc" ? "DESC" : "ASC"}, c.created_at ${
+        f.sortDir === "desc" ? "DESC" : "ASC"
+      }, c.id ${f.sortDir === "desc" ? "DESC" : "ASC"}`
+    : "ORDER BY c.created_at DESC, c.id DESC";
+  const offsetSql = f.sortCol && f.offset ? "\nOFFSET ?" : "";
   const sql = `
 SELECT
   c.id            AS id,
@@ -122,7 +162,7 @@ SELECT
   c.currency      AS currency,
   c.is_unique     AS isUnique,
   c.created_at    AS createdAt,
-  CASE WHEN a.click_id IS NULL THEN 0 ELSE 1 END AS attributed,
+  ${ATTRIBUTED_SQL} AS attributed,
   CASE WHEN x.click_id IS NOT NULL THEN 'captured' WHEN j.state='captured' THEN 'pending' ELSE COALESCE(j.state,'legacy_unknown') END AS contextState,
   x.captured_at AS contextCapturedAt,
   x.network_json AS requestContextJson,
@@ -134,9 +174,10 @@ LEFT JOIN conversion_attribution a ON a.click_id = c.click_id
 LEFT JOIN conversion_click_context x ON x.click_id=c.click_id AND x.campaign_id=c.campaign_id${f.contextSnapshotISO ? " AND x.resolved_at <= ?" : ""}
 LEFT JOIN ${f.contextSnapshotISO ? "(SELECT campaign_id,click_id,CASE WHEN state_updated_at > ? THEN 'pending' ELSE state END AS state FROM conversion_context_jobs WHERE created_at <= ?)" : "conversion_context_jobs"} j ON j.click_id=c.click_id AND j.campaign_id=c.campaign_id
 WHERE ${where.join("\n  AND ")}
-ORDER BY c.created_at DESC, c.id DESC
-LIMIT ?`;
+${orderBy}
+LIMIT ?${offsetSql}`;
   params.push(f.limit + 1); // 多取 1 行判断 hasMore
+  if (f.sortCol && f.offset) params.push(f.offset);
   if (f.contextSnapshotISO) params.unshift(f.contextSnapshotISO, f.contextSnapshotISO, f.contextSnapshotISO);
   return { sql, params };
 }
