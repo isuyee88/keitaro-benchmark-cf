@@ -248,6 +248,8 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "group", label: "Group" },
       { key: "status", label: "Status" },
       { key: "check_status", label: "Health", kind: "text" },
+      // #147/#303：Cloudflare 附挂状态（external ≠ attached），只读展示。
+      { key: "cf_status", label: "Cloudflare", kind: "text" },
       { key: "features", label: "Features" },
       { key: "index", label: "Index page" },
     ],

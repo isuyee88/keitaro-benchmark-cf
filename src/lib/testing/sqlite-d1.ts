@@ -66,6 +66,8 @@ const MIGRATIONS = [
   "0051_landing_publication_guard_snapshots.sql",
   // #348：S2S 状态字典列（{status:mapping} 映射来源），expand-only ADD COLUMN。
   "0052_source_s2s_status_mapping.sql",
+  // #147/#303：Domains Cloudflare 附挂状态机列（expand-only ADD COLUMN）。
+  "0053_domain_cloudflare.sql",
 ];
 
 interface SqliteStatement {

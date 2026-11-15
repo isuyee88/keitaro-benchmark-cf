@@ -31,6 +31,7 @@ import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
 import { requestLogger } from "./lib/request-log";
+import { createHostPolicyMiddleware } from "./lib/host-policy";
 import { analyticsProgression } from "./routes/analytics-progression";
 import { reportProgression, reportProgressionDiagnostic } from "./routes/report-progression";
 import { flowFavourites } from "./routes/flow-favourites";
@@ -41,6 +42,10 @@ export const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", requestLogger);
 app.use("*", timing());
+
+// #147 Host 策略（真实 Host 入口，安全优先）：admin_dashboard 入口 gate / catch_not_found 兜底 /
+// allow_indexing robots / https_only(ssl_redirect)。未命中已登记 tracking 域时完全 passthrough。
+app.use("*", createHostPolicyMiddleware());
 
 // PERF1 分层缓存兜底：/api/* 与 /c/* 默认 no-store。
 // 报表/财务/归因与管理侧先鉴权，HTTP 一律 no-store；内部 KV 聚合缓存不授予访问权限。

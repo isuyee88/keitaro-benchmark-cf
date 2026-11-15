@@ -17,6 +17,7 @@ import FlowFavouriteButton from "./FlowFavouriteButton";
 import FlowFavouriteFilter from "./FlowFavouriteFilter";
 import { offerCapacityText } from "../lib/offer-capacity";
 import { csvCell } from "../lib/csv";
+import { apiFetch } from "../lib/api";
 import { downloadCsvAndRecord } from "../lib/exports";
 import { cloneFlow } from "../lib/flow-clone";
 import { refreshEntityCache } from "../lib/entity-cache";
@@ -239,6 +240,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // #62：行级 Duplicate——忙碌行 id + 错误提示（409 唯一列冲突）。
   const [dupBusyId, setDupBusyId] = useState<string | null>(null);
   const [dupError, setDupError] = useState<string | null>(null);
+  // #147/#303：Cloudflare 附挂行级动作状态。
+  const [cfBusyId, setCfBusyId] = useState<string | null>(null);
+  const [cfError, setCfError] = useState<string | null>(null);
   // #63：Replace Domain——仅 offers（landings 无 url 字段，HTML 内换域不在本期范围）。
   const supportsReplaceDomain = name === "offers";
   const [replaceDomain, setReplaceDomain] = useState("");
@@ -510,6 +514,26 @@ export default function ObjectList({ name }: { name: EntityName }) {
         if (row.check_status === "ok") return "OK";
         if (row.check_status === "fail") return "FAIL";
         return "未探测";
+      case "cf_status":
+        // #147/#303：external 登记 ≠ attached。文案即语义。
+        switch (row.cf_status) {
+          case "attached":
+            return "Attached";
+          case "attaching":
+          case "detaching":
+            return "…";
+          case "detached":
+            return "Detached";
+          case "error":
+            return "Error";
+          case "external":
+          case "":
+          case null:
+          case undefined:
+            return "External";
+          default:
+            return String(row.cf_status);
+        }
       case "is_default":
         return Number(row.is_default) === 1 ? "Yes" : "No";
       case "campaign_id":
@@ -648,6 +672,23 @@ export default function ObjectList({ name }: { name: EntityName }) {
       setDupError((e as Error).message || "duplicate failed");
     } finally {
       setDupBusyId(null);
+    }
+  };
+
+  /** #147/#303：Domains 行级 Cloudflare 附挂/解除（幂等）。action 依 cf_status 判向；成功后刷新。 */
+  const toggleCf = async (row: EntityRow) => {
+    if (name !== "domains") return;
+    setCfBusyId(String(row.id));
+    setCfError(null);
+    try {
+      const action = row.cf_status === "attached" ? "detach" : "attach";
+      await apiFetch(`/api/admin/domains/${row.id}/${action}`, { method: "POST" });
+      void refreshEntityCache(qc, name);
+      refresh();
+    } catch (e) {
+      setCfError((e as Error).message || "cloudflare operation failed");
+    } finally {
+      setCfBusyId(null);
     }
   };
 
@@ -1265,6 +1306,18 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         >
                           {cellText(c, row)}
                         </span>
+                      ) : c.key === "cf_status" ? (
+                        // #147/#303：附挂状态 tooltip；error 态带失败摘要。
+                        <span
+                          title={
+                            row.cf_status === "error"
+                              ? (row.cf_err_note as string | undefined) || undefined
+                              : (row.cf_attached_at as string | undefined) || undefined
+                          }
+                          className={row.cf_status === "error" ? "tc-neg" : ""}
+                        >
+                          {cellText(c, row)}
+                        </span>
                       ) : (
                         cellText(c, row)
                       )}
@@ -1302,6 +1355,36 @@ export default function ObjectList({ name }: { name: EntityName }) {
                       >
                         <Icon name="download" width={15} height={15} className="text-[var(--tc-muted)]" />
                       </button>
+                      {/* #147/#303：Domains 行级 Cloudflare 附挂/解除（external ≠ attached）。 */}
+                      {name === "domains" &&
+                        (isArchived(row) ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--tc-text-faint)]"
+                            aria-label={`附挂 ${row.id}`}
+                            title="Archived domains cannot be (re)attached; restore it first"
+                          >
+                            <Icon name="link" width={15} height={15} />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--tc-active)]"
+                            aria-label={`${row.cf_status === "attached" ? "解除附挂" : "附挂"} ${row.id}`}
+                            data-testid={`row-cf-${row.id}`}
+                            disabled={cfBusyId === String(row.id)}
+                            title={row.cf_status === "attached" ? "Detach from Cloudflare" : "Attach to Cloudflare"}
+                            onClick={() => void toggleCf(row)}
+                          >
+                            <Icon
+                              name={row.cf_status === "attached" ? "link" : "link-off"}
+                              width={15}
+                              height={15}
+                              className="text-[var(--tc-muted)]"
+                            />
+                          </button>
+                        ))}
                       {/* #62：行级 Duplicate——归档行禁复制（禁用态+原因），同名唯一列冲突提示 409。 */}
                       {isArchived(row) ? (
                         <button
@@ -1371,6 +1454,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
       {exportError && (
         <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
           {exportError}
+        </p>
+      )}
+      {name === "domains" && cfError && (
+        <p role="alert" data-testid="cf-error" className="mt-3 text-sm text-[var(--tc-neg)]">
+          Cloudflare: {cfError}
         </p>
       )}
       <Pagination

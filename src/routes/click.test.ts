@@ -1532,6 +1532,40 @@ describe("#135 Campaign cost 群：per-click cost 写入 AE d2", () => {
     expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(2.5);
   });
 
+  it("bots.skipBotCost=1 且点击已判定为 Bot → 每击成本归零（#135 运行消费）", async () => {
+    const { env, writeDataPoint } = makeEnv(
+      {},
+      OFFER_JSON,
+      campaignCfg({ cost: 2.5, costModel: "cpc", costAuto: 0 }),
+      null,
+      {
+        [SETTINGS_KEY]: runtimeJson({ bots: { skipBotCost: true } }),
+      },
+    );
+    const res = await app.request(
+      `/c/${await tokenFor()}?cost=99`,
+      { headers: { "user-agent": "Googlebot/2.1" } },
+      env,
+    );
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(0);
+  });
+
+  it("bots.skipBotCost 未开启时 Bot 点击仍记成本（默认不改变既有口径）", async () => {
+    const { env, writeDataPoint } = makeEnv(
+      {},
+      OFFER_JSON,
+      campaignCfg({ cost: 2.5, costModel: "cpc", costAuto: 0 }),
+      null,
+      {
+        [SETTINGS_KEY]: runtimeJson({ bots: { skipBotCost: false } }),
+      },
+    );
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "Googlebot/2.1" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[1]).toBe(2.5);
+  });
+
   it("cost_auto=0（默认）参数命中也不用 → 静态 cost", async () => {
     const { env, writeDataPoint } = makeEnv(
       {},

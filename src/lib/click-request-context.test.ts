@@ -94,6 +94,31 @@ describe("click request context", () => {
     expect(parseClickRequestContext("not-json")).toEqual({});
     expect(parseClickRequestContext("x".repeat(3000))).toEqual({});
   });
+
+  it("#304 round-trips the bot shadow evidence (bot_reason[] + bot_score) through serialize/parse", () => {
+    const original = {
+      ip: "2001:db8::1",
+      bot_reason: ["verified_bot", "datacenter_asn:16509"],
+      bot_score: 100,
+    };
+    const round = parseClickRequestContext(serializeClickRequestContext(original));
+    expect(round.bot_reason).toEqual(["verified_bot", "datacenter_asn:16509"]);
+    expect(round.bot_score).toBe(100);
+  });
+
+  it("#304 projects clientTrustScore and keeps a bounded bot_reason array", () => {
+    const context = extractClickRequestContext(
+      request({ clientTrustScore: 12, verifiedBotCategory: "Likely automated" }),
+    );
+    expect(context.clientTrustScore).toBe(12);
+    expect(context.verifiedBotCategory).toBe("Likely automated");
+    // 恶意/超限 bot_reason 数组不被当作标量误读，也不破坏其余字段
+    const oversized = parseClickRequestContext(
+      JSON.stringify({ ip: "2001:db8::1", bot_reason: Array.from({ length: 40 }, () => "x".repeat(80)) }),
+    );
+    expect(oversized.bot_reason).toBeUndefined();
+    expect(oversized.ip).toBe("2001:db8::1");
+  });
 });
 
 it("marks oversized and unserializable optional values without losing the IP", () => {

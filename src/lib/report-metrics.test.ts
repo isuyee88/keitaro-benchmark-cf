@@ -4,6 +4,7 @@ import { describe, it, expect } from "vitest";
 import type { ReportRow } from "./report";
 import {
   CONVERSION_DIM_COL,
+  applyCostCorrections,
   conversionBucketQuery,
   conversionCurrencyQuery,
   conversionDimensionQuery,
@@ -107,6 +108,33 @@ describe("withDerivedMetrics / merge", () => {
     expect(out.roi).toBeCloseTo(2);
     expect(withDerivedMetrics(baseRow({ clicks: 0, cost: 0 })).roi).toBe(0);
     expect(withDerivedMetrics(baseRow({ clicks: 0 })).cr).toBe(0);
+  });
+
+  it("#135 costOverride：修正成本在共享边界参与 profit/cpc/roi，且标记 costAdjusted", () => {
+    const out = withDerivedMetrics(baseRow({ clicks: 200, cost: 10, conversions: 4, revenue: 30, payout: 8 }), {
+      costOverride: 5,
+    });
+    expect(out.cost).toBe(5); // 修正后的成本覆盖原值（绝对设值，非累加）
+    expect(out.costAdjusted).toBe(true);
+    expect(out.profit).toBe(25);
+    expect(out.cpc).toBeCloseTo(0.025);
+    expect(out.roi).toBeCloseTo(5);
+    // 未提供 costOverride → 行为与旧版一致且标记 false
+    const base = withDerivedMetrics(baseRow({ clicks: 200, cost: 10, conversions: 4, revenue: 30, payout: 8 }));
+    expect(base.cost).toBe(10);
+    expect(base.costAdjusted).toBe(false);
+  });
+
+  it("#135 applyCostCorrections：按维度键覆盖成本，未命中键不改（应用一次）", () => {
+    const rows = [
+      baseRow({ sourceId: "A", clicks: 10, cost: 50 }),
+      baseRow({ sourceId: "B", clicks: 10, cost: 50 }),
+      baseRow({ sourceId: "C", clicks: 10, cost: 50 }),
+    ];
+    const out = applyCostCorrections(rows, { A: 5, B: 0 }, (r) => r.sourceId ?? "");
+    expect(out[0]).toMatchObject({ sourceId: "A", cost: 5, costAdjusted: true });
+    expect(out[1]).toMatchObject({ sourceId: "B", cost: 0, costAdjusted: true });
+    expect(out[2]).toMatchObject({ sourceId: "C", cost: 50, costAdjusted: false });
   });
 
   it("#347 uc 三率：分母=clicks；stream/global 未判定时不输出对应率（不伪造 0）", () => {

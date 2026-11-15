@@ -135,8 +135,18 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         type: "select",
         options: ["cpc", "cpm", "cpa", "fixed"].map((v) => ({ value: v, label: v })),
         defaultValue: "cpc",
+        helpText:
+          "Cost is recorded per click in the global report currency. cpm treats the Cost value as a per-1000-impression price (divided by 1000); cpc/cpa/fixed use it as the per-click value. The global bots.skipBotCost setting excludes clicks judged as bots from cost.",
       },
       { key: "cost", label: "Cost", type: "number", defaultValue: 0 },
+      {
+        key: "cost_auto",
+        label: "Cost auto",
+        type: "checkbox",
+        defaultValue: 0,
+        helpText:
+          "When enabled, a matched outbound 'cost' alias parameter overrides the static Cost value for each click.",
+      },
       {
         key: "state",
         label: "Status",
@@ -182,7 +192,6 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
           { value: "slo", label: "Flow + Landing + Offer (slo)" },
         ],
       },
-      { key: "cost_auto", label: "Cost auto", type: "checkbox", defaultValue: 0 },
       // F7 #9：Lists tab 由 CampaignLists 结构化渲染，这里只保证加载/提交闭环。
       {
         key: "list_mode",

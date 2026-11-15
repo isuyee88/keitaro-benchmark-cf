@@ -1,4 +1,4 @@
-import { extractClickRequestContext } from "../lib/click-request-context";
+import { extractClickRequestContext, type ClickRequestContext } from "../lib/click-request-context";
 import { buildClickContext, captureClickContext } from "../lib/click-context-store";
 // Public Campaign IDs resolve from D1; legacy signed entries keep their existing validation.
 // Both enter the same Flow, uniqueness, delivery and signed attribution path.
@@ -9,6 +9,7 @@ import { loadLiveClickConfig } from "../lib/live-click-config";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
+import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
 import { networkOfferOutboundParams, type NetworkOfferParameter } from "../lib/network-offer-parameters";
 import { resolveCapacityOffer } from "../lib/offer-capacity";
 import { rewriteLandingCta } from "../lib/landing-cta";
@@ -51,9 +52,27 @@ import { evaluateFlowFilters } from "../lib/flow-filter-runtime";
 import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../lib/flow-click-counts";
 import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
+import { evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
+import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
+
+/** #304：把 settings.BotSettings 投影为影子证据所需的设置形状（避免 bot-evidence↔runtime 循环依赖）。 */
+function botEvidenceSettingsFrom(bots: BotSettings): BotEvidenceSettings {
+  return {
+    emptyUaAsBot: bots.emptyUaAsBot,
+    enableUserAgentList: bots.enableUserAgentList,
+    extraSignatures: bots.extraSignatures,
+    enableIpList: bots.enableIpList,
+    extraIpList: bots.extraIpList,
+    enableDatacenterAsnList: bots.enableDatacenterAsnList,
+    customAsnList: bots.customAsnList,
+    enableTrustedBotList: bots.enableTrustedBotList,
+    trustedAsnList: bots.trustedAsnList,
+    trustedIpList: bots.trustedIpList,
+  };
+}
 
 function flowRuntimeUnavailable(flow: FlowConfig): boolean {
   return (
@@ -260,28 +279,34 @@ export interface ClickExecutionOptions {
   publicCampaignEntry?: boolean;
 }
 
-/** #135 per-click cost 解析（plan §11 优先级口径，对齐 SourceParameters.cost placeholder 语义）：
- *  ① costAuto=1 且出站 URL 的 cost 别名参数命中 → 用参数值（原值 per-click）；
- *  ② 否则 campaign.cost 静态值按 cost_model 折算：cpc/cpa/fixed = 原值；cpm = 原值/1000
- *     （行业惯例 per-click 折算，Keitaro 官方未明示 [未验证]，plan 已标注妥协）。
+/** #135 per-click cost 解析：委托 lib/cost-model 的唯一实现（不再保留第二套算法）。
+ *  口径优先级：explicit 覆写 > bots.skipBotCost 排除已判定 Bot > costAuto 参数 > 静态值（cpm/1000）。
  *  campaignCfg 缺失/旧快照无字段 → 全回退 0（回归不破）。 */
 export function resolveClickCost(
   campaignCfg: CampaignConfig | null,
   runtime: RuntimeSettings,
   requestUrl: URL,
   input?: NormalizedClickInput,
+  bot?: { isBot: boolean },
 ): number {
-  const model = campaignCfg?.costModel ?? "cpc";
-  if (campaignCfg?.costAuto) {
-    const param = input ? input.canonical.cost : resolveAliasParam(requestUrl, runtime, "cost");
-    if (param !== "") {
-      const n = Number(param);
-      if (Number.isFinite(n) && n >= 0) return n;
-    }
-  }
-  const staticCost =
-    Number.isFinite(Number(campaignCfg?.cost)) && Number(campaignCfg?.cost) >= 0 ? Number(campaignCfg?.cost) : 0;
-  return model === "cpm" ? staticCost / 1000 : staticCost;
+  const paramCost = campaignCfg?.costAuto
+    ? input
+      ? input.canonical.cost
+      : resolveAliasParam(requestUrl, runtime, "cost")
+    : "";
+  return resolveClickCostModel(
+    {
+      model: campaignCfg?.costModel ?? "cpc",
+      staticCost: Number(campaignCfg?.cost),
+      // 兼容历史快照：costAuto 可能以 1/0 数值或 true/false 出现，统一按真值收敛。
+      costAuto: Boolean(campaignCfg?.costAuto),
+    },
+    {
+      paramCost,
+      isBot: bot?.isBot ?? false,
+      skipBotCost: runtime.bots?.skipBotCost === true,
+    },
+  );
 }
 
 click.get("/:token", async (c) => {
@@ -440,15 +465,37 @@ export async function executeClick(
     console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
   const sourceId = normalizeSourceId(normalizedInput.canonical.source);
   const subId = normalizedInput.canonical.sub_id_1;
+  // #304 阶段1 影子期：Bot 证据可解释化写入（AE blob + ClickContextShard），只观察不改 isBot。
+  // isBot 布尔严格保持 isLikelyBot || isConfiguredBot 口径，此处不触碰。
+  const requestContext: ClickRequestContext = {
+    ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
+    ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
+  };
+  const shadowEvidence = evaluateBotEvidence(
+    {
+      ua,
+      ip,
+      asn: requestContext.asn as string | number | undefined,
+      verifiedBotCategory: requestContext.verifiedBotCategory as string | undefined,
+      botScore: requestContext.score as number | undefined, // botManagement.score 投影
+      botVerified: requestContext.verifiedBot as boolean | undefined,
+      clientTrustScore: requestContext.clientTrustScore as number | undefined,
+      tlsVersion: requestContext.tlsVersion as string | undefined,
+      clientTcpRtt: requestContext.clientTcpRtt as number | undefined,
+      httpProtocol: requestContext.httpProtocol as string | undefined,
+      clientAcceptEncoding: requestContext.clientAcceptEncoding as string | undefined,
+      acceptLanguageHeader: requestContext.acceptLanguage as string | undefined,
+    },
+    botEvidenceSettingsFrom(runtime.bots),
+  );
+  if (shadowEvidence.reasons.length) requestContext.bot_reason = shadowEvidence.reasons;
+  requestContext.bot_score = shadowEvidence.score;
   let collection = {
     subIds: Array.from(
       { length: 10 },
       (_, i) => normalizedInput.canonical[`sub_id_${i + 1}` as keyof typeof normalizedInput.canonical] ?? "",
     ),
-    requestContext: {
-      ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
-      ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
-    },
+    requestContext,
     context: {
       userAgent: ua.slice(0, 512),
       keyword: normalizedInput.canonical.keyword,
@@ -464,7 +511,7 @@ export async function executeClick(
     },
   };
   const keyword = normalizedInput.canonical.keyword;
-  const clickCost = resolveClickCost(entryCampaignCfg, runtime, requestUrl, normalizedInput);
+  const clickCost = resolveClickCost(entryCampaignCfg, runtime, requestUrl, normalizedInput, { isBot });
   // #102：Uniqueness filter 需要判重结果——判重本身与 flow 选择无关，故提前到决策前。
   //   privacy.allowCollectingData=false → 不产生统计口径，判重按「新访客」处理（不写 DO 指纹）。
   //   DO 异常时不额外处理：与旧行为一致，由 isUnique 自身语义决定。

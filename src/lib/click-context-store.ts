@@ -28,6 +28,16 @@ export async function contextHash(value: unknown): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", encoder.encode(stableContextJson(value)));
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+// #304 影子证据 whitelist：仅允许 bot_reason 被保存为字符串数组（有界，防放大攻击）。
+// 显式列举 key，绝不退化为「允许任意数组」；未知 key 传数组仍被拒绝。
+const BOT_REASON_MAX_ITEMS = 32;
+const BOT_REASON_MAX_ITEM_BYTES = 64;
+function isBotReasonArray(value: unknown): value is readonly string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > BOT_REASON_MAX_ITEMS) return false;
+  return value.every(
+    (item) => typeof item === "string" && new TextEncoder().encode(item).byteLength <= BOT_REASON_MAX_ITEM_BYTES,
+  );
+}
 function values(value: Record<string, unknown>): Record<string, ContextValue> {
   return Object.fromEntries(
     Object.entries(value).filter((entry): entry is [string, ContextValue] => {
@@ -35,7 +45,10 @@ function values(value: Record<string, unknown>): Record<string, ContextValue> {
       if (key === "__proto__" || key === "constructor") return false;
       if (typeof value === "string" || typeof value === "boolean") return true;
       if (typeof value === "number") return Number.isFinite(value);
-      return key === "projectionOmissions" && Array.isArray(value) && value.every(isProjectionOmission);
+      return (
+        (key === "projectionOmissions" && Array.isArray(value) && value.every(isProjectionOmission)) ||
+        (key === "bot_reason" && isBotReasonArray(value))
+      );
     }),
   );
 }

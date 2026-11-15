@@ -133,9 +133,6 @@ export default function BotSettings({
         <CheckLine checked={draft.emptyUaAsBot} onChange={(v) => set("emptyUaAsBot", v)}>
           Consider empty user-agent as a bot
         </CheckLine>
-        <CheckLine checked={draft.enableSpambotList} onChange={(v) => set("enableSpambotList", v)}>
-          Enable Spambot list
-        </CheckLine>
         <CheckLine
           checked={draft.skipBotCost}
           onChange={(v) => set("skipBotCost", v)}
@@ -172,9 +169,62 @@ export default function BotSettings({
       <p className="text-xs text-[var(--tc-text-muted)]">
         Bot signature is a part of the User-Agent string. One per line.
       </p>
+
+      <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+        <div className="mb-1 text-sm font-medium">Datacenter ASN list</div>
+        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">
+          Built-in cloud/hosting ASN list plus your own. Shadow-only observation (#304): recorded as
+          bot_reason/bot_score, never changes the isBot decision in this phase.
+        </p>
+        <CheckLine checked={draft.enableDatacenterAsnList} onChange={(v) => set("enableDatacenterAsnList", v)}>
+          Enable datacenter ASN list
+        </CheckLine>
+        <div className="mb-1 mt-2 text-sm">Additional datacenter ASNs (numbers only)</div>
+        <EntryEditor
+          label="Additional datacenter ASNs"
+          placeholder="One ASN number per line"
+          inputLabel="New ASN"
+          addLabel="Add ASN"
+          removeLabel="Remove ASN"
+          value={draft.customAsnList}
+          onChange={(v) => set("customAsnList", v)}
+        />
+        <p className="text-xs text-[var(--tc-text-muted)]">ASN is a registration number (e.g. 16509); no CIDR.</p>
+      </div>
+
+      <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+        <div className="mb-1 text-sm font-medium">Trusted ASN / IP exclusion</div>
+        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">
+          Takes precedence over list-based rejection. Also shadow-only in this phase.
+        </p>
+        <CheckLine checked={draft.enableTrustedBotList} onChange={(v) => set("enableTrustedBotList", v)}>
+          Enable trusted ASN / IP exclusion list
+        </CheckLine>
+        <div className="mb-1 mt-2 text-sm">Trusted ASNs (numbers only)</div>
+        <EntryEditor
+          label="Trusted ASNs"
+          placeholder="One ASN number per line"
+          inputLabel="New trusted ASN"
+          addLabel="Add ASN"
+          removeLabel="Remove ASN"
+          value={draft.trustedAsnList}
+          onChange={(v) => set("trustedAsnList", v)}
+        />
+        <div className="mb-1 mt-2 text-sm">Trusted IPs / CIDRs</div>
+        <EntryEditor
+          label="Trusted IPs / CIDRs"
+          placeholder="One IP or CIDR per line"
+          inputLabel="New trusted IP"
+          addLabel="Add IP"
+          removeLabel="Remove IP"
+          value={draft.trustedIpList}
+          onChange={(v) => set("trustedIpList", v)}
+        />
+      </div>
+
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
-        Consumed by the click hot path: empty-UA rule, UA signatures and the IP/CIDR list (add/remove supported above).
-        Spambot list has no data source yet (F7, issue #14).
+        Consumed by the click hot path: empty-UA rule, UA signatures, IP/CIDR list and ASN/trust lists (add/remove
+        supported above). Bot evidence is recorded for shadow observation; interception is a later phase (#304).
       </p>
     </SettingsShell>
   );

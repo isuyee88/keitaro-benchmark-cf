@@ -252,7 +252,8 @@ export function ipMatchesList(ip: string, rawList: string): boolean {
 
 /**
  * Bot 判定：内建 UA 规则 + 设置里的空 UA/UA 签名/IP 列表。
- * enableSpambotList 无数据源（Spambot 列表未实现），不在此消费。
+ * 影子期（#304 阶段1）：isBot 布尔保持既有口径，不含 ASN（ASN 只进影子证据，
+ * 由 bot-evidence.ts 消费，不在此驱动 isBot）。
  */
 export function isConfiguredBot(ua: string, ip: string, settings: RuntimeSettings): boolean {
   const bots = settings.bots;
@@ -267,6 +268,19 @@ export function isConfiguredBot(ua: string, ip: string, settings: RuntimeSetting
   }
   if (bots.enableIpList && ip) {
     if (ipMatchesList(ip, bots.extraIpList)) return true;
+  }
+  return false;
+}
+
+/** ASN 名单成员判定。语义与 IP/CIDR 分开：ASN 是登记号码（整数），不做掩码/前缀匹配。
+ * 与 ipMatchesList 并列，供 bot-evidence 影子证据复用；非法 token 一律忽略。 */
+export function asnInList(asn: string | number | undefined, rawList: string): boolean {
+  if (asn === undefined || asn === null || asn === "") return false;
+  const n = typeof asn === "number" ? asn : Number(asn);
+  if (!Number.isSafeInteger(n) || n <= 0) return false;
+  for (const token of rawList.split(/[\s,]+/)) {
+    if (!token) continue;
+    if (/^\d{1,10}$/.test(token) && Number(token) === n) return true;
   }
   return false;
 }

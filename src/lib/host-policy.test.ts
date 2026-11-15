@@ -1,0 +1,197 @@
+// host-policy.test.ts —— #147：Host 策略（字段→真实 Host 入口消费者）纯判定 + 中间件集成。
+// 覆盖 admin_dashboard gate / catch_not_found 兜底 / allow_indexing robots / https_only 跳转。
+import { describe, it, expect, beforeEach } from "vitest";
+
+import { app } from "../app";
+import { createTestD1 } from "./testing/sqlite-d1";
+import {
+  resolveHostPolicy,
+  robotsTxtBody,
+  isAdminEntryPath,
+  isServicePath,
+  type HostTrackingDomainRow,
+} from "./host-policy";
+
+let DB: any;
+
+const base = (over: Partial<HostTrackingDomainRow> = {}): HostTrackingDomainRow => ({
+  hostname: "track.example.com",
+  status: "active",
+  cf_status: "attached",
+  admin_dashboard: 0,
+  catch_not_found: 0,
+  default_campaign_id: null,
+  allow_indexing: 0,
+  https_only: 1,
+  index_page: "disabled",
+  ...over,
+});
+
+const req = (
+  path: string,
+  scheme: "http" | "https" = "https",
+): { host: string; path: string; scheme: "http" | "https" } => ({
+  host: "track.example.com",
+  path,
+  scheme,
+});
+
+beforeEach(async () => {
+  DB = await createTestD1();
+});
+
+async function seedDomain(hostname: string, o: Partial<HostTrackingDomainRow> = {}) {
+  const row = base({ ...o, hostname });
+  DB.raw.exec(
+    `INSERT INTO domains (hostname, status, cf_status, admin_dashboard, catch_not_found, default_campaign_id, allow_indexing, https_only, index_page, is_primary)
+     VALUES ('${hostname}', '${row.status}', '${row.cf_status}', ${Number(row.admin_dashboard)}, ${Number(row.catch_not_found)}, ${
+       row.default_campaign_id ? `'${row.default_campaign_id}'` : "NULL"
+     }, ${Number(row.allow_indexing)}, ${Number(row.https_only)}, '${row.index_page}', 0)`,
+  );
+}
+
+describe("resolveHostPolicy（纯判定）", () => {
+  it("未命中域 → 全 passthrough（不设 noindex，不放管理/gate/兜底）", () => {
+    const p = resolveHostPolicy(null, req("/"));
+    expect(p.matched).toBe(false);
+    expect(p.noindex).toBe(false);
+    expect(p.adminDashboardAllowed).toBe(false);
+    expect(p.catchNotFoundCampaignId).toBeNull();
+  });
+
+  it("admin_dashboard 默认关（字段 0/缺失 → 不允许暴露管理面板）", () => {
+    expect(resolveHostPolicy(base(), req("/")).adminDashboardAllowed).toBe(false);
+    expect(resolveHostPolicy(base({ admin_dashboard: 0 }), req("/")).adminDashboardAllowed).toBe(false);
+    expect(resolveHostPolicy(base({ admin_dashboard: 1 }), req("/")).adminDashboardAllowed).toBe(true);
+  });
+
+  it("allow_indexing!==1 → noindex（隐私默认）；=1 → 允许索引", () => {
+    expect(resolveHostPolicy(base({ allow_indexing: 0 }), req("/")).noindex).toBe(true);
+    expect(resolveHostPolicy(base(), req("/")).noindex).toBe(true); // 缺省不索引
+    expect(resolveHostPolicy(base({ allow_indexing: 1 }), req("/")).noindex).toBe(false);
+  });
+
+  it("https_only=1 + http → 301 到 https；https 不重定向", () => {
+    expect(resolveHostPolicy(base({ https_only: 1 }), req("/", "http")).redirectToHttps).toBe(true);
+    expect(resolveHostPolicy(base({ https_only: 1 }), req("/", "https")).redirectToHttps).toBe(false);
+    expect(resolveHostPolicy(base({ https_only: 0 }), req("/", "http")).redirectToHttps).toBe(false);
+  });
+
+  it("catch_not_found=1 → 兜底默认 Campaign；缺 id → null；=0 → 不兜底", () => {
+    expect(
+      resolveHostPolicy(base({ catch_not_found: 1, default_campaign_id: "7" }), req("/junk")).catchNotFoundCampaignId,
+    ).toBe("7");
+    expect(
+      resolveHostPolicy(base({ catch_not_found: 1, default_campaign_id: null }), req("/junk")).catchNotFoundCampaignId,
+    ).toBeNull();
+    expect(resolveHostPolicy(base({ catch_not_found: 0 }), req("/junk")).catchNotFoundCampaignId).toBeNull();
+  });
+
+  it("非服务态（external/paused/归档）→ 不 gate/admin、不兜底、不跳转", () => {
+    const p = resolveHostPolicy(base({ cf_status: "external", admin_dashboard: 1 }), req("/"));
+    expect(p.served).toBe(false);
+    expect(p.adminDashboardAllowed).toBe(false);
+    expect(p.redirectToHttps).toBe(false);
+    expect(p.catchNotFoundCampaignId).toBeNull();
+  });
+});
+
+describe("robotsTxtBody / 路径分类", () => {
+  it("noindex → Disallow", () => {
+    expect(robotsTxtBody(true)).toContain("Disallow: /");
+    expect(robotsTxtBody(false)).toContain("Allow: /");
+  });
+  it("管理入口/服务路径分类", () => {
+    expect(isAdminEntryPath("/")).toBe(true);
+    expect(isAdminEntryPath("/assets/app.js")).toBe(true);
+    expect(isAdminEntryPath("/login")).toBe(true);
+    expect(isServicePath("/c/abc")).toBe(true);
+    expect(isServicePath("/api/admin/domains")).toBe(true);
+    expect(isServicePath("/junk")).toBe(false);
+  });
+});
+
+describe("Host 策略中间件（真实 Host 入口，集成 app.request）", () => {
+  const env = () => ({ DB });
+
+  it("/robots.txt 尊重 allow_indexing：关闭 → Disallow", async () => {
+    await seedDomain("track.example.com", { allow_indexing: 0 });
+    const res = await app.request("http://track.example.com/robots.txt", {}, env() as never);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Disallow: /");
+  });
+
+  it("allow_indexing=1 → Allow", async () => {
+    await seedDomain("track.example.com", { allow_indexing: 1 });
+    const res = await app.request("http://track.example.com/robots.txt", {}, env() as never);
+    expect(await res.text()).toContain("Allow: /");
+  });
+
+  it("https_only → http 请求 301 到 https", async () => {
+    await seedDomain("track.example.com", { https_only: 1 });
+    const res = await app.request("http://track.example.com/somepath", {}, env() as never);
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location")).toBe("https://track.example.com/somepath");
+  });
+
+  it("admin_dashboard=0 → 管理入口显式 404（不靠隐藏前端冒充受控）", async () => {
+    await seedDomain("track.example.com", { admin_dashboard: 0 });
+    const res = await app.request("https://track.example.com/", {}, env() as never);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as any;
+    expect(body.error).toMatch(/admin panel is not enabled/);
+  });
+
+  it("admin_dashboard=1 → 管理入口放行（不再拦截，交给下游/app）", async () => {
+    await seedDomain("track.example.com", { admin_dashboard: 1, catch_not_found: 0 });
+    // "/" 无路由 → app.notFound 404，但没有 "admin panel is not enabled" 拦截文案。
+    const res = await app.request("https://track.example.com/", {}, env() as never);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as any;
+    // 未被中间件拦截：app.notFound 的 404 不带 "admin panel" 错误文案。
+    expect(body.error).toBeUndefined();
+  });
+
+  it("catch_not_found=1 → 未知路径 302 到默认 Campaign，并带 X-Robots-Tag: noindex", async () => {
+    await seedDomain("track.example.com", { catch_not_found: 1, default_campaign_id: "7", allow_indexing: 0 });
+    const res = await app.request("https://track.example.com/junk?src=fb", {}, env() as never);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/c/7?src=fb");
+    expect(res.headers.get("x-robots-tag")).toBe("noindex");
+  });
+
+  it("catch_not_found=1 但缺默认 campaign → 显式 404（不放流量）", async () => {
+    await seedDomain("track.example.com", { catch_not_found: 1, default_campaign_id: null });
+    const res = await app.request("https://track.example.com/junk", {}, env() as never);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as any;
+    expect(body.error).toMatch(/no default campaign/);
+  });
+
+  it("未开启 catch_not_found → 未知路径保持 404（app.notFound）", async () => {
+    await seedDomain("track.example.com", { catch_not_found: 0 });
+    const res = await app.request("https://track.example.com/junk", {}, env() as never);
+    expect(res.status).toBe(404);
+  });
+
+  it("非服务态（external）即使 admin_dashboard=1 也 passthrough（不 gate、不兜底）", async () => {
+    await seedDomain("track.example.com", { cf_status: "external", admin_dashboard: 1 });
+    // 非服务态域不会路由到本 Worker → 中间件不拦截（交给下游/app.notFound 404，但无 gate 文案）。
+    const res = await app.request("https://track.example.com/", {}, env() as never);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as any;
+    expect(body.error).toBeUndefined();
+  });
+
+  it("既有路由不受影响（回归）：/api 服务路径在 served+caught 域上也 passthrough", async () => {
+    await seedDomain("track.example.com", { catch_not_found: 1, default_campaign_id: "7" });
+    const envFull = { ...env(), ENVIRONMENT: "test" } as never;
+    // /api/health 是服务路径 → 不被 catch，交给既有路由（200）。
+    const svc = await app.request("https://track.example.com/api/health", {}, envFull);
+    expect(svc.status).toBe(200);
+    // 对照：非服务路径 /junk 才会被 catch 兜底到 /c/7。
+    const caught = await app.request("https://track.example.com/junk", {}, env() as never);
+    expect(caught.status).toBe(302);
+    expect(caught.headers.get("location")).toBe("/c/7");
+  });
+});

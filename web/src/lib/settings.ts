@@ -18,10 +18,15 @@ export interface BotSettings {
   enableUserAgentList: boolean;
   enableIpList: boolean;
   emptyUaAsBot: boolean;
-  enableSpambotList: boolean;
   skipBotCost: boolean;
   extraIpList: string;
   extraSignatures: string;
+  // #304：数据中心 ASN 名单（内置 + 自定义）与信任 ASN/IP 排除名单（影子观察，不改 isBot 行为）。
+  enableDatacenterAsnList: boolean;
+  customAsnList: string;
+  enableTrustedBotList: boolean;
+  trustedAsnList: string;
+  trustedIpList: string;
 }
 
 export interface SystemSettings {

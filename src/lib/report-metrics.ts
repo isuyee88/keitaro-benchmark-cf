@@ -195,13 +195,19 @@ export function withDerivedMetrics<
     streamUniques?: number;
     globalUniques?: number;
     cost?: number;
+    costAdjusted?: boolean;
     conversions?: number;
     revenue?: number;
     payout?: number;
   } & ConversionCounts,
->(row: T) {
+>(row: T, opts?: { costOverride?: number }) {
   const clicks = row.clicks || 0;
-  const cost = row.cost || 0;
+  // #135：costOverride 在共享指标边界应用一次（绝对设值，非累加）：
+  // 命中则以其覆盖 AE 成本，profit/cpc/roi 均按修正成本推导，并打 costAdjusted 标。
+  const overridden = opts?.costOverride;
+  const adjusted =
+    overridden !== undefined && Number.isFinite(overridden) && overridden >= 0 && overridden !== row.cost;
+  const cost = adjusted ? overridden : row.cost || 0;
   const conversions = row.conversions || 0;
   const revenue = row.revenue || 0;
   const profit = revenue - cost;
@@ -217,6 +223,7 @@ export function withDerivedMetrics<
     ...row,
     ...ucRates,
     cost,
+    costAdjusted: adjusted || row.costAdjusted === true,
     cpc: clicks > 0 ? cost / clicks : 0,
     sales: row.sales || 0,
     leads: row.leads || 0,
@@ -483,5 +490,27 @@ export function mergeGroupedMetrics(rows: GroupedRow[], metrics: GroupedConversi
       revenue: m?.revenue ?? 0,
       payout: m?.payout ?? 0,
     });
+  });
+}
+
+/**
+ * #135 成本修正 overlay：在共享点击/成本指标边界，按分组键把回写成本绝对覆盖一次。
+ * 未命中的键保持原 AE 成本（costAdjusted=false）；命中则置 costAdjusted=true，
+ * 下游 withDerivedMetrics 的 profit/cpc/roi 均基于覆盖后成本推导（docs/report-metrics.md
+ * 「applied once at the shared click/offer metric boundary before network grouping」）。
+ * 输入 correctedByKey = cost-writeback 聚合输出（key → costCorrected），keyOf 给出行分组键。
+ */
+export function applyCostCorrections<T>(
+  rows: T[],
+  correctedByKey: Record<string, number>,
+  keyOf: (row: T) => string,
+): Array<T & { cost?: number; costAdjusted: boolean }> {
+  return rows.map((row) => {
+    const key = keyOf(row);
+    const override = correctedByKey[key];
+    if (override !== undefined && Number.isFinite(override) && override >= 0) {
+      return { ...row, cost: override, costAdjusted: true };
+    }
+    return { ...row, costAdjusted: false };
   });
 }

@@ -61,10 +61,17 @@ export const botSettingsSchema = z.object({
   enableUserAgentList: bool.default(true),
   enableIpList: bool.default(true),
   emptyUaAsBot: bool.default(false),
-  enableSpambotList: bool.default(false),
   skipBotCost: bool.default(false),
   extraIpList: z.string().max(20000).default(""),
   extraSignatures: z.string().max(20000).default(""),
+  // #304 数据中心 ASN 名单（内置 + 自定义）：只驱动影子观察证据，不改 isBot 布尔。
+  // 缺省安全侧——关闭、名单为空 = 不拦截、不排除。
+  enableDatacenterAsnList: bool.default(false),
+  customAsnList: z.string().max(20000).default(""),
+  // #304 信任 ASN/IP 排除名单：优先于名单拒绝；也仅作用于影子证据，不改 isBot。
+  enableTrustedBotList: bool.default(false),
+  trustedAsnList: z.string().max(20000).default(""),
+  trustedIpList: z.string().max(20000).default(""),
 });
 
 export type BotSettings = z.infer<typeof botSettingsSchema>;
