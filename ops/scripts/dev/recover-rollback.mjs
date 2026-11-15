@@ -283,9 +283,11 @@ export async function recoverRollback({
       log("[recover-rollback] 现有证据与自身落盘文件不一致（自相矛盾），按修复模式重写");
     }
     const { decision, releaseRecovery } = markRecovered(recovery);
-    durableJson(file("rollback-deployment.json"), deployment);
-    durableJson(file("rollback-health.json"), healthEvidence);
-    durableJson(file("rollback-protocol.json"), restoration);
+    // 首次写入用排他 fsync（link 语义，绝不覆盖）；修复模式改用原子替换，因为目标是已存在的坏记录。
+    const writeArtifact = repairing ? replaceJson : durableJson;
+    writeArtifact(file("rollback-deployment.json"), deployment);
+    writeArtifact(file("rollback-health.json"), healthEvidence);
+    writeArtifact(file("rollback-protocol.json"), restoration);
     // 决定与发布记录最后写：失败中止时不留下半套索引。
     replaceJson(file("do-lifecycle-recovery.json"), decision);
     replaceJson(file("release.json"), { ...release, recovery: releaseRecovery });
