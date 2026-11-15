@@ -121,6 +121,80 @@ describe("shared click execution", () => {
     expect(JSON.parse(f.writeDataPoint.mock.calls[0][0].blobs[19]).clickContextStatus).toBe("captured");
   });
 
+  it("#304 shadow: writes bot_reason[]+bot_score to AE b19 and ClickContextShard without changing isBot", async () => {
+    const f = setup(
+      {},
+      { privacy: { allowCollectingData: true } },
+      {
+        headers: new Headers({
+          "cf-connecting-ip": "198.51.100.7",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+          "accept-language": "",
+        }),
+        cf: { verifiedBotCategory: "Likely automated", asn: 16509, tlsVersion: "TLSv1" },
+      },
+    );
+    const putContext = vi.fn().mockResolvedValue({ status: "captured" });
+    f.env.CLICK_CONTEXT_DO = {
+      idFromName: () => "id",
+      get: () => ({ putContext }),
+    } as unknown as Env["CLICK_CONTEXT_DO"];
+
+    expect((await f.run()).status).toBe(302);
+
+    // AE b19 = requestContext（index 18）带上影子证据
+    const aeRequestContext = JSON.parse(f.writeDataPoint.mock.calls[0][0].blobs[18]);
+    expect(aeRequestContext.bot_reason).toEqual(["verified_bot"]);
+    expect(aeRequestContext.bot_score).toBe(100);
+
+    // ClickContextShard network 同样带上数组（values() 白名单）
+    const captured = putContext.mock.calls[0][0];
+    expect(captured.network.bot_reason).toEqual(["verified_bot"]);
+    expect(captured.network.bot_score).toBe(100);
+
+    // isBot 布尔绝不变：verified_bot 证据不影响 isBot（阶段2 之前不拦截）
+    expect(f.observe.mock.calls[0][0].isBot).toBe(false);
+    expect(captured.dimensions.isBot).toBe(false);
+    // 且 AE b10 isBot 仍为 "0"
+    expect(f.writeDataPoint.mock.calls[0][0].blobs[9]).toBe("0");
+  });
+
+  it("#304 shadow: datacenter/blacklist evidence is observed but never flips isBot", async () => {
+    const f = setup(
+      {},
+      {
+        privacy: { allowCollectingData: true },
+        bots: {
+          enableIpList: true,
+          extraIpList: "198.51.100.0/24",
+          enableDatacenterAsnList: true,
+        },
+      },
+      {
+        headers: new Headers({
+          "cf-connecting-ip": "198.51.100.7",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+          "accept-language": "en-US,en;q=0.9",
+        }),
+        cf: { asn: 16509, tlsVersion: "TLSv1.3" },
+      },
+    );
+    const putContext = vi.fn().mockResolvedValue({ status: "captured" });
+    f.env.CLICK_CONTEXT_DO = {
+      idFromName: () => "id",
+      get: () => ({ putContext }),
+    } as unknown as Env["CLICK_CONTEXT_DO"];
+    expect((await f.run()).status).toBe(302);
+
+    const aeRequestContext = JSON.parse(f.writeDataPoint.mock.calls[0][0].blobs[18]);
+    // list:ip + datacenter_asn 命中（isConfiguredBot 会把 isBot 置 true）
+    expect(aeRequestContext.bot_reason).toContain("list:ip");
+    expect(aeRequestContext.bot_reason).toContain("datacenter_asn:16509");
+    // isBot 布尔仍由 isConfiguredBot 决定（此处为 true），证据不二次改动
+    expect(f.observe.mock.calls[0][0].isBot).toBe(true);
+    expect(f.writeDataPoint.mock.calls[0][0].blobs[9]).toBe("1");
+  });
+
   it.each([
     [{}, { privacy: { allowCollectingData: false } }],
     [{ collectClicks: false }, { privacy: { allowCollectingData: true } }],
