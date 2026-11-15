@@ -118,13 +118,28 @@ export async function loadDomainForHostPolicy(env: Env, host: string): Promise<H
 }
 
 /** Host 策略缓存：命中和未命中都缓存，避免每个 SPA 请求都读 D1（60s TTL）。
- *  清单变更后最多 60s 生效；安全侧默认关（缺省 noindex/无 catch/无 admin 入口）不受延迟影响放大。 */
+ *  清单变更后最多 60s 生效；安全侧默认关（缺省 noindex/无 catch/无 admin 入口）不受延迟影响放大。
+ *  域变更路径（create/update/archive/delete/attach/detach）必须调用 invalidateHostPolicyCache 主动失效。 */
 const HOST_POLICY_CACHE_TTL = 60;
 const hostPolicyCacheKey = (host: string) => `hostpolicy:v1:${host}`;
 type HostPolicyCache = {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, opts?: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
 };
+
+/** 主动失效单个 host 的 Host 策略缓存（写库成功后调用）。失败不抛——TTL(60s) 兜底收敛；
+ *  记录 console.warn（event + hostname）供排查。 */
+export async function invalidateHostPolicyCache(env: Env, host: string): Promise<void> {
+  if (!host) return;
+  const cache = (env.DOMAIN_CONFIG_CACHE as unknown as HostPolicyCache | undefined) ?? null;
+  if (!cache || typeof cache.delete !== "function") return;
+  try {
+    await cache.delete(hostPolicyCacheKey(host));
+  } catch {
+    console.warn({ event: "hostpolicy_cache_invalidate_failed", hostname: host });
+  }
+}
 
 export async function loadHostPolicyCached(
   env: Env,
@@ -166,9 +181,18 @@ function hostOf(url: string, header?: string | null): string {
 
 export type HostPolicyLoader = (env: Env, host: string) => Promise<HostTrackingDomainRow | null>;
 
+/** 资产路径（静态文件或 /assets/*）：任何域都可服务，不含管理 UI 语义，但仍受 noindex 约束。 */
+export function isAssetPath(path: string): boolean {
+  const p = path || "/";
+  return p.startsWith("/assets/") || /\.[a-z0-9]+$/i.test(p);
+}
+
 /** Host 策略中间件工厂。loader 可注入（测试）；默认走「KV 缓存 → D1」。 */
 export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomainForHostPolicy) {
-  return async function hostPolicyMiddleware(c: Context<{ Bindings: Env }>, next: () => Promise<void>) {
+  return async function hostPolicyMiddleware(
+    c: Context<{ Bindings: Env; Variables: { hostPolicy: HostPolicy } }>,
+    next: () => Promise<void>,
+  ) {
     const host = hostOf(c.req.url, c.req.header("host"));
     const url = new URL(c.req.url);
     // 服务路径（/api、/c、/cta、/click_api 等既有路由）不需要 Host 策略：它们由各自路由处理，
@@ -212,28 +236,30 @@ export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomain
 
     // X-Robots-Tag 落到所有被服务域响应（managed 域不索引）。
     if (policy.noindex) c.header("X-Robots-Tag", "noindex");
+    // 把策略暴露给 app 兜底：notFound 里的 ASSETS 响应不会自动继承 c.header，需显式复制。
+    c.set("hostPolicy", policy);
 
-    // 3) 管理面板入口 gate：仅 adminDashboardAllowed 才放行 SPA 入口/静态资产；否则显式 404。
+    // 3) 静态资产：不含管理 UI 语义，任何服务态域都可服务（noindex 已按策略设置）。
+    if (isAssetPath(path)) return next();
+
+    // 4) 管理面板入口 gate：仅 adminDashboardAllowed 才放行 SPA 入口；否则显式 404。
     if (isAdminEntryPath(path)) {
       return policy.adminDashboardAllowed
         ? next()
         : c.json({ ok: false, status: 404, error: "admin panel is not enabled on this domain" }, 404);
     }
 
-    // 4) catch_not_found：未知（非服务、非管理入口）路径兜底到默认 Campaign。
-    if (!isServicePath(path)) {
-      if (policy.catchEnabled) {
-        if (policy.catchNotFoundCampaignId) {
-          const target = `/c/${policy.catchNotFoundCampaignId}${url.search}`;
-          return c.redirect(target, 302);
-        }
-        // 1 但缺 default_campaign_id：显式回退 404（不放流量），并给出可操作文案。
-        return c.json({ ok: false, status: 404, error: "catch_not_found enabled but no default campaign is set" }, 404);
+    // 5) 未知（非服务、非资产、非入口）路径：
+    if (policy.catchEnabled) {
+      if (policy.catchNotFoundCampaignId) {
+        const target = `/c/${policy.catchNotFoundCampaignId}${url.search}`;
+        return c.redirect(target, 302);
       }
-      // 未开启 catch_not_found：保持 404（交给 app.notFound）。
-      return next();
+      // 1 但缺 default_campaign_id：显式回退 404（不放流量），并给出可操作文案。
+      return c.json({ ok: false, status: 404, error: "catch_not_found enabled but no default campaign is set" }, 404);
     }
-
+    // 未开启 catch：服务态域上不得回落到管理 SPA（否则 deep link 绕过 admin gate）→ 显式 404。
+    if (!policy.adminDashboardAllowed) return c.json({ ok: false, status: 404 }, 404);
     return next();
   };
 }

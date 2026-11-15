@@ -29,6 +29,6 @@ export function noStore(c: AppContext): void {
 }
 
 /** 兜底中间件用：路由已显式声明策略时不覆盖。 */
-export function noStoreIfAbsent(c: AppContext): void {
+export function noStoreIfAbsent(c: { res: { headers: Headers } }): void {
   if (!c.res.headers.has("Cache-Control")) c.res.headers.set("Cache-Control", "no-store");
 }

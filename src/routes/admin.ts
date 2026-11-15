@@ -30,6 +30,7 @@ import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain } from "../lib/domain-check";
 import { attachDomain, createCloudflareClient, detachDomain, type CloudflareClient } from "../lib/domain-orchestration";
 import { loadDomainForCf } from "../lib/domain-orchestration";
+import { invalidateHostPolicyCache } from "../lib/host-policy";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
 import { syncSourceConfig } from "../lib/source-config";
 import { guardTargetLifecycle, liveTargetReferences } from "../lib/target-lifecycle";
@@ -399,6 +400,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
 
     r.post("/:id/attach", async (c) => {
       const out = await attachDomain(c.env.DB, clientFor(c), c.req.param("id"));
+      if (out.ok && out.hostname) await invalidateHostPolicyCache(c.env, out.hostname);
       return c.json(
         {
           ok: out.ok,
@@ -415,6 +417,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
 
     r.post("/:id/detach", async (c) => {
       const out = await detachDomain(c.env.DB, clientFor(c), c.req.param("id"));
+      if (out.ok && out.hostname) await invalidateHostPolicyCache(c.env, out.hostname);
       return c.json(
         {
           ok: out.ok,
@@ -431,6 +434,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     // reattach = attach（幂等）：归档 restore 之后调用即完成「归档 detach → 恢复 reattach」旅程。
     r.post("/:id/reattach", async (c) => {
       const out = await attachDomain(c.env.DB, clientFor(c), c.req.param("id"));
+      if (out.ok && out.hostname) await invalidateHostPolicyCache(c.env, out.hostname);
       return c.json(
         {
           ok: out.ok,
@@ -658,6 +662,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .first();
     const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
     await syncOfferCache(c, name, serialized);
+    // #147 主动失效：域创建后清掉其 Host 策略缓存（否则最长 60s 用旧策略）。
+    if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
     return c.json({ ok: true, row: serialized }, 201);
   });
   r.put("/:id", async (c) => {
@@ -713,6 +719,18 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
             .bind(id)
             .first<Record<string, unknown>>()
         : null;
+    // #147 主动失效：域更新/改名需旧 hostname（改名场景旧键与新键都删）。
+    let domainOldHost: string | null = null;
+    if (name === "domains") {
+      try {
+        const drow = await c.env.DB.prepare("SELECT hostname FROM domains WHERE id=? AND archived_at IS NULL")
+          .bind(id)
+          .first<{ hostname: string }>();
+        domainOldHost = drow?.hostname ?? null;
+      } catch {
+        domainOldHost = null;
+      }
+    }
     if (name === "campaigns" && !before) return c.json({ ok: false, status: 404, error: "not found" }, 404);
     const invalidLandingContent =
       name === "landings" &&
@@ -859,6 +877,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .first();
     const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
     await syncOfferCache(c, name, serialized);
+    // #147 主动失效：域更新后清旧键（改名）+新键；写库成功后才执行，失败不回滚。
+    if (name === "domains" && serialized?.hostname) {
+      const next = String(serialized.hostname);
+      await invalidateHostPolicyCache(c.env, next);
+      if (domainOldHost && domainOldHost !== next) await invalidateHostPolicyCache(c.env, domainOldHost);
+    }
     return c.json({ ok: true, row: serialized });
   });
   r.delete("/:id", async (c) => {
@@ -892,6 +916,18 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (name === "flows") {
       flowBefore = await loadFlowDetail(c.env.DB, id);
       flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
+    }
+    // #147 主动失效：归档域需 hostname（归档后查不到，先读）。
+    let domainHostname: string | null = null;
+    if (name === "domains") {
+      try {
+        const drow = await c.env.DB.prepare("SELECT hostname FROM domains WHERE id=?")
+          .bind(id)
+          .first<{ hostname: string }>();
+        domainHostname = drow?.hostname ?? null;
+      } catch {
+        domainHostname = null;
+      }
     }
     const sourceRoutes = flowBefore
       ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN, c.env)
@@ -961,6 +997,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     } else if (name === "sources" || name === "networks") {
       await syncOfferCache(c, name, { id, archived_at: new Date().toISOString() });
     }
+    // #147 主动失效：归档域后清其 Host 策略缓存。
+    if (name === "domains" && domainHostname) await invalidateHostPolicyCache(c.env, domainHostname);
     return c.json({ ok: true, archived: true });
   });
 

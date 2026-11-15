@@ -2,10 +2,16 @@
 // 用真实 SQLite（createTestD1，含 0053 列）+ 注入 fake CloudflareClient，驱动四条主路径：
 //   ① 幂等；② CF 成功 + D1 写失败 → 回滚 CF（cf_rolled_back）；③ D1 attaching 成功 + CF 失败
 //   → error（CF 未残留）；④ 归档不可 attach；⑤ detach 幂等 / CF 成功 + D1 写失败 → drift。
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 import { createTestD1 } from "./testing/sqlite-d1";
-import { attachDomain, detachDomain, validateCloudflareCandidate, type CloudflareClient } from "./domain-orchestration";
+import {
+  attachDomain,
+  createCloudflareClient,
+  detachDomain,
+  validateCloudflareCandidate,
+  type CloudflareClient,
+} from "./domain-orchestration";
 
 let DB: any;
 
@@ -174,5 +180,83 @@ describe("detachDomain：状态机与部分失败补偿", () => {
     const row = await DB.prepare("SELECT cf_status, cf_err_note FROM domains WHERE id='1'").first();
     expect(row.cf_status).toBe("error");
     expect(row.cf_err_note).toMatch(/cf_detached_d1_failed/);
+  });
+});
+
+describe("createCloudflareClient（真实现端点语义，stub fetch 定向）", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** 收窄 union：失败分支取 error。 */
+  const errOf = (r: { ok: boolean; error?: string }): string => (r.ok ? "unexpected ok" : (r.error ?? "no error"));
+
+  const ENV = { CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct", CF_WORKER_NAME: "keitaro-benchmark-cf" } as never;
+
+  it("未配置凭据 → 未配置错误（不伪造成功）", async () => {
+    const client = createCloudflareClient({} as never);
+    const a = await client.ensureAttached("qa.example.com");
+    expect(a.ok).toBe(false);
+    expect(errOf(a)).toMatch(/not configured/);
+  });
+
+  it("attach 用 PUT /workers/domains/{hostname} + {hostname,service} body，success 返回 ok", async () => {
+    const calls: { url: string; opts: { method?: string; body?: string } }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, opts: { method?: string; body?: string }) => {
+        calls.push({ url: String(url), opts });
+        return new Response(
+          JSON.stringify({ success: true, result: { id: "qa.example.com", zone_id: "zone-abc", status: "pending" } }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }),
+    );
+    const client = createCloudflareClient(ENV);
+    const out = await client.ensureAttached("qa.example.com");
+    expect(out.ok).toBe(true);
+    expect(calls[0].url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/workers/domains/qa.example.com");
+    expect(calls[0].opts.method).toBe("PUT");
+    expect(JSON.parse(calls[0].opts.body ?? "{}")).toEqual({
+      hostname: "qa.example.com",
+      service: "keitaro-benchmark-cf",
+    });
+  });
+
+  it("业务校验错误（如 10092）→ error 回显 [code] 文案", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ success: false, errors: [{ code: 10092, message: "invalid worker domain" }] }),
+            {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            },
+          ),
+      ),
+    );
+    const client = createCloudflareClient(ENV);
+    const out = await client.ensureAttached("qa.example.com");
+    expect(out.ok).toBe(false);
+    expect(errOf(out)).toMatch(/\[10092\]/);
+  });
+
+  it("detach 走 DELETE；404（本就不存在）幂等为 ok", async () => {
+    const calls: { opts: { method?: string } }[] = [];
+    const fetchMock = vi.fn(async (_url: string, opts: { method?: string }) => {
+      calls.push({ opts });
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createCloudflareClient(ENV);
+    const absent = await client.ensureDetached("gone.example.com");
+    expect(absent.ok).toBe(true);
+    expect(calls[0].opts.method).toBe("DELETE");
   });
 });

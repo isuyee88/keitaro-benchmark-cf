@@ -6,6 +6,7 @@ import type {
   WorkerVersionMetadata,
   DurableObjectNamespace,
   RateLimit,
+  Fetcher,
 } from "@cloudflare/workers-types";
 
 // 业务侧 M1 预留：冻结 token 载荷字段名（M2 起使用，勿改）
@@ -31,6 +32,8 @@ export interface Ct3TokenPayload {
 export interface Env {
   // Cloudflare bindings（wrangler.jsonc 声明；运行时由 __BaseEnv_Env 提供）
   DB: D1Database;
+  /** 静态资产 binding：run_worker_first=true 后由 Worker 显式服务 SPA 与 assets（#147 Host 策略必需）。 */
+  ASSETS?: Fetcher;
   DOMAIN_CONFIG_CACHE: KVNamespace;
   LANDING_PAGE_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;

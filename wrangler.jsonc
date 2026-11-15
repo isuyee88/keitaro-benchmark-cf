@@ -35,11 +35,16 @@
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
-  // not_found_handling=SPA：非静态、非 Worker-first 的深链返回 index.html，供 React Router 接管。
-  // run_worker_first：点击、CTA、中间跳转与 API 路径始终先走 Worker，不被静态 fallback 吞掉。
+  // not_found_handling=SPA：未命中静态资产的深链返回 index.html，供 React Router 接管。
+  // run_worker_first: true —— 所有请求先过 Worker。原因：Host 策略（admin_dashboard gate /
+  // catch_not_found / robots / noindex / https）必须能看见真实入口；若只在部分路径 worker-first，
+  // 其余路径由资产层直接响应，策略就是死代码（2026-11-16 QA 发现的真实缺陷）。
+  // Worker 兜底用 env.ASSETS.fetch 显式服务静态资产与 SPA fallback，见 src/app.ts notFound。
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/c/*", "/cta/*", "/lp-redirect/*", "/api/*", "/click_api/*"],
+    "run_worker_first": true,
+    // Worker 通过 env.ASSETS 显式服务资产与 SPA fallback —— run_worker_first=true 时必须声明 binding。
+    "binding": "ASSETS",
   },
   "d1_databases": [
     {

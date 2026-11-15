@@ -1604,4 +1604,40 @@ describe("#schema-alignment 新字段 read-back（0029）", () => {
     expect(body.ok).toBe(false);
     expect(body.error).toMatch(/not configured/);
   });
+
+  it("domains：#147 Host 策略缓存在创建/更新/改名/归档/attach/detach 时主动失效", async () => {
+    const hpKey = (h: string) => `hostpolicy:v1:${h}`;
+    // 创建 → 删新键。
+    const created = await call("POST", "/api/admin/domains", { hostname: "inv.example.com" });
+    expect(created.status).toBe(201);
+    expect(KV.delete).toHaveBeenCalledWith(hpKey("inv.example.com"));
+    const id = ((await created.json()) as any).row.id;
+
+    // 更新（同 host）+ 改名：旧键与新键都删。
+    const upd = await call("PUT", `/api/admin/domains/${id}`, { hostname: "inv.example.com", admin_dashboard: 1 });
+    expect(upd.status).toBe(200);
+    expect(KV.delete).toHaveBeenCalledWith(hpKey("inv.example.com"));
+    const renamed = await call("PUT", `/api/admin/domains/${id}`, { hostname: "renamed.example.com" });
+    expect(renamed.status).toBe(200);
+    expect(KV.delete).toHaveBeenCalledWith(hpKey("inv.example.com"));
+    expect(KV.delete).toHaveBeenCalledWith(hpKey("renamed.example.com"));
+
+    // attach / detach（注入假 CF_CLIENT）→ 删该 host 键。
+    const cfClient = {
+      ensureAttached: vi.fn(async () => ({ ok: true, zoneId: "z", domainId: "d" })),
+      ensureDetached: vi.fn(async () => ({ ok: true })),
+    };
+    const cfEnv = { ...env(), CF_CLIENT: cfClient } as any;
+    const attach = await app.request(`/api/admin/domains/${id}/attach`, { method: "POST", ...AUTH }, cfEnv);
+    expect(attach.status).toBe(200);
+    expect(KV.delete).toHaveBeenCalledWith(hpKey("renamed.example.com"));
+    const detach = await app.request(`/api/admin/domains/${id}/detach`, { method: "POST", ...AUTH }, cfEnv);
+    expect(detach.status).toBe(200);
+    expect(KV.delete).toHaveBeenCalledWith(hpKey("renamed.example.com"));
+
+    // 归档（DELETE=软删）→ 删该 host 键。
+    const arch = await call("DELETE", `/api/admin/domains/${id}`);
+    expect(arch.status).toBe(200);
+    expect(KV.delete).toHaveBeenCalledWith(hpKey("renamed.example.com"));
+  });
 });

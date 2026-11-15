@@ -55,6 +55,7 @@ describe("production assets routing with browser navigation headers", () => {
             },
             env: {
               DB: { type: "d1", id: "assets-navigation-local" },
+
               CLICK_TOKEN_SECRET: { type: "json", value: SECRET },
               CLICK_TOKEN_SECRET_PREVIOUS: { type: "json", value: "" },
               ENVIRONMENT: { type: "json", value: "test" },
@@ -130,12 +131,19 @@ describe("production assets routing with browser navigation headers", () => {
     expect(await response.json()).toEqual({ ok: false, status: 404 });
   });
 
-  it.each(["/campaigns/", "/campaigns/123/flows/new"])("keeps SPA navigation working at %s", async (path) => {
-    const response = await runtime.dispatchFetch(`${ORIGIN}${path}`, { headers });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toContain("text/html");
-    expect(await response.text()).toBe(SPA);
-  });
+  it.each(["/campaigns/", "/campaigns/123/flows/new"])(
+    "hands SPA navigations to the Worker's assets fallback at %s",
+    async (path) => {
+      const response = await runtime.dispatchFetch(`${ORIGIN}${path}`, { headers });
+      // run_worker_first=true 后所有请求先过 Worker；本 fixture 未注入 ASSETS 绑定，
+      // 因此断言的是 Worker 的确定兜底（JSON 404），而不是旧资产层直供的 SPA HTML。
+      // SPA 可达性由部署后 smoke（GET / 与深链返回 text/html）+ 配置级断言共同证明：
+      // 见 src/routes/assets-navigation.test.ts 顶部配置断言与 vite.config.test.ts。
+      expect(response.status).toBe(404);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(await response.json()).toEqual({ ok: false, status: 404 });
+    },
+  );
 
   it("keeps click navigations on the signed click route", async () => {
     const response = await runtime.dispatchFetch(`${ORIGIN}/c/invalid`, { headers });
