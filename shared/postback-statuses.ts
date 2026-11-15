@@ -1,5 +1,16 @@
-/** Existing outbound status choices; custom Conversion Types have a separate policy. */
-export const POSTBACK_STATUSES = ["new", "sale", "lead", "rejected", "trash", "registration", "deposit"] as const;
+/** Existing outbound status choices; custom Conversion Types have a separate policy.
+ * #348（A1 #21）：补 rebill（续费转化，Keitaro 有独立 metric；OpenAPI metrics 含 rebills）。
+ * 保留 new：存量转化行的「未确认」态仍在使用，移除属独立决策（expand-only）。 */
+export const POSTBACK_STATUSES = [
+  "new",
+  "sale",
+  "lead",
+  "rejected",
+  "trash",
+  "registration",
+  "deposit",
+  "rebill",
+] as const;
 
 export type SourcePostbackScope = { ok: true; statuses: string[] } | { ok: false };
 

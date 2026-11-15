@@ -37,7 +37,9 @@ export const progressionEventSchema = z
       .min(1)
       .max(128)
       .regex(/^[A-Za-z0-9:_-]+$/),
-    responseKind: z.enum(["html", "http301", "http302", "meta", "js"]),
+    // #348：offer redirect 类型补 remote/formsubmit/curl——responseKind 记录配置的重定向类别
+    //（与 meta/js 同口径：记录类别而非物理状态码，独立 runtime 透传）。
+    responseKind: z.enum(["html", "http301", "http302", "meta", "js", "formsubmit", "remote", "curl"]),
     country: z.string().regex(/^(?:[A-Z]{2})?$/),
     device: z.enum(["", "unknown", "desktop", "mobile", "tablet", "bot"]),
     os: machineLabel,

@@ -320,6 +320,183 @@ describe("postback-outbound", () => {
     });
   });
 
+  // #348：S2S 出站宏扩展（A1 差异表 #26）。口径出处：
+  // docs.keitaro.io/en/campaigns-and-streams/s2s-postback-placeholders.html
+  // - {status:mapping} / {status:lead=0 sale=1}：状态字典映射，无映射回落原状态
+  // - {revenue:USD,2}：小数位格式化（币种不换汇——无汇率源，#346 口径 [design-decision-needed]）
+  // - {revenue:70%}：百分比 = revenue×70%
+  // - {unix_timestamp} / {conversion_time:Y-m-d H:i:s,TZ}：时间宏（conversion created_at）
+  describe("#348 macro extension", () => {
+    const rec: ConversionRecord = {
+      ...mockRec,
+      status: "sale",
+      revenue: 100.5,
+      createdAt: "2026-11-15T07:08:09.000Z",
+    };
+    const postback = (value: string): CampaignEntity => ({
+      id: "camp_789",
+      s2s_postbacks: JSON.stringify([{ name: "pb", value, method: "GET" }]),
+    });
+    const sourceWithMapping = (mapping?: string): SourceEntity => ({ id: "source_jkl", s2s_status_mapping: mapping });
+
+    it("resolves {status:mapping} from the Source status mapping config", () => {
+      const source = sourceWithMapping('{"sale":"converted","lead":"pending"}');
+      const reqs = buildPostbackRequests(rec, postback("https://a.com/pb?st={status:mapping}"), source, null);
+      expect(reqs[0].url).toBe("https://a.com/pb?st=converted");
+    });
+
+    it("falls back to the original status without mapping config or a matching key", () => {
+      const template = "https://a.com/pb?st={status:mapping}";
+      expect(buildPostbackRequests(rec, postback(template), null, null)[0].url).toBe("https://a.com/pb?st=sale");
+      expect(buildPostbackRequests(rec, postback(template), sourceWithMapping('{"lead":"pending"}'), null)[0].url).toBe(
+        "https://a.com/pb?st=sale",
+      );
+      expect(buildPostbackRequests(rec, postback(template), sourceWithMapping("{bad json"), null)[0].url).toBe(
+        "https://a.com/pb?st=sale",
+      );
+    });
+
+    it("resolves the Keitaro inline mapping syntax {status:lead=0 sale=1}", () => {
+      const template = "https://a.com/pb?st={status:lead=0 sale=1}";
+      expect(buildPostbackRequests(rec, postback(template), null, null)[0].url).toBe("https://a.com/pb?st=1");
+      expect(buildPostbackRequests({ ...rec, status: "lead" }, postback(template), null, null)[0].url).toBe(
+        "https://a.com/pb?st=0",
+      );
+      // 未命中映射键回落原状态；内联映射不依赖 Source 配置
+      expect(buildPostbackRequests({ ...rec, status: "deposit" }, postback(template), null, null)[0].url).toBe(
+        "https://a.com/pb?st=deposit",
+      );
+    });
+
+    it("formats {revenue:USD,2} with fixed decimals and keeps negative semantics", () => {
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?r={revenue:USD,2}"), null, null)[0].url).toBe(
+        "https://a.com/pb?r=100.50",
+      );
+      expect(
+        buildPostbackRequests(
+          { ...rec, revenue: -12.34 },
+          postback("https://a.com/pb?r={revenue:USD,2}"),
+          null,
+          null,
+        )[0].url,
+      ).toBe("https://a.com/pb?r=-12.34");
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?r={revenue:USD,0}"), null, null)[0].url).toBe(
+        "https://a.com/pb?r=101",
+      );
+      // 小数位超界收敛到 6 位（100.5 → toFixed(6)）
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?r={revenue:USD,9}"), null, null)[0].url).toBe(
+        "https://a.com/pb?r=100.500000",
+      );
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?r={revenue:abc}"), null, null)[0].url).toBe(
+        "https://a.com/pb?r=100.5",
+      );
+      expect(
+        buildPostbackRequests(
+          { ...rec, revenue: undefined },
+          postback("https://a.com/pb?r={revenue:USD,2}"),
+          null,
+          null,
+        )[0].url,
+      ).toBe("https://a.com/pb?r=");
+    });
+
+    it("computes {revenue:70%} as revenue times the percent", () => {
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?r={revenue:70%}"), null, null)[0].url).toBe(
+        "https://a.com/pb?r=70.35",
+      );
+      expect(
+        buildPostbackRequests({ ...rec, revenue: -10 }, postback("https://a.com/pb?r={revenue:50%}"), null, null)[0]
+          .url,
+      ).toBe("https://a.com/pb?r=-5.00");
+    });
+
+    it("resolves {unix_timestamp} from the conversion createdAt in whole seconds", () => {
+      const expected = String(Math.floor(Date.parse("2026-11-15T07:08:09.000Z") / 1000));
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?ts={unix_timestamp}"), null, null)[0].url).toBe(
+        `https://a.com/pb?ts=${expected}`,
+      );
+      expect(
+        buildPostbackRequests(
+          { ...rec, createdAt: undefined },
+          postback("https://a.com/pb?ts={unix_timestamp}"),
+          null,
+          null,
+        )[0].url,
+      ).toBe("https://a.com/pb?ts=");
+    });
+
+    it("formats {conversion_time:format,timezone} with the Keitaro token subset", () => {
+      const template = "https://a.com/pb?t={conversion_time:Y-m-d H:i:s,UTC}";
+      expect(buildPostbackRequests(rec, postback(template), null, null)[0].url).toBe(
+        "https://a.com/pb?t=2026-11-15%2007%3A08%3A09",
+      );
+      expect(
+        buildPostbackRequests(
+          rec,
+          postback("https://a.com/pb?t={conversion_time:Y-m-d H:i:s,Asia/Shanghai}"),
+          null,
+          null,
+        )[0].url,
+      ).toBe("https://a.com/pb?t=2026-11-15%2015%3A08%3A09");
+      // 无参数默认 Y-m-d H:i:s + UTC；非法时区回落 UTC；缺失 createdAt 回落空串
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?t={conversion_time}"), null, null)[0].url).toBe(
+        "https://a.com/pb?t=2026-11-15%2007%3A08%3A09",
+      );
+      expect(
+        buildPostbackRequests(
+          rec,
+          postback("https://a.com/pb?t={conversion_time:Y-m-d H:i:s,Mars/Olympus}"),
+          null,
+          null,
+        )[0].url,
+      ).toBe("https://a.com/pb?t=2026-11-15%2007%3A08%3A09");
+      expect(
+        buildPostbackRequests(
+          { ...rec, createdAt: undefined },
+          postback("https://a.com/pb?t={conversion_time}"),
+          null,
+          null,
+        )[0].url,
+      ).toBe("https://a.com/pb?t=");
+    });
+
+    it("keeps the single-encoding contract: template values are encoded once, param values via URLSearchParams", () => {
+      const reqs = buildPostbackRequests(
+        { ...rec, status: "sale", conversionId: "conv 1&2" },
+        postback("https://a.com/pb?c={conversion_id}&t={conversion_time:Y-m-d H:i:s,UTC}"),
+        null,
+        null,
+      );
+      expect(reqs[0].url).toBe("https://a.com/pb?c=conv%201%262&t=2026-11-15%2007%3A08%3A09");
+    });
+
+    it("resolves macros appended as params with URLSearchParams encoding", () => {
+      const campaign: CampaignEntity = {
+        id: "camp_789",
+        s2s_postbacks: JSON.stringify([
+          {
+            name: "pb",
+            value: "https://a.com/pb",
+            method: "POST",
+            params: [{ name: "st", value: "{status:mapping}" }],
+          },
+        ]),
+      };
+      const reqs = buildPostbackRequests(rec, campaign, sourceWithMapping('{"sale":"converted"}'), null);
+      expect(reqs[0].body).toBe("st=converted");
+    });
+
+    it("accepts a postback row with all eight statuses including rebill", () => {
+      const statuses = ["new", "sale", "lead", "rejected", "trash", "registration", "deposit", "rebill"];
+      const campaign: CampaignEntity = {
+        id: "camp_789",
+        s2s_postbacks: JSON.stringify([{ name: "pb", value: "https://a.com/pb", statuses }]),
+      };
+      expect(buildPostbackRequests({ ...rec, status: "rebill" }, campaign, null, null)).toHaveLength(1);
+      expect(buildPostbackRequests({ ...rec, status: "sale" }, campaign, null, null)).toHaveLength(1);
+    });
+  });
+
   describe("sendPostbackRequests", () => {
     it("delivers a valid GET whose appended parameters extend it beyond the template length limit", async () => {
       const postbacks = JSON.stringify([

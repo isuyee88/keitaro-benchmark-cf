@@ -64,6 +64,8 @@ const MIGRATIONS = [
   "0049_landing_delivery_versions.sql",
   "0050_progression_delivery_epoch_boundaries.sql",
   "0051_landing_publication_guard_snapshots.sql",
+  // #348：S2S 状态字典列（{status:mapping} 映射来源），expand-only ADD COLUMN。
+  "0052_source_s2s_status_mapping.sql",
 ];
 
 interface SqliteStatement {

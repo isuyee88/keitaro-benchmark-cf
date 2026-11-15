@@ -9,7 +9,8 @@ import {
   isAllowedOutboundPostbackUrlTemplate,
   MAX_POSTBACK_TARGETS,
 } from "./outbound-url";
-import { readSourcePostbackScope } from "../../shared/postback-statuses";
+import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postback-statuses";
+import { parseS2SStatusMapping, type S2SStatusMapping } from "../../shared/s2s-status-mapping";
 import { sourcePostbackEnabled } from "./conversion-type-postback";
 import type { ConversionType } from "./settings";
 
@@ -30,6 +31,7 @@ export interface SourceEntity {
   id: string;
   s2s_postback?: string | null; // URL 模板字符串
   s2s_statuses?: string | null; // JSON status list; missing/empty preserves unrestricted delivery.
+  s2s_status_mapping?: string | null; // #348：JSON 状态字典 {"sale":"converted"}，供 {status:mapping} 改写
 }
 
 export interface NetworkEntity {
@@ -59,28 +61,155 @@ export interface PostbackResult {
   queueState?: "delivered" | "deferred" | "failed" | "lease_lost";
 }
 
-/** 占位符替换（Keitaro 核心 8 占位符）。
- * 占位符格式：{click_id}/{conversion_id}/{revenue}/{payout}/{cost}/{status}/{offer_id}/{campaign_id}
- * 缺失值替换为空串；URL 中的值按 component 编码，参数值交给 URLSearchParams 编码。
+/** 占位符替换（Keitaro 核心 8 占位符 + #348 扩展宏）。
+ * 基础 8 宏：{click_id}/{conversion_id}/{revenue}/{payout}/{cost}/{status}/{offer_id}/{campaign_id}
+ * #348 扩展（A1 差异表 #26；口径 docs.keitaro.io …/s2s-postback-placeholders.html）：
+ * - {status:mapping}：状态字典改写（映射来源 = Source 配置 s2s_status_mapping）；无映射/无键回落原状态
+ * - {status:k1=v1 k2=v2}：Keitaro 内联映射语法（「Replacing Keitaro status to another one」）
+ * - {revenue:USD,2}：小数位格式化；币种仅校验不换汇（无汇率源，#346 口径 [design-decision-needed]）
+ * - {revenue:70%}：百分比 = revenue×70%
+ * - {unix_timestamp}：conversion created_at 的整秒 Unix 时间戳（Keitaro 清单外，按任务要求补充）
+ * - {conversion_time:Y-m-d H:i:s,TZ}：转化时间，Keitaro PHP 风格 token 子集（Y m d H i s）
+ * 缺失值替换为空串；URL 中的值按 component 编码，参数值交给 URLSearchParams 编码（单次编码契约）。
  */
-function replacePlaceholders(template: string, rec: ConversionRecord, encode = false): string {
-  const values: Record<string, string> = {
-    click_id: rec.clickId || "",
-    conversion_id: rec.conversionId || "",
-    revenue: rec.revenue !== undefined ? String(rec.revenue) : "",
-    payout: rec.payout !== undefined ? String(rec.payout) : "",
-    cost: rec.cost !== undefined ? String(rec.cost) : "",
-    status: rec.status || "",
-    offer_id: rec.offerId || "",
-    campaign_id: rec.campaignId || "",
+const MACRO_PATTERN =
+  /\{(click_id|conversion_id|revenue|payout|cost|status|offer_id|campaign_id|unix_timestamp|conversion_time)(?::([^{}]*))?\}/gi;
+
+function mappedValueOk(value: string): boolean {
+  return /^[A-Za-z0-9_.:-]{1,64}$/.test(value);
+}
+
+/** 解析 {status:...} 的改写目标；解析失败一律回落原状态（改写是展示语义，不是投递门槛）。 */
+function resolveStatusMacro(
+  args: string | undefined,
+  rec: ConversionRecord,
+  mapping: S2SStatusMapping | undefined,
+): string {
+  const status = rec.status || "";
+  if (args === undefined) return status;
+  const spec = args.trim();
+  if (/^mapping$/i.test(spec)) {
+    if (!mapping || !status) return status;
+    return mapping[status.toLowerCase()] ?? status;
+  }
+  // Keitaro 内联映射：空格分隔的 k=v 对；任一 token 非法 → 整体回落原状态
+  const tokens = spec.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return status;
+  const inline = new Map<string, string>();
+  for (const token of tokens) {
+    const eq = token.indexOf("=");
+    if (eq <= 0) return status;
+    const key = token.slice(0, eq).toLowerCase();
+    const value = token.slice(eq + 1);
+    if (!/^[a-z0-9_:-]{1,32}$/.test(key) || !mappedValueOk(value)) return status;
+    inline.set(key, value);
+  }
+  return inline.get(status.toLowerCase()) ?? status;
+}
+
+/** {revenue:SPEC}：SPEC = 「CUR,DEC」（小数位 0-6，币种不换汇）或「N%」（revenue×N/100）。 */
+function resolveRevenueMacro(args: string | undefined, rec: ConversionRecord): string {
+  if (rec.revenue === undefined || !Number.isFinite(rec.revenue)) return "";
+  if (args === undefined) return String(rec.revenue);
+  const spec = args.trim();
+  const decimals = /^([A-Za-z]{3})\s*,\s*(\d{1,2})$/.exec(spec);
+  if (decimals) {
+    const places = Math.min(Number(decimals[2]), 6);
+    return rec.revenue.toFixed(places);
+  }
+  const percent = /^(\d{1,3}(?:\.\d+)?)%$/.exec(spec);
+  if (percent) {
+    // 负值语义（#346）：rejected 扣回对冲——百分比同样保持符号
+    return ((rec.revenue * Number(percent[1])) / 100).toFixed(2);
+  }
+  return String(rec.revenue);
+}
+
+/** 用 Intl 按目标时区取日历字段；非法时区回落 UTC（与 Keitaro {date} 默认 UTC 口径一致）。 */
+function zonedParts(date: Date, timeZone: string): Record<string, string> {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const out: Record<string, string> = {};
+  for (const part of parts.formatToParts(date)) if (part.type !== "literal") out[part.type] = part.value;
+  return out;
+}
+
+/** {conversion_time:FMT,TZ}：Keitaro PHP 风格 token 子集 Y m d H i s；缺省 Y-m-d H:i:s + UTC。 */
+function resolveConversionTimeMacro(args: string | undefined, rec: ConversionRecord): string {
+  if (!rec.createdAt) return "";
+  const ms = Date.parse(rec.createdAt);
+  if (!Number.isFinite(ms)) return "";
+  const [formatRaw, timeZoneRaw] = args !== undefined ? args.split(",", 2) : [];
+  const format = formatRaw && formatRaw.trim() ? formatRaw : "Y-m-d H:i:s";
+  const timeZone = timeZoneRaw && timeZoneRaw.trim() ? timeZoneRaw.trim() : "UTC";
+  let parts: Record<string, string>;
+  try {
+    parts = zonedParts(new Date(ms), timeZone);
+  } catch {
+    parts = zonedParts(new Date(ms), "UTC");
+  }
+  const tokens: Record<string, string> = {
+    Y: parts.year ?? "",
+    m: parts.month ?? "",
+    d: parts.day ?? "",
+    H: parts.hour ?? "",
+    i: parts.minute ?? "",
+    s: parts.second ?? "",
   };
-  return template.replace(
-    /\{(click_id|conversion_id|revenue|payout|cost|status|offer_id|campaign_id)\}/gi,
-    (_, key: string) => {
-      const value = values[key.toLowerCase()] ?? "";
-      return encode ? encodeURIComponent(value) : value;
-    },
-  );
+  return format.replace(/[YmdHis]/g, (token) => tokens[token]);
+}
+
+function resolveMacroValue(
+  name: string,
+  args: string | undefined,
+  rec: ConversionRecord,
+  mapping: S2SStatusMapping | undefined,
+): string {
+  switch (name) {
+    case "status":
+      return resolveStatusMacro(args, rec, mapping);
+    case "revenue":
+      return resolveRevenueMacro(args, rec);
+    case "conversion_time":
+      return resolveConversionTimeMacro(args, rec);
+    case "unix_timestamp": {
+      if (!rec.createdAt) return "";
+      const ms = Date.parse(rec.createdAt);
+      return Number.isFinite(ms) ? String(Math.floor(ms / 1000)) : "";
+    }
+    default: {
+      // 基础 8 宏忽略参数变体（{click_id:x} 等价 {click_id}），保持既有行为不变
+      const values: Record<string, string> = {
+        click_id: rec.clickId || "",
+        conversion_id: rec.conversionId || "",
+        payout: rec.payout !== undefined ? String(rec.payout) : "",
+        cost: rec.cost !== undefined ? String(rec.cost) : "",
+        offer_id: rec.offerId || "",
+        campaign_id: rec.campaignId || "",
+      };
+      return values[name] ?? "";
+    }
+  }
+}
+
+function replacePlaceholders(
+  template: string,
+  rec: ConversionRecord,
+  encode = false,
+  mapping?: S2SStatusMapping,
+): string {
+  return template.replace(MACRO_PATTERN, (_match, nameRaw: string, args?: string) => {
+    const value = resolveMacroValue(nameRaw.toLowerCase(), args, rec, mapping);
+    return encode ? encodeURIComponent(value) : value;
+  });
 }
 
 function isS2SPostback(value: unknown): value is S2SPostback {
@@ -93,7 +222,7 @@ function isS2SPostback(value: unknown): value is S2SPostback {
   if (
     row.statuses !== undefined &&
     (!Array.isArray(row.statuses) ||
-      row.statuses.length > 7 ||
+      row.statuses.length > POSTBACK_STATUSES.length ||
       row.statuses.some((status) => typeof status !== "string"))
   )
     return false;
@@ -134,7 +263,7 @@ function parseS2SPostbacks(json: string | null | undefined): { rows: S2SPostback
           isAllowedOutboundPostbackUrlTemplate(row.value) &&
           row.statuses !== undefined &&
           (!Array.isArray(row.statuses) ||
-            row.statuses.length > 7 ||
+            row.statuses.length > POSTBACK_STATUSES.length ||
             row.statuses.some((status) => typeof status !== "string"))
         );
       }),
@@ -148,11 +277,13 @@ function appendParams(
   template: string,
   params: Array<{ name: string; value: string }>,
   rec: ConversionRecord,
+  mapping?: S2SStatusMapping,
 ): URL | null {
-  const resolved = replacePlaceholders(template, rec, true);
+  const resolved = replacePlaceholders(template, rec, true, mapping);
   if (!isAllowedOutboundPostbackUrlTemplate(resolved)) return null;
   const url = new URL(resolved);
-  for (const param of params) url.searchParams.append(param.name, replacePlaceholders(param.value, rec));
+  for (const param of params)
+    url.searchParams.append(param.name, replacePlaceholders(param.value, rec, false, mapping));
   url.hash = "";
   return url;
 }
@@ -182,13 +313,19 @@ export function buildPostbackRequests(
 ): PostbackRequest[] {
   const requests: PostbackRequest[] = [];
 
+  // #348：Source 级状态字典（{status:mapping} 的映射来源）。解析失败回落无映射（原状态）——
+  // 映射只改写展示值，不承担投递门槛职责（门槛是 s2s_statuses scope，失败关路）。
+  const mappingResult = parseS2SStatusMapping(source?.s2s_status_mapping);
+  const statusMapping =
+    mappingResult.ok && Object.keys(mappingResult.mapping).length > 0 ? mappingResult.mapping : undefined;
+
   // 优先级 1：campaign.s2s_postbacks（数组，可多条）
   const campaignPostbacks = parseS2SPostbacks(campaign?.s2s_postbacks);
   if (campaignPostbacks.rows.length > 0) {
     for (const pb of campaignPostbacks.rows) {
       if (!shouldSend(rec, pb.statuses)) continue;
       const method = pb.method === "POST" ? "POST" : "GET";
-      const url = appendParams(pb.value, pb.params ?? [], rec);
+      const url = appendParams(pb.value, pb.params ?? [], rec, statusMapping);
       if (!url) continue;
 
       if (method === "POST") {
@@ -208,7 +345,7 @@ export function buildPostbackRequests(
     if (!sourcePostbackEnabled(rec.status, conversionTypes)) return [];
     const scope = readSourcePostbackScope(source.s2s_statuses);
     if (!scope.ok || !shouldSend(rec, scope.statuses)) return [];
-    const url = appendParams(source.s2s_postback, [], rec);
+    const url = appendParams(source.s2s_postback, [], rec, statusMapping);
     if (url) requests.push({ url: url.toString(), method: "GET", entityType: "source_id", entityId: source.id });
     if (requests.length > 0) return requests;
   }

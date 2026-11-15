@@ -119,4 +119,27 @@ describe("GET /c Offer redirect_type", () => {
     expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("row-offer");
     expect(writeDataPoint).toHaveBeenCalledOnce();
   });
+
+  // #348：新 redirect 类型经 /c 全链路——FormSubmit 输出自动提交 POST 表单（无 Location）；
+  // remote/curl 在同步路径（click.ts 尚未切换异步 creator）保守回落 302 直跳。
+  it("serves FormSubmit as an auto-submitting POST form without dropping attribution", async () => {
+    const { response, writeDataPoint } = await requestOffer("formsubmit");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    const body = await response.text();
+    expect(body).toContain('<form method="POST" action="https://offer.example/path">');
+    expect(body).toContain('<input type="hidden" name="a" value="1">');
+    expect(body).toContain("document.forms[0].submit()");
+    expect(writeDataPoint).toHaveBeenCalledOnce();
+  });
+
+  it.each(["remote", "curl"])("keeps %j on the sync HTTP 302 fallback before async wiring", async (type) => {
+    const { response, writeDataPoint } = await requestOffer(type);
+    expect(response.status).toBe(302);
+    const target = new URL(response.headers.get("location")!);
+    expect(target.origin + target.pathname).toBe("https://offer.example/path");
+    expect(target.searchParams.get("a")).toBe("1");
+    expect(target.searchParams.getAll("subid")).toHaveLength(1);
+    expect(writeDataPoint).toHaveBeenCalledOnce();
+  });
 });

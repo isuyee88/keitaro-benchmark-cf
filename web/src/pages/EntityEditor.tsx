@@ -192,8 +192,8 @@ const ROW_FIELDS: Partial<Record<EntityName, Record<string, { label: string; url
 
 const MAX_ZIP_BYTES = 5 * 1024 * 1024;
 
-/** #72：Keitaro Statuses 枚举（7 项）——与 Settings → Conversion types 的 6 默认类型
- * （无 new）口径不同：Statuses 是回传过滤状态，含 new（未确认）；落库归一由服务端
+/** #72：Keitaro Statuses 枚举（#348 起八项含 rebill）——与 Settings → Conversion types 的
+ * 6 默认类型（无 new）口径不同：Statuses 是回传过滤状态，含 new（未确认）；落库归一由服务端
  * normalizeConversionStatus 承担，此处只约束存值合法（与服务端 POSTBACK_STATUSES 对齐）。 */
 const S2S_STATUSES = POSTBACK_STATUSES;
 const S2S_PARAM_PRESETS = ["Keyword", "Cost", "Currency", "External ID", "Creative ID", "Ad Campaign ID", "Site"];
