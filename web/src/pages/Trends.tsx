@@ -26,10 +26,11 @@ import {
   RANGES,
   type Bucket,
   type TimeSeriesPoint,
-  type ReportFilters,
 } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
+// #141：分组粒度与筛选入 URL（日期键沿用 range/since/until，由本页管理）。
+import { parseTrendsQuery, trendsQueryParams, type TrendsUrlState } from "../lib/report-url-state";
 import {
   CONVERSION_METRICS_NOTICE,
   displayReportMetric,
@@ -83,7 +84,16 @@ const COLUMN_PREFERENCES = {
 
 export default function Trends() {
   useDisplayCurrency();
-  const [segment, setSegment] = useState<Segment>("Days");
+  const [params, setParams] = useSearchParams();
+  // #141：URL 是唯一事实源——parse 派生粒度/筛选/日期，后退/前进自然恢复，避免镜像 state 漂移。
+  const queryState = useMemo(() => parseTrendsQuery(params), [params]);
+  const segmentKey = queryState.segmentKey;
+  const filters = queryState.filters;
+  const dateValue: DateRangeValue = useMemo(() => {
+    const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
+    if (custom) return { kind: "custom", range: custom };
+    return { kind: "preset", key: presetRange(params.get("range")) ?? "30d" };
+  }, [params]);
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
@@ -99,29 +109,44 @@ export default function Trends() {
     columns.preserve();
     setVisible(saveColumnPreferences(COLUMN_PREFERENCES, keys));
   };
-  const [params, setParams] = useSearchParams();
-  const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
-    const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
-    if (custom) return { kind: "custom", range: custom };
-    return { kind: "preset", key: presetRange(params.get("range")) ?? "30d" };
-  });
   const [dateOpen, setDateOpen] = useState(false);
-  const [filters, setFilters] = useState<ReportFilters>({});
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // URL 里存小写键；映射回 UI 的 Segment（大小写不同），未知值回落 Days。
+  const segment = SEGMENTS.find((s) => s.key.toLowerCase() === segmentKey)?.key ?? "Days";
   const conf = SEGMENTS.find((s) => s.key === segment)!;
   const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
 
-  useEffect(() => {
-    const next = new URLSearchParams();
-    if (dateValue.kind === "custom") {
-      const values = customRangeToQueryValues(dateValue.range);
-      next.set("since", values.since);
-      next.set("until", values.until);
-    } else if (dateValue.key !== "30d") {
-      next.set("range", dateValue.key);
+  // 日期键序列化：custom → since/until；预设且非默认 30d → range；默认省略。
+  const applyDateParams = (target: URLSearchParams, value: DateRangeValue) => {
+    target.delete("range");
+    target.delete("since");
+    target.delete("until");
+    if (value.kind === "custom") {
+      const values = customRangeToQueryValues(value.range);
+      target.set("since", values.since);
+      target.set("until", values.until);
+    } else if (value.key !== "30d") {
+      target.set("range", value.key);
     }
-    if (next.toString() !== params.toString()) setParams(next, { replace: true });
-  }, [dateValue, params, setParams]);
+  };
+
+  // 用户操作走 push（后退回到上一操作状态），规范化走 replace（不堆积历史）。
+  const updateQuery = (patch: Partial<TrendsUrlState & { dateValue: DateRangeValue }>) => {
+    const current = new URLSearchParams(window.location.search);
+    const nextSegment = patch.segmentKey ?? segmentKey;
+    const nextFilters = patch.filters ?? filters;
+    const next = trendsQueryParams(current, { segmentKey: nextSegment, filters: nextFilters });
+    applyDateParams(next, patch.dateValue ?? dateValue);
+    setParams(next);
+  };
+
+  // 规范化非法/缺失的自有键（对齐 Dashboard 的 canonical 化语义）。
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
+    const canonical = trendsQueryParams(params, { segmentKey, filters });
+    applyDateParams(canonical, dateValue);
+    if (canonical.toString() !== params.toString()) setParams(canonical, { replace: true });
+  }, [params, segmentKey, filters, dateValue, setParams]);
 
   const {
     data: report,
@@ -157,7 +182,7 @@ export default function Trends() {
     );
     const head = columns.map((column) => csvCell(column.label)).join(",");
     const body = data.map((row) => columns.map((column) => csvCell(String(column.render(row)))).join(","));
-    downloadCsvAndRecord(`trends-${segment.toLowerCase()}.csv`, [head, ...body].join("\r\n"));
+    downloadCsvAndRecord(`trends-${segmentKey.toLowerCase()}.csv`, [head, ...body].join("\r\n"));
   };
 
   return (
@@ -169,9 +194,10 @@ export default function Trends() {
             <button
               key={s.key}
               type="button"
-              aria-pressed={segment === s.key}
+              aria-pressed={segmentKey === s.key.toLowerCase()}
               onClick={() => {
-                setSegment(s.key);
+                // #141：粒度入 URL（push），后退可回到上一粒度。
+                updateQuery({ segmentKey: s.key.toLowerCase() });
                 setPage(0);
               }}
             >
@@ -194,7 +220,13 @@ export default function Trends() {
                   : RANGES.find((range) => range.key === dateValue.key)?.label}
               </span>
             </button>
-            {dateOpen && <DateRange value={dateValue} onChange={setDateValue} onClose={() => setDateOpen(false)} />}
+            {dateOpen && (
+              <DateRange
+                value={dateValue}
+                onChange={(value) => updateQuery({ dateValue: value })}
+                onClose={() => setDateOpen(false)}
+              />
+            )}
           </div>
           <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
             Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
@@ -229,7 +261,8 @@ export default function Trends() {
           value={reportFiltersToRules(filters)}
           onClose={() => setFiltersOpen(false)}
           onApply={(rules) => {
-            setFilters(reportRulesToFilters(rules));
+            // #141：筛选入 URL（push）；FilterDialog 内部重置/取消不改 URL。
+            updateQuery({ filters: reportRulesToFilters(rules) });
             setPage(0);
             setFiltersOpen(false);
           }}
