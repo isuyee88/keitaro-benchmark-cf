@@ -1,0 +1,288 @@
+// recover-rollback.mjs —— 人工恢复回滚的只读核验与证据归档入口。
+//
+// 适用边界（runbook §101-113）：一次发布已上传成功、在 capture 注册或上传后校验失败，
+// 失败归档确认 rollbackAllowed 且同 DO 边界，操作人已把线上恢复为归档记录的 previous 版本。
+// 本入口不新版本、不改流量、不上传、不改 D1、不撤销 capture；它只做两件事：
+//   1. 以门禁同一套 reader 精确重算 floor 证据，拒绝任何与归档或线上不一致的状态；
+//   2. 全部核验通过后，向失败归档补写 rollback 三件套与恢复索引，使后续发布承认该 reader floor。
+// 这与 local-deploy 的 confirmRollback 写出的形状逐字段一致；差别只在触发方式（人工恢复 vs 自动回滚）。
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import ts from "typescript";
+import { activeDeployment, healthyRelease } from "../ci/release-record.mjs";
+import {
+  deliveryProtocolSource,
+  parseReleaseProvenance,
+  inspectRemoteState,
+  verifyDeliveryProtocolHealth,
+} from "../ci/do-lifecycle.mjs";
+import { createAcceptedReaderFloor } from "./local-reader-floor.mjs";
+import { readLocalReleaseEvidence } from "./local-release-evidence.mjs";
+import { canonical, digest, durableJson, readJson } from "./local-upload-confirmation-evidence.mjs";
+
+export const WORKER = "keitaro-benchmark-cf";
+export const REPO = "isuyee88/keitaro-benchmark-cf";
+const HASH = /^[a-f0-9]{64}$/;
+
+const fail = (message) => {
+  throw new Error(message);
+};
+
+/** 失败发布归档必须证明：上传已尝试、回滚被允许、候选与线上同边界。 */
+export function assertRecoveryPreconditions({ release, plan, protocol, before, remote, recovery }) {
+  const previous = before?.remote;
+  if (!previous) fail("失败归档缺少上传前线上快照");
+  if (!(release.status === "failure" && release.mode === "local" && release.uploadAttempted === true))
+    fail("候选发布不是已尝试上传的失败发布");
+  if (!(plan.schemaVersion === 1 && plan.mode === "ordinary" && plan.rollbackAllowed === true))
+    fail("失败发布的 DO 生命周期计划不允许回滚");
+  if (!(plan.candidateSha === release.sha && plan.candidateTree === release.tree))
+    fail("生命周期计划与失败发布身份不一致");
+  if (!(plan.accountId === remote.accountId && plan.workerName === remote.workerName))
+    fail("恢复目标账户或 Worker 与失败归档不一致");
+  if (!(plan.candidateMigrationTag === remote.migrationTag && plan.previousMigrationTag === remote.migrationTag))
+    fail("候选或前序迁移标签与线上不一致：跨 DO 边界，拒绝记录恢复");
+  if (!(
+    remote.deploymentId === previous.deploymentId &&
+    remote.versionId === previous.versionId &&
+    remote.versionTag === previous.versionTag &&
+    remote.versionMessage === previous.versionMessage &&
+    remote.migrationTag === previous.migrationTag
+  ))
+    fail("线上部署不是失败归档记录的 exact 回滚目标");
+  if (!(
+    protocol.schemaVersion === 1 &&
+    protocol.candidateSha === release.sha &&
+    protocol.candidateTree === release.tree &&
+    protocol.previousVersionId === previous.versionId &&
+    protocol.previousDeploymentId === previous.deploymentId &&
+    protocol.previousVersionTag === previous.versionTag &&
+    HASH.test(protocol.floorEvidenceSha256 ?? "")
+  ))
+    fail("交付协议计划与失败归档或回滚目标不一致");
+  if (!(
+    recovery.mode === "ordinary" &&
+    recovery.rollbackAllowed === true &&
+    recovery.current?.accountId === remote.accountId &&
+    recovery.current?.workerName === remote.workerName &&
+    recovery.current?.versionId === release.recovery?.current?.versionId &&
+    recovery.current?.migrationTag === remote.migrationTag &&
+    recovery.previousVersionId === remote.versionId &&
+    recovery.previousMigrationTag === remote.migrationTag &&
+    recovery.candidateMigrationTag === remote.migrationTag
+  ))
+    fail("恢复决定记录与失败归档或线上不一致");
+  if (recovery.action === "rollback" && release.recovery?.rollback === "confirmed")
+    fail("该失败发布已记录过确认回滚，请勿重复写入");
+  return { previous };
+}
+
+/** 与 local-deploy confirmRollback 写出的 restoration 形状逐字段一致。 */
+export function buildRestoration({
+  releaseId,
+  plan,
+  protocol,
+  recovery,
+  remote,
+  successfulFloorSha256,
+  floorKind,
+  deployment,
+  healthEvidence,
+}) {
+  if (!HASH.test(successfulFloorSha256 ?? "")) fail("恢复 floor 哈希无效");
+  return {
+    schemaVersion: 1,
+    releaseId,
+    restored: remote,
+    floorSha: plan.baseSha,
+    floorTree: plan.baseTree,
+    successfulFloorSha256,
+    ...(floorKind === "confirmed-upload" ? { floorKind } : {}),
+    protocol: protocol.previous,
+    lifecyclePlanSha256: digest(canonical(plan)),
+    protocolPlanSha256: digest(canonical(protocol)),
+    recoverySha256: digest(canonical(recovery)),
+    deploymentSha256: digest(canonical(deployment)),
+    healthSha256: digest(canonical(healthEvidence)),
+  };
+}
+
+export function buildRestorationIndex(releaseId, restoration) {
+  return { schemaVersion: 1, releaseId, proofSha256: digest(canonical(restoration)) };
+}
+
+/** 恢复决定：只改动作标签，其余字节保持不变，保证 reader 的 recorded === decision 断言成立。 */
+export function markRecovered(recovery) {
+  const decision = { ...recovery, action: "rollback" };
+  delete decision.reason;
+  return { decision, releaseRecovery: { ...decision, rollback: "confirmed" } };
+}
+
+const replaceJson = (path, value) => {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(value, null, 2) + "\n");
+  renameSync(temp, path);
+};
+
+export async function recoverRollback({
+  env = process.env,
+  cwd = process.cwd(),
+  fetchImpl = fetch,
+  log = console.log,
+} = {}) {
+  const git = (args, trim = true) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, shell: false });
+    if (r.error || r.status !== 0) fail(`git 失败：${args.join(" ")}：${String(r.stderr).slice(-200)}`);
+    return trim ? String(r.stdout).trim() : String(r.stdout);
+  };
+  const wrangler = (args) => {
+    const r = spawnSync(
+      process.execPath,
+      [join(cwd, "node_modules/wrangler/bin/wrangler.js"), ...args, "--config", join(cwd, "wrangler.jsonc")],
+      { cwd, encoding: "utf8", windowsHide: true, shell: false, timeout: 180000 },
+    );
+    if (r.error || r.status !== 0) fail(`wrangler 失败：${args.join(" ")}：${String(r.stderr).slice(-300)}`);
+    try {
+      return JSON.parse(String(r.stdout));
+    } catch {
+      fail("wrangler 输出不是 JSON");
+    }
+  };
+  const token = env.CLOUDFLARE_API_TOKEN,
+    accountId = env.CLOUDFLARE_ACCOUNT_ID || env.CF_ACCOUNT_ID;
+  if (!token) fail("缺少 CLOUDFLARE_API_TOKEN");
+  const common = resolve(cwd, git(["rev-parse", "--git-common-dir"]));
+
+  // 1) 干净 checkout + 已合并 PR + 该 HEAD 的真实收据
+  if (git(["status", "--porcelain", "--untracked-files=normal"]) !== "")
+    fail("工作树不干净：恢复证据必须在干净 checkout 上记录");
+  const head = git(["rev-parse", "HEAD"]);
+  readLocalReleaseEvidence(REPO, head);
+
+  // 2) common-dir 排他锁（不抢占残留锁）
+  const lock = join(common, "local-release.lock");
+  mkdirSync(lock);
+  try {
+    writeFileSync(
+      join(lock, "owner.json"),
+      JSON.stringify({ kind: "tracker-recover-rollback", pid: process.pid, head }),
+      {
+        flag: "wx",
+        encoding: "utf8",
+      },
+    );
+
+    // 3) 线上真实状态
+    const remote = await inspectRemoteState({ run: wrangler, accountId, token, fetchImpl });
+    const provenance = parseReleaseProvenance(remote.versionTag, remote.versionMessage);
+    if (!provenance) fail("线上版本的发布来源不可解析");
+    const releaseId = provenance.releaseId;
+    const file = (name) => join(common, "local-releases", releaseId, name);
+    const release = readJson(file("release.json"));
+    const plan = readJson(file("do-lifecycle-plan.json"));
+    const protocol = readJson(file("delivery-protocol-plan.json"));
+    const before = readJson(file("do-lifecycle-before.json"));
+    const recovery = readJson(file("do-lifecycle-recovery.json"));
+    const { previous } = assertRecoveryPreconditions({ release, plan, protocol, before, remote, recovery });
+
+    // 4) 用门禁同一套 reader 精确重算 floor 与 leaf
+    const source = (() => {
+      const sourceAt = (path) => git(["show", `${plan.baseSha}:${path}`], false);
+      const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", sourceAt("wrangler.jsonc"));
+      if (parsed.error || !parsed.config) fail("Landing 协议 Git 配置不可读");
+      return deliveryProtocolSource(
+        sourceAt("shared/landing-delivery-release.ts"),
+        sourceAt("src/routes/health.ts"),
+        parsed.config,
+      );
+    })();
+    const acceptedReaderFloor = createAcceptedReaderFloor({
+      common,
+      sourceProtocol: () => source,
+      readJson,
+      gitRead: git,
+    });
+    const floor = acceptedReaderFloor(plan, previous, source);
+    if (floor !== protocol.floorEvidenceSha256) fail("重算的 reader floor 与失败归档记录不一致");
+    const leaf = acceptedReaderFloor.leaf(plan, previous, source);
+    if (!leaf) fail("reader floor 缺少叶子证据");
+
+    // 5) 边缘健康必须证明就是恢复后的 exact 版本与协议
+    const response = await fetchImpl("https://p.isuyee.com/api/health", {
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    });
+    if (response.status !== 200) fail("边缘健康不可用");
+    const health = await response.json();
+    if (!healthyRelease(health) || health.cloudflareVersion?.id !== remote.versionId)
+      fail("边缘健康未证明恢复后的 exact 版本");
+    verifyDeliveryProtocolHealth(health, remote.versionId, remote.versionTag, protocol.previous);
+    if (canonical(health.landingDeliveryProtocol) !== canonical(source.protocol)) fail("边缘协议与源协议不一致");
+
+    // 6) 部署快照必须就是当前 active deployment
+    const deployment = wrangler(["deployments", "status", "--name", WORKER, "--json"]);
+    if (activeDeployment(deployment).id !== remote.deploymentId) fail("部署快照与线上 active deployment 不一致");
+
+    // 7) 组装并排他落盘
+    const healthEvidence = {
+      status: "ok",
+      versionId: remote.versionId,
+      versionTag: remote.versionTag,
+      landingDeliveryProtocol: protocol.previous,
+    };
+    const restoration = buildRestoration({
+      releaseId,
+      plan,
+      protocol,
+      recovery,
+      remote,
+      successfulFloorSha256: leaf.successfulFloorSha256,
+      floorKind: leaf.kind,
+      deployment,
+      healthEvidence,
+    });
+    const index = buildRestorationIndex(releaseId, restoration);
+    const restorations = join(common, "local-release-restorations");
+    mkdirSync(restorations, { recursive: true });
+    const indexPath = join(restorations, `${remote.deploymentId}.json`);
+    if (existsSync(indexPath)) {
+      if (canonical(readJson(indexPath)) !== canonical(index)) fail("该部署已有不同的恢复证据，拒绝覆盖");
+      log(`[recover-rollback] 已存在一致证据；deployment=${remote.deploymentId}`);
+      return { kind: "already-recorded", indexPath, restoration };
+    }
+    const { decision, releaseRecovery } = markRecovered(recovery);
+    durableJson(file("rollback-deployment.json"), deployment);
+    durableJson(file("rollback-health.json"), healthEvidence);
+    durableJson(file("rollback-protocol.json"), restoration);
+    // 决定与发布记录最后写：失败中止时不留下半套索引。
+    replaceJson(file("do-lifecycle-recovery.json"), decision);
+    replaceJson(file("release.json"), { ...release, recovery: releaseRecovery });
+    durableJson(indexPath, index);
+    log(
+      `[recover-rollback] 已记录确认回滚；release=${releaseId}；version=${remote.versionId}；deployment=${remote.deploymentId}`,
+    );
+    return { kind: "recorded", indexPath, restoration };
+  } finally {
+    try {
+      unlinkSync(join(lock, "owner.json"));
+      rmdirSync(lock);
+    } catch {
+      /* 锁已由异常路径清理 */
+    }
+  }
+}
+
+if (process.argv[1] && process.argv[1].endsWith("recover-rollback.mjs")) {
+  const args = process.argv.slice(2);
+  if (!args.includes("--yes")) {
+    console.error("[recover-rollback] 需要 --yes 明确确认；该入口只记录已核实的人工恢复，不上传、不改流量。");
+    process.exit(3);
+  }
+  try {
+    await recoverRollback();
+  } catch (error) {
+    console.error("[recover-rollback] " + error.message);
+    process.exit(2);
+  }
+}

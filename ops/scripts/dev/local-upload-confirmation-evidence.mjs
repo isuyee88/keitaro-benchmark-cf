@@ -76,6 +76,7 @@ export const AUTHORITY_MODULES = Object.freeze(
     "local-upload-confirmation-evidence.mjs",
     "local-upload-confirmation-adapter.mjs",
     "local-reader-floor.mjs",
+    "recover-rollback.mjs",
     "cloudflare-readonly.mjs",
     "local-release-evidence.mjs",
     "preflight-evidence.mjs",

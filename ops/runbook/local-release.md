@@ -130,6 +130,16 @@ node ops/run.mjs confirm-upload <原始-release-UUID> --observe
 
 新增证据位于 `local-upload-confirmations/<原始-release-UUID>/`，authority 种类为独立的 `confirmed-upload`；最终索引位于 `local-upload-confirmed-deployments/<deployment-UUID>.json`。它不把原 `release.json` 改成 success。后继发布通过完整原始/工具双身份、源码、前序 floor、journal、strict、capture、健康与索引链承认该 reader floor。定向业务验收使用独立检查脚本及 `readTrackerUploadAuthority` 本地 API，不能改写或冒用旧冻结 stage 脚本。
 
+### 人工恢复回滚的证据补录
+
+自动回滚把 `rollback-protocol.json`、`rollback-deployment.json`、`rollback-health.json` 与 `local-release-restorations/<deployment-UUID>.json` 写入后，后继发布才承认该恢复部署为 reader floor。若操作人已按上文边界手工恢复线上版本（例如自动恢复因 capture 状态无法确认而中止），用下列入口补齐同一套证据：
+
+```powershell
+node ops/run.mjs recover-rollback --yes
+```
+
+该入口只读：不上传、不迁移、不改流量、不撤销 capture、不改 D1。它要求干净 checkout 等于远端 main 且该 HEAD 有已合并 PR 与真实 preflight/stage 收据；随后从线上 active 版本的 release message 定位失败归档，重新验算 `rollbackAllowed`、同 DO 边界、精确回滚目标（version/deployment/tag/message/migration tag）、用门禁同一 reader 重算 floor 与叶子哈希并与归档记录的 `floorEvidenceSha256` 比对、真实边缘健康与 active deployment 快照。全部通过后它只把恢复决定从 `manual` 标为 `rollback`、写入三件套与索引；任一不一致即拒绝写入并保持现场。它不能替代正常 deploy，也不能把失败发布改成 success。
+
 Cloudflare deployment/version/service 快照只对精确白名单只读请求的明确 timeout 有限重试，最多三次；401/403/404、身份/JSON/协议错误均立即阻断。上传、D1 写与严格验收没有自动重试。
 
 ## 7. 隔离的 Landing QA 辅助服务

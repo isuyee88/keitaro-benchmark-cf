@@ -1,0 +1,185 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  WORKER,
+  assertRecoveryPreconditions,
+  buildRestoration,
+  buildRestorationIndex,
+  markRecovered,
+} from "./recover-rollback.mjs";
+
+const sha = (c) => c.repeat(40),
+  hash = (c) => c.repeat(64),
+  UUID = "11111111-1111-4111-8111-111111111111",
+  CANDIDATE = "22222222-2222-4222-8222-222222222222",
+  PREV_VERSION = "33333333-3333-4333-8333-333333333333",
+  PREV_DEPLOY = "44444444-4444-4444-8444-444444444444";
+
+const accountId = "a".repeat(32);
+const previous = {
+  accountId,
+  workerName: WORKER,
+  migrationTag: "v3-click-context",
+  versionId: PREV_VERSION,
+  deploymentId: PREV_DEPLOY,
+  versionTag: `gh-${sha("d")}`,
+  versionMessage: `commit=${sha("d")} source=local pr=https://github.com/x/y/pull/350 release=${UUID}`,
+};
+const fixture = () => ({
+  release: {
+    mode: "local",
+    status: "failure",
+    uploadAttempted: true,
+    sha: sha("a"),
+    tree: sha("b"),
+    releaseId: UUID,
+    prNumber: 351,
+    recovery: { current: { versionId: CANDIDATE } },
+  },
+  plan: {
+    schemaVersion: 1,
+    mode: "ordinary",
+    rollbackAllowed: true,
+    candidateSha: sha("a"),
+    candidateTree: sha("b"),
+    accountId,
+    workerName: WORKER,
+    baseSha: sha("d"),
+    baseTree: sha("e"),
+    previousMigrationTag: "v3-click-context",
+    candidateMigrationTag: "v3-click-context",
+    lifecycleFingerprint: hash("1"),
+    baseLifecycleFingerprint: hash("1"),
+  },
+  protocol: {
+    schemaVersion: 1,
+    candidateSha: sha("a"),
+    candidateTree: sha("b"),
+    previousVersionId: PREV_VERSION,
+    previousDeploymentId: PREV_DEPLOY,
+    previousVersionTag: previous.versionTag,
+    floorEvidenceSha256: hash("f"),
+    previous: { reader: 2, publisher: 1 },
+    candidate: { reader: 2, publisher: 1 },
+  },
+  before: { remote: previous },
+  remote: previous,
+  recovery: {
+    mode: "ordinary",
+    rollbackAllowed: true,
+    current: { accountId, workerName: WORKER, versionId: CANDIDATE, migrationTag: "v3-click-context" },
+    previousVersionId: PREV_VERSION,
+    previousMigrationTag: "v3-click-context",
+    candidateMigrationTag: "v3-click-context",
+    action: "manual",
+    reason: "manual recovery",
+  },
+});
+
+test("accepts a failed upload restored to its recorded previous version", () => {
+  const input = fixture();
+  assert.deepEqual(assertRecoveryPreconditions(input), { previous });
+});
+
+test("rejects any remote state that is not the recorded rollback target", () => {
+  for (const patch of [
+    { deploymentId: "55555555-5555-4555-8555-555555555555" },
+    { versionId: "66666666-6666-4666-8666-666666666666" },
+    { versionTag: `gh-${sha("9")}` },
+    { versionMessage: "other" },
+    { migrationTag: "v4" },
+  ]) {
+    const input = fixture();
+    input.remote = { ...input.remote, ...patch };
+    assert.throws(() => assertRecoveryPreconditions(input), /exact 回滚目标|跨 DO 边界/);
+  }
+});
+
+test("rejects archives that never authorised a rollback", () => {
+  for (const mutate of [
+    (i) => (i.release.status = "success"),
+    (i) => (i.release.uploadAttempted = false),
+    (i) => (i.plan.rollbackAllowed = false),
+    (i) => (i.plan.candidateSha = sha("c")),
+    (i) => (i.plan.candidateMigrationTag = "v4"),
+    (i) => (i.protocol.floorEvidenceSha256 = "short"),
+    (i) => (i.protocol.previousVersionId = "77777777-7777-4777-8777-777777777777"),
+    (i) => (i.recovery.candidateMigrationTag = "v4"),
+    (i) => (i.recovery.current.versionId = "88888888-8888-4888-8888-888888888888"),
+  ]) {
+    const input = fixture();
+    mutate(input);
+    assert.throws(() => assertRecoveryPreconditions(input));
+  }
+});
+
+test("refuses to record a second time once confirmed", () => {
+  const input = fixture();
+  input.recovery.action = "rollback";
+  input.release.recovery = { ...input.release.recovery, rollback: "confirmed" };
+  assert.throws(() => assertRecoveryPreconditions(input), /请勿重复写入/);
+});
+
+test("restoration carries exactly the fields the reader floor validates", () => {
+  const input = fixture();
+  const deployment = { id: PREV_DEPLOY, deployments: [{ versions: [{ version_id: PREV_VERSION }] }] };
+  const healthEvidence = {
+    status: "ok",
+    versionId: PREV_VERSION,
+    versionTag: previous.versionTag,
+    landingDeliveryProtocol: { reader: 2, publisher: 1 },
+  };
+  const restoration = buildRestoration({
+    releaseId: UUID,
+    plan: input.plan,
+    protocol: input.protocol,
+    recovery: input.recovery,
+    remote: previous,
+    successfulFloorSha256: hash("7"),
+    floorKind: "successful-release",
+    deployment,
+    healthEvidence,
+  });
+  assert.equal(restoration.schemaVersion, 1);
+  assert.equal(restoration.releaseId, UUID);
+  assert.deepEqual(restoration.restored, previous);
+  assert.equal(restoration.floorSha, sha("d"));
+  assert.equal(restoration.floorTree, sha("e"));
+  assert.equal(restoration.successfulFloorSha256, hash("7"));
+  assert.deepEqual(restoration.protocol, { reader: 2, publisher: 1 });
+  assert.equal(restoration.floorKind, undefined, "successful-release leaves floorKind undefined");
+  for (const key of ["lifecyclePlanSha256", "protocolPlanSha256", "recoverySha256", "deploymentSha256", "healthSha256"])
+    assert.match(restoration[key], /^[a-f0-9]{64}$/, key);
+  assert.equal(
+    buildRestorationIndex(UUID, restoration).proofSha256,
+    buildRestorationIndex(UUID, restoration).proofSha256,
+  );
+  assert.throws(() => buildRestoration({ ...restoration, successfulFloorSha256: "nope" }), /floor 哈希无效/);
+});
+
+test("confirmed-upload floors keep their kind", () => {
+  const input = fixture();
+  const restoration = buildRestoration({
+    releaseId: UUID,
+    plan: input.plan,
+    protocol: input.protocol,
+    recovery: input.recovery,
+    remote: previous,
+    successfulFloorSha256: hash("7"),
+    floorKind: "confirmed-upload",
+    deployment: {},
+    healthEvidence: {},
+  });
+  assert.equal(restoration.floorKind, "confirmed-upload");
+});
+
+test("recovery decision keeps archived bytes and only labels the confirmed rollback", () => {
+  const input = fixture();
+  const { decision, releaseRecovery } = markRecovered(input.recovery);
+  assert.equal(decision.action, "rollback");
+  assert.equal(decision.reason, undefined);
+  assert.equal(releaseRecovery.rollback, "confirmed");
+  const { rollback, ...recorded } = releaseRecovery;
+  assert.equal(rollback, "confirmed");
+  assert.deepEqual(recorded, decision, "reader compares release.recovery minus rollback with the decision file");
+});
