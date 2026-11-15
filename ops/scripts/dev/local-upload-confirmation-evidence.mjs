@@ -153,7 +153,10 @@ export function readOriginalArchive(common, releaseId) {
     const bytes = readSafeBytes(join(directory, path));
     return { path, sha256: digest(bytes), bytes: bytes.length };
   });
-  const records = Object.fromEntries(manifestNames.map((path) => [path, readJson(join(directory, path))]));
+  // 非 JSON 产物（verification-output.txt 为 strict 冒烟文本日志）只进字节清单，不解析为记录。
+  const records = Object.fromEntries(
+    manifestNames.filter((path) => path.endsWith(".json")).map((path) => [path, readJson(join(directory, path))]),
+  );
   assert.equal(records["release.json"].releaseId, releaseId, "original_archive_release_id");
   return { files, records, shape };
 }
