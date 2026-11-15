@@ -14,7 +14,8 @@ afterAll(() => log.mockRestore());
 function requestLog() {
   expect(log).toHaveBeenCalledTimes(1);
   const record = log.mock.calls[0][0] as Record<string, unknown>;
-  expect(Object.keys(record).sort()).toEqual(["durationMs", "event", "method", "route", "status"]);
+  // #298：reason 为真实分支的可读文本（见 log-reasons.ts），每次请求必带。
+  expect(Object.keys(record).sort()).toEqual(["durationMs", "event", "method", "reason", "route", "status"]);
   expect(record).toMatchObject({ event: "request", durationMs: expect.any(Number) });
   expect(Number.isFinite(record.durationMs)).toBe(true);
   expect(record.durationMs).toBeGreaterThanOrEqual(0);
@@ -80,5 +81,42 @@ describe("application request logs", () => {
     expect(res.status).toBe(500);
     expect(JSON.stringify(log.mock.calls)).not.toContain("sentinel");
     expect(requestLog()).toMatchObject({ route: "/api/admin/flows/:id", status: 500 });
+  });
+
+  // #298：request log 的 reason 必须来自实际响应分支（log-reasons.ts），不虚构步骤。
+  describe("pipeline branch reasons (#298)", () => {
+    it("labels invalid click tokens with the actual verification branch", async () => {
+      const res = await app.request("/c/reason-sentinel", {}, {});
+      expect(res.status).toBe(422);
+      expect(requestLog()).toMatchObject({
+        route: "/c/:token",
+        status: 422,
+        reason: "Click token missing or invalid",
+      });
+    });
+
+    it("labels unmatched routes without inventing a pipeline cause", async () => {
+      const res = await app.request("/unknown/reason-sentinel", {}, {});
+      expect(res.status).toBe(404);
+      expect(requestLog()).toMatchObject({ route: "unmatched", status: 404, reason: "No route matched" });
+    });
+
+    it("labels failed postback authentication with the ingest branch", async () => {
+      const env = {
+        POSTBACK_KEY: "configured-postback-sentinel",
+        POSTBACK_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+      } as unknown as Env;
+      const res = await app.request(
+        "/api/postback",
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) },
+        env,
+      );
+      expect(res.status).toBe(401);
+      expect(requestLog()).toMatchObject({
+        route: "/api/postback",
+        status: 401,
+        reason: "Postback authentication failed",
+      });
+    });
   });
 });

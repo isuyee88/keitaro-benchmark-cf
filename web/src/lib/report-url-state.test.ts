@@ -87,3 +87,13 @@ describe("create report applied state", () => {
     expect(parseCreateReportQuery(new URLSearchParams("filter_os=iOS"))).toBeNull();
   });
 });
+
+describe("qa-batch1 F4: special character round-trip", () => {
+  it("round-trips filter values with URL-significant characters", () => {
+    // 编码只走 URLSearchParams：/ & = 空格与多字节字符必须无损往返（F4 补审缺口）。
+    for (const value of ["Chrome/120", "a&b", "x=y", "中文 空格", "100%"]) {
+      const params = trendsQueryParams(new URLSearchParams(), { segmentKey: "days", filters: { subId: value } });
+      expect(parseTrendsQuery(params)).toEqual({ segmentKey: "days", filters: { subId: value } });
+    }
+  });
+});

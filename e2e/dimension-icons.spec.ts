@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockEntityApi } from "./helpers";
+import { parseCsv } from "../web/src/lib/csv";
 
 const CLICK = {
   ts: "2026-11-03T10:00:00Z",
@@ -170,7 +171,10 @@ test("optional graphical aliases retain text-only CSV values", async ({ page }) 
     .poll(() => page.evaluate(() => (window as unknown as { dimensionCsv?: string }).dimensionCsv ?? ""))
     .toContain("Safari");
   const csv = await page.evaluate(() => (window as unknown as { dimensionCsv: string }).dimensionCsv);
-  const [headers, values] = csv.split("\n").map((line) => line.split(","));
+  // #341 CSV 记录分隔符为 CRLF：裸 split("\n") 会在行尾残留 \r（最后一个列名命中时断言失败）。
+  // 改用与产品同一套 RFC 4180 解析（parseCsv），引号内逗号也不会被切错。
+  const parsed = parseCsv(csv);
+  const [headers, values] = [parsed[0], parsed[1]];
   for (const [name, value] of [
     ["Country flag", "US"],
     ["Country", "US"],

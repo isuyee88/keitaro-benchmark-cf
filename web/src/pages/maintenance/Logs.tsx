@@ -8,6 +8,8 @@ import { fetchClicks } from "../../lib/clicks";
 import { fetchConversions } from "../../lib/conversions";
 import { apiFetch } from "../../lib/api";
 import { fmtDateTime } from "../../lib/report";
+// #298：真实分支 → 可读文本映射（纯函数），缺省显示 —，不虚构管线步骤。
+import { receivedPostbackReason, trafficClickReason } from "../../lib/log-reasons";
 import Modal from "../../components/Modal";
 import S2SLogs from "./S2SLogs";
 
@@ -36,6 +38,8 @@ interface LogRow {
   level: string;
   context: string;
   message: string;
+  /** #298：实际管线分支的可读文本；无对应分支信息时为 null（显示 —）。 */
+  reason: string | null;
 }
 
 /** Received conversion states, not outbound HTTP delivery results. */
@@ -123,6 +127,7 @@ export default function Logs() {
         level: r.ok ? "OK" : "ERROR",
         context: "rollup",
         message: `${r.hour} · ${r.rows} rows${r.error ? ` · ${r.error}` : ""}`,
+        reason: null,
       }));
     }
     if (tab === "Received postbacks") {
@@ -131,6 +136,7 @@ export default function Logs() {
         level: r.status === "rejected" ? "REJECTED" : "APPROVED",
         context: "postback",
         message: `${r.conversionId} · click ${r.clickId} · ${r.revenue} revenue`,
+        reason: receivedPostbackReason({ status: r.status, conversionType: r.conversionType, statusRaw: r.statusRaw }),
       }));
     }
     if (tab === "Traffic log") {
@@ -139,6 +145,7 @@ export default function Logs() {
         level: r.isBot ? "BOT" : "CLICK",
         context: r.campaignId || "—",
         message: `${r.clickId} · ${r.country ?? "—"} · ${r.device ?? "—"} · offer ${r.offerId ?? "—"}`,
+        reason: trafficClickReason({ isBot: r.isBot, offerId: r.offerId }),
       }));
     }
     if (tab === "SSL") {
@@ -148,6 +155,7 @@ export default function Logs() {
           level: "OK",
           context: "cloudflare",
           message: "TLS certificate and renewal are managed by Cloudflare for the custom domain.",
+          reason: null,
         },
       ];
     }
@@ -398,6 +406,7 @@ export default function Logs() {
                 <tr>
                   <th className="w-[180px]">Date and time</th>
                   <th className="w-[90px]">Level</th>
+                  <th className="w-[280px]">Reason</th>
                   <th className="w-[120px]">Context</th>
                   <th>Message</th>
                 </tr>
@@ -405,12 +414,12 @@ export default function Logs() {
               <tbody>
                 {loading && (
                   <tr>
-                    <td colSpan={4}>Loading…</td>
+                    <td colSpan={5}>Loading…</td>
                   </tr>
                 )}
                 {!loading && !error && filtered.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="py-6 text-center text-[var(--tc-text-muted)]">
+                    <td colSpan={5} className="py-6 text-center text-[var(--tc-text-muted)]">
                       {tab === "SSL" ? "" : "No data"}
                     </td>
                   </tr>
@@ -429,6 +438,8 @@ export default function Logs() {
                       >
                         {r.level}
                       </td>
+                      {/* #298：实际管线分支原因；无分支信息显示 —。 */}
+                      <td className="whitespace-normal align-top">{r.reason ?? "—"}</td>
                       <td className="align-top">{r.context}</td>
                       <td className="whitespace-normal py-2 align-top text-[var(--tc-muted)]">{r.message}</td>
                     </tr>

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { parseCsv } from "../web/src/lib/csv";
 
 // M6.2 Click log：参考 Keitaro 的 20 列明细、Filters 弹层、底部游标分页、列设置持久化与 CSV。
 // 后端 SQL/游标语义由 src/routes/clicks.test.ts 覆盖；此处用路由拦截喂确定性 fixture。
@@ -401,9 +402,11 @@ test("CSV header matches the visible table columns", async ({ page }, testInfo) 
       await page.waitForTimeout(500);
     }
   }
-  const csvHeader = (csv ?? "").split("\n")[0].split(",");
-  expect(csvHeader).toEqual(headers);
-  expect((csv ?? "").split("\n")).toHaveLength(ROWS.length + 1);
+  // #341 CSV 记录分隔符为 CRLF：裸 split("\n") 会在行尾残留 \r，且引号内逗号会被切错。
+  // 改用与产品同一套 RFC 4180 解析（parseCsv）对齐，表头与行数都按解析结果断言。
+  const parsed = parseCsv(csv ?? "");
+  expect(parsed[0]).toEqual(headers);
+  expect(parsed).toHaveLength(ROWS.length + 1);
 
   expect(errors.filter((e) => !/Failed to load resource/.test(e))).toEqual([]);
 });
