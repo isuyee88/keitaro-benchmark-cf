@@ -230,9 +230,10 @@ describe("createCloudflareClient（真实契约，stub fetch 定向）", () => {
     if (!out.ok) throw new Error("expected ok");
     expect(out.zoneId).toBe("zone-isuyee");
     expect(calls[0].url).toContain("/zones");
-    const post = calls.find((c) => c.method === "POST");
-    expect(post?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/workers/domains");
-    expect(post && JSON.parse(post.body ?? "{}")).toEqual({
+    // 真实契约：attach = 集合级 PUT（POST 在该 API Token 认证方案下 405/10405）。
+    const put = calls.find((c) => c.method === "PUT");
+    expect(put?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/workers/domains");
+    expect(put && JSON.parse(put.body ?? "{}")).toEqual({
       hostname: "qa.example.com",
       service: "keitaro-benchmark-cf",
       zone_id: "zone-isuyee",
@@ -246,7 +247,7 @@ describe("createCloudflareClient（真实契约，stub fetch 定向）", () => {
     const out = await client.ensureAttached("qa.example.com");
     expect(out.ok).toBe(false);
     expect(errOf(out)).toMatch(/no owned Cloudflare zone/);
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
   });
 
   it("attach：业务校验错误（如 10092）→ error 回显 [code] 文案", async () => {

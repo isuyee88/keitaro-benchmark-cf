@@ -389,10 +389,13 @@ export const reattachDomain = attachDomain;
  *
  * 真实契约（官方 API 参考「Workers → Domains」，访问日 2026-11-16；另用真实 token 校准 2026-11-16）：
  *   List:   GET    /accounts/{account}/workers/domains                     → [{id, zone_id, zone_name, hostname, service, ...}]
- *   Attach: POST   /accounts/{account}/workers/domains                     body {hostname, service, zone_id, environment}
+ *   Attach: PUT    /accounts/{account}/workers/domains                     body {hostname, service, zone_id, environment} → 200 创建
  *   Detach: DELETE /accounts/{account}/workers/domains/{id}                （id 为 List 返回的不透明 id，非 hostname）
  *   Update: PUT    /accounts/{account}/workers/domains/{id}                仅改已有域；按 hostname 当 id → 404/100114
- * 实测校准：PUT .../workers/domains/{hostname} 返回 HTTP 404 code 100114「Origin not found」→ 不是 upsert，create 必须 POST。
+ * 实测校准（2026-11-16，真实 token）：PUT .../workers/domains/{hostname} → 404/100114「Origin not found」
+ *   （按 id 更新，不按 hostname）；PUT 集合级 .../workers/domains → 200 创建成功；
+ *   POST 集合级 → 405/10405「Method not allowed for this authentication scheme」；
+ *   DELETE .../workers/domains/{id} → 204，删除后 DNS CNAME 自动移除（实测 0 残留）。
  * 所有权 pre-check（防误删他人服务域）：detach/回滚前走 List 确认 hostname 记录的 service === 本 Worker，
  * 一致才 DELETE；记录不存在=已移除（确认后才幂等 ok）；不一致 → 拒绝（ok:false）。
  * 100114 不被当作「本就不存在」：只有 List 确认缺席或 DELETE 命中真实 404 才幂等 ok。
@@ -471,8 +474,10 @@ export function createCloudflareClient(env: Env): CloudflareClient {
       const zone = await resolveZoneId(hostname);
       if (!zone.ok) return { ok: false, error: zone.error };
       try {
+        // 真实契约（2026-11-16 实测）：attach = 集合级 PUT（body 含 hostname/service/zone_id/environment），
+        // 返回 200 + 记录 id；POST 在该 API Token 认证方案下返回 405/10405。
         const res = await fetch(`${base}/accounts/${accountId}/workers/domains`, {
-          method: "POST",
+          method: "PUT",
           headers,
           body: JSON.stringify({
             hostname,
