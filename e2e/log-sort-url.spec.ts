@@ -82,7 +82,59 @@ test("non-whitelisted or malformed sort params are ignored, not forwarded", asyn
   const requests = await mockClicks(page);
   // blob7 是原始 AE 列名，不在 API 白名单；order 非法同样忽略——不得让陈旧书签触发 400。
   await page.goto("/reports/clicks?sort=blob7&order=down");
+  await page.waitForTimeout(300);
   await expect(page.getByTestId("click-table")).toBeVisible();
-  await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBeNull();
-  await expect.poll(() => requests.at(-1)?.searchParams.get("order")).toBeNull();
+  expect(requests.some((u) => u.searchParams.get("sort") !== null)).toBe(false);
+  expect(requests.some((u) => u.searchParams.get("order") !== null)).toBe(false);
+});
+
+// #141-B：ConversionLog 服务端排序——同一 URL 契约（sort/order），reload 恢复并透传 API。
+test("conversion log sort travels through URL and survives reload", async ({ page }) => {
+  const requests: URL[] = [];
+  await page.route("**/api/admin/conversions**", async (route) => {
+    requests.push(new URL(route.request().url()));
+    await route.fulfill({
+      json: {
+        ok: true,
+        since: "",
+        limit: 25,
+        rows: [
+          {
+            conversionId: "conv-1",
+            clickId: "k1",
+            status: "approved",
+            revenue: 5,
+            currency: "USD",
+            createdAt: "2026-11-03T10:00:00.000Z",
+          },
+          {
+            conversionId: "conv-2",
+            clickId: "k2",
+            status: "rejected",
+            revenue: 1,
+            currency: "USD",
+            createdAt: "2026-11-03T09:00:00.000Z",
+          },
+        ],
+        next_before: null,
+      },
+    });
+  });
+  await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("conversion-table")).toBeVisible();
+  expect(requests[0].searchParams.get("sort")).toBeNull();
+
+  // Revenue 升序：URL 与请求同时出现 sort=revenue&order=asc。
+  await page.getByRole("button", { name: "按 Revenue 排序" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
+  await expect.poll(() => new URL(page.url()).searchParams.get("order")).toBe("asc");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("revenue");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("order")).toBe("asc");
+
+  // reload 恢复同排序：请求仍带 sort=revenue&order=asc。
+  await page.reload();
+  await expect(page.getByTestId("conversion-table")).toBeVisible();
+  await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("revenue");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("order")).toBe("asc");
 });

@@ -5,7 +5,13 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { conversionLogQuery, mapConversionRows, type ConversionStatusFilter } from "../lib/conversion-log";
+import {
+  conversionLogQuery,
+  mapConversionRows,
+  CONVERSION_SORT_COLUMNS,
+  type ConversionSortKey,
+  type ConversionStatusFilter,
+} from "../lib/conversion-log";
 import { importConversions } from "../lib/import-conversions";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
@@ -146,19 +152,46 @@ conversions.get("/", async (c) => {
   } catch (error) {
     return c.json({ ok: false, status: 400, error: error instanceof Error ? error.message : "Invalid filters" }, 400);
   }
+
+  // #141-B 服务端排序参数。sort 必须命中白名单键（未知列 400，杜绝 ORDER BY 注入）；
+  // order 只允许 asc/desc（缺省 asc）；offset 仅排序模式使用，0..100000 非负整数。
+  const sortParam = c.req.query("sort") || undefined;
+  const sortCol =
+    sortParam && Object.hasOwn(CONVERSION_SORT_COLUMNS, sortParam) ? (sortParam as ConversionSortKey) : undefined;
+  if (sortParam && !sortCol) {
+    return c.json(
+      { ok: false, status: 400, error: `bad ?sort=, allowed: ${Object.keys(CONVERSION_SORT_COLUMNS).join(",")}` },
+      400,
+    );
+  }
+  const orderRaw = c.req.query("order");
+  const sortDir = orderRaw === "asc" || orderRaw === "desc" ? orderRaw : undefined;
+  if (orderRaw && !sortDir) return c.json({ ok: false, status: 400, error: "bad ?order=, asc|desc" }, 400);
+  const sortActive = Boolean(sortCol);
+  const rawOffset = c.req.query("offset");
+  let offset: number | undefined;
+  if (rawOffset !== undefined && rawOffset !== "") {
+    offset = Number(rawOffset);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100_000) {
+      return c.json({ ok: false, status: 400, error: "bad ?offset=, integer 0..100000" }, 400);
+    }
+  }
   try {
     const q = conversionLogQuery({
       contextSnapshotISO,
       sinceISO: since,
       untilISO: until,
-      beforeISO: before,
-      beforeId,
+      // #141-B：排序模式剔除复合游标——(created_at, id) 游标只对默认 created_at 排序有效，
+      // 混用会静默丢行；排序模式改走 OFFSET 分页（与 clicks 路由 #35 同一契约）。
+      beforeISO: sortActive ? undefined : before,
+      beforeId: sortActive ? undefined : beforeId,
       campaignId,
       offerId,
       status,
       conversionId,
       filters,
       limit,
+      ...(sortActive ? { sortCol, sortDir: sortDir ?? "asc", offset } : {}),
     });
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)

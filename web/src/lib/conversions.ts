@@ -57,6 +57,10 @@ export interface ConversionQueryArgs {
   status?: string;
   conversionId?: string;
   limit?: number;
+  /** #141-B 服务端排序：API 白名单键（CONVERSION_SORT_COLUMNS）；给出即 OFFSET 分页（游标仅对默认排序有效）。 */
+  sort?: string;
+  order?: "asc" | "desc";
+  offset?: number;
 }
 
 interface RawConversionPage {
@@ -81,6 +85,12 @@ export async function fetchConversions(args: ConversionQueryArgs): Promise<Conve
   if (args.status) qs.set("status", args.status);
   if (args.conversionId) qs.set("conversion_id", args.conversionId);
   if (args.limit) qs.set("limit", String(args.limit));
+  // #141-B：排序模式不游标分页，改发 sort/order/offset（服务端同名校验白名单）。
+  if (args.sort) {
+    qs.set("sort", args.sort);
+    qs.set("order", args.order ?? "asc");
+    if (args.offset) qs.set("offset", String(args.offset));
+  }
   const data = await apiFetch<RawConversionPage>(`/api/admin/conversions?${qs.toString()}`);
   return {
     contextSnapshotIso: data.context_snapshot_iso,
@@ -270,6 +280,38 @@ export const DEFAULT_CONVERSION_COLUMNS: ConversionColumnKey[] = [
 export const ALL_CONVERSION_COLUMN_KEYS = CONVERSION_COLUMNS.map((c) => c.key);
 
 export const CONVERSION_COLUMNS_STORAGE_KEY = "conversionlog.columns.v2";
+
+// #141-B 可排序列（= 服务端 CONVERSION_SORT_COLUMNS 覆盖的非 missing 基础列；派生/诊断列不进）。
+// URL 与 API 统一用服务端白名单键；两个 UI 键与服务端不同名，经转换表映射：
+// unique→isUnique（响应字段名）、status→conversionType（该列显示 conversion_type||status，按类型列排序才与展示一致）。
+const UI_SORT_KEY_BY_COLUMN: Partial<Record<ConversionColumnKey, string>> = {
+  unique: "isUnique",
+  status: "conversionType",
+};
+export const CONVERSION_SORTABLE_KEYS: readonly ConversionColumnKey[] = [
+  "conversionId",
+  "clickId",
+  "campaignId",
+  "offerId",
+  "flowId",
+  "landingId",
+  "sourceId",
+  "createdAt",
+  "revenue",
+  "payout",
+  "cost",
+  "currency",
+  "unique",
+  "status",
+  "statusRaw",
+  "attributed",
+];
+
+/** UI 列键 → 服务端排序白名单键；不可排序列返回 null。 */
+export function conversionSortKey(column: ConversionColumnKey): string | null {
+  if (!CONVERSION_SORTABLE_KEYS.includes(column)) return null;
+  return UI_SORT_KEY_BY_COLUMN[column] ?? column;
+}
 
 export function loadConversionColumns(): ConversionColumnKey[] {
   try {
