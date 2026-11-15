@@ -20,6 +20,7 @@ const ct3 = createCt3();
 function makeDb(
   runResults: Array<{ meta: { changes: number } }>,
   firstRow: { conversion_type: string | null } | null = null,
+  offerRow: Record<string, unknown> | null = null,
 ) {
   const calls: string[][] = [];
   let currentStatus: string | null = firstRow?.conversion_type ?? null;
@@ -43,7 +44,12 @@ function makeDb(
               return r;
             },
             // #49：流转校验用 SELECT ... first()；SELECT 不计入 calls（不影响既有 INSERT 断言）。
-            first: async () => (sql.includes("SELECT conversion_type") ? firstRow : null),
+            // #290：offer 结算策略行（SELECT ... FROM offers）按 fixture 返回，缺省 null（现行为）。
+            first: async () => {
+              if (sql.includes("SELECT conversion_type")) return firstRow;
+              if (sql.includes("FROM offers")) return offerRow;
+              return null;
+            },
           };
         },
       };
@@ -138,6 +144,83 @@ describe("locked runtime attribution", () => {
     expect(res.status).toBe(200);
     const calls = (env.DB as unknown as { __calls: string[][] }).__calls;
     expect(calls.find((call) => call[0].includes("INSERT INTO conversions"))).toContain("fallback-offer");
+  });
+});
+
+// #290 Offer payout 结算策略消费：postback 入账时按归因 Offer 的 payout/payout_type/payout_auto
+// 裁决 payout/currency 默认值。Keitaro 口径（docs creating-offer，缓存 tmp/benchmark-v2/docs/pages/creating-offer.txt）：
+// - payout_auto=1（From param）：金额/币种取网络回报参数；
+// - payout_auto=0（fixed）：配置的静态金额应用于任何 postback（覆盖回报参数），currency 同理取 offer 配置；
+// - offer 未配置/缺失 → 请求参数原样入账（现行为兼容）。
+// INSERT INTO conversions 绑定序（conversions.ts）：bound[10]=payout、bound[12]=currency。
+describe("#290 Offer payout 结算策略消费", () => {
+  const tokenFor = async (offerId = "offer-1") => ct3.sign({ ...makePayload(), offerId }, SECRET);
+  const insertCall = (env: Record<string, unknown>): string[] | undefined =>
+    ((env.DB as unknown as { __calls: string[][] }).__calls ?? []).find((call) =>
+      call[0].includes("INSERT INTO conversions"),
+    );
+
+  it("payout_auto=0（fixed）：offer 静态金额/币种应用于任何 postback（覆盖回报参数）", async () => {
+    const env = envOver({
+      DB: makeDb(
+        [{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }],
+        null,
+        { payout: 2.5, currency: "EUR", payout_type: "CPA", payout_auto: 0 },
+      ),
+    });
+    const res = await postBody({ clickId: await tokenFor(), conversionId: "fixed-1", payout: 9, currency: "USD" }, env);
+    expect(res.status).toBe(200);
+    const call = insertCall(env);
+    expect(call?.[11]).toBe("2.5"); // payout 用 offer 配置，不是回报的 9
+    expect(call?.[13]).toBe("EUR");
+  });
+
+  it("payout_auto=1（From param）：金额/币种取回报参数，忽略 offer 静态值", async () => {
+    const env = envOver({
+      DB: makeDb(
+        [{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }],
+        null,
+        { payout: 2.5, currency: "EUR", payout_type: "CPA", payout_auto: 1 },
+      ),
+    });
+    const res = await postBody({ clickId: await tokenFor(), conversionId: "auto-1", payout: 7, currency: "GBP" }, env);
+    expect(res.status).toBe(200);
+    const call = insertCall(env);
+    expect(call?.[11]).toBe("7");
+    expect(call?.[13]).toBe("GBP");
+  });
+
+  it("offer 未配置 payout（null）→ 请求金额原样入账（现行为兼容，不造 0）", async () => {
+    const env = envOver({
+      DB: makeDb(
+        [{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }],
+        null,
+        { payout: null, currency: null, payout_type: "CPA", payout_auto: 0 },
+      ),
+    });
+    const res = await postBody({ clickId: await tokenFor(), conversionId: "unset-1", payout: 0.9 }, env);
+    expect(res.status).toBe(200);
+    expect(insertCall(env)?.[11]).toBe("0.9");
+  });
+
+  it("offer 缺失/归档（策略行 null）→ 请求金额原样入账", async () => {
+    const env = envOver();
+    const res = await postBody({ clickId: await tokenFor(), conversionId: "missing-1", payout: 1.25 }, env);
+    expect(res.status).toBe(200);
+    expect(insertCall(env)?.[11]).toBe("1.25");
+  });
+
+  it("payout_type=CPC：postback 路径按同一 fixed 规则解析（点击时入账差异另批，[design-decision-needed]）", async () => {
+    const env = envOver({
+      DB: makeDb(
+        [{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }],
+        null,
+        { payout: 3.5, currency: "USD", payout_type: "CPC", payout_auto: 0 },
+      ),
+    });
+    const res = await postBody({ clickId: await tokenFor(), conversionId: "cpc-1", payout: 9 }, env);
+    expect(res.status).toBe(200);
+    expect(insertCall(env)?.[11]).toBe("3.5");
   });
 });
 
