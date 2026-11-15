@@ -135,7 +135,7 @@ node ops/run.mjs confirm-upload <原始-release-UUID> --observe
 自动回滚把 `rollback-protocol.json`、`rollback-deployment.json`、`rollback-health.json` 与 `local-release-restorations/<deployment-UUID>.json` 写入后，后继发布才承认该恢复部署为 reader floor。若操作人已按上文边界手工恢复线上版本（例如自动恢复因 capture 状态无法确认而中止），用下列入口补齐同一套证据：
 
 ```powershell
-node ops/run.mjs recover-rollback --yes
+node ops/run.mjs recover-rollback <失败发布-release-UUID> --yes
 ```
 
 该入口只读：不上传、不迁移、不改流量、不撤销 capture、不改 D1。它要求干净 checkout 等于远端 main 且该 HEAD 有已合并 PR 与真实 preflight/stage 收据；随后从线上 active 版本的 release message 定位失败归档，重新验算 `rollbackAllowed`、同 DO 边界、精确回滚目标（version/deployment/tag/message/migration tag）、用门禁同一 reader 重算 floor 与叶子哈希并与归档记录的 `floorEvidenceSha256` 比对、真实边缘健康与 active deployment 快照。全部通过后它只把恢复决定从 `manual` 标为 `rollback`、写入三件套与索引；任一不一致即拒绝写入并保持现场。它不能替代正常 deploy，也不能把失败发布改成 success。
