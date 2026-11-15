@@ -265,6 +265,9 @@ export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomain
     }
 
     // 5) 未知（非服务、非资产、非入口）路径：
+    // 管理面板开启时，未知路径交给 SPA（深链由 React Router 接管），不得被 catch 劫持——
+    // 否则 admin_dashboard=1 且 catch_not_found=1 的域上，/campaigns/ 之类深链会被 302 到 Campaign。
+    if (policy.adminDashboardAllowed) return next();
     if (policy.catchEnabled) {
       if (policy.catchNotFoundCampaignId) {
         const target = `/c/${policy.catchNotFoundCampaignId}${url.search}`;
