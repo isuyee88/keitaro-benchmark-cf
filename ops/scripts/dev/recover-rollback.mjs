@@ -83,8 +83,7 @@ export function assertRecoveryPreconditions({ release, plan, protocol, before, r
     recovery.candidateMigrationTag === remote.migrationTag
   ))
     fail("恢复决定记录与失败归档或线上不一致");
-  if (recovery.action === "rollback" && release.recovery?.rollback === "confirmed")
-    fail("该失败发布已记录过确认回滚，请勿重复写入");
+  // 幂等与覆盖安全由恢复索引与自洽判定负责：一致则跳过，自相矛盾则修复，另一套自洽证据则拒绝。
   return { previous };
 }
 
