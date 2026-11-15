@@ -4,6 +4,10 @@ export const OFFER_REDIRECT_TYPE_LABELS = Object.freeze({
   "302": "HTTP 302 — Temporary redirect",
   meta: "HTML meta refresh",
   js: "JavaScript redirect",
+  // #348：Keitaro redirects.html「Descriptions」节的三类补充
+  remote: "REMOTE — resolve next URL from remote page",
+  formsubmit: "FormSubmit — auto-submitting POST form",
+  curl: "CURL — show page without redirect",
 });
 
 export const CAMPAIGN_FLOW_ROTATION_LABELS = Object.freeze({

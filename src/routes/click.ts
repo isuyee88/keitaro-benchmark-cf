@@ -475,8 +475,25 @@ export async function executeClick(
       ua: string,
       opts?: { ttlMs?: number; bindVisitors?: "s" | "sl" | "slo"; landingId?: string; offerId?: string },
     ): Promise<{ isUnique: boolean; dupe: string }>;
+    // #347 stream 层（可选方法）：单 RPC 批判定（campaign+候选 flow 复合键）。旧 DO 类/测试替身
+    // 可能只有 isUnique——按能力探测回退，保持既有 campaign 层行为兼容（设计 §3 回滚路径）。
+    isUniqueBatch?(
+      ip: string,
+      ua: string,
+      opts?: {
+        ttlMs?: number;
+        bindVisitors?: "s" | "sl" | "slo";
+        landingId?: string;
+        offerId?: string;
+        flows?: string[];
+      },
+    ): Promise<{ isUnique: boolean; dupe: string; perFlow: Record<string, boolean> }>;
+    // 选中 flow 后的 stream 首见写回（调用方以 waitUntil 异步执行，不加响应延迟）。
+    markFlowSeen?(flowId: string, ip: string, ua: string, opts?: { ttlMs?: number }): Promise<void>;
   };
   let unique = true;
+  // #347：entry campaign 候选 flow 的 stream 判定结果（未走批判定时为空 → d5 记 0，不伪造）。
+  let streamPerFlow: Record<string, boolean> = {};
   let uniqueStub: UniqueStub | null = null;
   let entryDeliveryControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
   if (entryFlows.some((flow) => flow.flowDeliveryVersion === 2)) {
@@ -486,26 +503,41 @@ export async function executeClick(
       return c.json({ ok: false, status: 503, error: "Live delivery authorization unavailable" }, 503);
     }
   }
+  // #135：TTL/bindVisitors 按 campaign 快照配置（旧快照无字段 → undefined → DO 回退默认窗口）。
+  // sl/slo 的旧判重维度仍取签发时 payload 值；这不是 visitor 目标绑定。
+  const bindVisitors =
+    entryCampaignCfg?.bindVisitors === "sl" || entryCampaignCfg?.bindVisitors === "slo"
+      ? entryCampaignCfg.bindVisitors
+      : undefined;
+  const ttlMs =
+    entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
   if (runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(entryPayload.campaignId)) as unknown as UniqueStub;
     uniqueStub = stub;
-    // #135：TTL/bindVisitors 按 campaign 快照配置（旧快照无字段 → undefined → DO 回退 30min/仅 ip_ua）。
-    // sl/slo 的旧判重维度仍取签发时 payload 值；这不是 visitor 目标绑定。
-    const bindVisitors =
-      entryCampaignCfg?.bindVisitors === "sl" || entryCampaignCfg?.bindVisitors === "slo"
-        ? entryCampaignCfg.bindVisitors
-        : undefined;
-    const ttlMs =
-      entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
-    unique = (
-      await stub.isUnique(ip, ua, {
+    if (typeof stub.isUniqueBatch === "function") {
+      // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
+      // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
+      // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。
+      const batch = await stub.isUniqueBatch(ip, ua, {
         ttlMs,
         bindVisitors,
         landingId: bindVisitors ? entryPayload.landingId : undefined,
         offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
-      })
-    ).isUnique;
+        flows: entryFlows.filter((flow) => flow.state === "active").map((flow) => flow.flowId),
+      });
+      unique = batch.isUnique;
+      streamPerFlow = batch.perFlow;
+    } else {
+      unique = (
+        await stub.isUnique(ip, ua, {
+          ttlMs,
+          bindVisitors,
+          landingId: bindVisitors ? entryPayload.landingId : undefined,
+          offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
+        })
+      ).isUnique;
+    }
   }
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
@@ -712,6 +744,38 @@ export async function executeClick(
     return c.json({ ok: false, status: routingStorageUnavailable ? 503 : 404 }, routingStorageUnavailable ? 503 : 404);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  // #347 stream 层数据面：AE d5 只对本批批判定覆盖到的 (entry campaign, flow) 组合给出判定值；
+  // 转发链上非 entry campaign 的 flow 未在本次 RPC 判定 → 记 0（不伪造「判新」）。
+  const streamUniqueFor = (campaignId: string, flowId: string | null | undefined): number =>
+    campaignId === entryPayload.campaignId && flowId && streamPerFlow[flowId] !== undefined
+      ? streamPerFlow[flowId]
+        ? 1
+        : 0
+      : 0;
+  // 选中 flow 的 stream 首见写回：waitUntil 异步（设计 §3 方案 A 的延迟预算——响应热路径 0 新增跳；
+  // 仅对判新的 flow 落 v3 键，repeat/未判定的不写）。无 executionCtx（单测 app.request）时落地为
+  // 自吞 promise，语义与 541-547 行 fetchFlowClickCounts 的容错一致。
+  if (uniqueStub && typeof uniqueStub.markFlowSeen === "function") {
+    const markFlowSeen = uniqueStub.markFlowSeen.bind(uniqueStub);
+    for (const entered of [
+      ...parents.map((parent) => ({
+        campaignId: parent.payload.campaignId,
+        flowId: parent.selectedFlow?.flowId,
+      })),
+      { campaignId: payload.campaignId, flowId: selectedFlow?.flowId },
+    ]) {
+      if (entered.campaignId !== entryPayload.campaignId || !entered.flowId || streamPerFlow[entered.flowId] !== true)
+        continue;
+      const task = markFlowSeen(entered.flowId, ip, ua, { ttlMs }).catch(() => {
+        /* 写回失败不阻断响应：下次点击按判新重判（与 DO 异常时旧行为一致）。 */
+      });
+      try {
+        c.executionCtx.waitUntil(task);
+      } catch {
+        /* 无执行上下文的测试环境：promise 已自吞错误。 */
+      }
+    }
+  }
   let observedParents: readonly Selection[] = [];
   const captureContext = async (
     terminalAllowed = true,
@@ -815,6 +879,7 @@ export async function executeClick(
         referrer: dims.referrer,
         ts: new Date().toISOString(),
         isUnique: unique ? 1 : 0,
+        streamUnique: streamUniqueFor(parent.payload.campaignId, parent.selectedFlow?.flowId),
         cost: index === 0 ? clickCost : 0,
         revenue: 0,
       });
@@ -926,6 +991,7 @@ export async function executeClick(
           referrer: dims.referrer,
           ts: new Date().toISOString(),
           isUnique: unique ? 1 : 0,
+          streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
           cost: entryCost,
           revenue: 0,
         });
@@ -1032,6 +1098,7 @@ export async function executeClick(
         referrer: dims.referrer,
         ts: tsDirect,
         isUnique: unique ? 1 : 0,
+        streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
         cost: entryCost,
         revenue: 0,
       });
@@ -1119,6 +1186,7 @@ export async function executeClick(
         referrer: dims.referrer,
         ts: tsAction,
         isUnique: unique ? 1 : 0,
+        streamUnique: streamUniqueFor(payload.campaignId, actionFlow.flowId),
         cost: entryCost,
         revenue: 0,
       });
@@ -1258,6 +1326,7 @@ export async function executeClick(
       referrer: dims.referrer,
       ts,
       isUnique: unique ? 1 : 0,
+      streamUnique: streamUniqueFor(payload.campaignId, resolvedFlowId),
       cost: entryCost,
       revenue: 0,
     };

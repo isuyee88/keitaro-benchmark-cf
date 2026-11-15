@@ -20,6 +20,9 @@ describe("#330 readable entity enum labels preserve wire values", () => {
         { value: "302", label: "HTTP 302 — Temporary redirect" },
         { value: "meta", label: "HTML meta refresh" },
         { value: "js", label: "JavaScript redirect" },
+        { value: "remote", label: "REMOTE — resolve next URL from remote page" },
+        { value: "formsubmit", label: "FormSubmit — auto-submitting POST form" },
+        { value: "curl", label: "CURL — show page without redirect" },
       ],
     },
     {

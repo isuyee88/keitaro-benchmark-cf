@@ -9,6 +9,7 @@ import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./
 import { isAllowedOutboundPostbackUrlTemplate, MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { safeMonitoringUrl } from "./monitoring-network";
 import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postback-statuses";
+import { parseS2SStatusMapping } from "../../shared/s2s-status-mapping";
 import { validOfferUrl } from "./offer-url";
 import { isLandingRedirectTemplate } from "./click-response";
 
@@ -112,7 +113,7 @@ const jsonRows = (opts: { urlValues?: boolean } = {}) =>
       }
     });
 
-/** #72：Keitaro Statuses 枚举（7 项，小写 id）。口径说明：与 Settings → Conversion types
+/** #72：Keitaro Statuses 枚举（#348 起八项含 rebill，小写 id）。口径说明：与 Settings → Conversion types
  * 的 6 默认类型（无 new）不同——Statuses 是 Keitaro 回传过滤状态，含 new（未确认）；
  * postback 落库时仍经 normalizeConversionStatus 归一，此处只约束存值合法。 */
 
@@ -144,7 +145,7 @@ const s2sRows = z
           if (r.statuses !== undefined) {
             if (
               !Array.isArray(r.statuses) ||
-              r.statuses.length > 7 ||
+              r.statuses.length > POSTBACK_STATUSES.length ||
               r.statuses.some((s: unknown) => !POSTBACK_STATUSES.includes(String(s) as never))
             )
               return false;
@@ -186,7 +187,7 @@ export const offerSchema = z.object({
   group_name: z.string().trim().max(200).nullable().default(null),
   network_id: idRef,
   offer_type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
-  redirect_type: z.enum(["301", "302", "meta", "js"]).default("302"),
+  redirect_type: z.enum(["301", "302", "meta", "js", "remote", "formsubmit", "curl"]).default("302"),
   settings: jsonRows(),
   values_json: jsonRows(),
   // Schema/API 对齐 epic（0029）：#139 payout 结算口径 + #143 capacity 存储半边 +
@@ -593,6 +594,18 @@ export const sourceSchema = z.object({
       (value) => readSourcePostbackScope(value).ok,
       "s2s_statuses must be a JSON array of supported outbound statuses",
     ),
+  // #348：S2S 状态字典（{status:mapping} 的映射来源）。JSON 对象文本列，键 ∈ POSTBACK_STATUSES、
+  // 值 ≤64 字符且字符集白名单、≤50 条——校验与运行时共用 shared/s2s-status-mapping 解析器。
+  s2s_status_mapping: z
+    .string()
+    .trim()
+    .max(8192)
+    .nullable()
+    .default(null)
+    .refine(
+      (value) => parseS2SStatusMapping(value).ok,
+      "s2s_status_mapping must be a JSON object mapping supported statuses to partner statuses",
+    ),
 });
 
 export const networkSchema = z.object({
@@ -754,6 +767,8 @@ export const ENTITIES = {
       "traffic_loss",
       "s2s_postback",
       "s2s_statuses",
+      // #348：{status:mapping} 的状态字典（迁移 0050 expand-only 加列）。
+      "s2s_status_mapping",
     ],
   },
   networks: {

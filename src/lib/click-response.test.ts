@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createOfferResponse, normalizeRedirectType } from "./click-response";
+import { describe, expect, it, vi } from "vitest";
+import { createOfferResponse, createOfferResponseAsync, normalizeRedirectType } from "./click-response";
 
 describe("Offer redirect response", () => {
   it.each(["301", "302", "meta", "js"])("normalizes supported %s without changing its value", (value) => {
@@ -81,5 +81,103 @@ describe("Offer redirect response", () => {
     const argument = script?.slice("window.location.replace(".length, -2);
     expect(JSON.parse(argument!)).toBe(target);
     expect(html).toContain("&lt;/script&gt;");
+  });
+
+  // #348：redirect 类型补 REMOTE / FormSubmit / CURL（A1 差异表 #12）。
+  // 口径出处：docs.keitaro.io/en/campaigns-and-streams/redirects.html
+  describe("#348 redirect types", () => {
+    it.each(["remote", "formsubmit", "curl"])("normalizes supported %s without changing its value", (value) => {
+      expect(normalizeRedirectType(value)).toBe(value);
+    });
+
+    it("renders FormSubmit as an auto-submitting POST form with escaped query fields", async () => {
+      const target = 'https://offer.example/land?a="&b=</script>';
+      const response = createOfferResponse(target, "formsubmit");
+      const html = await response.text();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("location")).toBeNull();
+      expect(response.headers.get("content-type")).toMatch(/^text\/html; charset=utf-8$/i);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(html).toContain('<form method="POST" action="https://offer.example/land">');
+      expect(html).toContain('<input type="hidden" name="a" value="&quot;">');
+      expect(html).toContain('<input type="hidden" name="b" value="&lt;/script&gt;">');
+      expect(html).toContain("document.forms[0].submit()");
+      expect(html).not.toContain('value="</script>');
+    });
+
+    it("keeps the sync path on HTTP 302 for REMOTE/CURL until the async click wiring lands", () => {
+      // [design-decision-needed] REMOTE/CURL 完整语义需要服务端 fetch（见 createOfferResponseAsync）；
+      // 点击主链仍调用同步 creator（click.ts 属 sub-347 域），同步路径保守回落 302 直跳。
+      for (const type of ["remote", "curl"]) {
+        const response = createOfferResponse("https://offer.example/land", type);
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toBe("https://offer.example/land");
+      }
+    });
+
+    it("REMOTE fetches the URL, treats the body as the next URL and issues HTTP 302", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response("https://final.example/lander\n", { status: 200 }));
+      const response = await createOfferResponseAsync("https://rotator.example/pick", "remote", fetchMock);
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith("https://rotator.example/pick", expect.anything());
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("https://final.example/lander");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.text()).toBe("");
+    });
+
+    it.each([
+      new Response("not a url at all", { status: 200 }),
+      new Response("javascript:alert(1)", { status: 200 }),
+      new Response("", { status: 404 }),
+    ])("REMOTE falls back to a direct 302 when resolution fails (%s status)", async (upstream) => {
+      const fetchMock = vi.fn().mockResolvedValue(upstream);
+      const response = await createOfferResponseAsync("https://rotator.example/pick", "remote", fetchMock);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("https://rotator.example/pick");
+    });
+
+    it("REMOTE falls back to a direct 302 on a network failure", async () => {
+      const fetchMock = vi.fn().mockRejectedValue(new Error("boom"));
+      const response = await createOfferResponseAsync("https://rotator.example/pick", "remote", fetchMock);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("https://rotator.example/pick");
+    });
+
+    it("CURL loads the external page and serves its content without a redirect", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          new Response("<html>landing</html>", { status: 200, headers: { "Content-Type": "text/html" } }),
+        );
+      const response = await createOfferResponseAsync("https://offer.example/page", "curl", fetchMock);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("location")).toBeNull();
+      expect(response.headers.get("content-type")).toBe("text/html");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(await response.text()).toBe("<html>landing</html>");
+    });
+
+    it.each([new Response("nope", { status: 404 }), new Response("nope", { status: 503 })])(
+      "CURL returns 404 without proxying an upstream failure (%s status)",
+      async (upstream) => {
+        const response = await createOfferResponseAsync(
+          "https://offer.example/page",
+          "curl",
+          vi.fn().mockResolvedValue(upstream),
+        );
+        expect(response.status).toBe(404);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(await response.text()).toBe("");
+      },
+    );
+
+    it("rejects invalid or non-HTTP(S) targets before any server-side fetch", async () => {
+      for (const type of ["remote", "curl"] as const) {
+        const fetchMock = vi.fn();
+        const response = await createOfferResponseAsync("javascript:alert(1)", type, fetchMock);
+        expect(response.status).toBe(404);
+        expect(fetchMock).not.toHaveBeenCalled();
+      }
+    });
   });
 });

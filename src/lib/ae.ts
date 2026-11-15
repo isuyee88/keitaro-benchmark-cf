@@ -25,6 +25,9 @@ export interface ClickAnalyticsRow {
   referrer: string;
   ts: string; // ISO8601
   isUnique: number; // 1 = unique / 0 = repeat（DO 判定结果）
+  // #347 stream 层（schema v3 起占 d5）：选中 flow 的判重结果；1=该 flow 判新 / 0=repeat 或未判定
+  // （候选 flow 未判定的转发链父行、旧 stub 回退路径均写 0，不伪造判定）。
+  streamUnique?: number;
   cost: number; // 点击时解析的投流成本。
   revenue: number; // 点击事件占位；转化收入由 D1 转化记录读取。
 }
@@ -70,10 +73,10 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
       row.cost, // d2
       row.revenue, // d3
       1, // d4 historical constant
+      row.streamUnique ?? 0, // d5 streamUnique（#347 schema v3）；d6/d7 仍 reserved（d6 留 global 层 Phase 2）
       0,
       0,
-      0,
-      CLICK_SCHEMA_VERSION, // d5–7 reserved; d8 schema version
+      CLICK_SCHEMA_VERSION, // d8 schema version
     ],
     blobs: [
       row.clickId, // b1

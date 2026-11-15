@@ -48,7 +48,8 @@ it("writes all 10 Sub IDs, preserves indexed first five and roundtrips IPv6", ()
   const point = writeDataPoint.mock.calls[0][0];
   expect(point.blobs).toHaveLength(20);
   expect(point.blobs.slice(13, 18)).toEqual(["sub1", "sub2", "sub3", "sub4", "sub5"]);
-  expect(point.doubles[7]).toBe(2);
+  expect(point.doubles[4]).toBe(0); // d5 streamUnique（#347）：row 未携带时缺省 0
+  expect(point.doubles[7]).toBe(3); // d8 schema v3（#347 起 d5=streamUnique）
   const [read] = mapClickRows([{ requestContext: point.blobs[18], context: point.blobs[19] }]);
   expect(read.subIds[9]).toBe("sub10");
   expect(read.requestContext.ip).toBe("2001:db8:1234:5678::1234");
@@ -76,6 +77,13 @@ it.each(["🤖".repeat(10000), String.fromCharCode(34, 92).repeat(10000)])(
     expect(JSON.parse(point.blobs[19]).subIds).toHaveLength(10);
   },
 );
+
+it("#347 stream 判定进 d5 槽：row.streamUnique=1 → doubles[4]=1；旧字段不传 → 0（expand-only）", () => {
+  const writeDataPoint = vi.fn();
+  writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, streamUnique: 1 });
+  const point = writeDataPoint.mock.calls[0][0];
+  expect(point.doubles).toEqual([1, 0, 0, 1, 1, 0, 0, 3]);
+});
 
 it("preserves full multibyte IDs and a long legacy Sub ID within the event budget", () => {
   const writeDataPoint = vi.fn();

@@ -560,13 +560,14 @@ describe("#135 UniqueShard TTL/bind（对齐 campaign.cookies_ttl / bind_visitor
     }
   });
 
-  it("默认 30min：界内第 2 击 repeat，过 30min 后判新", async () => {
+  // #347 P0（A1 差异 #5）：默认窗口对齐 Keitaro Campaign.cookies_ttl 默认 24（小时）。
+  it("默认 24h：界内第 2 击 repeat，过 24h 后判新", async () => {
     const { shard } = makeShard();
     const t0 = Date.now();
     expect((await shard.isUnique("1.2.3.4", "UA")).isUnique).toBe(true);
-    vi.spyOn(Date, "now").mockReturnValue(t0 + 29 * 60 * 1000);
+    vi.spyOn(Date, "now").mockReturnValue(t0 + 23 * 60 * 60 * 1000);
     expect((await shard.isUnique("1.2.3.4", "UA")).isUnique).toBe(false);
-    vi.spyOn(Date, "now").mockReturnValue(t0 + 31 * 60 * 1000);
+    vi.spyOn(Date, "now").mockReturnValue(t0 + 25 * 60 * 60 * 1000);
     expect((await shard.isUnique("1.2.3.4", "UA")).isUnique).toBe(true);
   });
 
@@ -617,6 +618,80 @@ describe("#135 UniqueShard TTL/bind（对齐 campaign.cookies_ttl / bind_visitor
     const { shard, map } = makeShard();
     await shard.isUnique("1.2.3.4", "UA", { bindVisitors: "sl", landingId: "L1" });
     expect([...map.keys()].some((k) => k.startsWith("seen:v2:"))).toBe(true);
+  });
+});
+
+describe("#347 stream 层单 RPC 批判定（campaign:stream 复合键）", () => {
+  it("isUniqueBatch 单次调用判定 campaign + 候选 flow；flow 判定只读不写（未选中不记首见）", async () => {
+    const { shard, map } = makeShard();
+    const result = await shard.isUniqueBatch("1.2.3.4", "UA", { flows: ["F1", "F2"] });
+    expect(result.isUnique).toBe(true);
+    expect(result.perFlow).toEqual({ F1: true, F2: true });
+    // 只写 campaign 键（v2）；flow 键（v3）必须等选中后 markFlowSeen 才落盘（设计 §5 风险 2 契约）。
+    expect([...map.keys()].filter((key) => key.startsWith("seen:v3:"))).toHaveLength(0);
+    expect([...map.keys()].some((key) => key.startsWith("seen:v2:"))).toBe(true);
+  });
+
+  it("markFlowSeen 落 v3 键；同 flow 批判定转 repeat、异 flow 仍判新、campaign 键不受影响", async () => {
+    const { shard, reopen } = makeShard();
+    await shard.markFlowSeen("F1", "1.2.3.4", "UA");
+    const result = await reopen().isUniqueBatch("1.2.3.4", "UA", { flows: ["F1", "F2"] });
+    expect(result.isUnique).toBe(true); // stream 键与 campaign 键隔离
+    expect(result.perFlow).toEqual({ F1: false, F2: true });
+  });
+
+  it("flow 键使用 opaque seen:v3: 前缀且跨重启可读（不暴露 ip/ua）", async () => {
+    const { shard, map, reopen } = makeShard();
+    await shard.markFlowSeen("F1", "1.2.3.4", "private-UA");
+    const keys = [...map.keys()].filter((key) => key.startsWith("seen:v3:"));
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^seen:v3:[a-f0-9]{64}$/);
+    expect(JSON.stringify([...map.keys()])).not.toContain("private-UA");
+    expect((await reopen().isUniqueBatch("1.2.3.4", "private-UA", { flows: ["F1"] })).perFlow).toEqual({ F1: false });
+  });
+
+  it("flow 键固定窗口：markFlowSeen 对存活记录不续期，过期后判新", async () => {
+    const { shard } = makeShard();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    await shard.markFlowSeen("F1", "1.2.3.4", "UA", { ttlMs: 100 });
+    clock.mockReturnValue(1_090);
+    await shard.markFlowSeen("F1", "1.2.3.4", "UA", { ttlMs: 100 });
+    clock.mockReturnValue(1_101);
+    expect((await shard.isUniqueBatch("1.2.3.4", "UA", { flows: ["F1"] })).perFlow).toEqual({ F1: true });
+  });
+
+  it("markFlowSeen 对并发/重复写回收敛到同一首见（queue 串行，后到者不覆盖 firstSeen）", async () => {
+    const { shard, reopen } = makeShard();
+    await Promise.all([
+      shard.markFlowSeen("F1", "1.2.3.4", "UA", { ttlMs: 1_000 }),
+      shard.markFlowSeen("F1", "1.2.3.4", "UA", { ttlMs: 1_000 }),
+    ]);
+    const records = await reopen().isUniqueBatch("1.2.3.4", "UA", { flows: ["F1"] });
+    expect(records.perFlow).toEqual({ F1: false });
+  });
+
+  it("flows 非法项过滤、去重并截断到 200（防御畸形 RPC 输入）", async () => {
+    const { shard } = makeShard();
+    const flows = ["", "x".repeat(129), "F1", "F1", 42 as unknown as string];
+    const result = await shard.isUniqueBatch("1.2.3.4", "UA", { flows });
+    expect(result.perFlow).toEqual({ F1: true });
+    const bulk = Array.from({ length: 201 }, (_, i) => `F${i}`);
+    const capped = await shard.isUniqueBatch("1.2.3.4", "UA", { flows: bulk });
+    expect(Object.keys(capped.perFlow)).toHaveLength(200);
+  });
+
+  it("alarm 清理扩展到 seen:v3: 过期键", async () => {
+    const { shard, map } = makeShard();
+    vi.spyOn(Date, "now").mockReturnValue(5_000);
+    await shard.markFlowSeen("F1", "1.2.3.4", "UA", { ttlMs: 100 });
+    vi.spyOn(Date, "now").mockReturnValue(1_000);
+    for (const key of [...map.keys()].filter((key) => key.startsWith("seen:v3:"))) {
+      const record = map.get(key) as { firstSeen: number; expiresAt: number };
+      map.set(key, { firstSeen: 0, expiresAt: record.expiresAt - 5_000 });
+    }
+    vi.spyOn(Date, "now").mockReturnValue(5_000);
+    await shard.alarm();
+    expect([...map.keys()].some((key) => key.startsWith("seen:v3:"))).toBe(false);
   });
 });
 

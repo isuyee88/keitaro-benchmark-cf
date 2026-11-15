@@ -190,7 +190,7 @@ describe("GET /c/:token 点击热路径", () => {
     expect(writeDataPoint).toHaveBeenCalledTimes(1);
     const dp = writeDataPoint.mock.calls[0][0];
     expect(dp.indexes).toEqual(["camp-1"]);
-    expect(dp.doubles).toEqual([1, 0, 0, 1, 0, 0, 0, 2]); // d1 unique; d4 historical constant; d8 schema v2
+    expect(dp.doubles).toEqual([1, 0, 0, 1, 0, 0, 0, 3]); // d1 unique; d4 historical constant; d8 schema v3（#347 起 d5=streamUnique）
     expect(dp.blobs[0]).not.toBe(payload.clickId); // 每击新 clickId，不复用 token 占位
     expect(dp.blobs[1]).toBe("offer-1"); // b2
     expect(dp.blobs[2]).toBe(""); // b3: no configured Flow for this Campaign-level link
@@ -1451,7 +1451,7 @@ describe("#135 Campaign cost 群：per-click cost 写入 AE d2", () => {
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignCfg({ cost: 2.5, costModel: "cpc" }));
     const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
-    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([1, 2.5, 0, 1, 0, 0, 0, 2]);
+    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([1, 2.5, 0, 1, 0, 0, 0, 3]);
   });
 
   it("cpm 折算：campaign.cost=3000 cost_model=cpm → AE d2=3（3000/1000 per-click）", async () => {
@@ -1594,7 +1594,7 @@ describe("#135 uniqueness 群：cookiesTtl/bindVisitors 进判重调用", () => 
     });
   });
 
-  it("旧快照无 cookiesTtl → ttlMs undefined（DO 回退 30min）", async () => {
+  it("旧快照无 cookiesTtl → ttlMs undefined（DO 回退默认窗口；#347 P0 起为 24h）", async () => {
     const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({}));
     const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
@@ -1636,6 +1636,67 @@ describe("#135 uniqueness 群：cookiesTtl/bindVisitors 进判重调用", () => 
         offerId: undefined,
       });
     }
+  });
+});
+
+// #347 stream 层数据面：单 RPC 批判定（campaign + 候选 flow 复合键）→ AE d5=streamUnique，
+// 选中 flow 的首见写回走 waitUntil（不在响应热路径上，无 executionCtx 时落地为自吞 promise）。
+describe("#347 stream 层：isUniqueBatch 批判定 + AE d5", () => {
+  const flowJson = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    flowId: "f-t",
+    campaignId: "camp-1",
+    offerId: "offer-t",
+    landingId: null,
+    isDefault: 0,
+    state: "active",
+    filters: null,
+    weight: 100,
+    position: 0,
+    ...over,
+  });
+  const tokenFor = async () => ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+  type StreamStub = {
+    isUnique: ReturnType<typeof vi.fn>;
+    isUniqueBatch: ReturnType<typeof vi.fn>;
+    markFlowSeen: ReturnType<typeof vi.fn>;
+  };
+  const makeStreamEnv = (perFlow: Record<string, boolean>) => {
+    const flows = JSON.stringify([flowJson()]);
+    const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
+    const withBatch = uniqueStub as unknown as StreamStub;
+    withBatch.isUniqueBatch = vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua", perFlow });
+    withBatch.markFlowSeen = vi.fn().mockResolvedValue(undefined);
+    return { env, writeDataPoint, uniqueStub: withBatch };
+  };
+
+  it("批判定替换单判 isUnique：收到候选 flows，选中 flow 判新 → d5=1 且写回 markFlowSeen", async () => {
+    const { env, writeDataPoint, uniqueStub } = makeStreamEnv({ "f-t": true });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(uniqueStub.isUniqueBatch).toHaveBeenCalledTimes(1);
+    expect(uniqueStub.isUniqueBatch.mock.calls[0][2]).toMatchObject({ flows: ["f-t"] });
+    expect(uniqueStub.isUnique).not.toHaveBeenCalled();
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(writeDataPoint.mock.calls[0][0].doubles[4]).toBe(1); // d5 streamUnique
+    expect(uniqueStub.markFlowSeen).toHaveBeenCalledWith("f-t", "0.0.0.0", "M", { ttlMs: undefined });
+  });
+
+  it("选中 flow 判 repeat → d5=0 且不写回（固定窗口首见不重置）", async () => {
+    const { env, writeDataPoint, uniqueStub } = makeStreamEnv({ "f-t": false });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint.mock.calls[0][0].doubles[4]).toBe(0);
+    expect(uniqueStub.markFlowSeen).not.toHaveBeenCalled();
+  });
+
+  it("旧 stub 只有 isUnique（回滚/既有测试替身）→ 回退单判，d5=0 不崩", async () => {
+    const flows = JSON.stringify([flowJson()]);
+    const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
+    const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(uniqueStub.isUnique).toHaveBeenCalledTimes(1);
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(writeDataPoint.mock.calls[0][0].doubles[4]).toBe(0);
   });
 });
 

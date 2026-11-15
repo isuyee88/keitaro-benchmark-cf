@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { DIMS } from "./report";
 import {
+  appendLogSortParams,
   appendReportFilterParams,
   createReportQueryParams,
   parseCreateReportQuery,
+  parseLogSortParams,
   parseTrendsQuery,
   reportFiltersFromParams,
   trendsQueryParams,
@@ -95,5 +97,35 @@ describe("qa-batch1 F4: special character round-trip", () => {
       const params = trendsQueryParams(new URLSearchParams(), { segmentKey: "days", filters: { subId: value } });
       expect(parseTrendsQuery(params)).toEqual({ segmentKey: "days", filters: { subId: value } });
     }
+  });
+});
+
+// #141 余项：日志页排序入 URL。键名与服务端排序契约（clicks 路由 sort/order）一致，
+// 便于把页面 URL 的排序意图原样透传给 API；白名单外的键忽略，避免陈旧书签触发 400。
+describe("#141 log sort URL state", () => {
+  const SORTABLE = ["ts", "country", "cost"] as const;
+
+  it("round-trips sort through sort/order keys", () => {
+    const params = new URLSearchParams();
+    appendLogSortParams(params, { key: "country", dir: "desc" });
+    expect(params.get("sort")).toBe("country");
+    expect(params.get("order")).toBe("desc");
+    expect(parseLogSortParams(params, SORTABLE)).toEqual({ key: "country", dir: "desc" });
+  });
+
+  it("omits null sort, clears stale keys and keeps unrelated params", () => {
+    const params = new URLSearchParams("sort=country&order=asc&keep=1");
+    appendLogSortParams(params, null);
+    expect(params.get("sort")).toBeNull();
+    expect(params.get("order")).toBeNull();
+    expect(params.get("keep")).toBe("1");
+    expect(parseLogSortParams(new URLSearchParams(), SORTABLE)).toBeNull();
+  });
+
+  it("ignores non-whitelisted keys and invalid directions", () => {
+    expect(parseLogSortParams(new URLSearchParams("sort=blob7&order=asc"), SORTABLE)).toBeNull();
+    expect(parseLogSortParams(new URLSearchParams("sort=country&order=down"), SORTABLE)).toBeNull();
+    // order 缺省 = asc，与 clicks 路由的默认方向约定一致。
+    expect(parseLogSortParams(new URLSearchParams("sort=cost"), SORTABLE)).toEqual({ key: "cost", dir: "asc" });
   });
 });

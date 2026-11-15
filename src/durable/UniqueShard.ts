@@ -12,12 +12,18 @@ import {
 } from "../lib/visitor-binding";
 
 const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
-const DEFAULT_UNIQUE_KEY_TTL_MS = 30 * 60 * 1000; // 判重键默认有效期 30min（#135 可按 campaign.cookies_ttl 覆盖）
+// #347 P0（A1 差异 #5）：默认窗口 30min → 24h，对齐 Keitaro Campaign.cookies_ttl 默认 24（小时）
+// （设计文档 docs/uniqueness-three-layer-design-2026-11-15.md §1.1 判重窗口；campaign.cookies_ttl 仍可覆盖）。
+const DEFAULT_UNIQUE_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_UNIQUE_KEY_TTL_MS = 31_536_000 * 1000;
 const SEEN_PREFIX = "seen:v2:";
+// #347 stream 层复合键前缀：expand-only 新前缀（tuple 加 flowId 维），v2 campaign 键保留读、不迁移。
+const SEEN_V3_PREFIX = "seen:v3:";
+// 单次批判定的候选 flow 上限：防御畸形超大 RPC；典型 campaign flow 数 <20（设计 §3 方案 A）。
+const MAX_BATCH_FLOWS = 200;
 const SEEN_CLEANUP_META = "seen_cleanup:v2";
 const SEEN_CLEANUP_INTERVAL_MS = 60_000;
-const SEEN_CLEANUP_PREFIXES = [SEEN_PREFIX, "seen_ip_ua|", "seen_bind|"] as const;
+const SEEN_CLEANUP_PREFIXES = [SEEN_PREFIX, SEEN_V3_PREFIX, "seen_ip_ua|", "seen_bind|"] as const;
 interface SeenRecord {
   firstSeen: number;
   expiresAt: number;
@@ -202,9 +208,14 @@ export class UniqueShard extends DurableObject {
   }
 
   private async seenKey(tuple: string[]): Promise<string> {
+    return this.seenKeyWith(SEEN_PREFIX, tuple);
+  }
+
+  /** #347：键前缀参数化（v2 campaign 键 / v3 flow 复合键共用同一 opaque SHA-256 形态）。 */
+  private async seenKeyWith(prefix: string, tuple: string[]): Promise<string> {
     const data = new TextEncoder().encode(JSON.stringify([this.state.campaignId || this.ctx.id.toString(), ...tuple]));
     const digest = await crypto.subtle.digest("SHA-256", data);
-    return SEEN_PREFIX + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return prefix + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
   private async scheduleSeenCleanup(): Promise<void> {
@@ -224,7 +235,7 @@ export class UniqueShard extends DurableObject {
         for (const [key, value] of page) {
           // Legacy records did not snapshot TTL; retain them for the maximum supported year.
           const expiresAt =
-            prefix === SEEN_PREFIX
+            prefix === SEEN_PREFIX || prefix === SEEN_V3_PREFIX
               ? validSeenRecord(value)
                 ? value.expiresAt
                 : 0
@@ -272,7 +283,7 @@ export class UniqueShard extends DurableObject {
    *   "sl"  = ip_ua + landing（同访客在不同 landing 维度判新）；
    *   "slo" = ip_ua + landing + offer。
    * landingId/offerId 取签发时 payload 值（决策后不回填）。opts.ttlMs 覆盖键有效期
-   * （campaign.cookies_ttl 秒 ×1000；缺省回退 30min）。
+   * （campaign.cookies_ttl 秒 ×1000；缺省回退 24h——#347 P0 对齐 Keitaro cookies_ttl 默认值）。
    */
   async isUnique(
     ip: string,
@@ -320,6 +331,91 @@ export class UniqueShard extends DurableObject {
   /** 回传/清洗扩展点：显式把某个 ip_ua 标记为已见（预留给 M4 关联，本轮无调用方）。 */
   async markSeen(ip: string, ua: string): Promise<void> {
     await this.isUnique(ip, ua);
+  }
+
+  /**
+   * #347 stream 层（方案 A P1）：单 RPC 批判定——campaign 键判定（写回，与 isUnique 完全同语义）
+   * + 每个候选 flow 键判定（只读，不写回）。延迟预算依据：设计文档 §3 方案 A「campaign+stream
+   * 合并为 1 RPC/点击（不变）」——调用方（click.ts）以本次调用替换原 isUnique 调用，热路径 0 新增跳；
+   * DO 内为 O(候选 flows) 次键查询，LRU 命中近零，miss 走并发 storage.get（典型 flow 数 <20）。
+   * flow 键判重的写回由调用方在选中 flow 后经 markFlowSeen 完成（waitUntil 异步，不加响应延迟）；
+   * 未选中的候选 flow 不记首见（设计 §5 风险 2 契约：filter rejected 即未进 flow）。
+   */
+  async isUniqueBatch(
+    ip: string,
+    ua: string,
+    opts?: {
+      ttlMs?: number;
+      bindVisitors?: "s" | "sl" | "slo";
+      landingId?: string;
+      offerId?: string;
+      flows?: string[];
+    },
+  ): Promise<UniqueResult & { perFlow: Record<string, boolean> }> {
+    const base = await this.isUnique(ip, ua, opts);
+    const candidates: string[] = [];
+    if (Array.isArray(opts?.flows)) {
+      const seen = new Set<string>();
+      for (const flowId of opts!.flows) {
+        if (typeof flowId !== "string" || !flowId || flowId.length > 128 || seen.has(flowId)) continue;
+        seen.add(flowId);
+        candidates.push(flowId);
+        if (candidates.length >= MAX_BATCH_FLOWS) break;
+      }
+    }
+    const judged = await Promise.all(
+      candidates.map(async (flowId) => {
+        const key = await this.flowSeenKey(flowId, ip, ua);
+        return this.withKeyQueue(key, async () => {
+          const now = Date.now();
+          if (this.lruHit(key, now)) return false;
+          const stored = await this.ctx.storage.get<unknown>(key);
+          if (validSeenRecord(stored) && stored.expiresAt > now) {
+            this.touch(key, stored);
+            return false;
+          }
+          // 只判定不写回：写回责任在 markFlowSeen（选中后），避免把未进入的 flow 记成已见。
+          return true;
+        });
+      }),
+    );
+    const perFlow: Record<string, boolean> = {};
+    candidates.forEach((flowId, index) => {
+      perFlow[flowId] = judged[index];
+    });
+    return { ...base, perFlow };
+  }
+
+  /**
+   * #347：选中 flow 后写回该 flow 的首见记录（seen:v3: 复合键，固定窗口不续期）。
+   * 由 click.ts 经 waitUntil 异步调用——不在响应热路径上（设计 §3 方案 A 的延迟预算：
+   * campaign+stream 合并 1 RPC/点击，0 新增跳）；对存活记录幂等（并发写回收敛到同一首见）。
+   */
+  async markFlowSeen(flowId: string, ip: string, ua: string, opts?: { ttlMs?: number }): Promise<void> {
+    // 防御：非法 ID 静默忽略（异步路径无响应可失败；与 isUnique 的宽容 opts 语义一致）。
+    if (typeof flowId !== "string" || !flowId || flowId.length > 128) return;
+    const ttlMs =
+      Number.isFinite(opts?.ttlMs) && opts!.ttlMs! > 0
+        ? Math.min(Math.max(1, Math.trunc(opts!.ttlMs!)), MAX_UNIQUE_KEY_TTL_MS)
+        : DEFAULT_UNIQUE_KEY_TTL_MS;
+    const key = await this.flowSeenKey(flowId, ip, ua);
+    await this.withKeyQueue(key, async () => {
+      const now = Date.now();
+      if (this.lruHit(key, now)) return;
+      const stored = await this.ctx.storage.get<unknown>(key);
+      if (validSeenRecord(stored) && stored.expiresAt > now) {
+        this.touch(key, stored);
+        return;
+      }
+      const record = { firstSeen: now, expiresAt: now + ttlMs };
+      await this.scheduleSeenCleanup();
+      await this.ctx.storage.put(key, record);
+      this.touch(key, record);
+    });
+  }
+
+  private flowSeenKey(flowId: string, ip: string, ua: string): Promise<string> {
+    return this.seenKeyWith(SEEN_V3_PREFIX, ["f", flowId, ip, ua]);
   }
 
   /** One RPC + one transaction: validate/reuse/select/renew, including bounded expiry cleanup. */

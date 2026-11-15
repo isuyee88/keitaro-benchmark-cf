@@ -66,7 +66,9 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         key: "redirect_type",
         label: "Redirect type",
         type: "select",
-        options: (["301", "302", "meta", "js"] as const).map((v) => ({
+        // #348：补 REMOTE/FormSubmit/CURL（Keitaro redirects 类型集；服务端语义经
+        // createOfferResponseAsync 提供，接线前同步路径回落 302）。
+        options: (["301", "302", "meta", "js", "remote", "formsubmit", "curl"] as const).map((v) => ({
           value: v,
           label: OFFER_REDIRECT_TYPE_LABELS[v],
         })),
@@ -331,6 +333,14 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "traffic_loss", label: "Traffic loss (%)", type: "number", defaultValue: 0 },
       { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
       { key: "s2s_statuses", label: "Send only statuses", type: "textarea" },
+      // #348：{status:mapping} 宏的状态字典（键=跟踪器状态，值=对端状态）。
+      {
+        key: "s2s_status_mapping",
+        label: "S2S status mapping (JSON)",
+        type: "textarea",
+        helpText:
+          'JSON object such as {"sale":"converted","lead":"pending"} that rewrites statuses for the {status:mapping} postback placeholder. Keys must be built-in statuses; without a match the original status is sent.',
+      },
       // #68：api_config 由 RowsEditor 渲染为结构化 key-value 行（提交时序列化 JSON 存原字段）。
       { key: "api_config", label: "Parameters", type: "textarea" },
       { key: "inbound_parameters", label: "Inbound parameter aliases", type: "textarea" },

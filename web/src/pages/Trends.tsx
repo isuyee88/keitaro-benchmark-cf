@@ -48,7 +48,9 @@ const SEGMENTS: Array<{ key: Segment; bucket: Bucket }> = [
 
 const METRICS = [
   { key: "clicks", label: "Clicks", render: (r: TimeSeriesPoint) => fmtInt(r.clicks) },
-  { key: "uniques", label: "UC (global)", render: (r: TimeSeriesPoint) => fmtInt(r.uniques) },
+  // #347 P0：本列数据是 campaign 层判重（AE d1 聚合），旧标签 "UC (global)" 名不副实——
+  // global 层为 Phase 2（GLOBAL_UNIQUE_DO）落地前的误标，先修正为实际口径。
+  { key: "uniques", label: "UC (campaign)", render: (r: TimeSeriesPoint) => fmtInt(r.uniques) },
   { key: "conversions", label: "Conv.", render: (r: TimeSeriesPoint) => fmtInt(r.conversions) },
   { key: "revenue", label: "Revenue", render: (r: TimeSeriesPoint) => fmtMoney(r.revenue) },
   { key: "cost", label: "Cost", render: (r: TimeSeriesPoint) => fmtMoney(r.cost) },
