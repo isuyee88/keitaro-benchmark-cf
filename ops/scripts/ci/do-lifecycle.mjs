@@ -82,10 +82,12 @@ export function planDeliveryProtocol(previous, candidate) {
 }
 
 export function verifyDeliveryProtocolHealth(body, versionId, versionTag, expected) {
+  // 版本 tag 的「空串」与「缺失」必须等价：wrangler secret put 产生的 secret-successor 版本
+  // 在 health 里 tag 为 ""，而 inspectRemoteState 归一化为 null（2026-11-16 生产实测）。
   requireValue(
     healthyRelease(body) &&
       body.cloudflareVersion?.id === versionId &&
-      (body.cloudflareVersion?.tag ?? null) === versionTag &&
+      (body.cloudflareVersion?.tag || null) === (versionTag ?? null) &&
       validDeliveryProtocol(expected) &&
       equal(body.landingDeliveryProtocol, expected),
     "Actual Landing delivery protocol, health or version does not match the source plan",
