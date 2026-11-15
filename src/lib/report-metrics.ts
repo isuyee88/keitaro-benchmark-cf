@@ -189,6 +189,11 @@ export async function queryConversionBuckets(
 export function withDerivedMetrics<
   T extends {
     clicks: number;
+    uniques?: number;
+    // #347 uc 三率数据面：stream/global 层 UC 计数（AE d5/d6 聚合，Phase 2 接线）。
+    // 字段缺省 = 该层未判定，不输出对应率（不伪造 0）。
+    streamUniques?: number;
+    globalUniques?: number;
     cost?: number;
     conversions?: number;
     revenue?: number;
@@ -200,8 +205,17 @@ export function withDerivedMetrics<
   const conversions = row.conversions || 0;
   const revenue = row.revenue || 0;
   const profit = revenue - cost;
+  // #347 uc 三率（设计 §5）：分母=clicks——custom-metrics 文档 "uCR = Conv./UC(campaign)*100"
+  // 的同构推导（分母口径 docs 未明示，[unverified]，设计文档已记录待实测复核）。
+  const uniques = row.uniques || 0;
+  const ucRates = {
+    ucCampaignRate: clicks > 0 ? uniques / clicks : 0,
+    ...(row.streamUniques == null ? {} : { ucStreamRate: clicks > 0 ? row.streamUniques / clicks : 0 }),
+    ...(row.globalUniques == null ? {} : { ucGlobalRate: clicks > 0 ? row.globalUniques / clicks : 0 }),
+  };
   return {
     ...row,
+    ...ucRates,
     cost,
     cpc: clicks > 0 ? cost / clicks : 0,
     sales: row.sales || 0,

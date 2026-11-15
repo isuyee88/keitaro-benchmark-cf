@@ -109,6 +109,18 @@ describe("withDerivedMetrics / merge", () => {
     expect(withDerivedMetrics(baseRow({ clicks: 0 })).cr).toBe(0);
   });
 
+  it("#347 uc 三率：分母=clicks；stream/global 未判定时不输出对应率（不伪造 0）", () => {
+    const campaignOnly = withDerivedMetrics({ clicks: 200, uniques: 100 });
+    expect(campaignOnly.ucCampaignRate).toBeCloseTo(0.5);
+    expect("ucStreamRate" in campaignOnly).toBe(false);
+    expect("ucGlobalRate" in campaignOnly).toBe(false);
+    const three = withDerivedMetrics({ clicks: 200, uniques: 100, streamUniques: 50, globalUniques: 20 });
+    expect(three.ucCampaignRate).toBeCloseTo(0.5);
+    expect(three.ucStreamRate).toBeCloseTo(0.25);
+    expect(three.ucGlobalRate).toBeCloseTo(0.1);
+    expect(withDerivedMetrics({ clicks: 0, uniques: 0 }).ucCampaignRate).toBe(0);
+  });
+
   it("mergeDimensionMetrics 按维度值对齐；未命中补 0", () => {
     const rows = [baseRow({ offerId: "o1", clicks: 10 }), baseRow({ offerId: "o2", clicks: 5 })];
     const out = mergeDimensionMetrics(rows, [{ value: "o1", conversions: 2, revenue: 9, payout: 3 }], "offerId");

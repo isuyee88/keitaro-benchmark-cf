@@ -1,5 +1,7 @@
 /** Versioned contract consumed by collection, API, filters and export adapters. */
-export const CLICK_SCHEMA_VERSION = 2;
+// v3（#347）：d5 由 reserved 改为 streamUnique（stream 层判重）；d6/d7 仍 reserved（d6 留 global 层）。
+// 旧读者不 SELECT double5，无错读面；版本递增按 AE 槽位纪律与 schema 演进文档同步。
+export const CLICK_SCHEMA_VERSION = 3;
 export const CLICK_BLOB_SOFT_LIMIT = 14 * 1024;
 export const CLICK_BLOB_HARD_LIMIT = 16 * 1024;
 export const CLICK_FIELDS = {
