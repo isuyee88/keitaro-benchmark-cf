@@ -65,6 +65,7 @@ export const ORIGINAL_FILES = Object.freeze([
 export const CAPTURE_FAIL_EXTRA_FILES = Object.freeze([
   "cloudflare-release.json",
   "do-lifecycle-after.json",
+  "local-source-evidence.json",
   "verification.json",
   "verification-output.txt",
 ]);
