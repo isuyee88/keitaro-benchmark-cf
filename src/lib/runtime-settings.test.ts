@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 import type { Env } from "../types";
 import { normalizeConversionStatus } from "./settings";
 import {
+  asnInList,
   buildRuntimeSettings,
   defaultRuntimeSettings,
   ipMatchesList,
@@ -202,6 +203,17 @@ describe("别名 / Bot 判定", () => {
     expect(ipMatchesList("11.9.8.7", "10.0.0.0/8")).toBe(false);
     expect(ipMatchesList("1.2.3.4", "1.2.3.4\n5.6.7.8")).toBe(true);
     expect(ipMatchesList("bad-ip", "10.0.0.0/8")).toBe(false);
+  });
+
+  it("asnInList：ASN 是登记号码（整数）语义，与 IP/CIDR 分开", () => {
+    expect(asnInList(16509, "16509\n15169")).toBe(true);
+    expect(asnInList("8075", "16509\n8075, 13335")).toBe(true);
+    expect(asnInList(13335, "16509")).toBe(false);
+    expect(asnInList("", "16509")).toBe(false);
+    expect(asnInList(undefined, "16509")).toBe(false);
+    expect(asnInList("not-an-asn", "16509")).toBe(false);
+    // 语义分离：ASN 列表不按 CIDR/前缀匹配
+    expect(asnInList(16, "16/8")).toBe(false);
   });
 
   it("UA 签名 / IP / 空 UA / 开关关闭", () => {

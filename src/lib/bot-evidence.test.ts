@@ -1,0 +1,238 @@
+// bot-evidence.test.ts —— #304 阶段1 影子期：request.cf Bot 证据可解释化。
+// 每条证据规则一个独立 fixture；bot_reason[] 每元素是一条约证；bot_score 为影子观察值，
+// 不影响 isBot 布尔（isBot 仍由 click.ts 的 isLikelyBot || isConfiguredBot 决定，本模块不回写）。
+import { describe, expect, it } from "vitest";
+
+import { BUILTIN_DATACENTER_ASNS, evaluateBotEvidence, type BotEvidenceSettings } from "./bot-evidence";
+
+const NO_LIST: BotEvidenceSettings = {
+  emptyUaAsBot: false,
+  enableUserAgentList: false,
+  extraSignatures: "",
+  enableIpList: false,
+  extraIpList: "",
+  enableDatacenterAsnList: false,
+  customAsnList: "",
+  enableTrustedBotList: false,
+  trustedAsnList: "",
+  trustedIpList: "",
+};
+
+const HUMAN = {
+  ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+  ip: "203.0.113.9",
+  acceptLanguageHeader: "en-US,en;q=0.9",
+  clientAcceptEncoding: "gzip, deflate, br",
+  httpProtocol: "HTTP/1.1",
+  tlsVersion: "TLSv1.3",
+};
+
+function ev(source: Partial<Parameters<typeof evaluateBotEvidence>[0]>, settings: BotEvidenceSettings = NO_LIST) {
+  return evaluateBotEvidence({ ...HUMAN, ...source }, settings);
+}
+
+describe("evaluateBotEvidence: 可解释 bot_reason[]", () => {
+  it("无证据 → 空 reasons、score 0、非 verified、非 trusted", () => {
+    const e = ev({});
+    expect(e.reasons).toEqual([]);
+    expect(e.score).toBe(0);
+    expect(e.verifiedBot).toBe(false);
+    expect(e.trusted).toBe(false);
+  });
+
+  it("verified_bot：verifiedBotCategory 非空 → 决定性，score 100", () => {
+    const e = ev({ verifiedBotCategory: "Likely automated" });
+    expect(e.reasons).toEqual(["verified_bot"]);
+    expect(e.score).toBe(100);
+    expect(e.verifiedBot).toBe(true);
+  });
+
+  it("verified bot via botManagement.verifiedBot", () => {
+    const e = ev({ botVerified: true });
+    expect(e.verifiedBot).toBe(true);
+    expect(e.score).toBe(100);
+  });
+
+  it("bm_score: botManagement.score < 30 且非 verified → 记录 bm_score:lt30", () => {
+    const e = ev({ botScore: 12, botVerified: false });
+    expect(e.reasons).toContain("bm_score:lt30");
+    expect(e.reasons).not.toContain("verified_bot");
+  });
+
+  it("bm_score: score >= 30 不触发；score 缺失不触发", () => {
+    expect(ev({ botScore: 30 }).reasons).not.toContain("bm_score:lt30");
+    expect(ev({ botScore: 41 }).reasons).not.toContain("bm_score:lt30");
+    expect(ev({}).reasons).not.toContain("bm_score:lt30");
+  });
+
+  it("client_trust_score < 30 → client_trust_score:lt30", () => {
+    const e = ev({ clientTrustScore: 22 });
+    expect(e.reasons).toContain("client_trust_score:lt30");
+    expect(ev({ clientTrustScore: 30 }).reasons).not.toContain("client_trust_score:lt30");
+  });
+
+  it("datacenter_asn：ASN 命中内置数据中心名单（名单开关开启时）", () => {
+    const bg = BUILTIN_DATACENTER_ASNS[0];
+    const e = ev({ asn: bg }, { ...NO_LIST, enableDatacenterAsnList: true });
+    expect(e.reasons).toContain(`datacenter_asn:${bg}`);
+  });
+
+  it("datacenter_asn：名单开关关闭时不触发；ASN 不在名单时不触发", () => {
+    const bg = BUILTIN_DATACENTER_ASNS[0];
+    expect(ev({ asn: bg }, NO_LIST).reasons).not.toContain(`datacenter_asn:${bg}`);
+    expect(ev({ asn: 99999 }, { ...NO_LIST, enableDatacenterAsnList: true }).reasons).not.toContain(
+      "datacenter_asn:99999",
+    );
+  });
+
+  it("datacenter_asn：自定义 ASN 与内置合并命中", () => {
+    const e = ev({ asn: 55555 }, { ...NO_LIST, enableDatacenterAsnList: true, customAsnList: "55555\n8123" });
+    expect(e.reasons).toContain("datacenter_asn:55555");
+    expect(e.reasons).not.toContain("datacenter_asn:8123");
+  });
+
+  it("tls_anomaly：TLSv1 / TLSv1.1 (<1.2) → tls_version:lt12", () => {
+    expect(ev({ tlsVersion: "TLSv1.1" }).reasons).toContain("tls_version:lt12");
+    expect(ev({ tlsVersion: "TLSv1.2" }).reasons).not.toContain("tls_version:lt12");
+    expect(ev({ tlsVersion: "TLSv1.3" }).reasons).not.toContain("tls_version:lt12");
+    expect(ev({}).reasons).not.toContain("tls_version:lt12");
+  });
+
+  it("rtt_anomaly：clientTcpRtt < 2ms → rtt_anomaly:lt2ms", () => {
+    expect(ev({ clientTcpRtt: 1 }).reasons).toContain("rtt_anomaly:lt2ms");
+    expect(ev({ clientTcpRtt: 2 }).reasons).not.toContain("rtt_anomaly:lt2ms");
+    expect(ev({}).reasons).not.toContain("rtt_anomaly:lt2ms");
+  });
+
+  it("headless_hints：缺 Accept-Language 且无压缩编码 → heuristic:headless_ua", () => {
+    expect(ev({ acceptLanguageHeader: "", clientAcceptEncoding: "" }).reasons).toContain("heuristic:headless_ua");
+    expect(ev({ acceptLanguageHeader: "en-US", clientAcceptEncoding: "gzip" }).reasons).not.toContain(
+      "heuristic:headless_ua",
+    );
+    const withLang = ev({ acceptLanguageHeader: "en-US,en;q=0.9", clientAcceptEncoding: "" });
+    expect(withLang.reasons).not.toContain("heuristic:headless_ua");
+    const withEncoding = ev({ acceptLanguageHeader: "", clientAcceptEncoding: "gzip, deflate" });
+    expect(withEncoding.reasons).not.toContain("heuristic:headless_ua");
+  });
+
+  it("http/1.0 → http:http10", () => {
+    expect(ev({ httpProtocol: "HTTP/1.0" }).reasons).toContain("http:http10");
+    expect(ev({ httpProtocol: "HTTP/1.1" }).reasons).not.toContain("http:http10");
+    expect(ev({}).reasons).not.toContain("http:http10");
+  });
+
+  it("heuristic:ua：UA 含典型机器人关键词（isLikelyBot 对齐）", () => {
+    expect(ev({ ua: "Mozilla/5.0 Googlebot/2.1" }).reasons).toContain("heuristic:ua");
+  });
+
+  it("list:ua：extraSignatures 命中", () => {
+    const e = ev(
+      { ua: "Mozilla/5.0 (compatible; MyCrawler/1.0)" },
+      { ...NO_LIST, enableUserAgentList: true, extraSignatures: "MyCrawler" },
+    );
+    expect(e.reasons).toContain("list:ua");
+  });
+
+  it("list:ip：extraIpList (精确 IP/CIDR) 命中", () => {
+    const e = ev({ ip: "10.1.2.3" }, { ...NO_LIST, enableIpList: true, extraIpList: "10.0.0.0/8" });
+    expect(e.reasons).toContain("list:ip");
+  });
+
+  it("empty_ua：空 UA 且 emptyUaAsBot", () => {
+    const e = ev({ ua: "   " }, { ...NO_LIST, emptyUaAsBot: true });
+    expect(e.reasons).toContain("empty_ua");
+  });
+});
+
+describe("evaluateBotEvidence: 信任 ASN/IP 排除优先（影子不改变 isBot）", () => {
+  it("命中信任 ASN → 抑制 datacenter/list:ip/empty_ua/list:ua，标 trust:excluded，score 归 0", () => {
+    const bg = BUILTIN_DATACENTER_ASNS[0];
+    const e = ev(
+      { asn: bg, ua: "", ip: "10.1.2.3" },
+      {
+        emptyUaAsBot: true,
+        enableUserAgentList: true,
+        extraSignatures: "Googlebot",
+        enableIpList: true,
+        extraIpList: "10.0.0.0/8",
+        enableDatacenterAsnList: true,
+        customAsnList: "",
+        enableTrustedBotList: true,
+        trustedAsnList: String(bg),
+        trustedIpList: "",
+      },
+    );
+    expect(e.trusted).toBe(true);
+    expect(e.reasons).toContain("trust:excluded");
+    expect(e.reasons).not.toContain(`datacenter_asn:${bg}`);
+    expect(e.reasons).not.toContain("list:ip");
+    expect(e.reasons).not.toContain("empty_ua");
+    expect(e.reasons).not.toContain("list:ua");
+    expect(e.score).toBe(0);
+  });
+
+  it("命中信任 IP/CIDR → 抑制名单型证据", () => {
+    const e = ev(
+      { ua: "Googlebot/2.1", ip: "192.0.2.77" },
+      {
+        ...NO_LIST,
+        enableUserAgentList: true,
+        extraSignatures: "Googlebot",
+        enableIpList: true,
+        extraIpList: "192.0.2.0/24",
+        enableTrustedBotList: true,
+        trustedAsnList: "",
+        trustedIpList: "192.0.2.0/24",
+      },
+    );
+    expect(e.trusted).toBe(true);
+    expect(e.reasons).toContain("trust:excluded");
+    expect(e.reasons).not.toContain("list:ip");
+    expect(e.reasons).not.toContain("list:ua");
+  });
+
+  it("信任名单不影响 verified_bot（Cloudflare 决定性证据保留）", () => {
+    const e = ev(
+      { verifiedBotCategory: "Google", botScore: 5 },
+      { ...NO_LIST, enableTrustedBotList: true, trustedAsnList: "999", trustedIpList: "192.0.2.0/24" },
+    );
+    expect(e.reasons).toContain("verified_bot");
+    expect(e.score).toBe(100);
+  });
+
+  it("信任开关关闭时不抑制", () => {
+    const e = ev(
+      { ua: "Googlebot/2.1", ip: "192.0.2.77" },
+      { ...NO_LIST, enableUserAgentList: true, extraSignatures: "Googlebot", enableTrustedBotList: false },
+    );
+    expect(e.trusted).toBe(false);
+    expect(e.reasons).toContain("list:ua");
+  });
+});
+
+describe("evaluateBotEvidence: 评分聚合（影子观察值，阈值待影子期校准）", () => {
+  it("累加多个证据；verified_bot 封顶 100", () => {
+    const e = ev({
+      tlsVersion: "TLSv1",
+      clientTcpRtt: 1,
+      httpProtocol: "HTTP/1.0",
+      acceptLanguageHeader: "",
+      clientAcceptEncoding: "",
+    });
+    expect(e.reasons).toContain("tls_version:lt12");
+    expect(e.reasons).toContain("rtt_anomaly:lt2ms");
+    expect(e.reasons).toContain("http:http10");
+    expect(e.reasons).toContain("heuristic:headless_ua");
+    expect(e.score).toBeGreaterThan(0);
+    expect(e.score).toBeLessThanOrEqual(100);
+  });
+
+  it("reasons 顺序确定（verified 最前，其余按权重降序、同权字典序）", () => {
+    const e = ev({ botScore: 10, tlsVersion: "TLSv1", httpProtocol: "HTTP/1.0", clientAcceptEncoding: "" });
+    expect(e.reasons).toEqual(["bm_score:lt30", "tls_version:lt12", "http:http10"]);
+
+    const verified = ev({ verifiedBotCategory: "Likely automated", botScore: 10, tlsVersion: "TLSv1" });
+    // verified_bot 决定性：只保留该理由，不被其他证据稀释。
+    expect(verified.reasons).toEqual(["verified_bot"]);
+  });
+});

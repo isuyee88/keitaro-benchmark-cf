@@ -9,7 +9,8 @@ export interface ContextProjectionOmission {
   field: string;
   reason: "oversize" | "serialization" | "not_projected";
 }
-export type ContextValue = ContextScalar | ContextProjectionOmission[];
+/** #304 影子证据：bot_reason 是被明确白名单的字符串数组（见 click-context-store values()）。 */
+export type ContextValue = ContextScalar | ContextProjectionOmission[] | readonly string[];
 export interface ClickContext {
   schemaVersion: 1;
   clickId: string;

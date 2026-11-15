@@ -3,7 +3,7 @@ export interface ProjectionOmission {
   field: string;
   reason: "oversize" | "serialization" | "not_projected";
 }
-export type ClickRequestContext = Record<string, string | number | boolean | ProjectionOmission[]>;
+export type ClickRequestContext = Record<string, string | number | boolean | readonly string[] | ProjectionOmission[]>;
 const CF_FIELDS = [
   "asn",
   "asOrganization",
@@ -29,6 +29,8 @@ const CF_FIELDS = [
   "clientQuicRtt",
   "edgeRequestKeepAliveStatus",
   "verifiedBotCategory",
+  // clientTrustScore：Bot Management/Enterprise 缓存期可用；#304 影子证据源之一。
+  "clientTrustScore",
 ];
 const HEADERS: Record<string, string> = {
   ip: "cf-connecting-ip",
@@ -125,7 +127,12 @@ export function parseClickRequestContext(raw: unknown): ClickRequestContext {
           (["string", "number", "boolean"].includes(typeof value) ||
             (key === "projectionOmissions" &&
               Array.isArray(value) &&
-              value.every((item) => item && typeof item.field === "string" && typeof item.reason === "string"))) &&
+              value.every((item) => item && typeof item.field === "string" && typeof item.reason === "string")) ||
+            // #304 影子证据：bot_reason 是证据 token 数组（有界，防数组放大）。
+            (key === "bot_reason" &&
+              Array.isArray(value) &&
+              value.length <= 32 &&
+              value.every((item) => typeof item === "string" && utf8Length(item) <= 64))) &&
           (typeof value !== "number" || Number.isFinite(value)),
       ),
     ) as ClickRequestContext;

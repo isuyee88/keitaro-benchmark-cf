@@ -1,5 +1,7 @@
 /** Versioned contract consumed by collection, API, filters and export adapters. */
 // v3（#347）：d5 由 reserved 改为 streamUnique（stream 层判重）；d6/d7 仍 reserved（d6 留 global 层）。
+// #304（阶段1 影子期）不递增：仅在 b19 requestContext JSON 追加可选键 bot_reason[] / bot_score，
+// 不改变任何 blob/double 槽位或语义（内容级 expand-only，旧读者忽略未知键即兼容）。
 // 旧读者不 SELECT double5，无错读面；版本递增按 AE 槽位纪律与 schema 演进文档同步。
 export const CLICK_SCHEMA_VERSION = 3;
 export const CLICK_BLOB_SOFT_LIMIT = 14 * 1024;
