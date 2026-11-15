@@ -17,7 +17,7 @@ import {
 } from "../lib/entities";
 import { syncOfferConfig, removeOfferConfig, syncNetworkOffers } from "../lib/offer-config";
 import { campaignConfigKey, syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
-import { syncCampaignFlows, removeCampaignFlows } from "../lib/flow-config";
+import { syncCampaignFlows, removeCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { syncLandingConfig, removeLandingConfig } from "../lib/landing-config";
 import { syncSourceConfig } from "../lib/source-config";
 
@@ -89,8 +89,12 @@ async function resync(env: Env, name: EntityName, row: Record<string, unknown>):
       await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id));
     } else if (name === "flows")
       await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
-    else if (name === "landings") await syncLandingConfig(env.DOMAIN_CONFIG_CACHE, row);
-    else if (name === "sources") await syncSourceConfig(env.DOMAIN_CONFIG_CACHE, row);
+    else if (name === "landings") {
+      await syncLandingConfig(env.DOMAIN_CONFIG_CACHE, row);
+      // #209：归档/清空窗口内快照可能已丢该 landing 的运行时版本；恢复同样是内容
+      // 变更，与编辑路径（syncOfferCache 的 landings 分支）同语义重发布引用 campaign。
+      await syncLandingFlowVersions(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id), env);
+    } else if (name === "sources") await syncSourceConfig(env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     console.warn("[runtime] restore publication deferred", { entity: name, id: String(row.id) });
   }
@@ -107,8 +111,12 @@ async function dropCache(env: Env, name: EntityName, row: Record<string, unknown
       await removeCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id));
     } else if (name === "flows")
       await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, row.campaign_id as string | null);
-    else if (name === "landings") await removeLandingConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
-    else if (name === "sources")
+    else if (name === "landings") {
+      await removeLandingConfig(env.DOMAIN_CONFIG_CACHE, String(row.id));
+      // #209：永久删除后悬空引用的 campaign 快照要去版本化（同归档语义）；
+      // repair cron 的 flows kind 只修缺失键，陈旧内容没有别的收敛路径。
+      await syncLandingFlowVersions(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id), env);
+    } else if (name === "sources")
       await syncSourceConfig(env.DOMAIN_CONFIG_CACHE, { id: String(row.id), archived_at: "archived" });
   } catch {
     console.warn("[runtime] deletion publication deferred", { entity: name, id: String(row.id) });

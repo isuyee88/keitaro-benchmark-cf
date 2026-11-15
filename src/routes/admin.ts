@@ -877,6 +877,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     } else if (name === "landings") {
       try {
         await removeLandingConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+        // #209：归档对引用 campaign 是内容变更（landing 退出快照的 landing 集与运行时
+        // 版本），必须与编辑路径（syncOfferCache 的 landings 分支）同语义重发布。
+        // guard 只拦活跃引用；inactive 引用的 campaign 也需要拿到去版本化的新快照，
+        // 否则陈旧快照无收敛兜底（repair cron 的 flows kind 只修缺失键）。
+        await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id, c.env);
       } catch {
         console.warn("[runtime] archive publication deferred", { entity: name, id });
       }

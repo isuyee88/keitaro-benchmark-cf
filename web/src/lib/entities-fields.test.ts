@@ -80,6 +80,33 @@ describe("#330 readable entity enum labels preserve wire values", () => {
   });
 });
 
+describe("#108 unconsumed type fields must disclose their delivery state", () => {
+  it.each([
+    {
+      entity: "offers" as const,
+      key: "offer_type",
+      reason: "offer_type has no runtime branch; only local semantics deliver today",
+    },
+    {
+      entity: "landings" as const,
+      key: "type",
+      reason: "landing preload/action are delivered as local HTML until #104 S3 lands",
+    },
+  ])("$entity.$key helpText names the unconsumed values", ({ entity, key, reason }) => {
+    const field = ENTITY_CONFIGS[entity].fields.find((candidate) => candidate.key === key)!;
+
+    expect(field.helpText, reason).toMatch(/#104/);
+  });
+
+  it("scopes the landing disclaimer to the unconsumed values", () => {
+    const field = ENTITY_CONFIGS.landings.fields.find((candidate) => candidate.key === "type")!;
+
+    // local/redirect 是已生效语义，说明文案只应把 preload/action 点名为待接线值。
+    expect(field.helpText).toMatch(/#104 S3/);
+    expect(field.helpText).toMatch(/preload\/action/);
+  });
+});
+
 describe("entity relation field contracts", () => {
   it.each<[EntityName, string, EntityName]>([
     ["campaigns", "domain_id", "domains"],

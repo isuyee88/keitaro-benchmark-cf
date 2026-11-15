@@ -87,3 +87,45 @@ export async function removeOfferConfig(kv: KVNamespace | undefined, offerId: st
   if (!kv) return;
   await kv.delete(offerConfigKey(offerId));
 }
+
+// ---------- #290 Offer 结算运行消费（payout_type / payout_auto / payout） ----------
+
+/** D1 offers 表的结算策略投影（postback 入账时按归因 Offer 读取）。 */
+export interface OfferPayoutPolicy {
+  /** offers.payout（可空；旧数据/未配置为 null）。 */
+  payout: number | null;
+  /** offers.currency（可空）。 */
+  currency: string | null;
+  /** offers.payout_type：CPA | CPC | null。 */
+  payoutType: "CPA" | "CPC" | null;
+  /** offers.payout_auto：1=From param（金额取网络回报）。 */
+  payoutAuto: boolean;
+}
+
+/**
+ * 把回报参数按 Offer 结算策略裁决为入账 payout/currency。
+ * Keitaro 口径出处（本仓缓存 docs，keitaro 文档站 offers 创建页）：
+ * tmp/benchmark-v2/docs/pages/creating-offer.txt「# Payout type / # Payout」：
+ * - Payout type：CPA=收到任意 postback 后入账；CPC=用户被发送到 offer（点击）时入账。
+ * - Payout 字段两态：payout_auto=1 → From param（金额取 postback 的 payout 参数）；
+ *   payout_auto=0 → 固定金额「applied to any postback, regardless of the conversion type received」
+ *   （覆盖回报参数；币种同理——UI 在 auto on 时禁用金额/币种输入，EntityEditor.tsx 已实现该联动）。
+ * 兼容规则：offer 缺失/归档/payout 未配置（null）→ 请求参数原样入账（现行为，不造 0、不造币种）。
+ *
+ * [design-decision-needed] ① CPC 的 Keitaro 语义是「点击时入账」（无需 postback、每击记 payout），
+ * 需要点击路径合成转化；本批只实现 postback 路径的 fixed/param 解析，点击时合成转化留后续批次
+ * （报告已标注偏差）。② payout_upsell（重复转化 payout 开关）在缓存文档无语义出处；本仓现状=
+ * 不同 conversion_id 各自入账（不受限），贸然按 0 收口会丢重复转化收入——维持现状留决策，见报告。
+ */
+export function resolveConversionPayout(
+  policy: OfferPayoutPolicy | null,
+  params: { payout: number; currency: string | null },
+): { payout: number; currency: string | null } {
+  if (!policy || policy.payoutType === null || (!policy.payoutAuto && policy.payout === null)) {
+    // 无结算策略（offer 缺失 / payout_type 未配置 / fixed 模式但未配置金额）→ 现行为。
+    return { payout: params.payout, currency: params.currency };
+  }
+  if (policy.payoutAuto) return { payout: params.payout, currency: params.currency };
+  // fixed：静态金额/币种应用于任何 postback。
+  return { payout: policy.payout ?? params.payout, currency: policy.currency ?? params.currency };
+}
