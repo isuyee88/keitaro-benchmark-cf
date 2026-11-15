@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
@@ -40,12 +40,16 @@ import {
   fmtInt,
   fmtMoney,
   fmtPct,
+  presetRange,
   type Dim,
   type GroupedRow,
   type ReportFilters,
   type RangeKey,
 } from "../lib/report";
 import { useDisplayCurrency } from "../lib/display-currency";
+import { customRangeFromQueryValues, customRangeToQueryValues } from "../lib/calendar";
+// #141：applied 报表（分组/筛选/日期）入 URL——reload、分享、后退均可恢复同视图。
+import { createReportQueryParams, parseCreateReportQuery } from "../lib/report-url-state";
 
 interface MetricColumn {
   key: string;
@@ -244,7 +248,7 @@ function toCsv(
 
 export default function CreateReport() {
   useDisplayCurrency();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   // #25：对象列表行级报表入口 `/reports/create?dim=<dim>&value=<id>`。
   // 只接受 AE 维度白名单；非法 dim 忽略并回落到空白报表。
   const prefill = useMemo(() => {
@@ -252,6 +256,32 @@ export default function CreateReport() {
     const value = (params.get("value") ?? "").trim().slice(0, 128);
     return dim && DIMS.includes(dim) && value ? { dim, value } : null;
   }, [params]);
+  const prefillApplied = useMemo<Applied | null>(
+    () =>
+      prefill
+        ? {
+            dims: [prefill.dim],
+            dateRange: { kind: "preset", key: "24h" as RangeKey },
+            filters: { [prefill.dim]: prefill.value },
+          }
+        : null,
+    [prefill],
+  );
+  // #141：applied 完全由 URL 派生（dims + filter_* + 日期键）——后退/前进/分享自然恢复。
+  const urlState = useMemo(() => parseCreateReportQuery(params), [params]);
+  const applied = useMemo<Applied | null>(() => {
+    if (urlState) {
+      const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
+      return {
+        dims: urlState.dims,
+        dateRange: custom
+          ? { kind: "custom", range: custom }
+          : { kind: "preset", key: presetRange(params.get("range")) ?? "24h" },
+        filters: urlState.filters,
+      };
+    }
+    return prefillApplied;
+  }, [urlState, params, prefillApplied]);
   const [groups, setGroups] = useState<Array<Dim | "">>(() =>
     prefill ? [prefill.dim, "", "", "", ""] : ["", "", "", "", ""],
   );
@@ -262,18 +292,34 @@ export default function CreateReport() {
   const [dateOpen, setDateOpen] = useState(false);
   const [openChip, setOpenChip] = useState<Dim | null>(null);
   const [chipDraft, setChipDraft] = useState("");
-  const [applied, setApplied] = useState<Applied | null>(() =>
-    prefill
-      ? {
-          dims: [prefill.dim],
-          dateRange: { kind: "preset", key: "24h" as RangeKey },
-          filters: { [prefill.dim]: prefill.value },
-        }
-      : null,
-  );
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
+
+  // reload/后退时把 URL 恢复出的 applied 同步回草稿；签名比较避免误覆盖用户未提交的草稿改动。
+  const urlSignature = useMemo(() => {
+    if (!applied) return "";
+    const date =
+      applied.dateRange.kind === "custom"
+        ? `${applied.dateRange.range.sinceIso}/${applied.dateRange.range.untilIso}`
+        : applied.dateRange.key;
+    return `${applied.dims.join(",")}|${JSON.stringify(applied.filters)}|${date}`;
+  }, [applied]);
+  const syncedRef = useRef("");
+  useEffect(() => {
+    if (!urlState || !applied || !urlSignature) return;
+    if (syncedRef.current === urlSignature) return;
+    syncedRef.current = urlSignature;
+    setGroups((cur) => {
+      const joined = cur.filter((x): x is Dim => Boolean(x)).join(",");
+      if (joined === urlState.dims.join(",")) return cur;
+      return [...urlState.dims, "", "", "", ""].slice(0, 5) as Array<Dim | "">;
+    });
+    setFilters(urlState.filters);
+    setDateRange(applied.dateRange);
+    // 依赖即签名来源；urlState 变化必然体现在 urlSignature。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlSignature]);
 
   // #14/#230：自定义指标来自管理员投影；可选列失败回退空列表。
   const customMetrics = useQuery({
@@ -335,8 +381,22 @@ export default function CreateReport() {
   const create = () => {
     if (dims.length === 0) return;
     setPage(0);
-    // #53：Applied 截图窗口走 DateRangeValue（不再存 range key）。
-    setApplied({ dims, dateRange, filters: { ...filters } });
+    // #141：Create 即把 applied（dims/filters/日期）push 进 URL——后退回到 Create 前的空白报表。
+    const next = createReportQueryParams(new URLSearchParams(window.location.search), {
+      dims,
+      filters: { ...filters },
+    });
+    next.delete("range");
+    next.delete("since");
+    next.delete("until");
+    if (dateRange.kind === "custom") {
+      const values = customRangeToQueryValues(dateRange.range);
+      next.set("since", values.since);
+      next.set("until", values.until);
+    } else if (dateRange.key !== "24h") {
+      next.set("range", dateRange.key);
+    }
+    setParams(next);
   };
 
   const toggleChip = (dim: Dim) => {
@@ -533,7 +593,12 @@ export default function CreateReport() {
             const nextFilters = reportRulesToFilters(rules);
             setFilters(nextFilters);
             setPage(0);
-            if (dims.length > 0) setApplied({ dims, dateRange, filters: nextFilters });
+            if (dims.length > 0) {
+              // #141：已 applied 的报表改筛选 → 直接入 URL（push），applied 随 URL 派生更新。
+              setParams(
+                createReportQueryParams(new URLSearchParams(window.location.search), { dims, filters: nextFilters }),
+              );
+            }
             setFiltersOpen(false);
           }}
         />
