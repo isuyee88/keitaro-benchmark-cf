@@ -31,14 +31,18 @@ import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
 import { requestLogger } from "./lib/request-log";
-import { createHostPolicyMiddleware } from "./lib/host-policy";
+import { createHostPolicyMiddleware, isServicePath, type HostPolicy } from "./lib/host-policy";
 import { analyticsProgression } from "./routes/analytics-progression";
 import { reportProgression, reportProgressionDiagnostic } from "./routes/report-progression";
 import { flowFavourites } from "./routes/flow-favourites";
+import { cost } from "./routes/cost";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
 // M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
-export const app = new Hono<{ Bindings: Env }>();
+// run_worker_first=true（wrangler.jsonc）：所有请求先过 Worker，静态资产与 SPA 深链由 notFound 显式
+// 走 env.ASSETS；只有这样 Host 策略（admin gate/catch/robots/noindex/https）才能看见真实入口。
+export type AppEnv = { Bindings: Env; Variables: { hostPolicy: HostPolicy } };
+export const app = new Hono<AppEnv>();
 
 app.use("*", requestLogger);
 app.use("*", timing());
@@ -107,7 +111,21 @@ app.route("/api/admin/archive", archive);
 app.route("/api/admin/exports", exports);
 app.route("/api/admin/flows", flowFavourites);
 app.route("/api/admin/campaigns", campaignClickApi);
+app.route("/api/admin/cost", cost);
+app.route("/api/admin/campaigns", campaignClickApi);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
-// 兜底 404（落在 assets 之外的非静态路径）——@generated 之外的普通文案。
-app.notFound((c) => c.json({ ok: false, status: 404 }, 404));
+// 兜底：service/API 路径保持 JSON 404；其余交给静态资产 binding（含 not_found_handling=SPA 深链）。
+// Host 策略设置的 X-Robots-Tag 不会自动继承到 ASSETS 响应，这里显式复制（#147 安全语义）。
+app.notFound(async (c) => {
+  const path = new URL(c.req.url).pathname;
+  if (isServicePath(path) || path === "/api") return c.json({ ok: false, status: 404 }, 404);
+  const assets = c.env.ASSETS;
+  if (!assets) return c.json({ ok: false, status: 404 }, 404);
+  const response = await assets.fetch(c.req.raw);
+  const policy = c.get("hostPolicy");
+  if (!policy?.noindex) return response;
+  const headers = new Headers(response.headers);
+  headers.set("X-Robots-Tag", "noindex");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+});

@@ -68,6 +68,8 @@ const MIGRATIONS = [
   "0052_source_s2s_status_mapping.sql",
   // #147/#303：Domains Cloudflare 附挂状态机列（expand-only ADD COLUMN）。
   "0053_domain_cloudflare.sql",
+  // #135：成本回写账本（expand-only 新表；幂等键=basis_fingerprint，与 cost-writeback 指纹契约一致）。
+  "0054_cost_writeback_ledger.sql",
 ];
 
 interface SqliteStatement {
