@@ -264,4 +264,78 @@ describe("conversion context materialization", () => {
     await writeConversion(db, { conversionId: "c3", clickId: "root3", campaignId: "1" });
     expect(await read("2000-01-01T00:00:00Z")).toMatchObject({ contextState: "legacy_unknown" });
   });
+  it("#281 privacy off: missing snapshots are reported not_collected (privacy), never fake or forever pending", async () => {
+    await writeConversion(db, { conversionId: "c1", clickId: "root1", campaignId: "1" });
+    const read = async (collecting: boolean) => {
+      const q = conversionLogQuery({ sinceISO: "2020-01-01", limit: 5 });
+      const rows = await db
+        .prepare(q.sql)
+        .bind(...q.params)
+        .all();
+      return mapConversionRows(rows.results, { collecting })[0];
+    };
+    // collecting=true：队列未决 → 未采集且无隐私原因。
+    expect(await read(true)).toMatchObject({
+      contextState: "pending",
+      contextAvailability: "not_collected",
+      contextStateReason: null,
+    });
+    // collecting=false：缺失快照不会再被回填 → 明确记 privacy_disabled，而不是显示为 pending。
+    expect(await read(false)).toMatchObject({
+      contextState: "pending",
+      contextAvailability: "not_collected",
+      contextStateReason: "privacy_disabled",
+    });
+
+    // 已落成快照在隐私关闭时仍是诚实「有数据」，不改写既有事实。
+    await db.prepare("UPDATE conversion_context_jobs SET state='captured' WHERE click_id='root1'").run();
+    await db
+      .prepare(
+        "INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1','root1',1,'2026-01-01T00:00:00Z',0,'hash',?,'{}','{}','[]','absent') ON CONFLICT(campaign_id,click_id) DO NOTHING",
+      )
+      .bind(JSON.stringify({ asn: "123" }))
+      .run();
+    expect(await read(false)).toMatchObject({
+      contextState: "captured",
+      contextAvailability: "available",
+      contextStateReason: null,
+      requestContext: { asn: "123" },
+    });
+  });
+  it("#281 single-query materialization returns every row's visitor context without N+1 (no per-row reads)", async () => {
+    for (let i = 0; i < 3; i++) {
+      await writeConversion(db, { conversionId: `c${i}`, clickId: `root${i}`, campaignId: "1" });
+      await db
+        .prepare(
+          "INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1',?,1,'2026-01-01T00:00:00Z',0,'hash',?,?,?,'[]','absent')",
+        )
+        .bind(`root${i}`, JSON.stringify({ asn: `${i}00` }), JSON.stringify({ xRequestedWith: `app${i}` }), "{}")
+        .run();
+    }
+    // 结构证据：转换归属与全部访客上下文来自单条 SELECT + LEFT JOIN conversion_click_context，
+    // 列表读路径不经 AE/DO，也无逐行回查（无 N+1）。
+    const q = conversionLogQuery({ sinceISO: "2020-01-01", limit: 5 });
+    expect(q.sql).toContain("LEFT JOIN conversion_click_context");
+    expect((q.sql.match(/SELECT/g) ?? []).length).toBe(1);
+    const rows = mapConversionRows(
+      (
+        await db
+          .prepare(q.sql)
+          .bind(...q.params)
+          .all()
+      ).results,
+      { collecting: true },
+    );
+    expect(rows.length).toBe(3);
+    // 列表按 created_at DESC 返回，按 clickId 对齐期望（不依赖行序）。
+    const byClick = new Map(rows.map((row) => [row.clickId, row]));
+    for (let i = 0; i < 3; i++) {
+      const row = byClick.get(`root${i}`)!;
+      expect(row.contextState).toBe("captured");
+      expect(row.contextAvailability).toBe("available");
+      expect(row.contextStateReason).toBeNull();
+      expect(row.requestContext).toEqual({ asn: `${i}00` });
+      expect(row.context).toEqual({ xRequestedWith: `app${i}` });
+    }
+  });
 });

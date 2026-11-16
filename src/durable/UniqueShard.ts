@@ -10,39 +10,28 @@ import {
   type VisitorBundleBindingRequest,
   type VisitorBundleBindingResult,
 } from "../lib/visitor-binding";
+// 共享的三层唯一性 TTL/清理/seent 记录判据（GlobalUniqueShard 与 UniqueShard 同语义），见 ../lib/uniqueness.ts。
+import {
+  clampUniqueTtlMs,
+  MAX_UNIQUE_KEY_TTL_MS,
+  SEEN_CLEANUP_BATCH,
+  SEEN_CLEANUP_INTERVAL_MS,
+  validSeenRecord,
+  type SeenRecord,
+} from "../lib/uniqueness";
 
 const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
-// #347 P0（A1 差异 #5）：默认窗口 30min → 24h，对齐 Keitaro Campaign.cookies_ttl 默认 24（小时）
-// （设计文档 docs/uniqueness-three-layer-design-2026-11-15.md §1.1 判重窗口；campaign.cookies_ttl 仍可覆盖）。
-const DEFAULT_UNIQUE_KEY_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_UNIQUE_KEY_TTL_MS = 31_536_000 * 1000;
 const SEEN_PREFIX = "seen:v2:";
 // #347 stream 层复合键前缀：expand-only 新前缀（tuple 加 flowId 维），v2 campaign 键保留读、不迁移。
 const SEEN_V3_PREFIX = "seen:v3:";
 // 单次批判定的候选 flow 上限：防御畸形超大 RPC；典型 campaign flow 数 <20（设计 §3 方案 A）。
 const MAX_BATCH_FLOWS = 200;
 const SEEN_CLEANUP_META = "seen_cleanup:v2";
-const SEEN_CLEANUP_INTERVAL_MS = 60_000;
+const CLEANUP_BATCH = SEEN_CLEANUP_BATCH;
 const SEEN_CLEANUP_PREFIXES = [SEEN_PREFIX, SEEN_V3_PREFIX, "seen_ip_ua|", "seen_bind|"] as const;
-interface SeenRecord {
-  firstSeen: number;
-  expiresAt: number;
-}
-function validSeenRecord(value: unknown): value is SeenRecord {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Partial<SeenRecord>;
-  return (
-    typeof record.firstSeen === "number" &&
-    Number.isFinite(record.firstSeen) &&
-    typeof record.expiresAt === "number" &&
-    Number.isFinite(record.expiresAt) &&
-    record.expiresAt > record.firstSeen
-  );
-}
 const BINDING_PREFIX = "visitor_binding:v1:";
 const BINDING_META = "visitor_binding_meta:v1";
 const MAX_BINDINGS = 50_000;
-const CLEANUP_BATCH = 32;
 const BUNDLE_PREFIX = "visitor_bundle:v1:";
 const BUNDLE_META = "visitor_bundle_meta:v1";
 interface BundleRecord {
@@ -291,10 +280,7 @@ export class UniqueShard extends DurableObject {
     opts?: { ttlMs?: number; bindVisitors?: "s" | "sl" | "slo"; landingId?: string; offerId?: string },
   ): Promise<UniqueResult> {
     const bind = opts?.bindVisitors && opts.bindVisitors !== "s" ? opts.bindVisitors : undefined;
-    const ttlMs =
-      Number.isFinite(opts?.ttlMs) && opts!.ttlMs! > 0
-        ? Math.min(Math.max(1, Math.trunc(opts!.ttlMs!)), MAX_UNIQUE_KEY_TTL_MS)
-        : DEFAULT_UNIQUE_KEY_TTL_MS;
+    const ttlMs = clampUniqueTtlMs(opts?.ttlMs);
     const dim =
       bind === "slo"
         ? `${opts?.landingId ?? ""}\0${opts?.offerId ?? ""}`
@@ -394,10 +380,7 @@ export class UniqueShard extends DurableObject {
   async markFlowSeen(flowId: string, ip: string, ua: string, opts?: { ttlMs?: number }): Promise<void> {
     // 防御：非法 ID 静默忽略（异步路径无响应可失败；与 isUnique 的宽容 opts 语义一致）。
     if (typeof flowId !== "string" || !flowId || flowId.length > 128) return;
-    const ttlMs =
-      Number.isFinite(opts?.ttlMs) && opts!.ttlMs! > 0
-        ? Math.min(Math.max(1, Math.trunc(opts!.ttlMs!)), MAX_UNIQUE_KEY_TTL_MS)
-        : DEFAULT_UNIQUE_KEY_TTL_MS;
+    const ttlMs = clampUniqueTtlMs(opts?.ttlMs);
     const key = await this.flowSeenKey(flowId, ip, ua);
     await this.withKeyQueue(key, async () => {
       const now = Date.now();

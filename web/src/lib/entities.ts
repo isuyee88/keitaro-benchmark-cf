@@ -1,6 +1,8 @@
 // entities.ts（web）—— 8 个对象（含 #22 Groups）的表单/列表配置 + CRUD 客户端。
 // 字段键与后端一致（snake_case），值形态：文本/数字/0-1。
 import { CAMPAIGN_FLOW_ROTATION_LABELS, OFFER_REDIRECT_TYPE_LABELS } from "../../../shared/entity-display-labels";
+import { FLOW_ACTION_TYPES } from "../../../shared/flow-schema";
+import { schemaActionLabel } from "../../../shared/flow-display-labels";
 
 import { apiFetch } from "./api";
 import { readInboundAliasText } from "./inbound-parameters-form";
@@ -319,6 +321,19 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
           { value: "without_referrer", label: "Without referrer" },
         ],
       },
+      // #294 L14：Action 子选项与 Flow 共用 FLOW_ACTION_TYPES 合同；type=action 时渲染。
+      {
+        key: "action_type",
+        label: "Action type",
+        type: "select",
+        options: [
+          { value: "", label: "Choose an Action" },
+          ...FLOW_ACTION_TYPES.map((value) => ({ value, label: schemaActionLabel(value) })),
+        ],
+        helpText:
+          "Reserved with #104 S3: the option list matches the shared Flow Action contract, but local delivery of preload/action Landings awaits that wiring.",
+      },
+      { key: "action_payload", label: "Action payload", type: "textarea" },
     ],
   },
   sources: {

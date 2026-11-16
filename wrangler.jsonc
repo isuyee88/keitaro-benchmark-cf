@@ -74,11 +74,15 @@
     "bindings": [
       { "name": "UNIQUE_DO", "class_name": "UniqueShard" },
       { "name": "CLICK_CONTEXT_DO", "class_name": "ClickContextShard" },
+      // #347 Phase 2 global 层：身份哈希 N=16 分片（GlobalUniqueShard）。N 一经上线不可变——
+      // 变更即重排身份、判重键重置（design docs/uniqueness-three-layer-design-2026-11-15.md §5 风险 1 一票否决项）。
+      { "name": "GLOBAL_UNIQUE_DO", "class_name": "GlobalUniqueShard" },
     ],
   },
   "migrations": [
     { "tag": "v2-do", "new_sqlite_classes": ["UniqueShard"] },
     { "tag": "v3-click-context", "new_sqlite_classes": ["ClickContextShard"] },
+    { "tag": "v4-global-unique", "new_sqlite_classes": ["GlobalUniqueShard"] },
   ],
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
@@ -166,6 +170,7 @@
       "bindings": [
         { "name": "UNIQUE_DO", "class_name": "UniqueShard" },
         { "name": "CLICK_CONTEXT_DO", "class_name": "ClickContextShard" },
+        { "name": "GLOBAL_UNIQUE_DO", "class_name": "GlobalUniqueShard" },
       ],
     },
     "ratelimits": [

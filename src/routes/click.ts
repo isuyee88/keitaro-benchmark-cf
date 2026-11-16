@@ -36,6 +36,7 @@ import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { landingConfigKey } from "../lib/landing-config";
+import { globalShardName } from "../lib/uniqueness";
 import { flowModeUnavailable, resolveFlowTarget } from "../../shared/flow-schema";
 import {
   bindingTtlSeconds,
@@ -259,6 +260,9 @@ export interface ClickDecisionInfo {
   clickId: string;
   token: string | null;
   unique: boolean | null;
+  // #347 Phase 2：其余两层唯一性（boolean 判定值 / null=该层不可用或未判定，绝不复制 campaign 值冒充）。
+  streamUnique: boolean | null;
+  globalUnique: boolean | null;
   isBot: boolean;
   cookiesTtlSeconds: number | null;
   type: "redirect" | "landing" | "action" | "do_nothing";
@@ -538,9 +542,16 @@ export async function executeClick(
     // 选中 flow 后的 stream 首见写回（调用方以 waitUntil 异步执行，不加响应延迟）。
     markFlowSeen?(flowId: string, ip: string, ua: string, opts?: { ttlMs?: number }): Promise<void>;
   };
+  // #347 Phase 2：global 层 DO stub（GLOBAL_UNIQUE_DO.get(idFromName(globalShardName))）。
+  type GlobalUniqueShardStub = {
+    isUnique(ip: string, ua: string, opts?: { ttlMs?: number }): Promise<{ isUnique: boolean }>;
+  };
   let unique = true;
   // #347：entry campaign 候选 flow 的 stream 判定结果（未走批判定时为空 → d5 记 0，不伪造）。
   let streamPerFlow: Record<string, boolean> = {};
+  // #347 Phase 2：global 层判定值。null = 该层不可用（GLOBAL_UNIQUE_DO 缺失或 RPC 失败），
+  // 不得以 false 冒充「不唯一」；privacy 关闭时保持 null（整层不判）。
+  let globalUnique: boolean | null = null;
   let uniqueStub: UniqueStub | null = null;
   let entryDeliveryControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
   if (entryFlows.some((flow) => flow.flowDeliveryVersion === 2)) {
@@ -562,6 +573,18 @@ export async function executeClick(
   if (runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(entryPayload.campaignId)) as unknown as UniqueStub;
     uniqueStub = stub;
+    // #347 Phase 2：global 层同步 RPC，与 campaign+stream 批处理并行发起（不起串行新增跳）。
+    // binding 缺失或 RPC 异常 → globalUnique=null（不可用），不冒充「不唯一」。
+    const globalTask: Promise<boolean | null> = env.GLOBAL_UNIQUE_DO
+      ? (
+          env.GLOBAL_UNIQUE_DO.get(
+            env.GLOBAL_UNIQUE_DO.idFromName(globalShardName(ip, ua)),
+          ) as unknown as GlobalUniqueShardStub
+        )
+          .isUnique(ip, ua, { ttlMs })
+          .then((result) => result.isUnique)
+          .catch(() => null)
+      : Promise.resolve(null);
     if (typeof stub.isUniqueBatch === "function") {
       // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
       // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
@@ -585,6 +608,7 @@ export async function executeClick(
         })
       ).isUnique;
     }
+    globalUnique = await globalTask;
   }
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
@@ -896,12 +920,28 @@ export async function executeClick(
   // Legacy routes keep their original capture point; v2 waits for the runtime's final primary authorization.
   if (selectedFlow?.flowDeliveryVersion !== 2) await captureContext();
   const entryCost = parents.length ? 0 : clickCost;
+  // #347 Phase 2：AE d6 globalUnique bit（仅 privacy 允许且判定为真时记 1；null/未判/不可用记 0——不伪造判新）。
+  const globalUniqueBit = globalUnique === true ? 1 : 0;
   // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
-  const reportDecision = (value: Omit<ClickDecisionInfo, "clickId" | "unique" | "isBot" | "cookiesTtlSeconds">) => {
+  const reportDecision = (
+    value: Omit<
+      ClickDecisionInfo,
+      "clickId" | "unique" | "streamUnique" | "globalUnique" | "isBot" | "cookiesTtlSeconds"
+    >,
+  ) => {
+    const collecting = runtime.privacy.allowCollectingData;
+    // stream 层只对 entry campaign 内、本次批处理判定覆盖到的 flow 给出判定；转发链上非 entry campaign 的
+    // flow 未判定 → null（不伪造）。privacy 关闭 → 整层 null。
+    const streamUniqueness: boolean | null =
+      collecting && value.campaignId === entryPayload.campaignId && !!value.flowId
+        ? (streamPerFlow[value.flowId] ?? null)
+        : null;
     options.onDecision?.({
       ...value,
       clickId,
-      unique: runtime.privacy.allowCollectingData ? unique : null,
+      unique: collecting ? unique : null,
+      streamUnique: streamUniqueness,
+      globalUnique: collecting ? globalUnique : null,
       isBot,
       cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
     });
@@ -927,6 +967,7 @@ export async function executeClick(
         ts: new Date().toISOString(),
         isUnique: unique ? 1 : 0,
         streamUnique: streamUniqueFor(parent.payload.campaignId, parent.selectedFlow?.flowId),
+        globalUnique: globalUniqueBit,
         cost: index === 0 ? clickCost : 0,
         revenue: 0,
       });
@@ -1039,6 +1080,7 @@ export async function executeClick(
           ts: new Date().toISOString(),
           isUnique: unique ? 1 : 0,
           streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
+          globalUnique: globalUniqueBit,
           cost: entryCost,
           revenue: 0,
         });
@@ -1146,6 +1188,7 @@ export async function executeClick(
         ts: tsDirect,
         isUnique: unique ? 1 : 0,
         streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
+        globalUnique: globalUniqueBit,
         cost: entryCost,
         revenue: 0,
       });
@@ -1234,6 +1277,7 @@ export async function executeClick(
         ts: tsAction,
         isUnique: unique ? 1 : 0,
         streamUnique: streamUniqueFor(payload.campaignId, actionFlow.flowId),
+        globalUnique: globalUniqueBit,
         cost: entryCost,
         revenue: 0,
       });
@@ -1374,6 +1418,7 @@ export async function executeClick(
       ts,
       isUnique: unique ? 1 : 0,
       streamUnique: streamUniqueFor(payload.campaignId, resolvedFlowId),
+      globalUnique: globalUniqueBit,
       cost: entryCost,
       revenue: 0,
     };

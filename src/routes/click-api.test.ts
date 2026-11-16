@@ -32,7 +32,7 @@ interface ClickApiResponse {
     type: string;
     url?: string;
     token?: string;
-    uniqueness?: { campaign: boolean };
+    uniqueness?: { campaign: boolean | null; stream: boolean | null; global: boolean | null };
     is_bot: boolean;
   };
   log?: string[];
@@ -46,6 +46,8 @@ const DECISION: ClickDecisionInfo = {
   clickId: "click-123",
   token: "ct3-token-not-the-api-credential",
   unique: true,
+  streamUnique: true,
+  globalUnique: true,
   isBot: false,
   cookiesTtlSeconds: 3600,
   type: "redirect",
@@ -153,7 +155,7 @@ describe("Click API v3", () => {
         type: "location",
         url: DECISION.url,
         token: DECISION.token,
-        uniqueness: { campaign: true },
+        uniqueness: { campaign: true, stream: true, global: true },
         is_bot: false,
       },
     });
@@ -188,6 +190,24 @@ describe("Click API v3", () => {
   it("omits an origin landing declaration when the caller did not supply it", async () => {
     const body = (await (await request("info=1", { authorization })).json()) as ClickApiResponse;
     expect(body.info).not.toHaveProperty("origin_landing_id");
+  });
+
+  it("#347 Phase 2: uniqueness stream/global each collapse to null when that layer is unavailable", async () => {
+    runClick = vi.fn<ClickRunner>(async (_context, _payload, options) => {
+      options?.onDecision?.({ ...DECISION, streamUnique: null, globalUnique: null });
+      return new Response("x", { status: 200, headers: { "content-type": "text/plain" } });
+    });
+    const body = (await (await request("info=1", { authorization })).json()) as ClickApiResponse;
+    expect(body.info?.uniqueness).toEqual({ campaign: true, stream: null, global: null });
+  });
+
+  it("#347 Phase 2: privacy suppression collapses the whole uniqueness object to nulls (never false)", async () => {
+    runClick = vi.fn<ClickRunner>(async (_context, _payload, options) => {
+      options?.onDecision?.({ ...DECISION, unique: null, streamUnique: null, globalUnique: null });
+      return new Response("x", { status: 200, headers: { "content-type": "text/plain" } });
+    });
+    const body = (await (await request("info=1", { authorization })).json()) as ClickApiResponse;
+    expect(body.info?.uniqueness).toEqual({ campaign: null, stream: null, global: null });
   });
 
   it.each(["meta", "js"])(

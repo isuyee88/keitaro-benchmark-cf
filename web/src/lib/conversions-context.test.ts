@@ -73,4 +73,20 @@ describe("conversion original click columns", () => {
     expect(column("ip").missing).not.toBe(true);
     expect(column("clickId").value(pending)).toBe("original-click");
   });
+
+  it("#281 privacy off: visitor context state reads Collection disabled, never faked from callback data", () => {
+    const privacy = {
+      ...captured,
+      contextState: "pending",
+      contextStateReason: "privacy_disabled",
+      contextAvailability: "not_collected",
+      requestContext: { ip: "callback-host" },
+      context: { userAgent: "callback UA" },
+    } as unknown as ConversionRow;
+    expect(column("contextState").value(privacy)).toBe("Collection disabled (privacy)");
+    // 回调网络信息绝不当成原访客上下文展示。
+    for (const key of ["ip", "userAgent", "asn", "isBot", "subId1"]) expect(column(key).value(privacy)).toBe("—");
+    // captured 仍是有数据；缺失终态仍是不可用（都非 privacy_disabled）。
+    expect(column("contextState").value(captured)).toBe("Linked to original click");
+  });
 });

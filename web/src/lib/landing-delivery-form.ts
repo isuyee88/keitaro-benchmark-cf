@@ -4,6 +4,9 @@ const macros = new Set(INBOUND_PARAMETER_KEYS);
 
 /** Early form feedback; the API additionally validates every dependent Campaign domain. */
 export function landingFormError(form: Record<string, string | number>, trackerOrigin: string): string {
+  if (form.type === "action") {
+    return String(form.action_type ?? "") ? "" : "Choose an Action type for the Action Landing.";
+  }
   if (form.type !== "redirect") return "";
   const value = String(form.url ?? "");
   const error = "Landing URL must be an external HTTPS URL without credentials or a prefilled _cta parameter.";
@@ -43,9 +46,11 @@ export function landingFormError(form: Record<string, string | number>, trackerO
 
 /** The inactive variant remains in form state, but is explicitly cleared in the request. */
 export function landingVariantPayload(form: Record<string, string | number>, payload: Record<string, unknown>) {
-  return form.type === "redirect"
-    ? { ...payload, html: null, folder: null }
-    : { ...payload, url: null, redirect_type: "302" };
+  if (form.type === "redirect")
+    return { ...payload, html: null, folder: null, action_type: null, action_payload: null };
+  if (form.type === "action") return { ...payload, url: null, redirect_type: "302" };
+  // local/preload：不携带重定向或 Action 字段；HTML/ZIP 由 local/preload 各自承载。
+  return { ...payload, url: null, redirect_type: "302", action_type: null, action_payload: null };
 }
 
 /** Relay only one opaque capability to the fixed trusted endpoint from this deployment. */

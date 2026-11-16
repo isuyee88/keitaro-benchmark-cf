@@ -196,7 +196,11 @@ conversions.get("/", async (c) => {
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .all<Record<string, unknown>>();
-    const all = mapConversionRows(res.results ?? []);
+    // #281 隐私开关：collecting=false 表示当前采集通道关闭，读模型把非 captured 的缺失快照
+    // 记作「未采集（privacy_disabled）」，不再显示为会继续推进的 pending。
+    const runtime = await loadRuntimeSettings(c.env);
+    const collecting = runtime.privacy.allowCollectingData === true;
+    const all = mapConversionRows(res.results ?? [], { collecting });
     const hasMore = all.length > limit;
     const rows = hasMore ? all.slice(0, limit) : all;
     const tail = rows[rows.length - 1];

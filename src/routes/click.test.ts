@@ -190,7 +190,7 @@ describe("GET /c/:token 点击热路径", () => {
     expect(writeDataPoint).toHaveBeenCalledTimes(1);
     const dp = writeDataPoint.mock.calls[0][0];
     expect(dp.indexes).toEqual(["camp-1"]);
-    expect(dp.doubles).toEqual([1, 0, 0, 1, 0, 0, 0, 3]); // d1 unique; d4 historical constant; d8 schema v3（#347 起 d5=streamUnique）
+    expect(dp.doubles).toEqual([1, 0, 0, 1, 0, 0, 0, 4]); // d1 unique; d5/d6 stream/global（本场景未判=0）; d4 常量; d8 schema v4
     expect(dp.blobs[0]).not.toBe(payload.clickId); // 每击新 clickId，不复用 token 占位
     expect(dp.blobs[1]).toBe("offer-1"); // b2
     expect(dp.blobs[2]).toBe(""); // b3: no configured Flow for this Campaign-level link
@@ -1451,7 +1451,7 @@ describe("#135 Campaign cost 群：per-click cost 写入 AE d2", () => {
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignCfg({ cost: 2.5, costModel: "cpc" }));
     const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
-    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([1, 2.5, 0, 1, 0, 0, 0, 3]);
+    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([1, 2.5, 0, 1, 0, 0, 0, 4]); // d8 schema v4
   });
 
   it("cpm 折算：campaign.cost=3000 cost_model=cpm → AE d2=3（3000/1000 per-click）", async () => {
