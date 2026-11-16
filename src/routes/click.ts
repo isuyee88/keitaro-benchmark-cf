@@ -781,13 +781,17 @@ export async function executeClick(
         payload.campaignId === entryPayload.campaignId
           ? uniqueStub
           : (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub);
-      const result = await bindingStub.selectVisitorFlow({
-        visitorKey: browser.visitorKey,
-        generation: campaignCfg.bindingGeneration,
-        eligibleFlowIds: eligible.map((flow) => flow.flowId),
-        newFlowId: pickedRegular?.flowId ?? null,
-        ttlSeconds,
-      });
+      // 闭包里会丢失外层 narrowing，先把已判真的 generation 取成常量。
+      const bindingGeneration = campaignCfg.bindingGeneration;
+      const result = await timed(timingOn, c, "do-visitor-binding", () =>
+        bindingStub.selectVisitorFlow({
+          visitorKey: browser.visitorKey,
+          generation: bindingGeneration,
+          eligibleFlowIds: eligible.map((flow) => flow.flowId),
+          newFlowId: pickedRegular?.flowId ?? null,
+          ttlSeconds,
+        }),
+      );
       selectedRegular = eligible.find((flow) => flow.flowId === result.flowId) ?? null;
       if (selectedRegular) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
     }
@@ -976,7 +980,7 @@ export async function executeClick(
     )
       return;
     const campaignIds = await loadCurrentParentCampaignIds();
-    if (campaignIds) await captureContext(false, true, campaignIds);
+    if (campaignIds) await timed(timingOn, c, "capture-context", () => captureContext(false, true, campaignIds));
   };
   // Legacy routes keep their original capture point; v2 waits for the runtime's final primary authorization.
   if (selectedFlow?.flowDeliveryVersion !== 2) await captureContext();
@@ -1401,7 +1405,7 @@ export async function executeClick(
     rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
   let landing: Awaited<ReturnType<typeof loadLandingHtml>>;
   try {
-    landing = await loadLandingHtml(env, resolvedLandingId);
+    landing = await timed(timingOn, c, "d1-landing-html", () => loadLandingHtml(env, resolvedLandingId));
   } catch {
     return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);
   }
