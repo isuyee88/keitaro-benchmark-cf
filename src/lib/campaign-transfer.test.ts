@@ -34,7 +34,7 @@ describe("Campaign transfer target validation", () => {
     const session = { prepare: db.prepare.bind(db) };
     db.withSession = vi.fn(() => session);
     const result = await validateCampaignTransferTarget(db, "2", "1");
-    expect(db.withSession).toHaveBeenCalledWith("first-primary");
+    expect(db.withSession).toHaveBeenCalledWith("first-unconstrained");
     expect(result).toMatchObject({
       ok: true,
       campaign: { id: 2, state: "active", archived_at: null, name: "Campaign 2" },

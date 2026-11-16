@@ -1,4 +1,5 @@
 import { campaignTransferTargetId } from "../../shared/flow-schema";
+import { hotPathSession } from "./hot-path-session";
 
 export const MAX_CAMPAIGN_TRANSFERS = 8;
 
@@ -25,7 +26,7 @@ interface TransferState<Root> {
 export type CampaignTransferResult<Root, T> = TransferState<Root> &
   ({ ok: true; terminalCampaignId: string; value: T } | { ok: false; reason: TransferFailure });
 
-const primary = (db: Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
+const primary = (db: Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);
 
 async function readTarget(db: Pick<D1Database, "prepare">, target: string): Promise<TargetResult> {
   try {
