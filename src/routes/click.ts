@@ -250,6 +250,17 @@ function pickRandom(flows: FlowConfig[], seed: string): FlowConfig | null {
 }
 
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
+/** #perf 分阶段计时：仅在 enabled 时输出；常态只多两次 performance.now()。 */
+async function timed<T>(enabled: boolean, phase: string, run: () => Promise<T>): Promise<T> {
+  const startedAt = performance.now();
+  try {
+    return await run();
+  } finally {
+    if (enabled)
+      console.log({ event: "click-timing", phase, ms: Math.round((performance.now() - startedAt) * 10) / 10 });
+  }
+}
+
 export const click = new Hono<{ Bindings: Env }>();
 
 export interface ClickDecisionInfo {
@@ -569,6 +580,8 @@ export async function executeClick(
       : undefined;
   const ttlMs =
     entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
+  // #perf：分阶段计时开关（默认关闭；CLICK_TIMING_LOG=true 时写 Workers 日志）。常驻开销=一次属性读取。
+  const timingOn = c.env.CLICK_TIMING_LOG === "true";
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
   if (runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(entryPayload.campaignId)) as unknown as UniqueStub;
@@ -589,26 +602,31 @@ export async function executeClick(
       // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
       // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
       // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。
-      const batch = await stub.isUniqueBatch(ip, ua, {
-        ttlMs,
-        bindVisitors,
-        landingId: bindVisitors ? entryPayload.landingId : undefined,
-        offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
-        flows: entryFlows.filter((flow) => flow.state === "active").map((flow) => flow.flowId),
-      });
-      unique = batch.isUnique;
-      streamPerFlow = batch.perFlow;
-    } else {
-      unique = (
-        await stub.isUnique(ip, ua, {
+      // 注意：不能把方法解构出来调用（DO shard 实现依赖 this），用非空断言保留接收者。
+      const batch = await timed(timingOn, "unique-batch", () =>
+        stub.isUniqueBatch!(ip, ua, {
           ttlMs,
           bindVisitors,
           landingId: bindVisitors ? entryPayload.landingId : undefined,
           offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
-        })
+          flows: entryFlows.filter((flow) => flow.state === "active").map((flow) => flow.flowId),
+        }),
+      );
+      unique = batch.isUnique;
+      streamPerFlow = batch.perFlow;
+    } else {
+      unique = (
+        await timed(timingOn, "unique-single", () =>
+          stub.isUnique(ip, ua, {
+            ttlMs,
+            bindVisitors,
+            landingId: bindVisitors ? entryPayload.landingId : undefined,
+            offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
+          }),
+        )
       ).isUnique;
     }
-    globalUnique = await globalTask;
+    globalUnique = await timed(timingOn, "global-unique", () => globalTask);
   }
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
@@ -882,7 +900,7 @@ export async function executeClick(
           },
           rawCf: input.cf,
         });
-        status = (await captureClickContext(env, observation)).status;
+        status = (await timed(timingOn, "click-context", () => captureClickContext(env, observation))).status;
       } catch {
         /* Invalid/oversize context never breaks the existing click response. */
       }
