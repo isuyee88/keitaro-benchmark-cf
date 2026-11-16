@@ -253,6 +253,13 @@ function pickRandom(flows: FlowConfig[], seed: string): FlowConfig | null {
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
 /** 每请求的阶段耗时（供 Server-Timing 输出；WeakMap 避免污染 Context 类型）。 */
 const clickSpans = new WeakMap<object, Array<{ name: string; ms: number }>>();
+/** 阶段检查点（相对 handler 起点的累计毫秒）：直接写进 Server-Timing，无需开日志。 */
+const clickMarks = new WeakMap<object, Array<{ label: string; t: number }>>();
+export function collectClickMark(context: object, label: string, t: number): void {
+  const marks = clickMarks.get(context) ?? [];
+  marks.push({ label, t });
+  clickMarks.set(context, marks);
+}
 export function collectClickSpan(context: object, name: string, ms: number): void {
   const spans = clickSpans.get(context) ?? [];
   spans.push({ name, ms: Math.round(ms * 10) / 10 });
@@ -280,9 +287,13 @@ export const click = new Hono<{ Bindings: Env }>();
 // #perf：把点击热路径的分阶段耗时写进 Server-Timing 响应头，生产可直接用 curl 观测，无需开日志。
 click.use("*", async (c, next) => {
   await next();
-  const spans = clickSpans.get(c);
-  if (!spans?.length) return;
-  const value = spans.map((span) => `${span.name};dur=${span.ms}`).join(", ");
+  const spans = clickSpans.get(c) ?? [];
+  const marks = clickMarks.get(c) ?? [];
+  if (!spans.length && !marks.length) return;
+  const value = [
+    ...marks.map((m) => `ph-${m.label};dur=${m.t}`),
+    ...spans.map((span) => `${span.name};dur=${span.ms}`),
+  ].join(", ");
   try {
     c.res.headers.append("Server-Timing", value);
   } catch {
@@ -410,6 +421,13 @@ export async function executeClick(
   const t0 = performance.now();
   // #perf：分阶段计时开关（默认关闭；CLICK_TIMING_LOG=true 时写 Workers 日志）。常驻开销=一次属性读取。
   const timingOn = c.env.CLICK_TIMING_LOG === "true";
+  // #perf 阶段检查点：累计毫秒写进 Server-Timing（ph-*），无需开日志。
+  const mark = (label: string) => {
+    const t = Math.round(performance.now() - t0);
+    collectClickMark(c, label, t);
+    if (timingOn) console.log({ event: "click-phase", label, t });
+  };
+  mark("start");
 
   // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
   const ua = header("user-agent");
@@ -436,6 +454,7 @@ export async function executeClick(
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
   }
+  mark("config-loaded");
   if (env.DB && !live) return c.json({ ok: false, status: 404 }, 404);
   if (options.publicCampaignEntry && live)
     entryPayload = {
@@ -493,6 +512,7 @@ export async function executeClick(
   //     种子=clickId，分布可复现（无需额外状态）；旧 KV 快照 isDefault 为 boolean 时
   //     toFlowConfig 已收敛三态（true→1，false→0），行为与旧决策一致。
   const isBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
+  mark("pre-normalize");
   const normalizedInput = normalizeClickInput({
     url: requestUrl,
     headers: input.headers,
@@ -644,6 +664,7 @@ export async function executeClick(
       // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
       // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。
       // 注意：不能把方法解构出来调用（DO shard 实现依赖 this），用非空断言保留接收者。
+      mark("pre-uniqueness");
       const batch = await timed(timingOn, c, "unique-batch", () =>
         stub.isUniqueBatch!(ip, ua, {
           ttlMs,
@@ -669,6 +690,7 @@ export async function executeClick(
     }
     globalUnique = await timed(timingOn, c, "global-unique", () => globalTask);
   }
+  mark("post-uniqueness");
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
     (identityPromise ??= visitorIdentity(header("cookie"), env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS));
@@ -813,9 +835,11 @@ export async function executeClick(
   let routingStorageUnavailable = false;
   let terminal: Selection;
   try {
+    mark("pre-select-flow");
     const first = await timed(timingOn, c, "select-flow", () =>
       selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer),
     );
+    mark("pre-transfers");
     const traversal = await timed(timingOn, c, "transfers", () =>
       followCampaignTransfers(
         env.DB,
@@ -1127,6 +1151,7 @@ export async function executeClick(
                 prepareIndependentEntry(env, { ...deliveryInput, version }),
               ),
             };
+      mark("delivery-ready");
       const result = prepared.result;
       if (!result.ok) {
         await captureFailedDeliveryParents();
@@ -1298,6 +1323,7 @@ export async function executeClick(
       type: "redirect",
       url: targetUrl,
     });
+    mark("pre-redirect");
     return c.redirect(targetUrl, 302);
   }
 
