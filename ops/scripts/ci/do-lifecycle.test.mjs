@@ -899,3 +899,75 @@ describe("release lifecycle execution", () => {
     await assert.rejects(() => call("executeLifecycle", "invalid", f.io));
   });
 });
+
+// 追加式 DO 变更（2026-11-16，#347 global 层）：新增 class + 绑定属于常规发布，可回滚。
+const v4 = { tag: "v4-global-unique", new_sqlite_classes: ["GlobalUniqueShard"] };
+const globalBinding = { name: "GLOBAL_UNIQUE_DO", class_name: "GlobalUniqueShard" };
+function additiveInput() {
+  const base = input(false);
+  return {
+    ...base,
+    baseConfig: {
+      ...structuredClone(baseConfig),
+      migrations: [v2, v3],
+      durable_objects: { bindings: [binding, addedBinding] },
+      previews: { ...baseConfig.previews, durable_objects: { bindings: [binding, addedBinding] } },
+    },
+    candidateConfig: {
+      ...structuredClone(baseConfig),
+      migrations: [v2, v3, v4],
+      durable_objects: { bindings: [binding, addedBinding, globalBinding] },
+      previews: {
+        ...baseConfig.previews,
+        durable_objects: { bindings: [binding, addedBinding, globalBinding] },
+      },
+    },
+    changedPaths: ["wrangler.jsonc", "src/index.ts", "src/durable/GlobalUniqueShard.ts"],
+    remote: { ...base.remote, migrationTag: "v3-click-context" },
+  };
+}
+
+describe("append-only Durable Object migrations", () => {
+  it("allows appending a new SQLite DO class with its binding and keeps rollback", () => {
+    const plan = implementation.planLifecycle(additiveInput());
+    assert.equal(plan.mode, "additive");
+    assert.equal(plan.rollbackAllowed, true);
+    assert.equal(plan.candidateMigrationTag, "v4-global-unique");
+  });
+
+  it("rejects changing an existing migration entry", () => {
+    const value = additiveInput();
+    value.candidateConfig.migrations = [{ tag: "v2-renamed", new_sqlite_classes: ["UniqueShard"] }, v3, v4];
+    assert.throws(() => implementation.planLifecycle(value), /bootstrap|migration/i);
+  });
+
+  it("rejects a binding that points at a class not added in this release", () => {
+    const value = additiveInput();
+    value.candidateConfig.durable_objects.bindings = [
+      binding,
+      addedBinding,
+      { name: "OTHER_DO", class_name: "UniqueShard" },
+    ];
+    value.candidateConfig.previews.durable_objects.bindings = value.candidateConfig.durable_objects.bindings;
+    assert.throws(() => implementation.planLifecycle(value), /bootstrap|migration/i);
+  });
+
+  it("rejects a non-SQLite new_classes migration", () => {
+    const value = additiveInput();
+    value.candidateConfig.migrations = [v2, v3, { tag: "v4-legacy", new_classes: ["GlobalUniqueShard"] }];
+    assert.throws(() => implementation.planLifecycle(value), /bootstrap|migration/i);
+  });
+
+  it("rejects removing an existing binding", () => {
+    const value = additiveInput();
+    value.candidateConfig.durable_objects.bindings = [binding, globalBinding];
+    value.candidateConfig.previews.durable_objects.bindings = [binding, globalBinding];
+    assert.throws(() => implementation.planLifecycle(value), /bootstrap|migration/i);
+  });
+
+  it("rejects unrelated config drift alongside the append", () => {
+    const value = additiveInput();
+    value.candidateConfig.vars = { keep: "changed" };
+    assert.throws(() => implementation.planLifecycle(value), /bootstrap|migration/i);
+  });
+});

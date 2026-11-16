@@ -66,6 +66,56 @@ const lifecycle = (config) => ({
   previewBindings: config.previews?.durable_objects,
 });
 
+/**
+ * 追加式 DO 变更审核（2026-11-16 新增，覆盖 #347 global 层这类「新增一个 DO class」）：
+ * 允许在既有迁移链**末尾追加** new_sqlite_classes 迁移，并**同步追加**同名的 durable_objects 绑定；
+ * 既有迁移条目、既有绑定、其余配置必须逐字不变。删除/改名/转移/新增非 SQLite class 一律拒绝。
+ * 与 legacy v2→v3 bootstrap 的区别：bootstrap 是历史一次性引导（现在已越过），本路径是常规增量发布。
+ */
+function additiveDoChange(baseConfig, candidateConfig) {
+  const baseMigrations = baseConfig.migrations ?? [];
+  const candidateMigrations = candidateConfig.migrations ?? [];
+  if (candidateMigrations.length <= baseMigrations.length) return null;
+  if (!equal(candidateMigrations.slice(0, baseMigrations.length), baseMigrations)) return null;
+  const appended = candidateMigrations.slice(baseMigrations.length);
+  const newClasses = new Set();
+  for (const migration of appended) {
+    if (!migration || typeof migration.tag !== "string") return null;
+    if (!Array.isArray(migration.new_sqlite_classes) || migration.new_sqlite_classes.length === 0) return null;
+    if (
+      migration.new_classes ||
+      migration.renamed_classes ||
+      migration.deleted_classes ||
+      migration.transferred_classes
+    )
+      return null;
+    for (const name of migration.new_sqlite_classes) {
+      if (newClasses.has(name)) return null;
+      newClasses.add(name);
+    }
+  }
+  const baseBindings = baseConfig.durable_objects?.bindings ?? [];
+  const candidateBindings = candidateConfig.durable_objects?.bindings ?? [];
+  if (baseBindings.some((binding) => !candidateBindings.some((candidate) => equal(candidate, binding)))) return null;
+  const addedBindings = candidateBindings.filter(
+    (candidate) => !baseBindings.some((binding) => equal(binding, candidate)),
+  );
+  if (!addedBindings.length) return null;
+  if (addedBindings.some((binding) => !newClasses.has(binding.class_name))) return null;
+  const basePreview = baseConfig.previews?.durable_objects?.bindings ?? [];
+  const candidatePreview = candidateConfig.previews?.durable_objects?.bindings ?? [];
+  if (!equal(candidatePreview, candidateBindings)) return null;
+  if (basePreview.some((binding) => !candidatePreview.some((candidate) => equal(candidate, binding)))) return null;
+  // 除 migrations / durable_objects / previews.durable_objects 外，配置必须完全相同。
+  const withoutLifecycle = (config) => {
+    const { migrations: _migrations, durable_objects: _bindings, ...rest } = config;
+    const previews = config.previews ? { ...config.previews, durable_objects: undefined } : config.previews;
+    return { ...rest, previews };
+  };
+  if (!equal(withoutLifecycle(baseConfig), withoutLifecycle(candidateConfig))) return null;
+  return { appendedMigrations: appended, addedBindings };
+}
+
 function validDeliveryProtocol(value) {
   return value && [1, 2].includes(value.reader) && [1, 2].includes(value.publisher) && value.publisher <= value.reader;
 }
@@ -191,58 +241,66 @@ export function planLifecycle(input) {
   );
   let mode = "ordinary";
   if (!equal(lifecycle(baseConfig), lifecycle(candidateConfig))) {
-    mode = "bootstrap";
-    requireValue(
-      equal(baseMigrations, [V2]) && equal(candidateMigrations, [V2, V3]),
-      "Only the reviewed v2 to v3 ClickContext bootstrap is permitted",
-    );
-    const expected = {
-      ...baseConfig,
-      migrations: [V2, V3],
-      durable_objects: { ...baseConfig.durable_objects, bindings: [...baseConfig.durable_objects.bindings, BINDING] },
-      previews: {
-        ...baseConfig.previews,
-        durable_objects: {
-          ...baseConfig.previews.durable_objects,
-          bindings: [...baseConfig.previews.durable_objects.bindings, BINDING],
+    // 追加式 DO 变更（新增 class + 绑定）是常规发布，不进入 bootstrap 的不可回滚语义。
+    // 历史 v2→v3 bootstrap 必须先判定（它同样满足「追加」形状，但走更严格的专用校验）。
+    const legacyBootstrap = equal(baseMigrations, [V2]) && equal(candidateMigrations, [V2, V3]);
+    if (!legacyBootstrap && additiveDoChange(baseConfig, candidateConfig)) {
+      mode = "additive";
+    } else {
+      mode = "bootstrap";
+      requireValue(legacyBootstrap, "Only the reviewed v2 to v3 ClickContext bootstrap is permitted");
+      const expected = {
+        ...baseConfig,
+        migrations: [V2, V3],
+        durable_objects: { ...baseConfig.durable_objects, bindings: [...baseConfig.durable_objects.bindings, BINDING] },
+        previews: {
+          ...baseConfig.previews,
+          durable_objects: {
+            ...baseConfig.previews.durable_objects,
+            bindings: [...baseConfig.previews.durable_objects.bindings, BINDING],
+          },
         },
-      },
-    };
-    requireValue(equal(expected, candidateConfig), "Bootstrap may only append the approved migration and two bindings");
-    requireValue(
-      Array.isArray(input.changedPaths) && input.changedPaths.every((path) => BOOTSTRAP_PATHS.has(path)),
-      "Bootstrap contains unreviewed business, database or tooling changes",
-    );
-    requireValue(
-      normalized(input.candidateFiles?.["src/durable/ClickContextShard.ts"]) === STUB,
-      "Bootstrap must contain the exact dormant context class",
-    );
-    const beforeIndex = normalized(input.baseFiles?.["src/index.ts"]);
-    requireValue(
-      beforeIndex.includes('import { UniqueShard } from "./durable/UniqueShard";') &&
-        beforeIndex.includes("export { UniqueShard };"),
-      "Unknown baseline Worker entrypoint",
-    );
-    const expectedIndex = beforeIndex
-      .replace(
-        'import { UniqueShard } from "./durable/UniqueShard";',
-        'import { UniqueShard } from "./durable/UniqueShard";\nimport { ClickContextShard } from "./durable/ClickContextShard";',
-      )
-      .replace("export { UniqueShard };", "export { UniqueShard, ClickContextShard };");
-    requireValue(
-      normalized(input.candidateFiles?.["src/index.ts"]) === expectedIndex,
-      "Bootstrap entrypoint contains extra behavior",
-    );
-    if (input.changedPaths.includes("worker-configuration.d.ts"))
+      };
       requireValue(
-        digest(normalized(input.candidateFiles?.["worker-configuration.d.ts"])) === GENERATED_TYPES_SHA256,
-        "Bootstrap generated type delta differs from the reviewed artifact",
+        equal(expected, candidateConfig),
+        "Bootstrap may only append the approved migration and two bindings",
       );
+      requireValue(
+        Array.isArray(input.changedPaths) && input.changedPaths.every((path) => BOOTSTRAP_PATHS.has(path)),
+        "Bootstrap contains unreviewed business, database or tooling changes",
+      );
+      requireValue(
+        normalized(input.candidateFiles?.["src/durable/ClickContextShard.ts"]) === STUB,
+        "Bootstrap must contain the exact dormant context class",
+      );
+      const beforeIndex = normalized(input.baseFiles?.["src/index.ts"]);
+      requireValue(
+        beforeIndex.includes('import { UniqueShard } from "./durable/UniqueShard";') &&
+          beforeIndex.includes("export { UniqueShard };"),
+        "Unknown baseline Worker entrypoint",
+      );
+      const expectedIndex = beforeIndex
+        .replace(
+          'import { UniqueShard } from "./durable/UniqueShard";',
+          'import { UniqueShard } from "./durable/UniqueShard";\nimport { ClickContextShard } from "./durable/ClickContextShard";',
+        )
+        .replace("export { UniqueShard };", "export { UniqueShard, ClickContextShard };");
+      requireValue(
+        normalized(input.candidateFiles?.["src/index.ts"]) === expectedIndex,
+        "Bootstrap entrypoint contains extra behavior",
+      );
+      if (input.changedPaths.includes("worker-configuration.d.ts"))
+        requireValue(
+          digest(normalized(input.candidateFiles?.["worker-configuration.d.ts"])) === GENERATED_TYPES_SHA256,
+          "Bootstrap generated type delta differs from the reviewed artifact",
+        );
+    }
   }
   return {
     schemaVersion: 1,
     mode,
-    rollbackAllowed: mode === "ordinary",
+    // additive：只追加了新 DO class 的迁移与绑定，旧版本代码不认识新 class，回滚安全。
+    rollbackAllowed: mode === "ordinary" || mode === "additive",
     accountId: remote.accountId,
     workerName: WORKER,
     baseSha,
