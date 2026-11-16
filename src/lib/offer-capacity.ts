@@ -2,6 +2,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { normalizeRedirectType, type OfferRedirectType } from "./click-response";
 import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
 import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
+import { hotPathSession } from "./hot-path-session";
 
 export const MAX_ALTERNATIVE_HOPS = 8;
 const DAY_MS = 86_400_000;
@@ -75,7 +76,7 @@ function cap(value: unknown): number | null {
   return value;
 }
 
-const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
+const primary = (db: D1Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);
 const USAGE_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters, COUNT(c.id) AS total_used,
   COALESCE(SUM(CASE WHEN c.created_at >= ? AND c.created_at < ? THEN 1 ELSE 0 END),0) AS day_used
   FROM offers o LEFT JOIN networks n ON n.id=o.network_id AND n.status='active' AND n.archived_at IS NULL

@@ -678,7 +678,7 @@ describe("POST /api/admin/tracking-links", () => {
         flowId: "1",
         offerId: "1",
       });
-      expect(session).toHaveBeenCalledWith("first-primary");
+      expect(session).toHaveBeenCalledWith("first-unconstrained");
       expect(kvGet).not.toHaveBeenCalled();
     });
     it.each(["schema_revision", "runtime_revision"])(
@@ -714,13 +714,13 @@ describe("POST /api/admin/tracking-links", () => {
         expect(await response.text()).toBe("Campaign action");
       },
     );
-    it("reads Campaign state on the primary D1 session for every request", async () => {
+    it("reads Campaign state on the nearest D1 replica session for every request", async () => {
       await seedCampaignAndOffer();
       DB.withSession = vi.fn(() => ({ prepare: DB.prepare, batch: DB.batch }));
       expect((await app.request("/c/1", {}, env())).status).toBe(302);
       await DB.prepare("UPDATE campaigns SET state='inactive' WHERE id=1").run();
       expect((await app.request("/c/1", {}, env())).status).toBe(404);
-      expect(DB.withSession).toHaveBeenCalledWith("first-primary");
+      expect(DB.withSession).toHaveBeenCalledWith("first-unconstrained");
     });
 
     it.each(["paired", "independent"])("runs %s Flow delivery through the canonical pipeline", async (mode) => {

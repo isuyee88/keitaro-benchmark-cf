@@ -1413,7 +1413,9 @@ export async function executeClick(
   > | null;
   if (env.DB) {
     try {
+      mark("pre-capacity-offer");
       const actual = await resolveCapacityOffer(env.DB, selectedOfferId);
+      mark("post-capacity-offer");
       offer = actual;
       offerId = actual?.offerId ?? "";
     } catch {
@@ -1449,6 +1451,7 @@ export async function executeClick(
   //    privacy.allowCollectingData=false 时不判重也不写 AE，只做跳转）。
   // #107：Collect clicks（streams.html）——被选中 flow 关闭采集时仍照常 302/LP，
   // 但不写 AE 统计；快照缺失（历史数据）或旧快照无字段（undefined）→ 按 true 回退，正常写。
+  mark("pre-ae-write");
   const ts = new Date().toISOString();
   const clickToken = await ct3.sign(
     {
@@ -1465,6 +1468,7 @@ export async function executeClick(
   );
   // Validate the actual post-capacity delivery before recording a successful target or ct cookie.
   // Empty active Landing HTML takes this same Offer fallback. Healthy 301/302 are successful too.
+  mark("pre-response");
   let response: Response;
   let targetUrl: string | undefined;
   if (landingHtml) {
