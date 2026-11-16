@@ -6,14 +6,15 @@ import { app } from "./app";
 import { scheduled } from "./cron";
 import { UniqueShard } from "./durable/UniqueShard";
 import { ClickContextShard } from "./durable/ClickContextShard";
+import { GlobalUniqueShard } from "./durable/GlobalUniqueShard";
 
 export default {
   fetch: app.fetch,
   scheduled,
 };
 
-// DO 类必须在入口导出（wrangler 要求），供 UNIQUE_DO binding 实例化。
-export { UniqueShard, ClickContextShard };
+// DO 类必须在入口导出（wrangler 要求），供 UNIQUE_DO / CLICK_CONTEXT_DO / GLOBAL_UNIQUE_DO binding 实例化。
+export { UniqueShard, ClickContextShard, GlobalUniqueShard };
 
 // dev 辅助：wrangler dev 下打印注册路由（仅本地开发可见）。
 // 仅 DEV=true 时打印；生产构建 DEV=false 也属于 boolean，不能只检查类型。
