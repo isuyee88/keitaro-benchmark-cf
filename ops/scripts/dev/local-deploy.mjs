@@ -453,12 +453,16 @@ export function createLocalDeployIo({
       } catch {
         current = null;
       }
-      const recovery = {
-        ...(current ?? {}),
-        ...(current ? {} : { mode: plan?.mode ?? "ordinary", rollbackAllowed: plan?.rollbackAllowed ?? true }),
-        action: "manual",
-        reason,
-      };
+      let fallback = {};
+      if (!current) {
+        try {
+          const stored = readJson(file("do-lifecycle-plan.json"));
+          fallback = { mode: stored.mode, rollbackAllowed: stored.rollbackAllowed };
+        } catch {
+          fallback = { mode: "ordinary", rollbackAllowed: true };
+        }
+      }
+      const recovery = { ...(current ?? {}), ...fallback, action: "manual", reason };
       if (recovery.current === undefined) recovery.current = null;
       writeJson(file("do-lifecycle-recovery.json"), recovery);
       return recovery;
