@@ -207,8 +207,17 @@ export function validateOriginalUpload({ original, historicalProof, source, prev
     );
     same(release.recovery, recoveryFile, "original_recovery_bytes");
   } else {
-    // upload 抛错边界：wrangler 未返回，故没有 upload-result.json；两份 recovery 必须描述同一观察值。
-    same(release.recovery?.current ?? null, recoveryFile?.current ?? null, "original_recovery_observation");
+    // upload 抛错边界：wrangler 未返回，故没有 upload-result.json。
+    // 必须有观察到的 current 才能续验（历史事故归档的 release.recovery 可能已被 manual 回退覆盖，故从
+    // recovery 文件读取同一事实，不接受任何未观察到的值）。
+    assert.ok(
+      recoveryFile?.current &&
+        UUID.test(recoveryFile.current.versionId ?? "") &&
+        UUID.test(recoveryFile.current.deploymentId ?? ""),
+      "original_recovery_observation",
+    );
+    if (release.recovery?.current)
+      same(release.recovery.current, recoveryFile.current, "original_recovery_observation_consistency");
   }
   assert.ok(
     plan.schemaVersion === 1 &&
