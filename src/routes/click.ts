@@ -816,59 +816,61 @@ export async function executeClick(
     const first = await timed(timingOn, c, "select-flow", () =>
       selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer),
     );
-    const traversal = await followCampaignTransfers(
-      env.DB,
-      {
-        root: {
-          entryCampaignId: entryPayload.campaignId,
-          clickId,
-          sourceId,
-          cost: clickCost,
-          macros: normalizedInput.canonical,
+    const traversal = await timed(timingOn, c, "transfers", () =>
+      followCampaignTransfers(
+        env.DB,
+        {
+          root: {
+            entryCampaignId: entryPayload.campaignId,
+            clickId,
+            sourceId,
+            cost: clickCost,
+            macros: normalizedInput.canonical,
+          },
+          initialDecision: decision(first),
         },
-        initialDecision: decision(first),
-      },
-      async (campaignId) => {
-        let current: Awaited<ReturnType<typeof loadLiveClickConfig>>;
-        try {
-          current = await loadLiveClickConfig(env.DB, campaignId);
-        } catch {
-          routingStorageUnavailable = true;
-          throw new Error("Live routing storage unavailable");
-        }
-        if (!current) return null;
-        const { campaignConfig: campaignCfg, flows } = current;
-        const tokenOffer = null;
-        if (
-          !campaignCfg ||
-          campaignCfg.campaignId !== campaignId ||
-          campaignCfg.state !== "active" ||
-          isBlocked(
-            {
-              listMode: campaignCfg.listMode ?? "blacklist",
-              blacklist: campaignCfg.blacklist ?? [],
-              whitelist: campaignCfg.whitelist ?? [],
-            },
-            { ip, country: dims.country, ua, referrer: dims.referrer },
+        async (campaignId) => {
+          let current: Awaited<ReturnType<typeof loadLiveClickConfig>>;
+          try {
+            current = await loadLiveClickConfig(env.DB, campaignId);
+          } catch {
+            routingStorageUnavailable = true;
+            throw new Error("Live routing storage unavailable");
+          }
+          if (!current) return null;
+          const { campaignConfig: campaignCfg, flows } = current;
+          const tokenOffer = null;
+          if (
+            !campaignCfg ||
+            campaignCfg.campaignId !== campaignId ||
+            campaignCfg.state !== "active" ||
+            isBlocked(
+              {
+                listMode: campaignCfg.listMode ?? "blacklist",
+                blacklist: campaignCfg.blacklist ?? [],
+                whitelist: campaignCfg.whitelist ?? [],
+              },
+              { ip, country: dims.country, ua, referrer: dims.referrer },
+            )
           )
-        )
-          return null;
-        return decision(
-          await selectFlow(
-            {
-              ...entryPayload,
-              campaignId,
-              flowId: "",
-              landingId: "",
-              offerId: String(current.campaign.default_offer_id ?? ""),
-              sourceId,
-            },
-            campaignCfg,
-            flows,
-            tokenOffer,
-          ),
-        );
-      },
+            return null;
+          return decision(
+            await selectFlow(
+              {
+                ...entryPayload,
+                campaignId,
+                flowId: "",
+                landingId: "",
+                offerId: String(current.campaign.default_offer_id ?? ""),
+                sourceId,
+              },
+              campaignCfg,
+              flows,
+              tokenOffer,
+            ),
+          );
+        },
+      ),
     );
     if (!traversal.ok)
       return c.json(
@@ -979,7 +981,7 @@ export async function executeClick(
       !observedParents.length
     )
       return;
-    const campaignIds = await loadCurrentParentCampaignIds();
+    const campaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
     if (campaignIds) await timed(timingOn, c, "capture-context", () => captureContext(false, true, campaignIds));
   };
   // Legacy routes keep their original capture point; v2 waits for the runtime's final primary authorization.
@@ -1045,12 +1047,16 @@ export async function executeClick(
       try {
         version =
           selectedFlow.flowDeliveryVersion === 2
-            ? await loadFlowDeliveryVersion(
-                hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)),
-                selectedFlow.flowId,
-                selectedFlow.flowVersionId!,
+            ? await timed(timingOn, c, "flow-version", () =>
+                loadFlowDeliveryVersion(
+                  hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)),
+                  selectedFlow.flowId,
+                  selectedFlow.flowVersionId!,
+                ),
               )
-            : await loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!);
+            : await timed(timingOn, c, "flow-version", () =>
+                loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!),
+              );
       } catch {
         await captureFailedDeliveryParents();
         return c.json({ ok: false, status: 503 }, 503);
@@ -1133,7 +1139,7 @@ export async function executeClick(
       const finalObserve = prepared.kind !== "v2" || finalControls?.observe === true;
       const finalCookies = prepared.kind !== "v2" || finalControls?.cookies === true;
       if (prepared.kind === "v2") {
-        const parentCampaignIds = await loadCurrentParentCampaignIds();
+        const parentCampaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
         if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
       }
       if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
