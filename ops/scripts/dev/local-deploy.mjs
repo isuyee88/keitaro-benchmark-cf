@@ -96,6 +96,11 @@ export async function executeLocalDeploy({ identity, proof }, io) {
     failedStep = name;
     return action();
   };
+  /** 自定义 IO（测试夹具）没有 markManualRecovery 时退化为保留 current 的内存对象。 */
+  const manualRecovery = async (reason) => {
+    if (typeof io.markManualRecovery === "function") return io.markManualRecovery(reason);
+    return { ...(recovery ?? {}), action: "manual", reason, current: recovery?.current ?? null };
+  };
   try {
     await step("prerequisites", () => io.assertPrerequisites());
     await step("main-before-prepare", () => io.assertMain());
@@ -130,17 +135,19 @@ export async function executeLocalDeploy({ identity, proof }, io) {
       try {
         recovery = await io.lifecycle("recover");
         if (recovery?.action === "rollback" && plan?.rollbackAllowed === true) {
-          await io.lifecycle("before-rollback");
-          await io.revoke();
-          await io.rollback(previous, identity);
-          await io.confirmRollback(previous);
-          recovery = { ...recovery, rollback: "confirmed" };
+          try {
+            await io.lifecycle("before-rollback");
+            await io.revoke();
+            await io.rollback(previous, identity);
+            await io.confirmRollback(previous);
+            recovery = { ...recovery, rollback: "confirmed" };
+          } catch {
+            // 回滚失败：保留已观察到的 current（confirm-upload 续验需要它），并让两个文件保持同一对象。
+            recovery = await manualRecovery("Recovery could not be confirmed; inspect retained local release evidence");
+          }
         }
       } catch {
-        recovery = {
-          action: "manual",
-          reason: "Recovery could not be confirmed; inspect retained local release evidence",
-        };
+        recovery = await manualRecovery("Recovery could not be confirmed; inspect retained local release evidence");
       }
     }
     await io.writeRecord({
@@ -434,6 +441,31 @@ export function createLocalDeployIo({
       activeDeployment(snapshot);
       writeJson(file("previous-deployment.json"), snapshot);
       return snapshot;
+    },
+    /**
+     * 手动回退：读取已写出的 recovery（可能含 current 观察值），改写为 action=manual 并写回同一个文件。
+     * 返回的对象必须与 release.json 里的 recovery 字节一致，否则 confirm-upload 无法续验（2026-11-16 事故）。
+     */
+    markManualRecovery: async (reason) => {
+      let current = null;
+      try {
+        current = readJson(file("do-lifecycle-recovery.json"));
+      } catch {
+        current = null;
+      }
+      let fallback = {};
+      if (!current) {
+        try {
+          const stored = readJson(file("do-lifecycle-plan.json"));
+          fallback = { mode: stored.mode, rollbackAllowed: stored.rollbackAllowed };
+        } catch {
+          fallback = { mode: "ordinary", rollbackAllowed: true };
+        }
+      }
+      const recovery = { ...(current ?? {}), ...fallback, action: "manual", reason };
+      if (recovery.current === undefined) recovery.current = null;
+      writeJson(file("do-lifecycle-recovery.json"), recovery);
+      return recovery;
     },
     lifecycle: async (action) => {
       await executeLifecycle(action, lifecycleIo);
