@@ -408,6 +408,8 @@ export async function executeClick(
   // 源站侧热路径计时：Server-Timing header 回报 worker 自身处理耗时（隔离代理/边缘往返）。
   // M3.2 云端实测判据 p100<300ms 以此为口径（回源测）。见 ops/scripts/dev/hit-click-cloud.mjs。
   const t0 = performance.now();
+  // #perf：分阶段计时开关（默认关闭；CLICK_TIMING_LOG=true 时写 Workers 日志）。常驻开销=一次属性读取。
+  const timingOn = c.env.CLICK_TIMING_LOG === "true";
 
   // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
   const ua = header("user-agent");
@@ -427,7 +429,10 @@ export async function executeClick(
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
   let live: Awaited<ReturnType<typeof loadLiveClickConfig>> = null;
   try {
-    if (env.DB) live = await loadLiveClickConfig(env.DB, entryPayload.campaignId, hotPathReadMode(env.CLICK_READ_MODE));
+    if (env.DB)
+      live = await timed(timingOn, c, "d1-live-config", () =>
+        loadLiveClickConfig(env.DB, entryPayload.campaignId, hotPathReadMode(env.CLICK_READ_MODE)),
+      );
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
   }
@@ -607,8 +612,6 @@ export async function executeClick(
       : undefined;
   const ttlMs =
     entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
-  // #perf：分阶段计时开关（默认关闭；CLICK_TIMING_LOG=true 时写 Workers 日志）。常驻开销=一次属性读取。
-  const timingOn = c.env.CLICK_TIMING_LOG === "true";
   // side-effect 授权在同一请求内可能被多次需要（entry + 选中 flow + parent），按 campaignId memoize，
   // 避免同一次点击重复跨区读 D1（每次 ~170ms）。
   const sideEffectControlsMemo = new Map<string, ReturnType<typeof loadDeliverySideEffectControls>>();
@@ -806,7 +809,9 @@ export async function executeClick(
   let routingStorageUnavailable = false;
   let terminal: Selection;
   try {
-    const first = await selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer);
+    const first = await timed(timingOn, c, "select-flow", () =>
+      selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer),
+    );
     const traversal = await followCampaignTransfers(
       env.DB,
       {
