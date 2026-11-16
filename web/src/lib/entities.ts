@@ -79,8 +79,19 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         })),
         defaultValue: "302",
       },
-      { key: "settings", label: "Settings rows (JSON)", type: "textarea" },
-      { key: "values_json", label: "Values rows (JSON)", type: "textarea" },
+      // #293：Settings/Values 由 OfferSettingsEditor/OfferValuesEditor 结构化渲染（存 [{name,value}] 行 JSON）。
+      {
+        key: "settings",
+        label: "Settings",
+        type: "textarea",
+        helpText: "Row key-values stored as JSON {name,value}; duplicate names are rejected.",
+      },
+      {
+        key: "values_json",
+        label: "Values",
+        type: "textarea",
+        helpText: "Row key-values consumed by click-side landing metadata; stored as JSON {name,value}.",
+      },
       // 0029 对齐 epic（#139 payout 结算口径 + #143 capacity 存储半边 + country 备注）。
       { key: "country", label: "Countries", type: "textarea" },
       {

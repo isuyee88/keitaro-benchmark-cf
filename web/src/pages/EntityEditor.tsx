@@ -11,6 +11,8 @@ import TemplateCombobox from "../components/TemplateCombobox";
 import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
 import CountryJsonField from "../components/CountryJsonField";
+import OfferSettingsEditor from "../components/OfferSettingsEditor";
+import OfferValuesEditor from "../components/OfferValuesEditor";
 import FlowPoolEditor from "../components/FlowPoolEditor";
 import FlowMonitoringPanel from "../components/FlowMonitoringPanel";
 import FlowMonitoringDrafts, { type MonitoringDraft } from "../components/FlowMonitoringDrafts";
@@ -191,8 +193,8 @@ const ROW_FIELDS: Partial<Record<EntityName, Record<string, { label: string; url
     s2s_postbacks: { label: "S2S postback", urlValues: true },
   },
   offers: {
-    settings: { label: "Setting" },
-    values_json: { label: "Value" },
+    // #293：Settings/Values 由 OfferSettingsEditor / OfferValuesEditor 专用结构化编辑器承载；
+    // country 由 CountryJsonField 承载（上述分支在 formBody 内显式拦截）。
   },
   sources: {
     api_config: { label: "Parameter" },
@@ -1730,6 +1732,29 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         if (name === "offers" && key === "country") {
           return (
             <CountryJsonField
+              key={key}
+              value={String(form[key] ?? "")}
+              onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+            />
+          );
+        }
+        if (name === "offers" && key === "settings") {
+          return (
+            <OfferSettingsEditor
+              key={key}
+              fieldLabel={f.label}
+              rowLabel="Setting"
+              testId="offer-settings-editor"
+              gridTestId="offer-settings-rows"
+              helpText="Stored as JSON rows {name,value} (max 50); duplicate names are rejected on save, matching Keitaro. Existing stored JSON is read back and preserved."
+              value={String(form[key] ?? "")}
+              onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+            />
+          );
+        }
+        if (name === "offers" && key === "values_json") {
+          return (
+            <OfferValuesEditor
               key={key}
               value={String(form[key] ?? "")}
               onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
