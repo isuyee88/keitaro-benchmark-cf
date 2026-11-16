@@ -1,0 +1,27 @@
+// hot-path-session.ts —— 点击热路径的 D1 读会话选择。
+//
+// 背景（2026-11-16 实测）：D1 单区 running_in_region=WNAM（美西），强制 `first-primary` 的每次读
+// 都跨区 ≈170ms；点击路径有多次这样的读 → p50 ≈945ms。
+// 已启用 D1 读复制（read_replication=auto）。点击热路径的**读**允许就近副本，代价是副本复制延迟
+// （通常亚秒级）内可能读到稍旧的 routing 配置；写与管理端读仍走主库。
+// 可用 `CLICK_READ_MODE=primary` 一键回退到旧的强一致行为。
+export type HotPathReadMode = "replica" | "primary";
+
+export function hotPathReadMode(value: unknown): HotPathReadMode {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase() === "primary"
+    ? "primary"
+    : "replica";
+}
+
+/** 返回点击热路径使用的 DB 会话；无 withSession（测试/本地）时原样返回。 */
+export function hotPathSession<T extends { withSession?: (constraint: string) => unknown }>(
+  database: T,
+  mode: HotPathReadMode = "replica",
+): T {
+  if (typeof database.withSession !== "function") return database;
+  // first-unconstrained：允许 D1 就近副本（副本不可用时自动回主库）。
+  // first-primary：强制主库（旧行为，跨区 ~170ms/读）。
+  return database.withSession(mode === "primary" ? "first-primary" : "first-unconstrained") as T;
+}

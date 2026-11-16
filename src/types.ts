@@ -45,6 +45,8 @@ export interface Env {
   GLOBAL_UNIQUE_DO: DurableObjectNamespace; // 三层 global 层（#347 Phase 2）：身份哈希 N=16 分片（GlobalUniqueShard）
   /** #perf 诊断开关：把点击热路径的分阶段耗时写进 Workers 日志（默认关闭）。 */
   CLICK_TIMING_LOG?: string;
+  /** 点击热路径 D1 读模式：默认 replica（就近副本）；设为 primary 回退强一致主库读。 */
+  CLICK_READ_MODE?: string;
   CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
