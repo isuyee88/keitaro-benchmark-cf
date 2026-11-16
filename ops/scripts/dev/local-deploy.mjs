@@ -482,6 +482,18 @@ export function createLocalDeployIo({
         { timeout: 180000 },
       );
       writeJson(file("upload-result.json"), { completed: true, outputSha256: digest(out) });
+      // #373：wrangler.jsonc 的 custom_domain routes 是声明式的，deploy 会删除运行期
+      // 经 admin API attach 的域。这里在部署成功后立即按 D1 重建，避免「部署一次掉一批域名」。
+      // 非阻断：失败只告警并记录证据，不让发布失败（否则会把一次正常的域名重挂变成回滚触发）。
+      try {
+        node(["ops/scripts/dev/worker-domain-reconcile.mjs", "--evidence", file("domain-reconcile.json")], {
+          timeout: 180000,
+        });
+      } catch (error) {
+        console.warn(
+          `[deploy] Custom Domain 对账未完成：${error instanceof Error ? error.message : String(error)}（可手动运行 node ops/scripts/dev/worker-domain-reconcile.mjs）`,
+        );
+      }
     },
     readRelease: async () => {
       const snapshot = await wranglerJson(["deployments", "status", "--name", WORKER, "--json"]);
