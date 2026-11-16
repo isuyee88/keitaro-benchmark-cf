@@ -66,7 +66,7 @@ describe("#143 fresh Offer capacity and bounded fallback", () => {
       day: { used: 1, limit: 1, remaining: 0 },
       total: { used: 3, limit: null, remaining: null },
     });
-    expect(session).toHaveBeenCalledWith("first-primary");
+    expect(session).toHaveBeenCalledWith("first-unconstrained");
     await writePostbackConversion(DB, { conversionId: "inside", clickId: "inside", offerId: "1", status: "rejected" });
     expect(await readOfferCapacity(DB, "1", now)).toMatchObject({
       exhausted: false,
