@@ -190,18 +190,26 @@ export function validateOriginalUpload({ original, historicalProof, source, prev
     release.mode === "local" &&
       release.status === "failure" &&
       release.uploadAttempted === true &&
-      // 两种可续验边界：lifecycle-after-upload（上传确认中断）与 capture-register（capture INSERT
-      // 前后结果不明）——runbook §115-127 的 confirm-upload 两条入口。
-      (release.failedStep === "lifecycle-after-upload" || release.failedStep === "capture-register") &&
+      // 三种可续验边界：lifecycle-after-upload（上传确认中断）、capture-register（capture INSERT
+      // 前后结果不明）、upload（wrangler 抛错但可能已切流，归档缺 upload-result.json）。
+      (release.failedStep === "lifecycle-after-upload" ||
+        release.failedStep === "capture-register" ||
+        (release.failedStep === "upload" && !r["upload-result.json"])) &&
       release.errorCode === "LOCAL_RELEASE_STEP_FAILED" &&
       release.recovery?.action === "manual",
     "original_failure_boundary",
   );
-  assert.ok(
-    r["upload-result.json"].completed === true && HASH.test(r["upload-result.json"].outputSha256),
-    "original_upload_acknowledgement",
-  );
-  same(release.recovery, r["do-lifecycle-recovery.json"], "original_recovery_bytes");
+  const recoveryFile = r["do-lifecycle-recovery.json"];
+  if (r["upload-result.json"]) {
+    assert.ok(
+      r["upload-result.json"].completed === true && HASH.test(r["upload-result.json"].outputSha256),
+      "original_upload_acknowledgement",
+    );
+    same(release.recovery, recoveryFile, "original_recovery_bytes");
+  } else {
+    // upload 抛错边界：wrangler 未返回，故没有 upload-result.json；两份 recovery 必须描述同一观察值。
+    same(release.recovery?.current ?? null, recoveryFile?.current ?? null, "original_recovery_observation");
+  }
   assert.ok(
     plan.schemaVersion === 1 &&
       plan.mode === "ordinary" &&
@@ -281,7 +289,7 @@ export function validateOriginalUpload({ original, historicalProof, source, prev
     "original_stage_artifact",
   );
   same(artifact.deliveryProtocol, source.protocol, "original_artifact_protocol");
-  const remote = release.recovery.current,
+  const remote = release.recovery?.current ?? recoveryFile?.current,
     provenance = parseReleaseProvenance(remote?.versionTag, remote?.versionMessage);
   assert.ok(
     provenance?.source === "local" &&
