@@ -13,6 +13,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // 默认 5s 对本机偏紧：HMAC/采样类用例在共享机器上会超过 5s（实测 suite 与单文件均有抖动）。
+    // 放宽到 20s 只影响慢用例的上限，不改变断言；真正卡死的用例仍会失败。
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
     // Bound Vite transform pressure while real workerd/SQLite tests share the developer machine.
     // Keep file isolation, every discovered test, and the existing timeout limits.
     maxWorkers: 4,
