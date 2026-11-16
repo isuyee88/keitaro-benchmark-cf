@@ -20,6 +20,10 @@ import { campaignConfigKey, syncCampaignConfig, tombstoneCampaignConfig } from "
 import { syncCampaignFlows, removeCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { syncLandingConfig, removeLandingConfig } from "../lib/landing-config";
 import { syncSourceConfig } from "../lib/source-config";
+import { bumpLiveConfigVersion } from "../lib/live-config-cache";
+
+/** 影响路由配置的归档实体：归档/恢复/删除后 bump 全局配置版本（其余靠 TTL 兜底）。 */
+const ROUTING_ENTITIES = ["campaigns", "flows", "offers", "landings", "networks"];
 
 export const archive = new Hono<{ Bindings: Env }>();
 
@@ -143,6 +147,7 @@ archive.get("/", async (c) => {
       /* 清理失败不影响读取；下次打开再试 */
     }
   }
+  if (purged > 0) await bumpLiveConfigVersion(c.env);
 
   // 自愈：归档时墓碑写入可能因 KV 故障失败，打开 Archive 时补写，避免点击侧 fail-open 永久放量。
   // 最新归档优先、单次最多 100 条；单条 KV 失败只跳过该条，不中断整批。
@@ -217,6 +222,7 @@ archive.post("/:entity/:id/restore", async (c) => {
   // #60：先序列化再 resync——offer/campaign/landing 的 KV 写穿守卫要求 string id。
   const serialized = row ? serializeEntityRow(row) : null;
   if (serialized) await resync(c.env, name, serialized);
+  if (ROUTING_ENTITIES.includes(name)) await bumpLiveConfigVersion(c.env);
   return c.json({ ok: true, restored: true, row: serialized });
 });
 
@@ -239,6 +245,7 @@ archive.delete("/:entity/:id", async (c) => {
     return c.json({ ok: false, status: 404, error: "not found in archive" }, 404);
   }
   await dropCache(c.env, name, row as Record<string, unknown>);
+  if (ROUTING_ENTITIES.includes(name)) await bumpLiveConfigVersion(c.env);
   return c.json({ ok: true, purged: true });
 });
 
@@ -260,5 +267,7 @@ archive.delete("/", async (c) => {
       await dropCache(c.env, name, row as Record<string, unknown>);
     }
   }
+  const purgedTotal = Object.values(purged).reduce((sum, n) => sum + n, 0);
+  if (purgedTotal > 0) await bumpLiveConfigVersion(c.env);
   return c.json({ ok: true, purged });
 });

@@ -5,7 +5,7 @@ import { flowMatches } from "./click";
 import { toFlowConfig } from "../lib/flow-config";
 import type { Ct3TokenPayload } from "../types";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
-import { liveConfigCacheKey } from "../lib/live-config-cache";
+import { liveConfigCacheKey, liveConfigVersionKey, resetLiveConfigCacheMemos } from "../lib/live-config-cache";
 
 // 点击热路径单元测试：全 mock binding（无网络/无真实资源）。
 // - AE 本地丢弃 datapoint → 用 vi.fn 捕获 writeDataPoint 槽位，断言 §2 AE 契约严格一致。
@@ -85,6 +85,7 @@ const OFFER_JSON = JSON.stringify({
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  resetLiveConfigCacheMemos();
 });
 
 describe("click test environment isolation", () => {
@@ -178,13 +179,14 @@ describe("GET /c/:token 点击热路径", () => {
     expect(outboundToken).toBeTruthy();
     // 点击 302 是实时路径：任何层都不得缓存
     expect(res.headers.get("cache-control")).toBe("no-store");
-    // KV 读五次：offer + campaign + flows + settings snapshot + landing（token 带 landingId 时检查 LP 缓存）
-    expect(kvGet).toHaveBeenCalledTimes(5);
+    // KV 读六次：offer + campaign + flows + settings snapshot + 全局版本 + landing
+    expect(kvGet).toHaveBeenCalledTimes(6);
     expect(kvGet.mock.calls.map(([k]) => k)).toEqual([
       "offer:offer-1",
       "campaign:camp-1",
       "flows:camp-1",
       "settings:runtime:v1:test",
+      "livecfg:v1:version",
       "landing:landing-1",
     ]);
 
@@ -1924,8 +1926,10 @@ describe("#379 live-config 边缘缓存（点击热路径）", () => {
       },
       sourceAliases: {},
     };
+    const VERSION = "ver-camp-a";
     const kvStore = new Map<string, string>([
-      [liveConfigCacheKey("camp-1"), JSON.stringify({ savedAt: Date.now(), version: 1, config: cachedConfig })],
+      [liveConfigVersionKey, VERSION],
+      [liveConfigCacheKey(VERSION, "camp-1"), JSON.stringify(cachedConfig)],
     ]);
     const cache = {
       get: vi.fn(async (k: string) => kvStore.get(k) ?? null),
