@@ -30,6 +30,7 @@ import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
 import { mainSettingsSchema, privacySettingsSchema } from "./settings";
 import type { VisitorPairedRow } from "./visitor-binding";
+import { hotPathSession } from "./hot-path-session";
 
 export type DeliveryTargetChoice = IndependentTargetChoice;
 export type DeliveryTargetBinding = IndependentTargetBinding;
@@ -77,7 +78,7 @@ type Pair = Extract<FlowDeliveryVersion, { mode: "paired" }>["pairs"][number];
 type LandingReference = { landingId: string; landingVersionId: string };
 type OfferReference = { offerId: string; weight: number; position: number };
 type Allocation = { landingId: string; offerId: string; reference?: LandingReference; choice: DeliveryTargetChoice };
-const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
+const primary = (db: D1Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);
 const unavailable = () => ({ ok: false as const, reason: "unavailable" as const });
 const ct3 = createCt3();
 const defaultPrivacy = privacySettingsSchema.parse({}).allowCollectingData;

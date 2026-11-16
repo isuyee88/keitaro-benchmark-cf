@@ -41,7 +41,7 @@ describe("current paired candidate metadata", () => {
       expect(eligible).toEqual(rows.slice(0, 3));
       expect(eligible[0]).toBe(rows[0]);
       expect(JSON.stringify(rows)).toBe(before);
-      expect(database.withSession).toHaveBeenCalledExactlyOnceWith("first-primary");
+      expect(database.withSession).toHaveBeenCalledExactlyOnceWith("first-unconstrained");
       expect(session.batch).toHaveBeenCalledOnce();
       expect(session.batch.mock.calls[0][0]).toHaveLength(2);
       expect(session.prepare).toHaveBeenCalledTimes(2);

@@ -14,6 +14,7 @@ import { networkOfferOutboundParams } from "./network-offer-parameters";
 import type { CampaignConfig } from "./campaign-config";
 import { safeIndependentOfferUrl as safeOfferUrl } from "./independent-offer-url";
 import type { VisitorPairedRow } from "./visitor-binding";
+import { hotPathSession } from "./hot-path-session";
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
 export interface IndependentTargetChoice {
@@ -70,7 +71,7 @@ async function storageRead<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 const ct3 = createCt3();
-const primary = (db: D1Database) => (typeof db.withSession === "function" ? db.withSession("first-primary") : db);
+const primary = (db: D1Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);
 type CurrentFlow = { collect_clicks: number; parameters: string | null; use_title_as_keyword: number };
 export type RuntimeOfferVersion = Pick<
   FlowRuntimeVersion,

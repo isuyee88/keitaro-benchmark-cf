@@ -1,11 +1,12 @@
 import type { VisitorPairedRow } from "./visitor-binding";
+import { hotPathSession } from "./hot-path-session";
 
 /** Filter original complete tuples from current metadata without fetching content or changing affinity targets. */
 export async function loadEligiblePairedRows(
   database: D1Database,
   rows: readonly VisitorPairedRow[],
 ): Promise<readonly VisitorPairedRow[]> {
-  const db = typeof database.withSession === "function" ? database.withSession("first-primary") : database;
+  const db = typeof database.withSession === "function" ? hotPathSession(database) : database;
   const landingIds = [...new Set(rows.map((row) => row.landingId).filter(Boolean))];
   const offerIds = [...new Set(rows.map((row) => row.offerId).filter(Boolean))];
   const results = await db.batch<{ id: string | number }>([
