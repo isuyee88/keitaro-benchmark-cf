@@ -3,11 +3,17 @@ import { toFlowConfig, type FlowConfig } from "./flow-config";
 import { buildRuntimeSettings } from "./runtime-settings";
 import { storedInboundAliases } from "./source-config";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
+import { hotPathSession, type HotPathReadMode } from "./hot-path-session";
 
 type Row = Record<string, unknown>;
 /** One primary batch captures the mutable routing graph; no KV reads or history writes. */
-export async function loadLiveClickConfig(database: D1Database, campaignId: string) {
-  const db = typeof database.withSession === "function" ? database.withSession("first-primary") : database;
+export async function loadLiveClickConfig(
+  database: D1Database,
+  campaignId: string,
+  readMode: HotPathReadMode = "replica",
+) {
+  // 点击热路径读允许就近副本（见 hot-path-session.ts）；管理端/一致性敏感路径仍走主库。
+  const db = hotPathSession(database, readMode);
   const scope = "flow_id IN (SELECT id FROM flows WHERE campaign_id=? AND archived_at IS NULL)";
   const poolMatches = (path: string, table: string, column: string) => `
     (SELECT COUNT(*) FROM json_each(v.payload_json,'$.${path}') j WHERE json_extract(j.value,'$.weight')>0)

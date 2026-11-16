@@ -6,6 +6,7 @@ import { Hono, type Context } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { loadLiveClickConfig } from "../lib/live-click-config";
+import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
@@ -153,7 +154,7 @@ async function loadLandingHtml(
 ): Promise<{ available: boolean; html: string | null } | null> {
   if (!landingId) return null;
   if (env.DB) {
-    const db = typeof env.DB.withSession === "function" ? env.DB.withSession("first-primary") : env.DB;
+    const db = hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE));
     const row = await db
       .prepare("SELECT html FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
       .bind(landingId)
@@ -426,7 +427,7 @@ export async function executeClick(
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
   let live: Awaited<ReturnType<typeof loadLiveClickConfig>> = null;
   try {
-    if (env.DB) live = await loadLiveClickConfig(env.DB, entryPayload.campaignId);
+    if (env.DB) live = await loadLiveClickConfig(env.DB, entryPayload.campaignId, hotPathReadMode(env.CLICK_READ_MODE));
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
   }
@@ -1025,7 +1026,7 @@ export async function executeClick(
         version =
           selectedFlow.flowDeliveryVersion === 2
             ? await loadFlowDeliveryVersion(
-                typeof env.DB.withSession === "function" ? env.DB.withSession("first-primary") : env.DB,
+                hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)),
                 selectedFlow.flowId,
                 selectedFlow.flowVersionId!,
               )
