@@ -1437,11 +1437,16 @@ export async function executeClick(
   // #104-S1：命中行时 AE 记实际命中的行值；未命中行回退 flow 顶层（与旧行为一致）。
   const resolvedLandingId =
     rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
+  // #379：landing HTML 与 offer 容量决策互不依赖——并行发起，省掉一次跨区往返。
+  const landingTask = timed(timingOn, c, "d1-landing-html", () => loadLandingHtml(env, resolvedLandingId)).then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
   let landing: Awaited<ReturnType<typeof loadLandingHtml>>;
-  try {
-    landing = await timed(timingOn, c, "d1-landing-html", () => loadLandingHtml(env, resolvedLandingId));
-  } catch {
-    return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);
+  {
+    const outcome = await landingTask;
+    if (!outcome.ok) return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);
+    landing = outcome.value;
   }
   if (env.DB && landing && !landing.available) return c.json({ ok: false, status: 404 }, 404);
   // Active paired Landings without HTML keep their established Offer fallback and attribution.
@@ -1466,6 +1471,7 @@ export async function executeClick(
     },
     env.CLICK_TOKEN_SECRET,
   );
+  mark("post-token-sign");
   // Validate the actual post-capacity delivery before recording a successful target or ct cookie.
   // Empty active Landing HTML takes this same Offer fallback. Healthy 301/302 are successful too.
   mark("pre-response");
@@ -1534,6 +1540,7 @@ export async function executeClick(
       revenue: 0,
     };
     writeClickDataPoint(env.CLICK_AE, row);
+    mark("post-ae-write");
   }
 
   // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
