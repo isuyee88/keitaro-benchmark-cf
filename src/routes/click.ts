@@ -5,7 +5,7 @@ import { buildClickContext, captureClickContext } from "../lib/click-context-sto
 import { Hono, type Context } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
-import { loadLiveClickConfig } from "../lib/live-click-config";
+import { readLiveClickConfigCached, type LiveConfig } from "../lib/live-config-cache";
 import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
@@ -445,11 +445,12 @@ export async function executeClick(
   // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
   if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
-  let live: Awaited<ReturnType<typeof loadLiveClickConfig>> = null;
+  let live: LiveConfig = null;
   try {
     if (env.DB)
+      // #379：路由配置走边缘缓存（memo → KV → D1），热点击零 D1 读。
       live = await timed(timingOn, c, "d1-live-config", () =>
-        loadLiveClickConfig(env.DB, entryPayload.campaignId, hotPathReadMode(env.CLICK_READ_MODE)),
+        readLiveClickConfigCached(env, entryPayload.campaignId, hotPathReadMode(env.CLICK_READ_MODE)),
       );
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
@@ -854,9 +855,9 @@ export async function executeClick(
           initialDecision: decision(first),
         },
         async (campaignId) => {
-          let current: Awaited<ReturnType<typeof loadLiveClickConfig>>;
+          let current: LiveConfig;
           try {
-            current = await loadLiveClickConfig(env.DB, campaignId);
+            current = await readLiveClickConfigCached(env, campaignId);
           } catch {
             routingStorageUnavailable = true;
             throw new Error("Live routing storage unavailable");

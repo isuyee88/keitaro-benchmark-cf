@@ -4,6 +4,8 @@ import { createCt3 } from "../lib/ct3";
 import { flowMatches } from "./click";
 import { toFlowConfig } from "../lib/flow-config";
 import type { Ct3TokenPayload } from "../types";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
+import { liveConfigCacheKey } from "../lib/live-config-cache";
 
 // 点击热路径单元测试：全 mock binding（无网络/无真实资源）。
 // - AE 本地丢弃 datapoint → 用 vi.fn 捕获 writeDataPoint 槽位，断言 §2 AE 契约严格一致。
@@ -1880,5 +1882,80 @@ it("projects normalized Sub IDs independently and stores actual request headers"
     subIds: ["one", "two", "", "", "five", "", "", "", "", "ten"],
     searchEngine: "claimed",
     searchEngineSource: "client_asserted",
+  });
+});
+
+describe("#379 live-config 边缘缓存（点击热路径）", () => {
+  it("命中 KV 配置缓存时路由读取零 D1（direct flow 直接 302）", async () => {
+    const token = await ct3.sign(makePayload({ flowId: "", offerId: "", landingId: "" }), SECRET);
+
+    // 预热 livecfg 缓存：direct flow + privacy 关闭 → 整条热路径不读 D1 offer/LP/容量。
+    const cachedConfig = {
+      campaign: { id: 1, default_offer_id: "", default_source_id: "src-1" },
+      campaignConfig: {
+        campaignId: "camp-1",
+        state: "active",
+        defaultSourceId: "src-1",
+        flowRotation: "weighted",
+      },
+      flows: [
+        {
+          flowId: "flow-1",
+          campaignId: "camp-1",
+          state: "active",
+          isDefault: 1,
+          weight: 1,
+          position: 0,
+          landingId: null,
+          offerId: "",
+          filters: null,
+          landingOfferMode: "paired",
+          flowVersionId: null,
+          directUrl: "https://direct.example/go",
+          actionType: null,
+          actionPayload: "",
+          collectClicks: true,
+        },
+      ],
+      runtimeSettings: {
+        main: { trackingCookies: false, aliases: {} },
+        bots: {},
+        privacy: { allowCollectingData: false, privacySnapshotConfirmed: true },
+      },
+      sourceAliases: {},
+    };
+    const kvStore = new Map<string, string>([
+      [liveConfigCacheKey("camp-1"), JSON.stringify({ savedAt: Date.now(), version: 1, config: cachedConfig })],
+    ]);
+    const cache = {
+      get: vi.fn(async (k: string) => kvStore.get(k) ?? null),
+      put: vi.fn(async (k: string, v: string) => {
+        kvStore.set(k, v);
+      }),
+      delete: vi.fn(async (k: string) => {
+        kvStore.delete(k);
+      }),
+    };
+
+    // 空库 + 缓存命中 → 断言 D1（prepare/batch）全程未被调用。
+    const raw = await createTestD1();
+    const DB = { ...raw, prepare: vi.fn(raw.prepare.bind(raw)), batch: vi.fn(raw.batch.bind(raw)) };
+
+    const env: Record<string, unknown> = {
+      ENVIRONMENT: "test",
+      CLICK_TOKEN_SECRET: SECRET,
+      CLICK_TOKEN_SECRET_PREVIOUS: PREV,
+      POSTBACK_KEY: "postback-test",
+      CLICK_AE: { writeDataPoint: vi.fn() } as unknown as AnalyticsEngineDataset,
+      DOMAIN_CONFIG_CACHE: cache as unknown as KVNamespace,
+      LANDING_PAGE_CACHE: { get: vi.fn() } as unknown as KVNamespace,
+      DB,
+    };
+    const res = await app.request(`/c/${token}`, undefined, env);
+    expect(res.status).toBe(302);
+    // direct 分支会携带 subid/token 等出站参数，只断言目标 URL 前缀。
+    expect(res.headers.get("location")).toMatch(/^https:\/\/direct\.example\/go(\?|$)/);
+    expect(DB.prepare).not.toHaveBeenCalled();
+    expect(DB.batch).not.toHaveBeenCalled();
   });
 });
