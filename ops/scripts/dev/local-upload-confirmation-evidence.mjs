@@ -70,6 +70,20 @@ export const CAPTURE_FAIL_EXTRA_FILES = Object.freeze([
   "verification-output.txt",
 ]);
 export const CAPTURE_FAIL_FILES = Object.freeze([...ORIGINAL_FILES, ...CAPTURE_FAIL_EXTRA_FILES].sort());
+/** upload 步骤抛错（CLI 非零但工作流可能已切流）的归档形状：缺 upload-result.json，
+ *  仍带 prepare 阶段写入的 local-source-evidence.json。2026-11-16 release 9aebbe6e 实测。 */
+export const UPLOAD_THREW_FILES = Object.freeze(
+  [
+    "delivery-protocol-plan.json",
+    "do-lifecycle-artifact.json",
+    "do-lifecycle-before.json",
+    "do-lifecycle-plan.json",
+    "do-lifecycle-recovery.json",
+    "local-source-evidence.json",
+    "previous-deployment.json",
+    "release.json",
+  ].sort(),
+);
 export const AUTHORITY_MODULES = Object.freeze(
   [
     "local-upload-confirmation.mjs",

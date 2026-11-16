@@ -101,7 +101,9 @@ export function createUploadConfirmationIo({
     lock = join(common, "local-release.lock");
   const sourceProtocol = (sha) => gitSource(gitRead, sha);
   const acceptedReaderFloor = floorReader ?? createAcceptedReaderFloor({ common, sourceProtocol, readJson, gitRead });
-  const proxy = env.PROXY_URL === undefined ? "http://127.0.0.1:7897" : env.PROXY_URL;
+  // TUN 直连是默认（本机无 HTTP 代理）；只有显式 PROXY_URL 才走代理。原默认 127.0.0.1:7897
+  // 在 TUN 模式下导致 GitHub/Cloudflare 证据请求间歇 EOF（2026-11-16 实测）。
+  const proxy = env.PROXY_URL ?? "";
   let dispatcher,
     ownsLock = false,
     context,
