@@ -68,10 +68,13 @@ export const liveConfigCacheKey = (version: string, campaignId: string): string 
   `livecfg:v2:${version}:${campaignId}`;
 export const landingHtmlCacheKey = (version: string, landingId: string): string =>
   `livecfg:v2:${version}:landing:${landingId}`;
-const configApiUrl = (version: string, campaignId: string): string =>
-  `https://livecfg.internal/v2/${version}/${campaignId}`;
-const landingApiUrl = (version: string, landingId: string): string =>
-  `https://livecfg.internal/v2/${version}/landing/${landingId}`;
+// Cache API 的 key URL 必须落在本 zone 内（Workers Cache API 的 put 限制），
+// 因此由调用方传入请求 origin；测试/无 origin 时回退内部占位 host。
+const DEFAULT_CACHE_BASE = "https://livecfg.internal";
+const configApiUrl = (version: string, campaignId: string, base = DEFAULT_CACHE_BASE): string =>
+  `${base}/__livecfg/v2/${version}/${campaignId}`;
+const landingApiUrl = (version: string, landingId: string, base = DEFAULT_CACHE_BASE): string =>
+  `${base}/__livecfg/v2/${version}/landing/${landingId}`;
 
 const DEFAULT_TTL_SECONDS = 300;
 const MAX_TTL_SECONDS = 86_400;
@@ -300,6 +303,7 @@ export async function readLiveClickConfigCached(
   readMode: HotPathReadMode = "replica",
   loader: LiveConfigLoader = defaultLoader,
   onSource?: (source: LiveConfigCacheSource) => void,
+  cacheBase?: string,
 ): Promise<LiveConfig> {
   if (!campaignId) return null;
   const version = await readLiveConfigVersion(env);
@@ -316,7 +320,7 @@ export async function readLiveClickConfigCached(
   }
 
   const cache = kv(env);
-  const apiUrl = configApiUrl(version, campaignId);
+  const apiUrl = configApiUrl(version, campaignId, cacheBase);
   const key = liveConfigCacheKey(version, campaignId);
   const api = await readApiJson(apiUrl, isLiveConfig);
   if (api) {
@@ -349,13 +353,14 @@ export async function readLandingHtmlCached(
   env: Env,
   landingId: string,
   loader: LandingHtmlLoader = defaultLandingLoader,
+  cacheBase?: string,
 ): Promise<LandingHtmlValue | null> {
   if (!landingId) return null;
   const version = await readLiveConfigVersion(env);
   if (version === null) return loader(env, landingId); // 降级：直接回源，不写缓存
 
   const cache = kv(env);
-  const apiUrl = landingApiUrl(version, landingId);
+  const apiUrl = landingApiUrl(version, landingId, cacheBase);
   const api = await readApiJson(apiUrl, isLandingValue);
   if (api) return api;
 

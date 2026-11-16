@@ -377,7 +377,7 @@ describe("Cache API L1", () => {
     await seedVersion(kv, "vA");
     const { api } = fakeCaches();
     await api.put(
-      `https://livecfg.internal/v2/vA/C2`,
+      `https://livecfg.internal/__livecfg/v2/vA/C2`,
       new Response(JSON.stringify(cfg()), { headers: { "cache-control": "max-age=60" } }),
     );
     const loader = vi.fn(async () => {
@@ -398,7 +398,7 @@ describe("Cache API L1", () => {
     await seedVersion(kv, "vA");
     const { api } = fakeCaches();
     await api.put(
-      `https://livecfg.internal/v2/vA/C3`,
+      `https://livecfg.internal/__livecfg/v2/vA/C3`,
       new Response("not-json", { headers: { "cache-control": "max-age=60" } }),
     );
     const value = cfg();
@@ -409,7 +409,7 @@ describe("Cache API L1", () => {
       vi.fn(async () => value),
     );
     expect(result).toEqual(value);
-    expect(api.delete).toHaveBeenCalledWith(`https://livecfg.internal/v2/vA/C3`);
+    expect(api.delete).toHaveBeenCalledWith(`https://livecfg.internal/__livecfg/v2/vA/C3`);
   });
 
   it("Cache API match 抛错 → 静默回源", async () => {

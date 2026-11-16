@@ -418,6 +418,8 @@ export async function executeClick(
     collectClickMark(c, label, t);
     if (timingOn) console.log({ event: "click-phase", label, t });
   };
+  // Cache API 只能缓存本 zone 内的 URL：用请求 origin 作为缓存 key 前缀。
+  const cacheBase = new URL(c.req.url).origin;
   mark("start");
 
   // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
@@ -859,7 +861,7 @@ export async function executeClick(
         async (campaignId) => {
           let current: LiveConfig;
           try {
-            current = await readLiveClickConfigCached(env, campaignId);
+            current = await readLiveClickConfigCached(env, campaignId, "replica", undefined, undefined, cacheBase);
           } catch {
             routingStorageUnavailable = true;
             throw new Error("Live routing storage unavailable");
@@ -1441,7 +1443,9 @@ export async function executeClick(
   const resolvedLandingId =
     rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
   // #379：landing HTML 与 offer 容量决策互不依赖——并行发起，省掉一次跨区往返。
-  const landingTask = timed(timingOn, c, "d1-landing-html", () => readLandingHtmlCached(env, resolvedLandingId)).then(
+  const landingTask = timed(timingOn, c, "d1-landing-html", () =>
+    readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase),
+  ).then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
   );
