@@ -158,12 +158,14 @@ export function readOriginalArchive(common, releaseId) {
   const directory = join(common, "local-releases", releaseId);
   assertNoSymlink(directory);
   const present = readdirSync(directory).sort();
-  // 两种合法失败形状：upload 阶段失败（八文件）或 capture-register 阶段失败（多四件验证产物）。
+  // 三种合法失败形状：upload 阶段失败（八文件）、capture-register 阶段失败（多四件验证产物）、
+  // upload 抛错但可能已切流（缺 upload-result.json，仍含 local-source-evidence.json）。
   const isUploadShape = canonical(present) === canonical([...ORIGINAL_FILES].sort());
-  const isCaptureShape = canonical(present) === canonical(CAPTURE_FAIL_FILES);
-  assert.ok(isUploadShape || isCaptureShape, "original_archive_shape");
-  const shape = isUploadShape ? "upload-failed" : "capture-register-failed";
-  const manifestNames = isUploadShape ? ORIGINAL_FILES : CAPTURE_FAIL_FILES;
+  const isCaptureShape = canonical(present) === canonical([...CAPTURE_FAIL_FILES]);
+  const isUploadThrewShape = canonical(present) === canonical(UPLOAD_THREW_FILES);
+  assert.ok(isUploadShape || isCaptureShape || isUploadThrewShape, "original_archive_shape");
+  const shape = isUploadShape ? "upload-failed" : isCaptureShape ? "capture-register-failed" : "upload-threw";
+  const manifestNames = isUploadShape ? ORIGINAL_FILES : isCaptureShape ? CAPTURE_FAIL_FILES : UPLOAD_THREW_FILES;
   const files = manifestNames.map((path) => {
     const bytes = readSafeBytes(join(directory, path));
     return { path, sha256: digest(bytes), bytes: bytes.length };
