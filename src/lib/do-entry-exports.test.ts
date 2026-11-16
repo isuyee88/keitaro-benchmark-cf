@@ -2,9 +2,10 @@
 // 背景（2026-11-16）：新增 GLOBAL_UNIQUE_DO 时忘了在入口导出，单测全绿但 `npm run dev:remote`
 // 直接起不来（workerd: "no such Durable Object class is exported"），发布前的本地联调才暴露。
 // 本测试把该契约前移到单测，避免再次以「测试绿但服务起不来」的形式漏过。
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+// @ts-ignore Worker typecheck excludes Node types（与 src/lib/testing/sqlite-d1.ts 同约定）。
+const { readFileSync } = await import("node:fs");
 const config = readFileSync("wrangler.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, "");
 const indexSource = readFileSync("src/index.ts", "utf8");
 
