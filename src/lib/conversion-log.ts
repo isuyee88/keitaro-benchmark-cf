@@ -8,6 +8,7 @@ import type { ConversionType } from "./conversion";
 import type { FilterRule } from "../../shared/table-filters";
 import { conversionFilterSql } from "./table-filters";
 import type { ConversionContextState, ContextValue, ContextProjectionOmission } from "../../shared/click-context";
+import { buildConversionContextView, type ConversionContextAvailability } from "./conversion-context-view";
 
 export type ConversionStatus = "approved" | "rejected";
 export type { ConversionType };
@@ -66,6 +67,10 @@ export type ConversionSortKey = keyof typeof CONVERSION_SORT_COLUMNS;
 
 export interface ConversionLogRow {
   contextState: ConversionContextState;
+  /** #281 三态（有数据/未采集/不可用）：API 与 UI 一致的服务端语义。 */
+  contextAvailability: ConversionContextAvailability;
+  /** #281 缺失原因：privacy_disabled=采集通道被隐私开关关闭；其余为 null。 */
+  contextStateReason: string | null;
   contextCapturedAt: string | null;
   requestContext: Record<string, ContextValue>;
   context: Record<string, ContextValue>;
@@ -182,35 +187,47 @@ LIMIT ?${offsetSql}`;
   return { sql, params };
 }
 
-export function mapConversionRows(rows: Array<Record<string, unknown>>): ConversionLogRow[] {
-  return rows.map((r) => ({
-    contextState: ["captured", "pending", "not_linked", "expired", "unavailable"].includes(String(r.contextState))
+export function mapConversionRows(
+  rows: Array<Record<string, unknown>>,
+  opts: { collecting?: boolean } = {},
+): ConversionLogRow[] {
+  return rows.map((r) => {
+    const state: ConversionContextState = ["captured", "pending", "not_linked", "expired", "unavailable"].includes(
+      String(r.contextState),
+    )
       ? (r.contextState as ConversionContextState)
-      : "legacy_unknown",
-    contextCapturedAt: r.contextCapturedAt == null ? null : String(r.contextCapturedAt),
-    requestContext: contextObject(r.requestContextJson),
-    context: contextObject(r.contextJson),
-    clickDimensions: contextObject(r.clickDimensionsJson),
-    subIds: contextSubIds(r.subIdsJson),
-    id: Number(r.id),
-    conversionId: String(r.conversionId ?? ""),
-    clickId: String(r.clickId ?? ""),
-    campaignId: r.campaignId == null ? null : String(r.campaignId),
-    offerId: r.offerId == null ? null : String(r.offerId),
-    flowId: r.flowId == null ? null : String(r.flowId),
-    landingId: r.landingId == null ? null : String(r.landingId),
-    sourceId: r.sourceId == null ? null : String(r.sourceId),
-    status: String(r.status ?? ""),
-    conversionType: String(r.conversionType ?? r.status ?? ""),
-    statusRaw: String(r.statusRaw ?? ""),
-    revenue: Number(r.revenue) || 0,
-    payout: Number(r.payout) || 0,
-    cost: Number(r.cost) || 0,
-    currency: String(r.currency ?? "USD"),
-    isUnique: Number(r.isUnique) === 1,
-    createdAt: String(r.createdAt ?? ""),
-    attributed: Number(r.attributed) === 1,
-  }));
+      : "legacy_unknown";
+    // #281 隐私开关：collecting=false 表示采集通道当前关闭，非 captured 的一律记「未采集（隐私）」。
+    const view = buildConversionContextView(state, opts.collecting ?? true);
+    return {
+      contextState: view.state,
+      contextAvailability: view.availability,
+      contextStateReason: view.reason,
+      contextCapturedAt: r.contextCapturedAt == null ? null : String(r.contextCapturedAt),
+      requestContext: contextObject(r.requestContextJson),
+      context: contextObject(r.contextJson),
+      clickDimensions: contextObject(r.clickDimensionsJson),
+      subIds: contextSubIds(r.subIdsJson),
+      id: Number(r.id),
+      conversionId: String(r.conversionId ?? ""),
+      clickId: String(r.clickId ?? ""),
+      campaignId: r.campaignId == null ? null : String(r.campaignId),
+      offerId: r.offerId == null ? null : String(r.offerId),
+      flowId: r.flowId == null ? null : String(r.flowId),
+      landingId: r.landingId == null ? null : String(r.landingId),
+      sourceId: r.sourceId == null ? null : String(r.sourceId),
+      status: String(r.status ?? ""),
+      conversionType: String(r.conversionType ?? r.status ?? ""),
+      statusRaw: String(r.statusRaw ?? ""),
+      revenue: Number(r.revenue) || 0,
+      payout: Number(r.payout) || 0,
+      cost: Number(r.cost) || 0,
+      currency: String(r.currency ?? "USD"),
+      isUnique: Number(r.isUnique) === 1,
+      createdAt: String(r.createdAt ?? ""),
+      attributed: Number(r.attributed) === 1,
+    };
+  });
 }
 
 function contextObject(value: unknown): Record<string, ContextValue> {

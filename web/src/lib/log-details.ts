@@ -1,6 +1,7 @@
 import { CLICK_COLUMNS, type ClickRow } from "./clicks";
 import { CONVERSION_COLUMNS, originalClick, type ConversionRow } from "./conversions";
 import type { LogColumn } from "./log-columns";
+import { PRIVACY_DISABLED_REASON } from "../../../src/lib/conversion-context-view";
 
 export interface LogDetailField {
   key: string;
@@ -84,10 +85,13 @@ export function buildLogDetails<Row>(
   row: Row,
   unavailable: ReadonlySet<string> = new Set(),
   literalDashes: ReadonlySet<string> = new Set(),
+  notCollected: ReadonlySet<string> = new Set(),
+  notCollectedLabel = "Not collected",
 ): LogDetailField[] {
   return columns.map((column) => {
     const identity = { key: column.key, label: column.label };
     if (column.missing) return { ...identity, value: "Not collected", state: "not_collected" };
+    if (notCollected.has(column.key)) return { ...identity, value: notCollectedLabel, state: "not_collected" };
     if (unavailable.has(column.key)) return { ...identity, value: "Unavailable", state: "unavailable" };
     const raw = column.value(row);
     const value = raw == null || (typeof raw === "number" && !Number.isFinite(raw)) ? "" : String(raw).trim();
@@ -99,13 +103,20 @@ export function buildLogDetails<Row>(
 
 export const clickDetails = (row: ClickRow) =>
   buildLogDetails(CLICK_COLUMNS, row, new Set(), new Set(clickLiteralDashes(row)));
-export const conversionDetails = (row: ConversionRow) =>
-  buildLogDetails(
+export const conversionDetails = (row: ConversionRow) => {
+  // #281 隐私开关：采集被关闭时，缺失的访客字段属「未采集（privacy）」，而非「不可用」的终态。
+  const privacyDescoped = row.contextState !== "captured" && row.contextStateReason === PRIVACY_DISABLED_REASON;
+  // captured 或隐私未采集：访客字段不在「不可用」集合；仅非 captured 且非隐私时才归「不可用」。
+  const unavailable = !privacyDescoped && row.contextState !== "captured" ? VISITOR_KEYS : new Set<string>();
+  return buildLogDetails(
     CONVERSION_COLUMNS,
     row,
-    row.contextState === "captured" ? new Set() : VISITOR_KEYS,
+    unavailable,
     new Set([
       ...dashKeys({ ...row, status: row.conversionType || row.status }),
       ...clickLiteralDashes(originalClick(row)),
     ]),
+    privacyDescoped ? VISITOR_KEYS : new Set<string>(),
+    privacyDescoped ? "Collection disabled (privacy)" : undefined,
   );
+};

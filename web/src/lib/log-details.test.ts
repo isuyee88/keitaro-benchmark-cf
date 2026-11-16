@@ -141,4 +141,41 @@ describe("authorized log details", () => {
       );
     },
   );
+
+  it("#281 privacy off: missing visitor fields are not_collected (privacy), not unavailable", () => {
+    const row = {
+      id: 1,
+      statusRaw: "sale",
+      contextState: "pending",
+      contextStateReason: "privacy_disabled",
+      contextCapturedAt: null,
+      requestContext: { ip: "203.0.113.10", city: "—" },
+      context: { userAgent: "—" },
+      subIds: ["—"],
+      clickDimensions: { isBot: false },
+      conversionId: "cv-1",
+      clickId: "c-1",
+      campaignId: "camp-1",
+      offerId: null,
+      flowId: null,
+      landingId: null,
+      sourceId: null,
+      createdAt: "2026-01-01T00:30:00+08:00",
+      conversionType: "sale",
+      status: "approved",
+      attributed: true,
+      isUnique: false,
+      revenue: 0,
+      payout: 0,
+      cost: 0,
+      currency: "EUR",
+    } satisfies ConversionRow;
+    const fields = conversionDetails(row);
+    for (const key of ["city", "userAgent", "subId1", "ip"]) {
+      expect(fields.find((field) => field.key === key)?.state).toBe("not_collected");
+      expect(fields.find((field) => field.key === key)?.value).toBe("Collection disabled (privacy)");
+    }
+    // 事件自身事实仍是 available（不是访客上下文的伪影）。
+    expect(fields.find((field) => field.key === "conversionId")?.value).toBe("cv-1");
+  });
 });

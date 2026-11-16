@@ -5,10 +5,15 @@ import { fmtDateTime, fmtMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
 import { CLICK_COLUMNS, type ClickColumnKey, type ClickRow } from "./clicks";
 import type { ConversionContextState, ContextValue } from "../../../shared/click-context";
+import { PRIVACY_DISABLED_REASON, type ConversionContextAvailability } from "../../../src/lib/conversion-context-view";
 
 // M4.1 转化明细契约（src/routes/conversions.ts）：复合游标 (before, before_id)。
 export interface ConversionRow {
   contextState?: ConversionContextState;
+  /** #281 三态（有数据/未采集/不可用）：与 API 服务端语义一致。 */
+  contextAvailability?: ConversionContextAvailability;
+  /** #281 缺失原因：privacy_disabled=采集通道被隐私开关关闭；其余为 null。 */
+  contextStateReason?: string | null;
   contextCapturedAt?: string | null;
   requestContext?: Record<string, ContextValue>;
   context?: Record<string, ContextValue>;
@@ -231,7 +236,11 @@ const CONVERSION_COLUMN_CANDIDATES: ConversionColumn[] = [
   {
     key: "contextState",
     label: "Visitor context",
-    value: (r) => CONTEXT_STATE_LABELS[r.contextState ?? "legacy_unknown"] ?? "Unavailable",
+    value: (r) => {
+      // #281 隐私开关关闭时，缺失快照不会再来：如实标注为「采集被隐私关闭」，而非 pending。
+      if (r.contextStateReason === PRIVACY_DISABLED_REASON) return "Collection disabled (privacy)";
+      return CONTEXT_STATE_LABELS[r.contextState ?? "legacy_unknown"] ?? "Unavailable";
+    },
   },
   {
     key: "contextCapturedAt",

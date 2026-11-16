@@ -524,4 +524,37 @@ describe("GET /api/admin/conversions", () => {
     // before 若生效会过滤掉 conv-c/conv-a；排序模式必须返回全量 3 行升序。
     expect(body.rows.map((x: any) => x.conversionId)).toEqual(["conv-b", "conv-c", "conv-a"]);
   });
+
+  it("#281 privacy off: 缺失快照在 API 读模型标记 privacy_disabled，collecting 时不标记", async () => {
+    // 全部走 writeConversion：每行都有 pending 的 conversion_context_jobs，且无快照。
+    const db = await createTestD1();
+    for (let i = 0; i < 3; i++)
+      await writeConversion(db, {
+        conversionId: `conv-p${i}`,
+        clickId: `click-p${i}`,
+        campaignId: "camp-1",
+        status: "sale",
+      });
+    const request = (raw: string) =>
+      app.request(url("limit=10"), AUTH, {
+        ...env(db),
+        DOMAIN_CONFIG_CACHE: { get: vi.fn().mockResolvedValue(raw) },
+      });
+    // privacy off：非 captured → privacy_disabled。
+    const r = await request(JSON.stringify({ privacy: { allowCollectingData: false } }));
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    for (const row of body.rows) {
+      expect(row.contextState).not.toBe("captured");
+      expect(row.contextAvailability).toBe("not_collected");
+      expect(row.contextStateReason).toBe("privacy_disabled");
+    }
+    // collecting=true（隐私开启）→ 未缺失、pending 归「未采集」且无隐私原因。
+    const r2 = await request(JSON.stringify({ privacy: { allowCollectingData: true } }));
+    const body2: any = await r2.json();
+    for (const row of body2.rows) {
+      expect(row.contextAvailability).toBe("not_collected");
+      expect(row.contextStateReason).toBeNull();
+    }
+  });
 });
