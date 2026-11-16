@@ -548,6 +548,17 @@ export const landingSchema = z
       .default(null),
     url: z.string().max(8192).nullable().default(null),
     redirect_type: z.enum(["302", "meta", "js", "double_meta", "without_referrer"]).default("302"),
+    // #294 L14：Landing Action 子选项与 Flow 共用 FLOW_ACTION_TYPES 合同（404/do nothing/show text/
+    // show html/send to campaign）。运行时行为挂 #104 S3，此处先保证配置/持久化/回读一致。
+    action_type: z.enum(FLOW_ACTION_TYPES).nullable().default(null),
+    action_payload: z
+      .string()
+      .refine(
+        (value) => value == null || new TextEncoder().encode(value).length <= 65_536,
+        "action_payload must be <= 64KB (UTF-8)",
+      )
+      .nullable()
+      .default(null),
     type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
     // 0029 #144：state 三态对齐 offers（active/paused/archived）——维护期临时下线。
     // 点击链消费（paused/archived 被 flow 选中时跳过+权重归一）挂 #144 运行时。
@@ -568,6 +579,16 @@ export const landingSchema = z
         });
     } else if (value.url !== null) {
       ctx.addIssue({ code: "custom", path: ["url"], message: "Only Redirect Landing can contain a URL" });
+    }
+    if (value.type === "action") {
+      if (!value.action_type)
+        ctx.addIssue({ code: "custom", path: ["action_type"], message: "Action Landing requires an action type" });
+    } else if (value.action_type !== null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["action_type"],
+        message: "Only Action Landing can contain an action type",
+      });
     }
   });
 
@@ -751,7 +772,19 @@ export const ENTITIES = {
     table: "landings",
     schema: landingSchema,
     // 0029 对齐 epic：state（#144）。
-    fields: ["campaign_id", "name", "html", "url", "redirect_type", "type", "state", "group_name", "folder"],
+    fields: [
+      "campaign_id",
+      "name",
+      "html",
+      "url",
+      "redirect_type",
+      "action_type",
+      "action_payload",
+      "type",
+      "state",
+      "group_name",
+      "folder",
+    ],
   },
   sources: {
     table: "sources",

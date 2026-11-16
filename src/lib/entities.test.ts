@@ -13,6 +13,7 @@ import {
   listEntity,
   listEntityPaged,
   flowSchema,
+  landingSchema,
   purgeAllArchived,
   purgeEntity,
   purgeExpired,
@@ -216,5 +217,87 @@ describe("#138 flowSchema：filters __negate + offer_selection（批次 2 PR-1�
     expect(ins.params).toContain("after_click");
     const upd = updateEntity(ENTITIES.flows, "f-1", row);
     expect(upd.sql).toContain("offer_selection");
+  });
+});
+
+describe("#294 landingSchema：redirect 子类型/URL 与 action 子选项持久化合同", () => {
+  const base = { name: "lp" };
+
+  it("L07 redirect_type 默认 302，枚举接受 302/meta/js/double_meta/without_referrer", () => {
+    expect(landingSchema.parse({ ...base, type: "redirect", url: "https://lp.example/" }).redirect_type).toBe("302");
+    for (const rt of ["302", "meta", "js", "double_meta", "without_referrer"]) {
+      expect(
+        landingSchema.safeParse({ ...base, type: "redirect", url: "https://lp.example/", redirect_type: rt }).success,
+      ).toBe(true);
+    }
+    expect(
+      landingSchema.safeParse({ ...base, type: "redirect", url: "https://lp.example/", redirect_type: "301" }).success,
+    ).toBe(false);
+  });
+
+  it("L08 redirect 必须给外链 HTTPS URL；相对/非 http(s)/tracker-proxy 拒绝", () => {
+    expect(landingSchema.safeParse({ ...base, type: "redirect", url: "" }).success).toBe(false);
+    expect(landingSchema.safeParse({ ...base, type: "redirect", url: "javascript:alert(1)" }).success).toBe(false);
+    expect(landingSchema.safeParse({ ...base, type: "redirect", url: "/relative" }).success).toBe(false);
+    expect(landingSchema.safeParse({ ...base, type: "redirect", url: "http://lp.example/" }).success).toBe(false);
+    expect(landingSchema.safeParse({ ...base, type: "redirect", url: "http://localhost:8891/" }).success).toBe(true); // loopback http permitted
+  });
+
+  it("L08 只有 redirect Landing 可带 URL；其他 type 带 URL 拒绝", () => {
+    for (const type of ["local", "preload"]) {
+      expect(landingSchema.safeParse({ ...base, type, url: "https://lp.example/" }).success).toBe(false);
+      expect(landingSchema.safeParse({ ...base, type }).success).toBe(true);
+    }
+    // action 无 URL 但须选 action_type（L14）。
+    expect(
+      landingSchema.safeParse({ ...base, type: "action", url: "https://lp.example/", action_type: "do_nothing" })
+        .success,
+    ).toBe(false);
+    expect(landingSchema.safeParse({ ...base, type: "action", action_type: "do_nothing" }).success).toBe(true);
+  });
+
+  it("L14 action 子选项复用 FLOW_ACTION_TYPES；type=action 必须选 action_type", () => {
+    expect(landingSchema.safeParse({ ...base, type: "action" }).success).toBe(false);
+    expect(landingSchema.safeParse({ ...base, type: "action", action_type: "do_nothing" }).success).toBe(true);
+    expect(
+      landingSchema.safeParse({ ...base, type: "action", action_type: "show_text", action_payload: "hi" }).success,
+    ).toBe(true);
+    expect(landingSchema.safeParse({ ...base, type: "action", action_type: "junk" }).success).toBe(false);
+  });
+
+  it("L14 只有 action Landing 可带 action_type；非 action 带 action 字段拒绝", () => {
+    for (const type of ["local", "redirect", "preload"]) {
+      expect(landingSchema.safeParse({ ...base, type, action_type: "do_nothing" }).success).toBe(false);
+      expect(
+        landingSchema.safeParse({ ...base, type: "redirect", url: "https://lp.example/", action_type: "x" }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("L14 action_payload ≤64KB（UTF-8）", () => {
+    const ok = landingSchema.parse({
+      ...base,
+      type: "action",
+      action_type: "show_text",
+      action_payload: "x".repeat(65536),
+    });
+    expect(ok.action_payload).toBe("x".repeat(65536));
+    expect(
+      landingSchema.safeParse({ ...base, type: "action", action_type: "show_text", action_payload: "中".repeat(40000) })
+        .success,
+    ).toBe(false); // 40000×3B=120KB > 64KB
+  });
+
+  it("L07/L14 landing 写链：INSERT/UPDATE 列含 redirect_type/url/action_type/action_payload", () => {
+    const row = landingSchema.parse({ ...base, type: "redirect", url: "https://lp.example/", redirect_type: "meta" });
+    const ins = insertEntity(ENTITIES.landings, "lp-1", row);
+    expect(ins.sql).toContain("redirect_type");
+    expect(ins.sql).toContain("url");
+    const upd = updateEntity(ENTITIES.landings, "lp-1", row);
+    expect(upd.sql).toContain("action_type");
+    const act = landingSchema.parse({ ...base, type: "action", action_type: "show_text", action_payload: "hi" });
+    const insAction = insertEntity(ENTITIES.landings, "lp-2", act);
+    expect(insAction.sql).toContain("action_type");
+    expect(insAction.sql).toContain("action_payload");
   });
 });

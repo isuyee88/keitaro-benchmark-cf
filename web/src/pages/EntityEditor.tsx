@@ -131,7 +131,19 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
   },
   landings: {
     // 0029 对齐 epic（#144）：state 三态进表单（默认 active）。
-    "": ["name", "campaign_id", "group_name", "type", "redirect_type", "url", "state", "folder", "html"],
+    "": [
+      "name",
+      "campaign_id",
+      "group_name",
+      "type",
+      "redirect_type",
+      "url",
+      "action_type",
+      "action_payload",
+      "state",
+      "folder",
+      "html",
+    ],
   },
   sources: {
     "": [
@@ -1688,7 +1700,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         if (!f) return null;
         if (name === "landings") {
           const redirect = form.type === "redirect";
-          if ((redirect && ["html", "folder"].includes(key)) || (!redirect && ["url", "redirect_type"].includes(key)))
+          const action = form.type === "action";
+          if (
+            (redirect && ["html", "folder", "action_type", "action_payload"].includes(key)) ||
+            (action && ["url", "redirect_type", "html", "folder"].includes(key)) ||
+            (!redirect && !action && ["url", "redirect_type", "action_type", "action_payload"].includes(key))
+          )
             return null;
         }
         if (
@@ -1771,6 +1788,60 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   </button>
                 ))}
               </div>
+            </div>
+          );
+        }
+        // #294 L14：type=action 时渲染 Action 子选项/载荷，与 Flow 的 Action 选择同合同。
+        if (name === "landings" && key === "action_type" && form.type === "action") {
+          return (
+            <div key={key} className="space-y-2">
+              <span className="block text-sm text-[var(--tc-text)]">Action type</span>
+              <select
+                aria-label="Action type"
+                data-testid="landing-action-type"
+                className="tc-select w-full"
+                value={String(form.action_type ?? "")}
+                onChange={(e) => setForm((s) => ({ ...s, action_type: e.target.value, action_payload: "" }))}
+              >
+                <option value="">Choose an Action</option>
+                {FLOW_ACTION_TYPES.map((value) => (
+                  <option key={value} value={value}>
+                    {schemaActionLabel(value)}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-[var(--tc-muted)]">
+                Action option list matches the shared Flow contract. Runtime delivery of the Action Landing is tracked
+                by #104 S3; the current build routes it through HTML until then.
+              </p>
+            </div>
+          );
+        }
+        if (name === "landings" && key === "action_payload" && form.type === "action") {
+          const showPayload = ["show_text", "show_html"].includes(String(form.action_type ?? ""));
+          return (
+            <div key={key} className="space-y-2">
+              <label className="block text-sm text-[var(--tc-text)]">
+                {String(form.action_type ?? "") === "send_to_campaign" ? "Target Campaign" : "Action payload"}
+              </label>
+              {showPayload ? (
+                <textarea
+                  aria-label="Action payload"
+                  data-testid="landing-action-payload"
+                  rows={4}
+                  className="tc-input h-auto w-full py-2 font-mono text-xs"
+                  value={String(form.action_payload ?? "")}
+                  onChange={(e) => setForm((s) => ({ ...s, action_payload: e.target.value }))}
+                />
+              ) : (
+                <input
+                  aria-label="Action payload"
+                  data-testid="landing-action-payload"
+                  className="tc-input w-full"
+                  value={String(form.action_payload ?? "")}
+                  onChange={(e) => setForm((s) => ({ ...s, action_payload: e.target.value }))}
+                />
+              )}
             </div>
           );
         }
