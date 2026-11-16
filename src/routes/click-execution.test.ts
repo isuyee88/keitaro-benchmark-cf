@@ -276,4 +276,63 @@ describe("shared click execution", () => {
     expect((await disabled.run()).status).toBe(302);
     expect(disabled.writeDataPoint).not.toHaveBeenCalled();
   });
+
+  it("#347 Phase 2: global 层判定进 decision 与 AE d6（真值）", async () => {
+    const f = setup();
+    const globalIsUnique = vi.fn().mockResolvedValue({ isUnique: true });
+    f.env.GLOBAL_UNIQUE_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ isUnique: globalIsUnique }),
+    } as unknown as Env["GLOBAL_UNIQUE_DO"];
+    expect((await f.run()).status).toBe(302);
+    expect(globalIsUnique).toHaveBeenCalledTimes(1);
+    expect(f.observe.mock.calls[0][0].globalUnique).toBe(true);
+    expect(f.observe.mock.calls[0][0].unique).toBe(true); // 真实判定，不复用 campaign 值冒充
+    expect(f.writeDataPoint.mock.calls[0][0].doubles[5]).toBe(1); // d6 globalUnique
+  });
+
+  it("#347 Phase 2: global DO 抛错 → globalUnique=null（不可用）、AE d6=0，不冒充不唯一", async () => {
+    const f = setup();
+    f.env.GLOBAL_UNIQUE_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        isUnique: async () => {
+          throw new Error("global shard down");
+        },
+      }),
+    } as unknown as Env["GLOBAL_UNIQUE_DO"];
+    expect((await f.run()).status).toBe(302); // 降级不破坏点击
+    expect(f.observe.mock.calls[0][0].globalUnique).toBeNull();
+    expect(f.observe.mock.calls[0][0].unique).toBe(true); // campaign 仍 true，层间不复用
+    expect(f.writeDataPoint.mock.calls[0][0].doubles[5]).toBe(0);
+  });
+
+  it("#347 Phase 2: global binding 缺失 → globalUnique=null（不可用）", async () => {
+    const f = setup(); // 无 GLOBAL_UNIQUE_DO
+    expect((await f.run()).status).toBe(302);
+    expect(f.observe.mock.calls[0][0].globalUnique).toBeNull();
+    expect(f.observe.mock.calls[0][0].streamUnique).toBeNull(); // isUnique-only stub → stream 未批判定 → null
+    expect(f.writeDataPoint.mock.calls[0][0].doubles[5]).toBe(0);
+  });
+
+  it("#347 stream 层: 选中 entry flow 且批处理判定 → decision.streamUnique 取真实判定", async () => {
+    const f = setup();
+    f.env.UNIQUE_DO = {
+      idFromName: () => "1",
+      get: () => ({
+        isUniqueBatch: async () => ({ isUnique: true, dupe: "ip_ua", perFlow: { "3": true } }),
+        markFlowSeen: async () => undefined,
+      }),
+    } as unknown as Env["UNIQUE_DO"];
+    const globalIsUnique = vi.fn().mockResolvedValue({ isUnique: false });
+    f.env.GLOBAL_UNIQUE_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ isUnique: globalIsUnique }),
+    } as unknown as Env["GLOBAL_UNIQUE_DO"];
+    expect((await f.run()).status).toBe(302);
+    expect(f.observe.mock.calls[0][0].streamUnique).toBe(true); // 选中 flow "3" 判新
+    expect(f.observe.mock.calls[0][0].globalUnique).toBe(false); // global repeat 是真实 false
+    expect(f.writeDataPoint.mock.calls[0][0].doubles[4]).toBe(1); // d5 streamUnique
+    expect(f.writeDataPoint.mock.calls[0][0].doubles[5]).toBe(0); // d6 globalUnique
+  });
 });

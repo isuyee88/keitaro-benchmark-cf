@@ -42,6 +42,7 @@ export interface Env {
   CF_VERSION_METADATA: WorkerVersionMetadata;
   UNIQUE_DO: DurableObjectNamespace;
   CLICK_CONTEXT_DO: DurableObjectNamespace;
+  GLOBAL_UNIQUE_DO: DurableObjectNamespace; // 三层 global 层（#347 Phase 2）：身份哈希 N=16 分片（GlobalUniqueShard）
   CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）

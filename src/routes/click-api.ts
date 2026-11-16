@@ -104,7 +104,13 @@ function clickInfo(decision: ClickDecisionInfo): Record<string, unknown> {
     type: decision.type === "redirect" ? "location" : decision.type,
     ...(decision.url ? { url: decision.url } : {}),
     ...(decision.token ? { token: decision.token } : {}),
-    ...(decision.unique === null ? {} : { uniqueness: { campaign: decision.unique } }),
+    // 三层唯一性并列返回（Keitaro Click API info.uniqueness 契约）：每层为 boolean（判定值）或 null
+    // （该层不可用/未判定/隐私抑制），绝不复制某一层值冒充另一层。
+    uniqueness: {
+      campaign: decision.unique,
+      stream: decision.streamUnique,
+      global: decision.globalUnique,
+    },
     is_bot: decision.isBot,
   };
 }
