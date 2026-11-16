@@ -609,6 +609,17 @@ export async function executeClick(
     entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
   // #perf：分阶段计时开关（默认关闭；CLICK_TIMING_LOG=true 时写 Workers 日志）。常驻开销=一次属性读取。
   const timingOn = c.env.CLICK_TIMING_LOG === "true";
+  // side-effect 授权在同一请求内可能被多次需要（entry + 选中 flow + parent），按 campaignId memoize，
+  // 避免同一次点击重复跨区读 D1（每次 ~170ms）。
+  const sideEffectControlsMemo = new Map<string, ReturnType<typeof loadDeliverySideEffectControls>>();
+  const sideEffectControlsFor = (campaignId: string) => {
+    let pending = sideEffectControlsMemo.get(campaignId);
+    if (!pending) {
+      pending = timed(timingOn, c, "d1-side-effects", () => loadDeliverySideEffectControls(env.DB, campaignId));
+      sideEffectControlsMemo.set(campaignId, pending);
+    }
+    return pending;
+  };
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
   if (runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(entryPayload.campaignId)) as unknown as UniqueStub;
@@ -715,7 +726,7 @@ export async function executeClick(
     if (flows.some((flow) => flow.flowDeliveryVersion === 2)) {
       try {
         // Filter evaluation may await other services; renew authorization immediately before affinity writes.
-        sideEffectControls = await loadDeliverySideEffectControls(env.DB, payload.campaignId);
+        sideEffectControls = await sideEffectControlsFor(payload.campaignId);
       } catch (error) {
         routingStorageUnavailable = true;
         throw error;
@@ -940,7 +951,7 @@ export async function executeClick(
       let campaignIds: readonly string[] = [];
       // Only emitted parents may retain raw context; current primary authority can remove, never add, scopes.
       for (const parent of observedParents) {
-        const controls = await loadDeliverySideEffectControls(env.DB, parent.payload.campaignId);
+        const controls = await sideEffectControlsFor(parent.payload.campaignId);
         if (!controls.privacy) return null;
         if (parent.selectedFlow && controls.collectingFlowIds.includes(parent.selectedFlow.flowId))
           campaignIds = [...campaignIds, parent.payload.campaignId];
@@ -1089,8 +1100,18 @@ export async function executeClick(
       const prepared:
         { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult } =
         version.v === 2
-          ? { kind: "v2", result: await prepareDeliveryEntry(env, { ...deliveryInput, version }) }
-          : { kind: "legacy", result: await prepareIndependentEntry(env, { ...deliveryInput, version }) };
+          ? {
+              kind: "v2",
+              result: await timed(timingOn, c, "delivery-prepare", () =>
+                prepareDeliveryEntry(env, { ...deliveryInput, version }),
+              ),
+            }
+          : {
+              kind: "legacy",
+              result: await timed(timingOn, c, "delivery-prepare", () =>
+                prepareIndependentEntry(env, { ...deliveryInput, version }),
+              ),
+            };
       const result = prepared.result;
       if (!result.ok) {
         await captureFailedDeliveryParents();
