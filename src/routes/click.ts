@@ -250,18 +250,44 @@ function pickRandom(flows: FlowConfig[], seed: string): FlowConfig | null {
 }
 
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
-/** #perf 分阶段计时：仅在 enabled 时输出；常态只多两次 performance.now()。 */
-async function timed<T>(enabled: boolean, phase: string, run: () => Promise<T>): Promise<T> {
+/** 每请求的阶段耗时（供 Server-Timing 输出；WeakMap 避免污染 Context 类型）。 */
+const clickSpans = new WeakMap<object, Array<{ name: string; ms: number }>>();
+export function collectClickSpan(context: object, name: string, ms: number): void {
+  const spans = clickSpans.get(context) ?? [];
+  spans.push({ name, ms: Math.round(ms * 10) / 10 });
+  clickSpans.set(context, spans);
+}
+
+/**
+ * #perf 分阶段计时：阶段耗时进入 Server-Timing 响应头（生产可观测，无需开日志）。
+ * enabled=false 时只做两次 performance.now()，不写头也不打日志。
+ */
+async function timed<T>(enabled: boolean, context: object, phase: string, run: () => Promise<T>): Promise<T> {
   const startedAt = performance.now();
   try {
     return await run();
   } finally {
-    if (enabled)
-      console.log({ event: "click-timing", phase, ms: Math.round((performance.now() - startedAt) * 10) / 10 });
+    const ms = performance.now() - startedAt;
+    // 始终收集（响应头可观测）；日志只在 CLICK_TIMING_LOG=true 时输出，避免常态刷日志。
+    collectClickSpan(context, phase, ms);
+    if (enabled) console.log({ event: "click-timing", phase, ms: Math.round(ms * 10) / 10 });
   }
 }
 
 export const click = new Hono<{ Bindings: Env }>();
+
+// #perf：把点击热路径的分阶段耗时写进 Server-Timing 响应头，生产可直接用 curl 观测，无需开日志。
+click.use("*", async (c, next) => {
+  await next();
+  const spans = clickSpans.get(c);
+  if (!spans?.length) return;
+  const value = spans.map((span) => `${span.name};dur=${span.ms}`).join(", ");
+  try {
+    c.res.headers.append("Server-Timing", value);
+  } catch {
+    /* 响应头不可变时（例如资产响应）放弃附加，不影响业务响应。 */
+  }
+});
 
 export interface ClickDecisionInfo {
   campaignId: string;
@@ -603,7 +629,7 @@ export async function executeClick(
       // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
       // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。
       // 注意：不能把方法解构出来调用（DO shard 实现依赖 this），用非空断言保留接收者。
-      const batch = await timed(timingOn, "unique-batch", () =>
+      const batch = await timed(timingOn, c, "unique-batch", () =>
         stub.isUniqueBatch!(ip, ua, {
           ttlMs,
           bindVisitors,
@@ -616,7 +642,7 @@ export async function executeClick(
       streamPerFlow = batch.perFlow;
     } else {
       unique = (
-        await timed(timingOn, "unique-single", () =>
+        await timed(timingOn, c, "unique-single", () =>
           stub.isUnique(ip, ua, {
             ttlMs,
             bindVisitors,
@@ -626,7 +652,7 @@ export async function executeClick(
         )
       ).isUnique;
     }
-    globalUnique = await timed(timingOn, "global-unique", () => globalTask);
+    globalUnique = await timed(timingOn, c, "global-unique", () => globalTask);
   }
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
@@ -900,7 +926,7 @@ export async function executeClick(
           },
           rawCf: input.cf,
         });
-        status = (await timed(timingOn, "click-context", () => captureClickContext(env, observation))).status;
+        status = (await timed(timingOn, c, "click-context", () => captureClickContext(env, observation))).status;
       } catch {
         /* Invalid/oversize context never breaks the existing click response. */
       }
