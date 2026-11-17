@@ -13,10 +13,13 @@
 //      prod-smoke / prod-verify / worker-domain-reconcile——这些在 deploy/verify 边界才跑，
 //      免得 push 时受网络抖动影响）。
 import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
 
-const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
+const ROOT = dirname(fileURLToPath(import.meta.url));
+// git 钩子环境 PATH 很窄，npm/npm.cmd 常找不到；用本仓库 node_modules 里的 npm-cli.js 显式调用（同 stage-verify）。
+const npmCli = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
 const fail = (cmd) => {
   console.error(`[pre-push-fast] FAIL ${cmd}`);
   process.exit(1);
@@ -26,8 +29,8 @@ const run = (cmd, args) => {
   if (r.error || r.status !== 0) fail(`${cmd} ${args.join(" ")}`);
 };
 
-run(NPM, ["run", "lint"]);
-run(NPM, ["run", "typecheck"]);
+run(process.execPath, [npmCli, "run", "lint"]);
+run(process.execPath, [npmCli, "run", "typecheck"]);
 
 const LIVE_SMOKE_TESTS = new Set([
   "ops/scripts/dev/cloudflare-readonly.test.mjs",
