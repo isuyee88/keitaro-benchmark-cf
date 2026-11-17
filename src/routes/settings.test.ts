@@ -139,9 +139,7 @@ describe("PUT /api/admin/settings/:key", () => {
       trackingSnippet: "https://{domain}/api/postback?sale=1",
     });
     // 缺省类型无 trackingSnippet → schema 默认空串（读回不丢键）。
-    expect(body.settings.conversion_types.items[0].trackingSnippet).toBe(
-      "https://{domain}/api/postback?sale=1",
-    );
+    expect(body.settings.conversion_types.items[0].trackingSnippet).toBe("https://{domain}/api/postback?sale=1");
   });
 
   it("#14 自定义指标公式走白名单：非法公式 → 400 带 issues，合法公式可保存", async () => {
