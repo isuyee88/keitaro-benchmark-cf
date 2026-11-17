@@ -153,10 +153,21 @@ try {
       );
     } else if (flags.has("--full") || !covered) {
       if (existsSync(path)) unlinkSync(path);
+      // #331/本机：真实远端冒烟测试移出 preflight scripts（网络抖动会拖慢并抖动）。deploy/verify 边界仍跑。
+      // 显式设 PREFLIGHT_LIVE_SMOKE=1 才纳入（不减弱 deploy 门禁）。
+      const LIVE_SMOKE_TESTS = new Set([
+        "ops/scripts/dev/cloudflare-readonly.test.mjs",
+        "ops/scripts/dev/codex-mcp-smoke.test.mjs",
+        "ops/scripts/dev/prod-smoke.test.mjs",
+        "ops/scripts/dev/prod-verify.test.mjs",
+        "ops/scripts/dev/worker-domain-reconcile.test.mjs",
+      ]);
+      const includeLiveSmoke = process.env.PREFLIGHT_LIVE_SMOKE === "1";
       const scripts = readdirSync("ops/scripts", { recursive: true })
         .filter((path) => path.endsWith(".test.mjs"))
         .sort()
-        .map((path) => join("ops/scripts", path));
+        .map((path) => join("ops/scripts", path))
+        .filter((path) => includeLiveSmoke || !LIVE_SMOKE_TESTS.has(path));
       const commands = {
         lint: [["npm", ["run", "lint"]]],
         typecheck: [["npm", ["run", "typecheck"]]],
