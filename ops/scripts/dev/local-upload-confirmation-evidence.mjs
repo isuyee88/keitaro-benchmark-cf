@@ -70,6 +70,11 @@ export const CAPTURE_FAIL_EXTRA_FILES = Object.freeze([
   "verification-output.txt",
 ]);
 export const CAPTURE_FAIL_FILES = Object.freeze([...ORIGINAL_FILES, ...CAPTURE_FAIL_EXTRA_FILES].sort());
+/** post-upload 阶段失败（lifecycle-after-upload/capture-register 但已有 upload-result）：
+ *   ORIGINAL 八件 + local-source-evidence（2026-11-17 release f46c0c02 实测）。 */
+export const POST_UPLOAD_FILES = Object.freeze([...ORIGINAL_FILES, "local-source-evidence.json"].sort());
+/** 部署后域对账证据（local-deploy upload 步骤写入 release 目录），属于允许的诊断附件，不计入形状比对。 */
+const ALLOWED_DIAGNOSTIC_EXTRA = "domain-reconcile.json";
 /** upload 步骤抛错（CLI 非零但工作流可能已切流）的归档形状：缺 upload-result.json，
  *  仍带 prepare 阶段写入的 local-source-evidence.json。2026-11-16 release 9aebbe6e 实测。 */
 export const UPLOAD_THREW_FILES = Object.freeze(
@@ -157,15 +162,31 @@ export function readOriginalArchive(common, releaseId) {
   assert.match(releaseId ?? "", UUID, "original_release_id");
   const directory = join(common, "local-releases", releaseId);
   assertNoSymlink(directory);
-  const present = readdirSync(directory).sort();
+  // domain-reconcile.json 是部署后对账写入的诊断附件；任何失败形状都可能带它，比对前剔除（不参与哈希）。
+  const present = readdirSync(directory)
+    .filter((name) => name !== ALLOWED_DIAGNOSTIC_EXTRA)
+    .sort();
   // 三种合法失败形状：upload 阶段失败（八文件）、capture-register 阶段失败（多四件验证产物）、
   // upload 抛错但可能已切流（缺 upload-result.json，仍含 local-source-evidence.json）。
   const isUploadShape = canonical(present) === canonical([...ORIGINAL_FILES].sort());
   const isCaptureShape = canonical(present) === canonical([...CAPTURE_FAIL_FILES]);
   const isUploadThrewShape = canonical(present) === canonical(UPLOAD_THREW_FILES);
-  assert.ok(isUploadShape || isCaptureShape || isUploadThrewShape, "original_archive_shape");
-  const shape = isUploadShape ? "upload-failed" : isCaptureShape ? "capture-register-failed" : "upload-threw";
-  const manifestNames = isUploadShape ? ORIGINAL_FILES : isCaptureShape ? CAPTURE_FAIL_FILES : UPLOAD_THREW_FILES;
+  const isPostUploadShape = canonical(present) === canonical(POST_UPLOAD_FILES);
+  assert.ok(isUploadShape || isCaptureShape || isUploadThrewShape || isPostUploadShape, "original_archive_shape");
+  const shape = isUploadShape
+    ? "upload-failed"
+    : isCaptureShape
+      ? "capture-register-failed"
+      : isUploadThrewShape
+        ? "upload-threw"
+        : "post-upload-failed";
+  const manifestNames = isUploadShape
+    ? ORIGINAL_FILES
+    : isCaptureShape
+      ? CAPTURE_FAIL_FILES
+      : isUploadThrewShape
+        ? UPLOAD_THREW_FILES
+        : POST_UPLOAD_FILES;
   const files = manifestNames.map((path) => {
     const bytes = readSafeBytes(join(directory, path));
     return { path, sha256: digest(bytes), bytes: bytes.length };
