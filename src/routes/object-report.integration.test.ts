@@ -164,4 +164,19 @@ describe("#140 object report real SQLite integration", () => {
     expect((await adminRequest("/api/report/networks?since_iso=oops", {}, {})).status).toBe(400);
     expect((await adminRequest(url("networks?metrics=1"), {}, {})).status).toBe(503);
   });
+
+  it("#145 source traffic_loss：来源维度成本被 loss% 剔除，改变 cost/profit/roi", async () => {
+    const db = await fixture();
+    // sources 行 id=1 的 traffic_loss=12.5；AE sourceId 维度键与该来源 id 文本一致。
+    db.exec("INSERT INTO sources (id, name, type, status, traffic_loss) VALUES (1, 's1', 'manual', 'active', 12.5)");
+    const query = vi.fn().mockResolvedValue({ data: [{ blob5: "1", clicks: 10, uniques: 4, cost: 100 }] });
+    const res = await adminRequest(url("over?dim=sourceId&metrics=1"), {}, { DB: db, ANALYTICS_SQL: { query } });
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    const row = body.rows.find((r: any) => r.sourceId === "1");
+    // loss%=12.5 → 成本 100 → 87.5；revenue 来自 conversions（source_id='1' 无转化 → 0）。
+    expect(row).toMatchObject({ clicks: 10, cost: 87.5, profit: -87.5 });
+    // roi = profit/cost = -1（成本>0 时）
+    expect(row.roi).toBeCloseTo(-1);
+  });
 });

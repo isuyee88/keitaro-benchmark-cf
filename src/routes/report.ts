@@ -43,6 +43,7 @@ import {
 } from "../lib/report-metrics";
 import { loadLedgerOverlay } from "../lib/cost-ledger";
 import { clickAeDataset } from "../lib/ae-dataset";
+import { applyTrafficLossToRows, loadSourceTrafficLoss } from "../lib/source-traffic-loss";
 
 export const report = new Hono<{ Bindings: Env }>();
 report.use("*", requireAdmin);
@@ -286,6 +287,8 @@ function parseFilters(c: { req: { query: (k: string) => string | undefined } }):
  * #135 成本回写 overlay：在维度/指标合并前，把账本里与 [from, until) 重叠的最新 run
  * 按维度键把 AE 成本绝对覆盖一次（applyCostCorrections）。账本缺失/读取失败 → 原样返回
  * （报表在 overlay 故障时降级，不阻塞）。
+ * #145 来源 traffic_loss：仅对 sourceId 维度应用——把该来源的 traffic_loss% 成本从 ROI
+ * 成本侧剔除（applyTrafficLossToRows），与 ledger overlay 在同一「来源成本一次性应用」边界。
  */
 async function overlayCosts(
   rows: ReportRow[],
@@ -298,8 +301,14 @@ async function overlayCosts(
   if (!db || rows.length === 0 || !CONVERSION_DIM_COL[dim]) return rows;
   try {
     const overlay = await loadLedgerOverlay(db, { fromISO: from, untilISO: until });
-    if (Object.keys(overlay).length === 0) return rows;
-    return applyCostCorrections(rows, overlay, (r) => String(r[dim] ?? ""));
+    const withLedger = Object.keys(overlay).length > 0 ? applyCostCorrections(rows, overlay, (r) => String(r[dim] ?? "")) : rows;
+    // #145：来源 dimension 再叠加 traffic_loss 成本剔除。loadSourceTrafficLoss 只查 loss>0 行；
+    // 查询失败按 loadSourceTrafficLoss 降级（空 map → 应用空）；与 ledger 一样不阻塞报表。
+    if (dim === "sourceId" && withLedger.length > 0) {
+      const lossById = await loadSourceTrafficLoss(db);
+      return applyTrafficLossToRows(withLedger, lossById, (r) => String(r[dim] ?? ""));
+    }
+    return withLedger;
   } catch {
     return rows;
   }

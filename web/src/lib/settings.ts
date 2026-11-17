@@ -75,6 +75,8 @@ export interface ConversionType {
   /** #49：Next statuses——有向合法流转（类型 id 清单）。 */
   nextStatuses: string[];
   offerCapacity?: "increase" | "decrease" | "ignore";
+  /** #296：Tracking 代码片段（Postback URL/Pixel/JS Script），JSON 配置持久化，UI 编辑区。 */
+  trackingSnippet?: string;
 }
 
 export interface GeoProfile {

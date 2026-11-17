@@ -15,6 +15,7 @@ const EMPTY: ConversionType = {
   sendPostback: false,
   nextStatuses: [],
   offerCapacity: "ignore",
+  trackingSnippet: "",
 };
 
 export default function ConversionTypes({
@@ -196,6 +197,22 @@ export default function ConversionTypes({
                 onChange={(e) => setDraft({ ...draft, sendPostback: e.target.checked })}
               />
               Send postback to traffic source
+            </label>
+            {/* #296：Tracking 代码片段（Postback URL / Pixel / JS Script）。纯配置持久化，
+                供运营在转化类型编辑器里复制/粘贴，运行时未消费（见 src/lib/settings.ts 注释）。 */}
+            <label className="block text-sm">
+              <span className="mb-1 block">Tracking code snippet</span>
+              <textarea
+                className="tc-input w-full font-mono"
+                aria-label="Tracking code snippet"
+                rows={6}
+                placeholder="https://{domain}/api/postback?..."
+                value={draft.trackingSnippet ?? ""}
+                onChange={(e) => setDraft({ ...draft, trackingSnippet: e.target.value })}
+              />
+              <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
+                Postback URL / pixel / JS script. Stored per conversion type; paste here and save.
+              </span>
             </label>
             <label className="block text-sm">
               <span className="mb-1 block">Offer capacity</span>
