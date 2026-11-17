@@ -168,6 +168,10 @@ const conversionTypeSchema = z.object({
   offerCapacity: z.enum(["increase", "decrease", "ignore"]).optional(),
   // #49：Next statuses——有向合法流转（有向图边，自环由编辑器/校验拒绝）。
   nextStatuses: z.array(z.string().trim().min(1).max(64)).max(20).default([]),
+  // #296：转化类型 Tracking 代码片段（Postback URL/Pixel/JS Script 的编辑保存区）。
+  // 纯配置存储（app_settings JSON），不发请求；供运营在编辑器复制/粘贴，运行时未消费。
+  // `.default("")` 在读取时把缺省项补成空串；`.optional()` 让 TS 类型允许缺省（存量默认项/测试夹具不需逐个补齐）。
+  trackingSnippet: z.string().max(4000).default("").optional(),
 });
 
 export type ConversionType = z.infer<typeof conversionTypeSchema>;

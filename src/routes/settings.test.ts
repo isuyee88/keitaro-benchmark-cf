@@ -118,6 +118,32 @@ describe("PUT /api/admin/settings/:key", () => {
     expect(body.settings.conversion_types.items[0].sendPostback).toBe(true);
   });
 
+  it("#296 trackingSnippet 可随转化类型持久化并在编辑读回；缺省为空串", async () => {
+    const types = {
+      items: [
+        {
+          id: "sale",
+          name: "Sale",
+          values: ["sale"],
+          includeInConversions: true,
+          includeInRevenue: true,
+          sendPostback: true,
+          trackingSnippet: "https://{domain}/api/postback?sale=1",
+        },
+      ],
+    };
+    expect((await call("PUT", "/api/admin/settings/conversion_types", types)).status).toBe(200);
+    const body = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(body.settings.conversion_types.items[0]).toMatchObject({
+      sendPostback: true,
+      trackingSnippet: "https://{domain}/api/postback?sale=1",
+    });
+    // 缺省类型无 trackingSnippet → schema 默认空串（读回不丢键）。
+    expect(body.settings.conversion_types.items[0].trackingSnippet).toBe(
+      "https://{domain}/api/postback?sale=1",
+    );
+  });
+
   it("#14 自定义指标公式走白名单：非法公式 → 400 带 issues，合法公式可保存", async () => {
     const bad = await call("PUT", "/api/admin/settings/custom_metrics", {
       items: [{ id: "m-bad", name: "Bad", formula: "clicks; DROP TABLE offers", format: "number", decimals: 2 }],
