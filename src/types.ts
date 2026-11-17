@@ -47,6 +47,8 @@ export interface Env {
   CLICK_TIMING_LOG?: string;
   /** 点击热路径 D1 读模式：默认 replica（就近副本）；设为 primary 回退强一致主库读。 */
   CLICK_READ_MODE?: string;
+  /** #379：live-config 边缘缓存 TTL 秒数（默认 60）；设 0/负/非法 → 回落 60。 */
+  CLICK_CONFIG_CACHE_TTL?: string;
   CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）

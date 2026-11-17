@@ -5,7 +5,13 @@ import { buildClickContext, captureClickContext } from "../lib/click-context-sto
 import { Hono, type Context } from "hono";
 import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
-import { loadLiveClickConfig } from "../lib/live-click-config";
+import {
+  readLandingHtmlCached,
+  readLiveClickConfigCached,
+  type LandingHtmlValue,
+  type LiveConfig,
+  type LiveConfigCacheSource,
+} from "../lib/live-config-cache";
 import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponse } from "../lib/click-response";
@@ -36,7 +42,7 @@ import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
-import { landingConfigKey } from "../lib/landing-config";
+
 import { globalShardName } from "../lib/uniqueness";
 import { flowModeUnavailable, resolveFlowTarget } from "../../shared/flow-schema";
 import {
@@ -147,22 +153,7 @@ async function loadCampaignFlows(env: Env, campaignId: string): Promise<FlowConf
   }
 }
 
-/** Read current active Landing HTML from primary D1; no-DB legacy tests may use KV. */
-async function loadLandingHtml(
-  env: Env,
-  landingId: string,
-): Promise<{ available: boolean; html: string | null } | null> {
-  if (!landingId) return null;
-  if (env.DB) {
-    const db = hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE));
-    const row = await db
-      .prepare("SELECT html FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
-      .bind(landingId)
-      .first<{ html: string | null }>();
-    return { available: !!row, html: row?.html?.trim() ? row.html : null };
-  }
-  return { available: true, html: await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId)) };
-}
+/** Landing HTML 读取迁移至 live-config-cache（缓存 miss 回源 + 热点击命中零 D1）。 */
 
 /** All click paths share the validated v2/legacy filter evaluator. Unavailable rules never admit a Flow. */
 function matchesNormalizedFlow(
@@ -427,6 +418,8 @@ export async function executeClick(
     collectClickMark(c, label, t);
     if (timingOn) console.log({ event: "click-phase", label, t });
   };
+  // Cache API 只能缓存本 zone 内的 URL：用请求 origin 作为缓存 key 前缀。
+  const cacheBase = new URL(c.req.url).origin;
   mark("start");
 
   // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
@@ -445,15 +438,27 @@ export async function executeClick(
   // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
   if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
-  let live: Awaited<ReturnType<typeof loadLiveClickConfig>> = null;
+  let live: LiveConfig = null;
+  // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
+  // cfgSrc（memo|cache|kv|d1）进 Server-Timing 供线上统计命中率/回源率，不新增 KV 写。
+  let cfgSrc: LiveConfigCacheSource = "d1";
   try {
     if (env.DB)
       live = await timed(timingOn, c, "d1-live-config", () =>
-        loadLiveClickConfig(env.DB, entryPayload.campaignId, hotPathReadMode(env.CLICK_READ_MODE)),
+        readLiveClickConfigCached(
+          env,
+          entryPayload.campaignId,
+          hotPathReadMode(env.CLICK_READ_MODE),
+          undefined,
+          (s) => {
+            cfgSrc = s;
+          },
+        ),
       );
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
   }
+  if (live) collectClickSpan(c, `cfg-src:${cfgSrc}`, 0);
   mark("config-loaded");
   if (env.DB && !live) return c.json({ ok: false, status: 404 }, 404);
   if (options.publicCampaignEntry && live)
@@ -854,9 +859,9 @@ export async function executeClick(
           initialDecision: decision(first),
         },
         async (campaignId) => {
-          let current: Awaited<ReturnType<typeof loadLiveClickConfig>>;
+          let current: LiveConfig;
           try {
-            current = await loadLiveClickConfig(env.DB, campaignId);
+            current = await readLiveClickConfigCached(env, campaignId, "replica", undefined, undefined, cacheBase);
           } catch {
             routingStorageUnavailable = true;
             throw new Error("Live routing storage unavailable");
@@ -1438,11 +1443,13 @@ export async function executeClick(
   const resolvedLandingId =
     rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
   // #379：landing HTML 与 offer 容量决策互不依赖——并行发起，省掉一次跨区往返。
-  const landingTask = timed(timingOn, c, "d1-landing-html", () => loadLandingHtml(env, resolvedLandingId)).then(
+  const landingTask = timed(timingOn, c, "d1-landing-html", () =>
+    readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase),
+  ).then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
   );
-  let landing: Awaited<ReturnType<typeof loadLandingHtml>>;
+  let landing: LandingHtmlValue | null;
   {
     const outcome = await landingTask;
     if (!outcome.ok) return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);

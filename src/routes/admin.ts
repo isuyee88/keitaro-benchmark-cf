@@ -31,6 +31,7 @@ import { checkDomain } from "../lib/domain-check";
 import { attachDomain, createCloudflareClient, detachDomain, type CloudflareClient } from "../lib/domain-orchestration";
 import { loadDomainForCf } from "../lib/domain-orchestration";
 import { invalidateHostPolicyCache } from "../lib/host-policy";
+import { bumpLiveConfigVersion } from "../lib/live-config-cache";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
 import { syncSourceConfig } from "../lib/source-config";
 import { guardTargetLifecycle, liveTargetReferences } from "../lib/target-lifecycle";
@@ -662,6 +663,10 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .first();
     const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
     await syncOfferCache(c, name, serialized);
+    // #379 P1 版本化主动失效：影响路由配置的实体写成功后 bump 全局版本，旧 key 靠 TTL 过期。
+    // （flow 走 writeFlow 早退，不在本泛型分支，已在 flow-drafts 内 bump。）
+    if (name === "campaigns" || name === "offers" || name === "landings" || name === "networks")
+      await bumpLiveConfigVersion(c.env);
     // #147 主动失效：域创建后清掉其 Host 策略缓存（否则最长 60s 用旧策略）。
     if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
     return c.json({ ok: true, row: serialized }, 201);
@@ -877,6 +882,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       .first();
     const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
     await syncOfferCache(c, name, serialized);
+    // #379 P1 版本化主动失效：路由相关实体更新后 bump 全局版本（flow 走 writeFlow 早退，内已 bump）。
+    if (name === "campaigns" || name === "offers" || name === "landings" || name === "networks")
+      await bumpLiveConfigVersion(c.env);
     // #147 主动失效：域更新后清旧键（改名）+新键；写库成功后才执行，失败不回滚。
     if (name === "domains" && serialized?.hostname) {
       const next = String(serialized.hostname);
@@ -997,6 +1005,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     } else if (name === "sources" || name === "networks") {
       await syncOfferCache(c, name, { id, archived_at: new Date().toISOString() });
     }
+    // #379 P1 版本化主动失效：路由相关实体归档后 bump 全局版本。
+    if (name === "campaigns" || name === "flows" || name === "offers" || name === "landings" || name === "networks")
+      await bumpLiveConfigVersion(c.env);
     // #147 主动失效：归档域后清其 Host 策略缓存。
     if (name === "domains" && domainHostname) await invalidateHostPolicyCache(c.env, domainHostname);
     return c.json({ ok: true, archived: true });

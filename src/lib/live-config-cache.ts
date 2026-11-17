@@ -1,0 +1,418 @@
+// live-config-cache.ts —— #379 P1：点击热路径的「版本化」路由配置 + Landing HTML 边缘缓存。
+//
+// 目标：热点击对 live-config 与 landing HTML 都零 D1 读（现在 config ≈50ms、landing ≈47ms）。
+//
+// 全局配置版本：
+// - KV key `livecfg:v1:version` 存随机 token（crypto.randomUUID()）。管理写路径成功后 bump
+//   （覆写新 token）。版本变更 → 缓存 key 变化 → 旧 key 靠 TTL(300s) 自然过期，无需 purge。
+// - 版本读取：isolate 内 memo ≥5s 后才回 KV；KV 不可用/缺失/抛错 → 视为 null，走「直接回源 D1
+//   且不写缓存」的降级路径（绝不用常量版本冒充）。版本不随每次点击读 KV。
+//
+// 键与值：
+// - config ：`livecfg:v2:<version>:<campaignId>` → loadLiveClickConfig 完整返回值的 JSON。
+// - landing：`livecfg:v2:<version>:landing:<landingId>` → { html, available } 等价 loadLandingHtml。
+// 两者 TTL 默认 300s（CLICK_CONFIG_CACHE_TTL 可覆盖）。
+//
+// Cache API L1：
+// - KV 之前先查 caches.default；key 用 URL `https://livecfg.internal/v2/<version>/<campaignId>`
+//   （landing 同理），`Cache-Control: max-age=60`。无 caches（node 单测）或读写失败 → 静默跳过。
+// - 命中解析失败 → 删除该条目并回源。
+//
+// 热路径约束（配额）：
+// - 读顺序：isolate memo(≤2s) → Cache API → KV（仅 miss）→ D1。版本号独立 memo(≥5s)。
+// - 任何 KV/Cache 写都在点击响应路径上 fire-and-forget（不 await；内部 try/catch），绝无新增 KV 键。
+// - 不新增 D1 查询：cold fill 只复用 loadLiveClickConfig 的一次 batch 与 loadLandingHtml 的一次读。
+// - 命中/回源类型经 onSource 回报（memo|cache|kv|d1），供线上统计命中率。
+import { loadLiveClickConfig } from "./live-click-config";
+import { hotPathSession, hotPathReadMode, type HotPathReadMode } from "./hot-path-session";
+import { landingConfigKey } from "./landing-config";
+import type { D1Database } from "@cloudflare/workers-types";
+import type { Env } from "../types";
+
+/** loadLiveClickConfig 的完整返回形状（含 null=不可用）。 */
+export type LiveConfig = Awaited<ReturnType<typeof loadLiveClickConfig>>;
+
+/** loadLandingHtml 的返回形状（等价原 click.ts 私有实现）。 */
+export interface LandingHtmlValue {
+  available: boolean;
+  html: string | null;
+}
+
+/** 缓存命中/回源来源：memo=进程内、cache=Cache API、kv=KV、d1=回源 D1。 */
+export type LiveConfigCacheSource = "memo" | "cache" | "kv" | "d1";
+
+export type LiveConfigLoader = (
+  database: D1Database,
+  campaignId: string,
+  readMode: HotPathReadMode,
+) => Promise<LiveConfig>;
+
+const defaultLoader: LiveConfigLoader = (database, campaignId, readMode) =>
+  loadLiveClickConfig(database, campaignId, readMode);
+
+export type LandingHtmlLoader = (env: Env, landingId: string) => Promise<LandingHtmlValue | null>;
+
+const defaultLandingLoader: LandingHtmlLoader = (env, landingId) => loadLandingHtml(env, landingId);
+
+interface LiveConfigCache {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, opts?: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+const kv = (env: Env): LiveConfigCache | null =>
+  (env.DOMAIN_CONFIG_CACHE as unknown as LiveConfigCache | undefined) ?? null;
+
+export const liveConfigVersionKey = "livecfg:v1:version";
+export const liveConfigCacheKey = (version: string, campaignId: string): string =>
+  `livecfg:v2:${version}:${campaignId}`;
+export const landingHtmlCacheKey = (version: string, landingId: string): string =>
+  `livecfg:v2:${version}:landing:${landingId}`;
+// Cache API 的 key URL 必须落在本 zone 内（Workers Cache API 的 put 限制），
+// 因此由调用方传入请求 origin；测试/无 origin 时回退内部占位 host。
+const DEFAULT_CACHE_BASE = "https://livecfg.internal";
+const configApiUrl = (version: string, campaignId: string, base = DEFAULT_CACHE_BASE): string =>
+  `${base}/__livecfg/v2/${version}/${campaignId}`;
+const landingApiUrl = (version: string, landingId: string, base = DEFAULT_CACHE_BASE): string =>
+  `${base}/__livecfg/v2/${version}/landing/${landingId}`;
+
+const DEFAULT_TTL_SECONDS = 300;
+const MAX_TTL_SECONDS = 86_400;
+const CACHE_API_MAX_AGE_SECONDS = 60;
+
+const MEMO_TTL_MS = 2_000;
+const MEMO_MAX_ENTRIES = 200;
+const VERSION_MEMO_TTL_MS = 5_000;
+
+/** 单 isolate 短时 memo：跳过 KV/含 DB 往返承接同 campaign 突发。有界、过期即弃。 */
+const liveConfigMemo = new Map<string, { savedAt: number; config: LiveConfig }>();
+
+/** 全局版本 memo：null = 无条目；value 可为 null（版本不可用/缺失）。 */
+let versionMemo: { at: number; value: string | null } | null = null;
+
+/** 测试/运维用：清空全部进程内 memo（隔离单测，不改变写入语义）。 */
+export function resetLiveConfigCacheMemos(): void {
+  liveConfigMemo.clear();
+  versionMemo = null;
+}
+
+function memoGet(memoKey: string): LiveConfig | null {
+  const entry = liveConfigMemo.get(memoKey);
+  if (!entry) return null;
+  if (Date.now() - entry.savedAt > MEMO_TTL_MS) {
+    liveConfigMemo.delete(memoKey);
+    return null;
+  }
+  return entry.config;
+}
+
+function memoSet(memoKey: string, config: LiveConfig): void {
+  liveConfigMemo.set(memoKey, { savedAt: Date.now(), config });
+  if (liveConfigMemo.size > MEMO_MAX_ENTRIES) {
+    const oldest = liveConfigMemo.keys().next().value;
+    if (oldest !== undefined) liveConfigMemo.delete(oldest);
+  }
+}
+
+/** 形状校验：只认完整的路由图；半成品/空对象视为无效 → 回源 D1。 */
+function isLiveConfig(value: unknown): value is LiveConfig {
+  if (!value || typeof value !== "object") return false;
+  const o = value as Record<string, unknown>;
+  return (
+    !!o.campaign &&
+    typeof o.campaign === "object" &&
+    !!o.campaignConfig &&
+    typeof o.campaignConfig === "object" &&
+    Array.isArray(o.flows) &&
+    !!o.runtimeSettings &&
+    typeof o.runtimeSettings === "object" &&
+    !!o.sourceAliases &&
+    typeof o.sourceAliases === "object"
+  );
+}
+
+function isLandingValue(value: unknown): value is LandingHtmlValue {
+  if (!value || typeof value !== "object") return false;
+  const o = value as Record<string, unknown>;
+  return typeof o.available === "boolean" && (typeof o.html === "string" || o.html === null);
+}
+
+function parseConfig(raw: string | null | undefined): LiveConfig | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return isLiveConfig(parsed) ? parsed : null;
+}
+
+function parseLanding(raw: string | null | undefined): LandingHtmlValue | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return isLandingValue(parsed) ? parsed : null;
+}
+
+/** TTL 秒数：可经 CLICK_CONFIG_CACHE_TTL 覆盖，非法/越界回落默认 300。 */
+export function liveConfigCacheTtlSeconds(env: Env): number {
+  const raw = Number(env.CLICK_CONFIG_CACHE_TTL);
+  if (Number.isFinite(raw) && raw > 0) return Math.min(raw, MAX_TTL_SECONDS);
+  return DEFAULT_TTL_SECONDS;
+}
+
+/** 全局配置版本：isolate memo(≥5s) → KV。不可用（缺失/抛错/无 KV）→ null。绝不随点击读 KV。 */
+export async function readLiveConfigVersion(env: Env): Promise<string | null> {
+  if (versionMemo && Date.now() - versionMemo.at <= VERSION_MEMO_TTL_MS) return versionMemo.value;
+  const cache = kv(env);
+  let value: string | null = null;
+  if (cache && typeof cache.get === "function") {
+    try {
+      const raw = await cache.get(liveConfigVersionKey);
+      value = raw && raw.trim() ? raw.trim() : null;
+    } catch {
+      value = null;
+    }
+  }
+  versionMemo = { at: Date.now(), value };
+  return value;
+}
+
+/** 管理写路径成功后的全局版本 bump：覆写新随机 token（best-effort，失败 TTL 兜底）。 */
+export async function bumpLiveConfigVersion(env: Env): Promise<void> {
+  const cache = kv(env);
+  const token = crypto.randomUUID();
+  if (!cache || typeof cache.put !== "function") {
+    versionMemo = { at: Date.now(), value: null };
+    return;
+  }
+  try {
+    await cache.put(liveConfigVersionKey, token);
+    versionMemo = { at: Date.now(), value: token };
+    liveConfigMemo.clear();
+  } catch {
+    console.warn({ event: "livecfg_cache_version_bump_failed" });
+    versionMemo = { at: Date.now(), value: null };
+  }
+}
+
+/** Cache API：`caches.default` 存在时使用；命中/写失败一律静默降级。 */
+interface ApiCache {
+  match(request: Request | string): Promise<Response | undefined>;
+  put(request: Request | string, response: Response): Promise<void>;
+  delete(request: Request | string): Promise<boolean>;
+}
+
+function apiCache(): ApiCache | null {
+  const cachesGlobal = (globalThis as { caches?: { default?: ApiCache } }).caches;
+  if (!cachesGlobal || typeof cachesGlobal !== "object") return null;
+  const api = cachesGlobal.default;
+  return api && typeof api === "object" ? api : null;
+}
+
+async function readApiJson<T>(url: string, validate: (value: unknown) => value is T): Promise<T | undefined> {
+  const cache = apiCache();
+  if (!cache || typeof cache.match !== "function") return undefined;
+  let res: Response | undefined;
+  try {
+    res = await cache.match(url);
+  } catch {
+    return undefined;
+  }
+  if (!res) return undefined;
+  try {
+    const text = await res.text();
+    const parsed = JSON.parse(text) as unknown;
+    if (validate(parsed)) return parsed;
+  } catch {
+    /* 落到删除 + 回源 */
+  }
+  try {
+    await cache.delete(url);
+  } catch {
+    /* 删除失败不影响回源 */
+  }
+  return undefined;
+}
+
+async function writeApiJson(url: string, value: unknown): Promise<void> {
+  const cache = apiCache();
+  if (!cache || typeof cache.put !== "function") return;
+  try {
+    await cache.put(
+      url,
+      new Response(JSON.stringify(value), { headers: { "cache-control": `max-age=${CACHE_API_MAX_AGE_SECONDS}` } }),
+    );
+  } catch {
+    /* 写失败不影响本次响应 */
+  }
+}
+
+/** fire-and-forget 填缓存：memo 同步落地（下次点击可命中）；KV + Cache API 不 await。 */
+function fillConfigCache(
+  env: Env,
+  version: string,
+  campaignId: string,
+  apiUrl: string,
+  key: string,
+  config: LiveConfig,
+) {
+  memoSet(`${version}:${campaignId}`, config);
+  const cache = kv(env);
+
+  void writeApiJson(apiUrl, config);
+  if (cache && typeof cache.put === "function") {
+    cache.put(key, JSON.stringify(config), { expirationTtl: liveConfigCacheTtlSeconds(env) }).catch(() => {
+      /* 缓存写失败不影响本次请求；下次回源 D1 重填。 */
+    });
+  }
+}
+
+/** fire-and-forget 填 landing 缓存：同样不 await。 */
+function fillLandingCache(
+  env: Env,
+  version: string,
+  landingId: string,
+  apiUrl: string,
+  key: string,
+  value: LandingHtmlValue,
+) {
+  const cache = kv(env);
+
+  void writeApiJson(apiUrl, value);
+  if (cache && typeof cache.put === "function") {
+    cache.put(key, JSON.stringify(value), { expirationTtl: liveConfigCacheTtlSeconds(env) }).catch(() => {
+      /* 写失败忽略（HTML 可能较大，KV 25MB 上限内；失败下次回源重填）。 */
+    });
+  }
+}
+
+/**
+ * 读 live-config：版本 memo → config memo → Cache API → KV(仅 miss) → D1。
+ * 版本不可用（null）→ 直接回源 D1 且不写任何缓存（不冒充常量版本）。
+ * onSource 回报本次来源（memo|cache|kv|d1），供线上统计命中率/回源率；不新增 KV 写。
+ */
+export async function readLiveClickConfigCached(
+  env: Env,
+  campaignId: string,
+  readMode: HotPathReadMode = "replica",
+  loader: LiveConfigLoader = defaultLoader,
+  onSource?: (source: LiveConfigCacheSource) => void,
+  cacheBase?: string,
+): Promise<LiveConfig> {
+  if (!campaignId) return null;
+  const version = await readLiveConfigVersion(env);
+  if (version === null) {
+    onSource?.("d1");
+    return loader(env.DB, campaignId, readMode);
+  }
+
+  const memoKey = `${version}:${campaignId}`;
+  const memo = memoGet(memoKey);
+  if (memo) {
+    onSource?.("memo");
+    return memo;
+  }
+
+  const cache = kv(env);
+  const apiUrl = configApiUrl(version, campaignId, cacheBase);
+  const key = liveConfigCacheKey(version, campaignId);
+  const api = await readApiJson(apiUrl, isLiveConfig);
+  if (api) {
+    memoSet(memoKey, api);
+    onSource?.("cache");
+    return api;
+  }
+
+  if (cache && typeof cache.get === "function") {
+    try {
+      const hit = parseConfig(await cache.get(key));
+      if (hit) {
+        memoSet(memoKey, hit);
+        onSource?.("kv");
+        return hit;
+      }
+    } catch {
+      /* 缓存读故障不影响正确性：退化回 D1。 */
+    }
+  }
+
+  const config = await loader(env.DB, campaignId, readMode);
+  onSource?.("d1");
+  if (config) fillConfigCache(env, version, campaignId, apiUrl, key, config);
+  return config;
+}
+
+/** 读 Landing HTML：版本 → Cache API → KV → DB。命中零 D1；未命中回源一次并 fire-and-forget 写缓存。 */
+export async function readLandingHtmlCached(
+  env: Env,
+  landingId: string,
+  loader: LandingHtmlLoader = defaultLandingLoader,
+  cacheBase?: string,
+): Promise<LandingHtmlValue | null> {
+  if (!landingId) return null;
+  const version = await readLiveConfigVersion(env);
+  if (version === null) return loader(env, landingId); // 降级：直接回源，不写缓存
+
+  const cache = kv(env);
+  const apiUrl = landingApiUrl(version, landingId, cacheBase);
+  const api = await readApiJson(apiUrl, isLandingValue);
+  if (api) return api;
+
+  if (cache && typeof cache.get === "function") {
+    try {
+      const hit = parseLanding(await cache.get(landingHtmlCacheKey(version, landingId)));
+      if (hit) return hit;
+    } catch {
+      /* 退化回源 */
+    }
+  }
+
+  const value = await loader(env, landingId);
+  if (value) fillLandingCache(env, version, landingId, apiUrl, landingHtmlCacheKey(version, landingId), value);
+  return value;
+}
+
+/** 回源读当前 active Landing HTML（原 click.ts 私有实现迁移至此，供缓存 miss 回源）。 */
+export async function loadLandingHtml(env: Env, landingId: string): Promise<LandingHtmlValue | null> {
+  if (!landingId) return null;
+  if (env.DB) {
+    const db = hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE));
+    const row = await db
+      .prepare("SELECT html FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
+      .bind(landingId)
+      .first<{ html: string | null }>();
+    return { available: !!row, html: row?.html?.trim() ? row.html : null };
+  }
+  return { available: true, html: await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId)) };
+}
+
+/**
+ * 主动失效（单 campaign 当前版本 key + memo）。管理写路径已改用 bump 全局版本（更省、一次写清全量），
+ * 本函数保留供精确清理与旧调用兼容。版本从 KV 直读（绕过 memo），避免清理读到旧版本。
+ */
+export async function invalidateLiveClickConfig(env: Env, campaignId?: string): Promise<void> {
+  if (!campaignId) return;
+  liveConfigMemo.clear();
+  const cache = kv(env);
+  if (!cache || typeof cache.get !== "function" || typeof cache.delete !== "function") return;
+  let version: string | null = null;
+  try {
+    const raw = await cache.get(liveConfigVersionKey);
+    version = raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    version = null;
+  }
+  versionMemo = { at: Date.now(), value: version };
+  if (!version) return;
+  try {
+    await cache.delete(liveConfigCacheKey(version, campaignId));
+  } catch {
+    console.warn({ event: "livecfg_cache_invalidate_failed", campaignId });
+  }
+}

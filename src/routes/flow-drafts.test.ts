@@ -57,7 +57,7 @@ describe("independent Flow drafts (#242)", () => {
     expect(row.schema_revision).toMatch(/^[\da-f-]{36}$/);
     const detail = await get(row.id);
     expect(detail).toMatchObject({ ...draft(), schema_rows: [] });
-    const snapshot = JSON.parse(put.mock.calls.at(-1)![1]);
+    const snapshot = JSON.parse(put.mock.calls.find((c) => c[0] === "flows:1")![1]);
     expect(snapshot[0]).toMatchObject({
       landingOfferMode: "independent",
       schemaRevision: row.schema_revision,
@@ -409,8 +409,9 @@ describe("independent Flow drafts (#242)", () => {
       row = next;
     }
     expect(del).toHaveBeenCalledWith("flows:1");
-    expect(put.mock.calls.at(-1)![0]).toBe("flows:2");
-    expect(JSON.parse(put.mock.calls.at(-1)![1])[0].schemaRevision).toBe(row.schema_revision);
+    const flow2Put = put.mock.calls.find((c) => c[0] === "flows:2")!;
+    expect(flow2Put[0]).toBe("flows:2");
+    expect(JSON.parse(flow2Put[1])[0].schemaRevision).toBe(row.schema_revision);
   });
 
   it("returns complete detail using one parent and children batch", async () => {
