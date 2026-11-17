@@ -7,8 +7,10 @@ import { fetchSettings, newId, saveSettings, type GeoProfile } from "../../lib/s
 import { invalidateGeoProfiles } from "../../lib/geo-profiles";
 import CountrySelect from "../../components/CountrySelect";
 import { countryLabel, normalizeCountryValues } from "../../../../shared/countries";
+import { useHelp } from "../../components/HelpPanel";
 
 export default function GeoProfiles() {
+  const help = useHelp();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, retry: false });
   const [items, setItems] = useState<GeoProfile[]>([]);
@@ -67,7 +69,14 @@ export default function GeoProfiles() {
     <section data-testid="maintenance-geo-profiles">
       <header className="mb-5 flex items-center gap-4">
         <h1 className="page-title mb-0">Geo profiles</h1>
-        <a className="tc-link inline-flex items-center gap-1" href="#" onClick={(e) => e.preventDefault()}>
+        <a
+          className="tc-link inline-flex items-center gap-1"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            help.open("geo-profiles");
+          }}
+        >
           How to work with GEO profiles?
         </a>
       </header>

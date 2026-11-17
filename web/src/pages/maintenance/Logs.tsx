@@ -12,6 +12,7 @@ import { fmtDateTime } from "../../lib/report";
 import { receivedPostbackReason, trafficClickReason } from "../../lib/log-reasons";
 import Modal from "../../components/Modal";
 import S2SLogs from "./S2SLogs";
+import { useHelp } from "../../components/HelpPanel";
 
 interface RollupRun {
   hour: string;
@@ -67,6 +68,7 @@ function defaultCutoff(): string {
 }
 
 export default function Logs() {
+  const help = useHelp();
   const [tab, setTab] = useState<Tab>("System");
   const [search, setSearch] = useState("");
   const [cleanOpen, setCleanOpen] = useState(false);
@@ -256,7 +258,14 @@ export default function Logs() {
     <section data-testid="maintenance-logs">
       <header className="mb-4 flex items-center gap-4">
         <h1 className="page-title mb-0">Logs</h1>
-        <a className="tc-link inline-flex items-center gap-1" href="#" onClick={(e) => e.preventDefault()}>
+        <a
+          className="tc-link inline-flex items-center gap-1"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            help.open("logs");
+          }}
+        >
           How to work with logs?
         </a>
       </header>

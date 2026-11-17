@@ -31,6 +31,7 @@ export default function SystemSettings({
     <SettingsShell
       title="System settings"
       help="How to work with system settings?"
+      helpTopic="system"
       dirty={dirty}
       saving={saving}
       saved={saved}

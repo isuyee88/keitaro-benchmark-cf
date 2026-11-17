@@ -37,6 +37,8 @@ import { fetchDimensionReport, fetchNetworkReport, presetRange, RANGES, type Dim
 // #120：custom 区间 URL 序列化（YYYY-MM-DD，UTC+8 日界）。
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 import { useDisplayCurrency } from "../lib/display-currency";
+import { entityHelpTopic } from "../lib/help";
+import { useHelp } from "./HelpPanel";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 100, 250];
@@ -199,6 +201,7 @@ function metricValue(metric: MetricKey, stats: ReportRow | undefined): number | 
 
 export default function ObjectList({ name }: { name: EntityName }) {
   useDisplayCurrency();
+  const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
   const qc = useQueryClient();
@@ -869,7 +872,14 @@ export default function ObjectList({ name }: { name: EntityName }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <a className="tc-link ml-2 inline-flex items-center gap-1" href="#" onClick={(e) => e.preventDefault()}>
+        <a
+          className="tc-link ml-2 inline-flex items-center gap-1"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            help.open(entityHelpTopic(name));
+          }}
+        >
           <Icon name="external" width={14} height={14} />
           {ui.help}
         </a>

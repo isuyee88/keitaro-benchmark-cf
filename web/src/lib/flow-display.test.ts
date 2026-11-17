@@ -4,9 +4,26 @@ import {
   monitoringConditionLabel,
   schemaActionLabel,
 } from "../../../shared/flow-display-labels";
-import { flowFilterCount, flowMonitoringCount, flowTabCount, type FlowCountState } from "./flow-display";
+import {
+  flowFilterCount,
+  flowMonitoringCount,
+  flowStatusLabel,
+  flowTabCount,
+  type FlowCountState,
+} from "./flow-display";
 
 describe("#299 Flow labels", () => {
+  it("shows readable delivery statuses while preserving the persisted enum", () => {
+    for (const [value, label] of [
+      ["active", "Active"],
+      ["inactive", "Inactive"],
+    ])
+      expect(flowStatusLabel(value)).toBe(label);
+    // Unknown historical status passes through verbatim instead of manufacturing a label.
+    expect(flowStatusLabel("draft")).toBe("draft");
+    expect(flowStatusLabel("__proto__")).toBe("__proto__");
+  });
+
   it("shows readable Schema Actions while preserving each submitted enum", () => {
     const actions = Object.freeze([
       ["show_text", "Show as text"],

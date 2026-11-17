@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EntityName } from "../../lib/entities";
 import { listArchive, purgeAllArchive, purgeArchived, restoreArchived, type ArchivedRow } from "../../lib/archive";
 import { refreshEntityCache } from "../../lib/entity-cache";
+import { useHelp } from "../../components/HelpPanel";
 
 const TABS: Array<{ key: EntityName | "users"; label: string }> = [
   { key: "campaigns", label: "Campaigns" },
@@ -34,6 +35,7 @@ function when(iso: string): string {
 }
 
 export default function Archive() {
+  const help = useHelp();
   const [tab, setTab] = useState<EntityName | "users">("campaigns");
   const qc = useQueryClient();
   const queryEntity: EntityName = tab === "users" ? "offers" : tab;
@@ -74,7 +76,14 @@ export default function Archive() {
     <section data-testid="maintenance-archive">
       <header className="mb-4 flex items-center gap-4">
         <h1 className="page-title mb-0">Archive</h1>
-        <a className="tc-link inline-flex items-center gap-1" href="#" onClick={(e) => e.preventDefault()}>
+        <a
+          className="tc-link inline-flex items-center gap-1"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            help.open("archive");
+          }}
+        >
           How to work with archive?
         </a>
         <button

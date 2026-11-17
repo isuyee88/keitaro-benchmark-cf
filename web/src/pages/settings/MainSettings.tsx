@@ -37,6 +37,7 @@ export default function MainSettings({
     <SettingsShell
       title="Main settings"
       help="How to work with settings?"
+      helpTopic="settings"
       dirty={dirty}
       saving={saving}
       saved={saved}

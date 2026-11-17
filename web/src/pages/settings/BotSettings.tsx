@@ -117,6 +117,7 @@ export default function BotSettings({
     <SettingsShell
       title="Bot lists"
       help="How to work with bot lists?"
+      helpTopic="botlists"
       dirty={dirty}
       saving={saving}
       saved={saved}
