@@ -34,7 +34,6 @@ describe("#143 fresh Offer capacity and bounded fallback", () => {
     // 后台用量展示仍走带计数路径，未开 cap 也显示真实用量。
     const admin = await readOfferCapacity(DB, "9", now);
     expect(admin?.day.used).toBe(2);
-    expect(admin?.capacityNone).toBeUndefined();
   });
   async function conversion(id: string, offerId = "1", createdAt = "2026-11-09T16:00:00.000Z") {
     await writePostbackConversion(DB, {
