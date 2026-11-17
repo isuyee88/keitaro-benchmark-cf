@@ -8,6 +8,7 @@ import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { isLegalTransition, normalizeConversionStatus, type ConversionType } from "./settings";
 import { offerCapacityEffect } from "../../shared/conversion-capacity";
 import { conversionContextJobStatement } from "./conversion-context";
+import { offerCapacityDay } from "./offer-capacity";
 
 export interface ConversionRecord {
   conversionId: string;
@@ -193,6 +194,51 @@ export async function insertConversion(
   return { inserted: changes === 1, changes, attribution: "skipped" };
 }
 
+/**
+ * #379 把一次"命中容量计数的新转化"（capacity_counted=1）在转化的同一 D1 batch 内原子累加到物化计数器。
+ * 用物化计数器替代原来的每击 conversions 全量扫描（O(conversions) → O(1)）。
+ * 递增只针对**新插入**的行（等价"INSERT where capacity_counted=1"）：
+ *   changes() > 0   —— 前一条语句真的改动了 conversions（因语句紧跟转化写入，读到的即转化行的变化）；
+ *   c.outbound_version = 0 —— 该行从未被 postback 更新过（fresh row）——两者共同排除重复回放与金额/状态更新。
+ * day_key 取该转化 created_at 在 Offer conversion_timezone 下的民事日（与 offerCapacityDay 同口径）。
+ * 插入分支 day_used=1、更新分支同天 +1 / 异天重置；一行只保留"最近一天"。
+ * 已存在的转化被回溯标成 counted、或状态翻转等残留由每日对账自愈（见 offer-capacity-count-reconcile）。
+ * @returns 无 Offer（含 offer 行不存在）时返回 null，跳过该 batch 语句，交对账兜底。
+ */
+export async function offerCapacityCounterStatement(
+  db: D1Database,
+  rec: ConversionRecord,
+): Promise<D1PreparedStatement | null> {
+  if (!rec.offerId) return null;
+  // 读 Offer 时区以计算转化所在民事日；Offer 不存在则跳过（对账兜底，不伪造计数）。
+  const offer = await db
+    .prepare("SELECT conversion_timezone FROM offers WHERE id = ?")
+    .bind(rec.offerId)
+    .first<{ conversion_timezone: string | null }>();
+  if (!offer) return null;
+  const createdAtMs =
+    rec.createdAt && Number.isFinite(Date.parse(rec.createdAt)) ? Date.parse(rec.createdAt) : Date.now();
+  const dayKey = offerCapacityDay(offer.conversion_timezone || "UTC", createdAtMs).localDate;
+  const updatedAt = new Date(createdAtMs).toISOString();
+  // 注意：本语句紧跟转化写入（outbox 之后），changes() 反映转化写入的真实改动行数。
+  return db
+    .prepare(
+      `INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
+      SELECT c.offer_id, 1, ?, 1, ?
+      FROM conversions c
+      WHERE c.conversion_id = ? AND c.offer_id IS NOT NULL AND changes() > 0
+        AND c.outbound_version = 0 AND c.capacity_counted = 1
+      ON CONFLICT(offer_id) DO UPDATE SET
+        total_used = offer_capacity_counters.total_used + 1,
+        day_key = excluded.day_key,
+        day_used = CASE WHEN offer_capacity_counters.day_key = excluded.day_key
+                        THEN offer_capacity_counters.day_used + 1
+                        ELSE excluded.day_used END,
+        updated_at = excluded.updated_at`,
+    )
+    .bind(dayKey, updatedAt, rec.conversionId);
+}
+
 /** Conversion, immutable attribution and outbox commit atomically. */
 export async function writeConversion(
   db: D1Database,
@@ -202,6 +248,9 @@ export async function writeConversion(
 ): Promise<WriteResult> {
   const statements: D1PreparedStatement[] = [conversionInsertStatement(db, rec, conversionTypes)];
   if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
+  // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
+  const capacityCounter = await offerCapacityCounterStatement(db, rec);
+  if (capacityCounter) statements.push(capacityCounter);
   statements.push(
     conversionContextJobStatement(db, rec.conversionId),
     attributionUpsertStatement(db, rec),
@@ -336,6 +385,9 @@ export async function writePostbackConversion(
 ): Promise<PostbackWriteResult> {
   const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, rec, conversionTypes)];
   if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
+  // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
+  const capacityCounter = await offerCapacityCounterStatement(db, rec);
+  if (capacityCounter) statements.push(capacityCounter);
   statements.push(conversionContextJobStatement(db, rec.conversionId));
   const acceptedStatus = conversionTypes.some((type) => type.id === rec.status)
     ? rec.status!

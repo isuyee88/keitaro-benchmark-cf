@@ -12,6 +12,7 @@ import { runFlowClickLedger } from "./lib/flow-click-ledger-schedule";
 import { repairRuntimeSnapshots } from "./lib/runtime-snapshot-repair";
 import { drainConversionContexts } from "./lib/conversion-context";
 import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
+import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -88,7 +89,8 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   // A2（task-13）每日完整性对账：UTC 04:17 跑一次，只读查询（conversions/outbox/AE vs rollup），
   // 结果落 admin_logs（category=cron, action=reconciliation）+ 结构化日志。对账失败不阻断后续任务，
   // 也不写任何业务数据——告警消费方是运维（admin Logs 页 + Workers Logs 检索 event=reconciliation）。
-  if (isReconciliationDue(nowMs)) {
+  const reconciliationDue = isReconciliationDue(nowMs);
+  if (reconciliationDue) {
     try {
       const report = await runDailyReconciliation(env, { nowMs });
       console.log(
@@ -112,6 +114,24 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       console.log(
         JSON.stringify({
           event: "reconciliation",
+          cron: controller.cron,
+          at: new Date(nowMs).toISOString(),
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      );
+    }
+  }
+
+  // #379 容量计数对账：每日同一 UTC 04:17 槽，重算并自愈物化容量计数器（漂移安全网）。
+  // 写路径已与转化同批次原子累加，此处兜底漏写/状态翻转/回溯修改。失败只记日志，不阻断后续任务。
+  if (reconciliationDue) {
+    try {
+      const counter = await reconcileCapacityCounters(env.DB, { nowMs });
+      console.log(JSON.stringify({ event: "capacity-counter-reconcile", cron: controller.cron, ...counter }));
+    } catch (e) {
+      console.log(
+        JSON.stringify({
+          event: "capacity-counter-reconcile",
           cron: controller.cron,
           at: new Date(nowMs).toISOString(),
           error: e instanceof Error ? e.message : String(e),
