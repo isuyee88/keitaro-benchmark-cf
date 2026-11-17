@@ -40,12 +40,11 @@
     "react-router": "^8.5.1",
     "recharts": "^3.10.1",
     "vitest": "^5.1.0",
-    "wrangler": "^4.157.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
-    "@cloudflare/vite-plugin": "^1.67.0",
+    "@cloudflare/vite-plugin": "^1.70.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.64.1",
     "@tailwindcss/vite": "^4.3.4",
@@ -64,6 +63,7 @@
     "tailwindcss": "^4.3.4",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.72.1",
-    "vite": "^7.3.7"
+    "vite": "^7.3.7",
+    "wrangler": "^4.164.0"
   }
 }

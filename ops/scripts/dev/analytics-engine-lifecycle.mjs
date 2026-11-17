@@ -13,8 +13,8 @@ import {
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-const PLUGIN_VERSION = "1.67.0";
-const MINIFLARE_VERSION = "5.20261101.0-beta";
+const PLUGIN_VERSION = "1.70.0";
+const MINIFLARE_VERSION = "5.20261116.0-beta";
 const ORIGINAL_SHA256 = "d0abe3e17941719cd12014115eeb136aabc3dd65fcfd3b67b1cb381794bc36e4";
 const PATCHED_SHA256 = "42b004b482d12382839d6b96e9e88ca257edb122b66ea2af51fec3bc9649507f";
 const sha256 = (source) => createHash("sha256").update(source).digest("hex");
