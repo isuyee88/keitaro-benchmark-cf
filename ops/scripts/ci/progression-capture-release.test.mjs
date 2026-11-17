@@ -50,6 +50,43 @@ function fixture() {
   return { db, calls, run, fetchHealth: async () => structuredClone(health) };
 }
 
+function failureFixture({ fail }) {
+  const f = fixture();
+  const diagnostics = [];
+  let statuses = 0;
+  const run = async (args) => {
+    if (args[0] === "deployments" && ++statuses === 2 && fail === "changed") return { ...deployment, id: NEXT };
+    if (args[0] === "versions" && ["metadata", "timeout", "nonzero", "invalid-json"].includes(fail)) {
+      if (fail === "metadata") throw new Error("secret payload must not escape");
+      if (fail === "timeout")
+        throw Object.assign(new Error("Cloudflare command failed; raw output withheld"), {
+          code: "ETIMEDOUT",
+          exitCode: 124,
+        });
+      if (fail === "nonzero")
+        throw Object.assign(new Error("Cloudflare command failed; raw output withheld"), {
+          code: "SNAPSHOT_REJECTED",
+          exitCode: 1,
+        });
+      throw new Error("Cloudflare JSON evidence unavailable; raw output withheld");
+    }
+    if (args[0] === "d1" && args[6].startsWith("UPDATE") && fail === "cleanup_unknown")
+      throw new Error("unknown revoke");
+    if (args[0] === "d1" && args[6].startsWith("INSERT") && ["insert_unknown", "cleanup_unknown"].includes(fail)) {
+      await f.run(args);
+      throw new Error("write committed but network timed out");
+    }
+    if (args[0] === "d1" && args[6].startsWith("SELECT id") && fail === "readback_unknown") return [];
+    return f.run(args);
+  };
+  const io = {
+    run,
+    fetchHealth: fail === "health" ? async () => ({ ...health, db: "unreachable" }) : f.fetchHealth,
+    writeDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+  };
+  return { f, io, diagnostics };
+}
+
 describe("progression release registry lifecycle", () => {
   // local-deploy.test.mjs executes closure/admission/rollback ordering with injected IO.
   it("admits explicit local provenance against actual version metadata without enabling scopes", async () => {
@@ -374,5 +411,151 @@ describe("progression release registry lifecycle", () => {
       () => thrown([]),
       (error) => !error.message.includes("SECRET"),
     );
+  });
+
+  const diagnosticCases = [
+    ["metadata", "version-read", "unknown", "closed"],
+    ["health", "proof-validation", "proof-mismatch", "closed"],
+    ["changed", "deployment-recheck", "race", "closed"],
+    ["insert_unknown", "registration-write", "d1-unconfirmed", "closed"],
+    ["readback_unknown", "registration-readback", "d1-unconfirmed", "closed"],
+    ["cleanup_unknown", "registration-write", "d1-unconfirmed", "unconfirmed"],
+  ];
+  const RELEASE_ID = "44444444-4444-4444-8444-444444444444";
+  for (const [fail, substep, category, cleanup] of diagnosticCases) {
+    it(`persists a sanitized ${substep}/${category} diagnostic (cleanup ${cleanup}) for ${fail}`, async () => {
+      const s = failureFixture({ fail });
+      try {
+        await assert.rejects(() => call("registerCaptureRelease", target, { ...options, releaseId: RELEASE_ID }, s.io));
+        assert.equal(s.diagnostics.length, 1);
+        const diagnostic = s.diagnostics[0];
+        assert.equal(diagnostic.schemaVersion, 1);
+        assert.equal(diagnostic.kind, "capture-register-diagnostic");
+        assert.equal(diagnostic.releaseId, RELEASE_ID);
+        assert.equal(diagnostic.substep, substep);
+        assert.equal(diagnostic.category, category);
+        assert.equal(diagnostic.cleanup.outcome, cleanup);
+        assert.equal(typeof diagnostic.at, "string");
+        assert.ok(!JSON.stringify(diagnostic).includes("secret payload must not escape"));
+      } finally {
+        s.f.db.close();
+      }
+    });
+  }
+
+  it("failed deployment recheck never executes the registration INSERT", async () => {
+    const s = failureFixture({ fail: "changed" });
+    try {
+      await assert.rejects(() => call("registerCaptureRelease", target, options, s.io));
+      assert.equal(s.diagnostics[0].category, "race");
+      assert.equal(s.f.calls.filter((args) => args[0] === "d1" && args[6].startsWith("INSERT")).length, 0);
+    } finally {
+      s.f.db.close();
+    }
+  });
+
+  it("keeps timeout, nonzero exit and invalid JSON distinguishable without raw output", async () => {
+    for (const [fail, category, exitCode] of [
+      ["timeout", "timeout", 124],
+      ["nonzero", "nonzero-command", 1],
+      ["invalid-json", "invalid-json", null],
+    ]) {
+      const s = failureFixture({ fail });
+      try {
+        await assert.rejects(() => call("registerCaptureRelease", target, options, s.io));
+        const diagnostic = s.diagnostics[0];
+        assert.equal(diagnostic.category, category, fail);
+        assert.ok(!JSON.stringify(diagnostic).includes("raw output"), fail);
+        if (exitCode === null) assert.equal(Object.hasOwn(diagnostic, "exitCode"), false);
+        else assert.equal(diagnostic.exitCode, exitCode);
+        assert.equal(
+          s.f.db.prepare("SELECT COUNT(*) AS n FROM progression_capture_deployments WHERE revoked_at IS NULL").get().n,
+          0,
+          fail,
+        );
+      } finally {
+        s.f.db.close();
+      }
+    }
+  });
+
+  it("cleanup failure preserves the original classification and reports unconfirmed closure", async () => {
+    const s = failureFixture({ fail: "cleanup_unknown" });
+    try {
+      await assert.rejects(() => call("registerCaptureRelease", target, options, s.io), /closure is unconfirmed/);
+      assert.equal(s.diagnostics[0].category, "d1-unconfirmed");
+      assert.equal(s.diagnostics[0].cleanup.outcome, "unconfirmed");
+    } finally {
+      s.f.db.close();
+    }
+  });
+
+  it("never lets sentinel secrets reach persisted diagnostics or the thrown error", async () => {
+    const f = fixture();
+    const diagnostics = [];
+    const writeDiagnostic = (diagnostic) => diagnostics.push(diagnostic);
+    const run = async (args) => {
+      if (args[0] === "versions")
+        throw Object.assign(new Error("token=SECRET"), {
+          code: "SECRET",
+          cause: { code: "UND_ERR_CONNECT_TIMEOUT", statusMessage: "SECRET", cause: { sql: "SELECT SECRET" } },
+          exitCode: "SECRET",
+        });
+      return f.run(args);
+    };
+    try {
+      await assert.rejects(
+        () => call("registerCaptureRelease", target, options, { run, fetchHealth: f.fetchHealth, writeDiagnostic }),
+        (error) => !JSON.stringify(error.message).includes("SECRET"),
+      );
+      const text = JSON.stringify(diagnostics[0]);
+      assert.ok(!text.includes("SECRET"));
+      assert.ok(!text.includes("token="));
+      assert.ok(!text.includes("SELECT"));
+      assert.equal(Object.hasOwn(diagnostics[0], "exitCode"), false);
+    } finally {
+      f.db.close();
+    }
+  });
+
+  it("diagnostic-write failure never blocks capture closure and recovery", async () => {
+    for (const fail of ["insert_unknown", "readback_unknown"]) {
+      const s = failureFixture({ fail });
+      s.io.writeDiagnostic = async () => {
+        throw new Error("archive unavailable");
+      };
+      try {
+        await assert.rejects(() => call("registerCaptureRelease", target, options, s.io));
+        assert.equal(
+          s.f.db.prepare("SELECT COUNT(*) AS n FROM progression_capture_deployments WHERE revoked_at IS NULL").get().n,
+          0,
+          fail,
+        );
+      } finally {
+        s.f.db.close();
+      }
+    }
+  });
+
+  it("maps unrecognized failure shapes to the unknown category", async () => {
+    const f = fixture();
+    const diagnostics = [];
+    const run = async (args) => {
+      if (args[0] === "versions") throw new Error("some unrelated internal marker");
+      return f.run(args);
+    };
+    try {
+      await assert.rejects(() =>
+        call("registerCaptureRelease", target, options, {
+          run,
+          fetchHealth: f.fetchHealth,
+          writeDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+        }),
+      );
+      assert.equal(diagnostics[0].category, "unknown");
+      assert.equal(diagnostics[0].substep, "version-read");
+    } finally {
+      f.db.close();
+    }
   });
 });
