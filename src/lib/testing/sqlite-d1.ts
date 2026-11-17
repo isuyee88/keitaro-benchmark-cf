@@ -72,6 +72,8 @@ const MIGRATIONS = [
   "0054_cost_writeback_ledger.sql",
   // #294 L14：Landing Action 子类型列（expand-only ADD COLUMN）。
   "0055_landing_action.sql",
+  // #379：每 Offer 一行物化容量计数（expand-only 新表，点击热路径 O(1) 读）。
+  "0056_offer_capacity_counters.sql",
 ];
 
 interface SqliteStatement {

@@ -77,15 +77,19 @@ function cap(value: unknown): number | null {
 }
 
 const primary = (db: D1Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);
-/** 未开 capacity cap 时的轻量读取：只取 offer 元数据与网络参数，不扫描 conversions（省 C 行读）。 */
-const USAGE_LITE_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters
-FROM offers o LEFT JOIN networks n ON n.id=o.network_id AND n.status='active' AND n.archived_at IS NULL
-WHERE o.id = ? AND o.conversion_timezone IS ? AND o.archived_at IS NULL`;
 const USAGE_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters, COUNT(c.id) AS total_used,
   COALESCE(SUM(CASE WHEN c.created_at >= ? AND c.created_at < ? THEN 1 ELSE 0 END),0) AS day_used
   FROM offers o LEFT JOIN networks n ON n.id=o.network_id AND n.status='active' AND n.archived_at IS NULL
   LEFT JOIN conversions c ON c.offer_id = CAST(o.id AS TEXT) AND c.capacity_counted = 1
   WHERE o.id = ? AND o.conversion_timezone IS ? AND o.archived_at IS NULL GROUP BY o.id`;
+// #379 点击热路径的 Offer 读取（O(1)）：只读 offer 行 + 它的单个 network 参数，绝不 JOIN conversions。
+// 注意 EXPLAIN QUERY PLAN 守卫不变式：热容量路径不得触碰 conversions 表（那是配额守卫）。
+// 与原来的 USAGE_LITE_SQL 相比去掉 `o.conversion_timezone IS ?` 守卫——单次读取内不存在时区切换竞态。
+const HOT_OFFER_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters
+FROM offers o LEFT JOIN networks n ON n.id=o.network_id AND n.status='active' AND n.archived_at IS NULL
+WHERE o.id = ? AND o.archived_at IS NULL`;
+// #379 物化计数器读取（每 Offer 一行，O(1)）。day_used 只对应当前 day_key 的民事日。
+const COUNTER_READ_SQL = `SELECT total_used, day_key, day_used FROM offer_capacity_counters WHERE offer_id = ?`;
 type UsageRow = CapacityOfferRow & { total_used: number; day_used: number };
 
 function capacityFromUsage(usage: UsageRow, window: ReturnType<typeof offerCapacityDay>): OfferCapacity {
@@ -179,6 +183,31 @@ export async function readOfferCapacities(
 }
 
 async function loadCapacity(db: D1Database, offerId: string, nowMs: number, skipCounts = false) {
+  // #379 点击热路径：换代全量扫描为 O(1) 读——offer 行 + 物化计数器行，绝不扫 conversions。
+  // 该分支被 resolveCapacityOffer（点击分流）调用；EXPLAIN QUERY PLAN 守卫要求热路径不触碰 conversions 表。
+  if (skipCounts) {
+    const session = primary(db);
+    const hot = await session.prepare(HOT_OFFER_SQL).bind(offerId).first<CapacityOfferRow>();
+    if (!hot) return null;
+    const timezone = hot.conversion_timezone || "UTC";
+    const window = offerCapacityDay(timezone, nowMs);
+    // #379 P0.5：未开 cap 时点击路径用量恒 0（不读计数器、不碰 conversions）。后台展示仍走带计数路径。
+    if (hot.conversion_cap_enabled !== 1) {
+      return { row: hot, capacity: capacityFromUsage({ ...hot, total_used: 0, day_used: 0 }, window) };
+    }
+    // 已开 cap：读物化 counter（每 Offer 一行）。day_key 与当前民事日一致时才采用 day_used。
+    const counter = await session
+      .prepare(COUNTER_READ_SQL)
+      .bind(offerId)
+      .first<{ total_used: number; day_key: string | null; day_used: number }>();
+    const usage: UsageRow = {
+      ...hot,
+      total_used: counter?.total_used ?? 0,
+      // 计数器只留"最近一天"；非当天的一天按 0 计（当天有真实转化会由递增把 day_key 拉回今天）。
+      day_used: counter?.day_key === window.localDate ? (counter?.day_used ?? 0) : 0,
+    };
+    return { row: hot, capacity: capacityFromUsage(usage, window) };
+  }
   const row = await primary(db)
     .prepare(
       "SELECT id,url,status,archived_at,conversion_cap_enabled,daily_cap,total_cap,conversion_timezone,alternative_offer_id,redirect_type FROM offers WHERE id = ? AND archived_at IS NULL",
@@ -188,15 +217,9 @@ async function loadCapacity(db: D1Database, offerId: string, nowMs: number, skip
   if (!row) return null;
   const timezone = row.conversion_timezone || "UTC";
   const window = offerCapacityDay(timezone, nowMs);
+  // 后台/管理端读取保留 conversions 全量聚合（准确），不做任何物化折损。
   // #379 P0.5：conversion_cap_enabled!==1 时 exhausted 恒为 false（capacityFromUsage 依 enabled 判定），
-  // 点击路径不需要用量，跳过 conversions 全量聚合（每击省 C 行读 + ~80ms），后台展示仍走带计数路径。
-  if (skipCounts && row.conversion_cap_enabled !== 1) {
-    const lite = await primary(db).prepare(USAGE_LITE_SQL).bind(offerId, row.conversion_timezone).first<UsageRow>();
-    if (!lite) throw new Error("Offer capacity unavailable");
-    const capacity = capacityFromUsage({ ...lite, total_used: 0, day_used: 0 }, window);
-    return { row: lite, capacity };
-  }
-  // Read counts and current configuration together; a concurrent zone edit cannot become available zero.
+  // 仍走 USAGE_SQL 以对后台/展示给出真实用量。
   const usage = await primary(db)
     .prepare(USAGE_SQL)
     .bind(window.since, window.until, offerId, row.conversion_timezone)

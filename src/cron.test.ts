@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   runDailyReconciliation: vi.fn(),
   reconciliationToLogs: vi.fn(),
   isReconciliationDue: vi.fn(),
+  reconcileCapacityCounters: vi.fn(),
 }));
 
 vi.mock("./lib/postback-outbox", () => ({ drainPostbackOutbox: mocks.drainPostbackOutbox }));
@@ -31,6 +32,9 @@ vi.mock("./lib/reconciliation", () => ({
   runDailyReconciliation: mocks.runDailyReconciliation,
   reconciliationToLogs: mocks.reconciliationToLogs,
   isReconciliationDue: mocks.isReconciliationDue,
+}));
+vi.mock("./lib/offer-capacity-count-reconcile", () => ({
+  reconcileCapacityCounters: mocks.reconcileCapacityCounters,
 }));
 
 import { scheduled } from "./cron";
@@ -54,6 +58,7 @@ describe("scheduled worker tasks", () => {
       errors: [],
     });
     mocks.isReconciliationDue.mockReturnValue(false);
+    mocks.reconcileCapacityCounters.mockResolvedValue({ offers: 0, updated: 0, unchanged: 0, reset: 0, pages: 0 });
   });
 
   it("runs a bounded runtime repair page each minute without blocking hourly jobs on failure", async () => {
