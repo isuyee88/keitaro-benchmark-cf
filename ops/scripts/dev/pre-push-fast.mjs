@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
+const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 const fail = (cmd) => {
   console.error(`[pre-push-fast] FAIL ${cmd}`);
   process.exit(1);
@@ -25,8 +26,8 @@ const run = (cmd, args) => {
   if (r.error || r.status !== 0) fail(`${cmd} ${args.join(" ")}`);
 };
 
-run("npm", ["run", "lint"]);
-run("npm", ["run", "typecheck"]);
+run(NPM, ["run", "lint"]);
+run(NPM, ["run", "typecheck"]);
 
 const LIVE_SMOKE_TESTS = new Set([
   "ops/scripts/dev/cloudflare-readonly.test.mjs",
