@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate } from "react-router";
 
 import AppShell from "./components/AppShell";
 import RequireAuth from "./components/RequireAuth";
+import { HelpProvider } from "./components/HelpPanel";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
 import RouteErrorBoundary from "./components/RouteErrorBoundary";
@@ -157,9 +158,11 @@ export const router = createBrowserRouter([
     hydrateFallbackElement: <RouteFallback />,
     errorElement: <RouteErrorBoundary />,
     element: (
-      <RequireAuth>
-        <AppShell />
-      </RequireAuth>
+      <HelpProvider>
+        <RequireAuth>
+          <AppShell />
+        </RequireAuth>
+      </HelpProvider>
     ),
     children: [
       dashboardRoute,

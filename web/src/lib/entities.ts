@@ -6,6 +6,7 @@ import { schemaActionLabel } from "../../../shared/flow-display-labels";
 
 import { apiFetch } from "./api";
 import { readInboundAliasText } from "./inbound-parameters-form";
+import { flowStatusLabel } from "./flow-display";
 
 export type EntityName = "offers" | "campaigns" | "flows" | "landings" | "sources" | "networks" | "domains" | "groups";
 
@@ -242,8 +243,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         label: "Status",
         type: "select",
         options: [
-          { value: "active", label: "active" },
-          { value: "inactive", label: "inactive" },
+          { value: "active", label: flowStatusLabel("active") },
+          { value: "inactive", label: flowStatusLabel("inactive") },
         ],
         defaultValue: "active",
       },

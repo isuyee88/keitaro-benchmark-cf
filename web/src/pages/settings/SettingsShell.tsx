@@ -3,10 +3,13 @@
 import type { ReactNode } from "react";
 
 import { Icon } from "../../components/icons";
+import { useHelp } from "../../components/HelpPanel";
+import type { HelpTopic } from "../../lib/help";
 
 export function SettingsShell({
   title,
   help,
+  helpTopic,
   children,
   dirty = false,
   saving = false,
@@ -18,6 +21,8 @@ export function SettingsShell({
 }: {
   title: string;
   help?: string;
+  /** In-app help topic opened by the header help link; defaults to general Settings. */
+  helpTopic?: HelpTopic;
   children: ReactNode;
   dirty?: boolean;
   saving?: boolean;
@@ -28,6 +33,7 @@ export function SettingsShell({
   /** 表格页（Custom metrics / Conversion types / Geo DBs）占满内容区；表单页保持 588px。 */
   wide?: boolean;
 }) {
+  const helpApi = useHelp();
   return (
     <section className="settings-page" data-testid={`settings-${title.toLowerCase().replace(/\s+/g, "-")}`}>
       <header className="mb-5 flex items-center gap-4">
@@ -36,7 +42,10 @@ export function SettingsShell({
           <a
             className="tc-link inline-flex items-center gap-1"
             href="#"
-            onClick={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.preventDefault();
+              helpApi.open(helpTopic ?? "settings");
+            }}
             data-testid="settings-help"
           >
             <Icon name="external" width={14} height={14} />

@@ -1,5 +1,16 @@
 import { parseFlowFilters } from "../../../shared/flow-filters";
 
+/** Display labels for Flow delivery status; persisted enum values stay lowercase. */
+export const FLOW_STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  active: "Active",
+  inactive: "Inactive",
+});
+
+/** Readable label for a Flow delivery status; unknown historical values pass through verbatim. */
+export function flowStatusLabel(value: string): string {
+  return Object.prototype.hasOwnProperty.call(FLOW_STATUS_LABELS, value) ? FLOW_STATUS_LABELS[value] : value;
+}
+
 export type FlowCountState = { status: "known"; count: number } | { status: "loading" | "error" };
 export type FlowFilterDraftCount = { source: string } & FlowCountState;
 

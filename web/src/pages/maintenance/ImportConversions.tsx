@@ -15,6 +15,8 @@ import {
   type ImportResult,
 } from "../../lib/import-conversions";
 
+import { useHelp } from "../../components/HelpPanel";
+
 interface CsvFile {
   name: string;
   headers: string[];
@@ -26,6 +28,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_DATA_ROWS = 50_000;
 
 export default function ImportConversions() {
+  const help = useHelp();
   const [file, setFile] = useState<CsvFile | null>(null);
   const [mapping, setMapping] = useState<ImportMapping>({});
   const [dry, setDry] = useState<ImportResult | null>(null);
@@ -111,7 +114,14 @@ export default function ImportConversions() {
     <section data-testid="maintenance-import">
       <header className="mb-4 flex items-center gap-4">
         <h1 className="page-title mb-0">Import conversions</h1>
-        <a className="tc-link" href="#" onClick={(e) => e.preventDefault()}>
+        <a
+          className="tc-link"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            help.open("import");
+          }}
+        >
           How to import conversions?
         </a>
       </header>

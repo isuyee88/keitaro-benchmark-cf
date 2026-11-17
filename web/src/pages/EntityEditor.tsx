@@ -61,6 +61,7 @@ import { schemaActionLabel } from "../../../shared/flow-display-labels";
 import {
   flowFilterCount,
   flowMonitoringCount,
+  flowStatusLabel,
   flowTabCount,
   type FlowCountState,
   type FlowFilterDraftCount,
@@ -68,6 +69,8 @@ import {
 import { useFlowMonitoringTasks } from "../lib/flow-monitoring";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../../shared/postback-statuses";
+import { useHelp } from "../components/HelpPanel";
+import { entityHelpTopic } from "../lib/help";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
 import { flowFiltersFormError, inboundAliasesFormError } from "../lib/flow-filter-form";
@@ -1185,6 +1188,7 @@ function EditorTabButton({
 }
 
 export default function EntityEditor({ name }: { name: EntityName }) {
+  const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
   const { id } = useParams();
@@ -2431,7 +2435,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         <td>{String(f.weight ?? "—")}</td>
                         <td>{String(f.position ?? "—")}</td>
                         <td data-testid={`campaign-flow-status-${f.id}`}>
-                          {inactive ? <span className="tc-badge">Inactive</span> : "Active"}
+                          {inactive ? (
+                            <span className="tc-badge">{flowStatusLabel("inactive")}</span>
+                          ) : (
+                            flowStatusLabel("active")
+                          )}
                         </td>
                         <td data-testid={`campaign-flow-clicks-${f.id}`}>{stats ? stats.clicks : "—"}</td>
                         <td data-testid={`campaign-flow-uniques-${f.id}`}>{stats ? stats.uniques : "—"}</td>
@@ -2562,8 +2570,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                           value={flowForm.state}
                           onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
                         >
-                          <option value="active">active</option>
-                          <option value="inactive">inactive</option>
+                          <option value="active">{flowStatusLabel("active")}</option>
+                          <option value="inactive">{flowStatusLabel("inactive")}</option>
                         </select>
                       </label>
                       <fieldset className="space-y-2 text-sm">
@@ -2751,7 +2759,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               <a
                 className="tc-link inline-flex items-center gap-1 text-sm"
                 href="#"
-                onClick={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  help.open(entityHelpTopic(name));
+                }}
               >
                 <Icon name="external" width={14} height={14} />
                 Documentation

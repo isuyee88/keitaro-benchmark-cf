@@ -18,6 +18,7 @@ import {
 } from "../lib/theme";
 import { Icon, type IconName } from "./icons";
 import Modal from "./Modal";
+import { HelpMenu } from "./HelpPanel";
 
 // 弹层按需加载：入口 chunk 已贴近 120 kB 硬门限，弹层只在点击 Maintenance/Reports 动作时打开。
 const PostbackModal = lazy(() => import("./PostbackModal"));
@@ -412,12 +413,7 @@ export default function AppShell() {
         <div className="ml-auto flex items-center gap-1 pr-4">
           <ThemeToggle />
           <HeaderMenu label="帮助" icon="help">
-            {() => (
-              <div className="px-3 py-2">
-                <p className="font-medium">Traffic Console</p>
-                <p className="mt-1 text-xs text-[var(--tc-muted)]">M6.1 壳层 · 快捷键与帮助将在 M6.5 接入</p>
-              </div>
-            )}
+            {(close) => <HelpMenu onClose={close} />}
           </HeaderMenu>
           <HeaderMenu label="通知" icon="bell">
             {() => <p className="px-3 py-2 text-[var(--tc-muted)]">暂无通知</p>}
