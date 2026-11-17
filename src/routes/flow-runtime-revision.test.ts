@@ -39,7 +39,7 @@ describe("Campaign binding generations and Flow edit concurrency", () => {
     const next = (await updated.json()) as { row: Record<string, unknown> };
     expect(typeof next.row.binding_generation).toBe("string");
     expect(next.row.binding_generation).not.toBe(generation);
-    const snapshots = put.mock.calls.map((args) => JSON.parse(args[1]));
+    const snapshots = put.mock.calls.filter(([key]) => key !== "livecfg:v1:version").map((args) => JSON.parse(args[1]));
     expect(snapshots[0].bindingGeneration).toBe(generation);
     expect(snapshots[1].bindingGeneration).toBe(generation);
     expect(snapshots.at(-1).bindingGeneration).toBe(next.row.binding_generation);
