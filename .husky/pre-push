@@ -1,5 +1,8 @@
-node ops/scripts/dev/preflight-push.mjs || exit 1
-# git 没有 post-push 钩子：后台等远端出现该 HEAD 后发布 local/preflight（CI verify 轮询 90 s）。
-# 推送失败/被拒时远端不会有该 SHA，后台进程超时退出且不发布。日志落 .git/local-preflight-publish.log。
-LOG="$(git rev-parse --git-path local-preflight-publish.log)"
-( node ops/scripts/dev/preflight-push.mjs --publish-after-push < /dev/null > "$LOG" 2>&1 & )
+node ops/scripts/dev/pre-push-fast.mjs || exit 1
+# 完整的 local/preflight（含全量 vitest）与 GitHub status 发布改由 release 时显式触发：
+#   PREFLIGHT_PUBLISH=1 git push ...   # 或 node ops/scripts/dev/preflight-push.mjs --publish
+# 避免每次 push 都在后台再重跑 8 分钟全量 preflight（#331/本机）。
+if [ "$PREFLIGHT_PUBLISH" = "1" ]; then
+  LOG="$(git rev-parse --git-path local-preflight-publish.log)"
+  ( node ops/scripts/dev/preflight-push.mjs --publish-after-push < /dev/null > "$LOG" 2>&1 & )
+fi
