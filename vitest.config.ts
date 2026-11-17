@@ -19,7 +19,9 @@ export default defineConfig({
     hookTimeout: 20_000,
     // Bound Vite transform pressure while real workerd/SQLite tests share the developer machine.
     // Keep file isolation, every discovered test, and the existing timeout limits.
-    maxWorkers: 4,
+    // #331/本机：maxWorkers=4 时并行的 DO/crypto 慢用例在全量跑里易超时（push/npm test 被卡）。
+    // 降到 2 减小争用（wall time 略增），不改任何断言/超时预算——仍是同批全量用例、同判据。
+    maxWorkers: 2,
     // Keep include project-local: inherited arrays concatenate rather than replace.
     projects: [
       {
