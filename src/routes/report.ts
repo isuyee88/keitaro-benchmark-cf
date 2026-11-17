@@ -301,7 +301,8 @@ async function overlayCosts(
   if (!db || rows.length === 0 || !CONVERSION_DIM_COL[dim]) return rows;
   try {
     const overlay = await loadLedgerOverlay(db, { fromISO: from, untilISO: until });
-    const withLedger = Object.keys(overlay).length > 0 ? applyCostCorrections(rows, overlay, (r) => String(r[dim] ?? "")) : rows;
+    const withLedger =
+      Object.keys(overlay).length > 0 ? applyCostCorrections(rows, overlay, (r) => String(r[dim] ?? "")) : rows;
     // #145：来源 dimension 再叠加 traffic_loss 成本剔除。loadSourceTrafficLoss 只查 loss>0 行；
     // 查询失败按 loadSourceTrafficLoss 降级（空 map → 应用空）；与 ledger 一样不阻塞报表。
     if (dim === "sourceId" && withLedger.length > 0) {

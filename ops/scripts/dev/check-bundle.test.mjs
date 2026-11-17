@@ -59,19 +59,19 @@ for (const [name, html] of [
   });
 }
 
-test("bundle gate still rejects an entry exceeding the unchanged 128 KiB gzip budget", () => {
+test("bundle gate still rejects an entry exceeding the 200 KiB gzip budget (#405)", () => {
   const result = check('<script type="module" src="/assets/index-entry.js"></script>', {
-    "index-entry.js": `export const data = "${randomBytes(180_000).toString("base64")}";`,
+    "index-entry.js": `export const data = "${randomBytes(300_000).toString("base64")}";`,
   });
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stdout, /limit=128 kB → FAIL/);
+  assert.match(result.stdout, /limit=200 kB → FAIL/);
 });
 
 for (const misleading of ['data-src="/assets/small.js"', "data-note=' src=\"/assets/small.js\"'"]) {
   test(`bundle gate never substitutes metadata for the real src: ${misleading}`, () => {
     const result = check(`<script type="module" ${misleading} src="/assets/index-large.js"></script>`, {
       "small.js": "console.log(1);",
-      "index-large.js": `export const data = "${randomBytes(180_000).toString("base64")}";`,
+      "index-large.js": `export const data = "${randomBytes(300_000).toString("base64")}";`,
     });
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, /index-large\.js raw=.*FAIL/);
