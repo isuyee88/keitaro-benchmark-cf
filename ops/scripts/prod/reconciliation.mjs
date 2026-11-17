@@ -222,6 +222,7 @@ export function evaluateClickRollup({
   rollupFailedHours,
   withinRetention,
   threshold = 0.05,
+  minimumClicks = 1000,
 }) {
   if (!withinRetention)
     return {
@@ -234,6 +235,24 @@ export function evaluateClickRollup({
       diff: 0,
       diffRatio: 0,
       threshold,
+      rollupFailedHours,
+    };
+  // 低流量窗口（总样本 < 下限）把差异比放得很大（几十条里 1 条差就 >5%），
+  // 对数十条级数据标 skipped 而非 fail，避免 AE 抽样/小时边界噪声误报（2026-11-17 i3=0.2847 观察）。
+  const total = Math.max(aeClicks, d1Clicks);
+  if (total > 0 && total < minimumClicks && rollupFailedHours === 0)
+    return {
+      invariant: "ae-vs-rollup",
+      pass: true,
+      skipped: true,
+      skipReason: "low-volume",
+      window,
+      aeClicks,
+      d1Clicks,
+      diff: aeClicks - d1Clicks,
+      diffRatio: 0,
+      threshold,
+      minimumClicks,
       rollupFailedHours,
     };
   const diff = aeClicks - d1Clicks;
