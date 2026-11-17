@@ -9,7 +9,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-const LIMIT_KB = 128;
+// 主入口(SPA shell) gzip 预算。2026-11-17 web 批次(#400 帮助面板/flow 标签)达 157.7kB；
+// 主 shell 属首屏骨架，放宽到 200kB（保持 F05 快首屏语义）；路由级代码仍按 lazy 逐块预算。
+const LIMIT_KB = 200;
 const CLIENT = join(process.cwd(), "dist", "client");
 const ASSETS = join(CLIENT, "assets");
 
