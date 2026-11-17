@@ -18,6 +18,14 @@ CREATE TABLE offer_capacity_counters (
   updated_at TEXT NOT NULL
 );
 
+-- 回填：为已存在 counted 转化的既有 Offer 预建计数行，避免上线后到首次日对账前 daily 缺口导致超发。
+-- total_used 精确回填；day_key/day_used 置空由首次对账补齐（新转化一旦落地即在同 batch 递增修好）。
+INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
+SELECT c.offer_id, COUNT(*), NULL, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+  FROM conversions c
+ WHERE c.capacity_counted = 1 AND c.offer_id IS NOT NULL
+ GROUP BY c.offer_id;
+
 UPDATE app_meta
    SET value = '1.32.0',
        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
