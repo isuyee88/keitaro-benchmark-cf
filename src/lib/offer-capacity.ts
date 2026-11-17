@@ -151,21 +151,23 @@ export async function readOfferCapacities(
   });
   const session = primary(db);
   const statements = [];
+  // 列表投影改读物化计数器（P2.5 的 offer_capacity_counters），O(1)/Offer。
+  // 旧的 conversions 全量聚合在模拟生产数据量下会 40s+ 超时（stage offers-list 500 根因）。
+  // 计数器只保留"最近一天"，非当天的一天按 0 计（与点击路径 loadCapacity(skipCounts) 同语义）；
+  // 后台看单条精确用量仍走 readOfferCapacity（聚合）。计数器每日由 Cron 对账。
   for (let offset = 0; offset < subjects.length; offset += 25) {
     const chunk = subjects.slice(offset, offset + 25);
     statements.push(
       session
         .prepare(
-          `WITH requested(since,until,id,timezone) AS (VALUES ${chunk.map(() => "(?,?,?,?)").join(",")})
-          SELECT o.*, COUNT(c.id) AS total_used,
-          COALESCE(SUM(CASE WHEN c.created_at >= r.since AND c.created_at < r.until THEN 1 ELSE 0 END),0) AS day_used
+          `WITH requested(id,timezone,local_date) AS (VALUES ${chunk.map(() => "(?,?,?)").join(",")})
+          SELECT o.*, COALESCE(cc.total_used,0) AS total_used,
+          CASE WHEN cc.day_key = r.local_date THEN COALESCE(cc.day_used,0) ELSE 0 END AS day_used
           FROM requested r JOIN offers o ON o.id = r.id AND o.conversion_timezone IS r.timezone
-          LEFT JOIN conversions c ON c.offer_id = CAST(o.id AS TEXT) AND c.capacity_counted = 1
+          LEFT JOIN offer_capacity_counters cc ON cc.offer_id = CAST(o.id AS TEXT)
           WHERE o.archived_at IS NULL GROUP BY o.id`,
         )
-        .bind(
-          ...chunk.flatMap((subject) => [subject.window.since, subject.window.until, subject.id, subject.timezone]),
-        ),
+        .bind(...chunk.flatMap((subject) => [subject.id, subject.timezone, subject.window.localDate])),
     );
   }
   const capacities = new Map<string, OfferCapacity>();
