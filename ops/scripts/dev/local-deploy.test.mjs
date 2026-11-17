@@ -211,6 +211,7 @@ function adapterFixture(
     acceptedFloor = false,
     uploadActivatedFailure = false,
     smoke = false,
+    failRegister = false,
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
@@ -352,6 +353,8 @@ function adapterFixture(
       const sql = a[a.indexOf("--command") + 1];
       if (sql.startsWith("UPDATE")) registered = false;
       if (sql.startsWith("INSERT")) registered = true;
+      if (failRegister && sql.startsWith("SELECT id,"))
+        return { status: 0, stdout: JSON.stringify([{ success: true, results: [] }]) };
       const results = sql.startsWith("SELECT COUNT")
         ? [{ active: registered ? 1 : 0 }]
         : sql.startsWith("SELECT id,")
@@ -590,6 +593,26 @@ test("real adapter rejects a resealed floor receipt with an impossible publicati
     false,
   );
 });
+test("real adapter persists a sanitized capture-register diagnostic on registration failure", async (t) => {
+  const f = adapterFixture(t, { failRegister: true });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /rollback confirmed/);
+  const directory = join(f.root, "common/local-releases", identity.releaseId);
+  const release = JSON.parse(readFileSync(join(directory, "release.json"), "utf8"));
+  assert.equal(release.status, "failure");
+  const diagnostic = JSON.parse(readFileSync(join(directory, "capture-register-diagnostic.json"), "utf8"));
+  assert.equal(diagnostic.schemaVersion, 1);
+  assert.equal(diagnostic.kind, "capture-register-diagnostic");
+  assert.equal(diagnostic.releaseId, identity.releaseId);
+  assert.equal(diagnostic.substep, "registration-validation");
+  assert.equal(diagnostic.category, "d1-unconfirmed");
+  assert.equal(diagnostic.cleanup.outcome, "closed");
+  assert.equal(diagnostic.release.version_tag, `gh-${sha}`);
+  const text = JSON.stringify(diagnostic);
+  assert.ok(!text.includes("SENSITIVE"));
+  assert.ok(!text.includes("fixture-only"));
+  assert.ok(!text.includes("CLOUDFLARE_API_TOKEN"));
+});
+
 test("real adapter reconciles failed upload which already activated v2 and restores accepted reader2", async (t) => {
   const f = adapterFixture(t, {
     publisher: "2",

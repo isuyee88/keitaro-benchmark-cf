@@ -1,7 +1,7 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,8 @@ function repository(t) {
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
-  git("init", "--quiet");
+  // 固定默认分支为 main：删除判定以 main 为已合并基线，测试可预测。
+  git("init", "--quiet", "-b", "main");
   writeFileSync(join(cwd, "tracked.txt"), "committed");
   git("add", ".");
   git(
@@ -40,7 +41,7 @@ function repository(t) {
     receiptPath,
     JSON.stringify({ version: 1, head, tree, checks: LOCAL_CHECKS.map((name) => ({ name, status: 0 })) }),
   );
-  return { cwd, receiptPath };
+  return { cwd, receiptPath, head, git };
 }
 test("CLI reuses only exact clean HEAD receipts without running npm", (t) => {
   const { cwd } = repository(t);
@@ -121,4 +122,77 @@ test("publish-after-push rejects combination with check flags", (t) => {
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /--publish cannot be combined/);
+});
+
+test("delete-only push of merged refs skips heavy checks but still archives the exact-HEAD receipt", (t) => {
+  const { cwd, head } = repository(t);
+  // 仅删除已合并分支：被删 ref 指向 main 的祖先提交，当前 HEAD 已有有效收据。
+  const input = `(delete) ${"0".repeat(40)} refs/heads/merged-feature ${head}\n`;
+  const result = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: fixtureEnv, input });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Delete-only push of merged refs/);
+  assert.doesNotMatch(result.stdout + result.stderr, /Reusing successful local checks/);
+  assert.equal(existsSync(join(cwd, ".git", "local-release-evidence", head, "preflight.json")), true);
+});
+
+test("content push never takes the delete-only skip path", (t) => {
+  const { cwd, head } = repository(t);
+  // 普通更新：stdin 含非删除行，走完整契约（收据有效则复用）。
+  const input = `refs/heads/main ${head} refs/heads/main ${"0".repeat(40)}\n`;
+  const result = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: fixtureEnv, input });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout + result.stderr, /Delete-only push/);
+  assert.match(result.stdout, /Reusing successful local checks/);
+});
+
+test("delete of an unmerged branch does not skip heavy checks", (t) => {
+  const { cwd, git, head } = repository(t);
+  // 在 main 外建一个未合并提交，作为被删远程分支的旧 oid。
+  git("checkout", "--quiet", "-b", "unmerged-feature");
+  writeFileSync(join(cwd, "unmerged.txt"), "feature");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Preflight Test",
+    "-c",
+    "user.email=preflight@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "test: unmerged",
+  );
+  const unmerged = git("rev-parse", "HEAD");
+  git("checkout", "--quiet", "main");
+  const input = `(delete) ${"0".repeat(40)} refs/heads/unmerged-feature ${unmerged}\n`;
+  const result = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: fixtureEnv, input });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout + result.stderr, /Delete-only push/);
+  assert.match(result.stdout, /Reusing successful local checks/);
+  assert.equal(existsSync(join(cwd, ".git", "local-release-evidence", head, "preflight.json")), true);
+});
+
+test("malformed or missing hook input never bypasses the full contract", (t) => {
+  const { cwd } = repository(t);
+  for (const input of ["", "refs/heads/main only-two-fields\n", "(delete) only-one-short-line\n"]) {
+    const result = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: fixtureEnv, input });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /Delete-only push/);
+  }
+});
+
+test("delete-only merged push with --full still runs the heavy suite", (t) => {
+  const { cwd, head } = repository(t);
+  const input = `(delete) ${"0".repeat(40)} refs/heads/merged-feature ${head}\n`;
+  const result = spawnSync(process.execPath, [script, "--full"], { cwd, encoding: "utf8", env: fixtureEnv, input });
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.stdout + result.stderr, /Delete-only push/);
+});
+
+test("delete-only merged push with an uncovered HEAD still runs the heavy suite", (t) => {
+  const { cwd, receiptPath, head } = repository(t);
+  writeFileSync(receiptPath, JSON.stringify({ version: 1, head: "0".repeat(40), tree: "0".repeat(40), checks: [] }));
+  const input = `(delete) ${"0".repeat(40)} refs/heads/merged-feature ${head}\n`;
+  const result = spawnSync(process.execPath, [script], { cwd, encoding: "utf8", env: fixtureEnv, input });
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.stdout + result.stderr, /Delete-only push/);
 });

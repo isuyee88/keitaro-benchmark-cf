@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // Fast checks are cached by exact HEAD/tree; stage verification and deployment also run locally.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -23,6 +23,64 @@ function requireClean() {
   if (output("git", ["status", "--porcelain", "--untracked-files=normal"])) {
     throw new Error("Commit or preserve worktree changes before certifying this exact HEAD.");
   }
+}
+function tryExit(command, args) {
+  // 非抛出式退出：用于删除判定的只读 git 探测，失败当作“无法判定/未合并”。
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  return { exitCode: result.status, stdout: String(result.stdout ?? "").trim() };
+}
+function integrationBranch() {
+  // 已合并判定以 main 为准；若本地/远端都没有 main，退回当前检出分支，最后兜底 main。
+  for (const ref of ["refs/heads/main", "refs/remotes/origin/main", "refs/heads/master"]) {
+    if (tryExit("git", ["rev-parse", "--verify", ref]).exitCode === 0) return ref;
+  }
+  const current = tryExit("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (current.exitCode === 0 && current.stdout && current.stdout !== "HEAD") return `refs/heads/${current.stdout}`;
+  return "refs/heads/main";
+}
+function deletedRefsMerged(refs, integration) {
+  // 仅当被删 ref 是分支且其指向的提交已是 integration 的祖先，才视为“已合并”。
+  for (const ref of refs) {
+    if (!ref.remoteRef.startsWith("refs/heads/") || !/^[0-9a-f]{40}$/i.test(ref.remoteOid)) return false;
+    if (tryExit("git", ["merge-base", "--is-ancestor", ref.remoteOid, integration]).exitCode !== 0) return false;
+  }
+  return refs.length > 0;
+}
+function readHookRefs() {
+  // 钩子经 stdin 传入 ref 更新行；无管道/TTY（例如独立 CLI）视为不可判定，保持现有检查。
+  if (process.stdin.isTTY) return "";
+  try {
+    return readFileSync(0, "utf8");
+  } catch {
+    return "";
+  }
+}
+function deleteOnlyPushRefs() {
+  const lines = readHookRefs()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  if (lines.length === 0) return null;
+  const refs = [];
+  for (const line of lines) {
+    const parts = line.split(/\s+/);
+    if (parts.length < 4) return null;
+    const [localRef, localOid, remoteRef, remoteOid] = parts;
+    refs.push({
+      localRef,
+      localOid,
+      remoteRef,
+      remoteOid,
+      isDeletion: localRef === "(delete)" || /^0{40}$/.test(localOid),
+    });
+  }
+  if (!refs.every((ref) => ref.isDeletion)) return null;
+  return refs;
+}
+function isDeletedMergedPush() {
+  const refs = deleteOnlyPushRefs();
+  if (!refs) return false;
+  return deletedRefsMerged(refs, integrationBranch());
 }
 function readReceipt(path) {
   try {
@@ -85,7 +143,15 @@ try {
     ]);
     console.log(`[preflight] Published local/preflight success for ${head}`);
   } else {
-    if (flags.has("--full") || !validReceipt(readReceipt(path), head, tree)) {
+    const covered = validReceipt(readReceipt(path), head, tree);
+    // 只删除已合并 ref 的 push 未上传任何内容，且当前 HEAD 已有收据：跳过重型检查，
+    // 但仍按精确 HEAD 归档收据，保持发布证据一致。--full/--e2e/收据缺失/内容推送都不跳过。
+    const deleteOnlyMerged = covered && !flags.has("--full") && !flags.has("--e2e") && isDeletedMergedPush();
+    if (deleteOnlyMerged) {
+      console.log(
+        `[preflight] Delete-only push of merged refs from receipt-covered HEAD ${head}; skipping heavy checks`,
+      );
+    } else if (flags.has("--full") || !covered) {
       if (existsSync(path)) unlinkSync(path);
       const scripts = readdirSync("ops/scripts", { recursive: true })
         .filter((path) => path.endsWith(".test.mjs"))

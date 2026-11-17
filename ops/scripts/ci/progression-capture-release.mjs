@@ -12,6 +12,130 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const text = (value) => `CAST(X'${Buffer.from(value, "utf8").toString("hex")}' AS TEXT)`;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
+// #322：仅持久化受限的白名单诊断，绝不写出原始 stdout/stderr、异常消息、堆栈、
+// 头部、cookie、令牌、凭据、body、SQL 或命令参数数组。
+export const REGISTRATION_SUBSTEPS = Object.freeze([
+  "target-validation",
+  "deployment-read",
+  "version-read",
+  "health-read",
+  "proof-validation",
+  "deployment-recheck",
+  "registration-write",
+  "registration-readback",
+  "registration-validation",
+]);
+const TRANSPORT_CODES = new Set([
+  "UND_ERR_REACHED_UPSTREAM",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_ABSOLUTE_URI",
+  "UND_ERR_DESTROYED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EPIPE",
+]);
+const TIMEOUT_CODES = new Set([
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+function firstTransportCode(error) {
+  // 沿 cause 链检索白名单传输码；非白名单码一律丢弃，防止敏感 code 外泄。
+  let current = error;
+  for (let depth = 0; current && depth < 4; depth++) {
+    const code = current?.code;
+    if (typeof code === "string" && TRANSPORT_CODES.has(code)) return code;
+    current = current?.cause ?? null;
+  }
+  return null;
+}
+function sanitizedExitCode(error) {
+  const value = error?.exitCode;
+  return Number.isInteger(value) && value >= 0 && value <= 255 ? value : null;
+}
+export function classifyCaptureRegistrationError(error, substep = "unknown") {
+  // 分类只依赖本仓固定的安全错误标记，不读取用户输入、远程输出或凭据。
+  const name = error?.name ?? "";
+  const message = error instanceof Error ? error.message : "";
+  const transportCode = firstTransportCode(error);
+  const exitCode = sanitizedExitCode(error);
+  const d1Substep = ["registration-write", "registration-readback", "registration-validation"].includes(substep);
+  let category = "unknown";
+  if (
+    name === "TimeoutError" ||
+    (transportCode !== null && TIMEOUT_CODES.has(transportCode)) ||
+    message.includes("SNAPSHOT_TIMEOUT")
+  ) {
+    category = "timeout";
+  } else if (transportCode !== null) {
+    category = "transport";
+  } else if (error?.code === "SNAPSHOT_REJECTED" || message.includes("SNAPSHOT_REJECTED")) {
+    category = "nonzero-command";
+  } else if (
+    message === "Cloudflare JSON evidence unavailable; raw output withheld" ||
+    message === "Capture release Wrangler JSON incomplete"
+  ) {
+    category = "invalid-json";
+  } else if (
+    message === "Capture release health does not match the exact release" ||
+    message === "Invalid capture release evidence"
+  ) {
+    category = "proof-mismatch";
+  } else if (message === "Capture release changed during verification") {
+    category = "race";
+  } else if (
+    message === "Capture release D1 acknowledgement incomplete" ||
+    message === "Capture release registration is unconfirmed" ||
+    message === "Capture release closure is unconfirmed; deployment blocked" ||
+    // 写/读回 D1 时的未分类失败本质上就是“未确认的 D1 结果”。
+    d1Substep
+  ) {
+    category = "d1-unconfirmed";
+  }
+  return {
+    category,
+    ...(exitCode !== null ? { exitCode } : {}),
+    ...(transportCode !== null ? { transportCode } : {}),
+  };
+}
+export function captureRegistrationFailure({
+  substep,
+  error,
+  identity = null,
+  cleanup = "unconfirmed",
+  releaseId = null,
+  at = new Date().toISOString(),
+}) {
+  const { category, exitCode, transportCode } = classifyCaptureRegistrationError(error, substep);
+  return {
+    schemaVersion: 1,
+    kind: "capture-register-diagnostic",
+    ...(typeof releaseId === "string" && releaseId ? { releaseId } : {}),
+    release: {
+      deployment_id: identity?.deployment_id ?? null,
+      version_id: identity?.version_id ?? null,
+      version_tag: identity?.version_tag ?? null,
+    },
+    substep: REGISTRATION_SUBSTEPS.includes(substep) ? substep : "unknown",
+    category,
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(transportCode !== undefined ? { transportCode } : {}),
+    cleanup: { outcome: cleanup === "closed" ? "closed" : "unconfirmed" },
+    at,
+  };
+}
+
 export function captureReleaseTarget(config) {
   const bindings = config?.d1_databases;
   const db = Array.isArray(bindings) ? bindings.filter((item) => item?.binding === "DB") : [];
@@ -143,22 +267,33 @@ async function readHealth(base) {
   }
 }
 
-export async function registerCaptureRelease(target, options, { run, fetchHealth = readHealth }) {
+export async function registerCaptureRelease(target, options, { run, fetchHealth = readHealth, writeDiagnostic } = {}) {
   assertTarget(target);
+  let substep = "target-validation";
+  let identity = null;
   try {
+    substep = "target-validation";
     assertBase(options.base);
+    substep = "deployment-read";
     const snapshot = await run(["deployments", "status", "--name", WORKER, "--json"]);
     const deployment = activeDeployment(snapshot);
+    substep = "version-read";
     const version = await run(["versions", "view", deployment.versions[0].version_id, "--name", WORKER, "--json"]);
+    identity = { deployment_id: deployment.id, version_id: version.id, version_tag: options.tag };
+    substep = "health-read";
     const health = await fetchHealth(options.base);
+    substep = "proof-validation";
     const proof = { deployment: snapshot, version, health, expectedTag: options.tag, expectedMessage: options.message };
     const sql = captureReleaseSql(proof);
     // Confirm that health verification did not race another deployment before granting authority.
+    substep = "deployment-recheck";
     const current = activeDeployment(await run(["deployments", "status", "--name", WORKER, "--json"]));
     if (current.id !== deployment.id || current.versions[0].version_id !== deployment.versions[0].version_id) {
       throw new Error("Capture release changed during verification");
     }
+    substep = "registration-write";
     await execute(target, run, sql);
+    substep = "registration-readback";
     const rows = await execute(
       target,
       run,
@@ -166,6 +301,7 @@ export async function registerCaptureRelease(target, options, { run, fetchHealth
       (SELECT COUNT(*) FROM progression_capture_deployments WHERE resource_role='production' AND revoked_at IS NULL) AS active
       FROM progression_capture_deployments WHERE id=${text(deployment.id)}`,
     );
+    substep = "registration-validation";
     const row = rows[0];
     if (
       rows.length !== 1 ||
@@ -180,14 +316,30 @@ export async function registerCaptureRelease(target, options, { run, fetchHealth
     ) {
       throw new Error("Capture release registration is unconfirmed");
     }
-  } catch {
+  } catch (error) {
     // Even an acknowledged D1 write can be followed by an unknown network result. Close rather than infer success.
+    let cleanup = "unconfirmed";
     try {
       await revokeCaptureRelease(target, run);
+      cleanup = "closed";
     } catch {
-      throw new Error("Capture release enrollment failed and closure is unconfirmed; manual reconciliation required");
+      // 清理也失败：保留原始失败分类，关闭结果记为未确认。
     }
-    throw new Error("Capture release enrollment failed; capture remains closed");
+    if (typeof writeDiagnostic === "function") {
+      try {
+        await writeDiagnostic(
+          captureRegistrationFailure({ substep, error, identity, cleanup, releaseId: options.releaseId }),
+        );
+      } catch {
+        // 诊断持久化失败绝不能跳过关闭/恢复路径。
+      }
+    }
+    if (cleanup !== "closed") {
+      throw new Error("Capture release enrollment failed and closure is unconfirmed; manual reconciliation required", {
+        cause: error,
+      });
+    }
+    throw new Error("Capture release enrollment failed; capture remains closed", { cause: error });
   }
 }
 

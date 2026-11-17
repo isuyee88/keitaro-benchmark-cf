@@ -192,7 +192,12 @@ export function createLocalDeployIo({
       timeout,
       maxBuffer: 8 * 1024 * 1024,
     });
-    if (result.error || result.signal || result.status !== 0) throw snapshotCommandError(result);
+    if (result.error || result.signal || result.status !== 0) {
+      const error = snapshotCommandError(result);
+      // 可用时保留纯净的数字命令退出码，供 #322 结构化诊断分类使用。
+      if (Number.isInteger(result.status)) error.exitCode = result.status;
+      throw error;
+    }
     const output = String(result.stdout ?? "");
     return trim ? output.trim() : output;
   };
@@ -605,9 +610,16 @@ export function createLocalDeployIo({
     register: async () =>
       registerCaptureRelease(
         target,
-        { base: "https://p.isuyee.com", tag: `gh-${identity.sha}`, message: identity.message },
+        {
+          base: "https://p.isuyee.com",
+          tag: `gh-${identity.sha}`,
+          message: identity.message,
+          releaseId: identity.releaseId,
+        },
         {
           run: wranglerJson,
+          // #322：注册失败时把受限的结构化诊断写到 release.json 旁边。
+          writeDiagnostic: (diagnostic) => writeJson(file("capture-register-diagnostic.json"), diagnostic),
           fetchHealth: async (base) => {
             const response = await fetchImpl(`${base}/api/health`, {
               redirect: "error",
