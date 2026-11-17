@@ -18,6 +18,24 @@ describe("#143 fresh Offer capacity and bounded fallback", () => {
       .bind(id, `https://offer-${id}.example/`, ...(extra ? [extra] : []))
       .run();
   }
+  it("P0.5: 点击路径对未开 cap 的 Offer 跳过 conversions 聚合，后台展示仍计数", async () => {
+    // conversion_cap_enabled=0、无 cap → 点击只判 exhausted（恒 false），不扫 conversions。
+    await DB.prepare(
+      "INSERT INTO offers (id,name,url,conversion_cap_enabled,conversion_timezone) VALUES (?, 'NoCap', ?, 0, 'Asia/Shanghai')",
+    )
+      .bind(9, "https://n.example/")
+      .run();
+    await conversion("c1", "9");
+    await conversion("c2", "9");
+    const r = await resolveCapacityOffer(DB, "9", now);
+    expect(r?.capacity.exhausted).toBe(false);
+    expect(r?.capacity.day.used).toBe(0); // 点击路径未开 cap 不计用量
+    expect(r?.capacity.total.used).toBe(0);
+    // 后台用量展示仍走带计数路径，未开 cap 也显示真实用量。
+    const admin = await readOfferCapacity(DB, "9", now);
+    expect(admin?.day.used).toBe(2);
+    expect(admin?.capacityNone).toBeUndefined();
+  });
   async function conversion(id: string, offerId = "1", createdAt = "2026-11-09T16:00:00.000Z") {
     await writePostbackConversion(DB, {
       conversionId: id,

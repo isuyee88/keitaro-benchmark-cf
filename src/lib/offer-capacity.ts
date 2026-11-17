@@ -77,6 +77,10 @@ function cap(value: unknown): number | null {
 }
 
 const primary = (db: D1Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);
+/** 未开 capacity cap 时的轻量读取：只取 offer 元数据与网络参数，不扫描 conversions（省 C 行读）。 */
+const USAGE_LITE_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters
+FROM offers o LEFT JOIN networks n ON n.id=o.network_id AND n.status='active' AND n.archived_at IS NULL
+WHERE o.id = ? AND o.conversion_timezone IS ? AND o.archived_at IS NULL`;
 const USAGE_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters, COUNT(c.id) AS total_used,
   COALESCE(SUM(CASE WHEN c.created_at >= ? AND c.created_at < ? THEN 1 ELSE 0 END),0) AS day_used
   FROM offers o LEFT JOIN networks n ON n.id=o.network_id AND n.status='active' AND n.archived_at IS NULL
@@ -174,7 +178,7 @@ export async function readOfferCapacities(
   return capacities;
 }
 
-async function loadCapacity(db: D1Database, offerId: string, nowMs: number) {
+async function loadCapacity(db: D1Database, offerId: string, nowMs: number, skipCounts = false) {
   const row = await primary(db)
     .prepare(
       "SELECT id,url,status,archived_at,conversion_cap_enabled,daily_cap,total_cap,conversion_timezone,alternative_offer_id,redirect_type FROM offers WHERE id = ? AND archived_at IS NULL",
@@ -184,6 +188,14 @@ async function loadCapacity(db: D1Database, offerId: string, nowMs: number) {
   if (!row) return null;
   const timezone = row.conversion_timezone || "UTC";
   const window = offerCapacityDay(timezone, nowMs);
+  // #379 P0.5：conversion_cap_enabled!==1 时 exhausted 恒为 false（capacityFromUsage 依 enabled 判定），
+  // 点击路径不需要用量，跳过 conversions 全量聚合（每击省 C 行读 + ~80ms），后台展示仍走带计数路径。
+  if (skipCounts && row.conversion_cap_enabled !== 1) {
+    const lite = await primary(db).prepare(USAGE_LITE_SQL).bind(offerId, row.conversion_timezone).first<UsageRow>();
+    if (!lite) throw new Error("Offer capacity unavailable");
+    const capacity = capacityFromUsage({ ...lite, total_used: 0, day_used: 0 }, window);
+    return { row: lite, capacity };
+  }
   // Read counts and current configuration together; a concurrent zone edit cannot become available zero.
   const usage = await primary(db)
     .prepare(USAGE_SQL)
@@ -220,7 +232,8 @@ export async function resolveCapacityOffer(
   const seen = new Set<string>();
   for (let hop = 0; hop < MAX_ALTERNATIVE_HOPS && offerId && !seen.has(offerId); hop++) {
     seen.add(offerId);
-    const loaded = await loadCapacity(db, offerId, nowMs);
+    // 点击交付只判 exhausted；未开 cap 时跳过 conversions 聚合（P0.5）。后台用量展示走 readOfferCapacity(s)。
+    const loaded = await loadCapacity(db, offerId, nowMs, true);
     if (!loaded || loaded.row.archived_at || loaded.row.status !== "active") return null;
     if (!loaded.capacity.exhausted)
       return {
