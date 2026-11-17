@@ -40,7 +40,7 @@ export {
   analytics_engine_worker_default as default
 };
 `;
-const VERSIONS = { pluginVersion: "1.67.0", miniflareVersion: "5.20261101.0-beta" };
+const VERSIONS = { pluginVersion: "1.70.0", miniflareVersion: "5.20261116.0-beta" };
 const HASH = (source) => createHash("sha256").update(source).digest("hex");
 const PATCHED_HASH = "42b004b482d12382839d6b96e9e88ca257edb122b66ea2af51fec3bc9649507f";
 
