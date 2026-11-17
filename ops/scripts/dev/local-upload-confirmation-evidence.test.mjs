@@ -151,6 +151,28 @@ test("strict proof rejects invented check names and conflicting extra summaries"
   assert.throws(() => api.strictVerificationProof(output + "\n[prod-verify] FAIL — passed=7 failed=1 skipped=0"));
 });
 
+test("accepts a post-upload shape with the domain-reconcile diagnostic extra (f46c0c02)", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "confirm-post-upload-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { ORIGINAL_FILES, POST_UPLOAD_FILES, readOriginalArchive } = api;
+  const releaseId = "33333333-3333-4333-8333-333333333333";
+  const names = [...POST_UPLOAD_FILES, "domain-reconcile.json"];
+  for (const name of names) {
+    const value =
+      name === "release.json" ? { releaseId, failedStep: "lifecycle-after-upload", uploadAttempted: true } : { name };
+    writeFileSync(join(dir, name), name.endsWith(".json") ? JSON.stringify(value) : "[prod-verify] PASS — passed=4\n");
+  }
+  const common = mkdtempSync(join(tmpdir(), "confirm-post-common-"));
+  t.after(() => rmSync(common, { recursive: true, force: true }));
+  const archiveDir = join(common, "local-releases", releaseId);
+  mkdirSync(archiveDir, { recursive: true });
+  for (const name of names) writeFileSync(join(archiveDir, name), readFileSync(join(dir, name)));
+  const result = readOriginalArchive(common, releaseId);
+  assert.equal(result.shape, "post-upload-failed");
+  assert.deepEqual(result.files.map((f) => f.path).sort(), [...POST_UPLOAD_FILES].sort());
+  assert.equal(result.records["release.json"].failedStep, "lifecycle-after-upload");
+});
+
 test("original archive reader accepts the exact capture-register failure shape", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "confirm-original-capture-fail-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
