@@ -1,5 +1,6 @@
 import type { Ct3TokenPayload, Env } from "../types";
 import { loadFlowRuntimeVersion, loadLandingRuntimeVersion, type FlowRuntimeVersion } from "./runtime-versions";
+import { loadFlowRuntimeVersionCached, loadLandingRuntimeVersionCached } from "./runtime-version-cache";
 import { signCtaToken, type CtaTokenPayload } from "./cta-token";
 import { createCt3 } from "./ct3";
 import { buildOfferRedirectUrl } from "./click-url";
@@ -309,7 +310,7 @@ export async function prepareIndependentEntry(
     if (!Number.isFinite(nowMs)) return unavailable();
     const macros = checkedMacros(input.macros);
     const version = await storageRead(() =>
-      loadFlowRuntimeVersion(env.DB, input.version.flowId, input.version.flowVersionId),
+      loadFlowRuntimeVersionCached(env.DB, env.DOMAIN_CONFIG_CACHE, input.version.flowId, input.version.flowVersionId),
     );
     if (
       !version ||
@@ -377,7 +378,9 @@ export async function prepareIndependentEntry(
         nowMs,
       );
     const reference = version.landingPool.find((row) => row.landingId === landingId)!;
-    const landing = await storageRead(() => loadLandingRuntimeVersion(env.DB, landingId, reference.landingVersionId));
+    const landing = await storageRead(() =>
+      loadLandingRuntimeVersionCached(env.DB, env.LANDING_PAGE_CACHE, landingId, reference.landingVersionId),
+    );
     if (!landing) return unavailable();
     const actual =
       selectionStage === "before"
