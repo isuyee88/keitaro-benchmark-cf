@@ -189,6 +189,29 @@ function customColumn(metric: CompiledMetric): MetricColumn {
   };
 }
 
+// #170：报表过滤操作符（与服务端 eq/neq/in/not_in 及 `<op>:<value>` 编码一致）。
+type ReportFilterOperator = "eq" | "neq" | "in" | "not_in";
+const REPORT_FILTER_OPERATORS: ReadonlyArray<{ value: ReportFilterOperator; label: string }> = [
+  { value: "eq", label: "Equals" },
+  { value: "neq", label: "Not equals" },
+  { value: "in", label: "In list (comma separated)" },
+  { value: "not_in", label: "Not in list (comma separated)" },
+];
+function splitReportFilter(raw: string | undefined): { op: ReportFilterOperator; value: string } {
+  if (raw) {
+    const idx = raw.indexOf(":");
+    if (idx > 0) {
+      const op = raw.slice(0, idx).toLowerCase();
+      if (REPORT_FILTER_OPERATORS.some((candidate) => candidate.value === op))
+        return { op: op as ReportFilterOperator, value: raw.slice(idx + 1) };
+    }
+  }
+  return { op: "eq", value: raw ?? "" };
+}
+function encodeReportFilter(op: ReportFilterOperator, value: string): string {
+  return op === "eq" ? value : `${op}:${value}`;
+}
+
 const CHIPS: Array<{ dim?: Dim; label: string; disabled?: boolean }> = [
   { dim: "sourceId", label: "Source" },
   { dim: "flowId", label: "Flow" },
@@ -292,6 +315,8 @@ export default function CreateReport() {
   const [dateOpen, setDateOpen] = useState(false);
   const [openChip, setOpenChip] = useState<Dim | null>(null);
   const [chipDraft, setChipDraft] = useState("");
+  // #170：过滤操作符（服务端认 eq/neq/in/not_in；编码为 `<op>:<value>`，无前缀=eq）。
+  const [chipOperator, setChipOperator] = useState<ReportFilterOperator>("eq");
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
   const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
@@ -405,7 +430,9 @@ export default function CreateReport() {
       return;
     }
     setOpenChip(dim);
-    setChipDraft(filters[dim] ?? "");
+    const parsed = splitReportFilter(filters[dim]);
+    setChipOperator(parsed.op);
+    setChipDraft(parsed.value);
   };
 
   const commitChip = () => {
@@ -413,7 +440,8 @@ export default function CreateReport() {
     const dim = openChip;
     setFilters((cur) => {
       const next = { ...cur };
-      if (chipDraft.trim()) next[dim] = chipDraft.trim();
+      const trimmed = chipDraft.trim();
+      if (trimmed) next[dim] = encodeReportFilter(chipOperator, trimmed);
       else delete next[dim];
       return next;
     });
@@ -471,8 +499,23 @@ export default function CreateReport() {
               </button>
               {openChip === chip.dim && (
                 <div className="absolute left-0 top-10 z-30 w-64 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg">
+                  <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-op-${chip.dim}`}>
+                    {chip.label} — operator
+                  </label>
+                  <select
+                    id={`chip-op-${chip.dim}`}
+                    className="tc-input mt-1 w-full"
+                    value={chipOperator}
+                    onChange={(e) => setChipOperator(e.target.value as ReportFilterOperator)}
+                  >
+                    {REPORT_FILTER_OPERATORS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
                   <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-${chip.dim}`}>
-                    {chip.label}
+                    {chip.label} — value
                   </label>
                   <input
                     id={`chip-${chip.dim}`}
