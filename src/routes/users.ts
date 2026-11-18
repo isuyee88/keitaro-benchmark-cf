@@ -1,0 +1,182 @@
+// routes/users.ts —— #70 用户管理（仅 administrator；/api/admin/users）。
+// GET / → 列表；POST / → 新建；PUT /:id → 改角色/权限/口令/用户名；DELETE /:id → 停用（archived）。
+// 保护：不可移除/停用最后一个管理员；不可停用当前登录用户。口令 PBKDF2（users.ts）。
+import { Hono } from "hono";
+import { z } from "zod";
+
+import type { Env } from "../types";
+import { bearerToken } from "../lib/auth";
+import { verifyJwt } from "../lib/jwt";
+import { AUTH_OBJECTS, ROLES, hashPassword, userPublic, type Role, type UserRow } from "../lib/users";
+
+export const users = new Hono<{ Bindings: Env }>();
+
+const permissionShape = z.record(z.string(), z.array(z.enum(["read", "write"])));
+const createSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z0-9._@-]+$/),
+  password: z.string().min(8).max(200),
+  role: z.enum(ROLES),
+  permissions: permissionShape.optional(),
+});
+const updateSchema = z
+  .object({
+    username: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .regex(/^[A-Za-z0-9._@-]+$/)
+      .optional(),
+    password: z.string().min(8).max(200).optional(),
+    role: z.enum(ROLES).optional(),
+    permissions: permissionShape.optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, { message: "no fields to update" });
+
+/** 权限对象白名单校验：未知对象直接 400（不静默丢弃）；动作仅 read/write。 */
+function sanitizePermissions(raw: Record<string, unknown> | undefined): string {
+  if (!raw) return "{}";
+  const normalized: Record<string, string[]> = {};
+  for (const object of Object.keys(raw)) {
+    if (!(AUTH_OBJECTS as readonly string[]).includes(object)) throw new Error(`unknown permission object: ${object}`);
+    const value = raw[object];
+    if (Array.isArray(value)) {
+      const actions = value.filter((action): action is "read" | "write" => action === "read" || action === "write");
+      if (actions.length > 0) normalized[object] = [...new Set(actions)];
+    }
+  }
+  return JSON.stringify(normalized);
+}
+
+function publicUser(row: UserRow) {
+  return userPublic(row);
+}
+
+async function adminCount(c: { env: { DB: Env["DB"] } }): Promise<number> {
+  const row = await c.env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM users WHERE role = 'administrator' AND archived_at IS NULL",
+  ).first<{ n: number }>();
+  return Number(row?.n ?? 0);
+}
+
+async function currentUsername(c: {
+  req: { header(name: string): string | undefined };
+  env: Env;
+}): Promise<string | null> {
+  const claims = await verifyJwt(bearerToken(c.req.header("authorization")) ?? "", c.env.ADMIN_JWT_SECRET);
+  return claims?.sub ?? null;
+}
+
+users.get("/", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const res = await c.env.DB.prepare(
+    "SELECT id, username, password_hash, role, permissions FROM users WHERE archived_at IS NULL ORDER BY id ASC",
+  ).all<UserRow>();
+  return c.json({ ok: true, users: (res.results ?? []).map(publicUser) });
+});
+
+users.post("/", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const parsed = createSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success)
+    return c.json({ ok: false, status: 400, error: "invalid user payload", issues: parsed.error.issues }, 400);
+  let permissions: string;
+  try {
+    permissions = sanitizePermissions(parsed.data.permissions);
+  } catch (error) {
+    return c.json({ ok: false, status: 400, error: (error as Error).message }, 400);
+  }
+  const hash = await hashPassword(parsed.data.password);
+  try {
+    await c.env.DB.prepare("INSERT INTO users (username, password_hash, role, permissions) VALUES (?, ?, ?, ?)")
+      .bind(parsed.data.username, hash, parsed.data.role, permissions)
+      .run();
+  } catch (error) {
+    if (/UNIQUE/i.test((error as Error).message))
+      return c.json({ ok: false, status: 409, error: "username exists" }, 409);
+    throw error;
+  }
+  const row = await c.env.DB.prepare(
+    "SELECT id, username, password_hash, role, permissions FROM users WHERE username = ?",
+  )
+    .bind(parsed.data.username)
+    .first<UserRow>();
+  return c.json({ ok: true, user: row ? publicUser(row) : null }, 201);
+});
+
+users.put("/:id", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
+  const existing = await c.env.DB.prepare(
+    "SELECT id, username, password_hash, role, permissions FROM users WHERE id = ? AND archived_at IS NULL",
+  )
+    .bind(id)
+    .first<UserRow>();
+  if (!existing) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
+  const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success)
+    return c.json({ ok: false, status: 400, error: "invalid user payload", issues: parsed.error.issues }, 400);
+  const body = parsed.data;
+
+  // 最后管理员保护：管理员降级为 member 前需仍有其他活跃管理员。
+  if (existing.role === "administrator" && body.role === "member") {
+    const admins = await c.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM users WHERE role = 'administrator' AND archived_at IS NULL AND id != ?",
+    )
+      .bind(id)
+      .first<{ n: number }>();
+    if (Number(admins?.n ?? 0) === 0)
+      return c.json({ ok: false, status: 409, error: "cannot demote the last administrator" }, 409);
+  }
+  let permissions: string | undefined;
+  if (body.permissions) {
+    try {
+      permissions = sanitizePermissions(body.permissions);
+    } catch (error) {
+      return c.json({ ok: false, status: 400, error: (error as Error).message }, 400);
+    }
+  }
+  const passwordHash = body.password ? await hashPassword(body.password) : undefined;
+  await c.env.DB.prepare(
+    `UPDATE users SET
+      username = COALESCE(?, username),
+      password_hash = COALESCE(?, password_hash),
+      role = COALESCE(?, role),
+      permissions = COALESCE(?, permissions),
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE id = ? AND archived_at IS NULL`,
+  )
+    .bind(body.username ?? null, passwordHash ?? null, body.role ?? null, permissions ?? null, id)
+    .run();
+  const row = await c.env.DB.prepare("SELECT id, username, password_hash, role, permissions FROM users WHERE id = ?")
+    .bind(id)
+    .first<UserRow>();
+  return c.json({ ok: true, user: row ? publicUser(row) : null });
+});
+
+users.delete("/:id", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
+  const existing = await c.env.DB.prepare("SELECT id, username, role FROM users WHERE id = ? AND archived_at IS NULL")
+    .bind(id)
+    .first<{ id: number; username: string; role: Role }>();
+  if (!existing) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
+  const me = await currentUsername(c);
+  if (me && existing.username === me)
+    return c.json({ ok: false, status: 409, error: "cannot archive the current user" }, 409);
+  if (existing.role === "administrator" && (await adminCount(c)) <= 1)
+    return c.json({ ok: false, status: 409, error: "cannot archive the last administrator" }, 409);
+  await c.env.DB.prepare(
+    "UPDATE users SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+  )
+    .bind(id)
+    .run();
+  return c.json({ ok: true, archived: id });
+});
