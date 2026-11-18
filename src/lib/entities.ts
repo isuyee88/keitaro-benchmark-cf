@@ -867,6 +867,33 @@ export function serializeEntityRows<T extends Record<string, unknown>>(rows: T[]
   return rows.map(serializeEntityRow);
 }
 
+/** #144 P3：landing 的关联 offer 计数 = 该 landing 名下全部 flow 的 distinct offer
+ *  （flows.offer_id，TEXT id；不触碰 flow_offer_pool 的 INTEGER id，规避类型混杂误算）。
+ *  批量按 landing id 分块（每块 ≤99 个绑定变量）。 */
+export async function readLandingOfferCounts(
+  db: D1Database,
+  rows: ReadonlyArray<Record<string, unknown>>,
+): Promise<Map<string, number>> {
+  const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "")).filter(Boolean)));
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  const CHUNK = 99;
+  for (let offset = 0; offset < ids.length; offset += CHUNK) {
+    const chunk = ids.slice(offset, offset + CHUNK);
+    const sql = `WITH l(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
+      SELECT l.id AS id,
+        (SELECT COUNT(DISTINCT f.offer_id) FROM flows f
+          WHERE f.landing_id = l.id AND f.offer_id IS NOT NULL) AS offer_count
+      FROM l`;
+    const res = await db
+      .prepare(sql)
+      .bind(...chunk)
+      .all<{ id: string; offer_count: number }>();
+    for (const row of res.results ?? []) out.set(String(row.id), Number(row.offer_count ?? 0));
+  }
+  return out;
+}
+
 export function updateEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {
   const sets = def.fields.map((f) => `${f} = ?`).join(", ");
   const sql = `UPDATE ${def.table} SET ${sets}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL`;

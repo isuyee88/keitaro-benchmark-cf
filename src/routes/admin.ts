@@ -26,6 +26,7 @@ import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-con
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
+import { readLandingOfferCounts } from "../lib/entities";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain } from "../lib/domain-check";
 import { attachDomain, createCloudflareClient, detachDomain, type CloudflareClient } from "../lib/domain-orchestration";
@@ -207,21 +208,30 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         /* Usage failure stays distinct from an available zero. */
       }
     }
+    const payloadRows: Array<Record<string, unknown>> =
+      includeCapacity === "1"
+        ? rows.map((row) => ({
+            ...row,
+            capacity: capacities?.has(String(row.id))
+              ? { status: "available", value: capacities.get(String(row.id)) }
+              : { status: "unavailable" },
+          }))
+        : rows;
+    if (name === "landings" && payloadRows.length > 0) {
+      try {
+        const counts = await readLandingOfferCounts(c.env.DB, rows);
+        for (const row of payloadRows) row["offer_count"] = counts.get(String(row["id"])) ?? 0;
+      } catch {
+        /* offer_count stays 0 when the derived aggregate is unavailable. */
+      }
+    }
     return c.json({
       ok: true,
       limit,
       offset,
       total: Number(countRow?.n ?? 0),
       // #60：INTEGER 自增 id 出 API 统一序列化为字符串（前端 EntityRow.id: string 契约）。
-      rows:
-        includeCapacity === "1"
-          ? rows.map((row) => ({
-              ...row,
-              capacity: capacities?.has(String(row.id))
-                ? { status: "available", value: capacities.get(String(row.id)) }
-                : { status: "unavailable" },
-            }))
-          : rows,
+      rows: payloadRows,
     });
   });
 
