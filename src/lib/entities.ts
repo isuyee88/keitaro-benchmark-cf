@@ -944,8 +944,23 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
   if (filter.search) {
     // D1 limits LIKE patterns to 50 bytes. instr avoids that limit and treats
     // %/_ literally; SQLite lower preserves LIKE's default ASCII case folding.
-    clauses.push(`instr(lower(${searchColumn(def)}), lower(?)) > 0`);
-    params.push(filter.search);
+    if (def.table === "flows") {
+      // #148：Flow 搜索同时匹配名称与「关联 Offer」（直接 offer_id 或独立池 flow_offer_pool）。
+      // flows/flows_int 的 id 与 offer_id 分属 INTEGER/TEXT，按实际列型对齐（见 0022 迁移）。
+      clauses.push(
+        `(instr(lower(name), lower(?)) > 0
+          OR (flows.offer_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM offers o1 WHERE CAST(o1.id AS TEXT) = flows.offer_id
+              AND instr(lower(o1.name), lower(?)) > 0))
+          OR EXISTS (
+            SELECT 1 FROM flow_offer_pool p JOIN offers o2 ON o2.id = p.offer_id
+              WHERE p.flow_id = flows.id AND instr(lower(o2.name), lower(?)) > 0))`,
+      );
+      params.push(filter.search, filter.search, filter.search);
+    } else {
+      clauses.push(`instr(lower(${searchColumn(def)}), lower(?)) > 0`);
+      params.push(filter.search);
+    }
   }
   if (filter.state && stateColumn(def)) {
     clauses.push(`${stateColumn(def)} = ?`);
