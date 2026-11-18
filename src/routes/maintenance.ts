@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { Env } from "../types";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
+import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 
 export const maintenance = new Hono<{ Bindings: Env }>();
 
@@ -22,6 +23,62 @@ const deleteScope = z.object({
   from: z.string().optional(),
   to: z.string().optional(),
   objects: z.array(z.enum(["clicks", "conversions", "reports", "rollup"])).min(1),
+});
+
+const simulateSchema = z.object({
+  campaignId: z.string().trim().min(1).max(64),
+  clicks: z.number().int().min(1).max(500),
+  tag: z.string().trim().min(1).max(32).default("manual"),
+});
+
+/** #67 Simulate traffic：复用以生产点击 datapoint 的同一写入器（ae.writeClickDataPoint），
+ *  用 context.sim="true" + testTag 打标记防污染（报表可按 sim 过滤，不进正常计数语义）。 */
+function buildSimulatedRow(campaignId: string, clickId: string, tag: string, ts: string): ClickAnalyticsRow {
+  return {
+    campaignId,
+    clickId,
+    offerId: "0",
+    flowId: "0",
+    landingId: "0",
+    sourceId: "0",
+    subId: "",
+    country: "XX",
+    device: "desktop",
+    os: "sim",
+    browser: "sim",
+    isBot: "0",
+    referrer: "simulate",
+    ts,
+    isUnique: 1,
+    cost: 0,
+    revenue: 0,
+    context: { sim: "true", testTag: tag },
+  };
+}
+
+maintenance.post("/simulate", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const parsed = simulateSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ ok: false, status: 400, error: "invalid simulate payload" }, 400);
+  if (!c.env.CLICK_AE) return c.json({ ok: false, status: 501, error: "CLICK_AE binding not configured" }, 501);
+  const { campaignId, clicks, tag } = parsed.data;
+  const ts = new Date().toISOString();
+  const made: string[] = [];
+  for (let i = 0; i < clicks; i++) {
+    const clickId = `sim-${tag}-${i + 1}-${Math.random().toString(36).slice(2, 8)}`;
+    writeClickDataPoint(c.env.CLICK_AE, buildSimulatedRow(campaignId, clickId, tag, ts));
+    made.push(clickId);
+  }
+  await batchInsertAdminLogs(c.env.DB, [
+    {
+      category: "maintenance",
+      action: "simulate",
+      entityType: "campaign",
+      entityId: campaignId,
+      metadata: JSON.stringify({ clicks, tag }),
+    },
+  ]);
+  return c.json({ ok: true, simulated: clicks, campaignId, tag, marker: "sim", clickIds: made });
 });
 
 /** 只读边界：哪些能删、哪些不能、处置与备份提示。满足「明确 AE 边界与处置方案」。 */

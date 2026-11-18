@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
@@ -8,9 +8,11 @@ const SECRET = "maintenance-test-secret-0123456789abcd";
 describe("#67 maintenance delete-stats guards", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
   let token: string;
+  const clickSpy = vi.fn();
   beforeEach(async () => {
     DB = await createTestD1();
     token = (await signJwt("admin", SECRET, Date.now(), { role: "administrator" })).token;
+    clickSpy.mockReset();
   });
   afterEach(() => DB.close());
 
@@ -22,7 +24,7 @@ describe("#67 maintenance delete-stats guards", () => {
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
         body: body ? JSON.stringify(body) : undefined,
       },
-      { DB, ADMIN_JWT_SECRET: SECRET } as never,
+      { DB, ADMIN_JWT_SECRET: SECRET, CLICK_AE: { writeDataPoint: clickSpy } } as never,
     );
 
   const auditRows = async () => {
@@ -72,5 +74,24 @@ describe("#67 maintenance delete-stats guards", () => {
     const still = (await DB.prepare("SELECT COUNT(*) AS n FROM click_stats_hourly").first()) as { n?: number } | null;
     expect(Number(still?.n ?? 0)).toBe(1);
     expect(await auditRows()).toBe(1);
+  });
+
+  it("simulates test-tagged clicks via the shared AE writer without polluting normal rows", async () => {
+    const res = await call("/api/admin/maintenance/simulate", "POST", { campaignId: "7", clicks: 3, tag: "qa" });
+    const body = (await res.json()) as { simulated: number; marker: string; clickIds: string[] };
+    expect(res.status).toBe(200);
+    expect(body.simulated).toBe(3);
+    expect(body.marker).toBe("sim");
+    expect(body.clickIds).toHaveLength(3);
+    expect(clickSpy).toHaveBeenCalledTimes(3);
+    const points = clickSpy.mock.calls.map(([point]) => point) as Array<{
+      indexes: string[];
+      doubles: number[];
+      blobs: string[];
+    }>;
+    for (const point of points) {
+      expect(point.indexes[0]).toBe("7");
+      expect(point.blobs.join(" ")).toContain("sim");
+    }
   });
 });
