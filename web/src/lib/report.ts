@@ -222,29 +222,66 @@ export interface GroupedRow {
 
 export type ReportFilters = Partial<Record<Dim, string>>;
 
+/** #170：报表过滤值操作符前缀编解码。服务端认 eq/neq/in/not_in（无前缀=eq）。 */
+const REPORT_RULE_OPERATORS = ["EQUALS", "NOT_EQUALS", "IN_LIST", "NOT_IN_LIST"] as const;
+type ReportRuleOperator = (typeof REPORT_RULE_OPERATORS)[number];
+const HANDLE_TO_OPERATOR: Record<string, ReportRuleOperator> = {
+  eq: "EQUALS",
+  neq: "NOT_EQUALS",
+  in: "IN_LIST",
+  not_in: "NOT_IN_LIST",
+};
+const OPERATOR_TO_HANDLE: Record<ReportRuleOperator, string> = {
+  EQUALS: "eq",
+  NOT_EQUALS: "neq",
+  IN_LIST: "in",
+  NOT_IN_LIST: "not_in",
+};
+
+/**
+ * 过滤值 → 规则：解析 `<op>:<value>` 前缀（无前缀=等值）；多值操作符按逗号拆分。
+ * 只在 report 维度白名单内生成规则，其余原样作为等值。
+ */
 export function reportFiltersToRules(filters: ReportFilters): FilterRule[] {
-  return DIMS.filter((dim) => Boolean(filters[dim])).map((dim) => ({
-    field: dim,
-    operator: "EQUALS",
-    values: [filters[dim]!],
-  }));
+  return DIMS.filter((dim) => Boolean(filters[dim])).map((dim) => {
+    const raw = filters[dim]!;
+    const idx = raw.indexOf(":");
+    const handle = idx > 0 ? raw.slice(0, idx).toLowerCase() : "eq";
+    const operator = HANDLE_TO_OPERATOR[handle] ?? "EQUALS";
+    const value = idx > 0 && HANDLE_TO_OPERATOR[handle] ? raw.slice(idx + 1) : raw;
+    const values =
+      operator === "IN_LIST" || operator === "NOT_IN_LIST"
+        ? value
+            .split(",")
+            .map((token) => token.trim())
+            .filter(Boolean)
+        : [value];
+    return { field: dim, operator, values };
+  });
 }
 
+/** 规则 → 过滤值：把操作符编码回 `<op>:<value>` 前缀，供 URL/服务端复用。 */
 export function reportRulesToFilters(rules: FilterRule[]): ReportFilters {
   const seen = new Set<string>();
   for (const rule of rules) {
     if (seen.has(rule.field)) throw new Error("Each report field may only appear once");
     if (
       !DIMS.includes(rule.field as Dim) ||
-      rule.operator !== "EQUALS" ||
-      rule.values.length !== 1 ||
-      !rule.values[0]
+      !REPORT_RULE_OPERATORS.includes(rule.operator as ReportRuleOperator) ||
+      rule.values.length === 0 ||
+      rule.values.some((value) => !value)
     ) {
       throw new Error("Invalid report filter");
     }
     seen.add(rule.field);
   }
-  return Object.fromEntries(rules.map((rule) => [rule.field, rule.values[0]]));
+  return Object.fromEntries(
+    rules.map((rule) => {
+      const handle = OPERATOR_TO_HANDLE[rule.operator as ReportRuleOperator];
+      const joined = rule.values.join(",");
+      return [rule.field, handle === "eq" ? joined : `${handle}:${joined}`];
+    }),
+  );
 }
 
 /** Create report：多维度分组（最多 5 个维度），返回 values 与 dims 同序。 */
