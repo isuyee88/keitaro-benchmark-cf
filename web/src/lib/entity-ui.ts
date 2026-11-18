@@ -152,6 +152,8 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     columns: [
       { key: "id", label: "ID", kind: "id" },
       { key: "name", label: "Name", kind: "name" },
+      // #144 P3：landing 关联 offer 计数（服务端派生，列表注入）。
+      { key: "offer_count", label: "Offers", align: "right", defaultVisible: false },
       { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
       { key: "conversions", label: "Conv.", metric: "conversions", align: "right" },
       { key: "cr", label: "CR", metric: "cr", align: "right" },
