@@ -260,18 +260,50 @@ const DIM_COL: Record<Dim, string> = {
   browser: "blob9",
 };
 
-/** Create report 的可选过滤条件（维度 → 精确匹配值）。列名走 DIM_COL 白名单。 */
+/** Create report 的可选过滤条件（维度 → 精确匹配值）。列名走 DIM_COL 白名单。
+ *  #170：值可带操作符前缀 `<op>:<value>`（op ∈ eq/neq/in/not_in；无前缀=eq，向后兼容）。
+ *  多维度过滤天然 AND；模糊 contains 与聚合 HAVING（如 ROI<0）属后续设计，此处不臆造方言函数。 */
 export type ReportFilters = Partial<Record<Dim, string>>;
+
+const REPORT_OPS = new Set(["eq", "neq", "in", "not_in"]);
+
+function splitFilterValue(raw: string): { op: string; value: string } {
+  const idx = raw.indexOf(":");
+  if (idx > 0) {
+    const op = raw.slice(0, idx).toLowerCase();
+    if (REPORT_OPS.has(op)) return { op, value: raw.slice(idx + 1) };
+  }
+  return { op: "eq", value: raw };
+}
 
 function filterClause(filters: ReportFilters | undefined, params: Record<string, string>): string[] {
   if (!filters) return [];
   const where: string[] = [];
-  for (const [dim, value] of Object.entries(filters)) {
-    if (!value) continue;
+  for (const [dim, raw] of Object.entries(filters)) {
+    if (!raw) continue;
     const col = DIM_COL[dim as Dim];
     if (!col) continue; // 非白名单键直接忽略
-    where.push(`${col} = $f_${dim}`);
+    const { op, value } = splitFilterValue(raw);
+    if (op === "in" || op === "not_in") {
+      const list = value
+        .split(",")
+        .map((token) => token.trim())
+        .filter(Boolean)
+        .slice(0, 100);
+      if (list.length === 0) {
+        where.push("0 = 1"); // 空集合：IN() 恒假 / NOT IN() 恒真，用常量表达
+        continue;
+      }
+      const placeholders = list.map((item, index) => {
+        const key = `f_${dim}_${index}`;
+        params[key] = item;
+        return `$${key}`;
+      });
+      where.push(`${col} ${op === "in" ? "IN" : "NOT IN"} (${placeholders.join(",")})`);
+      continue;
+    }
     params[`f_${dim}`] = value;
+    where.push(op === "neq" ? `${col} != $f_${dim}` : `${col} = $f_${dim}`);
   }
   return where;
 }

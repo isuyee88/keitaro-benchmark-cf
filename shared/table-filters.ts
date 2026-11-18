@@ -154,7 +154,8 @@ export const FILTER_FIELDS: Record<FilterScope, readonly FilterField[]> = {
   ],
   report: [...ENTITIES.filter((f) => f.key !== "affiliateNetworkId"), ...CLICK_DIMENSIONS].map((f) => ({
     ...f,
-    operators: ["EQUALS"],
+    // #170：报表维度支持等值/非等值与集合（IN/NOT IN）；contains 与聚合 HAVING 另设计。
+    operators: ["EQUALS", "NOT_EQUALS", "IN_LIST", "NOT_IN_LIST"],
   })),
 };
 
