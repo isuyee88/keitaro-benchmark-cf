@@ -65,5 +65,8 @@
     "typescript-eslint": "^8.72.1",
     "vite": "^7.3.7",
     "wrangler": "^4.164.0"
+  },
+  "overrides": {
+    "minimatch": "^11.0.5"
   }
 }
