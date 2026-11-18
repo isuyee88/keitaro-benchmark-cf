@@ -121,3 +121,25 @@ export function appendLogSortParams(target: URLSearchParams, sort: LogSortState 
   }
   return target;
 }
+
+/**
+ * #141/#170：日志/报表列表"可见列"入 URL。键 cols 为逗号分隔列白名单；白名单外的
+ * 陈旧/恶意键忽略（表示层状态，不必 fail-closed）。便于分享/书签复现列表视口。
+ */
+export function parseVisibleColsParam(params: URLSearchParams, validKeys: readonly string[]): string[] | null {
+  const raw = params.get("cols");
+  if (!raw) return null;
+  const cols = raw
+    .split(",")
+    .map((token) => token.trim())
+    .filter((token) => token && validKeys.includes(token));
+  const seen = new Set(cols);
+  return [...seen];
+}
+
+/** 写入或清除 cols 键；传入 null/空数组即清除（回落到默认/本地存储）。 */
+export function appendVisibleColsParams(target: URLSearchParams, cols: string[] | null): URLSearchParams {
+  if (cols && cols.length > 0) target.set("cols", cols.join(","));
+  else target.delete("cols");
+  return target;
+}

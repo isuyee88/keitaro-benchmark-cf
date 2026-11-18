@@ -28,7 +28,12 @@ import {
   type ConversionColumnKey,
   type ConversionCursor,
 } from "../lib/conversions";
-import { appendLogSortParams, parseLogSortParams } from "../lib/report-url-state";
+import {
+  appendLogSortParams,
+  appendVisibleColsParams,
+  parseLogSortParams,
+  parseVisibleColsParam,
+} from "../lib/report-url-state";
 
 type ConversionLogSort = { key: ConversionColumnKey; dir: "asc" | "desc" } | null;
 
@@ -44,20 +49,39 @@ export default function ConversionLog() {
     // key={search} 的视图重挂载自动重置分页/游标（与筛选应用同一机制）。
     setParams(appendLogSortParams(new URLSearchParams(params), next));
   };
-  return <ConversionLogView key={params.toString()} sort={sort} onSortChange={onSortChange} />;
+  const urlCols = parseVisibleColsParam(params, ALL_CONVERSION_COLUMN_KEYS);
+  const onColsChange = (cols: string[] | null) => {
+    setParams(appendVisibleColsParams(new URLSearchParams(params), cols));
+  };
+  return (
+    <ConversionLogView
+      key={params.toString()}
+      sort={sort}
+      onSortChange={onSortChange}
+      urlCols={urlCols}
+      onColsChange={onColsChange}
+    />
+  );
 }
 
 function ConversionLogView({
   sort,
   onSortChange,
+  urlCols,
+  onColsChange,
 }: {
   sort: ConversionLogSort;
   onSortChange: (next: ConversionLogSort) => void;
+  urlCols: string[] | null;
+  onColsChange: (cols: string[] | null) => void;
 }) {
   const log = useLogQuery<ConversionCursor & { contextSnapshotIso?: string }>("conversions");
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [visible, setVisible] = useState<ConversionColumnKey[]>(() => loadConversionColumns());
+  const [visible, setVisible] = useState<ConversionColumnKey[]>(() => {
+    const fromUrl = urlCols;
+    return fromUrl ? (fromUrl as ConversionColumnKey[]) : loadConversionColumns();
+  });
   const columns = useTableColumnOrder("conversion-table", ALL_CONVERSION_COLUMN_KEYS, visible);
   const associationKey = JSON.stringify([since, until, filters, pageSize, sort, log.revision]);
   const association = useRef<{ key: string; snapshot?: string }>({ key: associationKey });
@@ -105,6 +129,7 @@ function ConversionLogView({
     columns.preserve();
     setVisible(finalCols);
     saveConversionColumns(finalCols);
+    onColsChange(finalCols);
   };
   const toggleColumn = (key: ConversionColumnKey) =>
     changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
@@ -161,6 +186,7 @@ function ConversionLogView({
             onReset={() => {
               setVisible(DEFAULT_CONVERSION_COLUMNS);
               saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);
+              onColsChange(null);
               columns.reset(DEFAULT_CONVERSION_COLUMNS);
             }}
           />
