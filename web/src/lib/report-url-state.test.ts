@@ -4,10 +4,12 @@ import { DIMS } from "./report";
 import {
   appendLogSortParams,
   appendReportFilterParams,
+  appendVisibleColsParams,
   createReportQueryParams,
   parseCreateReportQuery,
   parseLogSortParams,
   parseTrendsQuery,
+  parseVisibleColsParam,
   reportFiltersFromParams,
   trendsQueryParams,
 } from "./report-url-state";
@@ -127,5 +129,27 @@ describe("#141 log sort URL state", () => {
     expect(parseLogSortParams(new URLSearchParams("sort=country&order=down"), SORTABLE)).toBeNull();
     // order 缺省 = asc，与 clicks 路由的默认方向约定一致。
     expect(parseLogSortParams(new URLSearchParams("sort=cost"), SORTABLE)).toEqual({ key: "cost", dir: "asc" });
+  });
+});
+
+describe("#170 visible-columns URL state", () => {
+  const KEYS = ["id", "name", "ts", "country", "cost"] as const;
+  it("round-trips a whitelisted cols list and ignores unknown tokens", () => {
+    const params = new URLSearchParams();
+    appendVisibleColsParams(params, ["id", "ts"]);
+    expect(parseVisibleColsParam(params, KEYS)).toEqual(["id", "ts"]);
+  });
+  it("drops stale/unknown keys and de-duplicates", () => {
+    const params = new URLSearchParams("cols=ts,bogus,ts,id");
+    expect(parseVisibleColsParam(params, KEYS)).toEqual(["ts", "id"]);
+  });
+  it("clears the cols key when null/empty", () => {
+    const params = new URLSearchParams("cols=id,ts&keep=1");
+    appendVisibleColsParams(params, null);
+    expect(params.has("cols")).toBe(false);
+    expect(params.get("keep")).toBe("1");
+  });
+  it("returns null when cols is absent", () => {
+    expect(parseVisibleColsParam(new URLSearchParams("x=1"), KEYS)).toBeNull();
   });
 });

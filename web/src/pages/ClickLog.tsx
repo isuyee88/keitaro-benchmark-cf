@@ -30,7 +30,12 @@ import {
   type ClickColumnKey,
   type ClickCursor,
 } from "../lib/clicks";
-import { appendLogSortParams, parseLogSortParams } from "../lib/report-url-state";
+import {
+  appendLogSortParams,
+  appendVisibleColsParams,
+  parseLogSortParams,
+  parseVisibleColsParam,
+} from "../lib/report-url-state";
 
 type ClickLogSort = { key: ClickColumnKey; dir: "asc" | "desc" } | null;
 
@@ -47,15 +52,41 @@ export default function ClickLog() {
     // key={search} 的视图重挂载自动重置分页/游标（与筛选应用同一机制），无需再手动 resetPage。
     setParams(appendLogSortParams(new URLSearchParams(params), next));
   };
-  return <ClickLogView key={params.toString()} sort={sort} onSortChange={onSortChange} />;
+  // #170：可见列随 params 进 URL。key 变化会重挂载视图，故初值读 URL cols，本地存储作后备。
+  const urlCols = parseVisibleColsParam(params, ALL_COLUMN_KEYS);
+  const onColsChange = (cols: string[] | null) => {
+    setParams(appendVisibleColsParams(new URLSearchParams(params), cols));
+  };
+  return (
+    <ClickLogView
+      key={params.toString()}
+      sort={sort}
+      onSortChange={onSortChange}
+      urlCols={urlCols}
+      onColsChange={onColsChange}
+    />
+  );
 }
 
-function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange: (next: ClickLogSort) => void }) {
+function ClickLogView({
+  sort,
+  onSortChange,
+  urlCols,
+  onColsChange,
+}: {
+  sort: ClickLogSort;
+  onSortChange: (next: ClickLogSort) => void;
+  urlCols: string[] | null;
+  onColsChange: (cols: string[] | null) => void;
+}) {
   useDisplayCurrency();
   const log = useLogQuery<ClickCursor>("clicks");
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [visible, setVisible] = useState<ClickColumnKey[]>(() => loadVisibleColumns());
+  const [visible, setVisible] = useState<ClickColumnKey[]>(() => {
+    const fromUrl = urlCols;
+    return fromUrl ? (fromUrl as ClickColumnKey[]) : loadVisibleColumns();
+  });
   const columns = useTableColumnOrder("click-table", ALL_COLUMN_KEYS, visible);
 
   const query = useQuery({
@@ -91,6 +122,7 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
     columns.preserve();
     setVisible(finalCols);
     saveVisibleColumns(finalCols);
+    onColsChange(finalCols);
   };
   const toggleColumn = (key: ClickColumnKey) =>
     changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
@@ -144,6 +176,7 @@ function ClickLogView({ sort, onSortChange }: { sort: ClickLogSort; onSortChange
             onReset={() => {
               setVisible(DEFAULT_CLICK_COLUMNS);
               saveVisibleColumns(DEFAULT_CLICK_COLUMNS);
+              onColsChange(null);
               columns.reset(DEFAULT_CLICK_COLUMNS);
             }}
           />
