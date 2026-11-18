@@ -75,6 +75,7 @@ const MIGRATIONS = [
   // #379：每 Offer 一行物化容量计数（expand-only 新表，点击热路径 O(1) 读）。
   "0056_offer_capacity_counters.sql",
   "0057_users_roles.sql",
+  "0058_offers_url_not_unique.sql",
 ];
 
 interface SqliteStatement {
