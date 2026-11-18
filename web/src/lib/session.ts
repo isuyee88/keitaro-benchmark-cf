@@ -5,6 +5,8 @@ export interface Me {
   sub: string;
   iat: number;
   exp: number;
+  role: "member" | "administrator";
+  permissions?: Record<string, string[]>;
 }
 
 export function fetchMe(): Promise<Me> {
