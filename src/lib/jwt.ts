@@ -33,6 +33,9 @@ export interface AdminClaims {
   sub: string;
   iat: number;
   exp: number;
+  /** #70：账号角色与对象权限；缺省视为旧单管理员（向后兼容）。 */
+  role?: "member" | "administrator";
+  permissions?: Record<string, string[]>;
 }
 
 export const JWT_TTL_SECONDS = 12 * 3600;
@@ -41,11 +44,18 @@ export async function signJwt(
   sub: string,
   secret: string,
   nowMs = Date.now(),
+  extra?: { role?: AdminClaims["role"]; permissions?: Record<string, string[]> },
 ): Promise<{ token: string; expiresIn: number }> {
   const iat = Math.floor(nowMs / 1000);
   const exp = iat + JWT_TTL_SECONDS;
   const head = b64urlJson({ alg: "HS256", typ: "JWT" });
-  const body = b64urlJson({ sub, iat, exp });
+  const body = b64urlJson({
+    sub,
+    iat,
+    exp,
+    ...(extra?.role ? { role: extra.role } : {}),
+    ...(extra?.permissions ? { permissions: extra.permissions } : {}),
+  });
   const data = `${head}.${body}`;
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await key(secret), enc.encode(data)));
   return { token: `${data}.${b64url(sig)}`, expiresIn: JWT_TTL_SECONDS };
@@ -69,6 +79,13 @@ export async function verifyJwt(token: string, secret: string, nowMs = Date.now(
       return null;
     if (Array.isArray(claims) || !Number.isFinite(claims.exp) || !Number.isFinite(claims.iat)) return null;
     if (claims.exp * 1000 <= nowMs) return null;
+    // #70：role/permissions 若存在必须合法；缺省 = 旧单管理员（向后兼容）。
+    if (claims.role !== undefined && claims.role !== "member" && claims.role !== "administrator") return null;
+    if (
+      claims.permissions !== undefined &&
+      (!claims.permissions || typeof claims.permissions !== "object" || Array.isArray(claims.permissions))
+    )
+      return null;
     return claims;
   } catch {
     return null;

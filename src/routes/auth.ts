@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { bearerToken, safeEqual } from "../lib/auth";
 import { signJwt, verifyJwt } from "../lib/jwt";
+import { countUsers, findUserByUsername, parsePermissions, verifyPassword } from "../lib/users";
 
 export const auth = new Hono<{ Bindings: Env }>();
 
@@ -25,8 +26,13 @@ auth.post("/login", async (c) => {
     return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
   }
 
-  // 2) 配置完整性：缺 secret / 过短时不要退化成弱口令登录。
-  if (!env.ADMIN_JWT_SECRET || env.ADMIN_JWT_SECRET.length < 32 || !env.ADMIN_USERNAME || !env.ADMIN_PASSWORD) {
+  // 2) JWT secret 必须存在；env 凭据仅在 users 表为空（旧单管理员回退）时需要。
+  if (!env.ADMIN_JWT_SECRET || env.ADMIN_JWT_SECRET.length < 32) {
+    return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
+  }
+  const hasUsers = env.DB ? (await countUsers(env.DB)) > 0 : false;
+  // users 表为空（旧单管理员回退）时，env 凭据必须配置，否则 fail-closed 500（在解析 body 前判定）。
+  if (!hasUsers && (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD)) {
     return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
   }
 
@@ -48,15 +54,30 @@ auth.post("/login", async (c) => {
     return c.json({ ok: false, status: 400, error: "username/password required" }, 400);
   }
 
-  // 3) 常量时间比较（用户名与口令都过一遍，不短路）。
+  // 3) 账号来源：users 表优先；表空时回退 env 凭据（常量时间比较，不短路）。
+  if (hasUsers) {
+    const user = await findUserByUsername(env.DB, body.username);
+    const passwordOk = user ? await verifyPassword(body.password, user.password_hash) : false;
+    if (!user || !passwordOk) {
+      return c.json({ ok: false, status: 401, error: "invalid credentials" }, 401);
+    }
+    const { token, expiresIn } = await signJwt(user.username, env.ADMIN_JWT_SECRET, Date.now(), {
+      role: user.role,
+      permissions: parsePermissions(user.permissions) as Record<string, string[]>,
+    });
+    return c.json({ ok: true, token, token_type: "Bearer", expires_in: expiresIn, role: user.role });
+  }
+
   const userOk = safeEqual(body.username, env.ADMIN_USERNAME);
   const passOk = safeEqual(body.password, env.ADMIN_PASSWORD);
   if (!userOk || !passOk) {
     return c.json({ ok: false, status: 401, error: "invalid credentials" }, 401);
   }
 
-  const { token, expiresIn } = await signJwt(env.ADMIN_USERNAME, env.ADMIN_JWT_SECRET);
-  return c.json({ ok: true, token, token_type: "Bearer", expires_in: expiresIn });
+  const { token, expiresIn } = await signJwt(env.ADMIN_USERNAME, env.ADMIN_JWT_SECRET, Date.now(), {
+    role: "administrator",
+  });
+  return c.json({ ok: true, token, token_type: "Bearer", expires_in: expiresIn, role: "administrator" });
 });
 
 // 会话自检：前端设置页用它确认服务端仍认可当前 token（而不只是本地有字符串）。
@@ -73,5 +94,12 @@ auth.get("/me", async (c) => {
   const claims = await verifyJwt(token, secret);
   if (!claims) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
 
-  return c.json({ ok: true, sub: claims.sub, iat: claims.iat, exp: claims.exp });
+  return c.json({
+    ok: true,
+    sub: claims.sub,
+    iat: claims.iat,
+    exp: claims.exp,
+    role: claims.role ?? "administrator",
+    permissions: claims.permissions ?? {},
+  });
 });

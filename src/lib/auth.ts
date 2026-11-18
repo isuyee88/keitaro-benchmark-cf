@@ -5,6 +5,35 @@ import type { MiddlewareHandler } from "hono";
 import type { Env } from "../types";
 import { verifyJwt } from "./jwt";
 import { noStore } from "./cache";
+import { canAccess, parsePermissions, type AuthObject } from "./users";
+
+/** #70：/api/admin/<segment>/... → 权限对象。未映射的段对 member 一律 403（fail-closed）。 */
+const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
+  offers: "offers",
+  campaigns: "campaigns",
+  flows: "flows",
+  landings: "landings",
+  domains: "domains",
+  sources: "sources",
+  networks: "networks",
+  groups: "groups",
+  reports: "reports",
+  exports: "reports",
+  conversions: "reports",
+  clicks: "reports",
+  analytics: "reports",
+  rollup: "reports",
+  cost: "reports",
+  settings: "settings",
+  users: "settings",
+  archive: "maintenance",
+  maintenance: "maintenance",
+};
+
+function adminSegment(path: string): string {
+  const rest = path.startsWith("/api/admin/") ? path.slice("/api/admin/".length) : path;
+  return rest.split(/[/?]/)[0] ?? "";
+}
 
 export function bearerToken(header: string | undefined): string | null {
   if (!header) return null;
@@ -37,6 +66,20 @@ export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next
 
   const claims = await verifyJwt(token, secret);
   if (!claims) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
+
+  // #70：对象级权限。旧 token 无 role 视为 administrator（向后兼容）。
+  const role = claims.role ?? "administrator";
+  if (role !== "administrator") {
+    const segment = adminSegment(c.req.path);
+    if (segment !== "auth") {
+      const object = OBJECT_BY_SEGMENT[segment];
+      const action = ["GET", "HEAD", "OPTIONS"].includes(c.req.method.toUpperCase()) ? "read" : "write";
+      const permissions = parsePermissions(JSON.stringify(claims.permissions ?? {}));
+      if (!object || !canAccess(role, permissions, object, action)) {
+        return c.json({ ok: false, status: 403, error: "forbidden" }, 403);
+      }
+    }
+  }
 
   await next();
 };

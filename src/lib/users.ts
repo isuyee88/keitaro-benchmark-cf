@@ -1,0 +1,136 @@
+// users.ts —— #70 多用户与对象级权限原语。
+//
+// 账号存 D1 `users`（migration 0057）；密码用 WebCrypto PBKDF2(SHA-256) 派生，
+// 存储格式 `pbkdf2$<iterations>$<saltB64>$<hashB64>`。权限为 { object: ["read","write"] }。
+// 向后兼容：users 表为空时登录回退 ADMIN_USERNAME/ADMIN_PASSWORD 环境凭据（旧单管理员）。
+import type { D1Database } from "@cloudflare/workers-types";
+
+export const ROLES = ["member", "administrator"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** 权限矩阵可授权的对象：8 个实体 + Reports/Settings/Maintenance。 */
+export const AUTH_OBJECTS = [
+  "offers",
+  "campaigns",
+  "flows",
+  "landings",
+  "domains",
+  "sources",
+  "networks",
+  "groups",
+  "reports",
+  "settings",
+  "maintenance",
+] as const;
+export type AuthObject = (typeof AUTH_OBJECTS)[number];
+export type Action = "read" | "write";
+export type Permissions = Partial<Record<AuthObject, Action[]>>;
+
+export interface UserRow {
+  id: number;
+  username: string;
+  password_hash: string;
+  role: Role;
+  permissions: string;
+}
+
+const ITERATIONS = 100_000;
+const enc = new TextEncoder();
+
+function toB64(bytes: Uint8Array): string {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+}
+function fromB64(value: string): Uint8Array {
+  const bin = atob(value);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function derive(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations, hash: "SHA-256" }, key, 256);
+  return new Uint8Array(bits);
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await derive(password, salt, ITERATIONS);
+  return `pbkdf2$${ITERATIONS}$${toB64(salt)}$${toB64(hash)}`;
+}
+
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  const n = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < n; i++) diff |= (a[i % a.length] ?? 0) ^ (b[i % b.length] ?? 0);
+  return diff === 0;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const parts = stored.split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2") return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 1_000_000) return false;
+  let salt: Uint8Array, expected: Uint8Array;
+  try {
+    salt = fromB64(parts[2]);
+    expected = fromB64(parts[3]);
+  } catch {
+    return false;
+  }
+  const actual = await derive(password, salt, iterations);
+  return constantTimeEqual(actual, expected);
+}
+
+/** 权限 JSON 解析/校验：未知对象或未知动作 fail-closed（回落空权限）。 */
+export function parsePermissions(raw: string | null | undefined): Permissions {
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const out: Permissions = {};
+  for (const [object, actions] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!(AUTH_OBJECTS as readonly string[]).includes(object)) continue;
+    if (!Array.isArray(actions)) continue;
+    const allowed = actions.filter((action): action is Action => action === "read" || action === "write");
+    if (allowed.length > 0) out[object as AuthObject] = [...new Set(allowed)];
+  }
+  return out;
+}
+
+/** 权限判定：administrator 全放行；member 需对应对象含所需动作。 */
+export function canAccess(role: Role, permissions: Permissions, object: AuthObject, action: Action): boolean {
+  if (role === "administrator") return true;
+  if (action === "read") return Boolean(permissions[object]?.length);
+  return Boolean(permissions[object]?.includes("write"));
+}
+
+export function userPublic(row: UserRow): {
+  id: number;
+  username: string;
+  role: Role;
+  permissions: Permissions;
+} {
+  return { id: row.id, username: row.username, role: row.role, permissions: parsePermissions(row.permissions) };
+}
+
+export async function findUserByUsername(db: D1Database, username: string): Promise<UserRow | null> {
+  const row = await db
+    .prepare(
+      "SELECT id, username, password_hash, role, permissions FROM users WHERE username = ? AND archived_at IS NULL",
+    )
+    .bind(username)
+    .first<UserRow>();
+  return row ?? null;
+}
+
+export async function countUsers(db: D1Database): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE archived_at IS NULL").first<{ n: number }>();
+  return Number(row?.n ?? 0);
+}
