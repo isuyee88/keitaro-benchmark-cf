@@ -197,6 +197,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "epc", label: "EPC (confirmed)", metric: "epc", align: "right" },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right" },
       { key: "uniques", label: "UC (campaign)", metric: "uniques", align: "right", defaultVisible: false },
+      { key: "ttbAvg", label: "TTB (avg, ms)", metric: "ttbAvg", align: "right", defaultVisible: false },
       { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
     ],
     editor: "modal",
