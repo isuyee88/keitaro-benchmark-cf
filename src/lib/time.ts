@@ -28,9 +28,32 @@ export function floorHour(ms: number): number {
 /** 汇总/报表使用的「今天」时区偏移：Asia/Shanghai（UTC+8，无夏令时）。 */
 export const REPORT_TZ_OFFSET_MS = 8 * 3600_000;
 
-/** 报表日界的起点（本地 00:00 → UTC ISO）。例：北京时间 11-04 00:00 = 11-03T16:00:00Z。 */
-export function startOfReportDay(ms: number): string {
-  const local = ms + REPORT_TZ_OFFSET_MS;
+/** 某 IANA 时区在 nowMs 时刻相对 UTC 的毫秒偏移（用 Intl 计算，Workers 支持）。 */
+export function utcOffsetMs(tzIana: string, nowMs: number): number {
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: tzIana,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const parts = formatter.formatToParts(new Date(nowMs));
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+    const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+    return asUtc - Math.floor(nowMs / 1000) * 1000;
+  } catch {
+    return REPORT_TZ_OFFSET_MS; // 非法/未知 IANA → 回退 UTC+8（与现状一致，不破坏）。
+  }
+}
+
+/** 报表日界的起点（本地 00:00 → UTC ISO）。例：北京时间 11-04 00:00 = 11-03T16:00:00Z。默认 Asia/Shanghai。 */
+export function startOfReportDay(ms: number, tzIana = "Asia/Shanghai"): string {
+  const offset = utcOffsetMs(tzIana, ms);
+  const local = ms + offset;
   const day = Math.floor(local / 86_400_000) * 86_400_000;
-  return new Date(day - REPORT_TZ_OFFSET_MS).toISOString();
+  return new Date(day - offset).toISOString();
 }

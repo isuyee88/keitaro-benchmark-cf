@@ -79,6 +79,8 @@ export const mainSettingsSchema = z.object({
   trackingCookies: bool.default(true),
   phpLandings: bool.default(true),
   ignorePrefetch: bool.default(true),
+  // #对标：报表「今天」日界时区（IANA）；默认 Asia/Shanghai 与历史一致。
+  reportTimezone: z.string().trim().min(1).max(64).default("Asia/Shanghai"),
   aliases: aliasSchema,
 });
 
