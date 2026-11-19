@@ -31,6 +31,9 @@ export interface ClickAnalyticsRow {
   // #347 Phase 2 global 层（schema v4 起占 d6）：全 tracker 判重结果；1=判新 /
   // 0=repeat 或该层不可用/GLOBAL_UNIQUE_DO 缺失（null 不可用不得以 0 冒充「不唯一」以外语义，这里 0=未判定/非判新）。
   globalUnique?: number;
+  // #65 TTB（schema v5 起占 d7）：time-to-bridge（点击到达→Offer 桥接响应）的毫秒数。
+  // 缺失/不可得时回退 0（聚合按 TTB_ABSENT 口径不计入平均，避免伪造）。
+  bridgeTimeMs?: number;
   cost: number; // 点击时解析的投流成本。
   revenue: number; // 点击事件占位；转化收入由 D1 转化记录读取。
 }
@@ -77,8 +80,8 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
       row.revenue, // d3
       1, // d4 historical constant
       row.streamUnique ?? 0, // d5 streamUnique（#347 schema v3）
-      row.globalUnique ?? 0, // d6 globalUnique（#347 Phase 2 schema v4）；d7 仍 reserved
-      0,
+      row.globalUnique ?? 0, // d6 globalUnique（#347 Phase 2 schema v4）
+      row.bridgeTimeMs ?? 0, // d7 bridge-time ms（#65 TTB, schema v5, 此前 reserved）
       CLICK_SCHEMA_VERSION, // d8 schema version
     ],
     blobs: [

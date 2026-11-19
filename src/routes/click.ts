@@ -1192,6 +1192,8 @@ export async function executeClick(
           isUnique: unique ? 1 : 0,
           streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
           globalUnique: globalUniqueBit,
+          // #65 TTB：请求到达(startedAt)→桥接点击记录 的毫秒（≥0；记录不到时由 AE 层回 0=TTB_ABSENT）。
+          bridgeTimeMs: Math.max(0, Math.round(performance.now() - t0)),
           cost: entryCost,
           revenue: 0,
         });
