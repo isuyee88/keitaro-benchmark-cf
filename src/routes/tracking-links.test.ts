@@ -134,6 +134,44 @@ describe("POST /api/admin/tracking-links", () => {
     expect((await call("/api/admin/tracking-links", { campaignId: "1" })).status).toBe(404);
   });
 
+  it("appends selected outbound macros to the stable public entry (#438)", async () => {
+    await seedCampaignAndOffer();
+    const response = await call("/api/admin/tracking-links", {
+      campaignId: "1",
+      macros: ["keyword", "cost", "sub_id_1"],
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      url: string;
+      token: string | null;
+      macros?: string[];
+    };
+    expect(body.token).toBeNull();
+    expect(body.macros).toEqual(["keyword", "cost", "sub_id_1"]);
+    expect(body.url).toBe("http://localhost/c/1?keyword={keyword}&cost={cost}&sub_id_1={sub_id_1}");
+  });
+
+  it("returns the same macro link for an explicit signed entry while keeping the token (#438)", async () => {
+    await seedCampaignAndOffer();
+    const response = await call("/api/admin/tracking-links", {
+      campaignId: "1",
+      offerId: "1",
+      macros: ["keyword"],
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { url: string; token: string; macros?: string[] };
+    expect(body.token).toBeTruthy();
+    expect(body.url).toBe(`http://localhost/c/${body.token}?keyword={keyword}`);
+  });
+
+  it("rejects an unknown or duplicate outbound macro with 400 (#438)", async () => {
+    await seedCampaignAndOffer();
+    expect((await call("/api/admin/tracking-links", { campaignId: "1", macros: ["url"] })).status).toBe(400);
+    expect((await call("/api/admin/tracking-links", { campaignId: "1", macros: ["keyword", "keyword"] })).status).toBe(
+      400,
+    );
+  });
+
   it.each([{ offerId: "1" }, { landingId: "7" }, { variant: "blue" }, { sourceId: "ads" }])(
     "preserves explicit nonempty selection in a legacy signed entry: %j",
     async (selection) => {
@@ -754,7 +792,11 @@ describe("POST /api/admin/tracking-links", () => {
             ]),
           ],
         ]);
-        fixture.env.DOMAIN_CONFIG_CACHE = { get: async (key: string) => cache.get(key) ?? null } as KVNamespace;
+        fixture.env.DOMAIN_CONFIG_CACHE = {
+          get: async (key: string) => cache.get(key) ?? null,
+          // #379 read-side KV cache write-back: independent-runtime path calls put on a cold miss.
+          put: async () => undefined,
+        } as unknown as KVNamespace;
         fixture.env.UNIQUE_DO = {
           idFromName: () => "1",
           get: () => ({ isUnique: async () => ({ isUnique: true }) }),

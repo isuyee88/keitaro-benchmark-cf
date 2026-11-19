@@ -7,6 +7,7 @@ import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import { trackingReadiness } from "../lib/tracking-readiness";
+import { renderOutboundTrackingLink, validateOutboundMacros } from "../../shared/outbound-macros";
 
 const ct3 = createCt3();
 
@@ -17,6 +18,8 @@ const createSchema = z.object({
   landingId: z.string().trim().max(128).default(""),
   variant: z.string().trim().max(64).default(""),
   sourceId: z.string().trim().max(128).default(""),
+  // #438: Outbound macro selection appended to the returned Tracking Link.
+  macros: z.array(z.string()).max(37).optional(),
 });
 
 interface CampaignRow {
@@ -59,6 +62,21 @@ trackingLinks.post("/", async (c) => {
         status: 400,
         error: "validation failed",
         issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+      },
+      400,
+    );
+  }
+
+  const macroSelection = validateOutboundMacros(parsed.data.macros);
+  if (!macroSelection.ok) {
+    return c.json(
+      {
+        ok: false,
+        status: 400,
+        error:
+          macroSelection.reason === "duplicate_outbound_macro"
+            ? "duplicate outbound macro"
+            : "unsupported outbound macro",
       },
       400,
     );
@@ -160,15 +178,17 @@ trackingLinks.post("/", async (c) => {
       )
     : null;
   const origin = new URL(c.req.url).origin;
+  const url = renderOutboundTrackingLink(`${origin}/c/${token ?? campaignId}`, macroSelection.macros);
 
   return c.json({
     ok: true,
     status: 200,
-    url: `${origin}/c/${token ?? campaignId}`,
+    url,
     token,
     campaignId,
     offerId,
     campaignState: campaign.state,
     issuedAt,
+    ...(macroSelection.macros.length ? { macros: macroSelection.macros } : {}),
   });
 });

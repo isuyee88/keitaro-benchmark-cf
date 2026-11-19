@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/settings";
 import { setDisplayCurrency } from "../../lib/display-currency";
+import { MAX_RETRIES, formatSettingsError, isRetryableError, retryDelayMs } from "../../lib/settings-retry";
 import AppearanceSettings from "./AppearanceSettings";
 import BotSettings from "./BotSettings";
 import BrandingSettings from "./BrandingSettings";
@@ -32,7 +33,13 @@ type Section = (typeof VALID)[number];
 export default function SettingsPage() {
   const { section = "main" } = useParams();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, retry: false });
+  // #437：瞬时失败自动重试（指数退避，最多 MAX_RETRIES 次）；4xx 等稳定契约错误不重试。
+  const q = useQuery({
+    queryKey: ["settings"],
+    queryFn: fetchSettings,
+    retry: (failureCount, error) => isRetryableError(error) && failureCount < MAX_RETRIES,
+    retryDelay: retryDelayMs,
+  });
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,11 +68,14 @@ export default function SettingsPage() {
       <section>
         <h1 className="page-title">Settings</h1>
         <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          Load failed: {(q.error as Error).message}
+          {formatSettingsError(q.error)}
         </p>
-        <button type="button" className="tc-btn mt-3" onClick={() => q.refetch()}>
-          Retry
-        </button>
+        <div className="mt-3 flex items-center gap-3">
+          <button type="button" className="tc-btn" onClick={() => void q.refetch()} disabled={q.isFetching}>
+            Retry
+          </button>
+          {q.isFetching && <span className="text-sm text-[var(--tc-muted)]">自动重试中…</span>}
+        </div>
       </section>
     );
   }

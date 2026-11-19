@@ -26,13 +26,13 @@ describe("#379 offer capacity counters", () => {
       .bind(offerId)
       .first();
 
-  it("注册迁移并把 app_meta schema_version 提到 1.34.0", async () => {
+  it("注册迁移并把 app_meta schema_version 提到 1.35.0", async () => {
     const table = DB.raw
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='offer_capacity_counters'")
       .get();
     expect(table).toBeTruthy();
     const meta = await DB.prepare("SELECT value FROM app_meta WHERE key='schema_version'").first();
-    expect(meta?.value).toBe("1.34.0");
+    expect(meta?.value).toBe("1.35.0");
   });
 
   it("postback 转化与转化写入同一批次递增；跨民事日按 Offer 时区拆分 day_key/day_used", async () => {

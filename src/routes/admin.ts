@@ -26,9 +26,9 @@ import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-con
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
-import { readLandingOfferCounts } from "../lib/entities";
+import { readDomainCampaignCounts, readLandingOfferCounts } from "../lib/entities";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
-import { checkDomain } from "../lib/domain-check";
+import { checkDomain, writeDomainCheck } from "../lib/domain-check";
 import { attachDomain, createCloudflareClient, detachDomain, type CloudflareClient } from "../lib/domain-orchestration";
 import { loadDomainForCf } from "../lib/domain-orchestration";
 import { invalidateHostPolicyCache } from "../lib/host-policy";
@@ -223,6 +223,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         for (const row of payloadRows) row["offer_count"] = counts.get(String(row["id"])) ?? 0;
       } catch {
         /* offer_count stays 0 when the derived aggregate is unavailable. */
+      }
+    }
+    if (name === "domains" && payloadRows.length > 0) {
+      try {
+        const counts = await readDomainCampaignCounts(c.env.DB, rows);
+        for (const row of payloadRows) row["campaigns_count"] = counts.get(String(row["id"]).trim()) ?? 0;
+      } catch {
+        /* campaigns_count stays 0 when the derived aggregate is unavailable. */
       }
     }
     return c.json({
@@ -467,11 +475,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         .first<{ id: string; hostname: string }>();
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       const r = await checkDomain(row.hostname);
-      await c.env.DB.prepare(
-        "UPDATE domains SET check_status = ?, last_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), error_note = ? WHERE id = ?",
-      )
-        .bind(r.check_status, r.error_note, id)
-        .run();
+      await writeDomainCheck(c.env, row.id, r);
       return c.json({ ok: true, ...r });
     });
   }

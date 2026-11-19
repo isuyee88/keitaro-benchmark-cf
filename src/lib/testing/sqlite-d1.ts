@@ -76,6 +76,8 @@ const MIGRATIONS = [
   "0056_offer_capacity_counters.sql",
   "0057_users_roles.sql",
   "0058_offers_url_not_unique.sql",
+  // #436：Domains 元数据列——registrar/dns/ssl/代理/错误/下一次检查（expand-only ADD COLUMN）。
+  "0059_domain_metadata.sql",
 ];
 
 interface SqliteStatement {

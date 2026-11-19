@@ -894,6 +894,31 @@ export async function readLandingOfferCounts(
   return out;
 }
 
+/** #436：domains 列表的 Campaigns 列 = 关联该域名的非归档 campaigns 计数。
+ *  campaigns.domain_id 为 TEXT（0020/0022 后 domains.id 为 INTEGER，比较一律走文本形态）。 */
+export async function readDomainCampaignCounts(
+  db: D1Database,
+  rows: ReadonlyArray<Record<string, unknown>>,
+): Promise<Map<string, number>> {
+  const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)));
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  const CHUNK = 99;
+  for (let offset = 0; offset < ids.length; offset += CHUNK) {
+    const chunk = ids.slice(offset, offset + CHUNK);
+    const sql = `SELECT domain_id, COUNT(*) AS n FROM campaigns
+      WHERE archived_at IS NULL AND domain_id IS NOT NULL
+        AND domain_id IN (${chunk.map(() => "?").join(",")})
+      GROUP BY domain_id`;
+    const res = await db
+      .prepare(sql)
+      .bind(...chunk)
+      .all<{ domain_id: string; n: number }>();
+    for (const row of res.results ?? []) out.set(String(row.domain_id).trim(), Number(row.n));
+  }
+  return out;
+}
+
 export function updateEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {
   const sets = def.fields.map((f) => `${f} = ?`).join(", ");
   const sql = `UPDATE ${def.table} SET ${sets}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL`;
