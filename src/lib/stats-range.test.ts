@@ -29,12 +29,19 @@ function ae(handler: (params: Record<string, string>) => unknown[]) {
 
 describe("stats-range", () => {
   it("D1 SQL 走白名单列 + 小时范围 + SUM", () => {
-    const { sql, params } = d1DimensionQuery("subId", "2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z");
+    const q = d1DimensionQuery("subId", "2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z");
+    expect(q).not.toBeNull();
+    const { sql, params } = q!;
     expect(sql).toContain("sub_id            AS dim_value");
     expect(sql).toContain("SUM(clicks)");
     expect(sql).toContain("SUM(uniques)");
     expect(sql).toContain("hour_utc >= ?");
     expect(params).toEqual(["2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z"]);
+  });
+
+  it("sub_id_N 无 D1 列 → d1DimensionQuery 返回 null（历史段交 AE，不产生非法 SQL）", () => {
+    expect(d1DimensionQuery("subId1", "2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z")).toBeNull();
+    expect(d1DimensionQuery("subId5", "2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z")).toBeNull();
   });
 
   it("mergeTotals 按维度值求和、按 clicks 降序", () => {

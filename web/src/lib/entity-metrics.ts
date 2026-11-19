@@ -24,13 +24,15 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
     case "cr":
     case "roi":
       return fmtPct(stats[metric]);
+    case "ttbAvg":
+      return stats.ttbAvg == null ? "—" : fmtInt(stats.ttbAvg);
   }
 }
 
 /** Sum counts and amounts; recompute ratios from their summed operands. */
 export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
   if (all.length === 0) return null;
-  const sum = (key: MetricKey) => all.reduce((total, row) => total + row[key], 0);
+  const sum = (key: MetricKey) => all.reduce((total, row) => total + (row[key] ?? 0), 0);
   switch (metric) {
     case "clicks":
     case "uniques":
@@ -53,5 +55,7 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return sum("clicks") > 0 ? fmtMoney(sum("revenue") / sum("clicks")) : "—";
     case "cpc":
       return sum("clicks") > 0 ? fmtMoney(sum("cost") / sum("clicks")) : "—";
+    case "ttbAvg":
+      return null; // TTB 为平均值，对平均值求和无意义；总行省略。
   }
 }

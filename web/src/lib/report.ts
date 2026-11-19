@@ -8,7 +8,21 @@ import { hasConversionMetrics } from "../../../shared/report-capabilities";
 
 // 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
 export type Dim =
-  "campaignId" | "offerId" | "flowId" | "landingId" | "sourceId" | "subId" | "country" | "device" | "os" | "browser";
+  | "campaignId"
+  | "offerId"
+  | "flowId"
+  | "landingId"
+  | "sourceId"
+  | "subId"
+  | "subId1"
+  | "subId2"
+  | "subId3"
+  | "subId4"
+  | "subId5"
+  | "country"
+  | "device"
+  | "os"
+  | "browser";
 
 export const DIMS: Dim[] = [
   "campaignId",
@@ -17,6 +31,11 @@ export const DIMS: Dim[] = [
   "landingId",
   "sourceId",
   "subId",
+  "subId1",
+  "subId2",
+  "subId3",
+  "subId4",
+  "subId5",
   "country",
   "device",
   "os",
@@ -30,6 +49,11 @@ export const DIM_LABEL: Record<Dim, string> = {
   landingId: "Landing page",
   sourceId: "Source",
   subId: "Sub ID",
+  subId1: "Sub ID 1",
+  subId2: "Sub ID 2",
+  subId3: "Sub ID 3",
+  subId4: "Sub ID 4",
+  subId5: "Sub ID 5",
   country: "GEO",
   device: "Device",
   os: "OS",
@@ -54,6 +78,7 @@ export interface ReportRow {
   cr: number;
   epc: number;
   roi: number;
+  ttbAvg?: number;
 }
 
 /** 旧图表组件的最小行契约（保留以复用柱状图/表格）。 */
