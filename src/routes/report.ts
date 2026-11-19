@@ -477,15 +477,19 @@ report.get("/range", async (c) => {
   if (!isValidSince(rawUntil)) return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
 
   const now = Date.now();
+  const rawNow = Date.now();
+  // #对标：#434 报表时区可配置。bank 边界按设置 IANA 计算；默认 Asia/Shanghai 与历史一致。
+  const reportTz = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).main.reportTimezone : "Asia/Shanghai";
+  const todayStartUtc = Date.parse(startOfReportDay(rawNow, reportTz));
   const since = sinceFromQuery(rawSince);
   const until = rawUntil
-    ? new Date(Math.min(Date.parse(rawUntil), now)).toISOString()
-    : new Date(bucketUntil(now)).toISOString();
+    ? new Date(Math.min(Date.parse(rawUntil), rawNow)).toISOString()
+    : new Date(bucketUntil(rawNow)).toISOString();
   if (Date.parse(until) <= Date.parse(since)) {
     return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
   }
 
-  const historical = Date.parse(until) <= Date.parse(startOfReportDay(now));
+  const historical = Date.parse(until) <= todayStartUtc;
   const ttl = historical ? CACHE_TTL.rangeHistoricalKv : CACHE_TTL.rangeKv;
   const cacheKey = await reportCacheKey("historical-range", c.env.ENVIRONMENT, [dim, since, until]);
   const kv = c.env.AE_STATS_CACHE;

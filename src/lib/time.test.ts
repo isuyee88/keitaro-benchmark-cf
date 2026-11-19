@@ -1,7 +1,7 @@
 // time.test.ts —— PERF1：默认时间窗按 5 分钟取整，保证缓存键稳定。
 import { describe, it, expect } from "vitest";
 
-import { SINCE_BUCKET_MS, defaultSince, isValidSince, sinceFromQuery } from "./time";
+import { SINCE_BUCKET_MS, defaultSince, isValidSince, sinceFromQuery, startOfReportDay, utcOffsetMs } from "./time";
 
 describe("defaultSince", () => {
   it("按 5 分钟向下取整（近 24h）", () => {
@@ -34,5 +34,21 @@ describe("sinceFromQuery / isValidSince", () => {
     expect(isValidSince("2026-11-01T00:00:00Z")).toBe(true);
     expect(isValidSince("not-a-date")).toBe(false);
     expect(isValidSince("x".repeat(65))).toBe(false);
+  });
+});
+
+describe("#434 报表时区可配置", () => {
+  const now = Date.parse("2026-11-04T12:00:00.000Z");
+  it("utcOffsetMs 各 IANA 正确", () => {
+    expect(utcOffsetMs("Asia/Shanghai", now)).toBe(8 * 3600_000);
+    expect(utcOffsetMs("Asia/Tokyo", now)).toBe(9 * 3600_000);
+    expect(utcOffsetMs("UTC", now)).toBe(0);
+    expect(utcOffsetMs("Foo/Bar", now)).toBe(8 * 3600_000); // 非法 → 回退 UTC+8
+  });
+  it("默认 Asia/Shanghai 与历史一致；换时区日界随之移动", () => {
+    expect(startOfReportDay(now)).toBe("2026-11-04T16:00:00.000Z".replace("2026-11-04T16", "2026-11-03T16"));
+    expect(startOfReportDay(now)).toBe("2026-11-03T16:00:00.000Z"); // Beijing 11-04 00:00 = UTC 11-03 16:00
+    expect(startOfReportDay(now, "Asia/Tokyo")).toBe("2026-11-03T15:00:00.000Z"); // Tokyo +9
+    expect(startOfReportDay(now, "UTC")).toBe("2026-11-04T00:00:00.000Z");
   });
 });
