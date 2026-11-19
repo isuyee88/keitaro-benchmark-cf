@@ -32,8 +32,10 @@ export interface Coverage {
 export type RangeSource = "d1" | "ae" | "d1+ae";
 
 /** D1 维度聚合 SQL（列名来自白名单）。 */
-export function d1DimensionQuery(dim: Dim, fromISO: string, toISO: string): { sql: string; params: string[] } {
+export function d1DimensionQuery(dim: Dim, fromISO: string, toISO: string): { sql: string; params: string[] } | null {
   const col = DIM_D1_COL[dim];
+  // sub_id_N 等 D1 未物化的维度：跳过 D1 历史段（由 AE 段提供），不产生 SQL。
+  if (!col) return null;
   const sql = `
 SELECT
   ${col}            AS dim_value,
@@ -67,6 +69,7 @@ export function mapAeTotals(rows: ReportRow[], dim: Dim): RangeTotals[] {
 
 export async function queryD1Totals(db: D1Database, dim: Dim, fromISO: string, toISO: string): Promise<RangeTotals[]> {
   const q = d1DimensionQuery(dim, fromISO, toISO);
+  if (!q) return []; // sub_id_N 等 D1 未物化维度：历史段为空，交由 AE 段。
   const res = await db
     .prepare(q.sql)
     .bind(...q.params)

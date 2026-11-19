@@ -18,7 +18,8 @@ export type MetricKey =
   | "cost"
   | "profit"
   | "roi"
-  | "epc";
+  | "epc"
+  | "ttbAvg";
 
 export interface ListColumn {
   key: string;

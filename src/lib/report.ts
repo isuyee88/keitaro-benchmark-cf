@@ -20,6 +20,12 @@ export interface ReportRow {
   landingId: string | null;
   sourceId: string | null;
   subId: string | null;
+  // #对标 sub_id_N 维度：AE 侧 subIds 1-5（blob14-18）分组值。
+  subId1?: string | null;
+  subId2?: string | null;
+  subId3?: string | null;
+  subId4?: string | null;
+  subId5?: string | null;
   country: string | null;
   device: string | null;
   os: string | null;
@@ -237,7 +243,21 @@ LIMIT 1000`;
 }
 
 export type Dim =
-  "campaignId" | "offerId" | "flowId" | "landingId" | "sourceId" | "subId" | "country" | "device" | "os" | "browser";
+  | "campaignId"
+  | "offerId"
+  | "flowId"
+  | "landingId"
+  | "sourceId"
+  | "subId"
+  | "subId1"
+  | "subId2"
+  | "subId3"
+  | "subId4"
+  | "subId5"
+  | "country"
+  | "device"
+  | "os"
+  | "browser";
 export const DIMS: Dim[] = [
   "campaignId",
   "offerId",
@@ -245,6 +265,11 @@ export const DIMS: Dim[] = [
   "landingId",
   "sourceId",
   "subId",
+  "subId1",
+  "subId2",
+  "subId3",
+  "subId4",
+  "subId5",
   "country",
   "device",
   "os",
@@ -258,6 +283,11 @@ const DIM_COL: Record<Dim, string> = {
   landingId: "blob4",
   sourceId: "blob5",
   subId: "blob13",
+  subId1: "blob14",
+  subId2: "blob15",
+  subId3: "blob16",
+  subId4: "blob17",
+  subId5: "blob18",
   country: "blob6",
   device: "blob7",
   os: "blob8",
@@ -354,8 +384,8 @@ LIMIT ${limit + 1}${offset > 0 ? `\nOFFSET ${offset}` : ""}`;
   return { sql, params };
 }
 
-/** 维度 → D1 click_stats_hourly 列（与 migration 0005 一致）。 */
-export const DIM_D1_COL: Record<Dim, string> = {
+/** 维度 → D1 click_stats_hourly 列（与 migration 0005 一致）。sub_id_N 无 D1 列 → 缺省（该维度 D1 历史段不参与，待迁移）。 */
+export const DIM_D1_COL: Partial<Record<Dim, string>> = {
   campaignId: "campaign_id",
   offerId: "offer_id",
   flowId: "flow_id",
@@ -425,6 +455,11 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     landingId: r.landingId ?? null,
     sourceId: r.sourceId ?? null,
     subId: r.subId ?? null,
+    ...(r.subId1 != null ? { subId1: String(r.subId1) } : {}),
+    ...(r.subId2 != null ? { subId2: String(r.subId2) } : {}),
+    ...(r.subId3 != null ? { subId3: String(r.subId3) } : {}),
+    ...(r.subId4 != null ? { subId4: String(r.subId4) } : {}),
+    ...(r.subId5 != null ? { subId5: String(r.subId5) } : {}),
     country: r.country ?? null,
     device: r.device ?? null,
     os: r.os ?? null,
