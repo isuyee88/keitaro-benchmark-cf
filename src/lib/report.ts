@@ -32,6 +32,8 @@ export interface ReportRow {
   rejected?: number;
   cpc?: number;
   conversions?: number; // 已确认转化（D1 approved；metrics=1 时返回）
+  // #65 TTB：time-to-bridge 平均值（ms；double7>0 采样，0=TTB_ABSENT 不计均）。
+  ttbAvg?: number;
   revenue?: number; // 已确认收入（D1 approved）
   payout?: number; // 已确认 payout（D1 approved）
   profit?: number; // revenue - cost（已确认）
@@ -438,6 +440,7 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     ...(r.cr == null ? {} : { cr: +r.cr || 0 }),
     ...(r.epc == null ? {} : { epc: +r.epc || 0 }),
     ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
+    ...(r.ttbAvg == null ? {} : { ttbAvg: Math.round(+r.ttbAvg || 0) }),
     ...(r.bucket == null ? {} : { bucket: String(r.bucket) }),
   }));
 }
