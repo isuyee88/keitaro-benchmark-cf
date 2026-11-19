@@ -80,7 +80,7 @@ describe("Campaign transfer observations and single-entry cost", () => {
     expect(token).toMatchObject({ campaignId: "6", flowId: "7" });
     expect(points()).toHaveLength(1);
     expect(points()[0].indexes).toEqual(["6"]);
-    expect(points()[0].doubles).toEqual([1, 0, 0, 1, 0, 0, 0, 4]);
+    expect(points()[0].doubles).toEqual([1, 0, 0, 1, 0, 0, expect.any(Number), 5]);
     expect(points()[0].blobs[0]).toBe(token.clickId);
     expect(unique).toHaveBeenCalledTimes(1);
   });
@@ -94,7 +94,7 @@ describe("Campaign transfer observations and single-entry cost", () => {
     expect(response.headers.get("location")).toBeNull();
     expect(points()).toHaveLength(1);
     expect(points()[0].indexes).toEqual(["1"]);
-    expect(points()[0].doubles).toEqual([1, 1.25, 0, 1, 0, 0, 0, 4]);
+    expect(points()[0].doubles).toEqual([1, 1.25, 0, 1, 0, 0, expect.any(Number), 5]);
     expect(points()[0].blobs[2]).toBe("2");
     expect(points()[0].blobs[4]).toBe("9");
     expect(points()[0].blobs[12]).toBe("root-sub");

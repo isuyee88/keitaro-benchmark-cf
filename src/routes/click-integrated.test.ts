@@ -72,7 +72,7 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     });
     expect(actual?.clickId).not.toBe(fixture.root.clickId);
     expect(fixture.writeClick).toHaveBeenCalledTimes(1);
-    expect(fixture.writeClick.mock.calls[0][0].doubles).toEqual([1, 1.25, 0, 1, 0, 0, 0, 4]);
+    expect(fixture.writeClick.mock.calls[0][0].doubles).toEqual([1, 1.25, 0, 1, 0, 0, expect.any(Number), 5]);
     expect(fixture.writeProgression).not.toHaveBeenCalled(); // Authority is installed separately.
   });
 

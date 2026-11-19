@@ -641,14 +641,18 @@ interface TrackingLinkResponse {
   campaignId: string;
   offerId: string;
   issuedAt: string;
+  macros?: string[];
 }
 
-/** Stable public Campaign entry; target selection and per-click attribution stay on the server. */
-export async function createTrackingLink(campaignId: string): Promise<TrackingLinkResponse> {
+/** Stable public Campaign entry; optional macros append outbound macro query params (#438). */
+export async function createTrackingLink(
+  campaignId: string,
+  macros: readonly string[] = [],
+): Promise<TrackingLinkResponse> {
   return apiFetch<TrackingLinkResponse>("/api/admin/tracking-links", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ campaignId }),
+    body: JSON.stringify(macros.length ? { campaignId, macros } : { campaignId }),
   });
 }
 

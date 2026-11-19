@@ -21,6 +21,7 @@ import { useFlowCreation } from "../lib/use-flow-creation";
 import { monitoringTaskFormError, monitoringTaskPayload, taskToForm } from "../lib/monitoring-task-form";
 import FlowFiltersEditor from "../components/FlowFiltersEditor";
 import InboundParametersEditor from "../components/InboundParametersEditor";
+import OutboundTrackingBuilder from "../components/OutboundTrackingBuilder";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
 import FlowFavouriteButton from "../components/FlowFavouriteButton";
 import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
@@ -2283,6 +2284,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                       </div>
                     )}
                   </section>
+                )}
+                {/* #438: 出站 Tracking Link 宏构建器（仅 Tracking tab、非新建时展示）。 */}
+                {tab === "Tracking" && !isNew && name === "campaigns" && (
+                  <OutboundTrackingBuilder key={id ?? "new-campaign"} campaignId={isNew ? null : (id ?? null)} />
                 )}
                 <div className="mt-5 flex items-center gap-2">
                   <button

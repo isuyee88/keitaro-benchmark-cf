@@ -537,6 +537,28 @@ export default function ObjectList({ name }: { name: EntityName }) {
           default:
             return String(row.cf_status);
         }
+      case "registrar":
+      case "dns_provider":
+        // #436：注册商/DNS 服务商无 WHOIS 通道时保持 NULL → “未探测”，不填假值。
+        return row[col.key] == null ? "未探测" : String(row[col.key]);
+      case "ssl_redirect":
+      case "is_ssl":
+      case "cloudflare_proxy":
+      case "admin_dashboard": {
+        // #436：0/1/NULL 三分支——未探测≠No，避免把“没探到”误当“关闭”。
+        const raw = row[col.key];
+        if (raw == null) return "未探测";
+        return Number(raw) === 1 ? "Yes" : "No";
+      }
+      case "error_status":
+      case "error_solution":
+        // #436：错误类别/处置文案；成功探测无错误显示 “—”。
+        return row[col.key] == null ? "—" : String(row[col.key]);
+      case "next_check_at": {
+        // #436：下一次计划检查时刻（ISO → 本地可读），未探测显示 “未探测”。
+        if (row[col.key] == null) return "未探测";
+        return String(row[col.key]).replace("T", " ").slice(0, 16);
+      }
       case "is_default":
         return Number(row.is_default) === 1 ? "Yes" : "No";
       case "campaign_id":

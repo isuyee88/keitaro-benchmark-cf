@@ -152,7 +152,7 @@ describe("offers CRUD 闭环", () => {
     expect((await call("PUT", `/api/admin/offers/${row.id}`, OFFER)).status).toBe(404);
   });
 
-  it("校验失败 → 400 带 issues；URL 唯一冲突 → 409", async () => {
+  it("校验失败 → 400 带 issues；重复 URL 允许（#148 不再唯一）", async () => {
     const bad = await call("POST", "/api/admin/offers", { name: "", url: "ftp://x" });
     expect(bad.status).toBe(400);
     const body = (await bad.json()) as any;
@@ -160,8 +160,9 @@ describe("offers CRUD 闭环", () => {
     expect(body.issues.length).toBeGreaterThanOrEqual(2);
 
     expect((await call("POST", "/api/admin/offers", OFFER)).status).toBe(201);
+    // #148 移除 offers.url 唯一约束，重复 URL 不再 409，允许创建。
     const dup = await call("POST", "/api/admin/offers", OFFER);
-    expect(dup.status).toBe(409);
+    expect(dup.status).toBe(201);
   });
 
   it("offers 发布持久 DOMAIN_CONFIG_CACHE 快照，删除同步失效", async () => {
@@ -1228,12 +1229,22 @@ describe("列表参数与鉴权", () => {
 });
 
 describe("#50 Domains 健康监控", () => {
-  it("手动探测 POST :id/check 落库三列（fetch 失败 → fail + error_note；ok 路径 mock 2xx）", async () => {
+  it("手动探测 POST :id/check 落库健康+元数据列（DNS/HTTPS 全失败 → fail；成功 → ok）", async () => {
     const created = (await (await call("POST", "/api/admin/domains", { hostname: "check.example.com" })).json()) as any;
     const id = created.row.id;
 
-    // Both failures are deterministic; this fixture never relies on DNS or external network policy.
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("fixture DNS failure"));
+    // URL 分流 stub：failMode 全抛；否则 DNS 命中 + https 可达（真实探测，不依赖外网策略）。
+    let failMode = true;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+      const url = String(input);
+      if (failMode) throw new Error("fixture DNS failure");
+      if (url.includes("/dns-query")) {
+        return new Response(JSON.stringify({ Answer: [{ type: 1, data: "192.0.2.1" }] }), { status: 200 });
+      }
+      if (url.startsWith("https://")) return new Response("ok", { status: 200 });
+      if (url.startsWith("http://")) return new Response("ok", { status: 200 });
+      throw new Error("unexpected url " + url);
+    });
     try {
       const fail = await call("POST", `/api/admin/domains/${id}/check`);
       expect(fail.status).toBe(200);
@@ -1241,37 +1252,34 @@ describe("#50 Domains 健康监控", () => {
       expect(failBody.ok).toBe(true);
       expect(failBody.check_status).toBe("fail");
       expect(failBody.error_note).toBe("fixture DNS failure");
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      for (const [index, scheme] of ["https", "http"].entries()) {
-        expect(fetchMock).toHaveBeenNthCalledWith(
-          index + 1,
-          `${scheme}://check.example.com/favicon.ico`,
-          expect.objectContaining({ method: "GET", redirect: "manual", signal: expect.any(AbortSignal) }),
-        );
-      }
+      expect(failBody.error_status).toBe("DNS");
+      expect(typeof failBody.next_check_at).toBe("string");
 
-      // 落库断言：三列已写，未碰 updated_at。
+      // 落库断言：健康三列 + 元数据列已写，未碰 updated_at。
       const row = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
       expect(row.row.check_status).toBe("fail");
       expect(typeof row.row.last_checked_at).toBe("string");
       expect(row.row.error_note).toBe(failBody.error_note);
+      expect(row.row.error_status).toBe("DNS");
       expect(row.row.updated_at).toBe(created.row.updated_at);
 
-      // ok 路径：同一 mock 返回 200（证明 HTTPS 成功后不再回退 HTTP）。
-      fetchMock.mockResolvedValueOnce(new Response("ok", { status: 200 }));
+      // ok 路径：DNS 命中 + HTTPS 可达 → ok + is_ssl=1 + CF 代理=0，不再回退 http。
+      failMode = false;
       const ok = await call("POST", `/api/admin/domains/${id}/check`);
       const okBody = (await ok.json()) as any;
       expect(okBody.check_status).toBe("ok");
       expect(okBody.error_note).toBeNull();
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        3,
-        "https://check.example.com/favicon.ico",
-        expect.objectContaining({ method: "GET", redirect: "manual", signal: expect.any(AbortSignal) }),
-      );
+      expect(okBody.is_ssl).toBe(1);
+      expect(okBody.cloudflare_proxy).toBe(0);
+      // HTTPS 成功后不再探测 http（http favicon 全程只应在 fail 段出现一次）。
+      const httpFavCount = fetchMock.mock.calls.filter((c) =>
+        String(c[0]).startsWith("http://check.example.com"),
+      ).length;
+      expect(httpFavCount).toBe(1);
       const row2 = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
       expect(row2.row.check_status).toBe("ok");
-      expect(row2.row.error_note).toBeNull();
+      expect(row2.row.is_ssl).toBe(1);
+      expect(typeof row2.row.next_check_at).toBe("string");
     } finally {
       fetchMock.mockRestore();
     }
@@ -1331,6 +1339,18 @@ describe("#50 Domains 健康监控", () => {
     expect(byHostname.get("list2.example.com").error_note).toContain("dns lookup failed");
     // 已归档行不探测。
     expect(cronResult.results.every((r) => !r.hostname.includes("arch.")) || cronResult.total === 2).toBe(true);
+  });
+
+  it("#436 Campaigns 列：列表为每个域名注入关联未归档 campaign 计数", async () => {
+    const dom = (await (await call("POST", "/api/admin/domains", { hostname: "campcount.example" })).json()) as any;
+    const domId = dom.row.id;
+    // 建一个挂到该域名的 campaign + 一个无关 campaign。
+    await call("POST", "/api/admin/campaigns", { name: "C-on-dom", domain_id: domId });
+    await call("POST", "/api/admin/campaigns", { name: "C-other" });
+    const list = (await (await call("GET", "/api/admin/domains")).json()) as any;
+    const row = (list.rows as any[]).find((r) => r.hostname === "campcount.example");
+    expect(row).toBeTruthy();
+    expect(row.campaigns_count).toBe(1);
   });
 });
 

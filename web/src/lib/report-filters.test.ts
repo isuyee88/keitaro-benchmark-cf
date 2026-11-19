@@ -29,7 +29,7 @@ describe("report filter UI contract", () => {
   it("round-trips every report dimension through the common dialog", () => {
     const filters = Object.fromEntries(DIMS.map((dim) => [dim, `value-${dim}`]));
     const rules = reportFiltersToRules(filters);
-    expect(rules).toHaveLength(10);
+    expect(rules).toHaveLength(DIMS.length);
     expect(rules.every((rule) => rule.operator === "EQUALS")).toBe(true);
     expect(reportRulesToFilters(rules)).toEqual(filters);
     expect(reportRulesToFilters([])).toEqual({});
