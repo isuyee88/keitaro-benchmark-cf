@@ -88,7 +88,8 @@ SELECT
   ${col},
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
-  SUM(double2)          AS cost
+  SUM(double2)          AS cost,
+  AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}
@@ -112,7 +113,8 @@ SELECT
   ${col},
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
-  SUM(double2)          AS cost
+  SUM(double2)          AS cost,
+  AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE timestamp >= $from
   AND timestamp < $until${campaignId ? "\n  AND index1 = $campaign" : ""}
