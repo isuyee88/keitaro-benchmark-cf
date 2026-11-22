@@ -14,7 +14,7 @@ import { writeFileSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { resolve } from "path";
 import lighthouse from "lighthouse";
 
-const BASE_URL = process.argv.find((a) => a.startsWith("--url="))?.split("=")[1] || "http://localhost:5173";
+const BASE_URL = process.argv.find((a) => a.startsWith("--url="))?.split("=")[1] || "https://p.isuyee.com";
 const NO_ASSERT = process.argv.includes("--no-assert");
 const THRESHOLDS = {
   performance: 90,
