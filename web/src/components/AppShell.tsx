@@ -20,6 +20,7 @@ import {
 import { Icon, type IconName } from "./icons";
 import Modal from "./Modal";
 import { HelpMenu } from "./HelpPanel";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 
 // 弹层按需加载：入口 chunk 已贴近 120 kB 硬门限，弹层只在点击 Maintenance/Reports 动作时打开。
 const PostbackModal = lazy(() => import("./PostbackModal"));
@@ -425,6 +426,7 @@ export default function AppShell() {
         </div>
 
         <div className="ml-auto flex items-center gap-1 pr-4">
+          <LanguageSwitcher />
           <ThemeToggle />
           <HeaderMenu label="帮助" icon="help">
             {(close) => <HelpMenu onClose={close} />}

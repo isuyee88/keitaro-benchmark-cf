@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
+import { useTranslation } from "react-i18next";
 
 import { login } from "../lib/auth";
 import { assetSrc, useBranding } from "../lib/branding";
+import { LanguageSwitcher } from "../components/LanguageSwitcher";
 
 export default function Login() {
+  const { t } = useTranslation();
   const branding = useBranding();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -22,7 +25,7 @@ export default function Login() {
       const next = params.get("next");
       navigate(next && next.startsWith("/") ? next : "/", { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "登录失败");
+      setError(err instanceof Error ? err.message : t("_49"));
     } finally {
       setBusy(false);
     }
@@ -30,6 +33,9 @@ export default function Login() {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-8">
+      <div className="absolute right-4 top-4">
+        <LanguageSwitcher />
+      </div>
       {branding.logo && (
         <img
           src={assetSrc(branding.logo)}
@@ -38,15 +44,13 @@ export default function Login() {
           className="max-h-12 self-start object-contain"
         />
       )}
-      <h1 className="page-title">管理员登录</h1>
-      <p className="text-sm text-slate-600 dark:text-slate-300">
-        使用管理员凭据换取 JWT（12 小时有效）。所有 /api/admin/* 请求必须携带 Bearer token。
-      </p>
+      <h1 className="page-title">{t("_7")}</h1>
+      <p className="text-sm text-slate-600 dark:text-slate-300">{t("login.description")}</p>
       <form onSubmit={onSubmit} className="space-y-4 rounded-xl border border-slate-200 p-6 dark:border-slate-700">
         <label className="block space-y-1 text-sm">
-          <span className="font-medium">用户名</span>
+          <span className="font-medium">{t("_8")}</span>
           <input
-            aria-label="用户名"
+            aria-label={t("_8")}
             autoComplete="username"
             className="w-full rounded-md border border-slate-300 bg-[var(--tc-surface)] px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
             value={username}
@@ -55,9 +59,9 @@ export default function Login() {
           />
         </label>
         <label className="block space-y-1 text-sm">
-          <span className="font-medium">密码</span>
+          <span className="font-medium">{t("_9")}</span>
           <input
-            aria-label="密码"
+            aria-label={t("_9")}
             type="password"
             autoComplete="current-password"
             className="w-full rounded-md border border-slate-300 bg-[var(--tc-surface)] px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
@@ -76,11 +80,11 @@ export default function Login() {
           disabled={busy}
           className="w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-[var(--tc-text-invert)] hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
         >
-          {busy ? "登录中…" : "登录"}
+          {busy ? t("_11") : t("_12")}
         </button>
       </form>
       <Link className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" to="/">
-        返回 Dashboard
+        {t("login.backToDashboard")}
       </Link>
     </main>
   );
