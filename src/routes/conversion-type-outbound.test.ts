@@ -72,7 +72,8 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
         flowId: "",
         landingId: "",
         variant: "",
-        issuedAt: "2026-11-13T00:00:00.000Z",
+        // ct3 has a 7-day TTL: sign relative to now so the fixture cannot expire.
+        issuedAt: new Date().toISOString(),
       },
       SECRET,
     );

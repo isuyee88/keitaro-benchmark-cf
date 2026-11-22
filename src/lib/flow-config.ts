@@ -45,6 +45,9 @@ export interface FlowConfig {
   flowDeliveryVersion?: 1 | 2;
   landingPool?: { landingId: string; weight: number; position: number }[];
   offerPool?: { offerId: string; weight: number; position: number }[];
+  /** #440：Flow 级自定义 Bot UA 正则模式（JSON 文本数组，每项 { pattern, enabled, comment }）；
+   *  null/undefined/空 = 无自定义模式，只用全局判定。 */
+  customBotUaPatterns?: string | null;
 }
 
 export function campaignFlowsKey(campaignId: string): string {

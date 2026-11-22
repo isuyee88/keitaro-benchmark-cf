@@ -236,3 +236,63 @@ describe("evaluateBotEvidence: 评分聚合（影子观察值，阈值待影子�
     expect(verified.reasons).toEqual(["verified_bot"]);
   });
 });
+
+describe("protocol consistency evidence (plan 2026-11-22 §3)", () => {
+  const CHROME_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const CHROME_CH = '"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"';
+  const chrome = { ua: CHROME_UA, secChUa: CHROME_CH, httpProtocol: "HTTP/2" };
+
+  it("a real Chromium request with matching Client Hints over HTTP/2 adds no evidence", () => {
+    expect(ev(chrome).reasons).toEqual([]);
+  });
+
+  it("flags a Chromium UA without Client Hints", () => {
+    expect(ev({ ...chrome, secChUa: undefined }).reasons).toEqual(["client_hints:missing"]);
+  });
+
+  it("flags Client Hints without the Chromium brand", () => {
+    expect(ev({ ...chrome, secChUa: '"Foo";v="1"' }).reasons).toEqual(["client_hints:brand_mismatch"]);
+  });
+
+  it("flags a spoofed UA major version that disagrees with Client Hints", () => {
+    expect(ev({ ...chrome, ua: CHROME_UA.replace("Chrome/131", "Chrome/120") }).reasons).toEqual([
+      "client_hints:version_mismatch",
+    ]);
+    expect(ev({ ...chrome, ua: CHROME_UA.replace("Chrome/131", "Chrome/130") }).reasons).toEqual([]);
+  });
+
+  it("does not expect Client Hints from iOS Chrome, Firefox or old Chromium", () => {
+    const ios =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1";
+    expect(ev({ ua: ios, secChUa: undefined, httpProtocol: "HTTP/2" }).reasons).toEqual([]);
+    expect(
+      ev({ ua: "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0", httpProtocol: "HTTP/2" })
+        .reasons,
+    ).toEqual([]);
+    expect(ev({ ...chrome, ua: CHROME_UA.replace("Chrome/131", "Chrome/80"), secChUa: undefined }).reasons).toEqual([]);
+  });
+
+  it("flags a modern browser UA over HTTP/1.1", () => {
+    expect(ev({ ...chrome, httpProtocol: "HTTP/1.1" }).reasons).toEqual(["http11:modern_ua"]);
+  });
+
+  it("skips protocol rules for forwarded Click API requests", () => {
+    expect(ev({ ...chrome, secChUa: undefined, httpProtocol: "HTTP/1.1", forwarded: true }).reasons).toEqual([]);
+  });
+
+  it("counts a hosting organisation once and only when the datacenter list is enabled", () => {
+    const on = { ...NO_LIST, enableDatacenterAsnList: true };
+    expect(ev({ ...chrome, asOrganization: "Example Hosting LLC", asn: 64500 }, on).reasons).toEqual(["hosting_org"]);
+    expect(ev({ ...chrome, asOrganization: "Example Hosting LLC", asn: 64500 }).reasons).toEqual([]);
+    expect(ev({ ...chrome, asOrganization: "Amazon.com, Inc.", asn: 16509 }, on).reasons).toEqual([
+      "datacenter_asn:16509",
+    ]);
+    expect(ev({ ...chrome, asOrganization: "Comcast Cable Communications", asn: 7922 }, on).reasons).toEqual([]);
+  });
+
+  it("trusted sources suppress the new protocol evidence", () => {
+    const trusted = { ...NO_LIST, enableTrustedBotList: true, trustedIpList: "203.0.113.9" };
+    expect(ev({ ...chrome, secChUa: undefined }, trusted).reasons).toEqual(["trust:excluded"]);
+  });
+});

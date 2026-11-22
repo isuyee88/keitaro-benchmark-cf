@@ -14,7 +14,7 @@ import {
   preserveLegacyAliases,
   type SettingsKey,
 } from "../lib/settings";
-import { buildRuntimeSettings, putRuntimeSettings, refreshRuntimeSettings } from "../lib/runtime-settings";
+import { refreshRuntimeSettings } from "../lib/runtime-settings";
 import { listSettingsAudit, writeSettingsAudit } from "../lib/settings-audit";
 import { bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
@@ -31,8 +31,7 @@ settings.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   try {
     const rows = await readRows(c.env);
-    // 顺带回填运行时快照（点击热路径只读 KV，不查 D1）。
-    await putRuntimeSettings(c.env, buildRuntimeSettings(rows));
+    // GET is read-only. Cron and settings writes publish the runtime snapshot.
     return c.json({
       ok: true,
       keys: SETTINGS_KEYS,

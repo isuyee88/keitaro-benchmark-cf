@@ -42,6 +42,7 @@ import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
+import { parseFlowBotUaPatterns, matchesFlowBotUa } from "../lib/flow-bot-ua";
 
 import { globalShardName } from "../lib/uniqueness";
 import { flowModeUnavailable, resolveFlowTarget } from "../../shared/flow-schema";
@@ -61,6 +62,7 @@ import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "
 import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
 import { evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
+import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
@@ -557,9 +559,17 @@ export async function executeClick(
       httpProtocol: requestContext.httpProtocol as string | undefined,
       clientAcceptEncoding: requestContext.clientAcceptEncoding as string | undefined,
       acceptLanguageHeader: requestContext.acceptLanguage as string | undefined,
+      asOrganization: requestContext.asOrganization as string | undefined,
+      secChUa: requestContext.secChUa as string | undefined,
+      forwarded: Boolean(input.ip),
     },
     botEvidenceSettingsFrom(runtime.bots),
   );
+  // Forwarded Click API requests carry the forwarding server TLS, not the visitor TLS.
+  if (!input.ip) {
+    const tlsLite = await tlsLiteV1(requestContext);
+    if (tlsLite) requestContext.tls_lite = tlsLite;
+  }
   if (shadowEvidence.reasons.length) requestContext.bot_reason = shadowEvidence.reasons;
   requestContext.bot_score = shadowEvidence.score;
   let collection = {
@@ -580,6 +590,8 @@ export async function executeClick(
           : "referrer",
       xRequestedWith: header("x-requested-with").slice(0, 256),
       clickContextStatus: "not_enabled",
+      // Worker version (CF_VERSION_METADATA) to compare latency and bot rates per release.
+      ...(env.CF_VERSION_METADATA?.id ? { workerVersion: env.CF_VERSION_METADATA.id } : {}),
     },
   };
   const keyword = normalizedInput.canonical.keyword;
@@ -911,6 +923,13 @@ export async function executeClick(
     return c.json({ ok: false, status: routingStorageUnavailable ? 503 : 404 }, routingStorageUnavailable ? 503 : 404);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  // #440：Flow 级自定义 Bot UA 模式二次判定——叠加到全局 isBot（只增不减）。
+  // 原 isBot 来自全局 isLikelyBot + isConfiguredBot；Flow 模式覆盖面更窄，只在 Flow 选中后补充。
+  let isBotFinal = isBot;
+  if (!isBotFinal && selectedFlow?.customBotUaPatterns) {
+    const flowPatterns = parseFlowBotUaPatterns(selectedFlow.customBotUaPatterns);
+    if (flowPatterns.length > 0 && matchesFlowBotUa(ua, flowPatterns)) isBotFinal = true;
+  }
   // #347 stream 层数据面：AE d5 只对本批批判定覆盖到的 (entry campaign, flow) 组合给出判定值；
   // 转发链上非 entry campaign 的 flow 未在本次 RPC 判定 → 记 0（不伪造「判新」）。
   const streamUniqueFor = (campaignId: string, flowId: string | null | undefined): number =>
@@ -1024,6 +1043,7 @@ export async function executeClick(
       ClickDecisionInfo,
       "clickId" | "unique" | "streamUnique" | "globalUnique" | "isBot" | "cookiesTtlSeconds"
     >,
+    isBotValue: boolean = isBot, // #440: 早期返回用全局 isBot，主路径用 Flow 叠加后的 isBotFinal
   ) => {
     const collecting = runtime.privacy.allowCollectingData;
     // stream 层只对 entry campaign 内、本次批处理判定覆盖到的 flow 给出判定；转发链上非 entry campaign 的
@@ -1038,7 +1058,7 @@ export async function executeClick(
       unique: collecting ? unique : null,
       streamUnique: streamUniqueness,
       globalUnique: collecting ? globalUnique : null,
-      isBot,
+      isBot: isBotValue,
       cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
     });
   };
@@ -1536,10 +1556,10 @@ export async function executeClick(
       sourceId,
       subId,
       country: dims.country,
-      device: isBot ? "bot" : dims.device,
+      device: isBotFinal ? "bot" : dims.device,
       os: dims.os,
       browser: dims.browser,
-      isBot: isBot ? "1" : "0",
+      isBot: isBotFinal ? "1" : "0",
       referrer: dims.referrer,
       ts,
       isUnique: unique ? 1 : 0,
@@ -1559,27 +1579,33 @@ export async function executeClick(
 
   // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
   if (landingHtml) {
-    reportDecision({
-      campaignId: payload.campaignId,
-      flowId: resolvedFlowId,
-      landingId: resolvedLandingId,
-      offerId,
-      token: clickToken,
-      type: "landing",
-    });
+    reportDecision(
+      {
+        campaignId: payload.campaignId,
+        flowId: resolvedFlowId,
+        landingId: resolvedLandingId,
+        offerId,
+        token: clickToken,
+        type: "landing",
+      },
+      isBotFinal,
+    );
     return c.newResponse(response.body, response);
   }
 
   // 6) 按 Offer 跳转方式返回目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
   //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
-  reportDecision({
-    campaignId: payload.campaignId,
-    flowId: resolvedFlowId,
-    landingId: resolvedLandingId,
-    offerId,
-    token: clickToken,
-    type: "redirect",
-    url: targetUrl,
-  });
+  reportDecision(
+    {
+      campaignId: payload.campaignId,
+      flowId: resolvedFlowId,
+      landingId: resolvedLandingId,
+      offerId,
+      token: clickToken,
+      type: "redirect",
+      url: targetUrl,
+    },
+    isBotFinal,
+  );
   return c.newResponse(response.body, response);
 }

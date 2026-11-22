@@ -1,6 +1,6 @@
 # 本地代码 + 模拟生产远端数据联调
 
-本仓库提供两个明确的本地开发模式：
+模块业务联调使用 `npm run dev:remote`。在本机通过 TUN 和规则模式连接远程 D1。联调流程不包含 D1 快照导出、导入或混合模式。
 
 - `npm run dev` / `npm run dev:local` 使用 `wrangler.jsonc` 的本地模拟资源。
 - `npm run dev:remote` 从根 `wrangler.jsonc` 生成被 Git 忽略的 `.wrangler.dev-remote.jsonc`。Worker 和 Vite HMR 仍在本机运行，D1、三个 KV、CLICK_AE、PROGRESSION_AE 和 Analytics SQL 连接模拟生产远端资源；Durable Object 与限流仍在本机模拟。

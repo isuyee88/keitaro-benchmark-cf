@@ -1,6 +1,6 @@
 // admin.test.ts —— 7 对象 CRUD 在真实 SQLite（node:sqlite + 真 migration）上的闭环：
 // 建 → 查 → 改 → 删 → 再查 404；唯一约束 409；zod 校验 400（T08 后端侧）。
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi, type MockInstance } from "vitest";
 
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
@@ -1229,60 +1229,107 @@ describe("列表参数与鉴权", () => {
 });
 
 describe("#50 Domains 健康监控", () => {
-  it("手动探测 POST :id/check 落库健康+元数据列（DNS/HTTPS 全失败 → fail；成功 → ok）", async () => {
-    const created = (await (await call("POST", "/api/admin/domains", { hostname: "check.example.com" })).json()) as any;
-    const id = created.row.id;
+  let fetchMock: MockInstance<typeof fetch>;
 
-    // URL 分流 stub：failMode 全抛；否则 DNS 命中 + https 可达（真实探测，不依赖外网策略）。
-    let failMode = true;
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
-      const url = String(input);
-      if (failMode) throw new Error("fixture DNS failure");
-      if (url.includes("/dns-query")) {
-        return new Response(JSON.stringify({ Answer: [{ type: 1, data: "192.0.2.1" }] }), { status: 200 });
-      }
-      if (url.startsWith("https://")) return new Response("ok", { status: 200 });
-      if (url.startsWith("http://")) return new Response("ok", { status: 200 });
-      throw new Error("unexpected url " + url);
-    });
+  beforeEach(() => {
+    fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected fetch"));
+  });
+
+  afterEach(() => {
     try {
-      const fail = await call("POST", `/api/admin/domains/${id}/check`);
-      expect(fail.status).toBe(200);
-      const failBody = (await fail.json()) as any;
-      expect(failBody.ok).toBe(true);
-      expect(failBody.check_status).toBe("fail");
-      expect(failBody.error_note).toBe("fixture DNS failure");
-      expect(failBody.error_status).toBe("DNS");
-      expect(typeof failBody.next_check_at).toBe("string");
-
-      // 落库断言：健康三列 + 元数据列已写，未碰 updated_at。
-      const row = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
-      expect(row.row.check_status).toBe("fail");
-      expect(typeof row.row.last_checked_at).toBe("string");
-      expect(row.row.error_note).toBe(failBody.error_note);
-      expect(row.row.error_status).toBe("DNS");
-      expect(row.row.updated_at).toBe(created.row.updated_at);
-
-      // ok 路径：DNS 命中 + HTTPS 可达 → ok + is_ssl=1 + CF 代理=0，不再回退 http。
-      failMode = false;
-      const ok = await call("POST", `/api/admin/domains/${id}/check`);
-      const okBody = (await ok.json()) as any;
-      expect(okBody.check_status).toBe("ok");
-      expect(okBody.error_note).toBeNull();
-      expect(okBody.is_ssl).toBe(1);
-      expect(okBody.cloudflare_proxy).toBe(0);
-      // HTTPS 成功后不再探测 http（http favicon 全程只应在 fail 段出现一次）。
-      const httpFavCount = fetchMock.mock.calls.filter((c) =>
-        String(c[0]).startsWith("http://check.example.com"),
-      ).length;
-      expect(httpFavCount).toBe(1);
-      const row2 = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
-      expect(row2.row.check_status).toBe("ok");
-      expect(row2.row.is_ssl).toBe(1);
-      expect(typeof row2.row.next_check_at).toBe("string");
+      // Assert outside the mock so errors caught by the probe cannot hide an unexpected destination.
+      for (const [input, init] of fetchMock.mock.calls) {
+        const url = requestUrl(input);
+        url.search = "";
+        expect(url.href).toBe("https://cloudflare-dns.com/dns-query");
+        expect(init?.redirect ?? (input instanceof Request ? input.redirect : undefined)).toBe("error");
+      }
     } finally {
       fetchMock.mockRestore();
     }
+  });
+
+  function requestUrl(input: Parameters<typeof fetch>[0]) {
+    return new URL(input instanceof Request ? input.url : input);
+  }
+
+  function dnsResponse(url: URL) {
+    const type = url.searchParams.get("type");
+    if (type === "A") return Response.json({ Status: 0, Answer: [{ type: 1, data: "192.0.2.1" }] });
+    if (type === "NS") {
+      return Response.json({
+        Status: 0,
+        Answer: [{ name: url.searchParams.get("name") + ".", type: 2, data: "alice.ns.cloudflare.com." }],
+      });
+    }
+    return Response.json({ Status: 0, Answer: [] });
+  }
+
+  const unverifiedHttpFields = { is_ssl: null, ssl_redirect: null, cloudflare_proxy: null };
+
+  it("手动探测 POST :id/check 落库健康+元数据列（DNS 失败 → fail；成功 → unverified）", async () => {
+    const created = (await (await call("POST", "/api/admin/domains", { hostname: "check.example.com" })).json()) as any;
+    const id = created.row.id;
+
+    fetchMock.mockRejectedValue(new Error("fixture DNS failure"));
+    const fail = await call("POST", `/api/admin/domains/${id}/check`);
+    expect(fail.status).toBe(200);
+    const failBody = (await fail.json()) as any;
+    expect(failBody).toMatchObject({ ok: true, check_status: "fail", error_status: "DNS", ...unverifiedHttpFields });
+    expect(failBody.error_note).toContain("fixture DNS failure");
+    expect(typeof failBody.next_check_at).toBe("string");
+
+    // 落库断言：健康三列 + 元数据列已写，未碰 updated_at。
+    const row = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
+    expect(row.row.check_status).toBe("fail");
+    expect(typeof row.row.last_checked_at).toBe("string");
+    expect(row.row.error_note).toBe(failBody.error_note);
+    expect(row.row.error_status).toBe("DNS");
+    expect(row.row.error_solution).toBe(failBody.error_solution);
+    expect(row.row.error_solution).toContain("registrar");
+    expect(row.row.updated_at).toBe(created.row.updated_at);
+
+    fetchMock.mockImplementation(async (input) => dnsResponse(requestUrl(input)));
+    const verifiedDns = await call("POST", `/api/admin/domains/${id}/check`);
+    expect(verifiedDns.status).toBe(200);
+    const dnsBody = (await verifiedDns.json()) as any;
+    const dnsEvidence = {
+      check_status: "unverified",
+      ...unverifiedHttpFields,
+      registrar: null,
+      dns_provider: "Cloudflare",
+      dns_nameservers: "alice.ns.cloudflare.com",
+      error_status: null,
+      error_solution: null,
+    };
+    expect(dnsBody).toMatchObject({ ok: true, ...dnsEvidence });
+    expect(dnsBody.error_note).toContain("HTTP/TLS probes are disabled");
+    const row2 = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
+    expect(row2.row).toMatchObject(dnsEvidence);
+    expect(row2.row.next_check_at).toMatch(/T\d{2}:07:00\.000Z$/);
+    const list = (await (await call("GET", "/api/admin/domains")).json()) as any;
+    expect(list.rows[0]).toMatchObject(dnsEvidence);
+  });
+
+  it("concurrent rename during manual probe returns 409 and does not save stale results", async () => {
+    const created = (await (await call("POST", "/api/admin/domains", { hostname: "race.example.com" })).json()) as any;
+    const id = created.row.id;
+    let renameStatus: number | undefined;
+    fetchMock.mockImplementation(async (input) => {
+      const url = requestUrl(input);
+      if (url.searchParams.get("name") === "race.example.com" && url.searchParams.get("type") === "A") {
+        const update = await call("PUT", `/api/admin/domains/${id}`, { hostname: "renamed.example.com" });
+        renameStatus = update.status;
+      }
+      return dnsResponse(url);
+    });
+
+    const result = await call("POST", `/api/admin/domains/${id}/check`);
+    expect(renameStatus).toBe(200);
+    expect(result.status).toBe(409);
+    expect(((await result.json()) as any).error).toContain("changed or was archived");
+    const reread = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
+    expect(reread.row).toMatchObject({ hostname: "renamed.example.com", check_status: null, last_checked_at: null });
   });
 
   it("探测端点：不存在/已归档 → 404；domains 之外不挂载（offers :id/check → 404）", async () => {
@@ -1293,52 +1340,91 @@ describe("#50 Domains 健康监控", () => {
     // #50 架构判据：check 端点只挂 domains（landings :id/zip 同型先例）。
     const offer = (await (await call("POST", "/api/admin/offers", OFFER)).json()) as any;
     expect((await call("POST", `/api/admin/offers/${offer.row.id}/check`)).status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("PUT 全量替换不清空健康列（健康列不进 def.fields 白名单的架构断言）", async () => {
+  it("PUT with the same hostname preserves observed metadata", async () => {
     const created = (await (await call("POST", "/api/admin/domains", { hostname: "put.example.com" })).json()) as any;
     const id = created.row.id;
-    // 直接落一行健康数据（stub fetch ok 探测）。
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => new Response("ok", { status: 200 })) as any;
-    try {
-      await call("POST", `/api/admin/domains/${id}/check`);
-    } finally {
-      globalThis.fetch = realFetch;
-    }
-    // PUT 编辑 hostname（全量替换 body 只含可编辑字段）。
-    const put = await call("PUT", `/api/admin/domains/${id}`, { hostname: "put2.example.com", status: "active" });
+    fetchMock.mockImplementation(async (input) => dnsResponse(requestUrl(input)));
+    expect((await call("POST", `/api/admin/domains/${id}/check`)).status).toBe(200);
+    const put = await call("PUT", `/api/admin/domains/${id}`, { hostname: "PUT.EXAMPLE.COM", status: "paused" });
     expect(put.status).toBe(200);
     const row = (await (await call("GET", `/api/admin/domains/${id}`)).json()) as any;
-    expect(row.row.hostname).toBe("put2.example.com");
-    expect(row.row.check_status).toBe("ok");
+    expect(row.row.hostname).toBe("put.example.com");
+    expect(row.row.check_status).toBe("unverified");
     expect(typeof row.row.last_checked_at).toBe("string");
+    expect(row.row.dns_provider).toBe("Cloudflare");
+    expect(row.row.dns_nameservers).toBe("alice.ns.cloudflare.com");
+  });
+
+  it("#436 renaming a domain clears observations for the previous hostname", async () => {
+    const created = (await (await call("POST", "/api/admin/domains", { hostname: "old.example.com" })).json()) as any;
+    const id = created.row.id;
+    // Seed every observation, including historical HTTP/TLS observations.
+    DB.raw
+      .prepare(
+        `UPDATE domains SET check_status='fail', last_checked_at='2026-11-19T10:07:00Z',
+      error_note='old error', registrar='Old registrar', dns_provider='Old DNS', dns_nameservers='ns.old.example.com',
+      ssl_redirect=1, is_ssl=1, cloudflare_proxy=1, error_status='HTTP', error_solution='Old solution',
+      next_check_at='2026-11-19T11:07:00Z' WHERE id=?`,
+      )
+      .run(id);
+
+    const updated = await call("PUT", `/api/admin/domains/${id}`, {
+      hostname: "new.example.com",
+      admin_dashboard: 1,
+    });
+    expect(updated.status).toBe(200);
+    const expected = {
+      hostname: "new.example.com",
+      admin_dashboard: 1,
+      check_status: null,
+      last_checked_at: null,
+      error_note: null,
+      registrar: null,
+      dns_provider: null,
+      dns_nameservers: null,
+      ssl_redirect: null,
+      is_ssl: null,
+      cloudflare_proxy: null,
+      error_status: null,
+      error_solution: null,
+      next_check_at: null,
+    };
+    expect(((await updated.json()) as any).row).toMatchObject(expected);
+    expect(((await (await call("GET", `/api/admin/domains/${id}`)).json()) as any).row).toMatchObject(expected);
+    const list = (await (await call("GET", "/api/admin/domains")).json()) as any;
+    expect(list.rows.find((row: any) => row.id === id)).toMatchObject(expected);
   });
 
   it("GET 列表自动出健康三列（SELECT * 直通）+ cron runDomainChecks 批量落库", async () => {
     await call("POST", "/api/admin/domains", { hostname: "list1.example.com" });
     await call("POST", "/api/admin/domains", { hostname: "list2.example.com" });
-    // stub fetch：list1 → 200 ok；list2 → throw fail（逐行分流）。
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: any) => {
-      if (String(input).includes("list1")) return new Response("ok", { status: 200 });
+    const archived = (await (await call("POST", "/api/admin/domains", { hostname: "arch.example.com" })).json()) as any;
+    await call("DELETE", `/api/admin/domains/${archived.row.id}`);
+    fetchMock.mockImplementation(async (input) => {
+      const url = requestUrl(input);
+      if (url.searchParams.get("name") === "list1.example.com") return dnsResponse(url);
       throw new Error("dns lookup failed");
-    }) as any;
-    let cronResult: { total: number; failed: number; results: { id: string; hostname: string }[] };
-    try {
-      cronResult = await runDomainChecks(env());
-    } finally {
-      globalThis.fetch = realFetch;
-    }
+    });
+    const cronResult = await runDomainChecks(env());
     expect(cronResult.total).toBe(2);
     expect(cronResult.failed).toBe(1);
+    expect(cronResult.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ hostname: "list1.example.com", check_status: "unverified", ...unverifiedHttpFields }),
+        expect.objectContaining({ hostname: "list2.example.com", check_status: "fail", error_status: "DNS" }),
+      ]),
+    );
+    expect(fetchMock.mock.calls.map(([input]) => requestUrl(input).searchParams.get("name"))).not.toContain(
+      "arch.example.com",
+    );
     const list = (await (await call("GET", "/api/admin/domains")).json()) as any;
     const byHostname = new Map<string, any>((list.rows as any[]).map((r) => [r.hostname, r]));
-    expect(byHostname.get("list1.example.com").check_status).toBe("ok");
+    expect(byHostname.get("list1.example.com")).toMatchObject({ check_status: "unverified", ...unverifiedHttpFields });
     expect(byHostname.get("list2.example.com").check_status).toBe("fail");
     expect(byHostname.get("list2.example.com").error_note).toContain("dns lookup failed");
-    // 已归档行不探测。
-    expect(cronResult.results.every((r) => !r.hostname.includes("arch.")) || cronResult.total === 2).toBe(true);
   });
 
   it("#436 Campaigns 列：列表为每个域名注入关联未归档 campaign 计数", async () => {

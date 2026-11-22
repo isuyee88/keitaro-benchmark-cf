@@ -48,7 +48,15 @@ export function buildOutboundMacroQuery(macros: readonly string[]): string {
 
 /** Append selected macro query params to a tracking base URL, preserving literal braces. */
 export function renderOutboundTrackingLink(baseUrl: string, macros: readonly string[]): string {
-  const query = buildOutboundMacroQuery(macros);
+  const validated = validateOutboundMacros(macros);
+  if (!validated.ok) throw new Error(`invalid outbound macros: ${validated.reason}`);
+
+  const fragmentIndex = baseUrl.indexOf("#");
+  const withoutFragment = fragmentIndex === -1 ? baseUrl : baseUrl.slice(0, fragmentIndex);
+  const fragment = fragmentIndex === -1 ? "" : baseUrl.slice(fragmentIndex);
+  const existingKeys = new Set(new URL(withoutFragment).searchParams.keys());
+  const selected = validated.macros.filter((key) => !existingKeys.has(key));
+  const query = buildOutboundMacroQuery(selected);
   if (!query) return baseUrl;
-  return `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}${query}`;
+  return `${withoutFragment}${withoutFragment.includes("?") ? "&" : "?"}${query}${fragment}`;
 }

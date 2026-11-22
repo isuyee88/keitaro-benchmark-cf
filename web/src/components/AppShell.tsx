@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { pageTitleFor } from "../lib/page-title";
 import { useQuery } from "@tanstack/react-query";
 
 import { assetSrc, useBranding } from "../lib/branding";
@@ -126,6 +127,15 @@ const ACTION_META: Record<ActionName, { title: string; description: string }> = 
       "Deleting statistics is a dangerous operation and is intentionally disabled (F7). No D1/AE deletion endpoint is exposed in this build.",
   },
 };
+
+// Browser tab titles follow the navigation labels (Keitaro shows the current page name).
+const TITLE_ROUTES = NAV.flatMap((node) =>
+  node.kind === "link"
+    ? [{ label: node.label, to: node.to }]
+    : node.children.flatMap((child) =>
+        "to" in child ? [{ label: `${child.label} · ${node.label}`, to: child.to }] : [],
+      ),
+);
 
 function isGroupActive(group: Group, pathname: string): boolean {
   return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
@@ -265,6 +275,10 @@ export default function AppShell() {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    document.title = pageTitleFor(pathname, TITLE_ROUTES);
+  }, [pathname]);
 
   useEffect(() => {
     if (!searchOpen) return;

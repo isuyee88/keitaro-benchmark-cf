@@ -30,3 +30,4 @@ node_modules/
 
 # 本地远端联调生成物（ops/scripts/dev/cloudflare-dev.ts 产出，不入库）
 wrangler.remote.jsonc
+lighthouse-report.json

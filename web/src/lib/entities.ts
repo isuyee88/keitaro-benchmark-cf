@@ -278,6 +278,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       // #73：Filters tab 结构化编辑（结构化编辑器 + 裸 JSON 兼容读入保存回 JSON）。
       { key: "filters", label: "Filters", type: "textarea" },
       { key: "notes", label: "Notes", type: "textarea" },
+      // #440：Flow 级自定义 Bot UA 正则（JSON 数组，不走通用 renderField，由专项界面管理）。
+      { key: "custom_bot_ua_patterns", label: "Custom Bot UA patterns", type: "textarea" },
       // #73：Schema/Monitoring tab 面板承载键——formBody 显式分支拦截渲染，
       // 不走通用 renderField；提交时从请求中排除这两个 UI 伪字段。
       { key: "rotation_panel", label: "Rotation", type: "text" },
@@ -644,15 +646,28 @@ interface TrackingLinkResponse {
   macros?: string[];
 }
 
-/** Stable public Campaign entry; optional macros append outbound macro query params (#438). */
+export interface TrackingLinkTargets {
+  offerId?: string;
+  flowId?: string;
+  sourceId?: string;
+}
+
+/** Stable public Campaign entry by default; explicit targets request a signed entry (#438). */
 export async function createTrackingLink(
   campaignId: string,
   macros: readonly string[] = [],
+  { offerId, flowId, sourceId }: TrackingLinkTargets = {},
 ): Promise<TrackingLinkResponse> {
   return apiFetch<TrackingLinkResponse>("/api/admin/tracking-links", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(macros.length ? { campaignId, macros } : { campaignId }),
+    body: JSON.stringify({
+      campaignId,
+      ...(macros.length ? { macros } : {}),
+      ...(offerId ? { offerId } : {}),
+      ...(flowId ? { flowId } : {}),
+      ...(sourceId ? { sourceId } : {}),
+    }),
   });
 }
 

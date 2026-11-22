@@ -78,7 +78,24 @@ export default function Users() {
             </tr>
           </thead>
           <tbody>
-            {users.data?.map((user) => (
+            {users.data?.environmentAdmin && (
+              <tr data-testid="users-environment-admin">
+                <td>{users.data.environmentAdmin.username}</td>
+                <td>{ROLE_LABEL.administrator}</td>
+                <td className="text-xs text-[var(--tc-muted)]">All objects (read/write)</td>
+                <td className="text-xs text-[var(--tc-muted)]">
+                  Environment account. Create an administrator to manage it here.
+                </td>
+              </tr>
+            )}
+            {users.data && users.data.users.length === 0 && !users.data.environmentAdmin && (
+              <tr data-testid="users-empty">
+                <td colSpan={4} className="text-center text-[var(--tc-muted)]">
+                  No data
+                </td>
+              </tr>
+            )}
+            {users.data?.users.map((user) => (
               <tr key={user.id}>
                 <td className="text-[var(--tc-link)]">{user.username}</td>
                 <td>{ROLE_LABEL[user.role]}</td>
@@ -122,6 +139,7 @@ export default function Users() {
       {editor && (
         <EditorModal
           isNew={!editor.user}
+          firstUser={!editor.user && (users.data?.users.length ?? 0) === 0}
           user={editor.user}
           isAdmin={isAdmin}
           onClose={() => setEditor(null)}
@@ -147,12 +165,15 @@ function label(obj: string): string {
 
 function EditorModal({
   isNew,
+  firstUser = false,
   user,
   isAdmin,
   onClose,
   onSave,
 }: {
   isNew: boolean;
+  /** No table user yet: the first saved user replaces the environment login, so it must be an administrator. */
+  firstUser?: boolean;
   user: User | null;
   isAdmin: boolean;
   onClose: () => void;
@@ -160,7 +181,7 @@ function EditorModal({
 }) {
   const [username, setUsername] = useState(user?.username ?? "");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<User["role"]>(user?.role ?? "member");
+  const [role, setRole] = useState<User["role"]>(user?.role ?? (firstUser ? "administrator" : "member"));
   const [permissions, setPermissions] = useState<PermissionMap>(structuredClone(user?.permissions ?? {}));
   const [formError, setFormError] = useState<string | null>(null);
 

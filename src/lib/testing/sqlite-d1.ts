@@ -78,6 +78,8 @@ const MIGRATIONS = [
   "0058_offers_url_not_unique.sql",
   // #436：Domains 元数据列——registrar/dns/ssl/代理/错误/下一次检查（expand-only ADD COLUMN）。
   "0059_domain_metadata.sql",
+  "0060_domain_nameservers.sql",
+  "0061_flow_custom_bot_ua.sql",
 ];
 
 interface SqliteStatement {

@@ -41,7 +41,12 @@ const REASON_WEIGHTS: Record<string, number> = {
   empty_ua: 35,
   "list:ua": 30,
   "tls_version:lt12": 30,
+  "client_hints:brand_mismatch": 25,
+  hosting_org: 25,
   "heuristic:ua": 25,
+  "client_hints:missing": 20,
+  "client_hints:version_mismatch": 20,
+  "http11:modern_ua": 15,
   "heuristic:headless_ua": 20,
   "http:http10": 15,
   "rtt_anomaly:lt2ms": 10,
@@ -75,6 +80,51 @@ export interface BotEvidenceSource {
   httpProtocol?: string;
   clientAcceptEncoding?: string;
   acceptLanguageHeader?: string;
+  /** request.cf.asOrganization（网络所属组织名）。 */
+  asOrganization?: string;
+  /** sec-ch-ua 请求头原文（Chromium 在 HTTPS 下默认发送）。 */
+  secChUa?: string;
+  /**
+   * 请求由第三方服务器转发（Click API 断言访客 IP）。此时 TLS/协议/请求头属于转发方，
+   * 下列协议一致性规则不适用，避免把客户服务器判成 Bot。
+   */
+  forwarded?: boolean;
+}
+
+// 托管/云厂商组织名关键词（与 datacenter_asn 同源，二者只计一次）。
+const HOSTING_ORG =
+  /\b(hosting|host|cloud|server|servers|datacenter|data center|data-center|vps|colo|colocation)\b|amazon|aws|google cloud|microsoft|azure|digitalocean|ovh|hetzner|linode|akamai|vultr|choopa|contabo|alibaba|aliyun|tencent|oracle|leaseweb|m247|scaleway|upcloud/i;
+
+/** UA 声称的 Chromium 系浏览器主版本；iOS 上的 Chrome/Edge 是 WebKit，不发 Client Hints，返回 null。 */
+function chromiumMajor(ua: string): number | null {
+  if (/iPhone|iPad|iPod|CriOS|EdgiOS|FxiOS|Firefox\//.test(ua)) return null;
+  const match = /(?:Chrome|Chromium)\/(\d+)/.exec(ua);
+  return match ? Number(match[1]) : null;
+}
+
+/** sec-ch-ua 里 Chromium 品牌的主版本；没有该品牌返回 null。 */
+function chromiumBrandMajor(secChUa: string): number | null {
+  const match = /"Chromium";\s*v="(\d+)"/i.exec(secChUa);
+  return match ? Number(match[1]) : null;
+}
+
+function protocolEvidence(source: BotEvidenceSource, add: (reason: string) => void): void {
+  if (source.forwarded) return;
+  const ua = source.ua;
+  const major = chromiumMajor(ua);
+  // Client Hints 自 Chromium 89 默认随 HTTPS 请求发送；声称新版 Chromium 却没有 → 多为改 UA 的脚本。
+  if (major !== null && major >= 90) {
+    const secChUa = (source.secChUa ?? "").trim();
+    if (!secChUa) add("client_hints:missing");
+    else {
+      const brandMajor = chromiumBrandMajor(secChUa);
+      if (brandMajor === null) add("client_hints:brand_mismatch");
+      else if (Math.abs(brandMajor - major) >= 2) add("client_hints:version_mismatch");
+    }
+  }
+  // 现代浏览器到 Cloudflare 默认走 HTTP/2 或 HTTP/3；HTTP/1.1 多见于 curl/requests 等脚本（也可能是企业代理）。
+  const modernBrowser = (major !== null && major >= 90) || /Firefox\/\d+|Version\/\d+[\d.]* .*Safari\//.test(ua);
+  if (source.httpProtocol === "HTTP/1.1" && modernBrowser) add("http11:modern_ua");
 }
 
 export interface BotEvidence {
@@ -171,6 +221,14 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
       (builtinDc.has(asn) || asnInList(asn, settings.customAsnList))
     )
       byName.add(`datacenter_asn:${asn}`);
+    // 同源证据只计一次：已按 ASN 命中数据中心时不再按组织名加分。
+    if (
+      settings.enableDatacenterAsnList &&
+      ![...byName].some((reason) => reason.startsWith("datacenter_asn:")) &&
+      HOSTING_ORG.test(source.asOrganization ?? "")
+    )
+      byName.add("hosting_org");
+    protocolEvidence(source, (reason) => byName.add(reason));
   }
 
   // —— 信任 ASN/IP 排除优先于名单拒绝 ——

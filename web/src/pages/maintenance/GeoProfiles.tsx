@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Modal from "../../components/Modal";
 import { fetchSettings, newId, saveSettings, type GeoProfile } from "../../lib/settings";
+import { settingsRetryOptions } from "../../lib/settings-retry";
 import { invalidateGeoProfiles } from "../../lib/geo-profiles";
 import CountrySelect from "../../components/CountrySelect";
 import { countryLabel, normalizeCountryValues } from "../../../../shared/countries";
@@ -12,7 +13,7 @@ import { useHelp } from "../../components/HelpPanel";
 export default function GeoProfiles() {
   const help = useHelp();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, retry: false });
+  const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
   const [items, setItems] = useState<GeoProfile[]>([]);
   const [editing, setEditing] = useState<GeoProfile | null>(null);
   const [draft, setDraft] = useState<GeoProfile>({ id: "", name: "", countries: [] });
@@ -81,7 +82,7 @@ export default function GeoProfiles() {
         </a>
       </header>
 
-      {q.error && (
+      {q.error != null && (
         <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
           Load failed: {(q.error as Error).message}
         </p>

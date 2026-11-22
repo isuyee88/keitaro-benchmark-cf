@@ -429,6 +429,37 @@ export const flowSchema = z
       .default(null),
     monitoring: bool01,
     notes,
+    // #440：Flow 级自定义 Bot UA 模式（JSON 数组，每项含 pattern/enabled/comment）。
+    // NULL = 不额外判定（沿用全局 isLikelyBot + isConfiguredBot），[] = 已解析但无启用项。
+    // pattern 是正则文本（大小写不敏感），运行时编译后叠加到全局判定。
+    custom_bot_ua_patterns: z
+      .string()
+      .max(20000)
+      .nullable()
+      .default(null)
+      .refine((v) => {
+        if (v == null || v === "") return true;
+        try {
+          const o = JSON.parse(v);
+          return (
+            Array.isArray(o) &&
+            o.length <= 100 &&
+            o.every(
+              (r) =>
+                r &&
+                typeof r === "object" &&
+                typeof r.pattern === "string" &&
+                r.pattern.trim().length > 0 &&
+                r.pattern.length <= 500 &&
+                typeof r.enabled === "boolean" &&
+                typeof r.comment === "string" &&
+                r.comment.length <= 200,
+            )
+          );
+        } catch {
+          return false;
+        }
+      }, "custom_bot_ua_patterns must be a JSON array of {pattern, enabled, comment} (max 100 items)"),
   })
   .superRefine((value, ctx) => {
     if (value.is_default !== 1) {
@@ -766,6 +797,8 @@ export const ENTITIES = {
       "action_payload",
       "monitoring",
       "notes",
+      // #440：Flow 级自定义 Bot UA 正则（迁移 0060 expand-only）。
+      "custom_bot_ua_patterns",
     ],
   },
   landings: {
@@ -920,9 +953,34 @@ export async function readDomainCampaignCounts(
 }
 
 export function updateEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {
-  const sets = def.fields.map((f) => `${f} = ?`).join(", ");
+  // Domain observations belong to a hostname. Invalidate them atomically on rename.
+  // SQLite evaluates these expressions against the row before this update.
+  const observations =
+    def.table === "domains"
+      ? [
+          "check_status",
+          "last_checked_at",
+          "error_note",
+          "registrar",
+          "dns_provider",
+          "dns_nameservers",
+          "ssl_redirect",
+          "is_ssl",
+          "cloudflare_proxy",
+          "error_status",
+          "error_solution",
+          "next_check_at",
+        ]
+      : [];
+  const sets = [
+    ...def.fields.map((f) => `${f} = ?`),
+    ...observations.map((f) => `${f} = CASE WHEN hostname IS ? THEN ${f} ELSE NULL END`),
+  ].join(", ");
   const sql = `UPDATE ${def.table} SET ${sets}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL`;
-  return { sql, params: [...def.fields.map((f) => row[f] ?? null), id] };
+  return {
+    sql,
+    params: [...def.fields.map((f) => row[f] ?? null), ...observations.map(() => row.hostname ?? null), id],
+  };
 }
 
 export function listEntity(def: EntityDef, limit: number, offset: number): EntityQuery {

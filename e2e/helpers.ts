@@ -1,5 +1,74 @@
 import type { Locator, Page } from "@playwright/test";
 
+/** Mock Dashboard shell (stats, recent clicks/conversions, auth/me, health). */
+export async function mockDashboardApi(page: Page): Promise<void> {
+  await page.route("**/api/runtime/custom-metrics**", (r) => r.fulfill({ json: { ok: true, items: [] } }));
+  await page.route("**/api/report/over**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
+  );
+  await page.route("**/api/report/group**", (r) =>
+    r.fulfill({ json: { ok: true, dims: ["flowId"], rows: [], has_more: false } }),
+  );
+  await page.route("**/api/stats/summary**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        clicks: 0,
+        uniques: 0,
+        conversions: 0,
+        rejected: 0,
+        cost: 0,
+        revenue: 0,
+        payout: 0,
+        profit: 0,
+        roi: 0,
+        conversionRate: 0,
+      }),
+    }),
+  );
+  await page.route("**/api/admin/clicks**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], next_before: null }),
+    }),
+  );
+  await page.route("**/api/admin/conversions**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], next_before: null, next_before_id: null }),
+    }),
+  );
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    }),
+  );
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await page.route("**/api/health", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, status: "ok", environment: "test", db: "ok", version: "test" }),
+    }),
+  );
+  await page.route("**/api/admin/flows/*/monitoring-tasks", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, tasks: [] }) }),
+  );
+  await page.route("**/api/admin/landings/*/zip", (r) => r.fulfill({ json: { ok: true, zip: null } }));
+}
+
 /** Select a server-searched relation by its visible object name. */
 export async function pickRelation(scope: Page | Locator, label: string, name: string) {
   const input = scope.getByRole("combobox", { name: label, exact: true });
@@ -130,6 +199,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
         main: {
           landingPath: "lander",
           currency: "USD",
+          reportTimezone: "Asia/Shanghai",
           s2sTimeoutSeconds: 5,
           autosave: false,
           adminByIp: true,
@@ -235,11 +305,18 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
             },
           ],
         },
-        ...overrides,
       },
       postback: { path: "/api/postback", key: "e2e-postback-key", method: "POST" },
     },
   };
+
+  for (const [key, value] of Object.entries(overrides)) {
+    if (key === "main" && value && typeof value === "object" && !Array.isArray(value)) {
+      state.data.settings.main = { ...state.data.settings.main, ...value };
+    } else {
+      state.data.settings[key] = value;
+    }
+  }
 
   const API_TO_SETTINGS: Record<string, string> = {
     main: "main",

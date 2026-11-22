@@ -20,6 +20,7 @@ import FlowCreationRecovery from "../components/FlowCreationRecovery";
 import { useFlowCreation } from "../lib/use-flow-creation";
 import { monitoringTaskFormError, monitoringTaskPayload, taskToForm } from "../lib/monitoring-task-form";
 import FlowFiltersEditor from "../components/FlowFiltersEditor";
+import FlowBotUaEditor from "../components/FlowBotUaEditor";
 import InboundParametersEditor from "../components/InboundParametersEditor";
 import OutboundTrackingBuilder from "../components/OutboundTrackingBuilder";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
@@ -74,6 +75,7 @@ import { useHelp } from "../components/HelpPanel";
 import { entityHelpTopic } from "../lib/help";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
+import { settingsRetryOptions } from "../lib/settings-retry";
 import { flowFiltersFormError, inboundAliasesFormError } from "../lib/flow-filter-form";
 import { flowRoutingFormError, flowTypeForm } from "../lib/flow-type-form";
 import { landingFormError, landingVariantPayload, externalLandingOfferExample } from "../lib/landing-delivery-form";
@@ -1535,7 +1537,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     queryKey: ["settings"],
     queryFn: fetchSettings,
     enabled: config.fields.some((f) => f.type === "template"),
-    retry: false,
+    ...settingsRetryOptions,
   });
 
   const hasTemplateField = config.fields.some((f) => f.type === "template");
@@ -2890,6 +2892,18 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         active={flowType.showFilters && tab === "Filters"}
                         onChange={(filters) => setForm((current) => ({ ...current, filters }))}
                         onCountChange={setFilterDraftCount}
+                      />
+                    </div>
+                  )}
+                  {name === "flows" && (
+                    <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2 mt-6">
+                      <span className="block text-sm text-[var(--tc-text)]">Custom Bot UA Patterns</span>
+                      <FlowBotUaEditor
+                        value={String(form.custom_bot_ua_patterns ?? "")}
+                        active={flowType.showFilters && tab === "Filters"}
+                        onChange={(custom_bot_ua_patterns) =>
+                          setForm((current) => ({ ...current, custom_bot_ua_patterns: custom_bot_ua_patterns ?? "" }))
+                        }
                       />
                     </div>
                   )}

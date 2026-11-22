@@ -36,6 +36,22 @@ async function call(method: string, path: string, body?: unknown) {
 }
 
 describe("GET /api/admin/settings", () => {
+  it("returns settings without publishing a runtime snapshot", async () => {
+    const writes: string[] = [];
+    const res = await app.request("/api/admin/settings", AUTH, {
+      ...env(),
+      DOMAIN_CONFIG_CACHE: {
+        put: async (key: string) => {
+          writes.push(key);
+          throw new Error("KV unavailable");
+        },
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, settings: { main: { currency: "USD" } } });
+    expect(writes).toEqual([]);
+  });
+
   it("无存储时返回完整默认值 + postback 地址信息", async () => {
     const res = await call("GET", "/api/admin/settings");
     expect(res.status).toBe(200);
