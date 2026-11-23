@@ -15,7 +15,9 @@ export default defineConfig(async (env) => {
     plugins: [react(), cloudflare(cloudflareDevOptions(env)), tailwindcss()],
     // Lighthouse "valid-source-maps" 要求大体积首方脚本附 sourcemap（Issue #440 的 BP 81 扣分项之一）。
     // 仅产出 .map 文件，浏览器正常访问不会加载；Worker source map 另由 upload_source_maps 控制。
-    build: { sourcemap: true },
+    // sourcemapExcludeSources：不把源码正文塞进 .map（体积从 2.8MB 降到几百 KB），
+// 本机跨境抓取不再超时，Lighthouse valid-source-maps 才能通过。
+    build: { sourcemap: true, rollupOptions: { output: { sourcemapExcludeSources: true } } },
     server: {
       watch: {
         // Windows 上 chokidar watch 到「刚创建即被改名/删除的临时文件」会 EBUSY 崩掉
