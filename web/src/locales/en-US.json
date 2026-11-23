@@ -256,5 +256,15 @@
   "ui.Load more": "Load more",
   "ui.Not captured yet (F7)": "Not captured yet (F7)",
   "ui.Actions": "Actions",
-  "ui.cost_pull (not implemented)": "cost_pull (not implemented)"
+  "ui.cost_pull (not implemented)": "cost_pull (not implemented)",
+  "ui.上一页": "Previous page",
+  "ui.下一页": "Next page",
+  "ui.每页条数": "Rows per page",
+  "ui.搜索": "Search",
+  "ui.时间范围": "Date range",
+  "ui.刷新": "Refresh",
+  "ui.全选本页": "Select all on page",
+  "ui.列设置": "Column settings",
+  "ui.拖拽调整列序；Alt+← / Alt+→ 键盘移动": "Drag to reorder; Alt+← / Alt+→ to move by keyboard",
+  "ui.该对象没有报表维度": "This object has no reporting dimension"
 }
