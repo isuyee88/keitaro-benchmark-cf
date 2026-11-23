@@ -32,6 +32,11 @@ export interface FlowCapRequest {
   window: FlowCapWindow;
   limit: number;
 }
+/** All cap rows of one Flow, reserved together (all-or-nothing). */
+export interface FlowCapBatchRequest {
+  flowId: string;
+  caps: Array<{ window: FlowCapWindow; limit: number }>;
+}
 export interface FlowCapResult {
   admitted: boolean;
   count: number;
@@ -418,49 +423,68 @@ export class UniqueShard extends DurableObject {
 
   /** One RPC + one transaction: validate/reuse/select/renew, including bounded expiry cleanup. */
   /**
-   * Limit clicks: reserve one click for (flowId, window) if the cap allows it. Serialized per key and
-   * committed in one transaction, so N concurrent clicks against cap K admit exactly K.
+   * Limit clicks: reserve one click for a Flow against every cap row it has, all-or-nothing.
+   * One call, one transaction, serialized per Flow: a later row's denial never consumes an earlier
+   * row's slot, and N concurrent clicks against cap K admit exactly K.
    */
-  async reserveFlowClick(input: FlowCapRequest): Promise<FlowCapResult> {
+  async reserveFlowClick(input: FlowCapRequest | FlowCapBatchRequest): Promise<FlowCapResult> {
+    const flowId = input?.flowId;
+    const caps: Array<{ window: FlowCapWindow; limit: number }> =
+      input && "caps" in input ? input.caps : input ? [{ window: input.window, limit: input.limit }] : [];
     if (
-      !input ||
-      typeof input.flowId !== "string" ||
-      input.flowId.length === 0 ||
-      input.flowId.length > 128 ||
-      !["per_hour", "rolling_24h", "all_time"].includes(input.window) ||
-      !Number.isSafeInteger(input.limit) ||
-      input.limit < 1 ||
-      input.limit > MAX_FLOW_CAP_LIMIT
+      typeof flowId !== "string" ||
+      flowId.length === 0 ||
+      flowId.length > 128 ||
+      !Array.isArray(caps) ||
+      caps.length === 0 ||
+      caps.length > 16 ||
+      !caps.every(
+        (cap) =>
+          cap &&
+          ["per_hour", "rolling_24h", "all_time"].includes(cap.window) &&
+          Number.isSafeInteger(cap.limit) &&
+          cap.limit >= 1 &&
+          cap.limit <= MAX_FLOW_CAP_LIMIT,
+      )
     ) {
       throw new Error("Invalid flow cap request");
     }
-    const key = `${FLOW_CAP_PREFIX}${input.window}:${input.flowId}`;
-    return this.withKeyQueue(key, () =>
+    return this.withKeyQueue(`${FLOW_CAP_PREFIX}${flowId}`, () =>
       this.ctx.storage.transaction(async (txn) => {
-        if (input.window === "all_time") {
-          const stored = await txn.get<unknown>(key);
-          const count = Number.isSafeInteger(stored) && (stored as number) >= 0 ? (stored as number) : 0;
-          if (count >= input.limit) return { admitted: false, count };
-          await txn.put(key, count + 1);
-          return { admitted: true, count: count + 1 };
-        }
         const minute = Math.floor(Date.now() / 60_000);
-        const oldest = minute - FLOW_CAP_WINDOW_MINUTES[input.window];
-        const stored = await txn.get<unknown>(key);
-        const buckets = (Array.isArray(stored) ? stored : []).filter(
-          (b): b is [number, number] =>
-            Array.isArray(b) && Number.isSafeInteger(b[0]) && b[0] > oldest && Number.isSafeInteger(b[1]) && b[1] > 0,
-        );
-        const count = buckets.reduce((sum, [, n]) => sum + n, 0);
-        if (count >= input.limit) {
-          await txn.put(key, buckets);
-          return { admitted: false, count };
+        const windows = [...new Set(caps.map((cap) => cap.window))];
+        const state = new Map<FlowCapWindow, { key: string; count: number; buckets: Array<[number, number]> }>();
+        for (const window of windows) {
+          const key = `${FLOW_CAP_PREFIX}${window}:${flowId}`;
+          const stored = await txn.get<unknown>(key);
+          if (window === "all_time") {
+            const count = Number.isSafeInteger(stored) && (stored as number) >= 0 ? (stored as number) : 0;
+            state.set(window, { key, count, buckets: [] });
+            continue;
+          }
+          const oldest = minute - FLOW_CAP_WINDOW_MINUTES[window];
+          const buckets = (Array.isArray(stored) ? stored : []).filter(
+            (b): b is [number, number] =>
+              Array.isArray(b) && Number.isSafeInteger(b[0]) && b[0] > oldest && Number.isSafeInteger(b[1]) && b[1] > 0,
+          );
+          state.set(window, { key, count: buckets.reduce((sum, [, n]) => sum + n, 0), buckets });
         }
-        const last = buckets.at(-1);
-        if (last && last[0] === minute) last[1] += 1;
-        else buckets.push([minute, 1]);
-        await txn.put(key, buckets);
-        return { admitted: true, count: count + 1 };
+        // Check every row first; only if all have room is any slot consumed.
+        const full = caps.find((cap) => state.get(cap.window)!.count >= cap.limit);
+        if (full) return { admitted: false, count: state.get(full.window)!.count };
+        let count = 0;
+        for (const [window, entry] of state) {
+          if (window === "all_time") {
+            await txn.put(entry.key, entry.count + 1);
+          } else {
+            const last = entry.buckets.at(-1);
+            if (last && last[0] === minute) last[1] += 1;
+            else entry.buckets.push([minute, 1]);
+            await txn.put(entry.key, entry.buckets);
+          }
+          count = Math.max(count, entry.count + 1);
+        }
+        return { admitted: true, count };
       }),
     );
   }

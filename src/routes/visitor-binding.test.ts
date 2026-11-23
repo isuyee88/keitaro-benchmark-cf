@@ -592,6 +592,34 @@ describe("#135 paired Landing/Offer browser affinity", () => {
   });
 });
 
+describe("Limit clicks with visitor binding", () => {
+  const capped = (id: string, weight: number) =>
+    flow(id, weight, {
+      campaignId: "camp-1",
+      filters: JSON.stringify({
+        version: 2,
+        mode: "AND",
+        rows: [{ type: "limit_clicks", values: ["1"], mode: "IS", valueMode: "OR", window: "per_hour" }],
+      }),
+    });
+
+  it("moves a browser bound to a full-cap Flow to another Flow instead of looping", async () => {
+    const f = fixture();
+    (f.env as Record<string, unknown>).ANALYTICS_SQL = { query: vi.fn(async () => ({ data: [] })) };
+    f.setFlows([capped("A", 100), flow("B", 0, { campaignId: "camp-1" })]);
+    const first = await f.hit();
+    expect(await first.text()).toBe("A");
+    const cookie = visitorCookie(first);
+    f.setFlows([capped("A", 100), flow("B", 100, { campaignId: "camp-1" })]);
+    const reserve = vi.spyOn(f.shard, "reserveFlowClick");
+    const repeat = await f.hit(cookie);
+    expect(await repeat.text()).toBe("B");
+    expect(reserve.mock.calls.length).toBeLessThanOrEqual(2);
+    // A new browser also skips the full Flow.
+    expect(await (await f.hit()).text()).toBe("B");
+  });
+});
+
 describe("#135 real browser visitor Regular Flow binding", () => {
   it("keeps the same browser on its Regular Flow when new traffic moves to another flow", async () => {
     const f = fixture();

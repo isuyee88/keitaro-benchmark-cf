@@ -54,7 +54,7 @@ import {
   type VisitorBindingResult,
   type VisitorBundleStub,
 } from "../lib/visitor-binding";
-import type { FlowCapRequest, FlowCapResult } from "../durable/UniqueShard";
+import type { FlowCapBatchRequest, FlowCapResult } from "../durable/UniqueShard";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
@@ -623,7 +623,7 @@ export async function executeClick(
     // 选中 flow 后的 stream 首见写回（调用方以 waitUntil 异步执行，不加响应延迟）。
     markFlowSeen?(flowId: string, ip: string, ua: string, opts?: { ttlMs?: number }): Promise<void>;
     // Limit clicks: atomic cap reservation (optional so older DO classes and test doubles keep working).
-    reserveFlowClick?(input: FlowCapRequest): Promise<FlowCapResult>;
+    reserveFlowClick?(input: FlowCapBatchRequest): Promise<FlowCapResult>;
   };
   // #347 Phase 2：global 层 DO stub（GLOBAL_UNIQUE_DO.get(idFromName(globalShardName))）。
   type GlobalUniqueShardStub = {
@@ -717,6 +717,8 @@ export async function executeClick(
   // Limit clicks: the AE count in the filter is eventually consistent, so concurrent clicks can all read the
   // same stale value. Before committing to a capped Flow, reserve a slot atomically in the campaign's
   // UniqueShard; a denied reservation means the cap is reached. RPC failure falls back to the AE decision.
+  // Hard bound on cap re-selections per click, independent of `capped` growth, so the hot path cannot loop.
+  const MAX_CAP_RESELECTIONS = 8;
   const flowCapReached = async (campaignId: string, flow: FlowConfig): Promise<boolean> => {
     const parsed = parseFlowFilters(flow.filters);
     // Under OR a full cap is only one alternative (another row may still admit the Flow): keep the AE decision.
@@ -732,20 +734,17 @@ export async function executeClick(
           ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId)) as unknown as UniqueStub)
           : null;
     if (!stub || typeof stub.reserveFlowClick !== "function") return false;
-    for (const row of rows) {
-      const limit = Number(row.values[0]);
-      if (!Number.isSafeInteger(limit) || limit < 1) continue;
-      try {
-        const reservation = await stub.reserveFlowClick({
-          flowId: flow.flowId,
-          window: row.window ?? "rolling_24h",
-          limit,
-        });
-        if (!reservation.admitted) return true;
-      } catch (error) {
-        console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
-        return false;
-      }
+    const caps = rows
+      .map((row) => ({ window: row.window ?? "rolling_24h", limit: Number(row.values[0]) }))
+      .filter((cap) => Number.isSafeInteger(cap.limit) && cap.limit >= 1);
+    if (!caps.length) return false;
+    try {
+      // One all-or-nothing RPC for every cap row: no per-row round-trips, no slot leak when a later row is full.
+      const reservation = await stub.reserveFlowClick({ flowId: flow.flowId, caps });
+      return !reservation.admitted;
+    } catch (error) {
+      console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
+      return false;
     }
     return false;
   };
@@ -754,6 +753,7 @@ export async function executeClick(
     campaignCfg: CampaignConfig | null,
     flows: FlowConfig[],
     tokenOffer: OfferRecord | null,
+    depth = 0,
     capped: ReadonlySet<string> = new Set(),
   ): Promise<{
     payload: Ct3TokenPayload;
@@ -859,6 +859,7 @@ export async function executeClick(
         (flow) =>
           flow.campaignId === payload.campaignId &&
           flow.state === "active" &&
+          !capped.has(flow.flowId) &&
           flow.isDefault === 0 &&
           bindingAllowed(flow) &&
           !flowRuntimeUnavailable(flow),
@@ -888,10 +889,12 @@ export async function executeClick(
     if (
       selectedFlow &&
       selectedFlow !== boundFlow &&
+      depth < MAX_CAP_RESELECTIONS &&
+      !capped.has(selectedFlow.flowId) &&
       selectedFlow.isDefault !== 1 &&
       (await flowCapReached(payload.campaignId, selectedFlow))
     ) {
-      return selectFlow(payload, campaignCfg, flows, tokenOffer, new Set([...capped, selectedFlow.flowId]));
+      return selectFlow(payload, campaignCfg, flows, tokenOffer, new Set([...capped, selectedFlow.flowId]), depth + 1);
     }
     return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow };
   };

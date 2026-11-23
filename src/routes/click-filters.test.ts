@@ -292,7 +292,7 @@ describe("full Flow filters at the real click boundary", () => {
       const filters = config([row("limit_clicks", ["4"], { window: "per_hour" })]);
       const reserve = vi.fn().mockResolvedValue({ admitted: false, count: 4 });
       expect((await hit(filters, { sql, db: DB, reserve })).host).toBe("fallback.example");
-      expect(reserve).toHaveBeenCalledWith({ flowId: "1", window: "per_hour", limit: 4 });
+      expect(reserve).toHaveBeenCalledWith({ flowId: "1", caps: [{ window: "per_hour", limit: 4 }] });
 
       reserve.mockReset().mockResolvedValue({ admitted: true, count: 1 });
       expect((await hit(filters, { sql, db: DB, reserve })).host).toBe("matched.example");

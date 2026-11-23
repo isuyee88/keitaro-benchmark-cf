@@ -1152,6 +1152,25 @@ describe("reserveFlowClick (atomic Limit clicks cap)", () => {
     });
   });
 
+  it("reserves all cap rows together: a full later row consumes no slot from an earlier row", async () => {
+    const { shard } = makeShard();
+    const both = {
+      flowId: "f1",
+      caps: [
+        { window: "rolling_24h" as const, limit: 5 },
+        { window: "per_hour" as const, limit: 1 },
+      ],
+    };
+    await expect(shard.reserveFlowClick(both)).resolves.toMatchObject({ admitted: true });
+    // per_hour is now full: the batch is denied and rolling_24h keeps its count at 1.
+    await expect(shard.reserveFlowClick(both)).resolves.toMatchObject({ admitted: false });
+    await expect(shard.reserveFlowClick(both)).resolves.toMatchObject({ admitted: false });
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "rolling_24h", limit: 2 })).resolves.toEqual({
+      admitted: true,
+      count: 2,
+    });
+  });
+
   it("rejects invalid input", async () => {
     const { shard } = makeShard();
     await expect(shard.reserveFlowClick({ flowId: "", window: "per_hour", limit: 1 })).rejects.toThrow();
