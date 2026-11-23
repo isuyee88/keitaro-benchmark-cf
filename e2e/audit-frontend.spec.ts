@@ -10,10 +10,10 @@ test("object list remount reads current URL and saved columns after SPA navigati
   await expect(page.getByRole("textbox", { name: "搜索", exact: true })).toHaveValue("first");
   await page.getByTestId("column-picker").click();
   await page.getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
-  await page.getByRole("link", { name: "Campaigns", exact: true }).click();
+  await page.getByTestId("app-sidebar").locator('a[href="/campaigns"]').click();
   await expect(page).toHaveURL(/\/campaigns(?:\?|$)/);
   await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
-  await page.getByRole("link", { name: "Offers", exact: true }).click();
+  await page.getByTestId("app-sidebar").locator('a[href="/offers"]').click();
   await expect(page).toHaveURL(/\/offers(?:\?|$)/);
   await expect.soft(page.getByRole("textbox", { name: "搜索", exact: true })).toHaveValue("");
   await page.getByTestId("column-picker").click();

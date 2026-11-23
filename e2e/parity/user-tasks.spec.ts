@@ -53,9 +53,10 @@ async function statefulEntity(
   await page.route(new RegExp(`/api/admin/${name}(\\?.*)?$`), async (r) => {
     if (r.request().method() === "POST") {
       const body = (await r.request().postDataJSON()) as Record<string, unknown>;
-      const created = row(`${name.slice(0, -1)}-${++seq}`, { ...extra(body), ...body });
+      seq++;
+      const created = row(name === "flows" ? String(seq) : `${name.slice(0, -1)}-${seq}`, { ...extra(body), ...body });
       store.push(created);
-      return fulfill(r, 201, { ok: true, row: created });
+      return fulfill(r, 201, { ok: true, row: created, ...(name === "flows" ? { monitoring_tasks: [] } : {}) });
     }
     return fulfill(r, 200, { ok: true, rows: store, limit: 200, offset: 0 });
   });
@@ -72,6 +73,49 @@ function watchConsole(page: Page): string[] {
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   return errors;
 }
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    const key = "pa-task-interactions";
+    const saved = sessionStorage.getItem(key);
+    const snapshot = saved
+      ? (JSON.parse(saved) as {
+          metrics: { clicks: number; inputs: number; changes: number; pointerPathPx: number };
+          previous: { x: number; y: number };
+        })
+      : { metrics: { clicks: 0, inputs: 0, changes: 0, pointerPathPx: 0 }, previous: { x: 0, y: 0 } };
+    const { metrics } = snapshot;
+    Object.defineProperty(window, "__paTaskMetrics", { value: metrics });
+    window.addEventListener("pagehide", () => sessionStorage.setItem(key, JSON.stringify(snapshot)));
+    document.addEventListener(
+      "pointermove",
+      (event) => {
+        if (!event.isTrusted || event.pointerType !== "mouse") return;
+        metrics.pointerPathPx += Math.hypot(event.clientX - snapshot.previous.x, event.clientY - snapshot.previous.y);
+        snapshot.previous = { x: event.clientX, y: event.clientY };
+      },
+      true,
+    );
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (event.isTrusted && event.detail > 0) metrics.clicks++;
+      },
+      true,
+    );
+    document.addEventListener("input", () => metrics.inputs++, true);
+    document.addEventListener("change", () => metrics.changes++, true);
+  });
+});
+
+test.afterEach(async ({ page }, info) => {
+  if (info.status !== "passed") return;
+  const metrics = await page.evaluate(() => Reflect.get(window, "__paTaskMetrics"));
+  const evidence = { task: info.title, viewport: page.viewportSize(), environment: "local-mocked-ui", metrics };
+  await info.attach("task-interactions", { contentType: "application/json", body: JSON.stringify(evidence) });
+  console.log(JSON.stringify(evidence));
+});
 
 test.describe("M6.5 PA-10 用户任务", () => {
   test("任务 01 · 登录并进入 Dashboard", async ({ page }) => {
@@ -197,8 +241,18 @@ test.describe("M6.5 PA-10 用户任务", () => {
 
   test("任务 06 · 新建 Campaign 并设置默认 Offer", async ({ page }) => {
     const errors = watchConsole(page);
-    await mockParityApi(page);
-    await statefulEntity(page, "campaigns", [], () => ({ state: "active", list_mode: "blacklist" }));
+    const { unmocked } = await mockParityApi(page);
+    const campaigns = await statefulEntity(page, "campaigns", [], () => ({ state: "active", list_mode: "blacklist" }));
+    await page.route("**/api/admin/tracking-links", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const { campaignId } = route.request().postDataJSON() as { campaignId: string };
+      if (!campaigns.some((campaign) => campaign.id === campaignId)) {
+        return route.fulfill({ status: 404, json: { ok: false, error: "Campaign not found" } });
+      }
+      return route.fulfill({
+        json: { ok: true, campaignId, url: `https://tracker.example/c/${campaignId}`, token: null },
+      });
+    });
     await stabilize(page);
     await test.step("进入 Campaigns 并新建", async () => {
       await page.goto("/campaigns");
@@ -219,6 +273,7 @@ test.describe("M6.5 PA-10 用户任务", () => {
       await page.getByRole("button", { name: "Tracking", exact: true }).click();
       await expect(page.getByLabel("默认 Offer")).toHaveValue("Demo Offer One");
     });
+    expect(unmocked).toEqual([]);
     expect(errors).toEqual([]);
   });
 

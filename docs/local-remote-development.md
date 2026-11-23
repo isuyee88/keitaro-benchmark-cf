@@ -17,6 +17,21 @@
 npm run dev:remote
 ```
 
+Windows 上，如果启动终端早于用户级 `CLOUDFLARE_API_TOKEN` 的设置，子进程可能未继承它，Wrangler 会回退到缓存 OAuth 登录。确认想使用既有用户级令牌时，只把它加载到当前 PowerShell 进程，不回显值，也不写入 `.dev.vars`：
+
+```powershell
+if (-not $env:CLOUDFLARE_API_TOKEN) {
+  $env:CLOUDFLARE_API_TOKEN = [Environment]::GetEnvironmentVariable('CLOUDFLARE_API_TOKEN', 'User')
+}
+& node_modules/.bin/wrangler.cmd whoami
+```
+
+2026-11-23 直连对照：加载既有令牌后 `whoami` 退出 0，远端 D1 CLI 只读查询退出 0（`schema_version=1.33.0`），`dev:remote` 也启动成功；但本机 `/api/health` 仍为 `degraded/db=unreachable`，不能把认证成功计为绑定验收。该次本机 `7897` 代理并未监听。
+
+同日只读 D1 核查：`d1-drift-check.mjs` 和 `expand-only-guard.mjs` 均退出 0，台账记录 57 条、最新为 `0056`，待应用 `0057`–`0061`。但 `sqlite_master` 中的 `users` 建表定义已与 `0057` 一致，而该迁移没有台账记录；`0057` 使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`。实际库仍保留 Offer URL 唯一索引，域名 NS 和 Flow 自定义 UA 列尚不存在。当时的门禁只检查文件名和受限语句，未识别这类差异。现在 [expand-only 守卫](../ops/scripts/dev/expand-only-guard.mjs) 在同一次只读查询中读取台账和 `users` 对象是否存在：`0057` 待应用且已有同名对象时退出 1，证据无法取得或格式无效时退出 2。更新后真实远端复验：文件名对照退出 0，expand-only 守卫按预期退出 1，未运行迁移。该专项检查不代替完整的结构漂移对账。对账处置经过独立审查前，不运行整批迁移、不手填迁移记录。
+
+同一候选的 `npm test` 在本地完整迁移链上以退出码 0 完成（主项目 4,930 项，Landing QA 16 项）。本地末版校验为 `1.59.0`，并验证 Flow UA 列存在；这是本地测试结果，不是远端已迁移或绑定联调证据。
+
 远程启动会检查并应用一个限定版本的 Analytics Engine 开发适配器补丁。2026-11-13 在 Vite plugin `1.67.0` 实际解析的 Miniflare `5.20261101.0-beta` 中复现：调用 `writeDataPoint()` 后立即返回空体（包括正常的 `302`）时，本地适配器可能在 RPC 转发前结束请求；非空体对照能写入。补丁仅将开发包装器的原有 RPC Promise 注册到 workerd 的 `waitUntil`，保留同步返回、原错误处理和生产跳转行为。生产 Worker 代码不包含该补丁。
 
 `ops/scripts/dev/analytics-engine-lifecycle.mjs` 从本 checkout 的 Vite plugin 解析实际 Miniflare，只允许本 checkout 的 `node_modules`，同时核对两个版本及原文件/补丁文件的 SHA256；不匹配就中止启动并要求审核，不能手工放宽哈希。首次原子替换，后续识别同一补丁而不重复写入；`npm ci` 恢复原依赖后，下次远程启动会重新应用。普通本地模式、build 和 preview 不触发此步骤。升级到官方修复版时先重跑本地空体 collector 回归和真实 AE 写入验收，再移除此兼容补丁。仅有跳转或 D1 成功不能证明 AE 采集成功。

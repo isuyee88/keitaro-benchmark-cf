@@ -429,9 +429,7 @@ export const flowSchema = z
       .default(null),
     monitoring: bool01,
     notes,
-    // #440：Flow 级自定义 Bot UA 模式（JSON 数组，每项含 pattern/enabled/comment）。
-    // NULL = 不额外判定（沿用全局 isLikelyBot + isConfiguredBot），[] = 已解析但无启用项。
-    // pattern 是正则文本（大小写不敏感），运行时编译后叠加到全局判定。
+    // Flow 级自定义 Bot UA 模式；这里校验存储形状，写入层校验改动后的启用规则语法。
     custom_bot_ua_patterns: z
       .string()
       .max(20000)

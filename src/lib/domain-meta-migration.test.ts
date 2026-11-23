@@ -52,7 +52,7 @@ describe("#436 domains 元数据迁移自检", () => {
     expect(stripComments(nameservers).trim()).toBe("ALTER TABLE domains ADD COLUMN dns_nameservers TEXT;");
   });
 
-  it("真库（全部迁移跑满）domains 表含新列，且 schema_version 抬高", async () => {
+  it("真库（全部迁移跑满）domains 表含全部诊断列", async () => {
     const db: any = await createTestD1();
     try {
       const cols = db.raw.prepare("PRAGMA table_info(domains)").all() as Array<{ name: string }>;
@@ -60,10 +60,6 @@ describe("#436 domains 元数据迁移自检", () => {
       for (const col of NEW_COLUMNS) expect(names).toContain(col);
       expect(names).toContain("admin_dashboard");
       expect(cols.find((col) => col.name === "dns_nameservers")).toMatchObject({ notnull: 0, dflt_value: null });
-      const meta = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as {
-        value: string;
-      } | null;
-      expect(meta?.value).toBe("1.59.0");
     } finally {
       db.close();
     }

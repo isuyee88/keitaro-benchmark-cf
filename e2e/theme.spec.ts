@@ -78,25 +78,45 @@ test("显式固定（localStorage）优先于系统色", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
-test("顶栏切换：图标语义=当前主题，点击翻转并刷新持久", async ({ page }) => {
-  await stubApi(page);
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("/");
-  const toggle = page.getByTestId("theme-toggle");
-  await expect(toggle).toBeVisible();
-  const html = page.locator("html");
-  await expect(html).toHaveAttribute("data-theme", "light");
-  // 图标语义=当前主题：浅色档 aria-label 为"当前浅色"
-  await expect(toggle).toHaveAttribute("aria-label", /当前浅色/);
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 375, height: 667 },
+]) {
+  test(`顶栏三态主题：图标、系统联动及刷新持久（${viewport.width}px）`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await stubApi(page);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto("/");
+    const toggle = page.getByTestId("theme-toggle");
+    const html = page.locator("html");
+    await expect(toggle).toHaveAttribute("aria-label", /当前深色.*跟随系统/);
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    const autoIcon = await toggle.locator("svg").innerHTML();
 
-  await toggle.click();
-  await expect(html).toHaveAttribute("data-theme", "dark");
-  await expect(toggle).toHaveAttribute("aria-label", /当前深色/);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-label", /当前浅色.*浅色/);
+    await expect(html).toHaveAttribute("data-theme", "light");
+    const lightIcon = await toggle.locator("svg").innerHTML();
+    expect(lightIcon).not.toBe(autoIcon);
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", "light");
+    await expect(toggle).toHaveAttribute("aria-label", /当前浅色.*浅色/);
 
-  // 系统仍是 light：刷新后仍为 dark → localStorage 持久化生效
-  await page.reload();
-  await expect(html).toHaveAttribute("data-theme", "dark");
-});
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-label", /当前深色.*深色/);
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    const darkIcon = await toggle.locator("svg").innerHTML();
+    expect(darkIcon).not.toBe(lightIcon);
+    expect(darkIcon).not.toBe(autoIcon);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-label", /当前深色.*跟随系统/);
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(html).toHaveAttribute("data-theme", "light");
+    await expect(toggle).toHaveAttribute("aria-label", /当前浅色.*跟随系统/);
+    expect(await toggle.locator("svg").innerHTML()).toBe(autoIcon);
+  });
+}
 
 test("预设档位：soft / dark-hc 直接写入 data-theme 并持久（#58）", async ({ page }) => {
   await stubApi(page);
@@ -134,9 +154,63 @@ test("Settings → Appearance：切档即时生效、刷新持久、顶栏按钮
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "dark");
 
-  // 顶栏点击 → 设置页单选同步回「浅色」
+  // 顶栏可直接回到跟随系统；设置页同步，系统改色无需刷新。
   await page.getByTestId("theme-toggle").click();
   await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(page.getByRole("radio", { name: "跟随系统", exact: true })).toBeChecked();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveAttribute("data-theme", "dark");
+});
+
+for (const width of [1440, 375]) {
+  test(`Appearance 切换语言并保留选项（${width}px）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await stubApi(page);
+    await page.goto("/settings/appearance");
+    const settings = page.getByTestId("settings-appearance");
+    await expect(settings.getByRole("heading", { name: "外观" })).toBeVisible();
+    await settings.getByRole("radio", { name: "高对比深色", exact: true }).check();
+    await settings.getByRole("radio", { name: "绿", exact: true }).check();
+    await page.getByRole("button", { name: "Switch to English" }).click();
+    await expect(settings.getByRole("heading", { name: "Appearance" })).toBeVisible();
+    await expect(settings.getByRole("radio", { name: "High-contrast dark" })).toBeChecked();
+    await expect(settings.getByRole("radio", { name: "Green", exact: true })).toBeChecked();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark-hc");
+    await expect(page.locator("html")).toHaveAttribute("data-accent", "green");
+    const viewportFits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    await expect.poll(viewportFits).toBe(true);
+    await page.reload();
+    await expect(settings.getByRole("radio", { name: "High-contrast dark" })).toBeChecked();
+    await expect(settings.getByRole("radio", { name: "Green", exact: true })).toBeChecked();
+    await page.getByRole("button", { name: "切换到中文" }).click();
+    await expect(settings.getByRole("heading", { name: "外观" })).toBeVisible();
+    await expect.poll(viewportFits).toBe(true);
+    await settings.getByRole("link", { name: "主题", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Help · Appearance" })).toBeVisible();
+  });
+}
+
+test("主题存储不可写时，顶栏和 Appearance 仍在当前页同步", async ({ page }) => {
+  await stubApi(page);
+  await page.addInitScript(() => {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === "tc-theme") throw new DOMException("Theme storage unavailable", "SecurityError");
+      return getItem.call(this, key);
+    };
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "tc-theme") throw new DOMException("Theme storage unavailable", "QuotaExceededError");
+      return setItem.call(this, key, value);
+    };
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/settings/appearance");
+  const toggle = page.getByTestId("theme-toggle");
+  await expect(toggle).toHaveAttribute("aria-label", /当前深色.*跟随系统/);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await toggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page.getByRole("radio", { name: "浅色", exact: true })).toBeChecked();
 });
 

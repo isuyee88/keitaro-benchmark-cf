@@ -1,14 +1,18 @@
 // latency-probe.mjs —— #379 点击热路径首跳响应头测速。
-// 用法：node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000]
-// 连续发送 n 次 GET，不跟随重定向。仅对成功首跳统计 TTFB 和 worker;dur（ms）。
-// 退出码：0 至少一次成功，1 无成功样本，2 参数无效。
+// node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000] [expectedDestination]
+// Sequential GET, no redirect following. With expectedDestination, all attempts must
+// return 302 to the given origin/path and client P95 must be <300 ms.
+// Exit: 0 diagnostic or acceptance pass, 1 failed, 2 invalid arguments.
 
 const rawUrl = process.argv[2];
 const n = Number(process.argv[3] ?? 20);
 const timeoutMs = Number(process.argv[4] ?? 20000);
+const expectedArgument = process.argv[5];
 let url;
+let expected;
 try {
   url = new URL(rawUrl);
+  if (expectedArgument !== undefined) expected = new URL(expectedArgument);
 } catch {
   // The usage message deliberately omits the invalid input.
 }
@@ -17,13 +21,20 @@ if (
   !["http:", "https:"].includes(url.protocol) ||
   url.username ||
   url.password ||
+  (expectedArgument !== undefined &&
+    (!expected ||
+      !["http:", "https:"].includes(expected.protocol) ||
+      expected.username ||
+      expected.password ||
+      expected.search ||
+      expected.hash)) ||
   !Number.isSafeInteger(n) ||
   n < 1 ||
   !Number.isInteger(timeoutMs) ||
   timeoutMs < 1 ||
   timeoutMs > 2_147_483_647
 ) {
-  console.error("usage: node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000]");
+  console.error("usage: node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000] [expectedDestination]");
   process.exit(2);
 }
 
@@ -62,11 +73,35 @@ function workerDuration(header) {
   return null;
 }
 
+function destinationMatches(location) {
+  if (!location?.trim()) return false;
+  try {
+    const target = new URL(location, url);
+    return (
+      !target.username && !target.password && target.origin === expected.origin && target.pathname === expected.pathname
+    );
+  } catch {
+    return false;
+  }
+}
+
+function configSource(timing) {
+  const metrics = timing?.match(/(?:[^",]|"(?:[^"\\]|\\.)*")+/g) ?? [];
+  for (const metric of metrics) {
+    const match = /^\s*cfg-src:(memo|cache|kv|d1)\s*(?:;|$)/.exec(metric);
+    if (match) return match[1];
+  }
+  return "unknown";
+}
+
 const redirects = new Set([301, 302, 303, 307, 308]);
 const ttfbSamples = [];
 const workerSamples = [];
 const statusCounts = {};
 const failures = { http_status: 0, timeout: 0, network_error: 0 };
+const bySource = { memo: [], cache: [], kv: [], d1: [], unknown: [] };
+let wrongDestination = 0;
+const threshold = 300;
 for (let i = 0; i < n; i++) {
   const signal = AbortSignal.timeout(timeoutMs);
   const start = performance.now();
@@ -80,17 +115,26 @@ for (let i = 0; i < n; i++) {
   const ttfb = performance.now() - start;
   const { status, headers } = response;
   statusCounts[status] = (statusCounts[status] ?? 0) + 1;
-  if (response.ok || (redirects.has(status) && headers.get("location")?.trim())) {
+  const location = headers.get("location");
+  const valid = expected
+    ? status === 302 && destinationMatches(location)
+    : response.ok || (redirects.has(status) && location?.trim());
+  if (valid) {
     ttfbSamples.push(ttfb);
-    const duration = workerDuration(headers.get("server-timing"));
+    const timing = headers.get("server-timing");
+    if (expected) bySource[configSource(timing)].push(ttfb);
+    const duration = workerDuration(timing);
     if (duration !== null) workerSamples.push(duration);
   } else {
-    failures.http_status++;
+    if (expected && status === 302) wrongDestination++;
+    else failures.http_status++;
   }
   // Release the response body without adding its download time to the sample.
   await response.body?.cancel().catch(() => {});
 }
 
+const client = summarize(ttfbSamples);
+const passed = ttfbSamples.length === n && client.p95 < threshold;
 console.log(
   JSON.stringify(
     {
@@ -101,7 +145,18 @@ console.log(
       status_counts: statusCounts,
       failures,
       metric: "first_hop_ttfb_ms",
-      ...summarize(ttfbSamples),
+      ...client,
+      ...(expected
+        ? {
+            acceptance: { passed, p95_below_ms: threshold, wrong_destination: wrongDestination },
+            by_config_source: Object.fromEntries(
+              Object.entries(bySource).map(([source, samples]) => [
+                source,
+                { n: samples.length, ...summarize(samples) },
+              ]),
+            ),
+          }
+        : {}),
       worker_ms: {
         n: workerSamples.length,
         missing: ttfbSamples.length - workerSamples.length,
@@ -112,4 +167,4 @@ console.log(
     2,
   ),
 );
-if (!ttfbSamples.length) process.exitCode = 1;
+if (expected ? !passed : !ttfbSamples.length) process.exitCode = 1;

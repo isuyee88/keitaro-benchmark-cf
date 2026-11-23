@@ -69,15 +69,14 @@ async function openFilter(page: Page, field: string) {
 }
 
 async function returnToLog(page: Page, path: "clicks" | "conversions") {
-  await page.getByRole("button", { name: "Reports", exact: true }).click();
-  await page.getByRole("link", { name: path === "clicks" ? "Clicks log" : "Conversions log", exact: true }).click();
+  await page.getByTestId("app-nav-reports").click();
+  await page.getByTestId("app-sidebar").locator(`a[href="/reports/${path}"]`).click();
 }
 
 for (const config of [
   {
     entity: "offers",
     field: "offerId",
-    link: "Offers",
     id: "o1",
     old: "Original offer",
     label: "Offer name",
@@ -86,7 +85,6 @@ for (const config of [
   {
     entity: "sources",
     field: "sourceId",
-    link: "Traffic Sources",
     id: "s1",
     old: "Original source",
     label: "Name",
@@ -95,7 +93,6 @@ for (const config of [
   {
     entity: "networks",
     field: "affiliateNetworkId",
-    link: "Affiliate Networks",
     id: "n1",
     old: "Original network",
     label: "Name",
@@ -109,7 +106,7 @@ for (const config of [
     const selected = dialog.getByLabel("Filter value 1", { exact: true });
     await expect(selected.locator(`option[value="${config.id}"]`)).toContainText(config.old);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page.getByRole("link", { name: config.link, exact: true }).click();
+    await page.getByTestId("app-sidebar").locator(`a[href="/${config.entity}"]`).click();
     await page.getByRole("link", { name: config.old, exact: true }).click();
     await page.getByLabel(config.label, { exact: true }).fill(`Renamed ${config.entity}`);
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -130,7 +127,7 @@ test("#209 new Source appears in a previously loaded conversion filter without r
   const dialog = await openFilter(page, "sourceId");
   await expect(dialog.getByLabel("Filter value 1", { exact: true }).locator('option[value="s1"]')).toBeAttached();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("link", { name: "Traffic Sources", exact: true }).click();
+  await page.getByTestId("app-sidebar").locator('a[href="/sources"]').click();
   await page.getByRole("link", { name: "Create", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("New filter source");
   await page.getByTestId("entity-modal").getByRole("button", { name: "Create", exact: true }).click();

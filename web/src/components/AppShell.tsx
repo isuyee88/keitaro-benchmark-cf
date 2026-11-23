@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
@@ -129,14 +130,16 @@ const ACTION_META: Record<ActionName, { title: string; description: string }> = 
   },
 };
 
-// Browser tab titles follow the navigation labels (Keitaro shows the current page name).
-const TITLE_ROUTES = NAV.flatMap((node) =>
-  node.kind === "link"
-    ? [{ label: node.label, to: node.to }]
-    : node.children.flatMap((child) =>
-        "to" in child ? [{ label: `${child.label} · ${node.label}`, to: child.to }] : [],
-      ),
-);
+// `label` is the stable English source key, not the rendered text.
+function titleRoutes(labelFor: (label: string) => string) {
+  return NAV.flatMap((node) =>
+    node.kind === "link"
+      ? [{ label: labelFor(node.label), to: node.to }]
+      : node.children.flatMap((child) =>
+          "to" in child ? [{ label: `${labelFor(child.label)} · ${labelFor(node.label)}`, to: child.to }] : [],
+        ),
+  );
+}
 
 function isGroupActive(group: Group, pathname: string): boolean {
   return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
@@ -210,9 +213,7 @@ function HealthBadge() {
   );
 }
 
-// #57/#58：主题切换——图标语义=当前解析主题（太阳=浅色组、月亮=深色组）；点击在浅/深间切换并持久化；
-// 首次未选择时为 auto（跟随系统，含实时联动），一旦手动点击即固定。
-// #58：设置页 Appearance 选档经 tc-theme-change 事件同步到本按钮（mode 状态随外部改动刷新）。
+// 顶栏循环系统 → 浅色 → 深色 → 系统。设置页仍提供额外档位。
 const MODE_LABELS: Record<ThemeMode, string> = {
   auto: "跟随系统",
   light: "浅色",
@@ -222,16 +223,10 @@ const MODE_LABELS: Record<ThemeMode, string> = {
 };
 
 function ThemeToggle() {
+  const { t } = useTranslation();
+  const modeLabel = (value: ThemeMode) => t(`shell.theme.${value}`, { defaultValue: MODE_LABELS[value] });
   const [mode, setMode] = useState<ThemeMode>(loadThemeMode);
   const [resolved, setResolved] = useState<ResolvedTheme>(() => resolvedTheme(mode));
-
-  // #84：档位变更时把档位持久化 + 写 <html data-theme>（外部系统副作用）并同步 resolved
-  // ——渲染期重置模式（React 官方推荐，替代 effect 内 setState；副作用仍留在 effect）。
-  const [prevMode, setPrevMode] = useState(mode);
-  if (prevMode !== mode) {
-    setPrevMode(mode);
-    setResolved(setThemeMode(mode));
-  }
 
   useEffect(() => {
     if (mode !== "auto") return;
@@ -239,31 +234,33 @@ function ThemeToggle() {
   }, [mode]);
 
   useEffect(() => {
-    const sync = () => {
-      const m = loadThemeMode();
-      setMode(m);
-      setResolved(resolvedTheme(m));
+    const sync = (event: Event) => {
+      const next = (event as CustomEvent<ThemeMode>).detail;
+      setMode(next);
+      setResolved(resolvedTheme(next));
     };
     window.addEventListener(THEME_CHANGE_EVENT, sync);
     return () => window.removeEventListener(THEME_CHANGE_EVENT, sync);
   }, []);
 
-  const modeLabel = MODE_LABELS[mode];
+  const nextMode = mode === "auto" ? "light" : resolved === "light" ? "dark" : "auto";
   return (
     <button
       type="button"
       data-testid="theme-toggle"
-      aria-label={`切换主题（当前${resolved === "light" ? "浅色" : "深色"}，${modeLabel}）`}
-      title={`主题：${modeLabel}（点击切换到${resolved === "light" ? "深色" : "浅色"}）`}
-      onClick={() => setMode(resolved === "light" ? "dark" : "light")}
+      aria-label={t("shell.theme.change", { resolved: modeLabel(resolved), mode: modeLabel(mode) })}
+      title={t("shell.theme.next", { mode: modeLabel(mode), next: modeLabel(nextMode) })}
+      onClick={() => setThemeMode(nextMode)}
       className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
     >
-      <Icon name={resolved === "light" ? "sun" : "moon"} width={20} height={20} />
+      <Icon name={mode === "auto" ? "monitor" : resolved === "light" ? "sun" : "moon"} width={20} height={20} />
     </button>
   );
 }
 
 export default function AppShell() {
+  const { t } = useTranslation();
+  const labels = useCallback((label: string) => t(`shell.nav.${label}`, { defaultValue: label }), [t]);
   const branding = useBranding();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -278,8 +275,8 @@ export default function AppShell() {
   const searchRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    document.title = pageTitleFor(pathname, TITLE_ROUTES);
-  }, [pathname]);
+    document.title = pageTitleFor(pathname, titleRoutes(labels));
+  }, [pathname, labels]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -294,16 +291,23 @@ export default function AppShell() {
     () =>
       NAV.flatMap((node) =>
         node.kind === "link"
-          ? [{ label: node.label, run: () => navigate(node.to) }]
-          : node.children.map((child) => ({
-              label: child.label,
-              run: () => ("to" in child ? navigate(child.to) : "action" in child ? setAction(child.action) : undefined),
-            })),
+          ? [{ key: node.label, label: labels(node.label), run: () => navigate(node.to) }]
+          : node.children
+              .filter((child) => !("disabled" in child))
+              .map((child) => ({
+                key: child.label,
+                label: labels(child.label),
+                run: () =>
+                  "to" in child ? navigate(child.to) : "action" in child ? setAction(child.action) : undefined,
+              })),
       ),
-    [navigate],
+    [navigate, labels],
   );
-  const results = query.trim()
-    ? searchable.filter((r) => r.label.toLowerCase().includes(query.trim().toLowerCase()))
+  const searchTerm = query.trim().toLowerCase();
+  const results = searchTerm
+    ? searchable.filter(
+        ({ key, label }) => label.toLowerCase().includes(searchTerm) || key.toLowerCase().includes(searchTerm),
+      )
     : [];
 
   // #66：联想状态由 lazy 子组件回传（first 供回车直达、busy 供占位）。
@@ -330,7 +334,7 @@ export default function AppShell() {
       <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
         <button
           type="button"
-          aria-label="切换侧栏"
+          aria-label={t("shell.sidebar.toggle")}
           aria-expanded={sidebarOpen}
           onClick={() => setSidebarOpen((v) => !v)}
           className="grid h-11 w-11 shrink-0 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
@@ -339,17 +343,17 @@ export default function AppShell() {
         </button>
         <NavLink
           to="/"
-          className="ml-3 flex shrink-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)]"
+          className="ml-2 flex min-w-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)] md:ml-3 md:shrink-0"
         >
           {branding.logo ? (
             <img
               src={assetSrc(branding.logo)}
               alt="Traffic Console"
               data-testid="brand-logo"
-              className="max-h-8 max-w-[200px] object-contain"
+              className="max-h-8 max-w-full object-contain md:max-w-[200px]"
             />
           ) : (
-            "Traffic Console"
+            <span className="truncate">Traffic Console</span>
           )}
         </NavLink>
 
@@ -378,8 +382,8 @@ export default function AppShell() {
               className="pointer-events-none absolute left-2.5 top-2 text-[var(--tc-text-muted)]"
             />
             <input
-              aria-label="全局搜索"
-              placeholder="Search"
+              aria-label={t("shell.search.label")}
+              placeholder={t("shell.search.placeholder")}
               value={query}
               onFocus={() => setSearchOpen(true)}
               onChange={(e) => {
@@ -393,15 +397,17 @@ export default function AppShell() {
           {searchOpen && query.trim() && (
             <div
               role="listbox"
-              aria-label="搜索结果"
+              aria-label={t("shell.search.results")}
               className="absolute top-9 w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
             >
               {results.length === 0 && !hitState.first && (
-                <p className="px-3 py-2 text-[var(--tc-muted)]">{hitState.busy ? "搜索中…" : "无匹配项"}</p>
+                <p className="px-3 py-2 text-[var(--tc-muted)]">
+                  {hitState.busy ? t("shell.search.busy") : t("shell.search.empty")}
+                </p>
               )}
               {results.map((r) => (
                 <button
-                  key={r.label}
+                  key={r.key}
                   type="button"
                   role="option"
                   aria-selected={false}
@@ -425,16 +431,16 @@ export default function AppShell() {
           )}
         </div>
 
-        <div className="ml-auto flex items-center gap-1 pr-4">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 pr-2 md:gap-1 md:pr-4">
           <LanguageSwitcher />
           <ThemeToggle />
-          <HeaderMenu label="帮助" icon="help">
+          <HeaderMenu label={t("shell.help")} icon="help">
             {(close) => <HelpMenu onClose={close} />}
           </HeaderMenu>
-          <HeaderMenu label="通知" icon="bell">
-            {() => <p className="px-3 py-2 text-[var(--tc-muted)]">暂无通知</p>}
+          <HeaderMenu label={t("shell.notifications")} icon="bell">
+            {() => <p className="px-3 py-2 text-[var(--tc-muted)]">{t("shell.noNotifications")}</p>}
           </HeaderMenu>
-          <HeaderMenu label="账户" icon="account">
+          <HeaderMenu label={t("shell.account")} icon="account">
             {(close) => (
               <div className="py-1">
                 <div className="px-3 py-2">
@@ -453,7 +459,7 @@ export default function AppShell() {
                   className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--tc-active)]"
                 >
                   <Icon name="logout" width={18} height={18} />
-                  退出登录
+                  {t("shell.logout")}
                 </button>
               </div>
             )}
@@ -464,14 +470,16 @@ export default function AppShell() {
       {sidebarOpen && (
         <button
           type="button"
-          aria-label="关闭侧栏"
+          aria-label={t("shell.sidebar.close")}
           onClick={() => setSidebarOpen(false)}
           className="fixed inset-0 top-[44px] z-20 bg-black/30 md:hidden"
         />
       )}
 
       <aside
-        aria-label="主导航"
+        aria-label={t("shell.sidebar.label")}
+        data-testid="app-sidebar"
+        inert={!sidebarOpen}
         className={[
           "fixed bottom-0 left-0 top-[44px] z-30 w-[240px] overflow-y-auto border-r border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 py-4 transition-transform",
           sidebarOpen ? "translate-x-0" : "-translate-x-full",
@@ -495,13 +503,14 @@ export default function AppShell() {
                     }
                   >
                     <Icon name={node.icon} width={24} height={24} className="shrink-0" />
-                    <span className="truncate">{node.label}</span>
+                    <span className="truncate">{labels(node.label)}</span>
                   </NavLink>
                 </li>
               ) : (
                 <li key={node.label}>
                   <button
                     type="button"
+                    data-testid={`app-nav-${node.icon}`}
                     aria-expanded={Boolean(expanded[node.label])}
                     onClick={() => setExpanded((s) => ({ ...s, [node.label]: !s[node.label] }))}
                     className={[
@@ -512,7 +521,7 @@ export default function AppShell() {
                     ].join(" ")}
                   >
                     <Icon name={node.icon} width={24} height={24} className="shrink-0" />
-                    <span className="flex-1 truncate">{node.label}</span>
+                    <span className="flex-1 truncate">{labels(node.label)}</span>
                     <Icon
                       name="chevron"
                       width={16}
@@ -536,22 +545,23 @@ export default function AppShell() {
                                 ].join(" ")
                               }
                             >
-                              {child.label}
+                              {labels(child.label)}
                             </NavLink>
                           ) : "disabled" in child ? (
                             <span
                               aria-disabled="true"
                               className="flex h-10 cursor-not-allowed items-center pl-10 pr-2 text-sm text-[var(--tc-text-faint)]"
                             >
-                              {child.label}
+                              {labels(child.label)}
                             </span>
                           ) : (
                             <button
                               type="button"
+                              data-testid={`app-nav-action-${child.action}`}
                               onClick={() => setAction(child.action)}
                               className="flex h-10 w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[var(--tc-text)] hover:bg-[var(--tc-active)]"
                             >
-                              {child.label}
+                              {labels(child.label)}
                             </button>
                           )}
                         </li>

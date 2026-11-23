@@ -3,6 +3,7 @@
 // Network postback_url 是联盟回调入口备注，offer_parameters 只用于 Offer 点击出站。
 // M7 同步简化：postback 路由内直接 fetch + 可配超时（默认 5s），失败不回滚转化（502 让上游重试）。
 // M7+ 异步队列：Queues or DO Alarms 改造，加指数退避重试。
+import type { D1Database } from "@cloudflare/workers-types";
 import type { ConversionRecord } from "./conversions";
 import {
   isAllowedOutboundPostbackDestination,
@@ -32,6 +33,13 @@ export interface SourceEntity {
   s2s_postback?: string | null; // URL 模板字符串
   s2s_statuses?: string | null; // JSON status list; missing/empty preserves unrestricted delivery.
   s2s_status_mapping?: string | null; // #348：JSON 状态字典 {"sale":"converted"}，供 {status:mapping} 改写
+}
+
+export function loadSourcePostback(db: D1Database, sourceId: string) {
+  return db
+    .prepare("SELECT id, s2s_postback, s2s_statuses, s2s_status_mapping FROM sources WHERE id = ?")
+    .bind(sourceId)
+    .first<SourceEntity>();
 }
 
 export interface NetworkEntity {

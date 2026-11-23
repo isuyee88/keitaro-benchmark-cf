@@ -35,6 +35,14 @@ node ops/run.mjs d1 migrate prod
 
 这允许先验证新代码再发布 Worker；旧线上代码必须仍可使用扩展后的 schema。此路径仅用于本阶段已经授权且审查过的扩展。破坏性迁移、删除、purge 必须另外批准。不得设置 `EOG_MOCK_APPLIED`，不得用裸 Wrangler 绕过入口。读取远端失败是环境失败，不能记通过。
 
+### 2.1 迁移台账与实际结构不一致
+
+当守卫报告 `0057` 待应用而 `users` 已存在时，先对账再放行。文件名对照通过只说明台账引用的文件在本地存在，不证明实际结构与台账一致。2026-11-23 同一生产绑定的只读查询确认：`0057` 台账记录为零；`users` 建表定义经空白归一后与仓库原 SQL 一致，存在一项唯一约束、无关联触发器；`app_meta.schema_version` 为 `1.33.0`。这些证据不证明迁移历史，也不授权手写台账。
+
+处置走 [0057 对账计划](../../docs/0057-users-reconcile-plan-2026-11-23.md) 方案 A（已实现，经独立审查后生效）：`0057` 已改为幂等 `CREATE TABLE IF NOT EXISTS`；expand-only 守卫在同一次只读查询中读取台账与 `users` 对象，`0057` 待应用而同名对象已存在时，把 `sqlite_schema.sql` 与迁移文本归一化（去注释、去 `IF NOT EXISTS`、折叠空白、去尾分号）比对——一致则放行，由标准 `ops/run.mjs deploy prod` 让 wrangler 正式登记台账（不手填记录）；不一致或证据不可得仍退出 1 转人工。
+
+[Cloudflare D1 迁移文档](https://developers.cloudflare.com/d1/reference/migrations/#features) 列出创建、列出与应用迁移；未找到官方文档化的补登记或修复命令。守卫判「定义不一致」时不要改已发布迁移、重建 `users`、还原整库或绕过守卫；先向 Cloudflare 确认受支持的处置路径。若只能做一次性台账修复，须另有明确授权与独立审查，不作为常规发布能力。审查材料应包含同一目标库的账户与绑定标识、原迁移哈希、完整台账、表结构和约束对照、实际版本以及 [Time Travel 恢复点](https://developers.cloudflare.com/d1/reference/time-travel/)；仅在独占维护窗口内处理，范围限本条，超时后先只读复核、不盲目重试。处置后重新跑两项门禁并比对待应用列表，不自动接续后续迁移或部署。
+
 ## 3. 生成与归档证据
 
 先提交已审查的代码与文档，再认证最终 HEAD：

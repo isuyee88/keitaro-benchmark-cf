@@ -46,6 +46,28 @@ describe("validateImportRow", () => {
 });
 
 describe("importConversions", () => {
+  it("queues the configured Source status mapping without changing the stored conversion type", async () => {
+    const db = await createTestD1();
+    try {
+      await db
+        .prepare("INSERT INTO sources(id,name,s2s_postback,s2s_statuses,s2s_status_mapping) VALUES(?,?,?,?,?)")
+        .bind(7, "Source", "https://source.example/pb?status={status:mapping}", '["sale"]', '{"sale":"converted"}')
+        .run();
+      const types = conversionTypesSchema.parse({}).items.map((type) => ({ ...type, sendPostback: true }));
+      const rows = [{ conversionId: "import-mapped", clickId: "import-click", sourceId: "7", status: "approved" }];
+      expect(await importConversions(db, rows, false, types)).toMatchObject({ inserted: 1, failed: 0 });
+      expect(await importConversions(db, rows, false, types)).toMatchObject({ inserted: 0, skipped: 1 });
+      expect((await db.prepare("SELECT status, conversion_type FROM conversions").all()).results).toEqual([
+        { status: "approved", conversion_type: "sale" },
+      ]);
+      expect((await db.prepare("SELECT conversion_id, url, state FROM postback_outbox").all()).results).toEqual([
+        { conversion_id: "import-mapped", url: "https://source.example/pb?status=converted", state: "pending" },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("does not enqueue a Network callback as outbound when importing an Offer conversion", async () => {
     const db = await createTestD1();
     try {

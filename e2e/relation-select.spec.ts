@@ -278,7 +278,7 @@ test("#292 searches beyond 200 on the server, persists IDs and refreshes renamed
   await expect(combo(page, "Affiliate network ID")).toHaveValue("Network 300");
   await page.getByRole("button", { name: "关闭", exact: true }).click();
 
-  await page.getByRole("link", { name: "Affiliate Networks", exact: true }).click();
+  await page.getByTestId("app-sidebar").locator('a[href="/networks"]').click();
   await page
     .getByTestId("object-list-networks")
     .getByRole("textbox", { name: "搜索", exact: true })
@@ -286,7 +286,7 @@ test("#292 searches beyond 200 on the server, persists IDs and refreshes renamed
   await page.getByRole("link", { name: "Network 300", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("Renamed network 300");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByRole("link", { name: "Offers", exact: true }).click();
+  await page.getByTestId("app-sidebar").locator('a[href="/offers"]').click();
   await page.getByRole("link", { name: "Editable offer", exact: true }).click();
   await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
   await expect(combo(page, "Affiliate network ID")).toHaveValue("Renamed network 300");

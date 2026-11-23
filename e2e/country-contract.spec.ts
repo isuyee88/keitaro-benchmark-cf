@@ -95,8 +95,8 @@ test("Geo profiles display names, save codes and insert into a saveable Flow wit
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.getByLabel("Insert from a list 1")).toContainText("Legacy countries");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("button", { name: "Maintenance", exact: true }).first().click();
-  await page.getByRole("link", { name: "Geo profiles", exact: true }).first().click();
+  await page.getByTestId("app-nav-maintenance").click();
+  await page.getByTestId("app-sidebar").locator('a[href="/maintenance/geo-profiles"]').click();
   await expect(page.getByTestId("geo-profiles-table")).toContainText("United States, Canada");
   await page.getByTestId("geo-profile-create").click();
   const dialog = page.getByRole("dialog", { name: "Geo profile", exact: true });

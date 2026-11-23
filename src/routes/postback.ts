@@ -12,7 +12,12 @@ import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-co
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus } from "../lib/postback-status";
-import { buildPostbackRequests, type CampaignEntity, type SourceEntity } from "../lib/postback-outbound";
+import {
+  buildPostbackRequests,
+  loadSourcePostback,
+  type CampaignEntity,
+  type SourceEntity,
+} from "../lib/postback-outbound";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 
@@ -238,11 +243,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
             .bind(rec.campaignId)
             .first<CampaignEntity>()
         : Promise.resolve(null),
-      rec.sourceId
-        ? env.DB.prepare("SELECT id, s2s_postback, s2s_statuses FROM sources WHERE id = ?")
-            .bind(rec.sourceId)
-            .first<SourceEntity>()
-        : Promise.resolve(null),
+      rec.sourceId ? loadSourcePostback(env.DB, rec.sourceId) : Promise.resolve(null),
       rec.offerId
         ? env.DB.prepare(
             "SELECT payout, currency, payout_type, payout_auto FROM offers WHERE id = ? AND archived_at IS NULL",

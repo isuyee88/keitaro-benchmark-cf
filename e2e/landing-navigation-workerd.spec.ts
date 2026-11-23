@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type BrowserContext } from "@playwright/test";
 import { createServer, type Server } from "node:http";
+import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -189,6 +190,63 @@ test.describe("real workerd assets and Chromium Landing delivery navigation", ()
     fetch(`${trackerOrigin}/api/__navigation_test/observations?campaignId=${campaignId}`).then(
       (response) => response.json() as Promise<Observations>,
     );
+
+  test("measures a fixed local 302 first-hop sample without following redirects", async () => {
+    const label = "local-first-hop-302";
+    const destination = `${externalOrigin}/offer/${label}`;
+    const offer = await create("offers", { name: label, url: destination, redirect_type: "302" });
+    const campaign = await create("campaigns", {
+      name: label,
+      state: "active",
+      default_offer_id: String(offer.id),
+      cost_model: "cpc",
+      cost: 1.25,
+    });
+    const sampleCount = 30;
+    const result = await new Promise<{ code: number; stdout: string }>((resolveResult, reject) => {
+      execFile(
+        process.execPath,
+        [
+          resolve("ops/scripts/dev/latency-probe.mjs"),
+          `${trackerOrigin}/c/${campaign.id}`,
+          String(sampleCount),
+          "3000",
+          destination,
+        ],
+        { timeout: 25_000, env: { ...process.env, NODE_USE_ENV_PROXY: "0", NO_PROXY: "127.0.0.1,localhost" } },
+        (error, stdout) => {
+          if (!error) resolveResult({ code: 0, stdout });
+          else if (typeof error.code === "number") resolveResult({ code: error.code, stdout });
+          else reject(error);
+        },
+      );
+    });
+    const sample = JSON.parse(result.stdout) as { p95: number; acceptance: { passed: boolean } };
+    const evidence = {
+      environment: "local-workerd",
+      fixture: label,
+      concurrency: 1,
+      probeExitCode: result.code,
+      sample,
+    };
+    await test.info().attach("local-first-hop-evidence", {
+      contentType: "application/json",
+      body: JSON.stringify(evidence, null, 2),
+    });
+    console.log(JSON.stringify(evidence));
+    expect(sample).toMatchObject({
+      n: sampleCount,
+      successful: sampleCount,
+      failed: 0,
+      status_counts: { 302: sampleCount },
+    });
+    expect(Number.isFinite(sample.p95)).toBe(true);
+    // Report the threshold result without making workstation speed a functional test dependency.
+    expect(sample.acceptance.passed).toBe(sample.p95 < 300);
+    expect(result.code).toBe(sample.acceptance.passed ? 0 : 1);
+    expect(requests.some((request) => request.path === `/offer/${label}`)).toBe(false);
+    expect((await observations(String(campaign.id))).clicks).toHaveLength(sampleCount);
+  });
 
   for (const mode of modes)
     for (const stage of stages)

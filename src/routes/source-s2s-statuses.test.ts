@@ -61,6 +61,65 @@ describe("Source S2S status scope across real HTTP and SQLite", () => {
     expect(await (await api(path)).json()).toMatchObject({ row: { s2s_statuses: null } });
   });
 
+  it("delivers the mapped Source status once for a real click and identical callback replay", async () => {
+    const conversionTypes = conversionTypesSchema.parse({}).items.map((type) => ({ ...type, sendPostback: true }));
+    env.DOMAIN_CONFIG_CACHE = {
+      get: async (key: string) => (key === "settings:runtime:v1:test" ? JSON.stringify({ conversionTypes }) : null),
+      put: async () => undefined,
+    } as unknown as Env["DOMAIN_CONFIG_CACHE"];
+    db.exec(`INSERT INTO sources(id,name,s2s_postback,s2s_statuses,s2s_status_mapping)
+      VALUES(7,'Source','https://source.example/pb?status={status:mapping}&tid={conversion_id}','["sale"]','{"sale":"converted"}');
+      INSERT INTO offers(id,name,url) VALUES(4,'Offer','https://offer.example/');
+      INSERT INTO campaigns(id,name,state,default_source_id,default_offer_id) VALUES(1,'Campaign','active','7','4');`);
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    env.UNIQUE_DO = {
+      idFromName: () => ({}),
+      get: () => ({ isUnique: async () => ({ isUnique: true }) }),
+    } as unknown as Env["UNIQUE_DO"];
+    env.CLICK_AE = { writeDataPoint: vi.fn() };
+    const click = await app.request("https://tracker.example/c/1", {}, env);
+    expect(click.status).toBe(302);
+    const redirect = new URL(click.headers.get("location")!);
+    expect(redirect.origin).toBe("https://offer.example");
+    const token = redirect.searchParams.get("subid")!;
+    const signed = await createCt3().verify(token, SECRET, "");
+    expect(signed).toMatchObject({ campaignId: "1", offerId: "4", sourceId: "7" });
+
+    const query = new URLSearchParams({ clickId: token, conversionId: "source-flow-sale", status: "approved" });
+    for (const inserted of [true, false]) {
+      const response = await app.request(`/api/postback?${query}`, { headers: { "x-postback-key": KEY } }, env);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ meta: { inserted, clickId: signed!.clickId } });
+      await drainPostbackOutbox(db);
+    }
+    expect(
+      (
+        await db
+          .prepare("SELECT conversion_id, click_id, offer_id, source_id, status, conversion_type FROM conversions")
+          .all()
+      ).results,
+    ).toEqual([
+      {
+        conversion_id: "source-flow-sale",
+        click_id: signed!.clickId,
+        offer_id: "4",
+        source_id: "7",
+        status: "approved",
+        conversion_type: "sale",
+      },
+    ]);
+    expect((await db.prepare("SELECT state, attempts FROM postback_outbox").all()).results).toEqual([
+      { state: "delivered", attempts: 1 },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const delivered = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(delivered.origin).toBe("https://source.example");
+    expect(delivered.searchParams.get("tid")).toBe("source-flow-sale");
+    expect(delivered.searchParams.get("status")).toBe("converted");
+  });
+
   it("GET Postback queues only matching normalized statuses, preserves filtered conversions and sends no rejected target", async () => {
     // The type switch and Source scope are intersected; enable the former to exercise the latter.
     env = {

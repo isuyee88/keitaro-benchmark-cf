@@ -1,7 +1,7 @@
 /**
  * Flow 级自定义 Bot UA 模式编辑器（#440）
  *
- * 独立表格，添加/编辑/删除/启停 UA 正则模式；保存后叠加到全局 Bot 判定。
+ * 独立表格，添加、编辑、删除和启停 Flow 级 UA 字面规则。
  */
 import { useState, useEffect } from "react";
 
@@ -71,9 +71,13 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
     <div className="space-y-4" data-testid="flow-bot-ua-editor">
       <div className="text-sm text-gray-400">
         <p className="mb-2">
-          Define custom Bot User-Agent regex patterns for this Flow. These patterns supplement global bot detection.
+          Mark matching User-Agents as bots in this Flow’s reporting. This does not change routing or click cost.
         </p>
-        <p>Patterns are case-insensitive and tested against the full User-Agent string.</p>
+        <p>
+          Use case-insensitive ASCII text, up to eight alternatives separated by |, and optional ^ or $ anchors. Escape
+          punctuation such as a literal dot (\.). Unsupported legacy rules are ignored; revise them before enabling or
+          saving changes to the rule list.
+        </p>
       </div>
 
       {parseError && (
@@ -104,7 +108,7 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
                 type="text"
                 value={pat.pattern}
                 onChange={(e) => updatePattern(idx, "pattern", e.target.value)}
-                placeholder="Regex pattern (e.g. googlebot|bingbot)"
+                placeholder="UA text (e.g. qa-runner|testagent/)"
                 className="tc-input w-full font-mono text-sm"
                 data-testid={`bot-ua-pattern-${idx}`}
                 aria-label={`Pattern ${idx + 1}`}

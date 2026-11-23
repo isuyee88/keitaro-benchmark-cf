@@ -23,7 +23,10 @@ const darkMql =
     ? window.matchMedia("(prefers-color-scheme: dark)")
     : null;
 
+let unsavedThemeMode: ThemeMode | undefined;
+
 export function loadThemeMode(): ThemeMode {
+  if (unsavedThemeMode !== undefined) return unsavedThemeMode;
   try {
     const v = localStorage.getItem(KEY);
     return isThemeMode(v) ? v : "auto";
@@ -35,8 +38,10 @@ export function loadThemeMode(): ThemeMode {
 export function saveThemeMode(mode: ThemeMode): void {
   try {
     localStorage.setItem(KEY, mode);
+    unsavedThemeMode = undefined;
   } catch {
-    // 隐私模式等 storage 不可用：主题仍在本会话内生效，只是不持久化。
+    // 存储不可写时，当前页的主题消费者仍共享最新选择。
+    unsavedThemeMode = mode;
   }
 }
 
@@ -46,7 +51,7 @@ export function systemPrefersDark(): boolean {
 
 export function resolvedTheme(mode: ThemeMode): ResolvedTheme {
   if (mode === "auto") return systemPrefersDark() ? "dark" : "light";
-  return mode === "soft" ? "light" : "dark";
+  return mode === "light" || mode === "soft" ? "light" : "dark";
 }
 
 /** 把档位写到 <html data-theme>（auto 解析为 light/dark；显式档写档位名以激活对应 token 块）。 */

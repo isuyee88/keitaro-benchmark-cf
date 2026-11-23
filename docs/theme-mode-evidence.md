@@ -1,5 +1,15 @@
 # Theme Mode Evidence — 2026-11-22
 
+## 2026-11-23 recheck: three modes directly from the top bar
+
+The November 22 evidence below is historical. The top bar now cycles **system → light → dark → system**, with monitor, sun, and moon icons. System mode follows live OS changes; explicit light/dark persists across reloads. Appearance still offers Soft Light and High Contrast Dark. The storage key is `tc-theme`.
+
+- **Before the fix:** the two new cases in [the Playwright theme suite](../e2e/theme.spec.ts) failed at 1440×900 and 375×667: explicit light reported itself as dark (exit 1).
+- **After the fix:** `PLAYWRIGHT_BASE_URL=http://127.0.0.1:5198` with `npx --no-install playwright test e2e/theme.spec.ts --workers=2 --retries=0`: **9 passed**, exit 0, including the regression for browsers that reject theme storage reads and writes. This used `npm run dev:local -- --host 127.0.0.1 --port 5198 --strictPort` with the suite's mocked business APIs and local Worker responses for unmocked requests. The mobile result is a Chromium viewport check, not a physical-device run. The suite also covered settings synchronization, accent, extra presets, and no critical axe findings on the dark dashboard fixture.
+- **Not verified:** the real-binding `dev:remote` server did not start; direct and documented proxy attempts both exited 1 because Wrangler could not reach the Cloudflare authentication server to refresh its expired token. These browser results do not constitute remote stage, release, or production evidence.
+
+## Historical evidence — 2026-11-22
+
 ## Implementation Status: ✅ COMPLETE
 
 ### Requirements

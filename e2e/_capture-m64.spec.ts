@@ -53,14 +53,14 @@ test("capture m6.4 settings / maintenance / users / integrations", async ({ page
   // 两个弹层：Postback URL / Status。
   const sidebar = page.getByLabel("主导航");
   await page.goto("/settings/main");
-  await sidebar.getByRole("button", { name: "Settings", exact: true }).click();
-  await sidebar.getByRole("button", { name: "Postback URL", exact: true }).click();
+  await sidebar.getByTestId("app-nav-settings").click();
+  await sidebar.getByTestId("app-nav-action-postback").click();
   await expect(page.getByRole("dialog", { name: "Postback URL" })).toBeVisible();
   await page.screenshot({ path: `${OUT}/settings-postback-modal.png`, fullPage: false });
 
   await page.keyboard.press("Escape");
-  await sidebar.getByRole("button", { name: "Maintenance", exact: true }).click();
-  await sidebar.getByRole("button", { name: "Status", exact: true }).click();
+  await sidebar.getByTestId("app-nav-maintenance").click();
+  await sidebar.getByTestId("app-nav-action-status").click();
   await expect(page.getByTestId("status-panel")).toBeVisible();
   await page.screenshot({ path: `${OUT}/maintenance-status-modal.png`, fullPage: false });
 });
