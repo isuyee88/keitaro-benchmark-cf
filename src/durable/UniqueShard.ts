@@ -21,6 +21,21 @@ import {
 } from "../lib/uniqueness";
 
 const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
+// Limit clicks: atomic per-flow reservations. Sliding windows store per-minute buckets (≤60 / ≤1440 entries,
+// independent of the cap size); all_time stores a single count.
+const FLOW_CAP_PREFIX = "flow_cap:v1:";
+const FLOW_CAP_WINDOW_MINUTES = { per_hour: 60, rolling_24h: 24 * 60 } as const;
+const MAX_FLOW_CAP_LIMIT = 1_000_000_000;
+export type FlowCapWindow = "per_hour" | "rolling_24h" | "all_time";
+export interface FlowCapRequest {
+  flowId: string;
+  window: FlowCapWindow;
+  limit: number;
+}
+export interface FlowCapResult {
+  admitted: boolean;
+  count: number;
+}
 const SEEN_PREFIX = "seen:v2:";
 // #347 stream 层复合键前缀：expand-only 新前缀（tuple 加 flowId 维），v2 campaign 键保留读、不迁移。
 const SEEN_V3_PREFIX = "seen:v3:";
@@ -402,6 +417,54 @@ export class UniqueShard extends DurableObject {
   }
 
   /** One RPC + one transaction: validate/reuse/select/renew, including bounded expiry cleanup. */
+  /**
+   * Limit clicks: reserve one click for (flowId, window) if the cap allows it. Serialized per key and
+   * committed in one transaction, so N concurrent clicks against cap K admit exactly K.
+   */
+  async reserveFlowClick(input: FlowCapRequest): Promise<FlowCapResult> {
+    if (
+      !input ||
+      typeof input.flowId !== "string" ||
+      input.flowId.length === 0 ||
+      input.flowId.length > 128 ||
+      !["per_hour", "rolling_24h", "all_time"].includes(input.window) ||
+      !Number.isSafeInteger(input.limit) ||
+      input.limit < 1 ||
+      input.limit > MAX_FLOW_CAP_LIMIT
+    ) {
+      throw new Error("Invalid flow cap request");
+    }
+    const key = `${FLOW_CAP_PREFIX}${input.window}:${input.flowId}`;
+    return this.withKeyQueue(key, () =>
+      this.ctx.storage.transaction(async (txn) => {
+        if (input.window === "all_time") {
+          const stored = await txn.get<unknown>(key);
+          const count = Number.isSafeInteger(stored) && (stored as number) >= 0 ? (stored as number) : 0;
+          if (count >= input.limit) return { admitted: false, count };
+          await txn.put(key, count + 1);
+          return { admitted: true, count: count + 1 };
+        }
+        const minute = Math.floor(Date.now() / 60_000);
+        const oldest = minute - FLOW_CAP_WINDOW_MINUTES[input.window];
+        const stored = await txn.get<unknown>(key);
+        const buckets = (Array.isArray(stored) ? stored : []).filter(
+          (b): b is [number, number] =>
+            Array.isArray(b) && Number.isSafeInteger(b[0]) && b[0] > oldest && Number.isSafeInteger(b[1]) && b[1] > 0,
+        );
+        const count = buckets.reduce((sum, [, n]) => sum + n, 0);
+        if (count >= input.limit) {
+          await txn.put(key, buckets);
+          return { admitted: false, count };
+        }
+        const last = buckets.at(-1);
+        if (last && last[0] === minute) last[1] += 1;
+        else buckets.push([minute, 1]);
+        await txn.put(key, buckets);
+        return { admitted: true, count: count + 1 };
+      }),
+    );
+  }
+
   async selectVisitorFlow(input: VisitorBindingRequest): Promise<VisitorBindingResult> {
     const validId = (value: unknown): value is string =>
       typeof value === "string" && value.length > 0 && value.length <= 128;

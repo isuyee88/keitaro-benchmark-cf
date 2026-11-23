@@ -20,6 +20,7 @@ async function hit(
     campaign?: Record<string, unknown>;
     source?: Record<string, unknown>;
     sql?: ReturnType<typeof vi.fn>;
+    reserve?: ReturnType<typeof vi.fn>;
     db?: D1Database;
     flowCreatedAt?: string;
   } = {},
@@ -91,7 +92,13 @@ async function hit(
     CLICK_TOKEN_SECRET_PREVIOUS: "previous-test",
     DOMAIN_CONFIG_CACHE: kv,
     CLICK_AE: { writeDataPoint: write },
-    UNIQUE_DO: { idFromName: vi.fn(), get: () => ({ isUnique: async () => ({ isUnique: true }) }) },
+    UNIQUE_DO: {
+      idFromName: vi.fn(),
+      get: () => ({
+        isUnique: async () => ({ isUnique: true }),
+        ...(options.reserve ? { reserveFlowClick: options.reserve } : {}),
+      }),
+    },
     ...(options.sql ? { ANALYTICS_SQL: { query: options.sql } } : {}),
   };
   const token = await createCt3().sign(
@@ -278,6 +285,27 @@ describe("full Flow filters at the real click boundary", () => {
       sql.mockClear().mockResolvedValue({ data: [{ ...live, rolling_24h: 10 }] });
       expect((await hit(filters, options)).host).toBe("fallback.example");
       expect(sql).toHaveBeenCalledOnce();
+    });
+
+    it("enforces the cap atomically: a denied reservation falls through even when the AE count is stale", async () => {
+      const sql = vi.fn().mockResolvedValue({ data: [{ ...live, per_hour: 0 }] });
+      const filters = config([row("limit_clicks", ["4"], { window: "per_hour" })]);
+      const reserve = vi.fn().mockResolvedValue({ admitted: false, count: 4 });
+      expect((await hit(filters, { sql, db: DB, reserve })).host).toBe("fallback.example");
+      expect(reserve).toHaveBeenCalledWith({ flowId: "1", window: "per_hour", limit: 4 });
+
+      reserve.mockReset().mockResolvedValue({ admitted: true, count: 1 });
+      expect((await hit(filters, { sql, db: DB, reserve })).host).toBe("matched.example");
+
+      // Reservation unavailable: keep the AE decision instead of blocking the click.
+      reserve.mockReset().mockRejectedValue(new Error("DO down"));
+      expect((await hit(filters, { sql, db: DB, reserve })).host).toBe("matched.example");
+
+      // Under OR the cap is one alternative, so no reservation is attempted.
+      reserve.mockReset();
+      const either = config([row("limit_clicks", ["4"], { window: "per_hour" }), row("country", ["US"])], "OR");
+      expect((await hit(either, { sql, db: DB, reserve })).host).toBe("matched.example");
+      expect(reserve).not.toHaveBeenCalled();
     });
 
     it.each(["IS", "IS_NOT"])("keeps lifetime unavailable with a missing zero-hour receipt under %s", async (mode) => {

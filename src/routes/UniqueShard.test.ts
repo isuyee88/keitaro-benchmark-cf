@@ -1113,3 +1113,49 @@ describe("independent Landing and Offer visitor bundles", () => {
     await expect(choose(shard)).rejects.toThrow("Invalid visitor bundle metadata");
   });
 });
+
+describe("reserveFlowClick (atomic Limit clicks cap)", () => {
+  it("admits exactly `limit` of N concurrent reservations for one flow and window", async () => {
+    const { shard } = makeShard();
+    const results = await Promise.all(
+      Array.from({ length: 25 }, () => shard.reserveFlowClick({ flowId: "f1", window: "rolling_24h", limit: 7 })),
+    );
+    expect(results.filter((r) => r.admitted)).toHaveLength(7);
+    expect(results.filter((r) => !r.admitted)).toHaveLength(18);
+  });
+
+  it("keeps separate counters per flow and per window", async () => {
+    const { shard } = makeShard();
+    await shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 1 });
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 1 })).resolves.toEqual({
+      admitted: false,
+      count: 1,
+    });
+    await expect(shard.reserveFlowClick({ flowId: "f2", window: "per_hour", limit: 1 })).resolves.toMatchObject({
+      admitted: true,
+    });
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "all_time", limit: 1 })).resolves.toMatchObject({
+      admitted: true,
+    });
+  });
+
+  it("drops reservations older than the window so the cap frees up again", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const { shard } = makeShard();
+    await shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 1 });
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 1 })).resolves.toMatchObject({
+      admitted: false,
+    });
+    now.mockReturnValue(1_000_000 + 60 * 60 * 1000 + 1);
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 1 })).resolves.toMatchObject({
+      admitted: true,
+    });
+  });
+
+  it("rejects invalid input", async () => {
+    const { shard } = makeShard();
+    await expect(shard.reserveFlowClick({ flowId: "", window: "per_hour", limit: 1 })).rejects.toThrow();
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "bogus" as never, limit: 1 })).rejects.toThrow();
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 0 })).rejects.toThrow();
+  });
+});
