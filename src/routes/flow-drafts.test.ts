@@ -71,6 +71,25 @@ describe("independent Flow drafts (#242)", () => {
       ],
     });
   });
+  it("rejects newly enabled unsupported UA rules, preserves unchanged legacy rules and publishes a corrected rule", async () => {
+    const rule = (pattern: string) => JSON.stringify([{ pattern, enabled: true, comment: "fixture" }]);
+    const row = await create();
+    const path = `/api/admin/flows/${row.id}`;
+    const legacy = rule("[a-z]+");
+    const change = (pattern: string) => ({ schema_revision: row.schema_revision, custom_bot_ua_patterns: pattern });
+    const rejected = await call("PUT", path, change(legacy));
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({ issues: [{ path: "custom_bot_ua_patterns" }] });
+    await DB.prepare("UPDATE flows SET custom_bot_ua_patterns=? WHERE id=?").bind(legacy, row.id).run();
+    expect((await call("PUT", path, { ...change(legacy), name: "Renamed" })).status).toBe(200);
+    expect((await get(row.id)).custom_bot_ua_patterns).toBe(legacy);
+    const corrected = rule("^qa-runner|testagent/");
+    expect((await call("PUT", path, change(corrected))).status).toBe(200);
+    expect((await get(row.id)).custom_bot_ua_patterns).toBe(corrected);
+    const snapshots = put.mock.calls.filter(([key]) => key === "flows:1");
+    expect(JSON.parse(snapshots.at(-1)![1])[0].customBotUaPatterns).toBe(corrected);
+  });
+
   it("preserves omitted mode/pools/revision on rename; clears [] and changes revision", async () => {
     const row = await create();
     expect(
