@@ -64,9 +64,21 @@ async function queryDns(hostname: string, type: "A" | "AAAA" | "NS"): Promise<Dn
 
 /** #436：RDAP 查注册商。rdap.org 是公共 bootstrap，会 302 到对应注册局/注册商。
  * 任何失败（网络/非 JSON/无 registrar 实体）都返回 null——宁缺勿假。 */
+/** RDAP 只认可注册域（isuyee.com），子域（top.isuyee.com）会 404。
+ * 取末两段作为可注册域；常见二级 TLD（co.uk 等）取末三段。 */
+export function registrableDomain(hostname: string): string {
+  const labels = hostname.replace(/\.$/, "").toLowerCase().split(".").filter(Boolean);
+  if (labels.length <= 2) return labels.join(".");
+  const secondLevel = new Set(["co", "com", "net", "org", "gov", "edu", "ac"]);
+  const tld = labels[labels.length - 1];
+  const sld = labels[labels.length - 2];
+  const take = tld.length === 2 && secondLevel.has(sld) ? 3 : 2;
+  return labels.slice(-take).join(".");
+}
+
 export async function lookupRegistrar(hostname: string): Promise<string | null> {
   try {
-    const res = await fetch(`https://rdap.org/domain/${encodeURIComponent(hostname)}`, {
+    const res = await fetch(`https://rdap.org/domain/${encodeURIComponent(registrableDomain(hostname))}`, {
       headers: { accept: "application/rdap+json, application/json" },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
