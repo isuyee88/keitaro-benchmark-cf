@@ -256,5 +256,15 @@
   "ui.Load more": "加载更多",
   "ui.Not captured yet (F7)": "尚未采集（F7）",
   "ui.Actions": "操作",
-  "ui.cost_pull (not implemented)": "cost_pull（未实现）"
+  "ui.cost_pull (not implemented)": "cost_pull（未实现）",
+  "ui.上一页": "上一页",
+  "ui.下一页": "下一页",
+  "ui.每页条数": "每页条数",
+  "ui.搜索": "搜索",
+  "ui.时间范围": "时间范围",
+  "ui.刷新": "刷新",
+  "ui.全选本页": "全选本页",
+  "ui.列设置": "列设置",
+  "ui.拖拽调整列序；Alt+← / Alt+→ 键盘移动": "拖拽调整列序；Alt+← / Alt+→ 键盘移动",
+  "ui.该对象没有报表维度": "该对象没有报表维度"
 }

@@ -893,7 +893,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           </Link>
         )}
         <input
-          aria-label="搜索"
+          aria-label={L("搜索")}
           className="tc-input w-[208px]"
           placeholder={L(ui.searchPlaceholder)}
           value={search}
@@ -997,7 +997,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           <div className="relative">
             <button
               type="button"
-              aria-label="时间范围"
+              aria-label={L("时间范围")}
               className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
               aria-expanded={dateOpen}
               onClick={() => setDateOpen((v) => !v)}
@@ -1011,7 +1011,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
             </button>
             {dateOpen && (
               <DateRange
-                ariaLabel="时间范围"
+                ariaLabel={L("时间范围")}
                 value={dateValue}
                 onChange={(v) => {
                   setDateValue(v);
@@ -1022,7 +1022,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
             )}
           </div>
         )}
-        <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
+        <button type="button" aria-label={L("刷新")} className="tc-btn tc-icon-btn" onClick={refresh}>
           <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
         </button>
         <ColumnPicker
@@ -1039,7 +1039,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
             savePrefs(name, { visible: next, order: colOrder, widths });
           }}
           onReset={resetColumns}
-          label="列设置"
+          label={L("列设置")}
         />
       </div>
 
@@ -1234,7 +1234,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                 <th className="w-[36px]">
                   <input
                     type="checkbox"
-                    aria-label="全选本页"
+                    aria-label={L("全选本页")}
                     checked={allOnPage}
                     onChange={() =>
                       setSelected((cur) =>
@@ -1277,7 +1277,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                           type="button"
                           className="tc-drag-handle"
                           aria-label={`调整列序 ${L(c.label)}`}
-                          title="拖拽调整列序；Alt+← / Alt+→ 键盘移动"
+                          title={L("拖拽调整列序；Alt+← / Alt+→ 键盘移动")}
                           data-drag-key={c.key}
                           {...reorder.handleProps(c.key)}
                         >
@@ -1388,7 +1388,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                           type="button"
                           className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--tc-text-faint)]"
                           aria-label={`报表 ${row.id}`}
-                          title="该对象没有报表维度"
+                          title={L("该对象没有报表维度")}
                           disabled
                         >
                           <Icon name="reports" width={15} height={15} />

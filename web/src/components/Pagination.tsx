@@ -38,14 +38,26 @@ export default function Pagination({
   return (
     <div className="mt-3 flex min-h-[36.8px] flex-wrap items-center gap-y-2" data-testid="pagination">
       <div className="flex items-center gap-1">
-        <button type="button" aria-label="上一页" className="tc-btn tc-icon-btn" disabled={!hasPrev} onClick={onPrev}>
+        <button
+          type="button"
+          aria-label={L("上一页")}
+          className="tc-btn tc-icon-btn"
+          disabled={!hasPrev}
+          onClick={onPrev}
+        >
           <Icon name="chevron" width={14} height={14} className="rotate-180" />
         </button>
-        <button type="button" aria-label="下一页" className="tc-btn tc-icon-btn" disabled={!hasNext} onClick={onNext}>
+        <button
+          type="button"
+          aria-label={L("下一页")}
+          className="tc-btn tc-icon-btn"
+          disabled={!hasNext}
+          onClick={onNext}
+        >
           <Icon name="chevron" width={14} height={14} />
         </button>
         <select
-          aria-label="每页条数"
+          aria-label={L("每页条数")}
           className="tc-select w-[100px]"
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
