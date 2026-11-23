@@ -172,7 +172,8 @@ try {
         lint: [["npm", ["run", "lint"]]],
         typecheck: [["npm", ["run", "typecheck"]]],
         unit: [["npm", ["test"]]],
-        scripts: [[process.execPath, ["--test", ...scripts]]],
+        // #450：限制并发，避免 40+ 文件同时 spawn 子进程导致超时假红。
+        scripts: [[process.execPath, ["--test", "--test-concurrency=4", ...scripts]]],
         codex: [["npm", ["run", "check:codex"]]],
       };
       const checks = LOCAL_CHECKS.map((name) => {

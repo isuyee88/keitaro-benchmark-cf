@@ -1,4 +1,4 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,8 @@ const invoke = (args, input = "") =>
     cwd: root,
     encoding: "utf8",
     input,
-    timeout: 10000,
+    // #450：preflight 一次并行跑 40+ 测试文件，spawn 在负载下会超 10s 被杀（status=null 假红）。
+    timeout: 30000,
     shell: false,
     windowsHide: true,
   });
