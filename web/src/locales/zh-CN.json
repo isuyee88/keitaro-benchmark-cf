@@ -269,5 +269,6 @@
   "ui.该对象没有报表维度": "该对象没有报表维度",
   "dashboard.compareRange.off": "不对比",
   "dashboard.compareRange.prev": "上一周期",
-  "dashboard.compareRange.custom": "自定义…"
+  "dashboard.compareRange.custom": "自定义…",
+  "report.unknownDimension": "（未知）"
 }
