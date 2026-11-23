@@ -100,9 +100,11 @@ function normalizeConversionDate(value: unknown): string | null | undefined {
 /** 金额/币种校验与批量导入共用（conversion-input.ts），避免两套口径漂移。 */
 postback.on(["GET", "POST"], "/", async (c) => {
   const env = c.env;
-  // 0) 限流护栏：写/敏感端点，按 affiliate 维度 key（M4/B 方案后按网络隔离配额）。
+  // 0) 限流护栏：按来源 IP 分桶，一个来源（或滥用者）打满配额不会挡住其他联盟的正常回传。
   //    统一 429 信封 + Retry-After（api-plan §4.2）。本地 dev 不连远端限流，逻辑由 mock 层单测。
-  const rl = await env.POSTBACK_RATE_LIMITER.limit({ key: "postback" });
+  const sourceIp =
+    c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const rl = await env.POSTBACK_RATE_LIMITER.limit({ key: `postback:${sourceIp}` });
   if (!rl.success) {
     c.header("Retry-After", "60");
     return c.json({ ok: false, status: 429, error: "rate limited" }, 429);

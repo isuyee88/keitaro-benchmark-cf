@@ -678,6 +678,23 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
     expect(res.status).toBe(401);
   });
 
+  it("限流按来源 IP 分桶：一个来源打满不影响其他来源", async () => {
+    const limit = vi.fn().mockResolvedValue({ success: true });
+    const env = envOver({ POSTBACK_RATE_LIMITER: { limit } });
+    for (const ip of ["203.0.113.7", "198.51.100.9"]) {
+      await app.request(
+        "/api/postback",
+        {
+          method: "POST",
+          headers: { "x-postback-key": "wrong", "content-type": "application/json", "cf-connecting-ip": ip },
+          body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+        },
+        env,
+      );
+    }
+    expect(limit.mock.calls.map(([arg]) => arg.key)).toEqual(["postback:203.0.113.7", "postback:198.51.100.9"]);
+  });
+
   it("限流触发 → 429 统一信封 + Retry-After，不落库", async () => {
     const env = envOver({ POSTBACK_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: false }) } });
     const res = await app.request(
