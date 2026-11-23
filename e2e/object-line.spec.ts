@@ -951,12 +951,16 @@ test("Domains 列表：域名链接、诊断列与区间；Sources 过滤启用�
   await expect(page.getByTestId("object-create")).toHaveText("添加");
   const domains = page.getByTestId("entity-table");
   const header = (key: string) => domains.locator(`thead th[data-col-key="${key}"]`);
-  for (const key of ["index", "check_status", "registrar", "dns_provider", "is_ssl", "error_status", "next_check_at"]) {
+  // #460：默认列收敛，index/is_ssl/error_status/next_check_at 转为可选列。
+  for (const key of ["check_status", "registrar", "dns_provider"]) {
     await expect(header(key)).toBeVisible();
+  }
+  for (const key of ["index", "is_ssl", "error_status", "next_check_at"]) {
+    await expect(header(key)).toHaveCount(0);
   }
   await expect(header("dns_nameservers")).toHaveCount(0);
   await page.getByTestId("column-picker").click();
-  await page.getByRole("checkbox", { name: "DNS nameservers", exact: true }).check();
+  await page.getByTestId("col-toggle-dns_nameservers").check();
   await expect(header("dns_nameservers")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("link", { name: "demo.example.com" })).toHaveAttribute("href", "/domains/d1");
@@ -1537,15 +1541,15 @@ for (const entity of ["sources", "networks"] as const) {
       .locator("tbody tr")
       .filter({ has: page.getByRole("cell", { name: "Metric Alpha", exact: true }) });
     for (const [label, value] of [
-      ["Sales", "1"],
-      ["Leads", "2"],
+      ["成交", "1"],
+      ["线索", "2"],
       ["Rejected", "3"],
       ["CPC", "$0.50"],
     ])
       await expect(alpha.locator("td").nth(await index(label))).toHaveText(value);
     const totals = page.getByTestId("entity-totals");
     await expect(totals.locator("td").nth(await index("Clicks"))).toHaveText("30");
-    await expect(totals.locator("td").nth(await index("Sales"))).toHaveText("3");
+    await expect(totals.locator("td").nth(await index("成交"))).toHaveText("3");
     await expect(totals.locator("td").nth(await index("ROI (confirmed)"))).toHaveText("50.00%");
     if (entity === "networks") await expect(totals.locator("td").nth(await index("Offers"))).toHaveText("3");
     await page
@@ -1560,8 +1564,8 @@ for (const entity of ["sources", "networks"] as const) {
 
 async function showSourceToneMetrics(page: Page) {
   await page.getByTestId("column-picker").click();
-  for (const label of ["Revenue", "Profit/Loss", "ROI (confirmed)"]) {
-    await page.getByRole("checkbox", { name: label, exact: true }).check();
+  for (const key of ["revenue", "profit", "roi"]) {
+    await page.getByTestId(`col-toggle-${key}`).check();
   }
 }
 
@@ -1616,7 +1620,7 @@ test("#223 tone metrics clear prior values after a failed report refetch", async
   const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
   const revenueIndex = await table
     .locator("thead th")
-    .evaluateAll((ths) => ths.findIndex((th) => th.textContent?.trim() === "Revenue"));
+    .evaluateAll((ths) => ths.findIndex((th) => th.textContent?.trim() === "收入"));
   expect(revenueIndex, "Missing revenue metric column").toBeGreaterThanOrEqual(0);
   await expect(alpha.locator("td").nth(revenueIndex)).toHaveText("▲ $20.00");
   await page.getByRole("button", { name: "刷新" }).click();
