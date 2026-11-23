@@ -142,6 +142,7 @@ export default function ReportGrid<T>({
                       className="tc-drag-handle"
                       aria-label={`调整列序 ${c.label}`}
                       title="Drag header to reorder; Alt+← / Alt+→"
+                      data-drag-key={c.key}
                       {...reorder.handleProps(c.key)}
                     >
                       <DragHandle />
