@@ -252,3 +252,17 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
     trusted,
   };
 }
+
+/** #446：把「是否强制判定」收敛成纯函数，便于单测四档行为。
+ * shadow（默认）永不改判定；enforce 且分数达阈值才判 Bot；killSwitchOff 立即回到影子期。 */
+export function enforceBotDecision(
+  baseIsBot: boolean,
+  evidence: { score: number },
+  settings: { evidenceMode?: string; evidenceThreshold?: number },
+  killSwitchOff: boolean,
+): { isBot: boolean; enforced: boolean } {
+  const threshold = typeof settings.evidenceThreshold === "number" ? settings.evidenceThreshold : 70;
+  const enforce = settings.evidenceMode === "enforce" && !killSwitchOff;
+  const enforced = enforce && !baseIsBot && evidence.score >= threshold;
+  return { isBot: baseIsBot || enforced, enforced };
+}

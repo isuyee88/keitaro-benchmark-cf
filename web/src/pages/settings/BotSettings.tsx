@@ -171,6 +171,37 @@ export default function BotSettings({
         Bot signature is a part of the User-Agent string. One per line.
       </p>
 
+      {/* #446：多信号证据档位。默认 shadow（只观察）；enforce 需先用历史样本回放确认误杀率。 */}
+      <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+        <div className="mb-1 text-sm font-medium">Multi-signal enforcement</div>
+        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">
+          shadow records bot_reason/bot_score without changing the decision. enforce marks a click as Bot once the
+          evidence score reaches the threshold. BOT_ENFORCEMENT=off is an immediate kill switch.
+        </p>
+        <label className="mb-1 block text-sm" htmlFor="bot-evidence-mode">
+          Evidence mode
+        </label>
+        <select
+          id="bot-evidence-mode"
+          className="tc-select w-[220px]"
+          value={draft.evidenceMode}
+          onChange={(e) => set("evidenceMode", e.target.value as "shadow" | "enforce")}
+        >
+          <option value="shadow">shadow (observe only)</option>
+          <option value="enforce">enforce</option>
+        </select>
+        <div className="mb-1 mt-2 text-sm">Evidence threshold</div>
+        <input
+          type="number"
+          className="tc-input w-[120px]"
+          min={1}
+          max={100}
+          aria-label="Evidence threshold"
+          value={draft.evidenceThreshold}
+          onChange={(e) => set("evidenceThreshold", Number(e.target.value))}
+        />
+      </div>
+
       <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
         <div className="mb-1 text-sm font-medium">Datacenter ASN list</div>
         <p className="mb-2 text-xs text-[var(--tc-text-muted)]">

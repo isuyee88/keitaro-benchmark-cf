@@ -87,6 +87,10 @@ export const botSettingsSchema = z.object({
   enableTrustedBotList: bool.default(false),
   trustedAsnList: z.string().max(20000).default(""),
   trustedIpList: z.string().max(20000).default(""),
+  // #446：多信号证据档位。shadow=只写证据不改判定（默认，安全侧）；
+  // enforce=证据分数达阈值即判 Bot。kill switch 见 env.BOT_ENFORCEMENT=off。
+  evidenceMode: z.enum(["shadow", "enforce"]).default("shadow"),
+  evidenceThreshold: z.number().int().min(1).max(100).default(70),
 });
 
 export type BotSettings = z.infer<typeof botSettingsSchema>;

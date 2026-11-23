@@ -49,6 +49,8 @@ export interface Env {
   CLICK_READ_MODE?: string;
   /** #379：live-config 边缘缓存 TTL 秒数（默认 60）；设 0/负/非法 → 回落 60。 */
   CLICK_CONFIG_CACHE_TTL?: string;
+  /** #446：Bot 强制判定 kill switch。设为 off 时无视设置里的 enforce 档，立即回到影子期。 */
+  BOT_ENFORCEMENT?: string;
   /** #445：配置缓存失效策略。默认 targeted（只清受影响 Campaign）；设为 global 回退全局版本 bump。 */
   CLICK_CACHE_INVALIDATION?: string;
   /** #455：访客级 DO 分片作用域。默认 colo（唯一性/绑定留在入口 colo，避免跨洲往返）；
