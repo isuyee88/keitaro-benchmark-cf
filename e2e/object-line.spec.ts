@@ -432,8 +432,8 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
   // #46 起表内含 Σ 聚合尾行（Totals），行计数断言排除它。
   await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(25);
   await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
-  await expect(page.getByTestId("object-create")).toHaveText("Create");
-  await expect(page.getByRole("link", { name: "Groups" })).toBeVisible();
+  await expect(page.getByTestId("object-create")).toHaveText("新建");
+  await expect(page.getByTestId("groups-link")).toBeVisible();
 
   const first = table.locator("tbody tr").first();
   await expect(first).toContainText("Campaign 01");
@@ -948,7 +948,7 @@ test("Domains 列表：域名链接、诊断列与区间；Sources 过滤启用�
   });
 
   await page.goto("/domains");
-  await expect(page.getByTestId("object-create")).toHaveText("Add");
+  await expect(page.getByTestId("object-create")).toHaveText("添加");
   const domains = page.getByTestId("entity-table");
   const header = (key: string) => domains.locator(`thead th[data-col-key="${key}"]`);
   for (const key of ["index", "check_status", "registrar", "dns_provider", "is_ssl", "error_status", "next_check_at"]) {
