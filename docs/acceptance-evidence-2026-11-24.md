@@ -74,7 +74,25 @@ CDP 1440×900 已登录实测 `scrollWidth - clientWidth`：
 
 Offers 补齐 Group / Country / Aff. Network，EPC/ROI 默认可见。
 
-## 6. 仍未达成 / 未验证
+## 6. 中英切换（桌面 + 移动双端）✅ 列表层
+
+CDP 实测点击顶栏语言开关：
+
+| 视口 | 切换前 | 切换后 |
+|---|---|---|
+| 1440×900 | zh：名称 / 新建 | en：Name / Source / Create |
+| 390×844 | en：Name / Source / Create | zh：名称 / 新建 |
+
+过程中修掉两个真实缺陷：列表组件未订阅 i18n（切换不重渲染）；`fallbackLng: zh-CN` 且 `ui.*` 仅在 zh-CN（切英文全部回落中文）。
+覆盖列头/筛选/Create/Groups/Export/Load more/Actions/搜索占位/help。编辑器表单与 Dashboard/报表文案尚未纳入（#474 保持开放）。
+
+## 7. Bot 强制判定与回放（#446）
+
+- shadow/enforce 两档 + 阈值 + `BOT_ENFORCEMENT=off` kill switch 已上线，**默认 shadow，现网行为不变**。
+- 回放工具 `ops/scripts/dev/bot-replay.mjs`（只读）首份报告：样本 16 条已转化点击，阈值 70 → 会判 Bot **0** 条（误杀代理率 0），均分 4.1；阈值 40/25 → 1 条（6.25%）。
+- **样本量仅 16 且偏向已转化流量，不能外推为全站误杀率**；正式切 enforce 前需更大样本复核。
+
+## 8. 仍未达成 / 未验证
 
 - **中英切换单语一致**：列表 chrome 与实体标签仍混语 → #474。
 - **Keitaro 业务维度对标**：#463 Dashboard、#465 Landings、#468 Users、#446 Bot 强制模式、#448 备选 Offer/cost_pull、#438 出站链接构建器、#436 域名取值探测。
