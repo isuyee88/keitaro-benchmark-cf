@@ -1,0 +1,1415 @@
+{
+  "capturedAt": "2026-11-23T14:11:31.667Z",
+  "rows": [
+    {
+      "type": "index",
+      "name": "idx_admin_logs_category",
+      "tbl_name": "admin_logs",
+      "sql": "CREATE INDEX idx_admin_logs_category ON admin_logs(category, entity_type, entity_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_admin_logs_created",
+      "tbl_name": "admin_logs",
+      "sql": "CREATE INDEX idx_admin_logs_created ON admin_logs(created_at)"
+    },
+    {
+      "type": "index",
+      "name": "idx_attribution_offer",
+      "tbl_name": "conversion_attribution",
+      "sql": "CREATE INDEX idx_attribution_offer ON conversion_attribution(offer_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_campaigns_created",
+      "tbl_name": "campaigns_legacy",
+      "sql": "CREATE INDEX idx_campaigns_created ON \"campaigns_legacy\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_campaigns_created_int",
+      "tbl_name": "campaigns",
+      "sql": "CREATE INDEX idx_campaigns_created_int ON \"campaigns\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_campaigns_legacy_int",
+      "tbl_name": "campaigns",
+      "sql": "CREATE UNIQUE INDEX idx_campaigns_legacy_int ON \"campaigns\"(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_campaigns_state",
+      "tbl_name": "campaigns_legacy",
+      "sql": "CREATE INDEX idx_campaigns_state ON \"campaigns_legacy\"(state)"
+    },
+    {
+      "type": "index",
+      "name": "idx_campaigns_state_int",
+      "tbl_name": "campaigns",
+      "sql": "CREATE INDEX idx_campaigns_state_int ON \"campaigns\"(state)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversion_context_asn",
+      "tbl_name": "conversion_click_context",
+      "sql": "CREATE INDEX idx_conversion_context_asn ON conversion_click_context(json_extract(network_json,'$.asn'),campaign_id,click_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversion_context_country",
+      "tbl_name": "conversion_click_context",
+      "sql": "CREATE INDEX idx_conversion_context_country ON conversion_click_context(json_extract(network_json,'$.country'),campaign_id,click_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversion_context_due",
+      "tbl_name": "conversion_context_jobs",
+      "sql": "CREATE INDEX idx_conversion_context_due ON conversion_context_jobs(state,available_at)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversion_context_sub1",
+      "tbl_name": "conversion_click_context",
+      "sql": "CREATE INDEX idx_conversion_context_sub1 ON conversion_click_context(json_extract(sub_ids_json,'$[0]'),campaign_id,click_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversions_campaign_created",
+      "tbl_name": "conversions",
+      "sql": "CREATE INDEX idx_conversions_campaign_created\n  ON conversions(campaign_id, created_at DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversions_capacity",
+      "tbl_name": "conversions",
+      "sql": "CREATE INDEX idx_conversions_capacity ON conversions(offer_id, capacity_counted, created_at)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversions_cid",
+      "tbl_name": "conversions",
+      "sql": "CREATE UNIQUE INDEX idx_conversions_cid ON conversions(conversion_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversions_click",
+      "tbl_name": "conversions",
+      "sql": "CREATE INDEX idx_conversions_click ON conversions(click_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_conversions_created_status_amounts",
+      "tbl_name": "conversions",
+      "sql": "CREATE INDEX idx_conversions_created_status_amounts\n  ON conversions(created_at, status, revenue, payout)"
+    },
+    {
+      "type": "index",
+      "name": "idx_cost_ledger_entity",
+      "tbl_name": "cost_writeback_ledger",
+      "sql": "CREATE INDEX idx_cost_ledger_entity ON cost_writeback_ledger(entity_type, entity_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_cost_ledger_period",
+      "tbl_name": "cost_writeback_ledger",
+      "sql": "CREATE INDEX idx_cost_ledger_period ON cost_writeback_ledger(period_from, period_until)"
+    },
+    {
+      "type": "index",
+      "name": "idx_domains_created",
+      "tbl_name": "domains_legacy",
+      "sql": "CREATE INDEX idx_domains_created   ON \"domains_legacy\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_domains_created_int",
+      "tbl_name": "domains",
+      "sql": "CREATE INDEX idx_domains_created_int ON \"domains\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_domains_hostname",
+      "tbl_name": "domains_legacy",
+      "sql": "CREATE UNIQUE INDEX idx_domains_hostname ON \"domains_legacy\"(hostname)"
+    },
+    {
+      "type": "index",
+      "name": "idx_domains_hostname_int",
+      "tbl_name": "domains",
+      "sql": "CREATE UNIQUE INDEX idx_domains_hostname_int ON \"domains\"(hostname)"
+    },
+    {
+      "type": "index",
+      "name": "idx_domains_legacy_int",
+      "tbl_name": "domains",
+      "sql": "CREATE UNIQUE INDEX idx_domains_legacy_int ON \"domains\"(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_exported_reports_created_at",
+      "tbl_name": "exported_reports_legacy",
+      "sql": "CREATE INDEX idx_exported_reports_created_at\n  ON \"exported_reports_legacy\" (created_at DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_exported_reports_created_at_int",
+      "tbl_name": "exported_reports",
+      "sql": "CREATE INDEX idx_exported_reports_created_at_int ON \"exported_reports\" (created_at DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_exported_reports_legacy_int",
+      "tbl_name": "exported_reports",
+      "sql": "CREATE UNIQUE INDEX idx_exported_reports_legacy_int ON \"exported_reports\"(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flow_campaign_publications_pending",
+      "tbl_name": "flow_campaign_publications",
+      "sql": "CREATE INDEX idx_flow_campaign_publications_pending\n  ON flow_campaign_publications(updated_at, campaign_id) WHERE generation <> published_generation"
+    },
+    {
+      "type": "index",
+      "name": "idx_flow_landing_pool_order",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE INDEX idx_flow_landing_pool_order ON flow_landing_pool(flow_id, position, id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flow_offer_pool_order",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE INDEX idx_flow_offer_pool_order ON flow_offer_pool(flow_id, position, id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flow_runtime_publication",
+      "tbl_name": "flow_runtime_mutations",
+      "sql": "CREATE INDEX idx_flow_runtime_publication ON flow_runtime_mutations(publication_state, created_at, campaign_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flow_runtime_publish_lease",
+      "tbl_name": "flow_runtime_mutations",
+      "sql": "CREATE INDEX idx_flow_runtime_publish_lease ON flow_runtime_mutations(campaign_id, publish_until)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flows_campaign",
+      "tbl_name": "flows_legacy",
+      "sql": "CREATE INDEX idx_flows_campaign ON \"flows_legacy\"(campaign_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flows_campaign_int",
+      "tbl_name": "flows",
+      "sql": "CREATE INDEX idx_flows_campaign_int ON flows(campaign_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flows_created",
+      "tbl_name": "flows_legacy",
+      "sql": "CREATE INDEX idx_flows_created     ON \"flows_legacy\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flows_created_int",
+      "tbl_name": "flows",
+      "sql": "CREATE INDEX idx_flows_created_int  ON flows(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_flows_favourite",
+      "tbl_name": "flows",
+      "sql": "CREATE INDEX idx_flows_favourite ON flows(is_favourite, campaign_id) WHERE archived_at IS NULL"
+    },
+    {
+      "type": "index",
+      "name": "idx_flows_legacy_int",
+      "tbl_name": "flows",
+      "sql": "CREATE UNIQUE INDEX idx_flows_legacy_int ON flows(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_fsr_flow",
+      "tbl_name": "flow_schema_rows",
+      "sql": "CREATE INDEX idx_fsr_flow ON flow_schema_rows(flow_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_groups_created",
+      "tbl_name": "groups_legacy",
+      "sql": "CREATE INDEX idx_groups_created ON \"groups_legacy\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_groups_created_int",
+      "tbl_name": "groups",
+      "sql": "CREATE INDEX idx_groups_created_int ON \"groups\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_groups_legacy_int",
+      "tbl_name": "groups",
+      "sql": "CREATE UNIQUE INDEX idx_groups_legacy_int ON \"groups\"(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_landings_campaign",
+      "tbl_name": "landings_legacy",
+      "sql": "CREATE INDEX idx_landings_campaign ON \"landings_legacy\"(campaign_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_landings_campaign_int",
+      "tbl_name": "landings",
+      "sql": "CREATE INDEX idx_landings_campaign_int ON \"landings\"(campaign_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_landings_created",
+      "tbl_name": "landings_legacy",
+      "sql": "CREATE INDEX idx_landings_created  ON \"landings_legacy\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_landings_created_int",
+      "tbl_name": "landings",
+      "sql": "CREATE INDEX idx_landings_created_int ON \"landings\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_landings_legacy_int",
+      "tbl_name": "landings",
+      "sql": "CREATE UNIQUE INDEX idx_landings_legacy_int ON \"landings\"(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_monitoring_events_flow",
+      "tbl_name": "monitoring_events",
+      "sql": "CREATE INDEX idx_monitoring_events_flow ON monitoring_events(flow_id, started_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_monitoring_tasks_lease",
+      "tbl_name": "monitoring_tasks",
+      "sql": "CREATE INDEX idx_monitoring_tasks_lease ON monitoring_tasks(state, lease_until, last_run_at)"
+    },
+    {
+      "type": "index",
+      "name": "idx_mt_due",
+      "tbl_name": "monitoring_tasks",
+      "sql": "CREATE INDEX idx_mt_due ON monitoring_tasks(state, last_run_at)"
+    },
+    {
+      "type": "index",
+      "name": "idx_mt_flow",
+      "tbl_name": "monitoring_tasks",
+      "sql": "CREATE INDEX idx_mt_flow ON monitoring_tasks(flow_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_networks_created",
+      "tbl_name": "networks_legacy",
+      "sql": "CREATE INDEX idx_networks_created  ON \"networks_legacy\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_networks_created_int",
+      "tbl_name": "networks",
+      "sql": "CREATE INDEX idx_networks_created_int ON \"networks\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_networks_legacy_int",
+      "tbl_name": "networks",
+      "sql": "CREATE UNIQUE INDEX idx_networks_legacy_int ON \"networks\"(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_offers_created",
+      "tbl_name": "offers_legacy",
+      "sql": "CREATE INDEX idx_offers_created    ON \"offers_legacy\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_offers_created_int",
+      "tbl_name": "offers",
+      "sql": "CREATE INDEX idx_offers_created_int ON \"offers\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_offers_legacy_int",
+      "tbl_name": "offers",
+      "sql": "CREATE UNIQUE INDEX idx_offers_legacy_int ON \"offers\"(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_offers_name",
+      "tbl_name": "offers_legacy",
+      "sql": "CREATE INDEX idx_offers_name ON \"offers_legacy\"(name)"
+    },
+    {
+      "type": "index",
+      "name": "idx_offers_name_int",
+      "tbl_name": "offers",
+      "sql": "CREATE INDEX idx_offers_name_int ON \"offers\"(name)"
+    },
+    {
+      "type": "index",
+      "name": "idx_offers_url",
+      "tbl_name": "offers_legacy",
+      "sql": "CREATE UNIQUE INDEX idx_offers_url ON \"offers_legacy\"(url)"
+    },
+    {
+      "type": "index",
+      "name": "idx_offers_url_int",
+      "tbl_name": "offers",
+      "sql": "CREATE UNIQUE INDEX idx_offers_url_int ON \"offers\"(url)"
+    },
+    {
+      "type": "index",
+      "name": "idx_postback_outbox_due",
+      "tbl_name": "postback_outbox",
+      "sql": "CREATE INDEX idx_postback_outbox_due\n  ON postback_outbox(state, available_at, lease_expires_at, id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_settings_audit_changed",
+      "tbl_name": "settings_audit",
+      "sql": "CREATE INDEX idx_settings_audit_changed ON settings_audit(changed_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_sources_created",
+      "tbl_name": "sources_legacy",
+      "sql": "CREATE INDEX idx_sources_created    ON \"sources_legacy\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_sources_created_int",
+      "tbl_name": "sources",
+      "sql": "CREATE INDEX idx_sources_created_int ON \"sources\"(created_at DESC, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_sources_legacy_int",
+      "tbl_name": "sources",
+      "sql": "CREATE UNIQUE INDEX idx_sources_legacy_int ON \"sources\"(legacy_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_sources_type",
+      "tbl_name": "sources_legacy",
+      "sql": "CREATE INDEX idx_sources_type ON \"sources_legacy\"(type)"
+    },
+    {
+      "type": "index",
+      "name": "idx_sources_type_int",
+      "tbl_name": "sources",
+      "sql": "CREATE INDEX idx_sources_type_int ON \"sources\"(type)"
+    },
+    {
+      "type": "index",
+      "name": "progression_capture_active_deployment",
+      "tbl_name": "progression_capture_deployments",
+      "sql": "CREATE UNIQUE INDEX progression_capture_active_deployment\n  ON progression_capture_deployments(resource_role) WHERE revoked_at IS NULL"
+    },
+    {
+      "type": "index",
+      "name": "progression_capture_active_flow",
+      "tbl_name": "progression_capture_epochs",
+      "sql": "CREATE INDEX progression_capture_active_flow ON progression_capture_epochs(flow_id) WHERE disabled_at IS NULL"
+    },
+    {
+      "type": "index",
+      "name": "progression_capture_active_scope",
+      "tbl_name": "progression_capture_epochs",
+      "sql": "CREATE UNIQUE INDEX progression_capture_active_scope\n  ON progression_capture_epochs(resource_role,campaign_id,flow_id) WHERE disabled_at IS NULL"
+    },
+    {
+      "type": "index",
+      "name": "progression_capture_epoch_history",
+      "tbl_name": "progression_capture_epochs",
+      "sql": "CREATE INDEX progression_capture_epoch_history\n  ON progression_capture_epochs(resource_role,campaign_id,flow_id,enabled_at)"
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_app_meta_1",
+      "tbl_name": "app_meta",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_app_settings_1",
+      "tbl_name": "app_settings",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_campaign_click_api_tokens_1",
+      "tbl_name": "campaign_click_api_tokens",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_campaigns_legacy_1",
+      "tbl_name": "campaigns_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_conversion_attribution_1",
+      "tbl_name": "conversion_attribution",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_conversion_click_context_1",
+      "tbl_name": "conversion_click_context",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_conversion_context_jobs_1",
+      "tbl_name": "conversion_context_jobs",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_cost_writeback_ledger_1",
+      "tbl_name": "cost_writeback_ledger",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_d1_migrations_1",
+      "tbl_name": "d1_migrations",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_domains_legacy_1",
+      "tbl_name": "domains_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_exported_reports_legacy_1",
+      "tbl_name": "exported_reports_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_campaign_publications_1",
+      "tbl_name": "flow_campaign_publications",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_click_ledger_counts_1",
+      "tbl_name": "flow_click_ledger_counts",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_click_ledger_hours_1",
+      "tbl_name": "flow_click_ledger_hours",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_click_ledger_hours_2",
+      "tbl_name": "flow_click_ledger_hours",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_click_ledger_snapshots_1",
+      "tbl_name": "flow_click_ledger_snapshots",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_click_ledger_snapshots_2",
+      "tbl_name": "flow_click_ledger_snapshots",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_creation_receipts_1",
+      "tbl_name": "flow_creation_receipts",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_landing_pool_1",
+      "tbl_name": "flow_landing_pool",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_offer_pool_1",
+      "tbl_name": "flow_offer_pool",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flow_runtime_mutations_1",
+      "tbl_name": "flow_runtime_mutations",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_flows_legacy_1",
+      "tbl_name": "flows_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_groups_1",
+      "tbl_name": "groups",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_groups_legacy_1",
+      "tbl_name": "groups_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_groups_legacy_2",
+      "tbl_name": "groups_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_landing_publication_guard_snapshots_1",
+      "tbl_name": "landing_publication_guard_snapshots",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_landings_legacy_1",
+      "tbl_name": "landings_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_monitoring_events_1",
+      "tbl_name": "monitoring_events",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_networks_legacy_1",
+      "tbl_name": "networks_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_offer_capacity_counters_1",
+      "tbl_name": "offer_capacity_counters",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_offers_legacy_1",
+      "tbl_name": "offers_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_postback_outbox_1",
+      "tbl_name": "postback_outbox",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_capture_deployments_1",
+      "tbl_name": "progression_capture_deployments",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_capture_deployments_2",
+      "tbl_name": "progression_capture_deployments",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_capture_epochs_1",
+      "tbl_name": "progression_capture_epochs",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_rollup_hours_1",
+      "tbl_name": "progression_rollup_hours",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_rollup_hours_2",
+      "tbl_name": "progression_rollup_hours",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_rollup_snapshots_1",
+      "tbl_name": "progression_rollup_snapshots",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_rollup_snapshots_2",
+      "tbl_name": "progression_rollup_snapshots",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_rollup_snapshots_3",
+      "tbl_name": "progression_rollup_snapshots",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_progression_stats_hourly_1",
+      "tbl_name": "progression_stats_hourly",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_rollup_runs_1",
+      "tbl_name": "rollup_runs",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_runtime_flow_versions_1",
+      "tbl_name": "runtime_flow_versions",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_runtime_landing_delivery_versions_1",
+      "tbl_name": "runtime_landing_delivery_versions",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_runtime_landing_versions_1",
+      "tbl_name": "runtime_landing_versions",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_sources_legacy_1",
+      "tbl_name": "sources_legacy",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_users_1",
+      "tbl_name": "users",
+      "sql": null
+    },
+    {
+      "type": "table",
+      "name": "_cf_KV",
+      "tbl_name": "_cf_KV",
+      "sql": "CREATE TABLE _cf_KV (\n        key TEXT PRIMARY KEY,\n        value BLOB\n      ) WITHOUT ROWID"
+    },
+    {
+      "type": "table",
+      "name": "admin_logs",
+      "tbl_name": "admin_logs",
+      "sql": "CREATE TABLE admin_logs (\n  id          INTEGER PRIMARY KEY AUTOINCREMENT,\n  category    TEXT NOT NULL DEFAULT 'postback',  -- postback|cron|import|maintenance\n  entity_type TEXT,                              -- campaign_id|source_id|network_id（关联维度）\n  entity_id   TEXT,\n  action      TEXT NOT NULL,                     -- outbound_fetch|rollup|import_conversions\n  method      TEXT,                              -- GET|POST（postback 专用）\n  url         TEXT,                              -- 出站 URL（postback 专用）\n  status      INTEGER,                           -- HTTP 状态码（postback 专用）\n  error       TEXT,                              -- 错误信息（timeout|fetch failed）\n  latency_ms  INTEGER,                           -- 延迟毫秒（postback 专用）\n  metadata    TEXT,                              -- JSON 格式扩展字段（按 category 自由扩展）\n  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)"
+    },
+    {
+      "type": "table",
+      "name": "app_meta",
+      "tbl_name": "app_meta",
+      "sql": "CREATE TABLE app_meta (\n  key TEXT PRIMARY KEY,\n  value TEXT NOT NULL,\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)"
+    },
+    {
+      "type": "table",
+      "name": "app_settings",
+      "tbl_name": "app_settings",
+      "sql": "CREATE TABLE app_settings (\n  key        TEXT PRIMARY KEY,\n  value      TEXT NOT NULL,\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)"
+    },
+    {
+      "type": "table",
+      "name": "campaign_click_api_tokens",
+      "tbl_name": "campaign_click_api_tokens",
+      "sql": "CREATE TABLE campaign_click_api_tokens (\n  campaign_id INTEGER PRIMARY KEY,\n  token_hash TEXT UNIQUE CHECK (\n    token_hash IS NULL OR (length(token_hash) = 64 AND token_hash NOT GLOB '*[^0-9a-f]*')\n  ),\n  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),\n  issued_at TEXT,\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  CHECK (enabled = 0 OR token_hash IS NOT NULL)\n)"
+    },
+    {
+      "type": "table",
+      "name": "campaigns",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TABLE \"campaigns\" (\n  id                  INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id           TEXT,\n  name                TEXT NOT NULL,\n  default_offer_id    TEXT,\n  state               TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','inactive')),\n  notes               TEXT,\n  default_source_id   TEXT,\n  blacklist           TEXT,\n  whitelist           TEXT,\n  list_mode           TEXT NOT NULL DEFAULT 'blacklist',\n  block_redirect      TEXT,\n  domain_id           TEXT,\n  alias               TEXT,\n  group_name          TEXT,\n  flow_rotation       TEXT NOT NULL DEFAULT 'weighted',\n  cost_model          TEXT NOT NULL DEFAULT 'cpc',\n  cost                REAL NOT NULL DEFAULT 0,\n  parameters          TEXT,\n  s2s_postbacks       TEXT,\n  -- 0021 的 Code settings 三列（换名后即为完整终态，避免收缩后再补列）\n  send_se_referrer     INTEGER NOT NULL DEFAULT 0 CHECK (send_se_referrer IN (0,1)),\n  use_title_as_keyword INTEGER NOT NULL DEFAULT 0 CHECK (use_title_as_keyword IN (0,1)),\n  send_query_params    INTEGER NOT NULL DEFAULT 0 CHECK (send_query_params IN (0,1)),\n  created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at         TEXT\n, cookies_ttl INTEGER, token TEXT, bind_visitors TEXT, cost_auto INTEGER NOT NULL DEFAULT 0 CHECK (cost_auto IN (0,1)), binding_generation TEXT NOT NULL DEFAULT 'legacy', inbound_parameters TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "campaigns_legacy",
+      "tbl_name": "campaigns_legacy",
+      "sql": "CREATE TABLE \"campaigns_legacy\" (\n  id               TEXT PRIMARY KEY,\n  name             TEXT NOT NULL,\n  default_offer_id TEXT,\n  state            TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','inactive')),\n  notes            TEXT,\n  created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, default_source_id TEXT, blacklist TEXT, whitelist TEXT, list_mode TEXT NOT NULL DEFAULT 'blacklist', block_redirect TEXT, archived_at TEXT, domain_id TEXT, alias TEXT, group_name TEXT, flow_rotation TEXT NOT NULL DEFAULT 'weighted', cost_model TEXT NOT NULL DEFAULT 'cpc', cost REAL NOT NULL DEFAULT 0, parameters TEXT, s2s_postbacks TEXT, send_se_referrer     INTEGER NOT NULL DEFAULT 0 CHECK (send_se_referrer IN (0,1)), use_title_as_keyword INTEGER NOT NULL DEFAULT 0 CHECK (use_title_as_keyword IN (0,1)), send_query_params    INTEGER NOT NULL DEFAULT 0 CHECK (send_query_params IN (0,1)))"
+    },
+    {
+      "type": "table",
+      "name": "click_stats_hourly",
+      "tbl_name": "click_stats_hourly",
+      "sql": "CREATE TABLE click_stats_hourly (\n  hour_utc    TEXT    NOT NULL,             -- 'YYYY-MM-DDTHH:00:00.000Z'\n  campaign_id TEXT    NOT NULL DEFAULT '',\n  offer_id    TEXT    NOT NULL DEFAULT '',\n  flow_id     TEXT    NOT NULL DEFAULT '',\n  landing_id  TEXT    NOT NULL DEFAULT '',\n  source_id   TEXT    NOT NULL DEFAULT '',\n  sub_id      TEXT    NOT NULL DEFAULT '',\n  country     TEXT    NOT NULL DEFAULT '',\n  device      TEXT    NOT NULL DEFAULT '',\n  os          TEXT    NOT NULL DEFAULT '',\n  browser     TEXT    NOT NULL DEFAULT '',\n  clicks      INTEGER NOT NULL DEFAULT 0,\n  uniques     INTEGER NOT NULL DEFAULT 0,\n  updated_at  TEXT    NOT NULL,\n  PRIMARY KEY (hour_utc, campaign_id, offer_id, flow_id, landing_id, source_id, sub_id, country, device, os, browser)\n) WITHOUT ROWID"
+    },
+    {
+      "type": "table",
+      "name": "conversion_attribution",
+      "tbl_name": "conversion_attribution",
+      "sql": "CREATE TABLE conversion_attribution (\n  click_id      TEXT PRIMARY KEY,            -- 归因主键（← AE b1）\n  campaign_id   TEXT NOT NULL,\n  offer_id      TEXT NOT NULL,\n  flow_id       TEXT,\n  landing_id    TEXT,\n  source_id     TEXT,\n  updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)"
+    },
+    {
+      "type": "table",
+      "name": "conversion_click_context",
+      "tbl_name": "conversion_click_context",
+      "sql": "CREATE TABLE conversion_click_context (\n  campaign_id TEXT NOT NULL,\n  click_id TEXT NOT NULL,\n  schema_version INTEGER NOT NULL,\n  captured_at TEXT NOT NULL,\n  expires_at INTEGER NOT NULL,\n  resolved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  payload_hash TEXT NOT NULL,\n  network_json TEXT NOT NULL CHECK(json_valid(network_json)),\n  client_json TEXT NOT NULL CHECK(json_valid(client_json)),\n  dimensions_json TEXT NOT NULL CHECK(json_valid(dimensions_json)),\n  sub_ids_json TEXT NOT NULL CHECK(json_valid(sub_ids_json)),\n  raw_cf_status TEXT NOT NULL,\n  PRIMARY KEY(campaign_id,click_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "conversion_context_jobs",
+      "tbl_name": "conversion_context_jobs",
+      "sql": "CREATE TABLE conversion_context_jobs (\n  campaign_id TEXT NOT NULL,\n  click_id TEXT NOT NULL,\n  state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','captured','not_linked','expired','unavailable')),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  state_updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  attempts INTEGER NOT NULL DEFAULT 0,\n  available_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  deadline TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now','+7 days')),\n  lease_token TEXT,\n  lease_until TEXT,\n  last_error TEXT,\n  PRIMARY KEY(campaign_id,click_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "conversions",
+      "tbl_name": "conversions",
+      "sql": "CREATE TABLE conversions (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  conversion_id TEXT NOT NULL,               -- 网络侧唯一事务 id（幂等键，90-PLAN §T04）\n  click_id      TEXT NOT NULL,               -- 归因关联键（← AE b1 clickId）\n  campaign_id   TEXT,                        -- 冗余快照（AE index1；ON CONFLICT 时无需回查 AE）\n  offer_id      TEXT,\n  flow_id       TEXT,\n  landing_id    TEXT,\n  source_id     TEXT,\n  status        TEXT NOT NULL DEFAULT 'approved',      -- 归一桶 approved|rejected（api-plan §5.4 #4）\n  status_raw    TEXT NOT NULL DEFAULT '',              -- 原始 status（审计；api-plan §5.4 #4）\n  revenue       REAL NOT NULL DEFAULT 0,\n  payout        REAL NOT NULL DEFAULT 0,\n  is_unique     INTEGER NOT NULL DEFAULT 0,  -- 唯一转化（去重于 visitor/offer 级，◪ 口径）\n  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, currency TEXT NOT NULL DEFAULT 'USD', cost REAL NOT NULL DEFAULT 0, conversion_type TEXT NOT NULL DEFAULT '', outbound_version INTEGER NOT NULL DEFAULT 0 CHECK (outbound_version >= 0), capacity_counted INTEGER NOT NULL DEFAULT 0 CHECK (capacity_counted IN (0,1)))"
+    },
+    {
+      "type": "table",
+      "name": "cost_writeback_ledger",
+      "tbl_name": "cost_writeback_ledger",
+      "sql": "CREATE TABLE cost_writeback_ledger (\n  basis_fingerprint      TEXT PRIMARY KEY NOT NULL, -- 幂等键 = costWritebackFingerprint\n  entity_type            TEXT NOT NULL DEFAULT 'cost_scope',\n  entity_id              TEXT NOT NULL,             -- scope 复合标识（from/until/filters 摘要）\n  period_from            TEXT NOT NULL,             -- 左闭区间（ISO）\n  period_until           TEXT,                      -- 右开区间（ISO；空=无上界）\n  operator               TEXT NOT NULL,             -- 谁（鉴权 sub）\n  source                 TEXT NOT NULL CHECK (source IN ('auto_param','static','explicit')),\n  basis_model            TEXT NOT NULL CHECK (basis_model IN ('cpc','cpm','cpa','fixed')),\n  basis_static_cost      REAL NOT NULL DEFAULT 0,\n  basis_cost_auto        INTEGER NOT NULL DEFAULT 0,\n  skip_bot_cost          INTEGER NOT NULL DEFAULT 0,\n  filters_json           TEXT,                      -- 维度过滤边界（JSON）\n  clicks_count           INTEGER NOT NULL,\n  total_original         REAL NOT NULL,\n  total_corrected        REAL NOT NULL,\n  excluded_bots_count    INTEGER NOT NULL,\n  explicit_applied_count INTEGER NOT NULL,\n  corrections_json       TEXT NOT NULL,             -- 逐点击修正（JSON）\n  aggregated_json        TEXT NOT NULL,             -- 按维度键聚合（JSON，overlay 源）\n  audit_log_fingerprint  TEXT NOT NULL,             -- 关联 admin_logs.entity_id\n  created_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)"
+    },
+    {
+      "type": "table",
+      "name": "d1_migrations",
+      "tbl_name": "d1_migrations",
+      "sql": "CREATE TABLE \"d1_migrations\"(\n\t\tid         INTEGER PRIMARY KEY AUTOINCREMENT,\n\t\tname       TEXT UNIQUE,\n\t\tapplied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL\n)"
+    },
+    {
+      "type": "table",
+      "name": "domains",
+      "tbl_name": "domains",
+      "sql": "CREATE TABLE \"domains\" (\n  id              INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id       TEXT,\n  hostname        TEXT NOT NULL,\n  campaign_id     TEXT,\n  is_primary      INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0,1)),\n  group_name      TEXT,\n  status          TEXT NOT NULL DEFAULT 'active',\n  crawlers        INTEGER NOT NULL DEFAULT 1,\n  admin_dashboard INTEGER NOT NULL DEFAULT 0,\n  https_only      INTEGER NOT NULL DEFAULT 1,\n  index_page      TEXT NOT NULL DEFAULT 'disabled',\n  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at     TEXT\n, check_status TEXT, last_checked_at TEXT, error_note TEXT, catch_not_found INTEGER NOT NULL DEFAULT 0 CHECK (catch_not_found IN (0,1)), default_campaign_id TEXT, allow_indexing INTEGER NOT NULL DEFAULT 0 CHECK (allow_indexing IN (0,1)), cf_status TEXT NOT NULL DEFAULT 'external', cf_zone_id TEXT, cf_domain_id TEXT, cf_err_note TEXT, cf_attached_at TEXT, cf_updated_at TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "domains_legacy",
+      "tbl_name": "domains_legacy",
+      "sql": "CREATE TABLE \"domains_legacy\" (\n  id          TEXT PRIMARY KEY,\n  hostname    TEXT NOT NULL,\n  campaign_id TEXT,\n  is_primary  INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0,1)),\n  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, archived_at TEXT, group_name TEXT, status TEXT NOT NULL DEFAULT 'active', crawlers INTEGER NOT NULL DEFAULT 1, admin_dashboard INTEGER NOT NULL DEFAULT 0, https_only INTEGER NOT NULL DEFAULT 1, index_page TEXT NOT NULL DEFAULT 'disabled')"
+    },
+    {
+      "type": "table",
+      "name": "exported_reports",
+      "tbl_name": "exported_reports",
+      "sql": "CREATE TABLE \"exported_reports\" (\n  id         INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id  TEXT,\n  file_name  TEXT NOT NULL,\n  format     TEXT NOT NULL DEFAULT 'csv',\n  size_bytes INTEGER NOT NULL DEFAULT 0,\n  content    TEXT NOT NULL DEFAULT '',\n  created_at TEXT NOT NULL\n)"
+    },
+    {
+      "type": "table",
+      "name": "exported_reports_legacy",
+      "tbl_name": "exported_reports_legacy",
+      "sql": "CREATE TABLE \"exported_reports_legacy\" (\n  id TEXT PRIMARY KEY,\n  file_name TEXT NOT NULL,\n  format TEXT NOT NULL DEFAULT 'csv',\n  size_bytes INTEGER NOT NULL DEFAULT 0,\n  content TEXT NOT NULL DEFAULT '',\n  created_at TEXT NOT NULL\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_campaign_publications",
+      "tbl_name": "flow_campaign_publications",
+      "sql": "CREATE TABLE flow_campaign_publications (\n  campaign_id TEXT PRIMARY KEY NOT NULL,\n  generation INTEGER NOT NULL DEFAULT 1,\n  published_generation INTEGER NOT NULL DEFAULT 0,\n  suppressed INTEGER NOT NULL DEFAULT 0 CHECK (suppressed IN (0, 1)),\n  lease_token TEXT,\n  lease_until TEXT,\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  published_at TEXT\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_click_ledger_counts",
+      "tbl_name": "flow_click_ledger_counts",
+      "sql": "CREATE TABLE flow_click_ledger_counts (\n  snapshot_id TEXT NOT NULL REFERENCES flow_click_ledger_snapshots(id),\n  flow_id TEXT NOT NULL,\n  clicks REAL NOT NULL CHECK (clicks BETWEEN 0 AND 9007199254740991),\n  PRIMARY KEY (snapshot_id, flow_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_click_ledger_hours",
+      "tbl_name": "flow_click_ledger_hours",
+      "sql": "CREATE TABLE flow_click_ledger_hours (\n  hour_key TEXT PRIMARY KEY NOT NULL,\n  resource_role TEXT NOT NULL CHECK (resource_role IN ('production', 'preview')),\n  campaign_id TEXT NOT NULL,\n  hour_start_utc TEXT NOT NULL,\n  fence INTEGER NOT NULL DEFAULT 0 CHECK (fence BETWEEN 0 AND 9007199254740991),\n  latest_attempt_id TEXT,\n  published_snapshot_id TEXT,\n  UNIQUE (resource_role, campaign_id, hour_start_utc)\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_click_ledger_snapshots",
+      "tbl_name": "flow_click_ledger_snapshots",
+      "sql": "CREATE TABLE flow_click_ledger_snapshots (\n  id TEXT PRIMARY KEY NOT NULL,\n  hour_key TEXT NOT NULL REFERENCES flow_click_ledger_hours(hour_key),\n  fence INTEGER NOT NULL CHECK (fence BETWEEN 1 AND 9007199254740991),\n  group_count INTEGER NOT NULL CHECK (group_count BETWEEN 0 AND 1000),\n  total_clicks REAL NOT NULL CHECK (total_clicks BETWEEN 0 AND 9007199254740991),\n  query_started_at TEXT NOT NULL,\n  query_completed_at TEXT NOT NULL,\n  published_at TEXT NOT NULL,\n  elapsed_ms REAL NOT NULL CHECK (elapsed_ms BETWEEN 0 AND 9007199254740991),\n  rows_read REAL NOT NULL CHECK (rows_read BETWEEN 0 AND 9007199254740991),\n  bytes_read REAL NOT NULL CHECK (bytes_read BETWEEN 0 AND 9007199254740991),\n  UNIQUE (hour_key, fence)\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_creation_receipts",
+      "tbl_name": "flow_creation_receipts",
+      "sql": "CREATE TABLE flow_creation_receipts (\n  request_id TEXT PRIMARY KEY NOT NULL,\n  payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),\n  flow_id INTEGER NOT NULL,\n  response_json TEXT NOT NULL CHECK (json_valid(response_json)),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_landing_pool",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE TABLE flow_landing_pool (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  flow_id INTEGER NOT NULL,\n  landing_id INTEGER NOT NULL,\n  weight INTEGER NOT NULL DEFAULT 100 CHECK (typeof(weight) = 'integer' AND weight BETWEEN 0 AND 10000),\n  position INTEGER NOT NULL DEFAULT 0 CHECK (typeof(position) = 'integer' AND position BETWEEN 0 AND 10000),\n  UNIQUE (flow_id, landing_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_offer_pool",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE TABLE flow_offer_pool (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  flow_id INTEGER NOT NULL,\n  offer_id INTEGER NOT NULL,\n  weight INTEGER NOT NULL DEFAULT 100 CHECK (typeof(weight) = 'integer' AND weight BETWEEN 0 AND 10000),\n  position INTEGER NOT NULL DEFAULT 0 CHECK (typeof(position) = 'integer' AND position BETWEEN 0 AND 10000),\n  UNIQUE (flow_id, offer_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_runtime_mutations",
+      "tbl_name": "flow_runtime_mutations",
+      "sql": "CREATE TABLE flow_runtime_mutations (\n  id TEXT PRIMARY KEY,\n  flow_id INTEGER NOT NULL,\n  campaign_id TEXT,\n  expected_runtime_revision TEXT NOT NULL,\n  runtime_revision TEXT NOT NULL,\n  action_type TEXT NOT NULL CHECK (action_type IN ('disable_flow', 'replace_direct_url')),\n  action_value TEXT,\n  task_id INTEGER,\n  task_revision TEXT,\n  publication_state TEXT NOT NULL DEFAULT 'pending' CHECK (publication_state IN ('pending', 'published')),\n  publication_generation INTEGER NOT NULL DEFAULT 0,\n  publish_token TEXT,\n  publish_until TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  published_at TEXT\n)"
+    },
+    {
+      "type": "table",
+      "name": "flow_schema_rows",
+      "tbl_name": "flow_schema_rows",
+      "sql": "CREATE TABLE flow_schema_rows (\n  id         INTEGER PRIMARY KEY AUTOINCREMENT,\n  flow_id    INTEGER NOT NULL,\n  landing_id TEXT,\n  offer_id   TEXT,\n  weight     INTEGER NOT NULL DEFAULT 100,\n  position   INTEGER NOT NULL DEFAULT 0,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)"
+    },
+    {
+      "type": "table",
+      "name": "flows",
+      "tbl_name": "flows",
+      "sql": "CREATE TABLE flows (\n  id             INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id      TEXT,\n  campaign_id    TEXT,\n  name           TEXT NOT NULL,\n  offer_id       TEXT,\n  landing_id     TEXT,\n  is_default     INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0,1,2)),\n  state          TEXT NOT NULL DEFAULT 'active',\n  filters        TEXT,\n  weight         INTEGER NOT NULL DEFAULT 100,\n  position       INTEGER NOT NULL DEFAULT 0,\n  collect_clicks INTEGER NOT NULL DEFAULT 1,\n  schema_type    TEXT NOT NULL DEFAULT 'redirect',\n  monitoring     INTEGER NOT NULL DEFAULT 0,\n  notes          TEXT,\n  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at    TEXT\n, direct_url TEXT, action_type TEXT, action_payload TEXT, offer_selection TEXT NOT NULL DEFAULT 'before_click'\n  CHECK (offer_selection IN ('before_click', 'after_click')), landing_offer_mode TEXT NOT NULL DEFAULT 'paired'\n  CHECK (landing_offer_mode IN ('paired', 'independent')), schema_revision TEXT NOT NULL DEFAULT 'legacy', is_favourite INTEGER NOT NULL DEFAULT 0\n  CHECK (is_favourite IN (0, 1)), runtime_revision TEXT NOT NULL DEFAULT 'legacy')"
+    },
+    {
+      "type": "table",
+      "name": "flows_legacy",
+      "tbl_name": "flows_legacy",
+      "sql": "CREATE TABLE \"flows_legacy\" (\n  id          TEXT PRIMARY KEY,\n  campaign_id TEXT,\n  name        TEXT NOT NULL,\n  offer_id    TEXT,\n  landing_id  TEXT,\n  is_default  INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0,1)),\n  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, state TEXT NOT NULL DEFAULT 'active', filters TEXT, weight INTEGER NOT NULL DEFAULT 100, position INTEGER NOT NULL DEFAULT 0, archived_at TEXT, collect_clicks INTEGER NOT NULL DEFAULT 1, schema_type TEXT NOT NULL DEFAULT 'redirect', monitoring INTEGER NOT NULL DEFAULT 0, notes TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "flows_pre0024",
+      "tbl_name": "flows_pre0024",
+      "sql": "CREATE TABLE \"flows_pre0024\" (\n  id             INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id      TEXT,\n  campaign_id    TEXT,\n  name           TEXT NOT NULL,\n  offer_id       TEXT,\n  landing_id     TEXT,\n  is_default     INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0,1)),\n  state          TEXT NOT NULL DEFAULT 'active',\n  filters        TEXT,\n  weight         INTEGER NOT NULL DEFAULT 100,\n  position       INTEGER NOT NULL DEFAULT 0,\n  collect_clicks INTEGER NOT NULL DEFAULT 1,\n  schema_type    TEXT NOT NULL DEFAULT 'redirect',\n  monitoring     INTEGER NOT NULL DEFAULT 0,\n  notes          TEXT,\n  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at    TEXT\n)"
+    },
+    {
+      "type": "table",
+      "name": "groups",
+      "tbl_name": "groups",
+      "sql": "CREATE TABLE \"groups\" (\n  id         INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id  TEXT,\n  name       TEXT NOT NULL UNIQUE,\n  notes      TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at TEXT\n)"
+    },
+    {
+      "type": "table",
+      "name": "groups_legacy",
+      "tbl_name": "groups_legacy",
+      "sql": "CREATE TABLE \"groups_legacy\" (\n  id TEXT PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  notes TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at TEXT\n)"
+    },
+    {
+      "type": "table",
+      "name": "landing_publication_guard_snapshots",
+      "tbl_name": "landing_publication_guard_snapshots",
+      "sql": "CREATE TABLE landing_publication_guard_snapshots (\n  landing_id TEXT NOT NULL,\n  snapshot_hash TEXT NOT NULL CHECK (length(snapshot_hash) = 64 AND snapshot_hash NOT GLOB '*[^0-9a-f]*'),\n  metadata_json TEXT NOT NULL CHECK (length(CAST(metadata_json AS BLOB)) <= 65536),\n  html TEXT CHECK (html IS NULL OR length(CAST(html AS BLOB)) <= 1048576),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  PRIMARY KEY (landing_id, snapshot_hash)\n)"
+    },
+    {
+      "type": "table",
+      "name": "landings",
+      "tbl_name": "landings",
+      "sql": "CREATE TABLE \"landings\" (\n  id          INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id   TEXT,\n  campaign_id TEXT,\n  name        TEXT NOT NULL,\n  html        TEXT,\n  type        TEXT NOT NULL DEFAULT 'local' CHECK (type IN ('local','redirect','preload','action')),\n  group_name  TEXT,\n  folder      TEXT,\n  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at TEXT\n, state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','paused','archived')), url TEXT, redirect_type TEXT NOT NULL DEFAULT '302', action_type TEXT, action_payload TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "landings_legacy",
+      "tbl_name": "landings_legacy",
+      "sql": "CREATE TABLE \"landings_legacy\" (\n  id          TEXT PRIMARY KEY,\n  campaign_id TEXT,\n  name        TEXT NOT NULL,\n  html        TEXT,\n  type        TEXT NOT NULL DEFAULT 'local' CHECK (type IN ('local','redirect','preload','action')),\n  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, archived_at TEXT, group_name TEXT, folder TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "monitoring_events",
+      "tbl_name": "monitoring_events",
+      "sql": "CREATE TABLE monitoring_events (\n  id TEXT PRIMARY KEY,\n  task_id INTEGER NOT NULL,\n  flow_id INTEGER NOT NULL,\n  task_revision TEXT NOT NULL,\n  flow_revision TEXT NOT NULL,\n  source TEXT NOT NULL CHECK (source IN ('manual', 'cron')),\n  started_at TEXT NOT NULL,\n  completed_at TEXT,\n  condition_outcome TEXT NOT NULL,\n  cause TEXT NOT NULL,\n  action_type TEXT NOT NULL,\n  action_state TEXT NOT NULL,\n  action_applied INTEGER NOT NULL DEFAULT 0 CHECK (action_applied IN (0, 1)),\n  action_reason TEXT\n)"
+    },
+    {
+      "type": "table",
+      "name": "monitoring_tasks",
+      "tbl_name": "monitoring_tasks",
+      "sql": "CREATE TABLE monitoring_tasks (\n  id               INTEGER PRIMARY KEY AUTOINCREMENT,\n  flow_id          INTEGER NOT NULL,\n  target_type      TEXT NOT NULL,             -- url | offer（url=target_value 字面量；offer=按 id 运行时解析 offers.url）\n  target_value     TEXT NOT NULL,\n  condition_type   TEXT NOT NULL,             -- url_is_down | contains | not_contains | always\n  condition_value  TEXT,                      -- contains/not_contains 关键词（其余为 NULL）\n  action_type      TEXT NOT NULL,             -- disable_flow | replace_direct_url | webhook（S1 仅存储，S2 执行）\n  action_value     TEXT,                      -- 替换 URL / webhook URL（disable_flow 为 NULL）\n  interval_minutes INTEGER NOT NULL DEFAULT 15,\n  state            TEXT NOT NULL DEFAULT 'active',  -- active | paused（paused 不参与 S2 到期筛选）\n  last_run_at      TEXT,\n  last_result      TEXT,                      -- met:* | not_met:* | error:*（求值结论 + 简短成因）\n  created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, task_revision TEXT NOT NULL DEFAULT 'legacy', lease_token TEXT, lease_until TEXT, alternative_urls TEXT NOT NULL DEFAULT '', scan_page INTEGER NOT NULL DEFAULT 0 CHECK (scan_page IN (0, 1)))"
+    },
+    {
+      "type": "table",
+      "name": "networks",
+      "tbl_name": "networks",
+      "sql": "CREATE TABLE \"networks\" (\n  id               INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id        TEXT,\n  name             TEXT NOT NULL,\n  status           TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','archived')),\n  notes            TEXT,\n  group_name       TEXT,\n  template         TEXT,\n  offer_parameters TEXT,\n  postback_url     TEXT,\n  created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at      TEXT\n)"
+    },
+    {
+      "type": "table",
+      "name": "networks_legacy",
+      "tbl_name": "networks_legacy",
+      "sql": "CREATE TABLE \"networks_legacy\" (\n  id         TEXT PRIMARY KEY,\n  name       TEXT NOT NULL,\n  status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','archived')),\n  notes      TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, archived_at TEXT, template TEXT, offer_parameters TEXT, postback_url TEXT, group_name TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "offer_capacity_counters",
+      "tbl_name": "offer_capacity_counters",
+      "sql": "CREATE TABLE offer_capacity_counters (\n  offer_id   TEXT PRIMARY KEY NOT NULL, -- 每个 Offer 一行；PK 即 offer_id 索引\n  total_used INTEGER NOT NULL DEFAULT 0,\n  day_key    TEXT,\n  day_used   INTEGER NOT NULL DEFAULT 0,\n  updated_at TEXT NOT NULL\n)"
+    },
+    {
+      "type": "table",
+      "name": "offers",
+      "tbl_name": "offers",
+      "sql": "CREATE TABLE \"offers\" (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id     TEXT,\n  name          TEXT NOT NULL,\n  url           TEXT NOT NULL,\n  currency      TEXT NOT NULL DEFAULT 'USD',\n  payout        REAL NOT NULL DEFAULT 0,\n  status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','archived')),\n  notes         TEXT,\n  group_name    TEXT,\n  network_id    TEXT,\n  offer_type    TEXT NOT NULL DEFAULT 'local',\n  redirect_type TEXT NOT NULL DEFAULT '302',\n  settings      TEXT,\n  values_json   TEXT,\n  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at   TEXT\n, country TEXT, payout_type TEXT, payout_upsell INTEGER NOT NULL DEFAULT 0 CHECK (payout_upsell IN (0,1)), payout_auto   INTEGER NOT NULL DEFAULT 0 CHECK (payout_auto   IN (0,1)), conversion_cap_enabled INTEGER NOT NULL DEFAULT 0 CHECK (conversion_cap_enabled IN (0,1)), daily_cap   REAL, conversion_timezone TEXT, alternative_offer_id TEXT, total_cap INTEGER CHECK (total_cap IS NULL OR total_cap >= 0))"
+    },
+    {
+      "type": "table",
+      "name": "offers_legacy",
+      "tbl_name": "offers_legacy",
+      "sql": "CREATE TABLE \"offers_legacy\" (\n  id         TEXT PRIMARY KEY,\n  name       TEXT NOT NULL,\n  url        TEXT NOT NULL,\n  currency   TEXT NOT NULL DEFAULT 'USD',\n  payout     REAL NOT NULL DEFAULT 0,\n  status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','archived')),\n  notes      TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, archived_at TEXT, group_name TEXT, network_id TEXT, offer_type TEXT NOT NULL DEFAULT 'local', redirect_type TEXT NOT NULL DEFAULT '302', settings TEXT, values_json TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "postback_outbox",
+      "tbl_name": "postback_outbox",
+      "sql": "CREATE TABLE postback_outbox (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  conversion_id TEXT NOT NULL,\n  target_index INTEGER NOT NULL CHECK (target_index >= 0),\n  method TEXT NOT NULL CHECK (method IN ('GET', 'POST')),\n  url TEXT NOT NULL,\n  body TEXT,\n  entity_type TEXT CHECK (entity_type IN ('campaign_id', 'source_id', 'network_id')),\n  entity_id TEXT,\n  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'in_flight', 'delivered', 'failed')),\n  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),\n  available_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  lease_token TEXT,\n  lease_expires_at TEXT,\n  last_status INTEGER,\n  last_error TEXT,\n  delivered_at TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  UNIQUE (conversion_id, target_index)\n)"
+    },
+    {
+      "type": "table",
+      "name": "progression_capture_deployments",
+      "tbl_name": "progression_capture_deployments",
+      "sql": "CREATE TABLE progression_capture_deployments (\n  id TEXT PRIMARY KEY NOT NULL,\n  resource_role TEXT NOT NULL CHECK (resource_role IN ('production', 'preview')),\n  worker_version_id TEXT NOT NULL,\n  worker_version_tag TEXT NOT NULL,\n  release_message TEXT NOT NULL,\n  evidence TEXT NOT NULL UNIQUE,\n  verified_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  revoked_at TEXT,\n  CHECK (revoked_at IS NULL OR revoked_at >= verified_at)\n)"
+    },
+    {
+      "type": "table",
+      "name": "progression_capture_epochs",
+      "tbl_name": "progression_capture_epochs",
+      "sql": "CREATE TABLE progression_capture_epochs (\n  generation TEXT PRIMARY KEY NOT NULL CHECK (generation LIKE 'business:%'),\n  resource_role TEXT NOT NULL CHECK (resource_role IN ('production', 'preview')),\n  campaign_id TEXT NOT NULL,\n  flow_id TEXT NOT NULL,\n  deployment_id TEXT NOT NULL,\n  enabled_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  disabled_at TEXT,\n  ingestion_until TEXT,\n  ingestion_evidence TEXT,\n  CHECK (disabled_at IS NULL OR disabled_at >= enabled_at),\n  CHECK ((ingestion_until IS NULL) = (ingestion_evidence IS NULL)),\n  CHECK (ingestion_until IS NULL OR ingestion_until >= enabled_at),\n  FOREIGN KEY (deployment_id) REFERENCES progression_capture_deployments(id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "progression_rollup_hours",
+      "tbl_name": "progression_rollup_hours",
+      "sql": "CREATE TABLE progression_rollup_hours (\n  id TEXT PRIMARY KEY NOT NULL,\n  namespace TEXT NOT NULL,\n  resource_role TEXT NOT NULL CHECK (resource_role IN ('preview', 'production')),\n  event_schema TEXT NOT NULL CHECK (event_schema = 'progression.v1'),\n  time_axis TEXT NOT NULL CHECK (time_axis = 'analytics-engine-timestamp'),\n  campaign_id TEXT NOT NULL,\n  capture_generation TEXT NOT NULL,\n  hour_start_utc TEXT NOT NULL,\n  published_snapshot_id TEXT,\n  fence INTEGER NOT NULL DEFAULT 0 CHECK (fence >= 0),\n  lease_owner TEXT,\n  lease_expires_at TEXT,\n  latest_attempt_id TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  CHECK ((lease_owner IS NULL) = (lease_expires_at IS NULL)),\n  UNIQUE (namespace, resource_role, event_schema, time_axis, campaign_id, capture_generation, hour_start_utc)\n)"
+    },
+    {
+      "type": "table",
+      "name": "progression_rollup_snapshots",
+      "tbl_name": "progression_rollup_snapshots",
+      "sql": "CREATE TABLE progression_rollup_snapshots (\n  id TEXT PRIMARY KEY NOT NULL,\n  hour_id TEXT NOT NULL,\n  fence INTEGER NOT NULL CHECK (fence > 0),\n  state TEXT NOT NULL CHECK (state IN ('building', 'published', 'failed', 'lost_lease')),\n  diagnostic_slot INTEGER NOT NULL CHECK (diagnostic_slot IN (1, 2)),\n  expected_group_count INTEGER CHECK (expected_group_count BETWEEN 0 AND 1000),\n  query_started_at TEXT NOT NULL,\n  query_completed_at TEXT,\n  published_at TEXT,\n  finished_at TEXT,\n  elapsed_ms REAL CHECK (elapsed_ms >= 0 AND elapsed_ms <= 9007199254740991),\n  rows_read REAL CHECK (rows_read >= 0 AND rows_read <= 9007199254740991),\n  bytes_read REAL CHECK (bytes_read >= 0 AND bytes_read <= 9007199254740991),\n  failure_code TEXT,\n  worker_version TEXT,\n  UNIQUE (hour_id, fence),\n  UNIQUE (hour_id, diagnostic_slot)\n)"
+    },
+    {
+      "type": "table",
+      "name": "progression_stats_hourly",
+      "tbl_name": "progression_stats_hourly",
+      "sql": "CREATE TABLE progression_stats_hourly (\n  snapshot_id TEXT NOT NULL,\n  group_key TEXT NOT NULL,\n  flow_id TEXT NOT NULL,\n  landing_id TEXT NOT NULL,\n  actual_offer_id TEXT NOT NULL,\n  source_id TEXT NOT NULL,\n  flow_schema_revision TEXT NOT NULL,\n  selection_stage TEXT NOT NULL CHECK (selection_stage IN ('before', 'after')),\n  from_landing INTEGER NOT NULL CHECK (from_landing IN (0, 1)),\n  events REAL NOT NULL CHECK (events > 0 AND events <= 9007199254740991),\n  lp_views REAL NOT NULL CHECK (lp_views >= 0 AND lp_views <= 9007199254740991),\n  lp_clicks REAL NOT NULL CHECK (lp_clicks >= 0 AND lp_clicks <= 9007199254740991),\n  offer_visits REAL NOT NULL CHECK (offer_visits >= 0 AND offer_visits <= 9007199254740991),\n  PRIMARY KEY (snapshot_id, group_key)\n)"
+    },
+    {
+      "type": "table",
+      "name": "rollup_runs",
+      "tbl_name": "rollup_runs",
+      "sql": "CREATE TABLE rollup_runs (\n  hour_utc   TEXT    PRIMARY KEY,\n  rows       INTEGER NOT NULL DEFAULT 0,\n  ok         INTEGER NOT NULL DEFAULT 1,\n  error      TEXT,\n  updated_at TEXT    NOT NULL\n)"
+    },
+    {
+      "type": "table",
+      "name": "runtime_flow_versions",
+      "tbl_name": "runtime_flow_versions",
+      "sql": "CREATE TABLE runtime_flow_versions (\n  flow_id TEXT NOT NULL,\n  flow_version_id TEXT NOT NULL CHECK (length(flow_version_id) = 64 AND flow_version_id NOT GLOB '*[^0-9a-f]*'),\n  schema_revision TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  PRIMARY KEY (flow_id, flow_version_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "runtime_landing_delivery_versions",
+      "tbl_name": "runtime_landing_delivery_versions",
+      "sql": "CREATE TABLE runtime_landing_delivery_versions (\n  landing_id TEXT NOT NULL,\n  delivery_version_id TEXT NOT NULL CHECK (length(delivery_version_id) = 64 AND delivery_version_id NOT GLOB '*[^0-9a-f]*'),\n  payload_json TEXT NOT NULL,\n  html TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  PRIMARY KEY (landing_id, delivery_version_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "runtime_landing_versions",
+      "tbl_name": "runtime_landing_versions",
+      "sql": "CREATE TABLE runtime_landing_versions (\n  landing_id TEXT NOT NULL,\n  content_hash TEXT NOT NULL CHECK (length(content_hash) = 64 AND content_hash NOT GLOB '*[^0-9a-f]*'),\n  html TEXT NOT NULL,\n  cta_json TEXT NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  PRIMARY KEY (landing_id, content_hash)\n)"
+    },
+    {
+      "type": "table",
+      "name": "settings_audit",
+      "tbl_name": "settings_audit",
+      "sql": "CREATE TABLE settings_audit (\n  id           INTEGER PRIMARY KEY AUTOINCREMENT,\n  settings_key TEXT NOT NULL,\n  actor        TEXT NOT NULL,\n  before_json  TEXT,\n  after_json   TEXT NOT NULL,\n  changed_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)"
+    },
+    {
+      "type": "table",
+      "name": "sources",
+      "tbl_name": "sources",
+      "sql": "CREATE TABLE \"sources\" (\n  id           INTEGER PRIMARY KEY AUTOINCREMENT,\n  legacy_id    TEXT,\n  name         TEXT NOT NULL,\n  type         TEXT NOT NULL DEFAULT 'manual' CHECK (type IN ('manual','api','cost_pull')),\n  status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','archived')),\n  api_config   TEXT,                            -- 凭据引用（JSON 中的引用 id），不存明文 secret\n  group_name   TEXT,\n  template     TEXT,\n  traffic_loss REAL NOT NULL DEFAULT 0,\n  s2s_postback TEXT,\n  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  archived_at  TEXT\n, inbound_parameters TEXT, s2s_statuses TEXT, s2s_status_mapping TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "sources_legacy",
+      "tbl_name": "sources_legacy",
+      "sql": "CREATE TABLE \"sources_legacy\" (\n  id         TEXT PRIMARY KEY,\n  name       TEXT NOT NULL,\n  type       TEXT NOT NULL DEFAULT 'manual' CHECK (type IN ('manual','api','cost_pull')),\n  api_config TEXT,                            -- 凭据引用（JSON 中的引用 id），不存明文 secret\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, archived_at TEXT, template TEXT, traffic_loss REAL NOT NULL DEFAULT 0, s2s_postback TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','archived')), group_name TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "sqlite_sequence",
+      "tbl_name": "sqlite_sequence",
+      "sql": "CREATE TABLE sqlite_sequence(name,seq)"
+    },
+    {
+      "type": "table",
+      "name": "users",
+      "tbl_name": "users",
+      "sql": "CREATE TABLE users (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  username      TEXT NOT NULL UNIQUE,\n  password_hash TEXT NOT NULL,\n  role          TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member', 'administrator')),\n  permissions   TEXT NOT NULL DEFAULT '{}',\n  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  archived_at   TEXT\n)"
+    },
+    {
+      "type": "trigger",
+      "name": "campaign_binding_generation_insert",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TRIGGER campaign_binding_generation_insert AFTER INSERT ON campaigns\nBEGIN\n  UPDATE campaigns SET binding_generation = lower(hex(randomblob(16))) WHERE id = NEW.id;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "campaign_binding_generation_update",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TRIGGER campaign_binding_generation_update AFTER UPDATE OF bind_visitors, cookies_ttl ON campaigns\nWHEN OLD.bind_visitors IS NOT NEW.bind_visitors OR OLD.cookies_ttl IS NOT NEW.cookies_ttl\nBEGIN\n  UPDATE campaigns SET binding_generation = lower(hex(randomblob(16))) WHERE id = NEW.id;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "campaign_flow_publication_archive",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TRIGGER campaign_flow_publication_archive AFTER UPDATE OF archived_at ON campaigns\nWHEN OLD.archived_at IS NOT NEW.archived_at\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id, suppressed) VALUES (NEW.id, NEW.archived_at IS NOT NULL)\n    ON CONFLICT(campaign_id) DO UPDATE SET suppressed = excluded.suppressed, generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "campaign_flow_publication_delete",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TRIGGER campaign_flow_publication_delete AFTER DELETE ON campaigns\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id, suppressed) VALUES (OLD.id, 1)\n    ON CONFLICT(campaign_id) DO UPDATE SET suppressed = 1, generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "campaign_flow_publication_insert",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TRIGGER campaign_flow_publication_insert AFTER INSERT ON campaigns\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id, suppressed) VALUES (NEW.id, NEW.archived_at IS NOT NULL)\n    ON CONFLICT(campaign_id) DO UPDATE SET suppressed = excluded.suppressed, generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_landing_pool_target",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE TRIGGER flow_landing_pool_target BEFORE INSERT ON flow_landing_pool\nWHEN NOT EXISTS (SELECT 1 FROM landings WHERE id = NEW.landing_id AND archived_at IS NULL AND state <> 'archived')\nBEGIN SELECT RAISE(ABORT, 'invalid independent pool target'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_offer_pool_target",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE TRIGGER flow_offer_pool_target BEFORE INSERT ON flow_offer_pool\nWHEN NOT EXISTS (SELECT 1 FROM offers WHERE id = NEW.offer_id AND archived_at IS NULL AND status <> 'archived')\nBEGIN SELECT RAISE(ABORT, 'invalid independent pool target'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_delete",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER flow_publication_delete AFTER DELETE ON flows\nWHEN OLD.campaign_id IS NOT NULL AND OLD.campaign_id <> ''\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id) VALUES (OLD.campaign_id)\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_insert",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER flow_publication_insert AFTER INSERT ON flows\nWHEN NEW.campaign_id IS NOT NULL AND NEW.campaign_id <> ''\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id) VALUES (NEW.campaign_id)\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_landing_delete",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE TRIGGER flow_publication_landing_delete AFTER DELETE ON flow_landing_pool\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT campaign_id FROM flows WHERE id = OLD.flow_id AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_landing_insert",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE TRIGGER flow_publication_landing_insert AFTER INSERT ON flow_landing_pool\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT campaign_id FROM flows WHERE id = NEW.flow_id AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_landing_update",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE TRIGGER flow_publication_landing_update AFTER UPDATE ON flow_landing_pool\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT DISTINCT campaign_id FROM flows WHERE id IN (OLD.flow_id, NEW.flow_id) AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_move",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER flow_publication_move AFTER UPDATE OF campaign_id ON flows\nWHEN OLD.campaign_id IS NOT NEW.campaign_id AND OLD.campaign_id IS NOT NULL AND OLD.campaign_id <> ''\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id) VALUES (OLD.campaign_id)\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_offer_delete",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE TRIGGER flow_publication_offer_delete AFTER DELETE ON flow_offer_pool\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT campaign_id FROM flows WHERE id = OLD.flow_id AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_offer_insert",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE TRIGGER flow_publication_offer_insert AFTER INSERT ON flow_offer_pool\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT campaign_id FROM flows WHERE id = NEW.flow_id AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_offer_update",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE TRIGGER flow_publication_offer_update AFTER UPDATE ON flow_offer_pool\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT DISTINCT campaign_id FROM flows WHERE id IN (OLD.flow_id, NEW.flow_id) AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_revision",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER flow_publication_revision AFTER UPDATE OF runtime_revision ON flows\nWHEN NEW.campaign_id IS NOT NULL AND NEW.campaign_id <> ''\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id) VALUES (NEW.campaign_id)\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_rows_delete",
+      "tbl_name": "flow_schema_rows",
+      "sql": "CREATE TRIGGER flow_publication_rows_delete AFTER DELETE ON flow_schema_rows\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT campaign_id FROM flows WHERE id = OLD.flow_id AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_rows_insert",
+      "tbl_name": "flow_schema_rows",
+      "sql": "CREATE TRIGGER flow_publication_rows_insert AFTER INSERT ON flow_schema_rows\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT campaign_id FROM flows WHERE id = NEW.flow_id AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_publication_rows_update",
+      "tbl_name": "flow_schema_rows",
+      "sql": "CREATE TRIGGER flow_publication_rows_update AFTER UPDATE ON flow_schema_rows\nBEGIN\n  INSERT INTO flow_campaign_publications (campaign_id)\n    SELECT DISTINCT campaign_id FROM flows WHERE id IN (OLD.flow_id, NEW.flow_id) AND campaign_id IS NOT NULL AND campaign_id <> ''\n    ON CONFLICT(campaign_id) DO UPDATE SET generation = generation + 1,\n      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_runtime_revision_update",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER flow_runtime_revision_update AFTER UPDATE OF\n  campaign_id, name, offer_id, landing_id, is_default, state, filters, weight, position,\n  collect_clicks, schema_type, offer_selection, landing_offer_mode, schema_revision,\n  direct_url, action_type, action_payload, monitoring, notes, archived_at ON flows\nWHEN NEW.runtime_revision = OLD.runtime_revision\nBEGIN\n  UPDATE flows SET runtime_revision = lower(hex(randomblob(16))) WHERE id = NEW.id;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "flow_schema_children_purge",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER flow_schema_children_purge AFTER DELETE ON flows\nBEGIN\n  DELETE FROM flow_schema_rows WHERE flow_id = OLD.id;\n  DELETE FROM flow_landing_pool WHERE flow_id = OLD.id;\n  DELETE FROM flow_offer_pool WHERE flow_id = OLD.id;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "landing_publication_guard_snapshot_immutable_delete",
+      "tbl_name": "landing_publication_guard_snapshots",
+      "sql": "CREATE TRIGGER landing_publication_guard_snapshot_immutable_delete BEFORE DELETE ON landing_publication_guard_snapshots\nBEGIN SELECT RAISE(ABORT, 'immutable Landing publication snapshot'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "landing_publication_guard_snapshot_immutable_insert",
+      "tbl_name": "landing_publication_guard_snapshots",
+      "sql": "CREATE TRIGGER landing_publication_guard_snapshot_immutable_insert BEFORE INSERT ON landing_publication_guard_snapshots\nWHEN EXISTS (SELECT 1 FROM landing_publication_guard_snapshots\n  WHERE landing_id=NEW.landing_id AND snapshot_hash=NEW.snapshot_hash\n    AND (metadata_json IS NOT NEW.metadata_json OR html IS NOT NEW.html))\nBEGIN SELECT RAISE(ABORT, 'Landing publication snapshot conflict'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "landing_publication_guard_snapshot_immutable_update",
+      "tbl_name": "landing_publication_guard_snapshots",
+      "sql": "CREATE TRIGGER landing_publication_guard_snapshot_immutable_update BEFORE UPDATE ON landing_publication_guard_snapshots\nBEGIN SELECT RAISE(ABORT, 'immutable Landing publication snapshot'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "monitoring_task_revision_insert",
+      "tbl_name": "monitoring_tasks",
+      "sql": "CREATE TRIGGER monitoring_task_revision_insert AFTER INSERT ON monitoring_tasks\nBEGIN\n  UPDATE monitoring_tasks SET task_revision = lower(hex(randomblob(16))) WHERE id = NEW.id;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "monitoring_task_revision_update",
+      "tbl_name": "monitoring_tasks",
+      "sql": "CREATE TRIGGER monitoring_task_revision_update AFTER UPDATE OF\n  flow_id, target_type, target_value, condition_type, condition_value, action_type,\n  action_value, interval_minutes, state, alternative_urls, scan_page ON monitoring_tasks\nWHEN NEW.task_revision = OLD.task_revision\nBEGIN\n  UPDATE monitoring_tasks\n    SET task_revision = lower(hex(randomblob(16))), lease_token = NULL, lease_until = NULL\n    WHERE id = NEW.id;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_campaign_change",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TRIGGER progression_capture_campaign_change\nAFTER UPDATE OF state,archived_at ON campaigns\nWHEN OLD.state IS NOT NEW.state OR OLD.archived_at IS NOT NEW.archived_at\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE campaign_id=CAST(OLD.id AS TEXT) AND disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_campaign_default_offer_change",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TRIGGER progression_capture_campaign_default_offer_change\nAFTER UPDATE OF default_offer_id ON campaigns\nWHEN OLD.default_offer_id IS NOT NEW.default_offer_id\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND campaign_id=CAST(OLD.id AS TEXT) AND flow_id IN (\n    SELECT CAST(f.id AS TEXT) FROM flows f WHERE f.campaign_id=OLD.id AND f.landing_offer_mode='paired'\n      AND COALESCE(f.offer_id,'')='' AND (\n        NOT EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0)\n        OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0 AND COALESCE(r.offer_id,'')='')));\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_campaign_delete",
+      "tbl_name": "campaigns",
+      "sql": "CREATE TRIGGER progression_capture_campaign_delete AFTER DELETE ON campaigns\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE campaign_id=CAST(OLD.id AS TEXT) AND disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_deployment_immutable",
+      "tbl_name": "progression_capture_deployments",
+      "sql": "CREATE TRIGGER progression_capture_deployment_immutable\nBEFORE UPDATE ON progression_capture_deployments\nWHEN OLD.id IS NOT NEW.id OR OLD.resource_role IS NOT NEW.resource_role\n  OR OLD.worker_version_id IS NOT NEW.worker_version_id OR OLD.worker_version_tag IS NOT NEW.worker_version_tag\n  OR OLD.release_message IS NOT NEW.release_message OR OLD.evidence IS NOT NEW.evidence\n  OR OLD.verified_at IS NOT NEW.verified_at\n  OR (OLD.revoked_at IS NOT NULL AND OLD.revoked_at IS NOT NEW.revoked_at)\nBEGIN SELECT RAISE(ABORT,'capture deployment is immutable'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_deployment_revoke",
+      "tbl_name": "progression_capture_deployments",
+      "sql": "CREATE TRIGGER progression_capture_deployment_revoke\nAFTER UPDATE OF revoked_at ON progression_capture_deployments\nWHEN NEW.revoked_at IS NOT NULL AND OLD.revoked_at IS NULL\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at = MAX(enabled_at,NEW.revoked_at)\n  WHERE deployment_id=NEW.id AND disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_epoch_immutable",
+      "tbl_name": "progression_capture_epochs",
+      "sql": "CREATE TRIGGER progression_capture_epoch_immutable\nBEFORE UPDATE ON progression_capture_epochs\nWHEN OLD.generation IS NOT NEW.generation OR OLD.resource_role IS NOT NEW.resource_role\n  OR OLD.campaign_id IS NOT NEW.campaign_id OR OLD.flow_id IS NOT NEW.flow_id\n  OR OLD.deployment_id IS NOT NEW.deployment_id OR OLD.enabled_at IS NOT NEW.enabled_at\n  OR (OLD.disabled_at IS NOT NULL AND OLD.disabled_at IS NOT NEW.disabled_at)\nBEGIN SELECT RAISE(ABORT,'capture epoch is immutable'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_flow_change",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER progression_capture_flow_change\nAFTER UPDATE OF collect_clicks,landing_offer_mode,state,archived_at,campaign_id,schema_revision ON flows\nWHEN OLD.collect_clicks IS NOT NEW.collect_clicks OR OLD.landing_offer_mode IS NOT NEW.landing_offer_mode\n  OR OLD.state IS NOT NEW.state OR OLD.archived_at IS NOT NEW.archived_at\n  OR OLD.campaign_id IS NOT NEW.campaign_id OR OLD.schema_revision IS NOT NEW.schema_revision\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE flow_id=CAST(OLD.id AS TEXT) AND disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_flow_delete",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER progression_capture_flow_delete AFTER DELETE ON flows\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE flow_id=CAST(OLD.id AS TEXT) AND disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_flow_delivery_change",
+      "tbl_name": "flows",
+      "sql": "CREATE TRIGGER progression_capture_flow_delivery_change\nAFTER UPDATE OF landing_id,offer_id,offer_selection,schema_type,action_type,action_payload,direct_url ON flows\nWHEN (OLD.landing_offer_mode='paired' AND (\n    (OLD.landing_id IS NOT NEW.landing_id AND (\n      NOT EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=OLD.id AND r.weight>0)\n      OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=OLD.id AND r.weight>0 AND COALESCE(r.landing_id,'')='')))\n    OR (OLD.offer_id IS NOT NEW.offer_id AND (\n      NOT EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=OLD.id AND r.weight>0)\n      OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=OLD.id AND r.weight>0 AND COALESCE(r.offer_id,'')='')))))\n  OR OLD.offer_selection IS NOT NEW.offer_selection OR OLD.schema_type IS NOT NEW.schema_type\n  OR OLD.action_type IS NOT NEW.action_type OR OLD.action_payload IS NOT NEW.action_payload\n  OR OLD.direct_url IS NOT NEW.direct_url\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE flow_id=CAST(OLD.id AS TEXT) AND disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_landing_delivery_change",
+      "tbl_name": "landings",
+      "sql": "CREATE TRIGGER progression_capture_landing_delivery_change\nAFTER UPDATE OF html,type,url,redirect_type,state,archived_at ON landings\nWHEN OLD.html IS NOT NEW.html OR OLD.type IS NOT NEW.type OR OLD.url IS NOT NEW.url\n  OR OLD.redirect_type IS NOT NEW.redirect_type OR OLD.state IS NOT NEW.state\n  OR OLD.archived_at IS NOT NEW.archived_at\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(f.id AS TEXT) FROM flows f WHERE\n      (f.landing_offer_mode='independent' AND EXISTS (\n        SELECT 1 FROM flow_landing_pool p WHERE p.flow_id=f.id AND p.weight>0 AND p.landing_id=NEW.id))\n      OR (f.landing_offer_mode='paired' AND (\n        EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0\n          AND COALESCE(NULLIF(r.landing_id,''),NULLIF(f.landing_id,''),'')=CAST(NEW.id AS TEXT))\n        OR (f.landing_id=CAST(NEW.id AS TEXT)\n          AND NOT EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0)))));\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_landing_delivery_delete",
+      "tbl_name": "landings",
+      "sql": "CREATE TRIGGER progression_capture_landing_delivery_delete AFTER DELETE ON landings\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(f.id AS TEXT) FROM flows f WHERE\n      (f.landing_offer_mode='independent' AND EXISTS (\n        SELECT 1 FROM flow_landing_pool p WHERE p.flow_id=f.id AND p.weight>0 AND p.landing_id=OLD.id))\n      OR (f.landing_offer_mode='paired' AND (\n        EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0\n          AND COALESCE(NULLIF(r.landing_id,''),NULLIF(f.landing_id,''),'')=CAST(OLD.id AS TEXT))\n        OR (f.landing_id=CAST(OLD.id AS TEXT)\n          AND NOT EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0)))));\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_landing_pool_delete",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE TRIGGER progression_capture_landing_pool_delete AFTER DELETE ON flow_landing_pool\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id=OLD.flow_id AND landing_offer_mode='independent');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_landing_pool_insert",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE TRIGGER progression_capture_landing_pool_insert AFTER INSERT ON flow_landing_pool\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id=NEW.flow_id AND landing_offer_mode='independent');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_landing_pool_update",
+      "tbl_name": "flow_landing_pool",
+      "sql": "CREATE TRIGGER progression_capture_landing_pool_update\nAFTER UPDATE OF flow_id,landing_id,weight,position ON flow_landing_pool\nWHEN OLD.flow_id IS NOT NEW.flow_id OR OLD.landing_id IS NOT NEW.landing_id\n  OR OLD.weight IS NOT NEW.weight OR OLD.position IS NOT NEW.position\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id IN (OLD.flow_id,NEW.flow_id) AND landing_offer_mode='independent');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_offer_pool_delete",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE TRIGGER progression_capture_offer_pool_delete AFTER DELETE ON flow_offer_pool\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id=OLD.flow_id AND landing_offer_mode='independent');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_offer_pool_insert",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE TRIGGER progression_capture_offer_pool_insert AFTER INSERT ON flow_offer_pool\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id=NEW.flow_id AND landing_offer_mode='independent');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_offer_pool_update",
+      "tbl_name": "flow_offer_pool",
+      "sql": "CREATE TRIGGER progression_capture_offer_pool_update\nAFTER UPDATE OF flow_id,offer_id,weight,position ON flow_offer_pool\nWHEN OLD.flow_id IS NOT NEW.flow_id OR OLD.offer_id IS NOT NEW.offer_id\n  OR OLD.weight IS NOT NEW.weight OR OLD.position IS NOT NEW.position\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id IN (OLD.flow_id,NEW.flow_id) AND landing_offer_mode='independent');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_pair_delete",
+      "tbl_name": "flow_schema_rows",
+      "sql": "CREATE TRIGGER progression_capture_pair_delete AFTER DELETE ON flow_schema_rows\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id=OLD.flow_id AND landing_offer_mode='paired');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_pair_insert",
+      "tbl_name": "flow_schema_rows",
+      "sql": "CREATE TRIGGER progression_capture_pair_insert AFTER INSERT ON flow_schema_rows\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id=NEW.flow_id AND landing_offer_mode='paired');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_pair_update",
+      "tbl_name": "flow_schema_rows",
+      "sql": "CREATE TRIGGER progression_capture_pair_update\nAFTER UPDATE OF flow_id,landing_id,offer_id,weight,position ON flow_schema_rows\nWHEN OLD.flow_id IS NOT NEW.flow_id OR OLD.weight IS NOT NEW.weight OR OLD.position IS NOT NEW.position\n  OR ((OLD.weight>0 OR NEW.weight>0) AND\n    (OLD.landing_id IS NOT NEW.landing_id OR OLD.offer_id IS NOT NEW.offer_id))\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL AND flow_id IN (\n    SELECT CAST(id AS TEXT) FROM flows WHERE id IN (OLD.flow_id,NEW.flow_id) AND landing_offer_mode='paired');\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_privacy_delete",
+      "tbl_name": "app_settings",
+      "sql": "CREATE TRIGGER progression_capture_privacy_delete AFTER DELETE ON app_settings WHEN OLD.key='privacy'\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_privacy_insert",
+      "tbl_name": "app_settings",
+      "sql": "CREATE TRIGGER progression_capture_privacy_insert AFTER INSERT ON app_settings WHEN NEW.key='privacy'\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "progression_capture_privacy_update",
+      "tbl_name": "app_settings",
+      "sql": "CREATE TRIGGER progression_capture_privacy_update\nAFTER UPDATE OF key,value ON app_settings\nWHEN (OLD.key='privacy' OR NEW.key='privacy') AND (OLD.key IS NOT NEW.key OR OLD.value IS NOT NEW.value)\nBEGIN\n  UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n  WHERE disabled_at IS NULL;\nEND"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_flow_version_immutable_delete",
+      "tbl_name": "runtime_flow_versions",
+      "sql": "CREATE TRIGGER runtime_flow_version_immutable_delete BEFORE DELETE ON runtime_flow_versions\nBEGIN SELECT RAISE(ABORT, 'immutable runtime version'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_flow_version_immutable_insert",
+      "tbl_name": "runtime_flow_versions",
+      "sql": "CREATE TRIGGER runtime_flow_version_immutable_insert BEFORE INSERT ON runtime_flow_versions\nWHEN EXISTS (SELECT 1 FROM runtime_flow_versions WHERE flow_id=NEW.flow_id AND flow_version_id=NEW.flow_version_id\n  AND (schema_revision IS NOT NEW.schema_revision OR payload_json IS NOT NEW.payload_json))\nBEGIN SELECT RAISE(ABORT, 'Runtime version conflict'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_flow_version_immutable_update",
+      "tbl_name": "runtime_flow_versions",
+      "sql": "CREATE TRIGGER runtime_flow_version_immutable_update BEFORE UPDATE ON runtime_flow_versions\nBEGIN SELECT RAISE(ABORT, 'immutable runtime version'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_landing_delivery_version_immutable_delete",
+      "tbl_name": "runtime_landing_delivery_versions",
+      "sql": "CREATE TRIGGER runtime_landing_delivery_version_immutable_delete BEFORE DELETE ON runtime_landing_delivery_versions\nBEGIN SELECT RAISE(ABORT, 'immutable runtime delivery version'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_landing_delivery_version_immutable_insert",
+      "tbl_name": "runtime_landing_delivery_versions",
+      "sql": "CREATE TRIGGER runtime_landing_delivery_version_immutable_insert BEFORE INSERT ON runtime_landing_delivery_versions\nWHEN EXISTS (SELECT 1 FROM runtime_landing_delivery_versions\n  WHERE landing_id=NEW.landing_id AND delivery_version_id=NEW.delivery_version_id\n    AND (payload_json IS NOT NEW.payload_json OR html IS NOT NEW.html))\nBEGIN SELECT RAISE(ABORT, 'Runtime delivery version conflict'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_landing_delivery_version_immutable_update",
+      "tbl_name": "runtime_landing_delivery_versions",
+      "sql": "CREATE TRIGGER runtime_landing_delivery_version_immutable_update BEFORE UPDATE ON runtime_landing_delivery_versions\nBEGIN SELECT RAISE(ABORT, 'immutable runtime delivery version'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_landing_version_immutable_delete",
+      "tbl_name": "runtime_landing_versions",
+      "sql": "CREATE TRIGGER runtime_landing_version_immutable_delete BEFORE DELETE ON runtime_landing_versions\nBEGIN SELECT RAISE(ABORT, 'immutable runtime version'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_landing_version_immutable_insert",
+      "tbl_name": "runtime_landing_versions",
+      "sql": "CREATE TRIGGER runtime_landing_version_immutable_insert BEFORE INSERT ON runtime_landing_versions\nWHEN EXISTS (SELECT 1 FROM runtime_landing_versions WHERE landing_id=NEW.landing_id AND content_hash=NEW.content_hash\n  AND (html IS NOT NEW.html OR cta_json IS NOT NEW.cta_json))\nBEGIN SELECT RAISE(ABORT, 'Runtime version conflict'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "runtime_landing_version_immutable_update",
+      "tbl_name": "runtime_landing_versions",
+      "sql": "CREATE TRIGGER runtime_landing_version_immutable_update BEFORE UPDATE ON runtime_landing_versions\nBEGIN SELECT RAISE(ABORT, 'immutable runtime version'); END"
+    }
+  ]
+}

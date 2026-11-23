@@ -17,9 +17,10 @@ B. 手工往 `d1_migrations` 插入 0057 记录：项目文档明确禁止在独
 1. 守卫单测：定义一致放行、定义不一致拦截、对象不存在正常执行。
 2. 本地全量迁移链 `npm test` 退出 0。
 3. 部署后只读核验：`d1_migrations` 含 0057–0061；`users` 仍 1 行；`schema_version = 1.59.0`；`/api/health` ok。
+4. 部署前结构快照存档（评审 P2 增补）：`docs/evidence/2026-11-23-prod-schema-pre-0057.json`——远端 `sqlite_master` 全量只读导出；部署后以此为基线比对，出现预期外差异立即停并转人工。
 
 ## 回滚
-0058–0061 均为加可空列，expand-only；Worker 回滚走 runbook 的版本回滚，数据库不回滚。
+0059–0061 为纯加可空列。0058 除加可空列外还 `DROP INDEX IF EXISTS idx_offers_url_int`：放宽 offers.url 唯一约束，属**约束收缩**而非纯加列（评审 P3 更正，migrations/0058_offers_url_not_unique.sql:6）；不动行数据，守卫禁改清单（DROP TABLE/COLUMN、RENAME、ALTER..DROP）不含 DROP INDEX。Worker 回滚走 runbook 的版本回滚，数据库不回滚（0058 索引不自动恢复，如需恢复另立迁移）。
 
 ## 实施记录（2026-11-23 迭代，方案 A 已落地）
 
@@ -28,3 +29,4 @@ B. 手工往 `d1_migrations` 插入 0057 记录：项目文档明确禁止在独
 - 真实远端只读复验：`node ops/scripts/dev/expand-only-guard.mjs` → **exit 0**，输出「0057 未登记，但已存在同名 users 表且定义一致 → 放行自动迁移」「5 条待 apply 全部 expand-only」。
 - 验收②：全量 `npm test` 在本分支最终 HEAD 复跑，证据见 PR。
 - 验收③（部署后只读核验）：合并后在干净且等于远端 main 的 checkout 执行 `ops/run.mjs deploy prod --yes`，核验 `d1_migrations` 含 0057–0061、`users` 仍 1 行、`schema_version = 1.59.0`、`/api/health` ok。
+- 评审增补落地（2026-11-23）：回滚说明更正（0058 = 约束收缩）；部署前全库结构快照只读导出存档至 `docs/evidence/`（验收④）。
