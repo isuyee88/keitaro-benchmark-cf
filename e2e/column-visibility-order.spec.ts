@@ -32,11 +32,11 @@ async function mockApis(page: Page) {
   );
 }
 
-for (const [path, tableId, target] of [
-  ["/reports/clicks", "click-table", "Date and time"],
-  ["/reports/conversions", "conversion-table", "Click UUID"],
-  ["/trends", "trends-table", "UC (global)"],
-  ["/reports/create", "report-table", "UC (campaign)"],
+for (const [path, tableId, target, targetKey] of [
+  ["/reports/clicks", "click-table", "Date and time", "ts"],
+  ["/reports/conversions", "conversion-table", "Click UUID", "clickId"],
+  ["/trends", "trends-table", "UC (campaign)", "uniques"],
+  ["/reports/create", "report-table", "UC (campaign)", "uniques"],
 ] as const) {
   test(`${path}: hidden columns retain their full order across reload and CSV export`, async ({ page }) => {
     await mockApis(page);
@@ -55,7 +55,7 @@ for (const [path, tableId, target] of [
     const ordered = await headers.allTextContents();
     expect(ordered).not.toEqual(defaults);
     await page.getByTestId("column-picker").click();
-    await page.getByRole("checkbox", { name: target, exact: true }).uncheck();
+    await page.getByTestId(`col-toggle-${targetKey}`).uncheck();
     await expect(table.getByRole("columnheader", { name: target, exact: true })).toHaveCount(0);
     await page.reload();
     if (path === "/reports/create") {
@@ -63,9 +63,9 @@ for (const [path, tableId, target] of [
       await page.getByRole("button", { name: "Create", exact: true }).click();
     }
     await page.getByTestId("column-picker").click();
-    await page.getByRole("checkbox", { name: target, exact: true }).check();
+    await page.getByTestId(`col-toggle-${targetKey}`).check();
     await expect(headers).toHaveText(ordered);
-    await page.getByRole("checkbox", { name: target, exact: true }).uncheck();
+    await page.getByTestId(`col-toggle-${targetKey}`).uncheck();
     await page.getByTestId("column-picker").click();
     await headers
       .first()
@@ -77,7 +77,7 @@ for (const [path, tableId, target] of [
     let next = 0;
     const restored = ordered.map((label) => (label.trim() === target ? label : reorderedOthers[next++]!));
     await page.getByTestId("column-picker").click();
-    await page.getByRole("checkbox", { name: target, exact: true }).check();
+    await page.getByTestId(`col-toggle-${targetKey}`).check();
     await expect(headers).toHaveText(restored);
     await page.getByTestId("column-picker").click();
     const downloaded = page.waitForEvent("download");
@@ -125,9 +125,9 @@ test("legacy Click UUID selection keeps its position through the full-order migr
   const headers = page.getByTestId("click-table").locator("thead th");
   await expect(headers).toHaveText(["Click UUID", "IP", "Date and time"]);
   await page.getByTestId("column-picker").click();
-  await page.getByRole("checkbox", { name: "Click UUID", exact: true }).uncheck();
+  await page.getByTestId("col-toggle-clickId").uncheck();
   await page.reload();
   await page.getByTestId("column-picker").click();
-  await page.getByRole("checkbox", { name: "Click UUID", exact: true }).check();
+  await page.getByTestId("col-toggle-clickId").check();
   await expect(headers).toHaveText(["Click UUID", "IP", "Date and time"]);
 });
