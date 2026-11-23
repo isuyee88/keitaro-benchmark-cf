@@ -92,7 +92,28 @@ CDP 实测点击顶栏语言开关：
 - 回放工具 `ops/scripts/dev/bot-replay.mjs`（只读）首份报告：样本 16 条已转化点击，阈值 70 → 会判 Bot **0** 条（误杀代理率 0），均分 4.1；阈值 40/25 → 1 条（6.25%）。
 - **样本量仅 16 且偏向已转化流量，不能外推为全站误杀率**；正式切 enforce 前需更大样本复核。
 
-## 8. 仍未达成 / 未验证
+## 8. Cloudflare 经济性与可观察性（GraphQL Analytics 实测）
+
+窗口：2026-11-23T00:00:00Z 起约 24h，`scriptName=keitaro-benchmark-cf`。
+
+| 指标 | 实测 | 说明 |
+|---|---|---|
+| Requests | 3,693 | — |
+| **Errors** | **0** | 零错误 |
+| Subrequests | 2,951 | **0.80 次/请求**（Free 档上限 50/请求，余量充足） |
+| CPU time p50 / p99 | 6.6 ms / 44.8 ms | 计算成本极低 |
+| Wall time p50 / p99 | 302.8 ms / 9,060 ms | p99 含冷启动离群 |
+| D1 rowsRead / rowsWritten | 137,849 / 3,899 | 读多写少；**37 行/请求**是下一步优化靶子 |
+
+可观察性配置（`wrangler.jsonc`，已生效）：
+- `observability.enabled: true`，`redact_query_string: true`（不记录查询串，避免泄露 subid/token）
+- logs：`enabled + invocation_logs`，`head_sampling_rate: 1`（全量），`persist: true`
+- traces：`enabled`，`head_sampling_rate: 0.1`，`persist: true`
+- 点击热路径额外自带 `Server-Timing` 分阶段耗时（本文第 1 节即由此测得）
+
+**结论**：零错误 + 0.8 子请求/请求 + 6.6ms CPU 中位数，说明当前架构在 Free 档内余量充足；D1 读放大（37 行/请求）是明确的经济性优化项，与 #445 的定向缓存失效方向一致。
+
+## 9. 仍未达成 / 未验证
 
 - **中英切换**：列表层已双端验证通过；编辑器表单与 Dashboard/报表文案尚未纳入 → #474 保持开放。
 - **Keitaro 业务维度对标**：#463 Dashboard、#465 Landings、#468 Users、#448 备选 Offer/cost_pull、#438 出站链接构建器、#436 域名取值探测。
