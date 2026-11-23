@@ -2,6 +2,10 @@ import { describe, it, expect } from "vitest";
 import {
   OUTBOUND_MACRO_KEYS,
   outboundMacroGroups,
+  OUTBOUND_CHANNELS,
+  outboundChannelMapping,
+  outboundChannelMacros,
+  renderOutboundChannelTrackingLink,
   renderOutboundTrackingLink,
   validateOutboundMacros,
 } from "./outbound-macros";
@@ -16,16 +20,43 @@ describe("outbound macro catalog", () => {
     expect(OUTBOUND_MACRO_KEYS).toContain("ad_campaign_id");
     expect(OUTBOUND_MACRO_KEYS).toContain("source");
     expect(OUTBOUND_MACRO_KEYS).toContain("sub_id_1");
-    expect(OUTBOUND_MACRO_KEYS).toContain("sub_id_30");
-    expect(OUTBOUND_MACRO_KEYS).toHaveLength(37);
+    expect(OUTBOUND_MACRO_KEYS).toContain("sub_id_10");
+    expect(OUTBOUND_MACRO_KEYS).not.toContain("sub_id_11");
+    expect(OUTBOUND_MACRO_KEYS).toHaveLength(17);
   });
 
   it("groups base params separately from the Sub ID block", () => {
     const { base, subIds } = outboundMacroGroups();
     expect(base).toEqual(["keyword", "cost", "currency", "external_id", "creative_id", "ad_campaign_id", "source"]);
-    expect(subIds).toHaveLength(30);
+    expect(subIds).toHaveLength(10);
     expect(subIds[0]).toBe("sub_id_1");
-    expect(subIds[29]).toBe("sub_id_30");
+    expect(subIds[9]).toBe("sub_id_10");
+  });
+});
+
+describe("channel-specific outbound mappings", () => {
+  it("uses canonical query keys for supported channels", () => {
+    expect(outboundChannelMapping("generic")).toEqual({});
+    expect(outboundChannelMapping("propellerads")).toEqual({ external_id: "{clickid}", sub_id_1: "{subid}" });
+    expect(outboundChannelMapping("facebook")).toEqual({ external_id: "{{ad.id}}", sub_id_1: "{{site_source_name}}" });
+    expect(outboundChannelMapping("google")).toEqual({ external_id: "{gclid}", sub_id_1: "{campaignid}" });
+    expect(outboundChannelMacros("generic")).toEqual([]);
+    expect(Object.keys(OUTBOUND_CHANNELS)).toEqual(["generic", "propellerads", "facebook", "google"]);
+    expect(
+      renderOutboundChannelTrackingLink("https://track.test/c/t?keyword={keyword}#offer", "propellerads", [
+        "keyword",
+        "sub_id_1",
+      ]),
+    ).toBe("https://track.test/c/t?keyword={keyword}&external_id={clickid}&sub_id_1={subid}#offer");
+    expect(
+      renderOutboundChannelTrackingLink("https://track.test/c/t?external_id=custom#offer", "google", [
+        "external_id",
+        "sub_id_1",
+      ]),
+    ).toBe("https://track.test/c/t?external_id=custom&sub_id_1={campaignid}#offer");
+    expect(renderOutboundChannelTrackingLink("https://track.test/c/t?keep=1#offer#details", "generic", [])).toBe(
+      "https://track.test/c/t?keep=1#offer#details",
+    );
   });
 });
 
@@ -72,5 +103,20 @@ describe("renderOutboundTrackingLink", () => {
     expect(renderOutboundTrackingLink("https://tracker.example/c/41?se=1", ["keyword"])).toBe(
       "https://tracker.example/c/41?se=1&keyword={keyword}",
     );
+  });
+
+  it("places macros before the fragment and preserves existing query values", () => {
+    expect(renderOutboundTrackingLink("https://tracker.example/c/41?cost=2#offer", ["cost", "keyword"])).toBe(
+      "https://tracker.example/c/41?cost=2&keyword={keyword}#offer",
+    );
+  });
+
+  it("validates all selected macros before removing reserved channel keys", () => {
+    expect(() =>
+      renderOutboundChannelTrackingLink("https://tracker.example/c/41", "google", ["external_id", "external_id"]),
+    ).toThrow();
+    expect(() =>
+      renderOutboundChannelTrackingLink("https://tracker.example/c/41?TYPO=1", "generic", ["TYPO"]),
+    ).toThrow();
   });
 });

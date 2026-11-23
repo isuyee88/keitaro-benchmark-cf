@@ -53,6 +53,25 @@ async function rawToken(payload: unknown, key = secret, domain = "track:cta:v1\n
 }
 
 describe("purpose-separated Landing CTA capabilities", () => {
+  it("drops removed sub_id_11..30 macros from tokens issued before the 10-slot cap", async () => {
+    const sorted = (value: unknown): unknown =>
+      value !== null && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((key) => [key, sorted((value as Record<string, unknown>)[key])]),
+          )
+        : value;
+    const legacy = await rawToken(sorted({ ...base, macros: { ...base.macros, sub_id_30: "old" } }));
+    expect(await verifyCtaToken(legacy, secret, "", { audience, now })).toEqual(base);
+    const unknownMacro = await rawToken(sorted({ ...base, macros: { ...base.macros, sub_id_31: "x" } }));
+    expect(await verifyCtaToken(unknownMacro, secret, "", { audience, now })).toBeNull();
+    const unknownField = await rawToken(sorted({ ...base, extra: "x" }));
+    expect(await verifyCtaToken(unknownField, secret, "", { audience, now })).toBeNull();
+    const fresh = await signCtaToken({ ...base, macros: { ...base.macros, sub_id_12: "old" } }, secret);
+    expect(await verifyCtaToken(fresh, secret, "", { audience, now })).toEqual(base);
+  });
+
   it("roundtrips bounded references without mutating its input", async () => {
     const payload = structuredClone(base);
     const token = await signCtaToken(payload, secret);

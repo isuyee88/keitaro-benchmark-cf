@@ -20,6 +20,7 @@ import FlowCreationRecovery from "../components/FlowCreationRecovery";
 import { useFlowCreation } from "../lib/use-flow-creation";
 import { monitoringTaskFormError, monitoringTaskPayload, taskToForm } from "../lib/monitoring-task-form";
 import FlowFiltersEditor from "../components/FlowFiltersEditor";
+import FlowBotUaEditor from "../components/FlowBotUaEditor";
 import InboundParametersEditor from "../components/InboundParametersEditor";
 import OutboundTrackingBuilder from "../components/OutboundTrackingBuilder";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
@@ -71,9 +72,14 @@ import { useFlowMonitoringTasks } from "../lib/flow-monitoring";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../../shared/postback-statuses";
 import { useHelp } from "../components/HelpPanel";
+import HelpTip from "../components/HelpTip";
+import CampaignTrackingLink from "../components/CampaignTrackingLink";
+import i18n from "../lib/i18n";
+import { fieldText } from "../lib/field-help";
 import { entityHelpTopic } from "../lib/help";
 import { fetchGroupedReport, sinceFromHours } from "../lib/report";
 import { fetchSettings } from "../lib/settings";
+import { settingsRetryOptions } from "../lib/settings-retry";
 import { flowFiltersFormError, inboundAliasesFormError } from "../lib/flow-filter-form";
 import { flowRoutingFormError, flowTypeForm } from "../lib/flow-type-form";
 import { landingFormError, landingVariantPayload, externalLandingOfferExample } from "../lib/landing-delivery-form";
@@ -1535,7 +1541,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     queryKey: ["settings"],
     queryFn: fetchSettings,
     enabled: config.fields.some((f) => f.type === "template"),
-    retry: false,
+    ...settingsRetryOptions,
   });
 
   const hasTemplateField = config.fields.some((f) => f.type === "template");
@@ -2023,22 +2029,37 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         }
         const first = keys[0] === key;
         const fallbackOffer = name === "campaigns" && key === "default_offer_id";
+        const text = fieldText(name, key, f, i18n.language);
         const field =
           fallbackOffer && campaignFlows.some((flow) => flow.state === "active")
-            ? { ...f, label: `${f.label} (fallback)` }
-            : f;
+            ? { ...f, label: `${text.label} (fallback)` }
+            : { ...f, label: text.label };
+        const tip = text.help ? <HelpTip text={text.help} label={i18n.language === "zh-CN" ? "帮助" : "Help"} /> : null;
+        if (f.type === "checkbox") {
+          return (
+            <div key={key} className="flex items-center gap-1 text-sm">
+              <label className="inline-flex items-center gap-2 text-[var(--tc-text)]">
+                {renderField(field, first)}
+                <span>{field.label}</span>
+              </label>
+              {tip}
+            </div>
+          );
+        }
         return (
-          <label key={key} className="block space-y-2 text-sm">
-            <span className="block text-[var(--tc-text)]">{field.label}</span>
+          <div key={key} className="space-y-2 text-sm">
+            <div className="flex items-center gap-1 text-[var(--tc-text)]">
+              <span>{field.label}</span>
+              {tip}
+            </div>
             {renderField(field, first)}
-            {f.helpText && <span className="block text-xs text-[var(--tc-muted)]">{f.helpText}</span>}
+            {text.hint && <span className="block text-xs text-[var(--tc-muted)]">{text.hint}</span>}
             {fallbackOffer && (
-              <span data-testid="campaign-fallback-help" className="block text-xs text-[var(--tc-muted)]">
-                Campaign 默认 Offer 仅作兜底：Landing/Offer 模式按所选轮换行 Offer → Flow 默认 Offer → 此处选择解析。
-                Direct URL、Action 和独立池由所选 Flow 执行，不由此字段覆盖。
+              <span data-testid="campaign-fallback-help" className="sr-only">
+                {text.help}
               </span>
             )}
-          </label>
+          </div>
         );
       })}
     </div>
@@ -2091,10 +2112,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--tc-border)] pb-3">
           <input
             aria-label="Campaign name"
-            className="tc-input w-[485px] max-w-full"
+            className="tc-input w-[320px] max-w-full"
             placeholder="Campaign name"
             value={String(form.name ?? "")}
             onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))}
+          />
+          <CampaignTrackingLink
+            campaignId={isNew ? null : (id ?? null)}
+            active={String(q.data?.state ?? "") === "active"}
+            sourceId={String(form.default_source_id ?? "")}
           />
           <div className="ml-auto flex items-center gap-2">
             <button
@@ -2126,7 +2152,8 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         <div className="flex min-h-[560px] flex-col lg:flex-row">
           <div className="w-full border-r border-[var(--tc-border)] px-4 py-4 lg:w-[400px]">
             {!isNew && !q.isError && seenQData === null ? (
-              <p className="text-sm text-[var(--tc-muted)]">Loading…</p>
+              // Stacked (mobile) layout: reserve the form's height so the Flows panel below does not jump (CLS).
+              <p className="min-h-[1400px] text-sm text-[var(--tc-muted)] lg:min-h-0">Loading…</p>
             ) : q.isError ? (
               detailError
             ) : (
@@ -2287,7 +2314,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 )}
                 {/* #438: 出站 Tracking Link 宏构建器（仅 Tracking tab、非新建时展示）。 */}
                 {tab === "Tracking" && !isNew && name === "campaigns" && (
-                  <OutboundTrackingBuilder key={id ?? "new-campaign"} campaignId={isNew ? null : (id ?? null)} />
+                  <OutboundTrackingBuilder
+                    key={id ?? "new-campaign"}
+                    campaignId={isNew ? null : (id ?? null)}
+                    sourceId={String(form.default_source_id ?? "")}
+                  />
                 )}
                 <div className="mt-5 flex items-center gap-2">
                   <button
@@ -2890,6 +2921,18 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         active={flowType.showFilters && tab === "Filters"}
                         onChange={(filters) => setForm((current) => ({ ...current, filters }))}
                         onCountChange={setFilterDraftCount}
+                      />
+                    </div>
+                  )}
+                  {name === "flows" && (
+                    <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2 mt-6">
+                      <span className="block text-sm text-[var(--tc-text)]">Custom Bot UA Patterns</span>
+                      <FlowBotUaEditor
+                        value={String(form.custom_bot_ua_patterns ?? "")}
+                        active={flowType.showFilters && tab === "Filters"}
+                        onChange={(custom_bot_ua_patterns) =>
+                          setForm((current) => ({ ...current, custom_bot_ua_patterns: custom_bot_ua_patterns ?? "" }))
+                        }
                       />
                     </div>
                   )}

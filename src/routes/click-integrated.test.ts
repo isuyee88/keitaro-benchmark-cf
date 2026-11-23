@@ -6,12 +6,15 @@ import { syncCampaignFlows } from "../lib/flow-config";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { adminRequest } from "../lib/testing/admin-request";
 import { mutateCampaignClickApiToken } from "../lib/click-api-token";
+import { resetLiveConfigCacheMemos } from "../lib/live-config-cache";
 
 describe("Campaign link to independent runtime and primary capacity", () => {
   let fixture: Awaited<ReturnType<typeof independentFixture>>;
   let values: Map<string, string>;
   const ct3 = createCt3();
   beforeEach(async () => {
+    // Each in-memory D1 fixture represents a fresh Worker isolate with reused IDs.
+    resetLiveConfigCacheMemos();
     fixture = await independentFixture("after_click", true);
     fixture.DB.raw.exec(`INSERT INTO flow_offer_pool(flow_id,offer_id) VALUES(2,4);
       UPDATE flows SET offer_selection='after_click' WHERE id=2;
@@ -99,6 +102,58 @@ describe("Campaign link to independent runtime and primary capacity", () => {
       expect(fixture.writeClick.mock.calls[0][0].blobs[1]).toBe("5");
     },
   );
+
+  it.each(["paired", "independent"])("applies a configured UA rule to %s click reporting", async (mode) => {
+    fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare, batch: fixture.DB.batch });
+    if (mode === "paired") {
+      fixture.DB.raw.exec(
+        "DELETE FROM flow_offer_pool WHERE flow_id=2; UPDATE flows SET landing_offer_mode='paired',offer_id='4' WHERE id=2",
+      );
+    }
+    const config = JSON.stringify([{ pattern: "qa-runner", enabled: true, comment: "fixture" }]);
+    const flowPath = "/api/admin/flows/2";
+    const load = () => adminRequest(flowPath, { method: "GET" }, { ...fixture.env });
+    const before = (await (await load()).json()) as { row: { schema_revision: string } };
+    const saved = await adminRequest(
+      flowPath,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ schema_revision: before.row.schema_revision, custom_bot_ua_patterns: config }),
+      },
+      { ...fixture.env },
+    );
+    expect(saved.status, await saved.clone().text()).toBe(200);
+    expect(await (await load()).json()).toMatchObject({ row: { custom_bot_ua_patterns: config } });
+    const credentials = await mutateCampaignClickApiToken(fixture.env.DB, "1", "rotate");
+    const run = (ua: string) =>
+      app.request(
+        `${runtimeOrigin}/click_api/v3?info=1&force_redirect_offer=1`,
+        { headers: { authorization: `Bearer ${credentials!.token}`, "user-agent": ua } },
+        fixture.env,
+      );
+
+    for (const [ua, bot] of [
+      ["Mozilla/5.0 QA-Runner", true],
+      ["Mozilla/5.0", false],
+    ] as const) {
+      fixture.writeClick.mockClear();
+      const response = await run(ua);
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        status: string;
+        info: { is_bot: boolean; sub_id: string; url: string };
+      };
+      expect(body.status).toBe("302");
+      expect(new URL(body.info.url).hostname).toBe("offer.example");
+      expect(body.info.is_bot).toBe(bot);
+      expect(fixture.writeClick).toHaveBeenCalledTimes(1);
+      const point = fixture.writeClick.mock.calls[0][0];
+      expect(point.blobs[0]).toBe(body.info.sub_id);
+      expect(point.blobs[9]).toBe(bot ? "1" : "0");
+      expect(point.doubles[1]).toBe(1.25);
+    }
+  });
 
   it("ignores an unpublished KV pointer but rejects a missing live immutable version without Offer fallback", async () => {
     const flows = JSON.parse(values.get("flows:1")!);

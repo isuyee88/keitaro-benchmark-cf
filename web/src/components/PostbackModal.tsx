@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Icon } from "./icons";
 import Modal from "./Modal";
 import { fetchSettings, saveSettings, type PostbackAliases, type PostbackSettings } from "../lib/settings";
+import { settingsRetryOptions } from "../lib/settings-retry";
 
 function AliasTags({ label, values, onChange }: { label: string; values: string[]; onChange: (v: string[]) => void }) {
   const [text, setText] = useState("");
@@ -55,7 +56,7 @@ function AliasTags({ label, values, onChange }: { label: string; values: string[
 
 export default function PostbackModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, retry: false });
+  const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
   const [aliases, setAliases] = useState<PostbackAliases | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +108,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Postback URL" onClose={onClose}>
       {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
-      {q.error && (
+      {q.error != null && (
         <p role="alert" className="text-sm text-[var(--tc-neg)]">
           Load failed: {(q.error as Error).message}
         </p>

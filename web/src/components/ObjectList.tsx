@@ -513,9 +513,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
       case "status":
         return row.status == null ? "—" : String(row.status);
       case "check_status":
-        // #50 健康列：ok/fail/未探测三分支；文案即语义（不以色为唯一通道），tooltip 带错误摘要。
-        if (row.check_status === "ok") return "OK";
-        if (row.check_status === "fail") return "FAIL";
+        // DNS is evidence of records, not of HTTP health or safe origin reachability.
+        if (row.check_status === "unverified") return "DNS resolved; HTTP/TLS unverified";
+        if (row.check_status === "fail") return "DNS check failed";
         return "未探测";
       case "cf_status":
         // #147/#303：external 登记 ≠ attached。文案即语义。
@@ -547,7 +547,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       case "admin_dashboard": {
         // #436：0/1/NULL 三分支——未探测≠No，避免把“没探到”误当“关闭”。
         const raw = row[col.key];
-        if (raw == null) return "未探测";
+        if (raw == null) return "Not probed";
         return Number(raw) === 1 ? "Yes" : "No";
       }
       case "error_status":

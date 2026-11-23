@@ -16,6 +16,7 @@ import {
 } from "./report";
 import { startOfReportDay } from "./time";
 import { clickAeDataset } from "./ae-dataset";
+import { AE_RETENTION_DAYS } from "./reconciliation";
 
 export interface RangeTotals {
   value: string;
@@ -119,6 +120,28 @@ export async function dimensionRange(
   const to = Date.parse(toISO);
   if (!DIMS.includes(dim)) throw new Error(`unsupported dim: ${dim}`);
   if (Number.isNaN(from) || Number.isNaN(to) || to <= from) throw new Error("invalid range");
+
+  // Dimensions not materialized in click_stats_hourly (sub_id_1..10) have no D1 history: read the whole range from
+  // AE, clamped to AE retention. A start older than retention is reported as incomplete coverage, never dropped silently.
+  if (!DIM_D1_COL[dim]) {
+    const retentionStartMs = nowMs - AE_RETENTION_DAYS * 86_400_000;
+    const aeFrom = from < retentionStartMs ? new Date(retentionStartMs).toISOString() : fromISO;
+    const rows =
+      Date.parse(aeFrom) < to
+        ? mapDimensionRows(
+            await queryReport<Record<string, unknown>>(
+              env.ANALYTICS_SQL,
+              dimensionRangeQuery(dim, aeFrom, toISO, undefined, undefined, clickAeDataset(env.ENVIRONMENT)),
+            ),
+            dim,
+          )
+        : [];
+    return {
+      rows: mapAeTotals(rows, dim),
+      source: "ae",
+      coverage: { hours: 0, rolled: 0, complete: from >= retentionStartMs },
+    };
+  }
 
   const dayStart = startOfReportDay(nowMs);
   const dayStartMs = Date.parse(dayStart);

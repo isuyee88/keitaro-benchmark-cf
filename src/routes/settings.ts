@@ -11,10 +11,9 @@ import {
   isSettingsKey,
   mergeStoredSettings,
   parseSettingsValue,
-  preserveLegacyAliases,
   type SettingsKey,
 } from "../lib/settings";
-import { buildRuntimeSettings, putRuntimeSettings, refreshRuntimeSettings } from "../lib/runtime-settings";
+import { refreshRuntimeSettings } from "../lib/runtime-settings";
 import { listSettingsAudit, writeSettingsAudit } from "../lib/settings-audit";
 import { bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
@@ -31,8 +30,7 @@ settings.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   try {
     const rows = await readRows(c.env);
-    // 顺带回填运行时快照（点击热路径只读 KV，不查 D1）。
-    await putRuntimeSettings(c.env, buildRuntimeSettings(rows));
+    // GET is read-only. Cron and settings writes publish the runtime snapshot.
     return c.json({
       ok: true,
       keys: SETTINGS_KEYS,
@@ -90,20 +88,6 @@ settings.put("/:key", async (c) => {
     const prev = await c.env.DB.prepare("SELECT value FROM app_settings WHERE key = ?")
       .bind(key)
       .first<{ value: string }>();
-
-    // #276：aliases 写入 previous-aware——只提交 ACTIVE(7+10) 时保留 LEGACY(11–30) 上次值。
-    // aliases 属于 `main` 页设置（mainSettingsSchema.aliases）。
-    if (key === "main") {
-      const parsed = value as { aliases?: Record<string, string> };
-      const previousAliases = prev?.value
-        ? (JSON.parse(prev.value) as { aliases?: Record<string, unknown> }).aliases
-        : undefined;
-      const providedAliases =
-        body && typeof body === "object" && (body as { aliases?: unknown }).aliases
-          ? ((body as { aliases: Record<string, unknown> }).aliases ?? undefined)
-          : undefined;
-      parsed.aliases = preserveLegacyAliases(previousAliases, providedAliases, parsed.aliases ?? {});
-    }
 
     await c.env.DB.prepare(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)

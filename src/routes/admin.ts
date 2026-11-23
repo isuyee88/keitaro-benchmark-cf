@@ -475,7 +475,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         .first<{ id: string; hostname: string }>();
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       const r = await checkDomain(row.hostname);
-      await writeDomainCheck(c.env, row.id, r);
+      const write = await writeDomainCheck(c.env, row, r);
+      if (!write.meta.changes)
+        return c.json(
+          { ok: false, status: 409, error: "Domain changed or was archived during the check; run the check again." },
+          409,
+        );
       return c.json({ ok: true, ...r });
     });
   }

@@ -421,10 +421,10 @@ for (const detailStatus of [404, 503]) {
 }
 
 for (const target of [
-  { entity: "groups", field: "Group", title: "Group", input: "Name", value: "New inline group", key: "group_name" },
+  { entity: "groups", field: "分组", title: "Group", input: "Name", value: "New inline group", key: "group_name" },
   {
     entity: "sources",
-    field: "Source",
+    field: "流量来源",
     title: "Source",
     input: "Name",
     value: "New inline source",
@@ -432,7 +432,7 @@ for (const target of [
   },
   {
     entity: "domains",
-    field: "Domain ID",
+    field: "域名",
     title: "Domain",
     input: "Domain",
     value: "new-inline.example.test",

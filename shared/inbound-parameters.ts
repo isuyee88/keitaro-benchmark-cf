@@ -1,3 +1,12 @@
+/** Sub ID slots supported system-wide (sub_id_1..sub_id_10). */
+export const SUB_ID_COUNT = 10;
+
+/** sub_id_11..sub_id_30 were removed; stored data carrying them is dropped on read, never rejected. */
+export function isRemovedSubIdKey(key: string): boolean {
+  const match = /^sub_id_([1-9]\d?)$/.exec(key);
+  return match !== null && Number(match[1]) > SUB_ID_COUNT && Number(match[1]) <= 30;
+}
+
 export const INBOUND_PARAMETER_KEYS: readonly string[] = Object.freeze([
   "keyword",
   "cost",
@@ -6,7 +15,7 @@ export const INBOUND_PARAMETER_KEYS: readonly string[] = Object.freeze([
   "creative_id",
   "ad_campaign_id",
   "source",
-  ...Array.from({ length: 30 }, (_, i) => `sub_id_${i + 1}`),
+  ...Array.from({ length: SUB_ID_COUNT }, (_, i) => `sub_id_${i + 1}`),
 ]);
 export type InboundAliases = Readonly<Record<string, readonly string[]>>;
 export type InboundAliasInput = Readonly<Record<string, string | readonly string[]>>;
@@ -18,9 +27,11 @@ export function parseInboundAliases(
 ): { ok: true; aliases: InboundAliases } | { ok: false; reason: "invalid_inbound_aliases" } {
   const fail = () => ({ ok: false, reason: "invalid_inbound_aliases" }) as const;
   if (input === undefined || input === null) return { ok: true, aliases: {} };
+  // Raw bound keeps the former 37-slot ceiling so stored rows that still carry removed sub IDs parse.
   if (typeof input !== "object" || Array.isArray(input) || Object.keys(input).length > 37) return fail();
   const entries: Array<[string, string[]]> = [];
   for (const [key, raw] of Object.entries(input)) {
+    if (isRemovedSubIdKey(key)) continue;
     if (!inboundKeys.has(key)) return fail();
     const parts =
       typeof raw === "string"

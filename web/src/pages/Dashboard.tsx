@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import DimensionValue from "../components/DimensionValue";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
@@ -155,6 +156,7 @@ function DashboardPanel({
 }
 
 export default function Dashboard() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const querySnapshot = useMemo(() => ({ state: parseDashboardQuery(params), now: Date.now() }), [params]);
@@ -329,7 +331,7 @@ export default function Dashboard() {
           <div className="relative">
             <button
               type="button"
-              aria-label="时间范围"
+              aria-label={t("dashboard.dateRange.label")}
               className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
               aria-expanded={dateOpen}
               onClick={() => setDateOpen((v) => !v)}
@@ -343,7 +345,7 @@ export default function Dashboard() {
             </button>
             {dateOpen && (
               <DateRange
-                ariaLabel="时间范围"
+                ariaLabel={t("dashboard.dateRange.label")}
                 value={dateValue}
                 onChange={(value) => updateQuery({ dateValue: value })}
                 onClose={() => setDateOpen(false)}
@@ -351,7 +353,7 @@ export default function Dashboard() {
             )}
           </div>
           <select
-            aria-label="对比区间"
+            aria-label={t("dashboard.compareRange.label")}
             className="tc-select w-[170px]"
             value={compare}
             onChange={(e) => updateQuery({ compare: e.target.value as DashboardQueryState["compare"] })}
@@ -362,7 +364,7 @@ export default function Dashboard() {
           </select>
           {compare === "custom" && (
             <select
-              aria-label="对比区间长度"
+              aria-label={t("dashboard.compareFactor.label")}
               className="tc-select w-[130px]"
               value={compareFactor}
               onChange={(e) => updateQuery({ compareFactor: Number(e.target.value) })}
@@ -374,12 +376,17 @@ export default function Dashboard() {
               ))}
             </select>
           )}
-          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={refresh}>
+          <button
+            type="button"
+            aria-label={t("dashboard.refresh.label")}
+            className="tc-btn tc-icon-btn"
+            onClick={refresh}
+          >
             <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
           </button>
           <button
             type="button"
-            aria-label="仪表盘设置"
+            aria-label={t("dashboard.settings.label")}
             className="tc-btn tc-icon-btn"
             onClick={() => {
               setDateOpen(false);

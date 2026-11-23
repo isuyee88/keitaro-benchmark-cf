@@ -1,47 +1,115 @@
-// latency-probe.mjs —— #379 点击热路径 p50/p95 测速（部署后自动测速用；不改热路径）。
+// latency-probe.mjs —— #379 点击热路径首跳响应头测速。
 // 用法：node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000]
-//   连续 n 次 GET clickUrl，记录总耗时（ms），输出 p50/p95/p99/min/max/mean。
-// 依赖：一个可用 Campaign 点击链接（如 p.isuyee.com/c/<id>）。
-export {};
-const url = process.argv[2];
+// 连续发送 n 次 GET，不跟随重定向。仅对成功首跳统计 TTFB 和 worker;dur（ms）。
+// 退出码：0 至少一次成功，1 无成功样本，2 参数无效。
+
+const rawUrl = process.argv[2];
 const n = Number(process.argv[3] ?? 20);
 const timeoutMs = Number(process.argv[4] ?? 20000);
-if (!url) {
-  console.error("usage: node latency-probe.mjs <clickUrl> [n=20]");
+let url;
+try {
+  url = new URL(rawUrl);
+} catch {
+  // The usage message deliberately omits the invalid input.
+}
+if (
+  !url ||
+  !["http:", "https:"].includes(url.protocol) ||
+  url.username ||
+  url.password ||
+  !Number.isSafeInteger(n) ||
+  n < 1 ||
+  !Number.isInteger(timeoutMs) ||
+  timeoutMs < 1 ||
+  timeoutMs > 2_147_483_647
+) {
+  console.error("usage: node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000]");
   process.exit(2);
 }
+
 function percentile(sorted, p) {
   if (sorted.length === 0) return null;
-  const idx = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1);
-  return sorted[idx];
+  return sorted[Math.ceil((p / 100) * sorted.length) - 1];
 }
-const samples = [];
-for (let i = 0; i < n; i++) {
-  const start = performance.now();
-  try {
-    await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    samples.push(performance.now() - start);
-  } catch (e) {
-    samples.push(performance.now() - start);
-    // 记录含错误的耗时；据此判定网络抖动（属于测速本身应暴露的信号）。
+
+function summarize(samples) {
+  const sorted = samples.sort((a, b) => a - b);
+  const mean = sorted.reduce((sum, value) => sum + value, 0) / sorted.length;
+  return {
+    median_p50: percentile(sorted, 50),
+    p90: percentile(sorted, 90),
+    p95: percentile(sorted, 95),
+    p99: percentile(sorted, 99),
+    min: sorted[0] ?? null,
+    max: sorted.at(-1) ?? null,
+    mean: sorted.length ? Math.round(mean * 100) / 100 : null,
+  };
+}
+
+function workerDuration(header) {
+  // A quoted description can contain commas and semicolons.
+  const metrics = header?.match(/(?:[^",]|"(?:[^"\\]|\\.)*")+/g) ?? [];
+  for (const metric of metrics) {
+    const [name, ...parameters] = metric.match(/(?:[^";]|"(?:[^"\\]|\\.)*")+/g) ?? [];
+    if (name?.trim() !== "worker") continue;
+    for (const parameter of parameters) {
+      const match = /^\s*dur\s*=\s*(?:"(\d+(?:\.\d+)?)"|(\d+(?:\.\d+)?))\s*$/.exec(parameter);
+      if (!match) continue;
+      const duration = Number(match[1] ?? match[2]);
+      if (Number.isFinite(duration)) return duration;
+    }
   }
+  return null;
 }
-samples.sort((a, b) => a - b);
-const mean = samples.reduce((s, v) => s + v, 0) / samples.length;
+
+const redirects = new Set([301, 302, 303, 307, 308]);
+const ttfbSamples = [];
+const workerSamples = [];
+const statusCounts = {};
+const failures = { http_status: 0, timeout: 0, network_error: 0 };
+for (let i = 0; i < n; i++) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const start = performance.now();
+  let response;
+  try {
+    response = await fetch(url, { redirect: "manual", signal });
+  } catch {
+    failures[signal.aborted ? "timeout" : "network_error"]++;
+    continue;
+  }
+  const ttfb = performance.now() - start;
+  const { status, headers } = response;
+  statusCounts[status] = (statusCounts[status] ?? 0) + 1;
+  if (response.ok || (redirects.has(status) && headers.get("location")?.trim())) {
+    ttfbSamples.push(ttfb);
+    const duration = workerDuration(headers.get("server-timing"));
+    if (duration !== null) workerSamples.push(duration);
+  } else {
+    failures.http_status++;
+  }
+  // Release the response body without adding its download time to the sample.
+  await response.body?.cancel().catch(() => {});
+}
+
 console.log(
   JSON.stringify(
     {
-      url,
-      n: samples.length,
-      median_p50: percentile(samples, 50),
-      p90: percentile(samples, 90),
-      p95: percentile(samples, 95),
-      p99: percentile(samples, 99),
-      min: samples[0],
-      max: samples[samples.length - 1],
-      mean: Math.round(mean * 100) / 100,
+      url: url.origin,
+      n,
+      successful: ttfbSamples.length,
+      failed: n - ttfbSamples.length,
+      status_counts: statusCounts,
+      failures,
+      metric: "first_hop_ttfb_ms",
+      ...summarize(ttfbSamples),
+      worker_ms: {
+        n: workerSamples.length,
+        missing: ttfbSamples.length - workerSamples.length,
+        ...summarize(workerSamples),
+      },
     },
     null,
     2,
   ),
 );
+if (!ttfbSamples.length) process.exitCode = 1;

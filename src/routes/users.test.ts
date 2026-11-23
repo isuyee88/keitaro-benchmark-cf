@@ -15,7 +15,13 @@ describe("#70 /api/admin/users CRUD", () => {
   });
   afterEach(() => DB.close());
 
-  const call = async (path: string, method = "GET", body?: unknown, token = adminToken) =>
+  const call = async (
+    path: string,
+    method = "GET",
+    body?: unknown,
+    token = adminToken,
+    extraEnv: Record<string, unknown> = {},
+  ) =>
     app.request(
       path,
       {
@@ -23,7 +29,7 @@ describe("#70 /api/admin/users CRUD", () => {
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
         body: body === undefined ? undefined : JSON.stringify(body),
       },
-      { DB, ADMIN_JWT_SECRET: SECRET } as never,
+      { DB, ADMIN_JWT_SECRET: SECRET, ...extraEnv } as never,
     );
 
   async function seedAdmin(username: string) {
@@ -35,6 +41,7 @@ describe("#70 /api/admin/users CRUD", () => {
   }
 
   it("creates, lists, updates and archives a member", async () => {
+    await seedAdmin("root-admin");
     const created = await call("/api/admin/users", "POST", {
       username: "member-1",
       password: "password-123",
@@ -79,6 +86,46 @@ describe("#70 /api/admin/users CRUD", () => {
     const last = rows.find((r) => r.role === "administrator")!;
     expect((await call(`/api/admin/users/${last.id}`, "PUT", { role: "member" })).status).toBe(409);
     expect((await call(`/api/admin/users/${last.id}`, "DELETE")).status).toBe(409);
+  });
+
+  it("lists the environment administrator while the users table is empty", async () => {
+    const res = await call("/api/admin/users", "GET", undefined, adminToken, { ADMIN_USERNAME: "env-admin" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      users: [],
+      environmentAdmin: { username: "env-admin", role: "administrator" },
+    });
+  });
+
+  it("stops listing the environment administrator once a table administrator exists", async () => {
+    await seedAdmin("table-admin");
+    const res = await call("/api/admin/users", "GET", undefined, adminToken, { ADMIN_USERNAME: "env-admin" });
+    const body = (await res.json()) as { users: Array<{ username: string }>; environmentAdmin: unknown };
+    expect(body.users.map((u) => u.username)).toEqual(["table-admin"]);
+    expect(body.environmentAdmin).toBeNull();
+  });
+
+  it("refuses a member as the first user so the environment login is not locked out", async () => {
+    const member = await call("/api/admin/users", "POST", {
+      username: "first-member",
+      password: "password-123",
+      role: "member",
+    });
+    expect(member.status).toBe(409);
+    expect(await member.json()).toMatchObject({
+      ok: false,
+      status: 409,
+      error: expect.stringContaining("administrator"),
+    });
+    expect(await DB.prepare("SELECT COUNT(*) AS n FROM users").first()).toEqual({ n: 0 });
+
+    const admin = await call("/api/admin/users", "POST", {
+      username: "first-admin",
+      password: "password-123",
+      role: "administrator",
+    });
+    expect(admin.status).toBe(201);
   });
 
   it("denies member role access to user management with 403", async () => {

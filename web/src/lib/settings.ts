@@ -1,6 +1,7 @@
 // Settings API 客户端与共享类型（M6.4）。
 // 服务端契约见 src/routes/settings.ts：GET 全量（默认值 + 覆盖），PUT 单页。
 import { apiFetch } from "./api";
+import { parseSettingsResponse } from "./settings-retry";
 
 export interface MainSettings {
   landingPath: string;
@@ -141,7 +142,9 @@ export interface SettingsBundle {
 export type SettingsKey = keyof SettingsBundle["settings"];
 
 export function fetchSettings(): Promise<SettingsBundle & { ok: true }> {
-  return apiFetch<SettingsBundle & { ok: true }>("/api/admin/settings");
+  return apiFetch<unknown>("/api/admin/settings").then((value) =>
+    parseSettingsResponse<SettingsBundle & { ok: true }>(value),
+  );
 }
 
 export function saveSettings(

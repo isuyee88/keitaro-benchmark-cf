@@ -1,160 +1,154 @@
-// domain-check.ts —— #50+#436 Domains 健康探测：DNS(1A/AAAA) + HTTP(S) 可达，结果落 D1。
-// 本探测只写“观察到的事实”，不填假值：解析/IP/SSL/CF 代理/错误处置均来自真实请求；
-// 探不到或无法推导的字段保持 NULL（UI 显示“未探测”）。
-// 判据：#50 语义不变——hostname 真实可达（https 优先，异常再试 http，任何 status>0 即 ok）。
-// #436 新增推导：
-//   is_ssl           https 探测成功 → 1；仅 http 成功 → 0；都不成功 → NULL
-//   ssl_redirect     http 探测观察到 3xx 且 Location 指向 https → 1，否则 NULL
-//   cloudflare_proxy 成功响应带 CF 特征（server=cloudflare 或 cf-ray 头）→ 1；否则 0
-//   dns_provider     确认经 Cloudflare 代理时 → 'Cloudflare'，否则 NULL（未探测）
-//   error_status/error_solution 失败时给类别与处置文案；成功置 NULL
-//   next_check_at    探测完成后的下一次计划检查时刻（ISO）；成功/失败都填充
-// 超时 5s；探测写健康列 + 元数据列，不碰 updated_at（#50 约定）。
+// #50/#436: Store DNS observations only; arbitrary user-supplied destinations are not probed.
 import type { Env } from "../types";
 
 const PROBE_TIMEOUT_MS = 5_000;
-const NEXT_CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1h：与 cron 每小时探测同频。
 const DNS_ENDPOINT = "https://cloudflare-dns.com/dns-query";
+// The Worker triggers every minute. src/cron.ts runs this batch at minute 7 UTC.
+const DOMAIN_CHECK_UTC_MINUTE = 7;
 
-/** 一次 http(s) 探测的可观察结果；网络/非预期错误由调用方以 throw 报告。 */
-export interface HttpProbeOutcome {
-  status: number;
-  /** http → https 跳转：3xx 且 Location 以 https:// 开头。 */
-  redirectedToHttps: boolean;
-  /** Cloudflare 代理特征：server=cloudflare 或存在 cf-ray 响应头。 */
-  cloudflareProxied: boolean;
+export function nextDomainCheckAt(now: number): string {
+  const next = new Date(now);
+  next.setUTCMinutes(DOMAIN_CHECK_UTC_MINUTE, 0, 0);
+  if (next.getTime() <= now) next.setUTCHours(next.getUTCHours() + 1);
+  return next.toISOString();
 }
 
 export type ResolveDns = (hostname: string) => Promise<string[]>;
-export type ProbeHttp = (url: string) => Promise<HttpProbeOutcome>;
+export type ResolveNameservers = (hostname: string) => Promise<string[]>;
 
 export interface DomainProbeOutcome {
-  check_status: "ok" | "fail";
+  check_status: "fail" | "unverified";
   error_note: string | null;
-  /** 1 = HTTPS 可达；0 = 仅 HTTP 可达；null = 不可推导（未探测）。 */
   is_ssl: 0 | 1 | null;
-  /** 1 = 观察到 http→https 跳转；null = 未观察。 */
   ssl_redirect: 0 | 1 | null;
-  /** 1 = 响应带 CF 代理特征；0 = 经非 CF 直连可达；null = 无法判断。 */
   cloudflare_proxy: 0 | 1 | null;
-  /** 确认经 Cloudflare 代理时填 'Cloudflare'，否则 null（未探测）。 */
+  // No verified registrar source is configured.
+  registrar: null;
   dns_provider: string | null;
+  dns_nameservers: string | null;
   error_status: "DNS" | "HTTP" | null;
   error_solution: string | null;
-  next_check_at: string | null;
+  next_check_at: string;
 }
 
-/** 通过 DNS-over-HTTPS 真解析 A + AAAA；返回命中的 IP（IPv4/IPv6），查询失败则 throw。 */
-export async function resolveDnsOverHttps(hostname: string): Promise<string[]> {
-  const answerType = async (type: "A" | "AAAA"): Promise<string[]> => {
-    const url = `${DNS_ENDPOINT}?name=${encodeURIComponent(hostname)}&type=${type}`;
-    const res = await fetch(url, {
-      headers: { accept: "application/dns-json" },
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`dns query failed: HTTP ${res.status}`);
-    const body = (await res.json()) as { Status?: number; Answer?: Array<{ type: number; data: string }> };
-    if (body.Status !== undefined && body.Status !== 0) throw new Error(`dns query failed: rc ${body.Status}`);
-    return (body.Answer ?? []).filter((a) => a.type === (type === "A" ? 1 : 28)).map((a) => a.data);
-  };
-  const [a, aaaa] = await Promise.all([answerType("A"), answerType("AAAA")]);
-  return [...a, ...aaaa];
+interface DnsAnswer {
+  name?: string;
+  type: number;
+  data: string;
 }
 
-/** 真实 HTTP 探测（redirect=manual；非预期抛出由其外层/调用方处理）。 */
-export async function probeHttpDefault(url: string): Promise<HttpProbeOutcome> {
-  const res = await fetch(url, {
-    method: "GET",
-    redirect: "manual",
+async function queryDns(hostname: string, type: "A" | "AAAA" | "NS"): Promise<DnsAnswer[]> {
+  const url = new URL(DNS_ENDPOINT);
+  url.searchParams.set("name", hostname);
+  url.searchParams.set("type", type);
+  const res = await fetch(url.toString(), {
+    headers: { accept: "application/dns-json" },
+    redirect: "error",
     signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
   });
-  const location = res.headers.get("location") ?? "";
-  const server = (res.headers.get("server") ?? "").toLowerCase();
-  const redirectedToHttps = res.status >= 300 && res.status < 400 && location.toLowerCase().startsWith("https://");
-  const cloudflareProxied = server === "cloudflare" || res.headers.get("cf-ray") !== null;
-  return { status: res.status, redirectedToHttps, cloudflareProxied };
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error("dns query failed: HTTP " + res.status);
+  }
+  const body = (await res.json()) as { Status?: number; TC?: boolean; Answer?: DnsAnswer[] };
+  if (body.Status !== undefined && body.Status !== 0) throw new Error("dns query failed: rc " + body.Status);
+  if (body.TC) throw new Error("dns query failed: truncated answer");
+  return body.Answer ?? [];
 }
 
-const DNS_SOLUTION = "Add A/AAAA records at the registrar or DNS provider, then reprobe.";
-const HTTP_SOLUTION = "The domain resolves but the HTTP(S) origin is unreachable. Check the origin and proxy.";
+export async function resolveDnsOverHttps(hostname: string): Promise<string[]> {
+  const [a, aaaa] = await Promise.all([queryDns(hostname, "A"), queryDns(hostname, "AAAA")]);
+  return [...a.filter((answer) => answer.type === 1), ...aaaa.filter((answer) => answer.type === 28)].map(
+    (answer) => answer.data,
+  );
+}
 
-/** 探测纯逻辑：真实请求经由 deps 注入，便于单测（断言以观察事实为准，不伪造）。 */
+const normalizeDnsName = (name: string) => name.toLowerCase().replace(/\.$/, "");
+const DNS_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+async function resolveNameservers(hostname: string): Promise<string[]> {
+  // Use only NS answers owned by this exact name. A CNAME target's NS is not its delegation.
+  const owner = normalizeDnsName(hostname);
+  const records = await queryDns(hostname, "NS");
+  const nameservers = records
+    .filter((record) => record.type === 2 && typeof record.name === "string" && normalizeDnsName(record.name) === owner)
+    .map((record) => normalizeDnsName(record.data))
+    .filter((name) => DNS_NAME.test(name));
+  return [...new Set(nameservers)].sort();
+}
+
+const DNS_SOLUTION =
+  "Check the A and AAAA records and delegation at the registrar or DNS provider. Run the check again.";
+const errorMessage = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
+export const DOMAIN_HTTP_PROBE_NOTE = "HTTP/TLS probes are disabled for arbitrary domains.";
+
+// RFC 6761 §6.4/§6.3: these names never resolve on the public DNS. Fail them without a query.
+const RESERVED_UNRESOLVABLE = /(^|\.)(invalid|localhost)\.?$/i;
+export const isReservedUnresolvableHostname = (hostname: string): boolean => RESERVED_UNRESOLVABLE.test(hostname);
+
 export async function probeDomain(
   hostname: string,
-  deps: { resolveDns: ResolveDns; probeHttp: ProbeHttp },
-  now: number = Date.now(),
+  deps: { resolveDns: ResolveDns; resolveNameservers?: ResolveNameservers },
+  now?: number,
 ): Promise<DomainProbeOutcome> {
-  const outcome: DomainProbeOutcome = {
-    check_status: "fail",
-    error_note: null,
+  if (isReservedUnresolvableHostname(hostname)) {
+    return {
+      check_status: "fail",
+      error_note:
+        "Reserved top-level domain (RFC 6761). It never resolves on the public DNS. " + DOMAIN_HTTP_PROBE_NOTE,
+      is_ssl: null,
+      ssl_redirect: null,
+      cloudflare_proxy: null,
+      registrar: null,
+      dns_provider: null,
+      dns_nameservers: null,
+      error_status: "DNS",
+      error_solution: "Use a registered domain name.",
+      next_check_at: nextDomainCheckAt(now ?? Date.now()),
+    };
+  }
+  const [dns, ns] = await Promise.allSettled([
+    deps.resolveDns(hostname),
+    deps.resolveNameservers?.(hostname) ?? Promise.resolve([]),
+  ]);
+  const nameservers = ns.status === "fulfilled" ? ns.value : [];
+  const hasDns = dns.status === "fulfilled" && dns.value.length > 0;
+  const dnsProvider =
+    nameservers.length > 0 && nameservers.every((name) => name.endsWith(".ns.cloudflare.com")) ? "Cloudflare" : null;
+
+  return {
+    check_status: hasDns ? "unverified" : "fail",
+    error_note:
+      (hasDns
+        ? "DNS resolved successfully."
+        : dns.status === "rejected"
+          ? errorMessage(dns.reason)
+          : "no A/AAAA records") +
+      " " +
+      DOMAIN_HTTP_PROBE_NOTE,
     is_ssl: null,
     ssl_redirect: null,
     cloudflare_proxy: null,
-    dns_provider: null,
-    error_status: null,
-    error_solution: null,
-    next_check_at: new Date(now + NEXT_CHECK_INTERVAL_MS).toISOString(),
+    registrar: null,
+    dns_provider: dnsProvider,
+    dns_nameservers: nameservers.length > 0 ? nameservers.join(", ") : null,
+    error_status: hasDns ? null : "DNS",
+    error_solution: hasDns ? null : DNS_SOLUTION,
+    next_check_at: nextDomainCheckAt(now ?? Date.now()),
   };
-
-  // 1) DNS 解析 A + AAAA（真实解析；查询异常不算“无记录”，仍以 HTTP 可达为准）。
-  let dnsError: string | null = null;
-  let dnsRecords: string[] | null = null; // null=未解析成功
-  try {
-    dnsRecords = await deps.resolveDns(hostname);
-  } catch (e) {
-    dnsError = e instanceof Error ? e.message : String(e);
-  }
-
-  // 2) HTTPS 探测；3) 失败回退 HTTP（均为真实可达性观察）。
-  let https: HttpProbeOutcome | null = null;
-  let http: HttpProbeOutcome | null = null;
-  let httpError: string | null = null;
-  try {
-    https = await deps.probeHttp(`https://${hostname}/favicon.ico`);
-  } catch {
-    try {
-      http = await deps.probeHttp(`http://${hostname}/favicon.ico`);
-    } catch (e) {
-      httpError = e instanceof Error ? e.message : String(e);
-    }
-  }
-
-  const reached = https !== null || http !== null;
-  if (reached) {
-    outcome.check_status = "ok";
-  } else {
-    // 任一观测失败：分类 + 处置文案；DNS 无记录/解析异常归 DNS，否则按 HTTP 可达失败。
-    const noRecords = dnsRecords !== null && dnsRecords.length === 0;
-    outcome.check_status = "fail";
-    outcome.error_status = noRecords || dnsError !== null ? "DNS" : "HTTP";
-    outcome.error_solution = outcome.error_status === "DNS" ? DNS_SOLUTION : HTTP_SOLUTION;
-    outcome.error_note = (noRecords ? "no A/AAAA records" : (dnsError ?? httpError ?? "unreachable")).slice(0, 500);
-  }
-
-  outcome.is_ssl = https !== null ? 1 : http !== null ? 0 : null;
-  outcome.ssl_redirect = http !== null && http.redirectedToHttps ? 1 : null;
-  // CF 代理判定取成功响应的特征；无成功响应则不可判断。
-  const proxySig = https?.cloudflareProxied ?? http?.cloudflareProxied ?? false;
-  if (reached) {
-    outcome.cloudflare_proxy = proxySig ? 1 : 0;
-    if (proxySig) outcome.dns_provider = "Cloudflare";
-  }
-  return outcome;
 }
 
-/** 单域名探测（生产默认依赖：DNS-over-HTTPS + 真实 http(s)）。 */
-export function checkDomain(hostname: string, now: number = Date.now()): Promise<DomainProbeOutcome> {
-  return probeDomain(hostname, { resolveDns: resolveDnsOverHttps, probeHttp: probeHttpDefault }, now);
+export function checkDomain(hostname: string, now?: number): Promise<DomainProbeOutcome> {
+  return probeDomain(hostname, { resolveDns: resolveDnsOverHttps, resolveNameservers }, now);
 }
 
 const UPDATE_SQL = `UPDATE domains SET
     check_status = ?, last_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), error_note = ?,
-    is_ssl = ?, ssl_redirect = ?, cloudflare_proxy = ?, dns_provider = ?,
+    is_ssl = ?, ssl_redirect = ?, cloudflare_proxy = ?, registrar = ?, dns_provider = ?, dns_nameservers = ?,
     error_status = ?, error_solution = ?, next_check_at = ?
-  WHERE id = ?`;
+  WHERE id = ? AND hostname = ? AND archived_at IS NULL`;
 
-/** 把一次探测结果写入 D1（健康列 + #436 元数据列；不碰 updated_at——#50 约定）。 */
-export function writeDomainCheck(env: Env, id: string, o: DomainProbeOutcome) {
+export function writeDomainCheck(env: Env, domain: { id: string; hostname: string }, o: DomainProbeOutcome) {
   return env.DB.prepare(UPDATE_SQL)
     .bind(
       o.check_status,
@@ -162,30 +156,24 @@ export function writeDomainCheck(env: Env, id: string, o: DomainProbeOutcome) {
       o.is_ssl,
       o.ssl_redirect,
       o.cloudflare_proxy,
+      o.registrar,
       o.dns_provider,
+      o.dns_nameservers,
       o.error_status,
       o.error_solution,
       o.next_check_at,
-      id,
+      domain.id,
+      domain.hostname,
     )
     .run();
 }
 
-export interface DomainCheckResult {
+export interface DomainCheckResult extends DomainProbeOutcome {
   id: string;
   hostname: string;
-  check_status: "ok" | "fail";
-  error_note: string | null;
-  is_ssl: 0 | 1 | null;
-  ssl_redirect: 0 | 1 | null;
-  cloudflare_proxy: 0 | 1 | null;
-  dns_provider: string | null;
-  error_status: "DNS" | "HTTP" | null;
-  error_solution: string | null;
-  next_check_at: string | null;
 }
 
-/** 批量探测全部未归档域名并落库（cron 入口）。 */
+/** Keep the batch sequential to limit concurrent connections. */
 export async function runDomainChecks(
   env: Env,
 ): Promise<{ total: number; failed: number; results: DomainCheckResult[] }> {
@@ -196,10 +184,11 @@ export async function runDomainChecks(
   const results: DomainCheckResult[] = [];
   let failed = 0;
   for (const row of rows.results) {
-    const r = await checkDomain(row.hostname);
-    await writeDomainCheck(env, row.id, r);
-    if (r.check_status === "fail") failed += 1;
-    results.push({ id: row.id, hostname: row.hostname, ...r });
+    const result = await checkDomain(row.hostname);
+    const write = await writeDomainCheck(env, row, result);
+    if (!write.meta.changes) continue;
+    if (result.check_status === "fail") failed += 1;
+    results.push({ id: row.id, hostname: row.hostname, ...result });
   }
   return { total: results.length, failed, results };
 }

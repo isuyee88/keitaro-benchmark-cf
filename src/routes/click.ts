@@ -42,6 +42,7 @@ import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
+import { parseFlowBotUaPatterns, matchesFlowBotUa } from "../lib/flow-bot-ua";
 
 import { globalShardName } from "../lib/uniqueness";
 import { flowModeUnavailable, resolveFlowTarget } from "../../shared/flow-schema";
@@ -53,6 +54,7 @@ import {
   type VisitorBindingResult,
   type VisitorBundleStub,
 } from "../lib/visitor-binding";
+import type { FlowCapBatchRequest, FlowCapResult } from "../durable/UniqueShard";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
@@ -61,6 +63,7 @@ import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "
 import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
 import { evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
+import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
@@ -557,9 +560,17 @@ export async function executeClick(
       httpProtocol: requestContext.httpProtocol as string | undefined,
       clientAcceptEncoding: requestContext.clientAcceptEncoding as string | undefined,
       acceptLanguageHeader: requestContext.acceptLanguage as string | undefined,
+      asOrganization: requestContext.asOrganization as string | undefined,
+      secChUa: requestContext.secChUa as string | undefined,
+      forwarded: Boolean(input.ip),
     },
     botEvidenceSettingsFrom(runtime.bots),
   );
+  // Forwarded Click API requests carry the forwarding server TLS, not the visitor TLS.
+  if (!input.ip) {
+    const tlsLite = await tlsLiteV1(requestContext);
+    if (tlsLite) requestContext.tls_lite = tlsLite;
+  }
   if (shadowEvidence.reasons.length) requestContext.bot_reason = shadowEvidence.reasons;
   requestContext.bot_score = shadowEvidence.score;
   let collection = {
@@ -580,6 +591,8 @@ export async function executeClick(
           : "referrer",
       xRequestedWith: header("x-requested-with").slice(0, 256),
       clickContextStatus: "not_enabled",
+      // Worker version (CF_VERSION_METADATA) to compare latency and bot rates per release.
+      ...(env.CF_VERSION_METADATA?.id ? { workerVersion: env.CF_VERSION_METADATA.id } : {}),
     },
   };
   const keyword = normalizedInput.canonical.keyword;
@@ -609,6 +622,8 @@ export async function executeClick(
     ): Promise<{ isUnique: boolean; dupe: string; perFlow: Record<string, boolean> }>;
     // 选中 flow 后的 stream 首见写回（调用方以 waitUntil 异步执行，不加响应延迟）。
     markFlowSeen?(flowId: string, ip: string, ua: string, opts?: { ttlMs?: number }): Promise<void>;
+    // Limit clicks: atomic cap reservation (optional so older DO classes and test doubles keep working).
+    reserveFlowClick?(input: FlowCapBatchRequest): Promise<FlowCapResult>;
   };
   // #347 Phase 2：global 层 DO stub（GLOBAL_UNIQUE_DO.get(idFromName(globalShardName))）。
   type GlobalUniqueShardStub = {
@@ -699,12 +714,54 @@ export async function executeClick(
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
     (identityPromise ??= visitorIdentity(header("cookie"), env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS));
+  // Limit clicks: the AE count in the filter is eventually consistent, so concurrent clicks can all read the
+  // same stale value. Before committing to a capped Flow, reserve a slot atomically in the campaign's
+  // UniqueShard; a denied reservation means the cap is reached. RPC failure falls back to the AE decision.
+  // Hard bound on cap re-selections per click, independent of `capped` growth, so the hot path cannot loop.
+  const MAX_CAP_RESELECTIONS = 8;
+  const flowCapReached = async (campaignId: string, flow: FlowConfig): Promise<boolean> => {
+    const parsed = parseFlowFilters(flow.filters);
+    // Under OR a full cap is only one alternative (another row may still admit the Flow): keep the AE decision.
+    if (!parsed.ok || parsed.config.mode === "OR") return false;
+    const rows = parsed.config.rows.filter(
+      (row) => row.type === "limit_clicks" && row.mode !== "IS_NOT" && row.values.length > 0,
+    );
+    if (!rows.length) return false;
+    const stub =
+      campaignId === entryPayload.campaignId && uniqueStub
+        ? uniqueStub
+        : env.UNIQUE_DO
+          ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId)) as unknown as UniqueStub)
+          : null;
+    if (!stub || typeof stub.reserveFlowClick !== "function") return false;
+    const caps = rows
+      .map((row) => ({ window: row.window ?? "rolling_24h", limit: Number(row.values[0]) }))
+      .filter((cap) => Number.isSafeInteger(cap.limit) && cap.limit >= 1);
+    if (!caps.length) return false;
+    try {
+      // One all-or-nothing RPC for every cap row: no per-row round-trips, no slot leak when a later row is full.
+      const reservation = await stub.reserveFlowClick({ flowId: flow.flowId, caps });
+      return !reservation.admitted;
+    } catch (error) {
+      console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
+      return false;
+    }
+  };
   const selectFlow = async (
     payload: Ct3TokenPayload,
     campaignCfg: CampaignConfig | null,
     flows: FlowConfig[],
     tokenOffer: OfferRecord | null,
-  ) => {
+    depth = 0,
+    capped: ReadonlySet<string> = new Set(),
+  ): Promise<{
+    payload: Ct3TokenPayload;
+    campaignCfg: CampaignConfig | null;
+    flows: FlowConfig[];
+    tokenOffer: OfferRecord | null;
+    boundFlow: FlowConfig | undefined;
+    selectedFlow: FlowConfig | undefined;
+  }> => {
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
     const lifetimeFlows = flows
       .filter((flow) => {
@@ -741,6 +798,7 @@ export async function executeClick(
         (f) =>
           f.state === "active" &&
           f.isDefault !== 1 &&
+          !capped.has(f.flowId) &&
           matchesNormalizedFlow(f, normalizedInput, unique, flowClickCounts),
       )
       .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
@@ -801,6 +859,7 @@ export async function executeClick(
           flow.campaignId === payload.campaignId &&
           flow.state === "active" &&
           flow.isDefault === 0 &&
+          !capped.has(flow.flowId) &&
           bindingAllowed(flow) &&
           !flowRuntimeUnavailable(flow),
       );
@@ -825,6 +884,17 @@ export async function executeClick(
     const selectedFlow =
       (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
     if (selectedFlow && flowRuntimeUnavailable(selectedFlow)) throw new Error("Flow unavailable");
+    // Token-pinned Flows bypass filters (and therefore caps); others re-select without a Flow whose cap is full.
+    if (
+      selectedFlow &&
+      selectedFlow !== boundFlow &&
+      selectedFlow.isDefault !== 1 &&
+      depth < MAX_CAP_RESELECTIONS &&
+      !capped.has(selectedFlow.flowId) &&
+      (await flowCapReached(payload.campaignId, selectedFlow))
+    ) {
+      return selectFlow(payload, campaignCfg, flows, tokenOffer, depth + 1, new Set([...capped, selectedFlow.flowId]));
+    }
     return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow };
   };
   type Selection = Awaited<ReturnType<typeof selectFlow>>;
@@ -911,6 +981,12 @@ export async function executeClick(
     return c.json({ ok: false, status: routingStorageUnavailable ? 503 : 404 }, routingStorageUnavailable ? 503 : 404);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  // 补充终端 Flow 报表和 Click API 分类；不影响选流、计费或父级共享点击上下文。
+  let isBotFinal = isBot;
+  if (!isBotFinal && selectedFlow?.customBotUaPatterns) {
+    const flowPatterns = parseFlowBotUaPatterns(selectedFlow.customBotUaPatterns);
+    if (flowPatterns.length > 0 && matchesFlowBotUa(ua, flowPatterns)) isBotFinal = true;
+  }
   // #347 stream 层数据面：AE d5 只对本批批判定覆盖到的 (entry campaign, flow) 组合给出判定值；
   // 转发链上非 entry campaign 的 flow 未在本次 RPC 判定 → 记 0（不伪造「判新」）。
   const streamUniqueFor = (campaignId: string, flowId: string | null | undefined): number =>
@@ -1038,7 +1114,7 @@ export async function executeClick(
       unique: collecting ? unique : null,
       streamUnique: streamUniqueness,
       globalUnique: collecting ? globalUnique : null,
-      isBot,
+      isBot: isBotFinal,
       cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
     });
   };
@@ -1183,10 +1259,10 @@ export async function executeClick(
           sourceId,
           subId,
           country: dims.country,
-          device: isBot ? "bot" : dims.device,
+          device: isBotFinal ? "bot" : dims.device,
           os: dims.os,
           browser: dims.browser,
-          isBot: isBot ? "1" : "0",
+          isBot: isBotFinal ? "1" : "0",
           referrer: dims.referrer,
           ts: new Date().toISOString(),
           isUnique: unique ? 1 : 0,
@@ -1293,10 +1369,10 @@ export async function executeClick(
         sourceId,
         subId,
         country: dims.country,
-        device: isBot ? "bot" : dims.device,
+        device: isBotFinal ? "bot" : dims.device,
         os: dims.os,
         browser: dims.browser,
-        isBot: isBot ? "1" : "0",
+        isBot: isBotFinal ? "1" : "0",
         referrer: dims.referrer,
         ts: tsDirect,
         isUnique: unique ? 1 : 0,
@@ -1383,10 +1459,10 @@ export async function executeClick(
         sourceId,
         subId,
         country: dims.country,
-        device: isBot ? "bot" : dims.device,
+        device: isBotFinal ? "bot" : dims.device,
         os: dims.os,
         browser: dims.browser,
-        isBot: isBot ? "1" : "0",
+        isBot: isBotFinal ? "1" : "0",
         referrer: dims.referrer,
         ts: tsAction,
         isUnique: unique ? 1 : 0,
@@ -1536,10 +1612,10 @@ export async function executeClick(
       sourceId,
       subId,
       country: dims.country,
-      device: isBot ? "bot" : dims.device,
+      device: isBotFinal ? "bot" : dims.device,
       os: dims.os,
       browser: dims.browser,
-      isBot: isBot ? "1" : "0",
+      isBot: isBotFinal ? "1" : "0",
       referrer: dims.referrer,
       ts,
       isUnique: unique ? 1 : 0,

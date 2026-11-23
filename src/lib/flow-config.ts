@@ -45,6 +45,9 @@ export interface FlowConfig {
   flowDeliveryVersion?: 1 | 2;
   landingPool?: { landingId: string; weight: number; position: number }[];
   offerPool?: { offerId: string; weight: number; position: number }[];
+  /** Flow 级自定义 Bot UA 字面规则（JSON 文本数组，每项 { pattern, enabled, comment }）；
+   *  null/undefined/空 = 无自定义模式，只用全局判定。 */
+  customBotUaPatterns?: string | null;
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -83,6 +86,9 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
           : String(row.landing_offer_mode),
     schemaRevision: String(row.schema_revision ?? "legacy"),
     runtimeRevision: String(row.runtime_revision ?? "legacy"),
+    ...(typeof row.custom_bot_ua_patterns === "string" && row.custom_bot_ua_patterns !== ""
+      ? { customBotUaPatterns: row.custom_bot_ua_patterns }
+      : {}),
     ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
   };
 }

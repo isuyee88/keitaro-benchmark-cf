@@ -32,9 +32,22 @@ export interface UserInput {
   permissions: PermissionMap;
 }
 
-export async function fetchUsers(): Promise<User[]> {
-  const body = await apiFetch<{ ok: true; users: User[] }>("/api/admin/users");
-  return body.users;
+/** Active login fallback while the users table is empty (ADMIN_USERNAME env account). */
+export interface EnvironmentAdmin {
+  username: string;
+  role: "administrator";
+}
+
+export interface UserList {
+  users: User[];
+  environmentAdmin: EnvironmentAdmin | null;
+}
+
+export async function fetchUsers(): Promise<UserList> {
+  const body = await apiFetch<{ ok: true; users: User[]; environmentAdmin?: EnvironmentAdmin | null }>(
+    "/api/admin/users",
+  );
+  return { users: body.users, environmentAdmin: body.environmentAdmin ?? null };
 }
 
 export async function createUser(input: UserInput): Promise<User> {

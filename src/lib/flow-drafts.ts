@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { bumpLiveConfigVersion } from "./live-config-cache";
+import { isSupportedFlowBotUaPattern, parseFlowBotUaPatterns } from "./flow-bot-ua";
 import {
   ENTITIES,
   flowSchema,
@@ -133,6 +134,19 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     return invalid(c, "schema_revision is missing or stale; reload the Flow", 409);
   const parsed = flowSchema.safeParse({ ...before, ...body });
   if (!parsed.success) return issues(c, "", parsed.error.issues);
+  const botPatterns = parsed.data.custom_bot_ua_patterns;
+  if (
+    botPatterns !== before?.custom_bot_ua_patterns &&
+    parseFlowBotUaPatterns(botPatterns).some(({ pattern }) => !isSupportedFlowBotUaPattern(pattern))
+  ) {
+    return issues(c, "custom_bot_ua_patterns", [
+      {
+        path: [],
+        message:
+          "Enabled UA rules must use ASCII literals, up to eight alternatives, and optional ^/$ anchors; escape literal regex punctuation.",
+      },
+    ]);
+  }
   const next: Row = { ...parsed.data };
   const poolSchemas = { rows: flowRowsSchema, landing_pool: flowLandingPoolSchema, offer_pool: flowOfferPoolSchema };
   const children: Record<string, Row[]> = {};

@@ -265,15 +265,17 @@ test("Geo profiles：Create 后即时 PUT 并渲染", async ({ page }) => {
   });
 });
 
-test("Users：单管理员如实展示，Create/Manage 禁用", async ({ page }) => {
+test("Users shows administrator access and limits member actions", async ({ page }) => {
+  await page.route("**/api/admin/users", (route) =>
+    route.fulfill({
+      json: { ok: true, users: [{ id: 1, username: "admin", role: "administrator", permissions: {} }] },
+    }),
+  );
   await open(page, "/users");
   const table = page.getByTestId("users-table");
-  await expect(table).toContainText("admin");
-  await expect(table).toContainText("Administrator");
-  await expect(table).toContainText("UTC");
-  await expect(page.getByTestId("user-create")).toBeDisabled();
-  await expect(table.getByRole("button", { name: "Manage" })).toBeDisabled();
-  await expect(page.getByText(/Single-administrator deployment/)).toBeVisible();
+  await expect(table.getByRole("row", { name: /admin Administrator All objects/ })).toBeVisible();
+  await expect(page.getByTestId("user-create")).toHaveCount(0);
+  await expect(table.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
 });
 
 test("Integrations：6 张卡片可进详情，账户连接如实禁用", async ({ page }) => {
@@ -598,6 +600,77 @@ test("未知 settings 段回落到 Main", async ({ page }) => {
   await open(page, "/settings/nope");
   await expect(page).toHaveURL(/\/settings\/main$/);
   await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
+});
+
+test("#437 Settings：HTTP 200 malformed response shows error and Retry recovers", async ({ page }) => {
+  let settingsGets = 0;
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  const state = await mockSettingsApi(page);
+  const valid = {
+    ...state.data,
+    settings: { ...state.data.settings, main: { ...state.data.settings.main, reportTimezone: "UTC" } },
+  };
+  await page.route("**/api/admin/settings**", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    settingsGets += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(settingsGets === 1 ? { ok: true } : valid),
+    });
+  });
+  await page.goto("/settings/main");
+  await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  await expect(page.getByRole("alert")).toContainText("响应格式无效");
+  expect(settingsGets).toBe(1); // Schema failures are not transient and must not auto-retry.
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
+  expect(settingsGets).toBe(2);
+});
+
+test("#437 Settings：transient server failure automatically recovers", async ({ page }) => {
+  let settingsGets = 0;
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  const settingsFixture = await mockSettingsApi(page);
+  await page.route("**/api/admin/settings**", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    settingsGets += 1;
+    if (settingsGets === 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: false, error: "temporary" }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...settingsFixture.data,
+        settings: {
+          ...settingsFixture.data.settings,
+          main: { ...settingsFixture.data.settings.main, reportTimezone: "UTC" },
+        },
+      }),
+    });
+  });
+  await page.goto("/settings/main");
+  await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
+  expect(settingsGets).toBe(2);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("#43：白名单外币种显示一致（不回落 USD），切回白名单后走下拉", async ({ page }) => {

@@ -38,6 +38,10 @@ const HEADERS: Record<string, string> = {
   xRequestedWith: "x-requested-with",
   acceptLanguage: "accept-language",
   deviceModel: "sec-ch-ua-model",
+  // Low-entropy Client Hints (sent by Chromium on HTTPS by default): UA consistency evidence.
+  secChUa: "sec-ch-ua",
+  secChUaPlatform: "sec-ch-ua-platform",
+  secChUaMobile: "sec-ch-ua-mobile",
 };
 export function extractClickRequestContext(request: { headers: Headers; cf?: unknown }): ClickRequestContext {
   const cf = request.cf && typeof request.cf === "object" ? (request.cf as Record<string, unknown>) : {};

@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/settings";
 import { setDisplayCurrency } from "../../lib/display-currency";
-import { MAX_RETRIES, formatSettingsError, isRetryableError, retryDelayMs } from "../../lib/settings-retry";
+import { formatSettingsError, settingsRetryOptions } from "../../lib/settings-retry";
 import AppearanceSettings from "./AppearanceSettings";
 import BotSettings from "./BotSettings";
 import BrandingSettings from "./BrandingSettings";
@@ -37,8 +37,7 @@ export default function SettingsPage() {
   const q = useQuery({
     queryKey: ["settings"],
     queryFn: fetchSettings,
-    retry: (failureCount, error) => isRetryableError(error) && failureCount < MAX_RETRIES,
-    retryDelay: retryDelayMs,
+    ...settingsRetryOptions,
   });
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savedKey, setSavedKey] = useState<string | null>(null);

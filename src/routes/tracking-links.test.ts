@@ -9,6 +9,7 @@ import { syncCampaignConfig } from "../lib/campaign-config";
 import { independentFixture } from "../lib/testing/independent-runtime-fixture";
 import { mutateCampaignClickApiToken } from "../lib/click-api-token";
 import { loadLiveClickConfig } from "../lib/live-click-config";
+import { resetLiveConfigCacheMemos } from "../lib/live-config-cache";
 import { saveFlowRuntimeVersion, saveLandingRuntimeVersion } from "../lib/runtime-versions";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
@@ -23,6 +24,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  resetLiveConfigCacheMemos();
   DB = await createTestD1();
   const store = new Map<string, string>();
   KV = {
@@ -254,6 +256,31 @@ describe("POST /api/admin/tracking-links", () => {
     expect((await call("/api/admin/tracking-links", { campaignId: "1", flowId: "1" })).status).toBe(200);
   });
 
+  it.each([
+    { flowOfferId: "3", destination: "https://flow.example/selected" },
+    { flowOfferId: null, destination: "https://fallback.example/signed" },
+  ])("redirects an explicit signed link to $destination when Flow Offer is $flowOfferId", async (testCase) => {
+    await seedCampaignAndOffer();
+    await DB.prepare("INSERT INTO offers (id, name, url) VALUES (2, ?, ?), (3, ?, ?)")
+      .bind("Signed fallback", "https://fallback.example/signed", "Flow Offer", "https://flow.example/selected")
+      .run();
+    await DB.prepare("INSERT INTO flows (id, campaign_id, name, offer_id) VALUES (1, '1', 'Flow 1', ?)")
+      .bind(testCase.flowOfferId)
+      .run();
+
+    const selection = { campaignId: "1", flowId: "1", offerId: "2" };
+    const issued = await call("/api/admin/tracking-links", selection);
+    expect(issued.status).toBe(200);
+    const { url, token } = (await issued.json()) as { url: string; token: string };
+    expect(url).toBe(`http://localhost/c/${token}`);
+    expect(await createCt3().verify(token, CLICK_SECRET, "")).toMatchObject(selection);
+
+    const click = await app.request(url, {}, env());
+    expect(click.status).toBe(302);
+    const location = new URL(click.headers.get("location")!);
+    expect(`${location.origin}${location.pathname}`).toBe(testCase.destination);
+  });
+
   it("does not require a KV publication to issue a runnable D1 Flow entry", async () => {
     await seedCampaignAndOffer();
     await seedFlow({ actionType: "show_text" });
@@ -477,7 +504,8 @@ describe("POST /api/admin/tracking-links", () => {
       expect(first?.runtimeSettings.privacy.allowCollectingData).toBe(false);
       expect(first?.runtimeSettings.privacySnapshotConfirmed).toBe(true);
       expect((await app.request("/c/1", {}, env())).status).toBe(302);
-      expect(KV.get).not.toHaveBeenCalled();
+      // Only the live-config version key may be consulted; routing data never comes from KV.
+      expect(vi.mocked(KV.get).mock.calls.map((call: unknown[]) => call[0])).toEqual(["livecfg:v1:version"]);
       await DB.prepare("UPDATE sources SET inbound_parameters=? WHERE id=7").bind('{"keyword":["next_kw"]}').run();
       expect((await loadLiveClickConfig(DB, "1"))?.sourceAliases).toEqual({ keyword: ["next_kw"] });
     });
@@ -691,7 +719,7 @@ describe("POST /api/admin/tracking-links", () => {
         clickIds.push(payload!.clickId);
       }
       expect(clickIds[1]).not.toBe(clickIds[0]);
-      expect(kvGet).not.toHaveBeenCalled();
+      expect(kvGet.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:version"]);
     });
     it("Default Flow ignores dormant filters, position and weight using live primary D1 (#328)", async () => {
       await seedCampaignAndOffer({ defaultOffer: false });
@@ -717,7 +745,7 @@ describe("POST /api/admin/tracking-links", () => {
         offerId: "1",
       });
       expect(session).toHaveBeenCalledWith("first-unconstrained");
-      expect(kvGet).not.toHaveBeenCalled();
+      expect(kvGet.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:version"]);
     });
     it.each(["schema_revision", "runtime_revision"])(
       "reads live D1 despite an outdated same-ID Flow snapshot (%s)",

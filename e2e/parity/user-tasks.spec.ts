@@ -209,7 +209,7 @@ test.describe("M6.5 PA-10 用户任务", () => {
     await test.step("填写名称与默认 Offer", async () => {
       await page.getByLabel("Campaign name").fill("Task Campaign");
       await page.getByRole("button", { name: "Tracking", exact: true }).click();
-      await pickRelation(page, "Default offer ID", "Demo Offer One");
+      await pickRelation(page, "默认 Offer", "Demo Offer One");
       await page.getByTestId("entity-form-submit").click();
     });
     await test.step("列表可见并回读默认 Offer", async () => {
@@ -217,7 +217,7 @@ test.describe("M6.5 PA-10 用户任务", () => {
       await expect(page.getByRole("link", { name: "Task Campaign" })).toBeVisible();
       await page.getByRole("link", { name: "Task Campaign" }).click();
       await page.getByRole("button", { name: "Tracking", exact: true }).click();
-      await expect(page.getByLabel("Default offer ID")).toHaveValue("Demo Offer One");
+      await expect(page.getByLabel("默认 Offer")).toHaveValue("Demo Offer One");
     });
     expect(errors).toEqual([]);
   });

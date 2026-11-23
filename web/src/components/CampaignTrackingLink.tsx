@@ -1,0 +1,97 @@
+// CampaignTrackingLink.tsx —— Campaign 详情页顶部的跟踪链接：基础投放地址 + 所选流量来源的参数宏，点击即复制。
+// 来源详情复用 RelationSelect 的 ["entity","sources",id] 查询缓存；未启用的 Campaign 不请求链接、直接提示。
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+
+import i18n from "../lib/i18n";
+import { createTrackingLink, getEntity } from "../lib/entities";
+import { appendSourceParams, sourceParamRows } from "../lib/source-tracking-params";
+import { Icon } from "./icons";
+
+const zh = () => i18n.language === "zh-CN";
+
+export default function CampaignTrackingLink({
+  campaignId,
+  active,
+  sourceId,
+}: {
+  campaignId: string | null;
+  active: boolean;
+  sourceId: string;
+}) {
+  const [copied, setCopied] = useState<"ok" | "error" | null>(null);
+  const base = useQuery({
+    queryKey: ["campaign", campaignId, "tracking-link-base"],
+    queryFn: () => createTrackingLink(campaignId!),
+    enabled: Boolean(campaignId) && active,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  const source = useQuery({
+    queryKey: ["entity", "sources", sourceId],
+    queryFn: ({ signal }) => getEntity("sources", sourceId, signal),
+    enabled: Boolean(sourceId),
+    retry: false,
+  });
+
+  const rows = sourceParamRows(source.data?.api_config);
+  const link = base.data?.url ? appendSourceParams(base.data.url, rows) : "";
+
+  let status: string | null = null;
+  if (!campaignId) status = zh() ? "保存后生成跟踪链接" : "Save the campaign to get a tracking link";
+  else if (!active) status = zh() ? "启用并保存后生成跟踪链接" : "Activate and save to get a tracking link";
+  else if (base.isPending) status = zh() ? "正在生成…" : "Generating…";
+  else if (base.isError)
+    status = base.error instanceof Error ? base.error.message : zh() ? "无法生成链接" : "Link unavailable";
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied("ok");
+    } catch {
+      setCopied("error");
+    }
+  };
+
+  return (
+    <div
+      data-testid="campaign-tracking-link"
+      className="order-last flex w-full min-w-0 items-center gap-2 md:order-none md:w-auto md:flex-1"
+    >
+      {link ? (
+        <button
+          type="button"
+          data-testid="campaign-tracking-link-copy"
+          onClick={copy}
+          title={zh() ? "点击复制跟踪链接" : "Click to copy the tracking link"}
+          className="tc-btn flex min-w-0 max-w-full items-center gap-2 font-mono text-xs"
+        >
+          <Icon name="copy" width={14} height={14} className="shrink-0" aria-hidden="true" />
+          <span className="truncate" data-testid="campaign-tracking-link-url">
+            {link}
+          </span>
+          <span className="shrink-0 font-sans text-[var(--tc-muted)]" role="status">
+            {copied === "ok"
+              ? zh()
+                ? "已复制"
+                : "Copied"
+              : copied === "error"
+                ? zh()
+                  ? "复制失败"
+                  : "Copy failed"
+                : ""}
+          </span>
+        </button>
+      ) : (
+        <span data-testid="campaign-tracking-link-status" className="truncate text-xs text-[var(--tc-muted)]">
+          {status}
+        </span>
+      )}
+      {link && sourceId && rows.length === 0 && source.isSuccess && (
+        <span className="shrink-0 text-xs text-[var(--tc-muted)]">
+          {zh() ? "所选来源未配置参数" : "Source has no parameters"}
+        </span>
+      )}
+    </div>
+  );
+}

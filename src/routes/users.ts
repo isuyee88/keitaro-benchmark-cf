@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
-import { AUTH_OBJECTS, ROLES, hashPassword, userPublic, type Role, type UserRow } from "../lib/users";
+import { AUTH_OBJECTS, ROLES, countUsers, hashPassword, userPublic, type Role, type UserRow } from "../lib/users";
 
 export const users = new Hono<{ Bindings: Env }>();
 
@@ -77,7 +77,12 @@ users.get("/", async (c) => {
   const res = await c.env.DB.prepare(
     "SELECT id, username, password_hash, role, permissions FROM users WHERE archived_at IS NULL ORDER BY id ASC",
   ).all<UserRow>();
-  return c.json({ ok: true, users: (res.results ?? []).map(publicUser) });
+  const rows = res.results ?? [];
+  // Login falls back to ADMIN_USERNAME only while the table has no active user (routes/auth.ts).
+  // Report that account so the list never hides the administrator who is signed in.
+  const environmentAdmin =
+    rows.length === 0 && c.env.ADMIN_USERNAME ? { username: c.env.ADMIN_USERNAME, role: "administrator" } : null;
+  return c.json({ ok: true, users: rows.map(publicUser), environmentAdmin });
 });
 
 users.post("/", async (c) => {
@@ -90,6 +95,17 @@ users.post("/", async (c) => {
     permissions = sanitizePermissions(parsed.data.permissions);
   } catch (error) {
     return c.json({ ok: false, status: 400, error: (error as Error).message }, 400);
+  }
+  // The first active user disables the environment login. A member-only table would lock out every administrator.
+  if (parsed.data.role !== "administrator" && (await countUsers(c.env.DB)) === 0) {
+    return c.json(
+      {
+        ok: false,
+        status: 409,
+        error: "Create an administrator first. The environment login stops working after the first user is saved.",
+      },
+      409,
+    );
   }
   const hash = await hashPassword(parsed.data.password);
   try {

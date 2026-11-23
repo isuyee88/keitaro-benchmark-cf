@@ -4,14 +4,15 @@
 // 尚未接线的项见 docs/parity/cards/m6.4-settings-users.md §12 与 issue #30。
 import { z } from "zod";
 import { normalizeCountryValues } from "../../shared/countries";
+import { SUB_ID_COUNT } from "../../shared/inbound-parameters";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 
 const bool = z.boolean();
 const nonNegInt = (max: number) => z.number().int().min(0).max(max);
 
-/** Global aliases：#276 契约——ACTIVE 7 通用 + sub_id_1..10（可编辑，17 个）；
- *  sub_id_11..30 为 LEGACY 只读保留（读回/回滚兼容），不在主编辑区。schema 仍校验全部 37 个以兼容。 */
+/** Global aliases：7 通用 + sub_id_1..10（17 个）。sub_id_11..30 已移除：
+ *  zod object 默认剥离未知键，已存设置里残留的 11..30 读回时丢弃，下次保存即清除。 */
 export const COMMON_ALIAS_KEYS = [
   "keyword",
   "cost",
@@ -22,34 +23,14 @@ export const COMMON_ALIAS_KEYS = [
   "source",
 ] as const;
 export const ACTIVE_SUB_ALIAS_KEYS = Array.from(
-  { length: 10 },
+  { length: SUB_ID_COUNT },
   (_, i) => `sub_id_${i + 1}`,
 ) as ReadonlyArray<`sub_id_${number}`>;
-export const LEGACY_SUB_ALIAS_KEYS = Array.from(
-  { length: 20 },
-  (_, i) => `sub_id_${i + 11}`,
-) as ReadonlyArray<`sub_id_${number}`>;
 export const ACTIVE_ALIAS_KEYS = [...COMMON_ALIAS_KEYS, ...ACTIVE_SUB_ALIAS_KEYS] as const;
-export const ALIAS_KEYS = [...COMMON_ALIAS_KEYS, ...ACTIVE_SUB_ALIAS_KEYS, ...LEGACY_SUB_ALIAS_KEYS] as const;
+export const ALIAS_KEYS = ACTIVE_ALIAS_KEYS;
 
 export type AliasKey = (typeof ALIAS_KEYS)[number];
 export type ActiveAliasKey = (typeof ACTIVE_ALIAS_KEYS)[number];
-
-/** previous-aware 保护：客户端只提交 ACTIVE 别名时，LEGACY(11–30) 沿用上次值，不被默认值清除。
- *  显式提交某 LEGACY 键则以其为准（允许运营/迁移主动写入）。 */
-export function preserveLegacyAliases(
-  previous: Record<string, unknown> | undefined,
-  provided: Record<string, unknown> | undefined,
-  parsed: Record<string, string>,
-): Record<string, string> {
-  const out = { ...parsed };
-  for (const key of LEGACY_SUB_ALIAS_KEYS) {
-    if (provided && Object.prototype.hasOwnProperty.call(provided, key)) continue;
-    const prior = previous?.[key];
-    out[key] = typeof prior === "string" ? prior : "";
-  }
-  return out;
-}
 
 const aliasDefaults = Object.fromEntries(ALIAS_KEYS.map((k) => [k, ""])) as Record<AliasKey, string>;
 aliasDefaults.keyword = "keyword, utm_term, utm_kwd";
