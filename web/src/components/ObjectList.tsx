@@ -1316,7 +1316,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
                               isFavourite={Number(row.is_favourite) === 1}
                             />
                           )}
-                          <Link className="tc-link" to={`${config.path}/${row.id}`}>
+                          <Link
+                            className="tc-link max-w-[188px] truncate"
+                            title={String(cellText(c, row))}
+                            to={`${config.path}/${row.id}`}
+                          >
                             {cellText(c, row)}
                           </Link>
                         </span>
@@ -1351,6 +1355,10 @@ export default function ObjectList({ name }: { name: EntityName }) {
                           }
                           className={row.cf_status === "error" ? "tc-neg" : ""}
                         >
+                          {cellText(c, row)}
+                        </span>
+                      ) : name === "domains" ? (
+                        <span className="block max-w-[104px] truncate" title={String(cellText(c, row))}>
                           {cellText(c, row)}
                         </span>
                       ) : (
