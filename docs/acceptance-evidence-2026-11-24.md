@@ -113,9 +113,21 @@ CDP 实测点击顶栏语言开关：
 
 **结论**：零错误 + 0.8 子请求/请求 + 6.6ms CPU 中位数，说明当前架构在 Free 档内余量充足；D1 读放大（37 行/请求）是明确的经济性优化项，与 #445 的定向缓存失效方向一致。
 
-## 9. 仍未达成 / 未验证
+## 9. 出站 Tracking Link + 宏（#438）✅
+
+生产 CDP 实测：以完整载荷临时启用测试活动 42（验证后已还原 inactive），Campaign 编辑器顶部可复制链接为：
+
+```
+https://p.isuyee.com/c/42?cost=cost&src_clid=src_clid&t1=utm_campaign&t2=utm_content&t3=mc_pub&t4=subzone_id
+```
+
+宏取自所选流量来源的 `api_config`（name=tracker 参数、value=平台宏），自动追加、保留既有参数与 fragment、`{}` 字面量不编码；配一键复制按钮。活动 41（active）同样实测到可复制链接。
+
+设计决策：宏由流量来源驱动，不提供手动宏选择器；Sub ID 统一 1–10。
+
+## 10. 仍未达成 / 未验证
 
 - **中英切换**：列表层已双端验证通过；编辑器表单与 Dashboard/报表文案尚未纳入 → #474 保持开放。
-- **Keitaro 业务维度对标**：#463 Dashboard、#465 Landings、#468 Users、#448 备选 Offer/cost_pull、#438 出站链接构建器、#436 域名取值探测。
+- **Keitaro 业务维度对标**：#463 Dashboard、#465 Landings、#468 Users、#448 备选 Offer/cost_pull、#436 域名取值探测。
 - **e2e 基线**：#447 根因（并行争用假红）已修，三套合跑 45 passed；全量 586 条尚未在 2 worker 下跑完。
 - **发布门禁**：#453 仍开放；`workers.dev` 经现有 CF 系代理出口 TLS 握手失败，完整 stage 证据链不可得，部署按用户明确授权越门禁执行，每次部署后补 capture 注册 + 域名对账 + 健康核验。
