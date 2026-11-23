@@ -305,6 +305,18 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
       }),
     }),
   );
+  // /users 视觉基线此前因缺桩落进错误态（unmocked admin API: /api/admin/users）。
+  await page.route("**/api/admin/users**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        users: [{ id: "1", username: "admin", role: "administrator", permissions: {}, archived_at: null }],
+        environmentAdmin: null,
+      }),
+    }),
+  );
   await page.route("**/api/admin/clicks**", (r) =>
     r.fulfill({
       status: 200,
