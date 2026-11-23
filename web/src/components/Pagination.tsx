@@ -1,4 +1,5 @@
 import { Icon } from "./icons";
+import { L } from "../lib/ui-label";
 
 export default function Pagination({
   pageSize,
@@ -63,7 +64,7 @@ export default function Pagination({
         className="tc-btn ml-auto gap-2"
         data-testid="export"
       >
-        {exportLabel}
+        {L(exportLabel)}
       </button>
     </div>
   );
