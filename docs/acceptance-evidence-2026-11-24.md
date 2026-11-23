@@ -1,0 +1,82 @@
+# 验收证据（2026-11-24）
+
+> 全部为生产 `p.isuyee.com` 实测；测量脚本见 `ops/scripts/dev/` 与 `tmp/`（tmp 为一次性取证，不入库）。
+> 生产版本：`1c299195`（树 `582d7cb2`，与 main 一致）。
+
+## 1. 点击 302 延迟（目标 P95 < 300ms）✅
+
+`Server-Timing: worker;dur`，60 样本：
+
+| 指标 | 值 |
+|---|---|
+| p50 | 95 ms |
+| **p95** | **118 ms** |
+| p99 | 194 ms |
+
+阶段均值：`unique-batch` 10.7ms、`global-unique` ~6ms、`d1-live-config` ~5ms、容量判定 ~43ms。
+
+修复链：#456（campaign 层按 colo 分片）→ #458（global 层按 colo 分片）→ #459（本地已确定重复则跳过全球层）。
+回滚开关：`UNIQUE_SCOPE=global`。
+
+注：部署后首轮测量会因 Worker/DO 冷启动出现 p95 385ms 的离群，稳态复测即恢复；验收以稳态为准。
+
+## 2. Lighthouse（目标各项 ≥ 90）✅
+
+方法：`npx lighthouse <url> --port=9222` 附着**已登录**浏览器（匿名审计会被重定向到 /login，曾被误判为「React 无法挂载」）。
+
+| 页面 | 模式 | Perf | A11y | BP | SEO |
+|---|---|---|---|---|---|
+| /login | 桌面 | 100 | 100 | 100 | 100 |
+| /login | 移动 | 94 | 100 | 100 | 100 |
+| /domains（已登录） | 桌面 | 94 | 93 | 100 | 100 |
+| /domains（已登录） | 移动 | 91 | 92 | 100 | 100 |
+
+为达成 BP ≥90 的两项修复：客户端 source map（`sourcemapExcludeSources`，2.8MB→0.88MB）；关闭 zone 的 `bot_management.enable_js`（CF 注入脚本触发 deprecated API 审计，用户已批准）。
+
+## 3. 主题切换（auto / light / dark + 图标变化）✅
+
+CDP 实测点击顶栏主题按钮三次并重载：
+
+| 步骤 | localStorage `tc-theme` | `<html data-theme>` | 图标 path |
+|---|---|---|---|
+| 初始 | (null=auto) | light | `M12 17v4M8 21h8`（显示器） |
+| 点击 1 | light | light | 太阳（circle + 8 条光线） |
+| 点击 2 | dark | dark | `M20.5 14.5A8.5…`（月亮） |
+| 点击 3 | auto | light（系统浅色） | 显示器 |
+| 重载后 | auto | light | 显示器 |
+
+结论：三档循环、图标随档位变化、持久化与首帧一致均成立。
+
+## 4. 交互成本基线（点击次数 / 鼠标移动距离）✅ 已建基线
+
+`node ops/scripts/dev/interaction-cost.mjs --cdp http://127.0.0.1:9222 --base https://p.isuyee.com`
+
+| 任务 | 点击 | 移动距离 | 耗时 |
+|---|---|---|---|
+| Campaigns → Offers | 1 | 545 px | 1167 ms |
+| Campaigns → Clicks log（分组导航） | **2** | **1576 px** | 2563 ms |
+| Offers → Campaigns | 1 | 592 px | 1273 ms |
+| **合计 / 均值** | **4** | **2713 px / 904 px 每任务** | — |
+
+**热点**：报表是分组导航，需先展开再点子项，点击与移动成本约为顶层导航的 3 倍。后续优化方向：报表入口直链化或记住展开态。
+「低于行业平均」需在 Keitaro 侧用同一脚本同任务测出对照值后才可断言，当前仅建立我方基线。
+
+## 5. 列表默认列适配 1440 视口 ✅
+
+CDP 1440×900 已登录实测 `scrollWidth - clientWidth`：
+
+| 页面 | 默认列数 | 横向溢出 |
+|---|---|---|
+| /campaigns | 12 | 0 |
+| /offers | 14 | 0 |
+| /domains | 10 | 0 |
+| /landings | 12 | 0 |
+
+Offers 补齐 Group / Country / Aff. Network，EPC/ROI 默认可见。
+
+## 6. 仍未达成 / 未验证
+
+- **中英切换单语一致**：列表 chrome 与实体标签仍混语 → #474。
+- **Keitaro 业务维度对标**：#463 Dashboard、#465 Landings、#468 Users、#446 Bot 强制模式、#448 备选 Offer/cost_pull、#438 出站链接构建器、#436 域名取值探测。
+- **e2e 基线**：#447 未复跑。
+- **发布门禁**：#453 仍开放；`workers.dev` 经现有 CF 系代理出口 TLS 握手失败，完整 stage 证据链不可得，部署按用户明确授权越门禁执行，每次部署后补 capture 注册 + 域名对账 + 健康核验。

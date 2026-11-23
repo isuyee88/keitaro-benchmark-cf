@@ -18,7 +18,8 @@ const BASE = arg("base", "https://p.isuyee.com");
 // 用 href 定位而不是可见文案：界面语言可切换（zh-CN/en-US），href 稳定。
 const TASKS = [
   { name: "open-offers-from-campaigns", start: "/campaigns", target: "/offers" },
-  { name: "open-reports-from-campaigns", start: "/campaigns", target: "/reports" },
+  // 报表是分组导航：需先展开分组再点子项，正好度量「同一业务逻辑的点击次数」。
+  { name: "open-clicks-log-from-campaigns", start: "/campaigns", target: "/reports/clicks", group: "reports" },
   { name: "open-campaigns-from-offers", start: "/offers", target: "/campaigns" },
 ];
 
@@ -67,6 +68,13 @@ for (const task of TASKS) {
   const started = Date.now();
   try {
     const link = page.locator(`a[href="${task.target}"]`).first();
+    if (!(await link.isVisible().catch(() => false)) && task.group) {
+      const toggle = page.locator(`[data-testid="app-nav-${task.group}"]`).first();
+      const tb = await toggle.boundingBox();
+      if (tb) await travelTo(page, tb);
+      await toggle.click();
+      await page.waitForTimeout(250);
+    }
     await link.waitFor({ state: "visible", timeout: 15000 });
     const box = await link.boundingBox();
     const straight = box ? await travelTo(page, box) : 0;
