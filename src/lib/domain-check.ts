@@ -188,8 +188,19 @@ export async function probeDomain(
   };
 }
 
-export function checkDomain(hostname: string, now?: number): Promise<DomainProbeOutcome> {
-  return probeDomain(hostname, { resolveDns: resolveDnsOverHttps, resolveNameservers }, now);
+export async function checkDomain(
+  hostname: string,
+  now?: number,
+  /** #436：仅对本账号 CF zone 读 SSL/代理状态；未提供或返回 null 时三项保持 null。 */
+  readSecurity?: (hostname: string) => Promise<{
+    is_ssl: 0 | 1 | null;
+    ssl_redirect: 0 | 1 | null;
+    cloudflare_proxy: 0 | 1 | null;
+  } | null>,
+): Promise<DomainProbeOutcome> {
+  const outcome = await probeDomain(hostname, { resolveDns: resolveDnsOverHttps, resolveNameservers }, now);
+  const security = readSecurity ? await readSecurity(hostname).catch(() => null) : null;
+  return security ? { ...outcome, ...security } : outcome;
 }
 
 const UPDATE_SQL = `UPDATE domains SET

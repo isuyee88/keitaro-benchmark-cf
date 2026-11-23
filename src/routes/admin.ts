@@ -29,7 +29,13 @@ import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
 import { readDomainCampaignCounts, readLandingOfferCounts } from "../lib/entities";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain, writeDomainCheck } from "../lib/domain-check";
-import { attachDomain, createCloudflareClient, detachDomain, type CloudflareClient } from "../lib/domain-orchestration";
+import {
+  attachDomain,
+  createCloudflareClient,
+  detachDomain,
+  type CloudflareClient,
+  createCloudflareSecurityReader,
+} from "../lib/domain-orchestration";
 import { loadDomainForCf } from "../lib/domain-orchestration";
 import { invalidateHostPolicyCache } from "../lib/host-policy";
 import { invalidateConfigForEntity } from "../lib/live-config-cache";
@@ -474,7 +480,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         .bind(id)
         .first<{ id: string; hostname: string }>();
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-      const r = await checkDomain(row.hostname);
+      const r = await checkDomain(row.hostname, undefined, createCloudflareSecurityReader(c.env));
       const write = await writeDomainCheck(c.env, row, r);
       if (!write.meta.changes)
         return c.json(
