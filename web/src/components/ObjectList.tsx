@@ -41,6 +41,7 @@ import { entityHelpTopic } from "../lib/help";
 import { useHelp } from "./HelpPanel";
 import i18n from "../lib/i18n";
 import { L } from "../lib/ui-label";
+import { useTranslation } from "react-i18next";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 100, 250];
@@ -202,6 +203,8 @@ function metricValue(metric: MetricKey, stats: ReportRow | undefined): number | 
 }
 
 export default function ObjectList({ name }: { name: EntityName }) {
+  // #474：L() 在渲染期取词，组件必须订阅语言变更才会在切换后重渲染（否则表头停留在旧语言）。
+  useTranslation();
   useDisplayCurrency();
   const help = useHelp();
   const config = entityConfig(name);
