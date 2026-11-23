@@ -121,7 +121,7 @@ export default function ReportGrid<T>({
         )}
         <thead>
           <tr data-column-order-group>
-            {shownColumns.map((c) => (
+            {shownColumns.map((c, index) => (
               <th
                 key={c.key}
                 aria-label={c.label}
@@ -148,15 +148,19 @@ export default function ReportGrid<T>({
                     </button>
                   )}
                 </span>
-                {/* #64：列宽拖拽手柄（与 ObjectList 同交互口径）。 */}
-                <span
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={`调整列宽 ${c.label}`}
-                  className="tc-col-resize"
-                  data-testid={`col-resize-${c.key}`}
-                  onPointerDown={(e) => startResize(c.key, e)}
-                />
+                {/* #64：列宽拖拽手柄（与 ObjectList 同交互口径）。
+                    #463：手柄 right:-3px 会伸出最后一列右缘，令容器凭空多出 3px 横滚；
+                    末列不渲染手柄（末列宽度由容器决定，本就不需要拖拽）。 */}
+                {index < shownColumns.length - 1 && (
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={`调整列宽 ${c.label}`}
+                    className="tc-col-resize"
+                    data-testid={`col-resize-${c.key}`}
+                    onPointerDown={(e) => startResize(c.key, e)}
+                  />
+                )}
               </th>
             ))}
           </tr>
