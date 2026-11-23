@@ -1357,12 +1357,10 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         >
                           {cellText(c, row)}
                         </span>
-                      ) : name === "domains" ? (
+                      ) : (
                         <span className="block max-w-[104px] truncate" title={String(cellText(c, row))}>
                           {cellText(c, row)}
                         </span>
-                      ) : (
-                        cellText(c, row)
                       )}
                     </td>
                   ))}

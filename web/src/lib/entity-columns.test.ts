@@ -39,6 +39,17 @@ describe("object list selectable report columns", () => {
   it("preserves the current sales and network defaults", () => {
     for (const name of ["offers", "sources", "networks"] as const) {
       expect(ENTITY_UI[name].columns.find((column) => column.key === "sales")?.metric).toBe("sales");
+    }
+    // #464 取代 offers 的旧默认：默认呈现归属（Group/Country/Aff. Network）+ 核心效率指标，
+    // leads/rejected 仍可选但不再默认，以免 1440 视口横溢。
+    expect(defaultVisibleColumns("offers")).toEqual(
+      expect.arrayContaining(["sales", "group_name", "country", "network_id", "epc", "roi"]),
+    );
+    for (const key of ["leads", "rejected"]) {
+      expect(ENTITY_UI.offers.columns.some((column) => column.key === key)).toBe(true);
+      expect(defaultVisibleColumns("offers")).not.toContain(key);
+    }
+    for (const name of ["sources", "networks"] as const) {
       expect(defaultVisibleColumns(name)).toEqual(expect.arrayContaining(["sales", "leads", "rejected"]));
     }
     expect(defaultVisibleColumns("sources")).toEqual(expect.arrayContaining(["roi", "epc", "cpc"]));
