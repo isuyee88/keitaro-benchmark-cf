@@ -941,6 +941,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
             <div key={f.key} className="inline-flex flex-wrap items-center gap-1">
               <select
                 key={f.key}
+                data-testid={`filter-${f.key}`}
                 aria-label={L(f.label)}
                 className={`tc-select ${
                   f.key === "group" || f.key === "source"

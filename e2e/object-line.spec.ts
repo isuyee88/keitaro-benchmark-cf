@@ -7,7 +7,7 @@ test("related filter options paginate beyond 200 and preserve saved IDs", async 
     sources: Array.from({ length: 201 }, (_, index) => ({ id: `source-${index}`, name: `Source ${index}` })),
   });
   await page.goto("/campaigns?source=old-source");
-  const source = page.getByLabel("All sources", { exact: true });
+  const source = page.getByTestId("filter-source");
   await expect(source).toHaveValue("old-source");
   await page.getByRole("button", { name: "Load more All sources", exact: true }).click();
   await expect(source.locator('option[value="source-200"]')).toHaveText("Source 200");
@@ -909,7 +909,7 @@ test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async
   const table = page.getByTestId("entity-table");
   await expect(table.locator("thead th")).toHaveCount(13); // 复选框 + 11 列（含 Capacity）+ 行操作
   await expect(table.locator("thead th[data-col-key='capacity']").getByText("Capacity", { exact: true })).toBeVisible();
-  await page.getByLabel("All states").selectOption("paused");
+  await page.getByTestId("filter-state").selectOption("paused");
   await expect(page.getByTestId("entity-table").locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
   await expect(page.getByTestId("entity-table")).toContainText("Offer B");
 
@@ -1228,7 +1228,7 @@ test("#22 Groups：创建 Group → 对象分配 → 列表按 Group 过滤", as
 
   // 列表过滤：只保留命中 Group 的行，状态写回 URL。
   await page.goto("/campaigns");
-  await page.getByLabel("All groups").selectOption("VIP");
+  await page.getByTestId("filter-group").selectOption("VIP");
   const table = page.getByTestId("entity-table");
   await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
   await expect(table).toContainText("Campaign 02");
@@ -1236,7 +1236,7 @@ test("#22 Groups：创建 Group → 对象分配 → 列表按 Group 过滤", as
   await expect.poll(() => new URL(page.url()).searchParams.get("group")).toBe("VIP");
 
   await page.reload();
-  await expect(page.getByLabel("All groups")).toHaveValue("VIP");
+  await expect(page.getByTestId("filter-group")).toHaveValue("VIP");
   await expect(page.getByTestId("entity-table")).toContainText("Campaign 02");
 });
 
@@ -1289,7 +1289,7 @@ test("#23 批量动作条：跨页选择、全选/反选、批量分配 Group", 
   expect(store.campaigns.every((c) => c.group_name === "VIP")).toBe(true);
 
   // 批量结果可由 Group 过滤器复核。
-  await page.getByLabel("All groups").selectOption("VIP");
+  await page.getByTestId("filter-group").selectOption("VIP");
   await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
 });
 
@@ -1424,7 +1424,7 @@ test("#25 URL 状态刷新复现；非法参数回退默认", async ({ page }) =
   await page.goto("/campaigns?q=Campaign&state=active&page=1&size=25&sort=name&order=asc");
   const list = page.getByTestId("object-list-campaigns");
   await expect(list.getByLabel("搜索")).toHaveValue("Campaign");
-  await expect(list.getByLabel("All states")).toHaveValue("active");
+  await expect(list.getByTestId("filter-state")).toHaveValue("active");
   await expect(page.getByTestId("page-range")).toHaveText("26 - 30 of 30");
   await expect(page.getByTestId("entity-table").locator("th[aria-sort='ascending']")).toContainText("Name");
   await expect(page.getByTestId("entity-table").locator("tbody tr").first()).toContainText("Campaign 26");
@@ -1437,7 +1437,7 @@ test("#25 URL 状态刷新复现；非法参数回退默认", async ({ page }) =
   await page.goto("/campaigns?size=999&sort=evil&order=sideways&page=-3&state=bogus");
   await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
   await expect(list.getByLabel("搜索")).toHaveValue("");
-  await expect(list.getByLabel("All states")).toHaveValue("");
+  await expect(list.getByTestId("filter-state")).toHaveValue("");
   await expect(page.getByTestId("entity-table").locator("th[aria-sort]")).toHaveCount(0);
   await expect.poll(() => new URL(page.url()).search).toBe("");
 });

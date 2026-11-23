@@ -64,7 +64,7 @@ for (const target of [
       await expect(page.getByRole("heading", { name: "Trends", exact: true })).toBeVisible();
       await expect(page.getByTestId("trends-table")).toBeVisible();
     } else {
-      await expect(page.getByRole("link", { name: "Create", exact: true })).toBeVisible();
+      await expect(page.getByTestId("object-create")).toBeVisible();
       await expect(page.getByTestId("entity-table")).toBeVisible();
     }
     await expect(page).toHaveURL(new RegExp(`${target.path}$`));
