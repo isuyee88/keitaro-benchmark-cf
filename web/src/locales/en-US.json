@@ -164,5 +164,8 @@
   "appearance.hint.dark-hc": "Black background with brighter text and status colors.",
   "appearance.hint.blue": "Default blue accent.",
   "appearance.hint.green": "Cool green accent.",
-  "appearance.hint.violet": "Violet accent."
+  "appearance.hint.violet": "Violet accent.",
+  "object.notProbed": "Not probed",
+  "common.yes": "Yes",
+  "common.no": "No"
 }

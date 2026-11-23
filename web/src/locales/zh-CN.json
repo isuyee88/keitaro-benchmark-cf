@@ -164,5 +164,8 @@
   "appearance.hint.dark-hc": "使用黑色背景，并提高文字和状态颜色的亮度。",
   "appearance.hint.blue": "默认蓝色主色。",
   "appearance.hint.green": "冷绿色主色。",
-  "appearance.hint.violet": "紫罗兰色主色。"
+  "appearance.hint.violet": "紫罗兰色主色。",
+  "object.notProbed": "未探测",
+  "common.yes": "是",
+  "common.no": "否"
 }
