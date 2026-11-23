@@ -1242,8 +1242,8 @@ describe("#50 Domains 健康监控", () => {
         const url = requestUrl(input);
         url.search = "";
         // #436：除 DNS 外，注册商探测打 rdap.org（公共 RDAP bootstrap），同样不得打被检域名本身。
-        if (url.origin === "https://rdap.org") {
-          expect(url.pathname.startsWith("/domain/")).toBe(true);
+        if (url.origin === "https://rdap.org" || url.origin === "https://rdap.verisign.com") {
+          expect(url.pathname.includes("/domain/")).toBe(true);
           continue;
         }
         expect(url.href).toBe("https://cloudflare-dns.com/dns-query");
