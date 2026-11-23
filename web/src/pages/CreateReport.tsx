@@ -50,6 +50,7 @@ import { useDisplayCurrency } from "../lib/display-currency";
 import { customRangeFromQueryValues, customRangeToQueryValues } from "../lib/calendar";
 // #141：applied 报表（分组/筛选/日期）入 URL——reload、分享、后退均可恢复同视图。
 import { createReportQueryParams, parseCreateReportQuery } from "../lib/report-url-state";
+import i18n from "../lib/i18n";
 
 interface MetricColumn {
   key: string;
@@ -728,9 +729,12 @@ export default function CreateReport() {
               render: (r: GroupedRow) => (
                 <span className="block max-w-[260px] truncate">
                   {dimensionKindForColumn(d) ? (
-                    <DimensionValue kind={dimensionKindForColumn(d)!} value={r.values[i] || "(unknown)"} />
+                    <DimensionValue
+                      kind={dimensionKindForColumn(d)!}
+                      value={r.values[i] || i18n.t("report.unknownDimension")}
+                    />
                   ) : (
-                    r.values[i] || "(unknown)"
+                    r.values[i] || i18n.t("report.unknownDimension")
                   )}
                 </span>
               ),

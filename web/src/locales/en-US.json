@@ -269,5 +269,6 @@
   "ui.该对象没有报表维度": "This object has no reporting dimension",
   "dashboard.compareRange.off": "No comparison",
   "dashboard.compareRange.prev": "Previous period",
-  "dashboard.compareRange.custom": "Custom…"
+  "dashboard.compareRange.custom": "Custom…",
+  "report.unknownDimension": "(unknown)"
 }

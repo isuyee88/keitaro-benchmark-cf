@@ -5,6 +5,7 @@ import { getDisplayCurrency } from "./display-currency";
 import { yearKeyRange } from "./report-range";
 import type { FilterRule } from "../../../shared/table-filters";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
+import i18n from "./i18n";
 
 // 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
 export type Dim =
@@ -133,7 +134,7 @@ function num(v: unknown): number {
 /** 把后端 rows 归一成带完整指标的 ReportRow（缺失指标按 0，不在前端猜口径）。 */
 export function normalizeReportRow(r: Record<string, unknown>, dim: Dim | "networkId"): ReportRow {
   return {
-    name: r[dim] == null || r[dim] === "" ? "(unknown)" : String(r[dim]),
+    name: r[dim] == null || r[dim] === "" ? i18n.t("report.unknownDimension") : String(r[dim]),
     clicks: num(r.clicks),
     uniques: num(r.uniques),
     cost: num(r.cost),
