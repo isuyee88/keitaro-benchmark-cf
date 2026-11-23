@@ -1,5 +1,6 @@
 import { Icon } from "./icons";
 import { L } from "../lib/ui-label";
+import { useTranslation } from "react-i18next";
 
 export default function Pagination({
   pageSize,
@@ -31,6 +32,8 @@ export default function Pagination({
   exportDisabled?: boolean;
   exportLabel?: string;
 }) {
+  // #474：订阅语言变更，Export 等文案随切换更新。
+  useTranslation();
   const rangeText = total != null ? (total === 0 ? "" : `${from} - ${to} of ${total}`) : to > 0 ? `${from}–${to}` : "";
   return (
     <div className="mt-3 flex min-h-[36.8px] flex-wrap items-center gap-y-2" data-testid="pagination">
