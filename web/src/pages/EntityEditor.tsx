@@ -1582,14 +1582,18 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   );
 
   const renderField = (f: FieldConfig, autoFocus = false) => {
+    // #474：稳定 testid 与可见文案解耦——e2e 用它定位后，标签翻译不再打破断言。
+    const testId = `field-${name}-${f.key}`;
     const common = {
       "aria-label": f.label,
+      "data-testid": testId,
       className: "tc-input w-full",
     };
     if (f.type === "textarea") {
       return (
         <textarea
           aria-label={f.label}
+          data-testid={testId}
           rows={4}
           className="tc-input h-auto w-full py-2 font-mono text-xs"
           value={String(form[f.key] ?? "")}
@@ -1601,6 +1605,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       return (
         <select
           aria-label={f.label}
+          data-testid={testId}
           className="tc-select w-full"
           value={String(form[f.key] ?? "")}
           onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
@@ -1683,6 +1688,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
         <input
           type="checkbox"
           aria-label={f.label}
+          data-testid={testId}
           checked={Number(form[f.key]) === 1}
           onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.checked ? 1 : 0 }))}
         />
