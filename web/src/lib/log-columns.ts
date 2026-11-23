@@ -32,8 +32,6 @@ const DIMENSIONS = [
   ["osVersion", "OS version"],
   ["browserName", "Browser"],
   ["browserVersion", "Browser version"],
-  ["ipMask16", "IP 1.2.*.*"],
-  ["ipMask24", "IP 1.2.3.*"],
   ["cost", "Cost"],
   ["domain", "Domain"],
   ["domainGroupId", "Domain group ID"],
@@ -53,15 +51,19 @@ export interface LogColumn<R, K extends string = string> {
   value: (row: R) => string | number;
 }
 
-/** Existing labels win, preserving stored keys and avoiding duplicate selector choices. */
+/** Existing labels win, preserving stored keys and avoiding duplicate selector choices.
+ * `omit` drops dimensions a given log type cannot render (no data source, or duplicate of a base column). */
 export function optionalLogColumns<R>(
   existing: ReadonlyArray<LogColumn<R>>,
   values: Partial<Record<LogDimensionKey, (row: R) => string | number>>,
+  options: { omit?: ReadonlyArray<LogDimensionKey> } = {},
 ): Array<LogColumn<R, LogDimensionKey>> {
   const subIds = Array.from({ length: 10 }, (_, i) => [`subId${i + 1}` as LogDimensionKey, `Sub ID ${i + 1}`] as const);
-  const dimensions = [...DIMENSIONS.slice(0, 21), ...subIds, ...DIMENSIONS.slice(21)];
+  const anchor = DIMENSIONS.findIndex(([key]) => key === "externalId") + 1;
+  const dimensions = [...DIMENSIONS.slice(0, anchor), ...subIds, ...DIMENSIONS.slice(anchor)];
+  const omit = new Set<string>(options.omit ?? []);
   return dimensions
-    .filter(([key, label]) => !existing.some((c) => c.key === key || c.label === label))
+    .filter(([key, label]) => !omit.has(key) && !existing.some((c) => c.key === key || c.label === label))
     .map(([key, label]) => ({
       key,
       label,

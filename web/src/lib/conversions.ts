@@ -247,6 +247,16 @@ const CONVERSION_COLUMN_CANDIDATES: ConversionColumn[] = [
     label: "Click captured at (UTC)",
     value: (r) => (r.contextCapturedAt ? fmtDateTime(r.contextCapturedAt) : DASH),
   },
+  // 点击日志已移除 X-Requested-With（直接点击恒为空值）；转化日志仍展示原始点击抓到的该字段。
+  {
+    key: "requestedWith",
+    label: "X-Requested-With",
+    value: (r) => {
+      if (r.contextState !== "captured") return DASH;
+      const raw = r.context?.xRequestedWith ?? r.requestContext?.xRequestedWith;
+      return typeof raw === "string" && raw.trim() !== "" && raw !== "—" ? raw : DASH;
+    },
+  },
   ...CLICK_COLUMNS.filter(
     (column) =>
       !BASE_CONVERSION_COLUMNS.some((base) => base.key === column.key || base.label === column.label) &&

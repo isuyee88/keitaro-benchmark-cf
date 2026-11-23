@@ -47,24 +47,23 @@ const expectedLabels = [
   "OS version",
   "Browser",
   "Browser version",
-  "IP 1.2.*.*",
-  "IP 1.2.3.*",
   "Cost",
   "Domain",
   "Domain group ID",
   "Domain group",
   "Year",
 ];
-
 afterEach(() => vi.unstubAllGlobals());
 
 describe("log selector catalogs", () => {
-  for (const [name, columns] of [
-    ["clicks", CLICK_COLUMNS],
-    ["conversions", CONVERSION_COLUMNS],
+  // 点击日志按用户 2026-11-23 的指定不展示 X-Requested-With（直接点击恒为 No value）。
+  const clickExpectedLabels = expectedLabels.filter((label) => label !== "X-Requested-With");
+  for (const [name, columns, labels] of [
+    ["clicks", CLICK_COLUMNS, clickExpectedLabels],
+    ["conversions", CONVERSION_COLUMNS, expectedLabels],
   ] as const) {
     it(`${name} exposes the complete reference optional catalog with unique keys`, () => {
-      expect(columns.map((c) => c.label)).toEqual(expect.arrayContaining(expectedLabels));
+      expect(columns.map((c) => c.label)).toEqual(expect.arrayContaining([...labels]));
       expect(new Set(columns.map((c) => c.key)).size).toBe(columns.length);
     });
   }
@@ -111,12 +110,27 @@ describe("log selector catalogs", () => {
 
   it("does not present uncollected dimensions as real values", () => {
     for (const columns of [CLICK_COLUMNS, CONVERSION_COLUMNS]) {
-      for (const key of ["ipMask16", "osVersion"]) {
+      for (const key of ["osVersion", "mobileOperator"]) {
         const column = columns.find((c) => c.key === key)!;
         expect(column.missing).toBe(true);
         expect(column.value({} as never)).toBe("—");
       }
     }
+  });
+
+  it("drops duplicate-IP and unusable click dimensions but keeps them where they carry data", () => {
+    const clickKeys = CLICK_COLUMNS.map((c) => String(c.key));
+    const conversionKeys = CONVERSION_COLUMNS.map((c) => String(c.key));
+    // 用户 2026-11-23：IP 1.2.*.* / IP 1.2.3.* 未采集且与 IP 列重复 → 两类日志都移除。
+    for (const key of ["ipMask16", "ipMask24"]) {
+      expect(clickKeys).not.toContain(key);
+      expect(conversionKeys).not.toContain(key);
+    }
+    // X-Requested-With 在点击日志恒为 No value（直接点击不发该头）→ 点击日志移除；转化日志保留原始点击值。
+    expect(clickKeys).not.toContain("requestedWith");
+    expect(conversionKeys).toContain("requestedWith");
+    expect(CLICK_COLUMNS.map((c) => c.label)).not.toContain("X-Requested-With");
+    expect(CONVERSION_COLUMNS.map((c) => c.label)).toContain("X-Requested-With");
   });
 
   it("migrates obsolete Subid selections to click identity without aliasing business Sub IDs", () => {
