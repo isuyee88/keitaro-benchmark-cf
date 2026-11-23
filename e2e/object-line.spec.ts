@@ -9,7 +9,7 @@ test("related filter options paginate beyond 200 and preserve saved IDs", async 
   await page.goto("/campaigns?source=old-source");
   const source = page.getByTestId("filter-source");
   await expect(source).toHaveValue("old-source");
-  await page.getByRole("button", { name: "Load more All sources", exact: true }).click();
+  await page.getByTestId("filter-load-more-source").click();
   await expect(source.locator('option[value="source-200"]')).toHaveText("Source 200");
   await source.selectOption("source-200");
   await expect(page).toHaveURL(/source=source-200/);
