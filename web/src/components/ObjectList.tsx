@@ -975,6 +975,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                 <button
                   type="button"
                   className="tc-btn"
+                  data-testid={`filter-load-more-${f.key}`}
                   aria-label={L("Load more") + " " + L(f.label)}
                   disabled={optionsQuery.isFetchingNextPage}
                   onClick={() => void optionsQuery.fetchNextPage()}
