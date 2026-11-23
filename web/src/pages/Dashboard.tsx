@@ -50,7 +50,15 @@ const RECENT_COLUMNS: Array<GridColumn<ClickRow>> = [
   {
     key: "id",
     label: RECENT_CLICK_UUID.label,
-    render: (row) => <span className="font-mono text-xs">{RECENT_CLICK_UUID.value(row)}</span>,
+    // #463：完整 UUID 长串挤占列宽且不可读；截断显示 + title 保全值（Keitaro 用短 Event id）。
+    render: (row) => {
+      const full = String(RECENT_CLICK_UUID.value(row));
+      return (
+        <span className="block max-w-[96px] truncate font-mono text-xs" title={full}>
+          {full}
+        </span>
+      );
+    },
   },
   { key: "ts", label: "Date and time", render: (row) => fmtDateTime(row.ts) },
   { key: "campaign", label: "Campaign", render: (row) => row.campaignId },
@@ -105,6 +113,20 @@ function PanelTable({
       rows={rows.slice(0, 8)}
       getKey={(r) => r.name}
       columns={columns}
+      // #463：补合计尾行（Keitaro 每表底部有汇总）。只汇总当前展示的前 8 行，
+      // 与表格所见一致；首列显示 Σ，数值列求和，非数值列留空。
+      totalsRow={{
+        cells: [
+          "Σ",
+          ...DASHBOARD_PANEL_COLUMN_OPTIONS.filter((column) => selectedColumns.includes(column.key)).map((column) => {
+            const values = rows
+              .slice(0, 8)
+              .map((row) => dashboardPanelMetricValue(dim, column.key, row))
+              .filter((value): value is number => typeof value === "number");
+            return values.length ? fmtInt(values.reduce((sum, value) => sum + value, 0)) : "";
+          }),
+        ],
+      }}
     />
   );
 }
