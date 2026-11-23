@@ -122,7 +122,8 @@ describe("Campaign transfer observations and single-entry cost", () => {
     expect(points().map((point) => point.blobs[12])).toEqual(["root-sub", "root-sub", "root-sub"]);
     expect(points().map((point) => point.doubles[0])).toEqual([1, 1, 1]);
     expect(unique).toHaveBeenCalledTimes(1);
-    expect(idFromName.mock.calls).toEqual([["1"]]);
+    // #455：访客级 DO 分片带 colo 后缀（测试请求无 cf.colo → unknown），仍是同一个分片。
+    expect(idFromName.mock.calls).toEqual([["1|unknown"]]);
     expect(getShard).toHaveBeenCalledTimes(1);
   });
 

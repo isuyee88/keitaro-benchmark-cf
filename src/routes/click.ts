@@ -395,6 +395,15 @@ click.get("/:token", async (c) => {
   return executeClick(c, entryPayload);
 });
 
+/** 访客级 DO 分片名（#455）：唯一性/绑定/访客包留在入口 colo 本地。
+ * 按 campaignId 单点命名时，全球点击都跨洲往返到同一个 DO（生产实测该 RPC 占点击耗时 64%）。
+ * Cloudflare anycast 让同一客户端稳定落在同一 colo，因此 colo 作用域的判重语义与真实访客一致；
+ * 容量计数（flow_cap）是 Campaign 级语义，必须全局，仍用裸 campaignId（见 flowCapReached）。
+ * UNIQUE_SCOPE=global 时退回旧命名，作为跨 colo 重复率异常时的回滚开关。 */
+function visitorShardName(campaignId: string, colo: string, scope: string | undefined): string {
+  return scope === "global" ? campaignId : `${campaignId}|${colo || "unknown"}`;
+}
+
 /** Runs the one canonical click path for browser tracking and authenticated Click API requests. */
 export async function executeClick(
   c: Context<{ Bindings: Env }>,
@@ -665,7 +674,8 @@ export async function executeClick(
   };
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
   if (runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
-    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(entryPayload.campaignId)) as unknown as UniqueStub;
+    const visitorShard = visitorShardName(entryPayload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE);
+    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub;
     uniqueStub = stub;
     // #347 Phase 2：global 层同步 RPC，与 campaign+stream 批处理并行发起（不起串行新增跳）。
     // binding 缺失或 RPC 异常 → globalUnique=null（不可用），不冒充「不唯一」。
@@ -727,12 +737,10 @@ export async function executeClick(
       (row) => row.type === "limit_clicks" && row.mode !== "IS_NOT" && row.values.length > 0,
     );
     if (!rows.length) return false;
-    const stub =
-      campaignId === entryPayload.campaignId && uniqueStub
-        ? uniqueStub
-        : env.UNIQUE_DO
-          ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId)) as unknown as UniqueStub)
-          : null;
+    // 容量计数必须全局：不能用 colo 作用域的访客分片，否则每个 colo 各自计 K，上限被放大。
+    const stub = env.UNIQUE_DO
+      ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId)) as unknown as UniqueStub)
+      : null;
     if (!stub || typeof stub.reserveFlowClick !== "function") return false;
     const caps = rows
       .map((row) => ({ window: row.window ?? "rolling_24h", limit: Number(row.values[0]) }))
@@ -866,7 +874,11 @@ export async function executeClick(
       const bindingStub =
         payload.campaignId === entryPayload.campaignId
           ? uniqueStub
-          : (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as UniqueStub);
+          : (env.UNIQUE_DO.get(
+              env.UNIQUE_DO.idFromName(
+                visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+              ),
+            ) as unknown as UniqueStub);
       // 闭包里会丢失外层 narrowing，先把已判真的 generation 取成常量。
       const bindingGeneration = campaignCfg.bindingGeneration;
       const result = await timed(timingOn, c, "do-visitor-binding", () =>
@@ -1182,7 +1194,11 @@ export async function executeClick(
       const targetBinding =
         browser && campaignCfg?.bindingGeneration
           ? independentVisitorBinding(
-              env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as VisitorBundleStub,
+              env.UNIQUE_DO.get(
+                env.UNIQUE_DO.idFromName(
+                  visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+                ),
+              ) as unknown as VisitorBundleStub,
               {
                 visitorKey: browser.visitorKey,
                 generation: campaignCfg.bindingGeneration,
@@ -1325,7 +1341,11 @@ export async function executeClick(
     try {
       const browser = await identity();
       const pair = await pairedVisitorBinding(
-        env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(payload.campaignId)) as unknown as VisitorBundleStub,
+        env.UNIQUE_DO.get(
+          env.UNIQUE_DO.idFromName(
+            visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+          ),
+        ) as unknown as VisitorBundleStub,
         {
           visitorKey: browser.visitorKey,
           generation: campaignCfg.bindingGeneration,
