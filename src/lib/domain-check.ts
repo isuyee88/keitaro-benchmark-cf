@@ -43,9 +43,15 @@ async function queryDns(hostname: string, type: "A" | "AAAA" | "NS"): Promise<Dn
   url.searchParams.set("type", type);
   const res = await fetch(url.toString(), {
     headers: { accept: "application/dns-json" },
-    redirect: "error",
+    // Workers fetch 不实现 redirect:"error"（运行时抛 Invalid redirect value，探测因此长期全失败）。
+    // 用 manual 并显式把 3xx 当失败，保持「不跟随到任意目的地」的原意。
+    redirect: "manual",
     signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
   });
+  if (res.status >= 300 && res.status < 400) {
+    await res.body?.cancel();
+    throw new Error("dns query refused redirect: HTTP " + res.status);
+  }
   if (!res.ok) {
     await res.body?.cancel();
     throw new Error("dns query failed: HTTP " + res.status);

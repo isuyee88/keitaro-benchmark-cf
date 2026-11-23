@@ -1247,7 +1247,8 @@ describe("#50 Domains 健康监控", () => {
           continue;
         }
         expect(url.href).toBe("https://cloudflare-dns.com/dns-query");
-        expect(init?.redirect ?? (input instanceof Request ? input.redirect : undefined)).toBe("error");
+        // #436：Workers 不支持 redirect:"error"，改用 manual + 显式拒绝 3xx。
+        expect(init?.redirect ?? (input instanceof Request ? input.redirect : undefined)).toBe("manual");
       }
     } finally {
       fetchMock.mockRestore();
