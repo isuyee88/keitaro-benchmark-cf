@@ -25,6 +25,7 @@ async function fixture(page: Page, count = 121) {
     const method = route.request().method();
     if (path === "/api/admin/auth/me") return route.fulfill({ json: { ok: true, sub: "admin" } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { currency: "EUR" } });
+    if (path === "/api/admin/users" && method === "GET") return route.fulfill({ json: { ok: true, users: [] } });
     if (path === "/api/admin/exports" && method === "POST") {
       const data = route.request().postDataJSON();
       const row = {
@@ -250,11 +251,11 @@ test("#194 returning through the sidebar opens a fresh window within the cache l
   await page.goto("/reports/exported");
   await expect(page.getByTestId("exports-page-range")).toHaveText("1–25 of 121");
   await expect(page).toHaveURL(/snapshot=121/);
-  await page.getByRole("link", { name: "Users", exact: true }).click();
+  await page.getByTestId("app-sidebar").locator('a[href="/users"]').click();
   await expect(page.getByRole("heading", { name: "Users", exact: true })).toBeVisible();
   state.insert();
-  const link = page.getByRole("link", { name: "Exported reports", exact: true });
-  if (!(await link.isVisible())) await page.getByRole("button", { name: "Reports", exact: true }).click();
+  const link = page.getByTestId("app-sidebar").locator('a[href="/reports/exported"]');
+  if (!(await link.isVisible())) await page.getByTestId("app-nav-reports").click();
   await link.click();
   await expect(page.getByTestId("exports-page-range")).toHaveText("1–25 of 122");
   await expect(page.getByTestId("exports-row-122")).toContainText("fresh-export.csv");

@@ -42,8 +42,8 @@ test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) 
   let reached = false;
   for (let i = 0; i < 20; i++) {
     await page.keyboard.press("Tab");
-    const text = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
-    if (text === "Offers") {
+    const href = await page.evaluate(() => document.activeElement?.getAttribute("href"));
+    if (href === "/offers") {
       reached = true;
       break;
     }

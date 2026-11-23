@@ -580,13 +580,18 @@ test("Create report: filter chips travel to the grouped API", async ({ page }) =
   await page.goto("/reports/create");
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Source", exact: true }).click();
-  await page.getByLabel("Source", { exact: true }).fill("src-a");
+  await page.getByLabel("Source — value", { exact: true }).fill("src-a");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await page.getByRole("button", { name: "Create", exact: true }).click();
 
   await expect(page.getByText("Filters: Source=src-a")).toBeVisible();
-  const last = requests[requests.length - 1];
-  expect(last.searchParams.get("filter_sourceId")).toBe("src-a");
+  await expect
+    .poll(() =>
+      requests.some(
+        (url) => url.searchParams.get("dims") === "offerId" && url.searchParams.get("filter_sourceId") === "src-a",
+      ),
+    )
+    .toBe(true);
 
   expect(errors).toEqual([]);
 });
@@ -901,8 +906,8 @@ test("#210 export history refreshes after an export from another page", async ({
   await page.goto("/reports/exported");
   await expect(page.getByTestId("exports-empty")).toBeVisible();
   const sidebar = page.getByLabel("主导航");
-  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
-  await sidebar.getByRole("link", { name: "Create report", exact: true }).click();
+  await sidebar.getByTestId("app-nav-reports").click();
+  await sidebar.locator('a[href="/reports/create"]').click();
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByTestId("report-table")).toBeVisible();
@@ -911,7 +916,7 @@ test("#210 export history refreshes after an export from another page", async ({
   );
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await recorded;
-  await sidebar.getByRole("link", { name: "Exported reports", exact: true }).click();
+  await sidebar.locator('a[href="/reports/exported"]').click();
   await expect(page.getByTestId("exports-row-fresh-export")).toBeVisible();
 });
 
@@ -926,8 +931,8 @@ test("#210 report builder refreshes runtime metrics after settings save", async 
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByTestId("report-table")).toBeVisible();
   const sidebar = page.getByLabel("主导航");
-  await sidebar.getByRole("button", { name: "Settings", exact: true }).click();
-  await sidebar.getByRole("link", { name: "Custom metrics", exact: true }).click();
+  await sidebar.getByTestId("app-nav-settings").click();
+  await sidebar.locator('a[href="/settings/custom-metrics"]').click();
   await page.getByTestId("custom-metric-add").click();
   const dialog = page.getByRole("dialog", { name: "Custom metric", exact: true });
   await dialog.getByLabel("Name", { exact: true }).fill("Fresh metric");
@@ -938,8 +943,8 @@ test("#210 report builder refreshes runtime metrics after settings save", async 
   );
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await saved;
-  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
-  await sidebar.getByRole("link", { name: "Create report", exact: true }).click();
+  await sidebar.getByTestId("app-nav-reports").click();
+  await sidebar.locator('a[href="/reports/create"]').click();
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await page.getByTestId("column-picker").click();

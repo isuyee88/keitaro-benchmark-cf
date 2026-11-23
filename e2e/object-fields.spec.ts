@@ -332,6 +332,9 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
     "HTTP 302 — Temporary redirect",
     "HTML meta refresh",
     "JavaScript redirect",
+    "REMOTE — resolve next URL from remote page",
+    "FormSubmit — auto-submitting POST form",
+    "CURL — show page without redirect",
   ]);
   await redirect.selectOption({ label: "HTTP 301 — Permanent redirect" });
   await expect(redirect).toHaveValue("301");
@@ -692,8 +695,8 @@ test("#253 saving Geo profiles invalidates the narrow projection within the same
   expect(control.calls).toBe(1);
   expect(control.settingsReads).toHaveLength(0);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("button", { name: "Maintenance", exact: true }).first().click();
-  await page.getByRole("link", { name: "Geo profiles", exact: true }).first().click();
+  await page.getByTestId("app-nav-maintenance").click();
+  await page.getByTestId("app-sidebar").locator('a[href="/maintenance/geo-profiles"]').click();
   await page.getByTestId("geo-profile-create").click();
   const dialog = page.getByRole("dialog", { name: "Geo profile" });
   await dialog.getByLabel("Name", { exact: true }).fill("Fresh DACH");
@@ -1374,6 +1377,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
     total_cap: 1500,
     conversion_timezone: "America/New_York",
   });
+  await expect(page).toHaveURL(/\/offers$/);
 
   // campaigns：tracking cookies / visitor 绑定 / 自动成本；API 凭证由独立控件管理。
   await page.goto("/campaigns/new");
@@ -1397,6 +1401,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
     use_title_as_keyword: 1,
     send_query_params: 1,
   });
+  await expect(page).toHaveURL(/\/campaigns$/);
 
   await page.goto("/campaigns/new");
   await page.getByLabel("Campaign name", { exact: true }).fill("Campaign TTL");
@@ -1404,6 +1409,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await page.getByTestId("entity-form-submit").click();
   await expect.poll(() => posts.length).toBe(3);
   expect(posts[2].body).toMatchObject({ cookies_ttl: 7776000 });
+  await expect(page).toHaveURL(/\/campaigns$/);
 
   // landings：state 三态（#144）。
   await page.goto("/landings/new");
@@ -1414,6 +1420,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await landingDialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => posts.length).toBe(4);
   expect(posts[3].body).toMatchObject({ state: "paused" });
+  await expect(page).toHaveURL(/\/landings$/);
 
   // domains：404 兜底成对字段 + 索引卫生（#147 面一）。
   await page.goto("/domains/new");
