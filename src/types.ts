@@ -49,6 +49,9 @@ export interface Env {
   CLICK_READ_MODE?: string;
   /** #379：live-config 边缘缓存 TTL 秒数（默认 60）；设 0/负/非法 → 回落 60。 */
   CLICK_CONFIG_CACHE_TTL?: string;
+  /** #455：访客级 DO 分片作用域。默认 colo（唯一性/绑定留在入口 colo，避免跨洲往返）；
+   * 设为 global 退回按 campaignId 单点命名（跨 colo 重复率异常时的回滚开关）。 */
+  UNIQUE_SCOPE?: string;
   CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
