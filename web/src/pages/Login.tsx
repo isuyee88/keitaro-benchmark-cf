@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
-import { login } from "../lib/auth";
+import { login, LoginError, type LoginFailure } from "../lib/auth";
 import { assetSrc, useBranding } from "../lib/branding";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 
@@ -11,7 +11,7 @@ export default function Login() {
   const branding = useBranding();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LoginFailure | null>(null);
   const [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -25,7 +25,7 @@ export default function Login() {
       const next = params.get("next");
       navigate(next && next.startsWith("/") ? next : "/", { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("_49"));
+      setError(err instanceof LoginError ? err.reason : "unavailable");
     } finally {
       setBusy(false);
     }
@@ -72,7 +72,7 @@ export default function Login() {
         </label>
         {error && (
           <p role="alert" className="rounded-md bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]">
-            {error}
+            {t(`login.error.${error}`)}
           </p>
         )}
         <button

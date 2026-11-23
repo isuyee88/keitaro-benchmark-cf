@@ -30,6 +30,8 @@ export default defineConfig({
   retries: process.env.PLAYWRIGHT_BASE_URL ? 1 : 0,
   use: {
     baseURL: BASE_URL,
+    // Existing Chinese UI contracts must not depend on the host browser locale.
+    locale: "zh-CN",
     trace: "on-first-retry",
     // 管理路由有客户端守卫：默认注入本地会话 token（API 层仍由各 spec 的 route mock 承担）。
     // auth.spec.ts 显式清空 storageState 来测未登录分支。

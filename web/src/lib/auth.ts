@@ -37,21 +37,41 @@ interface LoginResponse {
   expires_in: number;
 }
 
-/** 登录失败抛 Error（message = 后端 error 文案）；成功写入 token。 */
-export async function login(username: string, password: string): Promise<LoginResponse> {
-  const res = await fetch("/api/admin/auth/login", {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ username, password }),
-  });
-  let body: (Partial<LoginResponse> & { error?: string }) | null = null;
-  try {
-    body = (await res.json()) as Partial<LoginResponse> & { error?: string };
-  } catch {
-    body = null;
+export type LoginFailure = "credentials" | "rateLimited" | "invalidRequest" | "network" | "unavailable";
+
+export class LoginError extends Error {
+  constructor(readonly reason: LoginFailure) {
+    super(reason);
+    this.name = "LoginError";
   }
-  if (!res.ok || !body?.token) {
-    throw new Error(body?.error ?? `登录失败（HTTP ${res.status}）`);
+}
+
+/** 成功写入 token；失败仅向界面暴露稳定类别，不透传后端文本。 */
+export async function login(username: string, password: string): Promise<LoginResponse> {
+  let res: Response;
+  try {
+    res = await fetch("/api/admin/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+  } catch {
+    throw new LoginError("network");
+  }
+  if (!res.ok) {
+    if (res.status === 401) throw new LoginError("credentials");
+    if (res.status === 429) throw new LoginError("rateLimited");
+    if (res.status === 400) throw new LoginError("invalidRequest");
+    throw new LoginError("unavailable");
+  }
+  let body: Partial<LoginResponse> | null;
+  try {
+    body = (await res.json()) as Partial<LoginResponse>;
+  } catch {
+    throw new LoginError("unavailable");
+  }
+  if (body?.ok !== true || typeof body.token !== "string" || !body.token) {
+    throw new LoginError("unavailable");
   }
   setToken(body.token);
   return body as LoginResponse;

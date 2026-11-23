@@ -32,6 +32,7 @@ export type IconName =
   | "external"
   | "sun"
   | "moon"
+  | "monitor"
   // #147/#303：Cloudflare 附挂动作图标。
   | "link"
   | "link-off";
@@ -221,6 +222,12 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   moon: <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />,
+  monitor: (
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M12 17v4M8 21h8" />
+    </>
+  ),
   // #147/#303：附挂（link）/ 解除附挂（link-off，链断）。
   link: (
     <>

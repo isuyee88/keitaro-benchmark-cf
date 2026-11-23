@@ -3,6 +3,7 @@
 // 仅登录会话请求；失败静默（联想是增强，不阻塞导航搜索）。
 // onState 把首命中与 busy 回传 AppShell（回车直达 + 占位文案）；onNavigate 直达列表页并预填 q。
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { listEntitiesPage, type EntityName } from "../lib/entities";
 
 export interface ObjectHit {
@@ -27,6 +28,7 @@ export default function SearchObjectHits({
   onState: (s: { first: ObjectHit | null; busy: boolean }) => void;
   onNavigate: (path: string, q: string) => void;
 }) {
+  const { t } = useTranslation();
   const [objectHits, setObjectHits] = useState<ObjectHit[]>([]);
 
   // #84：query 变化发起防抖搜索——同步清空命中属 setState 同步调用，豁免：
@@ -76,7 +78,7 @@ export default function SearchObjectHits({
       {objectHits.map((hit) => (
         <div key={hit.path} data-testid={`search-object-${hit.entity}`}>
           <p className="px-3 pt-2 pb-0.5 text-xs font-medium text-[var(--tc-muted)]">
-            {OBJECT_SEARCH_ENTITIES.find((e) => e.name === hit.entity)?.label}
+            {t(`shell.nav.${OBJECT_SEARCH_ENTITIES.find((e) => e.name === hit.entity)?.label}`)}
           </p>
           {hit.rows.map((row) => (
             <button

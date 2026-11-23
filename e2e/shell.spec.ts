@@ -102,6 +102,7 @@ async function mockShell(page: import("@playwright/test").Page) {
       body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
     }),
   );
+  await page.route("**/api/admin/users", (r) => r.fulfill({ json: { ok: true, users: [] } }));
   await page.route("**/api/health", (r) =>
     r.fulfill({
       status: 200,
@@ -183,7 +184,7 @@ test("壳层几何与 token 对齐参考基线", async ({ page }) => {
   const sidebar = page.getByLabel("主导航");
   const main = page.locator("main");
   const title = page.getByRole("heading", { name: "Dashboard", exact: true });
-  const dashboard = page.getByRole("link", { name: "Dashboard", exact: true });
+  const dashboard = sidebar.getByRole("link", { name: "仪表盘", exact: true });
 
   const h = await header.boundingBox();
   const s = await sidebar.boundingBox();
@@ -221,24 +222,24 @@ test("侧栏信息架构与二级展开顺序", async ({ page }) => {
     els.map((el) => (el.querySelector("a,button")?.textContent ?? "").trim()),
   );
   expect(labels).toEqual([
-    "Dashboard",
-    "Campaigns",
-    "Landing Pages",
-    "Affiliate Networks",
-    "Offers",
-    "Traffic Sources",
-    "Reports",
-    "Trends",
-    "Domains",
-    "Users",
-    "Settings",
-    "Maintenance",
-    "Integrations",
+    "仪表盘",
+    "广告活动",
+    "落地页",
+    "联盟平台",
+    "推广产品",
+    "流量来源",
+    "报表",
+    "趋势",
+    "域名",
+    "用户",
+    "设置",
+    "维护",
+    "集成",
   ]);
 
-  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
-  await expect(sidebar.getByRole("link", { name: "Clicks log", exact: true })).toBeVisible();
-  await sidebar.getByRole("link", { name: "Clicks log", exact: true }).click();
+  await sidebar.getByRole("button", { name: "报表", exact: true }).click();
+  await expect(sidebar.getByRole("link", { name: "点击日志", exact: true })).toBeVisible();
+  await sidebar.getByRole("link", { name: "点击日志", exact: true }).click();
   await expect(page).toHaveURL(/\/reports\/clicks$/);
   await expect(page.getByRole("heading", { name: "Clicks log", exact: true })).toBeVisible();
 });
@@ -253,12 +254,59 @@ test("全局搜索可键盘跳转", async ({ page }) => {
   await expect(page).toHaveURL(/\/offers$/);
 });
 
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 375, height: 667 },
+]) {
+  test(`共享导航翻译保留分组、路由和主题（${viewport.width}px）`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await mockShell(page);
+    await page.goto("/reports/clicks");
+    if (viewport.width < 768) {
+      await expect(page.getByTestId("app-sidebar")).toHaveAttribute("inert", "");
+      const header = page.locator("header").first();
+      const brand = await header.getByRole("link", { name: "Traffic Console" }).boundingBox();
+      const language = await page.getByTestId("language-switcher").boundingBox();
+      const account = await header.getByRole("button", { name: "账户" }).boundingBox();
+      expect(brand!.x + brand!.width).toBeLessThanOrEqual(language!.x);
+      expect(account!.x + account!.width).toBeLessThanOrEqual(viewport.width);
+      await page.getByRole("button", { name: "切换侧栏" }).click();
+      await expect(page.getByTestId("app-sidebar")).not.toHaveAttribute("inert", "");
+    }
+    const sidebar = page.locator("aside");
+    await sidebar.getByRole("button", { name: "报表", exact: true }).click();
+    await expect(sidebar.getByRole("link", { name: "点击日志", exact: true })).toBeVisible();
+    await expect(page).toHaveTitle(/点击日志 · 报表/);
+    await page.getByRole("button", { name: "Switch to English" }).click();
+    await expect(sidebar.getByRole("button", { name: "Reports", exact: true })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(sidebar.getByRole("link", { name: "Clicks log", exact: true })).toBeVisible();
+    await expect(page).toHaveTitle(/Clicks log · Reports/);
+    await expect(page).toHaveURL(/\/reports\/clicks$/);
+    await expect(page.getByTestId("theme-toggle")).toHaveAccessibleName(/Change theme/);
+  });
+}
+
+test("中文全局搜索能直达报表，英文术语仍可检索", async ({ page }) => {
+  await mockShell(page);
+  await page.goto("/");
+  const search = page.getByRole("textbox", { name: "全局搜索" });
+  await search.fill("点击日志");
+  await expect(page.getByRole("option", { name: "点击日志", exact: true })).toBeVisible();
+  await search.press("Enter");
+  await expect(page).toHaveURL(/\/reports\/clicks$/);
+  await search.fill("Offers");
+  await expect(page.getByRole("option", { name: "推广产品", exact: true })).toBeVisible();
+});
+
 test("Maintenance/Status 是弹层且 Esc 可关", async ({ page }) => {
   await mockShell(page);
   await page.goto("/");
   const sidebar = page.getByLabel("主导航");
-  await sidebar.getByRole("button", { name: "Maintenance", exact: true }).click();
-  await sidebar.getByRole("button", { name: "Status", exact: true }).click();
+  await sidebar.getByRole("button", { name: "维护", exact: true }).click();
+  await sidebar.getByRole("button", { name: "状态", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Status" });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");

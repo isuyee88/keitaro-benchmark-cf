@@ -195,8 +195,8 @@ test("Templates 独立页已下线：/settings/templates 重定向到 Main", asy
 test("#137 Postback URL：真实地址、key、别名与保存", async ({ page }) => {
   const state = await open(page, "/settings/main");
   const sidebar = page.getByLabel("主导航");
-  await sidebar.getByRole("button", { name: "Settings", exact: true }).click();
-  await sidebar.getByRole("button", { name: "Postback URL", exact: true }).click();
+  await sidebar.getByTestId("app-nav-settings").click();
+  await sidebar.getByTestId("app-nav-action-postback").click();
 
   const dialog = page.getByRole("dialog", { name: "Postback URL" });
   await expect(dialog).toBeVisible();
@@ -229,8 +229,8 @@ test("#137 Postback URL：真实地址、key、别名与保存", async ({ page }
 test("Status：展示真实运行时计数与组件表", async ({ page }) => {
   await open(page, "/settings/main");
   const sidebar = page.getByLabel("主导航");
-  await sidebar.getByRole("button", { name: "Maintenance", exact: true }).click();
-  await sidebar.getByRole("button", { name: "Status", exact: true }).click();
+  await sidebar.getByTestId("app-nav-maintenance").click();
+  await sidebar.getByTestId("app-nav-action-status").click();
 
   const dialog = page.getByRole("dialog", { name: "Status" });
   const panel = dialog.getByTestId("status-panel");

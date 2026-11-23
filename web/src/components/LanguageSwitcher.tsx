@@ -3,21 +3,22 @@ import { useTranslation } from "react-i18next";
 export function LanguageSwitcher() {
   const { i18n } = useTranslation();
 
-  const toggleLanguage = () => {
-    const next = i18n.language === "zh-CN" ? "en-US" : "zh-CN";
-    i18n.changeLanguage(next);
-  };
+  const next = i18n.resolvedLanguage === "en-US" ? "zh-CN" : "en-US";
+  const label = next === "zh-CN" ? "切换到中文" : "Switch to English";
 
   return (
     <button
       type="button"
-      onClick={toggleLanguage}
+      onClick={() => void i18n.changeLanguage(next)}
       data-testid="language-switcher"
       className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10 transition-colors"
-      aria-label="Switch language"
-      title={i18n.language === "zh-CN" ? "Switch to English" : "切换到中文"}
+      aria-label={label}
+      title={label}
+      lang={next}
     >
       <svg
+        aria-hidden="true"
+        focusable="false"
         xmlns="http://www.w3.org/2000/svg"
         width="20"
         height="20"

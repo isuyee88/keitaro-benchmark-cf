@@ -65,7 +65,7 @@ test("登录成功 → 写入 token 并回到 next 页", async ({ page }) => {
   expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBe("e2e-jwt");
 });
 
-test("登录失败 → role=alert 显示后端文案，仍停留登录页", async ({ page }) => {
+test("登录失败 → 本地化通用凭据提示，切换语言后仍停留登录页", async ({ page }) => {
   await page.route("**/api/admin/auth/login", (r) =>
     r.fulfill({
       status: 401,
@@ -79,7 +79,9 @@ test("登录失败 → role=alert 显示后端文案，仍停留登录页", asyn
   await page.getByLabel("密码").fill("wrong");
   await page.getByRole("button", { name: "登录" }).click();
 
-  await expect(page.getByRole("alert")).toHaveText("invalid credentials");
+  await expect(page.getByRole("alert")).toHaveText("用户名或密码不正确。");
+  await page.getByRole("button", { name: "Switch to English", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("Incorrect username or password.");
   await expect(page).toHaveURL(/\/login$/);
 });
 

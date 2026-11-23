@@ -8,6 +8,7 @@ import type { HelpTopic } from "../../lib/help";
 
 export function SettingsShell({
   title,
+  pageId,
   help,
   helpTopic,
   children,
@@ -20,6 +21,7 @@ export function SettingsShell({
   wide = false,
 }: {
   title: string;
+  pageId?: string;
   help?: string;
   /** In-app help topic opened by the header help link; defaults to general Settings. */
   helpTopic?: HelpTopic;
@@ -35,7 +37,7 @@ export function SettingsShell({
 }) {
   const helpApi = useHelp();
   return (
-    <section className="settings-page" data-testid={`settings-${title.toLowerCase().replace(/\s+/g, "-")}`}>
+    <section className="settings-page" data-testid={`settings-${pageId ?? title.toLowerCase().replace(/\s+/g, "-")}`}>
       <header className="mb-5 flex items-center gap-4">
         <h1 className="page-title mb-0">{title}</h1>
         {help && (
@@ -86,14 +88,22 @@ export function SettingsRow({
   htmlFor,
   children,
   hint,
+  responsive = false,
 }: {
   label: string;
   htmlFor?: string;
   children: ReactNode;
   hint?: string;
+  responsive?: boolean;
 }) {
   return (
-    <div className="mb-6 grid grid-cols-[211px_374px] items-start">
+    <div
+      className={
+        responsive
+          ? "mb-6 grid min-w-0 grid-cols-1 items-start gap-y-2 lg:grid-cols-[211px_minmax(0,374px)]"
+          : "mb-6 grid grid-cols-[211px_374px] items-start"
+      }
+    >
       <label htmlFor={htmlFor} className="pt-[9px] text-sm text-[var(--tc-text)]">
         {label}
       </label>
