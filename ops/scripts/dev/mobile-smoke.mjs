@@ -66,9 +66,7 @@ async function testDevice(deviceName) {
     console.log(`   ✓ Mobile breakpoint (<768px): ${isMobile ? "YES" : "NO"}`);
 
     // 6. Check no horizontal scroll
-    const hasHorizontalScroll = await page.evaluate(() => {
-      return document.documentElement.scrollWidth > document.documentElement.clientWidth;
-    });
+    const hasHorizontalScroll = await page.locator("html").evaluate((root) => root.scrollWidth > root.clientWidth);
     if (hasHorizontalScroll) {
       console.log("   ⚠ Warning: Horizontal scroll detected (may need CSS fix)");
     } else {

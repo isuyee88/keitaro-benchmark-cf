@@ -64,6 +64,57 @@ test("measures the first hop of a redirect and redacts the URL", async (t) => {
   assert.equal(result.worker_ms.p95, 4.25);
 });
 
+test("strict 302 rejects partial success and separates cache sources", async (t) => {
+  let requests = 0;
+  const origin = await serve(t, (_req, res) => {
+    requests++;
+    if (requests === 1) res.writeHead(200);
+    else if (requests === 2) res.writeHead(302, { location: "https://unexpected.invalid/private" });
+    else res.writeHead(302, { location: "/fixture?token=private", "server-timing": "cfg-src:d1;dur=0, worker;dur=4" });
+    res.end();
+  });
+  const { code, stdout, stderr } = await runProbe(`${origin}/c/fixture`, "3", "1000", `${origin}/fixture`);
+  const result = JSON.parse(stdout);
+  assert.equal(requests, 3);
+  assert.equal(code, 1);
+  assert.equal(result.successful, 1);
+  assert.equal(result.acceptance.passed, false);
+  assert.equal(result.acceptance.wrong_destination, 1);
+  assert.equal(result.by_config_source.d1.n, 1);
+  assert.doesNotMatch(stdout + stderr, /private|unexpected/);
+});
+
+test("strict 302 accepts matching fast responses and reports unknown cache source", async (t) => {
+  let requests = 0;
+  const origin = await serve(t, (_req, res) => {
+    requests++;
+    res.writeHead(302, { location: "/fixture?click=private" });
+    res.end();
+  });
+  const { code, stdout } = await runProbe(`${origin}/c/fixture`, "3", "2000", `${origin}/fixture`);
+  const result = JSON.parse(stdout);
+  assert.equal(requests, 3);
+  assert.equal(code, 0);
+  assert.equal(result.acceptance.passed, true);
+  assert.equal(result.by_config_source.unknown.n, 3);
+  assert.equal(result.worker_ms.missing, 3);
+});
+
+test("strict 302 uses a strict client P95 threshold, not Worker duration", async (t) => {
+  const origin = await serve(t, (_req, res) => {
+    res.setHeader("location", "/fixture");
+    res.setHeader("server-timing", "worker;dur=1, cfg-src:memo;dur=0");
+    res.writeHead(302);
+    setTimeout(() => res.end(), 350);
+  });
+  const { code, stdout } = await runProbe(`${origin}/c/fixture`, "1", "2000", `${origin}/fixture`);
+  const result = JSON.parse(stdout);
+  assert.equal(code, 1);
+  assert.ok(result.p95 >= 300);
+  assert.equal(result.worker_ms.p95, 1);
+  assert.equal(result.by_config_source.memo.n, 1);
+});
+
 test("excludes HTTP, timeout, and network failures from both timing summaries", async (t) => {
   let requests = 0;
   const origin = await serve(t, (req, res) => {
