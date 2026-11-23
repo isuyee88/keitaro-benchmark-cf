@@ -84,8 +84,8 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
   await expect(page).toHaveURL(/\/offers\/new$/);
   await expect(page.getByRole("heading", { name: "Create Offer", exact: true })).toBeVisible();
 
-  await page.getByLabel("Offer name").fill("Offer E2E");
-  await page.getByLabel("URL").fill("https://example.com/e2e");
+  await page.getByTestId("field-offers-name").fill("Offer E2E");
+  await page.getByTestId("field-offers-url").fill("https://example.com/e2e");
   await page.getByRole("button", { name: "Create", exact: true }).click();
 
   await expect(page).toHaveURL(/\/offers$/);
@@ -93,7 +93,7 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
 
   await page.getByRole("link", { name: "Offer E2E" }).click();
   await expect(page.getByRole("heading", { name: "Offer #offer-1", exact: true })).toBeVisible();
-  await page.getByLabel("Offer name").fill("Offer E2E 2");
+  await page.getByTestId("field-offers-name").fill("Offer E2E 2");
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(page).toHaveURL(/\/offers$/);
@@ -123,8 +123,8 @@ test("服务端校验失败（409 唯一冲突）在表单上方显示", async (
   );
 
   await page.goto("/offers/new");
-  await page.getByLabel("Offer name").fill("dup");
-  await page.getByLabel("URL").fill("https://example.com/dup");
+  await page.getByTestId("field-offers-name").fill("dup");
+  await page.getByTestId("field-offers-url").fill("https://example.com/dup");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("unique constraint violated");
   await expect(page).toHaveURL(/\/offers\/new$/);
