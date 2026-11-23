@@ -215,11 +215,11 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   });
   await page.goto("/campaigns/c1");
 
-  await pickRelation(page, "Domain ID", "campaign.example.test");
-  await page.getByLabel("Alias").fill("cmp-alias");
-  await pickRelation(page, "Group", "Group A");
-  await pickRelation(page, "Source", "Facebook Ads");
-  const rotation = page.getByLabel("Flow rotation", { exact: true });
+  await pickRelation(page, "域名", "campaign.example.test");
+  await page.getByLabel("别名").fill("cmp-alias");
+  await pickRelation(page, "分组", "Group A");
+  await pickRelation(page, "流量来源", "Facebook Ads");
+  const rotation = page.getByLabel("Flow 轮换", { exact: true });
   await expect(rotation).toHaveValue("weighted");
   await expect(rotation.locator("option")).toHaveText([
     "Weight-based",
@@ -228,8 +228,8 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   ]);
   await rotation.selectOption({ label: "Random (equal weight)" });
   await expect(rotation).toHaveValue("random");
-  await page.getByLabel("Cost model").selectOption("cpa");
-  await page.getByLabel("Cost", { exact: true }).fill("12.5");
+  await page.getByLabel("成本模式").selectOption("cpa");
+  await page.getByLabel("成本", { exact: true }).fill("12.5");
 
   await page.getByRole("button", { name: "Parameters", exact: true }).click();
   await page.getByRole("button", { name: "Add Parameter" }).click();
@@ -285,11 +285,11 @@ test("#15 Campaign General/Parameters/S2S 保存后刷新仍在", async ({ page 
   ]);
 
   await page.reload();
-  await expect(page.getByLabel("Domain ID")).toHaveValue("campaign.example.test");
-  await expect(page.getByLabel("Alias")).toHaveValue("cmp-alias");
-  await expect(page.getByLabel("Flow rotation")).toHaveValue("random");
-  await expect(page.getByLabel("Flow rotation").locator("option:checked")).toHaveText("Random (equal weight)");
-  await expect(page.getByLabel("Cost", { exact: true })).toHaveValue("12.5");
+  await expect(page.getByLabel("域名")).toHaveValue("campaign.example.test");
+  await expect(page.getByLabel("别名")).toHaveValue("cmp-alias");
+  await expect(page.getByLabel("Flow 轮换")).toHaveValue("random");
+  await expect(page.getByLabel("Flow 轮换").locator("option:checked")).toHaveText("Random (equal weight)");
+  await expect(page.getByLabel("成本", { exact: true })).toHaveValue("12.5");
 
   // #72：reload 后 Method/Statuses/参数矩阵回读一致。
   await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
@@ -1380,12 +1380,12 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await page.getByLabel("Campaign name", { exact: true }).fill("Campaign Align");
   await expect(page.getByLabel("Token ({campaign})")).toHaveCount(0);
   await expect(page.getByTestId("campaign-click-api")).toContainText("Save this Campaign before enabling Click API");
-  await page.getByLabel("Bind visitors").selectOption("slo");
-  await page.getByLabel("Cost auto").check();
+  await page.getByLabel("绑定访客").selectOption("slo");
+  await page.getByLabel("自动成本").check();
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
-  await page.getByLabel("Send se_referrer").check();
-  await page.getByLabel("Use <title> as keyword").check();
-  await page.getByLabel("Send query params").check();
+  await page.getByLabel("传递 se_referrer").check();
+  await page.getByLabel("用 <title> 作关键词").check();
+  await page.getByLabel("透传查询参数").check();
   await page.getByTestId("entity-form-submit").click();
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1].body).toMatchObject({
@@ -1400,7 +1400,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
 
   await page.goto("/campaigns/new");
   await page.getByLabel("Campaign name", { exact: true }).fill("Campaign TTL");
-  await page.getByLabel("Cookies TTL (seconds)").fill("7776000");
+  await page.getByLabel("Cookies 有效期").fill("7776000");
   await page.getByTestId("entity-form-submit").click();
   await expect.poll(() => posts.length).toBe(3);
   expect(posts[2].body).toMatchObject({ cookies_ttl: 7776000 });
@@ -1443,11 +1443,11 @@ test("#203 API validation identifies the invalid numeric field and preserves for
 
   await page.goto("/campaigns/new");
   await page.getByLabel("Campaign name", { exact: true }).fill("Validation feedback");
-  await page.getByLabel("Cookies TTL (seconds)").fill("0");
+  await page.getByLabel("Cookies 有效期").fill("0");
   await page.getByTestId("entity-form-submit").click();
   await expect(page.getByRole("alert")).toContainText("cookies_ttl: Must be at least 1");
   await expect(page.getByLabel("Campaign name", { exact: true })).toHaveValue("Validation feedback");
-  await expect(page.getByLabel("Cookies TTL (seconds)")).toHaveValue("0");
+  await expect(page.getByLabel("Cookies 有效期")).toHaveValue("0");
 });
 
 test("#203 optional numeric fields preserve null when created blank or cleared on edit", async ({ page }) => {
@@ -1461,11 +1461,11 @@ test("#203 optional numeric fields preserve null when created blank or cleared o
   expect(campaign.cookies_ttl).toBeNull();
 
   await page.goto(`/campaigns/${campaign.id}`);
-  await expect(page.getByLabel("Cookies TTL (seconds)")).toHaveValue("");
-  await page.getByLabel("Cookies TTL (seconds)").fill("86400");
+  await expect(page.getByLabel("Cookies 有效期")).toHaveValue("");
+  await page.getByLabel("Cookies 有效期").fill("86400");
   await page.getByTestId("entity-form-submit").click();
   await expect.poll(() => store.campaigns[0].cookies_ttl).toBe(86400);
-  await page.getByLabel("Cookies TTL (seconds)").fill("");
+  await page.getByLabel("Cookies 有效期").fill("");
   await page.getByTestId("entity-form-submit").click();
   await expect.poll(() => store.campaigns[0].cookies_ttl).toBeNull();
 

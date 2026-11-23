@@ -2034,9 +2034,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           fallbackOffer && campaignFlows.some((flow) => flow.state === "active")
             ? { ...f, label: `${text.label} (fallback)` }
             : { ...f, label: text.label };
-        const tip = text.help ? (
-          <HelpTip text={text.help} label={`${i18n.language === "zh-CN" ? "帮助" : "Help"}: ${text.label}`} />
-        ) : null;
+        const tip = text.help ? <HelpTip text={text.help} label={i18n.language === "zh-CN" ? "帮助" : "Help"} /> : null;
         if (f.type === "checkbox") {
           return (
             <div key={key} className="flex items-center gap-1 text-sm">
@@ -2316,7 +2314,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 )}
                 {/* #438: 出站 Tracking Link 宏构建器（仅 Tracking tab、非新建时展示）。 */}
                 {tab === "Tracking" && !isNew && name === "campaigns" && (
-                  <OutboundTrackingBuilder key={id ?? "new-campaign"} campaignId={isNew ? null : (id ?? null)} />
+                  <OutboundTrackingBuilder
+                    key={id ?? "new-campaign"}
+                    campaignId={isNew ? null : (id ?? null)}
+                    sourceId={String(form.default_source_id ?? "")}
+                  />
                 )}
                 <div className="mt-5 flex items-center gap-2">
                   <button

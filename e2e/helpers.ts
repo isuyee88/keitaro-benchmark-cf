@@ -94,6 +94,20 @@ export async function mockCampaignClickApiMetadata(page: Page): Promise<void> {
       ? route.fulfill({ json: { ok: true, enabled: false, has_token: false, issued_at: null } })
       : route.fallback(),
   );
+  // Campaign header tracking link: unmocked it reaches the real preview, returns 401 and redirects to /login.
+  // Specs that assert a specific link payload register their own route afterwards (later routes win).
+  await page.route("**/api/admin/tracking-links", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        url: "https://t.demo.example/c/1",
+        token: null,
+        campaignId: "1",
+        offerId: "",
+        issuedAt: new Date().toISOString(),
+      },
+    }),
+  );
 }
 
 export async function mockEntityApi(page: Page): Promise<void> {

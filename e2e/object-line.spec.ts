@@ -42,6 +42,17 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
 
   await page.route("**/api/admin/auth/me**", (r) => json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }));
   await mockSettingsApi(page);
+  // Campaign header tracking link: unmocked it would hit the real preview, 401, and redirect to /login.
+  await page.route("**/api/admin/tracking-links", (route) =>
+    json(route, 200, {
+      ok: true,
+      url: "https://t.demo.example/c/1",
+      token: null,
+      campaignId: "1",
+      offerId: "",
+      issuedAt: new Date().toISOString(),
+    }),
+  );
 
   // #106-S1：flows 编辑页 tasksQ 探针——未 mock 会打真 preview 401 → /login 重定向拖垮既有用例。
   await page.route("**/api/admin/flows/*/monitoring-tasks**", async (route) => {
@@ -485,16 +496,54 @@ test("#438 selects a signed destination and copies the generated channel URL", a
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
   const builder = page.getByTestId("outbound-tracking-builder");
   const link = builder.getByTestId("outbound-tracking-url");
-  await expect(link).toHaveValue("https://t.demo.example/c/1");
-  await builder.getByTestId("outbound-signed-mode").check();
+  await builder.getByTestId("outbound-signed-mode").click();
   await builder.getByRole("combobox", { name: "Fallback offer", exact: true }).selectOption("o1");
   await builder.getByTestId("outbound-tracking-sign").click();
-  await builder.getByRole("combobox", { name: "Traffic channel", exact: true }).selectOption("propellerads");
-  const expected = "https://t.demo.example/c/fixture-signed?external_id={clickid}&sub_id_1={subid}";
+  const expected = "https://t.demo.example/c/fixture-signed";
   await expect(link).toHaveValue(expected);
   await builder.getByTestId("outbound-tracking-copy").click();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("copied-link"))).toBe(expected);
   expect(requests).toEqual([{ campaignId: "1" }, { campaignId: "1", offerId: "o1" }]);
+});
+
+test("header tracking link appends the traffic source's macros and copies in one click", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: [{ ...campaign(1), id: "1", state: "active", default_offer_id: "o1", default_source_id: "s1" }],
+    offers: [{ id: "o1", name: "Offer A", url: "https://a.example", status: "active" }],
+    sources: [
+      {
+        id: "s1",
+        name: "PropellerAds",
+        status: "active",
+        api_config: JSON.stringify([
+          { name: "sub_id_1", value: "{zoneid}" },
+          { name: "external_id", value: "{clickid}" },
+          { name: "sub_id_12", value: "{removed}" },
+        ]),
+      },
+    ],
+  });
+  await page.route("**/api/admin/tracking-links", (route) =>
+    json(route, 200, {
+      ok: true,
+      url: "https://t.demo.example/c/1",
+      token: null,
+      campaignId: "1",
+      offerId: "o1",
+      issuedAt: new Date().toISOString(),
+    }),
+  );
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (value: string) => sessionStorage.setItem("copied-link", value) },
+    });
+  });
+  await page.goto("/campaigns/1");
+  const expected = "https://t.demo.example/c/1?sub_id_1={zoneid}&external_id={clickid}";
+  await expect(page.getByTestId("campaign-tracking-link-url")).toHaveText(expected);
+  await page.getByTestId("campaign-tracking-link-copy").click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("copied-link"))).toBe(expected);
 });
 
 test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({ page }) => {
@@ -610,11 +659,11 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await expect(urlQuery).toContainText("subid=%7BclickToken%7D");
   await expect(urlQuery).not.toContainText("token=");
   await expect(urlQuery).not.toContainText("se_referrer=");
-  await page.getByLabel("Send se_referrer").check();
+  await page.getByLabel("传递 se_referrer").check();
   await expect(urlQuery).toContainText("se_referrer=%7Breferrer%7D");
-  await page.getByLabel("Use <title> as keyword").check();
+  await page.getByLabel("用 <title> 作关键词").check();
   await expect(urlQuery).toContainText("keyword=%7Bkeyword%7D");
-  await page.getByLabel("Send query params").check();
+  await page.getByLabel("透传查询参数").check();
   await expect(urlQuery).not.toContainText("q_params=");
   await expect(page.getByTestId("tracking-query-forwarding")).toContainText("透传允许的实际入站参数");
   await expect(page.getByTestId("tracking-copy-button")).toBeVisible();
@@ -632,9 +681,9 @@ test("Campaign 编辑器：5 tabs + 右栏 Flows + Create Flow 弹层", async ({
   await page.getByTestId("entity-form-submit").click();
   await page.goto("/campaigns/1");
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
-  await expect(page.getByLabel("Send se_referrer")).toBeChecked();
-  await expect(page.getByLabel("Use <title> as keyword")).toBeChecked();
-  await expect(page.getByLabel("Send query params")).toBeChecked();
+  await expect(page.getByLabel("传递 se_referrer")).toBeChecked();
+  await expect(page.getByLabel("用 <title> 作关键词")).toBeChecked();
+  await expect(page.getByLabel("透传查询参数")).toBeChecked();
 });
 
 for (const name of ["campaigns", "offers", "domains"] as const) {
@@ -1137,7 +1186,7 @@ test("#22 Groups：创建 Group → 对象分配 → 列表按 Group 过滤", as
   // 对象分配：Campaign 编辑器的 Group 下拉来自 Groups 对象。
   await page.goto("/campaigns/c2");
   await page.getByRole("button", { name: "General", exact: true }).click();
-  await pickRelation(page, "Group", "VIP");
+  await pickRelation(page, "分组", "VIP");
   await page.getByRole("button", { name: "Save", exact: true }).first().click();
   await expect.poll(() => store.campaigns.find((c) => c.id === "c2")?.group_name).toBe("VIP");
 
