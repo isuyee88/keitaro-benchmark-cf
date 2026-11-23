@@ -17,6 +17,11 @@ vi.mock("./display-currency", async (importOriginal) => {
   return { ...original, useDisplayCurrency: () => original.getDisplayCurrency() };
 });
 
+vi.mock("./display-timezone", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./display-timezone")>();
+  return { ...original, useDisplayTimezone: () => original.getDisplayTimezone() };
+});
+
 function point(bucket: string, overrides: Partial<TimeSeriesPoint> = {}): TimeSeriesPoint {
   return {
     name: "",

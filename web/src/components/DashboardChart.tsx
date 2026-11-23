@@ -7,6 +7,7 @@ import { CHART_CHROME, CHART_SERIES, useChartTheme } from "../lib/chart-palette"
 import { finiteChartValue, formatChartTooltipValue } from "../lib/chart-tooltip";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { isReportMetricAvailable } from "../../../shared/report-capabilities";
+import { useDisplayTimezone } from "../lib/display-timezone";
 
 const SERIES = [
   { key: "clicks", label: "Clicks" },
@@ -48,6 +49,7 @@ export default function DashboardChart({
   compareUntilIso?: string;
 }) {
   useDisplayCurrency();
+  useDisplayTimezone();
   const theme = useChartTheme();
   const palette = CHART_SERIES[theme];
   const chrome = CHART_CHROME[theme];

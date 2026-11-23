@@ -6,6 +6,7 @@ import { yearKeyRange } from "./report-range";
 import type { FilterRule } from "../../../shared/table-filters";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
 import i18n from "./i18n";
+import { getDisplayTimezone } from "./display-timezone";
 
 // 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
 export type Dim =
@@ -514,6 +515,29 @@ const WEEKDAY_LABEL: Record<string, string> = {
 export function bucketLabel(bucket: string, kind: Bucket): string {
   if (kind === "weekday") return WEEKDAY_LABEL[bucket] ?? bucket;
   if (kind === "month") return bucket.slice(0, 7);
+  // #463：按报表时区渲染，而不是切 UTC 字符串——否则「今天」区间会显示成 16:00–23:00。
+  // API 的桶键形如 "2026-11-01 16:00:00"（空格分隔、无 Z），语义是 UTC；
+  // 直接 Date.parse 会按宿主本地时区解析，必须显式补 Z。
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(bucket) ? bucket.replace(" ", "T") + "Z" : bucket;
+  const ms = Date.parse(normalized);
+  if (Number.isFinite(ms)) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: getDisplayTimezone(),
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(new Date(ms));
+      const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+      if (kind === "hour") return `${get("hour")}:${get("minute")}`;
+      return `${get("year")}-${get("month")}-${get("day")}`;
+    } catch {
+      /* 时区非法时回落 UTC 切片 */
+    }
+  }
   if (kind === "hour") return bucket.slice(11, 16);
   return bucket.slice(0, 10);
 }
