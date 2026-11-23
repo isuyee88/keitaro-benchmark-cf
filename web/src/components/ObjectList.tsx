@@ -40,6 +40,7 @@ import { useDisplayCurrency } from "../lib/display-currency";
 import { entityHelpTopic } from "../lib/help";
 import { useHelp } from "./HelpPanel";
 import i18n from "../lib/i18n";
+import { L } from "../lib/ui-label";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 100, 250];
@@ -881,17 +882,17 @@ export default function ObjectList({ name }: { name: EntityName }) {
 
       <div className="flex flex-wrap items-center gap-2">
         <Link to={`${config.path}/new`} className="tc-btn tc-btn-primary min-w-[72.6px]" data-testid="object-create">
-          {ui.createLabel}
+          {L(ui.createLabel)}
         </Link>
         {ui.groups && (
           <Link to="/groups" className="tc-btn" data-testid="groups-link">
-            Groups
+            {L("Groups")}
           </Link>
         )}
         <input
           aria-label="搜索"
           className="tc-input w-[208px]"
-          placeholder={ui.searchPlaceholder}
+          placeholder={L(ui.searchPlaceholder)}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -904,7 +905,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           }}
         >
           <Icon name="external" width={14} height={14} />
-          {ui.help}
+          {L(ui.help)}
         </a>
       </div>
 
@@ -937,7 +938,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
             <div key={f.key} className="inline-flex flex-wrap items-center gap-1">
               <select
                 key={f.key}
-                aria-label={f.label}
+                aria-label={L(f.label)}
                 className={`tc-select ${
                   f.key === "group" || f.key === "source"
                     ? "w-[276px]"
@@ -958,7 +959,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                   else if (f.key === "network") setNetworkFilter(next);
                 }}
               >
-                <option value="">{f.label}</option>
+                <option value="">{L(f.label)}</option>
                 {value && !options.some((option) => option.value === value) && <option value={value}>{value}</option>}
                 {options.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -970,11 +971,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
                 <button
                   type="button"
                   className="tc-btn"
-                  aria-label={"Load more " + f.label}
+                  aria-label={L("Load more") + " " + L(f.label)}
                   disabled={optionsQuery.isFetchingNextPage}
                   onClick={() => void optionsQuery.fetchNextPage()}
                 >
-                  Load more
+                  {L("Load more")}
                 </button>
               )}
               {optionsQuery?.error && (
@@ -1022,7 +1023,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
         </button>
         <ColumnPicker
-          columns={orderedColumns.map((c) => ({ key: c.key, label: c.label }))}
+          columns={orderedColumns.map((c) => ({ key: c.key, label: L(c.label) }))}
           visible={visibleColumns.map((column) => column.key)}
           onReorder={reorderColumns}
           onChange={(next) => {
@@ -1257,22 +1258,22 @@ export default function ObjectList({ name }: { name: EntityName }) {
                           <button
                             type="button"
                             className="tc-th-sort block max-w-[84px] truncate"
-                            title={c.label}
+                            title={L(c.label)}
                             data-sort-key={c.key}
                             onClick={() => toggleSort(c.key)}
                           >
-                            {c.label}
+                            {L(c.label)}
                           </button>
                         ) : (
-                          <span className="block max-w-[84px] truncate" title={c.label}>
-                            {c.label}
+                          <span className="block max-w-[84px] truncate" title={L(c.label)}>
+                            {L(c.label)}
                           </span>
                         )}
                         {/* #26：六点手柄即拖拽源；键盘用 Alt+←/→ 调序（不阻断排序/点击主路径）。 */}
                         <button
                           type="button"
                           className="tc-drag-handle"
-                          aria-label={`调整列序 ${c.label}`}
+                          aria-label={`调整列序 ${L(c.label)}`}
                           title="拖拽调整列序；Alt+← / Alt+→ 键盘移动"
                           data-drag-key={c.key}
                           {...reorder.handleProps(c.key)}
@@ -1284,7 +1285,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                       <span
                         role="separator"
                         aria-orientation="vertical"
-                        aria-label={`调整列宽 ${c.label}`}
+                        aria-label={`调整列宽 ${L(c.label)}`}
                         className="tc-col-resize"
                         data-testid={`col-resize-${c.key}`}
                         onPointerDown={(e) => startResize(c.key, e)}
@@ -1293,7 +1294,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                   );
                 })}
                 <th className="w-[68px]">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{L("Actions")}</span>
                 </th>
               </tr>
             </thead>
