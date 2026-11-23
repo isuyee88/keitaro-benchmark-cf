@@ -7,7 +7,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { validateImportRow, type ImportError } from "../../shared/import-conversions";
 export { validateImportRow, type ImportError } from "../../shared/import-conversions";
 import { writeConversion, type ConversionOutboxRequest, type ConversionRecord } from "./conversions";
-import { buildPostbackRequests, type CampaignEntity, type SourceEntity } from "./postback-outbound";
+import { buildPostbackRequests, loadSourcePostback, type CampaignEntity } from "./postback-outbound";
 import { normalizeConversionStatus, type ConversionType } from "./settings";
 
 export interface ImportResult {
@@ -32,12 +32,7 @@ async function postbackRequestsFor(
     rec.campaignId
       ? db.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?").bind(rec.campaignId).first<CampaignEntity>()
       : Promise.resolve(null),
-    rec.sourceId
-      ? db
-          .prepare("SELECT id, s2s_postback, s2s_statuses FROM sources WHERE id = ?")
-          .bind(rec.sourceId)
-          .first<SourceEntity>()
-      : Promise.resolve(null),
+    rec.sourceId ? loadSourcePostback(db, rec.sourceId) : Promise.resolve(null),
   ]);
   return buildPostbackRequests(rec, campaign, source, null, conversionTypes);
 }

@@ -322,9 +322,9 @@ test("#209 filtering-list writes refresh a previously opened Campaign detail", a
   await page.getByRole("button", { name: "Lists", exact: true }).click();
   await expect(page.getByLabel("Blacklist rule 1 value")).toHaveValue("CN");
   const sidebar = page.getByLabel("主导航");
-  await sidebar.getByRole("link", { name: "Campaigns", exact: true }).click();
-  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
-  await sidebar.getByRole("button", { name: "Click filtering lists", exact: true }).click();
+  await sidebar.locator('a[href="/campaigns"]').click();
+  await sidebar.getByTestId("app-nav-reports").click();
+  await sidebar.getByTestId("app-nav-action-blacklist").click();
   const dialog = page.getByRole("dialog", { name: "Click filtering lists", exact: true });
   await dialog.getByLabel("Campaign", { exact: true }).selectOption("c1");
   await dialog.getByLabel("Blacklist rule 1 value").fill("DE");
@@ -368,12 +368,12 @@ test("#209 archived detail cannot be reopened as an editable cached record", asy
   expect(detailGets).toBeGreaterThanOrEqual(2);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   const sidebar = page.getByLabel("主导航");
-  await sidebar.getByRole("button", { name: "Maintenance", exact: true }).click();
-  await sidebar.getByRole("link", { name: "Archive", exact: true }).click();
+  await sidebar.getByTestId("app-nav-maintenance").click();
+  await sidebar.locator('a[href="/maintenance/archive"]').click();
   await page.getByTestId("archive-tab-offers").click();
   await page.getByTestId("archive-restore-archive-cache").click();
   await expect(page.getByTestId("archive-row-archive-cache")).toHaveCount(0);
-  await sidebar.getByRole("link", { name: "Offers", exact: true }).click();
+  await sidebar.locator('a[href="/offers"]').click();
   await page.getByRole("link", { name: "Restored offer", exact: true }).click();
   await expect(page.getByLabel("Offer name", { exact: true })).toHaveValue("Restored offer");
 });
@@ -830,8 +830,21 @@ test("#105/#161 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive �
   await expect(page.getByTestId("campaign-flow-bots-f2")).toHaveText("2");
 
   // Clone f1（带 rotation 行）：请求体随行携带 rows + is_default 归零 + (copy) 后缀。
-  await page.getByTestId("campaign-flow-clone-f1").click();
-  await expect(page.getByTestId("campaign-flow-row-flows-3")).toBeVisible();
+  const cloneThroughPanel = async (id: string) => {
+    const created = page.waitForResponse(
+      (response) => postRe.test(response.url()) && response.request().method() === "POST",
+    );
+    await page.getByTestId(`campaign-flow-clone-${id}`).click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    const { row } = (await response.json()) as { row: { id: string; state: string } };
+    expect(row.id).not.toBe(id);
+    expect(row.state).toBe("inactive");
+    const copy = page.getByTestId(`campaign-flow-row-${row.id}`);
+    await expect(copy).toBeVisible();
+    return copy;
+  };
+  await cloneThroughPanel("f1");
   expect(cloneBodies).toHaveLength(1);
   expect(cloneBodies[0].name).toBe(`${"a".repeat(192)} (copy)`);
   expect(cloneBodies[0].name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
@@ -839,10 +852,9 @@ test("#105/#161 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive �
   expect(cloneBodies[0].rows).toHaveLength(1);
 
   // Clone f2（Default）：副本在面板降级为 Regular（不继承 Default/Forced，防抢流量）。
-  await page.getByTestId("campaign-flow-clone-f2").click();
-  await expect(page.getByTestId("campaign-flow-row-flows-4")).toBeVisible();
+  const defaultCopy = await cloneThroughPanel("f2");
   expect(cloneBodies[1].is_default).toBe(0);
-  await expect(page.getByTestId("campaign-flow-row-flows-4").locator("td").nth(3)).toHaveText("Regular");
+  await expect(defaultCopy.getByRole("cell", { name: "Regular", exact: true })).toBeVisible();
 
   // 取证层退出，后续 PUT/GET 走 mockObjects 原桩。
   await page.unroute(detailRe, detailHandler);
@@ -920,28 +932,52 @@ test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async
   await expect(dialog.getByLabel("Offer name")).toBeVisible();
 });
 
-test("Domains 列表：Add/6 列/域名链接/区间；Sources 过滤启用（#39）", async ({ page }) => {
+test("Domains 列表：域名链接、诊断列与区间；Sources 过滤启用（#39/#436）", async ({ page }) => {
   await mockObjects(page, {
-    domains: [{ id: "d1", hostname: "demo.example.com", campaign_id: null, is_primary: 1 }],
-    sources: [{ id: "s1", name: "Source A", type: "manual", state: "paused", api_config: null }],
+    domains: [
+      { id: "d1", hostname: "demo.example.com", campaign_id: null, is_primary: 1, status: "paused" },
+      { id: "d2", hostname: "active.example.com", campaign_id: null, is_primary: 0, status: "active" },
+    ],
+    sources: [
+      { id: "s1", name: "Source A", type: "manual", state: "paused", api_config: null },
+      { id: "s2", name: "Source B", type: "manual", state: "active", api_config: null },
+    ],
   });
 
   await page.goto("/domains");
   await expect(page.getByTestId("object-create")).toHaveText("Add");
   const domains = page.getByTestId("entity-table");
-  await expect(domains.locator("thead th")).toHaveCount(9); // 复选框 + 7 列（#50 增 Health）+ 行操作
-  await expect(domains.locator("thead")).toContainText("Index page");
-  await expect(domains.locator("thead")).toContainText("Health");
-  await expect(page.getByRole("link", { name: "demo.example.com" })).toBeVisible();
-  await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
+  const header = (key: string) => domains.locator(`thead th[data-col-key="${key}"]`);
+  for (const key of ["index", "check_status", "registrar", "dns_provider", "is_ssl", "error_status", "next_check_at"]) {
+    await expect(header(key)).toBeVisible();
+  }
+  await expect(header("dns_nameservers")).toHaveCount(0);
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("checkbox", { name: "DNS nameservers", exact: true }).check();
+  await expect(header("dns_nameservers")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("link", { name: "demo.example.com" })).toHaveAttribute("href", "/domains/d1");
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 2 of 2");
 
-  // #39：服务端 state 过滤早已就绪，sources/domains 下拉启用。
+  const filterPaused = async (entity: string, label: string) => {
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === `/api/admin/${entity}` && url.searchParams.get("state") === "paused";
+    });
+    await page.getByLabel(label, { exact: true }).selectOption("paused");
+    expect((await filtered).ok()).toBe(true);
+    await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
+  };
+  await filterPaused("domains", "All statuses");
+  await expect(domains).toContainText("demo.example.com");
+  await expect(domains).not.toContainText("active.example.com");
+
   await page.goto("/sources");
-  await expect(page.getByLabel("All states")).toBeEnabled();
-  await page.getByLabel("All states").selectOption("paused");
-  await expect(page.getByTestId("entity-table")).toContainText("Source A");
-  await page.goto("/domains");
-  await expect(page.getByLabel("All statuses")).toBeEnabled();
+  const sources = page.getByTestId("entity-table");
+  await expect(sources).toContainText("Source B");
+  await filterPaused("sources", "All states");
+  await expect(sources).toContainText("Source A");
+  await expect(sources).not.toContainText("Source B");
 });
 
 test("Campaign Lists：结构化编辑黑/白名单、前端校验、保存提交（F7 #9）", async ({ page }) => {
@@ -1008,9 +1044,9 @@ test("#136 Click filtering lists：命名、作用域与保存回读", async ({ 
   });
   await page.goto("/campaigns");
   const sidebar = page.getByLabel("主导航");
-  await sidebar.getByRole("button", { name: "Reports", exact: true }).click();
+  await sidebar.getByTestId("app-nav-reports").click();
   await expect(sidebar.getByRole("button", { name: "Black and White Lists", exact: true })).toHaveCount(0);
-  await sidebar.getByRole("button", { name: "Click filtering lists", exact: true }).click();
+  await sidebar.getByTestId("app-nav-action-blacklist").click();
   const dialog = page.getByRole("dialog", { name: "Click filtering lists", exact: true });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Campaign", { exact: true }).selectOption("c1");
