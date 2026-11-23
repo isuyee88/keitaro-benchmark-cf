@@ -88,6 +88,5 @@ it("shows and exports complete IPv6, network metadata and all ten Sub IDs", () =
   expect(col("subId5").value(row)).toBe("fifth");
   expect(col("subId10").value(row)).toBe("tenth");
   expect(col("searchEngine").value(row)).toBe("Google");
-  expect(col("requestedWith").value(row)).toBe("com.example.app");
   expect(clicksToCsv([row], [col("ip"), col("subId10")])).toContain("2001:db8:1234:5678:9abc:def0:1234:5678,tenth");
 });

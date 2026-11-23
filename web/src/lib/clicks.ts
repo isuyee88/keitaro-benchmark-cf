@@ -180,30 +180,38 @@ const DEFAULT_COLUMNS: ClickColumn[] = [
 ];
 
 export const DEFAULT_CLICK_COLUMNS: ClickColumnKey[] = DEFAULT_COLUMNS.map((c) => c.key);
+
+// 点击日志不出现的维度：X-Requested-With 仅 XHR/App 客户端发送，普通点击恒为空值（用户 2026-11-23 指定移除）；
+// 转化日志仍保留该列（原始点击数据里通常有值）。
+const CLICK_OMITTED_DIMENSIONS = ["requestedWith"] as const;
+
 export const CLICK_COLUMNS: ClickColumn[] = [
   ...DEFAULT_COLUMNS,
-  ...optionalLogColumns<ClickRow>(DEFAULT_COLUMNS, {
-    ...Object.fromEntries(
-      Array.from({ length: 10 }, (_, index) => [`subId${index + 1}`, (r: ClickRow) => subIdValue(r, index)]),
-    ),
-    requestedWith: (r) => context(r, "xRequestedWith"),
-    searchEngine: (r) => context(r, "searchEngine"),
-    keyword: (r) => context(r, "keyword"),
-    userAgent: (r) => context(r, "userAgent"),
-    language: (r) => network(r, "acceptLanguage"),
-    eventType: () => "Click",
-    landingPageId: (r) => r.landingId ?? "—",
-    offerEntityId: (r) => r.offerId || "—",
-    trafficSourceId: (r) => r.sourceId ?? "—",
-    referrer: (r) => r.referrer ?? "—",
-    cost: (r) => (r.cost == null ? "—" : fmtMoney(r.cost)),
-    countryName: (r) => r.country ?? "—",
-    operatingSystem: (r) => r.os ?? "—",
-    year: (r) => logDatePart(r.ts, "year"),
-    month: (r) => logDatePart(r.ts, "month"),
-    day: (r) => logDatePart(r.ts, "day"),
-    hour: (r) => logDatePart(r.ts, "hour"),
-  }),
+  ...optionalLogColumns<ClickRow>(
+    DEFAULT_COLUMNS,
+    {
+      ...Object.fromEntries(
+        Array.from({ length: 10 }, (_, index) => [`subId${index + 1}`, (r: ClickRow) => subIdValue(r, index)]),
+      ),
+      searchEngine: (r) => context(r, "searchEngine"),
+      keyword: (r) => context(r, "keyword"),
+      userAgent: (r) => context(r, "userAgent"),
+      language: (r) => network(r, "acceptLanguage"),
+      eventType: () => "Click",
+      landingPageId: (r) => r.landingId ?? "—",
+      offerEntityId: (r) => r.offerId || "—",
+      trafficSourceId: (r) => r.sourceId ?? "—",
+      referrer: (r) => r.referrer ?? "—",
+      cost: (r) => (r.cost == null ? "—" : fmtMoney(r.cost)),
+      countryName: (r) => r.country ?? "—",
+      operatingSystem: (r) => r.os ?? "—",
+      year: (r) => logDatePart(r.ts, "year"),
+      month: (r) => logDatePart(r.ts, "month"),
+      day: (r) => logDatePart(r.ts, "day"),
+      hour: (r) => logDatePart(r.ts, "hour"),
+    },
+    { omit: CLICK_OMITTED_DIMENSIONS },
+  ),
   ...(
     [
       ["asn", "ASN"],

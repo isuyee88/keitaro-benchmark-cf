@@ -51,7 +51,7 @@ describe("authorized log details", () => {
       context: { subIds: ["—"] },
       requestContext: { userAgent: "—", xRequestedWith: "—", keyword: "—", searchEngine: "—" },
     });
-    for (const key of ["subId1", "userAgent", "requestedWith", "keyword", "searchEngine"])
+    for (const key of ["subId1", "userAgent", "keyword", "searchEngine"])
       expect(fallback.find((field) => field.key === key)).toMatchObject({ value: "—", state: "available" });
   });
   it("distinguishes values, absent values, uncollected fields and unavailable context", () => {
