@@ -677,20 +677,22 @@ export async function executeClick(
     const visitorShard = visitorShardName(entryPayload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE);
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub;
     uniqueStub = stub;
-    // #347 Phase 2：global 层同步 RPC，与 campaign+stream 批处理并行发起（不起串行新增跳）。
+    // #455 两层判定（用户 2026-11-24）：本地层已确定「重复」→ 简单路径，不再发起全球层调用；
+    // 只有本地判「新」（跨 colo 是否见过不确定）才走复杂流程核对全球层。
     // binding 缺失或 RPC 异常 → globalUnique=null（不可用），不冒充「不唯一」。
-    const globalTask: Promise<boolean | null> = env.GLOBAL_UNIQUE_DO
-      ? (
-          env.GLOBAL_UNIQUE_DO.get(
-            env.GLOBAL_UNIQUE_DO.idFromName(
-              globalShardName(ip, ua, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
-            ),
-          ) as unknown as GlobalUniqueShardStub
-        )
-          .isUnique(ip, ua, { ttlMs })
-          .then((result) => result.isUnique)
-          .catch(() => null)
-      : Promise.resolve(null);
+    const checkGlobalUnique = (): Promise<boolean | null> =>
+      env.GLOBAL_UNIQUE_DO
+        ? (
+            env.GLOBAL_UNIQUE_DO.get(
+              env.GLOBAL_UNIQUE_DO.idFromName(
+                globalShardName(ip, ua, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+              ),
+            ) as unknown as GlobalUniqueShardStub
+          )
+            .isUnique(ip, ua, { ttlMs })
+            .then((result) => result.isUnique)
+            .catch(() => null)
+        : Promise.resolve(null);
     if (typeof stub.isUniqueBatch === "function") {
       // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
       // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
@@ -720,7 +722,8 @@ export async function executeClick(
         )
       ).isUnique;
     }
-    globalUnique = await timed(timingOn, c, "global-unique", () => globalTask);
+    // 本地已判重复 → 全球层必然也非新访客，直接定为 false，省掉一次跨分片 RPC。
+    globalUnique = unique ? await timed(timingOn, c, "global-unique", checkGlobalUnique) : false;
   }
   mark("post-uniqueness");
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
