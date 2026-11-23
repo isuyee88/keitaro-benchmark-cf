@@ -129,7 +129,13 @@ export default function ReportGrid<T>({
                 className={`relative ${c.align === "right" ? "text-right" : ""} ${reorder.over === c.key ? "tc-th-drop" : ""}`}
               >
                 <span className="flex items-center gap-2">
-                  <span className={c.align === "right" ? "flex-1 text-right" : "flex-1"}>{c.label}</span>
+                  {/* #463：长表头在 nowrap 下撑宽列，半宽容器因此横溢；限宽截断 + title 保全名。 */}
+                  <span
+                    className={`block max-w-[110px] truncate ${c.align === "right" ? "ml-auto text-right" : ""}`}
+                    title={c.label}
+                  >
+                    {c.label}
+                  </span>
                   {handle && (
                     <button
                       type="button"
