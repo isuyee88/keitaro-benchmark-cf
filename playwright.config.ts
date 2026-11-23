@@ -21,7 +21,9 @@ export default defineConfig({
   timeout: 30_000,
   // preview 是单进程，11 个浏览器并行时 chunk/接口会被饿死（页面 5s 内渲染不出来）。
   // 限到 4 个 worker，并给断言 10s 冷启动余量；全量套件仍 <3min。
-  workers: 4,
+  // #447：preview 是单进程，4 worker 并行时接口/chunk 被饿死，出现「首跑红、单文件跑绿」的假红。
+  // 降到 2 并给冷启动更多余量；全量套件仍可在合理时间内跑完。
+  workers: 2,
   expect: { timeout: 10_000 },
   fullyParallel: true,
   // #122：CI（CF Preview）环境类假红单次重试——两例签名（#113 shell-route-landings、

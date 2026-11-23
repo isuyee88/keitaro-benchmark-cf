@@ -1175,8 +1175,11 @@ test("#20 Landing Group/Folder/ZIP/Preview 与 #21 Domain 字段", async ({ page
 
   await expect(page.getByTestId("entity-table")).toContainText("Group D");
   await expect(page.getByTestId("entity-table")).toContainText("paused");
-  await expect(page.getByTestId("entity-table")).toContainText("Admin");
-  await expect(page.getByTestId("entity-table")).toContainText("redirect");
+  // #460 收敛了 domains 默认列：Admin dashboard / Index page 现为可选列，
+  // 不再断言它们出现在默认表格里；改为重开记录断言取值已持久化。
+  await page.goto("/domains/d1");
+  await expect(page.getByLabel("Admin dashboard")).toBeChecked();
+  await expect(page.getByLabel("Index page")).toHaveValue("redirect");
 });
 
 test("#69 Domains 批量创建：Add more 两 hostname → 两条 POST → 列表两行可见", async ({ page }) => {
