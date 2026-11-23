@@ -894,7 +894,7 @@ export async function executeClick(
       selectedFlow.isDefault !== 1 &&
       (await flowCapReached(payload.campaignId, selectedFlow))
     ) {
-      return selectFlow(payload, campaignCfg, flows, tokenOffer, new Set([...capped, selectedFlow.flowId]), depth + 1);
+      return selectFlow(payload, campaignCfg, flows, tokenOffer, depth + 1, new Set([...capped, selectedFlow.flowId]));
     }
     return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow };
   };
