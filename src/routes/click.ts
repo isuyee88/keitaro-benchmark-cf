@@ -682,7 +682,9 @@ export async function executeClick(
     const globalTask: Promise<boolean | null> = env.GLOBAL_UNIQUE_DO
       ? (
           env.GLOBAL_UNIQUE_DO.get(
-            env.GLOBAL_UNIQUE_DO.idFromName(globalShardName(ip, ua)),
+            env.GLOBAL_UNIQUE_DO.idFromName(
+              globalShardName(ip, ua, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+            ),
           ) as unknown as GlobalUniqueShardStub
         )
           .isUnique(ip, ua, { ttlMs })

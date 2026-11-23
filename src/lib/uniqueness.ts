@@ -48,7 +48,11 @@ export function fnv1a32(s: string): number {
 // N=16 一票否决项不可变（设计 §3 方案 A / §5 风险 1）：分片数变更会重排身份→判重键重置。
 export const GLOBAL_UNIQUE_SHARD_COUNT = 16;
 
-/** global 层 DO 分片名 g0..g15。hash(ip|ua) % 16 决定，同一身份恒进同片（避免单实例全 tracker 热点）。 */
-export function globalShardName(ip: string, ua: string): string {
-  return `g${fnv1a32(`${ip}|${ua}`) % GLOBAL_UNIQUE_SHARD_COUNT}`;
+/** global 层 DO 分片名 g0..g15。hash(ip|ua) % 16 决定，同一身份恒进同片（避免单实例全 tracker 热点）。
+ * #455 第二段：带 colo 时在名字后追加入口 colo（`g3@AMS`），让这一层也落在入口 colo 本地——
+ * 按纯身份分片时全球点击仍要跨洲往返到同一实例（生产实测 209ms，占点击耗时 60%+）。
+ * colo 为空或 scope=global 时保持旧名字，作为回滚与测试兼容路径。 */
+export function globalShardName(ip: string, ua: string, colo?: string, scope?: string): string {
+  const shard = `g${fnv1a32(`${ip}|${ua}`) % GLOBAL_UNIQUE_SHARD_COUNT}`;
+  return scope === "global" || !colo ? shard : `${shard}@${colo}`;
 }
