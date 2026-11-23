@@ -39,6 +39,7 @@ import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLoca
 import { useDisplayCurrency } from "../lib/display-currency";
 import { entityHelpTopic } from "../lib/help";
 import { useHelp } from "./HelpPanel";
+import i18n from "../lib/i18n";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 100, 250];
@@ -516,7 +517,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         // DNS is evidence of records, not of HTTP health or safe origin reachability.
         if (row.check_status === "unverified") return "DNS resolved; HTTP/TLS unverified";
         if (row.check_status === "fail") return "DNS check failed";
-        return "未探测";
+        return i18n.t("object.notProbed");
       case "cf_status":
         // #147/#303：external 登记 ≠ attached。文案即语义。
         switch (row.cf_status) {
@@ -540,15 +541,15 @@ export default function ObjectList({ name }: { name: EntityName }) {
       case "registrar":
       case "dns_provider":
         // #436：注册商/DNS 服务商无 WHOIS 通道时保持 NULL → “未探测”，不填假值。
-        return row[col.key] == null ? "未探测" : String(row[col.key]);
+        return row[col.key] == null ? i18n.t("object.notProbed") : String(row[col.key]);
       case "ssl_redirect":
       case "is_ssl":
       case "cloudflare_proxy":
       case "admin_dashboard": {
         // #436：0/1/NULL 三分支——未探测≠No，避免把“没探到”误当“关闭”。
         const raw = row[col.key];
-        if (raw == null) return "Not probed";
-        return Number(raw) === 1 ? "Yes" : "No";
+        if (raw == null) return i18n.t("object.notProbed");
+        return Number(raw) === 1 ? i18n.t("common.yes") : i18n.t("common.no");
       }
       case "error_status":
       case "error_solution":
@@ -556,7 +557,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         return row[col.key] == null ? "—" : String(row[col.key]);
       case "next_check_at": {
         // #436：下一次计划检查时刻（ISO → 本地可读），未探测显示 “未探测”。
-        if (row[col.key] == null) return "未探测";
+        if (row[col.key] == null) return i18n.t("object.notProbed");
         return String(row[col.key]).replace("T", " ").slice(0, 16);
       }
       case "is_default":
@@ -942,7 +943,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
                     ? "w-[276px]"
                     : f.key === "network"
                       ? "w-[286px]"
-                      : "w-[170px]"
+                      : f.key === "dns"
+                        ? "w-[210px]"
+                        : "w-[170px]"
                 }`}
                 value={value}
                 disabled={!enabled}
