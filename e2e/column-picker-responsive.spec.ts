@@ -30,7 +30,7 @@ for (const path of [
     await page.goto(path);
     await closeSidebar(page);
     await page.getByTestId("column-picker").click();
-    const panel = page.getByTestId("column-picker").locator("..").locator(":scope > div");
+    const panel = page.getByTestId("column-picker-panel");
     const checkbox = panel.getByRole("checkbox").first();
     for (const width of [390, 768, 320]) {
       await page.setViewportSize({ width, height: 844 });

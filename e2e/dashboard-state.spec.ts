@@ -344,7 +344,10 @@ test("Storage failure is visible and settings remain keyboard accessible at mobi
   expect(bounds).not.toBeNull();
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(391);
-  await dialog.getByRole("group", { name: "Metrics", exact: true }).getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
+  await dialog
+    .getByRole("group", { name: "Metrics", exact: true })
+    .getByRole("checkbox", { name: "Clicks", exact: true })
+    .uncheck();
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText(/sav|stor|persist/i);
   expect(api.unexpected).toEqual([]);

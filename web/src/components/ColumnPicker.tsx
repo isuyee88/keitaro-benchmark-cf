@@ -75,6 +75,8 @@ export default function ColumnPicker<K extends string>({
         <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
       </summary>
       <div
+        /* #474：面板自身的稳定 testid——结构化定位（.. > div）会随状态变化匹配到别的 div。 */
+        data-testid="column-picker-panel"
         ref={panelRef}
         style={panelLeft === undefined ? undefined : { left: panelLeft, right: "auto" }}
         className={`absolute ${align === "start" ? "left-0" : "right-0"} top-10 z-30 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg`}
