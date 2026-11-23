@@ -255,9 +255,9 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "status", label: "Status" },
       { key: "check_status", label: "Health", kind: "text" },
       // #147/#303：Cloudflare 附挂状态（external ≠ attached），只读展示。
-      { key: "cf_status", label: "Cloudflare", kind: "text" },
-      { key: "features", label: "Features" },
-      { key: "index", label: "Index page" },
+      { key: "cf_status", label: "Cloudflare", kind: "text", defaultVisible: false },
+      { key: "features", label: "Features", defaultVisible: false },
+      { key: "index", label: "Index page", defaultVisible: false },
       // #436：Registrar/DNS/SSL/代理/错误/下一次检查/Admin dashboard——对照 Keitaro /domains 可选列。
       { key: "campaigns_count", label: "Campaigns", align: "right" },
       { key: "registrar", label: "Registrar", kind: "text" },
