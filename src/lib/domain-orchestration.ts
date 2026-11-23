@@ -537,3 +537,52 @@ export function createCloudflareClient(env: Env): CloudflareClient {
     },
   };
 }
+
+/** #436：只对**本账号拥有的 zone** 读 SSL/代理状态，绝不对任意用户域名直连探测（SSRF 边界）。
+ * 返回 null 表示「不属于本账号 / 未配置 / 读取失败」——调用方保持字段为 null，不填假值。 */
+export type DomainSecurity = {
+  is_ssl: 0 | 1 | null;
+  ssl_redirect: 0 | 1 | null;
+  cloudflare_proxy: 0 | 1 | null;
+};
+
+export function createCloudflareSecurityReader(env: Env): (hostname: string) => Promise<DomainSecurity | null> {
+  const secrets = env as unknown as Record<string, string | undefined>;
+  const token = secrets.CF_API_TOKEN || secrets.CF_DOMAIN_TOKEN || secrets.CLOUDFLARE_API_TOKEN;
+  const accountId = secrets.CF_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID;
+  if (!token || !accountId) return async () => null;
+  const base = "https://api.cloudflare.com/client/v4";
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const get = async <T>(path: string): Promise<T | null> => {
+    try {
+      const res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      const body = (await res.json()) as { success?: boolean; result?: T };
+      return body?.success ? (body.result ?? null) : null;
+    } catch {
+      return null;
+    }
+  };
+  return async (hostname) => {
+    const zones = await get<{ id: string; name: string }[]>(`/zones?per_page=100&account.id=${accountId}`);
+    if (!zones) return null;
+    const h = hostname.toLowerCase().replace(/\.$/, "");
+    const zone = zones
+      .filter((z) => h === z.name.toLowerCase() || h.endsWith(`.${z.name.toLowerCase()}`))
+      .sort((a, b) => b.name.length - a.name.length)[0];
+    if (!zone) return null; // 不属于本账号 → 不探测
+    const [https, ssl, records] = await Promise.all([
+      get<{ value: string }>(`/zones/${zone.id}/settings/always_use_https`),
+      get<{ value: string }>(`/zones/${zone.id}/settings/ssl`),
+      get<{ proxied?: boolean }[]>(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(h)}&per_page=5`),
+    ]);
+    return {
+      ssl_redirect: https ? (https.value === "on" ? 1 : 0) : null,
+      is_ssl: ssl ? (ssl.value && ssl.value !== "off" ? 1 : 0) : null,
+      cloudflare_proxy: records && records.length > 0 ? (records.some((r) => r.proxied) ? 1 : 0) : null,
+    };
+  };
+}

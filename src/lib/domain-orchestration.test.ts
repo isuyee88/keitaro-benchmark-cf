@@ -357,3 +357,46 @@ describe("attachDomain 回滚：可用性区分（QA Major-1）", () => {
     expect(out.compensation).toBe("cf_rolled_back");
   });
 });
+
+describe("#436 Cloudflare security reader", () => {
+  const env = { CF_API_TOKEN: "t", CF_ACCOUNT_ID: "a", CF_WORKER_NAME: "w" } as never;
+
+  it("returns null for hostnames outside the account (no probing of arbitrary domains)", async () => {
+    const { createCloudflareSecurityReader } = await import("./domain-orchestration");
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      Response.json({ success: true, result: [{ id: "z1", name: "isuyee.com" }] })) as typeof fetch;
+    try {
+      await expect(createCloudflareSecurityReader(env)("evil.example.com")).resolves.toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("reads SSL/redirect/proxy for an owned zone", async () => {
+    const { createCloudflareSecurityReader } = await import("./domain-orchestration");
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/zones?")) return Response.json({ success: true, result: [{ id: "z1", name: "isuyee.com" }] });
+      if (url.includes("always_use_https")) return Response.json({ success: true, result: { value: "on" } });
+      if (url.includes("/settings/ssl")) return Response.json({ success: true, result: { value: "full" } });
+      if (url.includes("dns_records")) return Response.json({ success: true, result: [{ proxied: true }] });
+      return Response.json({ success: false });
+    }) as typeof fetch;
+    try {
+      await expect(createCloudflareSecurityReader(env)("p.isuyee.com")).resolves.toEqual({
+        is_ssl: 1,
+        ssl_redirect: 1,
+        cloudflare_proxy: 1,
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("returns null when credentials are absent", async () => {
+    const { createCloudflareSecurityReader } = await import("./domain-orchestration");
+    await expect(createCloudflareSecurityReader({} as never)("p.isuyee.com")).resolves.toBeNull();
+  });
+});
