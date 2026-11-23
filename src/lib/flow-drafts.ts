@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import type { Env } from "../types";
-import { bumpLiveConfigVersion } from "./live-config-cache";
+import { invalidateConfigForEntity } from "./live-config-cache";
 import { isSupportedFlowBotUaPattern, parseFlowBotUaPatterns } from "./flow-bot-ua";
 import {
   ENTITIES,
@@ -514,6 +514,6 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         /* Preserve the previous complete snapshot. */
       }
   // #379 P1：Flow 写库成功后 bump 全局配置版本（best-effort，失败 TTL 兜底）。
-  await bumpLiveConfigVersion(c.env);
+  await invalidateConfigForEntity(c.env, "flows", String(flowId));
   return c.json(created ?? { ok: true, row }, id ? 200 : 201);
 }
