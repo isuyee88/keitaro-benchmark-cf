@@ -49,12 +49,14 @@ describe("GET /api/admin/system/status", () => {
     // #60：campaigns.id 为 INTEGER 自增，直插绑数字；clicks/conversions 的 campaign_id 引用列保持 TEXT。
     await DB.prepare(`INSERT INTO campaigns (id, name, state) VALUES (1, 'Demo', 'active')`).run();
 
+    const fixtureSchema = "9.8.7";
+    await DB.prepare("UPDATE app_meta SET value = ? WHERE key = 'schema_version'").bind(fixtureSchema).run();
     const res = await app.request("/api/admin/system/status", AUTH, env());
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
 
     expect(body.ok).toBe(true);
-    expect(body.runtime).toMatchObject({ environment: "test", version: "0.1.0", schema: "1.59.0" });
+    expect(body.runtime).toMatchObject({ environment: "test", version: "0.1.0", schema: fixtureSchema });
     expect(body.counters).toMatchObject({
       clicksRolled: 120,
       uniquesRolled: 100,
