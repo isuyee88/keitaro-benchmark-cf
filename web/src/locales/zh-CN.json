@@ -254,5 +254,6 @@
   "ui.Export": "导出",
   "ui.Groups": "分组",
   "ui.Load more": "加载更多",
-  "ui.Not captured yet (F7)": "尚未采集（F7）"
+  "ui.Not captured yet (F7)": "尚未采集（F7）",
+  "ui.Actions": "操作"
 }

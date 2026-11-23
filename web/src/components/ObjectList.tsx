@@ -1294,7 +1294,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                   );
                 })}
                 <th className="w-[68px]">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{L("Actions")}</span>
                 </th>
               </tr>
             </thead>
