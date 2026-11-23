@@ -105,6 +105,18 @@ export default function MainSettings({
         />
       </SettingsRow>
 
+      {/* #444 归因窗口：超窗回传不予归因（422）。默认 10080 分钟 = 7 天。 */}
+      <SettingsRow label="Attribution window" htmlFor="settings-attribution-window">
+        <UnitInput
+          id="settings-attribution-window"
+          value={draft.attributionWindowMinutes}
+          onChange={(v) => set("attributionWindowMinutes", v)}
+          unit="minutes"
+          min={1}
+          max={43200}
+        />
+      </SettingsRow>
+
       <CheckCard>
         <CheckLine checked={draft.autosave} onChange={(v) => set("autosave", v)}>
           Enable campaign autosave

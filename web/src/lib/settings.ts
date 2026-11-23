@@ -7,6 +7,8 @@ export interface MainSettings {
   landingPath: string;
   currency: string;
   s2sTimeoutSeconds: number;
+  /** #444 归因窗口（分钟）；超窗回传 422。 */
+  attributionWindowMinutes: number;
   autosave: boolean;
   adminByIp: boolean;
   trackingCookies: boolean;

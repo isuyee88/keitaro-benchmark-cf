@@ -60,7 +60,13 @@ export interface Ct3Service {
    * 验证 token。成功返回解码负载；失败返回 null（签名错/过期/格式错一律 null，
    * 不回显原因，避免 oracle，调用侧统一 422）。
    */
-  verify(token: string, currentSecret: string, previousSecret: string): Promise<Ct3TokenPayload | null>;
+  verify(
+    token: string,
+    currentSecret: string,
+    previousSecret: string,
+    /** #444：可配置归因窗口（毫秒）。缺省沿用 7 天 TOKEN_TTL_MS。 */
+    maxAgeMs?: number,
+  ): Promise<Ct3TokenPayload | null>;
 }
 
 export function createCt3(): Ct3Service {
@@ -71,7 +77,7 @@ export function createCt3(): Ct3Service {
       return `${b64urlFromBytes(sig)}.${b64urlFromBytes(encUtf8(canonical))}`;
     },
 
-    async verify(token, currentSecret, previousSecret) {
+    async verify(token, currentSecret, previousSecret, maxAgeMs) {
       if (typeof token !== "string") return null;
       // {subid:_} is an alternate transport representation of the same signed ct3 payload.
       // Restore only its fixed-width separator, then run the unchanged signature and TTL checks.
@@ -135,7 +141,9 @@ export function createCt3(): Ct3Service {
         return null;
       const issuedAt = Date.parse(payload.issuedAt);
       if (Number.isNaN(issuedAt)) return null;
-      if (Date.now() - issuedAt > TOKEN_TTL_MS || issuedAt > Date.now() + 5 * 60 * 1000) return null;
+      const maxAge =
+        typeof maxAgeMs === "number" && Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : TOKEN_TTL_MS;
+      if (Date.now() - issuedAt > maxAge || issuedAt > Date.now() + 5 * 60 * 1000) return null;
 
       return payload;
     },

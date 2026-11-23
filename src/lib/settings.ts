@@ -55,6 +55,11 @@ export const mainSettingsSchema = z.object({
     .regex(/^[A-Z]{3}$/, "currency must be ISO-4217")
     .default("USD"),
   s2sTimeoutSeconds: z.number().int().min(1).max(600).default(5),
+  // #444 归因窗口（分钟）：转化回传距点击超过该窗口即不予归因（422）。
+  // 默认 10080 = 7 天，与既有 ct3 TOKEN_TTL_MS 一致，升级不改变现网行为。
+  // 上限 43200 = 30 天；点击上下文 DO 的 TTL 为 7 天，超 7 天的窗口只影响签名校验，
+  // 上下文缺失时冗余快照仍可由回传 body 提供（见 postback.ts 注释）。
+  attributionWindowMinutes: z.number().int().min(1).max(43200).default(10080),
   autosave: bool.default(false),
   adminByIp: bool.default(true),
   trackingCookies: bool.default(true),
