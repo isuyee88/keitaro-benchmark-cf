@@ -1241,6 +1241,11 @@ describe("#50 Domains 健康监控", () => {
       for (const [input, init] of fetchMock.mock.calls) {
         const url = requestUrl(input);
         url.search = "";
+        // #436：除 DNS 外，注册商探测打 rdap.org（公共 RDAP bootstrap），同样不得打被检域名本身。
+        if (url.origin === "https://rdap.org") {
+          expect(url.pathname.startsWith("/domain/")).toBe(true);
+          continue;
+        }
         expect(url.href).toBe("https://cloudflare-dns.com/dns-query");
         expect(init?.redirect ?? (input instanceof Request ? input.redirect : undefined)).toBe("error");
       }
