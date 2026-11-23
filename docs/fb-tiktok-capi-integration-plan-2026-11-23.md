@@ -175,7 +175,7 @@ integrations: {
 | `user_data.client_ip_address` | 点击上下文 `network.ip` | **不哈希** |
 | `user_data.client_user_agent` | 点击上下文 `client.userAgent` | **不哈希**（website 必需） |
 | `user_data.external_id` | 点击 `external_id` | **建议 SHA256** |
-| `user_data.fbc` | `fbclid` → `fb.1.<firstObservedMs>.<fbclid>` | **不哈希**；http://…（§2.1 格式化） |
+| `user_data.fbc` | `fbclid` → `fb.1.<firstObservedMs>.<fbclid>` | **不哈希**；格式化规则见 §2.1 |
 | `user_data.fbp` | `_fbp` cookie（若采集） | 不哈希，可选 |
 | `user_data.em/ph/fn/…` | 本仓今日**无**邮箱/电话捕获 | 首版不送（留空），见 §5 风险 R5 |
 | `custom_data.currency` | `rec.currency` | 无 |
