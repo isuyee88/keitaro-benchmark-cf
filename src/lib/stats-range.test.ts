@@ -128,6 +128,44 @@ describe("stats-range", () => {
     ]);
   });
 
+  it("sub_id_N（无 D1 列）历史区间 → 整段读 AE，不静默丢历史", async () => {
+    const db = await createTestD1();
+    const q = ae((p) => {
+      expect(p.from).toBe("2026-11-01T00:00:00.000Z");
+      expect(p.until).toBe("2026-11-04T06:00:00.000Z");
+      return [{ subId1: "zone-7", clicks: 9, uniques: 4 }];
+    });
+    const out = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "subId1",
+      "2026-11-01T00:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+    );
+    expect(q.query).toHaveBeenCalledTimes(1);
+    expect(out.source).toBe("ae");
+    expect(out.rows).toEqual([{ value: "zone-7", clicks: 9, uniques: 4 }]);
+    expect(out.coverage.complete).toBe(true);
+  });
+
+  it("sub_id_N 区间超出 AE 90 天保留 → 从保留起点读并标记 coverage 不完整", async () => {
+    const db = await createTestD1();
+    const cutoff = new Date(NOW - 90 * 86_400_000).toISOString();
+    const q = ae((p) => {
+      expect(p.from).toBe(cutoff);
+      return [{ subId1: "zone-7", clicks: 3, uniques: 1 }];
+    });
+    const out = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "subId1",
+      "2026-06-01T00:00:00.000Z",
+      "2026-11-02T00:00:00.000Z",
+      NOW,
+    );
+    expect(out.source).toBe("ae");
+    expect(out.coverage.complete).toBe(false);
+  });
+
   it("非法区间 / 未知维度 → 抛错（路由层 400）", async () => {
     const db = await createTestD1();
     await expect(
