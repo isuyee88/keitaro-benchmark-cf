@@ -24,6 +24,9 @@ const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
 // Limit clicks: atomic per-flow reservations. Sliding windows store per-minute buckets (≤60 / ≤1440 entries,
 // independent of the cap size); all_time stores a single count.
 const FLOW_CAP_PREFIX = "flow_cap:v1:";
+// 名额预留凭据（可退还）：每笔 admitted 预留独立落一条 receipt，记录实际 +1 的 window/minute，
+// release 据此在存储事务内对称减回并删凭据；删凭据即幂等（重复退还第二次读不到 → no-op）。
+const FLOW_CAP_RES_PREFIX = "flow_cap:res:v1:";
 const FLOW_CAP_WINDOW_MINUTES = { per_hour: 60, rolling_24h: 24 * 60 } as const;
 const MAX_FLOW_CAP_LIMIT = 1_000_000_000;
 export type FlowCapWindow = "per_hour" | "rolling_24h" | "all_time";
@@ -40,6 +43,20 @@ export interface FlowCapBatchRequest {
 export interface FlowCapResult {
   admitted: boolean;
   count: number;
+  /** 可退还凭据：admitted 时非空，调用方在「转走/下游失败」时交给 releaseFlowClick 退还。 */
+  reservationId: string | null;
+}
+export interface FlowCapReleaseRequest {
+  flowId: string;
+  reservationId: string;
+}
+export interface FlowCapReleaseResult {
+  released: boolean;
+}
+/** 单笔预留的收据：记录本次 +1 的确切桶，release 只回退自己加的（对称、不误伤并发新增）。 */
+interface FlowCapReservation {
+  flowId: string;
+  entries: Array<{ window: FlowCapWindow; minute: number }>;
 }
 const SEEN_PREFIX = "seen:v2:";
 // #347 stream 层复合键前缀：expand-only 新前缀（tuple 加 flowId 维），v2 campaign 键保留读、不迁移。
@@ -471,20 +488,76 @@ export class UniqueShard extends DurableObject {
         }
         // Check every row first; only if all have room is any slot consumed.
         const full = caps.find((cap) => state.get(cap.window)!.count >= cap.limit);
-        if (full) return { admitted: false, count: state.get(full.window)!.count };
+        if (full) return { admitted: false, count: state.get(full.window)!.count, reservationId: null };
+        // 预留凭据在成功写入名额的同一事务里落盘：原子一致（名额 +1 与 receipt 同生共死）。
+        const reservationId = crypto.randomUUID();
+        const entries: Array<{ window: FlowCapWindow; minute: number }> = [];
         let count = 0;
         for (const [window, entry] of state) {
           if (window === "all_time") {
             await txn.put(entry.key, entry.count + 1);
+            entries.push({ window, minute: 0 });
           } else {
             const last = entry.buckets.at(-1);
             if (last && last[0] === minute) last[1] += 1;
             else entry.buckets.push([minute, 1]);
             await txn.put(entry.key, entry.buckets);
+            entries.push({ window, minute });
           }
           count = Math.max(count, entry.count + 1);
         }
-        return { admitted: true, count };
+        await txn.put(`${FLOW_CAP_RES_PREFIX}${reservationId}`, { flowId, entries } satisfies FlowCapReservation);
+        return { admitted: true, count, reservationId };
+      }),
+    );
+  }
+
+  /**
+   * Limit clicks: symmetric refund of one reservation. Runs inside the same per-flow queue as
+   * reserveFlowClick and a storage transaction, so a release can never interleave with a concurrent
+   * reserve on the same counter. Idempotent: the receipt is deleted in the same transaction that
+   * decrements, so a repeated release finds no receipt and is a no-op (returns released:false).
+   * Sliding-window entries refund only the exact minute bucket they incremented; buckets that already
+   * rolled out of the window are intentionally left alone (the window drop already reduced the count).
+   */
+  async releaseFlowClick(input: FlowCapReleaseRequest): Promise<FlowCapReleaseResult> {
+    if (
+      !input ||
+      typeof input.flowId !== "string" ||
+      input.flowId.length === 0 ||
+      input.flowId.length > 128 ||
+      typeof input.reservationId !== "string" ||
+      input.reservationId.length === 0 ||
+      input.reservationId.length > 128
+    ) {
+      throw new Error("Invalid flow cap release request");
+    }
+    return this.withKeyQueue(`${FLOW_CAP_PREFIX}${input.flowId}`, () =>
+      this.ctx.storage.transaction(async (txn) => {
+        const receiptKey = `${FLOW_CAP_RES_PREFIX}${input.reservationId}`;
+        const receipt = await txn.get<FlowCapReservation>(receiptKey);
+        if (!receipt) return { released: false };
+        // 防御：凭据与 flow 不符说明调用方把不同 flow 的凭据交叉退还，宁可拒绝也不动别人的名额。
+        if (receipt.flowId !== input.flowId) throw new Error("Flow cap release mismatch");
+        for (const entry of receipt.entries) {
+          const capKey = `${FLOW_CAP_PREFIX}${entry.window}:${receipt.flowId}`;
+          if (entry.window === "all_time") {
+            const stored = await txn.get<unknown>(capKey);
+            const count = Number.isSafeInteger(stored) && (stored as number) > 0 ? (stored as number) : 0;
+            if (count > 0) await txn.put(capKey, count - 1);
+            else await txn.delete(capKey);
+          } else {
+            const stored = await txn.get<unknown>(capKey);
+            const buckets = (Array.isArray(stored) ? stored : []) as Array<[number, number]>;
+            const next = buckets
+              .map(([m, n]) => (m === entry.minute ? ([m, n - 1] as [number, number]) : ([m, n] as [number, number])))
+              .filter(([, n]) => Number.isSafeInteger(n) && n > 0);
+            if (next.length) await txn.put(capKey, next);
+            else await txn.delete(capKey);
+          }
+        }
+        await txn.delete(receiptKey);
+        return { released: true };
       }),
     );
   }

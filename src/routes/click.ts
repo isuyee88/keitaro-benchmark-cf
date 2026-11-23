@@ -54,7 +54,7 @@ import {
   type VisitorBindingResult,
   type VisitorBundleStub,
 } from "../lib/visitor-binding";
-import type { FlowCapBatchRequest, FlowCapResult } from "../durable/UniqueShard";
+import type { FlowCapBatchRequest, FlowCapReleaseRequest, FlowCapResult } from "../durable/UniqueShard";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
@@ -633,6 +633,8 @@ export async function executeClick(
     markFlowSeen?(flowId: string, ip: string, ua: string, opts?: { ttlMs?: number }): Promise<void>;
     // Limit clicks: atomic cap reservation (optional so older DO classes and test doubles keep working).
     reserveFlowClick?(input: FlowCapBatchRequest): Promise<FlowCapResult>;
+    // Limit clicks: symmetric refund of a reserved receipt (optional so older DO classes keep working).
+    releaseFlowClick?(input: FlowCapReleaseRequest): Promise<{ released: boolean }>;
   };
   // #347 Phase 2：global 层 DO stub（GLOBAL_UNIQUE_DO.get(idFromName(globalShardName))）。
   type GlobalUniqueShardStub = {
@@ -734,30 +736,54 @@ export async function executeClick(
   // UniqueShard; a denied reservation means the cap is reached. RPC failure falls back to the AE decision.
   // Hard bound on cap re-selections per click, independent of `capped` growth, so the hot path cannot loop.
   const MAX_CAP_RESELECTIONS = 8;
-  const flowCapReached = async (campaignId: string, flow: FlowConfig): Promise<boolean> => {
+  const flowCapReached = async (
+    campaignId: string,
+    flow: FlowConfig,
+  ): Promise<{ reached: boolean; reservationId: string | null }> => {
     const parsed = parseFlowFilters(flow.filters);
     // Under OR a full cap is only one alternative (another row may still admit the Flow): keep the AE decision.
-    if (!parsed.ok || parsed.config.mode === "OR") return false;
+    if (!parsed.ok || parsed.config.mode === "OR") return { reached: false, reservationId: null };
     const rows = parsed.config.rows.filter(
       (row) => row.type === "limit_clicks" && row.mode !== "IS_NOT" && row.values.length > 0,
     );
-    if (!rows.length) return false;
+    if (!rows.length) return { reached: false, reservationId: null };
     // 容量计数必须全局：不能用 colo 作用域的访客分片，否则每个 colo 各自计 K，上限被放大。
     const stub = env.UNIQUE_DO
       ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId)) as unknown as UniqueStub)
       : null;
-    if (!stub || typeof stub.reserveFlowClick !== "function") return false;
+    if (!stub || typeof stub.reserveFlowClick !== "function") return { reached: false, reservationId: null };
     const caps = rows
       .map((row) => ({ window: row.window ?? "rolling_24h", limit: Number(row.values[0]) }))
       .filter((cap) => Number.isSafeInteger(cap.limit) && cap.limit >= 1);
-    if (!caps.length) return false;
+    if (!caps.length) return { reached: false, reservationId: null };
     try {
       // One all-or-nothing RPC for every cap row: no per-row round-trips, no slot leak when a later row is full.
+      // admitted 时把 reservationId（可退还凭据）一路带出 selectFlow，供「转走/下游失败」路径退还。
       const reservation = await stub.reserveFlowClick({ flowId: flow.flowId, caps });
-      return !reservation.admitted;
+      return {
+        reached: !reservation.admitted,
+        reservationId: reservation.admitted ? (reservation.reservationId ?? null) : null,
+      };
     } catch (error) {
       console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
-      return false;
+      return { reached: false, reservationId: null };
+    }
+  };
+  // 中立对称退还：凭据非空且 DO 支持时，把某一 flow 的名额归还。失败只告警（与预留失败同口径，
+  // 不致让退还异常反噬点击响应）；同步 await 保证退还先于失败判定/响应落定，紧接的点击即见空余名额。
+  const releaseFlowCap = async (campaignId: string, flowId: string, reservationId: string | null): Promise<void> => {
+    if (!reservationId || !flowId) return;
+    const stub =
+      campaignId === entryPayload.campaignId && uniqueStub
+        ? uniqueStub
+        : env.UNIQUE_DO
+          ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId)) as unknown as UniqueStub)
+          : null;
+    if (!stub || typeof stub.releaseFlowClick !== "function") return;
+    try {
+      await stub.releaseFlowClick({ flowId, reservationId });
+    } catch (error) {
+      console.warn({ event: "flow_cap_release_unavailable", flowId, error: String(error) });
     }
   };
   const selectFlow = async (
@@ -774,6 +800,7 @@ export async function executeClick(
     tokenOffer: OfferRecord | null;
     boundFlow: FlowConfig | undefined;
     selectedFlow: FlowConfig | undefined;
+    capReservationId: string | null;
   }> => {
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
     const lifetimeFlows = flows
@@ -902,17 +929,29 @@ export async function executeClick(
       (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
     if (selectedFlow && flowRuntimeUnavailable(selectedFlow)) throw new Error("Flow unavailable");
     // Token-pinned Flows bypass filters (and therefore caps); others re-select without a Flow whose cap is full.
+    let capReservationId: string | null = null;
     if (
       selectedFlow &&
       selectedFlow !== boundFlow &&
       selectedFlow.isDefault !== 1 &&
       depth < MAX_CAP_RESELECTIONS &&
-      !capped.has(selectedFlow.flowId) &&
-      (await flowCapReached(payload.campaignId, selectedFlow))
+      !capped.has(selectedFlow.flowId)
     ) {
-      return selectFlow(payload, campaignCfg, flows, tokenOffer, depth + 1, new Set([...capped, selectedFlow.flowId]));
+      const cap = await flowCapReached(payload.campaignId, selectedFlow);
+      if (cap.reached) {
+        return selectFlow(
+          payload,
+          campaignCfg,
+          flows,
+          tokenOffer,
+          depth + 1,
+          new Set([...capped, selectedFlow.flowId]),
+        );
+      }
+      // 选中 flow 且未撞上限：保留凭据，随 Selection 带出，供「转走成功/下游失败」时对称退还。
+      capReservationId = cap.reservationId;
     }
-    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow };
+    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow, capReservationId };
   };
   type Selection = Awaited<ReturnType<typeof selectFlow>>;
   let parents: readonly Selection[] = [];
@@ -926,6 +965,13 @@ export async function executeClick(
   };
   let routingStorageUnavailable = false;
   let terminal: Selection;
+  // 转走链上的每个父 flow 名额在「转走决定」落定后即对称退还：父 flow 只把点击转走、绝不落地，
+  // 其预留不应占上限（无论终端成败）。同步 await 保证退还先于失败判定/响应，紧接的点击即见空余名额。
+  const releaseTransferredReservations = async (): Promise<void> => {
+    for (const parent of parents) {
+      await releaseFlowCap(parent.payload.campaignId, parent.selectedFlow?.flowId ?? "", parent.capReservationId);
+    }
+  };
   try {
     mark("pre-select-flow");
     const first = await timed(timingOn, c, "select-flow", () =>
@@ -988,16 +1034,24 @@ export async function executeClick(
         },
       ),
     );
-    if (!traversal.ok)
+    if (!traversal.ok) {
+      await releaseTransferredReservations();
       return c.json(
         { ok: false, status: traversal.reason === "storage_unavailable" || routingStorageUnavailable ? 503 : 404 },
         traversal.reason === "storage_unavailable" || routingStorageUnavailable ? 503 : 404,
       );
+    }
     terminal = traversal.value;
+    // 转走链已完整收敛：父 flow 名额立即退还；终端 flow 名额保留，仅在后续下游失败时退还。
+    await releaseTransferredReservations();
   } catch {
+    await releaseTransferredReservations();
     return c.json({ ok: false, status: routingStorageUnavailable ? 503 : 404 }, routingStorageUnavailable ? 503 : 404);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  // 终端 flow 的下游失败退还入口（成功落定不退；调用点散布在非成功 return 之前，同步 await）。
+  const releaseTerminalReservation = () =>
+    releaseFlowCap(payload.campaignId, selectedFlow?.flowId ?? "", terminal.capReservationId);
   // 补充终端 Flow 报表和 Click API 分类；不影响选流、计费或父级共享点击上下文。
   let isBotFinal = isBot;
   if (!isBotFinal && selectedFlow?.customBotUaPatterns) {
@@ -1181,10 +1235,12 @@ export async function executeClick(
               );
       } catch {
         await captureFailedDeliveryParents();
+        await releaseTerminalReservation();
         return c.json({ ok: false, status: 503 }, 503);
       }
       if (!version || version.campaignId !== payload.campaignId) {
         await captureFailedDeliveryParents();
+        await releaseTerminalReservation();
         return c.json({ ok: false, status: 404 }, 404);
       }
       const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
@@ -1257,6 +1313,7 @@ export async function executeClick(
       const result = prepared.result;
       if (!result.ok) {
         await captureFailedDeliveryParents();
+        await releaseTerminalReservation();
         const status = result.reason === "storage_unavailable" ? 503 : 404;
         // Preserve the empty terminal delivery failure used by paired Offer responses and Click API.
         if (version.v === 2 && status === 404) return c.body(null, 404);
@@ -1312,6 +1369,7 @@ export async function executeClick(
       return c.newResponse(result.response.body, result.response);
     } catch {
       await captureFailedDeliveryParents();
+      await releaseTerminalReservation();
       return c.json({ ok: false, status: 404 }, 404);
     }
   }
@@ -1326,9 +1384,13 @@ export async function executeClick(
     try {
       eligibleRows = env.DB ? await loadEligiblePairedRows(env.DB, originalRows) : originalRows;
     } catch {
+      await releaseTerminalReservation();
       return c.json({ ok: false, status: 503, error: "Live paired target storage unavailable" }, 503);
     }
-    if (!eligibleRows.length) return c.json({ ok: false, status: 404 }, 404);
+    if (!eligibleRows.length) {
+      await releaseTerminalReservation();
+      return c.json({ ok: false, status: 404 }, 404);
+    }
     const picked = pickPairedRow(eligibleRows, hash32(`${clickId}:row`));
     rowOfferId = picked.offerId;
     rowLandingId = picked.landingId;
@@ -1369,6 +1431,7 @@ export async function executeClick(
       rowOfferId = pair.offerId;
       c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
     } catch {
+      await releaseTerminalReservation();
       return c.json({ ok: false, status: 404 }, 404);
     }
   }
@@ -1527,16 +1590,19 @@ export async function executeClick(
       offer = actual;
       offerId = actual?.offerId ?? "";
     } catch {
+      await releaseTerminalReservation();
       return c.json({ ok: false, status: 503, error: "Live offer storage unavailable" }, 503);
     }
   } else {
     offer = selectedOfferId === payload.offerId ? tokenOffer : await loadOffer(env, selectedOfferId);
   }
   if (!offer || !offer.url) {
+    await releaseTerminalReservation();
     return c.json({ ok: false, status: 404 }, 404);
   }
   // paused/archived offer 不跳转；旧 KV 缓存无 status 字段时按 active 处理（向后兼容）。
   if (offer.status && offer.status !== "active") {
+    await releaseTerminalReservation();
     return c.json({ ok: false, status: 404 }, 404);
   }
   // 记录「实际决策」而不是 token 名义值：绑定 flow 被停用时 resolved 为空，
@@ -1555,10 +1621,16 @@ export async function executeClick(
   let landing: LandingHtmlValue | null;
   {
     const outcome = await landingTask;
-    if (!outcome.ok) return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);
+    if (!outcome.ok) {
+      await releaseTerminalReservation();
+      return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);
+    }
     landing = outcome.value;
   }
-  if (env.DB && landing && !landing.available) return c.json({ ok: false, status: 404 }, 404);
+  if (env.DB && landing && !landing.available) {
+    await releaseTerminalReservation();
+    return c.json({ ok: false, status: 404 }, 404);
+  }
   // Active paired Landings without HTML keep their established Offer fallback and attribution.
   const landingHtml = landing?.html ?? null;
 
@@ -1623,7 +1695,10 @@ export async function executeClick(
     response = createOfferResponse(targetUrl, offer.redirectType);
   }
   c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
-  if (response.status < 200 || response.status >= 400) return c.newResponse(response.body, response);
+  if (response.status < 200 || response.status >= 400) {
+    await releaseTerminalReservation();
+    return c.newResponse(response.body, response);
+  }
 
   if (uniqueStub && selectedFlow?.collectClicks !== false) {
     // 4) 写 AE（非阻塞，不 await）。

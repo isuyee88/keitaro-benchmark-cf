@@ -1130,6 +1130,7 @@ describe("reserveFlowClick (atomic Limit clicks cap)", () => {
     await expect(shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 1 })).resolves.toEqual({
       admitted: false,
       count: 1,
+      reservationId: null,
     });
     await expect(shard.reserveFlowClick({ flowId: "f2", window: "per_hour", limit: 1 })).resolves.toMatchObject({
       admitted: true,
@@ -1165,10 +1166,9 @@ describe("reserveFlowClick (atomic Limit clicks cap)", () => {
     // per_hour is now full: the batch is denied and rolling_24h keeps its count at 1.
     await expect(shard.reserveFlowClick(both)).resolves.toMatchObject({ admitted: false });
     await expect(shard.reserveFlowClick(both)).resolves.toMatchObject({ admitted: false });
-    await expect(shard.reserveFlowClick({ flowId: "f1", window: "rolling_24h", limit: 2 })).resolves.toEqual({
-      admitted: true,
-      count: 2,
-    });
+    const admitted = await shard.reserveFlowClick({ flowId: "f1", window: "rolling_24h", limit: 2 });
+    expect(admitted).toMatchObject({ admitted: true, count: 2 });
+    expect(admitted.reservationId).toBeTruthy();
   });
 
   it("rejects invalid input", async () => {
@@ -1176,5 +1176,73 @@ describe("reserveFlowClick (atomic Limit clicks cap)", () => {
     await expect(shard.reserveFlowClick({ flowId: "", window: "per_hour", limit: 1 })).rejects.toThrow();
     await expect(shard.reserveFlowClick({ flowId: "f1", window: "bogus" as never, limit: 1 })).rejects.toThrow();
     await expect(shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 0 })).rejects.toThrow();
+  });
+});
+
+describe("releaseFlowClick (symmetric Limit clicks refund)", () => {
+  it("refunds an all_time slot idempotently: second release is a no-op and frees exactly one", async () => {
+    const { shard } = makeShard();
+    const first = await shard.reserveFlowClick({ flowId: "f1", window: "all_time", limit: 10 });
+    expect(first).toMatchObject({ admitted: true, count: 1 });
+    await expect(shard.releaseFlowClick({ flowId: "f1", reservationId: first.reservationId! })).resolves.toEqual({
+      released: true,
+    });
+    // 退还后名额回到 0：下一次预留 count 重新从 1 计。
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "all_time", limit: 10 })).resolves.toMatchObject({
+      admitted: true,
+      count: 1,
+    });
+    // 重复退还同一凭据：receipt 已删 → no-op，不把别人的名额减成负数。
+    await expect(shard.releaseFlowClick({ flowId: "f1", reservationId: first.reservationId! })).resolves.toEqual({
+      released: false,
+    });
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "all_time", limit: 10 })).resolves.toMatchObject({
+      admitted: true,
+      count: 2,
+    });
+  });
+
+  it("refunds only the exact sliding-window bucket it reserved", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const { shard } = makeShard();
+    const first = await shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 5 });
+    expect(first).toMatchObject({ admitted: true, count: 1 });
+    // 退还在同一分钟内：命中同一桶，减回。
+    await expect(shard.releaseFlowClick({ flowId: "f1", reservationId: first.reservationId! })).resolves.toEqual({
+      released: true,
+    });
+    await expect(shard.reserveFlowClick({ flowId: "f1", window: "per_hour", limit: 5 })).resolves.toMatchObject({
+      admitted: true,
+      count: 1,
+    });
+    // 该真实桶已在释放时删除，后续预留不误算。
+  });
+
+  it("returns released:false for an unknown receipt and rejects malformed input", async () => {
+    const { shard } = makeShard();
+    await expect(shard.releaseFlowClick({ flowId: "f1", reservationId: "missing" })).resolves.toEqual({
+      released: false,
+    });
+    await expect(shard.releaseFlowClick({ flowId: "", reservationId: "x" })).rejects.toThrow();
+    await expect(shard.releaseFlowClick({ flowId: "f1", reservationId: "" })).rejects.toThrow();
+  });
+
+  it("keeps exactly K admissions across interleaved reserve/release concurrency", async () => {
+    const { shard } = makeShard();
+    const K = 5;
+    // 全部并发预留：恰好 K 个 admitted，其余记为凭据 null。
+    const reservations = await Promise.all(
+      Array.from({ length: K * 4 }, () => shard.reserveFlowClick({ flowId: "f1", window: "rolling_24h", limit: K })),
+    );
+    const admitted = reservations.filter((r) => r.admitted);
+    expect(admitted).toHaveLength(K);
+    // 退还其中 2 笔，再并发预留 K+2 次：应有恰 2 笔新放行（上限 K 不变）。
+    const toRelease = admitted.slice(0, 2);
+    await Promise.all(toRelease.map((r) => shard.releaseFlowClick({ flowId: "f1", reservationId: r.reservationId! })));
+    const second = await Promise.all(
+      Array.from({ length: K + 2 }, () => shard.reserveFlowClick({ flowId: "f1", window: "rolling_24h", limit: K })),
+    );
+    // 首轮未释放的 K-2 仍在占位：第二轮应恰放行 2 笔。
+    expect(second.filter((r) => r.admitted)).toHaveLength(2);
   });
 });
