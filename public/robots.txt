@@ -1,0 +1,11 @@
+# SEO: Allow all crawlers to index public pages
+User-agent: *
+Allow: /
+
+# Disallow admin and API endpoints (sensitive)
+Disallow: /api/
+Disallow: /admin/
+Disallow: /_*
+
+# Sitemap (optional, for future SEO enhancement)
+# Sitemap: https://p.isuyee.com/sitemap.xml
