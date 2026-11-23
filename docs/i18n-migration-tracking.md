@@ -1,5 +1,27 @@
 # i18n Migration Tracking — 2026-11-22
 
+## 2026-11-23 login checkpoint
+
+The login entry maps English and Chinese browser variants to `en-US` and `zh-CN`, respects the existing `i18nextLng` preference, updates the document language, and translates an already-visible failure when the language changes. Auth errors shown by the UI are classified without forwarding backend error strings. The local Cloudflare dev server browser check (`playwright test e2e/auth.spec.ts e2e/i18n.spec.ts --workers=2 --retries=0`) passed **7/7** with mocked authentication: 1440×900 `en-GB`, 375×667 `zh-Hans`, one-click switching, reload persistence, and the incorrect-credentials alert. This is not full management-console localization or real remote authentication evidence. Dashboard’s five translated accessible names are partial coverage, not a fully localized page.
+
+## 2026-11-23 shared console checkpoint
+
+The signed-in shell translates navigation, route titles, search messages and entity group names, header controls, and the theme control. Switching keeps the active route and expanded groups. English navigation terms remain searchable in Chinese; stored entity names are not translated. The original shell pass did not cover help content, dialog bodies, or full business pages. The subsequent Appearance pass translates the form and its help link, while keeping the help article itself outside this scope.
+
+On `dev:local` at `127.0.0.1:5198`, a targeted Chromium run passed 13 cases. A broader 15-file run reported 215 passed, 8 failed, 2 skipped (exit 1). After adding missing users API fixtures, a targeted rerun passed all 5 cases, including the two fixture failures and the desktop/mobile language cases. This is mocked browser evidence, not remote-stage or release evidence.
+
+A follow-up reran the six remaining cases with Chromium, two workers and no retry, using offline Worker instances for detached baseline `82e0b7a` and the current candidate. Baseline: **0/6**, candidate: **1/6**; both exited 1. Flow clone (missing row) and domain columns (expected 9, observed 21) failed with the same assertions on both. The date-range case passed on the candidate once. The Offer options case timed out on baseline and reached a 4-vs-7 option assertion on the candidate; that is not a same-cause reproduction. Object editor and grouped report filter still timed out on both; the underlying causes remain unconfirmed. Raw local reports: `tmp/goal-round4-baseline.json` and `tmp/goal-round4-candidate.json`.
+
+Follow-up: both reproducible assertions were stale. The Flow clone test now checks the ID returned by the create response, the refreshed row, the inactive Regular state and Unicode-safe naming. The domain test checks default diagnostic columns and explicitly switches on DNS nameservers; domain and traffic source filters now verify `state=paused`, active-row exclusion, and the filtered count. Both targeted Playwright cases passed on the offline Worker (exit 0), and `flow-clone.test.ts` plus `domain-columns.test.ts` passed 11 tests (exit 0). Production logic was not changed for these two fixes; Offer options, object editor and grouped report filter still need investigation, and the date-range test still needs stability evidence.
+
+The next offline run aligned the Offer menu test with all seven redirect options (still verifying 301 persistence), waited for each editor save to return to its listing before opening the next editor, and verified that the Source chip sends both `dims=offerId` and `filter_sourceId=src-a`. The four targeted cases, including date-range restoration, passed with Chromium (`--workers=1 --timeout=90000 --retries=0`, exit 0). Date range passed 3/3 in a separate repeat run under the same settings (25.9–36.2 s). The earlier two-worker run at the default 30 s ceiling was 1 passed / 3 timed out (exit 1). These results do not establish that the default parallel suite is green or that real bindings are verified.
+
+## 2026-11-23 Appearance checkpoint
+
+Appearance now translates the form title, radio groups, five theme choices, three accent choices and their descriptions. The narrow layout stacks fields; desktop keeps the two-column layout. Settings retain a stable ID and the help link opens the Appearance topic; the help article itself is still English.
+
+On the offline Cloudflare Worker, the Chromium theme suite passed 11/11 (`--workers=2 --timeout=90000 --retries=0`, exit 0). A follow-up passed both 1440px and 375px cases with the help-link assertion. These runs verified language switching, unchanged preferences after switching and reloading, and no document-level horizontal overflow in the tested viewports. They do not establish physical-device or production acceptance.
+
 **Goal**: Migrate all 234 files with hardcoded Chinese to use react-i18next translation keys.
 
 **Strategy**: High-traffic pages first, then systematic file-by-file migration.
@@ -16,7 +38,7 @@
 
 | File | Status | Keys | Assignee | Notes |
 |------|--------|------|----------|-------|
-| `web/src/pages/Dashboard.tsx` | ✅ DONE | 5 | - | Main landing page (6 aria-labels) |
+| `web/src/pages/Dashboard.tsx` | Partial | 5 | - | Accessible names only; visible labels and other states still need review |
 | `web/src/pages/EntityEditor.tsx` | ⬜ TODO | ~80 | - | Campaign/Flow/Landing/Offer editor |
 | `web/src/pages/Reports.tsx` | ⬜ TODO | ~60 | - | Reports page |
 | `web/src/pages/settings/SettingsPage.tsx` | ⬜ TODO | ~70 | - | Settings hub |
