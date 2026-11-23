@@ -5,6 +5,8 @@
 //   无 pending → exit 0；无命中 → exit 0。
 // 禁改语句（#78 交付物原文）：DROP TABLE / DROP COLUMN / RENAME / ALTER TABLE.*DROP。
 // 设计为读本地文件 + 查远程已应用名单；远程查询失败转人工（exit 2，不误放行）。
+// 0057 特例（docs/0057-users-reconcile-plan-2026-11-23.md 方案 A）：未登记但库内 users 表
+// 与迁移文本归一化后同定义 → 放行（幂等 IF NOT EXISTS 重放）；不一致仍 exit 1 转人工。
 // EOG_MOCK_APPLIED（测试专用）：设置后不调 wrangler，读该 JSON 当远程名单。
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
@@ -18,38 +20,103 @@ const DB = "keitaro-benchmark-db";
 // "'node_modules' 不是内部或外部命令"（本机实证）；d1-drift-check.mjs 同型。
 import { resolve } from "node:path";
 const bin = resolve("node_modules/.bin/" + (process.platform === "win32" ? "wrangler.cmd" : "wrangler"));
-const SQL = "SELECT name FROM d1_migrations ORDER BY id";
-// Windows SQL 含空格须整体加引号（d1-drift-check 同型）；POSIX 参数数组免 shell。
-const args = ["d1", "execute", DB, "--remote", "--json", "--command", process.platform === "win32" ? `"${SQL}"` : SQL];
+const USERS_MIGRATION = "0057_users_roles.sql";
+const SQL = `SELECT
+  (SELECT json_group_array(name) FROM d1_migrations) AS names_json,
+  EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name = 'users' COLLATE NOCASE AND type IN ('table', 'view', 'index')) AS users_present,
+  (SELECT coalesce(sql, '') FROM main.sqlite_schema WHERE name = 'users' COLLATE NOCASE AND type = 'table') AS users_sql`;
+// Windows cmd requires a single-line, quoted SQL argument.
+const query = SQL.replaceAll("\n", " ");
+const args = [
+  "d1",
+  "execute",
+  DB,
+  "--remote",
+  "--json",
+  "--command",
+  process.platform === "win32" ? `"${query}"` : query,
+];
 
 const local = readdirSync("migrations")
   .filter((f) => f.endsWith(".sql"))
   .sort();
 
-let applied = null;
+let pending;
+let usersObjectPresent;
+let usersSql;
 try {
+  let applied;
   if (MOCK) {
-    applied = JSON.parse(readFileSync(MOCK, "utf8"));
+    const fixture = JSON.parse(readFileSync(MOCK, "utf8"));
+    applied = Array.isArray(fixture) ? fixture : fixture?.names;
+    usersObjectPresent = fixture?.usersTablePresent;
+    usersSql = fixture?.usersSql;
   } else {
     const out = execFileSync(bin, args, {
       encoding: "utf8",
       shell: process.platform === "win32",
+      timeout: 30_000,
     });
-    // wrangler --json 输出混日志行（CI-4 第二跑实证）——取首个 "[" 起的 JSON payload。
-    const start = out.indexOf("[");
-    if (start < 0) throw new Error("输出无 JSON payload");
+    // Wrangler may prefix its structured output with a log line.
+    const start = out.search(/^\s*\[/m);
+    if (start < 0) throw new Error("missing JSON payload");
     const payload = JSON.parse(out.slice(start));
-    const rows = Array.isArray(payload) ? payload[0].results : payload.results;
-    applied = rows.map((x) => x.name);
+    if (!Array.isArray(payload) || payload.length !== 1 || payload[0]?.success !== true)
+      throw new Error("invalid D1 response");
+    const rows = payload[0].results;
+    const row = rows?.[0];
+    if (
+      !Array.isArray(rows) ||
+      rows.length !== 1 ||
+      typeof row?.names_json !== "string" ||
+      typeof row?.users_sql !== "string" ||
+      (row.users_present !== 0 && row.users_present !== 1)
+    )
+      throw new Error("invalid D1 evidence");
+    applied = JSON.parse(row.names_json);
+    usersObjectPresent = row.users_present === 1;
+    usersSql = row.users_sql;
   }
-} catch (e) {
-  // 远程不可达 ≠ 放行：查询失败按基础设施错误处理，转人工（不误部署）。
-  console.error("[expand-only] 远程 d1_migrations 查询失败（转人工，不放行）：" + (e.message || e));
+  if (!Array.isArray(applied) || !applied.every((name) => typeof name === "string" && name.length > 0))
+    throw new Error("invalid migration names");
+  const appliedSet = new Set(applied);
+  pending = local.filter((file) => !appliedSet.has(file));
+  if (pending.includes(USERS_MIGRATION) && typeof usersObjectPresent !== "boolean")
+    throw new Error("missing users schema evidence");
+} catch {
+  console.error("[expand-only] 无法取得有效的 D1 迁移台账与结构证据，停止迁移。");
   process.exit(2);
 }
 
-const appliedSet = new Set(applied);
-const pending = local.filter((f) => !appliedSet.has(f));
+/** 归一化 CREATE TABLE 语句：去注释、IF NOT EXISTS、空白与尾分号差异，
+ * 供「0057 未登记但 users 表已存在」场景的同定义比对（docs/0057-users-reconcile-plan-2026-11-23.md 方案 A）。 */
+function normalizeCreateTable(sql) {
+  if (typeof sql !== "string") return null;
+  const noComments = sql.replace(/--[^\n]*/g, " ");
+  const statement = noComments.split(";")[0];
+  const normalized = statement
+    .replace(/\bCREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\b/i, "CREATE TABLE")
+    .replace(/\s+/g, " ")
+    .trim();
+  return normalized || null;
+}
+
+if (pending.includes(USERS_MIGRATION) && usersObjectPresent) {
+  const want = normalizeCreateTable(readFileSync(`migrations/${USERS_MIGRATION}`, "utf8"));
+  const got = normalizeCreateTable(usersSql);
+  if (want && got && want === got) {
+    console.log(
+      `[expand-only] OK：${USERS_MIGRATION} 未登记，但已存在同名 users 表且定义一致` +
+        `（0057 已幂等化，重放将跳过建表）→ 放行自动迁移。`,
+    );
+  } else {
+    console.error(
+      `[expand-only] FAIL：${USERS_MIGRATION} 尚未登记，但已存在名为 users 的数据库对象，且定义不一致或无法取证` +
+        `（迁移侧 ${want ? "可解析" : "不可解析"} / 库内 ${got ? "可解析" : "不可解析"}）；请先对账，未运行迁移。`,
+    );
+    process.exit(1);
+  }
+}
 
 if (pending.length === 0) {
   console.log(`[expand-only] OK：无 pending（本地 ${local.length} 条 = 远程已应用），迁移跳过直接部署。`);
