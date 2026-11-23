@@ -23,6 +23,13 @@ runtime.get("/currency", async (c) => {
   return c.json({ ok: true, currency: settings.main.currency });
 });
 
+// #463：报表时区投影——图表轴标签按此时区渲染，而不是 UTC。
+runtime.get("/timezone", async (c) => {
+  const settings = await loadRuntimeSettings(c.env);
+  c.header("Cache-Control", "no-store");
+  return c.json({ ok: true, timezone: settings.main.reportTimezone });
+});
+
 // #14：自定义指标公式的只读投影（名称/公式/格式/小数位，无其他设置内容）。
 runtime.get("/custom-metrics", requireAdmin, async (c) => {
   const settings = await loadRuntimeSettings(c.env);
