@@ -1256,14 +1256,17 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         {sortable ? (
                           <button
                             type="button"
-                            className="tc-th-sort"
+                            className="tc-th-sort block max-w-[84px] truncate"
+                            title={c.label}
                             data-sort-key={c.key}
                             onClick={() => toggleSort(c.key)}
                           >
                             {c.label}
                           </button>
                         ) : (
-                          <span>{c.label}</span>
+                          <span className="block max-w-[84px] truncate" title={c.label}>
+                            {c.label}
+                          </span>
                         )}
                         {/* #26：六点手柄即拖拽源；键盘用 Alt+←/→ 调序（不阻断排序/点击主路径）。 */}
                         <button
