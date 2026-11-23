@@ -117,8 +117,13 @@ describe("真实依赖解析层（resolveDnsOverHttps / resolveDnsOverHttps）",
       cloudflare_proxy: null,
       next_check_at: "2026-01-01T11:07:00.000Z",
     });
-    expect(calls).toHaveLength(3);
-    expect(calls.every((url) => url === "https://cloudflare-dns.com/dns-query")).toBe(true);
+    // #436：DNS 三问（A/AAAA/NS）+ RDAP 注册商一问；RDAP 打的是 rdap.org，不是被检域名。
+    expect(calls.filter((url) => url.startsWith("https://cloudflare-dns.com/"))).toHaveLength(3);
+    expect(calls.filter((url) => url.startsWith("https://rdap.org/"))).toHaveLength(1);
+    expect(calls).toHaveLength(4);
+    expect(
+      calls.every((url) => url === "https://cloudflare-dns.com/dns-query" || url.startsWith("https://rdap.org/")),
+    ).toBe(true);
   });
 
   it("DNS 应答非 200 → 抛错（不误当无记录）", async () => {
@@ -130,3 +135,36 @@ describe("真实依赖解析层（resolveDnsOverHttps / resolveDnsOverHttps）",
 function typeFromUrl(url: string): "A" | "AAAA" {
   return /type=AAAA/.test(url) ? "AAAA" : "A";
 }
+
+describe("#436 registrar via RDAP", () => {
+  it("extracts the registrar name from the RDAP vcard", async () => {
+    const { lookupRegistrar } = await import("./domain-check");
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          entities: [
+            { roles: ["registrant"], vcardArray: ["vcard", [["fn", {}, "text", "Private"]]] },
+            { roles: ["registrar"], vcardArray: ["vcard", [["fn", {}, "text", "GoDaddy.com, LLC"]]] },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/rdap+json" } },
+      )) as typeof fetch;
+    try {
+      await expect(lookupRegistrar("example.com")).resolves.toBe("GoDaddy.com, LLC");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("returns null on failure rather than inventing a value", async () => {
+    const { lookupRegistrar } = await import("./domain-check");
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("nope", { status: 503 })) as typeof fetch;
+    try {
+      await expect(lookupRegistrar("example.com")).resolves.toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

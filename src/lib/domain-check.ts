@@ -22,8 +22,8 @@ export interface DomainProbeOutcome {
   is_ssl: 0 | 1 | null;
   ssl_redirect: 0 | 1 | null;
   cloudflare_proxy: 0 | 1 | null;
-  // No verified registrar source is configured.
-  registrar: null;
+  // #436：注册商取自 RDAP（公开注册局/注册商目录）；查不到保持 null，绝不填假值。
+  registrar: string | null;
   dns_provider: string | null;
   dns_nameservers: string | null;
   error_status: "DNS" | "HTTP" | null;
@@ -54,6 +54,30 @@ async function queryDns(hostname: string, type: "A" | "AAAA" | "NS"): Promise<Dn
   if (body.Status !== undefined && body.Status !== 0) throw new Error("dns query failed: rc " + body.Status);
   if (body.TC) throw new Error("dns query failed: truncated answer");
   return body.Answer ?? [];
+}
+
+/** #436：RDAP 查注册商。rdap.org 是公共 bootstrap，会 302 到对应注册局/注册商。
+ * 任何失败（网络/非 JSON/无 registrar 实体）都返回 null——宁缺勿假。 */
+export async function lookupRegistrar(hostname: string): Promise<string | null> {
+  try {
+    const res = await fetch(`https://rdap.org/domain/${encodeURIComponent(hostname)}`, {
+      headers: { accept: "application/rdap+json, application/json" },
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
+    const body = (await res.json()) as {
+      entities?: Array<{ roles?: string[]; vcardArray?: [string, Array<[string, unknown, string, string]>] }>;
+    };
+    const registrar = (body.entities ?? []).find((e) => (e.roles ?? []).includes("registrar"));
+    const fn = registrar?.vcardArray?.[1]?.find((v) => v[0] === "fn");
+    const name = typeof fn?.[3] === "string" ? fn[3].trim() : "";
+    return name ? name.slice(0, 200) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function resolveDnsOverHttps(hostname: string): Promise<string[]> {
@@ -88,7 +112,7 @@ export const isReservedUnresolvableHostname = (hostname: string): boolean => RES
 
 export async function probeDomain(
   hostname: string,
-  deps: { resolveDns: ResolveDns; resolveNameservers?: ResolveNameservers },
+  deps: { resolveDns: ResolveDns; resolveNameservers?: ResolveNameservers; lookupRegistrar?: typeof lookupRegistrar },
   now?: number,
 ): Promise<DomainProbeOutcome> {
   if (isReservedUnresolvableHostname(hostname)) {
@@ -107,9 +131,10 @@ export async function probeDomain(
       next_check_at: nextDomainCheckAt(now ?? Date.now()),
     };
   }
-  const [dns, ns] = await Promise.allSettled([
+  const [dns, ns, reg] = await Promise.allSettled([
     deps.resolveDns(hostname),
     deps.resolveNameservers?.(hostname) ?? Promise.resolve([]),
+    deps.lookupRegistrar?.(hostname) ?? lookupRegistrar(hostname),
   ]);
   const nameservers = ns.status === "fulfilled" ? ns.value : [];
   const hasDns = dns.status === "fulfilled" && dns.value.length > 0;
@@ -129,7 +154,7 @@ export async function probeDomain(
     is_ssl: null,
     ssl_redirect: null,
     cloudflare_proxy: null,
-    registrar: null,
+    registrar: reg.status === "fulfilled" ? reg.value : null,
     dns_provider: dnsProvider,
     dns_nameservers: nameservers.length > 0 ? nameservers.join(", ") : null,
     error_status: hasDns ? null : "DNS",
