@@ -252,9 +252,9 @@ test("conversion selector includes shared dimensions and persists optional colum
   await mockConversions(page);
   await page.goto("/reports/conversions");
   await page.getByTestId("column-picker").click();
-  const search = page.getByRole("searchbox", { name: "Search columns" });
+  const search = page.getByTestId("column-search");
   await search.fill("Sub ID 10");
-  await page.getByRole("checkbox", { name: "Sub ID 10", exact: true }).check();
+  await page.getByTestId("col-toggle-subId10").check();
   await search.fill("Flow ID");
   await page.getByRole("checkbox", { name: "Flow ID", exact: true }).check();
   await page.reload();

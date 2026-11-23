@@ -88,6 +88,7 @@ export default function ColumnPicker<K extends string>({
         <input
           type="search"
           aria-label="Search columns"
+          data-testid="column-search"
           placeholder="Search..."
           className="tc-input mb-2 w-full"
           value={search}

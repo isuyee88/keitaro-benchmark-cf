@@ -107,10 +107,10 @@ test("existing report grid and selector preferences migrate once without losing 
   const headers = page.getByTestId("trends-table").locator("thead th");
   await expect(headers).toHaveText(["Clicks", "Day", "Cost"]);
   await page.getByTestId("column-picker").click();
-  await page.getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
+  await page.getByTestId("col-toggle-clicks").uncheck();
   await page.reload();
   await page.getByTestId("column-picker").click();
-  await page.getByRole("checkbox", { name: "Clicks", exact: true }).check();
+  await page.getByTestId("col-toggle-clicks").check();
   await expect(headers).toHaveText(["Clicks", "Day", "Cost"]);
 });
 

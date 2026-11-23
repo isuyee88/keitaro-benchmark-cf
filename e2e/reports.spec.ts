@@ -176,7 +176,7 @@ test("Trends column selector exposes payout without changing default columns", a
   const table = page.getByTestId("trends-table");
   await expect(table.getByRole("columnheader", { name: /^Payout/ })).toHaveCount(0);
   await page.getByTestId("column-picker").click();
-  await page.getByRole("checkbox", { name: "Payout", exact: true }).check();
+  await page.getByTestId("col-toggle-payout").check();
   await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
   await expect(table.locator("tbody tr").first()).toContainText("$0.75");
   await page.reload();
@@ -193,7 +193,7 @@ test("Create report selector exposes bot and payout values including totals", as
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await page.getByTestId("column-picker").click();
   await page.getByRole("checkbox", { name: "Bots", exact: true }).check();
-  await page.getByRole("checkbox", { name: "Payout", exact: true }).check();
+  await page.getByTestId("col-toggle-payout").check();
   const table = page.getByTestId("report-table");
   await expect(table.getByRole("columnheader", { name: /^Bots/ })).toBeVisible();
   await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
@@ -207,7 +207,7 @@ test("Create report selector exposes bot and payout values including totals", as
   await page.reload();
   await page.getByTestId("column-picker").click();
   await expect(page.getByRole("checkbox", { name: "Bots", exact: true })).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: "Payout", exact: true })).toBeChecked();
+  await expect(page.getByTestId("col-toggle-payout")).toBeChecked();
 });
 
 test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Clicks", async ({ page }) => {
