@@ -20,16 +20,17 @@ describe("outbound macro catalog", () => {
     expect(OUTBOUND_MACRO_KEYS).toContain("ad_campaign_id");
     expect(OUTBOUND_MACRO_KEYS).toContain("source");
     expect(OUTBOUND_MACRO_KEYS).toContain("sub_id_1");
-    expect(OUTBOUND_MACRO_KEYS).toContain("sub_id_30");
-    expect(OUTBOUND_MACRO_KEYS).toHaveLength(37);
+    expect(OUTBOUND_MACRO_KEYS).toContain("sub_id_10");
+    expect(OUTBOUND_MACRO_KEYS).not.toContain("sub_id_11");
+    expect(OUTBOUND_MACRO_KEYS).toHaveLength(17);
   });
 
   it("groups base params separately from the Sub ID block", () => {
     const { base, subIds } = outboundMacroGroups();
     expect(base).toEqual(["keyword", "cost", "currency", "external_id", "creative_id", "ad_campaign_id", "source"]);
-    expect(subIds).toHaveLength(30);
+    expect(subIds).toHaveLength(10);
     expect(subIds[0]).toBe("sub_id_1");
-    expect(subIds[29]).toBe("sub_id_30");
+    expect(subIds[9]).toBe("sub_id_10");
   });
 });
 

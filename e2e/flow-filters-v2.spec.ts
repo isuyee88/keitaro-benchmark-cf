@@ -290,8 +290,8 @@ test("#190 Filters expose trusted-input limits and disable provider-only choices
   await expect(options.locator('option[value="connection_type"]')).toBeDisabled();
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("provider");
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("will not match");
-  await options.selectOption("sub_id_30");
-  await page.getByLabel("Filter values 1").fill("slot-thirty");
+  await options.selectOption("sub_id_10");
+  await page.getByLabel("Filter values 1").fill("slot-ten");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 });
 
@@ -479,13 +479,13 @@ for (const entity of ["campaigns", "sources"] as const) {
     expect(state.writes).toHaveLength(0);
     await editor.getByLabel("Query parameter names 1").fill("campaign_kw, click_term");
     await editor.getByRole("button", { name: "Add inbound mapping", exact: true }).click();
-    await editor.getByLabel("Inbound field 2").selectOption("sub_id_30");
-    await editor.getByLabel("Query parameter names 2").fill("slot30");
+    await editor.getByLabel("Inbound field 2").selectOption("sub_id_10");
+    await editor.getByLabel("Query parameter names 2").fill("slot10");
     await page.getByRole("button", { name: "Save", exact: true }).first().click();
     await expect.poll(() => state.writes.length).toBe(1);
     expect(state.writes[0].inbound_parameters).toEqual({
       keyword: ["campaign_kw", "click_term"],
-      sub_id_30: ["slot30"],
+      sub_id_10: ["slot10"],
     });
     expect(state.writes[0][field]).toBe(outbound);
   });

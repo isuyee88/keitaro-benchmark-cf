@@ -144,7 +144,7 @@ describe("full Flow filters at the real click boundary", () => {
   it("shares Campaign > Source > canonical > global inbound mapping with attribution and outbound macros", async () => {
     const filters = config([
       row("external_id", ["click-42"]),
-      row("sub_id_30", ["tail"]),
+      row("sub_id_10", ["tail"]),
       row("parameter", ["exact"], { parameter: "keyword" }),
     ]);
     const result = await hit(filters, {
@@ -156,13 +156,13 @@ describe("full Flow filters at the real click boundary", () => {
         sendQueryParams: false,
         parameters: [
           { name: "kw_out", value: "{keyword}" },
-          { name: "tail_out", value: "{sub_id_30}" },
+          { name: "tail_out", value: "{sub_id_10}" },
         ],
       },
       source: {
         sourceId: "7",
         status: "active",
-        inboundAliases: { keyword: ["source_kw"], external_id: ["partner"], sub_id_30: ["tail_param"] },
+        inboundAliases: { keyword: ["source_kw"], external_id: ["partner"], sub_id_10: ["tail_param"] },
       },
     });
     expect(result.host).toBe("matched.example");
@@ -371,7 +371,7 @@ describe("real request input matrix at the click boundary (issue #190)", () => {
 
 describe("Flow API and inbound alias schemas use the same contract", () => {
   it("accepts and preserves v2 rows and legacy known filters", () => {
-    const filters = config([row("sub_id_30", ["x"]), row("region", ["US_NY"])]);
+    const filters = config([row("sub_id_10", ["x"]), row("region", ["US_NY"])]);
     expect(flowSchema.safeParse({ name: "Flow", filters }).success).toBe(true);
     expect(flowSchema.parse({ name: "Flow", filters }).filters).toBe(filters);
     expect(flowSchema.safeParse({ name: "Flow", filters: '{"country":["US"]}' }).success).toBe(true);

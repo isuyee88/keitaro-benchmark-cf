@@ -57,14 +57,15 @@ describe("one normalized click input", () => {
     expect(input.values.keyword).toEqual({ state: "available", value: "" });
   });
 
-  it("keeps Sub ID 1–30 separate and retains only first-slot legacy attribution", () => {
+  it("keeps Sub ID 1–10 separate, drops removed slots and retains only first-slot legacy attribution", () => {
     const input = normalizeClickInput({
-      url: new URL("https://track.test/c/t?sub_id_2=second&last=thirtieth&sub_id_1=first"),
-      campaignAliases: { sub_id_30: ["last"] },
+      url: new URL("https://track.test/c/t?sub_id_2=second&last=tenth&gone=x&sub_id_1=first"),
+      campaignAliases: { sub_id_10: ["last"], sub_id_30: ["gone"] },
     });
     expect(input.canonical.sub_id_1).toBe("first");
     expect(input.canonical.sub_id_2).toBe("second");
-    expect(input.canonical.sub_id_30).toBe("thirtieth");
+    expect(input.canonical.sub_id_10).toBe("tenth");
+    expect(input.canonical).not.toHaveProperty("sub_id_30");
     expect(input.values.subid).toEqual({ state: "available", value: "first" });
     expect(normalizeClickInput({ url: new URL("https://track.test/c/t?sub_id_2=second") }).canonical.sub_id_1).toBe("");
   });

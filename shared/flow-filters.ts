@@ -1,4 +1,4 @@
-import { INBOUND_PARAMETER_KEYS } from "./inbound-parameters";
+import { INBOUND_PARAMETER_KEYS, SUB_ID_COUNT, isRemovedSubIdKey } from "./inbound-parameters";
 export {
   INBOUND_PARAMETER_KEYS,
   parseInboundAliases,
@@ -90,7 +90,9 @@ export const FLOW_FILTER_CATALOG: readonly FlowFilterDefinition[] = Object.freez
   definition("language", "Language", "Device and browser", "request"),
   definition("browser_locale", "Browser locale", "Device and browser", "request"),
   definition("subid", "Sub ID (legacy first slot)", "Sub ID", "request"),
-  ...Array.from({ length: 30 }, (_, i) => definition(`sub_id_${i + 1}`, `Sub ID ${i + 1}`, "Sub ID", "request")),
+  ...Array.from({ length: SUB_ID_COUNT }, (_, i) =>
+    definition(`sub_id_${i + 1}`, `Sub ID ${i + 1}`, "Sub ID", "request"),
+  ),
 ]);
 
 const catalog = new Map(FLOW_FILTER_CATALOG.map((item) => [item.type, item]));
@@ -295,7 +297,10 @@ export function parseFlowFilters(input: unknown): FlowFilterParseResult {
         reason: "invalid_configuration",
         issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })),
       };
-    const rows = parsed.data.rows.map((row) => normalizedRow(row, false));
+    // Removed sub_id_11..30 rows are dropped on read so stored Flows stay editable.
+    const rows = parsed.data.rows
+      .filter((row) => !isRemovedSubIdKey(canonicalFilterType(row.type)))
+      .map((row) => normalizedRow(row, false));
     for (let i = 0; i < rows.length; i++) {
       const error = flowFilterRowError(rows[i]);
       if (error) return fail(`rows.${i}`, error);
@@ -326,6 +331,7 @@ export function parseFlowFilters(input: unknown): FlowFilterParseResult {
     )
       return fail(key, "legacy filters require bounded string arrays");
     const type = canonicalFilterType(key);
+    if (isRemovedSubIdKey(type)) continue;
     if (seen.has(type)) continue;
     seen.add(type);
     const normalizedValues = values.map((value) => value.trim()).filter(Boolean);

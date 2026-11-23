@@ -66,8 +66,9 @@ describe("GET /api/admin/settings", () => {
       adminByIp: true,
     });
     expect(body.settings.main.aliases.keyword).toBe("keyword, utm_term, utm_kwd");
-    expect(Object.keys(body.settings.main.aliases)).toHaveLength(37);
-    expect(body.settings.main.aliases.sub_id_30).toBe("");
+    expect(Object.keys(body.settings.main.aliases)).toHaveLength(17);
+    expect(body.settings.main.aliases.sub_id_10).toBe("");
+    expect(body.settings.main.aliases).not.toHaveProperty("sub_id_30");
     expect(body.settings.conversion_types.items.map((t: any) => t.name)).toEqual([
       "Sale",
       "Lead",
@@ -100,7 +101,7 @@ describe("PUT /api/admin/settings/:key", () => {
     expect(saved.aliases.sub_id_1).toBe("s1");
     // 未提交的别名槽位补默认空串，而不是丢键
     expect(saved.aliases.sub_id_2).toBe("");
-    expect(Object.keys(saved.aliases)).toHaveLength(37);
+    expect(Object.keys(saved.aliases)).toHaveLength(17);
 
     const res = await call("GET", "/api/admin/settings");
     const body = (await res.json()) as any;

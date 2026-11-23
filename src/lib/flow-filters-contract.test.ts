@@ -138,16 +138,33 @@ describe("shared Flow filter contract", () => {
     expect(FLOW_FILTER_CATALOG.find((item) => item.type === "operator")).toMatchObject({
       availability: "provider_required",
     });
-    expect(FLOW_FILTER_CATALOG.filter((item) => /^sub_id_\d+$/.test(item.type))).toHaveLength(30);
+    expect(FLOW_FILTER_CATALOG.filter((item) => /^sub_id_\d+$/.test(item.type))).toHaveLength(10);
+  });
+});
+
+describe("removed Sub ID slots (sub_id_11..30)", () => {
+  it("drops stored v2 and legacy filter rows instead of rejecting the Flow", () => {
+    const v2 = parseFlowFilters({
+      version: 2,
+      mode: "AND",
+      rows: [
+        { type: "sub_id_1", values: ["a"], mode: "IS", valueMode: "OR" },
+        { type: "sub_id_30", values: ["b"], mode: "IS", valueMode: "OR" },
+      ],
+    });
+    expect(v2.ok && v2.config.rows.map((row) => row.type)).toEqual(["sub_id_1"]);
+    const legacy = parseFlowFilters({ sub_id_2: ["a"], sub_id_15: ["b"] });
+    expect(legacy.ok && legacy.config.rows.map((row) => row.type)).toEqual(["sub_id_2"]);
+    expect(legacy.ok && legacy.warnings).toEqual([]);
   });
 });
 
 describe("inbound aliases are separate from outbound templates", () => {
   it("normalizes explicit aliases without mutating them", () => {
-    const raw = { keyword: " kw, term, kw ", sub_id_30: ["aff30", "last"] };
+    const raw = { keyword: " kw, term, kw ", sub_id_10: ["aff10", "last"], sub_id_30: ["removed"] };
     expect(parseInboundAliases(raw)).toEqual({
       ok: true,
-      aliases: { keyword: ["kw", "term"], sub_id_30: ["aff30", "last"] },
+      aliases: { keyword: ["kw", "term"], sub_id_10: ["aff10", "last"] },
     });
     expect(raw.keyword).toBe(" kw, term, kw ");
   });

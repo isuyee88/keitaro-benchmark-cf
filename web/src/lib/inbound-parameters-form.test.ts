@@ -5,9 +5,9 @@ import { ENTITY_CONFIGS, fieldValue, rowToForm } from "./entities";
 describe("lightweight inbound mapping form contract", () => {
   it("parses blanks, objects and legacy comma-separated aliases immutably", () => {
     expect(readInboundAliasText(" ")).toEqual({ ok: true, aliases: {} });
-    expect(readInboundAliasText('{"keyword":"kw, term,kw","sub_id_30":["last"]}')).toEqual({
+    expect(readInboundAliasText('{"keyword":"kw, term,kw","sub_id_10":["last"],"sub_id_30":["gone"]}')).toEqual({
       ok: true,
-      aliases: { keyword: ["kw", "term"], sub_id_30: ["last"] },
+      aliases: { keyword: ["kw", "term"], sub_id_10: ["last"] },
     });
   });
   it.each(["{bad", "[]", '"string"', '{"unknown":["kw"]}', '{"keyword":["__proto__"]}'])(

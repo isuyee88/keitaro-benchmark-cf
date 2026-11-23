@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SUB_ID_COUNT, isRemovedSubIdKey } from "../../shared/inbound-parameters";
 
 export const CTA_TOKEN_MAX_LENGTH = 8192;
 export const CTA_TOKEN_MAX_TTL_SECONDS = 86400;
@@ -29,18 +30,21 @@ const macroNames = [
   "external_id",
   "creative_id",
   "ad_campaign_id",
-  ...Array.from({ length: 30 }, (_, i) => `sub_id_${i + 1}`),
+  ...Array.from({ length: SUB_ID_COUNT }, (_, i) => `sub_id_${i + 1}`),
 ] as [string, ...string[]];
 const macroNameSet = new Set(macroNames);
 // Check original own keys before Zod builds a new record; special prototype
 // keys must be rejected, rather than silently discarded during normalization.
-const macroInput = z.custom<Partial<Record<string, string>>>(
-  (value) =>
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    Object.keys(value).every((name) => macroNameSet.has(name)),
-);
+// Tokens issued before the 10-slot cap may still carry sub_id_11..30: accept and drop them.
+const macroInput = z
+  .custom<Partial<Record<string, string>>>(
+    (value) =>
+      value !== null &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.keys(value).every((name) => macroNameSet.has(name) || isRemovedSubIdKey(name)),
+  )
+  .transform((value) => Object.fromEntries(Object.entries(value).filter(([name]) => !isRemovedSubIdKey(name))));
 
 function validOrigin(value: string): boolean {
   try {
@@ -137,6 +141,16 @@ async function key(secret: string, usage: "sign" | "verify"): Promise<CryptoKey>
   return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 }
 
+function withoutRemovedSubIdMacros(raw: unknown): unknown {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const { macros } = raw as { macros?: unknown };
+  if (macros === null || typeof macros !== "object" || Array.isArray(macros)) return raw;
+  return {
+    ...raw,
+    macros: Object.fromEntries(Object.entries(macros).filter(([name]) => !isRemovedSubIdKey(name))),
+  };
+}
+
 async function signPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload>(
   payload: T,
   secret: string,
@@ -189,11 +203,15 @@ async function verifyPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload
     }
     if (!authenticated) return null;
     const json = decoder.decode(body);
-    const parsed = schema.safeParse(JSON.parse(json));
+    const raw: unknown = JSON.parse(json);
+    const parsed = schema.safeParse(raw);
     if (!parsed.success) return null;
     const payload = parsed.data;
     if (
-      canonical(payload) !== json ||
+      canonical(raw) !== json ||
+      // Schema output must equal the signed body; the only tolerated difference is the removal
+      // of sub_id_11..30 macros carried by tokens issued before the 10-slot cap (TTL <= 24h).
+      canonical(payload) !== canonical(withoutRemovedSubIdMacros(raw)) ||
       payload.aud !== options.audience ||
       payload.expiresAt <= now ||
       payload.issuedAt > now + CLOCK_SKEW_SECONDS

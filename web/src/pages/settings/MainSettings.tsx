@@ -145,8 +145,8 @@ export default function MainSettings({
         {aliasesOpen && (
           <div className="px-4 pb-4 pt-1">
             <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
-              Comma-separated inbound parameter names mapped onto the tracker&apos;s slots. 37 slots: 7 shared fields +
-              sub_id_1…sub_id_30.
+              Comma-separated inbound parameter names mapped onto the tracker&apos;s slots. 17 slots: 7 shared fields +
+              sub_id_1…sub_id_10.
             </p>
             <div className="space-y-2">
               {ALIAS_KEYS.map((key) => (

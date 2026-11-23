@@ -13,6 +13,8 @@ i18n
       "en-US": { translation: enUS },
       "zh-CN": { translation: zhCN },
     },
+    // Locale files use flat keys that contain dots ("shell.nav.Reports"); never split them into paths.
+    keySeparator: false,
     fallbackLng: "zh-CN",
     interpolation: {
       escapeValue: false, // React already escapes
