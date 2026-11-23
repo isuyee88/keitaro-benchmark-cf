@@ -370,7 +370,12 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         key: "type",
         label: "Type",
         type: "select",
-        options: ["manual", "api", "cost_pull"].map((v) => ({ value: v, label: v })),
+        // #448：cost_pull 目前没有运行时（不会回写成本），标注清楚，避免「可选但无效」。
+        options: [
+          { value: "manual", label: "manual" },
+          { value: "api", label: "api" },
+          { value: "cost_pull", label: "cost_pull (not implemented)" },
+        ],
         defaultValue: "manual",
       },
       // settings → Templates 的模板库是这些字段的选项来源；该字段存模板 id，不是上游记录名。

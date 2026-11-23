@@ -255,5 +255,6 @@
   "ui.Groups": "Groups",
   "ui.Load more": "Load more",
   "ui.Not captured yet (F7)": "Not captured yet (F7)",
-  "ui.Actions": "Actions"
+  "ui.Actions": "Actions",
+  "ui.cost_pull (not implemented)": "cost_pull (not implemented)"
 }
