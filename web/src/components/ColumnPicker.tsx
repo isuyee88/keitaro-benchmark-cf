@@ -123,6 +123,8 @@ export default function ColumnPicker<K extends string>({
                 <input
                   type="checkbox"
                   aria-label={c.label}
+                  /* #474：稳定 testid，令 e2e 与列标签语言解耦。 */
+                  data-testid={`col-toggle-${c.key}`}
                   checked={visible.includes(c.key)}
                   onChange={() => onToggle(c.key)}
                 />
