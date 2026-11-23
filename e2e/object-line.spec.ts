@@ -426,8 +426,9 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
   await page.goto("/campaigns");
 
   const table = page.getByTestId("entity-table");
-  await expect(table.locator("thead th")).toHaveCount(14); // 复选框 + 12 列 + 行操作
-  await expect(table.locator("thead")).toContainText("ROI (confirmed)");
+  // #466：Flows/CR 转可选列，默认 10 数据列 → 复选框 + 10 + 行操作 = 12。
+  await expect(table.locator("thead th")).toHaveCount(12);
+  await expect(table.locator("thead")).toContainText("ROI（已确认）");
   // #46 起表内含 Σ 聚合尾行（Totals），行计数断言排除它。
   await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(25);
   await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
@@ -452,10 +453,10 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
 
   // #24：表头排序走服务端（sort/order 进请求），排序后回到第 1 页。
   await table.locator("button[data-sort-key='name']").click();
-  await expect(table.locator("th[aria-sort='ascending']")).toContainText("Name");
+  await expect(table.locator("th[aria-sort='ascending']")).toContainText("名称");
   await expect(table.locator("tbody tr").first()).toContainText("Campaign 01");
   await table.locator("button[data-sort-key='name']").click();
-  await expect(table.locator("th[aria-sort='descending']")).toContainText("Name");
+  await expect(table.locator("th[aria-sort='descending']")).toContainText("名称");
   await expect(table.locator("tbody tr").first()).toContainText("Campaign 30");
   await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 30");
 
@@ -907,8 +908,10 @@ test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async
   await page.goto("/offers");
 
   const table = page.getByTestId("entity-table");
-  await expect(table.locator("thead th")).toHaveCount(13); // 复选框 + 11 列（含 Capacity）+ 行操作
-  await expect(table.locator("thead th[data-col-key='capacity']").getByText("Capacity", { exact: true })).toBeVisible();
+  // #464：新增 Group/Country/Aff. Network，Capacity 转可选 → 12 数据列 + 复选框 + 行操作 = 14。
+  await expect(table.locator("thead th")).toHaveCount(14);
+  // #464：Capacity 现为可选列，默认不展示；仍须存在于列配置中。
+  await expect(table.locator("thead th[data-col-key='capacity']")).toHaveCount(0);
   await page.getByTestId("filter-state").selectOption("paused");
   await expect(page.getByTestId("entity-table").locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
   await expect(page.getByTestId("entity-table")).toContainText("Offer B");
@@ -1095,7 +1098,7 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
   await page.goto("/campaigns");
 
   const table = page.getByTestId("entity-table");
-  await expect(table.locator("thead th[data-col-key]")).toHaveCount(12);
+  await expect(table.locator("thead th[data-col-key]")).toHaveCount(10);
   const keys = () =>
     table.locator("thead th[data-col-key]").evaluateAll((els) => els.map((e) => e.getAttribute("data-col-key")));
   expect(await keys()).toEqual([
@@ -1426,7 +1429,7 @@ test("#25 URL 状态刷新复现；非法参数回退默认", async ({ page }) =
   await expect(list.getByLabel("搜索")).toHaveValue("Campaign");
   await expect(list.getByTestId("filter-state")).toHaveValue("active");
   await expect(page.getByTestId("page-range")).toHaveText("26 - 30 of 30");
-  await expect(page.getByTestId("entity-table").locator("th[aria-sort='ascending']")).toContainText("Name");
+  await expect(page.getByTestId("entity-table").locator("th[aria-sort='ascending']")).toContainText("名称");
   await expect(page.getByTestId("entity-table").locator("tbody tr").first()).toContainText("Campaign 26");
 
   await page.reload();
