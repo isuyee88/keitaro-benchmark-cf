@@ -78,7 +78,14 @@ export function registrableDomain(hostname: string): string {
 
 export async function lookupRegistrar(hostname: string): Promise<string | null> {
   try {
-    const res = await fetch(`https://rdap.org/domain/${encodeURIComponent(registrableDomain(hostname))}`, {
+    const domain = registrableDomain(hostname);
+    const tld = domain.split(".").pop() ?? "";
+    // .com/.net 直连 Verisign 权威 RDAP，省掉 rdap.org 的 302 一跳（Worker 5s 预算下更稳）。
+    const endpoint =
+      tld === "com" || tld === "net"
+        ? `https://rdap.verisign.com/${tld}/v1/domain/${encodeURIComponent(domain)}`
+        : `https://rdap.org/domain/${encodeURIComponent(domain)}`;
+    const res = await fetch(endpoint, {
       headers: { accept: "application/rdap+json, application/json" },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });

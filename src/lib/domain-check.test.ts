@@ -119,10 +119,17 @@ describe("真实依赖解析层（resolveDnsOverHttps / resolveDnsOverHttps）",
     });
     // #436：DNS 三问（A/AAAA/NS）+ RDAP 注册商一问；RDAP 打的是 rdap.org，不是被检域名。
     expect(calls.filter((url) => url.startsWith("https://cloudflare-dns.com/"))).toHaveLength(3);
-    expect(calls.filter((url) => url.startsWith("https://rdap.org/"))).toHaveLength(1);
+    expect(
+      calls.filter((url) => url.startsWith("https://rdap.org/") || url.startsWith("https://rdap.verisign.com/")),
+    ).toHaveLength(1);
     expect(calls).toHaveLength(4);
     expect(
-      calls.every((url) => url === "https://cloudflare-dns.com/dns-query" || url.startsWith("https://rdap.org/")),
+      calls.every(
+        (url) =>
+          url === "https://cloudflare-dns.com/dns-query" ||
+          url.startsWith("https://rdap.org/") ||
+          url.startsWith("https://rdap.verisign.com/"),
+      ),
     ).toBe(true);
   });
 
