@@ -90,8 +90,9 @@ function PanelTable({
       render: (row) => {
         const code = dim === "country" ? countryCode(row.name) : null;
         const label = dim === "country" ? `${countryLabel(row.name)}${code ? ` (${code})` : ""}` : row.name;
+        // #463：半宽容器内 4 列，240px 维度列会把表挤出 3px 横滚；收到 160px。
         return (
-          <span title={label} className="block max-w-[240px] truncate">
+          <span title={label} className="block max-w-[160px] truncate">
             {label}
           </span>
         );
