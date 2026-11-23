@@ -168,3 +168,13 @@ describe("#436 registrar via RDAP", () => {
     }
   });
 });
+
+describe("#436 registrable domain for RDAP", () => {
+  it("strips subdomains but keeps second-level TLDs", async () => {
+    const { registrableDomain } = await import("./domain-check");
+    expect(registrableDomain("top.isuyee.com")).toBe("isuyee.com");
+    expect(registrableDomain("isuyee.com")).toBe("isuyee.com");
+    expect(registrableDomain("a.b.example.co.uk")).toBe("example.co.uk");
+    expect(registrableDomain("example.com.")).toBe("example.com");
+  });
+});
