@@ -270,7 +270,7 @@ test("column toggle persists in localStorage across reloads", async ({ page }) =
   await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toBeVisible();
 
   await page.getByTestId("column-picker").click();
-  await page.getByRole("checkbox", { name: "Country flag", exact: true }).uncheck();
+  await page.getByTestId("col-toggle-country").uncheck();
   await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toHaveCount(0);
 
   await page.reload();
@@ -308,9 +308,9 @@ test("optional columns are searchable, selectable and retained after reload", as
   await mockClicks(page);
   await page.goto("/reports/clicks");
   await page.getByTestId("column-picker").click();
-  const search = page.getByRole("searchbox", { name: "Search columns" });
+  const search = page.getByTestId("column-search");
   await search.fill("Sub ID 10");
-  await page.getByRole("checkbox", { name: "Sub ID 10", exact: true }).check();
+  await page.getByTestId("col-toggle-subId10").check();
   await expect(
     page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 10", exact: true }),
   ).toBeVisible();
@@ -342,11 +342,11 @@ test("optional captured columns display actual values and configured currency on
   );
   await page.goto("/reports/clicks");
   await page.getByTestId("column-picker").click();
-  const search = page.getByRole("searchbox", { name: "Search columns" });
+  const search = page.getByTestId("column-search");
   await search.fill("Referrer");
-  await page.getByRole("checkbox", { name: "Referrer", exact: true }).check();
+  await page.getByTestId("col-toggle-referrer").check();
   await search.fill("Cost");
-  await page.getByRole("checkbox", { name: "Cost", exact: true }).check();
+  await page.getByTestId("col-toggle-cost").check();
   const row = page.getByTestId("click-table").locator("tbody tr").first();
   await expect(row).toContainText("https://referrer.example/path");
   await expect(row).toContainText("€1.25");
@@ -463,8 +463,8 @@ test("sorting a selected column preserves the historical custom date window", as
   await expect.poll(() => requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
 
   await page.getByTestId("column-picker").click();
-  await page.getByRole("searchbox", { name: "Search columns" }).fill("Cost");
-  await page.getByRole("checkbox", { name: "Cost", exact: true }).check();
+  await page.getByTestId("column-search").fill("Cost");
+  await page.getByTestId("col-toggle-cost").check();
   await page.getByTestId("column-picker").click();
   for (const [label, key] of [
     ["Cost", "cost"],

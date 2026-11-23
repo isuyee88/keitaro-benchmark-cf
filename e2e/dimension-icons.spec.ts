@@ -157,7 +157,7 @@ test("optional graphical aliases retain text-only CSV values", async ({ page }) 
   });
   await page.goto("/reports/clicks");
   await page.getByTestId("column-picker").click();
-  const search = page.getByRole("searchbox", { name: "Search columns" });
+  const search = page.getByTestId("column-search");
   for (const name of ["Country", "Browser logo"]) {
     await search.fill(name);
     await page.getByRole("checkbox", { name, exact: true }).check();
@@ -268,7 +268,7 @@ test("conversion metadata that was never captured does not acquire invented grap
   await mockDimensions(page);
   await page.goto("/reports/conversions");
   await page.getByTestId("column-picker").click();
-  const search = page.getByRole("searchbox", { name: "Search columns" });
+  const search = page.getByTestId("column-search");
   for (const name of ["Country flag", "Browser logo", "OS Logo", "Device type"]) {
     await search.fill(name);
     await page.getByRole("checkbox", { name: new RegExp(`^${name}`) }).check();

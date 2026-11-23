@@ -225,18 +225,18 @@ test("Preferences use draft Apply/Cancel, persist all four sections, and restore
   const columns = dialog.getByRole("group", { name: "Top Blocks / Columns", exact: true });
   const recent = dialog.getByRole("group", { name: "Recent Clicks", exact: true });
   await expect(dialog).toBeVisible();
-  await metrics.getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
-  await entities.getByRole("checkbox", { name: "Country", exact: true }).check();
+  await metrics.getByTestId("col-toggle-clicks").uncheck();
+  await entities.getByTestId("col-toggle-country").check();
   await expect(page.getByTestId("kpi-clicks")).toBeVisible();
   await expect(page.getByTestId("panel-country")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByLabel("仪表盘设置", { exact: true })).toBeFocused();
   await open();
-  await expect(metrics.getByRole("checkbox", { name: "Clicks", exact: true })).toBeChecked();
-  await metrics.getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
+  await expect(metrics.getByTestId("col-toggle-clicks")).toBeChecked();
+  await metrics.getByTestId("col-toggle-clicks").uncheck();
   for (const checkbox of await entities.getByRole("checkbox").all()) await checkbox.uncheck();
-  await entities.getByRole("checkbox", { name: "Country", exact: true }).check();
-  await columns.getByRole("checkbox", { name: "UC (campaign)", exact: true }).uncheck();
+  await entities.getByTestId("col-toggle-country").check();
+  await columns.getByTestId("col-toggle-uniques").uncheck();
   await recent.getByRole("checkbox", { name: "Browser", exact: true }).uncheck();
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -263,12 +263,12 @@ test("Preferences use draft Apply/Cancel, persist all four sections, and restore
   ).toEqual(["country"]);
   await open();
   await dialog.getByRole("button", { name: "Restore to default", exact: true }).click();
-  await expect(metrics.getByRole("checkbox", { name: "Clicks", exact: true })).toBeChecked();
+  await expect(metrics.getByTestId("col-toggle-clicks")).toBeChecked();
   await expect(page.getByTestId("kpi-clicks")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await open();
-  await expect(metrics.getByRole("checkbox", { name: "Clicks", exact: true })).not.toBeChecked();
+  await expect(metrics.getByTestId("col-toggle-clicks")).not.toBeChecked();
   await dialog.getByRole("button", { name: "Restore to default", exact: true }).click();
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.getByTestId("kpi-clicks")).toBeVisible();
@@ -344,10 +344,7 @@ test("Storage failure is visible and settings remain keyboard accessible at mobi
   expect(bounds).not.toBeNull();
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(391);
-  await dialog
-    .getByRole("group", { name: "Metrics", exact: true })
-    .getByRole("checkbox", { name: "Clicks", exact: true })
-    .uncheck();
+  await dialog.getByRole("group", { name: "Metrics", exact: true }).getByTestId("col-toggle-clicks").uncheck();
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText(/sav|stor|persist/i);
   expect(api.unexpected).toEqual([]);

@@ -87,7 +87,7 @@ test("#295 legacy Source has an unrestricted scope and preserves its URL when ed
   const scope = page.getByRole("group", { name: "Send only statuses", exact: true });
   await expect(scope).toBeVisible();
   await expect(scope.getByRole("checkbox", { checked: true })).toHaveCount(0);
-  await scope.getByRole("checkbox", { name: "Rejected", exact: true }).check();
+  await scope.getByTestId("col-toggle-rejected").check();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/sources$/);
   expect(api.writes[0]).toMatchObject({ s2s_postback: "https://source.example/legacy", s2s_statuses: '["rejected"]' });
