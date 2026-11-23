@@ -380,9 +380,9 @@ export default function Dashboard() {
             value={compare}
             onChange={(e) => updateQuery({ compare: e.target.value as DashboardQueryState["compare"] })}
           >
-            <option value="off">No comparison</option>
-            <option value="prev">Previous period</option>
-            <option value="custom">Custom…</option>
+            <option value="off">{t("dashboard.compareRange.off")}</option>
+            <option value="prev">{t("dashboard.compareRange.prev")}</option>
+            <option value="custom">{t("dashboard.compareRange.custom")}</option>
           </select>
           {compare === "custom" && (
             <select

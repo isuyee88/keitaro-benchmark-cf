@@ -266,5 +266,8 @@
   "ui.全选本页": "Select all on page",
   "ui.列设置": "Column settings",
   "ui.拖拽调整列序；Alt+← / Alt+→ 键盘移动": "Drag to reorder; Alt+← / Alt+→ to move by keyboard",
-  "ui.该对象没有报表维度": "This object has no reporting dimension"
+  "ui.该对象没有报表维度": "This object has no reporting dimension",
+  "dashboard.compareRange.off": "No comparison",
+  "dashboard.compareRange.prev": "Previous period",
+  "dashboard.compareRange.custom": "Custom…"
 }

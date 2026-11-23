@@ -266,5 +266,8 @@
   "ui.全选本页": "全选本页",
   "ui.列设置": "列设置",
   "ui.拖拽调整列序；Alt+← / Alt+→ 键盘移动": "拖拽调整列序；Alt+← / Alt+→ 键盘移动",
-  "ui.该对象没有报表维度": "该对象没有报表维度"
+  "ui.该对象没有报表维度": "该对象没有报表维度",
+  "dashboard.compareRange.off": "不对比",
+  "dashboard.compareRange.prev": "上一周期",
+  "dashboard.compareRange.custom": "自定义…"
 }
