@@ -65,6 +65,8 @@ export default function DashboardChart({
   ) as Record<(typeof SERIES)[number]["key"], number>;
 
   const hasCompare = !!comparePoints;
+  // 归一化后是否出现负值（profit 等）——决定左轴是否需要负半轴。
+  const hasNegative = series.some((s) => filled.some((p) => (finiteChartValue(p[s.key]) ?? 0) < 0));
   // Fill windows before matching relative bucket positions; retain only available metrics.
   const data = filled.map((p, index) => {
     const cp = comparison[index];
@@ -107,8 +109,10 @@ export default function DashboardChart({
           />
           <YAxis
             yAxisId="left"
-            domain={[-1, 1]}
-            ticks={[-1, -0.5, 0, 0.5, 1]}
+            /* #463：序列按 value/max 归一化。计数类非负 → 轴从 0 起，不浪费一半画布；
+               profit 等可为负的序列才需要 [-1,1]。按实际数据自适应，不写死。 */
+            domain={hasNegative ? [-1, 1] : [0, 1]}
+            ticks={hasNegative ? [-1, -0.5, 0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]}
             tick={{ fontSize: 10, fill: chrome.tick }}
             width={44}
             label={{ value: "Volume or %", angle: -90, position: "insideLeft", fontSize: 11, fill: chrome.tick }}
