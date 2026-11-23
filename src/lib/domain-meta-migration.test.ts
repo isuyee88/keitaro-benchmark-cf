@@ -63,7 +63,7 @@ describe("#436 domains 元数据迁移自检", () => {
       const meta = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as {
         value: string;
       } | null;
-      expect(meta?.value).toBe("1.35.0");
+      expect(meta?.value).toBe("1.59.0");
     } finally {
       db.close();
     }

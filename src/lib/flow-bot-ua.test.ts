@@ -45,7 +45,7 @@ describe("parseFlowBotUaPatterns", () => {
 describe("matchesFlowBotUa", () => {
   const patterns: CustomBotUaPattern[] = [
     { pattern: "MyBot", enabled: true, comment: "Custom crawler" },
-    { pattern: "TestAgent/[0-9.]+", enabled: true, comment: "Test tool" },
+    { pattern: "^TestAgent/", enabled: true, comment: "Test tool" },
   ];
 
   it("matches case-insensitively", () => {
@@ -54,10 +54,9 @@ describe("matchesFlowBotUa", () => {
     expect(matchesFlowBotUa("MYBOT", patterns)).toBe(true);
   });
 
-  it("matches regex patterns", () => {
+  it("matches an anchored prefix only at the start", () => {
     expect(matchesFlowBotUa("TestAgent/2.1", patterns)).toBe(true);
-    expect(matchesFlowBotUa("TestAgent/10.99", patterns)).toBe(true);
-    expect(matchesFlowBotUa("TestAgent/nope", patterns)).toBe(false);
+    expect(matchesFlowBotUa("prefix TestAgent/10.99", patterns)).toBe(false);
   });
 
   it("returns false for non-matching UA", () => {
@@ -72,6 +71,19 @@ describe("matchesFlowBotUa", () => {
     ];
     expect(matchesFlowBotUa("GoodBot/1", badPatterns)).toBe(true);
     expect(matchesFlowBotUa("[unclosed", badPatterns)).toBe(false); // 跳过坏正则，不匹配
+  });
+
+  it("rejects syntactically valid but unsupported regex and honors disabled entries", () => {
+    expect(matchesFlowBotUa("abab", [{ pattern: "(ab)+", enabled: true, comment: "" }])).toBe(false);
+    expect(matchesFlowBotUa("Runner", [{ pattern: "Runner", enabled: false, comment: "" }])).toBe(false);
+  });
+
+  it("supports literal alternatives, optional anchors and escaped metacharacters", () => {
+    const anchored = [{ pattern: String.raw`^Runner\.1$|TestAgent/`, enabled: true, comment: "" }];
+    expect(matchesFlowBotUa("RUNNER.1", anchored)).toBe(true);
+    expect(matchesFlowBotUa("prefix Runner.1", anchored)).toBe(false);
+    expect(matchesFlowBotUa("RunnerX1", anchored)).toBe(false);
+    expect(matchesFlowBotUa("Mozilla TestAgent/2.1", anchored)).toBe(true);
   });
 
   it("returns false for empty patterns", () => {

@@ -746,7 +746,6 @@ export async function executeClick(
       console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
       return false;
     }
-    return false;
   };
   const selectFlow = async (
     payload: Ct3TokenPayload,
@@ -859,8 +858,8 @@ export async function executeClick(
         (flow) =>
           flow.campaignId === payload.campaignId &&
           flow.state === "active" &&
-          !capped.has(flow.flowId) &&
           flow.isDefault === 0 &&
+          !capped.has(flow.flowId) &&
           bindingAllowed(flow) &&
           !flowRuntimeUnavailable(flow),
       );
@@ -889,9 +888,9 @@ export async function executeClick(
     if (
       selectedFlow &&
       selectedFlow !== boundFlow &&
+      selectedFlow.isDefault !== 1 &&
       depth < MAX_CAP_RESELECTIONS &&
       !capped.has(selectedFlow.flowId) &&
-      selectedFlow.isDefault !== 1 &&
       (await flowCapReached(payload.campaignId, selectedFlow))
     ) {
       return selectFlow(payload, campaignCfg, flows, tokenOffer, depth + 1, new Set([...capped, selectedFlow.flowId]));
@@ -982,8 +981,7 @@ export async function executeClick(
     return c.json({ ok: false, status: routingStorageUnavailable ? 503 : 404 }, routingStorageUnavailable ? 503 : 404);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
-  // #440：Flow 级自定义 Bot UA 模式二次判定——叠加到全局 isBot（只增不减）。
-  // 原 isBot 来自全局 isLikelyBot + isConfiguredBot；Flow 模式覆盖面更窄，只在 Flow 选中后补充。
+  // 补充终端 Flow 报表和 Click API 分类；不影响选流、计费或父级共享点击上下文。
   let isBotFinal = isBot;
   if (!isBotFinal && selectedFlow?.customBotUaPatterns) {
     const flowPatterns = parseFlowBotUaPatterns(selectedFlow.customBotUaPatterns);
@@ -1102,7 +1100,6 @@ export async function executeClick(
       ClickDecisionInfo,
       "clickId" | "unique" | "streamUnique" | "globalUnique" | "isBot" | "cookiesTtlSeconds"
     >,
-    isBotValue: boolean = isBot, // #440: 早期返回用全局 isBot，主路径用 Flow 叠加后的 isBotFinal
   ) => {
     const collecting = runtime.privacy.allowCollectingData;
     // stream 层只对 entry campaign 内、本次批处理判定覆盖到的 flow 给出判定；转发链上非 entry campaign 的
@@ -1117,7 +1114,7 @@ export async function executeClick(
       unique: collecting ? unique : null,
       streamUnique: streamUniqueness,
       globalUnique: collecting ? globalUnique : null,
-      isBot: isBotValue,
+      isBot: isBotFinal,
       cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
     });
   };
@@ -1262,10 +1259,10 @@ export async function executeClick(
           sourceId,
           subId,
           country: dims.country,
-          device: isBot ? "bot" : dims.device,
+          device: isBotFinal ? "bot" : dims.device,
           os: dims.os,
           browser: dims.browser,
-          isBot: isBot ? "1" : "0",
+          isBot: isBotFinal ? "1" : "0",
           referrer: dims.referrer,
           ts: new Date().toISOString(),
           isUnique: unique ? 1 : 0,
@@ -1372,10 +1369,10 @@ export async function executeClick(
         sourceId,
         subId,
         country: dims.country,
-        device: isBot ? "bot" : dims.device,
+        device: isBotFinal ? "bot" : dims.device,
         os: dims.os,
         browser: dims.browser,
-        isBot: isBot ? "1" : "0",
+        isBot: isBotFinal ? "1" : "0",
         referrer: dims.referrer,
         ts: tsDirect,
         isUnique: unique ? 1 : 0,
@@ -1462,10 +1459,10 @@ export async function executeClick(
         sourceId,
         subId,
         country: dims.country,
-        device: isBot ? "bot" : dims.device,
+        device: isBotFinal ? "bot" : dims.device,
         os: dims.os,
         browser: dims.browser,
-        isBot: isBot ? "1" : "0",
+        isBot: isBotFinal ? "1" : "0",
         referrer: dims.referrer,
         ts: tsAction,
         isUnique: unique ? 1 : 0,
@@ -1638,33 +1635,27 @@ export async function executeClick(
 
   // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
   if (landingHtml) {
-    reportDecision(
-      {
-        campaignId: payload.campaignId,
-        flowId: resolvedFlowId,
-        landingId: resolvedLandingId,
-        offerId,
-        token: clickToken,
-        type: "landing",
-      },
-      isBotFinal,
-    );
-    return c.newResponse(response.body, response);
-  }
-
-  // 6) 按 Offer 跳转方式返回目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
-  //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
-  reportDecision(
-    {
+    reportDecision({
       campaignId: payload.campaignId,
       flowId: resolvedFlowId,
       landingId: resolvedLandingId,
       offerId,
       token: clickToken,
-      type: "redirect",
-      url: targetUrl,
-    },
-    isBotFinal,
-  );
+      type: "landing",
+    });
+    return c.newResponse(response.body, response);
+  }
+
+  // 6) 按 Offer 跳转方式返回目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
+  //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
+  reportDecision({
+    campaignId: payload.campaignId,
+    flowId: resolvedFlowId,
+    landingId: resolvedLandingId,
+    offerId,
+    token: clickToken,
+    type: "redirect",
+    url: targetUrl,
+  });
   return c.newResponse(response.body, response);
 }
