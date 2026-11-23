@@ -194,9 +194,17 @@ postback.on(["GET", "POST"], "/", async (c) => {
   }
 
   // 3) clickId 有效性：验签（clickId 必须是可解析的 ct3 token，防伪造点击 id）
-  const clickPayload = await ct3.verify(body.clickId, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS);
+  // #444：归因窗口可配置（Settings → Main，分钟）。超窗与签名非法同样拒绝，
+  // 但错误文案区分「窗口外」与「令牌无效」，便于联盟侧排查；两者都不回显签名细节。
+  const windowMs = runtime.main.attributionWindowMinutes * 60_000;
+  const clickPayload = await ct3.verify(
+    body.clickId,
+    env.CLICK_TOKEN_SECRET,
+    env.CLICK_TOKEN_SECRET_PREVIOUS,
+    windowMs,
+  );
   if (!clickPayload) {
-    return c.json({ ok: false, status: 422 }, 422);
+    return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
   }
   if (
     attributionFields.some(

@@ -29,6 +29,7 @@ const settingsResponseSchema = z.object({
       reportTimezone: z.string(),
       aliases: z.record(z.string(), z.string()),
       s2sTimeoutSeconds: z.number(),
+      attributionWindowMinutes: z.number().optional(),
       autosave: z.boolean(),
       adminByIp: z.boolean(),
       trackingCookies: z.boolean(),
