@@ -1256,14 +1256,17 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         {sortable ? (
                           <button
                             type="button"
-                            className="tc-th-sort"
+                            className="tc-th-sort block max-w-[84px] truncate"
+                            title={c.label}
                             data-sort-key={c.key}
                             onClick={() => toggleSort(c.key)}
                           >
                             {c.label}
                           </button>
                         ) : (
-                          <span>{c.label}</span>
+                          <span className="block max-w-[84px] truncate" title={c.label}>
+                            {c.label}
+                          </span>
                         )}
                         {/* #26：六点手柄即拖拽源；键盘用 Alt+←/→ 调序（不阻断排序/点击主路径）。 */}
                         <button
@@ -1317,7 +1320,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                             />
                           )}
                           <Link
-                            className="tc-link max-w-[188px] truncate"
+                            className="tc-link max-w-[130px] truncate"
                             title={String(cellText(c, row))}
                             to={`${config.path}/${row.id}`}
                           >
@@ -1357,12 +1360,10 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         >
                           {cellText(c, row)}
                         </span>
-                      ) : name === "domains" ? (
-                        <span className="block max-w-[104px] truncate" title={String(cellText(c, row))}>
+                      ) : (
+                        <span className="block max-w-[80px] truncate" title={String(cellText(c, row))}>
                           {cellText(c, row)}
                         </span>
-                      ) : (
-                        cellText(c, row)
                       )}
                     </td>
                   ))}

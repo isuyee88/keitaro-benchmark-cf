@@ -301,7 +301,8 @@ textarea {
 }
 .tc-table th {
   height: 36.7px;
-  padding: 0 12px;
+  /* #464/#466：单元格左右内边距 12→8px，14 列省下 112px，使默认列适配 1440 视口。 */
+  padding: 0 8px;
   border-bottom: 1px solid var(--tc-border);
   background: var(--tc-surface-muted);
   color: var(--tc-text-strong);
@@ -312,7 +313,7 @@ textarea {
 }
 .tc-table td {
   height: 36.7px;
-  padding: 0 12px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--tc-divider);
   white-space: nowrap;
 }
