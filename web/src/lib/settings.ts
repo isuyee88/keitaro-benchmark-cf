@@ -30,6 +30,9 @@ export interface BotSettings {
   enableTrustedBotList: boolean;
   trustedAsnList: string;
   trustedIpList: string;
+  /** #446 多信号证据档位：shadow 只观察，enforce 达阈值即判 Bot。 */
+  evidenceMode: "shadow" | "enforce";
+  evidenceThreshold: number;
 }
 
 export interface SystemSettings {

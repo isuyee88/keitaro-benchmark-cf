@@ -62,7 +62,7 @@ import { evaluateFlowFilters } from "../lib/flow-filter-runtime";
 import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../lib/flow-click-counts";
 import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
-import { evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
+import { enforceBotDecision, evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
@@ -528,29 +528,9 @@ export async function executeClick(
   //     ④ 无任何可选项 → selectedFlow 空 → 2.2 段走 token offer / 404（Do Nothing 等价）。
   //     种子=clickId，分布可复现（无需额外状态）；旧 KV 快照 isDefault 为 boolean 时
   //     toFlowConfig 已收敛三态（true→1，false→0），行为与旧决策一致。
-  const isBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
-  mark("pre-normalize");
-  const normalizedInput = normalizeClickInput({
-    url: requestUrl,
-    headers: input.headers,
-    cf: input.cf,
-    ip: ip === "0.0.0.0" ? undefined : ip,
-    isBot,
-    campaignAliases: entryCampaignCfg?.inboundAliases,
-    sourceAliases: live
-      ? live.sourceAliases
-      : await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE, entryCampaignCfg?.defaultSourceId, env.DB),
-    globalAliases: Object.fromEntries(
-      INBOUND_PARAMETER_KEYS.map((key) => [key, (runtime.main.aliases as Record<string, string>)[key] ?? ""]),
-    ),
-    sourceFallback: normalizeSourceId(entryPayload.sourceId) || normalizeSourceId(entryCampaignCfg?.defaultSourceId),
-  });
-  if (normalizedInput.warnings.length)
-    console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
-  const sourceId = normalizeSourceId(normalizedInput.canonical.source);
-  const subId = normalizedInput.canonical.sub_id_1;
-  // #304 阶段1 影子期：Bot 证据可解释化写入（AE blob + ClickContextShard），只观察不改 isBot。
-  // isBot 布尔严格保持 isLikelyBot || isConfiguredBot 口径，此处不触碰。
+  // #446：Bot 证据先于 isBot 计算——enforce 档需要它参与判定。
+  // shadow（默认）只写证据不改判定；enforce 且分数达阈值才改 isBot。
+  // 环境变量 BOT_ENFORCEMENT=off 是无需改配置的 kill switch。
   const requestContext: ClickRequestContext = {
     ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
     ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
@@ -575,6 +555,34 @@ export async function executeClick(
     },
     botEvidenceSettingsFrom(runtime.bots),
   );
+  const botDecision = enforceBotDecision(
+    isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime),
+    shadowEvidence,
+    runtime.bots,
+    env.BOT_ENFORCEMENT === "off",
+  );
+  const isBot = botDecision.isBot;
+  if (botDecision.enforced) requestContext.bot_enforced = true;
+  mark("pre-normalize");
+  const normalizedInput = normalizeClickInput({
+    url: requestUrl,
+    headers: input.headers,
+    cf: input.cf,
+    ip: ip === "0.0.0.0" ? undefined : ip,
+    isBot,
+    campaignAliases: entryCampaignCfg?.inboundAliases,
+    sourceAliases: live
+      ? live.sourceAliases
+      : await loadSourceInboundAliases(env.DOMAIN_CONFIG_CACHE, entryCampaignCfg?.defaultSourceId, env.DB),
+    globalAliases: Object.fromEntries(
+      INBOUND_PARAMETER_KEYS.map((key) => [key, (runtime.main.aliases as Record<string, string>)[key] ?? ""]),
+    ),
+    sourceFallback: normalizeSourceId(entryPayload.sourceId) || normalizeSourceId(entryCampaignCfg?.defaultSourceId),
+  });
+  if (normalizedInput.warnings.length)
+    console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
+  const sourceId = normalizeSourceId(normalizedInput.canonical.source);
+  const subId = normalizedInput.canonical.sub_id_1;
   // Forwarded Click API requests carry the forwarding server TLS, not the visitor TLS.
   if (!input.ip) {
     const tlsLite = await tlsLiteV1(requestContext);
