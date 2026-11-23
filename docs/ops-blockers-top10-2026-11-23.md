@@ -6,9 +6,9 @@
 
 | # | 阻塞 | 证据 | 归属 | 验收 | 状态 |
 |---|---|---|---|---|---|
-| 1 | 已验证交付物滞留工作树（55 文件改动 + 13 未跟踪），无法进入 main | `[M]` `npm run lint` exit 0；`npm test` 286 文件 4945 + 16 全绿 exit 0；`git diff origin/main --name-only` = 55 | DevOps+QA | 原子提交 → PR → 独立审查 APPROVED → merge | 🔄 本 PR |
-| 2 | 生产部署锁：0057 未登记但 users 表已存在，迁移守卫拦截 | `[M]` 2026-11-23 早前 guard exit 1；docs/0057-users-reconcile-plan（57 条台账止于 0056） | DevOps | 方案 A：0057 幂等化 + 守卫同定义放行；单测 12/12 exit 0；真实远端 guard exit 0；部署后 `d1_migrations` 含 0057–0061、users 仍 1 行、schema_version=1.59.0 | 🔄 本 PR（部署在合并后执行） |
-| 3 | 真实联调链断：`dev:remote` `/api/health` = degraded/db=unreachable；点击 302 P95 无真实边缘实测 | `[M]` docs/local-remote-development.md 2026-11-23 直连对照（whoami 0 但绑定链路不通）；doctor API 层 d1/AE exit 0（API 直连 OK ≠ 绑定链路通） | DevOps+后端 | `dev:remote` `/api/health` status ok；`ops/scripts/parity/click-302-perf.mjs` 对真实链接 P95 < 300ms | ⬜ 下一迭代 |
+| 1 | 已验证交付物滞留工作树（55 文件改动 + 13 未跟踪），无法进入 main | `[M]` `npm run lint` exit 0；`npm test` 286 文件 4945 + 16 全绿 exit 0；`git diff origin/main --name-only` = 55 | DevOps+QA | 原子提交 → PR → 独立审查 APPROVED → merge | ✅ PR #449 合并（c7c28eb，2026-11-23 14:22）；独立评审 APPROVED（仅 2 条 P3）；合并前 head b9087b4 全量门禁独立复跑 lint 0 / typecheck 0 / 4945+16 全绿 |
+| 2 | 生产部署锁：0057 未登记但 users 表已存在，迁移守卫拦截 | `[M]` 2026-11-23 早前 guard exit 1；docs/0057-users-reconcile-plan（57 条台账止于 0056） | DevOps | 方案 A：0057 幂等化 + 守卫同定义放行；单测 12/12 exit 0；真实远端 guard exit 0；部署后 `d1_migrations` 含 0057–0061、users 仍 1 行、schema_version=1.59.0 | 🔄 已合并，部署执行中（`ops/run.mjs deploy prod --yes`，2026-11-23 22:54 起）；部署前结构快照已存档 docs/evidence/2026-11-23-prod-schema-pre-0057.json（235 对象） |
+| 3 | 真实联调链断：`dev:remote` `/api/health` = degraded/db=unreachable；点击 302 P95 无真实边缘实测 | `[M]` 2026-11-23 22:15 复测：直连 HTTPS 正常（wrangler 远端 D1 exit 0），`dev:remote` 仍 degraded，D1 探测 21.9s 超时（workerd 原生 fetch 出站挂起，Node fetch 同机可通）——根因未定位 | DevOps+后端 | 真实边缘：`click-302-perf.mjs` 对 `https://p.isuyee.com/c/41` P95 < 300ms（不依赖 dev:remote）；dev:remote 修复另计 | 🔄 待部署后实测；预部署单次 Worker 侧 738ms（Server-Timing，unique-batch 491 + global-unique 103 为大头，疑冷启动） |
 | 4 | Limit clicks 名额泄漏：选定 Flow 即扣名额，转走/下游失败不退还 | `[M]` Issue #442（PR #441 独立审查 3 轮 P2 未关闭） | 后端 | Issue #442 验收：转走/失败不消耗名额的单测；并发 N 次对上限 K 恰好放行 K | ⬜ Issue #442 |
 | 5 | 归因窗口不可配置；tid 回传去重规则不明 | `[A]` grep `src/routes/postback.ts` 无 attribution_window/window_minutes；docs/uniqueness-three-layer-design-2026-11-15.md | 后端 | 可配置归因窗口单测（窗口内外）+ 重复 tid 回传幂等单测 | ⬜ |
 | 6 | 缓存全量失效：任一管理端保存 bump 全局版本，全部 Campaign 冷读 KV | `[A]` src/lib/live-config-cache.ts:395-399 注释自证「管理写路径已改用 bump 全局版本」 | 后端 | 单测：改 A 不影响 B 缓存命中；点击路径缓存热时 D1 读 0 次 | ⬜ |
@@ -20,3 +20,19 @@
 **在册但不进前十**（安全加固按用户偏好放后；对标差异不挡上线）：admin 无 CSP（branding.ts 有、admin 无）；Issue #437 `/settings/main` 偶发 Failed to fetch；Issue #436 域名管理字段对标差异；Issue #438 出站 Tracking Link URL+宏构建器缺失；i18n 迁移 233 文件（完成 0.4%）；Keitaro 262 项手工清单（docs/keitaro-core-business-manual-checklist.md）。
 
 **本轮（PR + 合并后部署）处置 #1、#2；#3–#10 按序迭代，每项独立验证与验收。**
+
+## 对标 Keitaro 差距排名（2026-11-23 增补，独立于上方运维阻塞）
+
+> 口径：#135–#148 对标系列已全部凭生产证据关闭（2026-11-13 至 11-18；抽查核对代码：#70→PR #419-421 多用户权限、#290→PR #353 Offer 结算确已实装）。下列为关闭范围之外的核心差距，按「第一天真实投放」的影响从重到轻排序。安全加固按用户偏好不计入。`[A]` = 代码/文档取证，未实测复核。
+
+| # | 差距（维度） | 证据 | 分类 | 验收 | 状态 |
+|---|---|---|---|---|---|
+| K1 | 广告平台转化回传无原生集成：FB CAPI / TikTok Events / Google 均未实装，无 Pixel/JS 注入，Integrations 页仅 6 张静态卡片 + mailto（流量平台/来源管理） | `[A]` web/src/pages/Integrations.tsx:5-48；grep pixel/fbq/ttq 全仓仅 settings.ts:181-184（trackingSnippet 注释自证存储未消费）；keitaro-core-business-manual-checklist.md:34-54 维度2 未验证 | 完全缺失（通用 S2S URL postback 已有） | 配置 FB CAPI（或 TikTok Events）目标后，真实转化 5 分钟内平台事件管理器出现带 click 参数事件，S2S 日志 200 | 🔄 设计文档编写中（分支 feat/k1-capi-plan） |
+| K2 | Landing 仅单 HTML（local）与 redirect；ZIP 整站上传存 KV 不解包，无法托管多文件落地页（LP 承载） | `[A]` src/routes/admin.ts:332-333（注释「不做解压」）；src/lib/landing-delivery-runtime.ts:204（仅 local/redirect）；platform-capability-parity-plan §7 D′ | 有但弱于 Keitaro | ≤5MiB ZIP（index.html+css/js 子目录）经绑定域名可访问完整站点，CTA/Offer 宏替换生效 | ⬜ |
+| K3 | 报表分组维度少于 Keitaro：无 City/Region/ISP/IP/Language/Connection/Keyword（Geo 仅国家级），城市/ASN/关键词已采集进 b19/b20 却不可分组 | `[A]` src/lib/report.ts:250-294（DIMS 白名单 15 维）；audit-remediation-results-2026-11-11.md:43-44；#141 关闭范围未含维度扩展 | 有但弱于 Keitaro | 按 City、ISP、Keyword 依次分组，样本点击返回非空且计数正确 | ⬜ 排队（feat/k3-report-dims 副本待启） |
+| K4 | Offer 无批量 CSV 导入：全站唯一导入端点是转化导入，联盟 offer 列表只能逐条手建（Offer/联盟网络管理） | `[A]` src/routes/conversions.ts:37（唯一 /import）；web/src/pages/maintenance/ImportConversions.tsx | 完全缺失（导出已有） | 50 行 Offer CSV 按模板导入出现 50 条，重复导入幂等（外部 offer id 去重） | ⬜ 排队（feat/k4-offer-import 副本待启） |
+| K5 | 原点击上下文硬上限 7 天 TTL（另每片 1024 条/共 26 万条偏斜更早满片）：迟到转化失联，「可配置归因窗口」物理上不可超 7 天（S2S 归因；与 #444 相邻但为存储层独立硬边界） | `[A]` shared/click-context.ts:3（TTL=7d）；platform-capability-parity-plan §3.2 | 有但弱于 Keitaro | 第 8 天到达的真实转化仍按 clickid 归因入对应 Campaign 报表（或明确 D1 兜底路径与缺失状态） | ⬜ 与 #444 一并设计 |
+| K6 | 报表数字为 AE 采样加权估计，单条 blob 超 14KiB 软预算整条点击投影被丢弃且无采样/丢失披露：与联盟对账出现不可解释偏差 | `[A]` src/lib/report.ts:33-34；audit-remediation-results-2026-11-11.md:69-72 | 有但弱于 Keitaro | 注入超限样本+采样回放后，UI 显示采样率/丢弃条数，加权误差不超声明阈值 | ⬜ |
+| K7 | 无全量异步导出：点击/转化/报表导出仅当前页或有界范围，大规模对账/结算不可行 | `[A]` audit-remediation-results-2026-11-11.md:22（R10） | 有但弱于 Keitaro | 任意大日期范围异步导出行数=D1 count(*)，可重试、可重复下载 | ⬜ |
+
+**迭代顺序（合并两表）**：部署解锁（#1/#2）→ 真实边缘 P95（#3）→ #442 名额退还（#4，实现中）→ K1 回传集成 → #444+K5 归因窗口+TTL 一并设计 → K3 报表维度 → K4/K7 导入导出 → K2 LP 整站 → K6 采样披露 → #6 缓存精准失效 → #7 Bot 强制模式 → #8 Lighthouse → #9 e2e 基线 → #10 备选 Offer/cost_pull。
