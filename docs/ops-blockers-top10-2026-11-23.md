@@ -7,8 +7,8 @@
 | # | 阻塞 | 证据 | 归属 | 验收 | 状态 |
 |---|---|---|---|---|---|
 | 1 | 已验证交付物滞留工作树（55 文件改动 + 13 未跟踪），无法进入 main | `[M]` `npm run lint` exit 0；`npm test` 286 文件 4945 + 16 全绿 exit 0；`git diff origin/main --name-only` = 55 | DevOps+QA | 原子提交 → PR → 独立审查 APPROVED → merge | ✅ PR #449 合并（c7c28eb，2026-11-23 14:22）；独立评审 APPROVED（仅 2 条 P3）；合并前 head b9087b4 全量门禁独立复跑 lint 0 / typecheck 0 / 4945+16 全绿 |
-| 2 | 生产部署锁：0057 未登记但 users 表已存在，迁移守卫拦截 | `[M]` 2026-11-23 早前 guard exit 1；docs/0057-users-reconcile-plan（57 条台账止于 0056） | DevOps | 方案 A：0057 幂等化 + 守卫同定义放行；单测 12/12 exit 0；真实远端 guard exit 0；部署后 `d1_migrations` 含 0057–0061、users 仍 1 行、schema_version=1.59.0 | 🔄 已合并，部署执行中（`ops/run.mjs deploy prod --yes`，2026-11-23 22:54 起）；部署前结构快照已存档 docs/evidence/2026-11-23-prod-schema-pre-0057.json（235 对象） |
-| 3 | 真实联调链断：`dev:remote` `/api/health` = degraded/db=unreachable；点击 302 P95 无真实边缘实测 | `[M]` 2026-11-23 22:15 复测：直连 HTTPS 正常（wrangler 远端 D1 exit 0），`dev:remote` 仍 degraded，D1 探测 21.9s 超时（workerd 原生 fetch 出站挂起，Node fetch 同机可通）——根因未定位 | DevOps+后端 | 真实边缘：`click-302-perf.mjs` 对 `https://p.isuyee.com/c/41` P95 < 300ms（不依赖 dev:remote）；dev:remote 修复另计 | 🔄 待部署后实测；预部署单次 Worker 侧 738ms（Server-Timing，unique-batch 491 + global-unique 103 为大头，疑冷启动） |
+| 2 | 生产部署锁：0057 未登记但 users 表已存在，迁移守卫拦截 | `[M]` 2026-11-23 早前 guard exit 1；docs/0057-users-reconcile-plan（57 条台账止于 0056） | DevOps | 方案 A：0057 幂等化 + 守卫同定义放行；单测 12/12 exit 0；真实远端 guard exit 0；部署后 `d1_migrations` 含 0057–0061、users 仍 1 行、schema_version=1.59.0 | ✅ 已上线：迁移 `ops/run.mjs d1 migrate prod` exit 0（台账 62，0057–0061 全登记）；Worker 版本 `3b670b99`（tag `gh-c7c28eb…`）；health ok / db 1.59.0 / users 1 行；域名对账重挂 t3.isuyee.com。**注意**：本次按用户指示越过发布证据门禁（#453），capture 资格已手工重建 |
+| 3 | 真实联调链断：`dev:remote` `/api/health` = degraded/db=unreachable；点击 302 P95 无真实边缘实测 | `[M]` 根因定位：`<subdomain>.workers.dev` 的 edge-preview exchange 被 DNS 污染且不可达（122.248.226.57 + 伪 IPv6，直连 000；`api.cloudflare.com` IPv4 正常、edge-preview API 200）→ dev:remote 38–53s ready、D1 查询 42s 超时 | DevOps+后端 | 真实边缘 `click-302-perf` P95 < 300ms | ❌ 已实测：Worker 侧 p50 297 / **p95 355 / p99 1049ms**（60 样本，Server-Timing），未达标；主因唯一性 DO 往返。详见 #443 评论 |
 | 4 | Limit clicks 名额泄漏：选定 Flow 即扣名额，转走/下游失败不退还 | `[M]` Issue #442（PR #441 独立审查 3 轮 P2 未关闭） | 后端 | Issue #442 验收：转走/失败不消耗名额的单测；并发 N 次对上限 K 恰好放行 K | ⬜ Issue #442 |
 | 5 | 归因窗口不可配置；tid 回传去重规则不明 | `[A]` grep `src/routes/postback.ts` 无 attribution_window/window_minutes；docs/uniqueness-three-layer-design-2026-11-15.md | 后端 | 可配置归因窗口单测（窗口内外）+ 重复 tid 回传幂等单测 | ⬜ |
 | 6 | 缓存全量失效：任一管理端保存 bump 全局版本，全部 Campaign 冷读 KV | `[A]` src/lib/live-config-cache.ts:395-399 注释自证「管理写路径已改用 bump 全局版本」 | 后端 | 单测：改 A 不影响 B 缓存命中；点击路径缓存热时 D1 读 0 次 | ⬜ |
@@ -35,4 +35,6 @@
 | K6 | 报表数字为 AE 采样加权估计，单条 blob 超 14KiB 软预算整条点击投影被丢弃且无采样/丢失披露：与联盟对账出现不可解释偏差 | `[A]` src/lib/report.ts:33-34；audit-remediation-results-2026-11-11.md:69-72 | 有但弱于 Keitaro | 注入超限样本+采样回放后，UI 显示采样率/丢弃条数，加权误差不超声明阈值 | ⬜ |
 | K7 | 无全量异步导出：点击/转化/报表导出仅当前页或有界范围，大规模对账/结算不可行 | `[A]` audit-remediation-results-2026-11-11.md:22（R10） | 有但弱于 Keitaro | 任意大日期范围异步导出行数=D1 count(*)，可重试、可重复下载 | ⬜ |
 
-**迭代顺序（合并两表）**：部署解锁（#1/#2）→ 真实边缘 P95（#3）→ #442 名额退还（#4，实现中）→ K1 回传集成 → #444+K5 归因窗口+TTL 一并设计 → K3 报表维度 → K4/K7 导入导出 → K2 LP 整站 → K6 采样披露 → #6 缓存精准失效 → #7 Bot 强制模式 → #8 Lighthouse → #9 e2e 基线 → #10 备选 Offer/cost_pull。
+**迭代顺序（合并两表）**：部署解锁（#1/#2 ✅）→ 真实边缘 P95（#3，实测 355ms 未达标，唯一性 DO 往返为主因）→ #442 名额退还（#4，实现中）→ K1 回传集成（设计 PR #452 已开）→ #444+K5 归因窗口+TTL 一并设计 → K3 报表维度 → K4/K7 导入导出 → K2 LP 整站 → K6 采样披露 → #6 缓存精准失效 → #7 Bot 强制模式 → #8 Lighthouse → #9 e2e 基线 → #10 备选 Offer/cost_pull。
+
+**发布门禁偏差登记**：本次部署按用户明确指示越过发布证据门禁（preflight 状态 / stage 业务证据 / 自动回滚），迁移仍走 expand-only 守卫；记录与补做要求见 #453。下次发布默认不得沿用，须重新取得明确指示。
