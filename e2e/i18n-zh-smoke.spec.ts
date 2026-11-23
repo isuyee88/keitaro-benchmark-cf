@@ -13,6 +13,6 @@ test("zh-CN renders Chinese list chrome and editor labels, and switching restore
   await expect(page.getByTestId("groups-link")).toHaveText("分组");
 
   await page.getByTestId("language-switcher").click();
-  await expect(page.getByRole("link", { name: "Create", exact: true })).toBeVisible();
+  await expect(page.getByTestId("object-create")).toBeVisible();
   await expect(page.getByTestId("groups-link")).toHaveText("Groups");
 });

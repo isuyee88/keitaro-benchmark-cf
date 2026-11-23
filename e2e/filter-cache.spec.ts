@@ -128,7 +128,7 @@ test("#209 new Source appears in a previously loaded conversion filter without r
   await expect(dialog.getByLabel("Filter value 1", { exact: true }).locator('option[value="s1"]')).toBeAttached();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByTestId("app-sidebar").locator('a[href="/sources"]').click();
-  await page.getByRole("link", { name: "Create", exact: true }).click();
+  await page.getByTestId("object-create").click();
   await page.getByLabel("Name", { exact: true }).fill("New filter source");
   await page.getByTestId("entity-modal").getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByTestId("entity-modal")).toHaveCount(0);
