@@ -13,6 +13,9 @@ export default defineConfig(async (env) => {
   return {
     cacheDir: ".wrangler/vite-cache",
     plugins: [react(), cloudflare(cloudflareDevOptions(env)), tailwindcss()],
+    // Lighthouse "valid-source-maps" 要求大体积首方脚本附 sourcemap（Issue #440 的 BP 81 扣分项之一）。
+    // 仅产出 .map 文件，浏览器正常访问不会加载；Worker source map 另由 upload_source_maps 控制。
+    build: { sourcemap: true },
     server: {
       watch: {
         // Windows 上 chokidar watch 到「刚创建即被改名/删除的临时文件」会 EBUSY 崩掉
