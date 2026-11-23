@@ -493,3 +493,43 @@ describe("invalidateLiveClickConfig", () => {
     await expect(invalidateLiveClickConfig(env, "11")).resolves.toBeUndefined();
   });
 });
+
+describe("#445 targeted invalidation", () => {
+  const dbWithCampaigns = (ids: string[]) =>
+    ({
+      prepare: () => ({
+        bind: () => ({
+          all: async () => ({ results: ids.map((campaign_id) => ({ campaign_id })) }),
+        }),
+      }),
+    }) as unknown as Env["DB"];
+
+  it("clears only the affected campaign and keeps other campaigns' snapshots", async () => {
+    const { kv, env } = makeEnv({ DB: dbWithCampaigns(["A"]) });
+    await seedVersion(kv, "v1");
+    await kv.cache.put(liveConfigCacheKey("v1", "A"), "{}");
+    await kv.cache.put(liveConfigCacheKey("v1", "B"), "{}");
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "offers", "7");
+    expect(kv.store.has(liveConfigCacheKey("v1", "A"))).toBe(false);
+    expect(kv.store.has(liveConfigCacheKey("v1", "B"))).toBe(true);
+    // 版本未被 bump：无关 Campaign 的键仍在同一版本下命中。
+    expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
+  });
+
+  it("falls back to a global bump when the affected set cannot be determined", async () => {
+    const { kv, env } = makeEnv({ DB: {} });
+    await seedVersion(kv, "v1");
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "offers", "7");
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+  });
+
+  it("honours CLICK_CACHE_INVALIDATION=global as a rollback switch", async () => {
+    const { kv, env } = makeEnv({ DB: dbWithCampaigns(["A"]), CLICK_CACHE_INVALIDATION: "global" });
+    await seedVersion(kv, "v1");
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "offers", "7");
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+  });
+});

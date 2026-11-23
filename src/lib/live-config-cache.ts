@@ -416,3 +416,72 @@ export async function invalidateLiveClickConfig(env: Env, campaignId?: string): 
     console.warn({ event: "livecfg_cache_invalidate_failed", campaignId });
   }
 }
+
+/** #445：受影响 Campaign 集合。取所有引用路径，宁可多清也不能漏清（漏清=陈旧路由）。 */
+async function affectedCampaignIds(env: Env, entity: string, id: string): Promise<string[] | null> {
+  if (!env.DB || !id) return null;
+  const db = env.DB;
+  const collect = async (sql: string, ...params: unknown[]): Promise<string[]> => {
+    try {
+      const res = await db
+        .prepare(sql)
+        .bind(...params)
+        .all<{ campaign_id: string | null }>();
+      return (res.results ?? []).map((r) => String(r.campaign_id ?? "")).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  if (entity === "campaigns") return [id];
+  if (entity === "flows") return collect("SELECT campaign_id FROM flows WHERE id=?", id);
+  if (entity === "offers") {
+    const sets = await Promise.all([
+      collect("SELECT campaign_id FROM flows WHERE offer_id=?", id),
+      collect(
+        "SELECT f.campaign_id AS campaign_id FROM flow_offer_pool p JOIN flows f ON f.id=p.flow_id WHERE p.offer_id=?",
+        id,
+      ),
+      collect("SELECT campaign_id FROM flows WHERE id IN (SELECT flow_id FROM flow_schema_rows WHERE offer_id=?)", id),
+      collect("SELECT id AS campaign_id FROM campaigns WHERE default_offer_id=?", id),
+    ]);
+    return [...new Set(sets.flat())];
+  }
+  if (entity === "landings") {
+    const sets = await Promise.all([
+      collect("SELECT campaign_id FROM flows WHERE landing_id=?", id),
+      collect(
+        "SELECT f.campaign_id AS campaign_id FROM flow_landing_pool p JOIN flows f ON f.id=p.flow_id WHERE p.landing_id=?",
+        id,
+      ),
+      collect(
+        "SELECT campaign_id FROM flows WHERE id IN (SELECT flow_id FROM flow_schema_rows WHERE landing_id=?)",
+        id,
+      ),
+    ]);
+    return [...new Set(sets.flat())];
+  }
+  if (entity === "networks" || entity === "sources") {
+    // 网络/来源经 Offer 影响路由：先取该网络下的 Offer，再取其引用 Campaign。
+    const offers = await collect("SELECT id AS campaign_id FROM offers WHERE network_id=?", id);
+    if (entity === "sources") {
+      const direct = await collect("SELECT id AS campaign_id FROM campaigns WHERE default_source_id=?", id);
+      return [...new Set(direct)];
+    }
+    const sets = await Promise.all(
+      offers.slice(0, 50).map((offerId) => collect("SELECT campaign_id FROM flows WHERE offer_id=?", offerId)),
+    );
+    return [...new Set(sets.flat())];
+  }
+  return null;
+}
+
+/**
+ * #445 定向失效：只清受影响 Campaign 的快照键，避免「改一个 Offer 让全站冷读」。
+ * 影响面无法确定、引用过多或开关要求时回退全局 bump（保守，绝不放行陈旧路由）。
+ */
+export async function invalidateConfigForEntity(env: Env, entity: string, id: string): Promise<void> {
+  if (env.CLICK_CACHE_INVALIDATION === "global") return bumpLiveConfigVersion(env);
+  const ids = await affectedCampaignIds(env, entity, id).catch(() => null);
+  if (!ids || ids.length === 0 || ids.length > 200) return bumpLiveConfigVersion(env);
+  for (const campaignId of ids) await invalidateLiveClickConfig(env, campaignId);
+}
