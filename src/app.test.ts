@@ -28,11 +28,40 @@ describe("GET /api/health", () => {
 });
 
 describe("GET /api/collect/ping", () => {
-  it("returns 204 no-store with Server-Timing edge marker and no body", async () => {
-    const res = await app.request("/api/collect/ping", {}, { DB: null as never, ENVIRONMENT: "test" });
-    expect(res.status).toBe(204);
+  it("returns 200 JSON edge timing metadata from request.cf (no IP/UA/cookie)", async () => {
+    const req = new Request("https://track.test/api/collect/ping");
+    (req as unknown as { cf: Record<string, unknown> }).cf = {
+      clientTcpRtt: 12,
+      clientQuicRtt: 0,
+      httpProtocol: "HTTP/2",
+      colo: "AMS",
+      asn: 136199,
+      asOrganization: "CHINANET Guangdong province network",
+    };
+    const res = await app.request(req, undefined, { DB: null as never, ENVIRONMENT: "test" });
+    expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(res.headers.get("server-timing")).toContain("edge;dur=0");
-    expect(await res.text()).toBe("");
+    expect(await res.json()).toEqual({
+      clientTcpRtt: 12,
+      clientQuicRtt: 0,
+      httpProtocol: "HTTP/2",
+      colo: "AMS",
+      asn: "136199",
+      asOrganization: "CHINANET Guangdong province network",
+    });
+  });
+
+  it("returns 200 with nulls when request.cf is absent", async () => {
+    const res = await app.request("/api/collect/ping", {}, { DB: null as never, ENVIRONMENT: "test" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({
+      clientTcpRtt: null,
+      clientQuicRtt: null,
+      httpProtocol: null,
+      colo: null,
+      asn: null,
+      asOrganization: null,
+    });
   });
 });

@@ -85,23 +85,6 @@ export function resolveProxyServer(network, env, matrix) {
   return raw || cfg.endpoint || null;
 }
 
-export function coloFromCfRay(value) {
-  if (typeof value !== "string" || !value) return null;
-  const parts = value.split("-");
-  const last = parts[parts.length - 1];
-  return last && /^[A-Za-z]{2,4}$/.test(last) ? last.toUpperCase() : null;
-}
-
-export function normalizeProtocol(p) {
-  if (!p) return null;
-  const s = String(p).toLowerCase();
-  if (s === "h3" || s === "http/3" || s === "quic" || s === "3") return "HTTP/3";
-  if (s === "h2" || s === "http/2" || s === "2") return "HTTP/2";
-  if (s === "http/1.1" || s === "1.1" || s === "http/1.0" || s === "1")
-    return s === "http/1.0" ? "HTTP/1.0" : "HTTP/1.1";
-  return typeof p === "string" ? p : String(p);
-}
-
 export function percentiles(times) {
   const nums = (Array.isArray(times) ? times : []).map(Number).filter((n) => Number.isFinite(n));
   if (nums.length === 0) return null;
@@ -114,19 +97,53 @@ export function percentiles(times) {
   };
 }
 
+export function edgeFromPingBody(body) {
+  const src = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const str = (v) => (typeof v === "string" && v ? v : null);
+  return {
+    clientTcpRtt: num(src.clientTcpRtt),
+    clientQuicRtt: num(src.clientQuicRtt),
+    httpProtocol: str(src.httpProtocol),
+    colo: str(src.colo),
+    asn: str(src.asn),
+    asOrganization: str(src.asOrganization),
+  };
+}
+
+export function edgeRttMs(edge) {
+  if (!edge || typeof edge !== "object") return null;
+  const useQuic = edge.httpProtocol === "HTTP/3" || edge.clientTcpRtt == null || edge.clientTcpRtt === 0;
+  const value = useQuic ? edge.clientQuicRtt : edge.clientTcpRtt;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function computeRtt(edge, pingMin) {
+  const rtt = edgeRttMs(edge);
+  const pingOk = typeof pingMin === "number" && Number.isFinite(pingMin);
+  if (typeof rtt !== "number" || !Number.isFinite(rtt) || !pingOk) return { rttDiffMs: null, rttRatio: null };
+  return { rttDiffMs: round1(pingMin - rtt), rttRatio: rtt > 0 ? round1(pingMin / rtt) : null };
+}
+
 export function makeRecord(fields) {
   const { runId, client, network, target } = fields;
+  const edge = fields.edge ?? {};
+  const { rttDiffMs, rttRatio } = computeRtt(edge, fields.ping ? fields.ping.min : null);
   return {
     runId,
     client,
     network,
     target,
-    colo: fields.colo ?? null,
-    httpProtocol: fields.httpProtocol ?? null,
-    clientTcpRtt: null,
-    clientQuicRtt: null,
+    colo: edge.colo ?? null,
+    httpProtocol: edge.httpProtocol ?? null,
+    clientTcpRtt: edge.clientTcpRtt ?? null,
+    clientQuicRtt: edge.clientQuicRtt ?? null,
+    asn: edge.asn ?? null,
+    asOrganization: edge.asOrganization ?? null,
     nav: fields.nav ?? null,
     ping: fields.ping ?? null,
+    rttDiffMs,
+    rttRatio,
     status: fields.status,
   };
 }
@@ -143,11 +160,11 @@ export function validateRecord(record, opts = {}) {
     errors.push("target must be an http(s) URL");
   }
   if (!STATUSES.includes(record.status)) errors.push(`invalid status "${record.status}"`);
-  for (const key of ["colo", "httpProtocol"]) {
+  for (const key of ["colo", "httpProtocol", "asn", "asOrganization"]) {
     const v = record[key];
     if (!(v === undefined || v === null || typeof v === "string")) errors.push(`${key} must be a string or null`);
   }
-  for (const key of ["clientTcpRtt", "clientQuicRtt"]) {
+  for (const key of ["clientTcpRtt", "clientQuicRtt", "rttDiffMs", "rttRatio"]) {
     const v = record[key];
     if (!(v === undefined || v === null || typeof v === "number")) errors.push(`${key} must be a number or null`);
   }
@@ -196,15 +213,23 @@ async function measurePingInPage(page, pingUrl) {
       const t0 = performance.now();
       try {
         const res = await fetch(url, { cache: "no-store", redirect: "follow" });
-        out.push({ ms: performance.now() - t0, status: res.status, colo: res.headers.get("cf-ray") ?? null });
+        let body = null;
+        if (res.status === 200) {
+          try {
+            body = await res.json();
+          } catch {
+            /* non-JSON body: leave edge null */
+          }
+        }
+        out.push({ ms: performance.now() - t0, status: res.status, body });
       } catch (err) {
         out.push({ ms: null, error: String((err && err.message) || err) });
       }
     }
     return out;
   }, pingUrl);
-  const colo = (results ?? []).map((r) => coloFromCfRay(r && r.colo)).find((c) => c != null) ?? null;
-  return { ping: summarizePing(results), colo };
+  const first200 = (results ?? []).find((r) => r && r.status === 200 && r.body && typeof r.body === "object");
+  return { ping: summarizePing(results), edge: edgeFromPingBody(first200 ? first200.body : null) };
 }
 
 async function runBrowserRun({ client, target, pingUrl, proxyServer }) {
@@ -216,9 +241,7 @@ async function runBrowserRun({ client, target, pingUrl, proxyServer }) {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     try {
       const page = await context.newPage();
-      const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30000 });
-      const headers = response?.headers?.() ?? {};
-      const coloFromNav = coloFromCfRay(headers["cf-ray"] ?? headers["CF-Ray"] ?? null);
+      await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30000 });
       const navRaw = await page.evaluate(() => {
         const entry = performance.getEntriesByType("navigation")[0];
         if (!entry) return null;
@@ -236,16 +259,8 @@ async function runBrowserRun({ client, target, pingUrl, proxyServer }) {
             Object.entries(navRaw).map(([key, value]) => [key, typeof value === "number" ? round1(value) : value]),
           )
         : null;
-      const httpProtocol = normalizeProtocol(
-        await page.evaluate(() => performance.getEntriesByType("navigation")[0]?.nextHopProtocol ?? null),
-      );
       const pingResult = await measurePingInPage(page, pingUrl);
-      return {
-        colo: coloFromNav ?? pingResult.colo ?? null,
-        httpProtocol,
-        nav,
-        ping: pingResult.ping,
-      };
+      return { nav, ping: pingResult.ping, edge: pingResult.edge };
     } finally {
       await context.close();
     }
@@ -281,12 +296,6 @@ function clientEnv(parentEnv, proxyServer) {
 const NODE_CLIENT_CODE = `
 const target = process.env.BOT_LAB_TARGET_URL || "";
 const pingUrl = process.env.BOT_LAB_PING_URL || new URL("/api/collect/ping", target).href;
-const colo = (v) => {
-  if (typeof v !== "string" || !v) return null;
-  const parts = v.split("-");
-  const last = parts[parts.length - 1];
-  return last && /^[A-Za-z]{2,4}$/.test(last) ? last.toUpperCase() : null;
-};
 const round1 = (n) => Math.round(n * 10) / 10;
 const pct = (a) => {
   const s = [...a].sort((x, y) => x - y);
@@ -303,7 +312,11 @@ async function pings() {
     const t0 = Date.now();
     try {
       const res = await fetch(pingUrl, { cache: "no-store", redirect: "follow" });
-      out.push({ ms: Date.now() - t0, status: res.status, colo: colo(res.headers.get("cf-ray")) });
+      let body = null;
+      if (res.status === 200) {
+        try { body = await res.json(); } catch { /* ignore */ }
+      }
+      out.push({ ms: Date.now() - t0, status: res.status, body });
     } catch (err) {
       out.push({ ms: null, error: String((err && err.message) || err) });
     }
@@ -318,8 +331,8 @@ try {
   const completed = p.filter((x) => x.ms != null);
   const ok = completed.length === 3 && !completed.some((x) => x.status === 404);
   const ping = ok ? pct(completed.map((x) => x.ms)) : null;
-  const coloOut = colo(res.headers.get("cf-ray")) ?? p.map((x) => colo(x.colo)).find((c) => c != null) ?? null;
-  console.log(JSON.stringify({ ttfb: round1(ttfb), colo: coloOut, ping }));
+  const first200 = p.find((x) => x.status === 200 && x.body && typeof x.body === "object");
+  console.log(JSON.stringify({ ttfb: round1(ttfb), edge: first200 ? first200.body : null, ping }));
 } catch (err) {
   console.error(String((err && err.message) || err));
   process.exit(1);
@@ -344,16 +357,14 @@ function runNodeFetchRun({ target, pingUrl, env }) {
       .pop() ?? "";
   const parsed = JSON.parse(line);
   return {
-    colo: parsed.colo ?? null,
-    httpProtocol: null, // undici fetch 不暴露 HTTP 版本
+    edge: edgeFromPingBody(parsed.edge),
     nav: { dns: null, connect: null, tls: null, ttfb: round1(parsed.ttfb), response: null },
     ping: parsed.ping ?? null,
   };
 }
 
-function curlOnce(url, env, withHeaders) {
-  const args = ["-sS", "--max-time", "60", "-o", NULL_DEV];
-  if (withHeaders) args.push("-D", "-");
+function curlOnce(url, env, captureBody = false) {
+  const args = ["-sS", "--max-time", "60", "-o", captureBody ? "-" : NULL_DEV];
   args.push("-w", "\n__WRITE__%{http_code}|%{time_starttransfer}|%{time_total}|%{http_version}");
   args.push(url);
   const res = spawnSync("curl", args, { env, encoding: "utf8", timeout: 90000 });
@@ -361,37 +372,37 @@ function curlOnce(url, env, withHeaders) {
   const stdout = String(res.stdout ?? "");
   const marker = "__WRITE__";
   const i = stdout.lastIndexOf(marker);
-  let headersText = "";
-  let writeText = stdout;
-  if (i >= 0) {
-    headersText = stdout.slice(0, i);
-    writeText = stdout.slice(i + marker.length).trim();
+  const bodyText = i >= 0 ? stdout.slice(0, i).trim() : "";
+  const writeText = i >= 0 ? stdout.slice(i + marker.length).trim() : stdout.trim();
+  const [httpCode, timeStarttransfer, timeTotal] = writeText.split("|");
+  let body = null;
+  if (captureBody && bodyText) {
+    try {
+      body = JSON.parse(bodyText);
+    } catch {
+      body = null;
+    }
   }
-  const cf = /^cf-ray:\s*(.+)$/im.exec(headersText);
-  const [httpCode, timeStarttransfer, timeTotal, httpVersion] = writeText.split("|");
   return {
-    raw: writeText,
     httpCode: Number(httpCode) || 0,
     timeStarttransfer: Number(timeStarttransfer) || 0,
     timeTotal: Number(timeTotal) || 0,
-    httpVersion,
-    colo: coloFromCfRay(cf ? cf[1] : null),
+    body,
   };
 }
 
 function runCurlRun({ target, pingUrl, env }) {
-  const main = curlOnce(target, env, true);
+  const main = curlOnce(target, env, false);
   const samples = [];
-  let colo = main.colo ?? null;
+  let edge = null;
   for (let i = 0; i < PING_SAMPLES; i++) {
-    const p = curlOnce(pingUrl, env, false);
-    colo = colo ?? p.colo ?? null;
+    const p = curlOnce(pingUrl, env, true);
     samples.push({ ms: p.timeTotal * 1000, status: p.httpCode });
+    if (!edge) edge = edgeFromPingBody(p.body);
   }
   const notFound = samples.some((s) => s.status === 404);
   return {
-    colo,
-    httpProtocol: normalizeProtocol(main.httpVersion),
+    edge: edge ?? edgeFromPingBody(null),
     nav: { dns: null, connect: null, tls: null, ttfb: round1(main.timeStarttransfer * 1000), response: null },
     ping: notFound ? null : percentiles(samples.map((s) => s.ms)),
   };
@@ -414,8 +425,7 @@ async function runCell(cell) {
       client,
       network,
       target,
-      colo: result.colo,
-      httpProtocol: result.httpProtocol,
+      edge: result.edge,
       nav: result.nav,
       ping: result.ping,
       status: "ok",

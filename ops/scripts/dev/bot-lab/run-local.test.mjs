@@ -7,11 +7,12 @@ import {
   parseArgs,
   resolveTarget,
   resolveProxyServer,
+  edgeFromPingBody,
+  edgeRttMs,
+  computeRtt,
   makeRecord,
   validateRecord,
   percentiles,
-  coloFromCfRay,
-  normalizeProtocol,
 } from "./run-local.mjs";
 
 test("parseArgs rejects unknown client/network", () => {
@@ -67,47 +68,149 @@ test("resolveTarget and resolveProxyServer honor env and defaults", () => {
   assert.equal(resolveProxyServer("dc-cross-region", { PX: "http://u:p@h:80" }, m), "http://u:p@h:80");
 });
 
-test("percentiles and header helpers", () => {
+test("percentiles", () => {
   assert.deepEqual(percentiles([10, 30, 20]), { min: 10, median: 20, p95: 30 });
   assert.equal(percentiles([]), null);
-  assert.equal(coloFromCfRay("a5f75ac878afdca1-FRA"), "FRA");
-  assert.equal(coloFromCfRay(null), null);
-  assert.equal(normalizeProtocol("h3"), "HTTP/3");
-  assert.equal(normalizeProtocol("2"), "HTTP/2");
-  assert.equal(normalizeProtocol("1.1"), "HTTP/1.1");
 });
 
-test("record shape validates for a synthetic ok record", () => {
+test("edgeFromPingBody normalizes the ping JSON", () => {
+  assert.deepEqual(
+    edgeFromPingBody({
+      clientTcpRtt: 12,
+      clientQuicRtt: 0,
+      httpProtocol: "HTTP/2",
+      colo: "AMS",
+      asn: "136199",
+      asOrganization: "CHINANET Guangdong province network",
+    }),
+    {
+      clientTcpRtt: 12,
+      clientQuicRtt: 0,
+      httpProtocol: "HTTP/2",
+      colo: "AMS",
+      asn: "136199",
+      asOrganization: "CHINANET Guangdong province network",
+    },
+  );
+  assert.deepEqual(edgeFromPingBody(null), {
+    clientTcpRtt: null,
+    clientQuicRtt: null,
+    httpProtocol: null,
+    colo: null,
+    asn: null,
+    asOrganization: null,
+  });
+  assert.deepEqual(edgeFromPingBody({ clientTcpRtt: "fast", colo: "" }), {
+    clientTcpRtt: null,
+    clientQuicRtt: null,
+    httpProtocol: null,
+    colo: null,
+    asn: null,
+    asOrganization: null,
+  });
+});
+
+test("edgeRttMs selects the RTT value per protocol", () => {
+  assert.equal(edgeRttMs({ clientTcpRtt: 12, clientQuicRtt: 0, httpProtocol: "HTTP/2" }), 12);
+  assert.equal(edgeRttMs({ clientTcpRtt: 0, clientQuicRtt: 227, httpProtocol: "HTTP/3" }), 227);
+  assert.equal(edgeRttMs({ clientTcpRtt: null, clientQuicRtt: 50, httpProtocol: "HTTP/2" }), 50);
+  assert.equal(edgeRttMs({ clientTcpRtt: null, clientQuicRtt: null, httpProtocol: null }), null);
+});
+
+test("computeRtt computes diff and ratio across HTTP/2, HTTP/3 and null branches", () => {
+  assert.deepEqual(computeRtt({ clientTcpRtt: 12, clientQuicRtt: 0, httpProtocol: "HTTP/2" }, 14.5), {
+    rttDiffMs: 2.5,
+    rttRatio: 1.2,
+  });
+  assert.deepEqual(computeRtt({ clientTcpRtt: 0, clientQuicRtt: 227, httpProtocol: "HTTP/3" }, 240), {
+    rttDiffMs: 13,
+    rttRatio: 1.1,
+  });
+  assert.deepEqual(computeRtt({ clientTcpRtt: null, clientQuicRtt: null, httpProtocol: null }, 5), {
+    rttDiffMs: null,
+    rttRatio: null,
+  });
+  assert.deepEqual(computeRtt({ clientTcpRtt: 12, clientQuicRtt: 0, httpProtocol: "HTTP/2" }, null), {
+    rttDiffMs: null,
+    rttRatio: null,
+  });
+});
+
+test("record shape validates for a synthetic ok record (HTTP/2)", () => {
   const record = makeRecord({
     runId: "botlab-test-1",
     client: "playwright",
     network: "direct",
     target: "https://p.isuyee.com/",
-    colo: "FRA",
-    httpProtocol: "HTTP/3",
+    edge: {
+      clientTcpRtt: 12,
+      clientQuicRtt: 0,
+      httpProtocol: "HTTP/2",
+      colo: "AMS",
+      asn: "136199",
+      asOrganization: "CHINANET",
+    },
     nav: { dns: 12.3, connect: 8.1, tls: 11.2, ttfb: 45.6, response: 300.4 },
-    ping: { min: 2.1, median: 2.3, p95: 2.9 },
+    ping: { min: 14.5, median: 15, p95: 16.2 },
     status: "ok",
   });
   assert.deepEqual(validateRecord(record), []);
-  assert.equal(record.clientTcpRtt, null);
-  assert.equal(record.clientQuicRtt, null);
-  assert.equal(record.ping.p95, 2.9);
+  assert.equal(record.colo, "AMS");
+  assert.equal(record.httpProtocol, "HTTP/2");
+  assert.equal(record.clientTcpRtt, 12);
+  assert.equal(record.clientQuicRtt, 0);
+  assert.equal(record.asn, "136199");
+  assert.equal(record.asOrganization, "CHINANET");
+  assert.equal(record.ping.p95, 16.2);
+  assert.equal(record.rttDiffMs, 2.5);
+  assert.equal(record.rttRatio, 1.2);
 });
 
-test("record shape accepts null ping (404) and skipped status", () => {
-  const ok404 = makeRecord({
+test("record shape uses QUIC RTT for HTTP/3 and stores null edge on 404", () => {
+  const h3 = makeRecord({
     runId: "botlab-test-2",
     client: "node-fetch",
-    network: "dc-same-city",
+    network: "dc-cross-region",
     target: "https://p.isuyee.com/",
+    edge: {
+      clientTcpRtt: 0,
+      clientQuicRtt: 227,
+      httpProtocol: "HTTP/3",
+      colo: "FRA",
+      asn: "16509",
+      asOrganization: "Amazon",
+    },
+    nav: { dns: null, connect: null, tls: null, ttfb: 40, response: null },
+    ping: { min: 240, median: 241, p95: 245 },
+    status: "ok",
+  });
+  assert.deepEqual(validateRecord(h3), []);
+  assert.equal(h3.rttDiffMs, 13);
+  assert.equal(h3.rttRatio, 1.1);
+
+  const notFound = makeRecord({
+    runId: "botlab-test-3",
+    client: "curl",
+    network: "residential",
+    target: "https://p.isuyee.com/",
+    edge: null,
     nav: { dns: null, connect: null, tls: null, ttfb: 10.5, response: null },
     ping: null,
     status: "ok",
   });
-  assert.deepEqual(validateRecord(ok404), []);
+  assert.deepEqual(validateRecord(notFound), []);
+  assert.equal(notFound.colo, null);
+  assert.equal(notFound.httpProtocol, null);
+  assert.equal(notFound.clientTcpRtt, null);
+  assert.equal(notFound.clientQuicRtt, null);
+  assert.equal(notFound.asn, null);
+  assert.equal(notFound.rttDiffMs, null);
+  assert.equal(notFound.rttRatio, null);
+});
+
+test("record shape accepts a skipped status", () => {
   const skipped = makeRecord({
-    runId: "botlab-test-3",
+    runId: "botlab-test-4",
     client: "curl",
     network: "residential",
     target: "https://p.isuyee.com/",

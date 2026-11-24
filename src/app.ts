@@ -95,12 +95,25 @@ app.route("/api/stats", stats);
 app.route("/api/branding", branding);
 app.route("/api/runtime", runtime);
 
-// /api/collect/ping：公开探针（M4 本机矩阵测边缘 RTT）。无鉴权、无 body、无 DB/DO/AE 读写；
-// Server-Timing 固定 edge;dur=0，供 run-local.mjs 从客户端侧测算往返。R4：低滥用价值。
+// /api/collect/ping：公开探针（M4 本机矩阵测边缘 RTT；R7 修订）。无鉴权、无 IP/UA/cookie、无 DB/DO/AE 读写。
+// 返回 request.cf 的边缘时序元数据（缺失/非数字 → null），供 run-local.mjs 计算 rttDiffMs/rttRatio。R4：低滥用价值。
 app.get("/api/collect/ping", (c) => {
+  const cf = ((c.req.raw as Request & { cf?: Record<string, unknown> }).cf ?? {}) as Record<string, unknown>;
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+  const asn = typeof cf.asn === "number" && Number.isFinite(cf.asn) ? String(cf.asn) : str(cf.asn);
   c.header("Cache-Control", "no-store");
-  c.header("Server-Timing", "edge;dur=0");
-  return c.body(null, 204);
+  return c.json(
+    {
+      clientTcpRtt: num(cf.clientTcpRtt),
+      clientQuicRtt: num(cf.clientQuicRtt),
+      httpProtocol: str(cf.httpProtocol),
+      colo: str(cf.colo),
+      asn,
+      asOrganization: str(cf.asOrganization),
+    },
+    200,
+  );
 });
 
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
