@@ -145,6 +145,8 @@ A：官方文档：Cache API 不读穿、不合并并发请求、内容不跨数
 
 **2026-11-13 实时分配边界更新：** 点击、Flow 规则、目标状态、分配所用 Settings / Source 配置从当前 D1 读取；`limit_clicks` 决策不复用 KV 聚合计数。既有发布快照继续服务兼容消费者与历史功能，不能决定新点击。此约定替代本文早期“点击仅读 KV”假设，详见 [公开入口与实时目标配置](parity/tracking-entry-contract.md)。AE 自身的数据可见性延迟仍存在，不能将取消缓存等同于强一致配额。
 
+**2026-11-24 管理端列表读更新：** 管理端实体列表（`GET /api/admin/<entity>`）的 HTTP 响应仍为 `no-store`；其 D1 读取默认走 Sessions API 就近副本（`first-unconstrained`），列表与 COUNT 合并为一次 `batch`。写后 15s 内前端带 `fresh=1` 回主库。配置 `ADMIN_READ_MODE=primary` 可全局回退强一致读。这不是 HTTP 缓存，不改变鉴权与 `no-store` 约定。
+
 **层间关系**
 
 ```text
@@ -169,6 +171,7 @@ AE / D1
 | 报表聚合 `/api/report*`（range 除外） | 分钟级 | `no-store` | 禁止 | 120s | 先鉴权；键含 `dim/bucket/since`；仅内部 TTL | ✅ #230 |
 | 范围报表 `/api/report/range` | 实时/纯历史 | `no-store` | 禁止 | 300s / 3600s | 先鉴权；保留时间窗/维度缓存键 | ✅ #230 |
 | 汇总卡 `/api/stats/summary` | 秒~分钟级 | `no-store` | 禁止 | 60s | 先鉴权；键含 `since`；仅内部 TTL | ✅ #230 |
+| 管理端实体列表 `/api/admin/<entity>` | 分钟级 | `no-store` | 禁止 | 不使用 | D1 副本会话（`first-unconstrained`）；`fresh=1` 写后 15s 主库；`ADMIN_READ_MODE=primary` 回退 | ✅ 2026-11-24 |
 | Campaign/Flow/目标/决策配置 | 实时分配 | `no-store` | 禁止 | 点击决策不使用 | primary D1 当前数据，一批读取相关父子配置 | 当前交付契约 |
 | Landing 当前内容与资格 | 编辑/启停 | `no-store` | 禁止 | 点击决策不使用 | 当前 D1；不可变 CTA 版本保留既有点击归因 | 当前交付契约 |
 | 点击入口 `/c/:id`、旧签名入口和 Click API | 实时 | `no-store` | 禁止 | 不缓存分配结果 | 统一执行器；逐击独立归因 | 当前交付契约 |
