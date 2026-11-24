@@ -3,6 +3,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router";
+import { DataTable, type DataTableColumn } from "mantine-datatable";
+import "mantine-datatable/styles.layer.css";
+
+import MantinePager from "../../components/MantinePager";
+import TcMantineProvider from "../../components/TcMantineProvider";
 
 import { Icon } from "../../components/icons";
 import { deleteExport, fetchExportContent, formatBytes, listExportsPage, type ExportRecord } from "../../lib/exports";
@@ -79,9 +84,60 @@ export default function ExportedReports() {
   });
 
   const rows = q.data?.rows ?? [];
+  const columns: DataTableColumn<ExportRecord>[] = [
+    {
+      accessor: "file_name",
+      title: "File name",
+      render: (row) => <span className="font-medium break-all">{row.file_name}</span>,
+    },
+    {
+      accessor: "format",
+      title: "Format",
+      width: 110,
+      render: (row) => (
+        <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs uppercase text-[var(--tc-muted)]">
+          {row.format}
+        </span>
+      ),
+    },
+    { accessor: "size_bytes", title: "Size", width: 110, render: (row) => formatBytes(row.size_bytes) },
+    { accessor: "created_at", title: "Created at", width: 220, render: (row) => when(row.created_at) },
+    {
+      accessor: "actions",
+      title: "Actions",
+      width: 190,
+      textAlign: "right",
+      render: (row) => (
+        <>
+          <button
+            type="button"
+            className="tc-link mr-4"
+            data-testid={`exports-download-${row.id}`}
+            disabled={download.isPending}
+            onClick={() => download.mutate(row)}
+          >
+            {download.isPending ? "Downloading…" : "Download"}
+          </button>
+          <button
+            type="button"
+            className="tc-link text-[var(--tc-danger-accent)]"
+            data-testid={`exports-delete-${row.id}`}
+            disabled={del.isPending}
+            onClick={() => {
+              if (!window.confirm(`Delete "${row.file_name}" from the export history? This cannot be undone.`)) return;
+              del.mutate(row.id);
+            }}
+          >
+            Delete
+          </button>
+        </>
+      ),
+    },
+  ];
 
   return (
-    <section data-testid="exported-reports">
+    <TcMantineProvider>
+      <section data-testid="exported-reports">
       <header className="mb-6">
         <h1 className="page-title">Exported reports</h1>
         <p className="text-sm text-[var(--tc-muted)]">
@@ -151,105 +207,49 @@ export default function ExportedReports() {
           </p>
         </div>
       ) : (
-        <table className="tc-table" data-testid="exports-table">
-          <thead>
-            <tr>
-              <th className="text-left">File name</th>
-              <th className="text-left">Format</th>
-              <th className="text-left">Size</th>
-              <th className="text-left">Created at</th>
-              <th className="text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id} data-testid={`exports-row-${row.id}`}>
-                <td className="font-medium break-all">{row.file_name}</td>
-                <td>
-                  <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs uppercase text-[var(--tc-muted)]">
-                    {row.format}
-                  </span>
-                </td>
-                <td>{formatBytes(row.size_bytes)}</td>
-                <td>{when(row.created_at)}</td>
-                <td className="text-right">
-                  <button
-                    type="button"
-                    className="tc-link mr-4"
-                    data-testid={`exports-download-${row.id}`}
-                    disabled={download.isPending}
-                    onClick={() => download.mutate(row)}
-                  >
-                    {download.isPending ? "Downloading…" : "Download"}
-                  </button>
-                  <button
-                    type="button"
-                    className="tc-link text-[var(--tc-danger-accent)]"
-                    data-testid={`exports-delete-${row.id}`}
-                    disabled={del.isPending}
-                    onClick={() => {
-                      if (!window.confirm(`Delete "${row.file_name}" from the export history? This cannot be undone.`))
-                        return;
-                      del.mutate(row.id);
-                    }}
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div data-testid="exports-table" data-mantine-table="exports">
+          <DataTable<ExportRecord>
+            className="tc-log-table"
+            idAccessor="id"
+            records={rows}
+            columns={columns}
+            highlightOnHover
+            withTableBorder={false}
+            customRowAttributes={(row) => ({ "data-testid": `exports-row-${row.id}` })}
+          />
+        </div>
       )}
 
-      <nav aria-label="Export history pagination" className="mt-4 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="tc-btn"
-          aria-label="Previous page"
-          disabled={page === 1 || q.isFetching}
-          onClick={() => change({ page: String(page - 1) })}
-        >
-          Previous
-        </button>
-        <button
-          type="button"
-          className="tc-btn"
-          aria-label="Next page"
-          disabled={!q.data?.hasMore || q.isFetching || !!q.error}
-          onClick={() => change({ page: String(page + 1) })}
-        >
-          Next
-        </button>
-        <label className="text-sm">
-          Reports per page{" "}
-          <select
-            aria-label="Reports per page"
-            className="tc-select ml-2"
-            value={pageSize}
-            onChange={(event) => change({ size: event.target.value, page: "1" })}
-          >
-            {[25, 100, 200].map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="ml-2 text-sm text-[var(--tc-muted)]" data-testid="exports-page-range">
-          {q.data && !q.error
-            ? q.data.total > 0 && rows.length > 0
-              ? `${offset + 1}–${offset + rows.length} of ${q.data.total}`
-              : `0–0 of ${q.data.total}`
-            : ""}
-        </span>
-      </nav>
+      <MantinePager
+        pageSize={pageSize}
+        pageSizeOptions={[25, 100, 200]}
+        onPageSize={(size) => change({ size: String(size), page: "1" })}
+        from={rows.length === 0 ? 0 : offset + 1}
+        to={offset + rows.length}
+        total={q.data?.total}
+        hasPrev={page > 1 && !q.isFetching}
+        hasNext={Boolean(q.data?.hasMore) && !q.isFetching && !q.error}
+        onPrev={() => change({ page: String(page - 1) })}
+        onNext={() => change({ page: String(page + 1) })}
+        page={page}
+        onPage={(next) => change({ page: String(next) })}
+        onExport={() => {}}
+        showExport={false}
+        testId="exports-pagination"
+        rangeTestId="exports-page-range"
+        prevLabel="Previous page"
+        nextLabel="Next page"
+        pageSizeLabel="Reports per page"
+        rangeSeparator="en"
+        zeroRange="0–0 of 0"
+      />
 
       {del.error || download.error ? (
         <p role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
           {((del.error || download.error) as Error).message}
         </p>
       ) : null}
-    </section>
+      </section>
+    </TcMantineProvider>
   );
 }

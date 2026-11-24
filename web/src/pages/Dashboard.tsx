@@ -11,6 +11,7 @@ import DashboardPreferences from "../components/DashboardPreferences";
 import DateRange, { rangeBounds } from "../components/DateRange";
 import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
 import ReportGrid, { type GridColumn } from "../components/ReportGrid";
+import TcMantineProvider from "../components/TcMantineProvider";
 import { Icon } from "../components/icons";
 import { CLICK_COLUMNS, fetchClicks, type ClickRow } from "../lib/clicks";
 import { listAllEntities } from "../lib/entities";
@@ -328,7 +329,8 @@ export default function Dashboard() {
   const recentColumns = RECENT_COLUMNS.filter((column) => preferences.recentColumns.some((key) => key === column.key));
 
   return (
-    <section>
+    <TcMantineProvider>
+      <section>
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="page-title" style={{ marginBottom: 0 }}>
           Dashboard
@@ -529,6 +531,7 @@ export default function Dashboard() {
           onClose={() => setPreferencesOpen(false)}
         />
       )}
-    </section>
+      </section>
+    </TcMantineProvider>
   );
 }

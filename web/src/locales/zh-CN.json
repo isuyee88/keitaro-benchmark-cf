@@ -270,5 +270,22 @@
   "dashboard.compareRange.off": "不对比",
   "dashboard.compareRange.prev": "上一周期",
   "dashboard.compareRange.custom": "自定义…",
-  "report.unknownDimension": "（未知）"
+  "report.unknownDimension": "（未知）",
+  "ui.selected": "已选",
+  "ui.Invert page": "反选本页",
+  "ui.Clear": "清空",
+  "ui.Select all": "全选",
+  "ui.Assign to group...": "分配分组…",
+  "ui.Assign": "分配",
+  "ui.of": "共",
+  "ui.No data": "暂无数据",
+  "ui.Rows": "每页",
+  "ui.Columns": "列设置",
+  "ui.Reset": "重置",
+  "ui.Help": "帮助",
+  "ui.Search": "搜索",
+  "ui.State": "状态",
+  "ui.Refresh": "刷新",
+  "ui.Move left": "左移",
+  "ui.Move right": "右移"
 }

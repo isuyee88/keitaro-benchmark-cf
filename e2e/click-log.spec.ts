@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { parseCsv } from "../web/src/lib/csv";
 
 // M6.2 Click log：参考 Keitaro 的 20 列明细、Filters 弹层、底部游标分页、列设置持久化与 CSV。
@@ -186,6 +187,22 @@ test("renders the 19 default columns with a single Click UUID", async ({ page })
   expect(errors).toEqual([]);
 });
 
+test("pager keeps cursor mode with Mantine controls", async ({ page }) => {
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("pagination")).toHaveAttribute("data-mantine-pager", "cursor");
+  await expect(page.getByTestId("pagination").getByRole("button", { name: "下一页" })).toBeVisible();
+  await expect(page.getByTestId("pagination").getByLabel("每页条数")).toBeVisible();
+});
+
+test("sticky header and pinned detail column are active", async ({ page }) => {
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  const table = page.getByTestId("click-table");
+  await expect(table.locator("thead th").first()).toHaveCSS("position", "sticky");
+  await expect(table.locator("tbody tr td").first()).toHaveCSS("position", "sticky");
+});
+
 test("cursor pagination moves back and forward without dropping rows", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];
@@ -312,14 +329,14 @@ test("optional columns are searchable, selectable and retained after reload", as
   await search.fill("Sub ID 10");
   await page.getByTestId("col-toggle-subId10").check();
   await expect(
-    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 10", exact: true }),
+    page.getByTestId("click-table").locator('[data-col-key="subId10"]'),
   ).toBeVisible();
   await search.fill("year");
   await page.getByRole("checkbox", { name: "Select All", exact: true }).check();
-  await expect(page.getByTestId("click-table").getByRole("columnheader", { name: "Year", exact: true })).toBeVisible();
+  await expect(page.getByTestId("click-table").locator('[data-col-key="year"]')).toBeVisible();
   await page.reload();
   await expect(
-    page.getByTestId("click-table").getByRole("columnheader", { name: "Sub ID 10", exact: true }),
+    page.getByTestId("click-table").locator('[data-col-key="subId10"]'),
   ).toBeVisible();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("2026");
   await page.getByTestId("column-picker").click();
@@ -493,7 +510,8 @@ test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)"
   // 此时点排序：必须重置回第 1 页（offset=0），而不是把旧页码套在新排序上
   await page.getByRole("button", { name: "按 Country flag 排序" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
-  const sortReq = requests[requests.length - 1];
+  await expect.poll(() => requests.some((url) => url.searchParams.get("sort") === "country")).toBe(true);
+  const sortReq = [...requests].reverse().find((url) => url.searchParams.get("sort") === "country")!;
   expect(sortReq.searchParams.get("sort")).toBe("country");
   expect(sortReq.searchParams.get("offset")).toBe("0");
   expect(sortReq.searchParams.get("before")).toBeNull();
@@ -532,7 +550,8 @@ test("changing page size or filters preserves the selected sort while resetting 
   await page.getByRole("button", { name: "按 Click UUID 排序", exact: true }).click();
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
-  await page.getByLabel("每页条数").selectOption("100");
+  await page.getByRole("combobox", { name: "每页条数" }).click();
+  await page.getByRole("option", { name: "100", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("limit")).toBe("100");
   expect(requests.at(-1)!.searchParams.get("sort")).toBe("clickId");
   expect(requests.at(-1)!.searchParams.get("order")).toBe("asc");
@@ -552,7 +571,7 @@ test("click IP cells retain the full IPv6 address", async ({ page }) => {
   const ip = "2001:db8:1234:5678:9abc:def0:1234:5678";
   await mockClicks(page, { rows: [{ ...ROWS[0], requestContext: { ip } } as FixtureRow] });
   await page.goto("/reports/clicks");
-  await expect(page.getByTestId("click-table").getByRole("columnheader", { name: "IP", exact: true })).toBeVisible();
+  await expect(page.getByTestId("click-table").locator('[data-col-key="ip"]')).toBeVisible();
   const ipIndex = (await headerLabels(page)).indexOf("IP");
   expect(ipIndex).toBeGreaterThanOrEqual(0);
   const cell = page.getByTestId("click-table").locator("tbody tr").first().locator("td").nth(ipIndex);
@@ -604,4 +623,48 @@ test("#494 export covers every matching page, not just the visible rows", async 
   await expect.poll(() => recorded.length).toBe(1);
   expect(recorded[0].trim().split(/\r\n/)).toHaveLength(PAGED_ROWS.length + 1);
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
+});
+
+test("clicks log stays usable at 390px and has no blocking axe findings", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("click-table")).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+
+  const blocking = (await new AxeBuilder({ page }).analyze()).violations.filter(
+    (item) => item.impact === "critical" || item.impact === "serious",
+  );
+  expect(
+    blocking.map((item) => ({
+      id: item.id,
+      impact: item.impact,
+      nodes: item.nodes.map((node) => ({ target: node.target.join(" "), html: node.html.slice(0, 160) })),
+    })),
+  ).toEqual([]);
+});
+
+test("clicks log follows the dark scheme", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tc-theme", "dark"));
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByTestId("click-table").locator("thead th").first()).toBeVisible();
+});
+
+test("log column resize handles anchor to their own header edge", async ({ page }) => {
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  const th = page.getByTestId("click-table").locator('th:has([data-col-key="clickId"])');
+  const handle = page.getByTestId("col-resize-clickId");
+  const thBox = (await th.boundingBox())!;
+  const handleBox = (await handle.boundingBox())!;
+  expect(Math.abs(handleBox.x + handleBox.width - (thBox.x + thBox.width))).toBeLessThan(14);
+  const before = thBox.width;
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 + 50, handleBox.y + 10, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await th.boundingBox())!.width).toBeGreaterThan(before + 40);
 });

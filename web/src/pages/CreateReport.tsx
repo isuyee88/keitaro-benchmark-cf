@@ -9,7 +9,8 @@ import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import FilterDialog from "../components/FilterDialog";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
-import Pagination from "../components/Pagination";
+import MantinePager from "../components/MantinePager";
+import TcMantineProvider from "../components/TcMantineProvider";
 import ReportGrid from "../components/ReportGrid";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
@@ -458,7 +459,8 @@ export default function CreateReport() {
   };
 
   return (
-    <section>
+    <TcMantineProvider>
+      <section>
       <header className="relative mb-[30px] h-[30.8px]">
         <h1 className="page-title" style={{ marginBottom: 0 }}>
           Report
@@ -749,7 +751,7 @@ export default function CreateReport() {
         />
       </div>
 
-      <Pagination
+      <MantinePager
         pageSize={pageSize}
         onPageSize={(n) => {
           setPageSize(n);
@@ -762,9 +764,12 @@ export default function CreateReport() {
         hasNext={(page + 1) * pageSize < rows.length}
         onPrev={() => setPage((p) => Math.max(0, p - 1))}
         onNext={() => setPage((p) => p + 1)}
+        page={page + 1}
+        onPage={(next) => setPage(next - 1)}
         onExport={exportCsv}
         exportDisabled={rows.length === 0 || query.data?.truncated || query.isFetching || Boolean(query.error)}
       />
-    </section>
+      </section>
+    </TcMantineProvider>
   );
 }

@@ -1,0 +1,129 @@
+import { customRangeFromQueryValues } from "./calendar";
+import { RANGES } from "./report";
+
+/** Campaigns list URL state. URL pages are 0-based; DataTable renders 1-based pages. */
+export interface CampaignListState {
+  q: string;
+  state: string;
+  group: string;
+  source: string;
+  network: string;
+  dns: string;
+  page: number;
+  size: number;
+  sort: string;
+  order: "asc" | "desc";
+  range: string;
+  since: string;
+  until: string;
+}
+
+export const DEFAULT_CAMPAIGN_LIST_STATE: CampaignListState = {
+  q: "",
+  state: "",
+  group: "",
+  source: "",
+  network: "",
+  dns: "",
+  page: 0,
+  size: 25,
+  sort: "created_at",
+  order: "desc",
+  range: "24h",
+  since: "",
+  until: "",
+};
+
+const MANAGED_KEYS = [
+  "q",
+  "state",
+  "group",
+  "source",
+  "network",
+  "dns",
+  "page",
+  "size",
+  "sort",
+  "order",
+  "range",
+  "since",
+  "until",
+];
+const DEFAULT_SIZES = [25, 50, 100, 250, 500, 1000];
+
+export interface CampaignListStateOptions {
+  sorts?: ReadonlySet<string>;
+  sizes?: readonly number[];
+  states?: readonly string[];
+}
+
+export function parseCampaignListState(
+  params: URLSearchParams,
+  options: CampaignListStateOptions = {},
+): CampaignListState {
+  const sizes = options.sizes ?? DEFAULT_SIZES;
+  const states = options.states ?? ["active", "inactive"];
+  const rawSize = Number(params.get("size"));
+  const rawPage = Number(params.get("page"));
+  const rawState = params.get("state") ?? "";
+  const rawRange = params.get("range") ?? "24h";
+  const rawSort = params.get("sort") ?? DEFAULT_CAMPAIGN_LIST_STATE.sort;
+  const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
+
+  return {
+    q: (params.get("q") ?? "").slice(0, 100),
+    state: states.includes(rawState) ? rawState : "",
+    group: (params.get("group") ?? "").slice(0, 200),
+    source: (params.get("source") ?? "").slice(0, 128),
+    network: (params.get("network") ?? "").slice(0, 128),
+    dns: (params.get("dns") ?? "").slice(0, 64),
+    page: Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0,
+    size: sizes.includes(rawSize) ? rawSize : DEFAULT_CAMPAIGN_LIST_STATE.size,
+    sort: options.sorts ? (options.sorts.has(rawSort) ? rawSort : DEFAULT_CAMPAIGN_LIST_STATE.sort) : rawSort,
+    order: (params.get("order") ?? "").toLowerCase() === "asc" ? "asc" : "desc",
+    range: RANGES.some((entry) => entry.key === rawRange) ? rawRange : DEFAULT_CAMPAIGN_LIST_STATE.range,
+    since: custom ? (params.get("since") ?? "") : "",
+    until: custom ? (params.get("until") ?? "") : "",
+  };
+}
+
+/** Keep unrelated params; write only values that diverge from defaults. */
+export function writeCampaignListState(
+  current: URLSearchParams,
+  state: CampaignListState,
+  options: { defaultSize?: number } = {},
+): URLSearchParams {
+  const next = new URLSearchParams(current);
+  const defaultSize = options.defaultSize ?? DEFAULT_CAMPAIGN_LIST_STATE.size;
+  for (const key of MANAGED_KEYS) next.delete(key);
+
+  if (state.q) next.set("q", state.q);
+  if (state.state) next.set("state", state.state);
+  if (state.group) next.set("group", state.group);
+  if (state.source) next.set("source", state.source);
+  if (state.network) next.set("network", state.network);
+  if (state.dns) next.set("dns", state.dns);
+  if (state.page > 0) next.set("page", String(state.page));
+  if (state.size !== defaultSize) next.set("size", String(state.size));
+  if (state.sort !== DEFAULT_CAMPAIGN_LIST_STATE.sort) next.set("sort", state.sort);
+  if (state.order !== DEFAULT_CAMPAIGN_LIST_STATE.order) next.set("order", state.order);
+
+  if (state.since && state.until) {
+    next.set("since", state.since);
+    next.set("until", state.until);
+  } else if (state.range !== DEFAULT_CAMPAIGN_LIST_STATE.range) {
+    next.set("range", state.range);
+  }
+
+  return next;
+}
+
+/** DataTable page (1-based) from the URL page (0-based). */
+export function toRowPage(page: number): number {
+  return Math.max(1, Math.trunc(page) + 1);
+}
+
+/** URL page (0-based) from a DataTable page (1-based). */
+export function fromRowPage(rowPage: number): number {
+  return Math.max(0, Math.trunc(rowPage) - 1);
+}

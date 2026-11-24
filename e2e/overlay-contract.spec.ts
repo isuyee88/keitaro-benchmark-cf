@@ -9,7 +9,8 @@ async function openLog(page: Page, log: "clicks" | "conversions") {
   await page.route(`**/api/admin/${log}**`, (route) => {
     const url = new URL(route.request().url());
     requests.push(url);
-    const start = url.searchParams.has("before") ? 25 : 0;
+    const beforeId = Number(url.searchParams.get("before_id") ?? 0);
+    const start = beforeId ? 25 : 0;
     const rows = Array.from({ length: 25 }, (_, index) => ({
       id: start + index + 1,
       conversionId: `conversion-${start + index}`,
@@ -31,7 +32,13 @@ async function openLog(page: Page, log: "clicks" | "conversions") {
       attributed: true,
     }));
     return route.fulfill({
-      json: { ok: true, rows, has_more: true, next_before: "2026-11-10T12:00:00Z", next_before_id: start + 25 },
+      json: {
+        ok: true,
+        rows,
+        has_more: start === 0,
+        next_before: start === 0 ? "2026-11-10T12:00:00Z" : null,
+        next_before_id: start === 0 ? 25 : null,
+      },
     });
   });
   await page.goto(`/reports/${log}`);
@@ -69,17 +76,18 @@ for (const log of ["clicks", "conversions"] as const) {
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe("2026-11-09T04:25:00.000Z");
   });
 
-  test(`${log}: export declares the current page and downloads its 25 visible rows`, async ({ page }) => {
+  test(`${log}: export declares matching rows and downloads all matching pages`, async ({ page }) => {
     await openLog(page, log);
     await page.getByRole("button", { name: "下一页", exact: true }).click();
     await expect(page.getByTestId("page-range")).toHaveText("26–50");
-    await expect(page.getByTestId("export")).toHaveText("Export current page (25 rows)");
+    await expect(page.getByTestId("export")).toHaveText("Export matching rows");
     const download = page.waitForEvent("download");
     await page.getByTestId("export").click();
     const csv = await readFile((await (await download).path())!, "utf8");
     const lines = csv.trim().split(/\r?\n/);
-    expect(lines).toHaveLength(26);
-    expect(lines[1]).toContain(log === "clicks" ? "click-25" : "conversion-25");
+    expect(lines).toHaveLength(51);
+    expect(csv).toContain(log === "clicks" ? "click-0" : "conversion-0");
+    expect(csv).toContain(log === "clicks" ? "click-49" : "conversion-49");
   });
 }
 

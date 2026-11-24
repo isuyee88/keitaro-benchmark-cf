@@ -27,6 +27,12 @@ const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
+  // Migrated lists default to Mantine; this suite keeps covering the ObjectList fallback.
+  await page.addInitScript(() => {
+    for (const name of ["campaigns", "offers", "landings", "sources", "networks", "groups", "domains", "domains"]) {
+      localStorage.setItem(`${name}.ui`, "legacy");
+    }
+  });
   await mockCampaignClickApiMetadata(page);
   const store: Record<string, Row[]> = {
     campaigns: [],

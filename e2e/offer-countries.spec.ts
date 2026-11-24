@@ -23,7 +23,7 @@ async function fixture(page: Page, country: string | null) {
       }
       return route.fulfill({ json: { ok: true, row } });
     }
-    if (/^\/api\/admin\/(offers|networks|groups)$/.test(path)) {
+    if (/^\/api\/admin\/(offers|networks|groups|sources)$/.test(path)) {
       const rows = path.endsWith("/offers") ? [row] : [];
       return route.fulfill({ json: { ok: true, rows, total: rows.length } });
     }

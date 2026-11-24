@@ -1,0 +1,185 @@
+import { useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { DataTable, type DataTableColumn } from "mantine-datatable";
+
+import "@mantine/core/styles.layer.css";
+import "mantine-datatable/styles.layer.css";
+import "./MantineLogTable.css";
+
+import DragHandle from "./DragHandle";
+import { useColumnReorder } from "../lib/use-column-reorder";
+
+const DEFAULT_WIDTH = 140;
+
+export interface MantineLogColumn<T> {
+  key: string;
+  label: string;
+  width?: number;
+  align?: "left" | "right";
+  sortable?: boolean;
+  missing?: boolean;
+  render: (row: T) => ReactNode;
+}
+
+export interface MantineLogTableProps<T> {
+  tableId: string;
+  columns: MantineLogColumn<T>[];
+  rows: T[];
+  getKey: (row: T) => string;
+  order: readonly string[];
+  widths: Record<string, number>;
+  onOrderChange: (keys: string[]) => void;
+  onWidthsChange: (widths: Record<string, number>) => void;
+  sort?: { key: string; dir: "asc" | "desc" } | null;
+  onSort?: (key: string) => void;
+  onRowClick?: (event: MouseEvent<HTMLTableRowElement>, row: T) => void;
+  firstColumnDetail?: {
+    open: (row: T) => void;
+    disabled: boolean;
+    label: (row: T) => string;
+  };
+  loading?: boolean;
+  emptyText: string;
+  pinFirst?: boolean;
+}
+
+export default function MantineLogTable<T>({
+  tableId,
+  columns,
+  rows,
+  getKey,
+  order,
+  widths,
+  onOrderChange,
+  onWidthsChange,
+  sort,
+  onSort,
+  onRowClick,
+  firstColumnDetail,
+  loading = false,
+  emptyText,
+  pinFirst = true,
+}: MantineLogTableProps<T>) {
+  const reorder = useColumnReorder(order, onOrderChange);
+  // DataTable caches measured column widths after mount; remount once a drag ends.
+  const [widthVersion, setWidthVersion] = useState(0);
+
+  const startResize = (key: string, event: ReactPointerEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const th = event.currentTarget.closest("th") as HTMLElement | null;
+    if (!th) return;
+    const startX = event.clientX;
+    const startWidth = widths[key] ?? columns.find((column) => column.key === key)?.width ?? DEFAULT_WIDTH;
+    let latest = Math.round(startWidth);
+    const onMove = (moveEvent: PointerEvent) => {
+      latest = Math.round(Math.min(600, Math.max(60, startWidth + moveEvent.clientX - startX)));
+      onWidthsChange({ ...widths, [key]: latest });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      onWidthsChange({ ...widths, [key]: latest });
+      setWidthVersion((current) => current + 1);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const firstKey = columns[0]?.key;
+  const dataColumns: DataTableColumn<T>[] = columns.map((column, index) => ({
+    accessor: column.key,
+    title: (
+      <span className="tc-log-col" data-col-key={column.key} {...reorder.headerProps(column.key)}>
+        {column.sortable ? (
+          <button
+            type="button"
+            className="tc-log-sort"
+            aria-label={`按 ${column.label} 排序`}
+            onClick={() => onSort?.(column.key)}
+          >
+            {column.label}
+            {sort?.key === column.key ? (
+              <span className="tc-log-sort-mark" aria-hidden="true">
+                {sort.dir === "asc" ? "▲" : "▼"}
+              </span>
+            ) : null}
+          </button>
+        ) : (
+          <span>{column.label}</span>
+        )}
+        <button
+          type="button"
+          className="tc-drag-handle"
+          aria-label={`调整列序 ${column.label}`}
+          title="Drag header to reorder; Alt+← / Alt+→"
+          {...reorder.handleProps(column.key)}
+        >
+          <DragHandle />
+        </button>
+        {index < columns.length - 1 && (
+          <span
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={`调整列宽 ${column.label}`}
+            className="tc-col-resize"
+            data-testid={`col-resize-${column.key}`}
+            onPointerDown={(event) => startResize(column.key, event)}
+          />
+        )}
+      </span>
+    ),
+    width: widths[column.key] ?? column.width ?? DEFAULT_WIDTH,
+    textAlign: column.align === "right" ? "right" : undefined,
+    sortable: false,
+    resizable: false,
+    pinned: pinFirst && column.key === firstKey ? "left" : undefined,
+    render: (row) => {
+      const content = column.render(row);
+      if (column.key !== firstKey || !firstColumnDetail) return content;
+      return (
+        <button
+          type="button"
+          data-log-detail
+          className="tc-link"
+          aria-label={firstColumnDetail.label(row)}
+          disabled={firstColumnDetail.disabled}
+          onClick={() => firstColumnDetail.open(row)}
+        >
+          {content}
+        </button>
+      );
+    },
+  }));
+
+  if (loading && rows.length === 0) {
+    return (
+      <div
+        data-testid={tableId}
+        className="grid min-h-[420px] place-items-center text-sm text-[var(--tc-text-muted)]"
+      >
+        {emptyText}
+      </div>
+    );
+  }
+
+  return (
+    <div data-column-order-group data-testid={tableId}>
+      <DataTable<T>
+        key={widthVersion}
+        className="tc-log-table"
+        idAccessor={getKey}
+        records={rows}
+        columns={dataColumns}
+        withTableBorder={false}
+        highlightOnHover
+        minHeight={420}
+        maxHeight="calc(100vh - 220px)"
+        fetching={loading}
+        customLoader={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
+        emptyState={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
+        noRecordsText={emptyText}
+        onRowClick={onRowClick ? ({ event, record }) => onRowClick(event as MouseEvent<HTMLTableRowElement>, record) : undefined}
+      />
+    </div>
+  );
+}
