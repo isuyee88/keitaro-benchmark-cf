@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { FilterRule, FilterScope } from "../../../shared/table-filters";
 import { logRangeBounds, readLogQuery, writeLogQuery } from "./log-query";
@@ -23,6 +23,19 @@ export function useLogQuery<C>(scope: FilterScope) {
     page: 0,
     cursors: [undefined],
   }));
+  // #447：列选择（cols）写进 URL 但不再触发视图重挂载（重挂载会关掉列面板）。
+  // 此后就地同步 search，保留 snapshot/revision/分页游标——否则 ready 永远 false，
+  // 行清空、导出按钮禁用。其余参数变化仍走重挂载路径。
+  useEffect(() => {
+    if (stored.search === search) return;
+    const prev = new URLSearchParams(stored.search);
+    const next = new URLSearchParams(search);
+    prev.delete("cols");
+    next.delete("cols");
+    if (prev.toString() === next.toString()) {
+      setSession((current) => ({ ...current, search }));
+    }
+  }, [search, stored.search]);
   const ready = stored.search === search;
   const session = stored;
   const bounds = useMemo(
