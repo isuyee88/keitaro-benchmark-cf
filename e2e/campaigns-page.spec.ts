@@ -171,3 +171,81 @@ test.describe("campaigns page", () => {
     await expect.poll(() => new URL(page.url()).searchParams.get("source")).toBe("7");
   });
 });
+test.describe("campaigns page table", () => {
+  test.beforeEach(async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+  });
+
+  test("renders the campaign column catalog and metric values", async ({ page }) => {
+    const headers = (await page.getByTestId("campaigns-table").locator("thead th").allTextContents())
+      .map((text) => text.trim())
+      .filter(Boolean);
+    expect(headers).toEqual([
+      "Name",
+      "ID",
+      "Source",
+      "Clicks",
+      "Conv.",
+      "Revenue (confirmed)",
+      "Cost",
+      "Profit/Loss (confirmed)",
+      "ROI (confirmed)",
+      "Group",
+    ]);
+    const firstRow = page.getByTestId("campaigns-table").locator("tbody tr").first();
+    await expect(firstRow).toContainText("landing-compat-prepare");
+    await expect(firstRow).toContainText("10");
+    await expect(firstRow).toContainText("2");
+    await expect(firstRow).toContainText("$12.50");
+    await expect(firstRow).toContainText("$5.00");
+    await expect(firstRow).toContainText("$7.50");
+  });
+
+  test("sorting and pagination send server parameters", async ({ page }) => {
+    const { listRequests } = await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+
+    await page.getByTestId("campaigns-table").locator("thead th", { hasText: "ID" }).click();
+    await expect.poll(() => listRequests.some((url) => url.searchParams.get("sort") === "id")).toBe(true);
+
+    const pagination = page.locator(".mantine-datatable-pagination");
+    await pagination.getByRole("button", { name: "2", exact: true }).click();
+    await expect.poll(() => listRequests.some((url) => url.searchParams.get("offset") === "25")).toBe(true);
+
+    await page.getByTestId("campaigns-page-size").getByRole("combobox").click();
+    await page.getByRole("option", { name: "50", exact: true }).click();
+    await expect.poll(() => listRequests.some((url) => url.searchParams.get("limit") === "50")).toBe(true);
+
+    expect(await pagination.locator("button").count()).toBeGreaterThanOrEqual(6);
+  });
+
+  test("sticky header and pinned name column survive scrolling", async ({ page }) => {
+    await expect(page.getByTestId("campaigns-table").locator("tbody tr").first()).toBeVisible();
+    const before = await page.evaluate(() => {
+      const th = document.querySelector("thead th")!;
+      const name = document.querySelector("td[data-pinned=left]")!;
+      return { top: Math.round(th.getBoundingClientRect().top), left: Math.round(name.getBoundingClientRect().left) };
+    });
+    const after = await page.evaluate(() => {
+      const viewport = document.querySelector(".mantine-datatable-scroll-area-viewport") as HTMLElement;
+      viewport.scrollTop = 400;
+      viewport.scrollLeft = 200;
+      const th = document.querySelector("thead th")!;
+      const name = document.querySelector("td[data-pinned=left]")!;
+      return { top: Math.round(th.getBoundingClientRect().top), left: Math.round(name.getBoundingClientRect().left) };
+    });
+    expect(after.top).toBe(before.top);
+    expect(after.left).toBe(before.left);
+  });
+
+  test("totals strip sums the filtered metric rows", async ({ page }) => {
+    const totals = page.getByTestId("campaigns-totals");
+    await expect(totals).toBeVisible();
+    await expect(totals).toContainText("Σ");
+    await expect(totals).toContainText("33");
+    await expect(totals).toContainText("$37.50");
+  });
+});

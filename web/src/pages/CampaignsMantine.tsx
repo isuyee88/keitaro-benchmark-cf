@@ -27,6 +27,8 @@ import "./CampaignsMantine.css";
 
 import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
 import { Icon } from "../components/icons";
+import { ENTITY_UI } from "../lib/entity-ui";
+import { metricText, totalsText } from "../lib/entity-metrics";
 import { createEntity, createTrackingLink, listEntitiesPage, type EntityRow } from "../lib/entities";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 import { fromRowPage, parseCampaignListState, toRowPage, writeCampaignListState } from "../lib/campaign-list-state";
@@ -59,13 +61,6 @@ function useTcColorScheme(): "light" | "dark" {
   return scheme;
 }
 
-function money(value: number | undefined) {
-  return value == null ? "—" : `$${value.toFixed(2)}`;
-}
-
-function number(value: number | undefined) {
-  return value == null ? "—" : value.toLocaleString();
-}
 
 function CampaignNameActions({
   row,
@@ -213,6 +208,11 @@ export default function CampaignsMantine() {
     queryFn: () => listEntitiesPage("groups", { limit: 250, sort: "id", order: "asc" }),
     staleTime: 60_000,
   });
+  const flowsQ = useQuery({
+    queryKey: ["mantine-flows"],
+    queryFn: () => listEntitiesPage("flows", { limit: 250, sort: "id", order: "asc" }),
+    staleTime: 60_000,
+  });
 
   const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
   const statsQ = useQuery({
@@ -231,6 +231,14 @@ export default function CampaignsMantine() {
     () => new Map((sourcesQ.data?.rows ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
     [sourcesQ.data],
   );
+  const flowCount = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const flow of flowsQ.data?.rows ?? []) {
+      const campaignId = String(flow.campaign_id ?? "");
+      if (campaignId) map.set(campaignId, (map.get(campaignId) ?? 0) + 1);
+    }
+    return map;
+  }, [flowsQ.data]);
 
   const rows = listQ.data?.rows ?? [];
   const total = listQ.data?.total ?? 0;
@@ -260,16 +268,39 @@ export default function CampaignsMantine() {
     }
   };
 
-  const columns: DataTableColumn<EntityRow>[] = [
-    { accessor: "id", title: "ID", width: 72, sortable: SORTABLE.has("id"), resizable: true },
-    {
-      accessor: "name",
-      title: "Name",
-      width: narrow ? 200 : 320,
-      pinned: narrow ? undefined : "left",
-      sortable: SORTABLE.has("name"),
-      resizable: true,
-      render: (row) => {
+  const widthByKey: Record<string, number> = {
+    id: 72,
+    name: narrow ? 200 : 320,
+    source: 150,
+    flows: 84,
+    clicks: 92,
+    conversions: 88,
+    cr: 92,
+    revenue: 132,
+    cost: 92,
+    profit: 154,
+    roi: 116,
+    group: 140,
+    uniques: 116,
+    epc: 92,
+    reportPayout: 104,
+    sales: 82,
+    leads: 82,
+    rejected: 92,
+    cpc: 82,
+  };
+
+  const visibleCampaignColumns = ENTITY_UI.campaigns.columns.filter((column) => column.defaultVisible !== false);
+  const columns: DataTableColumn<EntityRow>[] = visibleCampaignColumns.map((column) => ({
+    accessor: column.key,
+    title: column.label,
+    width: widthByKey[column.key] ?? 110,
+    textAlign: column.align === "right" ? "right" : undefined,
+    sortable: SORTABLE.has(column.key),
+    resizable: true,
+    pinned: column.kind === "name" && !narrow ? "left" : undefined,
+    render: (row) => {
+      if (column.kind === "name") {
         const label = String(row.name ?? row.id);
         return (
           <Group gap={4} wrap="nowrap" className="tc-name-cell">
@@ -279,70 +310,34 @@ export default function CampaignsMantine() {
             <CampaignNameActions row={row} onDuplicate={duplicate} duplicateBusy={duplicateBusyId === String(row.id)} />
           </Group>
         );
-      },
+      }
+      if (column.kind === "count") {
+        return flowsQ.error || flowsQ.isLoading ? "—" : String(flowCount.get(String(row.id)) ?? 0);
+      }
+      if (column.metric) {
+        const text = statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
+        if (column.metric === "revenue" || column.metric === "profit" || column.metric === "roi") {
+          const value = stats.get(String(row.id))?.[column.metric];
+          const tone = value == null || value === 0 ? "" : value > 0 ? "tc-pos" : "tc-neg";
+          return <span className={tone}>{text}</span>;
+        }
+        return text;
+      }
+      switch (column.key) {
+        case "id":
+          return String(row.id);
+        case "source":
+          return sourceNames.get(String(row.source_id ?? "")) ?? String(row.source ?? row.source_id ?? "—");
+        case "group":
+          return String(row.group_name ?? "—");
+        default:
+          return row[column.key] == null ? "—" : String(row[column.key]);
+      }
     },
-    { accessor: "state", title: "State", width: 96, resizable: true },
-    {
-      accessor: "source",
-      title: "Source",
-      width: 150,
-      resizable: true,
-      render: (row) => sourceNames.get(String(row.source_id ?? "")) ?? String(row.source ?? row.source_id ?? "—"),
-    },
-    {
-      accessor: "clicks",
-      title: "Clicks",
-      width: 92,
-      textAlign: "right",
-      resizable: true,
-      render: (row) => number(stats.get(String(row.id))?.clicks),
-    },
-    {
-      accessor: "conversions",
-      title: "Conversions",
-      width: 110,
-      textAlign: "right",
-      resizable: true,
-      render: (row) => number(stats.get(String(row.id))?.conversions),
-    },
-    {
-      accessor: "revenue",
-      title: "Revenue",
-      width: 106,
-      textAlign: "right",
-      resizable: true,
-      render: (row) => money(stats.get(String(row.id))?.revenue),
-    },
-    {
-      accessor: "cost",
-      title: "Cost",
-      width: 92,
-      textAlign: "right",
-      sortable: SORTABLE.has("cost"),
-      resizable: true,
-      render: (row) => money(stats.get(String(row.id))?.cost),
-    },
-    {
-      accessor: "profit",
-      title: "Profit",
-      width: 100,
-      textAlign: "right",
-      resizable: true,
-      render: (row) => money(stats.get(String(row.id))?.profit),
-    },
-    {
-      accessor: "roi",
-      title: "ROI",
-      width: 82,
-      textAlign: "right",
-      resizable: true,
-      render: (row) => {
-        const value = stats.get(String(row.id))?.roi;
-        return value == null ? "—" : `${(value * 100).toFixed(2)}%`;
-      },
-    },
-    { accessor: "group_name", title: "Group", width: 140, resizable: true },
-  ];
+  }));
+
+  const metricColumns = visibleCampaignColumns.filter((column) => column.metric);
+  const totals = statsQ.data ?? [];
 
   const sortStatus: DataTableSortStatus<EntityRow> = { columnAccessor: sort, direction: order };
 
@@ -425,6 +420,19 @@ export default function CampaignsMantine() {
               w={200}
             />
           </div>
+          <div data-testid="campaigns-page-size">
+            <Select
+              label="Rows"
+              data={PAGE_SIZE_OPTIONS.map(String)}
+              value={String(pageSize)}
+              onChange={(value) => {
+                if (!value) return;
+                setPageSize(Number(value));
+                resetPage();
+              }}
+              w={90}
+            />
+          </div>
           <div className="relative">
             <Button
               variant="default"
@@ -501,11 +509,6 @@ export default function CampaignsMantine() {
           page={toRowPage(page)}
           onPageChange={(next) => setPage(fromRowPage(next))}
           recordsPerPage={pageSize}
-          onRecordsPerPageChange={(size) => {
-            setPageSize(size);
-            resetPage();
-          }}
-          recordsPerPageOptions={PAGE_SIZE_OPTIONS}
           totalRecords={total}
           paginationWithEdges
           paginationWithControls
@@ -519,6 +522,20 @@ export default function CampaignsMantine() {
           emptyState={<Text data-testid="campaigns-mantine-empty">No data</Text>}
           noRecordsText="No data"
         />
+
+        <Group gap="md" wrap="wrap" data-testid="campaigns-totals">
+          <Text size="xs" fw={700}>
+            Σ
+          </Text>
+          {metricColumns.map((column) => (
+            <Text size="xs" key={column.key}>
+              <Text span c="dimmed">
+                {column.label}:{" "}
+              </Text>
+              {column.metric && totals.length > 0 ? (totalsText(column.metric, totals) ?? "—") : "—"}
+            </Text>
+          ))}
+        </Group>
 
         <Group justify="space-between">
           <Text size="xs" c="dimmed">
