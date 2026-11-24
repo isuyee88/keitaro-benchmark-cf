@@ -38,3 +38,17 @@
 .tc-name-actions {
   flex: 0 0 auto;
 }
+
+/* Readable campaign-name links (WCAG AA on light/dark surfaces). */
+.tc-campaign-name {
+  color: #1565c0;
+}
+
+[data-theme="dark"] .tc-campaign-name,
+[data-theme="dark-hc"] .tc-campaign-name {
+  color: #8ac2ff;
+}
+
+[data-theme="soft"] .tc-campaign-name {
+  color: #1565c0;
+}

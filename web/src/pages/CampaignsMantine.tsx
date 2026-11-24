@@ -13,6 +13,7 @@ import {
   Checkbox,
   Group,
   MantineProvider,
+  Pagination,
   Paper,
   Select,
   Stack,
@@ -45,7 +46,7 @@ import {
   type EntityRow,
 } from "../lib/entities";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
-import { fromRowPage, parseCampaignListState, toRowPage, writeCampaignListState } from "../lib/campaign-list-state";
+import { fromRowPage, parseCampaignListState, writeCampaignListState } from "../lib/campaign-list-state";
 import { RANGES, fetchDimensionReport, presetRange, type ReportRow } from "../lib/report";
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250];
@@ -590,16 +591,13 @@ export default function CampaignsMantine() {
         <Group justify="space-between" align="flex-end">
           <div>
             <Title order={2}>{L("Campaigns")}</Title>
-            <Text size="xs" c="dimmed">
-              Server pagination, sticky header, pinned name column, resizable columns.
-            </Text>
           </div>
           <Badge variant="light">Mantine 9 · DataTable 9</Badge>
         </Group>
 
         <Group gap="xs" align="flex-end" wrap="wrap">
           <span data-testid="object-create">
-            <Button component={Link} to="/campaigns/new" data-testid="campaigns-create">
+            <Button component={Link} to="/campaigns/new" color="dark" data-testid="campaigns-create">
               {L("Create")}
             </Button>
           </span>
@@ -863,13 +861,6 @@ export default function CampaignsMantine() {
             clearSelection();
             resetPage();
           }}
-          page={toRowPage(page)}
-          onPageChange={(next) => setPage(fromRowPage(next))}
-          recordsPerPage={pageSize}
-          totalRecords={total}
-          paginationWithEdges
-          paginationWithControls
-          paginationText={({ from, to, totalRecords }) => `${from} - ${to} ${L("of")} ${totalRecords}`}
           selectedRecords={selectedRecords}
           onSelectedRecordsChange={(records) => {
             const kept = selected.filter((id) => !pageIds.includes(id));
@@ -879,23 +870,45 @@ export default function CampaignsMantine() {
           noRecordsText={L("No data")}
         />
 
+        <Group justify="space-between" align="center" data-testid="campaigns-pagination">
+          <Text size="xs">
+            {total === 0
+              ? ""
+              : `${Math.min(total, page * pageSize + 1)} - ${Math.min(total, (page + 1) * pageSize)} ${L("of")} ${total}`}
+          </Text>
+          <Pagination
+            total={Math.max(1, Math.ceil(total / pageSize))}
+            value={Math.min(page + 1, Math.max(1, Math.ceil(total / pageSize)))}
+            onChange={(value) => setPage(fromRowPage(value))}
+            withEdges
+            withControls
+            getControlProps={(control) =>
+              control === "first"
+                ? { "aria-label": "First page" }
+                : control === "last"
+                  ? { "aria-label": "Last page" }
+                  : control === "previous"
+                    ? { "aria-label": "Previous page" }
+                    : { "aria-label": "Next page" }
+            }
+          />
+        </Group>
+
         <Group gap="md" wrap="wrap" data-testid="campaigns-totals">
           <Text size="xs" fw={700}>
             Σ
           </Text>
           {metricColumns.map((column) => (
             <Text size="xs" key={column.key}>
-              <Text span c="dimmed">
-                {L(column.label)}:{" "}
-              </Text>
+              <Text span>{L(column.label)}: </Text>
               {column.metric && totals.length > 0 ? (totalsText(column.metric, totals) ?? "—") : "—"}
             </Text>
           ))}
         </Group>
 
         <Group justify="space-between">
-          <Text size="xs" c="dimmed">
-            {selected.length} selected
+          <Text size="xs">
+            {selected.length} {L("selected")}
           </Text>
           <Button
             size="xs"

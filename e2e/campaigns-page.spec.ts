@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import AxeBuilder from "@axe-core/playwright";
 
 interface Row {
   id: string;
@@ -230,7 +231,7 @@ test.describe("campaigns page table", () => {
     await page.getByTestId("campaigns-table").locator("thead th", { hasText: "ID" }).click();
     await expect.poll(() => listRequests.some((url) => url.searchParams.get("sort") === "id")).toBe(true);
 
-    const pagination = page.locator(".mantine-datatable-pagination");
+    const pagination = page.getByTestId("campaigns-pagination");
     await pagination.getByRole("button", { name: "2", exact: true }).click();
     await expect.poll(() => listRequests.some((url) => url.searchParams.get("offset") === "25")).toBe(true);
 
@@ -484,5 +485,29 @@ test.describe("campaigns page zh bulk", () => {
     await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 已选");
     await expect(page.getByTestId("campaigns-bulk-invert-page")).toHaveText("反选本页");
     await expect(page.getByTestId("campaigns-bulk-clear")).toHaveText("清空");
+  });
+});
+
+test.describe("campaigns page accessibility", () => {
+  test("no critical or serious axe violations in the migrated page", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-table").locator("tbody tr").first()).toBeVisible();
+    const result = await new AxeBuilder({ page })
+      .include('[data-testid="object-list-campaigns"]')
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    const blocking = result.violations
+      .filter((violation) => violation.impact === "critical" || violation.impact === "serious")
+      .map((violation) => ({
+        id: violation.id,
+        impact: violation.impact,
+        nodes: violation.nodes.length,
+        targets: violation.nodes
+          .slice(0, 6)
+          .map((node) => ({ target: node.target.join(" "), html: node.html.slice(0, 160) })),
+      }));
+    expect(blocking).toEqual([]);
   });
 });
