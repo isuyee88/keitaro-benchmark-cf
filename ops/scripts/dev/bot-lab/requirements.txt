@@ -1,8 +1,10 @@
 # Task 13 —— Modal 批量运行的 Python 依赖（仅 bot-lab 目录内生效；仓库不新增运行时依赖）。
 # 本机跑 wrapper 只依赖 modal（`python -m modal run`）。
 # 云端镜像内 pip 依赖：playwright（modal_app.py 的 image.pip_install("playwright")）。
-# 云端镜像内 apt 依赖：curl、nodejs（modal_app.py 的 image.apt_install("curl", "nodejs")），
-#   以及 `playwright install --with-deps chromium` 的 Chromium 系统库。
-# 不再使用 curl_cffi / urllib：curl 与 node-fetch 走镜像内真实二进制，保留客户端 TLS 指纹差异。
+# 云端镜像内 apt 依赖：curl、nodejs、npm（modal_app.py 的 image.apt_install("curl", "nodejs", "npm")）。
+# 云端镜像 node 侧：/opt/nodefetch 内 npm 安装 undici@6（run_commands），node-fetch 客户端
+#   走 CommonJS require("undici") + ProxyAgent（Node 18 也生效）。
+# 云端镜像 Chromium 系统库：`playwright install --with-deps chromium`。
+# 不再使用 curl_cffi / urllib 客户端：curl 与 node-fetch 走镜像内真实二进制，保留客户端 TLS 指纹差异。
 modal>=1.4,<2
 playwright>=1.50

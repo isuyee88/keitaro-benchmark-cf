@@ -8,14 +8,18 @@ Navigation Timing 与 /api/collect/ping 的 200 JSON 边缘元数据，不写 DB
   python -m modal run ops/scripts/dev/bot-lab/modal_app.py \
     --client playwright --network direct --runs 1 --target https://p.isuyee.com/
 
-客户端指纹（R8）：云端用真实二进制保留 client 差异——
+客户端指纹（R8/R9）：云端用真实二进制保留 client 差异——
   - playwright / real-chrome：Playwright Chromium（real-chrome 暂映射到同一 Chromium，
     代码内注明；云端无本机 Chrome）。
   - curl：真实 curl 二进制（subprocess，`--proxy` 走代理，`-w` 取 time_starttransfer/time_total）。
-  - node-fetch：真实 node 二进制（subprocess 跑 fetch，undici ProxyAgent 走代理）。
-  不再使用 urllib / curl_cffi（避免两客户端坍缩为同一种 Python TLS 指纹）。
+  - node-fetch：真实 node 二进制 + undici@6（CommonJS `require("undici")`，`undici.fetch`
+    显式传 ProxyAgent dispatcher，Node 18 也生效）。undici 装入 /opt/nodefetch，
+    NODE_PATH=/opt/nodefetch/node_modules。
+  不再使用 urllib 客户端 / curl_cffi（避免客户端坍缩为同一种 Python TLS 指纹）。
 
 代理端点经环境变量 BOT_LAB_PROXY_URL 传入（credentials 不进 argv、不打印、不落盘）。
+node-fetch 代理格若未真正走代理（require/ProxyAgent 失败）绝不静默直连，而是记
+status:"error" + proxyApplied:false + stderr。
 """
 
 import json
@@ -34,15 +38,19 @@ app = modal.App("bot-lab-matrix")
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("curl", "nodejs")
+    .apt_install("curl", "nodejs", "npm")
     .pip_install("playwright")
-    .run_commands("playwright install --with-deps chromium")
+    .run_commands(
+        "mkdir -p /opt/nodefetch && cd /opt/nodefetch && npm install undici@6",
+        "playwright install --with-deps chromium",
+    )
 )
 
 CLIENTS = ["real-chrome", "playwright", "node-fetch", "curl"]
 NETWORKS = ["direct", "dc-same-city", "dc-cross-region", "residential"]
 PING_SAMPLES = 3
 NAV_KEYS = ["dns", "connect", "tls", "ttfb", "response"]
+NODE_MODULES_DIR = "/opt/nodefetch/node_modules"
 
 # 包装器 run-modal.mjs 按此标记从 stdout 抽取记录行。
 MARKER = "BOT_LAB_JSON"
@@ -149,10 +157,25 @@ def redact(value):
     return re.sub(r"//[^/@\s]+@", "//***@", str(value))
 
 
+def truncate(value, limit=500):
+    if value is None:
+        return None
+    s = str(value)
+    return s if len(s) <= limit else s[:limit] + "…(truncated)"
+
+
 def clear_proxy_env(env):
     for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"):
         env.pop(k, None)
     return env
+
+
+class NodeFetchError(Exception):
+    """node-fetch 子进程失败；proxy_applied 表示是否真正应用了代理。"""
+
+    def __init__(self, message, proxy_applied):
+        super().__init__(message)
+        self.proxy_applied = proxy_applied
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +243,7 @@ def run_curl_run(target, ping_url, proxy_url):
 
 
 # ---------------------------------------------------------------------------
-# node-fetch 客户端：真实 node 二进制（fetch 墙钟 TTFB + ping）
+# node-fetch 客户端：真实 node 二进制 + undici@6（CJS，Node 18 也走 undici.fetch + ProxyAgent）
 
 NODE_CLIENT_CODE = r"""
 const target = process.env.BOT_LAB_TARGET_URL || "";
@@ -236,73 +259,95 @@ const pct = (a) => {
     p95: round1(s[Math.min(s.length - 1, Math.ceil(s.length * 0.95) - 1)]),
   };
 };
-let dispatcher = null;
-if (proxy) {
+
+(async () => {
+  let undici;
   try {
-    const undici = await import("undici");
-    if (typeof undici.ProxyAgent === "function") {
-      dispatcher = new undici.ProxyAgent({ uri: proxy });
-    }
-  } catch (_) {
-    /* undici/ProxyAgent 不可用：退化为直连（记录此降级）。 */
+    undici = require("undici");
+  } catch (err) {
+    console.error("undici require failed: " + String((err && err.message) || err));
+    process.exit(2);
   }
-  if (!dispatcher) console.error("[node-fetch] proxy configured but undici ProxyAgent unavailable; running direct");
-}
-const fetchOpts = dispatcher ? { redirect: "follow", dispatcher } : { redirect: "follow" };
-async function pings() {
-  const out = [];
-  for (let i = 0; i < 3; i++) {
-    const t0 = Date.now();
+  let dispatcher;
+  if (proxy) {
     try {
-      const res = await fetch(pingUrl, { ...fetchOpts, cache: "no-store" });
-      let body = null;
-      if (res.status === 200) {
-        try { body = await res.json(); } catch (_) {}
-      }
-      out.push({ ms: Date.now() - t0, status: res.status, body });
+      dispatcher = new undici.ProxyAgent(proxy);
     } catch (err) {
-      out.push({ ms: null, error: String((err && err.message) || err) });
+      console.error("ProxyAgent construct failed: " + String((err && err.message) || err));
+      process.exit(3);
     }
   }
-  return out;
-}
-try {
-  const t0 = Date.now();
-  const res = await fetch(target, fetchOpts);
-  const ttfb = Date.now() - t0;
-  const p = await pings();
-  const completed = p.filter((x) => x.ms != null);
-  const ok = completed.length === 3 && !completed.some((x) => x.status === 404);
-  const ping = ok ? pct(completed.map((x) => x.ms)) : null;
-  const first200 = p.find((x) => x.status === 200 && x.body && typeof x.body === "object");
-  console.log(JSON.stringify({ ttfb: round1(ttfb), edge: first200 ? first200.body : null, ping }));
-} catch (err) {
-  console.error(String((err && err.message) || err));
-  process.exit(1);
-}
+  const fetchOpts = { redirect: "follow" };
+  if (dispatcher) fetchOpts.dispatcher = dispatcher;
+  async function pings() {
+    const out = [];
+    for (let i = 0; i < 3; i++) {
+      const t0 = Date.now();
+      try {
+        const res = await undici.fetch(pingUrl, { ...fetchOpts, cache: "no-store" });
+        let body = null;
+        if (res.status === 200) {
+          try { body = await res.json(); } catch (_) {}
+        }
+        out.push({ ms: Date.now() - t0, status: res.status, body });
+      } catch (err) {
+        out.push({ ms: null, error: String((err && err.message) || err) });
+      }
+    }
+    return out;
+  }
+  try {
+    const t0 = Date.now();
+    const res = await undici.fetch(target, fetchOpts);
+    const ttfb = Date.now() - t0;
+    const p = await pings();
+    const completed = p.filter((x) => x.ms != null);
+    const ok = completed.length === 3 && !completed.some((x) => x.status === 404);
+    const ping = ok ? pct(completed.map((x) => x.ms)) : null;
+    const first200 = p.find((x) => x.status === 200 && x.body && typeof x.body === "object");
+    console.log(JSON.stringify({ ttfb: round1(ttfb), edge: first200 ? first200.body : null, ping }));
+  } catch (err) {
+    console.error(String((err && err.message) || err));
+    process.exit(1);
+  }
+})();
 """
 
 
 def run_node_fetch_run(target, ping_url, proxy_url):
+    """返回 (edge, nav, ping, proxy_applied, stderr_text)。
+
+    代理格绝不静默直连：require("undici") 失败 → NodeFetchError(proxy_applied=False)；
+    ProxyAgent 构造失败 → NodeFetchError(proxy_applied=False)；fetch 实际失败 →
+    NodeFetchError(proxy_applied=True)（代理已应用但请求失败）。
+    """
     node_bin = shutil.which("node") or shutil.which("nodejs")
     if not node_bin:
         raise RuntimeError("node binary not found in image (apt_install nodejs?)")
     env = clear_proxy_env(os.environ.copy())
+    env["NODE_PATH"] = NODE_MODULES_DIR
     env["BOT_LAB_TARGET_URL"] = target
     env["BOT_LAB_PING_URL"] = ping_url
     env["BOT_LAB_PROXY_URL"] = proxy_url or ""
     try:
-        res = subprocess.run([node_bin, "--input-type=module", "-e", NODE_CLIENT_CODE], capture_output=True, text=True, timeout=120, env=env)
+        res = subprocess.run([node_bin, "-e", NODE_CLIENT_CODE], capture_output=True, text=True, timeout=120, env=env)
     except Exception as exc:
-        raise RuntimeError(f"node subprocess failed: {type(exc).__name__}: {exc}") from exc
+        raise NodeFetchError(f"node subprocess failed: {type(exc).__name__}: {exc}", bool(proxy_url)) from exc
+    stderr = (res.stderr or "").strip()
+    if res.returncode == 2:
+        raise NodeFetchError(f"undici require failed: {stderr[:400]}", proxy_applied=False)
+    if res.returncode == 3:
+        raise NodeFetchError(f"ProxyAgent construct failed: {stderr[:400]}", proxy_applied=False)
     if res.returncode != 0:
-        raise RuntimeError(f"node-fetch child exited {res.returncode}: {redact(res.stderr)}")
+        raise NodeFetchError(f"fetch failed (exit {res.returncode}): {stderr[:400]}", proxy_applied=bool(proxy_url))
     line = next((l for l in reversed((res.stdout or "").strip().splitlines()) if l.strip()), "")
     parsed = json.loads(line)
     return (
         edge_from_ping_body(parsed.get("edge")),
         {"dns": None, "connect": None, "tls": None, "ttfb": round1(parsed.get("ttfb")), "response": None},
         (parsed.get("ping") or None),
+        bool(proxy_url),
+        stderr,
     )
 
 
@@ -382,22 +427,36 @@ async def browser_run(client, target, ping_url, proxy_url):
 
 @app.function(image=image, timeout=900)
 async def run_cell(client: str, network: str, proxy_url: str, target: str, runs: int) -> list[dict]:
-    """单格矩阵的 N 次 run；返回 runs 条记录（与 run-local.mjs 同一 shape）。"""
+    """单格矩阵的 N 次 run；返回 runs 条记录（与 run-local.mjs 同一 shape）。
+
+    node-fetch 记录额外带 proxyApplied / stderr 两个 Modal 侧元数据字段
+    （validateRecord 对未知键宽容，不破坏共享 schema）。
+    """
     ping_url = urllib.parse.urljoin(target, "/api/collect/ping")
     run_id_prefix = f"botlab-modal-{time.time_ns()}"
     records = []
     for n in range(1, runs + 1):
         run_id = f"{run_id_prefix}-{n}"
         try:
+            extra = {}
             if client in ("playwright", "real-chrome"):
                 edge, nav, ping = await browser_run(client, target, ping_url, proxy_url)
             elif client == "node-fetch":
-                edge, nav, ping = run_node_fetch_run(target, ping_url, proxy_url)
+                edge, nav, ping, proxy_applied, stderr_text = run_node_fetch_run(target, ping_url, proxy_url)
+                extra = {"proxyApplied": proxy_applied, "stderr": truncate(stderr_text) if stderr_text else None}
             elif client == "curl":
                 edge, nav, ping = run_curl_run(target, ping_url, proxy_url)
             else:
                 raise ValueError(f"unsupported client {client!r}")
-            records.append(make_record(run_id, client, network, target, edge, nav, ping, "ok"))
+            rec = make_record(run_id, client, network, target, edge, nav, ping, "ok")
+            rec.update(extra)
+            records.append(rec)
+        except NodeFetchError as exc:
+            print(f"[modal run_cell] error {redact(client)}/{redact(network)} #{n}: {redact(exc)}", file=sys.stderr, flush=True)
+            rec = make_record(run_id, client, network, target, None, None, None, "error")
+            rec["proxyApplied"] = exc.proxy_applied
+            rec["stderr"] = truncate(str(exc), 500)
+            records.append(rec)
         except Exception as exc:
             # 不在错误里打印代理凭据。
             print(f"[modal run_cell] error {redact(client)}/{redact(network)} #{n}: {redact(exc)}", file=sys.stderr, flush=True)
