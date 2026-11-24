@@ -131,7 +131,7 @@ test("Create report applied grouping and filter survive reload and back", async 
   await page.goto("/reports/create");
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Source", exact: true }).click();
-  await page.getByLabel("Source", { exact: true }).fill("src-a");
+  await page.getByLabel("Source — value", { exact: true }).fill("src-a");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await page.getByRole("button", { name: "Create", exact: true }).click();
 

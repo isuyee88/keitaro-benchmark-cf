@@ -966,23 +966,23 @@ test("Domains 列表：域名链接、诊断列与区间；Sources 过滤启用�
   await expect(page.getByRole("link", { name: "demo.example.com" })).toHaveAttribute("href", "/domains/d1");
   await expect(page.getByTestId("page-range")).toHaveText("1 - 2 of 2");
 
-  const filterPaused = async (entity: string, label: string) => {
+  const filterPaused = async (entity: string, testId: string) => {
     const filtered = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.pathname === `/api/admin/${entity}` && url.searchParams.get("state") === "paused";
     });
-    await page.getByLabel(label, { exact: true }).selectOption("paused");
+    await page.getByTestId(testId).selectOption("paused");
     expect((await filtered).ok()).toBe(true);
     await expect(page.getByTestId("page-range")).toHaveText("1 - 1 of 1");
   };
-  await filterPaused("domains", "All statuses");
+  await filterPaused("domains", "filter-state");
   await expect(domains).toContainText("demo.example.com");
   await expect(domains).not.toContainText("active.example.com");
 
   await page.goto("/sources");
   const sources = page.getByTestId("entity-table");
   await expect(sources).toContainText("Source B");
-  await filterPaused("sources", "All states");
+  await filterPaused("sources", "filter-state");
   await expect(sources).toContainText("Source A");
   await expect(sources).not.toContainText("Source B");
 });
@@ -1109,10 +1109,8 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
     "id",
     "name",
     "source",
-    "flows",
     "clicks",
     "conversions",
-    "cr",
     "revenue",
     "cost",
     "profit",
@@ -1129,20 +1127,7 @@ test("#26 列拖拽调序/调宽、键盘替代与持久化/重置", async ({ pa
   await page.mouse.up();
   await expect
     .poll(keys)
-    .toEqual([
-      "id",
-      "source",
-      "name",
-      "flows",
-      "clicks",
-      "conversions",
-      "cr",
-      "revenue",
-      "cost",
-      "profit",
-      "roi",
-      "group",
-    ]);
+    .toEqual(["id", "source", "name", "clicks", "conversions", "revenue", "cost", "profit", "roi", "group"]);
 
   await page.reload();
   await expect(page.getByTestId("entity-table").locator("thead th[data-col-key]").nth(1)).toHaveAttribute(
@@ -1529,36 +1514,37 @@ for (const entity of ["sources", "networks"] as const) {
     );
     await page.goto("/" + entity);
     const table = page.getByTestId("entity-table");
-    const index = async (label: string) => {
-      await expect(table.getByRole("columnheader").filter({ hasText: label })).toBeVisible();
+    // 列名随语言切换，索引一律按 data-col-key 解析。
+    const index = async (key: string) => {
+      await expect(table.locator(`thead th[data-col-key="${key}"]`)).toBeVisible();
       const columnIndex = await table
         .locator("thead th")
-        .evaluateAll((ths, text) => ths.findIndex((th) => th.textContent?.trim() === text), label);
-      expect(columnIndex, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
+        .evaluateAll((ths, k) => ths.findIndex((th) => th.getAttribute("data-col-key") === k), key);
+      expect(columnIndex, `Missing metric column: ${key}`).toBeGreaterThanOrEqual(0);
       return columnIndex;
     };
     const alpha = table
       .locator("tbody tr")
       .filter({ has: page.getByRole("cell", { name: "Metric Alpha", exact: true }) });
     for (const [label, value] of [
-      ["成交", "1"],
-      ["线索", "2"],
-      ["Rejected", "3"],
-      ["CPC", "$0.50"],
+      ["sales", "1"],
+      ["leads", "2"],
+      ["rejected", "3"],
+      ["cpc", "$0.50"],
     ])
       await expect(alpha.locator("td").nth(await index(label))).toHaveText(value);
     const totals = page.getByTestId("entity-totals");
-    await expect(totals.locator("td").nth(await index("Clicks"))).toHaveText("30");
-    await expect(totals.locator("td").nth(await index("成交"))).toHaveText("3");
-    await expect(totals.locator("td").nth(await index("ROI (confirmed)"))).toHaveText("50.00%");
-    if (entity === "networks") await expect(totals.locator("td").nth(await index("Offers"))).toHaveText("3");
+    await expect(totals.locator("td").nth(await index("clicks"))).toHaveText("30");
+    await expect(totals.locator("td").nth(await index("sales"))).toHaveText("3");
+    await expect(totals.locator("td").nth(await index("roi"))).toHaveText("50.00%");
+    if (entity === "networks") await expect(totals.locator("td").nth(await index("offers"))).toHaveText("3");
     await page
       .getByTestId(`object-list-${entity}`)
       .getByRole("textbox", { name: "搜索", exact: true })
       .fill("Metric Alpha");
     await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
-    await expect(totals.locator("td").nth(await index("Clicks"))).toHaveText("10");
-    await expect(totals.locator("td").nth(await index("ROI (confirmed)"))).toHaveText("300.00%");
+    await expect(totals.locator("td").nth(await index("clicks"))).toHaveText("10");
+    await expect(totals.locator("td").nth(await index("roi"))).toHaveText("300.00%");
   });
 }
 
@@ -1578,11 +1564,11 @@ test("#223 tone metrics and row export show unavailable on initial report failur
   const table = page.getByTestId("entity-table");
   const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
   await expect(page.getByRole("alert")).toContainText("Metrics failed");
-  for (const label of ["Revenue", "Profit/Loss", "ROI (confirmed)"]) {
+  for (const key of ["revenue", "profit", "roi"]) {
     const index = await table
       .locator("thead th")
-      .evaluateAll((ths, value) => ths.findIndex((th) => th.textContent?.trim() === value), label);
-    expect(index, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
+      .evaluateAll((ths, k) => ths.findIndex((th) => th.getAttribute("data-col-key") === k), key);
+    expect(index, `Missing metric column: ${key}`).toBeGreaterThanOrEqual(0);
     await expect(alpha.locator("td").nth(index)).toHaveText("—");
     await expect(page.getByTestId("entity-totals").locator("td").nth(index)).toHaveText("—");
   }
@@ -1637,15 +1623,15 @@ test("#223 successful empty metric report keeps genuine zero values", async ({ p
 
   const table = page.getByTestId("entity-table");
   const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
-  for (const [label, expected] of [
-    ["Revenue", "0"],
-    ["Profit/Loss", "0"],
-    ["ROI (confirmed)", "0"],
+  for (const [key, expected] of [
+    ["revenue", "0"],
+    ["profit", "0"],
+    ["roi", "0"],
   ]) {
     const index = await table
       .locator("thead th")
-      .evaluateAll((ths, value) => ths.findIndex((th) => th.textContent?.trim() === value), label);
-    expect(index, `Missing metric column: ${label}`).toBeGreaterThanOrEqual(0);
+      .evaluateAll((ths, k) => ths.findIndex((th) => th.getAttribute("data-col-key") === k), key);
+    expect(index, `Missing metric column: ${key}`).toBeGreaterThanOrEqual(0);
     await expect(alpha.locator("td").nth(index)).toHaveText(expected);
   }
 });

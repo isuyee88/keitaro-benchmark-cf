@@ -27,6 +27,7 @@ export default function SourcePostbackStatuses({
               <label key={status} className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
+                  data-testid={`status-toggle-${status}`}
                   checked={scope.statuses.includes(status)}
                   onChange={(event) =>
                     onChange(

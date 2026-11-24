@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const readFixtures: Record<string, object> = {
   "/api/admin/auth/me": { ok: true, sub: "admin", iat: 1, exp: 9999999999 },
+  "/api/admin/users": { ok: true, users: [], environmentAdmin: { username: "admin" } },
   "/api/report/over": { ok: true, rows: [] },
   "/api/admin/campaigns": { ok: true, rows: [], total: 0, limit: 25, offset: 0 },
   "/api/admin/flows": { ok: true, rows: [], total: 0, limit: 25, offset: 0 },
