@@ -1,4 +1,4 @@
-// runtime.test.ts —— 公开币种投影：默认值 / KV 快照 / 坏数据降级 / 设置写穿链路。
+// runtime.test.ts —— 公开展示投影（币种 + 报表时区）：默认值 / KV 快照 / 坏数据降级 / 设置写穿链路。
 import { describe, it, expect } from "vitest";
 
 import { app } from "../app";
@@ -21,20 +21,20 @@ describe("GET /api/runtime/currency", () => {
   it("无快照 → USD，且不保留可能过期的 HTTP 投影", async () => {
     const res = await app.request("/api/runtime/currency", {}, envWith(null));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, currency: "USD" });
+    expect(await res.json()).toEqual({ ok: true, currency: "USD", timezone: "Asia/Shanghai" });
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
   it("KV 快照 → 返回设置币种", async () => {
     const cached = JSON.stringify({ version: 1, main: { currency: "EUR" } });
     const res = await app.request("/api/runtime/currency", {}, envWith(cached));
-    expect(await res.json()).toEqual({ ok: true, currency: "EUR" });
+    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "Asia/Shanghai" });
   });
 
   it("坏 JSON → 默认 USD（不 5xx）", async () => {
     const res = await app.request("/api/runtime/currency", {}, envWith("{bad"));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, currency: "USD" });
+    expect(await res.json()).toEqual({ ok: true, currency: "USD", timezone: "Asia/Shanghai" });
   });
 
   it("PUT /api/admin/settings/main → 写穿 KV → 公开投影立即更新", async () => {
@@ -66,7 +66,13 @@ describe("GET /api/runtime/currency", () => {
     expect(put.status).toBe(200);
 
     const res = await app.request("/api/runtime/currency", {}, env);
-    expect(await res.json()).toEqual({ ok: true, currency: "EUR" });
+    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "Asia/Shanghai" });
+  });
+
+  it("报表时区与币种同一次读取返回（#463：图表轴按报表时区渲染）", async () => {
+    const cached = JSON.stringify({ version: 1, main: { currency: "EUR", reportTimezone: "America/Los_Angeles" } });
+    const res = await app.request("/api/runtime/currency", {}, envWith(cached));
+    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "America/Los_Angeles" });
   });
 });
 
