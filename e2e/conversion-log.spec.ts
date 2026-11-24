@@ -322,6 +322,50 @@ test("CSV header matches visible columns and row count", async ({ page }, testIn
   expect(errors).toEqual([]);
 });
 
+test("#494 conversion export reuses the page's server sort-key mapping", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { requests });
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        row: { id: "1", file_name: "conversions-log-24h.csv", format: "csv", size_bytes: 1, created_at: "" },
+      }),
+    }),
+  );
+
+  // UI 列键 unique → 服务端 isUnique：直接透传会 400，导出必须与页面查询同一映射。
+  await page.goto("/reports/conversions?sort=unique&order=asc");
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await expect
+    .poll(
+      () =>
+        requests
+          .filter((r) => r.searchParams.get("limit") === "200")
+          .at(-1)
+          ?.searchParams.get("sort") ?? null,
+    )
+    .toBe("isUnique");
+
+  // UI 列键 status → 服务端 conversionType：屏幕按 conversion_type 排序，导出必须同序。
+  requests.length = 0;
+  await page.goto("/reports/conversions?sort=status&order=asc");
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await expect
+    .poll(
+      () =>
+        requests
+          .filter((r) => r.searchParams.get("limit") === "200")
+          .at(-1)
+          ?.searchParams.get("sort") ?? null,
+    )
+    .toBe("conversionType");
+});
+
 test("#494 export covers every matching page, not just the visible rows", async ({ page }) => {
   const requests: URL[] = [];
   await mockConversions(page, { pageSize: 25, rows: PAGED_ROWS, requests });

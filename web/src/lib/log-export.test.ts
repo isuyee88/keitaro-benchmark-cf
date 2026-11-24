@@ -4,7 +4,14 @@ const mocks = vi.hoisted(() => ({ fetchClicks: vi.fn(), fetchConversions: vi.fn(
 vi.mock("./clicks", () => ({ fetchClicks: mocks.fetchClicks }));
 vi.mock("./conversions", () => ({ fetchConversions: mocks.fetchConversions }));
 
-import { LOG_EXPORT_MAX_ROWS, collectClicksForExport, collectConversionsForExport, exportNote } from "./log-export";
+import {
+  LOG_EXPORT_MAX_BYTES,
+  LOG_EXPORT_MAX_ROWS,
+  collectClicksForExport,
+  collectConversionsForExport,
+  exportNote,
+  fitCsvToByteLimit,
+} from "./log-export";
 
 const args = { sinceIso: "2026-11-01T00:00:00.000Z", untilIso: "2026-11-02T00:00:00.000Z" };
 const clickRow = (id: string) => ({ clickId: id }) as never;
@@ -18,7 +25,11 @@ beforeEach(() => {
 describe("#494 collectClicksForExport", () => {
   it("chains the composite cursor until the server reports no next page", async () => {
     mocks.fetchClicks
-      .mockResolvedValueOnce({ rows: [clickRow("a"), clickRow("b")], nextBefore: "2026-11-01T10:00:00Z", nextBeforeId: "b" })
+      .mockResolvedValueOnce({
+        rows: [clickRow("a"), clickRow("b")],
+        nextBefore: "2026-11-01T10:00:00Z",
+        nextBeforeId: "b",
+      })
       .mockResolvedValueOnce({ rows: [clickRow("c")], nextBefore: null, nextBeforeId: null });
 
     const result = await collectClicksForExport({ ...args, filters: [] });
@@ -102,7 +113,30 @@ describe("exportNote", () => {
   it("states the exact count, and says so when the cap truncated the export", () => {
     expect(exportNote({ rows: [1, 2], truncated: false })).toBe("Exported 2 matching row(s).");
     expect(exportNote({ rows: Array(LOG_EXPORT_MAX_ROWS), truncated: true })).toBe(
-      "Exported the first 5,000 matching rows. Narrow the date range or filters to export the rest.",
+      "Exported 5,000 matching rows; the export stops at 5,000 rows or 2 MB. Narrow the date range or filters to export the rest.",
     );
+  });
+});
+
+describe("#494 fitCsvToByteLimit", () => {
+  const build = (rows: string[]) => ["id,value", ...rows].join("\r\n");
+
+  it("keeps the whole result when it fits the server content limit", () => {
+    const rows = ["a,1", "b,2"];
+    expect(fitCsvToByteLimit(rows, build)).toEqual({ rows, csv: build(rows), trimmed: false });
+  });
+
+  it("trims to the longest prefix that fits and reports it", () => {
+    // 每行 1000 字节；只允许 2500 字节时表头 + 2 行放得下，第 3 行放不下。
+    const rows = Array.from({ length: 5 }, (_, i) => `${i},${"x".repeat(996)}`);
+    const fitted = fitCsvToByteLimit(rows, build, 2500);
+    expect(fitted.trimmed).toBe(true);
+    expect(fitted.rows).toHaveLength(2);
+    expect(fitted.csv).toBe(build(rows.slice(0, 2)));
+    expect(new TextEncoder().encode(fitted.csv).byteLength).toBeLessThanOrEqual(2500);
+  });
+
+  it("defaults to the 2 MiB budget that /api/admin/exports enforces", () => {
+    expect(LOG_EXPORT_MAX_BYTES).toBe(2 * 1024 * 1024);
   });
 });

@@ -15,7 +15,7 @@ import FilterDialog from "../components/FilterDialog";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
-import { collectConversionsForExport, exportNote as logExportNote } from "../lib/log-export";
+import { collectConversionsForExport, exportNote as logExportNote, fitCsvToByteLimit } from "../lib/log-export";
 import {
   ALL_CONVERSION_COLUMN_KEYS,
   CONVERSION_COLUMNS,
@@ -142,7 +142,7 @@ function ConversionLogView({
     changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
   const reorder = useColumnReorder(visibleKeys, columns.reorder);
 
-  // #494/#495：导出覆盖当前检索条件下的全部匹配行（跨页），不再只导出屏幕上的这一页。
+  // #494：导出覆盖当前检索条件下的全部匹配行（跨页），不再只导出屏幕上的这一页。
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState<string | null>(null);
   const exportCsv = async () => {
@@ -153,13 +153,24 @@ function ConversionLogView({
         sinceIso: since,
         untilIso: until,
         filters,
-        ...(sort ? { sort: sort.key, order: sort.dir } : {}),
+        // UI 列键与服务端白名单不同名（unique→isUnique、status→conversionType）；
+        // 必须与页面查询走同一映射，否则 unique 导出 400、status 导出顺序与屏幕不一致。
+        ...(sort ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir } : {}),
       });
+      // 行数上限之外再按服务端 2 MB 内容上限裁剪：裁掉的行不能算进"已导出"。
+      const fitted = fitCsvToByteLimit(result.rows, (rows) => conversionsToCsv(rows, visibleColumns));
       downloadCsvAndRecord(
         `conversions-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
-        conversionsToCsv(result.rows, visibleColumns),
+        fitted.csv,
+        {
+          onRecordError: (error) =>
+            setExportNote((current) =>
+              [current, `Export history record failed: ${error.message}`].filter(Boolean).join(" "),
+            ),
+        },
       );
-      setExportNote(logExportNote(result));
+      const note = logExportNote({ rows: fitted.rows, truncated: result.truncated || fitted.trimmed });
+      setExportNote((current) => [current, note].filter(Boolean).join(" "));
     } catch (e) {
       setExportNote(`Export failed: ${(e as Error).message}`);
     } finally {
@@ -327,7 +338,7 @@ function ConversionLogView({
         onPrev={log.previous}
         onNext={next}
         onExport={exportCsv}
-        exportLabel={exporting ? "Exporting…" : "Export all matching rows"}
+        exportLabel={exporting ? "Exporting…" : "Export matching rows"}
         exportDisabled={rows.length === 0 || exporting}
       />
 

@@ -1,11 +1,14 @@
 // log-export.ts —— 日志全量导出（#494）：按当前检索条件跨页取回匹配行，而不是只导出屏幕上的这一页。
-// 上限与对象列表的 EXPORT_MAX_ROWS 一致（服务端单条导出内容上限 2 MB）；超出即截断并在 UI 如实标注。
+// 行数上限与导出内容字节上限同时生效：后者与服务端 /api/admin/exports 的 2 MB 硬上限一致，
+// 超出即截断并在 UI 如实标注（不再只按行数估算字节，宽列导出不会被服务端 413 打回）。
 import type { FilterRule } from "../../../shared/table-filters";
 import { fetchClicks, type ClickCursor, type ClickRow } from "./clicks";
 import { fetchConversions, type ConversionCursor, type ConversionRow } from "./conversions";
 
-/** 与服务端 /api/admin/exports 的 2 MB 内容上限匹配的安全行数。 */
+/** 单次导出的行数上限（跨页累计）。 */
 export const LOG_EXPORT_MAX_ROWS = 5000;
+/** 与服务端 src/routes/exports.ts 的 MAX_CONTENT_BYTES 一致（2 MiB，按 UTF-8 字节）。 */
+export const LOG_EXPORT_MAX_BYTES = 2 * 1024 * 1024;
 const LOG_EXPORT_PAGE_SIZE = 200;
 
 export interface LogExportResult<T> {
@@ -75,10 +78,35 @@ export async function collectConversionsForExport(args: LogExportArgs): Promise<
   }
 }
 
-/** 导出结果的用户可见说明：截断必须说清楚，不能让人以为拿到了全部。 */
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).byteLength;
+}
+
+/**
+ * 把已取回的行裁到服务端可接受的内容大小：按完整 CSV（含表头/引号转义）的 UTF-8 字节二分，
+ * 保留能放下的最长前缀。返回与实际写盘内容一致的 rows 与 csv，避免"下载成功但历史记录 413"。
+ */
+export function fitCsvToByteLimit<T>(
+  rows: T[],
+  build: (rows: T[]) => string,
+  maxBytes = LOG_EXPORT_MAX_BYTES,
+): { rows: T[]; csv: string; trimmed: boolean } {
+  const full = build(rows);
+  if (utf8Bytes(full) <= maxBytes) return { rows, csv: full, trimmed: false };
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (utf8Bytes(build(rows.slice(0, mid))) <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  return { rows: rows.slice(0, lo), csv: build(rows.slice(0, lo)), trimmed: true };
+}
+
+/** 导出结果的用户可见说明：截断必须说清楚（行数或字节上限），不能让人以为拿到了全部。 */
 export function exportNote(result: LogExportResult<unknown>): string {
   if (result.truncated) {
-    return `Exported the first ${LOG_EXPORT_MAX_ROWS.toLocaleString()} matching rows. Narrow the date range or filters to export the rest.`;
+    return `Exported ${result.rows.length.toLocaleString()} matching rows; the export stops at ${LOG_EXPORT_MAX_ROWS.toLocaleString()} rows or 2 MB. Narrow the date range or filters to export the rest.`;
   }
   return `Exported ${result.rows.length.toLocaleString()} matching row(s).`;
 }
