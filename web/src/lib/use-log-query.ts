@@ -33,6 +33,7 @@ export function useLogQuery<C>(scope: FilterScope) {
     prev.delete("cols");
     next.delete("cols");
     if (prev.toString() === next.toString()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- #447：仅 cols 变化时必须就地同步 search（保留 snapshot/游标），走重挂载会关闭列面板
       setSession((current) => ({ ...current, search }));
     }
   }, [search, stored.search]);

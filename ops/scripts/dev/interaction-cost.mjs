@@ -5,6 +5,7 @@
 //   node ops/scripts/dev/interaction-cost.mjs --cdp http://127.0.0.1:9222 --base https://p.isuyee.com
 //   （--cdp 指向已登录的浏览器调试端口；未登录时任务会停在 /login 并如实报失败）
 // 输出：每任务 JSON + 汇总行（clicks / travelPx / 耗时）。阈值在拿到基线后再定，脚本本身不设通过线。
+/* global window, addEventListener -- INSTRUMENT 经 page.addInitScript 在浏览器上下文执行 */
 import { chromium } from "playwright";
 
 const arg = (name, fallback) => {
@@ -102,6 +103,8 @@ const ok = results.filter((r) => r.ok);
 if (ok.length) {
   const clicks = ok.reduce((n, r) => n + r.clicks, 0);
   const travel = ok.reduce((n, r) => n + r.travelPx, 0);
-  console.log(`summary: tasks=${ok.length}/${results.length} clicks=${clicks} travelPx=${travel} avgTravelPx=${Math.round(travel / ok.length)}`);
+  console.log(
+    `summary: tasks=${ok.length}/${results.length} clicks=${clicks} travelPx=${travel} avgTravelPx=${Math.round(travel / ok.length)}`,
+  );
 }
 process.exit(results.every((r) => r.ok) ? 0 : 1);
