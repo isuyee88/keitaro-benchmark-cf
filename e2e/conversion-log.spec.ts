@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { parseCsv } from "../web/src/lib/csv";
 
 // M6.2 Conversion log：参考 Keitaro 的转化明细列、Filters 弹层、底部游标分页与 CSV。
@@ -259,8 +260,8 @@ test("conversion selector includes shared dimensions and persists optional colum
   await page.getByRole("checkbox", { name: "Flow ID", exact: true }).check();
   await page.reload();
   const table = page.getByTestId("conversion-table");
-  await expect(table.getByRole("columnheader", { name: "Sub ID 10", exact: true })).toBeVisible();
-  await expect(table.getByRole("columnheader", { name: "Flow ID", exact: true })).toBeVisible();
+  await expect(table.locator('[data-col-key="subId10"]')).toBeVisible();
+  await expect(table.locator('[data-col-key="flowEntityId"]')).toBeVisible();
   await expect(table.locator("tbody tr").first()).toContainText("flow-5");
   await page.getByTestId("column-picker").click();
   await page.getByRole("button", { name: "Reset", exact: true }).click();
@@ -407,4 +408,25 @@ test("#494 export covers every matching page, not just the visible rows", async 
   await expect.poll(() => recorded.length).toBe(1);
   expect(recorded[0].trim().split(/\r\n/)).toHaveLength(PAGED_ROWS.length + 1);
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
+});
+
+test("conversions log stays usable at 390px and has no blocking axe findings", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockConversions(page);
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("conversion-table")).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  const blocking = (await new AxeBuilder({ page }).analyze()).violations.filter(
+    (item) => item.impact === "critical" || item.impact === "serious",
+  );
+  expect(blocking.map((item) => ({ id: item.id, nodes: item.nodes.map((node) => node.target.join(" ")) }))).toEqual([]);
+});
+
+test("conversions log follows the dark scheme", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tc-theme", "dark"));
+  await mockConversions(page);
+  await page.goto("/reports/conversions");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByTestId("conversion-table").locator("thead th").first()).toBeVisible();
 });
