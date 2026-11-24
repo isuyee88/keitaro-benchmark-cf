@@ -124,6 +124,7 @@ export default function ReportGrid<T>({
             {shownColumns.map((c, index) => (
               <th
                 key={c.key}
+                data-col-key={c.key}
                 aria-label={c.label}
                 {...reorder.headerProps(c.key)}
                 className={`relative ${c.align === "right" ? "text-right" : ""} ${reorder.over === c.key ? "tc-th-drop" : ""}`}

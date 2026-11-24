@@ -46,7 +46,12 @@ async function setup(page: Page, unavailable = false) {
 test("Offer list and editor show live remaining capacity and preserve a saved total cap", async ({ page }) => {
   const current = await setup(page);
   await page.goto("/offers");
-  await expect(page.getByRole("columnheader", { name: /^Capacity/ })).toBeVisible();
+  // #464 起 Capacity 是可选列（默认列要容纳 Group/Country/Aff. Network 且不横溢），
+  // 这里走用户真实路径打开它，而不是假设默认开。
+  await page.getByTestId("column-picker").click();
+  await page.getByTestId("col-toggle-capacity").check();
+  await page.keyboard.press("Escape");
+  await expect(page.locator('thead th[data-col-key="capacity"]')).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "Capacity Offer" })).toContainText(
     "Exhausted · Day 0 / 2 left · Total 1 / 3 left",
   );
@@ -62,6 +67,9 @@ test("Offer list and editor show live remaining capacity and preserve a saved to
 test("unavailable capacity is visible instead of zero or unlimited", async ({ page }) => {
   await setup(page, true);
   await page.goto("/offers");
+  await page.getByTestId("column-picker").click();
+  await page.getByTestId("col-toggle-capacity").check();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("row").filter({ hasText: "Capacity Offer" })).toContainText("Unavailable");
   await page.getByRole("link", { name: "Capacity Offer", exact: true }).click();
   await expect(page.getByRole("status", { name: "Offer capacity" })).toContainText("Unavailable");

@@ -177,10 +177,10 @@ test("Trends column selector exposes payout without changing default columns", a
   await expect(table.getByRole("columnheader", { name: /^Payout/ })).toHaveCount(0);
   await page.getByTestId("column-picker").click();
   await page.getByTestId("col-toggle-payout").check();
-  await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
+  await expect(table.locator('thead th[data-col-key="payout"]')).toBeVisible();
   await expect(table.locator("tbody tr").first()).toContainText("$0.75");
   await page.reload();
-  await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
+  await expect(table.locator('thead th[data-col-key="payout"]')).toBeVisible();
   await page.getByTestId("column-picker").click();
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(table.getByRole("columnheader", { name: /^Payout/ })).toHaveCount(0);
@@ -196,7 +196,7 @@ test("Create report selector exposes bot and payout values including totals", as
   await page.getByTestId("col-toggle-payout").check();
   const table = page.getByTestId("report-table");
   await expect(table.getByRole("columnheader", { name: /^Bots/ })).toBeVisible();
-  await expect(table.getByRole("columnheader", { name: /^Payout/ })).toBeVisible();
+  await expect(table.locator('thead th[data-col-key="payout"]')).toBeVisible();
   await expect(table.locator("tbody tr").first()).toContainText("$2.00");
   const botIndex = await table
     .locator("thead th")
@@ -914,7 +914,7 @@ test("#210 export history refreshes after an export from another page", async ({
   const recorded = page.waitForResponse(
     (response) => response.url().endsWith("/api/admin/exports") && response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByTestId("export").click();
   await recorded;
   await sidebar.locator('a[href="/reports/exported"]').click();
   await expect(page.getByTestId("exports-row-fresh-export")).toBeVisible();
