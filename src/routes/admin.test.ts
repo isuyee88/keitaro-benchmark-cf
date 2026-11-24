@@ -1753,3 +1753,39 @@ describe("#schema-alignment 新字段 read-back（0029）", () => {
     expect(KV.delete).toHaveBeenCalledWith(hpKey("renamed.example.com"));
   });
 });
+
+describe("列表读取：fresh 参数与批量 total", () => {
+  it("非法 fresh 400", async () => {
+    const res = await call("GET", "/api/admin/offers?fresh=true");
+    expect(res.status).toBe(400);
+  });
+
+  it("total 与列表来自同一次读取（含 offset 超界）", async () => {
+    for (const name of ["Batch A", "Batch B", "Batch C"])
+      await call("POST", "/api/admin/offers", { name, url: `https://batch.test/${name.replace(" ", "-")}` });
+    const page = (await (await call("GET", "/api/admin/offers?q=Batch&limit=2&offset=0")).json()) as any;
+    expect(page.rows).toHaveLength(2);
+    expect(page.total).toBe(3);
+    const beyond = (await (await call("GET", "/api/admin/offers?q=Batch&limit=2&offset=10")).json()) as any;
+    expect(beyond.rows).toHaveLength(0);
+    expect(beyond.total).toBe(3);
+  });
+
+  it("默认走副本会话；fresh=1 与 ADMIN_READ_MODE=primary 走主库", async () => {
+    const constraints: string[] = [];
+    const dbWithSession = { ...DB, withSession: (constraint: string) => (constraints.push(constraint), DB) };
+    const envWith = { ...env(), DB: dbWithSession } as any;
+    const get = (path: string, e: any = envWith) => app.request(path, { headers: AUTH.headers }, e);
+
+    expect((await get("/api/admin/offers?limit=1")).status).toBe(200);
+    expect(constraints).toEqual(["first-unconstrained"]);
+
+    constraints.length = 0;
+    expect((await get("/api/admin/offers?limit=1&fresh=1")).status).toBe(200);
+    expect(constraints).toEqual([]);
+
+    constraints.length = 0;
+    expect((await get("/api/admin/offers?limit=1", { ...envWith, ADMIN_READ_MODE: "primary" })).status).toBe(200);
+    expect(constraints).toEqual(["first-primary"]);
+  });
+});
