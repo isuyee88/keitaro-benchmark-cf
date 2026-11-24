@@ -329,6 +329,95 @@ test.describe("campaigns page bulk and columns", () => {
     await expect(page.getByTestId("campaigns-table").locator("tbody tr").first()).toBeVisible();
   });
 
+  test("column order moves with the picker and persists across reload", async ({ page }) => {
+    const order = () =>
+      page
+        .getByTestId("campaigns-table")
+        .locator("thead th [data-col-key]")
+        .evaluateAll((els) => els.map((el) => el.getAttribute("data-col-key")));
+    await expect.poll(order).toContain("name");
+    const initial = await order();
+    // Name is pinned left, so move an unpinned pair to make the visual order observable.
+    expect(initial.indexOf("conversions")).toBeGreaterThan(initial.indexOf("clicks"));
+
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByTestId("campaigns-column-left-conversions").click();
+    await page.getByTestId("campaigns-columns").click();
+
+    const swapped = [...initial];
+    swapped.splice(initial.indexOf("conversions"), 1);
+    swapped.splice(initial.indexOf("clicks"), 0, "conversions");
+    await expect.poll(order).toEqual(swapped);
+
+    await page.reload();
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+    await expect.poll(order).toEqual(swapped);
+  });
+
+  test("legacy stored order and widths load, and a resize persists", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "entity.columns.campaigns.v1",
+        JSON.stringify({
+          visible: ["name", "id", "clicks", "conversions"],
+          order: ["clicks", "name", "id", "conversions", "source"],
+          widths: { clicks: 210 },
+        }),
+      );
+    });
+    await page.goto("/campaigns-mantine");
+    const order = () =>
+      page
+        .getByTestId("campaigns-table")
+        .locator("thead th [data-col-key]")
+        .evaluateAll((els) => els.map((el) => el.getAttribute("data-col-key")));
+    // Name stays pinned first; the remaining columns follow the stored order.
+    await expect.poll(order).toEqual(["name", "clicks", "id", "conversions"]);
+
+    const clicks = page.locator('th[data-accessor="clicks"]');
+    const before = (await clicks.boundingBox())!.width;
+    expect(before).toBeGreaterThan(180);
+
+    const handle = page.getByTestId("campaigns-col-resize-clicks");
+    const box = (await handle.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + 10, { steps: 4 });
+    await page.mouse.up();
+    const stored = () =>
+      page.evaluate(
+        () => (JSON.parse(localStorage.getItem("entity.columns.campaigns.v1") ?? "{}") as { widths?: Record<string, number> }).widths?.clicks,
+      );
+    await expect.poll(stored).toBeGreaterThan(230);
+
+    await page.reload();
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+    await expect.poll(order).toEqual(["name", "clicks", "id", "conversions"]);
+    expect((await page.locator('th[data-accessor="clicks"]').boundingBox())!.width).toBeGreaterThan(230);
+  });
+
+  test("dragging a header label reorders columns", async ({ page }) => {
+    await page.goto("/campaigns-mantine");
+    const order = () =>
+      page
+        .getByTestId("campaigns-table")
+        .locator("thead th [data-col-key]")
+        .evaluateAll((els) => els.map((el) => el.getAttribute("data-col-key")));
+    await expect.poll(order).toContain("conversions");
+    const initial = await order();
+    const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+    const source = page.getByTestId("campaigns-col-header-conversions");
+    const target = page.getByTestId("campaigns-col-header-clicks");
+    await source.dispatchEvent("dragstart", { dataTransfer });
+    await target.dispatchEvent("dragover", { dataTransfer });
+    await target.dispatchEvent("drop", { dataTransfer });
+    await source.dispatchEvent("dragend", { dataTransfer });
+    const swapped = [...initial];
+    swapped.splice(initial.indexOf("conversions"), 1);
+    swapped.splice(initial.indexOf("clicks"), 0, "conversions");
+    await expect.poll(order).toEqual(swapped);
+  });
+
   test("column picker hides and restores columns across reload", async ({ page }) => {
     const header = page.getByTestId("campaigns-table").locator("thead th", { hasText: "Clicks" });
     await expect(header).toBeVisible();

@@ -285,5 +285,7 @@
   "ui.Help": "Help",
   "ui.Search": "Search",
   "ui.State": "State",
-  "ui.Refresh": "Refresh"
+  "ui.Refresh": "Refresh",
+  "ui.Move left": "Move left",
+  "ui.Move right": "Move right"
 }

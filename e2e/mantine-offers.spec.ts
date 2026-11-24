@@ -8,14 +8,28 @@ const OFFERS = Array.from({ length: 30 }, (_, index) => ({
   group_name: index % 2 === 0 ? "Group A" : "Group B",
   network_id: index % 3 === 0 ? "n1" : "n2",
   country: "US",
-  url: `https://offer.example/${index + 1}`,
+  url: index === 29 ? "https://new.example.com/30" : `https://offer.example/${index + 1}`,
   payout: 1,
+  ...(index === 0
+    ? {
+        capacity: {
+          status: "available",
+          value: {
+            enabled: true,
+            exhausted: false,
+            day: { used: 2, limit: 5, remaining: 3 },
+            total: { used: 12, limit: 20, remaining: 8 },
+          },
+        },
+      }
+    : {}),
 }));
 
 async function mockApi(page: Page) {
   const listRequests: URL[] = [];
   const bulkBodies: unknown[] = [];
   const exportBodies: unknown[] = [];
+  const putBodies: Array<{ id: string; body: unknown }> = [];
 
   await page.route("**/api/**", (route) =>
     route.fulfill({ json: { ok: true, rows: [], total: 0, settings: {}, assets: { logo: null, favicon: null } } }),
@@ -102,6 +116,12 @@ async function mockApi(page: Page) {
     );
     return route.fulfill({ json: { ok: true, total: filtered.length, rows: filtered.slice(offset, offset + limit) } });
   });
+  await page.route(/\/api\/admin\/offers\/[^/?]+$/, (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    const id = new URL(route.request().url()).pathname.split("/").pop() ?? "";
+    putBodies.push({ id, body: route.request().postDataJSON() });
+    return route.fulfill({ json: { ok: true, row: { id, name: "Offer One" } } });
+  });
   await page.route("**/api/admin/offers/bulk-group", (route) => {
     bulkBodies.push(route.request().postDataJSON());
     return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
@@ -114,7 +134,7 @@ async function mockApi(page: Page) {
     return route.fulfill({ json: { ok: true, rows: [], total: 0 } });
   });
 
-  return { listRequests, bulkBodies, exportBodies };
+  return { listRequests, bulkBodies, exportBodies, putBodies };
 }
 
 test.describe("mantine offers page", () => {
@@ -126,6 +146,9 @@ test.describe("mantine offers page", () => {
   });
 
   test("renders offers with default columns, filters and metrics", async ({ page }) => {
+    const { listRequests } = await mockApi(page);
+    await page.goto("/offers");
+    await expect(page.getByTestId("offers-table").locator("tbody tr").first()).toBeVisible();
     const headers = (await page.getByTestId("offers-table").locator("thead th").allTextContents())
       .map((text) => text.trim())
       .filter(Boolean);
@@ -150,6 +173,7 @@ test.describe("mantine offers page", () => {
     await expect(first).toContainText("Offer One");
     await expect(first).toContainText("10");
     await expect(first).toContainText("$12.50");
+    expect(listRequests.some((url) => url.searchParams.get("include_capacity") === "1")).toBe(true);
   });
 
   test("network filter updates the URL and request", async ({ page }) => {
@@ -178,5 +202,57 @@ test.describe("mantine offers page", () => {
     await page.getByTestId("offers-bulk-assign").click();
     await expect.poll(() => bulkBodies.length).toBe(1);
     expect(bulkBodies[0]).toMatchObject({ ids: ["1"], group: "Group A" });
+  });
+
+  test("bulk replace domain rewrites only the host and reports the applied count", async ({ page }) => {
+    const { putBodies } = await mockApi(page);
+    await page.getByTestId("offers-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("offers-bulk-replace-domain-input").fill("new.example.com");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("offers-bulk-replace-domain").click();
+    await expect.poll(() => putBodies.length).toBe(1);
+    expect(putBodies[0]).toMatchObject({ id: "1", body: { url: "https://new.example.com/1" } });
+    await expect(page.getByTestId("offers-replace-domain-result")).toContainText("Replaced 1; skipped 0");
+  });
+
+  test("select-all and export honor the network filter", async ({ page }) => {
+    await page.goto("/offers?network=n1");
+    await expect(page.getByTestId("offers-table").locator("tbody tr").first()).toBeVisible();
+    await page.getByTestId("offers-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("offers-bulk-select-all").click();
+    await expect(page.getByTestId("offers-bulk-count")).toHaveText("10 selected");
+
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("offers-export").click()]);
+    const lines = (await readFile((await download.path())!, "utf8")).trim().split(/\r?\n/);
+    expect(lines).toHaveLength(11);
+    expect(lines.slice(1).every((line) => line.includes("Offer"))).toBe(true);
+  });
+
+  test("bulk replace domain covers off-page selections", async ({ page }) => {
+    const { putBodies } = await mockApi(page);
+    await page.goto("/offers?size=25");
+    await expect(page.getByTestId("offers-table").locator("tbody tr")).toHaveCount(25);
+    await page.getByTestId("offers-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("offers-bulk-select-all").click();
+    await expect(page.getByTestId("offers-bulk-count")).toHaveText("30 selected");
+    await page.getByTestId("offers-bulk-replace-domain-input").fill("new.example.com");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("offers-bulk-replace-domain").click();
+    await expect.poll(() => putBodies.length).toBe(29);
+    expect(putBodies.map((entry) => entry.id).sort((a, b) => Number(a) - Number(b))).toEqual(
+      OFFERS.filter((offer) => offer.id !== "30").map((offer) => offer.id),
+    );
+    await expect(page.getByTestId("offers-replace-domain-result")).toContainText("Replaced 29; skipped 1");
+    // The already-correct off-page offer stays selected for follow-up action (legacy parity).
+    await expect(page.getByTestId("offers-bulk-count")).toHaveText("1 selected");
+  });
+
+  test("capacity column renders the shared offer-capacity text", async ({ page }) => {
+    await page.getByTestId("offers-columns").click();
+    await page.getByRole("checkbox", { name: "Capacity", exact: true }).check();
+    await page.getByTestId("offers-columns").click();
+    await expect(page.getByTestId("offers-table").locator("tbody tr").first()).toContainText(
+      "Day 3 / 5 left · Total 8 / 20 left",
+    );
   });
 });

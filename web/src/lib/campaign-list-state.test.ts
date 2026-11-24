@@ -128,6 +128,22 @@ describe("writeCampaignListState", () => {
     };
     expect(parse(writeCampaignListState(new URLSearchParams(), state).toString())).toEqual(state);
   });
+
+  it("omits an entity-specific default page size but keeps explicit ones", () => {
+    const atDefault = writeCampaignListState(
+      new URLSearchParams(),
+      { ...DEFAULT_CAMPAIGN_LIST_STATE, size: 250 },
+      { defaultSize: 250 },
+    );
+    expect(atDefault.get("size")).toBeNull();
+
+    const explicit = writeCampaignListState(
+      new URLSearchParams(),
+      { ...DEFAULT_CAMPAIGN_LIST_STATE, size: 100 },
+      { defaultSize: 250 },
+    );
+    expect(explicit.get("size")).toBe("100");
+  });
 });
 
 describe("row page conversion", () => {

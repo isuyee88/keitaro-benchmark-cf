@@ -88,8 +88,13 @@ export function parseCampaignListState(
 }
 
 /** Keep unrelated params; write only values that diverge from defaults. */
-export function writeCampaignListState(current: URLSearchParams, state: CampaignListState): URLSearchParams {
+export function writeCampaignListState(
+  current: URLSearchParams,
+  state: CampaignListState,
+  options: { defaultSize?: number } = {},
+): URLSearchParams {
   const next = new URLSearchParams(current);
+  const defaultSize = options.defaultSize ?? DEFAULT_CAMPAIGN_LIST_STATE.size;
   for (const key of MANAGED_KEYS) next.delete(key);
 
   if (state.q) next.set("q", state.q);
@@ -99,7 +104,7 @@ export function writeCampaignListState(current: URLSearchParams, state: Campaign
   if (state.network) next.set("network", state.network);
   if (state.dns) next.set("dns", state.dns);
   if (state.page > 0) next.set("page", String(state.page));
-  if (state.size !== DEFAULT_CAMPAIGN_LIST_STATE.size) next.set("size", String(state.size));
+  if (state.size !== defaultSize) next.set("size", String(state.size));
   if (state.sort !== DEFAULT_CAMPAIGN_LIST_STATE.sort) next.set("sort", state.sort);
   if (state.order !== DEFAULT_CAMPAIGN_LIST_STATE.order) next.set("order", state.order);
 

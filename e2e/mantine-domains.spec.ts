@@ -10,6 +10,7 @@ const DOMAINS = [
     campaigns_count: 2,
     registrar: "Namecheap",
     dns_provider: "Cloudflare",
+    check_status: "unverified",
     cf_status: "external",
   },
   {
@@ -78,6 +79,9 @@ test.describe("mantine domains page", () => {
     await expect(page.getByTestId("object-list-domains")).toBeVisible();
     await expect(page.getByTestId("domains-create")).toHaveAttribute("href", "/domains/new");
     await expect(page.getByTestId("domains-table").locator("tbody tr").first()).toContainText("demo-one.example.com");
+    await expect(page.getByTestId("domains-table").locator("tbody tr").first()).toContainText(
+      "DNS resolved; HTTP/TLS unverified",
+    );
     await expect(page.getByTestId("domains-filter-group")).toBeVisible();
     await expect(page.getByTestId("domains-filter-state")).toBeVisible();
     await expect(page.getByTestId("groups-link")).toBeVisible();

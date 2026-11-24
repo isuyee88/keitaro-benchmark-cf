@@ -16,6 +16,7 @@
 }
 
 .tc-mantine-table thead th {
+  position: relative;
   background: var(--tc-surface-muted);
   color: var(--tc-text-strong);
   white-space: nowrap;
@@ -51,4 +52,31 @@
 
 [data-theme="soft"] .tc-campaign-name {
   color: #1565c0;
+}
+
+/* Column header drag reorder (parity with legacy ReportGrid/ObjectList). */
+.tc-col-drag {
+  display: inline-block;
+  cursor: grab;
+  border-radius: 2px;
+  outline-offset: 2px;
+}
+
+.tc-col-drag:active {
+  cursor: grabbing;
+}
+
+.tc-col-drag-over {
+  box-shadow: inset 2px 0 0 var(--tc-accent, #1d94c4);
+}
+
+.tc-col-drag .tc-col-drag-handle {
+  margin-left: 4px;
+  vertical-align: middle;
+  opacity: 0.55;
+}
+
+.tc-col-drag .tc-col-drag-handle:hover,
+.tc-col-drag .tc-col-drag-handle:focus-visible {
+  opacity: 1;
 }

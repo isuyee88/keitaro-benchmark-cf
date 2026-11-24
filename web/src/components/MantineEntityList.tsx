@@ -1,7 +1,7 @@
 // CampaignsMantine.tsx —— Mantine 9 + Mantine DataTable 迁移竖切（新路由，不动旧 /campaigns）。
 // 目标：验证服务端分页（首/末页/页码/页大小）、吸顶表头、冻结名称列、列宽拖拽、
 // 名称全文 + 复制链接/报表/复制三动作；通过后再切主路由并迁移其余表格。
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,14 +31,18 @@ import "./MantineEntityList.css";
 import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
 import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
+import DragHandle from "../components/DragHandle";
 import { apiFetch } from "../lib/api";
 import { csvCell } from "../lib/csv";
+import { moveColumn as moveColumnInOrder, reorderVisibleSlots } from "../lib/column-order";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
 import { entityConfig, type EntityName } from "../lib/entities";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { entityHelpTopic } from "../lib/help";
 import { metricText, totalsText } from "../lib/entity-metrics";
 import { L } from "../lib/ui-label";
+import i18n from "../lib/i18n";
+import { offerCapacityText } from "../lib/offer-capacity";
 import { downloadCsvAndRecord } from "../lib/exports";
 import {
   bulkAssignGroup,
@@ -46,6 +50,7 @@ import {
   createTrackingLink,
   listAllEntities,
   listEntitiesPage,
+  updateEntity,
   type EntityRow,
 } from "../lib/entities";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
@@ -68,39 +73,53 @@ const columnStorageKey = (name: EntityName) => `entity.columns.${name}.v1`;
 const defaultVisibleKeys = (name: EntityName) =>
   ENTITY_UI[name].columns.filter((column) => column.defaultVisible !== false).map((column) => column.key);
 
-function loadVisibleColumns(name: EntityName): string[] {
-  const fallback = defaultVisibleKeys(name);
+interface EntityColumnState {
+  order: string[];
+  visible: string[];
+  widths: Record<string, number>;
+}
+
+/** Read both the shared Mantine format and the legacy `{visible, order, widths}` payload. */
+function loadColumnState(name: EntityName): EntityColumnState {
+  const all = ENTITY_UI[name].columns.map((column) => column.key);
+  const defaults = defaultVisibleKeys(name);
+  const fallback: EntityColumnState = { order: all, visible: defaults, widths: {} };
   try {
     const raw = localStorage.getItem(columnStorageKey(name));
     if (!raw) return fallback;
     const parsed: unknown = JSON.parse(raw);
-    const keys = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === "object" && Array.isArray((parsed as { visible?: unknown }).visible)
-        ? (parsed as { visible: unknown[] }).visible
-        : null;
-    if (!keys) return fallback;
-    const known = new Set(ENTITY_UI[name].columns.map((column) => column.key));
-    const valid = keys.filter((key): key is string => typeof key === "string" && known.has(key));
-    return valid.length ? valid : fallback;
+    if (Array.isArray(parsed)) {
+      const visible = parsed.filter((key): key is string => typeof key === "string" && all.includes(key));
+      if (!visible.length) return fallback;
+      return { order: [...visible, ...all.filter((key) => !visible.includes(key))], visible, widths: {} };
+    }
+    if (!parsed || typeof parsed !== "object") return fallback;
+    const record = parsed as Record<string, unknown>;
+    const savedOrder = Array.isArray(record.order)
+      ? record.order.filter((key): key is string => typeof key === "string" && all.includes(key))
+      : [];
+    const order = [...new Set([...savedOrder, ...all])];
+    const savedVisible = Array.isArray(record.visible)
+      ? record.visible.filter((key): key is string => typeof key === "string" && all.includes(key))
+      : [];
+    const visible = Array.isArray(record.visible) ? savedVisible : defaults;
+    const widths: Record<string, number> = {};
+    if (record.widths && typeof record.widths === "object") {
+      for (const [key, value] of Object.entries(record.widths)) {
+        if (all.includes(key) && typeof value === "number" && Number.isFinite(value)) {
+          widths[key] = Math.round(value);
+        }
+      }
+    }
+    return { order, visible, widths };
   } catch {
     return fallback;
   }
 }
 
-function saveVisibleColumns(name: EntityName, visible: string[]): void {
+function saveColumnState(name: EntityName, state: EntityColumnState): void {
   try {
-    const raw = localStorage.getItem(columnStorageKey(name));
-    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    localStorage.setItem(
-      columnStorageKey(name),
-      JSON.stringify({
-        ...parsed,
-        visible,
-        order: Array.isArray(parsed.order) && parsed.order.length ? parsed.order : visible,
-        widths: parsed.widths && typeof parsed.widths === "object" ? parsed.widths : {},
-      }),
-    );
+    localStorage.setItem(columnStorageKey(name), JSON.stringify(state));
   } catch {
     /* localStorage may be unavailable; current view stays usable. */
   }
@@ -245,7 +264,14 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   });
   const [dateOpen, setDateOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [visibleKeys, setVisibleKeys] = useState<string[]>(() => loadVisibleColumns(name));
+  const [initialColumnState] = useState(() => loadColumnState(name));
+  const [columnOrder, setColumnOrder] = useState<string[]>(initialColumnState.order);
+  const [visibleKeys, setVisibleKeys] = useState<string[]>(() =>
+    initialColumnState.order.filter((key) => initialColumnState.visible.includes(key)),
+  );
+  const [widths, setWidths] = useState<Record<string, number>>(initialColumnState.widths);
+  const [dragColumn, setDragColumn] = useState<string | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const columnsButtonRef = useRef<HTMLButtonElement>(null);
   const [columnsPosition, setColumnsPosition] = useState({ top: 0, left: 0, maxHeight: 0 });
@@ -263,7 +289,18 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [cfBusyId, setCfBusyId] = useState<string | null>(null);
   const [cfError, setCfError] = useState<string | null>(null);
+  const [replaceDomain, setReplaceDomain] = useState("");
+  const [replacePreview, setReplacePreview] = useState<{
+    applied: number;
+    skipped: Array<{ id: string; reason: string }>;
+  } | null>(null);
+  const supportsReplaceDomain = name === "offers";
   const supportsGroup = config.fields.some((field) => field.key === "group_name");
+
+  // Persist visibility/order immediately; width drags also converge through this effect.
+  useEffect(() => {
+    saveColumnState(name, { order: columnOrder, visible: visibleKeys, widths });
+  }, [name, columnOrder, visibleKeys, widths]);
 
   useEffect(() => {
     const custom = dateValue.kind === "custom" ? customRangeToQueryValues(dateValue.range) : { since: "", until: "" };
@@ -283,10 +320,25 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           range: ui.range ? (dateValue.kind === "preset" ? dateValue.key : init.range) : "",
           since: ui.range ? custom.since : "",
           until: ui.range ? custom.until : "",
-        }),
+        }, { defaultSize: ui.defaultPageSize ?? 25 }),
       { replace: true },
     );
-  }, [search, state, group, source, network, page, pageSize, sort, order, dateValue, init.range, ui.range, setParams]);
+  }, [
+    search,
+    state,
+    group,
+    source,
+    network,
+    page,
+    pageSize,
+    sort,
+    order,
+    dateValue,
+    init.range,
+    ui.range,
+    ui.defaultPageSize,
+    setParams,
+  ]);
 
   const listQ = useQuery({
     queryKey: [
@@ -304,6 +356,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
         group: group || undefined,
         source: source || undefined,
         network: network || undefined,
+        includeCapacity: name === "offers" ? true : undefined,
         sort,
         order,
         signal,
@@ -427,15 +480,33 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   const pageIds = rows.map((row) => String(row.id));
 
   const toggleColumn = (key: string, checked: boolean) => {
-    const next = checked ? [...new Set([...visibleKeys, key])] : visibleKeys.filter((entry) => entry !== key);
-    setVisibleKeys(next);
-    saveVisibleColumns(name, next);
+    setVisibleKeys((current) => {
+      if (!checked) return current.filter((entry) => entry !== key);
+      if (current.includes(key)) return current;
+      const fullIndex = columnOrder.indexOf(key);
+      const nextVisible = columnOrder.slice(fullIndex + 1).find((entry) => current.includes(entry));
+      if (!nextVisible) return [...current, key];
+      const position = current.indexOf(nextVisible);
+      return [...current.slice(0, position), key, ...current.slice(position)];
+    });
   };
 
   const resetColumns = () => {
+    setColumnOrder(ui.columns.map((column) => column.key));
     setVisibleKeys(fallbackVisible);
-    saveVisibleColumns(name, fallbackVisible);
+    setWidths({});
   };
+
+  const moveColumn = useCallback(
+    (fromKey: string, toKey: string) => {
+      if (fromKey === toKey) return;
+      const next = moveColumnInOrder(visibleKeys, fromKey, toKey);
+      if (next.join("\u0000") === visibleKeys.join("\u0000")) return;
+      setVisibleKeys(next);
+      setColumnOrder((full) => reorderVisibleSlots(full, next));
+    },
+    [visibleKeys],
+  );
 
   const invertPage = () => {
     setSelected((current) => {
@@ -462,6 +533,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           state: state || undefined,
           group: group || undefined,
           source: source || undefined,
+          network: network || undefined,
           sort,
           order,
         });
@@ -507,6 +579,118 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     if (succeeded.length) await qc.invalidateQueries({ queryKey: ["entities", name] });
   };
 
+  const replaceHost = (url: string, host: string): string | null => {
+    try {
+      const parsed = new URL(url);
+      parsed.host = host;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  const urlHost = (url: string): string | null => {
+    try {
+      return new URL(url).host.toLowerCase();
+    } catch {
+      return null;
+    }
+  };
+
+  const runReplaceDomain = async () => {
+    const host = replaceDomain.trim().toLowerCase();
+    if (!host || selected.length === 0) return;
+    setBulkBusy(true);
+    setBulkResult(null);
+    setReplacePreview(null);
+    const succeeded: string[] = [];
+    try {
+      // Selections can span pages (select-all), so resolve every selected offer from the
+      // filtered catalog instead of only the rows currently mounted.
+      const wanted = new Set(selected);
+      const selectedRows = new Map<string, EntityRow>();
+      for (let offset = 0; offset < Math.min(total, EXPORT_MAX_ROWS); offset += EXPORT_PAGE_SIZE) {
+        const data = await listEntitiesPage("offers", {
+          limit: EXPORT_PAGE_SIZE,
+          offset,
+          search: deferredSearch.trim() || undefined,
+          state: state || undefined,
+          group: group || undefined,
+          source: source || undefined,
+          network: network || undefined,
+          includeCapacity: true,
+          sort,
+          order,
+        });
+        for (const row of data.rows) {
+          const id = String(row.id);
+          if (wanted.has(id)) selectedRows.set(id, row);
+        }
+        if (selectedRows.size >= wanted.size) break;
+        if (data.rows.length < EXPORT_PAGE_SIZE || offset + data.rows.length >= data.total) break;
+      }
+
+      let confirmApplied = 0;
+      const skipped: Array<{ id: string; reason: string }> = [];
+      for (const id of selected) {
+        const row = selectedRows.get(id);
+        if (!row) {
+          skipped.push({ id, reason: "not found on server" });
+          continue;
+        }
+        const url = typeof row.url === "string" ? row.url : "";
+        if (!url) {
+          skipped.push({ id, reason: "no URL field" });
+          continue;
+        }
+        const currentHost = urlHost(url);
+        if (!currentHost) {
+          skipped.push({ id, reason: "invalid URL" });
+          continue;
+        }
+        if (currentHost === host) {
+          skipped.push({ id, reason: "host already replaced" });
+          continue;
+        }
+        confirmApplied += 1;
+      }
+      const confirmed = window.confirm(
+        `Replace domain in ${confirmApplied} of ${selected.length} selected offers with "${host}"? ` +
+          `${skipped.length > 0 ? `${skipped.length} skipped (invalid/missing/unchanged). ` : ""}` +
+          "Path and query are preserved. Applied rows are saved immediately (no rollback).",
+      );
+      if (!confirmed) return;
+
+      let applied = 0;
+      const putFailed: Array<{ id: string; reason: string }> = [];
+      for (const id of selected) {
+        if (skipped.some((entry) => entry.id === id)) continue;
+        const row = selectedRows.get(id);
+        const url = typeof row?.url === "string" ? row.url : "";
+        const next = replaceHost(url, host);
+        if (!next) {
+          putFailed.push({ id, reason: "invalid URL" });
+          continue;
+        }
+        try {
+          await updateEntity("offers", id, { url: next });
+          succeeded.push(id);
+          applied += 1;
+        } catch (error) {
+          putFailed.push({ id, reason: (error as Error).message });
+        }
+      }
+      setReplacePreview({ applied, skipped: [...skipped, ...putFailed] });
+      setSelected([...new Set([...skipped, ...putFailed].map((entry) => entry.id))]);
+      if (putFailed.length === 0) setReplaceDomain("");
+    } catch (error) {
+      setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
+    } finally {
+      setBulkBusy(false);
+      if (succeeded.length) void refreshEntityCache(qc, name, succeeded);
+    }
+  };
+
   const exportCsv = async () => {
     setExportBusy(true);
     setExportError(null);
@@ -518,6 +702,8 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           state: state || undefined,
           group: group || undefined,
           source: source || undefined,
+          network: network || undefined,
+          includeCapacity: name === "offers" ? true : undefined,
           sort,
           order,
         },
@@ -536,7 +722,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     }
   };
 
-  const widthByKey: Record<string, number> = {
+  const baseWidthByKey: Record<string, number> = {
     id: 72,
     name: narrow ? 200 : 320,
     source: 150,
@@ -558,9 +744,74 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     cpc: 82,
   };
 
-  const visibleColumns = ui.columns.filter((column) => visibleKeys.includes(column.key));
+  const columnWidth = (key: string) => widths[key] ?? baseWidthByKey[key] ?? 110;
+
+  const startResize = (key: string, event: React.PointerEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const th = event.currentTarget.closest("th") as HTMLElement | null;
+    if (!th) return;
+    const startX = event.clientX;
+    const startWidth = columnWidth(key) || th.getBoundingClientRect().width;
+    let latest = Math.round(startWidth);
+    const onMove = (moveEvent: PointerEvent) => {
+      latest = Math.round(Math.min(600, Math.max(60, startWidth + moveEvent.clientX - startX)));
+      setWidths((current) => ({ ...current, [key]: latest }));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setWidths((current) => ({ ...current, [key]: latest }));
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const columnByKey = new Map(ui.columns.map((column) => [column.key, column]));
+  const visibleColumns = visibleKeys
+    .map((key) => columnByKey.get(key))
+    .filter((column): column is ListColumn => Boolean(column));
   const entityCellText = (column: ListColumn, row: EntityRow): string => {
     if (column.kind === "id") return String(row.id);
+    switch (column.key) {
+      case "capacity":
+        return offerCapacityText(row.capacity);
+      case "features": {
+        const features = [
+          Number(row.crawlers) === 1 ? "Crawlers" : null,
+          Number(row.admin_dashboard) === 1 ? "Admin" : null,
+          Number(row.https_only) === 1 ? "HTTPS" : null,
+        ].filter(Boolean);
+        return features.length > 0 ? features.join(", ") : "—";
+      }
+      case "index":
+        return row.index_page == null ? "—" : String(row.index_page);
+      case "check_status":
+        if (row.check_status === "unverified") return "DNS resolved; HTTP/TLS unverified";
+        if (row.check_status === "fail") return "DNS check failed";
+        return i18n.t("object.notProbed");
+      case "cf_status":
+        switch (row.cf_status) {
+          case "attached":
+            return "Attached";
+          case "attaching":
+          case "detaching":
+            return "…";
+          case "detached":
+            return "Detached";
+          case "error":
+            return "Error";
+          case "external":
+          case "":
+          case null:
+          case undefined:
+            return "External";
+          default:
+            return String(row.cf_status);
+        }
+      default:
+        break;
+    }
     if (column.kind === "name") return String(name === "domains" ? (row.hostname ?? "") : (row.name ?? row.id));
     if (column.kind === "count") {
       if (name !== "campaigns") return "—";
@@ -601,13 +852,61 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     downloadCsvAndRecord(`${name}-${row.id}.csv`, [head, body].join("\r\n"));
   };
 
-  const columns: DataTableColumn<EntityRow>[] = visibleColumns.map((column) => ({
+  const columns: DataTableColumn<EntityRow>[] = visibleColumns.map((column, index) => ({
     accessor: column.key,
-    title: L(column.label),
-    width: widthByKey[column.key] ?? 110,
+    title: (
+      <span
+        draggable
+        data-testid={`${name}-col-header-${column.key}`}
+        data-col-key={column.key}
+        title={`${L(column.label)} — drag to reorder`}
+        className={`tc-col-drag ${dragOverColumn === column.key ? "tc-col-drag-over" : ""}`}
+        onDragStart={(event) => {
+          setDragColumn(column.key);
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", column.key);
+        }}
+        onDragOver={(event) => {
+          if (!dragColumn) return;
+          event.preventDefault();
+          setDragOverColumn(column.key);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          const from = event.dataTransfer.getData("text/plain") || dragColumn;
+          if (from) moveColumn(from, column.key);
+          setDragColumn(null);
+          setDragOverColumn(null);
+        }}
+        onDragEnd={() => {
+          setDragColumn(null);
+          setDragOverColumn(null);
+        }}
+      >
+        {L(column.label)}
+        <span
+          aria-hidden="true"
+          className="tc-drag-handle tc-col-drag-handle"
+          data-testid={`${name}-col-grip-${column.key}`}
+        >
+          <DragHandle />
+        </span>
+        {index < visibleColumns.length - 1 && (
+          <span
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={`调整列宽 ${L(column.label)}`}
+            className="tc-col-resize"
+            data-testid={`${name}-col-resize-${column.key}`}
+            onPointerDown={(event) => startResize(column.key, event)}
+          />
+        )}
+      </span>
+    ),
+    width: columnWidth(column.key),
     textAlign: column.align === "right" ? "right" : undefined,
     sortable: sortableKeys.has(column.key),
-    resizable: true,
+    resizable: false,
     pinned: column.kind === "name" && !narrow ? "left" : undefined,
     render: (row) => {
       if (column.kind === "name") {
@@ -655,7 +954,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
         case "group":
           return String(row.group_name ?? "—");
         default:
-          return row[column.key] == null ? "—" : String(row[column.key]);
+          return entityCellText(column, row);
       }
     },
   }));
@@ -885,15 +1184,45 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
                   }}
                 >
                   <Stack gap={4}>
-                    {ui.columns.map((column) => (
-                      <Checkbox
-                        key={column.key}
-                        label={L(column.label)}
-                        checked={visibleKeys.includes(column.key)}
-                        data-testid={`${name}-column-option-${column.key}`}
-                        onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
-                      />
-                    ))}
+                    {ui.columns.map((column) => {
+                      const position = visibleKeys.indexOf(column.key);
+                      return (
+                        <Group key={column.key} gap={4} wrap="nowrap">
+                          <Checkbox
+                            label={L(column.label)}
+                            checked={position >= 0}
+                            data-testid={`${name}-column-option-${column.key}`}
+                            onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
+                          />
+                          {position >= 0 && (
+                            <>
+                              <ActionIcon
+                                size="xs"
+                                variant="subtle"
+                                color="gray"
+                                aria-label={`${L("Move left")} ${L(column.label)}`}
+                                data-testid={`${name}-column-left-${column.key}`}
+                                disabled={position === 0}
+                                onClick={() => moveColumn(column.key, visibleKeys[position - 1])}
+                              >
+                                <Icon name="chevron" width={12} height={12} className="rotate-90" />
+                              </ActionIcon>
+                              <ActionIcon
+                                size="xs"
+                                variant="subtle"
+                                color="gray"
+                                aria-label={`${L("Move right")} ${L(column.label)}`}
+                                data-testid={`${name}-column-right-${column.key}`}
+                                disabled={position === visibleKeys.length - 1}
+                                onClick={() => moveColumn(column.key, visibleKeys[position + 1])}
+                              >
+                                <Icon name="chevron" width={12} height={12} className="-rotate-90" />
+                              </ActionIcon>
+                            </>
+                          )}
+                        </Group>
+                      );
+                    })}
                     <Button
                       size="xs"
                       variant="subtle"
@@ -961,6 +1290,31 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
             <Button size="xs" variant="default" data-testid={`${name}-bulk-clear`} onClick={clearSelection}>
               {L("Clear")}
             </Button>
+            {supportsReplaceDomain && (
+              <>
+                <input
+                  aria-label="Replace with domain"
+                  className="tc-input w-[200px]"
+                  placeholder="new-domain.com"
+                  data-testid={`${name}-bulk-replace-domain-input`}
+                  value={replaceDomain}
+                  disabled={bulkBusy}
+                  onChange={(event) => {
+                    setReplaceDomain(event.currentTarget.value);
+                    setReplacePreview(null);
+                  }}
+                />
+                <Button
+                  size="xs"
+                  variant="default"
+                  data-testid={`${name}-bulk-replace-domain`}
+                  disabled={!replaceDomain.trim() || bulkBusy}
+                  onClick={() => void runReplaceDomain()}
+                >
+                  {L("Replace Domain")}
+                </Button>
+              </>
+            )}
             {supportsGroup && (
               <>
                 <div data-testid={`${name}-bulk-assign-group`}>
@@ -998,6 +1352,11 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
               : `Assigned ${bulkResult.updated} of ${bulkResult.updated + bulkResult.failed.length}`}
           </Alert>
         )}
+        {replacePreview && (
+          <Alert color={replacePreview.skipped.length ? "yellow" : "green"} data-testid={`${name}-replace-domain-result`}>
+            Replaced {replacePreview.applied}; skipped {replacePreview.skipped.length}
+          </Alert>
+        )}
         {exportError && (
           <Alert color="red" data-testid={`${name}-export-error`} withCloseButton onClose={() => setExportError(null)}>
             {exportError}
@@ -1009,6 +1368,14 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           </Alert>
         )}
 
+        {name === "networks" && (
+          <Text size="xs" c="dimmed" data-testid="network-metrics-note">
+            Metrics group offers by their current network. Moving an offer reassigns its historical totals. Offers
+            includes archived offers.
+          </Text>
+        )}
+
+        <div data-testid="entity-table">
         <DataTable
           className="tc-mantine-table"
           data-testid={`${name}-table`}
@@ -1040,6 +1407,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           }
           noRecordsText={L("No data")}
         />
+        </div>
 
         <Group justify="space-between" align="center" data-testid={`${name}-pagination`}>
           <Text size="xs">

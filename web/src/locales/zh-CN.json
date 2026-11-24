@@ -285,5 +285,7 @@
   "ui.Help": "帮助",
   "ui.Search": "搜索",
   "ui.State": "状态",
-  "ui.Refresh": "刷新"
+  "ui.Refresh": "刷新",
+  "ui.Move left": "左移",
+  "ui.Move right": "右移"
 }
