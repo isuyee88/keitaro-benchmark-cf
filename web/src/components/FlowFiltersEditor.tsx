@@ -240,7 +240,11 @@ export default function FlowFiltersEditor({
                           ? "US, DE, @empty"
                           : definition?.control === "boolean"
                             ? "true, false"
-                            : "value1, value2"
+                            : row.type === "bot_verdict"
+                              ? "confirmed, suspected, unknown"
+                              : row.type === "bot_class"
+                                ? "declared_crawler, headless_browser, …"
+                                : "value1, value2"
                       }
                       onChange={(event) =>
                         update(index, {
@@ -341,6 +345,17 @@ export default function FlowFiltersEditor({
                 {row.type === "ip" && (
                   <p className="text-xs text-[var(--tc-muted)]">
                     IPv4 / IPv6 address, CIDR, or full start-end address range. Request IP uses trusted edge data.
+                  </p>
+                )}
+                {row.type === "bot_verdict" && (
+                  <p className="text-xs text-[var(--tc-muted)]">
+                    confirmed, suspected or unknown; separate values with commas.
+                  </p>
+                )}
+                {row.type === "bot_class" && (
+                  <p className="text-xs text-[var(--tc-muted)]">
+                    declared_crawler, script_client, headless_browser, automation_suspected, proxy_suspected, none or
+                    unknown; separate values with commas.
                   </p>
                 )}
                 {row.type === "limit_clicks" && (

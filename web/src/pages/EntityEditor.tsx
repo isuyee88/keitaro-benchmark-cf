@@ -30,7 +30,7 @@ import FlowFavouriteInsert from "../components/FlowFavouriteInsert";
 import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { trackingOutboundPreview } from "../lib/tracking-link-preview";
-import { campaignListsInvalid } from "../lib/lists";
+import { campaignListsInvalid, redirectError } from "../lib/lists";
 import { Icon } from "../components/icons";
 import {
   createEntity,
@@ -106,6 +106,10 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "cookies_ttl",
       "bind_visitors",
       "cost_auto",
+      // Task 10：campaign 级 bot 策略三控件（bot_redirect 仅在 redirect 策略下渲染）。
+      "bot_policy",
+      "bot_min_verdict",
+      "bot_redirect",
     ],
     Lists: [],
     Tracking: ["default_offer_id", "send_se_referrer", "use_title_as_keyword", "send_query_params"],
@@ -1377,6 +1381,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
 
   const listsInvalid =
     name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
+  // Task 10：bot_redirect 仅 redirect 策略下必填且须为 http(s)（与后端 safeBlockRedirect 同口径）。
+  const botRedirectError =
+    name === "campaigns" && String(form.bot_policy ?? "") === "redirect"
+      ? String(form.bot_redirect ?? "").trim() === ""
+        ? "Bot redirect URL is required when the Bot policy is Redirect."
+        : redirectError(String(form.bot_redirect ?? ""))
+      : null;
+  const botRedirectInvalid = botRedirectError !== null;
 
   const poolDraft = {
     landingPool,
@@ -1728,6 +1740,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           return null;
         // #16：Redirect type 只对非 Local offer 有意义；类型切换时同步显示/隐藏。
         if (name === "offers" && key === "redirect_type" && String(form.offer_type ?? "local") === "local") {
+          return null;
+        }
+        // Task 10：bot_redirect 输入仅在 redirect 策略下渲染。
+        if (name === "campaigns" && key === "bot_redirect" && String(form.bot_policy ?? "") !== "redirect") {
           return null;
         }
         if ((name === "campaigns" || name === "sources") && key === "inbound_parameters") {
@@ -2130,6 +2146,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 save.isPending ||
                 detailBlocked ||
                 listsInvalid ||
+                botRedirectInvalid ||
                 selectorCatalogBlocked ||
                 Boolean(inboundError) ||
                 !String(form.name ?? "").trim()
@@ -2200,6 +2217,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         Lists
                       </button>{" "}
                       tab before saving.
+                    </p>
+                  )}
+                  {botRedirectError && (
+                    <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                      {botRedirectError}
                     </p>
                   )}
                   {tab === "Lists" ? (
@@ -2325,7 +2347,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     type="submit"
                     className="tc-btn tc-btn-primary"
                     data-testid="entity-form-submit"
-                    disabled={save.isPending || listsInvalid || Boolean(inboundError)}
+                    disabled={save.isPending || listsInvalid || botRedirectInvalid || Boolean(inboundError)}
                   >
                     {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
                   </button>

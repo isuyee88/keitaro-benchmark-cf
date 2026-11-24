@@ -151,7 +151,7 @@ function collectErrors(page: Page): string[] {
 const headerLabels = async (page: Page) =>
   (await page.getByTestId("click-table").locator("thead th").allInnerTexts()).map((h) => h.replace("⠿", "").trim());
 
-test("renders the 19 default columns with a single Click UUID", async ({ page }) => {
+test("renders the 22 default columns with a single Click UUID", async ({ page }) => {
   const errors = collectErrors(page);
   await mockClicks(page);
 
@@ -172,10 +172,13 @@ test("renders the 19 default columns with a single Click UUID", async ({ page })
     "City",
     "OS Logo",
     "Browser",
-    "Connection type",
     "Device type",
     "Device model",
     "Bot",
+    "Bot verdict",
+    "Bot class",
+    "TLS stack",
+    "QUIC",
     "UC (campaign)",
   ]);
   // 未采集列显式显示 —，不伪造空值。
@@ -276,7 +279,7 @@ test("column toggle persists in localStorage across reloads", async ({ page }) =
   await page.reload();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toHaveCount(0);
-  expect(await headerLabels(page)).toHaveLength(18);
+  expect(await headerLabels(page)).toHaveLength(21);
 
   expect(errors).toEqual([]);
 });
@@ -324,7 +327,7 @@ test("optional columns are searchable, selectable and retained after reload", as
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("2026");
   await page.getByTestId("column-picker").click();
   await page.getByRole("button", { name: "Reset", exact: true }).click();
-  await expect(page.getByTestId("click-table").locator("thead th")).toHaveCount(19);
+  await expect(page.getByTestId("click-table").locator("thead th")).toHaveCount(22);
 });
 
 test("optional captured columns display actual values and configured currency on direct entry", async ({ page }) => {

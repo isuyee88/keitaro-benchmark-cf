@@ -38,6 +38,18 @@ const enUS: Bundle = {
     send_query_params: {
       help: "Forward allowed incoming query parameters to the Offer. Attribution parameters are managed automatically.",
     },
+    bot_policy: {
+      label: "Bot policy",
+      help: "How clicks judged as bots are handled: Off does nothing; Tag only records the verdict; Block returns 403; Redirect sends to the Bot redirect URL; 404 returns not found.",
+    },
+    bot_min_verdict: {
+      label: "Minimum verdict",
+      help: "Minimum bot verdict that triggers this policy. Confirmed reacts only to high-confidence bots; Suspected also reacts to weaker signals.",
+    },
+    bot_redirect: {
+      label: "Bot redirect URL",
+      hint: "Only used when Bot policy is Redirect; must be an http(s) URL.",
+    },
   },
 };
 
@@ -71,6 +83,18 @@ const zhCN: Bundle = {
     send_se_referrer: { label: "传递 se_referrer", help: "将搜索引擎来源以 se_referrer 传给 Offer。" },
     use_title_as_keyword: { label: "用 <title> 作关键词", help: "未提供关键词时，使用落地页 <title> 作为关键词。" },
     send_query_params: { label: "透传查询参数", help: "将允许的入站查询参数转发给 Offer；归因参数由系统自动管理。" },
+    bot_policy: {
+      label: "Bot 策略",
+      help: "被判定为 Bot 的点击如何处理：Off 不处理；Tag only 仅记录判定；Block 返回 403；Redirect 跳转到 Bot 重定向 URL；404 返回未找到。",
+    },
+    bot_min_verdict: {
+      label: "最低判定",
+      help: "触发该策略的最低 Bot 判定。Confirmed 仅响应高置信 Bot；Suspected 也会响应较弱信号。",
+    },
+    bot_redirect: {
+      label: "Bot 重定向 URL",
+      hint: "仅当 Bot 策略为 Redirect 时使用；必须是 http(s) URL。",
+    },
   },
 };
 

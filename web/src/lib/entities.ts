@@ -220,6 +220,32 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "blacklist", label: "Blacklist (JSON)", type: "textarea" },
       { key: "whitelist", label: "Whitelist (JSON)", type: "textarea" },
       { key: "block_redirect", label: "Blocked redirect URL", type: "text" },
+      // Task 10：campaign 级 bot 策略三控件（bot_policy ∈ off|tag|block|redirect|404；
+      // bot_min_verdict ∈ confirmed|suspected；bot_redirect 仅 redirect 策略下显示，须为 http(s)）。
+      {
+        key: "bot_policy",
+        label: "Bot policy",
+        type: "select",
+        options: [
+          { value: "off", label: "Off" },
+          { value: "tag", label: "Tag only" },
+          { value: "block", label: "Block" },
+          { value: "redirect", label: "Redirect" },
+          { value: "404", label: "404" },
+        ],
+        defaultValue: "off",
+      },
+      {
+        key: "bot_min_verdict",
+        label: "Minimum verdict",
+        type: "select",
+        options: [
+          { value: "confirmed", label: "Confirmed" },
+          { value: "suspected", label: "Suspected" },
+        ],
+        defaultValue: "confirmed",
+      },
+      { key: "bot_redirect", label: "Bot redirect URL", type: "text", placeholder: "https://…" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
   },
