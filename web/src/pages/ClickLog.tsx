@@ -17,6 +17,7 @@ import FilterDialog from "../components/FilterDialog";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
+import { collectClicksForExport, exportNote as logExportNote, fitCsvToByteLimit } from "../lib/log-export";
 import { useDisplayCurrency } from "../lib/display-currency";
 import {
   ALL_COLUMN_KEYS,
@@ -140,11 +141,34 @@ function ClickLogView({
     log.resetPage();
   };
 
-  const exportCsv = () => {
-    downloadCsvAndRecord(
-      `clicks-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
-      clicksToCsv(rows, visibleColumns),
-    );
+  // #494：导出覆盖当前检索条件下的全部匹配行（跨页），不再只导出屏幕上的这一页。
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState<string | null>(null);
+  const exportCsv = async () => {
+    setExporting(true);
+    setExportNote(null);
+    try {
+      const result = await collectClicksForExport({
+        sinceIso: since,
+        untilIso: until,
+        filters,
+        ...(sort ? { sort: sort.key, order: sort.dir } : {}),
+      });
+      // 行数上限之外再按服务端 2 MB 内容上限裁剪：裁掉的行不能算进"已导出"。
+      const fitted = fitCsvToByteLimit(result.rows, (rows) => clicksToCsv(rows, visibleColumns));
+      downloadCsvAndRecord(`clicks-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`, fitted.csv, {
+        onRecordError: (error) =>
+          setExportNote((current) =>
+            [current, `Export history record failed: ${error.message}`].filter(Boolean).join(" "),
+          ),
+      });
+      const note = logExportNote({ rows: fitted.rows, truncated: result.truncated || fitted.trimmed });
+      setExportNote((current) => [current, note].filter(Boolean).join(" "));
+    } catch (e) {
+      setExportNote(`Export failed: ${(e as Error).message}`);
+    } finally {
+      setExporting(false);
+    }
   };
 
   const next = () => {
@@ -303,9 +327,15 @@ function ClickLogView({
         onPrev={log.previous}
         onNext={next}
         onExport={exportCsv}
-        exportLabel={`Export current page (${rows.length} rows)`}
-        exportDisabled={rows.length === 0}
+        exportLabel={exporting ? "Exporting…" : "Export matching rows"}
+        exportDisabled={rows.length === 0 || exporting}
       />
+
+      {exportNote && (
+        <p role="status" data-testid="export-note" className="mt-2 text-xs text-[var(--tc-text-muted)]">
+          {exportNote}
+        </p>
+      )}
 
       {filtersOpen && (
         <FilterDialog

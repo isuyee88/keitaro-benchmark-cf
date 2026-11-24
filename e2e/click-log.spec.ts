@@ -559,3 +559,49 @@ test("click IP cells retain the full IPv6 address", async ({ page }) => {
   await expect(cell).toHaveText(ip);
   expect(await cell.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
+
+test("#494 export covers every matching page, not just the visible rows", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  const recorded: string[] = [];
+  await page.route("**/api/admin/exports**", (r) => {
+    recorded.push((r.request().postDataJSON() as { content: string }).content);
+    return r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    });
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __csvText: string | null };
+    w.__csvText = null;
+    const orig = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob) => {
+      void blob.text().then((t) => {
+        w.__csvText = t;
+      });
+      return orig(blob);
+    };
+  });
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  expect(download.suggestedFilename()).toBe("clicks-log-24h.csv");
+  await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null, undefined, {
+    timeout: 15_000,
+  });
+  const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
+
+  // 60 行（跨 3 页）全部进入 CSV，而不是屏幕上的 25 行。
+  expect(parseCsv(csv ?? "")).toHaveLength(PAGED_ROWS.length + 1);
+  const exportReqs = requests.filter((r) => r.searchParams.get("limit") === "200");
+  expect(exportReqs.length).toBe(3);
+  expect(exportReqs[0].searchParams.has("before")).toBe(false);
+  expect(exportReqs[1].searchParams.get("before_id")).toBe(PAGED_ROWS[24].clickId);
+  await expect(page.getByTestId("export-note")).toHaveText("Exported 60 matching row(s).");
+  // 导出历史记录的是同一份全量内容；浏览位置保持不变。
+  await expect.poll(() => recorded.length).toBe(1);
+  expect(recorded[0].trim().split(/\r\n/)).toHaveLength(PAGED_ROWS.length + 1);
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+});

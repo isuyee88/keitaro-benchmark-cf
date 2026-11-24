@@ -321,3 +321,90 @@ test("CSV header matches visible columns and row count", async ({ page }, testIn
   expect(parsed).toHaveLength(ROWS.length + 1);
   expect(errors).toEqual([]);
 });
+
+test("#494 conversion export reuses the page's server sort-key mapping", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { requests });
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        row: { id: "1", file_name: "conversions-log-24h.csv", format: "csv", size_bytes: 1, created_at: "" },
+      }),
+    }),
+  );
+
+  // UI 列键 unique → 服务端 isUnique：直接透传会 400，导出必须与页面查询同一映射。
+  await page.goto("/reports/conversions?sort=unique&order=asc");
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await expect
+    .poll(
+      () =>
+        requests
+          .filter((r) => r.searchParams.get("limit") === "200")
+          .at(-1)
+          ?.searchParams.get("sort") ?? null,
+    )
+    .toBe("isUnique");
+
+  // UI 列键 status → 服务端 conversionType：屏幕按 conversion_type 排序，导出必须同序。
+  requests.length = 0;
+  await page.goto("/reports/conversions?sort=status&order=asc");
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await expect
+    .poll(
+      () =>
+        requests
+          .filter((r) => r.searchParams.get("limit") === "200")
+          .at(-1)
+          ?.searchParams.get("sort") ?? null,
+    )
+    .toBe("conversionType");
+});
+
+test("#494 export covers every matching page, not just the visible rows", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  const recorded: string[] = [];
+  await page.route("**/api/admin/exports**", (r) => {
+    recorded.push((r.request().postDataJSON() as { content: string }).content);
+    return r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    });
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __csvText: string | null };
+    w.__csvText = null;
+    const orig = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob) => {
+      void blob.text().then((t) => {
+        w.__csvText = t;
+      });
+      return orig(blob);
+    };
+  });
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+
+  const [_download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null, undefined, {
+    timeout: 15_000,
+  });
+  const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
+
+  // 120 行（跨 5 页）全部进入 CSV。
+  expect(parseCsv(csv ?? "")).toHaveLength(PAGED_ROWS.length + 1);
+  const exportReqs = requests.filter((r) => r.searchParams.get("limit") === "200");
+  expect(exportReqs.length).toBe(5);
+  expect(exportReqs[0].searchParams.has("before")).toBe(false);
+  await expect(page.getByTestId("export-note")).toHaveText("Exported 120 matching row(s).");
+  await expect.poll(() => recorded.length).toBe(1);
+  expect(recorded[0].trim().split(/\r\n/)).toHaveLength(PAGED_ROWS.length + 1);
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+});
