@@ -1,0 +1,4 @@
+# Task 13 —— Modal 批量运行的 Python 依赖（仅 bot-lab 目录内生效；仓库不新增运行时依赖）。
+# 云端镜像在 modal_app.py 内用 modal.Image.pip_install("playwright") 安装；此处列出本机/复现所用版本。
+modal>=1.4,<2
+playwright>=1.50
