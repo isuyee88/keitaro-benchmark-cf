@@ -1,7 +1,7 @@
 // Logs.tsx —— Maintenance → Logs（System / Received postbacks / S2S / Traffic / SSL）。
 // S2S task/attempt records have separate read-only views.
 // Clean log：仅 System（D1 rollup_runs）可删；Received（D1 conversions）无清理入口，Traffic（AE）无删除 API（#14）。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchClicks } from "../../lib/clicks";
@@ -20,6 +20,16 @@ interface RollupRun {
   ok: boolean;
   error: string | null;
   updatedAt: string;
+}
+
+/** #528：服务端检索输入去抖——连续输入只发一次请求。 */
+function useDebouncedValue<T>(value: T, ms = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return debounced;
 }
 
 interface HistoryCursor {
@@ -71,21 +81,33 @@ export default function Logs() {
   const help = useHelp();
   const [tab, setTab] = useState<Tab>("System");
   const [search, setSearch] = useState("");
+  const [level, setLevel] = useState<"" | "ok" | "error">("");
+  const [window, setWindow] = useState(newWindow);
+  // #528：检索下沉到服务端——跨页命中历史记录，而不是只过滤已加载的一页。
+  const query = useDebouncedValue(search.trim());
+  // 检索条件变化即回到结果第一页；否则会停在新结果集的第 N 页。
+  // 用渲染期重置（React 官方 "adjusting state when props change"），避免 effect 内同步 setState 的级联渲染。
+  const [prevSearch, setPrevSearch] = useState({ query, level });
+  if (prevSearch.query !== query || prevSearch.level !== level) {
+    setPrevSearch({ query, level });
+    setWindow(newWindow());
+  }
   const [cleanOpen, setCleanOpen] = useState(false);
   const [cutoff, setCutoff] = useState(defaultCutoff);
   const [cleaning, setCleaning] = useState(false);
   const [cleanResult, setCleanResult] = useState<string | null>(null);
-  const [window, setWindow] = useState(newWindow);
   const qc = useQueryClient();
   const cursor = window.cursors[window.page];
   const untilIso = new Date(window.snapshot).toISOString();
   const sinceIso = new Date(window.snapshot - 7 * 24 * 3600_000).toISOString();
-  const pageSize = tab === "System" ? 48 : 100;
-  const rollupParams = new URLSearchParams({ limit: "48", until_iso: untilIso });
+  const pageSize = 100;
+  const rollupParams = new URLSearchParams({ limit: String(pageSize), until_iso: untilIso });
   if (cursor) rollupParams.set("before", cursor.before);
+  if (query) rollupParams.set("q", query);
+  if (level) rollupParams.set("level", level);
 
   const rollup = useQuery({
-    queryKey: ["rollup-status", "maintenance", window.revision, window.page, cursor],
+    queryKey: ["rollup-status", "maintenance", window.revision, window.page, cursor, query, level],
     queryFn: ({ signal }) =>
       apiFetch<{ ok: true; runs: RollupRun[]; next_before?: string | null }>(
         `/api/admin/rollup/status?${rollupParams}`,
@@ -95,12 +117,13 @@ export default function Logs() {
     enabled: tab === "System",
   });
   const conversions = useQuery({
-    queryKey: ["maintenance-received", window.revision, window.page, cursor],
+    queryKey: ["maintenance-received", window.revision, window.page, cursor, query],
     queryFn: () =>
       fetchConversions({
         sinceIso,
         untilIso,
         limit: 100,
+        filters: query ? [{ field: "conversionId", operator: "CONTAINS", values: [query] }] : undefined,
         cursor: cursor ? { before: cursor.before, beforeId: Number(cursor.beforeId) || undefined } : undefined,
         contextSnapshotIso: cursor?.contextSnapshotIso,
       }),
@@ -108,12 +131,13 @@ export default function Logs() {
     enabled: tab === "Received postbacks",
   });
   const clicks = useQuery({
-    queryKey: ["maintenance-traffic", window.revision, window.page, cursor],
+    queryKey: ["maintenance-traffic", window.revision, window.page, cursor, query],
     queryFn: () =>
       fetchClicks({
         sinceIso,
         untilIso,
         limit: 100,
+        filters: query ? [{ field: "clickId", operator: "CONTAINS", values: [query] }] : undefined,
         cursor: cursor
           ? { before: cursor.before, beforeId: cursor.beforeId === undefined ? undefined : String(cursor.beforeId) }
           : undefined,
@@ -164,10 +188,12 @@ export default function Logs() {
     return [];
   }, [tab, rollup.data, conversions.data, clicks.data]);
 
+  // 三个数据 tab 的检索已在服务端完成（跨页）；SSL 是单条静态说明，仍按输入本地过滤。
   const filtered = useMemo(() => {
+    if (tab !== "SSL") return rows;
     const t = search.trim().toLowerCase();
     return t ? rows.filter((r) => `${r.ts} ${r.level} ${r.context} ${r.message}`.toLowerCase().includes(t)) : rows;
-  }, [rows, search]);
+  }, [rows, search, tab]);
 
   // Received postbacks summarize conversion states in the loaded, filtered rows.
   const summary = useMemo<LogSummary>(() => {
@@ -319,13 +345,15 @@ export default function Logs() {
           )}
           {showSummary && (
             <p className="mb-3 text-sm text-[var(--tc-muted)]">
-              Conversion states on the current page, filtered by search. These are not outbound delivery results.
+              Conversion states in the loaded records for the current search. These are not outbound delivery results.
             </p>
           )}
 
           {active && (
             <p className="mb-3 text-sm text-[var(--tc-muted)]">
-              Search and summary apply to the current page only. Use Next log page to browse older records.
+              {tab === "SSL"
+                ? "Search applies to this entry only."
+                : "Search runs on the server and covers every record in the window, not just this page."}
               {tab === "System"
                 ? " Hourly rollup records, newest first."
                 : ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded).`}
@@ -336,10 +364,23 @@ export default function Logs() {
             <input
               aria-label="日志搜索"
               className="tc-input w-[464px]"
-              placeholder="Search current page"
+              placeholder={tab === "System" ? "Search hour or error" : tab === "SSL" ? "Search" : "Search by ID"}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            {tab === "System" && (
+              <select
+                aria-label="日志级别"
+                className="tc-select w-[140px]"
+                data-testid="logs-level"
+                value={level}
+                onChange={(e) => setLevel(e.target.value as "" | "ok" | "error")}
+              >
+                <option value="">All levels</option>
+                <option value="ok">OK</option>
+                <option value="error">Error</option>
+              </select>
+            )}
             <button type="button" className="tc-btn ml-auto" onClick={() => setWindow(newWindow())} disabled={!active}>
               Reload
             </button>
