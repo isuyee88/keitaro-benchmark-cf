@@ -80,6 +80,8 @@ const MIGRATIONS = [
   "0059_domain_metadata.sql",
   "0060_domain_nameservers.sql",
   "0061_flow_custom_bot_ua.sql",
+  // Task 7：campaign 级 bot 策略三列（expand-only ADD COLUMN）。
+  "0062_campaign_bot_policy.sql",
 ];
 
 interface SqliteStatement {

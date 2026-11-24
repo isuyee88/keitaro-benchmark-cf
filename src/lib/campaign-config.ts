@@ -19,6 +19,11 @@ export interface CampaignConfig {
   blacklist: ListRule[];
   whitelist: ListRule[];
   blockRedirect: string;
+  // Task 7：campaign 级 bot 策略（bot_policy/bot_min_verdict/bot_redirect）；
+  // 旧 KV 快照缺字段 → 点击侧按 off/confirmed/"" 回退（fail-open，回归不破）。
+  botPolicy?: "off" | "tag" | "block" | "redirect" | "404";
+  botMinVerdict?: "confirmed" | "suspected";
+  botRedirect?: string;
   // #103：Flow 轮换档位（点击侧 Regular 组抽签策略）。旧缓存/墓碑无该字段 → undefined，
   // 点击侧按 "weighted" 回退（回归不破）。
   flowRotation?: "weighted" | "sequential" | "random";
@@ -66,6 +71,16 @@ export function buildCampaignConfig(row: Record<string, unknown>): CampaignConfi
     blacklist: parseListRules(typeof row.blacklist === "string" ? row.blacklist : null),
     whitelist: parseListRules(typeof row.whitelist === "string" ? row.whitelist : null),
     blockRedirect: typeof row.block_redirect === "string" ? row.block_redirect.trim().slice(0, 2048) : "",
+    // Task 7：zod 层已校验枚举/跳转，此处只做防御性收敛（旧行缺字段 → off/confirmed/""）。
+    botPolicy:
+      row.bot_policy === "tag" ||
+      row.bot_policy === "block" ||
+      row.bot_policy === "redirect" ||
+      row.bot_policy === "404"
+        ? row.bot_policy
+        : "off",
+    botMinVerdict: row.bot_min_verdict === "suspected" ? "suspected" : "confirmed",
+    botRedirect: typeof row.bot_redirect === "string" ? row.bot_redirect.trim().slice(0, 2048) : "",
     // #103：zod 层已校验枚举（entities.ts flow_rotation），此处只做防御性收敛。
     flowRotation: row.flow_rotation === "sequential" || row.flow_rotation === "random" ? row.flow_rotation : "weighted",
     // #135：0029/0016 列防御性读取（同 flowRotation 判据；zod 已校验，双保险）。
@@ -134,6 +149,9 @@ export function buildCampaignTombstone(campaignId: string): CampaignConfig {
     blacklist: [],
     whitelist: [],
     blockRedirect: "",
+    botPolicy: "off",
+    botMinVerdict: "confirmed",
+    botRedirect: "",
     flowRotation: "weighted",
     costModel: "cpc",
     cost: 0,

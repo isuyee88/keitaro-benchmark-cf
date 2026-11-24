@@ -1616,6 +1616,58 @@ describe("#schema-alignment 新字段 read-back（0029）", () => {
     expect(badBind.status).toBe(400);
   });
 
+  it("campaigns bot 策略三字段真写/回读一致 + 非法枚举/跳转 400（Task 7）", async () => {
+    for (const bot_policy of ["ban", "BLOCK", "blocked"]) {
+      const bad = await call("POST", "/api/admin/campaigns", { name: "C-bot", bot_policy });
+      expect(bad.status, bot_policy).toBe(400);
+    }
+    const badVerdict = await call("POST", "/api/admin/campaigns", { name: "C-bot", bot_min_verdict: "known" });
+    expect(badVerdict.status).toBe(400);
+    for (const bot_redirect of ["javascript:alert(1)", "https://", "https:// /x"]) {
+      const badRedirect = await call("POST", "/api/admin/campaigns", { name: "C-bot", bot_redirect });
+      expect(badRedirect.status, bot_redirect).toBe(400);
+    }
+
+    const created = await call("POST", "/api/admin/campaigns", {
+      name: "C-bot",
+      bot_policy: "redirect",
+      bot_min_verdict: "suspected",
+      bot_redirect: "https://bot.example/blocked",
+    });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.bot_policy).toBe("redirect");
+    expect(row.bot_min_verdict).toBe("suspected");
+    expect(row.bot_redirect).toBe("https://bot.example/blocked");
+
+    const reread = await call("GET", `/api/admin/campaigns/${row.id}`);
+    expect(((await reread.json()) as any).row).toMatchObject({
+      bot_policy: "redirect",
+      bot_min_verdict: "suspected",
+      bot_redirect: "https://bot.example/blocked",
+    });
+    expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({
+      botPolicy: "redirect",
+      botMinVerdict: "suspected",
+      botRedirect: "https://bot.example/blocked",
+    });
+
+    const badPut = await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "C-bot", bot_policy: "ban" });
+    expect(badPut.status).toBe(400);
+    const updated = await call("PUT", `/api/admin/campaigns/${row.id}`, {
+      name: "C-bot",
+      bot_policy: "404",
+      bot_min_verdict: "confirmed",
+      bot_redirect: "https://bot.example/404",
+    });
+    expect(updated.status).toBe(200);
+    expect(((await updated.json()) as any).row).toMatchObject({
+      bot_policy: "404",
+      bot_min_verdict: "confirmed",
+      bot_redirect: "https://bot.example/404",
+    });
+  });
+
   it("landings：#144 state 三态真写/更新真 + 界外 400 + 列表 state 过滤", async () => {
     const created = await call("POST", "/api/admin/landings", { name: "L-align", state: "paused" });
     expect(created.status).toBe(201);

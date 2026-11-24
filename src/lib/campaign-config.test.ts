@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { campaignConfigKey, syncCampaignConfig, tombstoneCampaignConfig } from "./campaign-config";
+import {
+  buildCampaignConfig,
+  buildCampaignTombstone,
+  campaignConfigKey,
+  syncCampaignConfig,
+  tombstoneCampaignConfig,
+} from "./campaign-config";
 
 describe("Campaign tracking outbound settings snapshot", () => {
   it("projects the persisted binding generation independently of metadata timestamps", async () => {
@@ -70,6 +76,46 @@ describe("Campaign tracking outbound settings snapshot", () => {
       useTitleAsKeyword: false,
       sendQueryParams: true,
       parameters: [],
+    });
+  });
+
+  it("projects campaign bot policy, minimum verdict and redirect target", async () => {
+    const put = vi.fn();
+    await syncCampaignConfig({ put } as unknown as KVNamespace, {
+      id: "campaign-bot",
+      bot_policy: "block",
+      bot_min_verdict: "suspected",
+      bot_redirect: "https://x.example",
+    });
+    expect(JSON.parse(put.mock.calls[0][1])).toMatchObject({
+      botPolicy: "block",
+      botMinVerdict: "suspected",
+      botRedirect: "https://x.example",
+    });
+    expect(
+      buildCampaignConfig({
+        id: "1",
+        bot_policy: "block",
+        bot_min_verdict: "suspected",
+        bot_redirect: "https://x.example",
+      }),
+    ).toMatchObject({
+      botPolicy: "block",
+      botMinVerdict: "suspected",
+      botRedirect: "https://x.example",
+    });
+  });
+
+  it("defaults missing bot policy fields to off/confirmed/empty (fail-open)", () => {
+    expect(buildCampaignConfig({ id: "1" })).toMatchObject({
+      botPolicy: "off",
+      botMinVerdict: "confirmed",
+      botRedirect: "",
+    });
+    expect(buildCampaignTombstone("1")).toMatchObject({
+      botPolicy: "off",
+      botMinVerdict: "confirmed",
+      botRedirect: "",
     });
   });
 });

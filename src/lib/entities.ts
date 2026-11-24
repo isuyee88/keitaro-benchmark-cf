@@ -305,6 +305,17 @@ export const campaignSchema = z.object({
     .nullable()
     .default(null)
     .refine((v) => v == null || v === "" || safeBlockRedirect(v) !== null, "block_redirect must be an http(s) URL"),
+  // Task 7：campaign 级 bot 策略（bot_policy ∈ off|tag|block|redirect|404；
+  // bot_min_verdict ∈ confirmed|suspected；bot_redirect 空或 http(s)）。
+  bot_policy: z.enum(["off", "tag", "block", "redirect", "404"]).default("off"),
+  bot_min_verdict: z.enum(["confirmed", "suspected"]).default("confirmed"),
+  bot_redirect: z
+    .string()
+    .trim()
+    .max(2048)
+    .nullable()
+    .default(null)
+    .refine((v) => v == null || v === "" || safeBlockRedirect(v) !== null, "bot_redirect must be an http(s) URL"),
   // F7 #15：Campaign General / Parameters / S2S postbacks。
   domain_id: idRef,
   alias: z.string().trim().max(128).nullable().default(null),
@@ -749,6 +760,9 @@ export const ENTITIES = {
       "whitelist",
       "list_mode",
       "block_redirect",
+      "bot_policy",
+      "bot_min_verdict",
+      "bot_redirect",
       "domain_id",
       "alias",
       "group_name",
