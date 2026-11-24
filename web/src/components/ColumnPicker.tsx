@@ -66,7 +66,14 @@ export default function ColumnPicker<K extends string>({
   const reorder = useColumnReorder(visible, (keys) => (onReorder ?? onChange)?.(keys));
   const allSelected = filtered.length > 0 && filtered.every((c) => visible.includes(c.key));
   return (
-    <details ref={anchorRef} className="relative" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details
+      ref={anchorRef}
+      className="relative"
+      /* #447：受控 open——非受控时父层重渲染（如窄视口关侧栏后全选列）会把面板关掉，
+         用户刚点的选择随即看不见了。 */
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary
         aria-label={label}
         className="tc-btn tc-icon-btn block cursor-pointer list-none [&::-webkit-details-marker]:hidden"

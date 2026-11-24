@@ -29,8 +29,9 @@ for (const path of [
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(path);
     await closeSidebar(page);
-    await page.getByTestId("column-picker").click();
     const panel = page.getByTestId("column-picker-panel");
+    // 面板可能已默认展开；无条件点击开关会把它关掉。
+    if (!(await panel.isVisible().catch(() => false))) await page.getByTestId("column-picker").click();
     const checkbox = panel.getByRole("checkbox").first();
     for (const width of [390, 768, 320]) {
       await page.setViewportSize({ width, height: 844 });
