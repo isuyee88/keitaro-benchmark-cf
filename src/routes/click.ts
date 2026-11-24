@@ -543,7 +543,7 @@ export async function executeClick(
   // #304 阶段1 影子期：Bot 证据可解释化写入（AE blob + ClickContextShard），只观察不改 isBot。
   // isBot 布尔严格保持 isLikelyBot || isConfiguredBot 口径，此处不触碰。
   const requestContext: ClickRequestContext = {
-    ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
+    ...extractClickRequestContext({ headers: input.headers, cf: input.cf }, requestUrl),
     ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
   };
   const shadowEvidence = evaluateBotEvidence(
