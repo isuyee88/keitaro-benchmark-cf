@@ -3,14 +3,17 @@
 // 名称全文 + 复制链接/报表/复制三动作；通过后再切主路由并迁移其余表格。
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActionIcon,
   Alert,
   Badge,
   Button,
+  Checkbox,
   Group,
   MantineProvider,
+  Paper,
   Select,
   Stack,
   Text,
@@ -20,24 +23,77 @@ import {
 } from "@mantine/core";
 import { DataTable, type DataTableColumn, type DataTableSortStatus } from "mantine-datatable";
 
-
 import "@mantine/core/styles.layer.css";
 import "mantine-datatable/styles.layer.css";
 import "./CampaignsMantine.css";
 
 import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
+import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
+import { entityHelpTopic } from "../lib/help";
 import { metricText, totalsText } from "../lib/entity-metrics";
+import { L } from "../lib/ui-label";
 import { downloadCsvAndRecord } from "../lib/exports";
-import { createEntity, createTrackingLink, listEntitiesPage, type EntityRow } from "../lib/entities";
+import {
+  bulkAssignGroup,
+  createEntity,
+  createTrackingLink,
+  listAllEntities,
+  listEntitiesPage,
+  type EntityRow,
+} from "../lib/entities";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 import { fromRowPage, parseCampaignListState, toRowPage, writeCampaignListState } from "../lib/campaign-list-state";
 import { RANGES, fetchDimensionReport, presetRange, type ReportRow } from "../lib/report";
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250];
 const SORTABLE = new Set(["id", "name", "cost"]);
+const COLUMN_STORAGE_KEY = "entity.columns.campaigns.v1";
+const DEFAULT_VISIBLE_KEYS = ENTITY_UI.campaigns.columns
+  .filter((column) => column.defaultVisible !== false)
+  .map((column) => column.key);
+const EXPORT_MAX_ROWS = 5000;
+const EXPORT_PAGE_SIZE = 250;
+const BULK_PAGE_SIZE = 200;
+
+function loadVisibleColumns(): string[] {
+  try {
+    const raw = localStorage.getItem(COLUMN_STORAGE_KEY);
+    if (!raw) return DEFAULT_VISIBLE_KEYS;
+    const parsed: unknown = JSON.parse(raw);
+    const keys = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { visible?: unknown }).visible)
+        ? (parsed as { visible: unknown[] }).visible
+        : null;
+    if (!keys) return DEFAULT_VISIBLE_KEYS;
+    const known = new Set(ENTITY_UI.campaigns.columns.map((column) => column.key));
+    const valid = keys.filter((key): key is string => typeof key === "string" && known.has(key));
+    return valid.length ? valid : DEFAULT_VISIBLE_KEYS;
+  } catch {
+    return DEFAULT_VISIBLE_KEYS;
+  }
+}
+
+function saveVisibleColumns(visible: string[]): void {
+  try {
+    const raw = localStorage.getItem(COLUMN_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    localStorage.setItem(
+      COLUMN_STORAGE_KEY,
+      JSON.stringify({
+        ...parsed,
+        visible,
+        order: Array.isArray(parsed.order) && parsed.order.length ? parsed.order : visible,
+        widths: parsed.widths && typeof parsed.widths === "object" ? parsed.widths : {},
+      }),
+    );
+  } catch {
+    /* localStorage may be unavailable; current view stays usable. */
+  }
+}
 
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 48em)").matches);
@@ -62,7 +118,6 @@ function useTcColorScheme(): "light" | "dark" {
   }, []);
   return scheme;
 }
-
 
 function CampaignNameActions({
   row,
@@ -92,7 +147,9 @@ function CampaignNameActions({
 
   return (
     <Group gap={2} wrap="nowrap" className="tc-name-actions">
-      <Tooltip label={copyError ?? (active ? (copied ? "已复制" : "复制 Campaign 链接") : "Campaign 未激活，无法签发链接")}>
+      <Tooltip
+        label={copyError ?? (active ? (copied ? "已复制" : "复制 Campaign 链接") : "Campaign 未激活，无法签发链接")}
+      >
         <ActionIcon
           size="sm"
           variant="subtle"
@@ -138,6 +195,8 @@ function CampaignNameActions({
 export default function CampaignsMantine() {
   const scheme = useTcColorScheme();
   const narrow = useIsNarrow();
+  useTranslation();
+  const help = useHelp();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [init] = useState(() =>
@@ -158,6 +217,18 @@ export default function CampaignsMantine() {
   });
   const [dateOpen, setDateOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [visibleKeys, setVisibleKeys] = useState<string[]>(loadVisibleColumns);
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [bulkGroup, setBulkGroup] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [selectAllBusy, setSelectAllBusy] = useState(false);
+  const [bulkResult, setBulkResult] = useState<{
+    updated: number;
+    failed: Array<{ id: string; reason: string }>;
+    error?: string;
+  } | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [duplicateBusyId, setDuplicateBusyId] = useState<string | null>(null);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
 
@@ -270,6 +341,118 @@ export default function CampaignsMantine() {
     }
   };
 
+  const pageIds = rows.map((row) => String(row.id));
+
+  const toggleColumn = (key: string, checked: boolean) => {
+    const next = checked ? [...new Set([...visibleKeys, key])] : visibleKeys.filter((entry) => entry !== key);
+    setVisibleKeys(next);
+    saveVisibleColumns(next);
+  };
+
+  const resetColumns = () => {
+    setVisibleKeys(DEFAULT_VISIBLE_KEYS);
+    saveVisibleColumns(DEFAULT_VISIBLE_KEYS);
+  };
+
+  const invertPage = () => {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const id of pageIds) {
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+      }
+      return [...next];
+    });
+  };
+
+  const selectAllMatching = async () => {
+    if (total === 0) return;
+    setSelectAllBusy(true);
+    setBulkResult(null);
+    try {
+      const ids: string[] = [];
+      for (let offset = 0; offset < Math.min(total, EXPORT_MAX_ROWS); offset += EXPORT_PAGE_SIZE) {
+        const data = await listEntitiesPage("campaigns", {
+          limit: EXPORT_PAGE_SIZE,
+          offset,
+          search: deferredSearch.trim() || undefined,
+          state: state || undefined,
+          group: group || undefined,
+          source: source || undefined,
+          sort,
+          order,
+        });
+        ids.push(...data.rows.map((row) => String(row.id)));
+        if (data.rows.length === 0) break;
+      }
+      setSelected([...new Set(ids)]);
+    } catch (error) {
+      setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
+    } finally {
+      setSelectAllBusy(false);
+    }
+  };
+
+  const runBulkAssign = async () => {
+    if (!bulkGroup || selected.length === 0) return;
+    if (!window.confirm(`Assign ${selected.length} selected campaign(s) to group "${bulkGroup}"?`)) return;
+    setBulkBusy(true);
+    setBulkResult(null);
+    let updated = 0;
+    let processed = 0;
+    const succeeded: string[] = [];
+    const failed: Array<{ id: string; reason: string }> = [];
+    try {
+      for (let index = 0; index < selected.length; index += BULK_PAGE_SIZE) {
+        const ids = selected.slice(index, index + BULK_PAGE_SIZE);
+        const result = await bulkAssignGroup("campaigns", ids, bulkGroup);
+        const failedIds = new Set(result.failed.map((failure) => failure.id));
+        succeeded.push(...ids.filter((id) => !failedIds.has(id)));
+        updated += result.updated;
+        failed.push(...result.failed);
+        processed += ids.length;
+      }
+      setBulkResult({ updated, failed });
+    } catch (error) {
+      failed.push(...selected.slice(processed).map((id) => ({ id, reason: "request failed" })));
+      setBulkResult({ updated, failed, error: (error as Error).message });
+    } finally {
+      setBulkBusy(false);
+    }
+    setSelected(failed.map((failure) => failure.id));
+    if (failed.length === 0) setBulkGroup("");
+    if (succeeded.length) await qc.invalidateQueries({ queryKey: ["mantine-campaigns"] });
+  };
+
+  const exportCsv = async () => {
+    setExportBusy(true);
+    setExportError(null);
+    try {
+      const all = await listAllEntities(
+        "campaigns",
+        {
+          search: deferredSearch.trim() || undefined,
+          state: state || undefined,
+          group: group || undefined,
+          source: source || undefined,
+          sort,
+          order,
+        },
+        { maxRows: EXPORT_MAX_ROWS },
+      );
+      const head = visibleCampaignColumns.map((column) => csvCell(column.label)).join(",");
+      const body = all
+        .map((row) => visibleCampaignColumns.map((column) => csvCell(campaignCellText(column, row))).join(","))
+        .join("\r\n");
+      const rangeKey = dateValue.kind === "preset" ? dateValue.key : init.range;
+      downloadCsvAndRecord(`campaigns-${rangeKey}.csv`, [head, body].join("\r\n"));
+    } catch (error) {
+      setExportError(`Export failed: ${(error as Error).message}. No file was downloaded.`);
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
   const widthByKey: Record<string, number> = {
     id: 72,
     name: narrow ? 200 : 320,
@@ -292,7 +475,7 @@ export default function CampaignsMantine() {
     cpc: 82,
   };
 
-  const visibleCampaignColumns = ENTITY_UI.campaigns.columns.filter((column) => column.defaultVisible !== false);
+  const visibleCampaignColumns = ENTITY_UI.campaigns.columns.filter((column) => visibleKeys.includes(column.key));
   const campaignCellText = (column: ListColumn, row: EntityRow): string => {
     if (column.kind === "id") return String(row.id);
     if (column.kind === "name") return String(row.name ?? row.id);
@@ -318,7 +501,7 @@ export default function CampaignsMantine() {
 
   const columns: DataTableColumn<EntityRow>[] = visibleCampaignColumns.map((column) => ({
     accessor: column.key,
-    title: column.label,
+    title: L(column.label),
     width: widthByKey[column.key] ?? 110,
     textAlign: column.align === "right" ? "right" : undefined,
     sortable: SORTABLE.has(column.key),
@@ -389,10 +572,10 @@ export default function CampaignsMantine() {
 
   return (
     <MantineProvider forceColorScheme={scheme} theme={{ fontFamily: "inherit", primaryColor: "blue" }}>
-      <Stack gap="sm" className="tc-mantine-page" data-testid="campaigns-page">
+      <Stack gap="sm" className="tc-mantine-page" data-testid="object-list-campaigns">
         <Group justify="space-between" align="flex-end">
           <div>
-            <Title order={2}>Campaigns</Title>
+            <Title order={2}>{L("Campaigns")}</Title>
             <Text size="xs" c="dimmed">
               Server pagination, sticky header, pinned name column, resizable columns.
             </Text>
@@ -401,16 +584,23 @@ export default function CampaignsMantine() {
         </Group>
 
         <Group gap="xs" align="flex-end" wrap="wrap">
-          <Button component={Link} to="/campaigns/new" data-testid="campaigns-create">
-            Create
-          </Button>
-          <Button component={Link} to="/groups" variant="default" data-testid="campaigns-groups">
-            Groups
+          <span data-testid="object-create">
+            <Button component={Link} to="/campaigns/new" data-testid="campaigns-create">
+              {L("Create")}
+            </Button>
+          </span>
+          <span data-testid="groups-link">
+            <Button component={Link} to="/groups" variant="default" data-testid="campaigns-groups">
+              {L("Groups")}
+            </Button>
+          </span>
+          <Button variant="subtle" data-testid="campaigns-help" onClick={() => help.open(entityHelpTopic("campaigns"))}>
+            {L("Help")}
           </Button>
           <div data-testid="campaigns-search">
             <TextInput
-              label="Search"
-              placeholder="Search campaigns"
+              label={L("Search")}
+              placeholder={L("Search")}
               value={search}
               onChange={(event) => {
                 setSearch(event.currentTarget.value);
@@ -421,8 +611,8 @@ export default function CampaignsMantine() {
           </div>
           <div data-testid="campaigns-filter-state">
             <Select
-              label="State"
-              placeholder="All states"
+              label={L("State")}
+              placeholder={L("All states")}
               clearable
               value={state}
               onChange={(value) => {
@@ -438,8 +628,8 @@ export default function CampaignsMantine() {
           </div>
           <div data-testid="campaigns-filter-group">
             <Select
-              label="Group"
-              placeholder="All groups"
+              label={L("Group")}
+              placeholder={L("All groups")}
               clearable
               searchable
               value={group}
@@ -453,8 +643,8 @@ export default function CampaignsMantine() {
           </div>
           <div data-testid="campaigns-filter-source">
             <Select
-              label="Source"
-              placeholder="All sources"
+              label={L("Source")}
+              placeholder={L("All sources")}
               clearable
               searchable
               value={source}
@@ -462,13 +652,16 @@ export default function CampaignsMantine() {
                 setSource(value);
                 resetPage();
               }}
-              data={(sourcesQ.data?.rows ?? []).map((row) => ({ value: String(row.id), label: String(row.name ?? row.id) }))}
+              data={(sourcesQ.data?.rows ?? []).map((row) => ({
+                value: String(row.id),
+                label: String(row.name ?? row.id),
+              }))}
               w={200}
             />
           </div>
           <div data-testid="campaigns-page-size">
             <Select
-              label="Rows"
+              label={L("Rows")}
               data={PAGE_SIZE_OPTIONS.map(String)}
               value={String(pageSize)}
               onChange={(value) => {
@@ -507,13 +700,44 @@ export default function CampaignsMantine() {
             loading={listQ.isFetching}
             onClick={() => void listQ.refetch()}
           >
-            Refresh
+            {L("Refresh")}
           </Button>
-          <Button variant="default" data-testid="campaigns-columns">
-            Columns
-          </Button>
-          <Button variant="default" data-testid="campaigns-export">
-            Export
+          <div className="relative">
+            <Button variant="default" data-testid="campaigns-columns" onClick={() => setColumnsOpen((value) => !value)}>
+              {L("Columns")}
+            </Button>
+            {columnsOpen && (
+              <Paper
+                shadow="md"
+                p="sm"
+                withBorder
+                className="absolute right-0 top-10 z-50 w-[240px]"
+                data-testid="campaigns-columns-panel"
+              >
+                <Stack gap={4}>
+                  {ENTITY_UI.campaigns.columns.map((column) => (
+                    <Checkbox
+                      key={column.key}
+                      label={L(column.label)}
+                      checked={visibleKeys.includes(column.key)}
+                      data-testid={`campaigns-column-option-${column.key}`}
+                      onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
+                    />
+                  ))}
+                  <Button size="xs" variant="subtle" data-testid="campaigns-columns-reset" onClick={resetColumns}>
+                    {L("Reset")}
+                  </Button>
+                </Stack>
+              </Paper>
+            )}
+          </div>
+          <Button
+            variant="default"
+            data-testid="campaigns-export"
+            loading={exportBusy}
+            onClick={() => void exportCsv()}
+          >
+            {L("Export")}
           </Button>
         </Group>
 
@@ -530,6 +754,76 @@ export default function CampaignsMantine() {
         {statsQ.error && (
           <Alert color="yellow" title="Metrics unavailable">
             {(statsQ.error as Error).message}
+          </Alert>
+        )}
+
+        {selected.length > 0 && (
+          <Group gap="xs" wrap="wrap" data-testid="campaigns-bulk-bar">
+            <Text size="sm" fw={600} data-testid="campaigns-bulk-count">
+              {selected.length} selected
+            </Text>
+            {selected.length < total && (
+              <Button
+                size="xs"
+                variant="default"
+                data-testid="campaigns-bulk-select-all"
+                loading={selectAllBusy}
+                onClick={() => void selectAllMatching()}
+              >
+                Select all {Math.min(total, EXPORT_MAX_ROWS)}
+              </Button>
+            )}
+            <Button size="xs" variant="default" data-testid="campaigns-bulk-invert-page" onClick={invertPage}>
+              Invert page
+            </Button>
+            <Button
+              size="xs"
+              variant="default"
+              data-testid="campaigns-bulk-clear"
+              onClick={() => {
+                setSelected([]);
+                setBulkResult(null);
+                setBulkGroup("");
+              }}
+            >
+              Clear
+            </Button>
+            <div data-testid="campaigns-bulk-assign-group">
+              <Select
+                placeholder="Assign to group..."
+                data={(groupsQ.data?.rows ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
+                value={bulkGroup}
+                onChange={(value) => setBulkGroup(value ?? "")}
+                w={200}
+                size="xs"
+              />
+            </div>
+            <Button
+              size="xs"
+              data-testid="campaigns-bulk-assign"
+              disabled={!bulkGroup || bulkBusy}
+              loading={bulkBusy}
+              onClick={() => void runBulkAssign()}
+            >
+              Assign
+            </Button>
+          </Group>
+        )}
+        {bulkResult && (
+          <Alert
+            color={bulkResult.error || bulkResult.failed.length ? "yellow" : "green"}
+            data-testid="campaigns-bulk-result"
+            withCloseButton
+            onClose={() => setBulkResult(null)}
+          >
+            {bulkResult.error
+              ? `Bulk action stopped: ${bulkResult.error}`
+              : `Assigned ${bulkResult.updated} of ${bulkResult.updated + bulkResult.failed.length}`}
+          </Alert>
+        )}
+        {exportError && (
+          <Alert color="red" data-testid="campaigns-export-error" withCloseButton onClose={() => setExportError(null)}>
+            {exportError}
           </Alert>
         )}
 

@@ -34,6 +34,7 @@ async function mockApi(page: Page) {
   const listRequests: URL[] = [];
   const duplicateBodies: unknown[] = [];
   const exportBodies: unknown[] = [];
+  const bulkBodies: unknown[] = [];
 
   // Catch-all first (Playwright routes are LIFO; specifics below win).
   await page.route("**/api/**", (route) =>
@@ -126,9 +127,10 @@ async function mockApi(page: Page) {
       json: { ok: true, url: "https://t.demo.example/c/1", token: null, campaignId: "1", offerId: "", issuedAt: "" },
     }),
   );
-  await page.route("**/api/admin/campaigns/bulk-group", (route) =>
-    route.fulfill({ json: { ok: true, updated: 1, failed: [] } }),
-  );
+  await page.route("**/api/admin/campaigns/bulk-group", (route) => {
+    bulkBodies.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
+  });
   await page.route("**/api/admin/exports", (route) => {
     if (route.request().method() === "POST") {
       exportBodies.push(route.request().postDataJSON());
@@ -137,7 +139,7 @@ async function mockApi(page: Page) {
     return route.fulfill({ json: { ok: true, rows: [], total: 0 } });
   });
 
-  return { listRequests, duplicateBodies, exportBodies };
+  return { listRequests, duplicateBodies, exportBodies, bulkBodies };
 }
 
 test.describe("campaigns page", () => {
@@ -188,6 +190,7 @@ test.describe("campaigns page", () => {
 });
 test.describe("campaigns page table", () => {
   test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
     await mockApi(page);
     await page.goto("/campaigns-mantine");
     await expect(page.getByTestId("campaigns-table")).toBeVisible();
@@ -269,6 +272,7 @@ test.describe("campaigns page row actions", () => {
   test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
   test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
     await mockApi(page);
     await page.goto("/campaigns-mantine");
     await expect(page.getByTestId("campaigns-table").locator("tbody tr").first()).toBeVisible();
@@ -291,10 +295,7 @@ test.describe("campaigns page row actions", () => {
   });
 
   test("report action targets the campaign report", async ({ page }) => {
-    await expect(page.getByTestId("row-report-1")).toHaveAttribute(
-      "href",
-      "/reports/create?dim=campaignId&value=1",
-    );
+    await expect(page.getByTestId("row-report-1")).toHaveAttribute("href", "/reports/create?dim=campaignId&value=1");
   });
 
   test("duplicate posts a copied campaign", async ({ page }) => {
@@ -308,15 +309,118 @@ test.describe("campaigns page row actions", () => {
 
   test("row export downloads a CSV and records it", async ({ page }) => {
     const { exportBodies } = await mockApi(page);
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.getByTestId("row-export-1").click(),
-    ]);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("row-export-1").click()]);
     expect(download.suggestedFilename()).toBe("campaign-1.csv");
     const path = await download.path();
     const content = await readFile(path!, "utf8");
     expect(content).toContain("Name");
     expect(content).toContain("landing-compat-prepare");
     await expect.poll(() => exportBodies.length).toBe(1);
+  });
+});
+
+test.describe("campaigns page bulk and columns", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-table").locator("tbody tr").first()).toBeVisible();
+  });
+
+  test("column picker hides and restores columns across reload", async ({ page }) => {
+    const header = page.getByTestId("campaigns-table").locator("thead th", { hasText: "Clicks" });
+    await expect(header).toBeVisible();
+
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
+    await expect(header).toHaveCount(0);
+
+    await page.reload();
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+    await expect(page.getByTestId("campaigns-table").locator("thead th", { hasText: "Clicks" })).toHaveCount(0);
+
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByTestId("campaigns-columns-reset").click();
+    await expect(page.getByTestId("campaigns-table").locator("thead th", { hasText: "Clicks" })).toBeVisible();
+  });
+
+  test("bulk selection can select all filtered rows, invert the page and clear", async ({ page }) => {
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await expect(page.getByTestId("campaigns-bulk-bar")).toBeVisible();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected");
+
+    await page.getByTestId("campaigns-bulk-select-all").click();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("60 selected");
+
+    await page.getByTestId("campaigns-bulk-invert-page").click();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("35 selected");
+
+    await page.getByTestId("campaigns-bulk-clear").click();
+    await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
+  });
+
+  test("bulk assign sends the selected ids and chosen group", async ({ page }) => {
+    const { bulkBodies } = await mockApi(page);
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Group A", exact: true }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("campaigns-bulk-assign").click();
+    await expect.poll(() => bulkBodies.length).toBe(1);
+    expect(bulkBodies[0]).toMatchObject({ ids: ["1"], group: "Group A" });
+    await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Assigned 1");
+  });
+
+  test("export all downloads every filtered row and records the file", async ({ page }) => {
+    const { exportBodies } = await mockApi(page);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("campaigns-export").click()]);
+    expect(download.suggestedFilename()).toBe("campaigns-24h.csv");
+    const content = await readFile((await download.path())!, "utf8");
+    expect(content).toContain("Name");
+    expect(content).toContain("Campaign 60");
+    await expect.poll(() => exportBodies.length).toBe(1);
+    expect((exportBodies[0] as { fileName?: string }).fileName).toBe("campaigns-24h.csv");
+  });
+});
+
+test.describe("campaigns page locale and responsiveness", () => {
+  test("zh-CN renders Chinese toolbar and headers", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "zh-CN"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-create")).toHaveText("新建");
+    await expect(page.getByTestId("campaigns-groups")).toHaveText("分组");
+    await expect(page.getByTestId("campaigns-table").locator("thead th", { hasText: "点击" })).toBeVisible();
+    await expect(page.getByTestId("campaigns-table").locator("thead th", { hasText: "名称" })).toBeVisible();
+  });
+
+  test("390px viewport has no page overflow and does not pin the name column", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+    const layout = await page.evaluate(() => ({
+      innerWidth: window.innerWidth,
+      docWidth: document.documentElement.scrollWidth,
+      pinned: document.querySelectorAll("td[data-pinned=left]").length,
+      tableWidth: Math.round(document.querySelector("table")?.getBoundingClientRect().width ?? 0),
+    }));
+    expect(layout.docWidth).toBeLessThanOrEqual(layout.innerWidth);
+    expect(layout.pinned).toBe(0);
+    expect(layout.tableWidth).toBeGreaterThan(layout.innerWidth);
+  });
+
+  test("dark theme follows the stored theme", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("i18nextLng", "en-US");
+      localStorage.setItem("tc-theme", "dark");
+    });
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.getAttribute("data-mantine-color-scheme")))
+      .toBe("dark");
   });
 });
