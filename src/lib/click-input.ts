@@ -7,6 +7,7 @@ import {
   type InboundAliases,
 } from "../../shared/flow-filters";
 import { isLikelyBot, parseBrowser, parseDevice, parseOs, parseKeyword, searchEngineName } from "./dimensions";
+import type { BotClass, BotVerdict } from "./bot-evidence";
 
 export type ClickInputUnavailableReason = "not_provided" | "invalid" | "not_identified" | "provider_unavailable";
 export type ClickInputValue =
@@ -34,6 +35,10 @@ export interface ClickInputOptions {
   sourceFallback?: string;
   /** Result of the configured Bot rules, if already evaluated by the caller. */
   isBot?: boolean;
+  /** Shadow bot verdict from evaluateBotEvidence, if already computed by the caller. */
+  botVerdict?: BotVerdict;
+  /** Shadow bot class from evaluateBotEvidence, if already computed by the caller. */
+  botClass?: BotClass;
 }
 
 const available = (value: string): ClickInputValue => ({ state: "available", value });
@@ -216,6 +221,8 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
   values.os_version = osVersion(ua);
   values.browser_version = browserVersion(ua);
   values.bot = available(String(bot));
+  values.bot_verdict = options.botVerdict ? available(options.botVerdict) : unavailable("not_provided");
+  values.bot_class = options.botClass ? available(options.botClass) : unavailable("not_provided");
   values.referrer = available(referrer);
   values.empty_referrer = available(String(!referrer));
   values.x_requested_with = available(clean(options.headers?.get("x-requested-with") ?? ""));

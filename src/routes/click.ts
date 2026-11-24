@@ -573,6 +573,8 @@ export async function executeClick(
     cf: input.cf,
     ip: ip === "0.0.0.0" ? undefined : ip,
     isBot,
+    botVerdict: shadowEvidence.verdict,
+    botClass: shadowEvidence.class,
     campaignAliases: entryCampaignCfg?.inboundAliases,
     sourceAliases: live
       ? live.sourceAliases

@@ -46,6 +46,8 @@ export const FLOW_FILTER_CATALOG: readonly FlowFilterDefinition[] = Object.freez
   definition("limit_clicks", "Limit clicks", "Other", "click_counts", "count"),
   definition("uniqueness", "Campaign uniqueness", "Other", "uniqueness", "boolean"),
   definition("bot", "Bot", "Other", "bot_rules", "boolean"),
+  definition("bot_verdict", "Bot verdict", "Other", "bot_rules"),
+  definition("bot_class", "Bot class", "Other", "bot_rules"),
   definition("sourceid", "Traffic source", "Parameters", "request"),
   definition("parameter", "Parameter", "Parameters", "request", "parameter"),
   definition("keyword", "Keyword", "Parameters", "request"),
@@ -202,6 +204,17 @@ const rowSchema = z
   })
   .strict();
 
+const BOT_VERDICT_VALUES = new Set(["confirmed", "suspected", "unknown"]);
+const BOT_CLASS_VALUES = new Set([
+  "declared_crawler",
+  "script_client",
+  "headless_browser",
+  "automation_suspected",
+  "proxy_suspected",
+  "none",
+  "unknown",
+]);
+
 export function flowFilterRowError(row: FlowFilterRow): string | null {
   const definition = flowFilterDefinition(row.type);
   if (!definition) return "unknown filter type";
@@ -219,6 +232,10 @@ export function flowFilterRowError(row: FlowFilterRow): string | null {
     return "boolean values must be true or false";
   if (row.type === "country" && row.values.some((v) => v !== "@empty" && !/^[A-Za-z]{2}$/.test(v)))
     return "country must be a two-letter code";
+  if (row.type === "bot_verdict" && row.values.some((v) => !BOT_VERDICT_VALUES.has(v)))
+    return "bot_verdict must be confirmed, suspected or unknown";
+  if (row.type === "bot_class" && row.values.some((v) => !BOT_CLASS_VALUES.has(v)))
+    return "bot_class must be one of the recognized bot classes";
   if (row.type === "ip" && row.values.some((v) => !validFilterIpRule(v)))
     return "IP values must be addresses, CIDR or ordered full-address intervals";
   if (

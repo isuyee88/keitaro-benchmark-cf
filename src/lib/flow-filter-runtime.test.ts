@@ -248,4 +248,44 @@ describe("Flow filters evaluate actual normalized input", () => {
       rows: [{ reason: "unknown_filter" }],
     });
   });
+
+  it("matches bot_verdict and bot_class against the shadow verdict/class", () => {
+    const confirmed = normalizeClickInput({
+      url: new URL("https://track.test/c/t"),
+      botVerdict: "confirmed",
+      botClass: "script_client",
+    });
+    const unknown = normalizeClickInput({ url: new URL("https://track.test/c/t"), botVerdict: "unknown" });
+    const config = (type: string, values: string[]) => ({
+      version: 2 as const,
+      mode: "AND" as const,
+      rows: [{ type, values, match: "exact" as const, mode: "IS" as const, valueMode: "OR" as const }],
+    });
+    expect(evaluateFlowFilters(config("bot_verdict", ["confirmed"]), confirmed).state).toBe("match");
+    expect(evaluateFlowFilters(config("bot_verdict", ["unknown"]), unknown).state).toBe("match");
+    expect(evaluateFlowFilters(config("bot_verdict", ["confirmed"]), unknown).state).toBe("no_match");
+    expect(evaluateFlowFilters(config("bot_class", ["script_client"]), confirmed).state).toBe("match");
+    expect(evaluateFlowFilters(config("bot_class", ["headless_browser"]), confirmed).state).toBe("no_match");
+  });
+
+  it("reports invalid_configuration for out-of-enum bot verdict and class values", () => {
+    const input = normalizeClickInput({
+      url: new URL("https://track.test/c/t"),
+      botVerdict: "confirmed",
+      botClass: "script_client",
+    });
+    const config = (type: string, values: string[]) => ({
+      version: 2 as const,
+      mode: "AND" as const,
+      rows: [{ type, values, match: "exact" as const, mode: "IS" as const, valueMode: "OR" as const }],
+    });
+    expect(evaluateFlowFilters(config("bot_verdict", ["maybe"]), input)).toMatchObject({
+      state: "unavailable",
+      rows: [{ reason: "invalid_configuration" }],
+    });
+    expect(evaluateFlowFilters(config("bot_class", ["robot"]), input)).toMatchObject({
+      state: "unavailable",
+      rows: [{ reason: "invalid_configuration" }],
+    });
+  });
 });

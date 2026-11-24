@@ -94,6 +94,8 @@ describe("shared Flow filter contract", () => {
     { type: "ip", values: ["999.0.0.1"] },
     { type: "ip", values: ["10.0.0.1-10.0.0.0"] },
     { type: "ip", values: ["2001:db8::1%eth0-2001:db8::2%eth0"] },
+    { type: "bot_verdict", values: ["maybe"] },
+    { type: "bot_class", values: ["robot"] },
   ])("rejects an unsupported or invalid new row: %j", (row) => {
     expect(parseFlowFilters({ version: 2, rows: [row] }).ok).toBe(false);
   });
@@ -137,6 +139,14 @@ describe("shared Flow filter contract", () => {
     });
     expect(FLOW_FILTER_CATALOG.find((item) => item.type === "operator")).toMatchObject({
       availability: "provider_required",
+    });
+    expect(FLOW_FILTER_CATALOG.find((item) => item.type === "bot_verdict")).toMatchObject({
+      dependency: "bot_rules",
+      availability: "supported",
+    });
+    expect(FLOW_FILTER_CATALOG.find((item) => item.type === "bot_class")).toMatchObject({
+      dependency: "bot_rules",
+      availability: "supported",
     });
     expect(FLOW_FILTER_CATALOG.filter((item) => /^sub_id_\d+$/.test(item.type))).toHaveLength(10);
   });

@@ -196,6 +196,22 @@ describe("one normalized click input", () => {
     expect(input.values.connection_type).toMatchObject({ state: "unavailable" });
   });
 
+  it("maps shadow bot verdict and class into filter values", () => {
+    const input = normalizeClickInput({
+      url: new URL("https://track.test/c/t"),
+      botVerdict: "confirmed",
+      botClass: "script_client",
+    });
+    expect(input.values.bot_verdict).toEqual({ state: "available", value: "confirmed" });
+    expect(input.values.bot_class).toEqual({ state: "available", value: "script_client" });
+  });
+
+  it("leaves bot verdict and class unavailable when shadow evidence is absent", () => {
+    const input = normalizeClickInput({ url: new URL("https://track.test/c/t") });
+    expect(input.values.bot_verdict).toMatchObject({ state: "unavailable", reason: "not_provided" });
+    expect(input.values.bot_class).toMatchObject({ state: "unavailable", reason: "not_provided" });
+  });
+
   it("cleans and bounds data without accepting prototype properties", () => {
     const input = normalizeClickInput({
       url: new URL(
