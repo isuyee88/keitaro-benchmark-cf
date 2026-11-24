@@ -3,11 +3,11 @@
   "coverage": {
     "total": 200,
     "ceiling": 200,
-    "human": 11,
+    "human": 9,
     "script_client": 100,
-    "headless_browser": 72,
+    "headless_browser": 74,
     "spoofed": 17,
-    "humanAvailable": 11,
+    "humanAvailable": 9,
     "scriptAvailable": 582,
     "headlessOrSpoofedAvailable": 103,
     "sources": ["c41-recent.json", "real-browser.json"]
@@ -2698,21 +2698,6 @@
       "sourceFile": "c41-recent.json"
     },
     {
-      "clickId": "90673dcd-90e8-469c-8fb4-6d8f29e6298e",
-      "source": {
-        "ua": "Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)",
-        "tlsClientCiphersSha1": "6d0Zq/yC8Gnbb+GDvF+sqpbMoeU=",
-        "httpProtocol": "HTTP/1.1",
-        "acceptLanguageHeader": "en",
-        "clientAcceptEncoding": "gzip, br",
-        "clientQuicRtt": 0,
-        "clientTcpRtt": 10
-      },
-      "labelClass": "human",
-      "labelVerdict": "unknown",
-      "sourceFile": "real-browser.json"
-    },
-    {
       "clickId": "946e8ff6-d7fe-46e5-9428-4e85b0feac13",
       "source": {
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36",
@@ -2982,6 +2967,34 @@
       "sourceFile": "c41-recent.json"
     },
     {
+      "clickId": "d139e0ce-72b2-4dc1-b464-d3383920ee25",
+      "source": {
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36",
+        "tlsClientCiphersSha1": "KuGfs2vBuh8l0G+IPFHc60e2nNk=",
+        "httpProtocol": "HTTP/2",
+        "clientAcceptEncoding": "gzip, deflate, br",
+        "clientQuicRtt": 0,
+        "clientTcpRtt": 223
+      },
+      "labelClass": "headless_browser",
+      "labelVerdict": "confirmed",
+      "sourceFile": "c41-recent.json"
+    },
+    {
+      "clickId": "d4ebc631-2a4d-4e83-b7da-dd1f452670ad",
+      "source": {
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36",
+        "tlsClientCiphersSha1": "KuGfs2vBuh8l0G+IPFHc60e2nNk=",
+        "httpProtocol": "HTTP/2",
+        "clientAcceptEncoding": "gzip, deflate, br",
+        "clientQuicRtt": 0,
+        "clientTcpRtt": 216
+      },
+      "labelClass": "headless_browser",
+      "labelVerdict": "confirmed",
+      "sourceFile": "c41-recent.json"
+    },
+    {
       "clickId": "e544bdcd-21ef-49bd-bcf3-15a530398184",
       "source": {
         "ua": "Mozilla/5.0 (Windows NT 10.0; Microsoft Windows 10.0.26200; zh-CN) PowerShell/7.6.9",
@@ -3011,21 +3024,6 @@
       "labelClass": "human",
       "labelVerdict": "unknown",
       "sourceFile": "c41-recent.json"
-    },
-    {
-      "clickId": "fe1bf44c-ccdd-47c7-aa71-0a0b1f214ec5",
-      "source": {
-        "ua": "Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)",
-        "tlsClientCiphersSha1": "6d0Zq/yC8Gnbb+GDvF+sqpbMoeU=",
-        "httpProtocol": "HTTP/1.1",
-        "acceptLanguageHeader": "en",
-        "clientAcceptEncoding": "gzip, br",
-        "clientQuicRtt": 0,
-        "clientTcpRtt": 13
-      },
-      "labelClass": "human",
-      "labelVerdict": "unknown",
-      "sourceFile": "real-browser.json"
     },
     {
       "clickId": "ff13ef0d-f23b-478b-98a1-9635d0224447",

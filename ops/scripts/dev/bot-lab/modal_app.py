@@ -443,7 +443,7 @@ async def run_cell(client: str, network: str, proxy_url: str, target: str, runs:
                 edge, nav, ping = await browser_run(client, target, ping_url, proxy_url)
             elif client == "node-fetch":
                 edge, nav, ping, proxy_applied, stderr_text = run_node_fetch_run(target, ping_url, proxy_url)
-                extra = {"proxyApplied": proxy_applied, "stderr": truncate(stderr_text) if stderr_text else None}
+                extra = {"proxyApplied": proxy_applied, "stderr": truncate(redact(stderr_text)) if stderr_text else None}
             elif client == "curl":
                 edge, nav, ping = run_curl_run(target, ping_url, proxy_url)
             else:
@@ -455,7 +455,7 @@ async def run_cell(client: str, network: str, proxy_url: str, target: str, runs:
             print(f"[modal run_cell] error {redact(client)}/{redact(network)} #{n}: {redact(exc)}", file=sys.stderr, flush=True)
             rec = make_record(run_id, client, network, target, None, None, None, "error")
             rec["proxyApplied"] = exc.proxy_applied
-            rec["stderr"] = truncate(str(exc), 500)
+            rec["stderr"] = truncate(redact(str(exc)), 500)
             records.append(rec)
         except Exception as exc:
             # 不在错误里打印代理凭据。

@@ -187,6 +187,16 @@ describe("Click API v3", () => {
     expect(options?.input?.ip).toBe(override ? "198.51.100.8" : undefined);
   });
 
+  it("marks authenticated Click API calls api:true so a no-ip Node/script caller is never judged bot", async () => {
+    const response = await request(`token=${encodeURIComponent(token)}&user_agent=node`, { authorization });
+    expect(response.status).toBe(200);
+    expect(runClick).toHaveBeenCalledTimes(1);
+    const options = vi.mocked(runClick).mock.calls[0][2];
+    expect(options?.api).toBe(true);
+    expect(options?.input?.ip).toBeUndefined();
+    expect(options?.input?.headers.get("user-agent")).toBe("node");
+  });
+
   it("omits an origin landing declaration when the caller did not supply it", async () => {
     const body = (await (await request("info=1", { authorization })).json()) as ClickApiResponse;
     expect(body.info).not.toHaveProperty("origin_landing_id");

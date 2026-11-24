@@ -58,6 +58,8 @@ const REASON_WEIGHTS: Record<string, number> = {
   empty_ua: 35,
   "list:ua": 30,
   "tls_version:lt12": 30,
+  "bm:corp_proxy": 30,
+  "bm:detection_ids": 30,
   "client_hints:brand_mismatch": 25,
   hosting_org: 25,
   "heuristic:ua": 25,
@@ -286,6 +288,9 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
       if (uaTlsMismatch) byName.add("ua:tls_mismatch");
       if (typeof source.headerCount === "number" && source.headerCount < 8 && source.ua.includes("Mozilla/"))
         byName.add("hdr:sparse");
+      // botManagement 弱证据（有则加分，§5.1）：corpProxy=true 或 detectionIds 非空。
+      if (source.corpProxy === true) byName.add("bm:corp_proxy");
+      if (Array.isArray(source.detectionIds) && source.detectionIds.length > 0) byName.add("bm:detection_ids");
     }
 
     // —— UA/名单证据（与 isConfiguredBot 语义对齐）——
@@ -361,6 +366,8 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
   else if (weakCount >= 2) cls = "automation_suspected";
   else if (evidence.length === 0) cls = "none";
   else cls = "unknown";
+  // 单条矛盾弱证据可判 suspected，但 class 阶梯落空；补足为 automation_suspected，避免 verdict/class 不一致。
+  if (verdict === "suspected" && cls === "unknown") cls = "automation_suspected";
 
   return {
     reasons,

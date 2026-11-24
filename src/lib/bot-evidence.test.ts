@@ -388,6 +388,16 @@ describe("evaluateBotEvidence v2: verdict/class/TLS stack/QUIC（Task 4）", () 
     expect(e.verdict).toBe("suspected");
   });
 
+  it("lone client_hints:missing contradiction → suspected AND class automation_suspected", () => {
+    const e = ev({
+      ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      secChUa: undefined,
+      httpProtocol: "HTTP/2",
+    });
+    expect(e.verdict).toBe("suspected");
+    expect(e.class).toBe("automation_suspected");
+  });
+
   it("no evidence → unknown / none", () => {
     const e = ev({});
     expect(e.verdict).toBe("unknown");
@@ -446,5 +456,46 @@ describe("evaluateBotEvidence v2: verdict/class/TLS stack/QUIC（Task 4）", () 
     expect(e.verdict).toBe("confirmed");
     expect(e.reasons).toContain("tls_stack:node");
     expect(e.reasons).not.toContain("trust:excluded");
+  });
+});
+
+describe("evaluateBotEvidence v2: botManagement weak tokens（§5.1 corp_proxy/detection_ids）", () => {
+  it("corpProxy:true alone → weak token + unknown (not confirmed/suspected)", () => {
+    const e = ev({ corpProxy: true });
+    expect(e.reasons).toContain("bm:corp_proxy");
+    expect(e.verdict).toBe("unknown");
+    expect(e.class).not.toBe("confirmed");
+  });
+
+  it("detectionIds non-empty alone → weak token + unknown", () => {
+    const e = ev({ detectionIds: [1] });
+    expect(e.reasons).toContain("bm:detection_ids");
+    expect(e.verdict).toBe("unknown");
+  });
+
+  it("empty detectionIds and false/corpProxy string do not emit tokens", () => {
+    expect(ev({ detectionIds: [] }).reasons).not.toContain("bm:detection_ids");
+    expect(ev({ corpProxy: false }).reasons).not.toContain("bm:corp_proxy");
+    expect(ev({ corpProxy: "Google apps" }).reasons).not.toContain("bm:corp_proxy");
+  });
+
+  it("both tokens + a contradiction → suspected", () => {
+    const e = ev({
+      ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      httpProtocol: "HTTP/2",
+      corpProxy: true,
+      detectionIds: [1],
+    });
+    expect(e.reasons).toContain("bm:corp_proxy");
+    expect(e.reasons).toContain("bm:detection_ids");
+    expect(e.reasons).toContain("client_hints:missing");
+    expect(e.verdict).toBe("suspected");
+  });
+
+  it("forwarded Click API requests skip corp_proxy/detection_ids (server-native signals)", () => {
+    const e = ev({ corpProxy: true, detectionIds: [1], forwarded: true });
+    expect(e.reasons).not.toContain("bm:corp_proxy");
+    expect(e.reasons).not.toContain("bm:detection_ids");
+    expect(e.verdict).toBe("unknown");
   });
 });

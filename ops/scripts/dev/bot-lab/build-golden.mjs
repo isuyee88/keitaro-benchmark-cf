@@ -26,6 +26,8 @@ const SCRIPT_SHA1 = new Set([
 
 const SCRIPT_UA_PREFIX = /^(node|curl|python|go-http-client|wget|powershell)/i;
 const TEST_UA = /DashboardScopeAcceptance|LandingCompatibilityAcceptance/;
+// 声明式爬虫 UA（compatible; … bot/crawler/spider、MJ12bot）：不进入 golden set，既不标 human 也不标 script。
+const DECLARED_CRAWLER_UA = /MJ12bot|compatible;[^)]*(bot|crawler|spider)/i;
 
 function parseJsonString(value) {
   if (typeof value !== "string") return value ?? {};
@@ -43,6 +45,7 @@ function cmp(a, b) {
 /** 确定性标注；返回 null 表示该行不进入语料（测试 UA 或无法确定类别的行）。 */
 function classify(ua, tlsClientCiphersSha1) {
   if (TEST_UA.test(ua)) return null;
+  if (DECLARED_CRAWLER_UA.test(ua)) return null; // 声明式爬虫不进 golden set（不编造成 human/script）。
   const scriptTls = SCRIPT_SHA1.has(tlsClientCiphersSha1);
   if (/headless/i.test(ua)) {
     return { labelClass: "headless_browser", labelVerdict: "confirmed", spoofed: false };

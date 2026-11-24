@@ -24,6 +24,7 @@ function setup(
   settings: Record<string, unknown> = {},
   input: Partial<NonNullable<ClickExecutionOptions["input"]>> = {},
   campaign: Record<string, unknown> = {},
+  api = false,
 ) {
   const observe = vi.fn<(info: ClickDecisionInfo) => void>();
   const writeDataPoint = vi.fn();
@@ -69,6 +70,7 @@ function setup(
         ...input,
       },
       onDecision: observe,
+      ...(api ? { api: true } : {}),
     }),
   );
   return {
@@ -498,6 +500,28 @@ describe("campaign bot policy enforcement (Task 9)", () => {
     expect(response.status).toBe(302);
     expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
     expect(vi.mocked(batchInsertAdminLogs)).not.toHaveBeenCalled();
+  });
+
+  it("Click API api:true without asserted ip + Node TLS → never blocked, evidence not confirmed", async () => {
+    const f = setup(
+      {},
+      {},
+      {
+        headers: new Headers({
+          "cf-connecting-ip": "203.0.113.8",
+          "user-agent": "node",
+        }),
+        cf: { tlsVersion: "TLSv1.3", httpProtocol: "HTTP/2", tlsClientCiphersSha1: "kXrN3VEKDdzz2cPKTQaKzpxVTxQ=" },
+      },
+      { botPolicy: "block", botMinVerdict: "confirmed" },
+      true,
+    );
+    const response = await f.run();
+    expect(response.status).toBe(302);
+    expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(batchInsertAdminLogs)).not.toHaveBeenCalled();
+    const aeRequestContext = JSON.parse(f.writeDataPoint.mock.calls[0][0].blobs[18]);
+    expect(aeRequestContext.bot_verdict).not.toBe("confirmed");
   });
 
   it("real human Edge HTTP/3 → never blocked", async () => {

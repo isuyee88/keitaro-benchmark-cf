@@ -209,6 +209,7 @@ export function createClickApiRouter(runClick: ClickRunner = executeClick) {
         cf: ip === null ? (c.req.raw as Request & { cf?: Record<string, unknown> }).cf : undefined,
         ...(ip === null ? {} : { ip }),
       },
+      api: true,
       onDecision: (value) => {
         execution.decision = value;
       },

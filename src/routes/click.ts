@@ -326,6 +326,11 @@ export interface ClickExecutionOptions {
   onDecision?: (decision: ClickDecisionInfo) => void;
   /** Public Campaign IDs resolve their default target on each live routing read. */
   publicCampaignEntry?: boolean;
+  /**
+   * 已认证的 Click API 调用（服务器请求）。与 input.ip 共同决定 forwarded：
+   * omitting ip 时仍视为转发请求，转发服务器的 TLS/UA 不得用于判访客为 bot（Spec G4）。
+   */
+  api?: boolean;
 }
 
 /** #135 per-click cost 解析：委托 lib/cost-model 的唯一实现（不再保留第二套算法）。
@@ -480,12 +485,17 @@ export async function executeClick(
   ]);
   // #304 阶段1 影子期：Bot 证据可解释化写入（AE b19 + ClickContextShard），只观察不改 isBot。
   // Task 5：先算 tls_lite（TLS 栈第二判据）再喂 evaluateBotEvidence；verdict/class 只进影子观察。
+  const forwarded = Boolean(input.ip) || options.api === true;
   const requestContext: ClickRequestContext = {
     ...extractClickRequestContext({ headers: input.headers, cf: input.cf }, requestUrl),
-    ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
+    ...(input.ip
+      ? { ip: input.ip, ipSource: "click_api_asserted" }
+      : options.api === true
+        ? { ipSource: "click_api_server" }
+        : { ipSource: "cloudflare_header" }),
   };
   // Forwarded Click API requests carry the forwarding server TLS, not the visitor TLS.
-  if (!input.ip) {
+  if (!forwarded) {
     const tlsLite = await tlsLiteV1(requestContext);
     if (tlsLite) requestContext.tls_lite = tlsLite;
   }
@@ -512,7 +522,7 @@ export async function executeClick(
       hasSecFetch: requestContext.has_sec_fetch as boolean | undefined,
       corpProxy: requestContext.corpProxy as string | boolean | number | undefined,
       detectionIds: requestContext.detectionIds as readonly number[] | undefined,
-      forwarded: Boolean(input.ip),
+      forwarded,
     },
     botEvidenceSettingsFrom(runtime.bots),
   );
@@ -564,7 +574,7 @@ export async function executeClick(
     policy: entryCampaignCfg?.botPolicy ?? "off",
     minVerdict: entryCampaignCfg?.botMinVerdict ?? "confirmed",
     verdict: shadowEvidence.verdict,
-    forwarded: Boolean(input.ip),
+    forwarded,
   });
   if (botDecision.action === "block" || botDecision.action === "redirect" || botDecision.action === "404") {
     // 审计 status = 实际响应状态：block=403；redirect 合法跳转=302；redirect 非法或 404 动作=404。
