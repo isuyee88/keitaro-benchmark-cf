@@ -65,9 +65,8 @@ describe("evaluateBotEvidence: 可解释 bot_reason[]", () => {
     expect(ev({}).reasons).not.toContain("bm_score:lt30");
   });
 
-  it("client_trust_score < 30 → client_trust_score:lt30", () => {
-    const e = ev({ clientTrustScore: 22 });
-    expect(e.reasons).toContain("client_trust_score:lt30");
+  it("clientTrustScore 已停止投影 → 不再产生 client_trust_score:lt30", () => {
+    expect(ev({ clientTrustScore: 22 }).reasons).not.toContain("client_trust_score:lt30");
     expect(ev({ clientTrustScore: 30 }).reasons).not.toContain("client_trust_score:lt30");
   });
 
@@ -294,5 +293,115 @@ describe("protocol consistency evidence (plan 2026-11-22 §3)", () => {
   it("trusted sources suppress the new protocol evidence", () => {
     const trusted = { ...NO_LIST, enableTrustedBotList: true, trustedIpList: "203.0.113.9" };
     expect(ev({ ...chrome, secChUa: undefined }, trusted).reasons).toEqual(["trust:excluded"]);
+  });
+});
+
+describe("evaluateBotEvidence v2: verdict/class/TLS stack/QUIC（Task 4）", () => {
+  const NODE = {
+    ua: "node",
+    tlsClientCiphersSha1: "kXrN3VEKDdzz2cPKTQaKzpxVTxQ=",
+    httpProtocol: "HTTP/1.1",
+    acceptLanguageHeader: "*",
+    clientAcceptEncoding: "gzip, deflate, br",
+  };
+  const CURL = { ua: "curl/8.22.0", tlsClientCiphersSha1: "kTkJ+HAwBvIuoPFncb1wEDLcgfg=", httpProtocol: "HTTP/1.1" };
+  const EDGE_H3 = {
+    ua: "Mozilla/5.0 ... Edg/158...",
+    secChUa: '"Microsoft Edge";v="158"',
+    httpProtocol: "HTTP/3",
+    clientQuicRtt: 227,
+    clientTcpRtt: 0,
+    acceptLanguageHeader: "zh-CN,zh;q=0.9",
+  };
+  const SPOOF = {
+    ua: "Mozilla/5.0 ... Chrome/158...",
+    tlsClientCiphersSha1: "kXrN3VEKDdzz2cPKTQaKzpxVTxQ=",
+    httpProtocol: "HTTP/1.1",
+    acceptLanguageHeader: "*",
+  };
+
+  it("node TLS/UA → confirmed / script_client", () => {
+    const e = ev(NODE);
+    expect(e.verdict).toBe("confirmed");
+    expect(e.class).toBe("script_client");
+    expect(e.tlsStack).toBe("node");
+    expect(e.quic).toBe(false);
+  });
+
+  it("curl TLS → confirmed", () => {
+    const e = ev(CURL);
+    expect(e.verdict).toBe("confirmed");
+    expect(e.tlsStack).toBe("curl");
+  });
+
+  it("real Edge over HTTP/3 is unknown/none and not rtt_anomaly", () => {
+    const e = ev(EDGE_H3);
+    expect(e.verdict).toBe("unknown");
+    expect(e.class).toBe("none");
+    expect(e.quic).toBe(true);
+    expect(e.reasons).not.toContain("rtt_anomaly:lt2ms");
+  });
+
+  it("Mozilla UA with node TLS → confirmed via ua:tls_mismatch", () => {
+    const e = ev(SPOOF);
+    expect(e.verdict).toBe("confirmed");
+    expect(e.reasons).toContain("ua:tls_mismatch");
+    expect(e.tlsStack).toBe("node");
+    expect(e.uaTlsMismatch).toBe(true);
+  });
+
+  it("forwarded Node keeps no TLS/script evidence and is not confirmed", () => {
+    const e = ev({ ...NODE, forwarded: true });
+    expect(e.verdict).not.toBe("confirmed");
+    expect(e.reasons).not.toContain("tls_stack:node");
+    expect(e.reasons).not.toContain("ua:script");
+    expect(e.reasons).not.toContain("ua:tls_mismatch");
+    expect(e.uaTlsMismatch).toBe(false);
+  });
+
+  it("datacenter ASN alone → suspected (proxy), not confirmed", () => {
+    const bg = BUILTIN_DATACENTER_ASNS[0];
+    const e = ev({ asn: bg }, { ...NO_LIST, enableDatacenterAsnList: true });
+    expect(e.verdict).toBe("suspected");
+    expect(e.verdict).not.toBe("confirmed");
+    expect(e.class).toBe("proxy_suspected");
+  });
+
+  it("no evidence → unknown / none", () => {
+    const e = ev({});
+    expect(e.verdict).toBe("unknown");
+    expect(e.class).toBe("none");
+  });
+
+  it("verifiedBotCategory → confirmed / declared_crawler", () => {
+    const e = ev({ verifiedBotCategory: "Likely automated" });
+    expect(e.verdict).toBe("confirmed");
+    expect(e.class).toBe("declared_crawler");
+  });
+
+  it("hdr:sparse only for browser-claiming UA with headerCount < 8", () => {
+    expect(ev({ headerCount: 5 }).reasons).toContain("hdr:sparse");
+    expect(ev({ headerCount: 9 }).reasons).not.toContain("hdr:sparse");
+    // 非浏览器 UA（无 Mozilla/）不产生 hdr:sparse
+    expect(ev({ ua: "node", headerCount: 5 }).reasons).not.toContain("hdr:sparse");
+  });
+
+  it("ua:script matches start-of-UA scripts but not Mozilla/UA", () => {
+    expect(ev({ ua: "python-requests/2.31.0" }).reasons).toContain("ua:script");
+    expect(ev({ ua: "PowerShell/7.6" }).reasons).toContain("ua:script");
+    expect(ev({ ua: "Mozilla/5.0" }).reasons).not.toContain("ua:script");
+  });
+
+  it("headless UA → confirmed / headless_browser", () => {
+    const e = ev({ ua: "Mozilla/5.0 HeadlessChrome/156.0.0.0" });
+    expect(e.verdict).toBe("confirmed");
+    expect(e.class).toBe("headless_browser");
+    expect(e.reasons).toContain("ua:headless");
+  });
+
+  it("two weak evidences without hard → suspected / automation_suspected", () => {
+    const e = ev({ botScore: 10, clientAcceptEncoding: "", acceptLanguageHeader: "" });
+    expect(e.verdict).toBe("suspected");
+    expect(e.class).toBe("automation_suspected");
   });
 });

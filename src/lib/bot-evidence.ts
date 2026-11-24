@@ -2,13 +2,27 @@
 // 目标：把 request.cf 原生字段 + 既有名单（UA/IP/ASN）映射为 bot_reason[] + bot_score，
 // 供 AE blob 与 ClickContextShard 影子观察。
 //
+// Task 4 起扩展为 verdict/class 判定：纯函数仍不回写 isBot，只产出
+// bot_verdict / bot_class / tls_stack / quic / ua_tls_mismatch 标签，供策略层消费。
+//
 // 契约：
 //  - 只观察，绝不改 isBot 布尔（isBot 仍由 click.ts 的 isLikelyBot || isConfiguredBot 决定）。
 //  - bot_reason[] 每个元素对应一条具体证据（token），非单一布尔。
 //  - bot_score 是确定函数：相同输入必得相同分数（供影子期误报分布校准）。
-//  - 阈值一律标 [design-decision-needed]：影子期只观察，正式拦截阈值由 #304 阶段2 用误报分布定。
 import { isLikelyBot } from "./dimensions";
 import { asnInList, ipMatchesList } from "./runtime-settings";
+import { detectTlsStack, isScriptTlsStack, type TlsStack } from "./tls-stack";
+
+export type BotClass =
+  | "declared_crawler"
+  | "script_client"
+  | "headless_browser"
+  | "automation_suspected"
+  | "proxy_suspected"
+  | "none"
+  | "unknown";
+
+export type BotVerdict = "confirmed" | "suspected" | "unknown";
 
 /** 内置数据中心/托管 ASN 起点清单（影子观察用，非拦截）。
  * [design-decision-needed]：生产完整清单应由 Radar `/radar/entities/asns/botnet_threat_feed`
@@ -34,8 +48,11 @@ const TRUST_REASON = "trust:excluded";
  * [design-decision-needed]：阶段2 阈值与实际误报分布校准后取代。 */
 const REASON_WEIGHTS: Record<string, number> = {
   verified_bot: 100,
+  tls_stack: 100,
+  "ua:tls_mismatch": 100,
+  "ua:headless": 90,
+  "ua:script": 90,
   "bm_score:lt30": 60,
-  "client_trust_score:lt30": 50,
   "list:ip": 40,
   datacenter_asn: 40,
   empty_ua: 35,
@@ -46,8 +63,9 @@ const REASON_WEIGHTS: Record<string, number> = {
   "heuristic:ua": 25,
   "client_hints:missing": 20,
   "client_hints:version_mismatch": 20,
-  "http11:modern_ua": 15,
   "heuristic:headless_ua": 20,
+  "hdr:sparse": 20,
+  "http11:modern_ua": 15,
   "http:http10": 15,
   "rtt_anomaly:lt2ms": 10,
 };
@@ -74,7 +92,8 @@ export interface BotEvidenceSource {
   verifiedBotCategory?: string;
   botScore?: number; // botManagement.score
   botVerified?: boolean; // botManagement.verifiedBot
-  clientTrustScore?: number; // clientTrustScore（Enterprise/Bot Mgmt 缓存期可空）
+  /** [deprecated] 已停止投影（与 score 重复）；规则已删除，字段仅保留读入兼容。 */
+  clientTrustScore?: number;
   tlsVersion?: string;
   clientTcpRtt?: number;
   httpProtocol?: string;
@@ -84,9 +103,23 @@ export interface BotEvidenceSource {
   asOrganization?: string;
   /** sec-ch-ua 请求头原文（Chromium 在 HTTPS 下默认发送）。 */
   secChUa?: string;
+  /** TLSClientCiphersSha1（base64），用于 TLS 栈注册表。 */
+  tlsClientCiphersSha1?: string;
+  /** tls_lite 派生值，TLS 栈注册表第二判据。 */
+  tlsLite?: string;
+  /** HTTP/3 下边缘到客户端的 QUIC RTT（HTTP/2 无值时 clientTcpRtt 生效）。 */
+  clientQuicRtt?: number;
+  /** requestHeaderNames 派生计数。 */
+  headerCount?: number;
+  /** requestHeaderNames 派生：是否含 sec-fetch-*。 */
+  hasSecFetch?: boolean;
+  /** botManagement.corpProxy（有则写）。 */
+  corpProxy?: string | boolean | number;
+  /** botManagement.detectionIds（有界数字数组）。 */
+  detectionIds?: readonly number[];
   /**
    * 请求由第三方服务器转发（Click API 断言访客 IP）。此时 TLS/协议/请求头属于转发方，
-   * 下列协议一致性规则不适用，避免把客户服务器判成 Bot。
+   * 下列 TLS/协议/头/脚本规则不适用，避免把客户服务器判成 Bot。
    */
   forwarded?: boolean;
 }
@@ -94,6 +127,21 @@ export interface BotEvidenceSource {
 // 托管/云厂商组织名关键词（与 datacenter_asn 同源，二者只计一次）。
 const HOSTING_ORG =
   /\b(hosting|host|cloud|server|servers|datacenter|data center|data-center|vps|colo|colocation)\b|amazon|aws|google cloud|microsoft|azure|digitalocean|ovh|hetzner|linode|akamai|vultr|choopa|contabo|alibaba|aliyun|tencent|oracle|leaseweb|m247|scaleway|upcloud/i;
+
+/** 硬证据 token：命中任一即 confirmed（verified_bot 另行以 verified 标志处理）。 */
+function isHardToken(reason: string): boolean {
+  return (
+    reason === "ua:script" ||
+    reason === "ua:headless" ||
+    reason === "ua:tls_mismatch" ||
+    reason.startsWith("tls_stack:")
+  );
+}
+
+/** 代理/网络信号：数据中心 ASN、托管组织、RTT 异常（仅疑似，不作 confirmed）。 */
+function isProxyToken(reason: string): boolean {
+  return reason.startsWith("datacenter_asn:") || reason === "hosting_org" || reason === "rtt_anomaly:lt2ms";
+}
 
 /** UA 声称的 Chromium 系浏览器主版本；iOS 上的 Chrome/Edge 是 WebKit，不发 Client Hints，返回 null。 */
 function chromiumMajor(ua: string): number | null {
@@ -138,6 +186,15 @@ export interface BotEvidence {
   trusted: boolean;
 }
 
+/** 判定层输出：观察字段 + verdict/class 标签（策略层只消费 verdict/class/evidence）。 */
+export interface BotEvidenceResult extends BotEvidence {
+  verdict: BotVerdict;
+  class: BotClass;
+  tlsStack: TlsStack;
+  quic: boolean;
+  uaTlsMismatch: boolean;
+}
+
 function tlsLessThan12(version: string | undefined): boolean {
   if (!version) return false;
   if (/^TLSv1\.0$/i.test(version)) return true;
@@ -177,29 +234,49 @@ function sortReasons(reasons: readonly string[]): string[] {
 }
 
 /**
- * 计算影子 Bot 证据。纯函数、不抛错。
- * verified_bot 决定性 → 只保留该理由并 score=100；否则收集原生 cf 与名单证据。
- * 信任 ASN/IP 排除优先于名单拒绝：命中信任则抑制 empty_ua/list:ua/list:ip/datacenter_asn，
- * 保留 request 原生 cf 证据（那非「名单拒绝」，且 Cloudflare 决定性证据不受信任名单覆盖）。
+ * 计算影子 Bot 证据并产出 verdict/class。纯函数、不抛错。
+ * verified_bot 决定性 → 只保留该理由并 score=100、verdict=confirmed、class=declared_crawler；
+ * 否则收集原生 cf、名单与 TLS/脚本证据，按硬/代理/弱三级聚合 verdict 与 class。
+ * 信任 ASN/IP 排除优先于名单拒绝：命中信任则抑制正向证据（verified_bot 不受覆盖）。
+ * forwarded（Click API）跳过 TLS/协议/头/脚本规则，且除 verified_bot 外不会判 confirmed。
  */
-export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvidenceSettings): BotEvidence {
+export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvidenceSettings): BotEvidenceResult {
   const byName = new Set<string>();
   const builtinDc = new Set(BUILTIN_DATACENTER_ASNS);
   const asn = normaliseAsn(source.asn);
 
   const verified = Boolean((source.verifiedBotCategory ?? "").trim() || source.botVerified === true);
 
+  const tlsStack = detectTlsStack({ tlsClientCiphersSha1: source.tlsClientCiphersSha1, tls_lite: source.tlsLite });
+  const quic = source.httpProtocol === "HTTP/3" || Number(source.clientQuicRtt) > 0;
+  const forwarded = Boolean(source.forwarded);
+  // UA↔TLS 一致性：声称浏览器却用脚本 TLS 栈 → 抓改 UA 的脚本。
+  const uaTlsMismatch = source.ua.includes("Mozilla/") && isScriptTlsStack(tlsStack);
+  const scriptUa =
+    /^(node|curl|python|go-http-client|wget|powershell)/i.test(source.ua) || source.ua.includes("python-requests");
+  const headlessUa = /headless/i.test(source.ua) || /headlesschrome/i.test(source.secChUa ?? "");
+
   if (verified) {
     byName.add("verified_bot");
   } else {
     // —— request 原生证据（非名单）——
     if (source.botScore !== undefined && source.botScore < 30) byName.add("bm_score:lt30");
-    if (source.clientTrustScore !== undefined && source.clientTrustScore < 30) byName.add("client_trust_score:lt30");
     if (tlsLessThan12(source.tlsVersion)) byName.add("tls_version:lt12");
     if (source.httpProtocol === "HTTP/1.0") byName.add("http:http10");
-    if (source.clientTcpRtt !== undefined && source.clientTcpRtt < 2) byName.add("rtt_anomaly:lt2ms");
+    // QUIC 下 clientTcpRtt 恒为 0，不能用 lt2ms 判异常（HTTP/3 真人修复）。
+    if (!quic && source.clientTcpRtt !== undefined && source.clientTcpRtt < 2) byName.add("rtt_anomaly:lt2ms");
     if (!(source.acceptLanguageHeader ?? "").trim() && !(source.clientAcceptEncoding ?? "").trim())
       byName.add("heuristic:headless_ua");
+
+    // —— TLS/脚本/头规则（forwarded 跳过：这些信号属于转发服务器而非访客）——
+    if (!forwarded) {
+      if (isScriptTlsStack(tlsStack)) byName.add(`tls_stack:${tlsStack}`);
+      if (scriptUa) byName.add("ua:script");
+      if (headlessUa) byName.add("ua:headless");
+      if (uaTlsMismatch) byName.add("ua:tls_mismatch");
+      if (typeof source.headerCount === "number" && source.headerCount < 8 && source.ua.includes("Mozilla/"))
+        byName.add("hdr:sparse");
+    }
 
     // —— UA/名单证据（与 isConfiguredBot 语义对齐）——
     if (isLikelyBot(source.ua)) byName.add("heuristic:ua");
@@ -245,10 +322,43 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
 
   const reasons = sortReasons([...byName]);
   const rawScore = verified ? 100 : reasons.reduce((acc, reason) => acc + weightOf(reason), 0);
+  const score = Math.min(100, Math.max(0, rawScore));
+
+  // —— verdict / class 聚合（trust:excluded 是标记，不计入证据聚合）——
+  const evidence = reasons.filter((reason) => reason !== TRUST_REASON);
+  const hasHard = evidence.some(isHardToken);
+  const hasProxy = evidence.some(isProxyToken);
+  const weakCount = evidence.filter(
+    (reason) => !isHardToken(reason) && !isProxyToken(reason) && reason !== "verified_bot",
+  ).length;
+
+  let verdict: BotVerdict;
+  if (verified || hasHard) verdict = "confirmed";
+  else if (hasProxy) verdict = "suspected";
+  else if (weakCount >= 2) verdict = "suspected";
+  else verdict = "unknown";
+
+  let cls: BotClass;
+  if (verified) cls = "declared_crawler";
+  else if (evidence.includes("ua:headless")) cls = "headless_browser";
+  else if (
+    evidence.some((reason) => reason === "ua:tls_mismatch" || reason === "ua:script" || reason.startsWith("tls_stack:"))
+  )
+    cls = "script_client";
+  else if (hasProxy) cls = "proxy_suspected";
+  else if (weakCount >= 2) cls = "automation_suspected";
+  else if (evidence.length === 0) cls = "none";
+  else cls = "unknown";
+
   return {
     reasons,
-    score: Math.min(100, Math.max(0, rawScore)),
+    score,
     verifiedBot: verified,
     trusted,
+    verdict,
+    class: cls,
+    tlsStack,
+    quic,
+    uaTlsMismatch: !forwarded && uaTlsMismatch,
   };
 }
