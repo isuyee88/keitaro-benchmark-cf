@@ -128,6 +128,15 @@ const listRoute = (name: EntityName) => ({
   },
 });
 
+// Mantine 迁移竖切：新路由验证 DataTable 能力，旧 /campaigns 保持不变。
+const campaignsMantineRoute = {
+  path: "campaigns-mantine",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/CampaignsMantine");
+    return { Component };
+  },
+};
+
 const editorRoutes = (name: EntityName) => [
   {
     path: `${name}/new`,
@@ -172,6 +181,7 @@ export const router = createBrowserRouter([
       clickLogRoute,
       conversionLogRoute,
       reportExportedRoute,
+      campaignsMantineRoute,
       usersRoute,
       integrationsRoute,
       integrationDetailRoute,
