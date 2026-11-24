@@ -143,6 +143,15 @@ function isProxyToken(reason: string): boolean {
   return reason.startsWith("datacenter_asn:") || reason === "hosting_org" || reason === "rtt_anomaly:lt2ms";
 }
 
+/** UA/协议矛盾 token：1 条此类弱证据即可判 suspected（规格 §5.2）。 */
+const CONTRADICTION_TOKENS: ReadonlySet<string> = new Set([
+  "client_hints:missing",
+  "client_hints:brand_mismatch",
+  "client_hints:version_mismatch",
+  "http11:modern_ua",
+  "ua:tls_mismatch",
+]);
+
 /** UA 声称的 Chromium 系浏览器主版本；iOS 上的 Chrome/Edge 是 WebKit，不发 Client Hints，返回 null。 */
 function chromiumMajor(ua: string): number | null {
   if (/iPhone|iPad|iPod|CriOS|EdgiOS|FxiOS|Firefox\//.test(ua)) return null;
@@ -261,15 +270,16 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
   } else {
     // —— request 原生证据（非名单）——
     if (source.botScore !== undefined && source.botScore < 30) byName.add("bm_score:lt30");
-    if (tlsLessThan12(source.tlsVersion)) byName.add("tls_version:lt12");
-    if (source.httpProtocol === "HTTP/1.0") byName.add("http:http10");
-    // QUIC 下 clientTcpRtt 恒为 0，不能用 lt2ms 判异常（HTTP/3 真人修复）。
-    if (!quic && source.clientTcpRtt !== undefined && source.clientTcpRtt < 2) byName.add("rtt_anomaly:lt2ms");
-    if (!(source.acceptLanguageHeader ?? "").trim() && !(source.clientAcceptEncoding ?? "").trim())
-      byName.add("heuristic:headless_ua");
 
-    // —— TLS/脚本/头规则（forwarded 跳过：这些信号属于转发服务器而非访客）——
+    // —— TLS/协议/头/脚本规则（forwarded 跳过：这些信号属于转发服务器而非访客）——
     if (!forwarded) {
+      if (tlsLessThan12(source.tlsVersion)) byName.add("tls_version:lt12");
+      if (source.httpProtocol === "HTTP/1.0") byName.add("http:http10");
+      // QUIC 下 clientTcpRtt 恒为 0，不能用 lt2ms 判异常（HTTP/3 真人修复）。
+      if (!quic && source.clientTcpRtt !== undefined && source.clientTcpRtt < 2) byName.add("rtt_anomaly:lt2ms");
+      if (!(source.acceptLanguageHeader ?? "").trim() && !(source.clientAcceptEncoding ?? "").trim())
+        byName.add("heuristic:headless_ua");
+
       if (isScriptTlsStack(tlsStack)) byName.add(`tls_stack:${tlsStack}`);
       if (scriptUa) byName.add("ua:script");
       if (headlessUa) byName.add("ua:headless");
@@ -314,9 +324,11 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
     if (asn !== null && asnInList(asn, settings.trustedAsnList)) trusted = true;
     if (source.ip && settings.trustedIpList && ipMatchesList(source.ip, settings.trustedIpList)) trusted = true;
   }
-  // 被信任来源不应计入任何 Bot 正向证据；唯一例外是 Cloudflare 决定性 verified（不受信任清单覆盖）。
+  // 被信任来源抑制名单/弱证据；硬证据（TLS/脚本）与 Cloudflare 决定性 verified 保留（规格 §5.5）。
   if (trusted && !verified) {
-    for (const reason of [...byName]) byName.delete(reason);
+    for (const reason of [...byName]) {
+      if (!isHardToken(reason)) byName.delete(reason);
+    }
   }
   if (trusted && byName.size === 0) byName.add(TRUST_REASON);
 
@@ -328,14 +340,14 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
   const evidence = reasons.filter((reason) => reason !== TRUST_REASON);
   const hasHard = evidence.some(isHardToken);
   const hasProxy = evidence.some(isProxyToken);
-  const weakCount = evidence.filter(
-    (reason) => !isHardToken(reason) && !isProxyToken(reason) && reason !== "verified_bot",
-  ).length;
+  const hasContradiction = evidence.some((reason) => CONTRADICTION_TOKENS.has(reason));
+  // 弱证据 = 全部非硬、非 verified_bot 的证据（含代理类信号）。
+  const weakCount = evidence.filter((reason) => !isHardToken(reason) && reason !== "verified_bot").length;
 
   let verdict: BotVerdict;
   if (verified || hasHard) verdict = "confirmed";
-  else if (hasProxy) verdict = "suspected";
   else if (weakCount >= 2) verdict = "suspected";
+  else if (weakCount === 1 && hasContradiction) verdict = "suspected";
   else verdict = "unknown";
 
   let cls: BotClass;

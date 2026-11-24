@@ -359,12 +359,33 @@ describe("evaluateBotEvidence v2: verdict/class/TLS stack/QUIC（Task 4）", () 
     expect(e.uaTlsMismatch).toBe(false);
   });
 
-  it("datacenter ASN alone → suspected (proxy), not confirmed", () => {
+  it("datacenter ASN alone → unknown (proxy_suspected class), not confirmed", () => {
     const bg = BUILTIN_DATACENTER_ASNS[0];
     const e = ev({ asn: bg }, { ...NO_LIST, enableDatacenterAsnList: true });
-    expect(e.verdict).toBe("suspected");
+    expect(e.verdict).toBe("unknown");
     expect(e.verdict).not.toBe("confirmed");
     expect(e.class).toBe("proxy_suspected");
+  });
+
+  it("datacenter ASN + one more weak evidence → suspected", () => {
+    const bg = BUILTIN_DATACENTER_ASNS[0];
+    const e = ev(
+      { asn: bg, acceptLanguageHeader: "", clientAcceptEncoding: "" },
+      { ...NO_LIST, enableDatacenterAsnList: true },
+    );
+    expect(e.reasons).toContain(`datacenter_asn:${bg}`);
+    expect(e.reasons).toContain("heuristic:headless_ua");
+    expect(e.verdict).toBe("suspected");
+  });
+
+  it("lone UA/protocol contradiction → suspected", () => {
+    const e = ev({
+      ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      secChUa: undefined,
+      httpProtocol: "HTTP/2",
+    });
+    expect(e.reasons).toEqual(["client_hints:missing"]);
+    expect(e.verdict).toBe("suspected");
   });
 
   it("no evidence → unknown / none", () => {
@@ -403,5 +424,27 @@ describe("evaluateBotEvidence v2: verdict/class/TLS stack/QUIC（Task 4）", () 
     const e = ev({ botScore: 10, clientAcceptEncoding: "", acceptLanguageHeader: "" });
     expect(e.verdict).toBe("suspected");
     expect(e.class).toBe("automation_suspected");
+  });
+
+  it("forwarded skips TLS/protocol/header rules (tls/http10/rtt/headless)", () => {
+    const e = ev({
+      forwarded: true,
+      tlsVersion: "TLSv1.1",
+      httpProtocol: "HTTP/1.0",
+      clientTcpRtt: 1,
+      acceptLanguageHeader: "",
+      clientAcceptEncoding: "",
+    });
+    expect(e.reasons).toEqual([]);
+    expect(e.verdict).toBe("unknown");
+    expect(e.class).toBe("none");
+  });
+
+  it("trusted source keeps hard evidence (node TLS) and stays confirmed", () => {
+    const e = ev({ ...NODE }, { ...NO_LIST, enableTrustedBotList: true, trustedIpList: "203.0.113.9" });
+    expect(e.trusted).toBe(true);
+    expect(e.verdict).toBe("confirmed");
+    expect(e.reasons).toContain("tls_stack:node");
+    expect(e.reasons).not.toContain("trust:excluded");
   });
 });
