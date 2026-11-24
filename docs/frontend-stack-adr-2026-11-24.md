@@ -104,3 +104,11 @@
 - 服务端 `MAX_LIMIT=250`，页大小 500/1000 需同步放宽（#539）。
 - e2e 选择器（`entity-table`/`data-col-key`/`row-*`）迁移；axe；390 分页位置/表高。
 - 其余 5 个对象列表 + 日志/报表表格分阶段迁移；旧组件清理。
+
+## Cutover record（2026-11-24）
+
+- `/campaigns` 已默认渲染 Mantine 页；`?ui=legacy` 或 `localStorage.campaigns.ui=legacy` 回退 ObjectList。
+- `/campaigns-mantine` 保留为深链别名。
+- 页大小 500/1000 启用；服务端 `MAX_LIMIT` 250→1000（含 1000 接受/1001 拒绝测试）。
+- Campaign 专属 e2e 25/25；全量 e2e 迁移：column-order 的 header-drag 用例改测 /offers；object-line 固定到 legacy 回退；column-picker-responsive/parity states/user-tasks/visual/route-recovery 更新到 Mantine 锚点并重建基线。
+- 已知缺口：header 拖拽列序未实现（列显隐/列宽/冻结已交付）；数据表未做虚拟化，日志大表继续服务端分页。
