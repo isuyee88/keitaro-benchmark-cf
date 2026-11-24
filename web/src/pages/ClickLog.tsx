@@ -59,7 +59,13 @@ export default function ClickLog() {
   };
   return (
     <ClickLogView
-      key={params.toString()}
+      /* #447：列选择也写进 URL，若把它计入重挂载 key，每次勾选都会重挂载整个视图、
+         列选择面板随即关闭（用户刚点的选择看不见）。分页/游标只需在筛选与排序变化时重置。 */
+      key={(() => {
+        const k = new URLSearchParams(params);
+        k.delete("cols");
+        return k.toString();
+      })()}
       sort={sort}
       onSortChange={onSortChange}
       urlCols={urlCols}
