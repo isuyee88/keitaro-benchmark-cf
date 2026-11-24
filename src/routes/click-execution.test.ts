@@ -195,6 +195,31 @@ describe("shared click execution", () => {
     expect(f.writeDataPoint.mock.calls[0][0].blobs[9]).toBe("1");
   });
 
+  it("#304 Task 5 shadow: writes verdict/class/tls_stack into AE b19 without touching isBot/device/cost", async () => {
+    const f = setup(
+      {},
+      { privacy: { allowCollectingData: true } },
+      {
+        headers: new Headers({
+          "cf-connecting-ip": "203.0.113.8",
+          "user-agent": "node",
+        }),
+        cf: { tlsVersion: "TLSv1.3", httpProtocol: "HTTP/2", tlsClientCiphersSha1: "kXrN3VEKDdzz2cPKTQaKzpxVTxQ=" },
+      },
+    );
+    expect((await f.run()).status).toBe(302);
+
+    const aeRequestContext = JSON.parse(f.writeDataPoint.mock.calls[0][0].blobs[18]);
+    expect(aeRequestContext.bot_verdict).toBe("confirmed");
+    expect(aeRequestContext.bot_class).toBe("script_client");
+    expect(aeRequestContext.tls_stack).toBe("node");
+
+    // b10 isBot、b7 device、d2 cost 均不受 shadow verdict 影响。
+    expect(f.writeDataPoint.mock.calls[0][0].blobs[9]).toBe("0");
+    expect(f.writeDataPoint.mock.calls[0][0].blobs[6]).toBe("desktop");
+    expect(f.writeDataPoint.mock.calls[0][0].doubles[1]).toBe(0);
+  });
+
   it.each([
     [{}, { privacy: { allowCollectingData: false } }],
     [{ collectClicks: false }, { privacy: { allowCollectingData: true } }],

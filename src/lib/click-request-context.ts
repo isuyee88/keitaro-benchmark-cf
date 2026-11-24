@@ -220,8 +220,8 @@ export function parseClickRequestContext(raw: unknown): ClickRequestContext {
             (key === "projectionOmissions" &&
               Array.isArray(value) &&
               value.every((item) => item && typeof item.field === "string" && typeof item.reason === "string")) ||
-            // #304 影子证据：bot_reason 是证据 token 数组（有界，防数组放大）。
-            (key === "bot_reason" &&
+            // #304 影子证据：bot_reason / bot_evidence 是证据 token 数组（有界，防数组放大）。
+            ((key === "bot_reason" || key === "bot_evidence") &&
               Array.isArray(value) &&
               value.length <= 32 &&
               value.every((item) => typeof item === "string" && utf8Length(item) <= 64)) ||

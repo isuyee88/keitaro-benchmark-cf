@@ -476,6 +476,52 @@ export async function executeClick(
     live ? live.flows : loadCampaignFlows(env, entryPayload.campaignId),
     live ? live.runtimeSettings : loadRuntimeSettings(env),
   ]);
+  // #304 阶段1 影子期：Bot 证据可解释化写入（AE b19 + ClickContextShard），只观察不改 isBot。
+  // Task 5：先算 tls_lite（TLS 栈第二判据）再喂 evaluateBotEvidence；verdict/class 只进影子观察。
+  const requestContext: ClickRequestContext = {
+    ...extractClickRequestContext({ headers: input.headers, cf: input.cf }, requestUrl),
+    ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
+  };
+  // Forwarded Click API requests carry the forwarding server TLS, not the visitor TLS.
+  if (!input.ip) {
+    const tlsLite = await tlsLiteV1(requestContext);
+    if (tlsLite) requestContext.tls_lite = tlsLite;
+  }
+  const shadowEvidence = evaluateBotEvidence(
+    {
+      ua,
+      ip,
+      asn: requestContext.asn as string | number | undefined,
+      verifiedBotCategory: requestContext.verifiedBotCategory as string | undefined,
+      botScore: requestContext.score as number | undefined, // botManagement.score 投影
+      botVerified: requestContext.verifiedBot as boolean | undefined,
+      clientTrustScore: requestContext.clientTrustScore as number | undefined,
+      tlsVersion: requestContext.tlsVersion as string | undefined,
+      clientTcpRtt: requestContext.clientTcpRtt as number | undefined,
+      httpProtocol: requestContext.httpProtocol as string | undefined,
+      clientAcceptEncoding: requestContext.clientAcceptEncoding as string | undefined,
+      acceptLanguageHeader: requestContext.acceptLanguage as string | undefined,
+      asOrganization: requestContext.asOrganization as string | undefined,
+      secChUa: requestContext.secChUa as string | undefined,
+      tlsClientCiphersSha1: requestContext.tlsClientCiphersSha1 as string | undefined,
+      tlsLite: requestContext.tls_lite as string | undefined,
+      clientQuicRtt: requestContext.clientQuicRtt as number | undefined,
+      headerCount: requestContext.header_count as number | undefined,
+      hasSecFetch: requestContext.has_sec_fetch as boolean | undefined,
+      corpProxy: requestContext.corpProxy as string | boolean | number | undefined,
+      detectionIds: requestContext.detectionIds as readonly number[] | undefined,
+      forwarded: Boolean(input.ip),
+    },
+    botEvidenceSettingsFrom(runtime.bots),
+  );
+  requestContext.bot_verdict = shadowEvidence.verdict;
+  requestContext.bot_class = shadowEvidence.class;
+  requestContext.tls_stack = shadowEvidence.tlsStack;
+  requestContext.quic = shadowEvidence.quic;
+  requestContext.ua_tls_mismatch = shadowEvidence.uaTlsMismatch;
+  requestContext.bot_evidence = shadowEvidence.reasons;
+  if (shadowEvidence.reasons.length) requestContext.bot_reason = shadowEvidence.reasons;
+  requestContext.bot_score = shadowEvidence.score;
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
   const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
   if (
@@ -540,39 +586,6 @@ export async function executeClick(
     console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
   const sourceId = normalizeSourceId(normalizedInput.canonical.source);
   const subId = normalizedInput.canonical.sub_id_1;
-  // #304 阶段1 影子期：Bot 证据可解释化写入（AE blob + ClickContextShard），只观察不改 isBot。
-  // isBot 布尔严格保持 isLikelyBot || isConfiguredBot 口径，此处不触碰。
-  const requestContext: ClickRequestContext = {
-    ...extractClickRequestContext({ headers: input.headers, cf: input.cf }, requestUrl),
-    ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
-  };
-  const shadowEvidence = evaluateBotEvidence(
-    {
-      ua,
-      ip,
-      asn: requestContext.asn as string | number | undefined,
-      verifiedBotCategory: requestContext.verifiedBotCategory as string | undefined,
-      botScore: requestContext.score as number | undefined, // botManagement.score 投影
-      botVerified: requestContext.verifiedBot as boolean | undefined,
-      clientTrustScore: requestContext.clientTrustScore as number | undefined,
-      tlsVersion: requestContext.tlsVersion as string | undefined,
-      clientTcpRtt: requestContext.clientTcpRtt as number | undefined,
-      httpProtocol: requestContext.httpProtocol as string | undefined,
-      clientAcceptEncoding: requestContext.clientAcceptEncoding as string | undefined,
-      acceptLanguageHeader: requestContext.acceptLanguage as string | undefined,
-      asOrganization: requestContext.asOrganization as string | undefined,
-      secChUa: requestContext.secChUa as string | undefined,
-      forwarded: Boolean(input.ip),
-    },
-    botEvidenceSettingsFrom(runtime.bots),
-  );
-  // Forwarded Click API requests carry the forwarding server TLS, not the visitor TLS.
-  if (!input.ip) {
-    const tlsLite = await tlsLiteV1(requestContext);
-    if (tlsLite) requestContext.tls_lite = tlsLite;
-  }
-  if (shadowEvidence.reasons.length) requestContext.bot_reason = shadowEvidence.reasons;
-  requestContext.bot_score = shadowEvidence.score;
   let collection = {
     subIds: Array.from(
       { length: 10 },

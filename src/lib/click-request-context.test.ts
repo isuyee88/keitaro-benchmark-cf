@@ -143,6 +143,25 @@ describe("click request context", () => {
     expect(round.bot_score).toBe(100);
   });
 
+  it("#304 Task 5 round-trips the bounded bot_evidence array (alias of bot_reason) through serialize/parse", () => {
+    const original = {
+      ip: "2001:db8::1",
+      bot_evidence: ["ua:script", "tls_stack:node"],
+      bot_reason: ["ua:script", "tls_stack:node"],
+      bot_score: 100,
+    };
+    const round = parseClickRequestContext(serializeClickRequestContext(original));
+    expect(round.bot_evidence).toEqual(["ua:script", "tls_stack:node"]);
+    expect(round.bot_reason).toEqual(["ua:script", "tls_stack:node"]);
+    expect(round.bot_score).toBe(100);
+
+    const oversized = parseClickRequestContext(
+      JSON.stringify({ ip: "2001:db8::1", bot_evidence: Array.from({ length: 40 }, () => "x".repeat(80)) }),
+    );
+    expect(oversized.bot_evidence).toBeUndefined();
+    expect(oversized.ip).toBe("2001:db8::1");
+  });
+
   it("drops legacy bot fields from the projection while keeping a bounded bot_reason array", () => {
     const context = extractClickRequestContext(
       request({ clientTrustScore: 12, edgeRequestKeepAliveStatus: 1, verifiedBotCategory: "Likely automated" }),
