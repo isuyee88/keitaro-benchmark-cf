@@ -42,7 +42,15 @@ const wrangler = resolve("node_modules/.bin/" + (process.platform === "win32" ? 
 const query = (sql) => {
   const out = execFileSync(
     wrangler,
-    ["d1", "execute", "keitaro-benchmark-db", "--remote", "--json", "--command", process.platform === "win32" ? `"${sql}"` : sql],
+    [
+      "d1",
+      "execute",
+      "keitaro-benchmark-db",
+      "--remote",
+      "--json",
+      "--command",
+      process.platform === "win32" ? `"${sql}"` : sql,
+    ],
     { encoding: "utf8", shell: process.platform === "win32", timeout: 120000 },
   );
   const s = out.search(/^\s*\[/m);
@@ -97,7 +105,12 @@ for (const row of rows) {
   );
   scoreSum += evidence.score;
   for (const r of evidence.reasons) reasons.set(r, (reasons.get(r) ?? 0) + 1);
-  const decision = enforceBotDecision(false, evidence, { evidenceMode: "enforce", evidenceThreshold: THRESHOLD }, false);
+  const decision = enforceBotDecision(
+    false,
+    evidence,
+    { evidenceMode: "enforce", evidenceThreshold: THRESHOLD },
+    false,
+  );
   if (decision.isBot) flagged.push({ clickId: row.click_id, score: evidence.score, reasons: evidence.reasons });
 }
 
