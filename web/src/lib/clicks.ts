@@ -107,7 +107,6 @@ export type ClickColumnKey =
   | "colo"
   | "timezone"
   | "continent"
-  | "postalCode"
   | "httpProtocol"
   | "tlsVersion"
   | "tlsCipher"
@@ -129,10 +128,13 @@ export type ClickColumnKey =
   | "city"
   | "os"
   | "browser"
-  | "connection"
   | "device"
   | "deviceModel"
   | "isBot"
+  | "botVerdict"
+  | "botClass"
+  | "tlsStack"
+  | "quic"
   | "isUnique";
 
 export interface ClickColumn {
@@ -172,10 +174,13 @@ const DEFAULT_COLUMNS: ClickColumn[] = [
   { key: "city", label: "City", value: (r) => network(r, "city") },
   { key: "os", label: "OS Logo", value: (r) => r.os ?? "" },
   { key: "browser", label: "Browser", value: (r) => r.browser ?? "" },
-  { key: "connection", label: "Connection type", missing: true, value: () => DASH },
   { key: "device", label: "Device type", value: (r) => r.device ?? "" },
   { key: "deviceModel", label: "Device model", value: (r) => network(r, "deviceModel") },
   { key: "isBot", label: "Bot", value: (r) => (r.isBot ? "Yes" : "No") },
+  { key: "botVerdict", label: "Bot verdict", value: (r) => network(r, "bot_verdict") },
+  { key: "botClass", label: "Bot class", value: (r) => network(r, "bot_class") },
+  { key: "tlsStack", label: "TLS stack", value: (r) => network(r, "tls_stack") },
+  { key: "quic", label: "QUIC", value: (r) => network(r, "quic") },
   { key: "isUnique", label: "UC (campaign)", value: (r) => (r.isUnique ? "1" : "0") },
 ];
 
@@ -211,7 +216,6 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       ["colo", "Cloudflare edge"],
       ["timezone", "IP timezone"],
       ["continent", "Continent"],
-      ["postalCode", "Postal code"],
       ["httpProtocol", "HTTP protocol"],
       ["tlsVersion", "TLS version"],
       ["tlsCipher", "TLS cipher"],
@@ -226,9 +230,11 @@ export const ALL_COLUMN_KEYS = CLICK_COLUMNS.map((c) => c.key);
 
 /** #35 服务端可排序列（= 非 missing 列，与后端 CLICK_SORT_COLUMNS 一一对应；missing 列无值不可排序）。 */
 export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = [
-  ...DEFAULT_COLUMNS.filter((c) => !c.missing && !["ip", "state", "city", "deviceModel"].includes(c.key)).map(
-    (c) => c.key,
-  ),
+  ...DEFAULT_COLUMNS.filter(
+    (c) =>
+      !c.missing &&
+      !["ip", "state", "city", "deviceModel", "botVerdict", "botClass", "tlsStack", "quic"].includes(c.key),
+  ).map((c) => c.key),
   "subId1",
   "subId2",
   "subId3",

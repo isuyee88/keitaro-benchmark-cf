@@ -1,7 +1,7 @@
 // clicks.test.ts（web）—— CSV 导出纯函数：表头/转义/公式注入防护。
 import { describe, it, expect, vi } from "vitest";
 
-import { CLICK_COLUMNS, DEFAULT_CLICK_COLUMNS, clicksToCsv, type ClickRow } from "./clicks";
+import { CLICK_COLUMNS, CLICK_SORTABLE_KEYS, DEFAULT_CLICK_COLUMNS, clicksToCsv, type ClickRow } from "./clicks";
 
 const ROW: ClickRow = {
   ts: "2026-11-03T10:00:00Z",
@@ -44,7 +44,37 @@ describe("clicksToCsv", () => {
   it("未采集列导出 —，不伪造空值", () => {
     expect(col("ip").missing).not.toBe(true);
     expect(col("ip").value(ROW)).toBe("—");
-    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(19);
+    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(22);
+  });
+});
+
+describe("bot traffic columns", () => {
+  it("drops connection and postal code from the click catalog", () => {
+    expect(DEFAULT_CLICK_COLUMNS).not.toContain("connection");
+    expect(DEFAULT_CLICK_COLUMNS).not.toContain("postalCode");
+    expect(CLICK_COLUMNS.some((c) => String(c.key) === "connection")).toBe(false);
+    expect(CLICK_COLUMNS.some((c) => String(c.key) === "postalCode")).toBe(false);
+  });
+
+  it("exposes bot verdict/class/TLS/QUIC columns reading requestContext", () => {
+    for (const key of ["botVerdict", "botClass", "tlsStack", "quic"]) {
+      expect(CLICK_COLUMNS.some((c) => c.key === key)).toBe(true);
+    }
+    const row: ClickRow = {
+      ...ROW,
+      requestContext: { bot_verdict: "bot", bot_class: "automated", tls_stack: "TLSv1.3", quic: "1" },
+    };
+    expect(col("botVerdict").value(row)).toBe("bot");
+    expect(col("botClass").value(row)).toBe("automated");
+    expect(col("tlsStack").value(row)).toBe("TLSv1.3");
+    expect(col("quic").value(row)).toBe("1");
+    expect(col("botVerdict").value(ROW)).toBe("—");
+  });
+
+  it("does not register bot labels as server sortable", () => {
+    for (const key of ["botVerdict", "botClass", "tlsStack", "quic"]) {
+      expect((CLICK_SORTABLE_KEYS as readonly string[]).includes(key)).toBe(false);
+    }
   });
 });
 

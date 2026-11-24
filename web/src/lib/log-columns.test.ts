@@ -70,7 +70,7 @@ describe("log selector catalogs", () => {
   }
 
   it("keeps defaults separate from the full catalog", () => {
-    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(19);
+    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(22);
     expect(DEFAULT_CONVERSION_COLUMNS).toHaveLength(10);
     expect(CLICK_COLUMNS.length).toBeGreaterThan(DEFAULT_CLICK_COLUMNS.length);
     expect(CONVERSION_COLUMNS.length).toBeGreaterThan(DEFAULT_CONVERSION_COLUMNS.length);
