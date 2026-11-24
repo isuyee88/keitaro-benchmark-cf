@@ -15,7 +15,7 @@ for (const target of [
   { path: "/trends", chunk: "Trends", reads: ["/api/report/over"] },
   {
     path: "/campaigns",
-    chunk: "EntityList",
+    chunk: "CampaignsRoute",
     reads: ["/api/admin/campaigns", "/api/admin/flows", "/api/admin/groups", "/api/admin/sources", "/api/report/over"],
   },
 ]) {
@@ -65,8 +65,8 @@ for (const target of [
       await expect(page.getByRole("heading", { name: "Trends", exact: true })).toBeVisible();
       await expect(page.getByTestId("trends-table")).toBeVisible();
     } else {
-      await expect(page.getByTestId("object-create")).toBeVisible();
-      await expect(page.getByTestId("entity-table")).toBeVisible();
+      await expect(page.getByTestId("campaigns-create")).toBeVisible();
+      await expect(page.getByTestId("campaigns-table")).toBeVisible();
     }
     await expect(page).toHaveURL(new RegExp(`${target.path}$`));
     expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBe("e2e-token");

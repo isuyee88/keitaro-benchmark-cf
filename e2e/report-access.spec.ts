@@ -16,6 +16,7 @@ const protectedPaths = [
   "/api/runtime/geo-profiles",
 ];
 
+test.skip(!process.env.PLAYWRIGHT_BASE_URL, "requires a deployed Worker with test secrets");
 test("#230 real Worker rejects anonymous and malformed report reads before accessing data", async ({ request }) => {
   for (const path of protectedPaths) {
     for (const authorization of [undefined, "Bearer malformed.jwt.%%%"] as const) {

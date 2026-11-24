@@ -1167,9 +1167,11 @@ describe("#23 批量分配 Group", () => {
 describe("列表参数与鉴权", () => {
   it("limit 越界 → 400；offset 生效", async () => {
     expect((await call("GET", "/api/admin/offers?limit=0")).status).toBe(400);
-    expect((await call("GET", "/api/admin/offers?limit=251")).status).toBe(400);
+    expect((await call("GET", "/api/admin/offers?limit=1001")).status).toBe(400);
     // #55：UI 选项/默认值 250 必须可用（回归：prod 曾因上限 200 对默认列表 400）。
     expect((await call("GET", "/api/admin/offers?limit=250")).status).toBe(200);
+    // Campaigns Mantine 页大小 500/1000：上限须与前端选项对齐。
+    expect((await call("GET", "/api/admin/offers?limit=1000")).status).toBe(200);
     expect((await call("GET", "/api/admin/offers?offset=-1")).status).toBe(400);
     await call("POST", "/api/admin/offers", { name: "7", url: "https://e.com/1" });
     await call("POST", "/api/admin/offers", { name: "8", url: "https://e.com/2" });

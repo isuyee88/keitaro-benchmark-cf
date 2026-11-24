@@ -228,13 +228,13 @@ test.describe("M6.5 PA-10 用户任务", () => {
       await expect(page.getByRole("link", { name: "Demo Campaign Two" })).toBeVisible();
     });
     await test.step("输入搜索词", async () => {
-      await page.getByTestId("object-list-campaigns").getByLabel("搜索").fill("Two");
+      await page.getByTestId("object-list-campaigns").getByRole("textbox").first().fill("Two");
     });
     await test.step("只剩匹配行", async () => {
       await expect(page.getByRole("link", { name: "Demo Campaign Two" })).toBeVisible();
       await expect(page.getByRole("link", { name: "Demo Campaign One" })).toHaveCount(0);
       // #46 起表内含 Σ 聚合尾行，行计数排除它。
-      await expect(page.locator("[data-testid=entity-table] tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
+      await expect(page.getByTestId("campaigns-table").locator("tbody tr")).toHaveCount(1);
     });
     expect(errors).toEqual([]);
   });
@@ -256,7 +256,7 @@ test.describe("M6.5 PA-10 用户任务", () => {
     await stabilize(page);
     await test.step("进入 Campaigns 并新建", async () => {
       await page.goto("/campaigns");
-      await page.getByTestId("object-create").click();
+      await page.getByTestId("campaigns-create").click();
       await expect(page.getByTestId("campaign-editor")).toBeVisible();
       await expect(page.getByLabel("Campaign name")).toBeVisible();
     });

@@ -230,7 +230,8 @@ describe("Monitoring API configuration, actions and history", () => {
         { task_id: task.id, source: "manual", condition_outcome: "met", action_applied: 1, action_state: "applied" },
       ],
     });
-    expect((await call("GET", "/api/admin/flows/1/monitoring-events?limit=1000")).status).toBe(400);
+    expect((await call("GET", "/api/admin/flows/1/monitoring-events?limit=1001")).status).toBe(400);
+    expect((await call("GET", "/api/admin/flows/1/monitoring-events?limit=1000")).status).toBe(200);
   });
 
   it("paginates history with a stable timestamp/id order and accurate totals", async () => {

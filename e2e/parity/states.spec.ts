@@ -32,7 +32,7 @@ test.describe("M6.5 PA-7 六态", () => {
       await page.goto(`/${name}`);
       await hideMotion(page);
       await expect(page.getByTestId(`object-list-${name}`)).toBeVisible();
-      await expect(page.getByTestId("entity-empty")).toHaveText("No data");
+      await expect(page.getByTestId("entity-empty")).toHaveText(name === "campaigns" ? /No data|暂无数据/ : "No data");
       await expect(page.getByTestId("entity-empty")).toBeVisible();
       if (!REMOTE) await expect(page).toHaveScreenshot(`state-empty-${name}.png`, { ...SHOT, fullPage: true });
     });
@@ -67,7 +67,7 @@ test.describe("M6.5 PA-7 六态", () => {
       await stabilize(page);
       await page.goto(`/${name}`);
       await hideMotion(page);
-      const alert = page.getByRole("alert").filter({ hasText: "Load failed" });
+      const alert = page.getByRole("alert").filter({ hasText: /Load failed|加载失败/ });
       await expect(alert).toBeVisible();
       await expect(alert).toContainText("d1 unavailable");
       if (!REMOTE) await expect(page).toHaveScreenshot(`state-error-${name}.png`, { ...SHOT, fullPage: true });

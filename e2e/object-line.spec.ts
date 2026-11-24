@@ -27,6 +27,8 @@ const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
+  // Campaigns default route is the Mantine page; this suite keeps covering the ObjectList fallback.
+  await page.addInitScript(() => localStorage.setItem("campaigns.ui", "legacy"));
   await mockCampaignClickApiMetadata(page);
   const store: Record<string, Row[]> = {
     campaigns: [],

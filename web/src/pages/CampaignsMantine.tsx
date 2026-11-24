@@ -1,7 +1,7 @@
 // CampaignsMantine.tsx —— Mantine 9 + Mantine DataTable 迁移竖切（新路由，不动旧 /campaigns）。
 // 目标：验证服务端分页（首/末页/页码/页大小）、吸顶表头、冻结名称列、列宽拖拽、
 // 名称全文 + 复制链接/报表/复制三动作；通过后再切主路由并迁移其余表格。
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,6 +33,7 @@ import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
+import { refreshEntityCache } from "../lib/entity-cache";
 import { entityHelpTopic } from "../lib/help";
 import { metricText, totalsText } from "../lib/entity-metrics";
 import { L } from "../lib/ui-label";
@@ -49,7 +50,7 @@ import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLoca
 import { fromRowPage, parseCampaignListState, writeCampaignListState } from "../lib/campaign-list-state";
 import { RANGES, fetchDimensionReport, presetRange, type ReportRow } from "../lib/report";
 
-const PAGE_SIZE_OPTIONS = [25, 50, 100, 250];
+const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 1000];
 const SORTABLE = new Set(["id", "name", "cost"]);
 const COLUMN_STORAGE_KEY = "entity.columns.campaigns.v1";
 const DEFAULT_VISIBLE_KEYS = ENTITY_UI.campaigns.columns
@@ -220,6 +221,8 @@ export default function CampaignsMantine() {
   const [selected, setSelected] = useState<string[]>([]);
   const [visibleKeys, setVisibleKeys] = useState<string[]>(loadVisibleColumns);
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const columnsButtonRef = useRef<HTMLButtonElement>(null);
+  const [columnsPosition, setColumnsPosition] = useState({ top: 0, left: 0, maxHeight: 0 });
   const [bulkGroup, setBulkGroup] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [selectAllBusy, setSelectAllBusy] = useState(false);
@@ -255,7 +258,12 @@ export default function CampaignsMantine() {
   }, [search, state, group, source, page, pageSize, sort, order, dateValue, init.range, setParams]);
 
   const listQ = useQuery({
-    queryKey: ["mantine-campaigns", { deferredSearch, state, group, source, page, pageSize, sort, order }],
+    queryKey: [
+      "entities",
+      "campaigns",
+      "mantine",
+      { deferredSearch, state, group, source, page, pageSize, sort, order },
+    ],
     queryFn: ({ signal }) =>
       listEntitiesPage("campaigns", {
         limit: pageSize,
@@ -334,13 +342,37 @@ export default function CampaignsMantine() {
       delete payload.updated_at;
       payload.name = `${String(row.name ?? row.id)} (copy)`;
       await createEntity("campaigns", payload);
-      await qc.invalidateQueries({ queryKey: ["mantine-campaigns"] });
+      await refreshEntityCache(qc, "campaigns", [String(row.id)]);
+      await qc.invalidateQueries({ queryKey: ["entities", "campaigns"] });
     } catch (error) {
       setDuplicateError((error as Error).message || "duplicate failed");
     } finally {
       setDuplicateBusyId(null);
     }
   };
+
+  const placeColumnsPanel = () => {
+    const button = columnsButtonRef.current;
+    if (!button) return;
+    const rect = button.getBoundingClientRect();
+    const viewport = window.innerHeight;
+    const spaceBelow = viewport - rect.bottom - 8;
+    const spaceAbove = rect.top - 8;
+    const openBelow = spaceBelow >= Math.min(360, viewport * 0.5) || spaceBelow >= spaceAbove;
+    const maxHeight = Math.max(160, Math.min(viewport * 0.7, 600, openBelow ? spaceBelow : spaceAbove));
+    setColumnsPosition({
+      top: openBelow ? rect.bottom + 4 : Math.max(8, rect.top - 4 - maxHeight),
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - 248)),
+      maxHeight,
+    });
+  };
+
+  useEffect(() => {
+    if (!columnsOpen) return;
+    const reposition = () => placeColumnsPanel();
+    window.addEventListener("resize", reposition);
+    return () => window.removeEventListener("resize", reposition);
+  }, [columnsOpen]);
 
   const clearSelection = () => {
     setSelected([]);
@@ -428,7 +460,7 @@ export default function CampaignsMantine() {
     }
     setSelected(failed.map((failure) => failure.id));
     if (failed.length === 0) setBulkGroup("");
-    if (succeeded.length) await qc.invalidateQueries({ queryKey: ["mantine-campaigns"] });
+    if (succeeded.length) await qc.invalidateQueries({ queryKey: ["entities", "campaigns"] });
   };
 
   const exportCsv = async () => {
@@ -489,7 +521,8 @@ export default function CampaignsMantine() {
     if (column.kind === "count") {
       return flowsQ.error || flowsQ.isLoading ? "—" : String(flowCount.get(String(row.id)) ?? 0);
     }
-    if (column.metric) return statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
+    if (column.metric)
+      return statsQ.isLoading || statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
     switch (column.key) {
       case "source":
         return (
@@ -536,7 +569,7 @@ export default function CampaignsMantine() {
         );
       }
       if (column.metric) {
-        const text = statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
+        const text = statsQ.isLoading || statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
         if (column.metric === "revenue" || column.metric === "profit" || column.metric === "roi") {
           const value = stats.get(String(row.id))?.[column.metric];
           const tone = value == null || value === 0 ? "" : value > 0 ? "tc-pos" : "tc-neg";
@@ -721,38 +754,69 @@ export default function CampaignsMantine() {
             {L("Refresh")}
           </Button>
           <div className="relative">
-            <Button
-              variant="default"
-              data-testid="campaigns-columns"
-              aria-expanded={columnsOpen}
-              aria-haspopup="dialog"
-              onClick={() => setColumnsOpen((value) => !value)}
+            <span
+              data-testid="column-picker"
+              onClick={() => {
+                const next = !columnsOpen;
+                setColumnsOpen(next);
+                if (next) placeColumnsPanel();
+              }}
             >
-              {L("Columns")}
-            </Button>
-            {columnsOpen && (
-              <Paper
-                shadow="md"
-                p="sm"
-                withBorder
-                className="absolute right-0 top-10 z-50 w-[240px]"
-                data-testid="campaigns-columns-panel"
+              <Button
+                ref={columnsButtonRef}
+                variant="default"
+                data-testid="campaigns-columns"
+                aria-expanded={columnsOpen}
+                aria-haspopup="dialog"
               >
-                <Stack gap={4}>
-                  {ENTITY_UI.campaigns.columns.map((column) => (
-                    <Checkbox
-                      key={column.key}
-                      label={L(column.label)}
-                      checked={visibleKeys.includes(column.key)}
-                      data-testid={`campaigns-column-option-${column.key}`}
-                      onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
-                    />
-                  ))}
-                  <Button size="xs" variant="subtle" data-testid="campaigns-columns-reset" onClick={resetColumns}>
-                    {L("Reset")}
-                  </Button>
-                </Stack>
-              </Paper>
+                {L("Columns")}
+              </Button>
+            </span>
+            {columnsOpen && (
+              <div data-testid="column-picker-panel">
+                <Paper
+                  shadow="md"
+                  p="sm"
+                  withBorder
+                  style={{
+                    position: "fixed",
+                    top: columnsPosition.top,
+                    left: columnsPosition.left,
+                    width: 240,
+                    maxHeight: columnsPosition.maxHeight || "70vh",
+                    overflowY: "auto",
+                    zIndex: 1000,
+                  }}
+                  data-testid="campaigns-columns-panel"
+                  role="dialog"
+                  aria-label={L("Columns")}
+                  tabIndex={-1}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setColumnsOpen(false);
+                  }}
+                >
+                  <Stack gap={4}>
+                    {ENTITY_UI.campaigns.columns.map((column) => (
+                      <Checkbox
+                        key={column.key}
+                        label={L(column.label)}
+                        checked={visibleKeys.includes(column.key)}
+                        data-testid={`campaigns-column-option-${column.key}`}
+                        onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
+                      />
+                    ))}
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      aria-label="Reset"
+                      data-testid="campaigns-columns-reset"
+                      onClick={resetColumns}
+                    >
+                      {L("Reset")}
+                    </Button>
+                  </Stack>
+                </Paper>
+              </div>
             )}
           </div>
           <Button
@@ -765,8 +829,13 @@ export default function CampaignsMantine() {
           </Button>
         </Group>
 
+        {listQ.isLoading && (
+          <Text size="sm" data-testid="campaigns-loading">
+            {L("Loading…")}
+          </Text>
+        )}
         {listQ.error && (
-          <Alert color="red" title="Campaigns failed to load">
+          <Alert color="red" title={L("Load failed")}>
             {(listQ.error as Error).message}
           </Alert>
         )}
@@ -866,7 +935,11 @@ export default function CampaignsMantine() {
             const kept = selected.filter((id) => !pageIds.includes(id));
             setSelected([...new Set([...kept, ...records.map((row) => String(row.id))])]);
           }}
-          emptyState={<Text data-testid="campaigns-mantine-empty">{L("No data")}</Text>}
+          emptyState={
+            <div data-testid="entity-empty">
+              <Text data-testid="campaigns-mantine-empty">{L("No data")}</Text>
+            </div>
+          }
           noRecordsText={L("No data")}
         />
 

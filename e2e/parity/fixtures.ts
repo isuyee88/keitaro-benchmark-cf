@@ -453,7 +453,7 @@ export const PARITY_PAGES: ParityPage[] = [
     heading: "Campaigns",
     testId: "object-list-campaigns",
     widths: [1280, 1440],
-    checks: [["entity-table", "900"]],
+    checks: [["campaigns-table", "900"]],
   },
   { path: "/campaigns/demo", slug: "campaign-editor", heading: "Campaign 编辑器", testId: "campaign-editor" },
   { path: "/flows", slug: "flows", heading: "Flows", testId: "object-list-flows" },

@@ -57,8 +57,8 @@ import {
 } from "../lib/independent-offer-targets";
 
 const DEFAULT_LIMIT = 100;
-// #55：UI 页大小选项含 250（range 对象默认页大小），上限须与前端对齐，否则默认列表 400。
-const MAX_LIMIT = 250;
+// #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
+const MAX_LIMIT = 1000;
 const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
 /** #22：以 group_name 引用 Groups 的对象表（flows 无 Group 概念）。 */
 const GROUP_REF_TABLES = ["campaigns", "offers", "landings", "domains", "sources", "networks"] as const;

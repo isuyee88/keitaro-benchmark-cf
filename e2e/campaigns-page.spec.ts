@@ -261,7 +261,7 @@ test.describe("campaigns page table", () => {
     expect(after.left).toBe(before.left);
   });
 
-  test("totals strip sums the filtered metric rows", async ({ page }) => {
+  test("totals strip sums metric rows", async ({ page }) => {
     const totals = page.getByTestId("campaigns-totals");
     await expect(totals).toBeVisible();
     await expect(totals).toContainText("Σ");
@@ -509,5 +509,19 @@ test.describe("campaigns page accessibility", () => {
           .map((node) => ({ target: node.target.join(" "), html: node.html.slice(0, 160) })),
       }));
     expect(blocking).toEqual([]);
+  });
+});
+
+test.describe("campaigns route cutover", () => {
+  test("default /campaigns is Mantine and ?ui=legacy falls back to ObjectList", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    await page.goto("/campaigns");
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+    await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
+
+    await page.goto("/campaigns?ui=legacy");
+    await expect(page.getByTestId("entity-table")).toBeVisible();
+    await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
   });
 });

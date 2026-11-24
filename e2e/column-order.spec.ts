@@ -109,7 +109,7 @@ test("Escape outside the picker preserves the next intentional checkbox click", 
 
 test("object tables accept dragging the header label and share picker order", async ({ page }) => {
   await mockApis(page);
-  await page.goto("/campaigns");
+  await page.goto("/offers");
   const table = page.locator("table.tc-table").first();
   const headers = table.locator("thead th[data-col-key]");
   await expect(headers.first()).toBeVisible();

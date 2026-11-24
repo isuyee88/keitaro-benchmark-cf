@@ -12,8 +12,7 @@ import {
 const sorts = new Set(["created_at", "id", "name", "cost"]);
 const sizes = [25, 50, 100, 250, 500, 1000];
 const states = ["active", "inactive"];
-const parse = (query: string) =>
-  parseCampaignListState(new URLSearchParams(query), { sorts, sizes, states });
+const parse = (query: string) => parseCampaignListState(new URLSearchParams(query), { sorts, sizes, states });
 
 describe("parseCampaignListState", () => {
   it("returns defaults for an empty query", () => {
