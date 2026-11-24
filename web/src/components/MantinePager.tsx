@@ -24,6 +24,14 @@ export default function MantinePager({
   exportLabel = "Export",
   page,
   onPage,
+  testId = "pagination",
+  rangeTestId = "page-range",
+  prevLabel,
+  nextLabel,
+  pageSizeLabel,
+  rangeSeparator,
+  showExport = true,
+  zeroRange,
 }: {
   pageSize: number;
   pageSizeOptions?: number[];
@@ -41,26 +49,45 @@ export default function MantinePager({
   /** 1-based page for offset pagination; omitted for cursor pagination. */
   page?: number;
   onPage?: (page: number) => void;
+  testId?: string;
+  rangeTestId?: string;
+  prevLabel?: string;
+  nextLabel?: string;
+  pageSizeLabel?: string;
+  rangeSeparator?: "en" | "spaced";
+  showExport?: boolean;
+  zeroRange?: string;
 }) {
   useTranslation();
-  const rangeText = total != null ? (total === 0 ? "" : `${from} - ${to} of ${total}`) : to > 0 ? `${from}–${to}` : "";
+  const separator = rangeSeparator === "spaced" ? " - " : rangeSeparator === "en" ? "–" : total != null ? " - " : "–";
+  const rangeText =
+    total != null
+      ? total === 0
+        ? (zeroRange ?? "")
+        : `${from}${separator}${to} of ${total}`
+      : to > 0
+        ? `${from}${separator}${to}`
+        : "";
   const pages = total != null ? Math.max(1, Math.ceil(total / pageSize)) : 1;
   const cursor = total == null || !page || !onPage;
+  const previous = prevLabel ?? L("上一页");
+  const following = nextLabel ?? L("下一页");
+  const sizeLabel = pageSizeLabel ?? L("每页条数");
 
   return (
-    <Group gap="xs" wrap="wrap" mt="sm" data-testid="pagination" data-mantine-pager={cursor ? "cursor" : "offset"}>
+    <Group gap="xs" wrap="wrap" mt="sm" data-testid={testId} data-mantine-pager={cursor ? "cursor" : "offset"}>
       {cursor ? (
         <>
           <ActionIcon
             variant="default"
             size="md"
-            aria-label={L("上一页")}
+            aria-label={previous}
             disabled={!hasPrev}
             onClick={onPrev}
           >
             <Icon name="chevron" width={14} height={14} className="rotate-180" />
           </ActionIcon>
-          <ActionIcon variant="default" size="md" aria-label={L("下一页")} disabled={!hasNext} onClick={onNext}>
+          <ActionIcon variant="default" size="md" aria-label={following} disabled={!hasNext} onClick={onNext}>
             <Icon name="chevron" width={14} height={14} />
           </ActionIcon>
         </>
@@ -77,13 +104,13 @@ export default function MantinePager({
               : control === "last"
                 ? { "aria-label": "Last page" }
                 : control === "previous"
-                  ? { "aria-label": L("上一页") }
-                  : { "aria-label": L("下一页") }
+                  ? { "aria-label": previous }
+                  : { "aria-label": following }
           }
         />
       )}
       <Select
-        aria-label={L("每页条数")}
+        aria-label={sizeLabel}
         data={pageSizeOptions.map((n) => String(n))}
         value={String(pageSize)}
         allowDeselect={false}
@@ -91,19 +118,21 @@ export default function MantinePager({
         size="xs"
         onChange={(value) => value && onPageSize(Number(value))}
       />
-      <Text size="xs" ml={4} data-testid="page-range" style={{ color: "var(--tc-muted)" }}>
+      <Text size="xs" ml={4} data-testid={rangeTestId} style={{ color: "var(--tc-muted)" }}>
         {rangeText}
       </Text>
-      <Button
-        variant="default"
-        size="xs"
-        ml="auto"
-        data-testid="export"
-        disabled={exportDisabled}
-        onClick={onExport}
-      >
-        {L(exportLabel)}
-      </Button>
+      {showExport && (
+        <Button
+          variant="default"
+          size="xs"
+          ml="auto"
+          data-testid="export"
+          disabled={exportDisabled}
+          onClick={onExport}
+        >
+          {L(exportLabel)}
+        </Button>
+      )}
     </Group>
   );
 }

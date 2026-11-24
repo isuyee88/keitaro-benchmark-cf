@@ -161,14 +161,16 @@ test("#194 changes page size without losing the frozen window and preserves it o
   await page.goto("/reports/exported?page=2&snapshot=121");
   await expect(page.getByTestId("exports-page-range")).toHaveText("26–50 of 121");
   state.insert();
-  await page.getByRole("combobox", { name: "Reports per page", exact: true }).selectOption("100");
+  await page.getByRole("combobox", { name: "Reports per page", exact: true }).click();
+  await page.getByRole("option", { name: "100", exact: true }).click();
   await expect(page.getByTestId("exports-page-range")).toHaveText("1–100 of 121");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await expect(page.getByTestId("exports-page-range")).toHaveText("101–121 of 121");
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Reports per page", exact: true })).toHaveValue("100");
   await expect(page.getByTestId("exports-page-range")).toHaveText("101–121 of 121");
-  await page.getByRole("combobox", { name: "Reports per page", exact: true }).selectOption("200");
+  await page.getByRole("combobox", { name: "Reports per page", exact: true }).click();
+  await page.getByRole("option", { name: "200", exact: true }).click();
   await expect(page.getByTestId("exports-page-range")).toHaveText("1–121 of 121");
   await expect(page.getByTestId("exports-row-122")).toHaveCount(0);
   expect(state.unexpected).toEqual([]);
@@ -283,4 +285,11 @@ test("#194 invalidating export history from a page write retains the active page
   await expect(page.getByTestId("exports-row-96")).toBeVisible();
   await expect(page.getByTestId("exports-row-90")).toHaveCount(0);
   expect(state.unexpected).toEqual([]);
+});
+
+test("#194 export history renders in the shared Mantine table", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/reports/exported");
+  await expect(page.getByTestId("exports-table")).toHaveAttribute("data-mantine-table", "exports");
+  await expect(page.getByTestId("exports-row-121")).toContainText("report-121.csv");
 });
