@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { normalizeCountryValues } from "../../shared/countries";
 import { SUB_ID_COUNT } from "../../shared/inbound-parameters";
+import type { IpDbSettings } from "../../shared/ip-db-sources";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 
@@ -505,6 +506,24 @@ export type SourceTemplate = z.infer<typeof sourceTemplateSchema>;
 export type NetworkTemplate = z.infer<typeof networkTemplateSchema>;
 export type Templates = z.infer<typeof templatesSchema>;
 
+// —— Geo & IP DBs（spec §7）。默认 autoUpdate=false：部署后不自动抓取；默认 03:37 UTC。
+// sources 只保存覆盖项（enabled/cadence）；读取时用 shared/ip-db-sources.ts 的
+// normalizeIpDbSettings 按目录补默认、丢弃未知 id。目录本身不可在 UI 编辑。
+export const ipDbsSchema: z.ZodType<IpDbSettings> = z.object({
+  autoUpdate: z.boolean().default(false),
+  updateHourUtc: z.number().int().min(0).max(23).default(3),
+  updateMinuteUtc: z.number().int().min(0).max(59).default(37),
+  sources: z
+    .record(
+      z.string(),
+      z.object({
+        enabled: z.boolean(),
+        cadence: z.enum(["daily", "weekly", "monthly"]),
+      }),
+    )
+    .default({}),
+});
+
 /** 设置页 key 白名单；同时作为 API 的合法 key 集合。 */
 export const SETTINGS_SCHEMAS = {
   main: mainSettingsSchema,
@@ -516,6 +535,7 @@ export const SETTINGS_SCHEMAS = {
   conversion_types: conversionTypesSchema,
   geo_profiles: geoProfilesSchema,
   templates: templatesSchema,
+  ip_dbs: ipDbsSchema,
 } as const;
 
 export type SettingsKey = keyof typeof SETTINGS_SCHEMAS;

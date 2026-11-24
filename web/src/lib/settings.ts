@@ -2,6 +2,7 @@
 // 服务端契约见 src/routes/settings.ts：GET 全量（默认值 + 覆盖），PUT 单页。
 import { apiFetch } from "./api";
 import { parseSettingsResponse } from "./settings-retry";
+import type { IpDbSettings } from "../../../shared/ip-db-sources";
 
 export interface MainSettings {
   landingPath: string;
@@ -140,6 +141,7 @@ export interface SettingsBundle {
     conversion_types: { items: ConversionType[] };
     geo_profiles: { items: GeoProfile[] };
     templates: { sources: SourceTemplate[]; networks: NetworkTemplate[] };
+    ip_dbs: IpDbSettings;
   };
   postback: { path: string; key: string; method: string };
 }

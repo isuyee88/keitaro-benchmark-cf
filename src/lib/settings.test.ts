@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildRuntimeSettings } from "./runtime-settings";
-import { parseSettingsValue } from "./settings";
+import { mergeStoredSettings, parseSettingsValue } from "./settings";
 
 describe("#304 botSettingsSchema 影子期扩展", () => {
   it("删除 enableSpambotList 死开关：旧数据键被剥离不导致解析失败，默认值落到安全侧", () => {
@@ -54,5 +54,32 @@ describe("#304 botSettingsSchema 影子期扩展", () => {
     expect(built.bots.trustedAsnList).toBe("8075");
     expect(built.bots.trustedIpList).toBe("192.0.2.0/24\n198.51.100.7");
     expect("enableSpambotList" in built.bots).toBe(false);
+  });
+});
+
+describe("ip_dbs 设置 schema", () => {
+  it("空对象解析为默认值：autoUpdate=false，03:37 UTC，sources 空", () => {
+    expect(parseSettingsValue("ip_dbs", {})).toEqual({
+      autoUpdate: false,
+      updateHourUtc: 3,
+      updateMinuteUtc: 37,
+      sources: {},
+    });
+  });
+
+  it("非法 cadence 抛错并携带 issues", () => {
+    let err: (Error & { issues?: unknown }) | undefined;
+    try {
+      parseSettingsValue("ip_dbs", { sources: { x: { enabled: true, cadence: "hourly" } } });
+    } catch (e) {
+      err = e as Error & { issues?: unknown };
+    }
+    expect(err).toBeDefined();
+    expect(Array.isArray(err!.issues)).toBe(true);
+  });
+
+  it("mergeStoredSettings 合并 autoUpdate 覆盖并补其余默认值", () => {
+    const merged = mergeStoredSettings([{ key: "ip_dbs", value: JSON.stringify({ autoUpdate: true }) }]);
+    expect(merged.ip_dbs).toEqual({ autoUpdate: true, updateHourUtc: 3, updateMinuteUtc: 37, sources: {} });
   });
 });
