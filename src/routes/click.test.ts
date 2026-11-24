@@ -1965,3 +1965,94 @@ describe("#379 live-config 边缘缓存（点击热路径）", () => {
     expect(DB.batch).not.toHaveBeenCalled();
   });
 });
+
+// ---------- Task 9：Campaign 级 bot 策略执行（全路由接线） ----------
+describe("campaign bot policy enforcement (Task 9 route-level)", () => {
+  const tokenFor = () => ct3.sign(makePayload(), SECRET);
+
+  it("bot_policy=block + script UA → 403, no AE write, no uniqueness check", async () => {
+    const token = await tokenFor();
+    const campaignJson = JSON.stringify({
+      campaignId: "camp-1",
+      state: "active",
+      botPolicy: "block",
+      botMinVerdict: "confirmed",
+    });
+    const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "python-requests/2.31.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
+    expect(res.status).toBe(403);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("location")).toBeNull();
+    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(uniqueStub.isUnique).not.toHaveBeenCalled();
+  });
+
+  it("bot_policy=redirect + bot_redirect → 302 to safe URL, no offer redirect", async () => {
+    const token = await tokenFor();
+    const campaignJson = JSON.stringify({
+      campaignId: "camp-1",
+      state: "active",
+      botPolicy: "redirect",
+      botRedirect: "https://safe.example",
+    });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "python-requests/2.31.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://safe.example/");
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("bot_policy=redirect + invalid bot_redirect → 404, never serve raw URL", async () => {
+    const token = await tokenFor();
+    const campaignJson = JSON.stringify({
+      campaignId: "camp-1",
+      state: "active",
+      botPolicy: "redirect",
+      botRedirect: "javascript:alert(1)",
+    });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "python-requests/2.31.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
+    expect(res.status).toBe(404);
+    expect(res.headers.get("location")).toBeNull();
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("bot_policy=404 → 404 JSON, no AE write", async () => {
+    const token = await tokenFor();
+    const campaignJson = JSON.stringify({ campaignId: "camp-1", state: "active", botPolicy: "404" });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "python-requests/2.31.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('{"ok":false,"status":404}');
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("no bot policy (old snapshot) → normal offer redirect, no behavior change", async () => {
+    const token = await tokenFor();
+    const campaignJson = JSON.stringify({ campaignId: "camp-1", state: "active" });
+    const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, campaignJson);
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "python-requests/2.31.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
+    expect(res.status).toBe(302);
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+  });
+});

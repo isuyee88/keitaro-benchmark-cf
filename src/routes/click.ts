@@ -56,6 +56,8 @@ import {
 } from "../lib/visitor-binding";
 import type { FlowCapBatchRequest, FlowCapResult } from "../durable/UniqueShard";
 import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
+import { decideBotAction } from "../lib/bot-policy";
+import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
 import { evaluateFlowFilters } from "../lib/flow-filter-runtime";
@@ -551,6 +553,62 @@ export async function executeClick(
     if (target) {
       c.header("Cache-Control", "no-store");
       return c.redirect(target, 302);
+    }
+    return c.json({ ok: false, status: 404 }, 404);
+  }
+
+  // 2.05 Campaign 级 bot 策略（Task 9）：黑白名单之后、uniqueness/Flow 选择之前判定。
+  // 命中 block/redirect/404 时立即返回：不写 AE、不读 Offer/LP、不 Set-Cookie: ct。
+  // forwarded（Click API 断言访客 IP）永不命中；off/tag 继续原路径（tag 只靠 AE 影子观察）。
+  const botDecision = decideBotAction({
+    policy: entryCampaignCfg?.botPolicy ?? "off",
+    minVerdict: entryCampaignCfg?.botMinVerdict ?? "confirmed",
+    verdict: shadowEvidence.verdict,
+    forwarded: Boolean(input.ip),
+  });
+  if (botDecision.action === "block" || botDecision.action === "redirect" || botDecision.action === "404") {
+    // 审计 status = 实际响应状态：block=403；redirect 合法跳转=302；redirect 非法或 404 动作=404。
+    let status: 403 | 404 | 302 = 404;
+    let redirectTarget: string | null = null;
+    if (botDecision.action === "block") {
+      status = 403;
+    } else if (botDecision.action === "redirect") {
+      const botTarget = safeBlockRedirect(entryCampaignCfg?.botRedirect ?? "");
+      if (botTarget) {
+        status = 302;
+        redirectTarget = botTarget;
+      }
+    }
+    const auditTask = batchInsertAdminLogs(env.DB, [
+      {
+        category: "bot",
+        entityType: "campaign_id",
+        entityId: entryPayload.campaignId,
+        action: botDecision.action,
+        status,
+        // metadata 只写可解释证据，绝不写 IP/UA（ruleVersion 仅版本标识）。
+        metadata: JSON.stringify({
+          verdict: shadowEvidence.verdict,
+          class: shadowEvidence.class,
+          evidence: shadowEvidence.reasons,
+          ruleVersion: "botpol:v1",
+        }),
+      },
+    ]).catch(() => {
+      /* 软指标表写入失败不阻断拦截响应；与 batchInsertAdminLogs 内部容错一致。 */
+    });
+    try {
+      c.executionCtx.waitUntil(auditTask);
+    } catch {
+      /* 无执行上下文的 app.request 测试：promise 已自吞错误。 */
+    }
+    if (status === 302) {
+      c.header("Cache-Control", "no-store");
+      return c.redirect(redirectTarget as string, 302);
+    }
+    if (status === 403) {
+      c.header("Cache-Control", "no-store");
+      return c.body(null, 403);
     }
     return c.json({ ok: false, status: 404 }, 404);
   }

@@ -1,8 +1,13 @@
 import { Hono } from "hono";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ct3TokenPayload, Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { executeClick, type ClickDecisionInfo, type ClickExecutionOptions } from "./click";
+import { batchInsertAdminLogs } from "../lib/admin-logs";
+
+vi.mock("../lib/admin-logs", () => ({
+  batchInsertAdminLogs: vi.fn().mockResolvedValue(1),
+}));
 
 const secret = "click-execution-test-secret-0123456789";
 const payload: Ct3TokenPayload = {
@@ -18,13 +23,17 @@ function setup(
   flow: Record<string, unknown> = {},
   settings: Record<string, unknown> = {},
   input: Partial<NonNullable<ClickExecutionOptions["input"]>> = {},
+  campaign: Record<string, unknown> = {},
 ) {
   const observe = vi.fn<(info: ClickDecisionInfo) => void>();
   const writeDataPoint = vi.fn();
   const isUnique = vi.fn().mockResolvedValue({ isUnique: true });
   const values = new Map([
     ["offer:2", JSON.stringify({ offerId: "2", url: "https://offer.example/", status: "active" })],
-    ["campaign:1", JSON.stringify({ campaignId: "1", state: "active", sendQueryParams: true, cookiesTtl: 3600 })],
+    [
+      "campaign:1",
+      JSON.stringify({ campaignId: "1", state: "active", sendQueryParams: true, cookiesTtl: 3600, ...campaign }),
+    ],
     [
       "flows:1",
       JSON.stringify([
@@ -359,5 +368,157 @@ describe("shared click execution", () => {
     expect(f.observe.mock.calls[0][0].globalUnique).toBe(false); // global repeat 是真实 false
     expect(f.writeDataPoint.mock.calls[0][0].doubles[4]).toBe(1); // d5 streamUnique
     expect(f.writeDataPoint.mock.calls[0][0].doubles[5]).toBe(0); // d6 globalUnique
+  });
+});
+
+describe("campaign bot policy enforcement (Task 9)", () => {
+  beforeEach(() => {
+    vi.mocked(batchInsertAdminLogs).mockClear();
+  });
+
+  it("bot_policy=block + Node/script fingerprint → 403, zero AE write, one bot audit log", async () => {
+    const f = setup(
+      {},
+      {},
+      {
+        headers: new Headers({
+          "cf-connecting-ip": "198.51.100.7",
+          "user-agent": "python-requests/2.31.0",
+        }),
+      },
+      { botPolicy: "block", botMinVerdict: "confirmed" },
+    );
+    const response = await f.run();
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("location")).toBeNull();
+    expect(f.writeDataPoint).not.toHaveBeenCalled();
+
+    const log = vi.mocked(batchInsertAdminLogs);
+    expect(log).toHaveBeenCalledTimes(1);
+    const entries = log.mock.calls[0][1];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      category: "bot",
+      entityType: "campaign_id",
+      entityId: "1",
+      action: "block",
+      status: 403,
+    });
+    const meta = JSON.parse(entries[0].metadata as string);
+    expect(meta).toMatchObject({ verdict: "confirmed", ruleVersion: "botpol:v1" });
+    expect(typeof meta.class).toBe("string");
+    expect(Array.isArray(meta.evidence)).toBe(true);
+    // metadata 只写可解释证据，绝不漏 IP/UA 原文。
+    expect(JSON.stringify(meta)).not.toContain("198.51.100.7");
+    expect(JSON.stringify(meta)).not.toContain("python-requests");
+  });
+
+  it("bot_policy=redirect + bot_redirect=https://safe.example → 302 to that URL, Location never contains offer", async () => {
+    const f = setup(
+      {},
+      {},
+      { headers: new Headers({ "cf-connecting-ip": "198.51.100.7", "user-agent": "python-requests/2.31.0" }) },
+      { botPolicy: "redirect", botMinVerdict: "confirmed", botRedirect: "https://safe.example" },
+    );
+    const response = await f.run();
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("https://safe.example/");
+    expect(response.headers.get("location")).not.toContain("offer.example");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(f.writeDataPoint).not.toHaveBeenCalled();
+    expect(vi.mocked(batchInsertAdminLogs).mock.calls[0][1][0]).toMatchObject({ action: "redirect", status: 302 });
+  });
+
+  it("bot_policy=redirect + invalid bot_redirect → 404, never serve an unvalidated URL", async () => {
+    const f = setup(
+      {},
+      {},
+      { headers: new Headers({ "cf-connecting-ip": "198.51.100.7", "user-agent": "python-requests/2.31.0" }) },
+      { botPolicy: "redirect", botMinVerdict: "confirmed", botRedirect: "javascript:alert(1)" },
+    );
+    const response = await f.run();
+    expect(response.status).toBe(404);
+    expect(response.headers.get("location")).toBeNull();
+    expect(f.writeDataPoint).not.toHaveBeenCalled();
+    expect(vi.mocked(batchInsertAdminLogs).mock.calls[0][1][0]).toMatchObject({ action: "redirect", status: 404 });
+  });
+
+  it("bot_policy=404 → 404, body carries no offer/flow/landing identifiers", async () => {
+    const f = setup(
+      {},
+      {},
+      { headers: new Headers({ "cf-connecting-ip": "198.51.100.7", "user-agent": "python-requests/2.31.0" }) },
+      { botPolicy: "404", botMinVerdict: "confirmed" },
+    );
+    const response = await f.run();
+    expect(response.status).toBe(404);
+    expect(response.headers.get("location")).toBeNull();
+    expect(f.writeDataPoint).not.toHaveBeenCalled();
+    const body = await response.text();
+    expect(body).not.toContain("offer.example");
+    expect(body).not.toContain("offerId");
+    expect(body).not.toContain("flow");
+    expect(body).not.toContain("landing");
+    expect(vi.mocked(batchInsertAdminLogs).mock.calls[0][1][0]).toMatchObject({ action: "404", status: 404 });
+  });
+
+  it("bot_min_verdict=suspected + datacenter ASN proxy evidence → blocked at suspected threshold", async () => {
+    const f = setup(
+      {},
+      { bots: { enableDatacenterAsnList: true } },
+      {
+        headers: new Headers({
+          "cf-connecting-ip": "203.0.113.8",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+          "accept-language": "en-US,en;q=0.9",
+        }),
+        cf: { asn: 16509, tlsVersion: "TLSv1.3", clientTcpRtt: 0.5 },
+      },
+      { botPolicy: "block", botMinVerdict: "suspected" },
+    );
+    const response = await f.run();
+    expect(response.status).toBe(403);
+    expect(f.writeDataPoint).not.toHaveBeenCalled();
+    const meta = JSON.parse(vi.mocked(batchInsertAdminLogs).mock.calls[0][1][0].metadata as string);
+    expect(meta.verdict).toBe("suspected");
+  });
+
+  it("Click API forwarded (input.ip present) + Node UA → never blocked, normal path with AE write", async () => {
+    const f = setup(
+      {},
+      {},
+      {
+        ip: "9.9.9.9",
+        headers: new Headers({ "user-agent": "python-requests/2.31.0" }),
+      },
+      { botPolicy: "block", botMinVerdict: "confirmed" },
+    );
+    const response = await f.run();
+    expect(response.status).toBe(302);
+    expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(batchInsertAdminLogs)).not.toHaveBeenCalled();
+  });
+
+  it("real human Edge HTTP/3 → never blocked", async () => {
+    const f = setup(
+      {},
+      {},
+      {
+        headers: new Headers({
+          "cf-connecting-ip": "203.0.113.8",
+          "user-agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "sec-ch-ua": '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
+          "accept-language": "en-US,en;q=0.9",
+        }),
+        cf: { tlsVersion: "TLSv1.3", httpProtocol: "HTTP/3", clientQuicRtt: 45, asn: 15169 },
+      },
+      { botPolicy: "block", botMinVerdict: "confirmed" },
+    );
+    const response = await f.run();
+    expect(response.status).toBe(302);
+    expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(batchInsertAdminLogs)).not.toHaveBeenCalled();
   });
 });
