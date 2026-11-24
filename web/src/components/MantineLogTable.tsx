@@ -1,4 +1,4 @@
-import { type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 
 import "@mantine/core/styles.layer.css";
@@ -60,6 +60,8 @@ export default function MantineLogTable<T>({
   pinFirst = true,
 }: MantineLogTableProps<T>) {
   const reorder = useColumnReorder(order, onOrderChange);
+  // DataTable caches measured column widths after mount; remount once a drag ends.
+  const [widthVersion, setWidthVersion] = useState(0);
 
   const startResize = (key: string, event: ReactPointerEvent<HTMLElement>) => {
     event.preventDefault();
@@ -77,6 +79,7 @@ export default function MantineLogTable<T>({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       onWidthsChange({ ...widths, [key]: latest });
+      setWidthVersion((current) => current + 1);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -162,6 +165,7 @@ export default function MantineLogTable<T>({
   return (
     <div data-column-order-group data-testid={tableId}>
       <DataTable<T>
+        key={widthVersion}
         className="tc-log-table"
         idAccessor={getKey}
         records={rows}

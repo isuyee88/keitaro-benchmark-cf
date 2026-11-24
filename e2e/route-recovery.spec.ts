@@ -31,10 +31,9 @@ for (const target of [
         await route.fulfill({ json: readFixtures[path] });
       },
     );
-    let failed = false;
+    let allowChunk = false;
     await page.route(new RegExp(`/assets/${target.chunk}-.*\\.js`), async (route) => {
-      if (!failed) {
-        failed = true;
+      if (!allowChunk) {
         await route.abort("failed");
         return;
       }
@@ -48,6 +47,7 @@ for (const target of [
         (response) => new URL(response.url()).pathname === path && response.request().method() === "GET",
       ),
     );
+    allowChunk = true;
     await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: /reload/i }).click()]);
     const responses = await Promise.all(recoveredReads);
     for (const response of responses) {

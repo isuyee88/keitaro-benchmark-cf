@@ -503,3 +503,10 @@ textarea {
   right: 0;
   z-index: 5;
 }
+
+
+/* Sticky needs a vertical scrollport; the horizontal wrapper alone never scrolls vertically. */
+.tc-report-scroll {
+  max-height: calc(100vh - 220px);
+  overflow: auto;
+}

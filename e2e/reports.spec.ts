@@ -299,6 +299,51 @@ test("#554 ReportGrid keeps its header and first column sticky", async ({ page }
   await expect(table.locator("tbody tr td").first()).toHaveCSS("left", "0px");
 });
 
+test("#554 ReportGrid header stays visible while the grid scrolls", async ({ page }) => {
+  await mockReport(page);
+  const rows = Array.from({ length: 60 }, (_, index) => ({
+    values: [`offer-${String(index).padStart(3, "0")}`],
+    clicks: 10,
+    bots: 1,
+    uniques: 5,
+    conversions: 0,
+    cost: 0,
+    revenue: 0,
+    payout: 0,
+    profit: 0,
+    cr: 0,
+    epc: 0,
+    roi: 0,
+  }));
+  await page.route("**/api/report/group**", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        dims: ["offerId"],
+        since: "",
+        metrics: true,
+        filters: {},
+        limit: 2000,
+        offset: 0,
+        has_more: false,
+        rows,
+      },
+    }),
+  );
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "offer-000", exact: true })).toBeVisible();
+
+  const scroller = page.getByTestId("report-table");
+  const header = scroller.locator("thead th").first();
+  const before = (await header.boundingBox())!;
+  await scroller.evaluate((node) => (node.scrollTop = 500));
+  await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  const after = (await header.boundingBox())!;
+  expect(Math.abs(after.y - before.y)).toBeLessThan(2);
+});
+
 test("#47/#53 range 入 URL：预设选择生效、刷新保持、非法值回退", async ({ page }) => {
   await mockReport(page);
   await page.goto("/");

@@ -9,6 +9,7 @@
 }
 
 .tc-log-table thead th {
+  position: relative;
   background: var(--tc-surface-muted);
   color: var(--tc-text-strong);
   white-space: nowrap;
@@ -33,4 +34,9 @@
 .tc-log-sort-mark {
   font-size: 9px;
   color: var(--tc-muted);
+}
+
+.tc-log-table .tc-col-resize {
+  right: 2px;
+  z-index: 5;
 }

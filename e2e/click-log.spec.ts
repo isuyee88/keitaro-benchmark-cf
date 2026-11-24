@@ -652,3 +652,19 @@ test("clicks log follows the dark scheme", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByTestId("click-table").locator("thead th").first()).toBeVisible();
 });
+
+test("log column resize handles anchor to their own header edge", async ({ page }) => {
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  const th = page.getByTestId("click-table").locator('th:has([data-col-key="clickId"])');
+  const handle = page.getByTestId("col-resize-clickId");
+  const thBox = (await th.boundingBox())!;
+  const handleBox = (await handle.boundingBox())!;
+  expect(Math.abs(handleBox.x + handleBox.width - (thBox.x + thBox.width))).toBeLessThan(14);
+  const before = thBox.width;
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 + 50, handleBox.y + 10, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await th.boundingBox())!.width).toBeGreaterThan(before + 40);
+});
