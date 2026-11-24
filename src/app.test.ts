@@ -26,3 +26,13 @@ describe("GET /api/health", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("GET /api/collect/ping", () => {
+  it("returns 204 no-store with Server-Timing edge marker and no body", async () => {
+    const res = await app.request("/api/collect/ping", {}, { DB: null as never, ENVIRONMENT: "test" });
+    expect(res.status).toBe(204);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("server-timing")).toContain("edge;dur=0");
+    expect(await res.text()).toBe("");
+  });
+});

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "clients": ["real-chrome", "playwright", "node-fetch", "curl"],
+  "networks": ["direct", "dc-same-city", "dc-cross-region", "residential"],
+  "runs": 30,
+  "target": {
+    "fromEnv": "BOT_LAB_TARGET",
+    "default": "https://p.isuyee.com/"
+  },
+  "proxies": {
+    "dc-same-city": { "fromEnv": "BOT_LAB_PROXY_DC_SAME", "endpoint": null },
+    "dc-cross-region": { "fromEnv": "BOT_LAB_PROXY_DC_CROSS", "endpoint": null },
+    "residential": { "fromEnv": "BOT_LAB_PROXY_RESIDENTIAL", "endpoint": null }
+  },
+  "output": "tmp/bot-lab-results.jsonl"
+}

@@ -95,6 +95,14 @@ app.route("/api/stats", stats);
 app.route("/api/branding", branding);
 app.route("/api/runtime", runtime);
 
+// /api/collect/ping：公开探针（M4 本机矩阵测边缘 RTT）。无鉴权、无 body、无 DB/DO/AE 读写；
+// Server-Timing 固定 edge;dur=0，供 run-local.mjs 从客户端侧测算往返。R4：低滥用价值。
+app.get("/api/collect/ping", (c) => {
+  c.header("Cache-Control", "no-store");
+  c.header("Server-Timing", "edge;dur=0");
+  return c.body(null, 204);
+});
+
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
 app.use("/api/admin/*", requireAdmin);
 app.route("/api/admin/auth", auth);
