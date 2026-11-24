@@ -1,6 +1,6 @@
 # 机器人流量识别与拦截设计（2026-11-24）
 
-状态：草案，待审批
+状态：M1–M3 已实施，M4 待实验
 范围：`p.isuyee.com` 跟踪平台（keitaro-benchmark-cf）
 作者：Claude + isuyee
 
@@ -215,7 +215,9 @@ Flow 动作复用现有：`show_404`、`do_nothing`、`send_to_campaign`、`dire
 
 ### 6.3 优先级与执行点
 
-1. 显式 Flow 命中（flowId 绑定或过滤器命中）> campaign `botPolicy` > 默认 `off`。
+**已批准的执行点偏离（2026-11-24）**：campaign `botPolicy`（`confirmed`，可配 `suspected`）先于 Flow 选择执行；Flow 的 `bot_verdict`/`bot_class` 过滤器只服务 `suspected`/自定义流量路由，不拦截 `confirmed`。理由：Flow 选择依赖 uniqueness Durable Object（判重与首见统计），若让已命中 `confirmed` 拦截策略的 bot 流量继续进入 Flow 选择，会把这些 bot 访客写入 uniqueness 判重/首见统计，污染真人访客的唯一性数据。因此 `block`/`redirect`/`404` 在 uniqueness 判重与 Flow 选择（`click.ts` 2.05 段，黑白名单之后、2.1 Flow 选择之前）立即返回：不写 AE、不读 Offer/LP、不写 `Set-Cookie: ct`。
+
+1. campaign `botPolicy`（`confirmed`，可配 `suspected`）> Flow 选择（含 uniqueness 判重）> 默认 `off`。
 2. 必须在 Offer 容量决策、左路页读取、302 目标拼接之前执行。
 3. `block`/`404` 分支不得读取 Offer URL，不得写 `Set-Cookie: ct`，不得返回 `Location`。
 4. 错误页、`Server-Timing`、响应头不得包含 flow/offer/landing ID。
