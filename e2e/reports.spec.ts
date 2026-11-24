@@ -285,6 +285,20 @@ test("#64 ReportGrid 列宽拖拽生效（与 ObjectList 同交互口径）", as
   await expect.poll(async () => Math.round((await th.boundingBox())!.width)).toBeGreaterThanOrEqual(before + 70);
 });
 
+test("#554 ReportGrid keeps its header and first column sticky", async ({ page }) => {
+  await mockReport(page);
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "offer-x", exact: true })).toBeVisible();
+
+  const table = page.getByTestId("report-table");
+  await expect(table.locator("thead th").first()).toHaveCSS("position", "sticky");
+  await expect(table.locator("thead th").first()).toHaveCSS("top", "0px");
+  await expect(table.locator("tbody tr td").first()).toHaveCSS("position", "sticky");
+  await expect(table.locator("tbody tr td").first()).toHaveCSS("left", "0px");
+});
+
 test("#47/#53 range 入 URL：预设选择生效、刷新保持、非法值回退", async ({ page }) => {
   await mockReport(page);
   await page.goto("/");

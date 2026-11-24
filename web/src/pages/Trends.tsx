@@ -7,7 +7,8 @@ import { orderedColumns, resolveGridOrder } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
 import FilterDialog from "../components/FilterDialog";
-import Pagination from "../components/Pagination";
+import MantinePager from "../components/MantinePager";
+import TcMantineProvider from "../components/TcMantineProvider";
 import ReportGrid from "../components/ReportGrid";
 import DashboardChart from "../components/DashboardChart";
 import { Icon } from "../components/icons";
@@ -188,7 +189,8 @@ export default function Trends() {
   };
 
   return (
-    <section>
+    <TcMantineProvider>
+      <section>
       <h1 className="sr-only">Trends</h1>
       <div className="flex items-center">
         <div className="tc-seg" role="group" aria-label="时间粒度">
@@ -317,7 +319,7 @@ export default function Trends() {
         )}
       </div>
 
-      <Pagination
+      <MantinePager
         pageSize={pageSize}
         onPageSize={(n) => {
           setPageSize(n);
@@ -330,9 +332,12 @@ export default function Trends() {
         hasNext={(page + 1) * pageSize < data.length}
         onPrev={() => setPage((p) => Math.max(0, p - 1))}
         onNext={() => setPage((p) => p + 1)}
+        page={page + 1}
+        onPage={(next) => setPage(next - 1)}
         onExport={exportCsv}
         exportDisabled={data.length === 0}
       />
-    </section>
+      </section>
+    </TcMantineProvider>
   );
 }
