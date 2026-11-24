@@ -273,17 +273,17 @@ export default function CampaignsMantine() {
 
   const sourcesQ = useQuery({
     queryKey: ["mantine-sources"],
-    queryFn: () => listEntitiesPage("sources", { limit: 250, sort: "id", order: "asc" }),
+    queryFn: () => listAllEntities("sources", {}, { maxRows: 10_000 }),
     staleTime: 60_000,
   });
   const groupsQ = useQuery({
     queryKey: ["mantine-groups"],
-    queryFn: () => listEntitiesPage("groups", { limit: 250, sort: "id", order: "asc" }),
+    queryFn: () => listAllEntities("groups", {}, { maxRows: 10_000 }),
     staleTime: 60_000,
   });
   const flowsQ = useQuery({
     queryKey: ["mantine-flows"],
-    queryFn: () => listEntitiesPage("flows", { limit: 250, sort: "id", order: "asc" }),
+    queryFn: () => listAllEntities("flows", {}, { maxRows: 10_000 }),
     staleTime: 60_000,
   });
 
@@ -301,12 +301,12 @@ export default function CampaignsMantine() {
   }, [statsQ.data]);
 
   const sourceNames = useMemo(
-    () => new Map((sourcesQ.data?.rows ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
+    () => new Map((sourcesQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
     [sourcesQ.data],
   );
   const flowCount = useMemo(() => {
     const map = new Map<string, number>();
-    for (const flow of flowsQ.data?.rows ?? []) {
+    for (const flow of flowsQ.data ?? []) {
       const campaignId = String(flow.campaign_id ?? "");
       if (campaignId) map.set(campaignId, (map.get(campaignId) ?? 0) + 1);
     }
@@ -339,6 +339,12 @@ export default function CampaignsMantine() {
     } finally {
       setDuplicateBusyId(null);
     }
+  };
+
+  const clearSelection = () => {
+    setSelected([]);
+    setBulkResult(null);
+    setBulkGroup("");
   };
 
   const pageIds = rows.map((row) => String(row.id));
@@ -485,7 +491,9 @@ export default function CampaignsMantine() {
     if (column.metric) return statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
     switch (column.key) {
       case "source":
-        return sourceNames.get(String(row.source_id ?? "")) ?? String(row.source ?? row.source_id ?? "—");
+        return (
+          sourceNames.get(String(row.default_source_id ?? "")) ?? String(row.source ?? row.default_source_id ?? "—")
+        );
       case "group":
         return String(row.group_name ?? "—");
       default:
@@ -520,7 +528,11 @@ export default function CampaignsMantine() {
         );
       }
       if (column.kind === "count") {
-        return flowsQ.error || flowsQ.isLoading ? "—" : String(flowCount.get(String(row.id)) ?? 0);
+        return (
+          <span data-testid={`flows-${row.id}`}>
+            {flowsQ.error || flowsQ.isLoading ? "—" : String(flowCount.get(String(row.id)) ?? 0)}
+          </span>
+        );
       }
       if (column.metric) {
         const text = statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
@@ -535,7 +547,9 @@ export default function CampaignsMantine() {
         case "id":
           return String(row.id);
         case "source":
-          return sourceNames.get(String(row.source_id ?? "")) ?? String(row.source ?? row.source_id ?? "—");
+          return (
+            sourceNames.get(String(row.default_source_id ?? "")) ?? String(row.source ?? row.default_source_id ?? "—")
+          );
         case "group":
           return String(row.group_name ?? "—");
         default:
@@ -604,6 +618,7 @@ export default function CampaignsMantine() {
               value={search}
               onChange={(event) => {
                 setSearch(event.currentTarget.value);
+                clearSelection();
                 resetPage();
               }}
               w={200}
@@ -617,6 +632,7 @@ export default function CampaignsMantine() {
               value={state}
               onChange={(value) => {
                 setState(value);
+                clearSelection();
                 resetPage();
               }}
               data={[
@@ -635,9 +651,10 @@ export default function CampaignsMantine() {
               value={group}
               onChange={(value) => {
                 setGroup(value);
+                clearSelection();
                 resetPage();
               }}
-              data={(groupsQ.data?.rows ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
+              data={(groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
               w={170}
             />
           </div>
@@ -650,9 +667,10 @@ export default function CampaignsMantine() {
               value={source}
               onChange={(value) => {
                 setSource(value);
+                clearSelection();
                 resetPage();
               }}
-              data={(sourcesQ.data?.rows ?? []).map((row) => ({
+              data={(sourcesQ.data ?? []).map((row) => ({
                 value: String(row.id),
                 label: String(row.name ?? row.id),
               }))}
@@ -667,6 +685,7 @@ export default function CampaignsMantine() {
               onChange={(value) => {
                 if (!value) return;
                 setPageSize(Number(value));
+                clearSelection();
                 resetPage();
               }}
               w={90}
@@ -688,6 +707,7 @@ export default function CampaignsMantine() {
                 onChange={(value) => {
                   setDateValue(value);
                   setDateOpen(false);
+                  clearSelection();
                   resetPage();
                 }}
                 onClose={() => setDateOpen(false)}
@@ -703,7 +723,13 @@ export default function CampaignsMantine() {
             {L("Refresh")}
           </Button>
           <div className="relative">
-            <Button variant="default" data-testid="campaigns-columns" onClick={() => setColumnsOpen((value) => !value)}>
+            <Button
+              variant="default"
+              data-testid="campaigns-columns"
+              aria-expanded={columnsOpen}
+              aria-haspopup="dialog"
+              onClick={() => setColumnsOpen((value) => !value)}
+            >
               {L("Columns")}
             </Button>
             {columnsOpen && (
@@ -760,7 +786,7 @@ export default function CampaignsMantine() {
         {selected.length > 0 && (
           <Group gap="xs" wrap="wrap" data-testid="campaigns-bulk-bar">
             <Text size="sm" fw={600} data-testid="campaigns-bulk-count">
-              {selected.length} selected
+              {selected.length} {L("selected")}
             </Text>
             {selected.length < total && (
               <Button
@@ -770,28 +796,19 @@ export default function CampaignsMantine() {
                 loading={selectAllBusy}
                 onClick={() => void selectAllMatching()}
               >
-                Select all {Math.min(total, EXPORT_MAX_ROWS)}
+                {L("Select all")} {Math.min(total, EXPORT_MAX_ROWS)}
               </Button>
             )}
             <Button size="xs" variant="default" data-testid="campaigns-bulk-invert-page" onClick={invertPage}>
-              Invert page
+              {L("Invert page")}
             </Button>
-            <Button
-              size="xs"
-              variant="default"
-              data-testid="campaigns-bulk-clear"
-              onClick={() => {
-                setSelected([]);
-                setBulkResult(null);
-                setBulkGroup("");
-              }}
-            >
-              Clear
+            <Button size="xs" variant="default" data-testid="campaigns-bulk-clear" onClick={clearSelection}>
+              {L("Clear")}
             </Button>
             <div data-testid="campaigns-bulk-assign-group">
               <Select
-                placeholder="Assign to group..."
-                data={(groupsQ.data?.rows ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
+                placeholder={L("Assign to group...")}
+                data={(groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
                 value={bulkGroup}
                 onChange={(value) => setBulkGroup(value ?? "")}
                 w={200}
@@ -805,7 +822,7 @@ export default function CampaignsMantine() {
               loading={bulkBusy}
               onClick={() => void runBulkAssign()}
             >
-              Assign
+              {L("Assign")}
             </Button>
           </Group>
         )}
@@ -839,11 +856,11 @@ export default function CampaignsMantine() {
           highlightOnHover
           withTableBorder
           pinFirstColumn={false}
-          storeColumnsKey={narrow ? "mantine.campaigns.columns.mobile" : "mantine.campaigns.columns"}
           sortStatus={sortStatus}
           onSortStatusChange={(status) => {
             setSort(String(status.columnAccessor));
             setOrder(status.direction);
+            clearSelection();
             resetPage();
           }}
           page={toRowPage(page)}
@@ -852,15 +869,14 @@ export default function CampaignsMantine() {
           totalRecords={total}
           paginationWithEdges
           paginationWithControls
-          paginationText={({ from, to, totalRecords }) => `${from} - ${to} of ${totalRecords}`}
+          paginationText={({ from, to, totalRecords }) => `${from} - ${to} ${L("of")} ${totalRecords}`}
           selectedRecords={selectedRecords}
           onSelectedRecordsChange={(records) => {
-            const pageIds = rows.map((row) => String(row.id));
             const kept = selected.filter((id) => !pageIds.includes(id));
             setSelected([...new Set([...kept, ...records.map((row) => String(row.id))])]);
           }}
-          emptyState={<Text data-testid="campaigns-mantine-empty">No data</Text>}
-          noRecordsText="No data"
+          emptyState={<Text data-testid="campaigns-mantine-empty">{L("No data")}</Text>}
+          noRecordsText={L("No data")}
         />
 
         <Group gap="md" wrap="wrap" data-testid="campaigns-totals">
@@ -870,7 +886,7 @@ export default function CampaignsMantine() {
           {metricColumns.map((column) => (
             <Text size="xs" key={column.key}>
               <Text span c="dimmed">
-                {column.label}:{" "}
+                {L(column.label)}:{" "}
               </Text>
               {column.metric && totals.length > 0 ? (totalsText(column.metric, totals) ?? "—") : "—"}
             </Text>

@@ -5,7 +5,7 @@ interface Row {
   id: string;
   name: string;
   state: string;
-  source_id: string;
+  default_source_id: string;
   group_name: string;
   clicks?: number;
 }
@@ -17,7 +17,7 @@ const ROWS: Row[] = Array.from({ length: 60 }, (_, index) => ({
       ? "landing-compat-prepare-df72f364b921e7526a9f-inactiveCampaign"
       : `Campaign ${String(index + 1).padStart(2, "0")}`,
   state: index % 2 === 0 ? "active" : "inactive",
-  source_id: index % 3 === 0 ? "7" : "8",
+  default_source_id: index % 3 === 0 ? "7" : "8",
   group_name: index % 4 === 0 ? "Group A" : "Group B",
 }));
 
@@ -115,7 +115,7 @@ async function mockApi(page: Page) {
         (!q || row.name.toLowerCase().includes(q)) &&
         (!state || row.state === state) &&
         (!group || row.group_name === group) &&
-        (!source || row.source_id === source),
+        (!source || row.default_source_id === source),
     );
     return route.fulfill({
       json: { ok: true, total: filtered.length, rows: filtered.slice(offset, offset + limit) },
@@ -214,6 +214,7 @@ test.describe("campaigns page table", () => {
     ]);
     const firstRow = page.getByTestId("campaigns-table").locator("tbody tr").first();
     await expect(firstRow).toContainText("landing-compat-prepare");
+    await expect(firstRow).toContainText("Source Seven");
     await expect(firstRow).toContainText("10");
     await expect(firstRow).toContainText("2");
     await expect(firstRow).toContainText("$12.50");
@@ -359,6 +360,14 @@ test.describe("campaigns page bulk and columns", () => {
     await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
   });
 
+  test("changing a filter clears the bulk selection", async ({ page }) => {
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await expect(page.getByTestId("campaigns-bulk-bar")).toBeVisible();
+    await page.getByTestId("campaigns-filter-state").getByRole("combobox").click();
+    await page.getByRole("option", { name: "active", exact: true }).click();
+    await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
+  });
+
   test("bulk assign sends the selected ids and chosen group", async ({ page }) => {
     const { bulkBodies } = await mockApi(page);
     await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
@@ -422,5 +431,58 @@ test.describe("campaigns page locale and responsiveness", () => {
     await expect
       .poll(() => page.evaluate(() => document.documentElement.getAttribute("data-mantine-color-scheme")))
       .toBe("dark");
+  });
+});
+
+test.describe("campaigns page option catalogs", () => {
+  test("source filter options are not truncated at 250", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    const many = Array.from({ length: 300 }, (_, index) => ({ id: String(index + 1), name: `Source ${index + 1}` }));
+    await page.route("**/api/admin/sources?**", (route) => {
+      const url = new URL(route.request().url());
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const limit = Number(url.searchParams.get("limit") ?? 250);
+      return route.fulfill({ json: { ok: true, total: many.length, rows: many.slice(offset, offset + limit) } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-filter-source").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Source 300", exact: true }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("source")).toBe("300");
+  });
+
+  test("flows column counts flows beyond the first 250", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    const flows = [
+      { id: "f1", campaign_id: "1", name: "Flow 1" },
+      ...Array.from({ length: 299 }, (_, index) => ({
+        id: `f${index + 2}`,
+        campaign_id: index === 298 ? "1" : "2",
+        name: `Flow ${index + 2}`,
+      })),
+    ];
+    await page.route("**/api/admin/flows?**", (route) => {
+      const url = new URL(route.request().url());
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const limit = Number(url.searchParams.get("limit") ?? 250);
+      return route.fulfill({ json: { ok: true, total: flows.length, rows: flows.slice(offset, offset + limit) } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+    await expect(page.getByTestId("flows-1")).toHaveText("2");
+  });
+});
+
+test.describe("campaigns page zh bulk", () => {
+  test("zh-CN bulk bar is translated", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "zh-CN"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 已选");
+    await expect(page.getByTestId("campaigns-bulk-invert-page")).toHaveText("反选本页");
+    await expect(page.getByTestId("campaigns-bulk-clear")).toHaveText("清空");
   });
 });
