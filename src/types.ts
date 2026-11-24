@@ -36,6 +36,8 @@ export interface Env {
   ASSETS?: Fetcher;
   DOMAIN_CONFIG_CACHE: KVNamespace;
   LANDING_PAGE_CACHE: KVNamespace;
+  /** Geo & IP DBs：最新原始文件（ipdb:raw:<id>）与运行锁（ipdb:lock）。 */
+  IP_DB_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;
   PROGRESSION_AE: AnalyticsEngineDataset; // #246: isolated foundation, no production producer
   ANALYTICS_SQL: AnalyticsSQLBinding;
