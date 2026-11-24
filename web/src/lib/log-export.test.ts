@@ -1,0 +1,108 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ fetchClicks: vi.fn(), fetchConversions: vi.fn() }));
+vi.mock("./clicks", () => ({ fetchClicks: mocks.fetchClicks }));
+vi.mock("./conversions", () => ({ fetchConversions: mocks.fetchConversions }));
+
+import { LOG_EXPORT_MAX_ROWS, collectClicksForExport, collectConversionsForExport, exportNote } from "./log-export";
+
+const args = { sinceIso: "2026-11-01T00:00:00.000Z", untilIso: "2026-11-02T00:00:00.000Z" };
+const clickRow = (id: string) => ({ clickId: id }) as never;
+const conversionRow = (id: number) => ({ id }) as never;
+
+beforeEach(() => {
+  mocks.fetchClicks.mockReset();
+  mocks.fetchConversions.mockReset();
+});
+
+describe("#494 collectClicksForExport", () => {
+  it("chains the composite cursor until the server reports no next page", async () => {
+    mocks.fetchClicks
+      .mockResolvedValueOnce({ rows: [clickRow("a"), clickRow("b")], nextBefore: "2026-11-01T10:00:00Z", nextBeforeId: "b" })
+      .mockResolvedValueOnce({ rows: [clickRow("c")], nextBefore: null, nextBeforeId: null });
+
+    const result = await collectClicksForExport({ ...args, filters: [] });
+
+    expect(result).toEqual({ rows: [clickRow("a"), clickRow("b"), clickRow("c")], truncated: false });
+    expect(mocks.fetchClicks).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchClicks.mock.calls[0][0]).toMatchObject({
+      sinceIso: args.sinceIso,
+      untilIso: args.untilIso,
+      limit: 200,
+      cursor: undefined,
+    });
+    expect(mocks.fetchClicks.mock.calls[1][0].cursor).toEqual({ before: "2026-11-01T10:00:00Z", beforeId: "b" });
+  });
+
+  it("stops at the row cap and reports the truncation", async () => {
+    mocks.fetchClicks.mockResolvedValue({
+      rows: Array.from({ length: 200 }, (_, i) => clickRow(`c${i}`)),
+      nextBefore: "2026-11-01T10:00:00Z",
+      nextBeforeId: "c199",
+      hasMore: true,
+    });
+
+    const result = await collectClicksForExport(args);
+
+    expect(result.rows).toHaveLength(LOG_EXPORT_MAX_ROWS);
+    expect(result.truncated).toBe(true);
+    expect(mocks.fetchClicks).toHaveBeenCalledTimes(LOG_EXPORT_MAX_ROWS / 200);
+  });
+
+  it("uses offset paging in sort mode instead of the cursor", async () => {
+    mocks.fetchClicks
+      .mockResolvedValueOnce({ rows: [clickRow("a"), clickRow("b")], nextBefore: null, hasMore: true })
+      .mockResolvedValueOnce({ rows: [clickRow("c")], nextBefore: null, hasMore: false });
+
+    const result = await collectClicksForExport({ ...args, sort: "clickId", order: "asc" });
+
+    expect(result.rows).toHaveLength(3);
+    expect(mocks.fetchClicks.mock.calls[0][0]).toMatchObject({ sort: "clickId", order: "asc", offset: 0 });
+    expect(mocks.fetchClicks.mock.calls[1][0]).toMatchObject({ sort: "clickId", offset: 2 });
+    expect(mocks.fetchClicks.mock.calls[1][0].cursor).toBeUndefined();
+  });
+});
+
+describe("#494 collectConversionsForExport", () => {
+  it("keeps the first page snapshot for later pages", async () => {
+    mocks.fetchConversions
+      .mockResolvedValueOnce({
+        rows: [conversionRow(3), conversionRow(2)],
+        nextBefore: "2026-11-01T10:00:00.000Z",
+        nextBeforeId: 2,
+        contextSnapshotIso: "2026-11-01T12:00:00.000Z",
+      })
+      .mockResolvedValueOnce({ rows: [conversionRow(1)], nextBefore: null, nextBeforeId: null });
+
+    const result = await collectConversionsForExport(args);
+
+    expect(result).toEqual({ rows: [conversionRow(3), conversionRow(2), conversionRow(1)], truncated: false });
+    expect(mocks.fetchConversions.mock.calls[1][0]).toMatchObject({
+      cursor: { before: "2026-11-01T10:00:00.000Z", beforeId: 2 },
+      contextSnapshotIso: "2026-11-01T12:00:00.000Z",
+    });
+  });
+
+  it("advances by offset in sort mode and stops on a short page", async () => {
+    mocks.fetchConversions
+      .mockResolvedValueOnce({
+        rows: Array.from({ length: 200 }, (_, i) => conversionRow(200 - i)),
+        nextBefore: null,
+      })
+      .mockResolvedValueOnce({ rows: [conversionRow(0)], nextBefore: null });
+
+    const result = await collectConversionsForExport({ ...args, sort: "revenue", order: "desc" });
+
+    expect(result.rows).toHaveLength(201);
+    expect(mocks.fetchConversions.mock.calls[1][0]).toMatchObject({ sort: "revenue", offset: 200 });
+  });
+});
+
+describe("exportNote", () => {
+  it("states the exact count, and says so when the cap truncated the export", () => {
+    expect(exportNote({ rows: [1, 2], truncated: false })).toBe("Exported 2 matching row(s).");
+    expect(exportNote({ rows: Array(LOG_EXPORT_MAX_ROWS), truncated: true })).toBe(
+      "Exported the first 5,000 matching rows. Narrow the date range or filters to export the rest.",
+    );
+  });
+});

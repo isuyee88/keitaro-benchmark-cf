@@ -15,6 +15,7 @@ import FilterDialog from "../components/FilterDialog";
 import Pagination from "../components/Pagination";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
+import { collectConversionsForExport, exportNote as logExportNote } from "../lib/log-export";
 import {
   ALL_CONVERSION_COLUMN_KEYS,
   CONVERSION_COLUMNS,
@@ -141,11 +142,29 @@ function ConversionLogView({
     changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
   const reorder = useColumnReorder(visibleKeys, columns.reorder);
 
-  const exportCsv = () => {
-    downloadCsvAndRecord(
-      `conversions-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
-      conversionsToCsv(rows, visibleColumns),
-    );
+  // #494/#495：导出覆盖当前检索条件下的全部匹配行（跨页），不再只导出屏幕上的这一页。
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState<string | null>(null);
+  const exportCsv = async () => {
+    setExporting(true);
+    setExportNote(null);
+    try {
+      const result = await collectConversionsForExport({
+        sinceIso: since,
+        untilIso: until,
+        filters,
+        ...(sort ? { sort: sort.key, order: sort.dir } : {}),
+      });
+      downloadCsvAndRecord(
+        `conversions-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
+        conversionsToCsv(result.rows, visibleColumns),
+      );
+      setExportNote(logExportNote(result));
+    } catch (e) {
+      setExportNote(`Export failed: ${(e as Error).message}`);
+    } finally {
+      setExporting(false);
+    }
   };
 
   const next = () => {
@@ -308,9 +327,15 @@ function ConversionLogView({
         onPrev={log.previous}
         onNext={next}
         onExport={exportCsv}
-        exportLabel={`Export current page (${rows.length} rows)`}
-        exportDisabled={rows.length === 0}
+        exportLabel={exporting ? "Exporting…" : "Export all matching rows"}
+        exportDisabled={rows.length === 0 || exporting}
       />
+
+      {exportNote && (
+        <p role="status" data-testid="export-note" className="mt-2 text-xs text-[var(--tc-text-muted)]">
+          {exportNote}
+        </p>
+      )}
 
       {filtersOpen && (
         <FilterDialog
