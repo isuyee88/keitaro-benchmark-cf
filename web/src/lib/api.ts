@@ -1,3 +1,4 @@
+import { markAdminWrite } from "./admin-fresh-read";
 import { clearToken, getToken } from "./auth";
 
 // 统一 API 客户端：解析 api-plan §2.1 的统一信封，抛出带 status/code 的 ApiError。
@@ -102,6 +103,9 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     const detailText = details.map(({ path, message: detail }) => `${path}: ${detail}`).join("; ");
     throw new ApiError(detailText ? `${message}: ${detailText}` : message, res.status, body?.code);
   }
+
+  const method = (rest.method ?? "GET").toUpperCase();
+  if (method !== "GET" && path.startsWith("/api/admin/")) markAdminWrite();
 
   return body as T;
 }

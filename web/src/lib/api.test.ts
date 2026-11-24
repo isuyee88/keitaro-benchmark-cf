@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { isFreshReadWindow, resetFreshReadForTest } from "./admin-fresh-read";
 import { ApiError, apiFetch } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  resetFreshReadForTest();
 });
 
 describe("API validation errors", () => {
@@ -156,5 +158,30 @@ describe("apiFetch cancellation and timeout", () => {
     caller.abort();
     await expect(pending).rejects.toBeInstanceOf(DOMException);
     expect((await pending.catch((error) => error)) as unknown).not.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("admin 写后新鲜窗口", () => {
+  it("成功的 admin 写打开 fresh 窗口；失败的写与 GET 不打开", async () => {
+    resetFreshReadForTest();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 })));
+    await apiFetch("/api/admin/offers/1", { method: "PUT", body: "{}" });
+    expect(isFreshReadWindow()).toBe(true);
+
+    resetFreshReadForTest();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error: "boom" }), { status: 500 })),
+    );
+    await expect(apiFetch("/api/admin/offers/1", { method: "PUT", body: "{}" })).rejects.toBeInstanceOf(ApiError);
+    expect(isFreshReadWindow()).toBe(false);
+
+    resetFreshReadForTest();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, rows: [] }), { status: 200 })),
+    );
+    await apiFetch("/api/admin/offers?limit=1");
+    expect(isFreshReadWindow()).toBe(false);
   });
 });
