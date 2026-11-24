@@ -39,7 +39,9 @@ test("Import conversions: validate, import, idempotent rerun, error report", asy
         inserted: imports === 1 ? 1 : 0,
         skipped: imports === 1 ? 0 : 1,
         failed: 1,
-        errors: [{ row: 2, conversionId: "imp-2", field: "revenue", message: "revenue must be a non-negative number" }],
+        errors: [
+          { row: 2, conversionId: "imp-2", field: "revenue", message: "revenue must be a finite number within ±1e12" },
+        ],
       }),
     });
   });
@@ -54,7 +56,8 @@ test("Import conversions: validate, import, idempotent rerun, error report", asy
     buffer: Buffer.from(
       "conversion_id,click_id,status,revenue,currency\n" +
         "imp-1,click-1,sale,9.5,EUR\n" +
-        "imp-2,click-2,rejected,-1,USD\n",
+        // #346 起负金额合法（rejected 扣回），非法样本用非数值。
+        "imp-2,click-2,rejected,abc,USD\n",
     ),
   });
 
@@ -65,7 +68,7 @@ test("Import conversions: validate, import, idempotent rerun, error report", asy
   await expect(page.getByTestId("import-map-clickId")).toHaveValue("1");
 
   // 本地预校验立即显示非法金额（未调用服务端）。
-  await expect(page.getByTestId("import-errors")).toContainText("revenue must be a non-negative number");
+  await expect(page.getByTestId("import-errors")).toContainText("revenue must be a finite number within ±1e12");
 
   await page.getByTestId("import-validate").click();
   await expect(page.getByTestId("import-summary")).toContainText("Validated: 1 valid · 0 already exist · 1 invalid");

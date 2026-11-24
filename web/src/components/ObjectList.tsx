@@ -902,6 +902,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         <a
           className="tc-link ml-2 inline-flex items-center gap-1"
           href="#"
+          data-testid="entity-help"
           onClick={(e) => {
             e.preventDefault();
             help.open(entityHelpTopic(name));

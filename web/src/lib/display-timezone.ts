@@ -3,6 +3,8 @@
 // 看起来像 X 轴塌缩；改为按报表时区格式化。
 import { useSyncExternalStore } from "react";
 
+import { loadRuntimeDisplay } from "./runtime-display";
+
 let displayTimezone = "UTC";
 const listeners = new Set<() => void>();
 let loadStarted = false;
@@ -10,12 +12,8 @@ let loadStarted = false;
 function ensureLoaded(): void {
   if (loadStarted) return;
   loadStarted = true;
-  fetch("/api/runtime/timezone", { cache: "no-store" })
-    .then(async (res) => (res.ok ? ((await res.json()) as { timezone?: string }) : null))
-    .then((data) => setDisplayTimezone(data?.timezone))
-    .catch(() => {
-      /* 读取失败保持 UTC */
-    });
+  // 与 display-currency 共用一次读取；失败保持 UTC。
+  void loadRuntimeDisplay().then((data) => setDisplayTimezone(data.timezone));
 }
 
 export function setDisplayTimezone(zone: string | null | undefined): void {

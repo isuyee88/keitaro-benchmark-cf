@@ -17,17 +17,11 @@ runtime.get("/geo-profiles", requireAdmin, async (c) => {
   }
 });
 
+// #463：币种与报表时区同属展示投影，一次读取返回两者（图表轴按 timezone 渲染，而不是 UTC）。
 runtime.get("/currency", async (c) => {
   const settings = await loadRuntimeSettings(c.env);
   c.header("Cache-Control", "no-store");
-  return c.json({ ok: true, currency: settings.main.currency });
-});
-
-// #463：报表时区投影——图表轴标签按此时区渲染，而不是 UTC。
-runtime.get("/timezone", async (c) => {
-  const settings = await loadRuntimeSettings(c.env);
-  c.header("Cache-Control", "no-store");
-  return c.json({ ok: true, timezone: settings.main.reportTimezone });
+  return c.json({ ok: true, currency: settings.main.currency, timezone: settings.main.reportTimezone });
 });
 
 // #14：自定义指标公式的只读投影（名称/公式/格式/小数位，无其他设置内容）。

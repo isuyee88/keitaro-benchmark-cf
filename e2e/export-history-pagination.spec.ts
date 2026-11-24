@@ -263,23 +263,24 @@ test("#194 returning through the sidebar opens a fresh window within the cache l
   expect(state.unexpected).toEqual([]);
 });
 
-test("#194 invalidating export history after a new export retains the active page and snapshot", async ({ page }) => {
+// 写操作触发缓存失效后，当前页与冻结窗口不得被重置。
+// 触发方式用页内真实控件（删除一行）：本页没有导出入口，新导出只能发生在别的页面，
+// 而「新导出后回到本页可见」已由上面的 sidebar 用例覆盖；此前这里 import 源码模块
+// (/web/src/lib/exports.ts) 在 preview 产物下根本不存在，属于用例自身不可达。
+test("#194 invalidating export history from a page write retains the active page and snapshot", async ({ page }) => {
   const state = await fixture(page);
   await page.goto("/reports/exported?page=2&snapshot=121");
   await expect(page.getByTestId("exports-page-range")).toHaveText("26–50 of 121");
-  const readsBeforeInsert = state.requests.length;
-  await page.evaluate(async () => {
-    const modulePath = "/web/src/lib/exports.ts";
-    const { recordExport } = await import(modulePath);
-    await recordExport("newly-recorded.csv", "currency\r\nEUR\r\n");
-  });
-  expect(state.requests.length).toBeGreaterThan(readsBeforeInsert);
+  const readsBeforeWrite = state.requests.length;
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("exports-delete-90").click();
+  await expect.poll(() => state.deleted.includes("90")).toBe(true);
+  // 失效后的重读是异步的：等它发生，再断言它仍带着冻结窗口。
+  await expect.poll(() => state.requests.length).toBeGreaterThan(readsBeforeWrite);
   expect(state.requests.at(-1)?.searchParams.get("snapshot_id")).toBe("121");
-  await expect(page.getByTestId("exports-page-range")).toHaveText("26–50 of 121");
+  expect(new URL(page.url()).searchParams.get("page")).toBe("2");
+  await expect(page.getByTestId("exports-page-range")).toHaveText("26–50 of 120");
   await expect(page.getByTestId("exports-row-96")).toBeVisible();
-  await expect(page.getByTestId("exports-row-122")).toHaveCount(0);
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(page.getByTestId("exports-row-122")).toContainText("newly-recorded.csv");
-  await expect(page.getByTestId("exports-page-range")).toHaveText("1–25 of 122");
+  await expect(page.getByTestId("exports-row-90")).toHaveCount(0);
   expect(state.unexpected).toEqual([]);
 });

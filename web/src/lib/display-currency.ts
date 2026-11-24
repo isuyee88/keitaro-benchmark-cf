@@ -2,20 +2,17 @@
 // 独立成模块：只有报表/列表等懒加载 chunk import 它，entry 不承担设置读取与 store 代码。
 import { useSyncExternalStore } from "react";
 
+import { loadRuntimeDisplay } from "./runtime-display";
+
 let displayCurrency = "USD";
 const listeners = new Set<() => void>();
 let loadStarted = false;
 
-/** 首次订阅时静默拉取公开币种投影；失败保持 USD，不清 token、不跳登录。 */
+/** 首次订阅时静默拉取公开展示投影；失败保持 USD，不清 token、不跳登录。 */
 function ensureLoaded(): void {
   if (loadStarted) return;
   loadStarted = true;
-  fetch("/api/runtime/currency", { cache: "no-store" })
-    .then(async (res) => (res.ok ? ((await res.json()) as { currency?: string }) : null))
-    .then((data) => setDisplayCurrency(data?.currency))
-    .catch(() => {
-      /* 读取失败保持默认 USD */
-    });
+  void loadRuntimeDisplay().then((data) => setDisplayCurrency(data.currency));
 }
 
 export function setDisplayCurrency(code: string | null | undefined): void {
