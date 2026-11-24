@@ -23,7 +23,7 @@ export default function IntegrationDetail() {
           type="button"
           className="tc-btn tc-btn-primary"
           disabled
-          title="OAuth/API account linking is not implemented (F7)"
+          title="OAuth/API account linking is not implemented yet"
         >
           Add account
         </button>

@@ -121,12 +121,12 @@ const ACTION_META: Record<ActionName, { title: string; description: string }> = 
   simulate: {
     title: "Simulate traffic",
     description:
-      "Traffic simulation is not implemented yet (F7): the click endpoint resolves real request metadata and cannot fabricate IP/User-Agent safely from the admin UI.",
+      "Traffic simulation is not available: the click endpoint resolves real request metadata and cannot fabricate IP/User-Agent safely from the admin UI.",
   },
   delete: {
     title: "Delete statistics",
     description:
-      "Deleting statistics is a dangerous operation and is intentionally disabled (F7). No D1/AE deletion endpoint is exposed in this build.",
+      "Deleting statistics is intentionally disabled: no data-deletion endpoint is exposed, so recorded traffic cannot be erased from the admin UI.",
   },
 };
 

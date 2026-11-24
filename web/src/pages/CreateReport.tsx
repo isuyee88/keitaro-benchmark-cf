@@ -477,7 +477,7 @@ export default function CreateReport() {
       <div className="flex flex-wrap items-center gap-2">
         {CHIPS.map((chip) =>
           chip.disabled || !chip.dim ? (
-            <button key={chip.label} type="button" className="tc-btn" disabled title={`${chip.label} 未采集（F7）`}>
+            <button key={chip.label} type="button" className="tc-btn" disabled title={`${chip.label} 未采集`}>
               {chip.label}
             </button>
           ) : (
@@ -669,7 +669,7 @@ export default function CreateReport() {
             columns.reset([...dimensionKeys, ...DEFAULT_VISIBLE]);
           }}
         />
-        <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports (F7)">
+        <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports are not available yet">
           <Icon name="columns" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
         </button>
         <button

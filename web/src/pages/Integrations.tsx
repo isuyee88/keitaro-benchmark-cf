@@ -83,7 +83,7 @@ export default function Integrations() {
 
       <p className="mt-6 text-xs text-[var(--tc-text-muted)]">
         Cards mirror the reference integration catalog. Account connection and cost/conversion sync are not implemented
-        yet (F7, issue #8); each card opens a read-only detail page.
+        yet; each card opens a read-only detail page.
       </p>
     </section>
   );

@@ -138,8 +138,8 @@ export default function Archive() {
 
       {tab === "users" ? (
         <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">
-          Users cannot be archived: this deployment has a single environment-configured admin. Multi-user ACL is tracked
-          in issue #5.
+          Users cannot be archived: this deployment has a single environment-configured admin. Multi-user access control
+          is not available yet.
         </p>
       ) : q.isLoading ? (
         <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]" data-testid="archive-loading">

@@ -60,9 +60,9 @@ export default function PrivacySettings({
       >
         Learn more
       </a>
+      {/* #499：用户语言的生效范围说明，不带里程碑/Issue 号。开关仍未接入点击路径，必须如实告知。 */}
       <p className="mt-4 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
-        Persisted only in this milestone: this switch is not yet wired into the click path, so data collection is not
-        actually disabled (F7, issue #30).
+        This preference is saved, but it does not switch off data collection on the click path yet.
       </p>
     </SettingsShell>
   );

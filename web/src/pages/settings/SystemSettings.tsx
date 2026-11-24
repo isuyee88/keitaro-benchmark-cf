@@ -135,9 +135,10 @@ export default function SystemSettings({
         </div>
       </CheckCard>
 
+      {/* #499：保留真实行为说明（审计日志保留期确实在保存时执行），其余项如实标注尚未生效。 */}
       <p className="text-xs text-[var(--tc-text-muted)]">
-        Audit log retention is enforced on every settings save (rows older than the limit are purged). The remaining
-        retention/report display values are persisted only and not yet consumed by the stats/retention jobs (F7).
+        Audit log retention is applied on every save: older rows are purged. The other retention and report display
+        values are saved but not applied yet.
       </p>
     </SettingsShell>
   );

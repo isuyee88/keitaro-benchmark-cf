@@ -258,7 +258,11 @@ function ConversionLogView({
             {rows.map((r) => (
               <tr key={r.conversionId} className="cursor-pointer" onClick={(event) => details.onRowClick(event, r)}>
                 {visibleColumns.map((c, index) => {
-                  const content = c.missing ? <span title="Not stored yet (F5/F7)">—</span> : String(c.value(r));
+                  const content = c.missing ? (
+                    <span title="Not stored for this conversion">—</span>
+                  ) : (
+                    String(c.value(r))
+                  );
                   return (
                     <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
                       {index === 0 ? (
