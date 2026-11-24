@@ -25,7 +25,7 @@ async function mockApis(page: Page) {
 test("Escape cancels a header drag without sorting and preserves the next intentional click", async ({ page }) => {
   const requests = await mockApis(page);
   await page.goto("/reports/clicks");
-  const header = page.getByTestId("click-table").getByRole("columnheader", { name: "Click UUID", exact: true });
+  const header = page.getByTestId("click-table").locator('th:has([data-col-key="clickId"])');
   const sortable = header.getByRole("button", { name: "按 Click UUID 排序", exact: true });
   await expect(sortable).toBeVisible();
   const before = await page.getByTestId("click-table").locator("thead th").allTextContents();

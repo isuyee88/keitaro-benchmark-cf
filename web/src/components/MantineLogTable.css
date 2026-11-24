@@ -1,0 +1,36 @@
+.tc-log-table {
+  --mantine-datatable-background-color: var(--tc-surface);
+  --mantine-datatable-color: var(--tc-text);
+  --mantine-datatable-border-color: var(--tc-border);
+  --mantine-datatable-row-border-color: var(--tc-divider);
+  --mantine-datatable-row-color: var(--tc-text);
+  --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
+  border-radius: 4px;
+}
+
+.tc-log-table thead th {
+  background: var(--tc-surface-muted);
+  color: var(--tc-text-strong);
+  white-space: nowrap;
+}
+
+.tc-log-col {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 100%;
+}
+
+.tc-log-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.tc-log-sort-mark {
+  font-size: 9px;
+  color: var(--tc-muted);
+}
