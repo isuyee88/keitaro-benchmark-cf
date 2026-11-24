@@ -12,7 +12,6 @@ import {
   Button,
   Checkbox,
   Group,
-  MantineProvider,
   Pagination,
   Paper,
   Select,
@@ -24,7 +23,6 @@ import {
 } from "@mantine/core";
 import { DataTable, type DataTableColumn, type DataTableSortStatus } from "mantine-datatable";
 
-import "@mantine/core/styles.layer.css";
 import "mantine-datatable/styles.layer.css";
 import "./MantineEntityList.css";
 
@@ -34,7 +32,14 @@ import { Icon } from "../components/icons";
 import DragHandle from "../components/DragHandle";
 import { apiFetch } from "../lib/api";
 import { csvCell } from "../lib/csv";
-import { moveColumn as moveColumnInOrder, reorderVisibleSlots } from "../lib/column-order";
+import TcMantineProvider from "./TcMantineProvider";
+import {
+  loadMantineColumnState,
+  nextStateAfterMove,
+  nextVisibleAfterToggle,
+  saveMantineColumnState,
+  type MantineColumnState,
+} from "../lib/mantine-column-state";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
 import { entityConfig, type EntityName } from "../lib/entities";
 import { refreshEntityCache } from "../lib/entity-cache";
@@ -73,58 +78,6 @@ const columnStorageKey = (name: EntityName) => `entity.columns.${name}.v1`;
 const defaultVisibleKeys = (name: EntityName) =>
   ENTITY_UI[name].columns.filter((column) => column.defaultVisible !== false).map((column) => column.key);
 
-interface EntityColumnState {
-  order: string[];
-  visible: string[];
-  widths: Record<string, number>;
-}
-
-/** Read both the shared Mantine format and the legacy `{visible, order, widths}` payload. */
-function loadColumnState(name: EntityName): EntityColumnState {
-  const all = ENTITY_UI[name].columns.map((column) => column.key);
-  const defaults = defaultVisibleKeys(name);
-  const fallback: EntityColumnState = { order: all, visible: defaults, widths: {} };
-  try {
-    const raw = localStorage.getItem(columnStorageKey(name));
-    if (!raw) return fallback;
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      const visible = parsed.filter((key): key is string => typeof key === "string" && all.includes(key));
-      if (!visible.length) return fallback;
-      return { order: [...visible, ...all.filter((key) => !visible.includes(key))], visible, widths: {} };
-    }
-    if (!parsed || typeof parsed !== "object") return fallback;
-    const record = parsed as Record<string, unknown>;
-    const savedOrder = Array.isArray(record.order)
-      ? record.order.filter((key): key is string => typeof key === "string" && all.includes(key))
-      : [];
-    const order = [...new Set([...savedOrder, ...all])];
-    const savedVisible = Array.isArray(record.visible)
-      ? record.visible.filter((key): key is string => typeof key === "string" && all.includes(key))
-      : [];
-    const visible = Array.isArray(record.visible) ? savedVisible : defaults;
-    const widths: Record<string, number> = {};
-    if (record.widths && typeof record.widths === "object") {
-      for (const [key, value] of Object.entries(record.widths)) {
-        if (all.includes(key) && typeof value === "number" && Number.isFinite(value)) {
-          widths[key] = Math.round(value);
-        }
-      }
-    }
-    return { order, visible, widths };
-  } catch {
-    return fallback;
-  }
-}
-
-function saveColumnState(name: EntityName, state: EntityColumnState): void {
-  try {
-    localStorage.setItem(columnStorageKey(name), JSON.stringify(state));
-  } catch {
-    /* localStorage may be unavailable; current view stays usable. */
-  }
-}
-
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 48em)").matches);
   useEffect(() => {
@@ -135,18 +88,6 @@ function useIsNarrow(): boolean {
     return () => media.removeEventListener("change", sync);
   }, []);
   return narrow;
-}
-
-function useTcColorScheme(): "light" | "dark" {
-  const read = () =>
-    (document.documentElement.dataset.theme ?? "").startsWith("dark") ? ("dark" as const) : ("light" as const);
-  const [scheme, setScheme] = useState<"light" | "dark">(read);
-  useEffect(() => {
-    const observer = new MutationObserver(() => setScheme(read()));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
-  }, []);
-  return scheme;
 }
 
 function EntityNameActions({
@@ -231,7 +172,6 @@ function EntityNameActions({
 }
 
 export default function MantineEntityList({ name }: { name: EntityName }) {
-  const scheme = useTcColorScheme();
   const narrow = useIsNarrow();
   useTranslation();
   const help = useHelp();
@@ -264,7 +204,14 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   });
   const [dateOpen, setDateOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [initialColumnState] = useState(() => loadColumnState(name));
+  const [initialColumnState] = useState(() =>
+    loadMantineColumnState(
+      localStorage,
+      columnStorageKey(name),
+      ui.columns.map((column) => column.key),
+      fallbackVisible,
+    ),
+  );
   const [columnOrder, setColumnOrder] = useState<string[]>(initialColumnState.order);
   const [visibleKeys, setVisibleKeys] = useState<string[]>(() =>
     initialColumnState.order.filter((key) => initialColumnState.visible.includes(key)),
@@ -299,7 +246,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
 
   // Persist visibility/order immediately; width drags also converge through this effect.
   useEffect(() => {
-    saveColumnState(name, { order: columnOrder, visible: visibleKeys, widths });
+    saveMantineColumnState(localStorage, columnStorageKey(name), { order: columnOrder, visible: visibleKeys, widths });
   }, [name, columnOrder, visibleKeys, widths]);
 
   useEffect(() => {
@@ -480,15 +427,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   const pageIds = rows.map((row) => String(row.id));
 
   const toggleColumn = (key: string, checked: boolean) => {
-    setVisibleKeys((current) => {
-      if (!checked) return current.filter((entry) => entry !== key);
-      if (current.includes(key)) return current;
-      const fullIndex = columnOrder.indexOf(key);
-      const nextVisible = columnOrder.slice(fullIndex + 1).find((entry) => current.includes(entry));
-      if (!nextVisible) return [...current, key];
-      const position = current.indexOf(nextVisible);
-      return [...current.slice(0, position), key, ...current.slice(position)];
-    });
+    setVisibleKeys((current) => nextVisibleAfterToggle(columnOrder, current, key, checked));
   };
 
   const resetColumns = () => {
@@ -499,13 +438,13 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
 
   const moveColumn = useCallback(
     (fromKey: string, toKey: string) => {
-      if (fromKey === toKey) return;
-      const next = moveColumnInOrder(visibleKeys, fromKey, toKey);
-      if (next.join("\u0000") === visibleKeys.join("\u0000")) return;
-      setVisibleKeys(next);
-      setColumnOrder((full) => reorderVisibleSlots(full, next));
+      const current: MantineColumnState = { order: columnOrder, visible: visibleKeys, widths };
+      const next = nextStateAfterMove(current, fromKey, toKey);
+      if (next === current) return;
+      setVisibleKeys(next.visible);
+      setColumnOrder(next.order);
     },
-    [visibleKeys],
+    [columnOrder, visibleKeys, widths],
   );
 
   const invertPage = () => {
@@ -1002,7 +941,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   const sortStatus: DataTableSortStatus<EntityRow> = { columnAccessor: sort, direction: order };
 
   return (
-    <MantineProvider forceColorScheme={scheme} theme={{ fontFamily: "inherit", primaryColor: "blue" }}>
+    <TcMantineProvider>
       <Stack gap="sm" className="tc-mantine-page" data-testid={`object-list-${name}`}>
         <Group justify="space-between" align="flex-end">
           <div>
@@ -1460,6 +1399,6 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           </Button>
         </Group>
       </Stack>
-    </MantineProvider>
+    </TcMantineProvider>
   );
 }
