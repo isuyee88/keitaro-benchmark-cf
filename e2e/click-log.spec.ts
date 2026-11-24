@@ -186,6 +186,14 @@ test("renders the 19 default columns with a single Click UUID", async ({ page })
   expect(errors).toEqual([]);
 });
 
+test("pager keeps cursor mode with Mantine controls", async ({ page }) => {
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("pagination")).toHaveAttribute("data-mantine-pager", "cursor");
+  await expect(page.getByTestId("pagination").getByRole("button", { name: "下一页" })).toBeVisible();
+  await expect(page.getByTestId("pagination").getByLabel("每页条数")).toBeVisible();
+});
+
 test("cursor pagination moves back and forward without dropping rows", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];
@@ -532,7 +540,8 @@ test("changing page size or filters preserves the selected sort while resetting 
   await page.getByRole("button", { name: "按 Click UUID 排序", exact: true }).click();
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
-  await page.getByLabel("每页条数").selectOption("100");
+  await page.getByRole("combobox", { name: "每页条数" }).click();
+  await page.getByRole("option", { name: "100", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("limit")).toBe("100");
   expect(requests.at(-1)!.searchParams.get("sort")).toBe("clickId");
   expect(requests.at(-1)!.searchParams.get("order")).toBe("asc");

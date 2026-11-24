@@ -14,7 +14,8 @@ import { useColumnReorder } from "../lib/use-column-reorder";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DragHandle from "../components/DragHandle";
 import FilterDialog from "../components/FilterDialog";
-import Pagination from "../components/Pagination";
+import MantinePager from "../components/MantinePager";
+import TcMantineProvider from "../components/TcMantineProvider";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
 import { collectClicksForExport, exportNote as logExportNote, fitCsvToByteLimit } from "../lib/log-export";
@@ -185,7 +186,8 @@ function ClickLogView({
   };
 
   return (
-    <section>
+    <TcMantineProvider>
+      <section>
       <h1 className="page-title">Clicks log</h1>
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]">Times are UTC. Open a record to view details.</p>
 
@@ -317,7 +319,7 @@ function ClickLogView({
         </table>
       </div>
 
-      <Pagination
+      <MantinePager
         pageSize={pageSize}
         onPageSize={log.setPageSize}
         from={rows.length === 0 ? 0 : page * pageSize + 1}
@@ -349,6 +351,7 @@ function ClickLogView({
       {details.selected && (
         <LogRecordDetails title="Click details" fields={clickDetails(details.selected)} onClose={details.close} />
       )}
-    </section>
+      </section>
+    </TcMantineProvider>
   );
 }
