@@ -12,6 +12,7 @@ async function dragColumn(page: Page, from: Locator, to: Locator) {
 }
 
 async function mockApis(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("offers.ui", "legacy"));
   const requests: URL[] = [];
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());

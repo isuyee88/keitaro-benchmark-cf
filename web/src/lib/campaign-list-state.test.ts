@@ -32,6 +32,8 @@ describe("parseCampaignListState", () => {
       range: "7d",
       since: "",
       until: "",
+      network: "",
+      dns: "",
     });
   });
 
@@ -43,6 +45,19 @@ describe("parseCampaignListState", () => {
     expect(state.order).toBe("desc");
     expect(state.range).toBe("24h");
     expect(state.state).toBe("");
+  });
+
+  it("parses network and dns filters and writes them back", () => {
+    const state = parse("network=9&dns=cloudflare");
+    expect(state.network).toBe("9");
+    expect(state.dns).toBe("cloudflare");
+    const out = writeCampaignListState(new URLSearchParams(), {
+      ...DEFAULT_CAMPAIGN_LIST_STATE,
+      network: "9",
+      dns: "cloudflare",
+    });
+    expect(out.get("network")).toBe("9");
+    expect(out.get("dns")).toBe("cloudflare");
   });
 
   it("keeps a valid custom range pair and drops a partial/invalid pair", () => {
@@ -108,6 +123,8 @@ describe("writeCampaignListState", () => {
       range: "24h",
       since: "",
       until: "",
+      network: "",
+      dns: "",
     };
     expect(parse(writeCampaignListState(new URLSearchParams(), state).toString())).toEqual(state);
   });

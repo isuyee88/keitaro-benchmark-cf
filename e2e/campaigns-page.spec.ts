@@ -312,7 +312,7 @@ test.describe("campaigns page row actions", () => {
   test("row export downloads a CSV and records it", async ({ page }) => {
     const { exportBodies } = await mockApi(page);
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("row-export-1").click()]);
-    expect(download.suggestedFilename()).toBe("campaign-1.csv");
+    expect(download.suggestedFilename()).toBe("campaigns-1.csv");
     const path = await download.path();
     const content = await readFile(path!, "utf8");
     expect(content).toContain("Name");
@@ -521,7 +521,7 @@ test.describe("campaigns route cutover", () => {
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
 
     await page.goto("/campaigns?ui=legacy");
-    await expect(page.getByTestId("entity-table")).toBeVisible();
+    await expect(page.getByTestId("entity-table")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
   });
 });

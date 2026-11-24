@@ -216,6 +216,11 @@ export interface ParityMockState {
 /** 固定 API 桩：auth/health/stats/report/entities/settings/branding/archive。 */
 export async function mockParityApi(page: Page): Promise<ParityMockState> {
   const state: ParityMockState = { unmocked: [] };
+  // Migrated lists default to Mantine; parity snapshots keep the legacy fallback for migrated entity lists.
+  await page.addInitScript(() => {
+    for (const name of ["offers", "landings", "sources", "networks", "groups", "domains"])
+      localStorage.setItem(`${name}.ui`, "legacy");
+  });
 
   // 兜底（最先注册 = 优先级最低）：漏桩的 admin 接口直接 500，让页面进错误态，
   // 而不是静默 401 跳登录页把基线截成登录页。命中路径交给用例断言。

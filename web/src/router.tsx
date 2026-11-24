@@ -138,6 +138,21 @@ const campaignsRoute = {
 };
 
 // 迁移期间保留 /campaigns-mantine 深链。
+const mantineEntityRoute = (name: EntityName) => ({
+  path: name,
+  lazy: async () => {
+    const { default: Route } = await import("./pages/MantineEntityRoute");
+    return { Component: () => <Route name={name} /> };
+  },
+});
+
+const offersRoute = mantineEntityRoute("offers");
+const landingsRoute = mantineEntityRoute("landings");
+const sourcesRoute = mantineEntityRoute("sources");
+const networksRoute = mantineEntityRoute("networks");
+const groupsRoute = mantineEntityRoute("groups");
+const domainsRoute = mantineEntityRoute("domains");
+
 const campaignsMantineRoute = {
   path: "campaigns-mantine",
   lazy: async () => {
@@ -163,8 +178,17 @@ const editorRoutes = (name: EntityName) => [
   },
 ];
 
+const MIGRATED_LISTS = new Set<EntityName>([
+  "campaigns",
+  "offers",
+  "landings",
+  "sources",
+  "networks",
+  "groups",
+  "domains",
+]);
 const entityRoutes = (Object.keys(ENTITY_CONFIGS) as EntityName[]).flatMap((name) =>
-  name === "campaigns" ? editorRoutes(name) : [listRoute(name), ...editorRoutes(name)],
+  MIGRATED_LISTS.has(name) ? editorRoutes(name) : [listRoute(name), ...editorRoutes(name)],
 );
 
 // 路由表对齐 docs/frontend-plan.md §5。FE0–FE3 已完成；FE4 挂 7 实体 CRUD + 登录守卫。
@@ -190,6 +214,12 @@ export const router = createBrowserRouter([
       conversionLogRoute,
       reportExportedRoute,
       campaignsRoute,
+      offersRoute,
+      landingsRoute,
+      sourcesRoute,
+      networksRoute,
+      groupsRoute,
+      domainsRoute,
       campaignsMantineRoute,
       usersRoute,
       integrationsRoute,

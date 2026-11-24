@@ -7,6 +7,8 @@ export interface CampaignListState {
   state: string;
   group: string;
   source: string;
+  network: string;
+  dns: string;
   page: number;
   size: number;
   sort: string;
@@ -21,6 +23,8 @@ export const DEFAULT_CAMPAIGN_LIST_STATE: CampaignListState = {
   state: "",
   group: "",
   source: "",
+  network: "",
+  dns: "",
   page: 0,
   size: 25,
   sort: "created_at",
@@ -30,7 +34,21 @@ export const DEFAULT_CAMPAIGN_LIST_STATE: CampaignListState = {
   until: "",
 };
 
-const MANAGED_KEYS = ["q", "state", "group", "source", "page", "size", "sort", "order", "range", "since", "until"];
+const MANAGED_KEYS = [
+  "q",
+  "state",
+  "group",
+  "source",
+  "network",
+  "dns",
+  "page",
+  "size",
+  "sort",
+  "order",
+  "range",
+  "since",
+  "until",
+];
 const DEFAULT_SIZES = [25, 50, 100, 250, 500, 1000];
 
 export interface CampaignListStateOptions {
@@ -57,6 +75,8 @@ export function parseCampaignListState(
     state: states.includes(rawState) ? rawState : "",
     group: (params.get("group") ?? "").slice(0, 200),
     source: (params.get("source") ?? "").slice(0, 128),
+    network: (params.get("network") ?? "").slice(0, 128),
+    dns: (params.get("dns") ?? "").slice(0, 64),
     page: Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0,
     size: sizes.includes(rawSize) ? rawSize : DEFAULT_CAMPAIGN_LIST_STATE.size,
     sort: options.sorts ? (options.sorts.has(rawSort) ? rawSort : DEFAULT_CAMPAIGN_LIST_STATE.sort) : rawSort,
@@ -76,6 +96,8 @@ export function writeCampaignListState(current: URLSearchParams, state: Campaign
   if (state.state) next.set("state", state.state);
   if (state.group) next.set("group", state.group);
   if (state.source) next.set("source", state.source);
+  if (state.network) next.set("network", state.network);
+  if (state.dns) next.set("dns", state.dns);
   if (state.page > 0) next.set("page", String(state.page));
   if (state.size !== DEFAULT_CAMPAIGN_LIST_STATE.size) next.set("size", String(state.size));
   if (state.sort !== DEFAULT_CAMPAIGN_LIST_STATE.sort) next.set("sort", state.sort);
