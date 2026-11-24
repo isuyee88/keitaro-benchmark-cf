@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 
 interface Row {
   id: string;
@@ -31,6 +32,8 @@ const GROUPS = [
 
 async function mockApi(page: Page) {
   const listRequests: URL[] = [];
+  const duplicateBodies: unknown[] = [];
+  const exportBodies: unknown[] = [];
 
   // Catch-all first (Playwright routes are LIFO; specifics below win).
   await page.route("**/api/**", (route) =>
@@ -89,7 +92,15 @@ async function mockApi(page: Page) {
   );
 
   await page.route(/\/api\/admin\/campaigns(\?|$)/, (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
+    const method = route.request().method();
+    if (method === "POST") {
+      duplicateBodies.push(route.request().postDataJSON());
+      return route.fulfill({
+        status: 201,
+        json: { ok: true, row: { id: "101", name: "Campaign copy", state: "inactive" } },
+      });
+    }
+    if (method !== "GET") return route.fallback();
     const url = new URL(route.request().url());
     listRequests.push(url);
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
@@ -118,11 +129,15 @@ async function mockApi(page: Page) {
   await page.route("**/api/admin/campaigns/bulk-group", (route) =>
     route.fulfill({ json: { ok: true, updated: 1, failed: [] } }),
   );
-  await page.route("**/api/admin/exports", (route) =>
-    route.fulfill({ status: 201, json: { ok: true, row: { id: "1", file_name: "campaigns.csv" } } }),
-  );
+  await page.route("**/api/admin/exports", (route) => {
+    if (route.request().method() === "POST") {
+      exportBodies.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { ok: true, row: { id: "1", file_name: "campaigns.csv" } } });
+    }
+    return route.fulfill({ json: { ok: true, rows: [], total: 0 } });
+  });
 
-  return { listRequests };
+  return { listRequests, duplicateBodies, exportBodies };
 }
 
 test.describe("campaigns page", () => {
@@ -247,5 +262,61 @@ test.describe("campaigns page table", () => {
     await expect(totals).toContainText("Σ");
     await expect(totals).toContainText("33");
     await expect(totals).toContainText("$37.50");
+  });
+});
+
+test.describe("campaigns page row actions", () => {
+  test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
+  test.beforeEach(async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-table").locator("tbody tr").first()).toBeVisible();
+  });
+
+  test("long campaign names are fully visible and titled", async ({ page }) => {
+    const name = page.locator(".tc-campaign-name").first();
+    const full = await name.innerText();
+    expect(full).toBe("landing-compat-prepare-df72f364b921e7526a9f-inactiveCampaign");
+    await expect(name).toHaveAttribute("title", full);
+    const cell = page.locator("td[data-pinned=left]").first();
+    const box = await cell.boundingBox();
+    expect(box!.height).toBeGreaterThan(40);
+  });
+
+  test("copy link copies the tracking URL and is disabled for inactive campaigns", async ({ page }) => {
+    await page.getByTestId("row-link-1").click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("https://t.demo.example/c/1");
+    await expect(page.getByTestId("row-link-2")).toBeDisabled();
+  });
+
+  test("report action targets the campaign report", async ({ page }) => {
+    await expect(page.getByTestId("row-report-1")).toHaveAttribute(
+      "href",
+      "/reports/create?dim=campaignId&value=1",
+    );
+  });
+
+  test("duplicate posts a copied campaign", async ({ page }) => {
+    const { duplicateBodies } = await mockApi(page);
+    await page.getByTestId("row-duplicate-1").click();
+    await expect.poll(() => duplicateBodies.length).toBe(1);
+    expect((duplicateBodies[0] as { name?: string }).name).toBe(
+      "landing-compat-prepare-df72f364b921e7526a9f-inactiveCampaign (copy)",
+    );
+  });
+
+  test("row export downloads a CSV and records it", async ({ page }) => {
+    const { exportBodies } = await mockApi(page);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("row-export-1").click(),
+    ]);
+    expect(download.suggestedFilename()).toBe("campaign-1.csv");
+    const path = await download.path();
+    const content = await readFile(path!, "utf8");
+    expect(content).toContain("Name");
+    expect(content).toContain("landing-compat-prepare");
+    await expect.poll(() => exportBodies.length).toBe(1);
   });
 });

@@ -27,8 +27,10 @@ import "./CampaignsMantine.css";
 
 import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
 import { Icon } from "../components/icons";
-import { ENTITY_UI } from "../lib/entity-ui";
+import { csvCell } from "../lib/csv";
+import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
 import { metricText, totalsText } from "../lib/entity-metrics";
+import { downloadCsvAndRecord } from "../lib/exports";
 import { createEntity, createTrackingLink, listEntitiesPage, type EntityRow } from "../lib/entities";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 import { fromRowPage, parseCampaignListState, toRowPage, writeCampaignListState } from "../lib/campaign-list-state";
@@ -291,6 +293,29 @@ export default function CampaignsMantine() {
   };
 
   const visibleCampaignColumns = ENTITY_UI.campaigns.columns.filter((column) => column.defaultVisible !== false);
+  const campaignCellText = (column: ListColumn, row: EntityRow): string => {
+    if (column.kind === "id") return String(row.id);
+    if (column.kind === "name") return String(row.name ?? row.id);
+    if (column.kind === "count") {
+      return flowsQ.error || flowsQ.isLoading ? "—" : String(flowCount.get(String(row.id)) ?? 0);
+    }
+    if (column.metric) return statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
+    switch (column.key) {
+      case "source":
+        return sourceNames.get(String(row.source_id ?? "")) ?? String(row.source ?? row.source_id ?? "—");
+      case "group":
+        return String(row.group_name ?? "—");
+      default:
+        return row[column.key] == null ? "—" : String(row[column.key]);
+    }
+  };
+
+  const exportRow = (row: EntityRow) => {
+    const head = visibleCampaignColumns.map((column) => csvCell(column.label)).join(",");
+    const body = visibleCampaignColumns.map((column) => csvCell(campaignCellText(column, row))).join(",");
+    downloadCsvAndRecord(`campaign-${row.id}.csv`, [head, body].join("\r\n"));
+  };
+
   const columns: DataTableColumn<EntityRow>[] = visibleCampaignColumns.map((column) => ({
     accessor: column.key,
     title: column.label,
@@ -338,6 +363,27 @@ export default function CampaignsMantine() {
 
   const metricColumns = visibleCampaignColumns.filter((column) => column.metric);
   const totals = statsQ.data ?? [];
+  const columnsWithActions: DataTableColumn<EntityRow>[] = [
+    ...columns,
+    {
+      accessor: "__actions",
+      title: "",
+      width: 56,
+      resizable: false,
+      render: (row) => (
+        <ActionIcon
+          size="sm"
+          variant="subtle"
+          color="gray"
+          aria-label={`导出 ${row.id}`}
+          data-testid={`row-export-${row.id}`}
+          onClick={() => exportRow(row)}
+        >
+          <Icon name="download" width={15} height={15} />
+        </ActionIcon>
+      ),
+    },
+  ];
 
   const sortStatus: DataTableSortStatus<EntityRow> = { columnAccessor: sort, direction: order };
 
@@ -491,7 +537,7 @@ export default function CampaignsMantine() {
           className="tc-mantine-table"
           data-testid="campaigns-table"
           records={rows}
-          columns={columns}
+          columns={columnsWithActions}
           idAccessor={(row) => String(row.id)}
           fetching={listQ.isFetching}
           height="calc(100dvh - 300px)"
