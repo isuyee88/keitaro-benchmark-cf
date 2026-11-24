@@ -179,9 +179,12 @@ export default function MainSettings({
         )}
       </div>
 
+      {/* #499：生产 UI 不出现里程碑/Issue 注记。此处只保留用户能据以判断的生效范围说明。
+          实际生效：currency / aliases / s2sTimeoutSeconds / trackingCookies / attributionWindow / reportTimezone。
+          仅保存未接线：landingPath、autosave、adminByIp、phpLandings、ignorePrefetch（src 全仓无消费者）。 */}
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
-        Consumed at runtime: currency (report amounts) and Global aliases (click source/sub_id parsing). Still
-        persisted-only: landing path, S2S timeout and the five switches (F7, issue #30).
+        Landing path, campaign autosave, dashboard IP access, PHP in local landings and prefetch filtering are saved but
+        not applied yet.
       </p>
     </SettingsShell>
   );

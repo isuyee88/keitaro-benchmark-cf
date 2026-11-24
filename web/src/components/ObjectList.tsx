@@ -955,7 +955,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
                 }`}
                 value={value}
                 disabled={!enabled}
-                title={enabled ? undefined : "Not captured yet (F7)"}
+                title={enabled ? undefined : L("Not captured yet")}
                 onChange={(e) => {
                   const next = e.target.value;
                   if (f.key === "state") setStateFilter(next);

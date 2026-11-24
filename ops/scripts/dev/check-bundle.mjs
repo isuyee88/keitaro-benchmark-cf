@@ -71,4 +71,28 @@ const chunks = files
   .sort((a, b) => b.gzipKb - a.gzipKb);
 for (const c of chunks) console.log(`[bundle] lazy ${c.f} gzip=${c.gzipKb} kB`);
 
-process.exitCode = pass ? 0 : 1;
+// #499：开发注记不得进入用户可见文案。构建产物已剥离注释，因此这里的命中一定是字符串字面量
+// （渲染文案 / title / 错误消息），而不是源码注释。里程碑号、Issue 号属于内部记账，不是产品语言。
+const DEV_COPY = [
+  /\(F\d+(?:\/F\d+)*\)/,
+  /issue #\d+/i,
+  /persisted only/i,
+  /consumed at runtime/i,
+  /in this milestone/i,
+  /未采集（F\d+）/,
+];
+const leaks = [];
+for (const f of files.filter((name) => name.endsWith(".js"))) {
+  const text = readFileSync(join(ASSETS, f), "utf8");
+  for (const pattern of DEV_COPY) {
+    const hit = pattern.exec(text);
+    if (hit) leaks.push(`${f}: ${hit[0]}`);
+  }
+}
+if (leaks.length > 0) {
+  console.error(`[bundle] 开发注记进入产物文案（#499）：\n  ${leaks.join("\n  ")}`);
+} else {
+  console.log("[bundle] copy guard: no milestone/issue annotations in shipped strings → PASS");
+}
+
+process.exitCode = pass && leaks.length === 0 ? 0 : 1;

@@ -724,8 +724,7 @@ function LandingZipPanel({ id, html }: { id: string; html: string }) {
     <section data-testid="landing-zip-panel" className="mt-5 space-y-2 border-t border-[var(--tc-border)] pt-4">
       <h2 className="text-sm font-medium">ZIP package</h2>
       <p className="text-xs text-[var(--tc-muted)]">
-        Stored in the LANDING_PAGE_CACHE KV namespace (max 5 MiB, .zip only). The archive is kept as-is; it is not
-        extracted in this build.
+        Upload a .zip package (max 5 MiB). The archive is stored as-is and is not extracted.
       </p>
       <input
         type="file"
@@ -2146,10 +2145,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             >
               {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
             </button>
-            <button type="button" className="tc-btn tc-icon-btn" disabled title="Short link (F7)">
+            <button type="button" className="tc-btn tc-icon-btn" disabled title="Short link is not available yet">
               <Icon name="external" width={16} height={16} />
             </button>
-            <button type="button" className="tc-btn" disabled title="Log (F7)">
+            <button type="button" className="tc-btn" disabled title="Change log is not available yet">
               Log
             </button>
           </div>

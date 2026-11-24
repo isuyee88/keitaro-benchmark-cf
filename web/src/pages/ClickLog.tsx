@@ -252,7 +252,7 @@ function ClickLogView({
               <tr key={r.clickId} className="cursor-pointer" onClick={(event) => details.onRowClick(event, r)}>
                 {visibleColumns.map((c, index) => {
                   const content = c.missing ? (
-                    <span title="Not captured yet (F7)">—</span>
+                    <span title="Not collected for this click">—</span>
                   ) : dimensionKindForColumn(c.key) ? (
                     <DimensionValue kind={dimensionKindForColumn(c.key)!} value={c.value(r)} />
                   ) : (
