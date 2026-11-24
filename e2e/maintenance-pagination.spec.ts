@@ -22,15 +22,25 @@ async function fixture(page: Page) {
         failNext = false;
         return route.fulfill({ status: 503, json: { error: "Temporary page failure" } });
       }
-      const limit = Number(url.searchParams.get("limit") ?? (system ? 48 : 100));
+      const limit = Number(url.searchParams.get("limit") ?? (system ? 100 : 100));
       const before = url.searchParams.get("before");
       const beforeId = url.searchParams.get("before_id");
-      const records = Array.from({ length: system ? 51 : 103 }, (_, i) => {
-        const id = 103 - i;
+      // #528：检索已下沉到服务端，桩必须按 q / level / filters 过滤，否则测的是客户端旧行为。
+      const rawFilters = url.searchParams.get("filters");
+      const rules = rawFilters
+        ? (JSON.parse(rawFilters) as Array<{ field: string; operator: string; values: string[] }>)
+        : [];
+      const needle = (field: "clickId" | "conversionId") =>
+        rules.find((r) => r.field === field && r.operator === "CONTAINS")?.values[0];
+      const q = system ? (url.searchParams.get("q") ?? "") : "";
+      const level = url.searchParams.get("level");
+      // System 记录数 > 100，保证分页与“跨页命中”都真实可测。
+      const records = Array.from({ length: system ? 151 : 103 }, (_, i) => {
+        const id = (system ? 151 : 103) - i;
         return {
           id,
           clickId: String(id).padStart(4, "0"),
-          conversionId: `conversion-${id}`,
+          conversionId: `conversion-${String(id).padStart(4, "0")}`,
           ts: TS,
           createdAt: TS,
           status: "approved",
@@ -39,21 +49,31 @@ async function fixture(page: Page) {
           country: "US",
           device: "desktop",
           campaignId: "camp",
-          offerId: i === 102 ? "late-needle" : "offer",
+          offerId: "offer",
           hour: new Date(Date.parse(NOW) - (i + 1) * 3600_000).toISOString(),
           rows: 1,
-          ok: i !== 50,
-          error: i === 50 ? "old-system-failure" : null,
+          ok: i !== 150,
+          error: i === 150 ? "old-system-failure" : null,
           updatedAt: TS,
         };
-      }).filter(
-        (r) =>
-          !before ||
-          (system
-            ? r.hour < before
-            : r.ts < before ||
-              (r.ts === before && (kind === "clicks" ? r.clickId < beforeId! : r.id < Number(beforeId)))),
-      );
+      })
+        .filter(
+          (r) => !before || (system ? r.hour < before : r.ts < before || (r.ts === before && r.id < Number(beforeId))),
+        )
+        .filter((r) => {
+          if (system) {
+            if (level === "ok" && !r.ok) return false;
+            if (level === "error" && r.ok) return false;
+            if (q && !`${r.hour} ${r.error ?? ""}`.toLowerCase().includes(q.toLowerCase())) return false;
+            return true;
+          }
+          if (kind === "clicks") {
+            const hit = needle("clickId");
+            return !hit || r.clickId.includes(hit);
+          }
+          const hit = needle("conversionId");
+          return !hit || r.conversionId.includes(hit);
+        });
       const rows = records.slice(0, limit);
       const hasMore = records.length > limit;
       const tail = rows.at(-1);
@@ -85,7 +105,7 @@ async function fixture(page: Page) {
   };
 }
 
-test("#193 Traffic search explicitly covers the current page and can find record 103", async ({ page }) => {
+test("#528 Traffic search runs on the server and finds a click beyond the first page", async ({ page }) => {
   const state = await fixture(page);
   await page.getByRole("button", { name: "Traffic log", exact: true }).click();
   await expect(page.getByRole("button", { name: "Clean log", exact: true })).toHaveAttribute(
@@ -93,21 +113,25 @@ test("#193 Traffic search explicitly covers the current page and can find record
     "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only",
   );
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
-  await expect(page.getByText(/Search and summary apply to the current page only/)).toBeVisible();
-  await page.getByLabel("日志搜索").fill("late-needle");
-  await expect(page.getByTestId("logs-table")).not.toContainText("late-needle");
-  await page.getByRole("button", { name: "Next log page", exact: true }).click();
-  await expect(page.getByTestId("logs-page-range")).toHaveText("101–103");
-  await expect(page.getByTestId("logs-table")).toContainText("late-needle");
-  await page
-    .getByTestId("maintenance-logs")
-    .screenshot({ path: ".gstack/gallery-pagination-20261113/traffic-page-2.png" });
-  const request = state.requests.at(-1)!;
-  expect(request.searchParams.get("before")).toBe(TS);
-  expect(request.searchParams.get("before_id")).toBe("0004");
+  await expect(
+    page.getByText(/Search runs on the server and covers every record in the window, not just this page/),
+  ).toBeVisible();
+  // click 0002 只在第二页；服务端检索应一次命中，无需翻页。
+  await page.getByLabel("日志搜索").fill("0002");
+  await expect(page.getByTestId("logs-table")).toContainText("0002");
+  await expect(page.getByTestId("logs-table")).not.toContainText("0003");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
   await expect(page.getByRole("button", { name: "Next log page", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Previous log page", exact: true }).click();
+  const search = state.requests.filter((r) => r.searchParams.has("filters")).at(-1)!;
+  expect(JSON.parse(search.searchParams.get("filters")!)).toEqual([
+    { field: "clickId", operator: "CONTAINS", values: ["0002"] },
+  ]);
+  expect(search.searchParams.has("before")).toBe(false);
+  expect(state.requests.at(-1)!.searchParams.has("filters")).toBe(true);
+  // 清空检索回到完整第一页。
+  await page.getByLabel("日志搜索").fill("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
+  await expect(page.getByTestId("logs-table")).toContainText("0103");
   expect(state.unexpected).toEqual([]);
 });
 
@@ -137,6 +161,21 @@ test("#193 Received postbacks retry the failed page with both cursor fields and 
   expect(state.unexpected).toEqual([]);
 });
 
+test("#528 Received postbacks search by conversion id on the server", async ({ page }) => {
+  const state = await fixture(page);
+  await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
+  // conversion-0002 只在第二页。
+  await page.getByLabel("日志搜索").fill("conversion-0002");
+  await expect(page.getByTestId("logs-table")).toContainText("conversion-0002");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
+  const search = state.requests.filter((r) => r.searchParams.has("filters")).at(-1)!;
+  expect(JSON.parse(search.searchParams.get("filters")!)).toEqual([
+    { field: "conversionId", operator: "CONTAINS", values: ["conversion-0002"] },
+  ]);
+  expect(state.unexpected).toEqual([]);
+});
+
 test("#193 browsing freezes the seven-day window and Reload advances it while resetting cursors", async ({ page }) => {
   const state = await fixture(page);
   await page.getByRole("button", { name: "Traffic log", exact: true }).click();
@@ -154,20 +193,41 @@ test("#193 browsing freezes the seven-day window and Reload advances it while re
   expect(state.unexpected).toEqual([]);
 });
 
-test("System history exposes old failures beyond 48 records and resets when switching tabs", async ({ page }) => {
+test("#528 System search finds an old failure beyond the first page without paging", async ({ page }) => {
   const state = await fixture(page);
-  await expect(page.getByTestId("logs-page-range")).toHaveText("1–48");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
-  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("101–151");
   await expect(page.getByTestId("logs-table")).toContainText("old-system-failure");
   await page
     .getByTestId("maintenance-logs")
     .screenshot({ path: ".gstack/gallery-pagination-20261113/system-page-2.png" });
+  // 从第二页发起检索，结果集回到第一页，且请求不再带游标。
   await page.getByLabel("日志搜索").fill("old-system-failure");
+  await expect(page.getByTestId("logs-table")).toContainText("old-system-failure");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
+  const search = state.requests.filter((r) => r.searchParams.has("q")).at(-1)!;
+  expect(search.searchParams.get("q")).toBe("old-system-failure");
+  expect(search.searchParams.has("before")).toBe(false);
+  // 级别过滤同样在服务端执行。
+  await page.getByLabel("日志搜索").fill("");
+  await page.getByTestId("logs-level").selectOption("error");
+  // 输入去抖 300ms：清空检索后的请求才不带 q。
+  await expect
+    .poll(
+      () =>
+        state.requests
+          .filter((r) => r.searchParams.get("level") === "error")
+          .at(-1)
+          ?.searchParams.has("q") ?? null,
+    )
+    .toBe(false);
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
+  await expect(page.getByTestId("logs-table")).toContainText("ERROR");
+  // 切 tab 清空检索并开新窗口。
   await page.getByRole("button", { name: "Traffic log", exact: true }).click();
   await expect(page.getByLabel("日志搜索")).toHaveValue("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
-  expect(state.requests.at(-1)!.searchParams.has("before")).toBe(false);
   expect(state.unexpected).toEqual([]);
 });
 
@@ -204,9 +264,9 @@ test("System cleanup cancellation, failure, and retry preserve the chosen cutoff
       fail ? { status: 503, json: { error: "Cleanup unavailable" } } : { json: { ok: true, deleted: 2 } },
     );
   });
-  await expect(page.getByTestId("logs-page-range")).toHaveText("1–48");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
-  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("101–151");
   const clean = page.getByRole("button", { name: "Clean log", exact: true });
   const dialog = page.getByRole("dialog", { name: "Clean log", exact: true });
   await clean.click();
@@ -222,7 +282,7 @@ test("System cleanup cancellation, failure, and retry preserve the chosen cutoff
   await expect(page.getByTestId("clean-result")).toContainText("Clean failed: Cleanup unavailable");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel("Delete entries before")).toHaveValue("2026-11-01");
-  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("101–151");
   fail = false;
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByTestId("clean-result")).toContainText("Deleted 2 row(s) older than 2026-11-01.");
@@ -231,15 +291,15 @@ test("System cleanup cancellation, failure, and retry preserve the chosen cutoff
     { scope: "system", before: "2026-11-01T00:00:00.000Z" },
     { scope: "system", before: "2026-11-01T00:00:00.000Z" },
   ]);
-  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("101–151");
   expect(state.unexpected).toEqual([]);
 });
 
 test("SSL remains read-only and switching back starts a fresh System history window", async ({ page }) => {
   const state = await fixture(page);
-  await expect(page.getByTestId("logs-page-range")).toHaveText("1–48");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
-  await expect(page.getByTestId("logs-page-range")).toHaveText("49–51");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("101–151");
   await page.getByRole("button", { name: "SSL", exact: true }).click();
   await expect(page.getByTestId("logs-table")).toContainText("TLS certificate and renewal are managed by Cloudflare");
   await expect(page.getByRole("navigation", { name: "Log pages" })).toHaveCount(0);
@@ -250,7 +310,7 @@ test("SSL remains read-only and switching back starts a fresh System history win
   await page.clock.setFixedTime(new Date(LATER));
   await page.getByRole("button", { name: "System", exact: true }).click();
   await expect(page.getByLabel("日志搜索")).toHaveValue("");
-  await expect(page.getByTestId("logs-page-range")).toHaveText("1–48");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   const latest = state.requests.at(-1)!;
   expect(latest.searchParams.get("until_iso")).toBe(LATER);
   expect(latest.searchParams.has("before")).toBe(false);
