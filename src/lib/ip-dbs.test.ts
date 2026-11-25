@@ -75,7 +75,7 @@ async function makeEnv(opts: { config?: unknown; kvSeed?: Record<string, string>
 }
 
 function mockResponse(
-  body: string | null = null,
+  body: BodyInit | null = null,
   init: { status?: number; headers?: Record<string, string>; url?: string } = {},
 ): Response {
   const res = new Response(body, { status: init.status, headers: init.headers });
@@ -87,6 +87,16 @@ function catalog(id: string): IpDbSource {
   const src = IP_DB_SOURCES.find((s) => s.id === id);
   if (!src) throw new Error(`unknown catalog id ${id}`);
   return src;
+}
+
+function onlyEnabledOverrides(...ids: string[]): Record<string, { enabled: boolean; cadence: IpDbCadence }> {
+  const out: Record<string, { enabled: boolean; cadence: IpDbCadence }> = {};
+  for (const s of IP_DB_SOURCES) out[s.id] = { enabled: false, cadence: s.defaultCadence };
+  for (const id of ids) {
+    const s = catalog(id);
+    out[id] = { enabled: true, cadence: s.defaultCadence };
+  }
+  return out;
 }
 
 const baseState: IpDbState = {
@@ -106,18 +116,8 @@ const baseState: IpDbState = {
 describe("isIpDbRunDue", () => {
   const at = (iso: string) => Date.parse(iso);
 
-  function dueConfig(overrides: Partial<IpDbSettings> = {}): IpDbSettings {
-    return normalizeIpDbSettings({ autoUpdate: true, updateHourUtc: 3, updateMinuteUtc: 37, ...overrides });
-  }
-
-  function onlyEnabled(...ids: string[]) {
-    const sources: Record<string, { enabled: boolean; cadence: IpDbCadence }> = {};
-    for (const s of IP_DB_SOURCES) sources[s.id] = { enabled: false, cadence: s.defaultCadence };
-    for (const id of ids) {
-      const s = catalog(id);
-      sources[id] = { enabled: true, cadence: s.defaultCadence };
-    }
-    return { sources };
+  function dueConfig(): IpDbSettings {
+    return normalizeIpDbSettings({ autoUpdate: true, updateHourUtc: 3, updateMinuteUtc: 37 });
   }
 
   it("autoUpdate:false at 03:37 → false", () => {
@@ -131,7 +131,7 @@ describe("isIpDbRunDue", () => {
     expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c, new Map())).toBe(true);
   });
 
-  it("same-day last_attempt_at → false; next day 03:37 → true", () => {
+  it("run-level due ignores per-source last_attempt_at (manual update must not block)", () => {
     const c = dueConfig();
     const map = new Map([
       [
@@ -139,20 +139,7 @@ describe("isIpDbRunDue", () => {
         { ...baseState, sourceId: "iplogs-datacenter-asns", lastAttemptAt: "2026-11-25T02:00:00Z" },
       ],
     ]);
-    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c, map)).toBe(false);
-    expect(isIpDbRunDue(at("2026-11-26T03:37:00Z"), c, map)).toBe(true);
-  });
-
-  it("weekly source last_success 2 days ago → not due; 8 days ago → due", () => {
-    const c = dueConfig(onlyEnabled("iplogs-vpn-asns"));
-    const twoDays = new Map([
-      ["iplogs-vpn-asns", { ...baseState, sourceId: "iplogs-vpn-asns", lastSuccessAt: "2026-11-23T03:37:00Z" }],
-    ]);
-    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c, twoDays)).toBe(false);
-    const eightDays = new Map([
-      ["iplogs-vpn-asns", { ...baseState, sourceId: "iplogs-vpn-asns", lastSuccessAt: "2026-11-17T03:37:00Z" }],
-    ]);
-    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c, eightDays)).toBe(true);
+    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c, map)).toBe(true);
   });
 });
 
@@ -261,11 +248,42 @@ describe("updateIpDbSources", () => {
     expect(state.httpStatus).toBe(304);
   });
 
-  it("oversize maxBytes fails without writing KV", async () => {
-    const { env, db, kv } = await makeEnv();
+  it("Content-Length over maxBytes fails before reading body", async () => {
+    const { env, kv } = await makeEnv();
+    // 声明 200000 > 128KB 上限；实际 body 仅 3 字节（若真读体则会成功，故 error 断言已证走 Content-Length 预检）。
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+        controller.close();
+      },
+    });
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(mockResponse("x".repeat(200_000), { url: "https://www.cloudflare.com/ips-v4" })),
+      vi
+        .fn()
+        .mockResolvedValue(
+          mockResponse(stream, { headers: { "content-length": "200000" }, url: "https://www.cloudflare.com/ips-v4" }),
+        ),
+    );
+    const results = await updateIpDbSources(env, ["cloudflare-ips-v4"]);
+    expect(results[0].status).toBe("error");
+    expect(results[0].error).toContain("maxBytes");
+    expect(results[0].error).toContain("200000");
+    expect(kv.__store.has("ipdb:raw:cloudflare-ips-v4")).toBe(false);
+  });
+
+  it("streamed body over maxBytes fails without writing KV", async () => {
+    const { env, db, kv } = await makeEnv();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(100_000));
+        controller.enqueue(new Uint8Array(100_000));
+        controller.close();
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(mockResponse(stream, { url: "https://www.cloudflare.com/ips-v4" })),
     );
     const results = await updateIpDbSources(env, ["cloudflare-ips-v4"]);
     expect(results[0].status).toBe("error");
@@ -298,11 +316,11 @@ describe("updateIpDbSources", () => {
     expect(kv.__store.has("ipdb:raw:iplogs-datacenter-asns")).toBe(false);
   });
 
-  it("timeout (AbortError) fails", async () => {
+  it.each(["AbortError", "TimeoutError"])("%s fails as timeout", async (name) => {
     const { env } = await makeEnv();
-    const abort = new Error("The operation was aborted");
-    abort.name = "AbortError";
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+    const err = new Error("The operation was aborted");
+    err.name = name;
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(err));
     const results = await updateIpDbSources(env, ["iplogs-datacenter-asns"]);
     expect(results[0].status).toBe("error");
     expect(results[0].error).toBe("timeout");
@@ -330,6 +348,63 @@ describe("updateIpDbSources", () => {
     const state = (await readIpDbStates(db)).get("aws-ip-ranges")!;
     expect(state.status).toBe("ok");
     expect(state.error).toMatch(/^count:/);
+  });
+
+  it("run byte budget exhausted → remaining sources skipped with error", async () => {
+    const { env } = await makeEnv();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => Promise.resolve(mockResponse("abc", { url }))),
+    );
+    const results = await updateIpDbSources(env, ["iplogs-datacenter-asns", "iplogs-tor-exits", "cloudflare-ips-v4"], {
+      maxRunBytes: 5,
+    });
+    expect(results.map((r) => r.status)).toEqual(["ok", "ok", "skipped"]);
+    expect(results[2].error).toBe("run budget exceeded");
+  });
+
+  it("run wall-clock budget exhausted → remaining skipped", async () => {
+    const { env } = await makeEnv();
+    let clock = 1_000_000;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        clock += 2_000;
+        return Promise.resolve(mockResponse("abc", { url }));
+      }),
+    );
+    const results = await updateIpDbSources(env, ["iplogs-datacenter-asns", "iplogs-tor-exits", "cloudflare-ips-v4"], {
+      now: () => clock,
+      maxRunMs: 1_000,
+      maxRunBytes: Number.POSITIVE_INFINITY,
+    });
+    expect(results.map((r) => r.status)).toEqual(["ok", "skipped", "skipped"]);
+    expect(results[1].error).toBe("run budget exceeded");
+  });
+
+  it("KV put failure yields per-source error and continues", async () => {
+    const { env, db } = await makeEnv();
+    const kv = (env as unknown as { IP_DB_CACHE: FakeKv }).IP_DB_CACHE;
+    const put = kv.put.bind(kv);
+    let failNextRaw = true;
+    kv.put = (async (key: string, value: string) => {
+      if (key.startsWith("ipdb:raw:") && failNextRaw) {
+        failNextRaw = false;
+        throw new Error("kv boom");
+      }
+      return put(key, value);
+    }) as unknown as FakeKv["put"];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => Promise.resolve(mockResponse("abc", { url }))),
+    );
+    const results = await updateIpDbSources(env, ["iplogs-datacenter-asns", "iplogs-tor-exits"]);
+    expect(results).toHaveLength(2);
+    expect(results[0].status).toBe("error");
+    expect(results[0].error).toContain("kv put");
+    expect(results[1].status).toBe("ok");
+    expect((await readIpDbStates(db)).get("iplogs-datacenter-asns")!.status).toBe("error");
+    expect((await readIpDbStates(db)).get("iplogs-tor-exits")!.status).toBe("ok");
   });
 
   it("unknown id → skipped", async () => {
@@ -373,6 +448,58 @@ describe("runIpDbUpdatesDue", () => {
     expect(results).not.toBeNull();
     const urls = fetchMock.mock.calls.map((c) => c[0]);
     expect(urls).not.toContain("https://ip-ranges.amazonaws.com/ip-ranges.json");
+  });
+
+  it("manual update of one source does not block another due source", async () => {
+    const { env, db } = await makeEnv({ config: { autoUpdate: true, updateHourUtc: 0, updateMinuteUtc: 0 } });
+    await writeIpDbState(db, {
+      ...baseState,
+      sourceId: "iplogs-tor-exits",
+      status: "ok",
+      lastAttemptAt: "2026-11-25T03:37:00Z",
+      lastSuccessAt: "2026-11-25T03:37:00Z",
+    });
+    const fetchMock = vi.fn().mockImplementation((url: string) => Promise.resolve(mockResponse("", { url })));
+    vi.stubGlobal("fetch", fetchMock);
+    const results = await runIpDbUpdatesDue(env, Date.parse("2026-11-25T03:37:00Z"));
+    expect(results).not.toBeNull();
+    const urls = fetchMock.mock.calls.map((c) => c[0]);
+    expect(urls).not.toContain("https://iplogs.com/data/tor-exits.csv");
+    expect(urls).toContain("https://iplogs.com/data/datacenter-asns.csv");
+  });
+
+  it("weekly source not eligible at 2 days, eligible at 8 days", async () => {
+    const config = {
+      autoUpdate: true,
+      updateHourUtc: 0,
+      updateMinuteUtc: 0,
+      sources: onlyEnabledOverrides("iplogs-vpn-asns"),
+    };
+    const { env, db } = await makeEnv({ config });
+    const fetchMock = vi.fn().mockImplementation((url: string) => Promise.resolve(mockResponse("", { url })));
+    vi.stubGlobal("fetch", fetchMock);
+    const nowMs = Date.parse("2026-11-25T03:37:00Z");
+
+    await writeIpDbState(db, {
+      ...baseState,
+      sourceId: "iplogs-vpn-asns",
+      status: "ok",
+      lastAttemptAt: null,
+      lastSuccessAt: "2026-11-23T03:37:00Z",
+    });
+    expect(await runIpDbUpdatesDue(env, nowMs)).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await writeIpDbState(db, {
+      ...baseState,
+      sourceId: "iplogs-vpn-asns",
+      status: "ok",
+      lastAttemptAt: null,
+      lastSuccessAt: "2026-11-17T03:37:00Z",
+    });
+    const results = await runIpDbUpdatesDue(env, nowMs);
+    expect(results).not.toBeNull();
+    expect(fetchMock.mock.calls.map((c) => c[0])).toContain("https://iplogs.com/data/vpn-asns.csv");
   });
 
   it("returns null when not due", async () => {
