@@ -4,7 +4,7 @@ import type { Env } from "../types";
 import { createCtaRouter } from "./cta";
 import { encryptExternalCtaToken, signCtaDeliveryToken, type CtaDeliveryTokenPayload } from "../lib/cta-token";
 import { saveFlowDeliveryVersion, saveLandingDeliveryVersion } from "../lib/runtime-delivery-versions";
-import { createCt3 } from "../lib/ct3";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import {
   independentFixture,
   runtimeClick,
@@ -25,6 +25,11 @@ async function fixture(
 ) {
   const f = await independentFixture(stage);
   fixtures.push(f);
+  const putAttribution = vi.fn().mockResolvedValue("captured");
+  f.env.CLICK_CONTEXT_DO = {
+    idFromName: (name: string) => name,
+    get: () => ({ putAttribution }),
+  } as unknown as Env["CLICK_CONTEXT_DO"];
   await f.DB.prepare("UPDATE flows SET landing_offer_mode=?,offer_selection=?,schema_type='landings' WHERE id=2")
     .bind(mode, stage)
     .run();
@@ -103,7 +108,7 @@ async function fixture(
   const gate = vi.fn().mockResolvedValue("business:runtime-v2");
   const binding = vi.fn().mockResolvedValue(undefined);
   const app = new Hono<{ Bindings: Env }>().route("/cta", createCtaRouter({ captureGeneration: gate, binding }));
-  return { ...f, token, capability, app, gate, binding };
+  return { ...f, token, capability, app, gate, binding, putAttribution };
 }
 
 describe("delivery v2 continuation HTTP boundary", () => {
@@ -122,8 +127,12 @@ describe("delivery v2 continuation HTTP boundary", () => {
           expect(target.hostname).toBe("offer.example");
           expect(target.searchParams.get("cost")).toBe("1.25");
           expect(target.searchParams.get("keyword")).toBe("original-entry");
-          expect(await createCt3().verify(target.searchParams.get("subid")!, runtimeSecret, "")).toMatchObject({
+          expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(runtimeClick);
+          expect(f.putAttribution).toHaveBeenCalledOnce();
+          expect(f.putAttribution.mock.calls[0][0]).toMatchObject({
             clickId: runtimeClick,
+            campaignId: "1",
+            flowId: "2",
             landingId: "3",
             offerId: "4",
           });

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Env } from "../types";
 import { prepareIndependentContinuation, prepareIndependentEntry } from "./independent-runtime";
 import { verifyCtaToken } from "./cta-token";
 import { createCt3 } from "./ct3";
+import { decodeOutboundSubIdToUuid } from "./crockford-base32";
 import { saveFlowRuntimeVersion, saveLandingRuntimeVersion } from "./runtime-versions";
 import {
   independentFixture,
@@ -35,6 +37,14 @@ async function entry(stage: "before_click" | "after_click" = "before_click", noL
   expect(result.ok).toBe(true);
   if (!result.ok) throw new Error("entry failed");
   return { fixture, result };
+}
+function recordAttribution(f: Fixture) {
+  const putAttribution = vi.fn().mockResolvedValue("captured");
+  f.env.CLICK_CONTEXT_DO = {
+    idFromName: (name: string) => name,
+    get: () => ({ putAttribution }),
+  } as unknown as Env["CLICK_CONTEXT_DO"];
+  return putAttribution;
 }
 async function capability(result: Awaited<ReturnType<typeof prepareIndependentEntry>>) {
   if (!result.ok) throw new Error("entry failed");
@@ -105,6 +115,7 @@ describe("independent Landing/Offer runtime", () => {
     "preserves Campaign attribution and uses the capacity alternative's current Network at %s CTA",
     async (stage) => {
       const { fixture: f, result } = await entry(stage);
+      const putAttribution = recordAttribution(f);
       const p = await capability(result);
       await f.DB.prepare("INSERT INTO networks(id,name,offer_parameters) VALUES(1,'Original',?),(2,'Alternative',?)")
         .bind(
@@ -136,18 +147,23 @@ describe("independent Landing/Offer runtime", () => {
       if (!onward.ok) return;
       const url = new URL(onward.response.headers.get("location")!);
       const signed = url.searchParams.get("subid")!;
+      expect(decodeOutboundSubIdToUuid(signed)).toBe(runtimeClick);
+      expect(putAttribution).toHaveBeenCalledOnce();
+      expect(putAttribution.mock.calls[0][0]).toMatchObject({
+        clickId: runtimeClick,
+        campaignId: "1",
+        flowId: "2",
+        offerId: "5",
+        landingId: "3",
+        sourceId: "",
+      });
       expect(url.searchParams.get("campaign_tracking")).toBe(signed);
       expect(url.searchParams.get("click_id")).toBe(signed);
       expect(url.searchParams.get("context")).toBe("root-keyword");
       expect(url.searchParams.get("offer")).toBe("5");
       expect(url.searchParams.has("wrong")).toBe(false);
-      expect(url.searchParams.get("tid")).toBe(`${signed.slice(0, 22)}_${signed.slice(23)}`);
-      expect(await createCt3().verify(url.searchParams.get("tid")!, runtimeSecret, "")).toMatchObject({
-        clickId: runtimeClick,
-        offerId: "5",
-        landingId: "3",
-        attributionLocked: true,
-      });
+      // 短 subid 不含 ct3 的签名分隔符，`{subid:_}` 折叠为原样引用。
+      expect(url.searchParams.get("tid")).toBe(signed);
     },
   );
 
@@ -248,7 +264,12 @@ describe("independent Landing/Offer runtime", () => {
   it.each(["before_click", "after_click"] as const)(
     "delivers no-Landing %s directly with a locked final Offer token",
     async (stage) => {
-      const { fixture: f, result } = await entry(stage, true);
+      fixture = await independentFixture(stage, true);
+      const putAttribution = recordAttribution(fixture);
+      const result = await prepareIndependentEntry(fixture.env, independentInput(fixture));
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error("entry failed");
+      const f = fixture;
       expect(result).toMatchObject({ landingId: "", actualOfferId: "4", selectedOfferId: "4" });
       const url = new URL(result.response.headers.get("Location")!);
       expect(result.url).toBe(url.toString());
@@ -256,8 +277,23 @@ describe("independent Landing/Offer runtime", () => {
       expect(url.searchParams.get("keep")).toBe("1");
       expect(url.searchParams.get("cost")).toBe("1.25");
       expect(url.searchParams.get("keyword")).toBe("root-keyword");
-      const p = await createCt3().verify(url.searchParams.get("subid")!, runtimeSecret, "");
-      expect(p).toMatchObject({ clickId: runtimeClick, offerId: "4", landingId: "", attributionLocked: true });
+      // entryToken 仍为 ct3；出站 subid 换成短引用并持久化归因。
+      expect(await createCt3().verify(result.entryToken, runtimeSecret, "")).toMatchObject({
+        clickId: runtimeClick,
+        offerId: "4",
+        landingId: "",
+        attributionLocked: true,
+      });
+      expect(decodeOutboundSubIdToUuid(url.searchParams.get("subid")!)).toBe(runtimeClick);
+      expect(putAttribution).toHaveBeenCalledOnce();
+      expect(putAttribution.mock.calls[0][0]).toMatchObject({
+        clickId: runtimeClick,
+        campaignId: "1",
+        flowId: "2",
+        offerId: "4",
+        landingId: "",
+        sourceId: "",
+      });
       expect(f.writeProgression.mock.calls[0][0].blobs).toEqual(expect.arrayContaining(["offer_visit"]));
       expect(f.writeClick).not.toHaveBeenCalled();
       expect(f.unique).not.toHaveBeenCalled();
@@ -265,6 +301,7 @@ describe("independent Landing/Offer runtime", () => {
   );
   it("rechecks capacity and attributes the actual alternative while retaining pool-chosen Before reference", async () => {
     const { fixture: f, result } = await entry();
+    const putAttribution = recordAttribution(f);
     const p = await capability(result);
     await f.DB.prepare(
       "UPDATE offers SET conversion_cap_enabled=1,total_cap=0,alternative_offer_id='5' WHERE id=4",
@@ -280,13 +317,15 @@ describe("independent Landing/Offer runtime", () => {
     if (!onward.ok) return;
     const url = new URL(onward.response.headers.get("Location")!);
     expect(url.origin).toBe("https://alternative.example");
-    const token = await createCt3().verify(url.searchParams.get("subid")!, runtimeSecret, "");
-    expect(token).toMatchObject({
+    expect(decodeOutboundSubIdToUuid(url.searchParams.get("subid")!)).toBe(runtimeClick);
+    expect(putAttribution).toHaveBeenCalledOnce();
+    expect(putAttribution.mock.calls[0][0]).toMatchObject({
       clickId: runtimeClick,
       offerId: "5",
       flowId: "2",
       landingId: "3",
-      attributionLocked: true,
+      campaignId: "1",
+      sourceId: "",
     });
     expect(f.writeProgression.mock.calls.at(-1)![0].blobs[6]).toBe("5");
     expect(f.writeClick).not.toHaveBeenCalled();
@@ -420,13 +459,16 @@ describe("independent Landing/Offer runtime", () => {
   });
   it.each(["301", "meta", "js"])("preserves Offer response kind %s in progression", async (kind) => {
     fixture = await independentFixture("before_click", true);
+    const putAttribution = recordAttribution(fixture);
     await fixture.DB.prepare("UPDATE offers SET redirect_type=? WHERE id=4").bind(kind).run();
     const result = await prepareIndependentEntry(fixture.env, independentInput(fixture));
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("entry failed");
     const target = new URL(result.url!);
     expect(target.hostname).toBe("offer.example");
-    expect(target.searchParams.get("subid")).toBe(result.entryToken);
+    expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(runtimeClick);
+    expect(putAttribution).toHaveBeenCalledOnce();
+    expect(putAttribution.mock.calls[0][0]).toMatchObject({ clickId: runtimeClick, offerId: "4", landingId: "" });
     expect(result.response.status).toBe(kind === "301" ? 301 : 200);
     expect(fixture.writeProgression.mock.calls[0][0].blobs[12]).toBe(kind === "301" ? "http301" : kind);
   });

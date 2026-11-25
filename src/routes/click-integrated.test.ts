@@ -72,15 +72,16 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     expect(response.status).toBe(302);
     const target = new URL(response.headers.get("location")!);
     expect(target.hostname).toBe("offer.example");
-    const actual = await ct3.verify(target.searchParams.get("subid")!, runtimeSecret, "");
-    expect(actual).toMatchObject({
+    const outboundClickId = decodeOutboundSubIdToUuid(target.searchParams.get("subid")!);
+    expect(putAttribution).toHaveBeenCalledOnce();
+    expect(putAttribution.mock.calls[0][0]).toMatchObject({
+      clickId: outboundClickId,
       campaignId: "1",
       flowId: "2",
       offerId: "4",
       landingId: "",
-      attributionLocked: true,
     });
-    expect(actual?.clickId).not.toBe(fixture.root.clickId);
+    expect(outboundClickId).not.toBe(fixture.root.clickId);
     expect(fixture.writeClick).toHaveBeenCalledTimes(1);
     expect(fixture.writeClick.mock.calls[0][0].doubles).toEqual([1, 1.25, 0, 1, 0, 0, expect.any(Number), 5]);
     expect(fixture.writeProgression).not.toHaveBeenCalled(); // Authority is installed separately.
@@ -108,11 +109,11 @@ describe("Campaign link to independent runtime and primary capacity", () => {
         expect(decodeOutboundSubIdToUuid(outbound)).toBe(attribution.clickId);
         expect(attribution).toMatchObject({ campaignId: "1", flowId: "2", offerId: "5" });
       } else {
-        // independent 交付由 delivery runtime 生成出站目标（entryToken 仍是 ct3）。
-        expect(await ct3.verify(outbound, runtimeSecret, "")).toMatchObject({
-          offerId: "5",
-          attributionLocked: true,
-        });
+        // independent 交付由 delivery runtime 生成出站目标：短引用 + 归因记录。
+        expect(putAttribution).toHaveBeenCalledOnce();
+        const attribution = putAttribution.mock.calls[0][0];
+        expect(decodeOutboundSubIdToUuid(outbound)).toBe(attribution.clickId);
+        expect(attribution).toMatchObject({ campaignId: "1", flowId: "2", offerId: "5" });
       }
       expect(fixture.writeClick).toHaveBeenCalledTimes(1);
       expect(fixture.writeClick.mock.calls[0][0].blobs[1]).toBe("5");

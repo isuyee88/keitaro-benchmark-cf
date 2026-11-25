@@ -326,6 +326,11 @@ describe("v2 public entry route and accounting", () => {
         `${mode} ${stage} %s traverses once from readable entry through CTA`,
         async (kind) => {
           const f = await setup(mode, stage, kind);
+          const putAttribution = vi.fn().mockResolvedValue("captured");
+          f.env.CLICK_CONTEXT_DO = {
+            idFromName: () => "attribution",
+            get: () => ({ putAttribution }),
+          } as unknown as Env["CLICK_CONTEXT_DO"];
           const entry = await f.app.request(
             `${runtimeOrigin}/c/1?keyword=entry-word`,
             { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "203.0.113.10" } },
@@ -358,9 +363,18 @@ describe("v2 public entry route and accounting", () => {
           expect(target.status).toBe(302);
           const offer = new URL(target.headers.get("location")!);
           expect(decodeOutboundSubIdToUuid(offer.searchParams.get("subid")!)).toBe(payload!.rootClickId);
+          // 出站短引用落归因；终极 Offer/Landing 由归因记录证明，而不是入口 AE（After Click 入口时尚无 Offer）。
+          expect(putAttribution).toHaveBeenCalledOnce();
+          expect(putAttribution.mock.calls[0][0]).toMatchObject({
+            clickId: payload!.rootClickId,
+            campaignId: "1",
+            flowId: "2",
+            offerId: "4",
+            landingId: "3",
+          });
           expect(f.writeClick).toHaveBeenCalledTimes(1);
           const point = f.writeClick.mock.calls[0][0];
-          expect(point.blobs[1]).toBe("4");
+          expect(point.blobs[1]).toBe(stage === "before_click" ? "4" : "");
           expect(point.blobs[3]).toBe("3");
           expect(f.isUnique).toHaveBeenCalledTimes(1);
           expect(point.doubles.slice(0, 3)).toEqual([1, 1.25, 0]);
