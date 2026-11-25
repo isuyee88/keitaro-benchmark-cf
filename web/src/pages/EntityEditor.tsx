@@ -2126,6 +2126,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             campaignId={isNew ? null : (id ?? null)}
             active={String(q.data?.state ?? "") === "active"}
             sourceId={String(form.default_source_id ?? "")}
+            inboundParameters={form.inbound_parameters}
           />
           <div className="ml-auto flex items-center gap-2">
             <button

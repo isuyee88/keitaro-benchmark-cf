@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendSourceParams, sourceParamRows } from "./source-tracking-params";
+import { appendSourceParams, sourceParamRows, sourceParamMapping } from "./source-tracking-params";
 
 describe("source tracking params", () => {
   it("parses template rows and drops invalid, removed and duplicate names", () => {
@@ -39,5 +39,26 @@ describe("source tracking params", () => {
     expect(appendSourceParams("https://t.example/c/abc", [])).toBe("https://t.example/c/abc");
     expect(appendSourceParams("", [{ name: "a", value: "{b}" }])).toBe("");
     expect(appendSourceParams("not a url", [{ name: "a", value: "{b}" }])).toBe("not a url");
+  });
+});
+
+describe("source parameter to sub id mapping (B1/A5)", () => {
+  it("maps a source parameter to the canonical field that aliases it", () => {
+    expect(sourceParamMapping([{ name: "t1", value: "{zoneid}" }], { sub_id_1: ["t1"] })).toEqual([
+      { name: "t1", field: "Sub ID 1" },
+    ]);
+  });
+
+  it("marks unmapped parameters", () => {
+    expect(sourceParamMapping([{ name: "x", value: "{v}" }], {})).toEqual([{ name: "x", field: null }]);
+  });
+
+  it("recognizes canonical names and JSON-string aliases", () => {
+    expect(sourceParamMapping([{ name: "sub_id_2", value: "{v}" }], {})).toEqual([
+      { name: "sub_id_2", field: "Sub ID 2" },
+    ]);
+    expect(sourceParamMapping([{ name: "t3", value: "{v}" }], '{"sub_id_3":["t3"]}')).toEqual([
+      { name: "t3", field: "Sub ID 3" },
+    ]);
   });
 });
