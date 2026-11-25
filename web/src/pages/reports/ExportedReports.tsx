@@ -138,117 +138,117 @@ export default function ExportedReports() {
   return (
     <TcMantineProvider>
       <section data-testid="exported-reports">
-      <header className="mb-6">
-        <h1 className="page-title">Exported reports</h1>
-        <p className="text-sm text-[var(--tc-muted)]">
-          Reports you export from any page are recorded here for re-download. Generating a fresh export downloads a file
-          immediately — this list keeps the history.
-        </p>
-      </header>
+        <header className="mb-6">
+          <h1 className="page-title">Exported reports</h1>
+          <p className="text-sm text-[var(--tc-muted)]">
+            Reports you export from any page are recorded here for re-download. Generating a fresh export downloads a
+            file immediately — this list keeps the history.
+          </p>
+        </header>
 
-      <form
-        className="mb-4 flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const draftSearch = String(new FormData(event.currentTarget).get("q") ?? "");
-          change({ q: draftSearch.trim() || null, page: "1" });
-        }}
-      >
-        <input
-          key={search}
-          name="q"
-          type="search"
-          aria-label="Search export history"
-          maxLength={200}
-          placeholder="Search all report file names"
-          className="tc-input w-72"
-          defaultValue={search}
-        />
-        <button type="submit" className="tc-btn" disabled={q.isFetching}>
-          Search
-        </button>
-        <button
-          type="button"
-          className="tc-btn ml-auto"
-          disabled={q.isFetching}
-          onClick={() => {
-            if (snapshotId === undefined && page === 1) void q.refetch();
-            else {
-              qc.removeQueries({ queryKey: ["exports", "history", undefined] });
-              change({ snapshot: null, page: "1" });
-            }
+        <form
+          className="mb-4 flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const draftSearch = String(new FormData(event.currentTarget).get("q") ?? "");
+            change({ q: draftSearch.trim() || null, page: "1" });
           }}
         >
-          Refresh
-        </button>
-      </form>
-
-      {q.isLoading ? (
-        <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">Loading…</p>
-      ) : q.error ? (
-        <div>
-          <p role="alert" className="text-sm text-[var(--tc-danger)]">
-            {(q.error as Error).message}
-          </p>
-          <button type="button" className="tc-btn mt-2" disabled={q.isFetching} onClick={() => void q.refetch()}>
-            Retry
-          </button>
-        </div>
-      ) : rows.length === 0 ? (
-        <div
-          data-testid="exports-empty"
-          className="rounded-md border border-dashed border-[var(--tc-border)] py-16 text-center"
-        >
-          <Icon name="columns" width={32} height={32} className="mx-auto mb-3 text-[var(--tc-text-faint)]" />
-          <p className="text-sm text-[var(--tc-text-muted)]">
-            {search
-              ? "No reports match this file name."
-              : "No exported reports yet. Use the Export button on any report, log, or object list page to create one."}
-          </p>
-        </div>
-      ) : (
-        <div data-testid="exports-table" data-mantine-table="exports">
-          <DataTable<ExportRecord>
-            className="tc-log-table"
-            idAccessor="id"
-            records={rows}
-            columns={columns}
-            highlightOnHover
-            withTableBorder={false}
-            customRowAttributes={(row) => ({ "data-testid": `exports-row-${row.id}` })}
+          <input
+            key={search}
+            name="q"
+            type="search"
+            aria-label="Search export history"
+            maxLength={200}
+            placeholder="Search all report file names"
+            className="tc-input w-72"
+            defaultValue={search}
           />
-        </div>
-      )}
+          <button type="submit" className="tc-btn" disabled={q.isFetching}>
+            Search
+          </button>
+          <button
+            type="button"
+            className="tc-btn ml-auto"
+            disabled={q.isFetching}
+            onClick={() => {
+              if (snapshotId === undefined && page === 1) void q.refetch();
+              else {
+                qc.removeQueries({ queryKey: ["exports", "history", undefined] });
+                change({ snapshot: null, page: "1" });
+              }
+            }}
+          >
+            Refresh
+          </button>
+        </form>
 
-      <MantinePager
-        pageSize={pageSize}
-        pageSizeOptions={[25, 100, 200]}
-        onPageSize={(size) => change({ size: String(size), page: "1" })}
-        from={rows.length === 0 ? 0 : offset + 1}
-        to={offset + rows.length}
-        total={q.data?.total}
-        hasPrev={page > 1 && !q.isFetching}
-        hasNext={Boolean(q.data?.hasMore) && !q.isFetching && !q.error}
-        onPrev={() => change({ page: String(page - 1) })}
-        onNext={() => change({ page: String(page + 1) })}
-        page={page}
-        onPage={(next) => change({ page: String(next) })}
-        onExport={() => {}}
-        showExport={false}
-        testId="exports-pagination"
-        rangeTestId="exports-page-range"
-        prevLabel="Previous page"
-        nextLabel="Next page"
-        pageSizeLabel="Reports per page"
-        rangeSeparator="en"
-        zeroRange="0–0 of 0"
-      />
+        {q.isLoading ? (
+          <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">Loading…</p>
+        ) : q.error ? (
+          <div>
+            <p role="alert" className="text-sm text-[var(--tc-danger)]">
+              {(q.error as Error).message}
+            </p>
+            <button type="button" className="tc-btn mt-2" disabled={q.isFetching} onClick={() => void q.refetch()}>
+              Retry
+            </button>
+          </div>
+        ) : rows.length === 0 ? (
+          <div
+            data-testid="exports-empty"
+            className="rounded-md border border-dashed border-[var(--tc-border)] py-16 text-center"
+          >
+            <Icon name="columns" width={32} height={32} className="mx-auto mb-3 text-[var(--tc-text-faint)]" />
+            <p className="text-sm text-[var(--tc-text-muted)]">
+              {search
+                ? "No reports match this file name."
+                : "No exported reports yet. Use the Export button on any report, log, or object list page to create one."}
+            </p>
+          </div>
+        ) : (
+          <div data-testid="exports-table" data-mantine-table="exports">
+            <DataTable<ExportRecord>
+              className="tc-log-table"
+              idAccessor="id"
+              records={rows}
+              columns={columns}
+              highlightOnHover
+              withTableBorder={false}
+              customRowAttributes={(row) => ({ "data-testid": `exports-row-${row.id}` })}
+            />
+          </div>
+        )}
 
-      {del.error || download.error ? (
-        <p role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
-          {((del.error || download.error) as Error).message}
-        </p>
-      ) : null}
+        <MantinePager
+          pageSize={pageSize}
+          pageSizeOptions={[25, 100, 200]}
+          onPageSize={(size) => change({ size: String(size), page: "1" })}
+          from={rows.length === 0 ? 0 : offset + 1}
+          to={offset + rows.length}
+          total={q.data?.total}
+          hasPrev={page > 1 && !q.isFetching}
+          hasNext={Boolean(q.data?.hasMore) && !q.isFetching && !q.error}
+          onPrev={() => change({ page: String(page - 1) })}
+          onNext={() => change({ page: String(page + 1) })}
+          page={page}
+          onPage={(next) => change({ page: String(next) })}
+          onExport={() => {}}
+          showExport={false}
+          testId="exports-pagination"
+          rangeTestId="exports-page-range"
+          prevLabel="Previous page"
+          nextLabel="Next page"
+          pageSizeLabel="Reports per page"
+          rangeSeparator="en"
+          zeroRange="0–0 of 0"
+        />
+
+        {del.error || download.error ? (
+          <p role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
+            {((del.error || download.error) as Error).message}
+          </p>
+        ) : null}
       </section>
     </TcMantineProvider>
   );

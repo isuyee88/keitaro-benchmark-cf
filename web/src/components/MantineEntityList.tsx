@@ -253,21 +253,25 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     const custom = dateValue.kind === "custom" ? customRangeToQueryValues(dateValue.range) : { since: "", until: "" };
     setParams(
       (prev) =>
-        writeCampaignListState(prev, {
-          q: search,
-          state: state ?? "",
-          group: group ?? "",
-          source: source ?? "",
-          network: network ?? "",
-          dns: "",
-          page,
-          size: pageSize,
-          sort,
-          order,
-          range: ui.range ? (dateValue.kind === "preset" ? dateValue.key : init.range) : "",
-          since: ui.range ? custom.since : "",
-          until: ui.range ? custom.until : "",
-        }, { defaultSize: ui.defaultPageSize ?? 25 }),
+        writeCampaignListState(
+          prev,
+          {
+            q: search,
+            state: state ?? "",
+            group: group ?? "",
+            source: source ?? "",
+            network: network ?? "",
+            dns: "",
+            page,
+            size: pageSize,
+            sort,
+            order,
+            range: ui.range ? (dateValue.kind === "preset" ? dateValue.key : init.range) : "",
+            since: ui.range ? custom.since : "",
+            until: ui.range ? custom.until : "",
+          },
+          { defaultSize: ui.defaultPageSize ?? 25 },
+        ),
       { replace: true },
     );
   }, [
@@ -1292,7 +1296,10 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           </Alert>
         )}
         {replacePreview && (
-          <Alert color={replacePreview.skipped.length ? "yellow" : "green"} data-testid={`${name}-replace-domain-result`}>
+          <Alert
+            color={replacePreview.skipped.length ? "yellow" : "green"}
+            data-testid={`${name}-replace-domain-result`}
+          >
             Replaced {replacePreview.applied}; skipped {replacePreview.skipped.length}
           </Alert>
         )}
@@ -1315,37 +1322,37 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
         )}
 
         <div data-testid="entity-table">
-        <DataTable
-          className="tc-mantine-table"
-          data-testid={`${name}-table`}
-          records={rows}
-          columns={columnsWithActions}
-          idAccessor={(row) => String(row.id)}
-          fetching={listQ.isFetching}
-          height="calc(100dvh - 300px)"
-          minHeight={420}
-          highlightOnHover
-          withTableBorder
-          pinFirstColumn={false}
-          sortStatus={sortStatus}
-          onSortStatusChange={(status) => {
-            setSort(String(status.columnAccessor));
-            setOrder(status.direction);
-            clearSelection();
-            resetPage();
-          }}
-          selectedRecords={selectedRecords}
-          onSelectedRecordsChange={(records) => {
-            const kept = selected.filter((id) => !pageIds.includes(id));
-            setSelected([...new Set([...kept, ...records.map((row) => String(row.id))])]);
-          }}
-          emptyState={
-            <div data-testid="entity-empty">
-              <Text data-testid={`${name}-mantine-empty`}>{L("No data")}</Text>
-            </div>
-          }
-          noRecordsText={L("No data")}
-        />
+          <DataTable
+            className="tc-mantine-table"
+            data-testid={`${name}-table`}
+            records={rows}
+            columns={columnsWithActions}
+            idAccessor={(row) => String(row.id)}
+            fetching={listQ.isFetching}
+            height="calc(100dvh - 300px)"
+            minHeight={420}
+            highlightOnHover
+            withTableBorder
+            pinFirstColumn={false}
+            sortStatus={sortStatus}
+            onSortStatusChange={(status) => {
+              setSort(String(status.columnAccessor));
+              setOrder(status.direction);
+              clearSelection();
+              resetPage();
+            }}
+            selectedRecords={selectedRecords}
+            onSelectedRecordsChange={(records) => {
+              const kept = selected.filter((id) => !pageIds.includes(id));
+              setSelected([...new Set([...kept, ...records.map((row) => String(row.id))])]);
+            }}
+            emptyState={
+              <div data-testid="entity-empty">
+                <Text data-testid={`${name}-mantine-empty`}>{L("No data")}</Text>
+              </div>
+            }
+            noRecordsText={L("No data")}
+          />
         </div>
 
         <Group justify="space-between" align="center" data-testid={`${name}-pagination`}>

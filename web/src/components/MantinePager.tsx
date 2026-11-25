@@ -78,13 +78,7 @@ export default function MantinePager({
     <Group gap="xs" wrap="wrap" mt="sm" data-testid={testId} data-mantine-pager={cursor ? "cursor" : "offset"}>
       {cursor ? (
         <>
-          <ActionIcon
-            variant="default"
-            size="md"
-            aria-label={previous}
-            disabled={!hasPrev}
-            onClick={onPrev}
-          >
+          <ActionIcon variant="default" size="md" aria-label={previous} disabled={!hasPrev} onClick={onPrev}>
             <Icon name="chevron" width={14} height={14} className="rotate-180" />
           </ActionIcon>
           <ActionIcon variant="default" size="md" aria-label={following} disabled={!hasNext} onClick={onNext}>
@@ -122,14 +116,7 @@ export default function MantinePager({
         {rangeText}
       </Text>
       {showExport && (
-        <Button
-          variant="default"
-          size="xs"
-          ml="auto"
-          data-testid="export"
-          disabled={exportDisabled}
-          onClick={onExport}
-        >
+        <Button variant="default" size="xs" ml="auto" data-testid="export" disabled={exportDisabled} onClick={onExport}>
           {L(exportLabel)}
         </Button>
       )}

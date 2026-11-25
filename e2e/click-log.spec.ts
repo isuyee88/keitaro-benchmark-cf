@@ -328,16 +328,12 @@ test("optional columns are searchable, selectable and retained after reload", as
   const search = page.getByTestId("column-search");
   await search.fill("Sub ID 10");
   await page.getByTestId("col-toggle-subId10").check();
-  await expect(
-    page.getByTestId("click-table").locator('[data-col-key="subId10"]'),
-  ).toBeVisible();
+  await expect(page.getByTestId("click-table").locator('[data-col-key="subId10"]')).toBeVisible();
   await search.fill("year");
   await page.getByRole("checkbox", { name: "Select All", exact: true }).check();
   await expect(page.getByTestId("click-table").locator('[data-col-key="year"]')).toBeVisible();
   await page.reload();
-  await expect(
-    page.getByTestId("click-table").locator('[data-col-key="subId10"]'),
-  ).toBeVisible();
+  await expect(page.getByTestId("click-table").locator('[data-col-key="subId10"]')).toBeVisible();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("2026");
   await page.getByTestId("column-picker").click();
   await page.getByRole("button", { name: "Reset", exact: true }).click();

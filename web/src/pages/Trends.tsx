@@ -191,152 +191,152 @@ export default function Trends() {
   return (
     <TcMantineProvider>
       <section>
-      <h1 className="sr-only">Trends</h1>
-      <div className="flex items-center">
-        <div className="tc-seg" role="group" aria-label="时间粒度">
-          {SEGMENTS.map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              aria-pressed={segmentKey === s.key.toLowerCase()}
-              onClick={() => {
-                // #141：粒度入 URL（push），后退可回到上一粒度。
-                updateQuery({ segmentKey: s.key.toLowerCase() });
-                setPage(0);
-              }}
-            >
-              {s.key}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          <div className="relative">
-            <button
-              type="button"
-              aria-label="时间范围"
-              className="tc-select flex h-[36px] w-[190px] items-center justify-between px-3 text-left"
-              aria-expanded={dateOpen}
-              onClick={() => setDateOpen((open) => !open)}
-            >
-              <span className="truncate">
-                {dateValue.kind === "custom"
-                  ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
-                  : RANGES.find((range) => range.key === dateValue.key)?.label}
-              </span>
-            </button>
-            {dateOpen && (
-              <DateRange
-                value={dateValue}
-                onChange={(value) => updateQuery({ dateValue: value })}
-                onClose={() => setDateOpen(false)}
-              />
-            )}
+        <h1 className="sr-only">Trends</h1>
+        <div className="flex items-center">
+          <div className="tc-seg" role="group" aria-label="时间粒度">
+            {SEGMENTS.map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                aria-pressed={segmentKey === s.key.toLowerCase()}
+                onClick={() => {
+                  // #141：粒度入 URL（push），后退可回到上一粒度。
+                  updateQuery({ segmentKey: s.key.toLowerCase() });
+                  setPage(0);
+                }}
+              >
+                {s.key}
+              </button>
+            ))}
           </div>
-          <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
-            Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
-          </button>
-          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
-            <Icon
-              name="refresh"
-              width={18}
-              height={18}
-              className={isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
+          <div className="ml-auto flex items-center gap-2">
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="时间范围"
+                className="tc-select flex h-[36px] w-[190px] items-center justify-between px-3 text-left"
+                aria-expanded={dateOpen}
+                onClick={() => setDateOpen((open) => !open)}
+              >
+                <span className="truncate">
+                  {dateValue.kind === "custom"
+                    ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
+                    : RANGES.find((range) => range.key === dateValue.key)?.label}
+                </span>
+              </button>
+              {dateOpen && (
+                <DateRange
+                  value={dateValue}
+                  onChange={(value) => updateQuery({ dateValue: value })}
+                  onClose={() => setDateOpen(false)}
+                />
+              )}
+            </div>
+            <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
+              Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
+            </button>
+            <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
+              <Icon
+                name="refresh"
+                width={18}
+                height={18}
+                className={isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
+              />
+            </button>
+            <ColumnPicker
+              columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
+              visible={visibleKeys}
+              onChange={changeColumns}
+              onReorder={columns.reorder}
+              onToggle={(key) =>
+                changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
+              }
+              onReset={() => {
+                changeColumns(DEFAULT_METRICS);
+                columns.reset(["day", ...DEFAULT_METRICS]);
+              }}
             />
-          </button>
-          <ColumnPicker
-            columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
-            visible={visibleKeys}
-            onChange={changeColumns}
-            onReorder={columns.reorder}
-            onToggle={(key) =>
-              changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
-            }
-            onReset={() => {
-              changeColumns(DEFAULT_METRICS);
-              columns.reset(["day", ...DEFAULT_METRICS]);
+          </div>
+        </div>
+
+        {filtersOpen && (
+          <FilterDialog
+            scope="report"
+            value={reportFiltersToRules(filters)}
+            onClose={() => setFiltersOpen(false)}
+            onApply={(rules) => {
+              // #141：筛选入 URL（push）；FilterDialog 内部重置/取消不改 URL。
+              updateQuery({ filters: reportRulesToFilters(rules) });
+              setPage(0);
+              setFiltersOpen(false);
             }}
           />
-        </div>
-      </div>
-
-      {filtersOpen && (
-        <FilterDialog
-          scope="report"
-          value={reportFiltersToRules(filters)}
-          onClose={() => setFiltersOpen(false)}
-          onApply={(rules) => {
-            // #141：筛选入 URL（push）；FilterDialog 内部重置/取消不改 URL。
-            updateQuery({ filters: reportRulesToFilters(rules) });
-            setPage(0);
-            setFiltersOpen(false);
-          }}
-        />
-      )}
-
-      {error && (
-        <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-          Trends failed: {(error as Error).message}
-        </p>
-      )}
-
-      {!conversionsAvailable && (
-        <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
-          {CONVERSION_METRICS_NOTICE}
-        </p>
-      )}
-      <div className="mt-[18px]">
-        <DashboardChart
-          points={data}
-          sinceIso={since}
-          untilIso={until}
-          bucket={conf.bucket}
-          height={250}
-          conversionsAvailable={conversionsAvailable}
-        />
-      </div>
-
-      <div className="mt-[25px]">
-        {isLoading ? (
-          <p className="py-6 text-sm text-[var(--tc-muted)]">Loading…</p>
-        ) : (
-          <ReportGrid
-            rows={pageRows}
-            getKey={(r) => r.bucket}
-            testId="trends-table"
-            handle
-            columnOrder={gridOrder}
-            onColumnOrderChange={columns.reorder}
-            columns={[
-              { key: "day", label: "Day", render: (r) => bucketLabel(r.bucket, conf.bucket) },
-              ...shown.map((m) => ({
-                key: m.key,
-                label: m.label,
-                align: "right" as const,
-                render: m.render,
-              })),
-            ]}
-          />
         )}
-      </div>
 
-      <MantinePager
-        pageSize={pageSize}
-        onPageSize={(n) => {
-          setPageSize(n);
-          setPage(0);
-        }}
-        from={data.length === 0 ? 0 : page * pageSize + 1}
-        to={Math.min(data.length, (page + 1) * pageSize)}
-        total={data.length}
-        hasPrev={page > 0}
-        hasNext={(page + 1) * pageSize < data.length}
-        onPrev={() => setPage((p) => Math.max(0, p - 1))}
-        onNext={() => setPage((p) => p + 1)}
-        page={page + 1}
-        onPage={(next) => setPage(next - 1)}
-        onExport={exportCsv}
-        exportDisabled={data.length === 0}
-      />
+        {error && (
+          <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
+            Trends failed: {(error as Error).message}
+          </p>
+        )}
+
+        {!conversionsAvailable && (
+          <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
+            {CONVERSION_METRICS_NOTICE}
+          </p>
+        )}
+        <div className="mt-[18px]">
+          <DashboardChart
+            points={data}
+            sinceIso={since}
+            untilIso={until}
+            bucket={conf.bucket}
+            height={250}
+            conversionsAvailable={conversionsAvailable}
+          />
+        </div>
+
+        <div className="mt-[25px]">
+          {isLoading ? (
+            <p className="py-6 text-sm text-[var(--tc-muted)]">Loading…</p>
+          ) : (
+            <ReportGrid
+              rows={pageRows}
+              getKey={(r) => r.bucket}
+              testId="trends-table"
+              handle
+              columnOrder={gridOrder}
+              onColumnOrderChange={columns.reorder}
+              columns={[
+                { key: "day", label: "Day", render: (r) => bucketLabel(r.bucket, conf.bucket) },
+                ...shown.map((m) => ({
+                  key: m.key,
+                  label: m.label,
+                  align: "right" as const,
+                  render: m.render,
+                })),
+              ]}
+            />
+          )}
+        </div>
+
+        <MantinePager
+          pageSize={pageSize}
+          onPageSize={(n) => {
+            setPageSize(n);
+            setPage(0);
+          }}
+          from={data.length === 0 ? 0 : page * pageSize + 1}
+          to={Math.min(data.length, (page + 1) * pageSize)}
+          total={data.length}
+          hasPrev={page > 0}
+          hasNext={(page + 1) * pageSize < data.length}
+          onPrev={() => setPage((p) => Math.max(0, p - 1))}
+          onNext={() => setPage((p) => p + 1)}
+          page={page + 1}
+          onPage={(next) => setPage(next - 1)}
+          onExport={exportCsv}
+          exportDisabled={data.length === 0}
+        />
       </section>
     </TcMantineProvider>
   );
