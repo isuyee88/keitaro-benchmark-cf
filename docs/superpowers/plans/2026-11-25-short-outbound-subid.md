@@ -360,7 +360,7 @@ After `clickToken` is signed, emit the same shape with the final `offerId`, `res
 
 - [ ] **Step 4: Update the remaining ct3-on-subid assertions**
 
-For each listed test, replace `ct3.verify(target.searchParams.get("subid")!, ...)` used to prove attribution with `decodeOutboundSubIdToUuid(...)`, and assert the attribution fields through the mocked DO’s `putAttribution` call or through the Click API `info.sub_id`. Keep ct3 verification only for `info.token` / CTA capability values. In `source-s2s-statuses.test.ts`, decode the outbound subid before posting it back as `clickId`.
+For each listed test, replace `ct3.verify(target.searchParams.get("subid")!, ...)` used to prove attribution with `decodeOutboundSubIdToUuid(...)`, and assert the attribution fields through the mocked DO’s `putAttribution` call or through the Click API `info.sub_id`. Keep ct3 verification only for `info.token` / CTA capability values. In `source-s2s-statuses.test.ts`, post the short subid back **unchanged** as `clickId`; Task 6’s postback resolves it.
 
 Fixtures whose `clickId` is not a UUID (for example `"click-123"`) must be changed to `crypto.randomUUID()` when they reach an outbound path; the encoder intentionally throws on non-UUIDs.
 
@@ -368,8 +368,8 @@ Add one route case with `privacy.allowCollectingData=false` and assert `putAttri
 
 - [ ] **Step 5: Run the affected tests**
 
-Run: `npx vitest run src/routes/click-integrated.test.ts src/routes/click.test.ts src/routes/click-delivery.test.ts src/routes/click-transfer.test.ts src/routes/click-transfer-accounting.test.ts src/routes/click-transfer-cta-endtoend.test.ts src/routes/click-visitor.test.ts src/routes/offer-redirect.test.ts src/routes/source-s2s-statuses.test.ts`
-Expected: PASS.
+Run: `npx vitest run src/routes/click-integrated.test.ts src/routes/click.test.ts src/routes/click-delivery.test.ts src/routes/click-transfer.test.ts src/routes/click-transfer-accounting.test.ts src/routes/click-transfer-cta-endtoend.test.ts src/routes/click-visitor.test.ts src/routes/offer-redirect.test.ts src/routes/source-s2s-statuses.test.ts src/routes/tracking-links.test.ts src/routes/network-offer-runtime.test.ts`
+Expected: Task-4-owned paths pass. The tests that exercise Task 5’s delivery path and Task 6’s postback stay red until those tasks land; record them as deferred, not as Task 4 defects.
 
 - [ ] **Step 6: Commit**
 
@@ -424,7 +424,7 @@ In `landing-delivery-runtime.test.ts`, `cta.test.ts`, and `cta-delivery.test.ts`
 
 - [ ] **Step 4: Run the affected tests**
 
-Run: `npx vitest run src/lib/independent-runtime.test.ts src/lib/landing-delivery-runtime.test.ts src/routes/cta.test.ts src/routes/cta-delivery.test.ts`
+Run: `npx vitest run src/lib/independent-runtime.test.ts src/lib/landing-delivery-runtime.test.ts src/routes/cta.test.ts src/routes/cta-delivery.test.ts src/routes/click-integrated.test.ts src/routes/click-delivery.test.ts src/routes/click-visitor.test.ts src/routes/click-transfer-cta-endtoend.test.ts`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -480,7 +480,7 @@ Cover a truncated short value (`"0".repeat(25)`, 422), expired (422), unavailabl
 
 - [ ] **Step 4: Run the tests**
 
-Run: `npx vitest run src/routes/postback.test.ts src/routes/source-s2s-statuses.test.ts`
+Run: `npx vitest run src/routes/postback.test.ts src/routes/source-s2s-statuses.test.ts src/routes/network-offer-runtime.test.ts`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
