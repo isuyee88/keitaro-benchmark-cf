@@ -153,10 +153,7 @@ export default function MantineLogTable<T>({
 
   if (loading && rows.length === 0) {
     return (
-      <div
-        data-testid={tableId}
-        className="grid min-h-[420px] place-items-center text-sm text-[var(--tc-text-muted)]"
-      >
+      <div data-testid={tableId} className="grid min-h-[420px] place-items-center text-sm text-[var(--tc-text-muted)]">
         {emptyText}
       </div>
     );
@@ -178,7 +175,9 @@ export default function MantineLogTable<T>({
         customLoader={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
         emptyState={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
         noRecordsText={emptyText}
-        onRowClick={onRowClick ? ({ event, record }) => onRowClick(event as MouseEvent<HTMLTableRowElement>, record) : undefined}
+        onRowClick={
+          onRowClick ? ({ event, record }) => onRowClick(event as MouseEvent<HTMLTableRowElement>, record) : undefined
+        }
       />
     </div>
   );

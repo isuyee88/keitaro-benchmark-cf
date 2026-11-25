@@ -386,7 +386,12 @@ test.describe("campaigns page bulk and columns", () => {
     await page.mouse.up();
     const stored = () =>
       page.evaluate(
-        () => (JSON.parse(localStorage.getItem("entity.columns.campaigns.v1") ?? "{}") as { widths?: Record<string, number> }).widths?.clicks,
+        () =>
+          (
+            JSON.parse(localStorage.getItem("entity.columns.campaigns.v1") ?? "{}") as {
+              widths?: Record<string, number>;
+            }
+          ).widths?.clicks,
       );
     await expect.poll(stored).toBeGreaterThan(230);
 

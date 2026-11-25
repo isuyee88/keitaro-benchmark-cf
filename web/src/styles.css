@@ -464,7 +464,6 @@ textarea {
   color: #65c986;
 }
 
-
 /* #554：报表网格吸顶表头 + 首列冻结（横向滚动容器内）。 */
 .tc-report-table thead th {
   position: sticky;
@@ -498,12 +497,10 @@ textarea {
   background: var(--tc-surface-muted);
 }
 
-
 .tc-report-table .tc-col-resize {
   right: 0;
   z-index: 5;
 }
-
 
 /* Sticky needs a vertical scrollport; the horizontal wrapper alone never scrolls vertically. */
 .tc-report-scroll {

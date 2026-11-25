@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  loadMantineColumnState,
-  nextStateAfterMove,
-  nextVisibleAfterToggle,
-} from "./mantine-column-state";
+import { loadMantineColumnState, nextStateAfterMove, nextVisibleAfterToggle } from "./mantine-column-state";
 
 const all = ["id", "name", "clicks", "cost"] as const;
 
