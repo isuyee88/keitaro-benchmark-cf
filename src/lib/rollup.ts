@@ -5,7 +5,13 @@
 //   - 重跑同一小时替换完整快照，因此可以每小时重算最近 N 小时以吸收 AE 迟到数据；
 //   - AE 读取尽量避免：仅汇总任务 + 今天的实时查询走 AE，历史读取全部走 D1。
 import type { Env } from "../types";
-import { CLICK_AE_DATASETS, clickAeDataset, clickAeTable, type ClickAeDataset } from "./ae-dataset";
+import {
+  BLOCKED_INDEX_EXCLUSION,
+  CLICK_AE_DATASETS,
+  clickAeDataset,
+  clickAeTable,
+  type ClickAeDataset,
+} from "./ae-dataset";
 
 /** 汇总维度（顺序 = SQL 选择顺序 = D1 插入列顺序）。 */
 export const ROLLUP_DIMS = [
@@ -79,6 +85,7 @@ ${select},
 FROM ${clickAeTable(dataset)}
 WHERE timestamp >= $from
   AND timestamp < $until
+  AND ${BLOCKED_INDEX_EXCLUSION}
 GROUP BY ${groupBy}
 LIMIT 10000`;
   return { sql, params: { from: fromISO, until: toISO } };

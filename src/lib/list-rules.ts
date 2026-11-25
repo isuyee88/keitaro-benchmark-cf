@@ -4,20 +4,25 @@
 // （blacklist=黑名单优先，whitelist=白名单优先）。空/损坏配置一律不过滤（fail-open）。
 // IP 规则支持 IPv4 单址与 CIDR；不做 IPv6（显式拒绝，避免静默放行）。
 
-export type ListRuleType = "ip" | "country" | "ua" | "referrer";
+export type ListRuleType = "ip" | "country" | "ua" | "referrer" | "ip_class";
 
 export interface ListRule {
   type: ListRuleType;
   value: string;
 }
 
-export const LIST_RULE_TYPES: ListRuleType[] = ["ip", "country", "ua", "referrer"];
+export const LIST_RULE_TYPES: ListRuleType[] = ["ip", "country", "ua", "referrer", "ip_class"];
+
+/** Campaign 名单可用的 IP 分类（unclassified 不可配；功能关闭时该类型规则整体忽略）。 */
+export const LIST_IP_CLASS_VALUES = ["clean", "hosting", "abuse", "vpn", "tor"] as const;
 
 export interface ListContext {
   ip: string;
   country: string;
   ua: string;
   referrer: string;
+  /** undefined = 分类不可用（功能关闭/索引缺失）→ ip_class 规则 fail-open。 */
+  ipClass?: string;
 }
 
 export interface CampaignLists {
@@ -71,6 +76,8 @@ export function ruleError(rule: ListRule): string | null {
   if (v.length > 256) return "value max 256 characters";
   if (rule.type === "ip" && !isValidIpPattern(v)) return "IP must be IPv4 or IPv4 CIDR";
   if (rule.type === "country" && !/^[A-Za-z]{2}$/.test(v)) return "country must be ISO-3166 alpha-2";
+  if (rule.type === "ip_class" && !(LIST_IP_CLASS_VALUES as readonly string[]).includes(v))
+    return `IP class must be one of ${LIST_IP_CLASS_VALUES.join(", ")}`;
   return null;
 }
 
@@ -109,23 +116,35 @@ export function matchesRule(rule: ListRule, ctx: ListContext): boolean {
       return ctx.ua.toLowerCase().includes(v.toLowerCase());
     case "referrer":
       return ctx.referrer.toLowerCase().includes(v.toLowerCase());
+    case "ip_class":
+      return ctx.ipClass !== undefined && ctx.ipClass === v;
     default:
       return false;
   }
 }
 
-/** 命中判定：返回 true 表示拦截（不写 AE）。 */
-export function isBlocked(lists: CampaignLists, ctx: ListContext): boolean {
+/**
+ * 命中判定：返回命中的规则（调用方用于 blocked_reason），未命中返回 null。
+ * ip_class 规则在分类不可用时整体忽略（fail-open），避免功能关闭后白名单误拦全部流量。
+ */
+export function matchBlockingRule(lists: CampaignLists, ctx: ListContext): ListRule | null {
   // KV 旧快照/人工写入可能是非数组：形状不对一律视为空名单（fail-open）。
-  const wl = Array.isArray(lists.whitelist) ? lists.whitelist : [];
-  const bl = Array.isArray(lists.blacklist) ? lists.blacklist : [];
-  if (wl.length === 0 && bl.length === 0) return false;
-  const inWhite = wl.some((r) => matchesRule(r, ctx));
-  const inBlack = bl.some((r) => matchesRule(r, ctx));
-  if (wl.length === 0) return inBlack; // 无白名单：黑名单命中即拦，list_mode 不参与
-  if (!inWhite) return true; // 白名单闸门
-  if (inBlack) return lists.listMode !== "whitelist"; // 双方命中时按优先级
-  return false;
+  const usable = (rules: ListRule[]): ListRule[] =>
+    ctx.ipClass === undefined ? rules.filter((rule) => rule && rule.type !== "ip_class") : rules;
+  const wl = usable(Array.isArray(lists.whitelist) ? lists.whitelist : []);
+  const bl = usable(Array.isArray(lists.blacklist) ? lists.blacklist : []);
+  if (wl.length === 0 && bl.length === 0) return null;
+  const white = wl.find((r) => matchesRule(r, ctx)) ?? null;
+  const black = bl.find((r) => matchesRule(r, ctx)) ?? null;
+  if (wl.length === 0) return black; // 无白名单：黑名单命中即拦，list_mode 不参与
+  if (!white) return { type: "ip_class", value: "" }; // 白名单闸门（未命中任何白名单规则）
+  if (black) return lists.listMode !== "whitelist" ? black : null; // 双方命中时按优先级
+  return null;
+}
+
+/** 命中判定：true = 拦截。ip_class 规则在分类不可用时忽略（fail-open）。 */
+export function isBlocked(lists: CampaignLists, ctx: ListContext): boolean {
+  return matchBlockingRule(lists, ctx) !== null;
 }
 
 /** 拦截跳转：仅允许 http(s)，非法/空返回 null（调用方回 404）。 */

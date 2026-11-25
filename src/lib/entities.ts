@@ -288,7 +288,7 @@ const listRulesJson = z
     } catch {
       return false;
     }
-  }, "blacklist/whitelist must be JSON array of {type:ip|country|ua|referrer, value}");
+  }, "blacklist/whitelist must be JSON array of {type:ip|country|ua|referrer|ip_class, value}");
 
 export const campaignSchema = z.object({
   name,

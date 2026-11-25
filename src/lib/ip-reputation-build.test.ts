@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import { normalizeIpDbSettings } from "../../shared/ip-db-sources";
+import { readIpIndexStatus, rebuildIpReputationIndex } from "./ip-reputation-build";
+import { parseBucket } from "./ip-reputation-index";
+
+class MemoryKV {
+  readonly values = new Map<string, string>();
+  readonly ttls = new Map<string, number | undefined>();
+  async get(key: string): Promise<string | null> {
+    return this.values.get(key) ?? null;
+  }
+  async put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> {
+    this.values.set(key, value);
+    this.ttls.set(key, options?.expirationTtl);
+  }
+}
+
+const config = normalizeIpDbSettings({
+  sources: {
+    "iplogs-tor-exits": { enabled: true, cadence: "daily" },
+    "iplogs-mullvad-relays": { enabled: true, cadence: "daily" },
+    "iplogs-firehol-abusers": { enabled: false, cadence: "daily" },
+    "iplogs-datacenter-asns": { enabled: true, cadence: "daily" },
+  },
+});
+
+function seededKv(): MemoryKV {
+  const kv = new MemoryKV();
+  kv.values.set("ipdb:raw:iplogs-tor-exits", "ip,date\n171.25.193.25,2026-11-25\n");
+  kv.values.set(
+    "ipdb:raw:iplogs-mullvad-relays",
+    "hostname,country_code,country,city,ipv4,ipv6,provider,type,active,owned\n" +
+      "a,al,Albania,Tirana,45.142.26.2,,p,wireguard,1,1\n",
+  );
+  kv.values.set("ipdb:raw:iplogs-firehol-abusers", "# c\n1.2.3.0/24\n");
+  kv.values.set("ipdb:raw:iplogs-datacenter-asns", "asn,name\nAS16509,AWS\n");
+  return kv;
+}
+
+describe("rebuildIpReputationIndex", () => {
+  it("writes buckets, ASN sets, meta and the pointer last", async () => {
+    const kv = seededKv();
+    const result = await rebuildIpReputationIndex({ IP_DB_CACHE: kv as never }, config, {
+      nowMs: Date.parse("2026-11-25T08:00:00.000Z"),
+      generation: "gen-test",
+    });
+    expect(result).toMatchObject({
+      generation: "gen-test",
+      builtAt: "2026-11-25T08:00:00.000Z",
+      buckets: { v4: 2, v6: 0 },
+    });
+    expect(result.sources["iplogs-tor-exits"]).toBe(1);
+    expect(result.sources["iplogs-mullvad-relays"]).toBe(1);
+    expect(result.sources["iplogs-datacenter-asns"]).toBe(1);
+    expect(result.sources["iplogs-firehol-abusers"]).toBeUndefined();
+
+    expect(kv.values.get("ipdb:idx:gen")).toBe("gen-test");
+    const tor = parseBucket(kv.values.get("ipdb:idx:gen-test:v4:171"));
+    expect(tor.map((entry) => [entry.n, entry.c, entry.r])).toEqual([["171.25.193.25", "tor", "tor:exit"]]);
+    const vpn = parseBucket(kv.values.get("ipdb:idx:gen-test:v4:45"));
+    expect(vpn.map((entry) => entry.r)).toEqual(["vpn:mullvad"]);
+    expect(JSON.parse(kv.values.get("ipdb:idx:gen-test:asn:hosting") ?? "[]")).toEqual([16509]);
+    expect(kv.ttls.get("ipdb:idx:gen-test:v4:171")).toBe(7 * 86_400);
+  });
+
+  it("builds an empty generation when no IP sources are enabled", async () => {
+    const kv = seededKv();
+    const empty = normalizeIpDbSettings({ sources: {} });
+    // normalize 只补默认；显式全部关闭需要覆盖每个源。
+    for (const key of Object.keys(empty.sources)) empty.sources[key] = { ...empty.sources[key], enabled: false };
+    const result = await rebuildIpReputationIndex({ IP_DB_CACHE: kv as never }, empty, {
+      nowMs: 1,
+      generation: "empty",
+    });
+    expect(result.keysWritten).toBe(1); // 仅 meta
+    expect(result.buckets).toEqual({ v4: 0, v6: 0 });
+    expect(kv.values.get("ipdb:idx:gen")).toBe("empty");
+  });
+
+  it("aborts without publishing when a source read fails", async () => {
+    const kv = seededKv();
+    kv.values.set("ipdb:idx:gen", "previous");
+    kv.get = async (key: string) => {
+      if (key === "ipdb:raw:iplogs-tor-exits") throw new Error("kv down");
+      return kv.values.get(key) ?? null;
+    };
+    await expect(
+      rebuildIpReputationIndex({ IP_DB_CACHE: kv as never }, config, { nowMs: 1, generation: "partial" }),
+    ).rejects.toThrow("raw source read failed");
+    expect(kv.values.get("ipdb:idx:gen")).toBe("previous");
+    expect(kv.values.get("ipdb:idx:partial:meta")).toBeUndefined();
+  });
+
+  it("refuses to publish an empty index when enabled sources produced no entries", async () => {
+    const kv = seededKv();
+    kv.values.delete("ipdb:raw:iplogs-tor-exits");
+    kv.values.delete("ipdb:raw:iplogs-mullvad-relays");
+    kv.values.delete("ipdb:raw:iplogs-datacenter-asns");
+    await expect(
+      rebuildIpReputationIndex({ IP_DB_CACHE: kv as never }, config, { nowMs: 1, generation: "emptyish" }),
+    ).rejects.toThrow("produced no entries");
+    expect(kv.values.get("ipdb:idx:gen")).toBeUndefined();
+  });
+});
+
+describe("readIpIndexStatus", () => {
+  it("reads the current generation meta", async () => {
+    const kv = seededKv();
+    expect(await readIpIndexStatus({ IP_DB_CACHE: kv as never })).toEqual({
+      generation: null,
+      builtAt: null,
+      sources: null,
+      buckets: null,
+    });
+    await rebuildIpReputationIndex({ IP_DB_CACHE: kv as never }, config, {
+      nowMs: Date.parse("2026-11-25T08:00:00.000Z"),
+      generation: "gen-test",
+    });
+    expect(await readIpIndexStatus({ IP_DB_CACHE: kv as never })).toMatchObject({
+      generation: "gen-test",
+      builtAt: "2026-11-25T08:00:00.000Z",
+      buckets: { v4: 2, v6: 0 },
+    });
+  });
+});

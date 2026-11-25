@@ -5,7 +5,8 @@
 // 防旧读者把新活跃位误读为 reserved 常量。
 // #304（阶段1 影子期）不递增：仅在 b19 requestContext JSON 追加可选键 bot_reason[] / bot_score，
 // 不改变任何 blob/double 槽位或语义（内容级 expand-only，旧读者忽略未知键即兼容）。
-export const CLICK_SCHEMA_VERSION = 5;
+// v6（IP 信誉 B 阶段）：d9 = ip_score，d10 = blocked（正常点击 0）；b19 追加 ip_class/ip_proxy/ip_reason/ip_src。
+export const CLICK_SCHEMA_VERSION = 6;
 export const CLICK_BLOB_SOFT_LIMIT = 14 * 1024;
 export const CLICK_BLOB_HARD_LIMIT = 16 * 1024;
 export const CLICK_FIELDS = {

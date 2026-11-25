@@ -27,6 +27,7 @@ import { LanguageSwitcher } from "./LanguageSwitcher";
 const PostbackModal = lazy(() => import("./PostbackModal"));
 const StatusModal = lazy(() => import("./StatusModal"));
 const BlackWhiteListsModal = lazy(() => import("./BlackWhiteListsModal"));
+const SimulateTrafficModal = lazy(() => import("./SimulateTrafficModal"));
 
 type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
 
@@ -121,7 +122,7 @@ const ACTION_META: Record<ActionName, { title: string; description: string }> = 
   simulate: {
     title: "Simulate traffic",
     description:
-      "Traffic simulation is not available: the click endpoint resolves real request metadata and cannot fabricate IP/User-Agent safely from the admin UI.",
+      "Run a test click from a chosen IP and User-Agent through the real routing decision (dry run; no statistics, uniqueness or Flow-cap side effects).",
   },
   delete: {
     title: "Delete statistics",
@@ -588,8 +589,9 @@ export default function AppShell() {
         {action === "postback" && <PostbackModal onClose={() => setAction(null)} />}
         {action === "status" && <StatusModal onClose={() => setAction(null)} />}
         {action === "blacklist" && <BlackWhiteListsModal onClose={() => setAction(null)} />}
+        {action === "simulate" && <SimulateTrafficModal onClose={() => setAction(null)} />}
       </Suspense>
-      {action && action !== "postback" && action !== "status" && action !== "blacklist" && (
+      {action && action !== "postback" && action !== "status" && action !== "blacklist" && action !== "simulate" && (
         <Modal title={ACTION_META[action].title} onClose={() => setAction(null)}>
           <p className="text-sm text-[var(--tc-muted)]">{ACTION_META[action].description}</p>
           <div className="mt-6 flex justify-end">

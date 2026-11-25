@@ -126,14 +126,26 @@ describe("shared Flow filter contract", () => {
     ).toBe(false);
   });
 
+  it("rejects unknown ip_class filter values", () => {
+    const bad = parseFlowFilters({ version: 2, rows: [{ type: "ip_class", values: ["unclassified"] }] });
+    expect(bad.ok).toBe(false);
+    const good = parseFlowFilters({ version: 2, rows: [{ type: "ip_class", values: ["vpn", "tor"] }] });
+    expect(good.ok).toBe(true);
+  });
+
   it("declares input dependencies and unavailable provider capabilities honestly", () => {
     expect(FLOW_FILTER_CATALOG.find((item) => item.type === "region")).toMatchObject({
       dependency: "geo",
       availability: "supported",
     });
     expect(FLOW_FILTER_CATALOG.find((item) => item.type === "proxy")).toMatchObject({
-      availability: "provider_required",
-      unavailableReason: expect.any(String),
+      dependency: "provider",
+      availability: "supported",
+    });
+    expect(FLOW_FILTER_CATALOG.find((item) => item.type === "ip_class")).toMatchObject({
+      dependency: "provider",
+      availability: "supported",
+      group: "GEO",
     });
     expect(FLOW_FILTER_CATALOG.find((item) => item.type === "operator")).toMatchObject({
       availability: "provider_required",

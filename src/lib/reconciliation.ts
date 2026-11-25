@@ -23,7 +23,7 @@
 // 只读纪律：本模块全部 SELECT，绝不写业务数据；唯一写路径是 admin_logs 观测落痕（软指标表）。
 import type { Env } from "../types";
 import type { AdminLogEntry } from "./admin-logs";
-import { clickAeDataset, clickAeTable } from "./ae-dataset";
+import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "./ae-dataset";
 
 /** 每日对账的固定 UTC 时刻：04:17——避开整点后第 7 分钟的重负载（rollup/ledger），且已过 01:07 的
  *  昨日末小时三次重算，昨日 rollup 快照此时已稳定。 */
@@ -476,7 +476,7 @@ export async function runDailyReconciliation(
     const inRetention = Date.parse(window.to) > retentionCutoffMs;
     const [aeRes, d1Res, runsRes] = await Promise.all([
       env.ANALYTICS_SQL.query<Record<string, unknown>>({
-        query: `SELECT COUNT() AS clicks FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}\nWHERE timestamp >= $from\n  AND timestamp < $until`,
+        query: `SELECT COUNT() AS clicks FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}\nWHERE timestamp >= $from\n  AND timestamp < $until\n  AND ${BLOCKED_INDEX_EXCLUSION}`,
         params: { from: window.from, until: window.to },
       }),
       env.DB.prepare(I3_D1_SQL).bind(window.from, window.to).first<D1RowFirst>(),

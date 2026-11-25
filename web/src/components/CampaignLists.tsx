@@ -4,7 +4,15 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "./icons";
-import { LIST_TYPES, parseRules, redirectError, ruleError, serializeRules, type ListRule } from "../lib/lists";
+import {
+  LIST_IP_CLASS_VALUES,
+  LIST_TYPES,
+  parseRules,
+  redirectError,
+  ruleError,
+  serializeRules,
+  type ListRule,
+} from "../lib/lists";
 
 type ListKey = "blacklist" | "whitelist";
 
@@ -107,13 +115,29 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                     </select>
                   </td>
                   <td>
-                    <input
-                      aria-label={`${label} rule ${i + 1} value`}
-                      className="tc-input w-full"
-                      placeholder={LIST_TYPES.find((t) => t.value === rule.type)?.placeholder}
-                      value={rule.value}
-                      onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
-                    />
+                    {rule.type === "ip_class" ? (
+                      <select
+                        aria-label={`${label} rule ${i + 1} value`}
+                        className="tc-select w-full"
+                        value={rule.value}
+                        onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                      >
+                        <option value="">Choose a class…</option>
+                        {LIST_IP_CLASS_VALUES.map((value) => (
+                          <option key={value} value={value}>
+                            {value}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        aria-label={`${label} rule ${i + 1} value`}
+                        className="tc-input w-full"
+                        placeholder={LIST_TYPES.find((t) => t.value === rule.type)?.placeholder}
+                        value={rule.value}
+                        onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                      />
+                    )}
                     {error && (
                       <p
                         role="alert"

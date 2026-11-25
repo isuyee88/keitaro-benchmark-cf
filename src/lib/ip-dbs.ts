@@ -5,6 +5,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 import {
   IP_DB_SOURCES,
+  splitCsvRow,
   normalizeIpDbSettings,
   type IpDbCadence,
   type IpDbSettings,
@@ -14,6 +15,7 @@ import {
 import { parseSettingsValue } from "./settings";
 import { readIpDbStates, writeIpDbState, type IpDbState } from "./ip-db-state";
 import { batchInsertAdminLogs, type AdminLogEntry } from "./admin-logs";
+import { rebuildIpReputationIndex } from "./ip-reputation-build";
 
 const LOCK_KEY = "ipdb:lock";
 const LOCK_TTL_SECONDS = 900;
@@ -154,8 +156,18 @@ export function countRecords(body: string, source: IpDbSource): number | null {
       if (source.hasHeader && lines.length > 0) lines = lines.slice(1);
       return lines.length;
     }
+    case "mullvad-active": {
+      let lines = body
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      if (source.hasHeader && lines.length > 0) lines = lines.slice(1);
+      // CSV 列：hostname,country_code,country,city,ipv4,ipv6,provider,type,active,owned
+      return lines.filter((line) => splitCsvRow(line)[8]?.trim() === "1").length;
+    }
     case "json:prefixes":
     case "json:addresses":
+    case "json:providers":
     case "json:oracle-cidrs": {
       try {
         const parsed: unknown = JSON.parse(body);
@@ -165,6 +177,9 @@ export function countRecords(body: string, source: IpDbSource): number | null {
         }
         if (source.countMode === "json:addresses") {
           return Array.isArray(obj.addresses) ? obj.addresses.length : null;
+        }
+        if (source.countMode === "json:providers") {
+          return Array.isArray(obj.providers) ? obj.providers.length : null;
         }
         const regions = obj.regions;
         if (!Array.isArray(regions)) return null;
@@ -461,6 +476,16 @@ export async function updateIpDbSources(
     } catch {
       // 软指标表失败不阻断 run。
     }
+    // IP 信誉开启时，下载成功后重建分桶索引（派生数据；失败保留旧代，不影响抓取结果）。
+    if (results.some((result) => result.status === "ok" && result.httpStatus === 200)) {
+      try {
+        if (await ipReputationEnabled(db)) {
+          await rebuildIpReputationIndex(env, await loadIpDbConfig(db));
+        }
+      } catch {
+        // 索引重建失败可重试；抓取与状态写入已提交。
+      }
+    }
     return results;
   } finally {
     try {
@@ -468,6 +493,20 @@ export async function updateIpDbSources(
     } catch {
       // 删除失败交由 TTL 自动过期。
     }
+  }
+}
+
+/** 读取 ip_reputation.enabled（仅用于决定下载后是否重建索引；坏值按 false）。 */
+async function ipReputationEnabled(db: D1Database): Promise<boolean> {
+  try {
+    const row = await db
+      .prepare("SELECT value FROM app_settings WHERE key = ?")
+      .bind("ip_reputation")
+      .first<{ value: string }>();
+    if (!row || typeof row.value !== "string") return false;
+    return parseSettingsValue("ip_reputation", JSON.parse(row.value)).enabled === true;
+  } catch {
+    return false;
   }
 }
 

@@ -38,6 +38,10 @@ function isBotReasonArray(value: unknown): value is readonly string[] {
     (item) => typeof item === "string" && new TextEncoder().encode(item).byteLength <= BOT_REASON_MAX_ITEM_BYTES,
   );
 }
+function isIpReasonArray(value: unknown): value is readonly string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 8) return false;
+  return value.every((item) => typeof item === "string" && new TextEncoder().encode(item).byteLength <= 128);
+}
 function values(value: Record<string, unknown>): Record<string, ContextValue> {
   return Object.fromEntries(
     Object.entries(value).filter((entry): entry is [string, ContextValue] => {
@@ -47,7 +51,8 @@ function values(value: Record<string, unknown>): Record<string, ContextValue> {
       if (typeof value === "number") return Number.isFinite(value);
       return (
         (key === "projectionOmissions" && Array.isArray(value) && value.every(isProjectionOmission)) ||
-        (key === "bot_reason" && isBotReasonArray(value))
+        (key === "bot_reason" && isBotReasonArray(value)) ||
+        ((key === "ip_reason" || key === "ip_src") && isIpReasonArray(value))
       );
     }),
   );

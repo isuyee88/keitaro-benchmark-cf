@@ -1,0 +1,240 @@
+// click-ip-reputation.test.ts —— B 阶段端到端（应用级）：分类写标记、Campaign 动作、Flow 过滤。
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { app } from "../app";
+import { createCt3 } from "../lib/ct3";
+import { resetIpReputationGenerationMemo } from "../lib/ip-reputation-lookup";
+import { serializeBucket } from "../lib/ip-reputation-index";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
+
+const SECRET = "ip-reputation-test";
+const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
+
+const settings = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    enabled: true,
+    proxyClasses: ["tor", "vpn", "hosting"],
+    useTrustedLists: true,
+    observeOnly: false,
+    ...over,
+  });
+
+function indexKv(gen = "t1"): { get: ReturnType<typeof vi.fn> } {
+  const values: Record<string, string> = {
+    "ipdb:idx:gen": gen,
+    [`ipdb:idx:${gen}:meta`]: JSON.stringify({ version: 2, generation: gen, complete: true }),
+    [`ipdb:idx:${gen}:v4:45`]: serializeBucket([
+      { n: "45.142.26.2", b: 32, c: "vpn", r: "vpn:mullvad", s: "iplogs-mullvad-relays" },
+    ]),
+    [`ipdb:idx:${gen}:v4:3`]: serializeBucket([
+      { n: "3.5.140.0", b: 22, c: "hosting", r: "dc:aws", s: "aws-ip-ranges" },
+    ]),
+  };
+  return { get: vi.fn(async (key: string) => values[key] ?? null) };
+}
+
+async function hit(options: {
+  ip: string;
+  filters?: string;
+  campaign?: Record<string, unknown>;
+  settings?: string;
+  ipDb?: { get: ReturnType<typeof vi.fn> } | null;
+  cf?: Record<string, unknown>;
+}) {
+  const DB = await createTestD1();
+  await DB.batch([
+    DB.prepare("INSERT INTO campaigns(id,name,state) VALUES(1,'IP rep','active')"),
+    DB.prepare("INSERT INTO flows(id,campaign_id,name) VALUES(1,'1','Main')"),
+    DB.prepare(
+      "UPDATE flows SET state='active',is_default=0,position=0,weight=100,filters=?,direct_url='https://matched.example/' WHERE id=1",
+    ).bind(options.filters ?? null),
+    DB.prepare(
+      "INSERT INTO app_settings(key,value) VALUES('ip_reputation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    ).bind(options.settings ?? settings()),
+    DB.prepare("UPDATE campaigns SET blacklist=?, list_mode=?, block_redirect=? WHERE id=1").bind(
+      options.campaign?.blacklist ? JSON.stringify(options.campaign.blacklist) : null,
+      (options.campaign?.listMode as string) ?? "blacklist",
+      (options.campaign?.blockRedirect as string) ?? null,
+    ),
+  ]);
+  const flows = [
+    {
+      flowId: "1",
+      campaignId: "1",
+      state: "active",
+      isDefault: 0,
+      position: 0,
+      weight: 100,
+      filters: options.filters ?? null,
+      directUrl: "https://matched.example/",
+    },
+  ];
+  const kv = {
+    get: vi.fn(async (key: string) => {
+      if (key === "campaign:1") return JSON.stringify({ campaignId: "1", state: "active", ...options.campaign });
+      if (key === "flows:1") return JSON.stringify(flows);
+      return null;
+    }),
+  };
+  const write = vi.fn();
+  const env = {
+    DB,
+    ENVIRONMENT: "preview",
+    CLICK_TOKEN_SECRET: SECRET,
+    CLICK_TOKEN_SECRET_PREVIOUS: "previous-test",
+    DOMAIN_CONFIG_CACHE: kv,
+    CLICK_AE: { writeDataPoint: write },
+    UNIQUE_DO: {
+      idFromName: vi.fn(),
+      get: () => ({ isUnique: async () => ({ isUnique: true }) }),
+    },
+    ...(options.ipDb === undefined
+      ? { IP_DB_CACHE: indexKv() }
+      : options.ipDb === null
+        ? {}
+        : { IP_DB_CACHE: options.ipDb }),
+  };
+  const token = await createCt3().sign(
+    {
+      clickId: "seed",
+      campaignId: "1",
+      offerId: "",
+      flowId: "",
+      landingId: "",
+      variant: "v1",
+      issuedAt: new Date(Date.now()).toISOString(),
+    },
+    SECRET,
+  );
+  const request = new Request(`https://tracker.example/c/${token}`, {
+    headers: { "user-agent": ua, "cf-connecting-ip": options.ip },
+  });
+  Object.assign(request, {
+    cf: options.cf ?? { country: "US", asn: 123, asOrganization: "Test ISP" },
+  });
+  try {
+    const response = await app.request(request, undefined, env);
+    return { response, write, host: new URL(response.headers.get("location") ?? "https://none.example").hostname };
+  } finally {
+    (DB as Awaited<ReturnType<typeof createTestD1>>).close();
+  }
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  resetIpReputationGenerationMemo();
+});
+
+describe("IP reputation at the real click boundary", () => {
+  it("marks a Mullvad IP as vpn/proxy and keeps the click flowing", async () => {
+    const result = await hit({ ip: "45.142.26.2" });
+    expect(result.host).toBe("matched.example");
+    const point = result.write.mock.calls[0][0];
+    const ctx = JSON.parse(point.blobs[18]);
+    expect(ctx).toMatchObject({
+      ip_class: "vpn",
+      ip_proxy: true,
+      ip_score: 80,
+      ip_reason: ["vpn:mullvad"],
+      ip_src: ["iplogs-mullvad-relays"],
+    });
+    expect(point.blobs[9]).toBe("0"); // isBot 不受 IP 信誉影响
+    expect(point.doubles[8]).toBe(80); // d9 ip_score
+    expect(point.doubles[9]).toBe(0); // d10 blocked
+  });
+
+  it("marks a cloud IP as hosting/proxy by default", async () => {
+    const result = await hit({ ip: "3.5.140.1" });
+    const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "hosting", ip_proxy: true, ip_score: 40, ip_reason: ["dc:aws"] });
+  });
+
+  it("writes clean for an unknown IP", async () => {
+    const result = await hit({ ip: "203.0.113.77" });
+    const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "clean", ip_proxy: false, ip_score: 0 });
+    expect(ctx.ip_reason).toBeUndefined();
+  });
+
+  it("does not classify when the feature is disabled", async () => {
+    const result = await hit({ ip: "45.142.26.2", settings: settings({ enabled: false }) });
+    const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
+    expect(ctx.ip_class).toBeUndefined();
+    expect(ctx.ip_reason).toBeUndefined();
+  });
+
+  it("marks unclassified when the index is unavailable", async () => {
+    const result = await hit({ ip: "45.142.26.2", ipDb: { get: vi.fn(async () => null) } });
+    const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "unclassified", ip_proxy: false, ip_score: 0 });
+  });
+
+  it("observe-only keeps list rules and flow filters from acting", async () => {
+    const observe = settings({ observeOnly: true });
+    const blocked = await hit({
+      ip: "45.142.26.2",
+      settings: observe,
+      campaign: { blacklist: [{ type: "ip_class", value: "vpn" }], listMode: "blacklist" },
+    });
+    expect(blocked.host).toBe("matched.example");
+    const filters = JSON.stringify({
+      version: 2,
+      mode: "AND",
+      rows: [{ type: "ip_class", values: ["vpn"], mode: "IS", valueMode: "OR" }],
+    });
+    // observe 模式下不注入 ip_class：过滤器行 unavailable → 不入选该 Flow。
+    expect((await hit({ ip: "45.142.26.2", settings: observe, filters })).response.status).toBe(404);
+  });
+
+  it("blocks a configured ip_class through the campaign list with 404 and records a blocked row", async () => {
+    const result = await hit({
+      ip: "45.142.26.2",
+      campaign: { blacklist: [{ type: "ip_class", value: "vpn" }], listMode: "blacklist" },
+    });
+    expect(result.response.status).toBe(404);
+    const point = result.write.mock.calls[0][0];
+    expect(point.indexes[0]).toBe("1:blocked");
+    expect(point.blobs[9]).toBe("0");
+    expect(point.doubles[9]).toBe(1); // blocked
+    expect(point.doubles[8]).toBe(80); // ip_score
+    const ctx = JSON.parse(point.blobs[18]);
+    expect(ctx).toMatchObject({ blocked: true, blocked_reason: "ip_class:vpn", ip_class: "vpn" });
+  });
+
+  it("uses block_redirect for a matching ip_class", async () => {
+    const result = await hit({
+      ip: "45.142.26.2",
+      campaign: {
+        blacklist: [{ type: "ip_class", value: "vpn" }],
+        listMode: "blacklist",
+        blockRedirect: "https://blocked.example/",
+      },
+    });
+    expect(result.response.status).toBe(302);
+    expect(result.host).toBe("blocked.example");
+    expect(result.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores ip_class list rules when classification is unavailable", async () => {
+    const result = await hit({
+      ip: "45.142.26.2",
+      ipDb: null,
+      campaign: { blacklist: [{ type: "ip_class", value: "vpn" }], listMode: "blacklist" },
+    });
+    expect(result.response.status).toBe(302);
+    expect(result.host).toBe("matched.example");
+  });
+
+  it("routes vpn traffic through a proxy filter and falls back otherwise", async () => {
+    const filters = JSON.stringify({
+      version: 2,
+      mode: "AND",
+      rows: [
+        { type: "proxy", values: ["true"], mode: "IS", valueMode: "OR" },
+        { type: "ip_class", values: ["vpn", "tor"], mode: "IS", valueMode: "OR" },
+      ],
+    });
+    expect((await hit({ ip: "45.142.26.2", filters })).host).toBe("matched.example");
+    expect((await hit({ ip: "3.5.140.1", filters })).response.status).toBe(404);
+    expect((await hit({ ip: "203.0.113.77", filters })).response.status).toBe(404);
+  });
+});

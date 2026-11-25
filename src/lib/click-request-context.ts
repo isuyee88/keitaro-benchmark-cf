@@ -119,6 +119,14 @@ export function boundedJson(context: Record<string, unknown>, maximum: number): 
   }
   return output();
 }
+function isBoundedStringArray(value: unknown, maxItems: number, maxItemBytes: number): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= maxItems &&
+    value.every((item) => typeof item === "string" && utf8Length(item) <= maxItemBytes)
+  );
+}
 export function parseClickRequestContext(raw: unknown): ClickRequestContext {
   if (typeof raw !== "string" || utf8Length(raw) > 5120) return {};
   try {
@@ -133,10 +141,9 @@ export function parseClickRequestContext(raw: unknown): ClickRequestContext {
               Array.isArray(value) &&
               value.every((item) => item && typeof item.field === "string" && typeof item.reason === "string")) ||
             // #304 影子证据：bot_reason 是证据 token 数组（有界，防数组放大）。
-            (key === "bot_reason" &&
-              Array.isArray(value) &&
-              value.length <= 32 &&
-              value.every((item) => typeof item === "string" && utf8Length(item) <= 64))) &&
+            // B 阶段：ip_reason / ip_src 同为有界 token 数组。
+            (key === "bot_reason" && isBoundedStringArray(value, 32, 64)) ||
+            ((key === "ip_reason" || key === "ip_src") && isBoundedStringArray(value, 8, 128))) &&
           (typeof value !== "number" || Number.isFinite(value)),
       ),
     ) as ClickRequestContext;

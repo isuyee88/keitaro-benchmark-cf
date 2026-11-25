@@ -1,0 +1,152 @@
+// ip-reputation-build.ts —— 从 KV 原始文件重建 IP 信誉分桶索引（代际切换）。
+// 写序：先写全部数据键 → 最后写 ipdb:idx:gen 指针；旧代键靠 TTL 自动过期，不做显式删除。
+import type { Env } from "../types";
+import type { IpDbSettings } from "../../shared/ip-db-sources";
+import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
+import { IP_INDEX_SOURCE_IDS, buildIpIndex, serializeBucket } from "./ip-reputation-index";
+
+const INDEX_TTL_SECONDS = 7 * 86_400;
+const WRITE_CONCURRENCY = 25;
+
+/** 原始文件读取失败：整轮作废，绝不发布半套索引。 */
+export class IpIndexReadError extends Error {
+  constructor() {
+    super("ip index build aborted: raw source read failed");
+    this.name = "IpIndexReadError";
+  }
+}
+
+/** 启用了可索引源却编译出 0 条：不发布空索引（否则所有 IP 会被误判为 clean）。 */
+export class IpIndexEmptyError extends Error {
+  constructor() {
+    super("ip index build refused: enabled sources produced no entries");
+    this.name = "IpIndexEmptyError";
+  }
+}
+
+export interface IpIndexBuildResult {
+  generation: string;
+  builtAt: string;
+  keysWritten: number;
+  sources: Record<string, number>;
+  buckets: { v4: number; v6: number };
+}
+
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+function generationToken(nowMs: number): string {
+  const random = crypto.getRandomValues(new Uint8Array(4));
+  const suffix = [...random].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${nowMs.toString(36)}-${suffix}`;
+}
+
+/**
+ * 重建索引。只编译 settings 中启用的源；原始文件缺失的源跳过。
+ * 索引完全由派生数据构成，失败时保留旧代指针不变。
+ */
+export async function rebuildIpReputationIndex(
+  env: Pick<Env, "IP_DB_CACHE">,
+  config: IpDbSettings,
+  opts: { nowMs?: number; generation?: string } = {},
+): Promise<IpIndexBuildResult> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const enabledIds = IP_DB_SOURCES.filter((source) => config.sources[source.id]?.enabled === true).map(
+    (source) => source.id,
+  );
+  const raw = new Map<string, string>();
+  let readFailed = false;
+  await Promise.all(
+    enabledIds.map(async (id) => {
+      try {
+        const body = await env.IP_DB_CACHE.get(`ipdb:raw:${id}`);
+        if (typeof body === "string" && body) raw.set(id, body);
+      } catch {
+        readFailed = true;
+      }
+    }),
+  );
+  if (readFailed) throw new IpIndexReadError();
+
+  const index = buildIpIndex(raw, enabledIds);
+  const indexedEnabled = enabledIds.filter((id) => IP_INDEX_SOURCE_IDS.includes(id));
+  const compiled =
+    Object.values(index.counts).reduce((sum, value) => sum + value, 0) +
+    index.asn.hosting.length +
+    index.asn.vpn.length;
+  if (indexedEnabled.length > 0 && compiled === 0) throw new IpIndexEmptyError();
+  const generation = opts.generation ?? generationToken(nowMs);
+  const builtAt = new Date(nowMs).toISOString();
+
+  const records: Array<{ key: string; value: string }> = [];
+  for (const [bucket, entries] of index.v4) {
+    records.push({ key: `ipdb:idx:${generation}:v4:${bucket}`, value: serializeBucket(entries) });
+  }
+  for (const [bucket, entries] of index.v6) {
+    records.push({ key: `ipdb:idx:${generation}:v6:${bucket}`, value: serializeBucket(entries) });
+  }
+  for (const kind of ["hosting", "vpn"] as const) {
+    if (index.asn[kind].length)
+      records.push({ key: `ipdb:idx:${generation}:asn:${kind}`, value: JSON.stringify(index.asn[kind]) });
+  }
+  const meta = {
+    version: 2,
+    generation,
+    builtAt,
+    complete: true,
+    sources: index.counts,
+    buckets: { v4: index.v4.size, v6: index.v6.size },
+    omittedShortV6: index.omittedShortV6,
+  };
+  records.push({ key: `ipdb:idx:${generation}:meta`, value: JSON.stringify(meta) });
+
+  for (const batch of chunk(records, WRITE_CONCURRENCY)) {
+    await Promise.all(
+      batch.map((record) => env.IP_DB_CACHE.put(record.key, record.value, { expirationTtl: INDEX_TTL_SECONDS })),
+    );
+  }
+  // 指针最后写，并与数据同 TTL：过期后代际整体失效（读取方回落 unclassified），不会指向已过期数据。
+  await env.IP_DB_CACHE.put("ipdb:idx:gen", generation, { expirationTtl: INDEX_TTL_SECONDS });
+
+  return {
+    generation,
+    builtAt,
+    keysWritten: records.length,
+    sources: index.counts,
+    buckets: { v4: index.v4.size, v6: index.v6.size },
+  };
+}
+
+export interface IpIndexStatus {
+  generation: string | null;
+  builtAt: string | null;
+  sources: Record<string, number> | null;
+  buckets: { v4: number; v6: number } | null;
+}
+
+/** 读取当前代际状态（管理 API/页面用；缺代际返回 null 字段）。 */
+export async function readIpIndexStatus(env: Pick<Env, "IP_DB_CACHE">): Promise<IpIndexStatus> {
+  try {
+    const generation = await env.IP_DB_CACHE.get("ipdb:idx:gen");
+    if (!generation) return { generation: null, builtAt: null, sources: null, buckets: null };
+    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${generation}:meta`);
+    if (!raw) return { generation, builtAt: null, sources: null, buckets: null };
+    const parsed = JSON.parse(raw) as {
+      builtAt?: unknown;
+      sources?: unknown;
+      buckets?: unknown;
+    };
+    return {
+      generation,
+      builtAt: typeof parsed.builtAt === "string" ? parsed.builtAt : null,
+      sources: parsed.sources && typeof parsed.sources === "object" ? (parsed.sources as Record<string, number>) : null,
+      buckets:
+        parsed.buckets && typeof parsed.buckets === "object" ? (parsed.buckets as { v4: number; v6: number }) : null,
+    };
+  } catch {
+    return { generation: null, builtAt: null, sources: null, buckets: null };
+  }
+}

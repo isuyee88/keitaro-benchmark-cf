@@ -8,6 +8,7 @@ import {
   conversionTypesSchema,
   customMetricsSchema,
   defaultSettings,
+  ipReputationSchema,
   mainSettingsSchema,
   mergeStoredSettings,
   postbackSettingsSchema,
@@ -20,6 +21,7 @@ import {
   type PostbackAliases,
   type SystemSettings,
 } from "./settings";
+import type { IpReputationSettings } from "../../shared/ip-reputation";
 import type { z } from "zod";
 
 export interface PrivacySettings {
@@ -44,6 +46,7 @@ export interface RuntimeSettings {
   main: MainSettings;
   postbackAliases: PostbackAliases;
   bots: BotSettings;
+  ipReputation: IpReputationSettings;
   system: SystemSettings;
   privacy: PrivacySettings;
   conversionTypes: ConversionType[];
@@ -61,6 +64,7 @@ export function defaultRuntimeSettings(): RuntimeSettings {
     main: defaultSettings("main") as MainSettings,
     postbackAliases: (defaultSettings("postback") as { aliases: PostbackAliases }).aliases,
     bots: defaultSettings("bots") as BotSettings,
+    ipReputation: defaultSettings("ip_reputation") as IpReputationSettings,
     system: defaultSettings("system") as SystemSettings,
     privacy: defaultSettings("privacy") as PrivacySettings,
     conversionTypes: (defaultSettings("conversion_types") as ConversionTypes).items,
@@ -84,6 +88,7 @@ export function buildRuntimeSettings(rows: Array<{ key: string; value: string }>
       aliases: fallback.postbackAliases,
     }).aliases,
     bots: parseSection(botSettingsSchema, merged.bots, fallback.bots),
+    ipReputation: parseSection(ipReputationSchema, merged.ip_reputation, fallback.ipReputation),
     system: parseSection(systemSettingsSchema, merged.system, fallback.system),
     privacy: parseSection(privacySettingsSchema, merged.privacy, fallback.privacy),
     conversionTypes: parseSection(conversionTypesSchema, merged.conversion_types, {
@@ -118,6 +123,7 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
         },
       ).aliases,
       bots: parseSection(botSettingsSchema, parsed.bots, fallback.bots),
+      ipReputation: parseSection(ipReputationSchema, parsed.ipReputation, fallback.ipReputation),
       system: parseSection(systemSettingsSchema, parsed.system, fallback.system),
       privacy: parseSection(privacySettingsSchema, parsed.privacy, fallback.privacy),
       conversionTypes: parseSection(

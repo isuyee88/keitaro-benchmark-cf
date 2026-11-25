@@ -34,6 +34,10 @@ export interface ClickAnalyticsRow {
   // #65 TTB（schema v5 起占 d7）：time-to-bridge（点击到达→Offer 桥接响应）的毫秒数。
   // 缺失/不可得时回退 0（聚合按 TTB_ABSENT 口径不计入平均，避免伪造）。
   bridgeTimeMs?: number;
+  // B 阶段（schema v6）：IP 信誉分（d9）与被规则拦截标记（d10，1=blocked）。
+  // 旧行缺省为 0；报表/rollup 不读 d10，blocked 点击走独立 index，不影响既有口径。
+  ipScore?: number;
+  blocked?: 0 | 1;
   cost: number; // 点击时解析的投流成本。
   revenue: number; // 点击事件占位；转化收入由 D1 转化记录读取。
 }
@@ -83,6 +87,8 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
       row.globalUnique ?? 0, // d6 globalUnique（#347 Phase 2 schema v4）
       row.bridgeTimeMs ?? 0, // d7 bridge-time ms（#65 TTB, schema v5, 此前 reserved）
       CLICK_SCHEMA_VERSION, // d8 schema version
+      row.ipScore ?? 0, // d9 IP reputation score（schema v6）
+      row.blocked ?? 0, // d10 blocked-by-rule（schema v6；正常点击 0）
     ],
     blobs: [
       row.clickId, // b1

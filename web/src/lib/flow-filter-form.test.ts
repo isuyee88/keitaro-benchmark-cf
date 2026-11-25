@@ -11,7 +11,9 @@ describe("#190 filter editor validation", () => {
   it("retains invalid raw input and rejects unknown, regex and provider-only rows", () => {
     expect(flowFiltersFormError("{broken")).toContain("invalid filter JSON");
     expect(flowFiltersFormError('{"keyword":["@regexp /vpn/"]}')).toContain("regular expressions");
-    expect(flowFiltersFormError('{"proxy":["true"]}')).toContain("provider");
+    // B 阶段：proxy 已由 IP 信誉 provider 支持；仍缺 provider 的 operator 保持拒绝。
+    expect(flowFiltersFormError('{"proxy":["true"]}')).toBe("");
+    expect(flowFiltersFormError('{"operator":["foo"]}')).toContain("not available");
     expect(flowFiltersFormError('{"unknown_filter":["value"]}')).toContain("unknown filter");
     expect(flowFiltersFormError('{"version":2,"rows":[{"type":"ip","values":["bad-ip"]}]}')).toContain("rows.0");
     expect(flowFiltersFormError("")).toBe("");

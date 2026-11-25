@@ -10,6 +10,7 @@ import {
   IP_DB_DEFAULT_UPDATE_MINUTE_UTC,
   type IpDbSettings,
 } from "../../shared/ip-db-sources";
+import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputationSettings } from "../../shared/ip-reputation";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 
@@ -99,6 +100,18 @@ export const botSettingsSchema = z.object({
 });
 
 export type BotSettings = z.infer<typeof botSettingsSchema>;
+
+// IP 信誉（B 阶段）：与 isBot 正交；默认关闭、observe-only。
+// proxyClasses 决定哪些类别算“代理”；hosting 默认计入（用户 2026-11-25 决策）。
+export const ipReputationSchema: z.ZodType<IpReputationSettings> = z.object({
+  enabled: z.boolean().default(DEFAULT_IP_REPUTATION_SETTINGS.enabled),
+  proxyClasses: z
+    .array(z.enum(["tor", "vpn", "hosting", "abuse"]))
+    .min(1)
+    .default([...DEFAULT_IP_REPUTATION_SETTINGS.proxyClasses]),
+  useTrustedLists: z.boolean().default(DEFAULT_IP_REPUTATION_SETTINGS.useTrustedLists),
+  observeOnly: z.boolean().default(DEFAULT_IP_REPUTATION_SETTINGS.observeOnly),
+});
 
 export const systemSettingsSchema = z.object({
   auditLogRetentionDays: nonNegInt(3650).default(7),
@@ -540,6 +553,7 @@ export const SETTINGS_SCHEMAS = {
   geo_profiles: geoProfilesSchema,
   templates: templatesSchema,
   ip_dbs: ipDbsSchema,
+  ip_reputation: ipReputationSchema,
 } as const;
 
 export type SettingsKey = keyof typeof SETTINGS_SCHEMAS;

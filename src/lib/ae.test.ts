@@ -50,7 +50,7 @@ it("writes all 10 Sub IDs, preserves indexed first five and roundtrips IPv6", ()
   expect(point.blobs.slice(13, 18)).toEqual(["sub1", "sub2", "sub3", "sub4", "sub5"]);
   expect(point.doubles[4]).toBe(0); // d5 streamUnique（#347）：row 未携带时缺省 0
   expect(point.doubles[5]).toBe(0); // d6 globalUnique（#347 Phase 2）：row 未携带时缺省 0
-  expect(point.doubles[7]).toBe(5); // d8 schema v5（#65 TTB 占 d7）
+  expect(point.doubles[7]).toBe(6); // d8 schema v6（IP 信誉占 d9/d10）
   expect(point.doubles[6]).toBe(0); // d7 bridge-time：row 未携带时缺省 0（TTB_ABSENT）
   const [read] = mapClickRows([{ requestContext: point.blobs[18], context: point.blobs[19] }]);
   expect(read.subIds[9]).toBe("sub10");
@@ -84,7 +84,7 @@ it("#347 stream 判定进 d5 槽：row.streamUnique=1 → doubles[4]=1；旧字�
   const writeDataPoint = vi.fn();
   writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, streamUnique: 1 });
   const point = writeDataPoint.mock.calls[0][0];
-  expect(point.doubles).toEqual([1, 0, 0, 1, 1, 0, 0, 5]); // d8 = CLICK_SCHEMA_VERSION v5
+  expect(point.doubles).toEqual([1, 0, 0, 1, 1, 0, 0, 6, 0, 0]); // d8 = CLICK_SCHEMA_VERSION v6
 });
 
 it("#65 TTB bridge-time 进 d7 槽：row.bridgeTimeMs=250 → doubles[6]=250；缺省 → 0（TTB_ABSENT）", () => {
@@ -92,7 +92,7 @@ it("#65 TTB bridge-time 进 d7 槽：row.bridgeTimeMs=250 → doubles[6]=250；�
   writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, bridgeTimeMs: 250 });
   const point = writeDataPoint.mock.calls[0][0];
   expect(point.doubles[6]).toBe(250);
-  expect(point.doubles[7]).toBe(5); // schema v5
+  expect(point.doubles[7]).toBe(6); // schema v6
   const absent = vi.fn();
   writeClickDataPoint({ writeDataPoint: absent } as any, { ...baseRow });
   expect(absent.mock.calls[0][0].doubles[6]).toBe(0); // TTB_ABSENT
@@ -102,7 +102,7 @@ it("#347 Phase 2 global 判定进 d6 槽：row.globalUnique=1 → doubles[5]=1�
   const writeDataPoint = vi.fn();
   writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, globalUnique: 1 });
   const point = writeDataPoint.mock.calls[0][0];
-  expect(point.doubles).toEqual([1, 0, 0, 1, 0, 1, 0, 5]); // d6=globalUnique（schema v5）
+  expect(point.doubles).toEqual([1, 0, 0, 1, 0, 1, 0, 6, 0, 0]); // d6=globalUnique（schema v5）
   const repeat = vi.fn();
   writeClickDataPoint({ writeDataPoint: repeat } as any, { ...baseRow, globalUnique: 0 });
   expect(repeat.mock.calls[0][0].doubles[5]).toBe(0);

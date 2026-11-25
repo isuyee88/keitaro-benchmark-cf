@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { clickAeDataset, clickAeTable } from "../lib/ae-dataset";
+import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
 
 export const systemStatus = new Hono<{ Bindings: Env }>();
 
@@ -69,7 +69,8 @@ systemStatus.get("/", async (c) => {
     const res = await env.ANALYTICS_SQL.query<{ clicks: number }>({
       query: `SELECT COUNT() AS clicks
                 FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
-               WHERE timestamp >= $since`,
+               WHERE timestamp >= $since
+                 AND ${BLOCKED_INDEX_EXCLUSION}`,
       params: { since },
     });
     aeClicks24h = Number(res?.data?.[0]?.clicks) || 0;
