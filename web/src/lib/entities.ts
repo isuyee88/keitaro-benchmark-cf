@@ -158,7 +158,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         key: "cost_auto",
         label: "Cost auto",
         type: "checkbox",
-        defaultValue: 0,
+        defaultValue: 1,
         helpText:
           "When enabled, a matched outbound 'cost' alias parameter overrides the static Cost value for each click.",
       },

@@ -328,7 +328,7 @@ export const campaignSchema = z.object({
   cookies_ttl: z.number().int().min(1).max(31_536_000).nullable().default(null),
   token: z.string().trim().max(256).nullable().default(null),
   bind_visitors: z.enum(["s", "sl", "slo"]).nullable().default(null),
-  cost_auto: bool01,
+  cost_auto: bool01On,
   notes,
 });
 

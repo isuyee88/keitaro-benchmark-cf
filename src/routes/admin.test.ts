@@ -200,6 +200,21 @@ describe("offers CRUD 闭环", () => {
     expect(JSON.parse(KV.__store.get(`campaign:${row.id}`))).toMatchObject({ campaignId: row.id, state: "archived" });
   });
 
+  it("campaigns 新建默认 cost_auto=1；显式 0 与更新保留（B1/A3）", async () => {
+    const created = await call("POST", "/api/admin/campaigns", { name: "CostAutoDefault" });
+    expect(created.status).toBe(201);
+    const row = ((await created.json()) as any).row;
+    expect(row.cost_auto).toBe(1);
+
+    const off = await call("POST", "/api/admin/campaigns", { name: "CostAutoOff", cost_auto: 0 });
+    expect(off.status).toBe(201);
+    expect(((await off.json()) as any).row.cost_auto).toBe(0);
+
+    await call("PUT", `/api/admin/campaigns/${row.id}`, { name: "CostAutoDefault", cost_auto: 0 });
+    const fetched = await call("GET", `/api/admin/campaigns/${row.id}`);
+    expect(((await fetched.json()) as any).row.cost_auto).toBe(0);
+  });
+
   it("campaigns 黑白名单校验并入 KV 快照（F7 #9）", async () => {
     const badIp = await call("POST", "/api/admin/campaigns", {
       name: "C",
