@@ -1,3 +1,8 @@
+import type {
+  ClickAttributionCapture,
+  ClickAttributionLookup,
+  ClickAttributionV1,
+} from "../../shared/click-attribution";
 import {
   CLICK_CONTEXT_MAX_BYTES,
   CLICK_CONTEXT_TTL_MS,
@@ -161,6 +166,41 @@ export async function readClickContext(
   try {
     const stub = await contextStub(env, clickId);
     return await bounded(stub.getContext(clickId, campaignId), 1000);
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+/** Separate namespace from the entry context so attribution ids never mix with privacy facts. */
+export async function attributionShardName(clickId: string): Promise<string> {
+  return "click-attr:v1:" + (await contextHash(clickId)).slice(0, 4);
+}
+interface AttributionStub {
+  putAttribution(record: ClickAttributionV1): Promise<ClickAttributionCapture>;
+  getAttribution(clickId: string): Promise<ClickAttributionLookup>;
+}
+async function attributionStub(env: Pick<Env, "CLICK_CONTEXT_DO">, clickId: string): Promise<AttributionStub> {
+  const name = await attributionShardName(clickId);
+  return env.CLICK_CONTEXT_DO.get(env.CLICK_CONTEXT_DO.idFromName(name)) as unknown as AttributionStub;
+}
+/** Best-effort capture: callers still return the short reference when the write is unavailable. */
+export async function putClickAttribution(
+  env: Pick<Env, "CLICK_CONTEXT_DO">,
+  record: ClickAttributionV1,
+): Promise<ClickAttributionCapture | "unavailable"> {
+  try {
+    const stub = await attributionStub(env, record.clickId);
+    return await bounded(stub.putAttribution(record), 150);
+  } catch {
+    return "unavailable";
+  }
+}
+export async function getClickAttribution(
+  env: Pick<Env, "CLICK_CONTEXT_DO">,
+  clickId: string,
+): Promise<ClickAttributionLookup | { status: "unavailable" }> {
+  try {
+    const stub = await attributionStub(env, clickId);
+    return await bounded(stub.getAttribution(clickId), 1000);
   } catch {
     return { status: "unavailable" };
   }
