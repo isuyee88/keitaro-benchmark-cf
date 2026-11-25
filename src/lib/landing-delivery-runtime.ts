@@ -23,6 +23,7 @@ import {
   type IndependentTargetChoice,
 } from "./independent-runtime";
 import { buildLandingRedirectUrl, createLandingRedirectResponse } from "./click-response";
+import type { DeferTask } from "./outbound-subid";
 import { createCt3 } from "./ct3";
 import { resolveCapacityOffer } from "./offer-capacity";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
@@ -40,6 +41,8 @@ interface DeliveryContext {
   captureGeneration: string | null;
   nowMs?: number;
   binding?: DeliveryTargetBinding;
+  /** Off-response scheduling for best-effort writes (attribution persistence). */
+  defer?: DeferTask;
 }
 export interface DeliveryEntryInput extends DeliveryContext {
   version: FlowDeliveryVersion;

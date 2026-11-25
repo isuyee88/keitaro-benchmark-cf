@@ -179,7 +179,7 @@ export async function readClickContext(
 export async function attributionShardName(clickId: string): Promise<string> {
   return "click-attr:v1:" + (await contextHash(clickId)).slice(0, 4);
 }
-interface AttributionStub {
+export interface AttributionStub {
   putAttribution(record: ClickAttributionV1): Promise<ClickAttributionCapture>;
   getAttribution(clickId: string): Promise<ClickAttributionLookup>;
 }
@@ -187,14 +187,30 @@ async function attributionStub(env: Pick<Env, "CLICK_CONTEXT_DO">, clickId: stri
   const name = await attributionShardName(clickId);
   return env.CLICK_CONTEXT_DO.get(env.CLICK_CONTEXT_DO.idFromName(name)) as unknown as AttributionStub;
 }
-/** Best-effort capture: callers still return the short reference when the write is unavailable. */
-export async function putClickAttribution(
+/** Resolve the shard before responding; null maps lookup failures to a best-effort miss. */
+export async function acquireClickAttributionStub(
   env: Pick<Env, "CLICK_CONTEXT_DO">,
+  clickId: string,
+): Promise<AttributionStub | null> {
+  try {
+    return await attributionStub(env, clickId);
+  } catch {
+    return null;
+  }
+}
+/**
+ * Best-effort write on an already resolved shard; never rejects.
+ * The 5s ceiling is deliberately longer than a cold `click-attr:v1` shard: every new clickId maps
+ * to one of 65,536 shards, so production writes usually hit a cold Durable Object (>150ms). Callers
+ * on the 302 path schedule this through `executionCtx.waitUntil`, so the ceiling never delays a click.
+ */
+export async function writeClickAttribution(
+  stub: AttributionStub | null,
   record: ClickAttributionV1,
 ): Promise<ClickAttributionCapture | "unavailable"> {
+  if (!stub) return "unavailable";
   try {
-    const stub = await attributionStub(env, record.clickId);
-    return await bounded(stub.putAttribution(record), 150);
+    return await bounded(stub.putAttribution(record), 5000);
   } catch {
     return "unavailable";
   }

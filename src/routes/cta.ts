@@ -9,6 +9,7 @@ import {
 } from "../lib/cta-token";
 import { extractDimensions } from "../lib/dimensions";
 import { prepareIndependentContinuation, type IndependentTargetBinding } from "../lib/independent-runtime";
+import type { DeferTask } from "../lib/outbound-subid";
 import { prepareDeliveryContinuation, prepareLandingBridge } from "../lib/landing-delivery-runtime";
 
 type Capability = CtaTokenPayload | CtaDeliveryTokenPayload;
@@ -60,9 +61,17 @@ export function createCtaRouter(options: CtaRouterOptions = {}) {
         new URL(c.req.url),
         "",
       );
+      const defer: DeferTask = (task) => {
+        try {
+          c.executionCtx.waitUntil(task);
+        } catch {
+          /* app.request tests have no execution context; the task keeps running on its own. */
+        }
+      };
       const input = {
         audience,
         captureGeneration,
+        defer,
         dimensions: {
           country: dimensions.country,
           device: dimensions.device === "other" ? ("unknown" as const) : dimensions.device,

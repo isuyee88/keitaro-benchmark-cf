@@ -551,6 +551,15 @@ git commit -m "chore(subid): align QA, smoke, docs and UI with short subids"
 
 ---
 
+## Post-delivery fix #572
+
+生产上线后发现 `putClickAttribution` 的 150ms `await` 上限低于冷分片 DO 延迟，所有归因写入被截断且记录丢失，短串回传全部 422。修复：
+
+- `emitOutboundSubId` 仅在响应路径完成分片定位；写入改为 `executionCtx.waitUntil` + **5s** 上限（`acquireClickAttributionStub` / `writeClickAttribution`）。
+- `click.ts`（Direct URL / legacy offer）、`independent-runtime.ts`、`landing-delivery-runtime.ts`、`cta.ts` 均下传 `defer`。
+- 回传 `date` 兼容紧凑 `YYYYMMDD`；缺省仍由 SQL `COALESCE(?, now)` 使用收到时间。
+- 回归：慢 DO stub 下响应不被拖慢；紧凑日期解析；缺省日期落收到时间。
+
 ## Execution Handoff
 
 - Create the worktree first via `superpowers:using-git-worktrees`; do not implement in `feat/geo-ip-dbs`.

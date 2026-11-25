@@ -84,6 +84,22 @@ function normalizedBody(raw: unknown, params: URLSearchParams, aliases: Record<s
 function normalizeConversionDate(value: unknown): string | null | undefined {
   if (value === undefined || value === "") return undefined;
   if (typeof value !== "string") return null;
+  // Affiliate templates commonly send a compact `YYYYMMDD` date. It is not a critical field:
+  // when the network omits it entirely, the INSERT keeps its receipt-time COALESCE default.
+  const compact = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
+  if (compact) {
+    const year = Number(compact[1]);
+    const month = Number(compact[2]);
+    const day = Number(compact[3]);
+    const calendarDate = new Date(Date.UTC(year, month - 1, day));
+    if (
+      calendarDate.getUTCFullYear() !== year ||
+      calendarDate.getUTCMonth() !== month - 1 ||
+      calendarDate.getUTCDate() !== day
+    )
+      return null;
+    return calendarDate.toISOString();
+  }
   if (
     value.length > 64 ||
     !/^\d{4}-\d{2}-\d{2}(?:[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(value)
@@ -175,7 +191,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
   }
   body.conversionId = body.conversionId.trim();
   const createdAt = normalizeConversionDate(body.createdAt);
-  if (createdAt === null) return c.json({ ok: false, status: 400, error: "date must be ISO-8601" }, 400);
+  if (createdAt === null) return c.json({ ok: false, status: 400, error: "date must be ISO-8601 or YYYYMMDD" }, 400);
   // F5：金额/币种/唯一标记严格校验；非法值明确 400，不静默落 0。
   // #346（Keitaro 口径，docs.keitaro.io postback.html Optional Parameters）：revenue/payout
   // 「Positive and negative values are supported」——负值 = rejected 扣回对冲，入账后报表 SUM
