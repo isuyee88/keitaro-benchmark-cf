@@ -138,7 +138,7 @@ Alphabet: `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. Encoding prepends two `0` bits to 
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run src/lib/crockford-base32.test.ts`
-Expected: PASS (4 tests).
+Expected: PASS (5 tests).
 
 - [ ] **Step 5: Commit**
 
