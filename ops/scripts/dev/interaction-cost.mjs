@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global window, addEventListener */
 // ops/scripts/dev/interaction-cost.mjs —— 交互成本基线（点击次数 + 鼠标移动距离）。
 // 目标（用户验收口径）：同一业务逻辑的点击次数与鼠标移动范围要可测量、可回归，并逐步低于行业平均。
 // 用法：
@@ -102,6 +103,8 @@ const ok = results.filter((r) => r.ok);
 if (ok.length) {
   const clicks = ok.reduce((n, r) => n + r.clicks, 0);
   const travel = ok.reduce((n, r) => n + r.travelPx, 0);
-  console.log(`summary: tasks=${ok.length}/${results.length} clicks=${clicks} travelPx=${travel} avgTravelPx=${Math.round(travel / ok.length)}`);
+  console.log(
+    `summary: tasks=${ok.length}/${results.length} clicks=${clicks} travelPx=${travel} avgTravelPx=${Math.round(travel / ok.length)}`,
+  );
 }
 process.exit(results.every((r) => r.ok) ? 0 : 1);
