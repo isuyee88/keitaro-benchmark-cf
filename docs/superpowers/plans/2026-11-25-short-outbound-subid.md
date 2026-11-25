@@ -153,6 +153,7 @@ git commit -m "feat(subid): add Crockford Base32 click reference codec"
 
 **Files:**
 - Create: `shared/click-attribution.ts`
+- Create: `shared/click-attribution.test.ts`
 - Create: `src/lib/click-attribution-workerd.test.ts`
 - Modify: `src/durable/ClickContextShard.ts`
 - Modify: `src/lib/click-context-store.ts`
@@ -170,7 +171,7 @@ git commit -m "feat(subid): add Crockford Base32 click reference codec"
 
 - [ ] **Step 1: Write the failing unit test for the builder**
 
-Add to `shared/click-attribution.test.ts`:
+Create `shared/click-attribution.test.ts` with:
 
 ```ts
 it("builds a seven-day record with normalized empty slots", () => {
