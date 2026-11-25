@@ -77,6 +77,7 @@ describe("Network parameters from click to conversion", () => {
             ),
           ],
         ]);
+        const attribution = new Map<string, { clickId: string }>();
         const env = {
           ENVIRONMENT: "test",
           DB: db,
@@ -85,6 +86,20 @@ describe("Network parameters from click to conversion", () => {
           DOMAIN_CONFIG_CACHE: { get: async (key: string) => cache.get(key) ?? null },
           CLICK_AE: { writeDataPoint: vi.fn() },
           UNIQUE_DO: { idFromName: () => ({}), get: () => ({ isUnique: async () => ({ isUnique: true }) }) },
+          // 出站短引用写归因；回传按 click UUID 读回（与生产 DO 同语义）。
+          CLICK_CONTEXT_DO: {
+            idFromName: () => "attribution",
+            get: () => ({
+              putAttribution: async (record: { clickId: string }) => {
+                attribution.set(record.clickId, record);
+                return "captured";
+              },
+              getAttribution: async (clickId: string) =>
+                attribution.has(clickId)
+                  ? { status: "captured", record: attribution.get(clickId) }
+                  : { status: "pending" },
+            }),
+          },
           POSTBACK_RATE_LIMITER: { limit: async () => ({ success: true }) },
         } as never;
         const token = await createCt3().sign(

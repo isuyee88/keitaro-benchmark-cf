@@ -5,8 +5,10 @@
 // 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
 import { Hono } from "hono";
 import { drainConversionContexts } from "../lib/conversion-context";
-import type { Env } from "../types";
+import type { Ct3TokenPayload, Env } from "../types";
 import { createCt3 } from "../lib/ct3";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
+import { getClickAttribution } from "../lib/click-context-store";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
@@ -193,18 +195,44 @@ postback.on(["GET", "POST"], "/", async (c) => {
     return c.json({ ok: false, status: 400, error: "isUnique must be boolean" }, 400);
   }
 
-  // 3) clickId 有效性：验签（clickId 必须是可解析的 ct3 token，防伪造点击 id）
+  // 3) clickId 有效性：短点击引用（26 位 Crockford Base32）先解码为 click UUID 并读归因记录；
+  //    非短串回落旧 ct3 验签路径（过渡期兼容，回传双格式始终在线——见 spec §5.6）。
   // #444：归因窗口可配置（Settings → Main，分钟）。超窗与签名非法同样拒绝，
   // 但错误文案区分「窗口外」与「令牌无效」，便于联盟侧排查；两者都不回显签名细节。
   const windowMs = runtime.main.attributionWindowMinutes * 60_000;
-  const clickPayload = await ct3.verify(
-    body.clickId,
-    env.CLICK_TOKEN_SECRET,
-    env.CLICK_TOKEN_SECRET_PREVIOUS,
-    windowMs,
-  );
-  if (!clickPayload) {
-    return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
+  const shortClickId = decodeOutboundSubIdToUuid(body.clickId);
+  let clickPayload: Ct3TokenPayload | null;
+  if (shortClickId) {
+    const lookup = await getClickAttribution(env, shortClickId);
+    // 存储不可用（DO 异常/超时）≠ 令牌非法：503 可重试，避免把写入失败误报成永久 422。
+    if (lookup.status === "unavailable") {
+      return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
+    }
+    // invalid/pending/记录不存在/expired 一律 422（无法区分「从未写入」与「伪造」）。
+    if (lookup.status !== "captured") {
+      return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
+    }
+    const record = lookup.record;
+    if (Date.now() - Date.parse(record.capturedAt) > windowMs) {
+      return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
+    }
+    // 用记录构造与 ct3 负载同形的对象：后续归因冲突校验与转化写入路径保持不变。
+    clickPayload = {
+      clickId: shortClickId,
+      campaignId: record.campaignId,
+      offerId: record.offerId,
+      flowId: record.flowId,
+      landingId: record.landingId,
+      variant: "",
+      sourceId: record.sourceId,
+      issuedAt: record.capturedAt,
+      attributionLocked: true,
+    };
+  } else {
+    clickPayload = await ct3.verify(body.clickId, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS, windowMs);
+    if (!clickPayload) {
+      return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
+    }
   }
   if (
     attributionFields.some(
