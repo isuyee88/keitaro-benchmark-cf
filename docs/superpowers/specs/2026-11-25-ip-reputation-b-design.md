@@ -134,3 +134,8 @@ B3（运营）：点击明细列/筛选、Geo 页索引状态、文档。
 - KV 读放大：单桶 + Cache API；`ph-ipdb` 监控；超标则退回 ASN-only 模式（开关）。
 - 索引重建写配额：增量 diff + 每日一次；失败保留旧代。
 - 报表口径：blocked 走独立 index，现有查询不变；回滚只需关闭 `ip_reputation.enabled`。
+## 8. 实施记录
+
+- 2026-11-25：B1/B2 + Simulate traffic 合并（PR #568，merge `3d46a09`）；独立复审 `VERDICT: APPROVED`。
+- 本记录 PR 仅用于对齐 release 门禁的 merge/head tree：不改变功能代码。
+- 上线后仍需：启用 `ip_reputation`（observe）→ 抓取 17 源 → 重建索引 → Simulate traffic 分类矩阵 → 再切换 enforce。
