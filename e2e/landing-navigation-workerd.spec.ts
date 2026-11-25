@@ -11,10 +11,10 @@ const esbuildPackage: string = "esbuild";
 const wranglerPackage: string = "wrangler";
 // Worker modules are checked by tsconfig.json, outside the browser DOM type graph.
 const sqliteFixtureModule: string = "../src/lib/testing/sqlite-d1";
-const clickTokenModule: string = "../src/lib/ct3";
+const clickReferenceModule: string = "../src/lib/crockford-base32";
 const adminTokenModule: string = "../src/lib/jwt";
 const { createTestD1 } = await import(sqliteFixtureModule);
-const { createCt3 } = await import(clickTokenModule);
+const { decodeOutboundSubIdToUuid } = await import(clickReferenceModule);
 const { signJwt } = await import(adminTokenModule);
 const { Miniflare } = await import(miniflarePackage);
 const { build } = await import(esbuildPackage);
@@ -332,15 +332,11 @@ test.describe("real workerd assets and Chromium Landing delivery navigation", ()
             expect(final.uniqueCalls).toBe(atLanding.uniqueCalls);
             expect(final.clicks[0].doubles.slice(0, 2)).toEqual([1, 1.25]);
             expect(final.progression.map((point) => point.blobs[1])).toEqual(["landing_view", "offer_visit"]);
-            const root = await createCt3().verify(finalUrl.searchParams.get("subid")!, secret, "");
-            expect(root).toMatchObject({
-              clickId: final.clicks[0].blobs[0],
-              campaignId: String(campaign.id),
-              flowId: String(flow.id),
-              landingId: String(landing.id),
-              offerId: String(offer.id),
-            });
-            expect(final.progression.map((point) => point.blobs[3])).toEqual([root!.clickId, root!.clickId]);
+            const outboundSubId = finalUrl.searchParams.get("subid")!;
+            expect(outboundSubId).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/i);
+            const decodedClickId = decodeOutboundSubIdToUuid(outboundSubId)!;
+            expect(decodedClickId).toBe(final.clicks[0].blobs[0]);
+            expect(final.progression.map((point) => point.blobs[3])).toEqual([decodedClickId, decodedClickId]);
             expect(JSON.stringify(final)).not.toContain("cte2.");
             const externalVisits = requests.filter((request) => request.path.endsWith(`/${label}`));
             expect(externalVisits.filter((request) => request.kind !== "asset").map((request) => request.kind)).toEqual(

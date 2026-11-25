@@ -70,6 +70,15 @@ describe("fixed QA acceptance contract", () => {
     ])
       await expect(parseOffer(params)).rejects.toThrow();
   });
+  it("accepts the 26-char short click reference without fabricating attribution facts", async () => {
+    const short = "3F3WP3M48H88H86CT48HANASK6";
+    await expect(parseOffer(new URLSearchParams({ subid: short }))).resolves.toEqual({ clickId: short });
+    const lower = short.toLowerCase();
+    await expect(parseOffer(new URLSearchParams({ subid: lower }))).resolves.toEqual({ clickId: lower });
+    // Truncated/overlong values, a Crockford-excluded character and separators are not the short form.
+    for (const value of ["0".repeat(25), "0".repeat(27), "0123456789ABCDEFGHJKMNPQRU", "3F3W-3M48H88H86CT48HANASK6"])
+      await expect(parseOffer(new URLSearchParams({ subid: value }))).rejects.toThrow();
+  });
   it("accepts the current attributionLocked token schema but never a mismatched type", async () => {
     const payload = JSON.parse(Buffer.from(subid.slice(23), "base64url").toString("utf8"));
     const locked = (value: unknown) =>

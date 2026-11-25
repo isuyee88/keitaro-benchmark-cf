@@ -2254,7 +2254,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         : "外部落地页可使用同一稳定投放地址，目标按已保存的 Campaign / Flow 配置选择。"}
                     </p>
                     <p className="text-xs text-[var(--tc-muted)]">
-                      subid 是系统为每次点击生成的签名归因凭据，无需手动填写；公开跟踪链接不需要附加 token。
+                      subid 是系统为每次点击生成的点击 ID，无需手动填写；公开跟踪链接不需要附加 token。
                     </p>
                     <button
                       type="button"

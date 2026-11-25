@@ -7,10 +7,12 @@ import { syncCampaignConfig } from "../lib/campaign-config";
 import { adminRequest } from "../lib/testing/admin-request";
 import { mutateCampaignClickApiToken } from "../lib/click-api-token";
 import { resetLiveConfigCacheMemos } from "../lib/live-config-cache";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 
 describe("Campaign link to independent runtime and primary capacity", () => {
   let fixture: Awaited<ReturnType<typeof independentFixture>>;
   let values: Map<string, string>;
+  let putAttribution: ReturnType<typeof vi.fn>;
   const ct3 = createCt3();
   beforeEach(async () => {
     // Each in-memory D1 fixture represents a fresh Worker isolate with reused IDs.
@@ -32,6 +34,11 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     fixture.env.UNIQUE_DO = {
       idFromName: () => "campaign",
       get: () => ({ isUnique: vi.fn().mockResolvedValue({ isUnique: true }) }),
+    } as unknown as DurableObjectNamespace;
+    putAttribution = vi.fn().mockResolvedValue({ status: "captured" });
+    fixture.env.CLICK_CONTEXT_DO = {
+      idFromName: () => "attribution",
+      get: () => ({ putAttribution, putContext: vi.fn().mockResolvedValue({ status: "captured" }) }),
     } as unknown as DurableObjectNamespace;
     const campaign = await fixture.DB.prepare("SELECT * FROM campaigns WHERE id=1").first();
     await syncCampaignConfig(fixture.env.DOMAIN_CONFIG_CACHE, { ...campaign, id: "1" });
@@ -65,15 +72,16 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     expect(response.status).toBe(302);
     const target = new URL(response.headers.get("location")!);
     expect(target.hostname).toBe("offer.example");
-    const actual = await ct3.verify(target.searchParams.get("subid")!, runtimeSecret, "");
-    expect(actual).toMatchObject({
+    const outboundClickId = decodeOutboundSubIdToUuid(target.searchParams.get("subid")!);
+    expect(putAttribution).toHaveBeenCalledOnce();
+    expect(putAttribution.mock.calls[0][0]).toMatchObject({
+      clickId: outboundClickId,
       campaignId: "1",
       flowId: "2",
       offerId: "4",
       landingId: "",
-      attributionLocked: true,
     });
-    expect(actual?.clickId).not.toBe(fixture.root.clickId);
+    expect(outboundClickId).not.toBe(fixture.root.clickId);
     expect(fixture.writeClick).toHaveBeenCalledTimes(1);
     expect(fixture.writeClick.mock.calls[0][0].doubles).toEqual([1, 1.25, 0, 1, 0, 0, expect.any(Number), 5]);
     expect(fixture.writeProgression).not.toHaveBeenCalled(); // Authority is installed separately.
@@ -94,10 +102,19 @@ describe("Campaign link to independent runtime and primary capacity", () => {
       expect(response.status).toBe(302);
       const target = new URL(response.headers.get("location")!);
       expect(target.hostname).toBe("alternative.example");
-      expect(await ct3.verify(target.searchParams.get("subid")!, runtimeSecret, "")).toMatchObject({
-        offerId: "5",
-        attributionLocked: true,
-      });
+      const outbound = target.searchParams.get("subid")!;
+      if (mode === "paired") {
+        // paired 行回落 click.ts 传统 offer 分支：出站是短引用，归因落在 DO。
+        const attribution = putAttribution.mock.calls.at(-1)![0];
+        expect(decodeOutboundSubIdToUuid(outbound)).toBe(attribution.clickId);
+        expect(attribution).toMatchObject({ campaignId: "1", flowId: "2", offerId: "5" });
+      } else {
+        // independent 交付由 delivery runtime 生成出站目标：短引用 + 归因记录。
+        expect(putAttribution).toHaveBeenCalledOnce();
+        const attribution = putAttribution.mock.calls[0][0];
+        expect(decodeOutboundSubIdToUuid(outbound)).toBe(attribution.clickId);
+        expect(attribution).toMatchObject({ campaignId: "1", flowId: "2", offerId: "5" });
+      }
       expect(fixture.writeClick).toHaveBeenCalledTimes(1);
       expect(fixture.writeClick.mock.calls[0][0].blobs[1]).toBe("5");
     },
@@ -195,7 +212,7 @@ describe("Campaign link to independent runtime and primary capacity", () => {
       expect(body.body).toBe(body.info.url);
       const target = new URL(body.info.url);
       expect(target.hostname).toBe("offer.example");
-      expect(target.searchParams.get("subid")).toBe(body.info.token);
+      expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(body.info.sub_id);
       expect(await ct3.verify(body.info.token, runtimeSecret, "")).toMatchObject({
         campaignId: "1",
         flowId: "2",

@@ -141,11 +141,18 @@ export function capability(params: URLSearchParams): string {
 const identifier = (value: unknown, empty = false): value is string =>
   typeof value === "string" && ((empty && value === "") || /^[A-Za-z0-9_-]{1,64}$/.test(value));
 
+const SHORT_SUBID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+
 /** Shape checks only: acceptance independently verifies this signed token in memory. */
 export async function parseOffer(params: URLSearchParams): Promise<Record<string, string>> {
   strictParams(params, ["subid"]);
   const token = params.get("subid");
-  if (!token || token.length > LIMITS.capabilityChars || !/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$/.test(token)) reject();
+  if (!token || token.length > LIMITS.capabilityChars) reject();
+  // Current outbound subid: a 26-char Crockford Base32 click reference. It carries no offer
+  // facts, so acceptance must read campaign/offer/flow from the observed offer URL instead.
+  // The returned clickId is the raw 26-char reference, not a UUID.
+  if (SHORT_SUBID.test(token)) return { clickId: token };
+  if (!/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$/.test(token)) reject();
   let input: unknown;
   try {
     const payload = token.slice(23).replace(/-/g, "+").replace(/_/g, "/");

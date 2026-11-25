@@ -16,6 +16,7 @@ import type { CampaignConfig } from "./campaign-config";
 import { safeIndependentOfferUrl as safeOfferUrl } from "./independent-offer-url";
 import type { VisitorPairedRow } from "./visitor-binding";
 import { hotPathSession } from "./hot-path-session";
+import { emitOutboundSubId } from "./outbound-subid";
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
 export interface IndependentTargetChoice {
@@ -260,12 +261,25 @@ export async function prepareRuntimeOfferResponse(
     },
     env.CLICK_TOKEN_SECRET,
   );
+  // 出站 subid 只承载短点击引用并落归因；entryToken 仍用于 Click API info.token 与 reportDecision。
+  const outboundSubId = await emitOutboundSubId(
+    env,
+    {
+      clickId: root.clickId,
+      campaignId: version.campaignId,
+      offerId: actual.offerId,
+      flowId: version.flowId,
+      landingId,
+      sourceId: root.sourceId || "",
+    },
+    entryToken,
+  );
   const url = buildOfferRedirectUrl(
     actual.url,
-    entryToken,
+    outboundSubId,
     "subid",
-    outbound(current, version, entryToken, macros),
-    networkOfferOutboundParams(actual.networkOfferParameters, entryToken, {
+    outbound(current, version, outboundSubId, macros),
+    networkOfferOutboundParams(actual.networkOfferParameters, outboundSubId, {
       ...macros,
       offer_id: actual.offerId,
       campaign_id: version.campaignId,

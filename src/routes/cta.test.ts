@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCtaRouter } from "./cta";
 import { signCtaToken } from "../lib/cta-token";
-import { createCt3 } from "../lib/ct3";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import {
   independentFixture,
   runtimeClick,
@@ -44,14 +44,19 @@ async function setup(stage: "before_click" | "after_click" = "after_click") {
     runtimeSecret,
   );
   const gate = vi.fn().mockResolvedValue("business:runtime-v1");
+  const putAttribution = vi.fn().mockResolvedValue("captured");
+  fixture.env.CLICK_CONTEXT_DO = {
+    idFromName: (name: string) => name,
+    get: () => ({ putAttribution }),
+  } as unknown as Env["CLICK_CONTEXT_DO"];
   const app = new Hono<{ Bindings: Env }>().route("/cta", createCtaRouter({ captureGeneration: gate }));
-  return { f: fixture, token, app, gate };
+  return { f: fixture, token, app, gate, putAttribution };
 }
 describe("GET /cta/:capability", () => {
   it.each(["before_click", "after_click"] as const)(
     "continues %s once per request without entry or uniqueness writes",
     async (stage) => {
-      const { f, token, app } = await setup(stage);
+      const { f, token, app, putAttribution } = await setup(stage);
       const response = await app.request(
         `${runtimeOrigin}/cta/${token}?cost=900&keyword=untrusted`,
         { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537.36" } },
@@ -61,8 +66,16 @@ describe("GET /cta/:capability", () => {
       const url = new URL(response.headers.get("Location")!);
       expect(url.searchParams.get("cost")).toBe("1.25");
       expect(url.searchParams.get("keyword")).toBe("signed-entry");
-      const final = await createCt3().verify(url.searchParams.get("subid")!, runtimeSecret, "");
-      expect(final).toMatchObject({ clickId: runtimeClick, offerId: "4", landingId: "3", attributionLocked: true });
+      expect(decodeOutboundSubIdToUuid(url.searchParams.get("subid")!)).toBe(runtimeClick);
+      expect(putAttribution).toHaveBeenCalledOnce();
+      expect(putAttribution.mock.calls[0][0]).toMatchObject({
+        clickId: runtimeClick,
+        campaignId: "1",
+        flowId: "2",
+        offerId: "4",
+        landingId: "3",
+        sourceId: "",
+      });
       expect(f.writeClick).not.toHaveBeenCalled();
       expect(f.unique).not.toHaveBeenCalled();
       expect(f.writeProgression).toHaveBeenCalledTimes(1);

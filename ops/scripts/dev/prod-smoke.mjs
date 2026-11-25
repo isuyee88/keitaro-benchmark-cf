@@ -1,3 +1,5 @@
+import { decodeOutboundSubIdToUuid } from "../../../src/lib/crockford-base32.ts";
+
 /** Explicit retained test objects; no default production IDs and no automatic creation or teardown. */
 export function parseSmokeFixture(value) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -211,31 +213,30 @@ export async function verifyConfiguredClick({ base, fixture, adminToken, request
     return { ok: false, detail: "Click response unavailable; outcome is uncertain and no retry was made." };
   }
   let destination;
-  let actualPayload;
+  let subId;
   try {
     const location = clicked.headers.get("location");
     destination = new URL(location);
     const tokens = destination.searchParams.getAll("subid");
-    if (tokens.length === 1) actualPayload = readCt3Payload(tokens[0]);
+    if (tokens.length === 1) subId = tokens[0];
   } catch {
     /* failure below */
   }
+  // The outbound subid is now a 26-char Crockford Base32 click reference: it carries no
+  // campaign/offer/flow/landing fields, so only its shape and decoded click identity are checked.
+  const decodedClickId = typeof subId === "string" ? decodeOutboundSubIdToUuid(subId) : null;
   const ok =
     clicked.status === 302 &&
     destination?.origin === expectedLocationOrigin &&
     !destination.username &&
     !destination.password &&
-    actualPayload?.campaignId === config.campaignId &&
-    actualPayload?.flowId === config.flowId &&
-    actualPayload?.offerId === config.offerId &&
-    actualPayload?.landingId === "" &&
-    Boolean(actualPayload?.clickId) &&
-    actualPayload.clickId !== issuedPayload.clickId &&
-    Date.parse(actualPayload.issuedAt) <= Date.now() + 5 * 60 * 1000 &&
-    Date.now() - Date.parse(actualPayload.issuedAt) <= 15 * 60 * 1000;
+    typeof subId === "string" &&
+    subId.length === 26 &&
+    Boolean(decodedClickId) &&
+    decodedClickId !== issuedPayload.clickId;
   return {
     ok,
-    detail: `HTTP ${clicked.status}; configured destination and selected target ${ok ? "matched" : "not matched"}; single click, no redirect followed.`,
+    detail: `HTTP ${clicked.status}; configured destination and 26-char click reference ${ok ? "matched" : "not matched"} (no campaign/offer fields in the subid); single click, no redirect followed.`,
   };
 }
 

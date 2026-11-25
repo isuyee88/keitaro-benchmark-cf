@@ -5,7 +5,7 @@ import {
   verifyCtaDeliveryToken,
   type CtaDeliveryTokenPayload,
 } from "./cta-token";
-import { createCt3 } from "./ct3";
+import { decodeOutboundSubIdToUuid } from "./crockford-base32";
 import * as capacity from "./offer-capacity";
 import {
   saveFlowDeliveryVersion,
@@ -117,7 +117,12 @@ async function fixture(options: FixtureOptions = {}) {
           ],
         },
   );
-  return { ...base, landing, version };
+  const putAttribution = vi.fn().mockResolvedValue("captured");
+  base.env.CLICK_CONTEXT_DO = {
+    idFromName: (name: string) => name,
+    get: () => ({ putAttribution }),
+  } as unknown as DurableObjectNamespace;
+  return { ...base, landing, version, putAttribution };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const context = {
@@ -249,14 +254,15 @@ describe("immutable v2 Landing delivery executor", () => {
           expect(onward.response.headers.get("referrer-policy")).toBe("no-referrer");
           const url = new URL(onward.url!);
           expect(url.origin).toBe("https://offer.example");
-          expect(await createCt3().verify(url.searchParams.get("subid")!, runtimeSecret, "")).toMatchObject({
+          expect(decodeOutboundSubIdToUuid(url.searchParams.get("subid")!)).toBe(runtimeClick);
+          expect(f.putAttribution).toHaveBeenCalledOnce();
+          expect(f.putAttribution.mock.calls[0][0]).toMatchObject({
             clickId: runtimeClick,
             campaignId: "1",
             flowId: "2",
             landingId: "3",
             offerId: "4",
             sourceId: "6",
-            attributionLocked: true,
           });
           expect(f.writeProgression).toHaveBeenCalledTimes(2);
           expect(f.writeProgression.mock.calls[0][0].blobs).toContain("landing_view");
@@ -500,11 +506,14 @@ describe("immutable v2 Landing delivery executor", () => {
       expect(url.searchParams.get("kw")).toBe("café & + test");
       expect(url.searchParams.get("campaign_kw")).toBe("café & + test");
       expect(url.searchParams.get("tid")).toBe(url.searchParams.get("subid"));
-      expect(await createCt3().verify(url.searchParams.get("subid")!, runtimeSecret, "")).toMatchObject({
+      expect(decodeOutboundSubIdToUuid(url.searchParams.get("subid")!)).toBe(runtimeClick);
+      expect(f.putAttribution).toHaveBeenCalledOnce();
+      expect(f.putAttribution.mock.calls[0][0]).toMatchObject({
         clickId: runtimeClick,
         sourceId: "6",
         offerId: "5",
         landingId: "3",
+        campaignId: "1",
       });
       noEntryAccounting(f);
     },

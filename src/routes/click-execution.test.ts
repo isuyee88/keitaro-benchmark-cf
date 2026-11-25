@@ -201,10 +201,16 @@ describe("shared click execution", () => {
     [{}, {}],
   ])("does not save new context under collection suppression or unconfirmed privacy", async (flow, settings) => {
     const f = setup(flow, settings);
-    const get = vi.fn();
-    f.env.CLICK_CONTEXT_DO = { idFromName: () => "id", get } as unknown as Env["CLICK_CONTEXT_DO"];
+    const contextGet = vi.fn();
+    const attributionGet = vi.fn(() => ({ putAttribution: async () => "captured" }));
+    f.env.CLICK_CONTEXT_DO = {
+      idFromName: (name: string) => name,
+      get: (id: string) => (id.startsWith("click-attr:v1:") ? attributionGet() : contextGet()),
+    } as unknown as Env["CLICK_CONTEXT_DO"];
     expect((await f.run()).status).toBe(302);
-    expect(get).not.toHaveBeenCalled();
+    // Attribution records are privacy-independent; only the entry context namespace stays unwritten.
+    expect(contextGet).not.toHaveBeenCalled();
+    expect(attributionGet).toHaveBeenCalledOnce();
   });
 
   it("keeps the redirect and explicitly records an unavailable durable capture", async () => {

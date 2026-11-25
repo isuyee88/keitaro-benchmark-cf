@@ -3,6 +3,7 @@ import { app } from "../app";
 import { UniqueShard } from "../durable/UniqueShard";
 import { independentFixture, runtimeOrigin, runtimeSecret } from "../lib/testing/independent-runtime-fixture";
 import { createCt3 } from "../lib/ct3";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows } from "../lib/flow-config";
 import { VISITOR_COOKIE_NAME } from "../lib/visitor-binding";
@@ -15,6 +16,7 @@ vi.mock("../lib/landing-cta", () => ({
 describe("Campaign browser affinity through entry and CTA", () => {
   let f: Awaited<ReturnType<typeof independentFixture>>;
   let shard: UniqueShard;
+  const putAttribution = vi.fn();
   const ct3 = createCt3();
   beforeEach(async () => {
     f = await independentFixture("after_click");
@@ -57,6 +59,11 @@ describe("Campaign browser affinity through entry and CTA", () => {
     };
     shard = new UniqueShard({ storage, id: { name: "1" } } as never, f.env as never);
     f.env.UNIQUE_DO = { idFromName: (name: string) => name, get: () => shard } as unknown as DurableObjectNamespace;
+    putAttribution.mockReset().mockResolvedValue({ status: "captured" });
+    f.env.CLICK_CONTEXT_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ putAttribution }),
+    } as unknown as DurableObjectNamespace;
     await publish();
   });
   afterEach(() => {
@@ -83,7 +90,10 @@ describe("Campaign browser affinity through entry and CTA", () => {
     const response = await app.request(url, { headers: { cookie } }, f.env);
     expect(response.status).toBe(302);
     const target = new URL(response.headers.get("location")!);
-    return (await ct3.verify(target.searchParams.get("subid")!, runtimeSecret, ""))!;
+    expect(putAttribution).toHaveBeenCalled();
+    const attribution = putAttribution.mock.calls.at(-1)![0];
+    expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(attribution.clickId);
+    return attribution;
   }
 
   it("slo binds at After CTA, reuses the original Offer and never adds an entry at CTA", async () => {

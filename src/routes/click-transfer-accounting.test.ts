@@ -4,11 +4,13 @@ import { createCt3 } from "../lib/ct3";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows } from "../lib/flow-config";
 import { independentFixture, runtimeOrigin, runtimeSecret } from "../lib/testing/independent-runtime-fixture";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 
 describe("Campaign transfer observations and single-entry cost", () => {
   let fixture: Awaited<ReturnType<typeof independentFixture>>;
   let values: Map<string, string>;
   const unique = vi.fn();
+  const putAttribution = vi.fn();
   const idFromName = vi.fn((name: string) => name);
   const getShard = vi.fn(() => ({ isUnique: unique }));
   const ct3 = createCt3();
@@ -36,9 +38,14 @@ describe("Campaign transfer observations and single-entry cost", () => {
       },
     } as unknown as KVNamespace;
     unique.mockReset().mockResolvedValue({ isUnique: true });
+    putAttribution.mockReset().mockResolvedValue({ status: "captured" });
     idFromName.mockClear();
     getShard.mockClear();
     fixture.env.UNIQUE_DO = { idFromName, get: getShard } as unknown as DurableObjectNamespace;
+    fixture.env.CLICK_CONTEXT_DO = {
+      idFromName: () => "attribution",
+      get: () => ({ putAttribution }),
+    } as unknown as DurableObjectNamespace;
     await publish();
   });
   afterEach(() => fixture.DB.close());
@@ -64,13 +71,15 @@ describe("Campaign transfer observations and single-entry cost", () => {
   async function delivered(response: Response) {
     expect(response.status).toBe(302);
     const url = new URL(response.headers.get("location")!);
-    const token = await ct3.verify(url.searchParams.get("subid")!, runtimeSecret, "");
-    expect(token).toMatchObject({ sourceId: "9", offerId: "4", attributionLocked: true });
+    expect(putAttribution).toHaveBeenCalledOnce();
+    const attribution = putAttribution.mock.calls[0][0];
+    expect(decodeOutboundSubIdToUuid(url.searchParams.get("subid")!)).toBe(attribution.clickId);
+    expect(attribution).toMatchObject({ sourceId: "9", offerId: "4" });
     expect(url.searchParams.get("cost")).toBe("1.25");
     expect(url.searchParams.get("source")).toBe("9");
     expect(url.searchParams.get("keyword")).toBe("root-keyword");
     expect(url.searchParams.get("sub_id_1")).toBe("root-sub");
-    return token!;
+    return attribution;
   }
 
   it("does not transfer suppressed original cost to the terminal Campaign", async () => {
@@ -142,6 +151,8 @@ describe("Campaign transfer observations and single-entry cost", () => {
       .bind(JSON.stringify({ allowCollectingData: false }))
       .run();
     await delivered(await click());
+    // 归因落库与采集开关无关（emitOutboundSubId 始终持久化），但唯一性 DO 与 AE 不参与。
+    expect(putAttribution).toHaveBeenCalledOnce();
     expect(idFromName).not.toHaveBeenCalled();
     expect(getShard).not.toHaveBeenCalled();
     expect(unique).not.toHaveBeenCalled();

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
+import { encodeUuidToOutboundSubId } from "../lib/crockford-base32";
+import { buildClickAttribution, type ClickAttributionV1 } from "../../shared/click-attribution";
 import type { Ct3TokenPayload } from "../types";
 
 // 回传端点单元测试（M4 真写）：POST /api/postback → conversions 幂等落库。
@@ -116,6 +118,42 @@ async function postBody(over: Record<string, unknown>, env: Record<string, unkno
     },
     env,
   );
+}
+
+/** Build a validated attribution record for a short-reference lookup. */
+function attributionRecord(
+  clickId: string,
+  fields: Partial<
+    Pick<ClickAttributionV1, "campaignId" | "offerId" | "flowId" | "landingId" | "sourceId" | "capturedAt">
+  > = {},
+): ClickAttributionV1 {
+  return buildClickAttribution({
+    clickId,
+    campaignId: fields.campaignId ?? "camp-attr",
+    offerId: fields.offerId,
+    flowId: fields.flowId,
+    landingId: fields.landingId,
+    sourceId: fields.sourceId,
+    capturedAt: fields.capturedAt,
+  });
+}
+
+type AttributionLookup =
+  { status: "captured"; record: ClickAttributionV1 } | { status: "pending" | "expired" } | "unavailable";
+
+/** CLICK_CONTEXT_DO stub: `unavailable` throws so the store wrapper maps it to 503. */
+function attributionDo(lookup: AttributionLookup, seen: string[] = []) {
+  return {
+    idFromName: () => "attribution",
+    get: () => ({
+      putAttribution: async () => "captured",
+      getAttribution: async (clickId: string) => {
+        if (lookup === "unavailable") throw new Error("attribution storage down");
+        seen.push(clickId);
+        return lookup;
+      },
+    }),
+  } as unknown as DurableObjectNamespace;
 }
 
 beforeEach(() => {
@@ -752,4 +790,103 @@ it("returns 409 for a tid replay with different signed click attribution", async
   expect(
     (await db.prepare("SELECT revenue FROM conversions WHERE conversion_id='immutable-tid'").first()).revenue,
   ).toBe(10);
+});
+
+describe("short click reference resolution", () => {
+  it("attributes a short subid through the stored record", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const subid = encodeUuidToOutboundSubId(clickId);
+    const seen: string[] = [];
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo(
+        {
+          status: "captured",
+          record: attributionRecord(clickId, {
+            campaignId: "12",
+            offerId: "34",
+            flowId: "5",
+            landingId: "",
+            sourceId: "fb-ads",
+          }),
+        },
+        seen,
+      ),
+    });
+    const res = await postBody({ clickId: subid, conversionId: "c1", status: "sale", payout: 10 }, env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { meta: { clickId: string } };
+    expect(body.meta.clickId).toBe(clickId);
+    expect(seen).toEqual([clickId]);
+  });
+
+  it("rejects a truncated short reference as an invalid token", async () => {
+    const env = envOver();
+    const res = await postBody({ clickId: "0".repeat(25), conversionId: "c-short", status: "sale" }, env);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "invalid_click_token_or_outside_attribution_window" });
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("rejects a stored record captured outside the attribution window", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const stale = new Date(Date.now() - 8 * 86_400_000).toISOString();
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo({
+        status: "captured",
+        record: attributionRecord(clickId, { capturedAt: stale }),
+      }),
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-stale", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "invalid_click_token_or_outside_attribution_window" });
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("rejects an expired attribution record without writing", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({ CLICK_CONTEXT_DO: attributionDo({ status: "expired" }) });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-expired", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(422);
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("returns 503 when attribution storage is unavailable", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({ CLICK_CONTEXT_DO: attributionDo("unavailable") });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-unavailable", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: "attribution storage unavailable" });
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("rejects body attribution that conflicts with the stored record", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo({ status: "captured", record: attributionRecord(clickId, { campaignId: "12" }) }),
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-conflict", status: "sale", campaignId: "99" },
+      env,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "signed attribution cannot be overridden" });
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("still accepts legacy ct3 tokens unchanged", async () => {
+    const payload = makePayload();
+    const token = await ct3.sign(payload, SECRET);
+    const res = await postBody({ clickId: token, conversionId: "c-legacy", status: "sale" }, envOver());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ meta: { clickId: payload.clickId, conversionId: "c-legacy" } });
+  });
 });

@@ -1,8 +1,8 @@
 // attribution-e2e-cloud.mjs —— M4.2 云端端到端：点击 → postback 背填 → 归因读模型回查。
 // 断言链：
-//   E1 GET /c/<ct3> → 302（点击进 AE）
-//   E2 POST /api/postback → 200 且 meta.attribution=updated（同步背填 conversion_attribution）
-//   E3 GET /api/attribution?clickId= → conversion 非 null 且 campaign/offer/flow/landing 与 token 一致
+//   E1 GET /c/<ct3> → 302（点击进 AE）；出站 subid 为 26 位 Crockford Base32 点击引用
+//   E2 POST /api/postback（带该引用）→ 200，meta.clickId 解码为本次 click UUID
+//   E3 GET /api/attribution?clickId=<decoded> → conversion 非 null 且 campaign/offer/flow/landing 与本次点击一致
 // 经代理达 workers.dev（大陆直连被拦）。密钥从环境注入，不落仓库：
 //   需 CLICK_TOKEN_SECRET、POSTBACK_KEY，加 ADMIN_TOKEN 或 ADMIN_USERNAME/ADMIN_PASSWORD。
 // 注意：AE 入库有秒级延迟，E3 轮询最多 60s；超时如实 FAIL，不掩盖。
@@ -79,7 +79,8 @@ async function main() {
   );
 
   // E1 点击 → 302（offer KV 需已 seed，见 ops/runbook/deploy.md §4）
-  // F1 起：clickId 每击新建，出站 token 在 Location 的 subid 里；postback 必须用它。
+  // F1 起：clickId 每击新建，出站 subid 是 26 位点击引用；postback 用该引用，
+  // click UUID 由 postback 的 meta.clickId 解码返回。
   const click = await fetch(`${BASE}/c/${token}`, {
     redirect: "manual",
     headers: { "user-agent": "hit-click-bench" },
@@ -94,21 +95,13 @@ async function main() {
       return "";
     }
   })();
-  const outboundPayload = (() => {
-    try {
-      const payloadB64 = outboundToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-      return JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
-    } catch {
-      return null;
-    }
-  })();
-  const clickId = outboundPayload?.clickId || "";
-  const e1 = click.status === 302 && Boolean(location) && Boolean(outboundToken) && Boolean(clickId);
+  const outboundSubidShape = /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(outboundToken);
+  const e1 = click.status === 302 && Boolean(location) && outboundToken.length === 26 && outboundSubidShape;
   console.log(
-    `[attr-e2e] E1 /c → ${click.status} outboundToken=${Boolean(outboundToken)} clickIdPresent=${Boolean(clickId)} ${e1 ? "✅" : "❌"}`,
+    `[attr-e2e] E1 /c → ${click.status} outboundSubid=${Boolean(outboundToken)} shape26=${outboundSubidShape} ${e1 ? "✅" : "❌"}`,
   );
   if (!e1) {
-    console.error("[attr-e2e] 出站 subid 缺失，无法继续 postback");
+    console.error("[attr-e2e] 出站 subid 缺失或不是 26 位点击引用，无法继续 postback");
     process.exitCode = 1;
     return;
   }
@@ -123,10 +116,21 @@ async function main() {
     ...TXT,
   });
   const pbBody = await pb.json().catch(() => null);
-  const e2 = pb.status === 200 && pbBody?.meta?.inserted === true && pbBody?.meta?.attribution === "updated";
+  const decodedClickId = pbBody?.meta?.clickId || "";
+  const e2 =
+    pb.status === 200 &&
+    pbBody?.meta?.inserted === true &&
+    pbBody?.meta?.attribution === "updated" &&
+    typeof decodedClickId === "string" &&
+    decodedClickId.length > 0;
   console.log(
-    `[attr-e2e] E2 postback → ${pb.status} inserted=${pbBody?.meta?.inserted === true} attributionUpdated=${pbBody?.meta?.attribution === "updated"} ${e2 ? "✅" : "❌"}`,
+    `[attr-e2e] E2 postback → ${pb.status} inserted=${pbBody?.meta?.inserted === true} attributionUpdated=${pbBody?.meta?.attribution === "updated"} clickIdResolved=${Boolean(decodedClickId)} ${e2 ? "✅" : "❌"}`,
   );
+  if (!e2) {
+    console.error("[attr-e2e] postback 未确认写入/背填或未回填 click UUID，无法继续回查归因");
+    process.exitCode = 1;
+    return;
+  }
 
   // E3 归因回查：AE 主路 + D1 背填附路都要命中
   const since = new Date(stamp - 3600_000).toISOString();
@@ -134,7 +138,7 @@ async function main() {
   let matched = false;
   for (let i = 0; i < 12; i++) {
     const r = await getJson(
-      `/api/attribution?clickId=${encodeURIComponent(clickId)}&since_iso=${encodeURIComponent(since)}`,
+      `/api/attribution?clickId=${encodeURIComponent(decodedClickId)}&since_iso=${encodeURIComponent(since)}`,
       admin,
     );
     if (r.status !== 200) {
@@ -148,7 +152,7 @@ async function main() {
   }
   const e3 =
     matched === true &&
-    conversion?.clickId === clickId &&
+    conversion?.clickId === decodedClickId &&
     conversion?.campaignId === "camp-1" &&
     conversion?.offerId === "offer-1" &&
     conversion?.flowId === "flow-1" &&

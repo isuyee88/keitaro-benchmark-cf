@@ -1,0 +1,97 @@
+/** Server-side attribution facts resolved from a short click reference. Never contains IP/UA/fingerprint. */
+export const CLICK_ATTRIBUTION_VERSION = 1;
+export const CLICK_ATTRIBUTION_TTL_MS = 7 * 86400_000;
+/** Per-shard safety cap; the attribution namespace starts at 65,536 shards. */
+export const CLICK_ATTRIBUTION_MAX_PER_SHARD = 4096;
+/** A record only carries configuration ids; anything larger is malformed. */
+export const CLICK_ATTRIBUTION_MAX_BYTES = 2048;
+
+const encoder = new TextEncoder();
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface ClickAttributionV1 {
+  v: 1;
+  clickId: string;
+  campaignId: string;
+  offerId: string;
+  flowId: string;
+  landingId: string;
+  sourceId: string;
+  capturedAt: string;
+  expiresAt: number;
+}
+
+export interface ClickAttributionInput {
+  clickId: string;
+  campaignId: string;
+  offerId?: string;
+  flowId?: string;
+  landingId?: string;
+  sourceId?: string;
+  capturedAt?: string;
+}
+
+/** What the Durable Object returns; the store wrapper adds "unavailable" on timeout/throw. */
+export type ClickAttributionCapture = "captured" | "expired" | "capacity" | "invalid";
+export type ClickAttributionLookup =
+  { status: "captured"; record: ClickAttributionV1 } | { status: "pending" | "expired" };
+
+function isField(value: unknown, allowEmpty: boolean): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 128 &&
+    !CONTROL_CHARACTERS.test(value) &&
+    (allowEmpty || value.length > 0)
+  );
+}
+
+/**
+ * Validates an existing record without recomputing its time fields, so the Durable Object can
+ * preserve the first capturedAt/expiresAt on a CTA overwrite instead of extending the window.
+ */
+export function validateClickAttribution(value: unknown): ClickAttributionV1 | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  if (item.v !== CLICK_ATTRIBUTION_VERSION) return null;
+  if (!isField(item.clickId, false) || !UUID.test(item.clickId)) return null;
+  if (!isField(item.campaignId, false)) return null;
+  if (!isField(item.offerId, true) || !isField(item.flowId, true)) return null;
+  if (!isField(item.landingId, true) || !isField(item.sourceId, true)) return null;
+  if (typeof item.capturedAt !== "string") return null;
+  const captured = Date.parse(item.capturedAt);
+  if (!Number.isFinite(captured)) return null;
+  if (typeof item.expiresAt !== "number" || !Number.isFinite(item.expiresAt)) return null;
+  if (item.expiresAt !== captured + CLICK_ATTRIBUTION_TTL_MS) return null;
+  const record: ClickAttributionV1 = {
+    v: CLICK_ATTRIBUTION_VERSION,
+    clickId: item.clickId,
+    campaignId: item.campaignId,
+    offerId: item.offerId,
+    flowId: item.flowId,
+    landingId: item.landingId,
+    sourceId: item.sourceId,
+    capturedAt: item.capturedAt,
+    expiresAt: item.expiresAt,
+  };
+  if (encoder.encode(JSON.stringify(record)).length > CLICK_ATTRIBUTION_MAX_BYTES) return null;
+  return record;
+}
+
+export function buildClickAttribution(input: ClickAttributionInput): ClickAttributionV1 {
+  const capturedAt = input.capturedAt ?? new Date().toISOString();
+  const candidate: ClickAttributionV1 = {
+    v: CLICK_ATTRIBUTION_VERSION,
+    clickId: input.clickId,
+    campaignId: input.campaignId,
+    offerId: input.offerId ?? "",
+    flowId: input.flowId ?? "",
+    landingId: input.landingId ?? "",
+    sourceId: input.sourceId ?? "",
+    capturedAt,
+    expiresAt: Date.parse(capturedAt) + CLICK_ATTRIBUTION_TTL_MS,
+  };
+  const record = validateClickAttribution(candidate);
+  if (!record) throw new Error("invalid click attribution");
+  return record;
+}

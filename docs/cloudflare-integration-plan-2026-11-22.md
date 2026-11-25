@@ -121,7 +121,7 @@ Keitaro 的规律正是"稳定段在前、易变段在后、带访问次数"。
 | `visitor_code` | `<vkey>.<visitN>` | 稳定 → 易变 | `vkey` = HMAC(站点密钥, 第一方 visitor cookie；没有 cookie 时用 ip+ua+tls_lite) 取 40 位，转 36 进制（8 位）。`visitN` = 该访客在本 campaign 的第几次访问，由现有唯一性 DO 在同一次调用里返回，不增加网络往返 |
 | `sid`（可读点击 ID） | `<vkey>.<visitN>.<clickPart>` | 稳定 → 易变 | `clickPart` = UUIDv7 的 48 位毫秒时间戳 + 16 位随机数，转 36 进制（约 13 位）。用于报表、筛选、人工排查，提供宏 `{sid}` |
 | `fp`（环境指纹） | `FP2.<H>.<S>.<N>` | 硬件 → 软件 → 网络 | 三段各自独立哈希（6 位 base32），缺失段写 `_`。直接 302 路径没有 H 段。S 段含 `tls_lite`，N 段含 ASN、/24、代理标记。沿用 traffic-intelligence-plan §6 的禁令：指纹不是人的身份，不能自动合并访客 |
-| 出站 subid | 默认仍用 **ct3 签名令牌** | — | 见 §11 D1 |
+| 出站 subid | **26 位 Crockford Base32 点击引用** | — | 2026-11-25 起取代 §11 D1 的 sid 出站方案；解码回 clickId 后按 7 天 `click-attr:v1` 归因记录还原，见 [短 outbound subid 设计](superpowers/specs/2026-11-25-short-outbound-subid-design.md) |
 
 热路径成本：HMAC 和 UUIDv7 生成都小于 0.1ms；访问次数随现有 DO 调用一起返回。
 
@@ -234,7 +234,7 @@ Keitaro 的规律正是"稳定段在前、易变段在后、带访问次数"。
 
 | # | 裁决 | 实施要点 |
 |---|---|---|
-| D1 | 发给联盟的 subid 用**新的可读 ID**（sid） | clickId 由 (密钥, vkey, 时间戳, 24 位随机) 派生（`src/lib/click-ids.ts`），回传只拿到 sid 也能重算 clickId；生成 sid 时把归因字段写进点击上下文分片，写失败退回 ct3；回传同时接受 sid 和旧 ct3；有效期沿用 7 天（与 ct3 相同，不退步） |
+| D1 | ~~发给联盟的 subid 用**新的可读 ID**（sid）~~ **已被 2026-11-25 的 26 位点击引用取代** | 原方案：clickId 由 (密钥, vkey, 时间戳, 24 位随机) 派生（`src/lib/click-ids.ts`），回传只拿到 sid 也能重算 clickId；生成 sid 时把归因字段写进点击上下文分片，写失败退回 ct3。现行方案：`subid = CrockfordBase32(clickId UUID)`，归因写入独立 `click-attr:v1` 记录（7 天 TTL），回传同时接受短引用和旧 ct3；写失败仍发短引用，不回退 ct3 |
 | D2 | 闸门动作用 Block | §6.2 规则 1/2 |
 | D3 | 批准在账号内配置的跟踪流量子域名上写 WAF 规则 | 规则表达式限定 `http.host in {Domains 表里的跟踪域名}`，按 zone 分组；不覆盖其他规则 |
 | D4 | EU 访客保留自动化和行为检测 | §4.5 去掉 [合规待确认]，仍不采设备指纹（H 段、WebRTC） |

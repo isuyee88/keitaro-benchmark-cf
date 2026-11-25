@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { encodeUuidToOutboundSubId } from "../../../src/lib/crockford-base32.ts";
 const smoke = await import("./prod-smoke.mjs").catch(() => ({}));
 const base = "https://tracker.example";
 const fixture = { campaignId: "14", flowId: "29", offerId: "18", expectedLocationOrigin: "https://offer.example" };
+const issuedClickId = "11111111-1111-4111-8111-111111111111";
+const actualClickId = "a4b9bec9-2cf5-4422-bf13-8bdd456b44e9";
+const shortSubId = encodeUuidToOutboundSubId(actualClickId);
 function token(patch = {}) {
   const payload = JSON.stringify({
     campaignId: "14",
@@ -17,8 +21,8 @@ function token(patch = {}) {
   });
   return `${createHmac("sha256", "test-signing-key").update(payload).digest().subarray(0, 16).toString("base64url")}.${Buffer.from(payload).toString("base64url")}`;
 }
-function destination(patch = {}) {
-  return `https://offer.example/target?subid=${token(patch)}`;
+function destination(clickId = actualClickId) {
+  return `https://offer.example/target?subid=${encodeUuidToOutboundSubId(clickId)}`;
 }
 function rig(overrides = {}) {
   const calls = [];
@@ -68,7 +72,7 @@ function rig(overrides = {}) {
           campaignId: "14",
           offerId: "18",
           campaignState: "active",
-          url: base + "/c/" + token({ clickId: "issued-link-id" }),
+          url: base + "/c/" + token({ clickId: issuedClickId }),
           ...overrides.body,
         }),
         { status: overrides.preflightStatus ?? 200 },
@@ -111,7 +115,7 @@ for (const [name, patch] of [
   ["different campaign", { body: { campaignId: "15" } }],
   ["cross-origin token URL", { body: { url: "https://evil.example/c/token" } }],
   ["malformed token URL", { body: { url: "not-a-url" } }],
-  ["invalid issued attribution", { body: { url: base + "/c/" + token({ flowId: "30", clickId: "issued-link-id" }) } }],
+  ["invalid issued attribution", { body: { url: base + "/c/" + token({ flowId: "30", clickId: issuedClickId }) } }],
 ]) {
   test(`refuses ${name} before emitting a click`, async () => {
     assert.equal(typeof smoke.verifyConfiguredClick, "function");
@@ -167,20 +171,13 @@ test("paired rows may use the same Offer or fall back to it", async () => {
 });
 
 for (const [name, location] of [
-  ["same-origin wrong Offer", destination({ offerId: "19" })],
-  ["wrong Flow", destination({ flowId: "30" })],
-  ["wrong Campaign", destination({ campaignId: "15" })],
-  ["unexpected landing", destination({ landingId: "7" })],
-  ["missing attribution token", "https://offer.example/target"],
-  ["malformed token signature", "https://offer.example/target?subid=forged.e30"],
-  ["malformed signature with valid payload", `https://offer.example/target?subid=forged.${token().split(".")[1]}`],
-  ["malformed token payload", "https://offer.example/target?subid=AAAAAAAAAAAAAAAAAAAAAA.e30"],
-  ["duplicate attribution token", destination() + "&subid=another"],
-  ["missing click ID", destination({ clickId: "" })],
-  ["reused link issuance ID", destination({ clickId: "issued-link-id" })],
-  ["stale token", destination({ issuedAt: "2020-01-01T00:00:00Z" })],
-  ["invalid timestamp", destination({ issuedAt: "invalid" })],
-  ["non-JSON payload", "https://offer.example/target?subid=AAAAAAAAAAAAAAAAAAAAAA.aaa"],
+  ["missing click reference", "https://offer.example/target"],
+  ["truncated click reference", `https://offer.example/target?subid=${shortSubId.slice(0, 25)}`],
+  ["overlong click reference", `https://offer.example/target?subid=${shortSubId}0`],
+  ["Crockford-excluded character in click reference", `https://offer.example/target?subid=${"U".repeat(26)}`],
+  ["separator in click reference", `https://offer.example/target?subid=${"A".repeat(25)}-`],
+  ["duplicate click reference", destination() + "&subid=" + shortSubId],
+  ["reused link issuance ID", destination(issuedClickId)],
 ])
   test(`detects ${name} in the single click response`, async () => {
     const f = rig({ location });
