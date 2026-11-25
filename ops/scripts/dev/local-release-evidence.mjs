@@ -13,9 +13,18 @@ const blocked = (reason) => {
 };
 const validRepository = (repo) => typeof repo === "string" && REPO.test(repo);
 
+/**
+ * Git exports GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE into hook processes. Honouring them here
+ * redirects every cwd-scoped lookup to the invoking repository, so hermetic fixtures and
+ * worktree-scoped release receipts read the wrong archive. Resolve against `cwd` only.
+ */
+const cwdScopedGitEnv = () =>
+  Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+
 export function localReceiptRoot(cwd = process.cwd()) {
   const common = execFileSync("git", ["rev-parse", "--git-common-dir"], {
     cwd,
+    env: cwdScopedGitEnv(),
     encoding: "utf8",
     shell: false,
     windowsHide: true,
