@@ -92,6 +92,7 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
     assert(
       release.status === "success" &&
         release.mode === "local" &&
+        release.evidenceMode !== "bypass" &&
         release.sha === plan.baseSha &&
         release.tree === plan.baseTree &&
         release.releaseId === provenance.releaseId &&

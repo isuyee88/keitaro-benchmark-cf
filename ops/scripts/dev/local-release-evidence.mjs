@@ -125,6 +125,7 @@ export function localReleaseGatePasses(proof, mergeSha) {
     proof.pr.baseRefName === "main" &&
     Number.isSafeInteger(proof.number) &&
     proof.number > 0 &&
+    proof?.evidenceMode !== "bypass" &&
     SHA.test(tree ?? "") &&
     tree === proof.trees.merge &&
     localStatusPasses(proof.local, head) &&

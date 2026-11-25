@@ -2,17 +2,19 @@
 // ops/run.mjs —— 受保护的本地发布/运维入口；GitHub 仅保留代码和 PR。
 // staging 与 prod 共享 Worker，本地远程联调负责阶段验证。
 // 用法：
-//   node ops/run.mjs deploy staging|prod [--yes] # → exact-main/PR/local evidence → Cloudflare
+//   node ops/run.mjs deploy staging|prod [--yes] [--bypass] # strict default; bypass skips evidence gates only
 //   node ops/run.mjs confirm-upload <release-uuid> [--observe] [--yes]
 //   node ops/run.mjs recover-rollback <release-uuid> [--yes]  # 只读核实人工恢复；补写 rollback 证据与恢复索引
 //   node ops/run.mjs d1 migrate staging|prod   # → expand-only 守卫 → 共享生产 D1 apply
 //   node ops/run.mjs health <base>             # curl /api/health 200
 // 详见 ops/runbook/local-release.md。
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import readline from "node:readline";
 import { guardedMigration, manualRelease } from "./scripts/dev/manual-release.mjs";
 import { parseUploadConfirmationArgs } from "./scripts/dev/local-upload-confirmation.mjs";
+import { parseDeployFlags } from "./scripts/dev/deploy-cli.mjs";
+import { builtArtifactSha256 } from "./scripts/dev/local-deploy.mjs";
 
 const WRANGLER = resolve("node_modules/wrangler/bin/wrangler.js");
 const rest = process.argv.slice(2); // 去掉 node run.mjs
@@ -37,22 +39,49 @@ function runArgs(args) {
   }
 }
 
+function npmRun(script) {
+  const result = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["run", script], {
+    stdio: "inherit",
+    shell: process.platform === "win32",
+    windowsHide: true,
+  });
+  if (result.status !== 0) throw new Error(`npm run ${script} failed (exit ${result.status})`);
+}
+
 async function deployShared(target) {
   if (target === "staging") console.warn("[deploy] staging 与生产共享 Worker，使用同一受保护的本地发布入口。");
-  if (rest.slice(2).some((flag) => flag !== "--yes") || rest.filter((flag) => flag === "--yes").length > 1)
-    throw new Error("deploy 仅支持 --yes 确认参数，所有发布门禁仍必须通过。");
-  console.warn("[deploy] 将核验 main、已合并 PR、本地真实联调与产物证据，再发布并执行最小只读核验。");
-  if (!rest.includes("--yes")) {
+  const { yes, bypass } = parseDeployFlags(rest.slice(2));
+  if (bypass) {
+    console.warn(
+      "[deploy] BYPASS 模式：跳过本地 preflight/stage/floor 证据门禁；仍执行 main/PR、D1、DO、上传、健康与 capture。",
+    );
+  } else {
+    console.warn("[deploy] STRICT 模式：核验 main、已合并 PR、本地真实联调与产物证据。");
+  }
+  if (!yes) {
+    const phrase = bypass ? "bypass-prod-ok" : "prod-ok";
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await new Promise((done) => rl.question("确认输入 prod-ok > ", done));
+    const answer = await new Promise((done) => rl.question(`确认输入 ${phrase} > `, done));
     rl.close();
-    if (answer.trim() !== "prod-ok") {
+    if (answer.trim() !== phrase) {
       console.error("[deploy] 未确认，中止 prod 部署");
       process.exit(3);
     }
   }
-  const result = await manualRelease();
-  console.log(`[deploy] 本地发布通过 ${result.sha}；version=${result.version_id}；release=${result.releaseId}`);
+  let artifactSha256;
+  if (bypass) {
+    npmRun("build");
+    npmRun("check:bundle");
+    artifactSha256 = builtArtifactSha256();
+  }
+  const result = await manualRelease({
+    bypass,
+    artifactSha256,
+    bypassReasons: bypass ? ["operator explicitly passed --bypass"] : [],
+  });
+  console.log(
+    `[deploy] ${bypass ? "BYPASS" : "STRICT"} 发布通过 ${result.sha}；version=${result.version_id}；release=${result.releaseId}`,
+  );
 }
 
 async function confirmUpload(args) {
@@ -111,8 +140,8 @@ try {
     await health(String(arg));
   } else {
     console.log(`ops/run.mjs 用法：
-  node ops/run.mjs deploy staging
-  node ops/run.mjs deploy prod
+  node ops/run.mjs deploy staging [--yes] [--bypass]
+  node ops/run.mjs deploy prod [--yes] [--bypass]
   node ops/run.mjs confirm-upload <original-release-uuid> [--observe] [--yes]
   node ops/run.mjs recover-rollback <release-uuid> [--yes]
   node ops/run.mjs d1 migrate staging|prod

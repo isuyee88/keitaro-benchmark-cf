@@ -87,6 +87,18 @@ node ops/run.mjs deploy prod --yes
 
 `--yes` 只省略终端确认，不省门禁。`deploy staging` 是共享生产资源的兼容别名，不是独立环境。禁止裸 `wrangler deploy`。
 
+### 5.1 双模式部署入口
+
+- **strict（默认）**：`node ops/run.mjs deploy prod --yes`。要求 local/preflight、PR head 本地 stage/business 归档、reader floor 与精确 main/tree，全部通过才上传。
+- **bypass（显式）**：`node ops/run.mjs deploy prod --yes --bypass`。仅限用户书面授权的事故/阻塞场景；跳过 preflight/stage/floor 证据门禁，但仍要求：
+  - 干净 checkout 的 HEAD 等于远端 main；
+  - 已合并 PR 的 head tree 等于 main tree；
+  - 先本地 `npm run build` + `check:bundle`；
+  - 标准 Cloudflare version metadata：`--tag gh-<40 sha>`、可被 `parseReleaseProvenance` 解析的 `--message`；
+  - D1 drift/expand-only、DO lifecycle、上传前 capture 撤销、单次上传、健康核验、capture 注册全部保留。
+  - `release.json` 写入 `evidenceMode=bypass` 与 `bypassReasons`，不伪装 strict 证据。
+- 两种模式共用同一 `deployLocalRelease`；bypass 不会跳过 D1/DO/上传/回滚安全步骤，也不允许无 PR 的“裸提交”。
+
 入口按顺序执行：
 
 1. common-dir 排他锁、Cloudflare 认证前置、精确远端 main 和已合并 PR 证据。

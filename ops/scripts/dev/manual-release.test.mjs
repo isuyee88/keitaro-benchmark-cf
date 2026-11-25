@@ -46,13 +46,20 @@ function fixture({ dirty = false, main = sha, evidence = proof() } = {}) {
       stdout: args[0] === "status" ? (dirty ? " M file\n" : "") : args[1] === "HEAD^{tree}" ? tree + "\n" : sha + "\n",
     };
   };
-  const deploy = async (input) => {
-    calls.push(["deploy", input]);
+  const deploy = async (input, options) => {
+    calls.push(["deploy", input, options]);
     return { sha, versionId: "version", releaseId };
+  };
+  const api = (path) => {
+    if (path.includes("/pulls?"))
+      return [{ number: 279, merged_at: "2026-01-01T00:00:00Z", merge_commit_sha: main, head: { sha: head } }];
+    if (path.endsWith(`/git/commits/${head}`)) return { sha: head, tree: { sha: tree } };
+    if (path.endsWith(`/git/commits/${main}`)) return { sha: main, tree: { sha: tree } };
+    return { object: { sha: main } };
   };
   return {
     calls,
-    options: { invoke, api: () => ({ object: { sha: main } }), evidence: () => evidence, deploy, id: () => releaseId },
+    options: { invoke, api, evidence: () => evidence, deploy, id: () => releaseId },
   };
 }
 test("manual release uses local guarded deployment without Actions calls", async () => {
@@ -82,6 +89,53 @@ for (const [name, patch] of [
     await assert.rejects(release.manualRelease(f.options));
     assert.ok(!f.calls.some((c) => c[0] === "deploy"));
   });
+test("bypass release skips evidence, keeps standard provenance and passes bypass to deployment", async () => {
+  const f = fixture();
+  f.options.evidence = () => {
+    throw new Error("evidence must not be read in bypass mode");
+  };
+  const reasons = ["user explicitly approved bypass"];
+  const result = await release.manualRelease({
+    ...f.options,
+    bypass: true,
+    artifactSha256: "a".repeat(64),
+    bypassReasons: reasons,
+  });
+  assert.equal(result.releaseId, releaseId);
+  const [, input, options] = f.calls.find((c) => c[0] === "deploy");
+  assert.equal(options.bypass, true);
+  assert.deepEqual(input.identity.bypassReasons, reasons);
+  assert.equal(input.identity.prNumber, 279);
+  assert.match(
+    input.identity.message,
+    /^commit=[a-f0-9]{40} source=local pr=https:\/\/github\.com\/isuyee88\/keitaro-benchmark-cf\/pull\/279 release=[a-f0-9-]{36}$/,
+  );
+  assert.equal(input.proof.stage.build.artifactSha256, "a".repeat(64));
+  assert.equal(input.proof.stage.business.mocked, false);
+});
+
+test("bypass release still requires a merged PR, matching tree and artifact hash", async () => {
+  const missingPr = fixture();
+  const missingPrApi = missingPr.options.api;
+  missingPr.options.api = (path) => (path.includes("/pulls?") ? [] : missingPrApi(path));
+  await assert.rejects(
+    release.manualRelease({ ...missingPr.options, bypass: true, artifactSha256: "a".repeat(64) }),
+    /merged PR/,
+  );
+  const missingArtifact = fixture();
+  await assert.rejects(release.manualRelease({ ...missingArtifact.options, bypass: true }), /artifact hash/);
+  assert.ok(!missingArtifact.calls.some((c) => c[0] === "deploy"));
+  const wrongTree = fixture();
+  const wrongTreeApi = wrongTree.options.api;
+  wrongTree.options.api = (path) =>
+    path.endsWith(`/git/commits/${head}`) ? { sha: head, tree: { sha: sha } } : wrongTreeApi(path);
+  await assert.rejects(
+    release.manualRelease({ ...wrongTree.options, bypass: true, artifactSha256: "a".repeat(64) }),
+    /tree differs/,
+  );
+  assert.ok(!wrongTree.calls.some((c) => c[0] === "deploy"));
+});
+
 test("invalid release identity and failed git reads cannot deploy", async () => {
   const f = fixture();
   await assert.rejects(release.manualRelease({ ...f.options, id: () => "invalid" }));

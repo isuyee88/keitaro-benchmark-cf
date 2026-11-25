@@ -86,6 +86,8 @@ export function builtArtifactSha256(root = ROOT) {
 
 /** All unsafe effects are explicit IO; failed upload is reconciled even when the CLI exits nonzero. */
 export async function executeLocalDeploy({ identity, proof }, io) {
+  if (!parseReleaseProvenance(`gh-${identity.sha}`, identity.message))
+    throw new Error("Release identity message is not valid provenance");
   await io.acquireLock(identity);
   let uploadAttempted = false;
   let failedStep;
@@ -122,6 +124,8 @@ export async function executeLocalDeploy({ identity, proof }, io) {
     const result = {
       mode: "local",
       status: "success",
+      evidenceMode: io.bypass === true ? "bypass" : "strict",
+      ...(io.bypass === true ? { bypassReasons: identity.bypassReasons ?? [] } : {}),
       sha: identity.sha,
       tree: identity.tree,
       prNumber: identity.prNumber,
@@ -176,6 +180,7 @@ export function createLocalDeployIo({
   identity,
   proof,
   api,
+  bypass = false,
   root = ROOT,
   env = process.env,
   invoke = spawnSync,
@@ -239,6 +244,7 @@ export function createLocalDeployIo({
     });
   const lifecycleIo = {
     identity,
+    bypass,
     accountId: env.CLOUDFLARE_ACCOUNT_ID,
     remoteState,
     writeJson,
@@ -303,10 +309,11 @@ export function createLocalDeployIo({
     if (!legacy) {
       const source = sourceProtocol(plan.baseSha);
       assert(canonical(source) === canonical(protocolPlan.previousSource), "Landing reader floor source changed");
-      assert(
-        acceptedReaderFloor(plan, restored ? baseline : remote, source) === protocolPlan.floorEvidenceSha256,
-        "Landing reader floor acceptance changed",
-      );
+      if (!bypass)
+        assert(
+          acceptedReaderFloor(plan, restored ? baseline : remote, source) === protocolPlan.floorEvidenceSha256,
+          "Landing reader floor acceptance changed",
+        );
     }
     await verifyRemoteProtocol(remote, protocolPlan.previous, legacy);
   };
@@ -328,7 +335,11 @@ export function createLocalDeployIo({
       ...compatibility,
       source,
       previousSource,
-      floorEvidenceSha256: legacy ? null : acceptedReaderFloor(plan, remote, previousSource),
+      floorEvidenceSha256: legacy
+        ? null
+        : bypass
+          ? digest("user-approved-gate-bypass")
+          : acceptedReaderFloor(plan, remote, previousSource),
     };
     await verifyFloor(plan, protocolPlan, remote);
     writeJson(file("delivery-protocol-plan.json"), protocolPlan);

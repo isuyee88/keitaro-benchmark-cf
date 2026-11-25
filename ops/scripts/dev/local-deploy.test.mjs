@@ -83,6 +83,50 @@ test("local deployment preserves ordered guards and uploads exactly once", async
     "unlock",
   ]);
 });
+test("rejects a release identity whose message is not valid provenance before touching IO", async () => {
+  const f = fixture();
+  await assert.rejects(
+    local.executeLocalDeploy(
+      { identity: { ...identity, message: identity.message + " gate=bypass" }, proof: {} },
+      f.io,
+    ),
+    /not valid provenance/,
+  );
+  assert.deepEqual(f.calls, []);
+});
+
+test("bypass mode records the evidence mode while preserving every safety step", async () => {
+  const f = fixture();
+  f.io.bypass = true;
+  const result = await local.executeLocalDeploy(
+    { identity: { ...identity, bypassReasons: ["user-approved"] }, proof: {} },
+    f.io,
+  );
+  assert.equal(result.evidenceMode, "bypass");
+  assert.deepEqual(result.bypassReasons, ["user-approved"]);
+  assert.deepEqual(f.calls, [
+    "lock",
+    "prerequisites",
+    "main",
+    "snapshot",
+    "prepare",
+    "artifact-check",
+    "artifact",
+    "drift",
+    "migrate",
+    "revoke",
+    "main",
+    "before-upload",
+    "upload",
+    "after-upload",
+    "release",
+    "verify",
+    "register",
+    "record",
+    "unlock",
+  ]);
+});
+
 for (const fail of [
   "prerequisites",
   "main",
@@ -860,6 +904,11 @@ test("default deployment smoke skips auth/click and its exact source archive bec
   });
   const plan = { baseSha: identity.sha, baseTree: identity.tree };
   assert.match(floor(plan, verification.target, sourceProtocol()), /^[a-f0-9]{64}$/);
+  const releasePath = join(directory, "release.json");
+  const strictRelease = read(releasePath);
+  writeFileSync(releasePath, JSON.stringify({ ...strictRelease, evidenceMode: "bypass" }));
+  assert.throws(() => floor(plan, verification.target, sourceProtocol()), /reader floor/);
+  writeFileSync(releasePath, JSON.stringify(strictRelease));
   const bad = structuredClone(verification);
   bad.source.stageHead = "0".repeat(40);
   writeFileSync(join(directory, "verification.json"), JSON.stringify(bad));
