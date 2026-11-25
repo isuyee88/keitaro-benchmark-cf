@@ -71,6 +71,15 @@ describe("buildIpIndex", () => {
     expect(built.v4.get("45")?.map((entry) => entry.n)).toEqual(["45.134.140.130"]);
   });
 
+  it("parses Oracle CIDR objects (current upstream shape)", () => {
+    const body = JSON.stringify({
+      regions: [{ cidrs: [{ cidr: "40.233.0.0/19", tags: ["OCI"] }, "140.91.0.0/16"] }],
+    });
+    const built = buildIpIndex(new Map([["oracle-cloud-ranges", body]]), ["oracle-cloud-ranges"]);
+    expect(built.v4.get("40")?.map((entry) => [entry.n, entry.b, entry.r])).toEqual([["40.233.0.0", 19, "dc:oracle"]]);
+    expect(built.v4.get("140")?.map((entry) => [entry.n, entry.b])).toEqual([["140.91.0.0", 16]]);
+  });
+
   it("strips inline Spamhaus comments", () => {
     const body = "; comment\n1.10.16.0/20 ; SBL256894\n";
     const built = buildIpIndex(new Map([["iplogs-spamhaus-drop", body]]), ["iplogs-spamhaus-drop"]);
