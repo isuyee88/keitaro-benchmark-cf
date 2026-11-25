@@ -191,7 +191,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
   }
   body.conversionId = body.conversionId.trim();
   const createdAt = normalizeConversionDate(body.createdAt);
-  if (createdAt === null) return c.json({ ok: false, status: 400, error: "date must be ISO-8601" }, 400);
+  if (createdAt === null) return c.json({ ok: false, status: 400, error: "date must be ISO-8601 or YYYYMMDD" }, 400);
   // F5：金额/币种/唯一标记严格校验；非法值明确 400，不静默落 0。
   // #346（Keitaro 口径，docs.keitaro.io postback.html Optional Parameters）：revenue/payout
   // 「Positive and negative values are supported」——负值 = rejected 扣回对冲，入账后报表 SUM

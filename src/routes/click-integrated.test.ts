@@ -88,14 +88,20 @@ describe("Campaign link to independent runtime and primary capacity", () => {
   });
 
   it("returns the redirect while the attribution write is still in flight", async () => {
-    putAttribution.mockImplementation(() => new Promise(() => undefined));
-    const raced = await Promise.race([
-      click(),
-      new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 1000)),
-    ]);
-    expect(raced).not.toBe("blocked");
-    expect((raced as Response).status).toBe(302);
+    let finish!: () => void;
+    putAttribution.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ status: "captured" });
+        }),
+    );
+    const started = performance.now();
+    const response = await click();
+    expect(response.status).toBe(302);
+    // The pre-fix 150ms awaited bound fails this; the deferred write returns in single-digit ms.
+    expect(performance.now() - started).toBeLessThan(120);
     expect(putAttribution).toHaveBeenCalledOnce();
+    finish();
   });
 
   it.each(["paired", "independent"])(

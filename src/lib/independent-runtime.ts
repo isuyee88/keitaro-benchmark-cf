@@ -251,6 +251,9 @@ export async function prepareRuntimeOfferResponse(
 ): Promise<IndependentRuntimeResult> {
   const actual = await storageRead(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs));
   if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
+  // HTTP callers pass executionCtx.waitUntil. Direct library/test callers have no isolate to keep
+  // alive, so the best-effort write simply continues on its own.
+  const defer: DeferTask = context.defer ?? ((task) => void task);
   const entryToken = await ct3.sign(
     {
       ...root,
@@ -275,7 +278,7 @@ export async function prepareRuntimeOfferResponse(
       sourceId: root.sourceId || "",
     },
     entryToken,
-    context.defer,
+    defer,
   );
   const url = buildOfferRedirectUrl(
     actual.url,

@@ -22,6 +22,7 @@ function envWith(ctx: { putAttribution: (record: unknown) => Promise<string> }, 
 describe("emitOutboundSubId", () => {
   it("returns a 26-char subid and persists the attribution record", async () => {
     const put = vi.fn().mockResolvedValue("captured");
+    const scheduled: Promise<unknown>[] = [];
     const value = await emitOutboundSubId(
       envWith({ putAttribution: put }),
       {
@@ -33,15 +34,19 @@ describe("emitOutboundSubId", () => {
         sourceId: "fb-ads",
       },
       "ct3-token",
+      (task) => scheduled.push(task),
     );
     expect(value).toHaveLength(26);
     expect(decodeOutboundSubIdToUuid(value)).toBe("019a3f2c-7d1e-7abc-8def-0123456789ab");
+    await Promise.all(scheduled);
     expect(put).toHaveBeenCalledWith(expect.objectContaining({ offerId: "34", sourceId: "fb-ads" }));
   });
 
   it("returns the legacy token and skips the write when mode is ct3", async () => {
     const put = vi.fn();
-    expect(await emitOutboundSubId(envWith({ putAttribution: put }, "ct3"), attr, "legacy")).toBe("legacy");
+    expect(await emitOutboundSubId(envWith({ putAttribution: put }, "ct3"), attr, "legacy", () => undefined)).toBe(
+      "legacy",
+    );
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -63,7 +68,11 @@ describe("emitOutboundSubId", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       const put = vi.fn().mockResolvedValue("capacity");
-      const value = await emitOutboundSubId(envWith({ putAttribution: put }), attr, "legacy");
+      const scheduled: Promise<unknown>[] = [];
+      const value = await emitOutboundSubId(envWith({ putAttribution: put }), attr, "legacy", (task) =>
+        scheduled.push(task),
+      );
+      await Promise.all(scheduled);
       expect(value).toHaveLength(26);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith({ event: "attribution_capture_failed", status: "capacity" });

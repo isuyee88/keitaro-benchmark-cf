@@ -215,12 +215,6 @@ export async function writeClickAttribution(
     return "unavailable";
   }
 }
-export async function putClickAttribution(
-  env: Pick<Env, "CLICK_CONTEXT_DO">,
-  record: ClickAttributionV1,
-): Promise<ClickAttributionCapture | "unavailable"> {
-  return writeClickAttribution(await acquireClickAttributionStub(env, record.clickId), record);
-}
 export async function getClickAttribution(
   env: Pick<Env, "CLICK_CONTEXT_DO">,
   clickId: string,
