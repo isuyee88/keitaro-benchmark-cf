@@ -1741,6 +1741,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               key={key}
               value={String(form[key] ?? "")}
               onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+              subIdPreset={name === "campaigns"}
             />
           );
         }
