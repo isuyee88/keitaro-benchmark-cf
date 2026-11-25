@@ -126,6 +126,11 @@ async function main() {
   console.log(
     `[attr-e2e] E2 postback → ${pb.status} inserted=${pbBody?.meta?.inserted === true} attributionUpdated=${pbBody?.meta?.attribution === "updated"} clickIdResolved=${Boolean(decodedClickId)} ${e2 ? "✅" : "❌"}`,
   );
+  if (!e2) {
+    console.error("[attr-e2e] postback 未确认写入/背填或未回填 click UUID，无法继续回查归因");
+    process.exitCode = 1;
+    return;
+  }
 
   // E3 归因回查：AE 主路 + D1 背填附路都要命中
   const since = new Date(stamp - 3600_000).toISOString();

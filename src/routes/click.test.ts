@@ -767,6 +767,47 @@ describe("GET /c/:token 点击热路径", () => {
     });
   });
 
+  it("persists outbound attribution for the direct-URL branch even when collection privacy is disabled", async () => {
+    const putAttribution = vi.fn().mockResolvedValue({ status: "captured" });
+    const flows = JSON.stringify([
+      {
+        flowId: "f-direct",
+        campaignId: "camp-1",
+        offerId: "offer-flow",
+        landingId: null,
+        isDefault: 0,
+        state: "active",
+        filters: null,
+        weight: 100,
+        position: 0,
+        directUrl: "https://d.example/attr",
+      },
+    ]);
+    const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
+    const { env, writeDataPoint } = makeEnv(
+      {
+        CLICK_CONTEXT_DO: {
+          idFromName: () => "attribution-shard",
+          get: () => ({ putAttribution }),
+        } as unknown as DurableObjectNamespace,
+      },
+      OFFER_JSON,
+      null,
+      flows,
+      { [SETTINGS_KEY]: runtimeJson({ privacy: { allowCollectingData: false } }) },
+    );
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location")!;
+    expect(location).toContain("https://d.example/attr");
+    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(putAttribution).toHaveBeenCalledOnce();
+    const record = putAttribution.mock.calls[0][0];
+    const subid = new URL(location).searchParams.get("subid")!;
+    expect(decodeOutboundSubIdToUuid(subid)).toBe(record.clickId);
+    expect(record).toMatchObject({ campaignId: "camp-1", offerId: "", flowId: "f-direct", landingId: "" });
+  });
+
   it("#30 运行时设置缺失 → 默认值放行（采集开启、非 bot）", async () => {
     const token = await ct3.sign(makePayload(), SECRET);
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON);

@@ -32,6 +32,16 @@ describe("click attribution record", () => {
     ).toThrow();
   });
 
+  it("rejects a control character in sourceId even with a valid UUID clickId", () => {
+    expect(() =>
+      buildClickAttribution({
+        clickId,
+        campaignId: "1",
+        sourceId: "bad\u0000value",
+      }),
+    ).toThrow();
+  });
+
   it("validates existing records without recomputing the time window", () => {
     const record = buildClickAttribution({ clickId, campaignId: "12", capturedAt: "2026-11-25T00:00:00.000Z" });
     expect(validateClickAttribution(record)).toEqual(record);

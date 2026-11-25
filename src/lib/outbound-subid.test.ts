@@ -46,8 +46,15 @@ describe("emitOutboundSubId", () => {
   });
 
   it("still returns the short subid when the write fails", async () => {
-    const put = vi.fn().mockResolvedValue("capacity");
-    const value = await emitOutboundSubId(envWith({ putAttribution: put }), attr, "legacy");
-    expect(value).toHaveLength(26);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const put = vi.fn().mockResolvedValue("capacity");
+      const value = await emitOutboundSubId(envWith({ putAttribution: put }), attr, "legacy");
+      expect(value).toHaveLength(26);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith({ event: "attribution_capture_failed", status: "capacity" });
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

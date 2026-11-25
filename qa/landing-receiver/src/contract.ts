@@ -150,6 +150,7 @@ export async function parseOffer(params: URLSearchParams): Promise<Record<string
   if (!token || token.length > LIMITS.capabilityChars) reject();
   // Current outbound subid: a 26-char Crockford Base32 click reference. It carries no offer
   // facts, so acceptance must read campaign/offer/flow from the observed offer URL instead.
+  // The returned clickId is the raw 26-char reference, not a UUID.
   if (SHORT_SUBID.test(token)) return { clickId: token };
   if (!/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$/.test(token)) reject();
   let input: unknown;
