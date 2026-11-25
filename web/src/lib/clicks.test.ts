@@ -1,7 +1,14 @@
 // clicks.test.ts（web）—— CSV 导出纯函数：表头/转义/公式注入防护。
 import { describe, it, expect, vi } from "vitest";
 
-import { CLICK_COLUMNS, DEFAULT_CLICK_COLUMNS, clicksToCsv, type ClickRow } from "./clicks";
+import {
+  CLICK_COLUMNS,
+  DEFAULT_CLICK_COLUMNS,
+  clicksToCsv,
+  loadVisibleColumns,
+  COLUMNS_STORAGE_KEY,
+  type ClickRow,
+} from "./clicks";
 
 const ROW: ClickRow = {
   ts: "2026-11-03T10:00:00Z",
@@ -45,6 +52,28 @@ describe("clicksToCsv", () => {
     expect(col("ip").missing).not.toBe(true);
     expect(col("ip").value(ROW)).toBe("—");
     expect(DEFAULT_CLICK_COLUMNS).toHaveLength(19);
+  });
+});
+
+describe("click log default columns (B1/A4)", () => {
+  it("swaps the two placeholder columns for Sub ID 1 and Cost, keeping the count", () => {
+    expect(DEFAULT_CLICK_COLUMNS).toHaveLength(19);
+    expect(DEFAULT_CLICK_COLUMNS).toContain("subId1");
+    expect(DEFAULT_CLICK_COLUMNS).toContain("cost");
+    expect(DEFAULT_CLICK_COLUMNS).not.toContain("networkId");
+    expect(DEFAULT_CLICK_COLUMNS).not.toContain("connection");
+  });
+
+  it("migrates v2 selections additively into v3 without resetting them", () => {
+    const values = new Map<string, string>();
+    values.set("clicklog.columns.v2", JSON.stringify(["clickId", "ts"]));
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    expect(loadVisibleColumns()).toEqual(["clickId", "ts", "subId1", "cost"]);
+    expect(JSON.parse(values.get(COLUMNS_STORAGE_KEY)!)).toEqual(["clickId", "ts", "subId1", "cost"]);
+    vi.unstubAllGlobals();
   });
 });
 

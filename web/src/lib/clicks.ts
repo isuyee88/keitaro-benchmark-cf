@@ -166,13 +166,13 @@ const DEFAULT_COLUMNS: ClickColumn[] = [
   { key: "landingId", label: "Landing page", value: (r) => r.landingId ?? "" },
   { key: "offerId", label: "Offer", value: (r) => r.offerId ?? "" },
   { key: "sourceId", label: "Source", value: (r) => r.sourceId ?? "" },
-  { key: "networkId", label: "Affiliate Network", missing: true, value: () => DASH },
+  { key: "subId1", label: "Sub ID 1", value: (r) => subIdValue(r, 0) },
+  { key: "cost", label: "Cost", value: (r) => (r.cost == null ? DASH : fmtMoney(r.cost)) },
   { key: "country", label: "Country flag", value: (r) => r.country ?? "" },
   { key: "state", label: "State/region", value: (r) => network(r, "region") },
   { key: "city", label: "City", value: (r) => network(r, "city") },
   { key: "os", label: "OS Logo", value: (r) => r.os ?? "" },
   { key: "browser", label: "Browser", value: (r) => r.browser ?? "" },
-  { key: "connection", label: "Connection type", missing: true, value: () => DASH },
   { key: "device", label: "Device type", value: (r) => r.device ?? "" },
   { key: "deviceModel", label: "Device model", value: (r) => network(r, "deviceModel") },
   { key: "isBot", label: "Bot", value: (r) => (r.isBot ? "Yes" : "No") },
@@ -237,26 +237,42 @@ export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = [
   ...DEFAULT_COLUMNS.filter((c) => !c.missing && !["ip", "state", "city", "deviceModel"].includes(c.key)).map(
     (c) => c.key,
   ),
-  "subId1",
+  // subId1 与 cost 已进 DEFAULT_COLUMNS（上方派生），此处只补其余可选可排序列。
   "subId2",
   "subId3",
   "subId4",
   "subId5",
   "referrer",
-  "cost",
 ];
 
-export const COLUMNS_STORAGE_KEY = "clicklog.columns.v2";
+export const COLUMNS_STORAGE_KEY = "clicklog.columns.v3";
+const LEGACY_COLUMNS_KEY = "clicklog.columns.v2";
+
+function normalizeColumnKeys(parsed: unknown): ClickColumnKey[] {
+  if (!Array.isArray(parsed)) return [];
+  const migrated = parsed.map((key) => (key === "subId" ? "clickId" : key));
+  return [...new Set(migrated.filter((k): k is ClickColumnKey => ALL_COLUMN_KEYS.includes(k)))];
+}
 
 export function loadVisibleColumns(): ClickColumnKey[] {
   try {
     const raw = localStorage.getItem(COLUMNS_STORAGE_KEY);
-    if (!raw) return DEFAULT_CLICK_COLUMNS;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return DEFAULT_CLICK_COLUMNS;
-    const migrated = parsed.map((key) => (key === "subId" ? "clickId" : key));
-    const valid = [...new Set(migrated.filter((k): k is ClickColumnKey => ALL_COLUMN_KEYS.includes(k)))];
-    return valid.length > 0 ? valid : DEFAULT_CLICK_COLUMNS;
+    if (raw) {
+      const valid = normalizeColumnKeys(JSON.parse(raw));
+      return valid.length > 0 ? valid : DEFAULT_CLICK_COLUMNS;
+    }
+    // v2 → v3：保留用户已选列，追加默认新增的 Sub ID 1 与 Cost（不重置自定义顺序）。
+    const legacy = localStorage.getItem(LEGACY_COLUMNS_KEY);
+    if (legacy) {
+      const valid = normalizeColumnKeys(JSON.parse(legacy));
+      const base = valid.length > 0 ? valid : [...DEFAULT_CLICK_COLUMNS];
+      for (const key of ["subId1", "cost"] as ClickColumnKey[]) {
+        if (!base.includes(key)) base.push(key);
+      }
+      localStorage.setItem(COLUMNS_STORAGE_KEY, JSON.stringify(base));
+      return base;
+    }
+    return DEFAULT_CLICK_COLUMNS;
   } catch {
     return DEFAULT_CLICK_COLUMNS;
   }
