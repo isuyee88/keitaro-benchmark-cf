@@ -77,7 +77,7 @@
 - 记录键：`attr:<clickId>`，内容：
   `{ v: 1, clickId, campaignId, offerId, flowId, landingId, sourceId, capturedAt, expiresAt }`
 - 容量：每分片 4,096 条、7 天 TTL → 理论上限约 2.68 亿条/7 天（约 3,800 万/天），远高于点击上下文当前 26 万/7 天的安全线；打满返回 `capacity` 并打日志。
-- 写入时机：每个点击在最终 offer/landing 决策后、302 之前，`await` 写入并套用与 `captureClickContext` 相同的 150ms 上限；CTA「点击后」阶段再次写入，用最终 `offerId` 覆盖同一 clickId 的记录，但**保留首次写入的 `capturedAt` / `expiresAt`**（归因窗口从首次点击起算）。
+- 写入时机：每个点击在最终 offer/landing 决策后、返回 302 前只完成**分片定位**（SHA-256 分片名，微秒级），DO 写入本身通过 `executionCtx.waitUntil` 在响应之后执行，上限 **5s**。原因（#572）：65,536 分片下每个新 clickId 都命中冷 DO，实测 >150ms；原先 `await` + 150ms 上限会在响应前超时并丢弃记录，导致所有短串回传 422。CTA「点击后」阶段再次写入，用最终 `offerId` 覆盖同一 clickId 的记录，但**保留首次写入的 `capturedAt` / `expiresAt`**（归因窗口从首次点击起算）。
 - **始终写入**，与 privacy / `collectClicks` 开关无关；记录只含配置维度，不含 IP/UA/指纹。
 - 清除：`attr:` 分片自己的 `expiry:` 索引与 alarm 只清 `attr:` 键，`meta:count` 独立计数；现有 `context:` 分片的计数与清理逻辑不改。
 - 新增 DO 方法：
@@ -134,7 +134,7 @@
 
 | 场景 | 行为 |
 |---|---|
-| 归因记录写失败（异常/容量） | 302 照常返回，打 `attribution_capture_failed`；回传 422，不猜归因 |
+| 归因记录写失败（异常/容量） | 302 照常返回，打 `attribution_capture_failed`；回传 422，不猜归因。写入在响应后经 waitUntil 完成（5s 上限），不占用点击延迟 |
 | DO 调用异常/超时 | 302 照常返回；回传 503 可重试 |
 | 归因分片容量打满 | 302 照常返回；写入返回 `capacity` 并打日志；回传 422 |
 | 记录过期 | 422，与 ct3 超窗语义一致 |

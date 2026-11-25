@@ -45,6 +45,20 @@ describe("emitOutboundSubId", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it("defers the attribution write so a slow shard never delays the response", async () => {
+    const put = vi.fn(() => new Promise<string>((resolve) => setTimeout(() => resolve("captured"), 300)));
+    const scheduled: Promise<unknown>[] = [];
+    const started = performance.now();
+    const value = await emitOutboundSubId(envWith({ putAttribution: put }), attr, "legacy", (task) =>
+      scheduled.push(task),
+    );
+    expect(value).toHaveLength(26);
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(scheduled).toHaveLength(1);
+    await Promise.all(scheduled);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
   it("still returns the short subid when the write fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {

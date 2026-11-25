@@ -16,7 +16,7 @@ import type { CampaignConfig } from "./campaign-config";
 import { safeIndependentOfferUrl as safeOfferUrl } from "./independent-offer-url";
 import type { VisitorPairedRow } from "./visitor-binding";
 import { hotPathSession } from "./hot-path-session";
-import { emitOutboundSubId } from "./outbound-subid";
+import { emitOutboundSubId, type DeferTask } from "./outbound-subid";
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
 export interface IndependentTargetChoice {
@@ -40,6 +40,8 @@ interface EventContext {
   captureGeneration: string | null;
   nowMs?: number;
   binding?: IndependentTargetBinding;
+  /** Off-response scheduling for best-effort writes (attribution persistence). */
+  defer?: DeferTask;
 }
 export interface IndependentEntryInput extends EventContext {
   version: FlowRuntimeVersion;
@@ -273,6 +275,7 @@ export async function prepareRuntimeOfferResponse(
       sourceId: root.sourceId || "",
     },
     entryToken,
+    context.defer,
   );
   const url = buildOfferRedirectUrl(
     actual.url,

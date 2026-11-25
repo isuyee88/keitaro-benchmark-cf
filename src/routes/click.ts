@@ -1,6 +1,6 @@
 import { extractClickRequestContext, type ClickRequestContext } from "../lib/click-request-context";
 import { buildClickContext, captureClickContext } from "../lib/click-context-store";
-import { emitOutboundSubId } from "../lib/outbound-subid";
+import { emitOutboundSubId, type DeferTask } from "../lib/outbound-subid";
 // Public Campaign IDs resolve from D1; legacy signed entries keep their existing validation.
 // Both enter the same Flow, uniqueness, delivery and signed attribution path.
 import { Hono, type Context } from "hono";
@@ -429,6 +429,15 @@ export async function executeClick(
       cf: (c.req.raw as Request & { cf?: Record<string, unknown> }).cf,
     } satisfies ClickExecutionRequest);
   const header = (name: string) => input.headers.get(name) ?? "";
+  // Attribution persistence must never sit on the 302 path: a cold `click-attr:v1` shard can take
+  // hundreds of ms. Keep the write alive after the response instead of awaiting it.
+  const defer: DeferTask = (task) => {
+    try {
+      c.executionCtx.waitUntil(task);
+    } catch {
+      /* app.request tests have no execution context; the task keeps running on its own. */
+    }
+  };
   // 源站侧热路径计时：Server-Timing header 回报 worker 自身处理耗时（隔离代理/边缘往返）。
   // M3.2 云端实测判据 p100<300ms 以此为口径（回源测）。见 ops/scripts/dev/hit-click-cloud.mjs。
   const t0 = performance.now();
@@ -1413,6 +1422,7 @@ export async function executeClick(
             })
           )?.generation ?? null,
         binding: targetBinding,
+        defer,
       };
       const prepared:
         { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult } =
@@ -1571,6 +1581,7 @@ export async function executeClick(
       env,
       { clickId, campaignId: payload.campaignId, offerId: "", flowId: selectedFlow.flowId, landingId: "", sourceId },
       directToken,
+      defer,
     );
     if (uniqueStub && selectedFlow.collectClicks !== false) {
       writeClick({
@@ -1791,6 +1802,7 @@ export async function executeClick(
       sourceId,
     },
     clickToken,
+    defer,
   );
   mark("post-token-sign");
   // Validate the actual post-capacity delivery before recording a successful target or ct cookie.

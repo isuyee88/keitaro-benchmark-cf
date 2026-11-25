@@ -400,6 +400,43 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(calls[0][8]).toBe("approved");
   });
 
+  it("accepts a compact YYYYMMDD conversion date", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    const env = envOver();
+    const query = new URLSearchParams({
+      key: POSTBACK_KEY,
+      subid: clickToken,
+      tid: "conv-compact-date",
+      type: "approved",
+      revenue: "5",
+      date: "20261125",
+    });
+
+    const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
+
+    expect(res.status).toBe(200);
+    const calls = (env as any).DB.__calls as string[][];
+    expect(calls[0][16]).toBe("2026-11-25T00:00:00.000Z");
+  });
+
+  it("uses the receipt time when the affiliate omits the conversion date", async () => {
+    const clickToken = await ct3.sign(makePayload(), SECRET);
+    const env = envOver();
+    const query = new URLSearchParams({
+      key: POSTBACK_KEY,
+      subid: clickToken,
+      tid: "conv-no-date",
+      type: "approved",
+      revenue: "5",
+    });
+
+    const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
+
+    expect(res.status).toBe(200);
+    const calls = (env as any).DB.__calls as string[][];
+    expect(calls[0][16]).toBe("null");
+  });
+
   it("maps trained statuses and keeps the partner's original status", async () => {
     const payload = makePayload();
     const clickToken = await ct3.sign(payload, SECRET);

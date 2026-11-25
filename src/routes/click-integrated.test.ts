@@ -87,6 +87,17 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     expect(fixture.writeProgression).not.toHaveBeenCalled(); // Authority is installed separately.
   });
 
+  it("returns the redirect while the attribution write is still in flight", async () => {
+    putAttribution.mockImplementation(() => new Promise(() => undefined));
+    const raced = await Promise.race([
+      click(),
+      new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 1000)),
+    ]);
+    expect(raced).not.toBe("blocked");
+    expect((raced as Response).status).toBe(302);
+    expect(putAttribution).toHaveBeenCalledOnce();
+  });
+
   it.each(["paired", "independent"])(
     "%s delivery uses primary capacity fallback and signs the actual Offer",
     async (mode) => {
