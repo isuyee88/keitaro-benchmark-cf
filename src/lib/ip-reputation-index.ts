@@ -90,7 +90,12 @@ function oracleCidrs(body: string): string[] {
   const out: string[] = [];
   for (const region of parsed.regions ?? []) {
     if (!Array.isArray(region.cidrs)) continue;
-    for (const cidr of region.cidrs) if (typeof cidr === "string" && cidr) out.push(cidr);
+    for (const item of region.cidrs) {
+      // 上游当前形状是 { cidr, tags }；旧样本仍是裸字符串，两者都接受。
+      if (typeof item === "string" && item) out.push(item);
+      else if (item && typeof item === "object" && typeof (item as { cidr?: unknown }).cidr === "string")
+        out.push((item as { cidr: string }).cidr);
+    }
   }
   return out;
 }
