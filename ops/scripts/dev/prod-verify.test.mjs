@@ -7,6 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { createHmac, createHash } from "node:crypto";
+import { encodeUuidToOutboundSubId } from "../../../src/lib/crockford-base32.ts";
+
+const actualClickId = "22222222-2222-4222-8222-222222222222";
+const shortSubId = encodeUuidToOutboundSubId(actualClickId);
 
 function clickToken(patch = {}) {
   const payload = JSON.stringify({
@@ -27,7 +31,7 @@ async function verify({
   fixture = false,
   strict = false,
   offerStatus = "active",
-  actualOfferId = "18",
+  subid = shortSubId,
   deploymentInput,
   profile = "strict-eight",
 } = {}) {
@@ -88,7 +92,7 @@ async function verify({
       );
     else if (req.url?.startsWith("/c/")) {
       res.statusCode = 302;
-      res.setHeader("location", `https://offer.example/target?subid=${clickToken({ offerId: actualOfferId })}`);
+      res.setHeader("location", `https://offer.example/target?subid=${subid}`);
       res.end();
     } else if (req.url === "/assets/app.js") res.end("console.log('test')");
     else res.end('<div id="root"></div><script src="/assets/app.js"></script>');
@@ -171,8 +175,8 @@ test("CLI refuses a paused fixture Offer before any click", async () => {
   assert.equal(r.requests.filter((path) => path.startsWith("/c/")).length, 0);
 });
 
-test("CLI fails a same-origin redirect to a different actual Offer", async () => {
-  const r = await verify({ auth: true, fixture: true, strict: true, actualOfferId: "19" });
+test("CLI fails a same-origin redirect with a malformed click reference", async () => {
+  const r = await verify({ auth: true, fixture: true, strict: true, subid: "short" });
   assert.equal(r.code, 1);
   assert.match(r.output, /FAIL — passed=7 failed=1 skipped=0/);
   assert.equal(r.requests.filter((path) => path.startsWith("/c/")).length, 1);
