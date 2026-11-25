@@ -256,6 +256,7 @@ function adapterFixture(
     uploadActivatedFailure = false,
     smoke = false,
     failRegister = false,
+    bypass = false,
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
@@ -526,6 +527,7 @@ function adapterFixture(
     proof,
     root,
     env,
+    bypass,
     invoke,
     fetchImpl,
     ...(writeFile ? { writeFile } : {}),
@@ -545,6 +547,17 @@ test("real local adapter executes guarded release using injected transports with
   assert.equal(f.calls.filter((call) => call.args[1] === "deploy").length, 1);
   assert.ok(f.calls.every((call) => call.options.shell === false));
   assert.ok(!f.calls.some((call) => call.program === "gh"));
+});
+
+test("real adapter completes bypass after-upload without a strict reader floor", async (t) => {
+  const f = adapterFixture(t, { bypass: true });
+  const result = await local.executeLocalDeploy(
+    { identity: { ...identity, bypassReasons: ["operator requested bypass"] }, proof: f.proof },
+    f.io,
+  );
+  assert.equal(result.status, "success");
+  assert.equal(result.evidenceMode, "bypass");
+  assert.deepEqual(result.bypassReasons, ["operator requested bypass"]);
 });
 
 test("real adapter blocks v2 publication until the deployed version has an accepted reader floor", async (t) => {
