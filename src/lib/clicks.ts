@@ -10,7 +10,7 @@ import { parseClickRequestContext, type ClickRequestContext } from "./click-requ
 //   (timestamp, blob1) 兜底成全序。AE SQL 官方文档：ORDER BY 需配 LIMIT（AENG 数据集豁免）、
 //   OFFSET 为非负整数字面量、不支持 NULLS FIRST/LAST（developers.cloudflare.com/analytics/sql-api）。
 // 一次多取 1 行判断还有没有下一页。
-import { CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
+import { BLOCKED_INDEX_EXCLUSION, CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 
 import type { FilterRule } from "../../shared/table-filters";
 import { clickFilterSql, type NetworkFilterMatch } from "./table-filters";
@@ -117,6 +117,9 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
   if (o.campaignId) {
     where.push("index1 = $campaign");
     params.campaign = o.campaignId;
+  } else {
+    // 名单拦截点击写 `<campaign>:blocked`；默认明细列表不展示，避免伪 Campaign 混入。
+    where.push(BLOCKED_INDEX_EXCLUSION);
   }
   if (o.offerId) {
     where.push("blob2 = $offer");

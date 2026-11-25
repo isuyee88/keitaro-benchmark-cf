@@ -48,8 +48,8 @@ if (!current || typeof current !== "object" || !current.sources) throw new Error
 record("settings-read");
 
 const catalog = await request("/api/admin/ip-dbs", { token: login.token });
-if (!Array.isArray(catalog?.sources) || catalog.sources.length !== 14)
-  throw new Error("ip-dbs catalog did not return 14 sources");
+if (!Array.isArray(catalog?.sources) || catalog.sources.length !== 17)
+  throw new Error("ip-dbs catalog did not return 17 sources");
 const tor = catalog.sources.find((source) => source.id === "iplogs-tor-exits");
 if (!tor || tor.enabled !== true) throw new Error("expected enabled source iplogs-tor-exits is missing");
 record("catalog-read");

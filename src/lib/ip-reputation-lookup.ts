@@ -1,0 +1,159 @@
+// ip-reputation-lookup.ts —— 点击热路径的索引读取：KV 分桶 + Cache API + 代际指针。
+// 代际指针在 isolate 内 memo 60s，避免每击多读一次 KV；桶读取走 Cache API（300s），冷读回源 KV。
+// 任何读取失败都返回 null → 分类器回落 unclassified（fail-open，不阻断点击）。
+import type { Env } from "../types";
+import type { BotSettings } from "./settings";
+import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputation";
+import { classifyIp, type IpIndexReader } from "./ip-reputation";
+import { bucketKeyV4, bucketKeyV6, parseBucket, type IpIndexEntry } from "./ip-reputation-index";
+import { asnInList, ipMatchesList } from "./runtime-settings";
+
+const GENERATION_KEY = "ipdb:idx:gen";
+const GENERATION_TTL_MS = 60_000;
+const BUCKET_CACHE_SECONDS = 300;
+
+let generationMemo: { value: string | null; at: number } | null = null;
+
+function generationKey(gen: string, base: string): string {
+  return base.replace("ipdb:idx:", `ipdb:idx:${gen}:`);
+}
+
+async function readGeneration(kv: KVNamespace, now: number): Promise<string | null> {
+  if (generationMemo && now - generationMemo.at < GENERATION_TTL_MS) return generationMemo.value;
+  let value: string | null = null;
+  try {
+    const gen = await kv.get(GENERATION_KEY);
+    if (gen) {
+      // KV 跨键复制无序：指针可见不代表桶已可见。meta 最后写且必须完整，才把“缺桶”解释为空。
+      const meta = await kv.get(`ipdb:idx:${gen}:meta`);
+      if (meta) {
+        const parsed = JSON.parse(meta) as { version?: unknown; generation?: unknown; complete?: unknown };
+        if (parsed.version === 2 && parsed.generation === gen && parsed.complete === true) value = gen;
+      }
+    }
+  } catch {
+    value = null;
+  }
+  generationMemo = { value, at: now };
+  return value;
+}
+
+/** 测试/管理端可主动失效 isolate 内代际缓存。 */
+export function resetIpReputationGenerationMemo(): void {
+  generationMemo = null;
+}
+
+interface CacheLike {
+  match(request: string): Promise<Response | undefined>;
+  put(request: string, response: Response): Promise<void>;
+}
+
+function edgeCache(): CacheLike | null {
+  try {
+    const cache = (caches as unknown as { default?: CacheLike }).default;
+    return cache ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function readBucket(
+  env: Pick<Env, "IP_DB_CACHE">,
+  cacheBase: string,
+  gen: string,
+  baseKey: string,
+): Promise<IpIndexEntry[] | null> {
+  const key = generationKey(gen, baseKey);
+  const cache = edgeCache();
+  const url = `${cacheBase}/.ipdb-cache/${key}`;
+  if (cache) {
+    try {
+      const hit = await cache.match(url);
+      if (hit) return parseBucket(await hit.text());
+    } catch {
+      // 缓存不可用 → 继续走 KV。
+    }
+  }
+  let raw: string | null = null;
+  try {
+    raw = await env.IP_DB_CACHE.get(key);
+  } catch {
+    return null;
+  }
+  if (raw === null) {
+    // 代际已完整（meta 校验过）→ 该桶为空 = clean；缓存空结果，避免住宅 IP 每击回源 KV。
+    if (cache) {
+      try {
+        await cache.put(url, new Response("[]", { headers: { "cache-control": `max-age=${BUCKET_CACHE_SECONDS}` } }));
+      } catch {
+        // 忽略缓存写失败。
+      }
+    }
+    return [];
+  }
+  if (cache) {
+    try {
+      await cache.put(url, new Response(raw, { headers: { "cache-control": `max-age=${BUCKET_CACHE_SECONDS}` } }));
+    } catch {
+      // 写缓存失败不影响本次结果。
+    }
+  }
+  return parseBucket(raw);
+}
+
+async function readAsn(env: Pick<Env, "IP_DB_CACHE">, gen: string, kind: "hosting" | "vpn"): Promise<number[] | null> {
+  try {
+    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:${kind}`);
+    if (raw === null) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n))
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function createReader(env: Pick<Env, "IP_DB_CACHE">, cacheBase: string, gen: string): IpIndexReader {
+  return {
+    v4: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV4(bucket)),
+    v6: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV6(bucket)),
+    asn: (kind) => readAsn(env, gen, kind),
+  };
+}
+
+export interface ClassifyClickIpOptions {
+  ip: string;
+  asn?: number | string | null;
+  settings: IpReputationSettings;
+  bots: BotSettings;
+  /** 当前请求 origin，用作 Cache API key 前缀（只缓存本 zone URL）。 */
+  cacheBase: string;
+  now?: number;
+}
+
+export async function classifyClickIp(
+  env: Pick<Env, "IP_DB_CACHE">,
+  options: ClassifyClickIpOptions,
+): Promise<IpReputation> {
+  const gen = await readGeneration(env.IP_DB_CACHE, options.now ?? Date.now());
+  if (!gen) {
+    return { ipClass: "unclassified", proxy: false, score: 0, reasons: [], sources: [], trust: false };
+  }
+  const trustedIp =
+    options.settings.useTrustedLists &&
+    options.bots.enableTrustedBotList &&
+    ipMatchesList(options.ip, options.bots.trustedIpList);
+  const trustedAsn =
+    options.settings.useTrustedLists &&
+    options.bots.enableTrustedBotList &&
+    asnInList(options.asn ?? undefined, options.bots.trustedAsnList);
+  return classifyIp({
+    ip: options.ip,
+    asn: options.asn,
+    settings: options.settings,
+    reader: createReader(env, options.cacheBase, gen),
+    trustedIp,
+    trustedAsn,
+  });
+}

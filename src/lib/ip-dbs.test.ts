@@ -148,6 +148,22 @@ describe("countRecords", () => {
   it("json:oracle-cidrs → 3", () => {
     expect(countRecords('{"regions":[{"cidrs":["a","b"]},{"cidrs":["c"]}]}', catalog("oracle-cloud-ranges"))).toBe(3);
   });
+  it("mullvad-active → only active rows", () => {
+    const body =
+      "hostname,country_code,country,city,ipv4,ipv6,provider,type,active,owned\n" +
+      "a,al,Albania,Tirana,1.1.1.1,,p,wireguard,1,0\n" +
+      "b,al,Albania,Tirana,2.2.2.2,,p,openvpn,0,0\n" +
+      "c,al,Albania,Tirana,3.3.3.3,,p,wireguard,1,1\n";
+    expect(countRecords(body, catalog("iplogs-mullvad-relays"))).toBe(2);
+  });
+  it("json:providers → 2", () => {
+    expect(countRecords('{"providers":[{},{}]}', catalog("iplogs-vpn-providers"))).toBe(2);
+  });
+  it("new sources keep the intended defaults", () => {
+    expect(catalog("iplogs-mullvad-relays")).toMatchObject({ defaultEnabled: true, countMode: "mullvad-active" });
+    expect(catalog("iplogs-tor-relays")).toMatchObject({ defaultEnabled: false, kind: "context" });
+    expect(catalog("iplogs-vpn-providers")).toMatchObject({ defaultEnabled: false, countMode: "json:providers" });
+  });
   it("malformed JSON → null", () => {
     expect(countRecords("not json", catalog("aws-ip-ranges"))).toBeNull();
   });

@@ -196,7 +196,9 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
   const values: Record<string, ClickInputValue> = Object.fromEntries(
     FLOW_FILTER_CATALOG.map((item) => [
       item.type,
-      unavailable(item.availability === "provider_required" ? "provider_unavailable" : "not_provided"),
+      // provider 依赖的过滤器（proxy/ip_class 等）在未注入信誉结果前一律标记 provider 不可用，
+      // 而不是伪装成“请求没带这个参数”。
+      unavailable(item.dependency === "provider" ? "provider_unavailable" : "not_provided"),
     ]),
   );
   for (const key of INBOUND_PARAMETER_KEYS) values[key] = available(canonical[key]);

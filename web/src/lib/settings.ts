@@ -3,6 +3,7 @@
 import { apiFetch } from "./api";
 import { parseSettingsResponse } from "./settings-retry";
 import type { IpDbCadence, IpDbSettings, IpDbSource } from "../../../shared/ip-db-sources";
+import type { IpReputationSettings } from "../../../shared/ip-reputation";
 
 export interface MainSettings {
   landingPath: string;
@@ -142,6 +143,7 @@ export interface SettingsBundle {
     geo_profiles: { items: GeoProfile[] };
     templates: { sources: SourceTemplate[]; networks: NetworkTemplate[] };
     ip_dbs: IpDbSettings;
+    ip_reputation: IpReputationSettings;
   };
   postback: { path: string; key: string; method: string };
 }
@@ -182,10 +184,18 @@ export interface IpDbState {
 }
 
 /** GET /api/admin/ip-dbs：目录 + 归一化配置 + 每源抓取状态。 */
+export interface IpDbIndexStatus {
+  generation: string | null;
+  builtAt: string | null;
+  sources: Record<string, number> | null;
+  buckets: { v4: number; v6: number } | null;
+}
+
 export interface IpDbStatus {
   ok: true;
   config: IpDbSettings;
   sources: IpDbCatalogEntry[];
+  index?: IpDbIndexStatus | null;
 }
 
 export interface IpDbCatalogEntry extends IpDbSource {
@@ -220,6 +230,10 @@ export function updateIpDbs(ids?: string[]): Promise<IpDbUpdateResponse> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
   });
+}
+
+export function rebuildIpDbIndex(): Promise<{ ok: true; index: { generation: string; keysWritten: number } }> {
+  return apiFetch("/api/admin/ip-dbs/index/rebuild", { method: "POST" });
 }
 
 /** 别名键顺序与参考 Main → Global aliases 一致（7 通用 + 10 sub_id）。 */

@@ -56,7 +56,7 @@ import {
   type VisitorBundleStub,
 } from "../lib/visitor-binding";
 import type { FlowCapBatchRequest, FlowCapReleaseRequest, FlowCapResult } from "../durable/UniqueShard";
-import { isBlocked, safeBlockRedirect } from "../lib/list-rules";
+import { isBlocked, matchBlockingRule, safeBlockRedirect } from "../lib/list-rules";
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
 import { evaluateFlowFilters } from "../lib/flow-filter-runtime";
@@ -64,6 +64,9 @@ import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "
 import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
 import { enforceBotDecision, evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
+import { ipReputationContext } from "../lib/ip-reputation";
+import { classifyClickIp } from "../lib/ip-reputation-lookup";
+import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/ip-reputation";
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
@@ -325,6 +328,12 @@ export interface ClickExecutionOptions {
   onDecision?: (decision: ClickDecisionInfo) => void;
   /** Public Campaign IDs resolve their default target on each live routing read. */
   publicCampaignEntry?: boolean;
+  /**
+   * 管理端 Simulate traffic：只跑决策链，不写 AE、不占唯一性/Flow 名额、不落点击上下文。
+   * 分类与路由结果通过 onDecision/onReputation 回传。
+   */
+  dryRun?: boolean;
+  onReputation?: (reputation: IpReputation) => void;
 }
 
 /** #135 per-click cost 解析：委托 lib/cost-model 的唯一实现（不再保留第二套算法）。
@@ -431,6 +440,11 @@ export async function executeClick(
     collectClickMark(c, label, t);
     if (timingOn) console.log({ event: "click-phase", label, t });
   };
+  // dryRun（Simulate traffic）不写任何 AE 行；正常点击保持原写入路径。
+  const writeClick = (row: ClickAnalyticsRow) => {
+    if (options.dryRun) return;
+    writeClickDataPoint(env.CLICK_AE, row);
+  };
   // Cache API 只能缓存本 zone 内的 URL：用请求 origin 作为缓存 key 前缀。
   const cacheBase = new URL(c.req.url).origin;
   mark("start");
@@ -486,6 +500,32 @@ export async function executeClick(
     live ? live.flows : loadCampaignFlows(env, entryPayload.campaignId),
     live ? live.runtimeSettings : loadRuntimeSettings(env),
   ]);
+  // B 阶段：IP 信誉在名单判定之前计算（observe 模式只写标记；索引不可用 → unclassified，不阻断）。
+  // 旧 KV 运行时快照可能没有该段 → 用默认（关闭）而不是抛错。
+  const ipReputationSettings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
+  let ipReputation: IpReputation | null = null;
+  if (ipReputationSettings.enabled) {
+    try {
+      ipReputation = await timed(timingOn, c, "ipdb", () =>
+        classifyClickIp(env, {
+          ip,
+          asn: (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
+          settings: ipReputationSettings,
+          bots: runtime.bots,
+          cacheBase,
+        }),
+      );
+    } catch {
+      ipReputation = null;
+    }
+    if (ipReputation && options.onReputation) {
+      try {
+        options.onReputation(ipReputation);
+      } catch {
+        // 观测回调不得影响点击/模拟结果。
+      }
+    }
+  }
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
   const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
   if (
@@ -498,20 +538,68 @@ export async function executeClick(
   if (entryCampaignCfg?.state && entryCampaignCfg.state !== "active") {
     return c.json({ ok: false, status: 404 }, 404);
   }
-  // 2.0 黑白名单（F7 #9）：在去重/写 AE 之前判定，命中不计数（明确不计入报表）。
+  // 分类不可用（功能关闭/索引缺失）时传 undefined：ip_class 规则整体忽略（fail-open）。
+  // observeOnly=true 只写标记：分类结果不进入名单/Flow 决策。
+  const ipClassForRules =
+    ipReputation && ipReputation.ipClass !== "unclassified" && !ipReputationSettings.observeOnly
+      ? ipReputation.ipClass
+      : undefined;
+  // 被名单拦截的点击仍计入 AE（独立 index `<campaign>:blocked`），现有报表/rollup 默认不读。
+  const recordBlockedClick = (campaignId: string, reason: string) => {
+    if (options.dryRun) return;
+    if (!env.CLICK_AE || runtime.privacy?.allowCollectingData !== true) return;
+    try {
+      writeClick({
+        campaignId: `${campaignId}:blocked`,
+        clickId,
+        offerId: "",
+        flowId: "",
+        landingId: "",
+        sourceId: "",
+        subId: "",
+        country: dims.country,
+        device: dims.device,
+        os: dims.os,
+        browser: dims.browser,
+        isBot: isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime) ? "1" : "0",
+        referrer: dims.referrer,
+        ts: new Date().toISOString(),
+        isUnique: 0,
+        ipScore: ipReputation?.score ?? 0,
+        blocked: 1,
+        cost: 0,
+        revenue: 0,
+        requestContext: {
+          ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
+          ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
+          ...(ipReputation ? ipReputationContext(ipReputation) : {}),
+          blocked: true,
+          blocked_reason: reason,
+        },
+        context: { blocked: true, blocked_reason: reason },
+      });
+    } catch {
+      // 统计写入失败不得改变拦截响应。
+    }
+  };
+  // 2.0 黑白名单（F7 #9）：在去重/写 AE 之前判定，命中不消耗名额/成本；blocked 点击单独记账。
   //     旧缓存无名单字段 → 空规则 fail-open；命中可选 302 跳转，否则 404。
-  if (
-    entryCampaignCfg &&
-    isBlocked(
-      {
-        listMode: entryCampaignCfg.listMode ?? "blacklist",
-        blacklist: entryCampaignCfg.blacklist ?? [],
-        whitelist: entryCampaignCfg.whitelist ?? [],
-      },
-      { ip, country: dims.country, ua, referrer: dims.referrer },
-    )
-  ) {
-    const target = safeBlockRedirect(entryCampaignCfg.blockRedirect);
+  const entryBlockRule = entryCampaignCfg
+    ? matchBlockingRule(
+        {
+          listMode: entryCampaignCfg.listMode ?? "blacklist",
+          blacklist: entryCampaignCfg.blacklist ?? [],
+          whitelist: entryCampaignCfg.whitelist ?? [],
+        },
+        { ip, country: dims.country, ua, referrer: dims.referrer, ipClass: ipClassForRules },
+      )
+    : null;
+  if (entryBlockRule) {
+    recordBlockedClick(
+      entryPayload.campaignId,
+      entryBlockRule.value ? `${entryBlockRule.type}:${entryBlockRule.value}` : "whitelist_gate",
+    );
+    const target = safeBlockRedirect(entryCampaignCfg?.blockRedirect);
     if (target) {
       c.header("Cache-Control", "no-store");
       return c.redirect(target, 302);
@@ -535,6 +623,7 @@ export async function executeClick(
   const requestContext: ClickRequestContext = {
     ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
     ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
+    ...(ipReputation ? ipReputationContext(ipReputation) : {}),
   };
   const shadowEvidence = evaluateBotEvidence(
     {
@@ -584,6 +673,19 @@ export async function executeClick(
     console.warn({ event: "click_input_unavailable", reasons: normalizedInput.warnings });
   const sourceId = normalizeSourceId(normalizedInput.canonical.source);
   const subId = normalizedInput.canonical.sub_id_1;
+  // B 阶段：把 IP 信誉投影进 Flow 过滤器输入；unclassified/功能关闭 → 不注入（过滤器行 unavailable，fail-closed）。
+  const availableValue = (value: string) => ({ state: "available" as const, value });
+  const flowInput: NormalizedClickInput =
+    ipReputation && ipReputation.ipClass !== "unclassified" && !ipReputationSettings.observeOnly
+      ? {
+          ...normalizedInput,
+          values: {
+            ...normalizedInput.values,
+            ip_class: availableValue(ipReputation.ipClass),
+            proxy: availableValue(String(ipReputation.proxy)),
+          },
+        }
+      : normalizedInput;
   // Forwarded Click API requests carry the forwarding server TLS, not the visitor TLS.
   if (!input.ip) {
     const tlsLite = await tlsLiteV1(requestContext);
@@ -597,6 +699,7 @@ export async function executeClick(
       (_, i) => normalizedInput.canonical[`sub_id_${i + 1}` as keyof typeof normalizedInput.canonical] ?? "",
     ),
     requestContext,
+    ipScore: ipReputation?.score ?? 0,
     context: {
       userAgent: ua.slice(0, 512),
       keyword: normalizedInput.canonical.keyword,
@@ -684,7 +787,7 @@ export async function executeClick(
     return pending;
   };
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
-  if (runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
+  if (!options.dryRun && runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
     const visitorShard = visitorShardName(entryPayload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE);
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub;
     uniqueStub = stub;
@@ -749,6 +852,8 @@ export async function executeClick(
     campaignId: string,
     flow: FlowConfig,
   ): Promise<{ reached: boolean; reservationId: string | null }> => {
+    // 模拟点击不占真实 Flow 名额：上限按“未满”继续评估，结果只用于展示。
+    if (options.dryRun) return { reached: false, reservationId: null };
     const parsed = parseFlowFilters(flow.filters);
     // Under OR a full cap is only one alternative (another row may still admit the Flow): keep the AE decision.
     if (!parsed.ok || parsed.config.mode === "OR") return { reached: false, reservationId: null };
@@ -781,6 +886,7 @@ export async function executeClick(
   // 中立对称退还：凭据非空且 DO 支持时，把某一 flow 的名额归还。失败只告警（与预留失败同口径，
   // 不致让退还异常反噬点击响应）；同步 await 保证退还先于失败判定/响应落定，紧接的点击即见空余名额。
   const releaseFlowCap = async (campaignId: string, flowId: string, reservationId: string | null): Promise<void> => {
+    if (options.dryRun) return;
     if (!reservationId || !flowId) return;
     const stub =
       campaignId === entryPayload.campaignId && uniqueStub
@@ -848,7 +954,7 @@ export async function executeClick(
           f.state === "active" &&
           f.isDefault !== 1 &&
           !capped.has(f.flowId) &&
-          matchesNormalizedFlow(f, normalizedInput, unique, flowClickCounts),
+          matchesNormalizedFlow(f, flowInput, unique, flowClickCounts),
       )
       .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
     const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
@@ -1011,20 +1117,23 @@ export async function executeClick(
           if (!current) return null;
           const { campaignConfig: campaignCfg, flows } = current;
           const tokenOffer = null;
-          if (
-            !campaignCfg ||
-            campaignCfg.campaignId !== campaignId ||
-            campaignCfg.state !== "active" ||
-            isBlocked(
-              {
-                listMode: campaignCfg.listMode ?? "blacklist",
-                blacklist: campaignCfg.blacklist ?? [],
-                whitelist: campaignCfg.whitelist ?? [],
-              },
-              { ip, country: dims.country, ua, referrer: dims.referrer },
-            )
-          )
+          if (!campaignCfg || campaignCfg.campaignId !== campaignId || campaignCfg.state !== "active") return null;
+          const transferBlock = matchBlockingRule(
+            {
+              listMode: campaignCfg.listMode ?? "blacklist",
+              blacklist: campaignCfg.blacklist ?? [],
+              whitelist: campaignCfg.whitelist ?? [],
+            },
+            { ip, country: dims.country, ua, referrer: dims.referrer, ipClass: ipClassForRules },
+          );
+          if (transferBlock) {
+            // 转走目标被名单拦截时与 entry 拦截同口径记账（独立 blocked index）。
+            recordBlockedClick(
+              campaignId,
+              transferBlock.value ? `${transferBlock.type}:${transferBlock.value}` : "whitelist_gate",
+            );
             return null;
+          }
           return decision(
             await selectFlow(
               {
@@ -1182,18 +1291,20 @@ export async function executeClick(
     >,
   ) => {
     const collecting = runtime.privacy.allowCollectingData;
+    // dryRun 未执行判重（不占 DO）；unique 相关字段一律 null，不伪造“判新”。
+    const evaluated = collecting && !options.dryRun;
     // stream 层只对 entry campaign 内、本次批处理判定覆盖到的 flow 给出判定；转发链上非 entry campaign 的
     // flow 未判定 → null（不伪造）。privacy 关闭 → 整层 null。
     const streamUniqueness: boolean | null =
-      collecting && value.campaignId === entryPayload.campaignId && !!value.flowId
+      evaluated && value.campaignId === entryPayload.campaignId && !!value.flowId
         ? (streamPerFlow[value.flowId] ?? null)
         : null;
     options.onDecision?.({
       ...value,
       clickId,
-      unique: collecting ? unique : null,
+      unique: evaluated ? unique : null,
       streamUnique: streamUniqueness,
-      globalUnique: collecting ? globalUnique : null,
+      globalUnique: evaluated ? globalUnique : null,
       isBot: isBotFinal,
       cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
     });
@@ -1201,7 +1312,7 @@ export async function executeClick(
   if (uniqueStub)
     for (const [index, parent] of parents.entries()) {
       if (parent.selectedFlow?.collectClicks === false) continue;
-      writeClickDataPoint(env.CLICK_AE, {
+      writeClick({
         ...collection,
         campaignId: parent.payload.campaignId,
         clickId,
@@ -1336,7 +1447,7 @@ export async function executeClick(
         if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
       }
       if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
-        writeClickDataPoint(env.CLICK_AE, {
+        writeClick({
           ...collection,
           campaignId: payload.campaignId,
           clickId,
@@ -1462,7 +1573,7 @@ export async function executeClick(
       directToken,
     );
     if (uniqueStub && selectedFlow.collectClicks !== false) {
-      writeClickDataPoint(env.CLICK_AE, {
+      writeClick({
         ...collection,
         campaignId: payload.campaignId,
         clickId,
@@ -1552,7 +1663,7 @@ export async function executeClick(
     //  action 分支无跳转（直接回内容），故不签发 clickToken——下游无 302 目标可携带。
     const tsAction = new Date().toISOString();
     if (uniqueStub && actionFlow.collectClicks !== false) {
-      writeClickDataPoint(env.CLICK_AE, {
+      writeClick({
         ...collection,
         campaignId: payload.campaignId,
         clickId,
@@ -1752,7 +1863,7 @@ export async function executeClick(
       cost: entryCost,
       revenue: 0,
     };
-    writeClickDataPoint(env.CLICK_AE, row);
+    writeClick(row);
     mark("post-ae-write");
   }
 

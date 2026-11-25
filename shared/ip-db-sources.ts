@@ -6,7 +6,8 @@
 // 纯共享模块：不得 import Node / Workers 专有运行时，供 web 与 Worker 同时引用。
 
 export type IpDbCadence = "daily" | "weekly" | "monthly";
-export type IpDbCountMode = "lines" | "json:prefixes" | "json:addresses" | "json:oracle-cidrs";
+export type IpDbCountMode =
+  "lines" | "mullvad-active" | "json:prefixes" | "json:addresses" | "json:providers" | "json:oracle-cidrs";
 export type IpDbKind = "asn" | "ip" | "context";
 
 export interface IpDbSource {
@@ -106,6 +107,50 @@ export const IP_DB_SOURCES: readonly IpDbSource[] = [
     hasHeader: true,
   },
   {
+    id: "iplogs-tor-relays",
+    name: "IPLogs Tor relays (all, non-exit)",
+    url: "https://iplogs.com/data/tor-relays.csv",
+    allowedHosts: ["iplogs.com"],
+    kind: "context",
+    license: "Tor Project / IPLogs",
+    attribution: "The Tor Project",
+    defaultCadence: "daily",
+    // 仅库存/上下文：包含 guard/middle/exit 全部中继，不能当 Tor 出口证据。
+    defaultEnabled: false,
+    maxBytes: 2 * MB,
+    countMode: "lines",
+    hasHeader: true,
+  },
+  {
+    id: "iplogs-mullvad-relays",
+    name: "IPLogs Mullvad relays (active)",
+    url: "https://iplogs.com/data/mullvad-relays.csv",
+    allowedHosts: ["iplogs.com"],
+    kind: "ip",
+    license: "Mullvad / IPLogs",
+    attribution: "Mullvad VPN",
+    defaultCadence: "daily",
+    defaultEnabled: true,
+    maxBytes: 256 * KB,
+    // 只计 active=1 行；同一节点可能有多条（wireguard/openvpn），记录数仍按行统计。
+    countMode: "mullvad-active",
+    hasHeader: true,
+  },
+  {
+    id: "iplogs-vpn-providers",
+    name: "IPLogs VPN provider catalog",
+    url: "https://iplogs.com/data/vpn-providers.json",
+    allowedHosts: ["iplogs.com"],
+    kind: "context",
+    license: "CC BY 4.0",
+    attribution: "iplogs.com",
+    defaultCadence: "weekly",
+    // 厂商目录（ip_count + sample_ips），没有完整 CIDR/IP 列表，不能用于逐 IP 匹配。
+    defaultEnabled: false,
+    maxBytes: 1 * MB,
+    countMode: "json:providers",
+  },
+  {
     id: "iplogs-firehol-abusers",
     name: "FireHOL Level 1",
     url: "https://iplogs.com/data/firehol-abusers.txt",
@@ -131,7 +176,7 @@ export const IP_DB_SOURCES: readonly IpDbSource[] = [
     defaultEnabled: false,
     maxBytes: 2 * MB,
     countMode: "lines",
-    commentPrefix: "#",
+    commentPrefix: ";",
   },
   {
     id: "aws-ip-ranges",
@@ -240,6 +285,31 @@ export const IP_DB_SOURCES: readonly IpDbSource[] = [
     hasHeader: true,
   },
 ];
+
+/** 单行 CSV → 字段数组（支持双引号与 "" 转义）。Mullvad 城市字段含逗号，不能裸 split(",")。 */
+export function splitCsvRow(line: string): string[] {
+  const out: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (quoted) {
+      if (char === '"') {
+        if (line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else quoted = false;
+      } else current += char;
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === ",") {
+      out.push(current);
+      current = "";
+    } else current += char;
+  }
+  out.push(current);
+  return out;
+}
 
 const CADENCES: ReadonlySet<IpDbCadence> = new Set(["daily", "weekly", "monthly"]);
 

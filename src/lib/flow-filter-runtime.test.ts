@@ -122,6 +122,28 @@ describe("Flow filters evaluate actual normalized input", () => {
     expect(evaluate([{ type: "proxy", values: ["false"], mode: "IS_NOT" }]).state).toBe("unavailable");
   });
 
+  it("matches the IP reputation provider values (proxy / ip_class)", () => {
+    const parsed = parseFlowFilters({
+      version: 2,
+      mode: "AND",
+      rows: [
+        { type: "proxy", values: ["true"] },
+        { type: "ip_class", values: ["vpn", "tor"] },
+      ],
+    });
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+    const base = normalizeClickInput({ url: new URL("https://track.test/c/t") });
+    const value = (value: string) => ({ state: "available" as const, value });
+    const vpn = { ...base, values: { ...base.values, proxy: value("true"), ip_class: value("vpn") } };
+    expect(evaluateFlowFilters(parsed.config, vpn).state).toBe("match");
+    const hosting = { ...base, values: { ...base.values, proxy: value("true"), ip_class: value("hosting") } };
+    expect(evaluateFlowFilters(parsed.config, hosting).state).toBe("no_match");
+    const clean = { ...base, values: { ...base.values, proxy: value("false"), ip_class: value("clean") } };
+    expect(evaluateFlowFilters(parsed.config, clean).state).toBe("no_match");
+    // 分类不可用时行 unavailable（fail-closed，不入选 Flow）。
+    expect(evaluateFlowFilters(parsed.config, base).state).toBe("unavailable");
+  });
+
   it("uses strong three-state boolean combinations", () => {
     const unavailable = { type: "country", values: ["US"] };
     const matched = { type: "empty_referrer", values: ["true"] };

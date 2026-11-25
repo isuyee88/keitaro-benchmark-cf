@@ -151,6 +151,37 @@ describe("isBlocked 模式优先级", () => {
   });
 });
 
+describe("ip_class rules", () => {
+  const lists = (over: Partial<Parameters<typeof isBlocked>[0]> = {}) => ({
+    listMode: "blacklist" as const,
+    blacklist: [],
+    whitelist: [],
+    ...over,
+  });
+
+  it("blocks the configured class only", () => {
+    const l = lists({ blacklist: [rule("ip_class", "vpn")] });
+    expect(isBlocked(l, ctx({ ipClass: "vpn" }))).toBe(true);
+    expect(isBlocked(l, ctx({ ipClass: "tor" }))).toBe(false);
+    expect(isBlocked(l, ctx({ ipClass: "clean" }))).toBe(false);
+  });
+
+  it("ignores ip_class rules when classification is unavailable (fail-open)", () => {
+    const l = lists({ blacklist: [rule("ip_class", "vpn")] });
+    expect(isBlocked(l, ctx({ ipClass: undefined }))).toBe(false);
+    const white = lists({ whitelist: [rule("ip_class", "clean")], blacklist: [rule("country", "CN")] });
+    // 分类不可用时白名单里的 ip_class 规则被忽略；空白名单语义 → 只看黑名单。
+    expect(isBlocked(white, ctx({ country: "US", ipClass: undefined }))).toBe(false);
+    expect(isBlocked(white, ctx({ country: "CN", ipClass: undefined }))).toBe(true);
+  });
+
+  it("validates the class value", () => {
+    expect(ruleError(rule("ip_class", "vpn"))).toBeNull();
+    expect(ruleError(rule("ip_class", "unclassified"))).toBeTruthy();
+    expect(ruleError(rule("ip_class", "VPN"))).toBeTruthy();
+  });
+});
+
 describe("safeBlockRedirect", () => {
   it("只放行 http(s) 绝对 URL，其余返回 null", () => {
     expect(safeBlockRedirect("https://blocked.example/x")).toBe("https://blocked.example/x");

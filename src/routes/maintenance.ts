@@ -31,8 +31,11 @@ const simulateSchema = z.object({
   tag: z.string().trim().min(1).max(32).default("manual"),
 });
 
-/** #67 Simulate traffic：复用以生产点击 datapoint 的同一写入器（ae.writeClickDataPoint），
- *  用 context.sim="true" + testTag 打标记防污染（报表可按 sim 过滤，不进正常计数语义）。 */
+/**
+ * @deprecated 旧 #67 假统计写入器：只写 AE 行，不执行点击决策、不认 IP/UA。
+ * 管理端 Simulate traffic 已改用 /api/admin/simulate（dry-run 决策模拟，见 routes/simulate.ts）；
+ * 本端点仅保留给历史调用方，后续清理时删除。
+ */
 function buildSimulatedRow(campaignId: string, clickId: string, tag: string, ts: string): ClickAnalyticsRow {
   return {
     campaignId,

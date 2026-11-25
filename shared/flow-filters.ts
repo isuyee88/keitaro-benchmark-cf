@@ -7,6 +7,7 @@ export {
 } from "./inbound-parameters";
 import { z } from "zod";
 import * as ipaddr from "ipaddr.js";
+import { IP_CLASS_FILTER_VALUES } from "./ip-reputation";
 
 export const FLOW_FILTER_VERSION = 2 as const;
 export const LIMIT_CLICKS_WINDOWS = ["per_hour", "rolling_24h", "all_time"] as const;
@@ -65,8 +66,10 @@ export const FLOW_FILTER_CATALOG: readonly FlowFilterDefinition[] = Object.freez
   definition("ipv6", "IPv6", "GEO", "request", "boolean"),
   definition("isp", "ISP / ASN organization", "GEO", "geo"),
   definition("asn", "ASN", "GEO", "geo"),
+  // B 阶段：proxy 由 IP 信誉 provider 提供（VPN/Tor/数据中心，按设置），ip_class 为具体归类。
+  definition("proxy", "Proxy", "GEO", "provider", "boolean"),
+  definition("ip_class", "IP class", "GEO", "provider"),
   ...[
-    ["proxy", "Proxy", "A trusted proxy/VPN enrichment provider is not configured."],
     ["operator", "Mobile operator", "Carrier identification is not available from the current request metadata."],
     [
       "connection_type",
@@ -219,6 +222,8 @@ export function flowFilterRowError(row: FlowFilterRow): string | null {
     return "boolean values must be true or false";
   if (row.type === "country" && row.values.some((v) => v !== "@empty" && !/^[A-Za-z]{2}$/.test(v)))
     return "country must be a two-letter code";
+  if (row.type === "ip_class" && row.values.some((v) => !(IP_CLASS_FILTER_VALUES as readonly string[]).includes(v)))
+    return `IP class must be one of ${IP_CLASS_FILTER_VALUES.join(", ")}`;
   if (row.type === "ip" && row.values.some((v) => !validFilterIpRule(v)))
     return "IP values must be addresses, CIDR or ordered full-address intervals";
   if (

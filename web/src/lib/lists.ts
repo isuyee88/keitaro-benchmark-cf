@@ -2,7 +2,7 @@
 // 规则最终以 JSON 字符串提交到 campaigns.blacklist / whitelist；后端仍是唯一真源校验。
 // 本文件只做同口径的前端预校验，让错误在保存前可见。
 
-export type ListRuleType = "ip" | "country" | "ua" | "referrer";
+export type ListRuleType = "ip" | "country" | "ua" | "referrer" | "ip_class";
 
 export interface ListRule {
   type: ListRuleType;
@@ -14,7 +14,11 @@ export const LIST_TYPES: Array<{ value: ListRuleType; label: string; placeholder
   { value: "country", label: "Country", placeholder: "US" },
   { value: "ua", label: "User agent contains", placeholder: "bot" },
   { value: "referrer", label: "Referrer contains", placeholder: "spam.example" },
+  { value: "ip_class", label: "IP class", placeholder: "vpn" },
 ];
+
+/** 与后端 LIST_IP_CLASS_VALUES 同口径；unclassified 不可配（不可用=规则整体忽略）。 */
+export const LIST_IP_CLASS_VALUES = ["clean", "hosting", "abuse", "vpn", "tor"] as const;
 
 const LIST_RULE_TYPES = LIST_TYPES.map((t) => t.value);
 
@@ -49,6 +53,8 @@ export function ruleError(rule: ListRule): string | null {
   if (v.length > 256) return "Value max 256 characters";
   if (rule.type === "ip" && !isValidIpPattern(v)) return "Use IPv4 or IPv4 CIDR (a.b.c.d/0-32)";
   if (rule.type === "country" && !/^[A-Za-z]{2}$/.test(v)) return "Use a 2-letter country code";
+  if (rule.type === "ip_class" && !(LIST_IP_CLASS_VALUES as readonly string[]).includes(v))
+    return `Use one of ${LIST_IP_CLASS_VALUES.join(", ")}`;
   return null;
 }
 

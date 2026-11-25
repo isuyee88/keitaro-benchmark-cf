@@ -196,7 +196,7 @@ describe("GET /c/:token 点击热路径", () => {
     expect(dp.indexes).toEqual(["camp-1"]);
     expect(dp.doubles.slice(0, 6)).toEqual([1, 0, 0, 1, 0, 0]); // d1 unique; d4 常量; d5/d6 stream/global（本场景未判=0）
     expect(dp.doubles[6]).toBeGreaterThanOrEqual(0); // d7 bridgeTimeMs（TTB，动态 ms）
-    expect(dp.doubles[7]).toBe(5); // d8 schema v5
+    expect(dp.doubles[7]).toBe(6); // d8 schema v6
     expect(dp.blobs[0]).not.toBe(payload.clickId); // 每击新 clickId，不复用 token 占位
     expect(dp.blobs[1]).toBe("offer-1"); // b2
     expect(dp.blobs[2]).toBe(""); // b3: no configured Flow for this Campaign-level link
@@ -357,7 +357,7 @@ describe("GET /c/:token 点击热路径", () => {
     expect(writeDataPoint).not.toHaveBeenCalled();
   });
 
-  it("黑名单命中 → 302 到 blockRedirect，不写 AE/不判重（F7 #9）", async () => {
+  it("黑名单命中 → 302 到 blockRedirect，写 blocked AE/不判重（F7 #9）", async () => {
     const token = await ct3.sign(makePayload(), SECRET);
     const campaignJson = JSON.stringify({
       campaignId: "camp-1",
@@ -377,7 +377,10 @@ describe("GET /c/:token 点击热路径", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://blocked.example/black");
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    const point = writeDataPoint.mock.calls[0][0];
+    expect(point.indexes[0]).toBe("camp-1:blocked");
+    expect(point.doubles[9]).toBe(1);
     expect(uniqueStub.isUnique).not.toHaveBeenCalled();
   });
 
@@ -396,7 +399,8 @@ describe("GET /c/:token 点击热路径", () => {
     (req as Request & { cf?: { country?: string } }).cf = { country: "CN" };
     const res = await app.request(req, undefined, env);
     expect(res.status).toBe(404);
-    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(writeDataPoint.mock.calls[0][0].indexes[0]).toBe("camp-1:blocked");
   });
 
   it("白名单闸门：不在白名单 → 拦截；双方命中按 list_mode 定优先级（F7 #9）", async () => {
@@ -421,7 +425,8 @@ describe("GET /c/:token 点击热路径", () => {
       const res = await app.request(req, undefined, env);
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe("https://blocked.example/gate");
-      expect(writeDataPoint).not.toHaveBeenCalled();
+      expect(writeDataPoint).toHaveBeenCalledTimes(1);
+      expect(writeDataPoint.mock.calls[0][0].indexes[0]).toBe("camp-1:blocked");
     }
     // 双方命中：blacklist 模式拦，whitelist 模式放行
     for (const [mode, expected] of [
@@ -434,7 +439,8 @@ describe("GET /c/:token 点击热路径", () => {
       (req as Request & { cf?: { country?: string } }).cf = { country: "US" };
       const res = await app.request(req, undefined, env);
       expect(res.status, mode).toBe(expected);
-      if (mode === "whitelist") expect(writeDataPoint).toHaveBeenCalledTimes(1);
+      expect(writeDataPoint).toHaveBeenCalledTimes(1);
+      expect(writeDataPoint.mock.calls[0][0].indexes[0]).toBe(mode === "blacklist" ? "camp-1:blocked" : "camp-1");
     }
   });
 
@@ -455,7 +461,8 @@ describe("GET /c/:token 点击热路径", () => {
     const res = await app.request(req, undefined, env);
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://blocked.example/only-black");
-    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(writeDataPoint.mock.calls[0][0].indexes[0]).toBe("camp-1:blocked");
   });
 
   it("KV 名单形状损坏 → fail-open 正常放行（F7 #9）", async () => {

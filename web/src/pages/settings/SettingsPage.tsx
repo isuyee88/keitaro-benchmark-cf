@@ -135,9 +135,13 @@ export default function SettingsPage() {
       return (
         <GeoDbs
           initial={s.ip_dbs}
-          onSave={(v) => save("ip_dbs", v)}
+          reputation={s.ip_reputation}
+          onSave={(v, reputation) => {
+            void save("ip_dbs", v);
+            void save("ip_reputation", reputation);
+          }}
           saving={savingKey !== null}
-          saved={savedKey === "ip_dbs"}
+          saved={savedKey === "ip_dbs" || savedKey === "ip_reputation"}
           error={error}
         />
       );

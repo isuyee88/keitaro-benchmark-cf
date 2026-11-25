@@ -13,6 +13,13 @@ describe("dimensionReportQuery", () => {
     expect(query.sql).toContain("GROUP BY blob5");
     expect(query.sql).not.toContain("AS sourceId");
   });
+
+  it("excludes blocked-click rows from cross-campaign queries but not from per-campaign queries", () => {
+    const all = dimensionReportQuery("campaignId", "2026-11-08T00:00:00.000Z");
+    expect(all.sql).toContain("index1 NOT LIKE '%:blocked'");
+    const campaign = dimensionReportQuery("campaignId", "2026-11-08T00:00:00.000Z", "1");
+    expect(campaign.sql).not.toContain(":blocked");
+  });
 });
 
 // —— #49 conversionsSummarySql 口径矩阵 ——

@@ -89,7 +89,7 @@ describe("Campaign transfer observations and single-entry cost", () => {
     expect(token).toMatchObject({ campaignId: "6", flowId: "7" });
     expect(points()).toHaveLength(1);
     expect(points()[0].indexes).toEqual(["6"]);
-    expect(points()[0].doubles).toEqual([1, 0, 0, 1, 0, 0, expect.any(Number), 5]);
+    expect(points()[0].doubles).toEqual([1, 0, 0, 1, 0, 0, expect.any(Number), 6, 0, 0]);
     expect(points()[0].blobs[0]).toBe(token.clickId);
     expect(unique).toHaveBeenCalledTimes(1);
   });
@@ -103,7 +103,7 @@ describe("Campaign transfer observations and single-entry cost", () => {
     expect(response.headers.get("location")).toBeNull();
     expect(points()).toHaveLength(1);
     expect(points()[0].indexes).toEqual(["1"]);
-    expect(points()[0].doubles).toEqual([1, 1.25, 0, 1, 0, 0, expect.any(Number), 5]);
+    expect(points()[0].doubles).toEqual([1, 1.25, 0, 1, 0, 0, expect.any(Number), 6, 0, 0]);
     expect(points()[0].blobs[2]).toBe("2");
     expect(points()[0].blobs[4]).toBe("9");
     expect(points()[0].blobs[12]).toBe("root-sub");
@@ -136,13 +136,16 @@ describe("Campaign transfer observations and single-entry cost", () => {
     expect(getShard).toHaveBeenCalledTimes(1);
   });
 
-  it("does not publish parent or terminal observations when the target blacklist rejects the request", async () => {
+  it("publishes only a blocked observation when the target blacklist rejects the request", async () => {
     await fixture.DB.prepare("UPDATE campaigns SET blacklist=? WHERE id=6")
       .bind(JSON.stringify([{ type: "ip", value: "1.2.3.4" }]))
       .run();
     await publish();
     expect((await click()).status).toBe(404);
-    expect(fixture.writeClick).not.toHaveBeenCalled();
+    expect(fixture.writeClick).toHaveBeenCalledTimes(1);
+    const point = fixture.writeClick.mock.calls[0][0];
+    expect(point.indexes[0]).toBe("6:blocked");
+    expect(point.doubles[9]).toBe(1);
     expect(fixture.writeProgression).not.toHaveBeenCalled();
   });
 

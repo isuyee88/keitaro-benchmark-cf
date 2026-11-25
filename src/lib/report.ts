@@ -11,7 +11,7 @@
 // index1=campaignId，blob2=offerId，blob3=flowId，blob4=landingId，blob5=sourceId，
 // blob6=country，blob7=device，blob8=os，blob9=browser，blob10=is_bot。
 // AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从 ./types 引入。
-import { CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
+import { BLOCKED_INDEX_EXCLUSION, CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 
 export interface ReportRow {
   campaignId: string;
@@ -90,6 +90,8 @@ export function dimensionReportQuery(
   if (campaignId) {
     where.push("index1 = $campaign");
     params.campaign = campaignId;
+  } else {
+    where.push(BLOCKED_INDEX_EXCLUSION);
   }
   const sql = `
 SELECT
@@ -125,7 +127,7 @@ SELECT
   AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE timestamp >= $from
-  AND timestamp < $until${campaignId ? "\n  AND index1 = $campaign" : ""}
+  AND timestamp < $until${campaignId ? "\n  AND index1 = $campaign" : `\n  AND ${BLOCKED_INDEX_EXCLUSION}`}
 GROUP BY ${col}
 ORDER BY clicks DESC, ${col}
 LIMIT ${opts ? (opts.limit ?? 2000) + 1 : 200}${opts?.offset ? "\nOFFSET " + opts.offset : ""}`;
@@ -157,6 +159,8 @@ export function summaryClicksQuery(
   if (campaignId) {
     where.push("index1 = $campaign");
     params.campaign = campaignId;
+  } else {
+    where.push(BLOCKED_INDEX_EXCLUSION);
   }
   const sql = `
 SELECT
@@ -223,7 +227,7 @@ export function timeSeriesReportQuery(
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
-  const where = ["timestamp >= $since", ...filterClause(filters, params)];
+  const where = ["timestamp >= $since", ...filterClause(filters, params), BLOCKED_INDEX_EXCLUSION];
   if (untilISO) {
     where.push("timestamp < $until");
     params.until = untilISO;
@@ -360,7 +364,7 @@ export function groupedDimensionQuery(
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
-  const where = ["timestamp >= $since", ...filterClause(filters, params)];
+  const where = ["timestamp >= $since", ...filterClause(filters, params), BLOCKED_INDEX_EXCLUSION];
   if (untilISO) {
     where.push("timestamp < $until");
     params.until = untilISO;

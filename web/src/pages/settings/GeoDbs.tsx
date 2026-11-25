@@ -8,8 +8,9 @@ import {
   type IpDbSettings,
   type IpDbSourceSetting,
 } from "../../../../shared/ip-db-sources";
+import type { IpProxyClass, IpReputationSettings } from "../../../../shared/ip-reputation";
 import { formatBytes } from "../../lib/exports";
-import { fetchIpDbs, updateIpDbs, type IpDbCatalogEntry, type IpDbState } from "../../lib/settings";
+import { fetchIpDbs, rebuildIpDbIndex, updateIpDbs, type IpDbCatalogEntry, type IpDbState } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
 
 type Tab = "databases" | "settings";
@@ -19,6 +20,13 @@ const CADENCE_DAYS: Record<string, number> = { daily: 1, weekly: 7, monthly: 30 
 const CADENCE_MS = 86_400_000;
 
 const CADENCE_OPTIONS = ["daily", "weekly", "monthly"] as const;
+
+const PROXY_CLASS_LABEL: Record<IpProxyClass, string> = {
+  tor: "Tor exit",
+  vpn: "VPN",
+  hosting: "Data center / cloud",
+  abuse: "Abuse list",
+};
 
 const KIND_LABEL = { asn: "ASN", ip: "IP ranges", context: "Context" } as const;
 
@@ -105,13 +113,15 @@ function sourceOverrides(sources: IpDbSettings["sources"]): Record<string, IpDbS
 
 export default function GeoDbs({
   initial,
+  reputation,
   onSave,
   saving,
   saved,
   error,
 }: {
   initial: IpDbSettings;
-  onSave: (v: IpDbSettings) => void;
+  reputation: IpReputationSettings;
+  onSave: (v: IpDbSettings, reputation: IpReputationSettings) => void;
   saving: boolean;
   saved: boolean;
   error?: string | null;
@@ -120,14 +130,25 @@ export default function GeoDbs({
   const baseline = normalizeIpDbSettings(initial);
   const [tab, setTab] = useState<Tab>("databases");
   const [draft, setDraft] = useState<IpDbSettings>(baseline);
+  const [rep, setRep] = useState<IpReputationSettings>(reputation);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  const dirty =
+    JSON.stringify(draft) !== JSON.stringify(baseline) || JSON.stringify(rep) !== JSON.stringify(reputation);
 
   const q = useQuery({ queryKey: ["ip-dbs"], queryFn: fetchIpDbs });
 
   const update = useMutation({
     mutationFn: (ids: string[] | undefined) => updateIpDbs(ids),
+    onSuccess: () => {
+      setUpdateError(null);
+      void qc.invalidateQueries({ queryKey: ["ip-dbs"] });
+    },
+    onError: (e) => setUpdateError((e as Error).message),
+  });
+
+  const rebuild = useMutation({
+    mutationFn: rebuildIpDbIndex,
     onSuccess: () => {
       setUpdateError(null);
       void qc.invalidateQueries({ queryKey: ["ip-dbs"] });
@@ -165,7 +186,7 @@ export default function GeoDbs({
       saving={saving}
       saved={saved}
       error={error}
-      onSave={() => onSave({ ...draft, sources: sourceOverrides(draft.sources) })}
+      onSave={() => onSave({ ...draft, sources: sourceOverrides(draft.sources) }, rep)}
     >
       <div className="mb-4 flex gap-6 border-b border-[var(--tc-border)] text-sm">
         {(["databases", "settings"] as const).map((t) => (
@@ -194,6 +215,18 @@ export default function GeoDbs({
           >
             {update.isPending && pendingId === null ? "Updating…" : "Update all"}
           </button>
+
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[var(--tc-text-muted)]">
+            <span data-testid="ipdb-index-status">
+              Reputation index:{" "}
+              {q.data?.index?.generation
+                ? `${q.data.index.generation} · ${q.data.index.buckets?.v4 ?? 0} v4 / ${q.data.index.buckets?.v6 ?? 0} v6 buckets`
+                : "not built"}
+            </span>
+            <button type="button" className="tc-btn" onClick={() => rebuild.mutate()} disabled={rebuild.isPending}>
+              {rebuild.isPending ? "Rebuilding…" : "Rebuild index"}
+            </button>
+          </div>
 
           {!anyEnabled && (
             <p className="mt-2 text-xs text-[var(--tc-text-muted)]">
@@ -342,6 +375,60 @@ export default function GeoDbs({
                 );
               })}
             </div>
+          </div>
+
+          <div className="mt-6 space-y-3">
+            <h3 className="text-sm font-medium text-[var(--tc-text)]">IP reputation</h3>
+            <CheckCard>
+              <CheckLine
+                checked={rep.enabled}
+                onChange={(v) => setRep((current) => ({ ...current, enabled: v }))}
+                hint="Adds ip_class / ip_proxy / ip_score to clicks. Observation does not change isBot."
+              >
+                Enable IP reputation
+              </CheckLine>
+            </CheckCard>
+            <CheckCard>
+              <CheckLine
+                checked={!rep.observeOnly}
+                onChange={(v) => setRep((current) => ({ ...current, observeOnly: !v }))}
+                hint="Off = observe only: marks are recorded but Campaign ip_class rules and Flow proxy/ip_class filters do not act. On = those rules can 404, redirect or route traffic."
+              >
+                Apply IP class to Campaign lists and Flow filters
+              </CheckLine>
+            </CheckCard>
+            <div>
+              <div className="mb-1 text-xs text-[var(--tc-text-muted)]">Classes counted as proxy</div>
+              <div className="flex flex-wrap gap-4 text-sm text-[var(--tc-text)]">
+                {(["tor", "vpn", "hosting", "abuse"] as const).map((value) => (
+                  <label key={value} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={rep.proxyClasses.includes(value)}
+                      onChange={(e) =>
+                        setRep((current) => {
+                          const next = e.target.checked
+                            ? [...current.proxyClasses, value]
+                            : current.proxyClasses.filter((item) => item !== value);
+                          // 至少保留一类；清空会让后端校验失败。
+                          return { ...current, proxyClasses: next.length ? next : current.proxyClasses };
+                        })
+                      }
+                    />
+                    {PROXY_CLASS_LABEL[value]}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <CheckCard>
+              <CheckLine
+                checked={rep.useTrustedLists}
+                onChange={(v) => setRep((current) => ({ ...current, useTrustedLists: v }))}
+                hint="Reuses the trusted IP/ASN lists from Bot settings; matches are classified clean with score 0."
+              >
+                Use trusted IP / ASN lists
+              </CheckLine>
+            </CheckCard>
           </div>
 
           <p className="text-xs text-[var(--tc-text-muted)]">

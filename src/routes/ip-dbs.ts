@@ -9,6 +9,7 @@ import type { Env } from "../types";
 import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
 import { IpDbLockedError, loadIpDbConfig, updateIpDbSources } from "../lib/ip-dbs";
 import { readIpDbStates, type IpDbState } from "../lib/ip-db-state";
+import { readIpIndexStatus, rebuildIpReputationIndex } from "../lib/ip-reputation-build";
 import { noStore } from "../lib/cache";
 
 function neverState(sourceId: string): IpDbState {
@@ -52,9 +53,28 @@ ipDbs.get("/", async (c) => {
         state: states.get(src.id) ?? neverState(src.id),
       };
     });
-    return c.json({ ok: true, config, sources });
+    const index = c.env.IP_DB_CACHE ? await readIpIndexStatus(c.env) : null;
+    return c.json({ ok: true, config, sources, index });
   } catch {
     return c.json({ ok: false, status: 502, error: "failed to load ip dbs" }, 502);
+  }
+});
+
+/** 手动重建 IP 信誉索引（派生数据）。抓取 run 持锁期间返回 409。 */
+ipDbs.post("/index/rebuild", async (c) => {
+  noStore(c);
+  if (!c.env.IP_DB_CACHE) {
+    return c.json({ ok: false, status: 503, error: "IP_DB_CACHE missing" }, 503);
+  }
+  if (await c.env.IP_DB_CACHE.get("ipdb:lock")) {
+    return c.json({ ok: false, status: 409, error: "update already running" }, 409);
+  }
+  try {
+    const config = await loadIpDbConfig(c.env.DB);
+    const result = await rebuildIpReputationIndex(c.env, config);
+    return c.json({ ok: true, index: result });
+  } catch {
+    return c.json({ ok: false, status: 502, error: "index rebuild failed" }, 502);
   }
 });
 
