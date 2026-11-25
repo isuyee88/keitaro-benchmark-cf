@@ -17,12 +17,13 @@ export interface IpDbState {
   error: string | null;
 }
 
-// 字符串字段统一截断到 512 字符，避免超长错误/ETag 撑爆行宽（D1 TEXT 无硬限制但 UI 读全量）。
-const MAX_STRING_BYTES = 512;
+// 字符串字段统一截断到 512 个 UTF-16 code unit（value.length 计 code unit 而非字节），
+// 避免超长错误/ETag 撑爆行宽（D1 TEXT 无硬限制但 UI 读全量）。
+const MAX_STRING_LENGTH = 512;
 
 function truncate(value: string | null): string | null {
   if (value == null) return null;
-  return value.length > MAX_STRING_BYTES ? value.slice(0, MAX_STRING_BYTES) : value;
+  return value.length > MAX_STRING_LENGTH ? value.slice(0, MAX_STRING_LENGTH) : value;
 }
 
 function finiteOrNull(value: number | null): number | null {
@@ -37,7 +38,10 @@ function nullableString(value: unknown): string | null {
 function nullableNumber(value: unknown): number | null {
   if (value == null) return null;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "bigint") {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }

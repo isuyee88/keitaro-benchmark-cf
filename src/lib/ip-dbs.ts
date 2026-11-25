@@ -128,8 +128,7 @@ function isSourceEligible(setting: IpDbSourceSetting, state: IpDbState | undefin
  * run 级是否到期：仅 `autoUpdate===true` 且当前 UTC >= 配置时刻。
  * “今天已尝试/到期”等判定在 `runIpDbUpdatesDue` 里按单源做（手动更新不得压制其他源）。
  */
-export function isIpDbRunDue(nowMs: number, config: IpDbSettings, states: Map<string, IpDbState>): boolean {
-  void states;
+export function isIpDbRunDue(nowMs: number, config: IpDbSettings): boolean {
   if (config.autoUpdate !== true) return false;
   const now = new Date(nowMs);
   const scheduled = Date.UTC(
@@ -475,8 +474,8 @@ export async function updateIpDbSources(
 /** Cron 到期入口：run 级到期 → 选启用且到期的源（手动更新不压制其他源）→ 顺序更新。 */
 export async function runIpDbUpdatesDue(env: Env, nowMs: number): Promise<IpDbUpdateResult[] | null> {
   const config = await loadIpDbConfig(env.DB);
+  if (!isIpDbRunDue(nowMs, config)) return null;
   const states = await readIpDbStates(env.DB);
-  if (!isIpDbRunDue(nowMs, config, states)) return null;
   const ids: string[] = [];
   for (const src of IP_DB_SOURCES) {
     const setting = config.sources[src.id];

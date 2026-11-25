@@ -40,18 +40,22 @@ export const ipDbs = new Hono<{ Bindings: Env }>();
 
 ipDbs.get("/", async (c) => {
   noStore(c);
-  const config = await loadIpDbConfig(c.env.DB);
-  const states = await readIpDbStates(c.env.DB);
-  const sources = IP_DB_SOURCES.map((src) => {
-    const setting = config.sources[src.id];
-    return {
-      ...src,
-      enabled: setting.enabled,
-      cadence: setting.cadence,
-      state: states.get(src.id) ?? neverState(src.id),
-    };
-  });
-  return c.json({ ok: true, config, sources });
+  try {
+    const config = await loadIpDbConfig(c.env.DB);
+    const states = await readIpDbStates(c.env.DB);
+    const sources = IP_DB_SOURCES.map((src) => {
+      const setting = config.sources[src.id];
+      return {
+        ...src,
+        enabled: setting.enabled,
+        cadence: setting.cadence,
+        state: states.get(src.id) ?? neverState(src.id),
+      };
+    });
+    return c.json({ ok: true, config, sources });
+  } catch {
+    return c.json({ ok: false, status: 502, error: "failed to load ip dbs" }, 502);
+  }
 });
 
 ipDbs.post("/update", async (c) => {
@@ -82,7 +86,7 @@ ipDbs.post("/update", async (c) => {
         return c.json({ ok: false, status: 400, error: "unknown source id" }, 400);
       }
     }
-    ids = body.ids as string[];
+    ids = [...new Set(body.ids as string[])];
   }
 
   try {

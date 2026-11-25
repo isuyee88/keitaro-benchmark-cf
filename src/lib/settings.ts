@@ -5,7 +5,11 @@
 import { z } from "zod";
 import { normalizeCountryValues } from "../../shared/countries";
 import { SUB_ID_COUNT } from "../../shared/inbound-parameters";
-import type { IpDbSettings } from "../../shared/ip-db-sources";
+import {
+  IP_DB_DEFAULT_UPDATE_HOUR_UTC,
+  IP_DB_DEFAULT_UPDATE_MINUTE_UTC,
+  type IpDbSettings,
+} from "../../shared/ip-db-sources";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 
@@ -511,8 +515,8 @@ export type Templates = z.infer<typeof templatesSchema>;
 // normalizeIpDbSettings 按目录补默认、丢弃未知 id。目录本身不可在 UI 编辑。
 export const ipDbsSchema: z.ZodType<IpDbSettings> = z.object({
   autoUpdate: z.boolean().default(false),
-  updateHourUtc: z.number().int().min(0).max(23).default(3),
-  updateMinuteUtc: z.number().int().min(0).max(59).default(37),
+  updateHourUtc: z.number().int().min(0).max(23).default(IP_DB_DEFAULT_UPDATE_HOUR_UTC),
+  updateMinuteUtc: z.number().int().min(0).max(59).default(IP_DB_DEFAULT_UPDATE_MINUTE_UTC),
   sources: z
     .record(
       z.string(),

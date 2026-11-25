@@ -122,24 +122,13 @@ describe("isIpDbRunDue", () => {
 
   it("autoUpdate:false at 03:37 → false", () => {
     const c = normalizeIpDbSettings({ autoUpdate: false, updateHourUtc: 3, updateMinuteUtc: 37 });
-    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c, new Map())).toBe(false);
+    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c)).toBe(false);
   });
 
-  it("autoUpdate:true at 03:36 → false; at 03:37 with no state → true", () => {
+  it("autoUpdate:true at 03:36 → false; at 03:37 → true", () => {
     const c = dueConfig();
-    expect(isIpDbRunDue(at("2026-11-25T03:36:59Z"), c, new Map())).toBe(false);
-    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c, new Map())).toBe(true);
-  });
-
-  it("run-level due ignores per-source last_attempt_at (manual update must not block)", () => {
-    const c = dueConfig();
-    const map = new Map([
-      [
-        "iplogs-datacenter-asns",
-        { ...baseState, sourceId: "iplogs-datacenter-asns", lastAttemptAt: "2026-11-25T02:00:00Z" },
-      ],
-    ]);
-    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c, map)).toBe(true);
+    expect(isIpDbRunDue(at("2026-11-25T03:36:59Z"), c)).toBe(false);
+    expect(isIpDbRunDue(at("2026-11-25T03:37:00Z"), c)).toBe(true);
   });
 });
 

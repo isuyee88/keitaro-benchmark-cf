@@ -91,6 +91,18 @@ function formatUpdated(iso: string | null): string {
   return d.toISOString().slice(0, 19).replace("T", " ");
 }
 
+/** spec §7：sources 只保存覆盖项——丢弃等于目录默认与未知 id 的条目。 */
+function sourceOverrides(sources: IpDbSettings["sources"]): Record<string, IpDbSourceSetting> {
+  const out: Record<string, IpDbSourceSetting> = {};
+  for (const src of IP_DB_SOURCES) {
+    const s = sources[src.id];
+    if (!s) continue;
+    if (s.enabled === src.defaultEnabled && s.cadence === src.defaultCadence) continue;
+    out[src.id] = { enabled: s.enabled, cadence: s.cadence };
+  }
+  return out;
+}
+
 export default function GeoDbs({
   initial,
   onSave,
@@ -138,6 +150,8 @@ export default function GeoDbs({
 
   const [now] = useState(() => Date.now());
 
+  const anyEnabled = catalog.some((e) => e.enabled);
+
   const setSource = (id: string, patch: Partial<IpDbSourceSetting>) =>
     setDraft((d) => ({ ...d, sources: { ...d.sources, [id]: { ...d.sources[id], ...patch } } }));
 
@@ -151,7 +165,7 @@ export default function GeoDbs({
       saving={saving}
       saved={saved}
       error={error}
-      onSave={() => onSave(draft)}
+      onSave={() => onSave({ ...draft, sources: sourceOverrides(draft.sources) })}
     >
       <div className="mb-4 flex gap-6 border-b border-[var(--tc-border)] text-sm">
         {(["databases", "settings"] as const).map((t) => (
@@ -172,9 +186,20 @@ export default function GeoDbs({
 
       {tab === "databases" ? (
         <>
-          <button type="button" className="tc-btn" onClick={() => update.mutate(undefined)} disabled={update.isPending}>
+          <button
+            type="button"
+            className="tc-btn"
+            onClick={() => update.mutate(undefined)}
+            disabled={update.isPending || !anyEnabled}
+          >
             {update.isPending && pendingId === null ? "Updating…" : "Update all"}
           </button>
+
+          {!anyEnabled && (
+            <p className="mt-2 text-xs text-[var(--tc-text-muted)]">
+              No sources enabled. Enable at least one source in Settings to run Update all.
+            </p>
+          )}
 
           {updateError && (
             <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
@@ -225,7 +250,12 @@ export default function GeoDbs({
                       <td>{KIND_LABEL[entry.kind]}</td>
                       <td>{formatUpdated(st.lastSuccessAt)}</td>
                       <td>{typeof st.bytes === "number" ? formatBytes(st.bytes) : "—"}</td>
-                      <td>{typeof st.records === "number" ? st.records.toLocaleString() : "—"}</td>
+                      <td>
+                        {typeof st.records === "number" ? st.records.toLocaleString() : "—"}
+                        {st.error?.startsWith("count:") ? (
+                          <div className="text-xs text-[var(--tc-text-muted)]">record count unavailable</div>
+                        ) : null}
+                      </td>
                       <td>
                         <button
                           type="button"

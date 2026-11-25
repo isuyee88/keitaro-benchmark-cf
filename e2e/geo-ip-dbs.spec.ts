@@ -43,6 +43,12 @@ function okState(sourceId: string, bytes: number, records: number, lastSuccessAt
   };
 }
 
+// 夹具时间戳相对 now 计算，避免硬编码日期随时间推移把「OK」翻成「Stale」（daily 阈值 2 天）。
+const DAY_MS = 86_400_000;
+function daysAgoIso(days: number): string {
+  return new Date(Date.now() - days * DAY_MS).toISOString();
+}
+
 async function openGeoIp(page: Page): Promise<Harness> {
   await page.route("**/api/admin/auth/me**", (r) =>
     r.fulfill({
@@ -61,7 +67,7 @@ async function openGeoIp(page: Page): Promise<Harness> {
       attribution: "iplogs.com",
       enabled: true,
       cadence: "daily",
-      state: okState("iplogs-datacenter-asns", 12345, 456, "2026-11-25T03:37:00.000Z"),
+      state: okState("iplogs-datacenter-asns", 12345, 456, daysAgoIso(1)),
     },
     {
       id: "iplogs-tor-exits",
@@ -91,14 +97,14 @@ async function openGeoIp(page: Page): Promise<Harness> {
       state: { ...neverState("aws-ip-ranges"), status: "error", error: "boom" },
     },
     {
-      // weekly cadence + 24 天前成功 → Stale（2×7=14 天阈值）。
+      // weekly cadence + 15 天前（相对 now）成功 → Stale（2×7=14 天阈值）。
       id: "cloudflare-ips-v4",
       name: "Cloudflare IPv4",
       kind: "ip",
       attribution: "Cloudflare",
       enabled: true,
       cadence: "weekly",
-      state: okState("cloudflare-ips-v4", 123, 10, "2026-11-01T03:37:00.000Z"),
+      state: okState("cloudflare-ips-v4", 123, 10, daysAgoIso(15)),
     },
   ];
 
