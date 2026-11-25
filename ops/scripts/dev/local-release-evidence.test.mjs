@@ -83,6 +83,7 @@ test("local release reads merged PR and exact archived receipts without any Acti
   const f = fixture(t);
   const proof = release.readLocalReleaseEvidence(repo, sha, f);
   assert.equal(release.localReleaseGatePasses(proof, sha), true);
+  assert.equal(release.localReleaseGatePasses({ ...proof, evidenceMode: "bypass" }, sha), false);
   assert.equal(proof.number, 309);
   assert.equal(proof.stage.build.artifactSha256, hash);
   assert.equal(

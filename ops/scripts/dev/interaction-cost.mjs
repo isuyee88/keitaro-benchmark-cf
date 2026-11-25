@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-/* global window, addEventListener */
 // ops/scripts/dev/interaction-cost.mjs —— 交互成本基线（点击次数 + 鼠标移动距离）。
 // 目标（用户验收口径）：同一业务逻辑的点击次数与鼠标移动范围要可测量、可回归，并逐步低于行业平均。
 // 用法：
 //   node ops/scripts/dev/interaction-cost.mjs --cdp http://127.0.0.1:9222 --base https://p.isuyee.com
 //   （--cdp 指向已登录的浏览器调试端口；未登录时任务会停在 /login 并如实报失败）
 // 输出：每任务 JSON + 汇总行（clicks / travelPx / 耗时）。阈值在拿到基线后再定，脚本本身不设通过线。
+/* global window, addEventListener -- INSTRUMENT 经 page.addInitScript 在浏览器上下文执行 */
 import { chromium } from "playwright";
 
 const arg = (name, fallback) => {

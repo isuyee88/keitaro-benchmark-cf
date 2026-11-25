@@ -11,6 +11,7 @@ import DashboardPreferences from "../components/DashboardPreferences";
 import DateRange, { rangeBounds } from "../components/DateRange";
 import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
 import ReportGrid, { type GridColumn } from "../components/ReportGrid";
+import TcMantineProvider from "../components/TcMantineProvider";
 import { Icon } from "../components/icons";
 import { CLICK_COLUMNS, fetchClicks, type ClickRow } from "../lib/clicks";
 import { listAllEntities } from "../lib/entities";
@@ -328,207 +329,209 @@ export default function Dashboard() {
   const recentColumns = RECENT_COLUMNS.filter((column) => preferences.recentColumns.some((key) => key === column.key));
 
   return (
-    <section>
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="page-title" style={{ marginBottom: 0 }}>
-          Dashboard
-        </h1>
-        <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
-          <select
-            aria-label="Campaigns"
-            className="tc-select min-w-0 flex-1 sm:w-[220px] sm:flex-none"
-            value={campaignId}
-            onChange={(e) => updateQuery({ campaignId: e.target.value })}
-          >
-            <option value="">Campaigns</option>
-            {campaignId && !campaignsQuery.data?.some((campaign) => String(campaign.id) === campaignId) && (
-              <option value={campaignId}>Campaign {campaignId}</option>
-            )}
-            {(campaignsQuery.data ?? []).map((c) => (
-              <option key={String(c.id)} value={String(c.id)}>
-                {String(c.name ?? c.id)}
-              </option>
-            ))}
-          </select>
-          {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 #47 e2e 锚点。 */}
-          <div className="relative">
-            <button
-              type="button"
-              aria-label={t("dashboard.dateRange.label")}
-              className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
-              aria-expanded={dateOpen}
-              onClick={() => setDateOpen((v) => !v)}
-            >
-              <span className="truncate">
-                {dateValue.kind === "custom"
-                  ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
-                  : (RANGES.find((r) => r.key === range)?.label ?? "Today")}
-              </span>
-              <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
-            </button>
-            {dateOpen && (
-              <DateRange
-                ariaLabel={t("dashboard.dateRange.label")}
-                value={dateValue}
-                onChange={(value) => updateQuery({ dateValue: value })}
-                onClose={() => setDateOpen(false)}
-              />
-            )}
-          </div>
-          <select
-            aria-label={t("dashboard.compareRange.label")}
-            className="tc-select w-[170px]"
-            value={compare}
-            onChange={(e) => updateQuery({ compare: e.target.value as DashboardQueryState["compare"] })}
-          >
-            <option value="off">{t("dashboard.compareRange.off")}</option>
-            <option value="prev">{t("dashboard.compareRange.prev")}</option>
-            <option value="custom">{t("dashboard.compareRange.custom")}</option>
-          </select>
-          {compare === "custom" && (
+    <TcMantineProvider>
+      <section>
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="page-title" style={{ marginBottom: 0 }}>
+            Dashboard
+          </h1>
+          <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
             <select
-              aria-label={t("dashboard.compareFactor.label")}
-              className="tc-select w-[130px]"
-              value={compareFactor}
-              onChange={(e) => updateQuery({ compareFactor: Number(e.target.value) })}
+              aria-label="Campaigns"
+              className="tc-select min-w-0 flex-1 sm:w-[220px] sm:flex-none"
+              value={campaignId}
+              onChange={(e) => updateQuery({ campaignId: e.target.value })}
             >
-              {DASHBOARD_COMPARE_FACTORS.map((f) => (
-                <option key={f} value={f}>
-                  {f === 1 ? "Same length" : `${f}x longer`}
+              <option value="">Campaigns</option>
+              {campaignId && !campaignsQuery.data?.some((campaign) => String(campaign.id) === campaignId) && (
+                <option value={campaignId}>Campaign {campaignId}</option>
+              )}
+              {(campaignsQuery.data ?? []).map((c) => (
+                <option key={String(c.id)} value={String(c.id)}>
+                  {String(c.name ?? c.id)}
                 </option>
               ))}
             </select>
-          )}
-          <button
-            type="button"
-            aria-label={t("dashboard.refresh.label")}
-            className="tc-btn tc-icon-btn"
-            onClick={refresh}
-          >
-            <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
-          </button>
-          <button
-            type="button"
-            aria-label={t("dashboard.settings.label")}
-            className="tc-btn tc-icon-btn"
-            onClick={() => {
-              setDateOpen(false);
-              setPreferencesOpen(true);
-            }}
-          >
-            <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
-          </button>
-        </div>
-      </header>
-
-      {!preferencesOpen && preferenceState.error && (
-        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
-          {preferenceState.error}
-        </p>
-      )}
-      {campaignsQuery.isError && (
-        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
-          Campaign list failed: {campaignsQuery.error.message}
-        </p>
-      )}
-      {preferences.metrics.length === 0 ? (
-        <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">No metrics selected.</p>
-      ) : summaryQuery.isError ? (
-        <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          Summary failed: {summaryQuery.error.message}
-        </p>
-      ) : summaryQuery.isPending ? (
-        <p role="status" className="text-sm text-[var(--tc-muted)]">
-          Loading metrics…
-        </p>
-      ) : (
-        <div className="overflow-x-auto">
-          <div style={{ minWidth: Math.min(preferences.metrics.length * 92, 640) }}>
-            <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} deltas={deltas} />
+            {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 #47 e2e 锚点。 */}
+            <div className="relative">
+              <button
+                type="button"
+                aria-label={t("dashboard.dateRange.label")}
+                className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
+                aria-expanded={dateOpen}
+                onClick={() => setDateOpen((v) => !v)}
+              >
+                <span className="truncate">
+                  {dateValue.kind === "custom"
+                    ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
+                    : (RANGES.find((r) => r.key === range)?.label ?? "Today")}
+                </span>
+                <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+              </button>
+              {dateOpen && (
+                <DateRange
+                  ariaLabel={t("dashboard.dateRange.label")}
+                  value={dateValue}
+                  onChange={(value) => updateQuery({ dateValue: value })}
+                  onClose={() => setDateOpen(false)}
+                />
+              )}
+            </div>
+            <select
+              aria-label={t("dashboard.compareRange.label")}
+              className="tc-select w-[170px]"
+              value={compare}
+              onChange={(e) => updateQuery({ compare: e.target.value as DashboardQueryState["compare"] })}
+            >
+              <option value="off">{t("dashboard.compareRange.off")}</option>
+              <option value="prev">{t("dashboard.compareRange.prev")}</option>
+              <option value="custom">{t("dashboard.compareRange.custom")}</option>
+            </select>
+            {compare === "custom" && (
+              <select
+                aria-label={t("dashboard.compareFactor.label")}
+                className="tc-select w-[130px]"
+                value={compareFactor}
+                onChange={(e) => updateQuery({ compareFactor: Number(e.target.value) })}
+              >
+                {DASHBOARD_COMPARE_FACTORS.map((f) => (
+                  <option key={f} value={f}>
+                    {f === 1 ? "Same length" : `${f}x longer`}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              aria-label={t("dashboard.refresh.label")}
+              className="tc-btn tc-icon-btn"
+              onClick={refresh}
+            >
+              <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+            </button>
+            <button
+              type="button"
+              aria-label={t("dashboard.settings.label")}
+              className="tc-btn tc-icon-btn"
+              onClick={() => {
+                setDateOpen(false);
+                setPreferencesOpen(true);
+              }}
+            >
+              <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
+            </button>
           </div>
-        </div>
-      )}
-      {compare !== "off" && compareSummaryQuery.isError && (
-        <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
-          Comparison summary failed: {compareSummaryQuery.error.message}
-        </p>
-      )}
+        </header>
 
-      <div className="mt-[40px]">
-        {seriesQuery.isError ? (
+        {!preferencesOpen && preferenceState.error && (
+          <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
+            {preferenceState.error}
+          </p>
+        )}
+        {campaignsQuery.isError && (
+          <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
+            Campaign list failed: {campaignsQuery.error.message}
+          </p>
+        )}
+        {preferences.metrics.length === 0 ? (
+          <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">No metrics selected.</p>
+        ) : summaryQuery.isError ? (
           <p role="alert" className="text-sm text-[var(--tc-neg)]">
-            Chart failed: {seriesQuery.error.message}
+            Summary failed: {summaryQuery.error.message}
           </p>
-        ) : seriesQuery.isPending ? (
+        ) : summaryQuery.isPending ? (
           <p role="status" className="text-sm text-[var(--tc-muted)]">
-            Loading chart…
+            Loading metrics…
           </p>
         ) : (
-          <DashboardChart
-            points={points}
-            bucket={bucket}
-            sinceIso={since}
-            untilIso={until}
-            compareSinceIso={compareSinceIso ?? undefined}
-            compareUntilIso={since}
-            comparePoints={compare === "off" || !compareSeriesQuery.isSuccess ? undefined : comparePoints}
-          />
+          <div className="overflow-x-auto">
+            <div style={{ minWidth: Math.min(preferences.metrics.length * 92, 640) }}>
+              <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} deltas={deltas} />
+            </div>
+          </div>
         )}
-        {compare !== "off" && compareSeriesQuery.error && (
-          <p role="alert" className="mt-1 text-xs text-[var(--tc-neg)]">
-            Comparison failed: {(compareSeriesQuery.error as Error).message}
+        {compare !== "off" && compareSummaryQuery.isError && (
+          <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
+            Comparison summary failed: {compareSummaryQuery.error.message}
           </p>
         )}
-      </div>
 
-      <div className="mt-[14px] grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {selectedPanels.map((panel) => (
-          <DashboardPanel
-            key={panel.key}
-            dim={panel.key}
-            title={panel.label}
-            since={since}
-            until={until}
-            campaignId={campaignId}
-            selectedColumns={preferences.panelColumns}
-          />
-        ))}
-        {selectedPanels.length === 0 && (
-          <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">No top blocks selected.</p>
-        )}
-      </div>
+        <div className="mt-[40px]">
+          {seriesQuery.isError ? (
+            <p role="alert" className="text-sm text-[var(--tc-neg)]">
+              Chart failed: {seriesQuery.error.message}
+            </p>
+          ) : seriesQuery.isPending ? (
+            <p role="status" className="text-sm text-[var(--tc-muted)]">
+              Loading chart…
+            </p>
+          ) : (
+            <DashboardChart
+              points={points}
+              bucket={bucket}
+              sinceIso={since}
+              untilIso={until}
+              compareSinceIso={compareSinceIso ?? undefined}
+              compareUntilIso={since}
+              comparePoints={compare === "off" || !compareSeriesQuery.isSuccess ? undefined : comparePoints}
+            />
+          )}
+          {compare !== "off" && compareSeriesQuery.error && (
+            <p role="alert" className="mt-1 text-xs text-[var(--tc-neg)]">
+              Comparison failed: {(compareSeriesQuery.error as Error).message}
+            </p>
+          )}
+        </div>
 
-      <section className="tc-panel mt-4">
-        <h2 className="flex h-[36.7px] items-center border-b border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-3 text-[13px] text-[var(--tc-muted)]">
-          Recent Clicks
-        </h2>
-        {recentColumns.length === 0 ? (
-          <p className="p-3 text-sm text-[var(--tc-muted)]">No recent click columns selected.</p>
-        ) : recentQuery.isError ? (
-          <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
-            Recent clicks failed: {recentQuery.error.message}
-          </p>
-        ) : recentQuery.isPending ? (
-          <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
-            Loading recent clicks…
-          </p>
-        ) : (
-          <ReportGrid
-            rows={recentQuery.data.rows}
-            getKey={(r) => r.clickId}
-            testId="recent-clicks"
-            columns={recentColumns}
+        <div className="mt-[14px] grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {selectedPanels.map((panel) => (
+            <DashboardPanel
+              key={panel.key}
+              dim={panel.key}
+              title={panel.label}
+              since={since}
+              until={until}
+              campaignId={campaignId}
+              selectedColumns={preferences.panelColumns}
+            />
+          ))}
+          {selectedPanels.length === 0 && (
+            <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">No top blocks selected.</p>
+          )}
+        </div>
+
+        <section className="tc-panel mt-4">
+          <h2 className="flex h-[36.7px] items-center border-b border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-3 text-[13px] text-[var(--tc-muted)]">
+            Recent Clicks
+          </h2>
+          {recentColumns.length === 0 ? (
+            <p className="p-3 text-sm text-[var(--tc-muted)]">No recent click columns selected.</p>
+          ) : recentQuery.isError ? (
+            <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
+              Recent clicks failed: {recentQuery.error.message}
+            </p>
+          ) : recentQuery.isPending ? (
+            <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
+              Loading recent clicks…
+            </p>
+          ) : (
+            <ReportGrid
+              rows={recentQuery.data.rows}
+              getKey={(r) => r.clickId}
+              testId="recent-clicks"
+              columns={recentColumns}
+            />
+          )}
+        </section>
+        {preferencesOpen && (
+          <DashboardPreferences
+            value={preferences}
+            error={preferenceState.error}
+            onApply={applyPreferences}
+            onClose={() => setPreferencesOpen(false)}
           />
         )}
       </section>
-      {preferencesOpen && (
-        <DashboardPreferences
-          value={preferences}
-          error={preferenceState.error}
-          onApply={applyPreferences}
-          onClose={() => setPreferencesOpen(false)}
-        />
-      )}
-    </section>
+    </TcMantineProvider>
   );
 }

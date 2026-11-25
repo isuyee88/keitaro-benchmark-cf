@@ -270,5 +270,22 @@
   "dashboard.compareRange.off": "No comparison",
   "dashboard.compareRange.prev": "Previous period",
   "dashboard.compareRange.custom": "Custom…",
-  "report.unknownDimension": "(unknown)"
+  "report.unknownDimension": "(unknown)",
+  "ui.selected": "selected",
+  "ui.Invert page": "Invert page",
+  "ui.Clear": "Clear",
+  "ui.Select all": "Select all",
+  "ui.Assign to group...": "Assign to group...",
+  "ui.Assign": "Assign",
+  "ui.of": "of",
+  "ui.No data": "No data",
+  "ui.Rows": "Rows",
+  "ui.Columns": "Columns",
+  "ui.Reset": "Reset",
+  "ui.Help": "Help",
+  "ui.Search": "Search",
+  "ui.State": "State",
+  "ui.Refresh": "Refresh",
+  "ui.Move left": "Move left",
+  "ui.Move right": "Move right"
 }

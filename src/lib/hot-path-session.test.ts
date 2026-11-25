@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hotPathReadMode, hotPathSession } from "./hot-path-session";
+import { adminReadMode, adminReadSession, hotPathReadMode, hotPathSession } from "./hot-path-session";
 
 describe("hotPathReadMode", () => {
   it("默认 replica；显式 primary 才回退主库", () => {
@@ -34,5 +34,30 @@ describe("hotPathSession", () => {
   it("无 withSession 的测试 DB 原样返回", () => {
     const plain = { prepare: () => undefined };
     expect(hotPathSession(plain as never)).toBe(plain);
+  });
+});
+
+describe("adminReadMode", () => {
+  it("只认 primary，其余一律 replica", () => {
+    expect(adminReadMode(undefined)).toBe("replica");
+    expect(adminReadMode("")).toBe("replica");
+    expect(adminReadMode("replica")).toBe("replica");
+    expect(adminReadMode("primary")).toBe("primary");
+    expect(adminReadMode(" PRIMARY ")).toBe("primary");
+  });
+});
+
+describe("adminReadSession", () => {
+  it("replica 模式用 first-unconstrained；primary 模式用 first-primary", () => {
+    const calls: string[] = [];
+    const db = { withSession: (constraint: string) => (calls.push(constraint), { inner: true }) };
+    adminReadSession(db as never);
+    adminReadSession(db as never, "primary");
+    expect(calls).toEqual(["first-unconstrained", "first-primary"]);
+  });
+
+  it("无 withSession 时原样返回", () => {
+    const plain = { prepare: () => undefined };
+    expect(adminReadSession(plain as never)).toBe(plain);
   });
 });

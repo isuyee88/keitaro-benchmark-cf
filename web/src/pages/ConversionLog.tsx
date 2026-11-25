@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 
@@ -8,13 +8,14 @@ import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import { useLogQuery } from "../lib/use-log-query";
 import { orderedColumns } from "../lib/column-order";
-import { useColumnReorder } from "../lib/use-column-reorder";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
-import DragHandle from "../components/DragHandle";
 import FilterDialog from "../components/FilterDialog";
-import Pagination from "../components/Pagination";
+import MantineLogTable, { type MantineLogColumn } from "../components/MantineLogTable";
+import MantinePager from "../components/MantinePager";
+import TcMantineProvider from "../components/TcMantineProvider";
 import { Icon } from "../components/icons";
 import { downloadCsvAndRecord } from "../lib/exports";
+import { collectConversionsForExport, exportNote as logExportNote, fitCsvToByteLimit } from "../lib/log-export";
 import {
   ALL_CONVERSION_COLUMN_KEYS,
   CONVERSION_COLUMNS,
@@ -89,6 +90,20 @@ function ConversionLogView({
     return fromUrl ? (fromUrl as ConversionColumnKey[]) : loadConversionColumns();
   });
   const columns = useTableColumnOrder("conversion-table", ALL_CONVERSION_COLUMN_KEYS, visible);
+  const [widths, setWidths] = useState<Record<string, number>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("log.widths.conversions.v1") ?? "{}") as Record<string, number>;
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("log.widths.conversions.v1", JSON.stringify(widths));
+    } catch {
+      /* storage may be unavailable */
+    }
+  }, [widths]);
   const associationKey = JSON.stringify([since, until, filters, pageSize, sort, log.revision]);
   const association = useRef<{ key: string; snapshot?: string }>({ key: associationKey });
 
@@ -139,13 +154,41 @@ function ConversionLogView({
   };
   const toggleColumn = (key: ConversionColumnKey) =>
     changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key]);
-  const reorder = useColumnReorder(visibleKeys, columns.reorder);
 
-  const exportCsv = () => {
-    downloadCsvAndRecord(
-      `conversions-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
-      conversionsToCsv(rows, visibleColumns),
-    );
+  // #494：导出覆盖当前检索条件下的全部匹配行（跨页），不再只导出屏幕上的这一页。
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState<string | null>(null);
+  const exportCsv = async () => {
+    setExporting(true);
+    setExportNote(null);
+    try {
+      const result = await collectConversionsForExport({
+        sinceIso: since,
+        untilIso: until,
+        filters,
+        // UI 列键与服务端白名单不同名（unique→isUnique、status→conversionType）；
+        // 必须与页面查询走同一映射，否则 unique 导出 400、status 导出顺序与屏幕不一致。
+        ...(sort ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir } : {}),
+      });
+      // 行数上限之外再按服务端 2 MB 内容上限裁剪：裁掉的行不能算进"已导出"。
+      const fitted = fitCsvToByteLimit(result.rows, (rows) => conversionsToCsv(rows, visibleColumns));
+      downloadCsvAndRecord(
+        `conversions-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
+        fitted.csv,
+        {
+          onRecordError: (error) =>
+            setExportNote((current) =>
+              [current, `Export history record failed: ${error.message}`].filter(Boolean).join(" "),
+            ),
+        },
+      );
+      const note = logExportNote({ rows: fitted.rows, truncated: result.truncated || fitted.trimmed });
+      setExportNote((current) => [current, note].filter(Boolean).join(" "));
+    } catch (e) {
+      setExportNote(`Export failed: ${(e as Error).message}`);
+    } finally {
+      setExporting(false);
+    }
   };
 
   const next = () => {
@@ -170,164 +213,124 @@ function ConversionLogView({
     onSortChange(sort?.key === key ? { key, dir: sort.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" });
   };
 
-  return (
-    <section>
-      <h1 className="page-title">Conversions log</h1>
-      <p className="mt-2 text-xs text-[var(--tc-text-muted)]">Times are UTC. Open a record to view details.</p>
+  const logWidths: Record<string, number> = {
+    createdAt: 168,
+    conversionId: 130,
+    clickId: 120,
+    ip: 320,
+    userAgent: 220,
+  };
+  const logColumns: MantineLogColumn<(typeof rows)[number]>[] = visibleColumns.map((column) => ({
+    key: column.key,
+    label: column.label,
+    width: logWidths[column.key] ?? 140,
+    sortable: CONVERSION_SORTABLE_KEYS.includes(column.key),
+    missing: column.missing,
+    render: (row) =>
+      column.missing ? <span title="Not stored for this conversion">—</span> : String(column.value(row)),
+  }));
 
-      <div className="mt-[24px] flex items-center">
-        <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
-          Filters{filters.length > 0 ? ` (${filters.length})` : ""}
-        </button>
-        <div className="ml-auto flex items-center gap-2">
-          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={log.refresh}>
-            <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+  return (
+    <TcMantineProvider>
+      <section>
+        <h1 className="page-title">Conversions log</h1>
+        <p className="mt-2 text-xs text-[var(--tc-muted)]">Times are UTC. Open a record to view details.</p>
+
+        <div className="mt-[24px] flex items-center">
+          <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
+            Filters{filters.length > 0 ? ` (${filters.length})` : ""}
           </button>
-          <ColumnPicker
-            columns={CONVERSION_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
-            visible={visibleKeys}
-            onToggle={toggleColumn}
-            onChange={changeColumns}
-            onReorder={columns.reorder}
-            onReset={() => {
-              setVisible(DEFAULT_CONVERSION_COLUMNS);
-              saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);
-              onColsChange(null);
-              columns.reset(DEFAULT_CONVERSION_COLUMNS);
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={log.refresh}>
+              <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+            </button>
+            <ColumnPicker
+              columns={CONVERSION_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
+              visible={visibleKeys}
+              onToggle={toggleColumn}
+              onChange={changeColumns}
+              onReorder={columns.reorder}
+              onReset={() => {
+                setVisible(DEFAULT_CONVERSION_COLUMNS);
+                saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);
+                onColsChange(null);
+                columns.reset(DEFAULT_CONVERSION_COLUMNS);
+              }}
+            />
+          </div>
+        </div>
+
+        {(log.error || query.error) && (
+          <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
+            Conversions failed: {log.error ?? (query.error as Error).message}
+            {log.error && (
+              <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
+                Reset query
+              </button>
+            )}
+          </p>
+        )}
+
+        <div className="mt-[11px]">
+          <MantineLogTable
+            tableId="conversion-table"
+            columns={logColumns}
+            rows={rows}
+            getKey={(row) => row.conversionId}
+            order={columns.order}
+            widths={widths}
+            onOrderChange={columns.reorder}
+            onWidthsChange={setWidths}
+            sort={sort}
+            onSort={(key) => toggleSort(key as ConversionColumnKey)}
+            onRowClick={(event, row) => details.onRowClick(event, row)}
+            firstColumnDetail={{
+              open: details.open,
+              disabled: Boolean(query.error || query.isFetching),
+              label: (row) => "View conversion details " + row.conversionId,
             }}
+            loading={query.isFetching}
+            emptyText={query.isLoading || query.isFetching ? "Loading…" : "No conversions"}
           />
         </div>
-      </div>
 
-      {(log.error || query.error) && (
-        <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-          Conversions failed: {log.error ?? (query.error as Error).message}
-          {log.error && (
-            <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
-              Reset query
-            </button>
-          )}
-        </p>
-      )}
-
-      <div className="mt-[11px] overflow-x-auto" data-testid="conversion-table">
-        <table className="tc-table">
-          <thead>
-            <tr data-column-order-group>
-              {visibleColumns.map((c) => (
-                <th
-                  key={c.key}
-                  aria-label={c.label}
-                  {...reorder.headerProps(c.key)}
-                  className={reorder.over === c.key ? "tc-th-drop" : ""}
-                >
-                  <span className="inline-flex items-center gap-1">
-                    {CONVERSION_SORTABLE_KEYS.includes(c.key) ? (
-                      <button
-                        type="button"
-                        aria-label={`按 ${c.label} 排序`}
-                        className="inline-flex items-center gap-1"
-                        onClick={() => toggleSort(c.key)}
-                      >
-                        {c.label}
-                        {sort?.key === c.key ? (
-                          <span className="text-[9px] text-[var(--tc-muted)]" aria-hidden="true">
-                            {sort.dir === "asc" ? "▲" : "▼"}
-                          </span>
-                        ) : null}
-                      </button>
-                    ) : (
-                      // missing/派生列无服务端排序白名单键，退化为纯表头。
-                      <span className="inline-flex items-center gap-1">{c.label}</span>
-                    )}
-                    <button
-                      type="button"
-                      className="tc-drag-handle"
-                      aria-label={`调整列序 ${c.label}`}
-                      title="Drag header to reorder; Alt+← / Alt+→"
-                      {...reorder.handleProps(c.key)}
-                    >
-                      <DragHandle />
-                    </button>
-                  </span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.conversionId} className="cursor-pointer" onClick={(event) => details.onRowClick(event, r)}>
-                {visibleColumns.map((c, index) => {
-                  const content = c.missing ? (
-                    <span title="Not stored for this conversion">—</span>
-                  ) : (
-                    String(c.value(r))
-                  );
-                  return (
-                    <td key={c.key} className={c.missing ? "text-[var(--tc-text-faint)]" : ""}>
-                      {index === 0 ? (
-                        <button
-                          type="button"
-                          data-log-detail
-                          className="tc-link"
-                          aria-label={"View conversion details " + r.conversionId}
-                          disabled={Boolean(query.error || query.isFetching)}
-                          onClick={() => details.open(r)}
-                        >
-                          {content}
-                        </button>
-                      ) : (
-                        content
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-            {rows.length === 0 && (
-              <tr>
-                <td
-                  colSpan={visibleColumns.length}
-                  className="h-[480px] text-center align-middle text-[var(--tc-text-muted)]"
-                >
-                  {query.isLoading || query.isFetching ? "Loading…" : "No conversions"}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <Pagination
-        pageSize={pageSize}
-        onPageSize={log.setPageSize}
-        from={rows.length === 0 ? 0 : page * pageSize + 1}
-        to={page * pageSize + rows.length}
-        hasPrev={page > 0}
-        hasNext={!log.error && log.ready && Boolean(query.data?.nextBefore)}
-        onPrev={log.previous}
-        onNext={next}
-        onExport={exportCsv}
-        exportLabel={`Export current page (${rows.length} rows)`}
-        exportDisabled={rows.length === 0}
-      />
-
-      {filtersOpen && (
-        <FilterDialog
-          scope="conversions"
-          value={filters}
-          dateRange={dateRange}
-          onApply={log.apply}
-          onClose={() => setFiltersOpen(false)}
+        <MantinePager
+          pageSize={pageSize}
+          onPageSize={log.setPageSize}
+          from={rows.length === 0 ? 0 : page * pageSize + 1}
+          to={page * pageSize + rows.length}
+          hasPrev={page > 0}
+          hasNext={!log.error && log.ready && Boolean(query.data?.nextBefore)}
+          onPrev={log.previous}
+          onNext={next}
+          onExport={exportCsv}
+          exportLabel={exporting ? "Exporting…" : "Export matching rows"}
+          exportDisabled={rows.length === 0 || exporting}
         />
-      )}
-      {details.selected && (
-        <LogRecordDetails
-          title="Conversion details"
-          fields={conversionDetails(details.selected)}
-          onClose={details.close}
-        />
-      )}
-    </section>
+
+        {exportNote && (
+          <p role="status" data-testid="export-note" className="mt-2 text-xs text-[var(--tc-muted)]">
+            {exportNote}
+          </p>
+        )}
+
+        {filtersOpen && (
+          <FilterDialog
+            scope="conversions"
+            value={filters}
+            dateRange={dateRange}
+            onApply={log.apply}
+            onClose={() => setFiltersOpen(false)}
+          />
+        )}
+        {details.selected && (
+          <LogRecordDetails
+            title="Conversion details"
+            fields={conversionDetails(details.selected)}
+            onClose={details.close}
+          />
+        )}
+      </section>
+    </TcMantineProvider>
   );
 }

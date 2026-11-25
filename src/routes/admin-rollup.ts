@@ -47,12 +47,45 @@ adminRollup.get("/status", async (c) => {
   if (before !== undefined && (!canonical(before) || !isHourISO(before)))
     return c.json({ ok: false, error: "bad before, whole-hour UTC ISO required" }, 400);
   if (!canonical(until)) return c.json({ ok: false, error: "bad until_iso, canonical UTC ISO required" }, 400);
+  // #528：Maintenance → System 日志改服务端检索（此前只在已加载的 48 行里客户端过滤，
+  // 排障要按错误文本翻页找历史记录）。q 同时匹配小时与错误文本，level 精确过滤成败。
+  const since = c.req.query("since_iso");
+  if (since !== undefined && (!canonical(since) || !isHourISO(since)))
+    return c.json({ ok: false, error: "bad since_iso, whole-hour UTC ISO required" }, 400);
+  if (since !== undefined && since >= until)
+    return c.json({ ok: false, error: "since_iso must be before until_iso" }, 400);
+  const rawLevel = c.req.query("level");
+  const level = rawLevel === "ok" || rawLevel === "error" ? rawLevel : undefined;
+  if (rawLevel !== undefined && !level) return c.json({ ok: false, error: "bad level, ok|error required" }, 400);
+  const q = (c.req.query("q") ?? "").trim();
+  if (q.length > 64) return c.json({ ok: false, error: "bad q, max 64 characters" }, 400);
+
+  const where = ["hour_utc < ?"];
+  const params: (string | number)[] = [until];
+  if (since !== undefined) {
+    where.push("hour_utc >= ?");
+    params.push(since);
+  }
+  if (before !== undefined) {
+    where.push("hour_utc < ?");
+    params.push(before);
+  }
+  if (level) {
+    where.push("ok = ?");
+    params.push(level === "ok" ? 1 : 0);
+  }
+  if (q) {
+    // LIKE 通配符按字面匹配：用户输入的 % 与 _ 不做通配。
+    const needle = `%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`;
+    where.push("(hour_utc LIKE ? ESCAPE '\\' OR error LIKE ? ESCAPE '\\')");
+    params.push(needle, needle);
+  }
   try {
     const res = await c.env.DB.prepare(
       `SELECT hour_utc AS hour, rows, ok, error, updated_at AS updatedAt FROM rollup_runs
-       WHERE hour_utc < ?${before ? " AND hour_utc < ?" : ""} ORDER BY hour_utc DESC LIMIT ?`,
+       WHERE ${where.join(" AND ")} ORDER BY hour_utc DESC LIMIT ?`,
     )
-      .bind(...(before ? [until, before, limit + 1] : [until, limit + 1]))
+      .bind(...params, limit + 1)
       .all();
     const records = res?.results ?? [];
     const hasMore = records.length > limit;
@@ -68,6 +101,9 @@ adminRollup.get("/status", async (c) => {
       runs,
       limit,
       until_iso: until,
+      since_iso: since ?? null,
+      level: level ?? null,
+      q,
       has_more: hasMore,
       next_before: hasMore ? runs.at(-1)!.hour : null,
     });

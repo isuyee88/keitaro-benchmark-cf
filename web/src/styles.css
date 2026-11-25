@@ -463,3 +463,47 @@ textarea {
 [data-theme="dark-hc"] .tc-dimension-android {
   color: #65c986;
 }
+
+/* #554：报表网格吸顶表头 + 首列冻结（横向滚动容器内）。 */
+.tc-report-table thead th {
+  position: sticky;
+  /* Keep the resize handle anchored to its own header cell. */
+  top: 0;
+  z-index: 2;
+  background: var(--tc-surface-muted);
+}
+
+.tc-report-table th {
+  position: sticky;
+}
+
+.tc-report-table thead th:first-child {
+  left: 0;
+  z-index: 4;
+}
+
+.tc-report-table tbody td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--tc-surface);
+}
+
+.tc-report-table tbody tr:hover td:first-child {
+  background: var(--tc-hover);
+}
+
+.tc-report-table tbody tr[data-testid="report-totals"] td:first-child {
+  background: var(--tc-surface-muted);
+}
+
+.tc-report-table .tc-col-resize {
+  right: 0;
+  z-index: 5;
+}
+
+/* Sticky needs a vertical scrollport; the horizontal wrapper alone never scrolls vertically. */
+.tc-report-scroll {
+  max-height: calc(100vh - 220px);
+  overflow: auto;
+}

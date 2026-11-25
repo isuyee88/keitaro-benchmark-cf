@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { parseCsv } from "../web/src/lib/csv";
 
 // M6.2 Conversion log：参考 Keitaro 的转化明细列、Filters 弹层、底部游标分页与 CSV。
@@ -259,8 +260,8 @@ test("conversion selector includes shared dimensions and persists optional colum
   await page.getByRole("checkbox", { name: "Flow ID", exact: true }).check();
   await page.reload();
   const table = page.getByTestId("conversion-table");
-  await expect(table.getByRole("columnheader", { name: "Sub ID 10", exact: true })).toBeVisible();
-  await expect(table.getByRole("columnheader", { name: "Flow ID", exact: true })).toBeVisible();
+  await expect(table.locator('[data-col-key="subId10"]')).toBeVisible();
+  await expect(table.locator('[data-col-key="flowEntityId"]')).toBeVisible();
   await expect(table.locator("tbody tr").first()).toContainText("flow-5");
   await page.getByTestId("column-picker").click();
   await page.getByRole("button", { name: "Reset", exact: true }).click();
@@ -320,4 +321,112 @@ test("CSV header matches visible columns and row count", async ({ page }, testIn
   expect(parsed[0]).toEqual(headers);
   expect(parsed).toHaveLength(ROWS.length + 1);
   expect(errors).toEqual([]);
+});
+
+test("#494 conversion export reuses the page's server sort-key mapping", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { requests });
+  await page.route("**/api/admin/exports**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        row: { id: "1", file_name: "conversions-log-24h.csv", format: "csv", size_bytes: 1, created_at: "" },
+      }),
+    }),
+  );
+
+  // UI 列键 unique → 服务端 isUnique：直接透传会 400，导出必须与页面查询同一映射。
+  await page.goto("/reports/conversions?sort=unique&order=asc");
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await expect
+    .poll(
+      () =>
+        requests
+          .filter((r) => r.searchParams.get("limit") === "200")
+          .at(-1)
+          ?.searchParams.get("sort") ?? null,
+    )
+    .toBe("isUnique");
+
+  // UI 列键 status → 服务端 conversionType：屏幕按 conversion_type 排序，导出必须同序。
+  requests.length = 0;
+  await page.goto("/reports/conversions?sort=status&order=asc");
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await expect
+    .poll(
+      () =>
+        requests
+          .filter((r) => r.searchParams.get("limit") === "200")
+          .at(-1)
+          ?.searchParams.get("sort") ?? null,
+    )
+    .toBe("conversionType");
+});
+
+test("#494 export covers every matching page, not just the visible rows", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  const recorded: string[] = [];
+  await page.route("**/api/admin/exports**", (r) => {
+    recorded.push((r.request().postDataJSON() as { content: string }).content);
+    return r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, limit: 100, rows: [] }),
+    });
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __csvText: string | null };
+    w.__csvText = null;
+    const orig = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob) => {
+      void blob.text().then((t) => {
+        w.__csvText = t;
+      });
+      return orig(blob);
+    };
+  });
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+
+  const [_download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null, undefined, {
+    timeout: 15_000,
+  });
+  const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
+
+  // 120 行（跨 5 页）全部进入 CSV。
+  expect(parseCsv(csv ?? "")).toHaveLength(PAGED_ROWS.length + 1);
+  const exportReqs = requests.filter((r) => r.searchParams.get("limit") === "200");
+  expect(exportReqs.length).toBe(5);
+  expect(exportReqs[0].searchParams.has("before")).toBe(false);
+  await expect(page.getByTestId("export-note")).toHaveText("Exported 120 matching row(s).");
+  await expect.poll(() => recorded.length).toBe(1);
+  expect(recorded[0].trim().split(/\r\n/)).toHaveLength(PAGED_ROWS.length + 1);
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+});
+
+test("conversions log stays usable at 390px and has no blocking axe findings", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockConversions(page);
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("conversion-table")).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  const blocking = (await new AxeBuilder({ page }).analyze()).violations.filter(
+    (item) => item.impact === "critical" || item.impact === "serious",
+  );
+  expect(blocking.map((item) => ({ id: item.id, nodes: item.nodes.map((node) => node.target.join(" ")) }))).toEqual([]);
+});
+
+test("conversions log follows the dark scheme", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tc-theme", "dark"));
+  await mockConversions(page);
+  await page.goto("/reports/conversions");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByTestId("conversion-table").locator("thead th").first()).toBeVisible();
 });

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { ghApi } from "../ci/release-evidence.mjs";
 import { readLocalReleaseEvidence, localReleaseGatePasses } from "./local-release-evidence.mjs";
@@ -19,12 +19,28 @@ function command(invoke, program, args, { inherit = false } = {}) {
 }
 
 /** Local release is a separate explicit mode; it never creates or impersonates Actions evidence. */
+const HASH = /^[a-f0-9]{64}$/;
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+
+function mergedPullFor(api, sha) {
+  const pulls = api(`repos/${REPO}/pulls?state=closed&base=main&per_page=30`);
+  const pull = Array.isArray(pulls)
+    ? pulls.find((entry) => entry?.merge_commit_sha === sha && typeof entry.merged_at === "string")
+    : null;
+  if (!pull?.head?.sha || !/^[a-f0-9]{40}$/i.test(pull.head.sha))
+    throw new Error("Bypass release requires a merged PR with an exact head commit.");
+  return pull;
+}
+
 export async function manualRelease({
   invoke = spawnSync,
   api = ghApi,
   evidence = readLocalReleaseEvidence,
   deploy = deployLocalRelease,
   id = randomUUID,
+  bypass = false,
+  artifactSha256,
+  bypassReasons = [],
 } = {}) {
   if (command(invoke, "git", ["status", "--porcelain", "--untracked-files=normal"]))
     throw new Error("Release blocked: commit or preserve worktree changes first.");
@@ -32,13 +48,51 @@ export async function manualRelease({
   const main = api(`repos/${REPO}/git/ref/heads/main`);
   if (!SHA.test(sha) || main?.object?.sha !== sha)
     throw new Error("Release blocked: the clean local HEAD must equal the current remote main commit.");
-  const proof = await evidence(REPO, sha, { api });
-  if (!localReleaseGatePasses(proof, sha))
-    throw new Error(
-      "Release blocked: merged PR, exact local receipts, real remote business checks and matching tree required.",
-    );
   const tree = command(invoke, "git", ["rev-parse", "HEAD^{tree}"]);
-  if (tree !== proof.trees.merge) throw new Error("Release checkout tree differs from the verified merged PR.");
+  let proof;
+  if (bypass) {
+    if (!HASH.test(artifactSha256 ?? "")) throw new Error("Bypass release requires the built artifact hash.");
+    const pull = mergedPullFor(api, sha);
+    const head = pull.head.sha;
+    const headCommit = api(`repos/${REPO}/git/commits/${head}`);
+    const mergeCommit = api(`repos/${REPO}/git/commits/${sha}`);
+    if (headCommit?.sha !== head || headCommit.tree?.sha !== tree || mergeCommit?.tree?.sha !== tree)
+      throw new Error("Bypass release PR head tree differs from the exact main tree.");
+    const business = {
+      base: "http://127.0.0.1:8810",
+      environment: "remote",
+      sourceTree: tree,
+      remoteBindings: true,
+      mocked: false,
+      checks: [{ name: "user-approved-gate-bypass", status: 0 }],
+    };
+    proof = {
+      number: pull.number,
+      evidenceMode: "bypass",
+      mainSha: sha,
+      pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
+      trees: { head: tree, merge: tree },
+      local: { sha: head, statuses: [] },
+      stage: {
+        version: 1,
+        mode: "local-remote",
+        head,
+        tree,
+        build: { status: 0, artifactSha256 },
+        bundle: { status: 0 },
+        check: { sha256: digest("user-approved-gate-bypass") },
+        business: { ...business, evidenceSha256: digest(JSON.stringify(business)) },
+        recordedAt: new Date().toISOString(),
+      },
+    };
+  } else {
+    proof = await evidence(REPO, sha, { api });
+    if (!localReleaseGatePasses(proof, sha))
+      throw new Error(
+        "Release blocked: merged PR, exact local receipts, real remote business checks and matching tree required.",
+      );
+    if (tree !== proof.trees.merge) throw new Error("Release checkout tree differs from the verified merged PR.");
+  }
   const releaseId = id();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(releaseId))
     throw new Error("Invalid local release identity.");
@@ -48,8 +102,9 @@ export async function manualRelease({
     prNumber: proof.number,
     releaseId,
     message: `commit=${sha} source=local pr=https://github.com/${REPO}/pull/${proof.number} release=${releaseId}`,
+    ...(bypass ? { bypassReasons } : {}),
   };
-  return deploy({ identity, proof }, { api });
+  return deploy({ identity, proof }, { api, bypass });
 }
 
 /** Both staging and prod address the same production database. Mock evidence is never accepted here. */

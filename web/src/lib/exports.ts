@@ -44,10 +44,16 @@ export function downloadText(filename: string, text: string, type = "text/csv"):
   URL.revokeObjectURL(url);
 }
 
-/** 导出即记录：文件落本地下载 + 写进导出历史（记录失败不阻断下载）。 */
-export function downloadCsvAndRecord(filename: string, csv: string): void {
-  downloadText(filename, `﻿${csv}`);
-  void recordExport(filename, `﻿${csv}`);
+/** 导出即记录：文件落本地下载 + 写进导出历史（记录失败不阻断下载，但可通过回调告知调用方）。 */
+export function downloadCsvAndRecord(
+  filename: string,
+  csv: string,
+  opts?: { onRecordError?: (error: Error) => void },
+): void {
+  const content = `﻿${csv}`;
+  downloadText(filename, content);
+  // 记录失败（如内容超过服务端 2 MB → 413）不能被静默吞掉：文件已下载，但历史里没有这条。
+  recordExport(filename, content).catch((error: unknown) => opts?.onRecordError?.(error as Error));
 }
 
 export async function recordExport(fileName: string, content: string): Promise<ExportRecord> {

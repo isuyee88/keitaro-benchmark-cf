@@ -9,7 +9,8 @@ import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import FilterDialog from "../components/FilterDialog";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
-import Pagination from "../components/Pagination";
+import MantinePager from "../components/MantinePager";
+import TcMantineProvider from "../components/TcMantineProvider";
 import ReportGrid from "../components/ReportGrid";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
@@ -458,313 +459,317 @@ export default function CreateReport() {
   };
 
   return (
-    <section>
-      <header className="relative mb-[30px] h-[30.8px]">
-        <h1 className="page-title" style={{ marginBottom: 0 }}>
-          Report
-        </h1>
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary absolute right-0 top-[8px] w-[72.6px]"
-          onClick={create}
-          disabled={dims.length === 0}
-          title={dims.length === 0 ? "Select at least one grouping" : "Create report"}
-        >
-          Create
-        </button>
-      </header>
-
-      <div className="flex flex-wrap items-center gap-2">
-        {CHIPS.map((chip) =>
-          chip.disabled || !chip.dim ? (
-            <button key={chip.label} type="button" className="tc-btn" disabled title={`${chip.label} 未采集`}>
-              {chip.label}
-            </button>
-          ) : (
-            <div key={chip.dim} className="relative">
-              <button
-                type="button"
-                className="tc-btn"
-                aria-expanded={openChip === chip.dim}
-                onClick={() => toggleChip(chip.dim!)}
-                style={
-                  filters[chip.dim]
-                    ? { background: "var(--tc-active)", borderColor: "var(--tc-border-strong)" }
-                    : undefined
-                }
-              >
-                {chip.label}
-                <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
-                  ▾
-                </span>
-              </button>
-              {openChip === chip.dim && (
-                <div className="absolute left-0 top-10 z-30 w-64 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg">
-                  <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-op-${chip.dim}`}>
-                    {chip.label} — operator
-                  </label>
-                  <select
-                    id={`chip-op-${chip.dim}`}
-                    className="tc-input mt-1 w-full"
-                    value={chipOperator}
-                    onChange={(e) => setChipOperator(e.target.value as ReportFilterOperator)}
-                  >
-                    {REPORT_FILTER_OPERATORS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-${chip.dim}`}>
-                    {chip.label} — value
-                  </label>
-                  <input
-                    id={`chip-${chip.dim}`}
-                    className="tc-input mt-1 w-full"
-                    value={chipDraft}
-                    autoFocus
-                    onChange={(e) => setChipDraft(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && commitChip()}
-                  />
-                  <div className="mt-2 flex justify-end gap-2">
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      onClick={() => {
-                        setChipDraft("");
-                        setFilters((cur) => {
-                          const next = { ...cur };
-                          delete next[chip.dim!];
-                          return next;
-                        });
-                        setOpenChip(null);
-                      }}
-                    >
-                      Clear
-                    </button>
-                    <button type="button" className="tc-btn tc-btn-primary" onClick={commitChip}>
-                      Apply
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ),
-        )}
-        {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 e2e 锚点。 */}
-        <div className="relative">
+    <TcMantineProvider>
+      <section>
+        <header className="relative mb-[30px] h-[30.8px]">
+          <h1 className="page-title" style={{ marginBottom: 0 }}>
+            Report
+          </h1>
           <button
             type="button"
-            aria-label="Calendar"
-            className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
-            aria-expanded={dateOpen}
-            onClick={() => setDateOpen((v) => !v)}
+            className="tc-btn tc-btn-primary absolute right-0 top-[8px] w-[72.6px]"
+            onClick={create}
+            disabled={dims.length === 0}
+            title={dims.length === 0 ? "Select at least one grouping" : "Create report"}
           >
-            <span className="truncate">
-              {dateRange.kind === "custom"
-                ? `${dateRange.range.sinceIso.slice(0, 10)} → ${dateRange.range.untilIso.slice(0, 10)}`
-                : (RANGES.find((r) => r.key === dateRange.key)?.label ?? "Today")}
-            </span>
-            <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+            Create
           </button>
-          {dateOpen && (
-            <DateRange
-              ariaLabel="Calendar"
-              value={dateRange}
-              onChange={(v) => {
-                setDateRange(v);
-              }}
-              onClose={() => setDateOpen(false)}
-            />
+        </header>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {CHIPS.map((chip) =>
+            chip.disabled || !chip.dim ? (
+              <button key={chip.label} type="button" className="tc-btn" disabled title={`${chip.label} 未采集`}>
+                {chip.label}
+              </button>
+            ) : (
+              <div key={chip.dim} className="relative">
+                <button
+                  type="button"
+                  className="tc-btn"
+                  aria-expanded={openChip === chip.dim}
+                  onClick={() => toggleChip(chip.dim!)}
+                  style={
+                    filters[chip.dim]
+                      ? { background: "var(--tc-active)", borderColor: "var(--tc-border-strong)" }
+                      : undefined
+                  }
+                >
+                  {chip.label}
+                  <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
+                    ▾
+                  </span>
+                </button>
+                {openChip === chip.dim && (
+                  <div className="absolute left-0 top-10 z-30 w-64 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg">
+                    <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-op-${chip.dim}`}>
+                      {chip.label} — operator
+                    </label>
+                    <select
+                      id={`chip-op-${chip.dim}`}
+                      className="tc-input mt-1 w-full"
+                      value={chipOperator}
+                      onChange={(e) => setChipOperator(e.target.value as ReportFilterOperator)}
+                    >
+                      {REPORT_FILTER_OPERATORS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-${chip.dim}`}>
+                      {chip.label} — value
+                    </label>
+                    <input
+                      id={`chip-${chip.dim}`}
+                      className="tc-input mt-1 w-full"
+                      value={chipDraft}
+                      autoFocus
+                      onChange={(e) => setChipDraft(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && commitChip()}
+                    />
+                    <div className="mt-2 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        className="tc-btn"
+                        onClick={() => {
+                          setChipDraft("");
+                          setFilters((cur) => {
+                            const next = { ...cur };
+                            delete next[chip.dim!];
+                            return next;
+                          });
+                          setOpenChip(null);
+                        }}
+                      >
+                        Clear
+                      </button>
+                      <button type="button" className="tc-btn tc-btn-primary" onClick={commitChip}>
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ),
+          )}
+          {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 e2e 锚点。 */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Calendar"
+              className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
+              aria-expanded={dateOpen}
+              onClick={() => setDateOpen((v) => !v)}
+            >
+              <span className="truncate">
+                {dateRange.kind === "custom"
+                  ? `${dateRange.range.sinceIso.slice(0, 10)} → ${dateRange.range.untilIso.slice(0, 10)}`
+                  : (RANGES.find((r) => r.key === dateRange.key)?.label ?? "Today")}
+              </span>
+              <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+            </button>
+            {dateOpen && (
+              <DateRange
+                ariaLabel="Calendar"
+                value={dateRange}
+                onChange={(v) => {
+                  setDateRange(v);
+                }}
+                onClose={() => setDateOpen(false)}
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-5">
+          <Link to="/reports/clicks" className="tc-link inline-flex items-center gap-1">
+            <Icon name="external" width={14} height={14} /> Clicks log
+          </Link>
+          <Link to="/reports/conversions" className="tc-link inline-flex items-center gap-1">
+            <Icon name="external" width={14} height={14} /> Conversions log
+          </Link>
+          {Object.keys(filters).length > 0 && (
+            <span className="min-w-0 break-all text-xs text-[var(--tc-muted)]">
+              Filters:{" "}
+              {Object.entries(filters)
+                .map(([k, v]) => `${DIM_LABEL[k as Dim]}=${v}`)
+                .join(", ")}
+            </span>
           )}
         </div>
-      </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-5">
-        <Link to="/reports/clicks" className="tc-link inline-flex items-center gap-1">
-          <Icon name="external" width={14} height={14} /> Clicks log
-        </Link>
-        <Link to="/reports/conversions" className="tc-link inline-flex items-center gap-1">
-          <Icon name="external" width={14} height={14} /> Conversions log
-        </Link>
-        {Object.keys(filters).length > 0 && (
-          <span className="min-w-0 break-all text-xs text-[var(--tc-muted)]">
-            Filters:{" "}
-            {Object.entries(filters)
-              .map(([k, v]) => `${DIM_LABEL[k as Dim]}=${v}`)
-              .join(", ")}
-          </span>
+        <div className="mt-[14px] flex flex-wrap items-center gap-2">
+          {groups.map((g, i) => {
+            const used = new Set(groups.filter((x): x is Dim => Boolean(x)));
+            return (
+              <div key={i} className="flex items-center gap-2">
+                {i > 0 && <span className="text-[var(--tc-text-muted)]">›</span>}
+                <select
+                  aria-label={`Grouping ${i + 1}`}
+                  className="tc-select w-[160px]"
+                  value={g}
+                  onChange={(e) => {
+                    const value = e.target.value as Dim | "";
+                    setGroups((cur) => cur.map((x, idx) => (idx === i ? value : x)));
+                    setPage(0);
+                  }}
+                >
+                  <option value="">Grouping</option>
+                  {DIMS.filter((d) => d === g || !used.has(d)).map((d) => (
+                    <option key={d} value={d}>
+                      {DIM_LABEL[d]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })}
+          <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} title="Edit report filters">
+            Filters
+          </button>
+        </div>
+
+        {filtersOpen && (
+          <FilterDialog
+            scope="report"
+            value={reportFiltersToRules(filters)}
+            onClose={() => setFiltersOpen(false)}
+            onApply={(rules) => {
+              const nextFilters = reportRulesToFilters(rules);
+              setFilters(nextFilters);
+              setPage(0);
+              if (dims.length > 0) {
+                // #141：已 applied 的报表改筛选 → 直接入 URL（push），applied 随 URL 派生更新。
+                setParams(
+                  createReportQueryParams(new URLSearchParams(window.location.search), { dims, filters: nextFilters }),
+                );
+              }
+              setFiltersOpen(false);
+            }}
+          />
         )}
-      </div>
 
-      <div className="mt-[14px] flex flex-wrap items-center gap-2">
-        {groups.map((g, i) => {
-          const used = new Set(groups.filter((x): x is Dim => Boolean(x)));
-          return (
-            <div key={i} className="flex items-center gap-2">
-              {i > 0 && <span className="text-[var(--tc-text-muted)]">›</span>}
-              <select
-                aria-label={`Grouping ${i + 1}`}
-                className="tc-select w-[160px]"
-                value={g}
-                onChange={(e) => {
-                  const value = e.target.value as Dim | "";
-                  setGroups((cur) => cur.map((x, idx) => (idx === i ? value : x)));
-                  setPage(0);
-                }}
-              >
-                <option value="">Grouping</option>
-                {DIMS.filter((d) => d === g || !used.has(d)).map((d) => (
-                  <option key={d} value={d}>
-                    {DIM_LABEL[d]}
-                  </option>
-                ))}
-              </select>
-            </div>
-          );
-        })}
-        <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} title="Edit report filters">
-          Filters
-        </button>
-      </div>
+        {applied && !conversionsAvailable && (
+          <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
+            {CONVERSION_METRICS_NOTICE}
+          </p>
+        )}
 
-      {filtersOpen && (
-        <FilterDialog
-          scope="report"
-          value={reportFiltersToRules(filters)}
-          onClose={() => setFiltersOpen(false)}
-          onApply={(rules) => {
-            const nextFilters = reportRulesToFilters(rules);
-            setFilters(nextFilters);
-            setPage(0);
-            if (dims.length > 0) {
-              // #141：已 applied 的报表改筛选 → 直接入 URL（push），applied 随 URL 派生更新。
-              setParams(
-                createReportQueryParams(new URLSearchParams(window.location.search), { dims, filters: nextFilters }),
-              );
+        <div className="mt-[12px] flex items-center gap-1">
+          <ColumnPicker
+            align="start"
+            columns={metrics.map((m) => ({ key: m.key, label: m.label }))}
+            visible={visibleKeys}
+            onChange={changeColumns}
+            onReorder={columns.reorder}
+            onToggle={(key) =>
+              changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
             }
-            setFiltersOpen(false);
-          }}
-        />
-      )}
-
-      {applied && !conversionsAvailable && (
-        <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
-          {CONVERSION_METRICS_NOTICE}
-        </p>
-      )}
-
-      <div className="mt-[12px] flex items-center gap-1">
-        <ColumnPicker
-          align="start"
-          columns={metrics.map((m) => ({ key: m.key, label: m.label }))}
-          visible={visibleKeys}
-          onChange={changeColumns}
-          onReorder={columns.reorder}
-          onToggle={(key) =>
-            changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
-          }
-          onReset={() => {
-            changeColumns(DEFAULT_VISIBLE);
-            columns.reset([...dimensionKeys, ...DEFAULT_VISIBLE]);
-          }}
-        />
-        <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports are not available yet">
-          <Icon name="columns" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
-        </button>
-        <button
-          type="button"
-          aria-label="刷新"
-          className="tc-btn tc-icon-btn"
-          onClick={() => {
-            setPage(0);
-            void query.refetch();
-          }}
-          disabled={!applied || query.isFetching}
-        >
-          <Icon name="refresh" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
-        </button>
-      </div>
-
-      <div className="mt-[16px]">
-        {query.error && (
-          <p className="mb-2 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-            Report failed: {(query.error as Error).message}
-          </p>
-        )}
-        {query.data?.truncated && (
-          <p
-            role="status"
-            className="mb-2 rounded border border-[var(--tc-border-strong)] bg-[var(--tc-active)] p-3 text-sm text-[var(--tc-text-muted)]"
+            onReset={() => {
+              changeColumns(DEFAULT_VISIBLE);
+              columns.reset([...dimensionKeys, ...DEFAULT_VISIBLE]);
+            }}
+          />
+          <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports are not available yet">
+            <Icon name="columns" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
+          </button>
+          <button
+            type="button"
+            aria-label="刷新"
+            className="tc-btn tc-icon-btn"
+            onClick={() => {
+              setPage(0);
+              void query.refetch();
+            }}
+            disabled={!applied || query.isFetching}
           >
-            Result exceeds {REPORT_MAX_ROWS} groups; showing the first {REPORT_MAX_ROWS}. Narrow it down with Filters.
-          </p>
-        )}
-        <ReportGrid
-          rows={pageRows}
-          getKey={(r) => r.values.join("|")}
-          emptyText={applied ? (query.isLoading ? "Loading…" : "No data") : "Select grouping and press Create"}
-          testId="report-table"
-          handle
-          columnOrder={gridOrder}
-          onColumnOrderChange={columns.reorder}
-          totalsRow={
-            applied && shown.length > 0
-              ? {
-                  cells: [
-                    ...(applied.dims ?? []).map((_, i) =>
-                      i === 0 ? (query.data?.truncated ? "Σ (partial)" : "Σ") : "",
-                    ),
-                    ...shown.map((m) =>
-                      displayReportMetric(m.key, conversionsAvailable, () => reportTotals(m.key, rows), m.ast),
-                    ),
-                  ],
-                }
-              : undefined
-          }
-          columns={[
-            ...(applied?.dims ?? []).map((d, i) => ({
-              key: `dim-${d}`,
-              label: DIM_LABEL[d],
-              render: (r: GroupedRow) => (
-                <span className="block max-w-[260px] truncate">
-                  {dimensionKindForColumn(d) ? (
-                    <DimensionValue
-                      kind={dimensionKindForColumn(d)!}
-                      value={r.values[i] || i18n.t("report.unknownDimension")}
-                    />
-                  ) : (
-                    r.values[i] || i18n.t("report.unknownDimension")
-                  )}
-                </span>
-              ),
-            })),
-            ...shown.map((m) => ({
-              key: m.key,
-              label: m.label,
-              align: "right" as const,
-              render: m.render,
-            })),
-          ]}
-        />
-      </div>
+            <Icon name="refresh" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
+          </button>
+        </div>
 
-      <Pagination
-        pageSize={pageSize}
-        onPageSize={(n) => {
-          setPageSize(n);
-          setPage(0);
-        }}
-        from={rows.length === 0 ? 0 : page * pageSize + 1}
-        to={Math.min(rows.length, (page + 1) * pageSize)}
-        total={query.data?.truncated ? undefined : rows.length}
-        hasPrev={page > 0}
-        hasNext={(page + 1) * pageSize < rows.length}
-        onPrev={() => setPage((p) => Math.max(0, p - 1))}
-        onNext={() => setPage((p) => p + 1)}
-        onExport={exportCsv}
-        exportDisabled={rows.length === 0 || query.data?.truncated || query.isFetching || Boolean(query.error)}
-      />
-    </section>
+        <div className="mt-[16px]">
+          {query.error && (
+            <p className="mb-2 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
+              Report failed: {(query.error as Error).message}
+            </p>
+          )}
+          {query.data?.truncated && (
+            <p
+              role="status"
+              className="mb-2 rounded border border-[var(--tc-border-strong)] bg-[var(--tc-active)] p-3 text-sm text-[var(--tc-text-muted)]"
+            >
+              Result exceeds {REPORT_MAX_ROWS} groups; showing the first {REPORT_MAX_ROWS}. Narrow it down with Filters.
+            </p>
+          )}
+          <ReportGrid
+            rows={pageRows}
+            getKey={(r) => r.values.join("|")}
+            emptyText={applied ? (query.isLoading ? "Loading…" : "No data") : "Select grouping and press Create"}
+            testId="report-table"
+            handle
+            columnOrder={gridOrder}
+            onColumnOrderChange={columns.reorder}
+            totalsRow={
+              applied && shown.length > 0
+                ? {
+                    cells: [
+                      ...(applied.dims ?? []).map((_, i) =>
+                        i === 0 ? (query.data?.truncated ? "Σ (partial)" : "Σ") : "",
+                      ),
+                      ...shown.map((m) =>
+                        displayReportMetric(m.key, conversionsAvailable, () => reportTotals(m.key, rows), m.ast),
+                      ),
+                    ],
+                  }
+                : undefined
+            }
+            columns={[
+              ...(applied?.dims ?? []).map((d, i) => ({
+                key: `dim-${d}`,
+                label: DIM_LABEL[d],
+                render: (r: GroupedRow) => (
+                  <span className="block max-w-[260px] truncate">
+                    {dimensionKindForColumn(d) ? (
+                      <DimensionValue
+                        kind={dimensionKindForColumn(d)!}
+                        value={r.values[i] || i18n.t("report.unknownDimension")}
+                      />
+                    ) : (
+                      r.values[i] || i18n.t("report.unknownDimension")
+                    )}
+                  </span>
+                ),
+              })),
+              ...shown.map((m) => ({
+                key: m.key,
+                label: m.label,
+                align: "right" as const,
+                render: m.render,
+              })),
+            ]}
+          />
+        </div>
+
+        <MantinePager
+          pageSize={pageSize}
+          onPageSize={(n) => {
+            setPageSize(n);
+            setPage(0);
+          }}
+          from={rows.length === 0 ? 0 : page * pageSize + 1}
+          to={Math.min(rows.length, (page + 1) * pageSize)}
+          total={query.data?.truncated ? undefined : rows.length}
+          hasPrev={page > 0}
+          hasNext={(page + 1) * pageSize < rows.length}
+          onPrev={() => setPage((p) => Math.max(0, p - 1))}
+          onNext={() => setPage((p) => p + 1)}
+          page={page + 1}
+          onPage={(next) => setPage(next - 1)}
+          onExport={exportCsv}
+          exportDisabled={rows.length === 0 || query.data?.truncated || query.isFetching || Boolean(query.error)}
+        />
+      </section>
+    </TcMantineProvider>
   );
 }

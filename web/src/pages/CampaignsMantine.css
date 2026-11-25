@@ -1,0 +1,54 @@
+/* CampaignsMantine.css — Mantine DataTable 与现有 token 的桥接（竖切验证用）。 */
+.tc-mantine-page {
+  padding-bottom: 12px;
+}
+
+.tc-mantine-table {
+  --mantine-datatable-background-color: var(--tc-surface);
+  --mantine-datatable-color: var(--tc-text);
+  --mantine-datatable-border-color: var(--tc-border);
+  --mantine-datatable-row-border-color: var(--tc-divider);
+  --mantine-datatable-row-color: var(--tc-text);
+  --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
+  --mantine-datatable-pagination-active-background-color: var(--tc-accent, #1d94c4);
+  --mantine-datatable-pagination-active-text-color: #ffffff;
+  border-radius: 4px;
+}
+
+.tc-mantine-table thead th {
+  background: var(--tc-surface-muted);
+  color: var(--tc-text-strong);
+  white-space: nowrap;
+}
+
+/* 名称列：占满可用列宽，超出省略；hover 全文由 title 承载；三动作固定在名称右侧。 */
+.tc-name-cell {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.tc-campaign-name {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tc-name-actions {
+  flex: 0 0 auto;
+}
+
+/* Readable campaign-name links (WCAG AA on light/dark surfaces). */
+.tc-campaign-name {
+  color: #1565c0;
+}
+
+[data-theme="dark"] .tc-campaign-name,
+[data-theme="dark-hc"] .tc-campaign-name {
+  color: #8ac2ff;
+}
+
+[data-theme="soft"] .tc-campaign-name {
+  color: #1565c0;
+}

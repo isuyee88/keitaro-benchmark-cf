@@ -4,6 +4,7 @@ import { CAMPAIGN_FLOW_ROTATION_LABELS, OFFER_REDIRECT_TYPE_LABELS } from "../..
 import { FLOW_ACTION_TYPES } from "../../../shared/flow-schema";
 import { schemaActionLabel } from "../../../shared/flow-display-labels";
 
+import { isFreshReadWindow } from "./admin-fresh-read";
 import { apiFetch } from "./api";
 import { readInboundAliasText } from "./inbound-parameters-form";
 import { flowStatusLabel } from "./flow-display";
@@ -515,6 +516,8 @@ export interface EntityListQuery {
   campaignId?: string;
   favourite?: boolean;
   includeCapacity?: boolean;
+  /** 管理端写后强制主库读取；缺省由写后新鲜窗口决定。 */
+  fresh?: boolean;
   sort?: string;
   order?: "asc" | "desc";
 }
@@ -538,6 +541,7 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.campaignId) qs.set("campaign_id", params.campaignId);
   if (params.favourite !== undefined) qs.set("favourite", params.favourite ? "1" : "0");
   if (params.includeCapacity !== undefined) qs.set("include_capacity", params.includeCapacity ? "1" : "0");
+  if (params.fresh ?? isFreshReadWindow()) qs.set("fresh", "1");
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
   const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`, { signal: params.signal });

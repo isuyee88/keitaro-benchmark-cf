@@ -1,5 +1,7 @@
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
+import { Table } from "@mantine/core";
+
 import DragHandle from "./DragHandle";
 import {
   completeColumnOrder,
@@ -110,8 +112,8 @@ export default function ReportGrid<T>({
   };
 
   return (
-    <div className="overflow-x-auto" data-testid={testId}>
-      <table className={`tc-table ${hasWidths ? "tc-table-fixed" : ""}`}>
+    <div className="tc-report-scroll overflow-x-auto" data-testid={testId}>
+      <Table className={`tc-table tc-report-table ${hasWidths ? "tc-table-fixed" : ""}`}>
         {hasWidths && (
           <colgroup>
             {shownColumns.map((c) => (
@@ -197,7 +199,7 @@ export default function ReportGrid<T>({
             </tr>
           )}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }

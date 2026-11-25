@@ -61,7 +61,7 @@ async function mockOffers(page: import("@playwright/test").Page) {
   });
 
   // #22：Offer 列表/编辑器的 Group 与 Affiliate network 下拉会拉对应对象。
-  for (const name of ["groups", "networks"]) {
+  for (const name of ["groups", "networks", "sources"]) {
     await page.route(new RegExp(`/api/admin/${name}(\\?.*)?$`), (route) =>
       fulfill(route, 200, { ok: true, limit: 100, offset: 0, total: 0, rows: [] }),
     );
@@ -73,6 +73,7 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(msg.text());
   });
+
   await mockOffers(page);
 
   await page.goto("/offers");

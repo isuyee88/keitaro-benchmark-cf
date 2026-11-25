@@ -111,6 +111,10 @@ export async function mockCampaignClickApiMetadata(page: Page): Promise<void> {
 }
 
 export async function mockEntityApi(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    for (const name of ["offers", "landings", "sources", "networks", "groups", "domains"])
+      localStorage.setItem(`${name}.ui`, "legacy");
+  });
   await mockCampaignClickApiMetadata(page);
   await page.route("**/api/report/networks**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),

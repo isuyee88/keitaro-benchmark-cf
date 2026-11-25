@@ -49,6 +49,41 @@ describe("System rollup history pagination", () => {
     expect((await get(query)).status).toBe(400);
   });
 
+  it("#528 searches past the first page: q matches error text, level filters success", async () => {
+    // 唯一失败行在最新 48 页之外（i=105 → 最早的一小时），客户端过滤永远看不到它。
+    const q = (await (await get(`until_iso=${until}&q=old%20failure`)).json()) as any;
+    expect(q.runs).toHaveLength(1);
+    expect(q.runs[0]).toMatchObject({ ok: false, error: "old failure" });
+    expect(q.q).toBe("old failure");
+
+    const failed = (await (await get(`until_iso=${until}&level=error`)).json()) as any;
+    expect(failed.runs).toHaveLength(1);
+    expect(failed.level).toBe("error");
+
+    const ok = (await (await get(`until_iso=${until}&level=ok&limit=200`)).json()) as any;
+    expect(ok.runs).toHaveLength(104);
+    expect(ok.runs.every((row: any) => row.ok)).toBe(true);
+  });
+
+  it("#528 q treats LIKE wildcards literally", async () => {
+    const percent = (await (await get(`until_iso=${until}&q=%25`)).json()) as any;
+    expect(percent.runs).toHaveLength(0);
+  });
+
+  it("#528 bounds the search window with since_iso", async () => {
+    const since = new Date(Date.parse(until) - 10 * 3600_000).toISOString();
+    const page = (await (await get(`until_iso=${until}&since_iso=${since}&limit=200`)).json()) as any;
+    expect(page.runs).toHaveLength(10);
+    expect(page.since_iso).toBe(since);
+  });
+
+  it.each(["level=warn", "since_iso=broken", "since_iso=2026-11-01T00:30:00.000Z", "q=" + "x".repeat(65)])(
+    "#528 rejects invalid search parameters: %s",
+    async (query) => {
+      expect((await get(query)).status).toBe(400);
+    },
+  );
+
   it("returns a truthful empty terminal page after the oldest run", async () => {
     const response = await get(`until_iso=${until}&before=2020-01-01T00:00:00.000Z`);
     expect(await response.json()).toMatchObject({ runs: [], has_more: false, next_before: null });

@@ -38,6 +38,7 @@ import {
 } from "../lib/domain-orchestration";
 import { loadDomainForCf } from "../lib/domain-orchestration";
 import { invalidateHostPolicyCache } from "../lib/host-policy";
+import { adminReadMode, adminReadSession } from "../lib/hot-path-session";
 import { invalidateConfigForEntity } from "../lib/live-config-cache";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
 import { syncSourceConfig } from "../lib/source-config";
@@ -57,8 +58,8 @@ import {
 } from "../lib/independent-offer-targets";
 
 const DEFAULT_LIMIT = 100;
-// #55：UI 页大小选项含 250（range 对象默认页大小），上限须与前端对齐，否则默认列表 400。
-const MAX_LIMIT = 250;
+// #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
+const MAX_LIMIT = 1000;
 const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
 /** #22：以 group_name 引用 Groups 的对象表（flows 无 Group 概念）。 */
 const GROUP_REF_TABLES = ["campaigns", "offers", "landings", "domains", "sources", "networks"] as const;
@@ -161,6 +162,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const includeCapacity = c.req.query("include_capacity");
     if (includeCapacity !== undefined && (name !== "offers" || !["0", "1"].includes(includeCapacity)))
       return c.json({ ok: false, status: 400, error: "bad ?include_capacity=, 0|1 (Offers only)" }, 400);
+    // 写后新鲜读：fresh=1 强制主库，避免副本延迟看不到自己的写入。
+    const rawFresh = c.req.query("fresh");
+    if (rawFresh !== undefined && !["0", "1"].includes(rawFresh))
+      return c.json({ ok: false, status: 400, error: "bad ?fresh=, 0|1" }, 400);
+    const fresh = rawFresh === "1";
     const rawLimit = c.req.query("limit");
     const rawOffset = c.req.query("offset");
     const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
@@ -198,13 +204,15 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const favourite = rawFavourite === undefined ? undefined : rawFavourite === "1";
     const filter = { search, state, group, source, network, campaignId, favourite };
     const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
-    const res = await c.env.DB.prepare(q.sql)
-      .bind(...q.params)
-      .all();
     const cq = countEntityFiltered(def, filter);
-    const countRow = await c.env.DB.prepare(cq.sql)
-      .bind(...cq.params)
-      .first<{ n: number }>();
+    // 列表 + COUNT 同一次 batch（一次网络往返）；默认走就近副本，写后/回退模式走主库。
+    const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
+    const [listResult, countResult] = await db.batch([
+      db.prepare(q.sql).bind(...q.params),
+      db.prepare(cq.sql).bind(...cq.params),
+    ]);
+    const res = listResult as { results?: Record<string, unknown>[] };
+    const countRow = (countResult as { results?: Array<{ n: number }> }).results?.[0];
     const rows = serializeEntityRows((res.results ?? []) as Record<string, unknown>[]);
     let capacities: Awaited<ReturnType<typeof readOfferCapacities>> | undefined;
     if (includeCapacity === "1") {

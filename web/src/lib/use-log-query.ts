@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { FilterRule, FilterScope } from "../../../shared/table-filters";
 import { logRangeBounds, readLogQuery, writeLogQuery } from "./log-query";
@@ -9,14 +9,6 @@ interface LogSession<C> {
   revision: string;
   page: number;
   cursors: Array<C | undefined>;
-}
-
-function sameSearchWithoutColumns(previous: string, next: string): boolean {
-  const a = new URLSearchParams(previous);
-  const b = new URLSearchParams(next);
-  a.delete("cols");
-  b.delete("cols");
-  return a.toString() === b.toString();
 }
 
 /** Both log views mount with search as their React key, resetting snapshots/cursors on navigation. */
@@ -32,9 +24,20 @@ export function useLogQuery<C>(scope: FilterScope) {
     cursors: [undefined],
   }));
   // #447：列选择（cols）写进 URL 但不再触发视图重挂载（重挂载会关掉列面板）。
-  // 只比较去除 cols 后的参数：仅列变化时保留 snapshot/revision/分页游标，否则由 keyed 重挂载重置。
-  // 派生 ready 而不是在 effect 里 setState，避免级联渲染（react-hooks/set-state-in-effect）。
-  const ready = stored.search === search || sameSearchWithoutColumns(stored.search, search);
+  // 此后就地同步 search，保留 snapshot/revision/分页游标——否则 ready 永远 false，
+  // 行清空、导出按钮禁用。其余参数变化仍走重挂载路径。
+  useEffect(() => {
+    if (stored.search === search) return;
+    const prev = new URLSearchParams(stored.search);
+    const next = new URLSearchParams(search);
+    prev.delete("cols");
+    next.delete("cols");
+    if (prev.toString() === next.toString()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- #447：仅 cols 变化时必须就地同步 search（保留 snapshot/游标），走重挂载会关闭列面板
+      setSession((current) => ({ ...current, search }));
+    }
+  }, [search, stored.search]);
+  const ready = stored.search === search;
   const session = stored;
   const bounds = useMemo(
     () => logRangeBounds(selection.dateRange, session.snapshot),

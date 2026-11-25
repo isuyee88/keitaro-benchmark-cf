@@ -1167,9 +1167,11 @@ describe("#23 批量分配 Group", () => {
 describe("列表参数与鉴权", () => {
   it("limit 越界 → 400；offset 生效", async () => {
     expect((await call("GET", "/api/admin/offers?limit=0")).status).toBe(400);
-    expect((await call("GET", "/api/admin/offers?limit=251")).status).toBe(400);
+    expect((await call("GET", "/api/admin/offers?limit=1001")).status).toBe(400);
     // #55：UI 选项/默认值 250 必须可用（回归：prod 曾因上限 200 对默认列表 400）。
     expect((await call("GET", "/api/admin/offers?limit=250")).status).toBe(200);
+    // Campaigns Mantine 页大小 500/1000：上限须与前端选项对齐。
+    expect((await call("GET", "/api/admin/offers?limit=1000")).status).toBe(200);
     expect((await call("GET", "/api/admin/offers?offset=-1")).status).toBe(400);
     await call("POST", "/api/admin/offers", { name: "7", url: "https://e.com/1" });
     await call("POST", "/api/admin/offers", { name: "8", url: "https://e.com/2" });
@@ -1751,5 +1753,41 @@ describe("#schema-alignment 新字段 read-back（0029）", () => {
     const arch = await call("DELETE", `/api/admin/domains/${id}`);
     expect(arch.status).toBe(200);
     expect(KV.delete).toHaveBeenCalledWith(hpKey("renamed.example.com"));
+  });
+});
+
+describe("列表读取：fresh 参数与批量 total", () => {
+  it("非法 fresh 400", async () => {
+    const res = await call("GET", "/api/admin/offers?fresh=true");
+    expect(res.status).toBe(400);
+  });
+
+  it("total 与列表来自同一次读取（含 offset 超界）", async () => {
+    for (const name of ["Batch A", "Batch B", "Batch C"])
+      await call("POST", "/api/admin/offers", { name, url: `https://batch.test/${name.replace(" ", "-")}` });
+    const page = (await (await call("GET", "/api/admin/offers?q=Batch&limit=2&offset=0")).json()) as any;
+    expect(page.rows).toHaveLength(2);
+    expect(page.total).toBe(3);
+    const beyond = (await (await call("GET", "/api/admin/offers?q=Batch&limit=2&offset=10")).json()) as any;
+    expect(beyond.rows).toHaveLength(0);
+    expect(beyond.total).toBe(3);
+  });
+
+  it("默认走副本会话；fresh=1 与 ADMIN_READ_MODE=primary 走主库", async () => {
+    const constraints: string[] = [];
+    const dbWithSession = { ...DB, withSession: (constraint: string) => (constraints.push(constraint), DB) };
+    const envWith = { ...env(), DB: dbWithSession } as any;
+    const get = (path: string, e: any = envWith) => app.request(path, { headers: AUTH.headers }, e);
+
+    expect((await get("/api/admin/offers?limit=1")).status).toBe(200);
+    expect(constraints).toEqual(["first-unconstrained"]);
+
+    constraints.length = 0;
+    expect((await get("/api/admin/offers?limit=1&fresh=1")).status).toBe(200);
+    expect(constraints).toEqual([]);
+
+    constraints.length = 0;
+    expect((await get("/api/admin/offers?limit=1", { ...envWith, ADMIN_READ_MODE: "primary" })).status).toBe(200);
+    expect(constraints).toEqual(["first-primary"]);
   });
 });

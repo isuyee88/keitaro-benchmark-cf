@@ -12,6 +12,7 @@ async function dragColumn(page: Page, from: Locator, to: Locator) {
 }
 
 async function mockApis(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("offers.ui", "legacy"));
   const requests: URL[] = [];
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
@@ -24,7 +25,7 @@ async function mockApis(page: Page) {
 test("Escape cancels a header drag without sorting and preserves the next intentional click", async ({ page }) => {
   const requests = await mockApis(page);
   await page.goto("/reports/clicks");
-  const header = page.getByTestId("click-table").getByRole("columnheader", { name: "Click UUID", exact: true });
+  const header = page.getByTestId("click-table").locator('th:has([data-col-key="clickId"])');
   const sortable = header.getByRole("button", { name: "按 Click UUID 排序", exact: true });
   await expect(sortable).toBeVisible();
   const before = await page.getByTestId("click-table").locator("thead th").allTextContents();
@@ -109,7 +110,7 @@ test("Escape outside the picker preserves the next intentional checkbox click", 
 
 test("object tables accept dragging the header label and share picker order", async ({ page }) => {
   await mockApis(page);
-  await page.goto("/campaigns");
+  await page.goto("/offers");
   const table = page.locator("table.tc-table").first();
   const headers = table.locator("thead th[data-col-key]");
   await expect(headers.first()).toBeVisible();

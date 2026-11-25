@@ -393,6 +393,16 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 /** A source identity is trusted only when the complete message names the tagged commit. */
+/** Strict release provenance; bypass mode admits a tag-only floor after explicit operator approval. */
+export function resolveReleaseProvenance(remote, { bypass = false } = {}) {
+  const proof = secretSuccessorProvenance(remote);
+  const parsed = parseReleaseProvenance(proof?.tag ?? remote?.versionTag, proof?.message ?? remote?.versionMessage);
+  if (parsed) return parsed;
+  if (!bypass) return null;
+  const sha = /^gh-([a-f0-9]{40})$/.exec(remote?.versionTag ?? "")?.[1];
+  return sha ? { source: "local", sha, prNumber: null, releaseId: null, bypass: true } : null;
+}
+
 export function parseReleaseProvenance(tag, message) {
   if (typeof tag !== "string" || !/^gh-[a-f0-9]{40}$/.test(tag) || typeof message !== "string") return null;
   const sha = tag.slice(3);
@@ -649,8 +659,7 @@ export async function executeLifecycle(action, io) {
   if (action === "prepare") {
     const remote = await remoteState();
     writeJson(file("do-lifecycle-before.json"), { candidateSha: identity.sha, candidateTree: identity.tree, remote });
-    const proof = secretSuccessorProvenance(remote);
-    const provenance = parseReleaseProvenance(proof?.tag ?? remote.versionTag, proof?.message ?? remote.versionMessage);
+    const provenance = resolveReleaseProvenance(remote, { bypass: io.bypass === true });
     requireValue(provenance, "Active production release belongs to unknown provenance");
     const baseSha = provenance.sha;
     git(["merge-base", "--is-ancestor", baseSha, identity.sha]);

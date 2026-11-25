@@ -49,6 +49,8 @@ export interface Env {
   CLICK_TIMING_LOG?: string;
   /** 点击热路径 D1 读模式：默认 replica（就近副本）；设为 primary 回退强一致主库读。 */
   CLICK_READ_MODE?: string;
+  /** 管理端实体列表 D1 读模式：默认 replica（就近副本）；primary 回退强一致主库。 */
+  ADMIN_READ_MODE?: string;
   /** #379：live-config 边缘缓存 TTL 秒数（默认 60）；设 0/负/非法 → 回落 60。 */
   CLICK_CONFIG_CACHE_TTL?: string;
   /** #446：Bot 强制判定 kill switch。设为 off 时无视设置里的 enforce 档，立即回到影子期。 */
