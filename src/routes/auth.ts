@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { bearerToken, safeEqual } from "../lib/auth";
 import { signJwt, verifyJwt } from "../lib/jwt";
-import { countUsers, findUserByUsername, parsePermissions, verifyPassword } from "../lib/users";
+import { countAdministrators, findUserByUsername, parsePermissions, verifyPassword } from "../lib/users";
 
 export const auth = new Hono<{ Bindings: Env }>();
 
@@ -26,13 +26,13 @@ auth.post("/login", async (c) => {
     return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
   }
 
-  // 2) JWT secret 必须存在；env 凭据仅在 users 表为空（旧单管理员回退）时需要。
+  // 2) JWT secret 必须存在；env 凭据仅在没有活跃 administrator（旧单管理员回退）时需要。
   if (!env.ADMIN_JWT_SECRET || env.ADMIN_JWT_SECRET.length < 32) {
     return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
   }
-  const hasUsers = env.DB ? (await countUsers(env.DB)) > 0 : false;
-  // users 表为空（旧单管理员回退）时，env 凭据必须配置，否则 fail-closed 500（在解析 body 前判定）。
-  if (!hasUsers && (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD)) {
+  const hasAdmins = env.DB ? (await countAdministrators(env.DB)) > 0 : false;
+  // 没有活跃 administrator（旧单管理员回退）时，env 凭据必须配置，否则 fail-closed 500（在解析 body 前判定）。
+  if (!hasAdmins && (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD)) {
     return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
   }
 
@@ -54,8 +54,8 @@ auth.post("/login", async (c) => {
     return c.json({ ok: false, status: 400, error: "username/password required" }, 400);
   }
 
-  // 3) 账号来源：users 表优先；表空时回退 env 凭据（常量时间比较，不短路）。
-  if (hasUsers) {
+  // 3) 账号来源：存在活跃 administrator 时 users 表优先；没有时回退 env 凭据（常量时间比较，不短路）。
+  if (hasAdmins) {
     const user = await findUserByUsername(env.DB, body.username);
     const passwordOk = user ? await verifyPassword(body.password, user.password_hash) : false;
     if (!user || !passwordOk) {
