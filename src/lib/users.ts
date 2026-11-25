@@ -2,7 +2,7 @@
 //
 // 账号存 D1 `users`（migration 0057）；密码用 WebCrypto PBKDF2(SHA-256) 派生，
 // 存储格式 `pbkdf2$<iterations>$<saltB64>$<hashB64>`。权限为 { object: ["read","write"] }。
-// 向后兼容：users 表为空时登录回退 ADMIN_USERNAME/ADMIN_PASSWORD 环境凭据（旧单管理员）。
+// 向后兼容：没有活跃 administrator 时登录回退 ADMIN_USERNAME/ADMIN_PASSWORD 环境凭据（旧单管理员）。
 import type { D1Database } from "@cloudflare/workers-types";
 
 export const ROLES = ["member", "administrator"] as const;
@@ -132,5 +132,13 @@ export async function findUserByUsername(db: D1Database, username: string): Prom
 
 export async function countUsers(db: D1Database): Promise<number> {
   const row = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE archived_at IS NULL").first<{ n: number }>();
+  return Number(row?.n ?? 0);
+}
+
+/** 活跃管理员数：决定是否保留 env 单管理员回退（member 测试账号不得挡住 bootstrap）。 */
+export async function countAdministrators(db: D1Database): Promise<number> {
+  const row = await db
+    .prepare("SELECT COUNT(*) AS n FROM users WHERE archived_at IS NULL AND role = 'administrator'")
+    .first<{ n: number }>();
   return Number(row?.n ?? 0);
 }

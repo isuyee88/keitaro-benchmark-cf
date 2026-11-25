@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 
 import { app } from "../app";
 import { signJwt, verifyJwt } from "../lib/jwt";
+import { hashPassword } from "../lib/users";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
 const USER = "admin";
@@ -26,6 +27,29 @@ function login(body: unknown, e = env()) {
   );
 }
 
+function dbWith({
+  users,
+  admins,
+  user = null,
+}: {
+  users: number;
+  admins: number;
+  user?: Record<string, unknown> | null;
+}) {
+  return {
+    prepare(sql: string) {
+      const statement = {
+        bind: () => statement,
+        first: async () => {
+          if (sql.includes("COUNT(*)")) return { n: sql.includes("administrator") ? admins : users };
+          return user;
+        },
+      };
+      return statement;
+    },
+  } as any;
+}
+
 describe("POST /api/admin/auth/login", () => {
   it.each([{ body: null }, { body: [] }, { body: "credentials" }, { body: 42 }])(
     "non-object JSON body $body returns 400",
@@ -43,6 +67,34 @@ describe("POST /api/admin/auth/login", () => {
     expect(body.expires_in).toBeGreaterThan(0);
     const claims = await verifyJwt(body.token, SECRET);
     expect(claims?.sub).toBe(USER);
+  });
+
+  it("仅有 member 用户时仍回退 env 管理员凭据", async () => {
+    const e = env({ DB: dbWith({ users: 1, admins: 0 }) });
+    const r = await login({ username: USER, password: PASS }, e);
+    expect(r.status).toBe(200);
+  });
+
+  it("存在活跃 administrator 时不再接受 env 凭据", async () => {
+    const e = env({ DB: dbWith({ users: 1, admins: 1 }) });
+    expect((await login({ username: USER, password: PASS }, e)).status).toBe(401);
+  });
+
+  it("users 表中的 administrator 可登录", async () => {
+    const password_hash = await hashPassword(PASS);
+    const e = env({
+      DB: dbWith({
+        users: 1,
+        admins: 1,
+        user: { id: 7, username: "dbadmin", password_hash, role: "administrator", permissions: "{}" },
+      }),
+    });
+    const r = await login({ username: "dbadmin", password: PASS }, e);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { token: string };
+    const claims = await verifyJwt(body.token, SECRET);
+    expect(claims?.sub).toBe("dbadmin");
+    expect(claims?.role).toBe("administrator");
   });
 
   it("错误口令/用户名 → 401（同形响应）", async () => {
