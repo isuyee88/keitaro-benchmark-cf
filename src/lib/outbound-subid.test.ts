@@ -1,0 +1,53 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Env } from "../types";
+import { decodeOutboundSubIdToUuid } from "./crockford-base32";
+import { emitOutboundSubId } from "./outbound-subid";
+
+const attr = {
+  clickId: "019a3f2c-7d1e-7abc-8def-0123456789ab",
+  campaignId: "12",
+  offerId: "34",
+  flowId: "5",
+  landingId: "",
+  sourceId: "fb-ads",
+};
+
+function envWith(ctx: { putAttribution: (record: unknown) => Promise<string> }, mode?: string): Env {
+  return {
+    CLICK_CONTEXT_DO: { idFromName: () => "shard", get: () => ({ putAttribution: ctx.putAttribution }) },
+    ...(mode === undefined ? {} : { OUTBOUND_SUBID_MODE: mode }),
+  } as unknown as Env;
+}
+
+describe("emitOutboundSubId", () => {
+  it("returns a 26-char subid and persists the attribution record", async () => {
+    const put = vi.fn().mockResolvedValue("captured");
+    const value = await emitOutboundSubId(
+      envWith({ putAttribution: put }),
+      {
+        clickId: "019a3f2c-7d1e-7abc-8def-0123456789ab",
+        campaignId: "12",
+        offerId: "34",
+        flowId: "5",
+        landingId: "",
+        sourceId: "fb-ads",
+      },
+      "ct3-token",
+    );
+    expect(value).toHaveLength(26);
+    expect(decodeOutboundSubIdToUuid(value)).toBe("019a3f2c-7d1e-7abc-8def-0123456789ab");
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ offerId: "34", sourceId: "fb-ads" }));
+  });
+
+  it("returns the legacy token and skips the write when mode is ct3", async () => {
+    const put = vi.fn();
+    expect(await emitOutboundSubId(envWith({ putAttribution: put }, "ct3"), attr, "legacy")).toBe("legacy");
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("still returns the short subid when the write fails", async () => {
+    const put = vi.fn().mockResolvedValue("capacity");
+    const value = await emitOutboundSubId(envWith({ putAttribution: put }), attr, "legacy");
+    expect(value).toHaveLength(26);
+  });
+});
