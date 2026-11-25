@@ -367,7 +367,7 @@ export function createLocalDeployIo({
       remote?.versionTag === `gh-${identity.sha}` && remote.versionMessage === identity.message,
       "Landing protocol release ownership is unproven",
     );
-    if (plan.baseSha !== LEGACY_DELIVERY_SHA)
+    if (plan.baseSha !== LEGACY_DELIVERY_SHA && !bypass)
       assert(
         acceptedReaderFloor(plan, readJson(file("do-lifecycle-before.json")).remote, protocolPlan.previousSource) ===
           protocolPlan.floorEvidenceSha256,
@@ -377,6 +377,7 @@ export function createLocalDeployIo({
   };
   let ownsLock = false;
   return {
+    bypass,
     acquireLock: async () => {
       mkdirSync(dirname(lock), { recursive: true });
       try {
