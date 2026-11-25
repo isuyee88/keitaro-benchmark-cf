@@ -36,7 +36,7 @@ GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview
 
 剩余差异按完整业务模块归并，同模块的页面、API、存储和运行消费者统一设计、实现及验收，不按单个 Issue、字段或节点逐次发布。使用 `npm run dev:remote` 连接模拟生产资源，集中完成创建/保存/重开、实际投放、回传及查询的模块业务链。`stage-verify.mjs` 记录 build/bundle、真实联调、源树、验收脚本与产物哈希；相同 HEAD/tree、环境、脚本、产物且归档证据匹配时复用，不反复运行全量浏览器。mock 与真实远端、代码测试与发布核验分别记账。模块归属及交接见 [模块交付契约](docs/module-delivery-plan.md)。
 
-经独立审查的模块 PR 正常合并后，在干净且等于远端 main 的 checkout 运行 `node ops/run.mjs deploy prod --yes`。该唯一入口核验 merged PR、PR head/merge tree、收据和产物，执行真实 D1 drift、expand-only 迁移、DO 生命周期、capture 撤销/注册、单次上传和必要的安全回滚。每次上线只做真实版本/健康/关键绑定的最小只读核验，不重复运行已在本地远程阶段通过的业务矩阵；全部模块完成后，对照原 HTML 和业务任务做一次全系统线上验收。历史 strict 8/0/0 证据保留原样，新的最小核验不得伪称执行了点击、转化或全流程。`--yes` 只免交互，不免门禁；禁止裸 `wrangler deploy`、直推 main、伪造证据和自动删除远端数据。
+经独立审查的模块 PR 正常合并后，在干净且等于远端 main 的 checkout 运行 `node ops/run.mjs deploy prod --yes`。该唯一入口核验 merged PR、PR head/merge tree、收据和产物，执行真实 D1 drift、expand-only 迁移、DO 生命周期、capture 撤销/注册、单次上传和必要的安全回滚。每次上线只做真实版本/健康/关键绑定的最小只读核验，不重复运行已在本地远程阶段通过的业务矩阵；全部模块完成后，对照原 HTML 和业务任务做一次全系统线上验收。历史 strict 8/0/0 证据保留原样，新的最小核验不得伪称执行了点击、转化或全流程。`--yes` 只免交互，不免门禁；禁止裸 `wrangler deploy`、直推 main、伪造证据和自动删除远端数据。阻塞/事故场景可显式使用 `deploy prod --yes --bypass`（须用户书面授权）：跳过 preflight/stage/reader-floor 证据门禁，但仍要求干净 exact-main、已合并 PR 的 head tree 一致、本地 build/bundle、标准 `gh-<sha>` tag 与可解析 release message，并完整执行 D1、DO、capture、单次上传与健康核验；release.json 记录 `evidenceMode=bypass`，且该发布不得作为后续 strict 模式的 reader floor。
 
 当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。按可独立回退的完整模块批次发布；仅协议读写兼容、不可逆迁移或实际依赖需要时拆批，并写明原因。发布脚本必须在审查后落实上述核验策略才能使用，不能用手工跳过旧门禁代替改代码。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；旧 Actions runbook仅保留历史调查材料。
 

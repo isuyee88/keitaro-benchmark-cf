@@ -659,6 +659,24 @@ describe("explicit secret successor provenance", () => {
   });
 });
 
+describe("bypass release provenance", () => {
+  it("admits a tag-only floor only when bypass is explicit", async () => {
+    const remote = { versionTag: `gh-${baseSha}`, versionMessage: null };
+    assert.equal(await call("resolveReleaseProvenance", remote), null);
+    assert.deepEqual(await call("resolveReleaseProvenance", remote, { bypass: true }), {
+      source: "local",
+      sha: baseSha,
+      prNumber: null,
+      releaseId: null,
+      bypass: true,
+    });
+    assert.equal(
+      await call("resolveReleaseProvenance", { versionTag: "gh-short", versionMessage: null }, { bypass: true }),
+      null,
+    );
+  });
+});
+
 describe("explicit release provenance", () => {
   it("refuses the removed Actions CLI instead of silently reporting an operation as passed", () => {
     const result = spawnSync(process.execPath, ["ops/scripts/ci/do-lifecycle.mjs", "prepare"], {
