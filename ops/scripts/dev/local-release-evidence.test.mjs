@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { LOCAL_CHECKS } from "./preflight-evidence.mjs";
 
 const release = await import("./local-release-evidence.mjs").catch(() => ({}));
@@ -271,4 +272,19 @@ test("duplicate associated PR identity and malformed inputs fail before release"
     () => release.readLocalReleaseEvidence("../repo", sha, { api: () => assert.fail("API called") }),
     /Expected/,
   );
+});
+
+test("local receipt root ignores inherited GIT_DIR redirects", () => {
+  const root = mkdtempSync(join(tmpdir(), "local-release-root-"));
+  const previous = process.env.GIT_DIR;
+  try {
+    const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    assert.equal(spawnSync("git", ["init", "--quiet", root], { env: cleanEnv, windowsHide: true }).status, 0);
+    process.env.GIT_DIR = join(root, "elsewhere.git");
+    assert.equal(release.localReceiptRoot(root), join(root, ".git", "local-release-evidence"));
+  } finally {
+    if (previous === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
