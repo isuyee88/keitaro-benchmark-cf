@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { adminErrorMessage, createAdminSession } from "./admin-session.mjs";
+import { encodeUuidToOutboundSubId } from "../../../src/lib/crockford-base32.ts";
 
 const SCRIPTS = [
   "ae-report.mjs",
@@ -17,7 +18,7 @@ const SCRIPTS = [
 const TOKEN = "fixture-admin-token-230";
 const USER = "fixture-admin-user-230";
 const PASSWORD = "fixture-admin-password-230";
-const CLICK_ID = "fixture-sensitive-click-230";
+const CLICK_ID = "019a3f2c-7d1e-7abc-8def-0123456789ab";
 const PRIVATE_ID = "fixture-private-attribution-230";
 const REVENUE = 123987.46;
 const FORBIDDEN_OUTPUT = [TOKEN, USER, PASSWORD, CLICK_ID, PRIVATE_ID, String(REVENUE)];
@@ -78,14 +79,18 @@ async function withFixture(callback, options = {}) {
       return;
     }
     if (url.pathname.startsWith("/c/")) {
-      const payload = { clickId: CLICK_ID };
-      const outbound = `${PRIVATE_ID}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}`;
+      const outbound = encodeUuidToOutboundSubId(CLICK_ID);
       response.writeHead(302, { location: `https://example.invalid/${PRIVATE_ID}?subid=${outbound}` });
       response.end();
       return;
     }
     if (url.pathname === "/api/postback") {
-      response.end(JSON.stringify({ ok: true, meta: { inserted: true, attribution: "updated", id: PRIVATE_ID } }));
+      response.end(
+        JSON.stringify({
+          ok: true,
+          meta: { inserted: true, attribution: "updated", clickId: CLICK_ID, id: PRIVATE_ID },
+        }),
+      );
       return;
     }
     if (url.pathname === "/api/attribution") {
