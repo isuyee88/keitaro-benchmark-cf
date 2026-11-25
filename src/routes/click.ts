@@ -1,5 +1,6 @@
 import { extractClickRequestContext, type ClickRequestContext } from "../lib/click-request-context";
 import { buildClickContext, captureClickContext } from "../lib/click-context-store";
+import { emitOutboundSubId } from "../lib/outbound-subid";
 // Public Campaign IDs resolve from D1; legacy signed entries keep their existing validation.
 // Both enter the same Flow, uniqueness, delivery and signed attribution path.
 import { Hono, type Context } from "hono";
@@ -1454,6 +1455,12 @@ export async function executeClick(
       { ...payload, clickId, offerId: "", flowId: selectedFlow.flowId, landingId: "", issuedAt: tsDirect },
       env.CLICK_TOKEN_SECRET,
     );
+    // 出站 subid 只承载短点击引用；directToken 仍用于 reportDecision / Click API 输出。
+    const outboundSubId = await emitOutboundSubId(
+      env,
+      { clickId, campaignId: payload.campaignId, offerId: "", flowId: selectedFlow.flowId, landingId: "", sourceId },
+      directToken,
+    );
     if (uniqueStub && selectedFlow.collectClicks !== false) {
       writeClickDataPoint(env.CLICK_AE, {
         ...collection,
@@ -1484,7 +1491,7 @@ export async function executeClick(
       campaignCfg,
       requestUrl,
       runtime,
-      directToken,
+      outboundSubId,
       header("referer"),
       sourceId,
       subId,
@@ -1492,7 +1499,7 @@ export async function executeClick(
       clickCost,
       normalizedInput,
     );
-    const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, directToken, "subid", outboundParams);
+    const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, outboundSubId, "subid", outboundParams);
     reportDecision({
       campaignId: payload.campaignId,
       flowId: selectedFlow.flowId,
@@ -1661,6 +1668,19 @@ export async function executeClick(
     },
     env.CLICK_TOKEN_SECRET,
   );
+  // 出站 subid 换成短点击引用并落归因；clickToken 仍用于 reportDecision / Click API 输出与 CTA 能力令牌。
+  const outboundSubId = await emitOutboundSubId(
+    env,
+    {
+      clickId,
+      campaignId: payload.campaignId,
+      offerId,
+      flowId: resolvedFlowId,
+      landingId: resolvedLandingId,
+      sourceId,
+    },
+    clickToken,
+  );
   mark("post-token-sign");
   // Validate the actual post-capacity delivery before recording a successful target or ct cookie.
   // Empty active Landing HTML takes this same Offer fallback. Healthy 301/302 are successful too.
@@ -1675,7 +1695,7 @@ export async function executeClick(
       campaignCfg,
       requestUrl,
       runtime,
-      clickToken,
+      outboundSubId,
       header("referer"),
       sourceId,
       subId,
@@ -1685,10 +1705,10 @@ export async function executeClick(
     );
     targetUrl = buildOfferRedirectUrl(
       offer.url,
-      clickToken,
+      outboundSubId,
       "subid",
       outboundParams,
-      networkOfferOutboundParams(offer.networkOfferParameters, clickToken, {
+      networkOfferOutboundParams(offer.networkOfferParameters, outboundSubId, {
         ...normalizedInput.canonical,
         offer_id: offerId,
         campaign_id: payload.campaignId,

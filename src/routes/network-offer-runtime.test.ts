@@ -106,7 +106,8 @@ describe("Network parameters from click to conversion", () => {
         const signed = target.searchParams.get("subid")!;
         expect(target.searchParams.get("campaign_tracking")).toBe(signed);
         expect(target.searchParams.get("click_id")).toBe(signed);
-        expect(target.searchParams.get("tid")).toBe(`${signed.slice(0, 22)}_${signed.slice(23)}`);
+        // 短引用没有 ct3 的 "." 签名分隔位：`{subid:_}` 对短值保持原样。
+        expect(target.searchParams.get("tid")).toBe(signed);
         expect(target.searchParams.get("keyword")).toBe("blue & 中文");
         expect(target.searchParams.get("offer")).toBe("2");
         expect(target.searchParams.has("wrong")).toBe(false);

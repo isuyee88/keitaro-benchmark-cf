@@ -4,6 +4,7 @@ import type { Env } from "../types";
 import { click } from "./click";
 import { createCtaRouter } from "./cta";
 import { createCt3 } from "../lib/ct3";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import { saveFlowRuntimeVersion } from "../lib/runtime-versions";
 import {
   independentFixture,
@@ -69,13 +70,14 @@ describe("Send to Campaign -> real signed landing CTA end to end", () => {
 
     const unique = vi.fn().mockResolvedValue({ isUnique: true });
     const putContext = vi.fn().mockResolvedValue({ status: "captured" });
+    const putAttribution = vi.fn().mockResolvedValue({ status: "captured" });
     f.env.UNIQUE_DO = {
       idFromName: (name: string) => name,
       get: () => ({ isUnique: unique }),
     } as unknown as DurableObjectNamespace;
     f.env.CLICK_CONTEXT_DO = {
       idFromName: (name: string) => name,
-      get: () => ({ putContext }),
+      get: () => ({ putContext, putAttribution }),
     } as unknown as DurableObjectNamespace;
     const app = new Hono<{ Bindings: Env }>()
       .route("/c", click)
@@ -112,13 +114,14 @@ describe("Send to Campaign -> real signed landing CTA end to end", () => {
     const offer = new URL(continuation.headers.get("location")!);
     expect(offer.hostname).toBe("offer.example");
     // Original entry click attribution survives the Campaign transfer AND the CTA hop.
-    expect(await ct3.verify(offer.searchParams.get("subid")!, runtimeSecret, "")).toMatchObject({
+    expect(decodeOutboundSubIdToUuid(offer.searchParams.get("subid")!)).toBe(rootClickId);
+    expect(putAttribution).toHaveBeenCalledOnce();
+    expect(putAttribution.mock.calls[0][0]).toMatchObject({
       clickId: rootClickId,
       campaignId: "6",
       flowId: "7",
       offerId: "4",
       landingId: "3",
-      attributionLocked: true,
     });
 
     // coverage-aware 统计隔离：CTA 传续不增加入口 clicks/unique/cost（progression 由独立的 capture

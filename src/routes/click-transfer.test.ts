@@ -4,12 +4,14 @@ import { independentFixture, runtimeOrigin, runtimeSecret } from "../lib/testing
 import { createCt3 } from "../lib/ct3";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows } from "../lib/flow-config";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 
 describe("internal Send to Campaign delivery", () => {
   let fixture: Awaited<ReturnType<typeof independentFixture>>;
   let values: Map<string, string>;
   const unique = vi.fn();
   const putContext = vi.fn();
+  const putAttribution = vi.fn();
   const ct3 = createCt3();
   beforeEach(async () => {
     fixture = await independentFixture("before_click", true);
@@ -35,9 +37,10 @@ describe("internal Send to Campaign delivery", () => {
     } as unknown as KVNamespace;
     unique.mockReset().mockResolvedValue({ isUnique: true });
     putContext.mockReset().mockResolvedValue({ status: "captured" });
+    putAttribution.mockReset().mockResolvedValue({ status: "captured" });
     fixture.env.CLICK_CONTEXT_DO = {
       idFromName: (name: string) => name,
-      get: () => ({ putContext }),
+      get: () => ({ putContext, putAttribution }),
     } as unknown as DurableObjectNamespace;
     fixture.env.UNIQUE_DO = {
       idFromName: (name: string) => name,
@@ -64,8 +67,10 @@ describe("internal Send to Campaign delivery", () => {
     const response = await click();
     expect(response.status).toBe(302);
     const target = new URL(response.headers.get("location")!);
-    const token = await ct3.verify(target.searchParams.get("subid")!, runtimeSecret, "");
-    expect(token).toMatchObject({ campaignId: "6", flowId: "7", offerId: "4", sourceId: "9", attributionLocked: true });
+    expect(putAttribution).toHaveBeenCalledOnce();
+    const attribution = putAttribution.mock.calls[0][0];
+    expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(attribution.clickId);
+    expect(attribution).toMatchObject({ campaignId: "6", flowId: "7", offerId: "4", sourceId: "9" });
     expect(target.searchParams.get("cost")).toBe("1.25");
     expect(unique).toHaveBeenCalledTimes(1);
     const points = fixture.writeClick.mock.calls.map(([point]) => point);
@@ -75,7 +80,7 @@ describe("internal Send to Campaign delivery", () => {
     expect(points[0].blobs[0]).toBe(points[1].blobs[0]);
     expect(points.map((point) => point.blobs[4])).toEqual(["9", "9"]);
     expect(putContext).toHaveBeenCalledOnce();
-    expect(putContext.mock.calls[0][0]).toMatchObject({ clickId: token!.clickId, campaignIds: ["1", "6"] });
+    expect(putContext.mock.calls[0][0]).toMatchObject({ clickId: attribution.clickId, campaignIds: ["1", "6"] });
   });
 
   it("can stop parent collection without changing target navigation or duplicating cost", async () => {

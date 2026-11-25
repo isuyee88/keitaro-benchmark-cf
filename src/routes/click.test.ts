@@ -6,6 +6,7 @@ import { toFlowConfig } from "../lib/flow-config";
 import type { Ct3TokenPayload } from "../types";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { liveConfigCacheKey, liveConfigVersionKey, resetLiveConfigCacheMemos } from "../lib/live-config-cache";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 
 // 点击热路径单元测试：全 mock binding（无网络/无真实资源）。
 // - AE 本地丢弃 datapoint → 用 vi.fn 捕获 writeDataPoint 槽位，断言 §2 AE 契约严格一致。
@@ -103,7 +104,7 @@ describe("click test environment isolation", () => {
 describe("GET /c/:token 点击热路径", () => {
   it("appends Network Offer parameters to legacy redirects with final signed attribution and one URL encoding", async () => {
     const token = await ct3.sign(makePayload({ landingId: "" }), SECRET);
-    const { env } = makeEnv(
+    const { env, writeDataPoint } = makeEnv(
       {},
       JSON.stringify({
         ...JSON.parse(OFFER_JSON),
@@ -120,10 +121,9 @@ describe("GET /c/:token 点击热路径", () => {
     expect(response.status).toBe(302);
     const url = new URL(response.headers.get("location")!);
     expect(url.searchParams.get("tid")).toBe(url.searchParams.get("subid"));
-    expect(await ct3.verify(url.searchParams.get("tid")!, SECRET, PREV)).toMatchObject({
-      offerId: "offer-1",
-      attributionLocked: true,
-    });
+    const point = writeDataPoint.mock.calls[0][0];
+    expect(decodeOutboundSubIdToUuid(url.searchParams.get("tid")!)).toBe(point.blobs[0]);
+    expect(point.blobs[1]).toBe("offer-1");
     expect(url.searchParams.get("context")).toBe("x & y/#中文");
     expect(url.searchParams.get("keep")).toBe("a&b");
     expect(url.searchParams.get("offer")).toBe("offer-1");
@@ -208,9 +208,8 @@ describe("GET /c/:token 点击热路径", () => {
     expect(JSON.parse(dp.blobs[18])).toMatchObject({ ip: "1.2.3.4", ipSource: "cloudflare_header" });
     expect(JSON.parse(dp.blobs[19]).subIds).toHaveLength(10);
 
-    // 出站 token 的 clickId 必须与 AE b1 对齐，postback 才能回查。
-    const outbound = await ct3.verify(outboundToken!, SECRET, PREV);
-    expect(outbound?.clickId).toBe(dp.blobs[0]);
+    // 出站短引用的 clickId 必须与 AE b1 对齐，postback 才能回查。
+    expect(decodeOutboundSubIdToUuid(outboundToken!)).toBe(dp.blobs[0]);
   });
 
   it("continues the redirect when the campaign exceeds the AE index byte budget", async () => {
@@ -289,8 +288,8 @@ describe("GET /c/:token 点击热路径", () => {
     const id1 = writeDataPoint.mock.calls[0][0].blobs[0];
     const id2 = writeDataPoint.mock.calls[1][0].blobs[0];
     expect(id1).not.toBe(id2);
-    expect((await ct3.verify(s1!, SECRET, PREV))?.clickId).toBe(id1);
-    expect((await ct3.verify(s2!, SECRET, PREV))?.clickId).toBe(id2);
+    expect(decodeOutboundSubIdToUuid(s1!)).toBe(id1);
+    expect(decodeOutboundSubIdToUuid(s2!)).toBe(id2);
   });
 
   it("source_id / utm_source 写入 AE b5（F2）", async () => {
@@ -735,6 +734,37 @@ describe("GET /c/:token 点击热路径", () => {
     expect(res.status).toBe(302);
     expect(writeDataPoint).not.toHaveBeenCalled();
     expect(uniqueStub.isUnique).not.toHaveBeenCalled();
+  });
+
+  it("persists outbound attribution even when collection privacy is disabled", async () => {
+    const putAttribution = vi.fn().mockResolvedValue({ status: "captured" });
+    const token = await ct3.sign(makePayload(), SECRET);
+    const { env, writeDataPoint } = makeEnv(
+      {
+        CLICK_CONTEXT_DO: {
+          idFromName: () => "attribution-shard",
+          get: () => ({ putAttribution }),
+        } as unknown as DurableObjectNamespace,
+      },
+      OFFER_JSON,
+      null,
+      null,
+      { [SETTINGS_KEY]: runtimeJson({ privacy: { allowCollectingData: false } }) },
+    );
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    expect(res.status).toBe(302);
+    expect(writeDataPoint).not.toHaveBeenCalled();
+    const subid = new URL(res.headers.get("location")!).searchParams.get("subid")!;
+    expect(putAttribution).toHaveBeenCalledOnce();
+    const record = putAttribution.mock.calls[0][0];
+    expect(decodeOutboundSubIdToUuid(subid)).toBe(record.clickId);
+    expect(record).toMatchObject({
+      campaignId: "camp-1",
+      offerId: "offer-1",
+      flowId: "",
+      landingId: "landing-1",
+      sourceId: "",
+    });
   });
 
   it("#30 运行时设置缺失 → 默认值放行（采集开启、非 bot）", async () => {

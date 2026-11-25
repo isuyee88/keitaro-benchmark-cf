@@ -9,7 +9,7 @@ import { buildCampaignConfig } from "../lib/campaign-config";
 import { defaultRuntimeSettings } from "../lib/runtime-settings";
 import { saveFlowDeliveryVersion, saveLandingDeliveryVersion } from "../lib/runtime-delivery-versions";
 import { decryptExternalCtaToken, verifyCtaDeliveryToken } from "../lib/cta-token";
-import { createCt3 } from "../lib/ct3";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import {
   independentFixture,
   runtimeOrigin,
@@ -357,14 +357,13 @@ describe("v2 public entry route and accounting", () => {
           const target = await f.app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env);
           expect(target.status).toBe(302);
           const offer = new URL(target.headers.get("location")!);
-          expect(await createCt3().verify(offer.searchParams.get("subid")!, runtimeSecret, "")).toMatchObject({
-            clickId: payload!.rootClickId,
-            offerId: "4",
-            landingId: "3",
-          });
+          expect(decodeOutboundSubIdToUuid(offer.searchParams.get("subid")!)).toBe(payload!.rootClickId);
           expect(f.writeClick).toHaveBeenCalledTimes(1);
+          const point = f.writeClick.mock.calls[0][0];
+          expect(point.blobs[1]).toBe("4");
+          expect(point.blobs[3]).toBe("3");
           expect(f.isUnique).toHaveBeenCalledTimes(1);
-          expect(f.writeClick.mock.calls[0][0].doubles.slice(0, 3)).toEqual([1, 1.25, 0]);
+          expect(point.doubles.slice(0, 3)).toEqual([1, 1.25, 0]);
         },
       );
 

@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vite
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
 import { createCt3 } from "../lib/ct3";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { syncCampaignFlows } from "../lib/flow-config";
 import { syncCampaignConfig } from "../lib/campaign-config";
@@ -604,14 +605,15 @@ describe("POST /api/admin/tracking-links", () => {
       await seedFlow({ flowType: 1 });
       await DB.prepare("UPDATE flows SET landing_id='1' WHERE id=1").run();
       await KV.put("landing:1", "<p>Stale cached HTML</p>");
-      const response = await app.request("/c/1", {}, env());
+      const bindings = env();
+      const response = await app.request("/c/1", {}, bindings);
       expect(response.status).toBe(302);
       const target = new URL(response.headers.get("location")!);
       expect(target.host).toBe("offer.example");
-      expect(await createCt3().verify(target.searchParams.get("subid")!, CLICK_SECRET, "")).toMatchObject({
-        landingId: "1",
-        offerId: "1",
-      });
+      const point = bindings.CLICK_AE.writeDataPoint.mock.calls[0][0];
+      expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(point.blobs[0]);
+      expect(point.blobs[1]).toBe("1"); // offerId
+      expect(point.blobs[3]).toBe("1"); // landingId
     });
 
     it.each(["paused", "missing"])(
@@ -703,20 +705,12 @@ describe("POST /api/admin/tracking-links", () => {
         expect(response.headers.get("cache-control")).toBe("no-store");
         const target = new URL(response.headers.get("location")!);
         expect(target.host).toBe(expectedHost);
-        const payload = await createCt3().verify(target.searchParams.get("subid")!, CLICK_SECRET, "");
-        expect(payload).toMatchObject({
-          campaignId: "1",
-          flowId: expectedFlow,
-          offerId: expectedOffer,
-          landingId: "",
-          attributionLocked: true,
-        });
         expect(bindings.CLICK_AE.writeDataPoint).toHaveBeenCalledTimes(index + 1);
         const point = bindings.CLICK_AE.writeDataPoint.mock.calls[index][0];
+        expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(point.blobs[0]);
         expect(point.indexes).toEqual(["1"]);
         expect(point.blobs.slice(1, 4)).toEqual([expectedOffer, expectedFlow, ""]);
-        expect(point.blobs[0]).toBe(payload!.clickId);
-        clickIds.push(payload!.clickId);
+        clickIds.push(point.blobs[0]);
       }
       expect(clickIds[1]).not.toBe(clickIds[0]);
       expect(kvGet.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:version"]);
@@ -734,16 +728,16 @@ describe("POST /api/admin/tracking-links", () => {
       const session = vi.fn(() => ({ prepare: DB.prepare, batch: DB.batch }));
       DB.withSession = session;
       const kvGet = vi.spyOn(KV, "get");
-      const response = await app.request("https://tracker.test/c/1?keyword=default-probe", {}, env());
+      const bindings = env();
+      const response = await app.request("https://tracker.test/c/1?keyword=default-probe", {}, bindings);
       expect(response.status).toBe(302);
       expect(response.headers.get("cache-control")).toBe("no-store");
       const target = new URL(response.headers.get("location")!);
       expect(target.host).toBe("offer.example");
-      expect(await createCt3().verify(target.searchParams.get("subid")!, CLICK_SECRET, "")).toMatchObject({
-        campaignId: "1",
-        flowId: "1",
-        offerId: "1",
-      });
+      const point = bindings.CLICK_AE.writeDataPoint.mock.calls[0][0];
+      expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(point.blobs[0]);
+      expect(point.indexes).toEqual(["1"]);
+      expect(point.blobs.slice(1, 3)).toEqual(["1", "1"]); // offerId / flowId
       expect(session).toHaveBeenCalledWith("first-unconstrained");
       expect(kvGet.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:version"]);
     });
@@ -845,34 +839,31 @@ describe("POST /api/admin/tracking-links", () => {
       await seedCampaignAndOffer();
       const issued = await call("/api/admin/tracking-links", { campaignId: "1" });
       const { url } = (await issued.json()) as { url: string };
-      const first = await app.request(url, {}, env());
+      const firstEnv = env();
+      const first = await app.request(url, {}, firstEnv);
       expect(first.status).toBe(302);
-      const firstPayload = await createCt3().verify(
-        new URL(first.headers.get("location")!).searchParams.get("subid")!,
-        CLICK_SECRET,
-        "",
+      const firstPoint = firstEnv.CLICK_AE.writeDataPoint.mock.calls[0][0];
+      expect(decodeOutboundSubIdToUuid(new URL(first.headers.get("location")!).searchParams.get("subid")!)).toBe(
+        firstPoint.blobs[0],
       );
       await DB.prepare("INSERT INTO offers(id,name,url) VALUES(2,'Updated','https://updated.example/path')").run();
       await DB.prepare("UPDATE campaigns SET default_offer_id='2' WHERE id=1").run();
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(Date.now() + 8 * 86400000);
+      const nextEnv = env();
       const next = await app.request(
         url + "?offerId=1&flowId=99&landingId=99&destination=https://evil.example",
         {},
-        env(),
+        nextEnv,
       );
       expect(next.status).toBe(302);
       const target = new URL(next.headers.get("location")!);
       expect(target.origin).toBe("https://updated.example");
-      const nextPayload = await createCt3().verify(target.searchParams.get("subid")!, CLICK_SECRET, "");
-      expect(nextPayload).toMatchObject({
-        campaignId: "1",
-        offerId: "2",
-        flowId: "",
-        landingId: "",
-        attributionLocked: true,
-      });
-      expect(nextPayload?.clickId).not.toBe(firstPayload?.clickId);
+      const nextPoint = nextEnv.CLICK_AE.writeDataPoint.mock.calls[0][0];
+      expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(nextPoint.blobs[0]);
+      expect(nextPoint.indexes).toEqual(["1"]);
+      expect(nextPoint.blobs.slice(1, 4)).toEqual(["2", "", ""]); // offerId / flowId / landingId
+      expect(nextPoint.blobs[0]).not.toBe(firstPoint.blobs[0]);
       expect(next.headers.get("cache-control")).toBe("no-store");
     });
 

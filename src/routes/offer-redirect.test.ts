@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 
 const SECRET = "offer-response-test-secret";
 const ct3 = createCt3();
@@ -17,6 +18,7 @@ async function requestOffer(
     redirectType,
   };
   const writeDataPoint = vi.fn();
+  const putAttribution = vi.fn().mockResolvedValue({ status: "captured" });
   const kvGet = vi.fn(async (key: string) => {
     if (key === "offer:offer" || key === "offer:row-offer") return JSON.stringify({ ...offer, offerId: key.slice(6) });
     if (key === "landing:landing") return options.landingHtml ?? null;
@@ -63,16 +65,17 @@ async function requestOffer(
         idFromName: () => "campaign",
         get: () => ({ isUnique: async () => ({ isUnique: true, dupe: "ip_ua" }) }),
       },
+      CLICK_CONTEXT_DO: { idFromName: () => "attribution", get: () => ({ putAttribution }) },
     } as never,
   );
-  return { response, writeDataPoint, kvGet };
+  return { response, writeDataPoint, kvGet, putAttribution };
 }
 
 describe("GET /c Offer redirect_type", () => {
   it.each(["301", "302", "meta", "js", undefined, "unknown"])(
     "serves %j without changing attribution or cookie",
     async (type) => {
-      const { response, writeDataPoint, kvGet } = await requestOffer(type);
+      const { response, writeDataPoint, kvGet, putAttribution } = await requestOffer(type);
       expect(response.status).toBe(type === "301" ? 301 : type === "meta" || type === "js" ? 200 : 302);
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(response.headers.get("set-cookie")).toMatch(/^ct=/);
@@ -88,9 +91,10 @@ describe("GET /c Offer redirect_type", () => {
       expect(url.searchParams.get("a")).toBe("1");
       expect(url.hash).toBe("#fragment");
       expect(url.searchParams.getAll("subid")).toHaveLength(1);
-      const payload = await ct3.verify(url.searchParams.get("subid")!, SECRET, "");
-      expect(payload?.clickId).toBe(writeDataPoint.mock.calls[0][0].blobs[0]);
-      expect(payload?.offerId).toBe("offer");
+      expect(putAttribution).toHaveBeenCalledOnce();
+      const attribution = putAttribution.mock.calls[0][0];
+      expect(decodeOutboundSubIdToUuid(url.searchParams.get("subid")!)).toBe(writeDataPoint.mock.calls[0][0].blobs[0]);
+      expect(attribution).toMatchObject({ clickId: writeDataPoint.mock.calls[0][0].blobs[0], offerId: "offer" });
       expect(kvGet.mock.calls.filter(([key]) => key === "offer:offer")).toHaveLength(1);
     },
   );
@@ -111,11 +115,12 @@ describe("GET /c Offer redirect_type", () => {
   });
 
   it("uses the selected schema row Offer's response and attribution", async () => {
-    const { response, writeDataPoint } = await requestOffer("301", { rowOffer: true });
+    const { response, writeDataPoint, putAttribution } = await requestOffer("301", { rowOffer: true });
     expect(response.status).toBe(301);
     const target = new URL(response.headers.get("location")!);
-    const payload = await ct3.verify(target.searchParams.get("subid")!, SECRET, "");
-    expect(payload?.offerId).toBe("row-offer");
+    const attribution = putAttribution.mock.calls[0][0];
+    expect(decodeOutboundSubIdToUuid(target.searchParams.get("subid")!)).toBe(attribution.clickId);
+    expect(attribution.offerId).toBe("row-offer");
     expect(writeDataPoint.mock.calls[0][0].blobs[1]).toBe("row-offer");
     expect(writeDataPoint).toHaveBeenCalledOnce();
   });

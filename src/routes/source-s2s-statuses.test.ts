@@ -5,6 +5,7 @@ import { adminRequest } from "../lib/testing/admin-request";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { conversionTypesSchema } from "../lib/settings";
+import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import type { Env } from "../types";
 
 const SECRET = "source-scope-test-secret";
@@ -78,20 +79,35 @@ describe("Source S2S status scope across real HTTP and SQLite", () => {
       idFromName: () => ({}),
       get: () => ({ isUnique: async () => ({ isUnique: true }) }),
     } as unknown as Env["UNIQUE_DO"];
+    const attribution = new Map<string, { clickId: string }>();
+    env.CLICK_CONTEXT_DO = {
+      idFromName: () => "attribution",
+      get: () => ({
+        putAttribution: async (record: { clickId: string }) => {
+          attribution.set(record.clickId, record);
+          return "captured";
+        },
+        getAttribution: async (clickId: string) =>
+          attribution.has(clickId) ? { status: "captured", record: attribution.get(clickId) } : { status: "pending" },
+      }),
+    } as unknown as Env["CLICK_CONTEXT_DO"];
     env.CLICK_AE = { writeDataPoint: vi.fn() };
     const click = await app.request("https://tracker.example/c/1", {}, env);
     expect(click.status).toBe(302);
     const redirect = new URL(click.headers.get("location")!);
     expect(redirect.origin).toBe("https://offer.example");
-    const token = redirect.searchParams.get("subid")!;
-    const signed = await createCt3().verify(token, SECRET, "");
-    expect(signed).toMatchObject({ campaignId: "1", offerId: "4", sourceId: "7" });
+    const subid = redirect.searchParams.get("subid")!;
+    const clickId = decodeOutboundSubIdToUuid(subid);
+    expect(clickId).toBeTruthy();
+    const stored = [...attribution.values()][0];
+    expect(stored).toMatchObject({ clickId, campaignId: "1", offerId: "4", sourceId: "7" });
 
-    const query = new URLSearchParams({ clickId: token, conversionId: "source-flow-sale", status: "approved" });
+    // 真实联盟链路回传的是出站短引用；由 postback 解析回 clickId。
+    const query = new URLSearchParams({ clickId: subid, conversionId: "source-flow-sale", status: "approved" });
     for (const inserted of [true, false]) {
       const response = await app.request(`/api/postback?${query}`, { headers: { "x-postback-key": KEY } }, env);
       expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ meta: { inserted, clickId: signed!.clickId } });
+      expect(await response.json()).toMatchObject({ meta: { inserted, clickId } });
       await drainPostbackOutbox(db);
     }
     expect(
@@ -103,7 +119,7 @@ describe("Source S2S status scope across real HTTP and SQLite", () => {
     ).toEqual([
       {
         conversion_id: "source-flow-sale",
-        click_id: signed!.clickId,
+        click_id: clickId,
         offer_id: "4",
         source_id: "7",
         status: "approved",
