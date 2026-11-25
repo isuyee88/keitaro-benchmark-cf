@@ -501,6 +501,7 @@ git commit -m "feat(subid): resolve conversions from short click references"
 - Modify: `docs/parity/network-offer-contract.md`, `docs/click-context-contract.md`, `docs/cloudflare-integration-plan-2026-11-22.md`
 - Modify: `web/src/pages/EntityEditor.tsx:2257`
 - Modify: `e2e/landing-navigation-workerd.spec.ts:335`
+- Modify: `wrangler.jsonc` (declare `OUTBOUND_SUBID_MODE: "short"` in `vars`)
 
 - [ ] **Step 1: Update the QA receiver**
 
@@ -516,6 +517,7 @@ Replace `readCt3Payload(subid)` with `decodeOutboundSubIdToUuid(subid)`. Assert 
 - `click-context-contract.md`: document `click-attr:v1` shards, `attr:<clickId>`, 7-day TTL, 4096/shard cap, privacy-independent write.
 - `cloudflare-integration-plan-2026-11-22.md` §5/§11 D1: mark the sid-outbound idea superseded by the 26-char click-reference encoding.
 - `EntityEditor.tsx:2257`: change “签名归因凭据” to “点击 ID”.
+- `wrangler.jsonc`: add `OUTBOUND_SUBID_MODE: "short"` to `vars` so the rollback switch is explicit and survives config deploys.
 
 - [ ] **Step 4: Run the full local gate**
 
