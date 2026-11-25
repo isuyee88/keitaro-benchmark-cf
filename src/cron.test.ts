@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   reconciliationToLogs: vi.fn(),
   isReconciliationDue: vi.fn(),
   reconcileCapacityCounters: vi.fn(),
+  runIpDbUpdatesDue: vi.fn(),
 }));
 
 vi.mock("./lib/postback-outbox", () => ({ drainPostbackOutbox: mocks.drainPostbackOutbox }));
@@ -36,6 +37,7 @@ vi.mock("./lib/reconciliation", () => ({
 vi.mock("./lib/offer-capacity-count-reconcile", () => ({
   reconcileCapacityCounters: mocks.reconcileCapacityCounters,
 }));
+vi.mock("./lib/ip-dbs", () => ({ runIpDbUpdatesDue: mocks.runIpDbUpdatesDue }));
 
 import { scheduled } from "./cron";
 import type { Env } from "./types";
@@ -59,6 +61,7 @@ describe("scheduled worker tasks", () => {
     });
     mocks.isReconciliationDue.mockReturnValue(false);
     mocks.reconcileCapacityCounters.mockResolvedValue({ offers: 0, updated: 0, unchanged: 0, reset: 0, pages: 0 });
+    mocks.runIpDbUpdatesDue.mockResolvedValue(null);
   });
 
   it("runs a bounded runtime repair page each minute without blocking hourly jobs on failure", async () => {
@@ -232,6 +235,35 @@ describe("scheduled worker tasks", () => {
       expect(JSON.stringify(log.mock.calls)).toContain("analytics unavailable");
       // 分钟 17 不触发 rollup（既有 UTC 分钟分工不受影响）
       expect(mocks.runRollup).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("runs the IP DB due-update check on minute 37 before the minute-7 gate returns", async () => {
+    const env = { DB: {} } as Env;
+    const nowMs = Date.parse("2026-11-25T03:37:00Z");
+    await scheduled({ cron: "* * * * *", scheduledTime: nowMs } as ScheduledController, env, {} as ExecutionContext);
+
+    expect(mocks.runIpDbUpdatesDue).toHaveBeenCalledWith(env, nowMs);
+    // 03:37 不是分钟 7，IP DB 检查必须先于分钟-7 早退执行；rollup/domain 不触发。
+    expect(mocks.runRollup).not.toHaveBeenCalled();
+  });
+
+  it("isolates IP DB update failures from the rest of the cron chain", async () => {
+    mocks.runIpDbUpdatesDue.mockRejectedValueOnce(new Error("kv unavailable"));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await scheduled(
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-25T03:07:00Z") } as ScheduledController,
+        { DB: {} } as Env,
+        {} as ExecutionContext,
+      );
+      expect(mocks.runIpDbUpdatesDue).toHaveBeenCalledOnce();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("ipdb-update"));
+      // 分钟 7 的既有任务不受 IP DB 失败影响。
+      expect(mocks.runRollup).toHaveBeenCalledOnce();
+      expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
     } finally {
       log.mockRestore();
     }

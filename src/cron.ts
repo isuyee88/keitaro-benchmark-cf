@@ -13,6 +13,7 @@ import { repairRuntimeSnapshots } from "./lib/runtime-snapshot-repair";
 import { drainConversionContexts } from "./lib/conversion-context";
 import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
 import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
+import { runIpDbUpdatesDue } from "./lib/ip-dbs";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -138,6 +139,19 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
         }),
       );
     }
+  }
+
+  try {
+    const ipdb = await runIpDbUpdatesDue(env, nowMs);
+    if (ipdb?.length) console.log(JSON.stringify({ event: "ipdb-update", cron: controller.cron, results: ipdb }));
+  } catch (e) {
+    console.log(
+      JSON.stringify({
+        event: "ipdb-update",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
   }
 
   if (new Date(nowMs).getUTCMinutes() !== 7) return;

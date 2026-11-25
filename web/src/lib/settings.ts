@@ -2,6 +2,7 @@
 // 服务端契约见 src/routes/settings.ts：GET 全量（默认值 + 覆盖），PUT 单页。
 import { apiFetch } from "./api";
 import { parseSettingsResponse } from "./settings-retry";
+import type { IpDbCadence, IpDbSettings, IpDbSource } from "../../../shared/ip-db-sources";
 
 export interface MainSettings {
   landingPath: string;
@@ -140,6 +141,7 @@ export interface SettingsBundle {
     conversion_types: { items: ConversionType[] };
     geo_profiles: { items: GeoProfile[] };
     templates: { sources: SourceTemplate[]; networks: NetworkTemplate[] };
+    ip_dbs: IpDbSettings;
   };
   postback: { path: string; key: string; method: string };
 }
@@ -160,6 +162,63 @@ export function saveSettings(
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(value),
+  });
+}
+
+export type IpDbStateStatus = "never" | "ok" | "error";
+
+export interface IpDbState {
+  sourceId: string;
+  status: IpDbStateStatus;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  etag: string | null;
+  lastModified: string | null;
+  bytes: number | null;
+  records: number | null;
+  sha256: string | null;
+  httpStatus: number | null;
+  error: string | null;
+}
+
+/** GET /api/admin/ip-dbs：目录 + 归一化配置 + 每源抓取状态。 */
+export interface IpDbStatus {
+  ok: true;
+  config: IpDbSettings;
+  sources: IpDbCatalogEntry[];
+}
+
+export interface IpDbCatalogEntry extends IpDbSource {
+  enabled: boolean;
+  cadence: IpDbCadence;
+  state: IpDbState;
+}
+
+export interface IpDbUpdateResult {
+  id: string;
+  status: "ok" | "error" | "skipped";
+  httpStatus: number | null;
+  bytes: number | null;
+  records: number | null;
+  sha256: string | null;
+  error: string | null;
+}
+
+export interface IpDbUpdateResponse {
+  ok: true;
+  results: IpDbUpdateResult[];
+}
+
+export function fetchIpDbs(): Promise<IpDbStatus> {
+  return apiFetch<IpDbStatus>("/api/admin/ip-dbs");
+}
+
+/** 缺省 ids=undefined → POST {}（服务端按配置里启用的 source 更新）。 */
+export function updateIpDbs(ids?: string[]): Promise<IpDbUpdateResponse> {
+  return apiFetch<IpDbUpdateResponse>("/api/admin/ip-dbs/update", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
   });
 }
 

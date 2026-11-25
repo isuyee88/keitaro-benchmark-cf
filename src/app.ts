@@ -38,6 +38,7 @@ import { analyticsProgression } from "./routes/analytics-progression";
 import { reportProgression, reportProgressionDiagnostic } from "./routes/report-progression";
 import { flowFavourites } from "./routes/flow-favourites";
 import { cost } from "./routes/cost";
+import { ipDbs } from "./routes/ip-dbs";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
 // M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
@@ -116,6 +117,7 @@ app.route("/api/admin/exports", exports);
 app.route("/api/admin/flows", flowFavourites);
 app.route("/api/admin/campaigns", campaignClickApi);
 app.route("/api/admin/cost", cost);
+app.route("/api/admin/ip-dbs", ipDbs);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 // 兜底：service/API 路径保持 JSON 404；其余交给静态资产 binding（含 not_found_handling=SPA 深链）。

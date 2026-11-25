@@ -132,7 +132,15 @@ export default function SettingsPage() {
         />
       );
     case "geo-dbs":
-      return <GeoDbs />;
+      return (
+        <GeoDbs
+          initial={s.ip_dbs}
+          onSave={(v) => save("ip_dbs", v)}
+          saving={savingKey !== null}
+          saved={savedKey === "ip_dbs"}
+          error={error}
+        />
+      );
     default:
       return <Navigate to="/settings/main" replace />;
   }

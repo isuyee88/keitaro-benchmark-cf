@@ -212,6 +212,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
         "conversion_types",
         "geo_profiles",
         "templates",
+        "ip_dbs",
       ],
       settings: {
         main: {
@@ -323,6 +324,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
             },
           ],
         },
+        ip_dbs: { autoUpdate: false, updateHourUtc: 3, updateMinuteUtc: 37 },
       },
       postback: { path: "/api/postback", key: "e2e-postback-key", method: "POST" },
     },
@@ -346,6 +348,7 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
     conversion_types: "conversion_types",
     geo_profiles: "geo_profiles",
     templates: "templates",
+    ip_dbs: "ip_dbs",
   };
 
   await page.route("**/api/runtime/geo-profiles", (route) =>
@@ -379,6 +382,51 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
       return;
     }
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(state.data) });
+  });
+
+  // Geo & IP DBs 目录/状态（Web 页面 useQuery(["ip-dbs"]) 拉取）；缺省只给一条 OK 源，
+  // 具体断言在 geo-ip-dbs.spec.ts 用自己的 route（后注册优先）覆盖。
+  await page.route("**/api/admin/ip-dbs", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        config: { autoUpdate: false, updateHourUtc: 3, updateMinuteUtc: 37, sources: {} },
+        sources: [
+          {
+            id: "iplogs-datacenter-asns",
+            name: "IPLogs datacenter ASNs",
+            url: "https://iplogs.com/data/datacenter-asns.csv",
+            allowedHosts: ["iplogs.com"],
+            kind: "asn",
+            license: "CC BY 4.0",
+            attribution: "iplogs.com",
+            defaultCadence: "daily",
+            defaultEnabled: true,
+            maxBytes: 1048576,
+            countMode: "lines",
+            hasHeader: true,
+            enabled: true,
+            cadence: "daily",
+            state: {
+              sourceId: "iplogs-datacenter-asns",
+              status: "ok",
+              lastAttemptAt: "2026-11-25T03:37:00.000Z",
+              lastSuccessAt: "2026-11-25T03:37:00.000Z",
+              etag: null,
+              lastModified: null,
+              bytes: 12345,
+              records: 456,
+              sha256: null,
+              httpStatus: 200,
+              error: null,
+            },
+          },
+        ],
+      }),
+    });
   });
 
   await page.route("**/api/admin/system/status", (route) =>
