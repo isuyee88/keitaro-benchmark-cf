@@ -27,6 +27,7 @@ import FlowProgressionSummary from "../components/FlowProgressionSummary";
 import FlowFavouriteButton from "../components/FlowFavouriteButton";
 import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
 import FlowFavouriteInsert from "../components/FlowFavouriteInsert";
+import FlowAttachDialog from "../components/FlowAttachDialog";
 import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { trackingOutboundPreview } from "../lib/tracking-link-preview";
@@ -1231,6 +1232,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
+  // Attach 选择器（共享 Flow 关联到当前 Campaign）与逐行关联编辑的进行中标记。
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [associationBusy, setAssociationBusy] = useState<string | null>(null);
   const [favouriteFlowsOnly, setFavouriteFlowsOnly] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   const [filterDraftCount, setFilterDraftCount] = useState<FlowFilterDraftCount>();
@@ -2394,6 +2398,16 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 Create Flow
               </button>
               <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
+              <button
+                type="button"
+                className="tc-btn"
+                data-testid="campaign-flow-attach"
+                disabled={isNew}
+                title={isNew ? "Save the campaign first" : "Attach an existing shared Flow to this Campaign"}
+                onClick={() => setAttachOpen(true)}
+              >
+                Attach Flow
+              </button>
               <FlowFavouriteInsert
                 key={id ?? "new"}
                 campaignId={id ?? ""}
@@ -2778,6 +2792,19 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               </footer>
             </div>
           </div>
+        )}
+        {attachOpen && (
+          <FlowAttachDialog
+            campaignId={String(id)}
+            campaignName={String(form.name ?? "") || `Campaign #${String(id)}`}
+            onClose={() => setAttachOpen(false)}
+            // The server republishes this Campaign's routing on attach; the panel must read it back
+            // from the server (association overrides + new membership), not patch the cached rows.
+            onAttached={() => {
+              void flowsQ.refetch();
+              void flowStatsQ.refetch();
+            }}
+          />
         )}
       </section>
     );
