@@ -109,7 +109,8 @@ export default function FlowFiltersEditor({
         </p>
         <p>
           Text matching supports exact, contains, or a safe whole-value mask: * matches any span, ? matches one digit
-          (0–9). Use @empty to match an empty value. Regular expressions are unavailable.
+          (0–9). Use @empty to match an empty value. Regular expressions are unavailable. Numeric fields support =, ≠,
+          &gt;, ≥, &lt; and ≤; a missing request value skips the Flow instead of matching zero.
         </p>
         {FLOW_FILTER_CATALOG.filter((definition) => definition.availability === "provider_required").map(
           (definition) => (
@@ -156,6 +157,7 @@ export default function FlowFiltersEditor({
             const unavailable = definition?.availability === "provider_required";
             const error = filterRowEditorError(row);
             const textMatching = definition?.control === "text" || definition?.control === "parameter";
+            const numericMatching = definition?.control === "number";
             return (
               <fieldset
                 key={index}
@@ -278,6 +280,24 @@ export default function FlowFiltersEditor({
                         <option value="exact">Exact</option>
                         <option value="contains">Contains</option>
                         <option value="mask">Safe mask (*, ?)</option>
+                      </select>
+                    </label>
+                  )}
+                  {numericMatching && (
+                    <label className="space-y-1 text-xs">
+                      <span>Comparison</span>
+                      <select
+                        aria-label={`Filter comparison ${number}`}
+                        className="tc-select"
+                        value={row.match}
+                        onChange={(event) => update(index, { match: event.target.value as FilterMatch })}
+                      >
+                        <option value="exact">=</option>
+                        <option value="neq">≠</option>
+                        <option value="gt">&gt;</option>
+                        <option value="gte">≥</option>
+                        <option value="lt">&lt;</option>
+                        <option value="lte">≤</option>
                       </select>
                     </label>
                   )}

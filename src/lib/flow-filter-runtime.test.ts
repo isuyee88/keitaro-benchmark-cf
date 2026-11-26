@@ -27,6 +27,39 @@ function evaluate(
   return evaluateFlowFilters(parsed.config, input, options.dependencies);
 }
 
+describe("numeric Flow filters", () => {
+  const base = normalizeClickInput({ url: new URL("https://track.test/c/t") });
+  const withValue = (type: string, value: string) => ({
+    ...base,
+    values: { ...base.values, [type]: { state: "available" as const, value } },
+  });
+  const config = (type: string, match: string, values: string[]) => {
+    const parsed = parseFlowFilters(JSON.stringify({ version: 2, mode: "AND", rows: [{ type, match, values }] }));
+    if (!parsed.ok) throw new Error(parsed.issues.map((issue) => issue.message).join(";"));
+    return parsed.config;
+  };
+
+  it("compares numeric thresholds", () => {
+    expect(
+      evaluateFlowFilters(config("edge_delivery_rate", "lt", ["5000"]), withValue("edge_delivery_rate", "4800")).state,
+    ).toBe("match");
+    expect(
+      evaluateFlowFilters(config("edge_delivery_rate", "lt", ["5000"]), withValue("edge_delivery_rate", "5000")).state,
+    ).toBe("no_match");
+    expect(
+      evaluateFlowFilters(config("client_tcp_rtt", "gte", ["300"]), withValue("client_tcp_rtt", "300")).state,
+    ).toBe("match");
+    expect(evaluateFlowFilters(config("bot_score", "neq", ["90"]), withValue("bot_score", "91")).state).toBe("match");
+  });
+
+  it("treats a missing request value as unavailable, not zero", () => {
+    expect(evaluateFlowFilters(config("client_quic_rtt", "lt", ["50"]), base).state).toBe("unavailable");
+    expect(evaluateFlowFilters(config("client_quic_rtt", "lt", ["50"]), withValue("client_quic_rtt", "0")).state).toBe(
+      "match",
+    );
+  });
+});
+
 describe("Flow filters evaluate actual normalized input", () => {
   it("treats the question-mark mask as exactly one digit", () => {
     const rows = [{ type: "keyword", match: "mask", values: ["shoe?*"] }];

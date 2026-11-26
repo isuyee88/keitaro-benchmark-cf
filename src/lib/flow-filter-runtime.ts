@@ -159,7 +159,8 @@ function evaluateRow(
   input: NormalizedClickInput,
   dependencies: FlowFilterDependencies,
 ): FlowFilterRowResult {
-  if (!flowFilterDefinition(row.type)) return result(row.type, "unavailable", "unknown_filter");
+  const definition = flowFilterDefinition(row.type);
+  if (!definition) return result(row.type, "unavailable", "unknown_filter");
   if (!row.values.length) return result(row.type, "ignored", "empty_values");
   if (row.values.some(unsupportedFilterPattern)) return result(row.type, "unavailable", "unsupported_pattern");
   if (flowFilterRowError(row)) return result(row.type, "unavailable", "invalid_configuration");
@@ -185,7 +186,28 @@ function evaluateRow(
   } else {
     const value = inputValue(row, input);
     if (!value || value.state === "unavailable") return result(row.type, "unavailable", "input_unavailable");
-    if (row.type === "ip") {
+    if (definition.control === "number") {
+      const actual = Number(value.value);
+      if (!Number.isFinite(actual)) return result(row.type, "unavailable", "input_unavailable");
+      hits = row.values.map((wanted) => {
+        const target = Number(wanted);
+        if (!Number.isFinite(target)) return false;
+        switch (row.match) {
+          case "gt":
+            return actual > target;
+          case "gte":
+            return actual >= target;
+          case "lt":
+            return actual < target;
+          case "lte":
+            return actual <= target;
+          case "neq":
+            return actual !== target;
+          default:
+            return actual === target;
+        }
+      });
+    } else if (row.type === "ip") {
       try {
         hits = row.values.map((wanted) => ipMatch(value.value, wanted));
       } catch {

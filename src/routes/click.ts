@@ -60,6 +60,7 @@ import { isBlocked, matchBlockingRule, safeBlockRedirect } from "../lib/list-rul
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
 import { evaluateFlowFilters } from "../lib/flow-filter-runtime";
+import { requestFilterValues } from "../lib/request-filter-values";
 import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../lib/flow-click-counts";
 import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
@@ -684,24 +685,26 @@ export async function executeClick(
   const subId = normalizedInput.canonical.sub_id_1;
   // B 阶段：把 IP 信誉投影进 Flow 过滤器输入；unclassified/功能关闭 → 不注入（过滤器行 unavailable，fail-closed）。
   const availableValue = (value: string) => ({ state: "available" as const, value });
+  // Publish computed Bot evidence before filters read the request projection.
+  if (shadowEvidence.reasons.length) requestContext.bot_reason = shadowEvidence.reasons;
+  requestContext.bot_score = shadowEvidence.score;
+  const requestValues = { ...normalizedInput.values, ...requestFilterValues(requestContext) };
   const flowInput: NormalizedClickInput =
     ipReputation && ipReputation.ipClass !== "unclassified" && !ipReputationSettings.observeOnly
       ? {
           ...normalizedInput,
           values: {
-            ...normalizedInput.values,
+            ...requestValues,
             ip_class: availableValue(ipReputation.ipClass),
             proxy: availableValue(String(ipReputation.proxy)),
           },
         }
-      : normalizedInput;
+      : { ...normalizedInput, values: requestValues };
   // Forwarded Click API requests carry the forwarding server TLS, not the visitor TLS.
   if (!input.ip) {
     const tlsLite = await tlsLiteV1(requestContext);
     if (tlsLite) requestContext.tls_lite = tlsLite;
   }
-  if (shadowEvidence.reasons.length) requestContext.bot_reason = shadowEvidence.reasons;
-  requestContext.bot_score = shadowEvidence.score;
   let collection = {
     subIds: Array.from(
       { length: 10 },
