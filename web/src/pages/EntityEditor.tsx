@@ -47,6 +47,7 @@ import {
   type EntityName,
   type FieldConfig,
 } from "../lib/entities";
+import { ApiError } from "../lib/api";
 import { ENTITY_UI } from "../lib/entity-ui";
 import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
 import {
@@ -1192,6 +1193,19 @@ function EditorTabButton({
   );
 }
 
+// flows 归档 409：服务端带回 referencedBy（仍被这些 Campaign 关联）——提示先 detach，
+// 而不是把用户丢在只有一句 "failed" 的死路。
+function archiveFlowErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const referencedBy = error.referencedBy;
+    if (referencedBy.length > 0) {
+      return `Used by Campaigns: ${referencedBy.join(", ")}. Detach the Flow from them before archiving.`;
+    }
+    return error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 export default function EntityEditor({ name }: { name: EntityName }) {
   const help = useHelp();
   const config = entityConfig(name);
@@ -1442,7 +1456,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       flowStatsQ.refetch();
       setFlowActionError("");
     },
-    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    // 共享 Flow 仍被 Campaign 引用时服务端 409 并带回 referencedBy——只报到「失败」会让人无从下手，
+    // 必须列出引用方 ID 并提示先 detach。
+    onError: (e: unknown) => setFlowActionError(archiveFlowErrorText(e)),
   });
   const cloneFlow = useMutation({
     mutationFn: (f: Record<string, unknown>) => duplicateFlow(String(f.id)),

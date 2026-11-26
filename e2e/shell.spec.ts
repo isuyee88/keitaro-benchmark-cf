@@ -37,7 +37,7 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/settings/branding", heading: "Branding" },
   { path: "/settings/custom-metrics", heading: "Custom metrics" },
   { path: "/settings/conversion-types", heading: "Conversion types" },
-  { path: "/settings/geo-dbs", heading: "Geo DBs" },
+  { path: "/settings/geo-dbs", heading: "Geo & IP DBs" },
   { path: "/maintenance/geo-profiles", heading: "Geo profiles" },
   { path: "/maintenance/logs", heading: "Logs" },
   { path: "/maintenance/archive", heading: "Archive" },

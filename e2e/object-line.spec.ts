@@ -888,6 +888,36 @@ test("#105/#161 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive �
   await expect(page.getByLabel("Flow name")).toHaveValue("Flow Renamed");
 });
 
+test("B3 archiving a Flow still used by Campaigns names the referencing Campaigns", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: [campaign(1)],
+    flows: [{ id: "f1", name: "Shared Flow", campaign_id: "c1", campaign_ids: ["c1", "c2"], is_default: 0 }],
+  });
+  // 服务端归档保护（B2a）：Flow 仍被 Campaign 关联 → 409 + referencedBy，行不得消失。
+  await page.route(/\/api\/admin\/flows\/f1$/, (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    return json(route, 409, {
+      ok: false,
+      status: 409,
+      error: "Flow is referenced by Campaigns; detach it before archiving",
+      referencedBy: ["c1", "c2"],
+    });
+  });
+
+  await page.goto("/campaigns/c1");
+  page.on("dialog", (d) => d.accept());
+  await expect(page.getByTestId("campaign-flow-row-f1")).toBeVisible();
+  await page.getByTestId("campaign-flow-archive-f1").click();
+
+  const error = page.getByTestId("flow-action-error");
+  await expect(error).toBeVisible();
+  // 只报「失败」不够：必须点名引用方并给出下一步。
+  await expect(error).toContainText("Used by Campaigns: c1, c2");
+  await expect(error).toContainText("Detach");
+  // 归档失败不得乐观删行。
+  await expect(page.getByTestId("campaign-flow-row-f1")).toBeVisible();
+});
+
 test("Offer 弹层：800px + tabs + Settings 字段；状态过滤生效", async ({ page }) => {
   await mockObjects(page, {
     offers: [
