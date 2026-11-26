@@ -5,7 +5,7 @@ import { signCtaToken, type CtaTokenPayload } from "./cta-token";
 import { createCt3 } from "./ct3";
 import { buildOfferRedirectUrl } from "./click-url";
 import { createOfferResponse } from "./click-response";
-import { resolveCapacityOffer } from "./offer-capacity";
+import { resolveCapacityOfferCached } from "./offer-capacity-cache";
 import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
 import { PROGRESSION_SCHEMA, type ProgressionEvent } from "../../shared/progression-contract";
@@ -262,7 +262,11 @@ export async function prepareRuntimeOfferResponse(
   enabled: boolean,
   nowMs: number,
 ): Promise<IndependentRuntimeResult> {
-  const actual = await storageRead(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs));
+  // #perf 与主 302 路径同一把容量缓存：v2/independent 交付也要稳态零 D1，否则这些 Campaign
+  // 的 302 P95 仍是「2 次跨区往返」。nowMs 仍透传（缓存判定按内嵌回源时刻算新鲜度）。
+  const actual = await storageRead(() =>
+    resolveCapacityOfferCached(env, selectedOfferId, env.DB, undefined, undefined, nowMs),
+  );
   if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
   // HTTP callers pass executionCtx.waitUntil. Direct library/test callers have no isolate to keep
   // alive, so the best-effort write simply continues on its own.
@@ -417,7 +421,7 @@ export async function prepareIndependentEntry(
     if (!landing) return unavailable();
     const actual =
       selectionStage === "before"
-        ? await storageRead(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs))
+        ? await storageRead(() => resolveCapacityOfferCached(env, selectedOfferId, env.DB, undefined, undefined, nowMs))
         : null;
     if (selectionStage === "before" && (!actual || !safeOfferUrl(actual.url, input.audience))) return unavailable();
     const issuedAt = Math.floor(nowMs / 1000);

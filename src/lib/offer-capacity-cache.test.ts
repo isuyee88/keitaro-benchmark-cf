@@ -1,6 +1,6 @@
 // offer-capacity-cache.test.ts —— #perf 第二杠杆：容量判定的版本化边缘缓存。
 // 关键不变式：稳态命中缓存 → 零 D1；版本不可用/开关关闭 → 回源 D1；绝不因缓存故障误判 exhausted。
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   capacityCacheEnabled,
   capacityCacheKey,
@@ -15,17 +15,20 @@ import { createTestD1 } from "./testing/sqlite-d1";
 /** 热路径用真实当前时间判定"今天"，fixture 的 day_key 必须对齐，否则按 0 计（既有口径）。 */
 const TODAY = offerCapacityDay("Asia/Shanghai", Date.now()).localDate;
 
-/** 最小 Env 桩：KV + D1，版本通过 KV 读取。 */
-function makeEnv(db: any, opts: { version?: string | null; kv?: Map<string, string>; ttlMs?: string } = {}) {
+/** 最小 Env 桩：KV + D1，版本通过 KV 读取。`noApiCache` 可隔离单层（不共享贴边缘层）。 */
+function makeEnv(
+  db: any,
+  opts: { version?: string | null; kv?: Map<string, string>; ttlMs?: string; noApiCache?: boolean } = {},
+) {
   const store = opts.kv ?? new Map<string, string>();
   if (opts.version !== null) store.set("livecfg:v1:version", opts.version ?? "v1");
-  const kvPuts: Array<{ key: string; value: string }> = [];
+  const kvPuts: Array<{ key: string; value: string; opts?: { expirationTtl?: number } }> = [];
   const kv = {
     async get(key: string) {
       return store.get(key) ?? null;
     },
-    async put(key: string, value: string) {
-      kvPuts.push({ key, value });
+    async put(key: string, value: string, putOpts?: { expirationTtl?: number }) {
+      kvPuts.push({ key, value, opts: putOpts });
       store.set(key, value);
     },
     async delete(key: string) {
@@ -33,6 +36,7 @@ function makeEnv(db: any, opts: { version?: string | null; kv?: Map<string, stri
       return true;
     },
   };
+  if (opts.noApiCache) (globalThis as any).caches = undefined;
   return {
     env: { DB: db, DOMAIN_CONFIG_CACHE: kv, CLICK_CAP_CACHE_TTL_MS: opts.ttlMs } as any,
     store,
@@ -165,5 +169,72 @@ describe("#perf 容量判定边缘缓存", () => {
     expect(capacityCacheKey("v1", "7")).toBe("livecfg:v2:v1:cap:7");
     expect(capacityCacheEnabled({ CLICK_CAP_CACHE: "true" } as any)).toBe(true);
     expect(capacityCacheEnabled({ CLICK_CAP_CACHE: "0" } as any)).toBe(false);
+  });
+
+  it("KV 写入的 expirationTtl 不得低于平台下限 60s", async () => {
+    // Cloudflare 官方：expirationTtl 最小 60；小于它会写入失败 → L2 层永久为空。
+    const { env, kvPuts } = makeEnv(DB);
+    await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
+    const capPut = kvPuts.find((p) => p.key.includes(":cap:"));
+    expect(capPut).toBeDefined();
+    expect(capPut!.opts?.expirationTtl).toBeGreaterThanOrEqual(60);
+  });
+
+  it("KV 条目过期后必须回源（新鲜度按内嵌 at 判，不靠存储层）", async () => {
+    // 关键回归：曾把「读到条目的时刻」当新鲜度起点，于是 KV（下限 60s）/Cache（max-age）
+    // 的真实陈旧上限会被放大成 60s，而不是 TTL。这里用一条 10s 前回源的条目验证它已失效。
+    const { env, store } = makeEnv(DB, { noApiCache: true });
+    await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
+    const key = [...store.keys()].find((k) => k.includes(":cap:"))!;
+    const entry = JSON.parse(store.get(key)!);
+    store.set(key, JSON.stringify({ ...entry, at: entry.at - 10_000 })); // 回源时刻挪到 10s 前
+    resetCapacityMemo();
+    const calls = countRoundTrips(DB);
+    const src: string[] = [];
+    await resolveCapacityOfferCached(env, "1", DB, "https://p.example", (s) => src.push(s));
+    expect(src).toEqual(["d1"]);
+    expect(calls.length).toBe(1);
+  });
+
+  it("无 DB 绑定报 none，不谎报 d1（否则 d1From 归因把无存储算成冷击）", async () => {
+    // 无 DB 的 env（不是传 undefined —— 那是「用默认 env.DB」）。
+    const env = { DOMAIN_CONFIG_CACHE: makeEnv(DB).env.DOMAIN_CONFIG_CACHE } as any;
+    const src: string[] = [];
+    const r = await resolveCapacityOfferCached(env, "1", undefined, "https://p.example", (s) => src.push(s));
+    expect(r).toBeNull();
+    expect(src).toEqual(["none"]);
+  });
+
+  it("业务时钟 nowMs 透传到容量判定（调用方固定时钟不能被丢弃）", async () => {
+    // 计数器 day_key 只对「今天」生效；把 nowMs 拨到明天，同一行必须按 day_used=0 计。
+    const { env } = makeEnv(DB, { noApiCache: true });
+    const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
+    const r = await resolveCapacityOfferCached(env, "1", DB, "https://p.example", undefined, tomorrow);
+    expect(r?.capacity.day.used).toBe(0);
+    expect(r?.capacity.exhausted).toBe(false);
+  });
+
+  it("回源调用保持实参个数：未传 nowMs 时不得补 undefined 当第三参", async () => {
+    // 回归护栏。resolveCapacityOffer 的 nowMs 虽可选，但显式传 undefined 仍改变可观察的调用契约，
+    // 会让按 2 参断言回源的既有测试失败（且 vitest 格式化差异时深拷贝 DatabaseSync 会抛
+    // "database is not open"，把真实原因盖掉）。此处直接钉住实参个数。
+    const capacity = await import("./offer-capacity");
+    const { env } = makeEnv(DB, { noApiCache: true });
+    const spy = vi.spyOn(capacity, "resolveCapacityOffer");
+    await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]).toHaveLength(2);
+    expect(spy.mock.calls[0][1]).toBe("1");
+    spy.mockRestore();
+  });
+
+  it("显式传入 nowMs 时必须原样透传为第三参", async () => {
+    const capacity = await import("./offer-capacity");
+    const { env } = makeEnv(DB, { noApiCache: true });
+    const spy = vi.spyOn(capacity, "resolveCapacityOffer");
+    const fixed = Date.now() - 60_000;
+    await resolveCapacityOfferCached(env, "1", DB, "https://p.example", undefined, fixed);
+    expect(spy.mock.calls[0]).toEqual([DB, "1", fixed]);
+    spy.mockRestore();
   });
 });

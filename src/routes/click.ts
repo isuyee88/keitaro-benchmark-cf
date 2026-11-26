@@ -1718,8 +1718,9 @@ export async function executeClick(
   // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
   const selectedOfferId = rowOfferId || selectedFlow?.offerId || payload.offerId;
   let offerId = selectedOfferId;
-  // #perf 容量判定来源（memo|cache|kv|d1）：d1 = 本次点击付了跨区往返。
-  let capSrc: CapacitySource = "d1";
+  // #perf 容量判定来源（memo|cache|kv|d1|none）：只有 d1 表示本击付了跨区往返。
+  // 用对象持有：赋值发生在回调里，TS 的控制流分析看不见，直接写 let 会被窄化成字面量。
+  const capState: { src: CapacitySource } = { src: "none" };
   let offer: Pick<
     OfferRecord,
     "url" | "status" | "redirectType" | "networkOfferParameters" | "offerName" | "offerValues"
@@ -1730,7 +1731,7 @@ export async function executeClick(
       // #perf 第二杠杆：容量判定走版本化边缘缓存（Cache API → KV → D1 回源），
       // 稳态点击不再付单次 ≈160ms 的跨区 D1 往返。开关 CLICK_CAP_CACHE=off 立即回退逐击 D1。
       const actual = await resolveCapacityOfferCached(env, selectedOfferId, env.DB, cacheBase, (source) => {
-        capSrc = source;
+        capState.src = source;
       });
       mark("post-capacity-offer");
       offer = actual;
@@ -1862,11 +1863,13 @@ export async function executeClick(
   // 稳态（配置+容量均命中缓存 → 零 D1）与冷击（回源 D1）。否则 d7 一列无法归因。
   const servedFromD1: string[] = [];
   for (const span of clickSpans.get(c) ?? []) {
-    if (span.name === "cfg-src:d1" || span.name === "capacity-offer") servedFromD1.push(span.name);
+    // `capacity-offer` 是 mark（ph-*）不是 span，不会出现在这里；只看真正的 cfg 回源 span。
+    if (span.name === "cfg-src:d1") servedFromD1.push(span.name);
   }
-  if (capSrc === "d1") servedFromD1.push("cap-src:d1");
+  // 只有真的回源 D1 才有资格记冷击；none/memo/cache/kv 都不是。
+  if (capState.src === "d1") servedFromD1.push("cap-src:d1");
   // 容量判定来源始终进 Server-Timing：线上可直接区分稳态（memo/cache/kv）与冷击（d1）。
-  collectClickSpan(c, `cap-src:${capSrc}`, 0);
+  collectClickSpan(c, `cap-src:${capState.src}`, 0);
   if (response.status < 200 || response.status >= 400) {
     await releaseTerminalReservation();
     return c.newResponse(response.body, response);
