@@ -43,7 +43,7 @@ describe("conversion original click columns", () => {
     ];
     expect(keys.map((key) => column(key).value(captured))).toEqual([
       "original-click",
-      "cta-final-offer",
+      "#cta-final-offer",
       "2001:db8::1",
       "64512",
       "US",
@@ -56,7 +56,7 @@ describe("conversion original click columns", () => {
     ]);
     const csv = conversionsToCsv([captured], keys.map(column));
     expect(csv).toContain(
-      "original-click,cta-final-offer,2001:db8::1,64512,US,Test City,HKG,TLSv1.3,browser-app,slot-1,slot-10",
+      "original-click,#cta-final-offer,2001:db8::1,64512,US,Test City,HKG,TLSv1.3,browser-app,slot-1,slot-10",
     );
   });
 

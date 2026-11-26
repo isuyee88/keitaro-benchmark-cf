@@ -4,9 +4,17 @@ import type { ContextValue } from "../../../shared/click-context";
 import { csvCell } from "./csv";
 import { fmtDateTime, fmtMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
+import { entityLabel } from "./entity-label";
 
 // G6 点击明细契约（src/routes/clicks.ts）：复合游标 (before, beforeId) → 同秒并列不漏行。
 export interface ClickRow {
+  labels?: {
+    campaign?: string;
+    offer?: string;
+    flow?: string;
+    landing?: string;
+    source?: string;
+  };
   ts: string;
   clickId: string;
   campaignId: string;
@@ -161,11 +169,11 @@ const DEFAULT_COLUMNS: ClickColumn[] = [
   { key: "clickId", label: "Click UUID", value: (r) => r.clickId },
   { key: "ts", label: "Date and time", value: (r) => fmtDateTime(r.ts) },
   { key: "ip", label: "IP", value: (r) => network(r, "ip") },
-  { key: "campaignId", label: "Camp. ID", value: (r) => r.campaignId },
-  { key: "flowId", label: "Flow ID", value: (r) => r.flowId ?? "" },
-  { key: "landingId", label: "Landing page", value: (r) => r.landingId ?? "" },
-  { key: "offerId", label: "Offer", value: (r) => r.offerId ?? "" },
-  { key: "sourceId", label: "Source", value: (r) => r.sourceId ?? "" },
+  { key: "campaignId", label: "Camp. ID", value: (r) => entityLabel(r.labels?.campaign, r.campaignId) },
+  { key: "flowId", label: "Flow ID", value: (r) => entityLabel(r.labels?.flow, r.flowId) },
+  { key: "landingId", label: "Landing page", value: (r) => entityLabel(r.labels?.landing, r.landingId) },
+  { key: "offerId", label: "Offer", value: (r) => entityLabel(r.labels?.offer, r.offerId) },
+  { key: "sourceId", label: "Source", value: (r) => entityLabel(r.labels?.source, r.sourceId) },
   { key: "subId1", label: "Sub ID 1", value: (r) => subIdValue(r, 0) },
   { key: "cost", label: "Cost", value: (r) => (r.cost == null ? DASH : fmtMoney(r.cost)) },
   { key: "country", label: "Country flag", value: (r) => r.country ?? "" },
@@ -198,9 +206,9 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       userAgent: (r) => context(r, "userAgent"),
       language: (r) => network(r, "acceptLanguage"),
       eventType: () => "Click",
-      landingPageId: (r) => r.landingId ?? "—",
-      offerEntityId: (r) => r.offerId || "—",
-      trafficSourceId: (r) => r.sourceId ?? "—",
+      landingPageId: (r) => entityLabel(r.labels?.landing, r.landingId),
+      offerEntityId: (r) => entityLabel(r.labels?.offer, r.offerId),
+      trafficSourceId: (r) => entityLabel(r.labels?.source, r.sourceId),
       referrer: (r) => r.referrer ?? "—",
       cost: (r) => (r.cost == null ? "—" : fmtMoney(r.cost)),
       countryName: (r) => r.country ?? "—",

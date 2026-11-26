@@ -26,6 +26,15 @@ export type Dim =
   | "os"
   | "browser";
 
+/** Dimensions that reference an entity table and therefore carry an id→name label map. */
+export const ENTITY_DIMENSION_KEYS: ReadonlySet<Dim> = new Set<Dim>([
+  "campaignId",
+  "offerId",
+  "flowId",
+  "landingId",
+  "sourceId",
+]);
+
 export const DIMS: Dim[] = [
   "campaignId",
   "offerId",
@@ -317,6 +326,8 @@ export interface GroupedReportPage {
   rows: GroupedRow[];
   hasMore: boolean;
   conversionMetricsAvailable: boolean;
+  /** dimension key → { raw value → entity name } for entity dimensions. */
+  labels: Record<string, Record<string, string>>;
 }
 
 export async function fetchGroupedReport(
@@ -338,6 +349,7 @@ export async function fetchGroupedReport(
     rows: Array<Record<string, unknown>>;
     has_more?: boolean;
     conversion_metrics_available?: boolean;
+    labels?: Record<string, Record<string, string>>;
   }>(`/api/report/group?${qs.toString()}`, { signal: opts.signal });
   const rows: GroupedRow[] = (data.rows ?? []).map((r) => ({
     values: (r.values as unknown[])?.map((v) => String(v ?? "")) ?? [],
@@ -363,6 +375,7 @@ export async function fetchGroupedReport(
     hasMore: data.has_more ?? false,
     conversionMetricsAvailable:
       data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics(dims, opts.filters)),
+    labels: data.labels ?? {},
   };
 }
 
@@ -371,12 +384,18 @@ export async function fetchGroupedReportPages(
   dims: Dim[],
   sinceIso: string,
   opts: ReportQueryOptions & { maxRows?: number; pageSize?: number } = {},
-): Promise<{ rows: GroupedRow[]; truncated: boolean; conversionMetricsAvailable: boolean }> {
+): Promise<{
+  rows: GroupedRow[];
+  truncated: boolean;
+  conversionMetricsAvailable: boolean;
+  labels: Record<string, Record<string, string>>;
+}> {
   const maxRows = opts.maxRows ?? 20_000;
   const pageSize = opts.pageSize ?? 1000;
   let rows: GroupedRow[] = [];
   let hasMore = true;
   let conversionMetricsAvailable = hasConversionMetrics(dims, opts.filters);
+  const labels: Record<string, Record<string, string>> = {};
   while (hasMore && rows.length < maxRows) {
     opts.signal?.throwIfAborted();
     const page = await fetchGroupedReport(dims, sinceIso, {
@@ -387,10 +406,11 @@ export async function fetchGroupedReportPages(
     opts.signal?.throwIfAborted();
     if (page.hasMore && page.rows.length === 0) throw new Error("Incomplete report page; retry the report.");
     rows = [...rows, ...page.rows];
+    for (const [dim, values] of Object.entries(page.labels)) labels[dim] = { ...(labels[dim] ?? {}), ...values };
     hasMore = page.hasMore;
     conversionMetricsAvailable = conversionMetricsAvailable && page.conversionMetricsAvailable;
   }
-  return { rows, truncated: hasMore, conversionMetricsAvailable };
+  return { rows, truncated: hasMore, conversionMetricsAvailable, labels };
 }
 
 // #53：日界预设与 Keitaro 报表口径一致（REPORT_TZ_OFFSET_MS = UTC+8，见 src/lib/time.ts）。

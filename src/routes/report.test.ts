@@ -192,6 +192,27 @@ describe("GET /api/report 路由", () => {
     ).toBe(400);
   });
 
+  it("returns entity labels for grouped dimension values", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({
+      data: [{ blob2: "offer-1", clicks: "5", uniques: "1", cost: "0" }],
+    });
+    const db = {
+      prepare: () => ({
+        bind: () => ({
+          all: async () => ({ results: [{ id: "offer-1", name: "Offer One" }] }),
+        }),
+      }),
+    };
+    const r = await adminRequest(
+      "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z",
+      {},
+      { ANALYTICS_SQL: { query: mockQuery }, DB: db },
+    );
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body.labels.offerId["offer-1"]).toBe("Offer One");
+  });
+
   it("campaign 报表走 KV 缓存：同 since 第二次不查 AE，TTL=120", async () => {
     const mockQuery = vi.fn().mockResolvedValue({ data: [{ offerId: "offer-1", clicks: "5" }] });
     let store: unknown = null;

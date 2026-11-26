@@ -3,12 +3,20 @@ import type { FilterRule } from "../../../shared/table-filters";
 import { csvCell } from "./csv";
 import { fmtDateTime, fmtMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
+import { entityLabel } from "./entity-label";
 import { CLICK_COLUMNS, type ClickColumnKey, type ClickRow } from "./clicks";
 import type { ConversionContextState, ContextValue } from "../../../shared/click-context";
 import { PRIVACY_DISABLED_REASON, type ConversionContextAvailability } from "../../../src/lib/conversion-context-view";
 
 // M4.1 转化明细契约（src/routes/conversions.ts）：复合游标 (before, before_id)。
 export interface ConversionRow {
+  labels?: {
+    campaign?: string;
+    offer?: string;
+    flow?: string;
+    landing?: string;
+    source?: string;
+  };
   contextState?: ConversionContextState;
   /** #281 三态（有数据/未采集/不可用）：与 API 服务端语义一致。 */
   contextAvailability?: ConversionContextAvailability;
@@ -167,15 +175,15 @@ const DASH = "—";
 
 const BASE_CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "conversionId", label: "Event id", value: (r) => r.conversionId },
-  { key: "campaignId", label: "Campaign", value: (r) => r.campaignId ?? "" },
-  { key: "landingId", label: "Landing page", value: (r) => r.landingId ?? "" },
-  { key: "offerId", label: "Offer", value: (r) => r.offerId ?? "" },
-  { key: "sourceId", label: "Source", value: (r) => r.sourceId ?? "" },
+  { key: "campaignId", label: "Campaign", value: (r) => entityLabel(r.labels?.campaign, r.campaignId) },
+  { key: "landingId", label: "Landing page", value: (r) => entityLabel(r.labels?.landing, r.landingId) },
+  { key: "offerId", label: "Offer", value: (r) => entityLabel(r.labels?.offer, r.offerId) },
+  { key: "sourceId", label: "Source", value: (r) => entityLabel(r.labels?.source, r.sourceId) },
   { key: "createdAt", label: "Date and time", value: (r) => fmtDateTime(r.createdAt) },
   { key: "revenue", label: "Revenue", value: (r) => fmtMoney(r.revenue, 2, r.currency) },
   { key: "status", label: "Conversion type", value: (r) => statusLabel(r.conversionType || r.status) },
   { key: "clickId", label: "Click UUID", value: (r) => r.clickId },
-  { key: "flowId", label: "Flow", value: (r) => r.flowId ?? "" },
+  { key: "flowId", label: "Flow", value: (r) => entityLabel(r.labels?.flow, r.flowId) },
   { key: "payout", label: "Payout", value: (r) => fmtMoney(r.payout, 2, r.currency) },
   { key: "cost", label: "Cost", value: (r) => fmtMoney(r.cost, 2, r.currency) },
   { key: "currency", label: "Currency", value: (r) => r.currency ?? "USD" },
@@ -198,6 +206,7 @@ export function originalClick(row: ConversionRow): ClickRow {
   const dimensions = row.clickDimensions ?? {};
   const text = (key: string) => (typeof dimensions[key] === "string" ? (dimensions[key] as string) : null);
   return {
+    labels: row.labels,
     clickId: row.clickId,
     ts: row.contextCapturedAt ?? "",
     campaignId: row.campaignId ?? "",
@@ -223,16 +232,16 @@ const CONVERSION_COLUMN_CANDIDATES: ConversionColumn[] = [
   ...BASE_CONVERSION_COLUMNS,
   ...optionalLogColumns<ConversionRow>(BASE_CONVERSION_COLUMNS, {
     eventType: () => "Conversion",
-    landingPageId: (r) => r.landingId ?? "—",
-    offerEntityId: (r) => r.offerId ?? "—",
-    trafficSourceId: (r) => r.sourceId ?? "—",
+    landingPageId: (r) => entityLabel(r.labels?.landing, r.landingId),
+    offerEntityId: (r) => entityLabel(r.labels?.offer, r.offerId),
+    trafficSourceId: (r) => entityLabel(r.labels?.source, r.sourceId),
     year: (r) => logDatePart(r.createdAt, "year"),
     month: (r) => logDatePart(r.createdAt, "month"),
     day: (r) => logDatePart(r.createdAt, "day"),
     hour: (r) => logDatePart(r.createdAt, "hour"),
   }),
-  { key: "campaignEntityId", label: "Camp. ID", value: (r) => r.campaignId ?? "—" },
-  { key: "flowEntityId", label: "Flow ID", value: (r) => r.flowId ?? "—" },
+  { key: "campaignEntityId", label: "Camp. ID", value: (r) => entityLabel(r.labels?.campaign, r.campaignId) },
+  { key: "flowEntityId", label: "Flow ID", value: (r) => entityLabel(r.labels?.flow, r.flowId) },
   {
     key: "contextState",
     label: "Visitor context",
