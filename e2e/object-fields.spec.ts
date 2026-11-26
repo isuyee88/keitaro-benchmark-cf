@@ -1388,6 +1388,8 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   await expect(page.getByLabel("Token ({campaign})")).toHaveCount(0);
   await expect(page.getByTestId("campaign-click-api")).toContainText("Save this Campaign before enabling Click API");
   await page.getByLabel("绑定访客").selectOption("slo");
+  // B1/A3：cost_auto 移到 Parameters 页。
+  await page.getByRole("button", { name: "Parameters", exact: true }).click();
   await page.getByLabel("自动成本").check();
   await page.getByRole("button", { name: "Tracking", exact: true }).click();
   await page.getByLabel("传递 se_referrer").check();

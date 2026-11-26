@@ -15,7 +15,7 @@
 - Sub ID 槽位固定 10 个（`sub_id_1..sub_id_10`）；不扩到 30。
 - `campaigns.inbound_parameters` 存储格式不变：`{"sub_id_1":["t1"],…}`。
 - 新建 Campaign 默认 `cost_auto=1`；存量行不迁移。
-- 点击日志默认仍为 20 列：移除 `networkId`、`connection` 两个恒为 `—` 的占位，加入 `subId1`、`cost`。
+- 点击日志默认仍为 19 列：移除 `networkId`、`connection` 两个恒为 `—` 的占位，加入 `subId1`、`cost`。
 - Flow 是共享对象；`weight/position/is_default/state/collect_clicks` 属于 `campaign_flows` 关联行，不是 Flow 行。
 - 保存共享 Flow 后，所有引用 Campaign 的下一次点击使用新逻辑。
 - 点击热路径不得新增同步 RPC；D1 迁移 expand-only；不删除 `flows.campaign_id`。

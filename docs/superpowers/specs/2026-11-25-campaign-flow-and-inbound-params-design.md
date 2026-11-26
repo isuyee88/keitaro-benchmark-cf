@@ -22,7 +22,7 @@
 | canonical `sub_id_1..10` + `cost=1.23` 全链路可记录 | `/c/40?sub_id_1=T1…sub_id_10=T10&cost=1.23` → AE `blob13=T1`、`blob14–18=T1–T5`、`blob20.subIds=[T1…T10]`、`double2=1.23` |
 | `t1..t10` 未配置别名时不记录 | 同 URL 改传 `t1…t10` → 10 个 Sub ID 全空；`cost=2.50` 仍记录 |
 | 生产真实流量没有 Sub ID | campaign 41：380 clicks，`with_sub1=0`；campaign 41 `cost_auto=0`，URL cost 被忽略 |
-| 展示缺口 | 点击日志默认 20 列不含 Sub ID/Cost；报表维度只有 Sub ID 1–5；点击/转化明细支持 1–10 |
+| 展示缺口 | 点击日志默认 19 列不含 Sub ID/Cost；报表维度只有 Sub ID 1–5；点击/转化明细支持 1–10 |
 | Flow 返回错误页 | `EntityEditor` 保存/取消统一 `navigate(config.path)` → `/flows`；`/flows` 不在菜单 |
 | 现有 Flow 单 Campaign 归属 | `flows.campaign_id` 单值；KV 快照 `flows:<campaignId>` 按 campaign 构建，`flow_cap` 已按 campaign 分片 |
 | AE SQL 能力 | 实测无 JSON/split/regex 函数；Sub ID 6–10 仅在 `blob20` JSON，无法直接报表聚合 |
@@ -100,7 +100,7 @@ Keitaro 规则（官方文档）：Campaign parameters 是“名称/参数/Token
 
 **6.1.3 默认列与报表**
 
-- 点击日志默认 20 列：移除两个恒为 `—` 的占位列 `networkId`、`connection`，加入 `subId1`、`cost`（仍为 20 列）。
+- 点击日志默认 19 列：移除两个恒为 `—` 的占位列 `networkId`、`connection`，加入 `subId1`、`cost`（仍为 19 列）。
 - `localStorage` 列配置从 `clicklog.columns.v2` 迁移到 `v3`：保留用户已选列，追加缺失的 `subId1`/`cost`（而非重置）。
 - 报表第一批维持 Sub ID 1–5；明细/转化日志展示 1–10（现状）。
 
