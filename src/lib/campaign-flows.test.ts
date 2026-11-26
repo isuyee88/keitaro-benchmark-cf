@@ -9,6 +9,8 @@ import {
   listFlowCampaigns,
   updateCampaignFlow,
 } from "./campaign-flows";
+import { loadLiveClickConfig } from "./live-click-config";
+import { syncCampaignFlows } from "./flow-config";
 import { createTestD1 } from "./testing/sqlite-d1";
 
 describe("campaign flow associations", () => {
@@ -96,5 +98,99 @@ describe("campaign flow associations", () => {
     expect(await detachFlow(db, "10", "2")).toBe(true);
     expect(await detachFlow(db, "10", "2")).toBe(false);
     expect(await listFlowCampaigns(db, "10")).toEqual(["1"]);
+  });
+
+  // The four readers of the visibility rule each had their own spelling; these assertions run
+  // through the click hot path, which is the one that actually serves traffic.
+  describe("click hot path reads the same association rule", () => {
+    const visibleFlowIds = async (campaignId: string) =>
+      ((await loadLiveClickConfig(db, campaignId))?.flows ?? []).map((flow) => flow.flowId).sort();
+
+    it("sees a Flow in the Campaign it was attached to and not in one it was never attached to", async () => {
+      await db.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (12, NULL, 'Shared Flow')").run();
+      await attachFlows(db, "12", ["2"]);
+      expect(await visibleFlowIds("2")).toContain("12");
+      // Campaign 1 still sees only its own mirror-owned legacy Flows.
+      expect(await visibleFlowIds("1")).not.toContain("12");
+    });
+
+    it("drops the detached Flow from the Campaign even though another Campaign keeps an association", async () => {
+      await db.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (12, NULL, 'Shared Flow')").run();
+      await attachFlows(db, "12", ["1", "2"]);
+      expect(await visibleFlowIds("1")).toContain("12");
+      expect(await detachFlow(db, "12", "1")).toBe(true);
+      expect(await visibleFlowIds("1")).not.toContain("12");
+      expect(await visibleFlowIds("2")).toContain("12");
+    });
+
+    it("does not resurrect a Flow in its old mirror Campaign once it belongs to another", async () => {
+      // The P0 shape: a stale mirror still names Campaign 1 while the Flow actually belongs to
+      // Campaign 2. The legacy branch must require "no association at all" globally, otherwise
+      // Campaign 1 keeps serving a Flow the API already reported as detached.
+      await db.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (12, NULL, 'Shared Flow')").run();
+      await attachFlows(db, "12", ["2"]);
+      await db.prepare("UPDATE flows SET campaign_id = '1' WHERE id = 12").run(); // stale mirror
+      expect(await visibleFlowIds("1")).not.toContain("12");
+      expect(await visibleFlowIds("2")).toContain("12");
+    });
+
+    it("recomputes the mirror so a detached Campaign can no longer resolve the Flow", async () => {
+      await db.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (12, NULL, 'Shared Flow')").run();
+      await attachFlows(db, "12", ["1", "2"]);
+      expect(await detachFlow(db, "12", "2")).toBe(true);
+      const mirror = (await db.prepare("SELECT campaign_id FROM flows WHERE id = 12").first()) as {
+        campaign_id: string;
+      } | null;
+      expect(mirror?.campaign_id).toBe("1");
+      expect(await visibleFlowIds("2")).not.toContain("12");
+      expect(await visibleFlowIds("1")).toContain("12");
+    });
+
+    it("keeps a legacy Flow with no association visible only to its mirror Campaign", async () => {
+      await db.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (13, '1', 'Legacy')").run();
+      expect(await visibleFlowIds("1")).toContain("13");
+      expect(await visibleFlowIds("2")).not.toContain("13");
+    });
+
+    // An independent Flow created without a Campaign gets no immutable runtime at creation time
+    // (flow-drafts gates on campaign_id). Attach must close that gap, otherwise the hot path
+    // throws "immutable runtime is not ready" and every click 503s.
+    it("prepares the immutable runtime for an independent Flow that had no Campaign at creation", async () => {
+      // Targets must exist before the pool rows: the DB enforces "invalid independent pool target".
+      await db
+        .prepare("INSERT INTO landings (id, name, html) VALUES (1, 'Landing', '<a href=\"{offer}\">L</a>')")
+        .run();
+      await db.prepare("INSERT INTO offers (id, name, url) VALUES (1, 'Offer', 'https://offer.example/')").run();
+      await db
+        .prepare(
+          `INSERT INTO flows (id, campaign_id, name, state, landing_offer_mode, schema_revision)
+           VALUES (14, NULL, 'Orphan', 'active', 'independent', 'edit-1')`,
+        )
+        .run();
+      await db.prepare("INSERT INTO flow_landing_pool (flow_id, landing_id, weight) VALUES (14, 1, 100)").run();
+      await db.prepare("INSERT INTO flow_offer_pool (flow_id, offer_id, weight) VALUES (14, 1, 100)").run();
+
+      const runtimeCount = async () =>
+        Number(
+          (
+            (await db.prepare("SELECT COUNT(*) AS n FROM runtime_flow_versions WHERE flow_id = '14'").first()) as {
+              n: number;
+            }
+          ).n,
+        );
+      expect(await runtimeCount()).toBe(0);
+
+      await attachFlows(db, "14", ["1"]);
+      const values = new Map<string, string>();
+      const kv = {
+        put: async (key: string, value: string) => void values.set(key, value),
+        delete: async (key: string) => void values.delete(key),
+        get: async (key: string) => values.get(key) ?? null,
+      } as unknown as KVNamespace;
+      await syncCampaignFlows(kv, db, "1");
+
+      const flow = (await loadLiveClickConfig(db, "1"))!.flows.find((entry) => entry.flowId === "14");
+      expect(flow?.flowVersionId).toMatch(/^[a-f0-9]{64}$/);
+    });
   });
 });

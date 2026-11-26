@@ -26,6 +26,7 @@
 import { loadLiveClickConfig } from "./live-click-config";
 import { hotPathSession, hotPathReadMode, type HotPathReadMode } from "./hot-path-session";
 import { landingConfigKey } from "./landing-config";
+import { flowCampaignReferencesSql } from "./flow-visibility";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 
@@ -432,21 +433,25 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
       return [];
     }
   };
+  // D1 caps bound parameters at 100 per statement. An unbounded `IN (...)` throws once a shared
+  // Flow is referenced widely, and every reader here swallows that error as empty → invalidation
+  // silently misses Campaigns → stale routing. Each statement is chunked by how many times its
+  // placeholder list repeats, so the binds stay under the cap instead of hoping the fan-out is small.
+  // flowCampaignReferencesSql and the offer-reference UNION both repeat their list → 49 and 33.
+  const chunkBy = <T>(values: T[], size: number): T[][] => {
+    const out: T[][] = [];
+    for (let index = 0; index < values.length; index += size) out.push(values.slice(index, index + size));
+    return out;
+  };
   if (entity === "campaigns") return [id];
   const flowCampaigns = async (flowIds: string[]): Promise<string[]> => {
     const unique = [...new Set(flowIds.filter(Boolean))];
-    if (unique.length === 0) return [];
-    const placeholders = unique.map(() => "?").join(",");
-    const [shared, legacy] = await Promise.all([
-      collect(`SELECT campaign_id FROM campaign_flows WHERE flow_id IN (${placeholders})`, ...unique),
-      collect(
-        `SELECT campaign_id FROM flows
-         WHERE id IN (${placeholders}) AND campaign_id IS NOT NULL AND campaign_id <> ''
-           AND NOT EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = flows.id)`,
-        ...unique,
-      ),
-    ]);
-    return [...new Set([...shared, ...legacy])];
+    const found: string[] = [];
+    for (const chunk of chunkBy(unique, 49)) {
+      const placeholders = chunk.map(() => "?").join(",");
+      found.push(...(await collect(flowCampaignReferencesSql(placeholders), ...chunk, ...chunk)));
+    }
+    return [...new Set(found)];
   };
   const flowIds = async (sql: string, ...params: unknown[]): Promise<string[]> => {
     try {
@@ -492,15 +497,21 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
       return [...new Set(await collect("SELECT id AS campaign_id FROM campaigns WHERE default_source_id=?", id))];
     const offers = (await flowIds("SELECT id FROM offers WHERE network_id = ? LIMIT 50", id)).filter(Boolean);
     if (offers.length === 0) return [];
-    const placeholders = offers.map(() => "?").join(",");
-    const referencing = await flowIds(
-      `SELECT id FROM flows WHERE offer_id IN (${placeholders})
-       UNION SELECT flow_id AS id FROM flow_offer_pool WHERE offer_id IN (${placeholders})
-       UNION SELECT flow_id AS id FROM flow_schema_rows WHERE offer_id IN (${placeholders})`,
-      ...offers,
-      ...offers,
-      ...offers,
-    );
+    const referencing: string[] = [];
+    // This UNION repeats the placeholder list three times → 33 ids = 99 binds, just under the cap.
+    for (const chunk of chunkBy(offers, 33)) {
+      const placeholders = chunk.map(() => "?").join(",");
+      referencing.push(
+        ...(await flowIds(
+          `SELECT id FROM flows WHERE offer_id IN (${placeholders})
+           UNION SELECT flow_id AS id FROM flow_offer_pool WHERE offer_id IN (${placeholders})
+           UNION SELECT flow_id AS id FROM flow_schema_rows WHERE offer_id IN (${placeholders})`,
+          ...chunk,
+          ...chunk,
+          ...chunk,
+        )),
+      );
+    }
     return flowCampaigns(referencing);
   }
   return null;

@@ -12,6 +12,7 @@ import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postbac
 import { parseS2SStatusMapping } from "../../shared/s2s-status-mapping";
 import { validOfferUrl } from "./offer-url";
 import { isLandingRedirectTemplate } from "./click-response";
+import { flowVisibleForCampaignSql } from "./flow-visibility";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -972,7 +973,7 @@ export async function readFlowCampaignCounts(
           SELECT fl.campaign_id FROM flows fl
             JOIN campaigns c2 ON c2.id = fl.campaign_id AND c2.archived_at IS NULL
             WHERE fl.id = f.id AND fl.campaign_id IS NOT NULL AND fl.campaign_id <> ''
-              AND NOT EXISTS (SELECT 1 FROM campaign_flows own WHERE own.flow_id = fl.id)
+              AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = fl.id)
         )
       ) AS n
       FROM f`;
@@ -1095,13 +1096,9 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
     params.push(filter.network);
   }
   if (filter.campaignId && def.table === "flows") {
-    // Shared Flows: the association is authoritative. Legacy campaign-owned rows stay visible
-    // only while they have no association at all (same rule as the runtime snapshot query).
-    clauses.push(
-      `(EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = flows.id AND cf.campaign_id = ?)
-        OR (flows.campaign_id = ?
-            AND NOT EXISTS (SELECT 1 FROM campaign_flows owned WHERE owned.flow_id = flows.id)))`,
-    );
+    // Shared Flows: one rule with the click hot path, the KV snapshot and cache invalidation
+    // (see flow-visibility.ts). The mirror column only resolves while the Flow has no association.
+    clauses.push(flowVisibleForCampaignSql("flows"));
     params.push(filter.campaignId, filter.campaignId);
   } else if (filter.campaignId && def.fields.includes("campaign_id")) {
     clauses.push("campaign_id = ?");

@@ -18,6 +18,7 @@ import {
   type LandingPublicationGuard,
 } from "./landing-publication-guard";
 import { canPublishLandingDeliveryV2 } from "../../shared/landing-delivery-release";
+import { activeFlowCampaignScopeSql, landingFlowCampaignScopeSql } from "./flow-visibility";
 
 type Row = Record<string, unknown>;
 type WriteGuard = { sql: string; params: unknown[] };
@@ -270,12 +271,8 @@ export async function prepareDeliveryDomainEdit(
   next: Row,
   context: DeliveryPublicationContext,
 ): Promise<WriteGuard | { error: string }> {
-  const scope = `SELECT f.id,f.schema_revision,f.runtime_revision,c.id AS campaign_id,
-    (SELECT generation FROM flow_campaign_publications WHERE campaign_id=c.id) AS generation
-    FROM flows f JOIN campaigns c ON c.id=f.campaign_id WHERE c.domain_id=?
-      AND c.state='active' AND c.archived_at IS NULL AND f.state='active' AND f.archived_at IS NULL
-      AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')='' ORDER BY f.id`;
-  const revisions = (await db.prepare(scope).bind(domainId).all<Row>()).results;
+  const scope = `${activeFlowCampaignScopeSql("c.domain_id = ?")} ORDER BY id`;
+  const revisions = (await db.prepare(scope).bind(domainId, domainId).all<Row>()).results;
   const guards: LandingPublicationGuard[] = [];
   for (const revision of revisions) {
     const detail = await loadFlowDetail(db, String(revision.id));
@@ -285,8 +282,11 @@ export async function prepareDeliveryDomainEdit(
       detail.runtime_revision !== revision.runtime_revision
     )
       return { error: "Dependent Flow changed; reload before saving the domain" };
+    // The immutable payload is keyed by Campaign, so a shared Flow must be prepared once per
+    // association rather than once for whichever Campaign its mirror column happens to name.
+    const scoped = { ...detail, campaign_id: String(revision.campaign_id) };
     try {
-      guards.push(await prepareFlowDeliveryRuntime(db, detail, { ...context, domain: { ...next, id: domainId } }));
+      guards.push(await prepareFlowDeliveryRuntime(db, scoped, { ...context, domain: { ...next, id: domainId } }));
     } catch (error) {
       if (/Landing Redirect URL/.test(String(error)))
         return { error: "Domain would make an active Landing Redirect point back to its tracker" };
@@ -297,6 +297,7 @@ export async function prepareDeliveryDomainEdit(
   return {
     sql: `(SELECT json_group_array(json_array(id,schema_revision,runtime_revision,campaign_id,generation)) FROM (${scope}))=? AND ${combined.sql}`,
     params: [
+      domainId,
       domainId,
       JSON.stringify(
         revisions.map((row) => [row.id, row.schema_revision, row.runtime_revision, row.campaign_id, row.generation]),
@@ -313,20 +314,13 @@ export async function prepareLandingRuntimeUpdate(
   next: Row,
   context: DeliveryPublicationContext = {},
 ): Promise<WriteGuard> {
-  const scope = `SELECT f.id,f.schema_revision,f.runtime_revision FROM flows f JOIN campaigns c ON c.id=f.campaign_id
-    WHERE f.state='active' AND f.archived_at IS NULL AND c.state='active' AND c.archived_at IS NULL
-      AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')=''
-      AND ((f.landing_offer_mode='independent' AND EXISTS (SELECT 1 FROM flow_landing_pool p WHERE p.flow_id=f.id AND p.landing_id=? AND p.weight>0))
-        OR (f.landing_offer_mode='paired' AND (
-          (f.landing_id=? AND NOT EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0))
-          OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0 AND COALESCE(NULLIF(r.landing_id,''),f.landing_id)=?)
-        ))) ORDER BY f.id`;
-  const args = [landingId, landingId, landingId];
+  const scope = `${landingFlowCampaignScopeSql()} ORDER BY id`;
+  const args = [landingId, landingId, landingId, landingId, landingId, landingId];
   const revisions = (
     await db
       .prepare(scope)
       .bind(...args)
-      .all<{ id: number; schema_revision: string; runtime_revision: string }>()
+      .all<{ id: number; schema_revision: string; runtime_revision: string; campaign_id: string }>()
   ).results;
   const guards: LandingPublicationGuard[] = [];
   const generations: Array<{ campaignId: string; generation: number | null }> = [];
@@ -338,20 +332,21 @@ export async function prepareLandingRuntimeUpdate(
       detail.runtime_revision !== revision.runtime_revision
     )
       throw new Error("Dependent Flow changed during Landing preparation");
-    const campaignId = String(detail.campaign_id);
+    const campaignId = String(revision.campaign_id);
     const generation = await db
       .prepare("SELECT generation FROM flow_campaign_publications WHERE campaign_id=?")
       .bind(campaignId)
       .first<{ generation: number }>();
     generations.push({ campaignId, generation: generation?.generation ?? null });
-    const stable = await loadFlowDetail(db, String(revision.id));
-    if (
-      !stable ||
-      stable.schema_revision !== revision.schema_revision ||
-      stable.runtime_revision !== revision.runtime_revision
-    )
-      throw new Error("Dependent Flow changed during Landing preparation");
-    guards.push(await prepareFlowDeliveryRuntime(db, stable, context, { ...next, id: landingId, html: next.html }));
+    // Same Campaign-scoped preparation as the domain guard: the payload's campaignId must be the
+    // association's Campaign, not the Flow's legacy mirror column.
+    guards.push(
+      await prepareFlowDeliveryRuntime(db, { ...detail, campaign_id: campaignId }, context, {
+        ...next,
+        id: landingId,
+        html: next.html,
+      }),
+    );
   }
   const combined = combineLandingPublicationGuards(guards);
   return {

@@ -1,0 +1,118 @@
+// flow-visibility.ts —— 「某 Campaign 可见哪些 Flow」的唯一权威规则（SQL 片段工厂）。
+//
+// 共享 Flow 模型下 `campaign_flows` 是权威关联。`flows.campaign_id` 降级为**派生镜像**：
+// attach/detach 后由 campaign-flows.ts 重算（有剩余关联取其一，无则 NULL），仅为回滚读路径
+// 与旧工具保留，不再拥有可见性。
+//
+// 规则：Flow 对 Campaign C 可见 ⇔
+//   ① 存在 (C, flow) 关联；或
+//   ② Flow **完全没有** 任何关联（即尚未进入共享模型，或刚从唯一关联上被 detach），且其
+//      镜像列等于 C。
+//
+// ② 必须是「全局无关联」而不是「本 Campaign 无关联」：否则一个 Flow 在 C1 被 detach 后，
+// 只要它在 C2 还有关联，C1 的镜像列就会把它重新捞回来（点击/快照/列表/失效四处漂移）。
+// 这个 bug 形态正是 DELETE /flows/:id/attach/:campaignId 曾经的表现。
+//
+// 四个读取器必须共用这一份文本，禁止各自拼写：
+//   - src/lib/live-click-config.ts          点击热路径（D1 实时读）
+//   - src/lib/flow-config.ts                KV 快照发布（writeCampaignFlowSnapshot）
+//   - src/lib/entities.ts                   管理端列表 listWhere / campaign_count
+//   - src/lib/live-config-cache.ts          缓存定向失效 affectedCampaignIds
+
+/**
+ * 产出可见 Flow id 的子查询（供 `WHERE f.id IN (...)` 使用）。
+ * 绑定参数：2 个，均为 campaignId（顺序不可调换）。
+ */
+export const visibleFlowIdsSql = `(
+    SELECT f.id FROM flows f
+    WHERE f.archived_at IS NULL
+      AND (
+        EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = f.id AND cf.campaign_id = ?)
+        OR (
+          f.campaign_id = ?
+          AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = f.id)
+        )
+      )
+  )`;
+
+/**
+ * 对已在外层 FROM 中、别名为 `alias` 的 flows 行判定可见性（供列表 WHERE 使用）。
+ * 绑定参数：2 个，均为 campaignId。
+ */
+export function flowVisibleForCampaignSql(alias: string): string {
+  return `(EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = ${alias}.id AND cf.campaign_id = ?)
+        OR (${alias}.campaign_id = ?
+            AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = ${alias}.id)))`;
+}
+
+/**
+ * 把 Flow id 集合展开为「可见它的 Campaign」集合，与上面两条 SQL 同语义。
+ * 用于缓存失效与运行时发布：引用关系可能来自关联，也可能来自尚未进入共享模型的镜像列。
+ */
+export function flowCampaignReferencesSql(placeholders: string): string {
+  return `
+    SELECT cf.campaign_id AS campaign_id FROM campaign_flows cf WHERE cf.flow_id IN (${placeholders})
+    UNION
+    SELECT f.campaign_id AS campaign_id FROM flows f
+      WHERE f.id IN (${placeholders})
+        AND f.campaign_id IS NOT NULL AND f.campaign_id <> ''
+        AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = f.id)`;
+}
+
+/**
+ * 「活动 Flow × 活动 Campaign」对，列固定为 (id, schema_revision, runtime_revision, campaign_id, generation)。
+ * 两段与 visibleFlowIdsSql 同源（① 有关联按关联，② 无任何关联才回退镜像列），
+ * 避免发布守门看到与点击热路径不同的 Flow 集合。
+ *
+ * 绑定参数：`campaignFilter` 在两段中各出现一次 → 共 2 个，同值，顺序为 (段1, 段2)。
+ */
+export function activeFlowCampaignScopeSql(campaignFilter: string): string {
+  const common = `f.state='active' AND f.archived_at IS NULL
+      AND c.state='active' AND c.archived_at IS NULL
+      AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')=''`;
+  return `
+    SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision,
+      c.id AS campaign_id,
+      (SELECT generation FROM flow_campaign_publications WHERE campaign_id=c.id) AS generation
+    FROM flows f
+    JOIN campaign_flows cf ON cf.flow_id = f.id
+    JOIN campaigns c ON c.id = cf.campaign_id
+    WHERE ${common} AND ${campaignFilter}
+    UNION ALL
+    SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision,
+      c.id AS campaign_id,
+      (SELECT generation FROM flow_campaign_publications WHERE campaign_id=c.id) AS generation
+    FROM flows f
+    JOIN campaigns c ON c.id = f.campaign_id
+    WHERE ${common} AND ${campaignFilter}
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = f.id)`;
+}
+
+/**
+ * Landing 作用域：引用某 Landing 的全部「活动 Flow × 活动 Campaign」对。
+ * 两段与 visibleFlowIdsSql 同源。绑定参数：6 个（两段各 3 个 landingId，顺序见调用方）。
+ */
+export function landingFlowCampaignScopeSql(): string {
+  const landing = `(
+    (f.landing_offer_mode='independent' AND EXISTS (SELECT 1 FROM flow_landing_pool p WHERE p.flow_id=f.id AND p.landing_id=? AND p.weight>0))
+    OR (f.landing_offer_mode='paired' AND (
+      (f.landing_id=? AND NOT EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0))
+      OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0 AND COALESCE(NULLIF(r.landing_id,''),f.landing_id)=?)
+    )))`;
+  const common = `f.state='active' AND f.archived_at IS NULL AND c.state='active' AND c.archived_at IS NULL
+      AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')='' AND ${landing}`;
+  return `
+    SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision,
+      c.id AS campaign_id
+    FROM flows f
+    JOIN campaign_flows cf ON cf.flow_id = f.id
+    JOIN campaigns c ON c.id = cf.campaign_id
+    WHERE ${common}
+    UNION ALL
+    SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision,
+      c.id AS campaign_id
+    FROM flows f
+    JOIN campaigns c ON c.id = f.campaign_id
+    WHERE ${common}
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = f.id)`;
+}

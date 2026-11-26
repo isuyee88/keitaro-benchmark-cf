@@ -106,6 +106,23 @@ async function activeIds(db: D1Database, table: "campaigns" | "flows", values: s
   return found;
 }
 
+/**
+ * `flows.campaign_id` 已降级为**派生镜像**，仅为回滚读路径与旧工具保留（见 flow-visibility.ts）。
+ * 每次关联集变化后重算：有剩余关联取最小的那个，没有则 NULL。
+ * 不维护它会让 detach 后的 Campaign 继续通过镜像列吃到该 Flow（P0：DELETE 返回 ok 但点击仍在跑）。
+ */
+export async function refreshFlowCampaignMirror(db: D1Database, flowId: string): Promise<void> {
+  if (!ID.test(flowId)) return;
+  await db
+    .prepare(
+      `UPDATE flows SET campaign_id = (
+         SELECT campaign_id FROM campaign_flows WHERE flow_id = ? ORDER BY campaign_id LIMIT 1
+       ) WHERE id = ?`,
+    )
+    .bind(flowId, flowId)
+    .run();
+}
+
 /** Attach one Flow to many Campaigns with Regular defaults; existing links are kept unchanged. */
 export async function attachFlows(
   db: D1Database,
@@ -129,6 +146,9 @@ export async function attachFlows(
       .run();
     attached += Number(result.meta?.changes ?? 0);
   }
+  // A brand-new shared Flow keeps a mirror while it has associations, so rollback reads and the
+  // runtime-preparation scope can still find it without going through campaign_flows.
+  if (attached > 0) await refreshFlowCampaignMirror(db, flowId);
   return { attached, skipped: requested.length - attached };
 }
 
@@ -138,7 +158,11 @@ export async function detachFlow(db: D1Database, flowId: string, campaignId: str
     .prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ?")
     .bind(campaignId, flowId)
     .run();
-  return Number(result.meta?.changes ?? 0) > 0;
+  const removed = Number(result.meta?.changes ?? 0) > 0;
+  // Recompute the mirror immediately: without this the detached Campaign still resolves the Flow
+  // through `flows.campaign_id`, so clicks keep running a Flow the API just reported as detached.
+  if (removed) await refreshFlowCampaignMirror(db, flowId);
+  return removed;
 }
 
 export async function updateCampaignFlow(

@@ -11,9 +11,11 @@
 | 回填 | 每条 `flows.campaign_id` 非空的 legacy Flow 插一条关联；先全部 Regular，再把每个 Campaign 最新的一条提升为 Default/Forced | 幂等（`ON CONFLICT DO NOTHING`） |
 | 部分唯一索引 | `idx_campaign_flows_default`、`idx_campaign_flows_forced`（`WHERE is_default = 1` / `= 2`） | `DROP INDEX` |
 | 发布扇出触发器 | `campaign_flows_publication_*`（关联写失效该 Campaign 快照）、`flow_shared_*`（Flow 主表/rows/landing_pool/offer_pool 写入扇出到所有引用 Campaign） | 逐个 `DROP TRIGGER` |
-| `flows.campaign_id` | **保留并继续维护**，降级为 legacy 读回退，不再是权威归属 | 回滚依赖它 |
+| `flows.campaign_id` | **保留并继续维护**，但已降级为**派生镜像**：每次 attach/detach 后由 `refreshFlowCampaignMirror` 重算（有剩余关联取最小的那个，无则 `NULL`），不再是权威归属 | 回滚依赖它 |
 
-回滚前提已核实：`src/lib/flow-drafts.ts` 仍把 `campaign_id` 写在 `flows` 的 INSERT/UPDATE 字段里（`fields` 数组 + `replacementCampaignId` 分支），移动 Flow 时同步 `detachFlow` + `attachFlows`。因此回退到旧版本代码后，旧代码按 `flows.campaign_id` 读到的归属与迁移前一致。
+回滚前提已核实：`src/lib/flow-drafts.ts` 仍把 `campaign_id` 写在 `flows` 的 INSERT/UPDATE 字段里（`fields` 数组 + `replacementCampaignId` 分支），移动 Flow 时同步 `detachFlow` + `attachFlows`。
+
+**注意镜像列与迁移前的差异**：一旦某个 Flow 被多个 Campaign 关联过，`flows.campaign_id` 的取值由 `refreshFlowCampaignMirror` 决定（剩余关联中最小的 campaign id），不再等于迁移前的原归属。因此回退到旧版本代码后，旧代码对该 Flow 的归属判断是「多归属压缩成一个」，而不是「迁移前原值」；这正是第 6 节所述模型回退固有限制的具体表现，回滚评估时必须按此口径判断影响面，不能假设归属与迁移前逐条一致。
 
 ## 2. 部署前检查
 
@@ -104,7 +106,7 @@ WHERE is_default = 0
 
 1. 回滚 Worker 代码到迁移前版本（`ops/run.mjs deploy prod --yes` 走正常发布通道，禁止裸 `wrangler deploy`）。
 2. 确认点击与快照恢复正常：`node ops/scripts/dev/cloud-health.mjs`（`/api/health` 200）。
-3. 数据层**保持不动**。旧代码只读 `flows.campaign_id`，该列全程由新代码维护，因此无需删表；`campaign_flows` 留在库里不影响旧代码。
+3. 数据层**保持不动**。旧代码只读 `flows.campaign_id`，该列由新代码按剩余关联持续重算（多归属压缩为最小的 campaign id），因此无需删表；`campaign_flows` 留在库里不影响旧代码。回滚前先按第 1 节的镜像列口径核对哪些 Flow 是多归属，避免把「压缩后的归属」误判成数据丢失。
 4. 只有在确认要彻底放弃共享 Flow 模型、且已取得用户书面批准后，才执行：
 
 ```sql

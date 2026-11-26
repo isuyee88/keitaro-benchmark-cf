@@ -4,6 +4,7 @@
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
 import { attachIndependentRuntimeVersions, type LandingPublicationEnvironment } from "./runtime-publication";
+import { visibleFlowIdsSql, flowCampaignReferencesSql } from "./flow-visibility";
 export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
@@ -138,17 +139,9 @@ async function writeCampaignFlowSnapshot(
     await kv.delete(key);
     return;
   }
-  // Shared flows come from campaign_flows; legacy rows without an association still resolve
-  // from flows.campaign_id until the backfill/rollout completes.
-  const visibleFlows = `(
-    SELECT f.id FROM flows f
-      JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
-    WHERE f.archived_at IS NULL
-    UNION
-    SELECT f.id FROM flows f
-    WHERE f.campaign_id = ? AND f.archived_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = f.id)
-  )`;
+  // Shared flows come from campaign_flows; the legacy mirror column still resolves only while the
+  // Flow has no association at all (see flow-visibility.ts for the full rule).
+  const visibleFlows = visibleFlowIdsSql;
   // One D1 read transaction prevents old parent revisions from being paired with new children.
   const results = await db.batch<Record<string, unknown>>([
     db
@@ -244,18 +237,37 @@ export async function syncLandingFlowVersions(
   environment: LandingPublicationEnvironment = {},
 ) {
   if (!kv) return;
-  const references = await db
+  // Shared Flows reach a Landing through the association, not the mirror column; a legacy row
+  // still counts while it has no association at all (see flow-visibility.ts).
+  const referenced = await db
     .prepare(
-      `SELECT DISTINCT campaign_id FROM flows
-    WHERE archived_at IS NULL AND (landing_id=? OR id IN (SELECT flow_id FROM flow_landing_pool WHERE landing_id = ?)
-      OR id IN (SELECT flow_id FROM flow_schema_rows WHERE landing_id=?))`,
+      `SELECT f.id FROM flows f
+       WHERE f.archived_at IS NULL
+         AND (f.landing_id = ?
+           OR EXISTS (SELECT 1 FROM flow_landing_pool p WHERE p.flow_id = f.id AND p.landing_id = ?)
+           OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id = f.id AND r.landing_id = ?))`,
     )
     .bind(landingId, landingId, landingId)
-    .all<{ campaign_id: string }>();
+    .all<{ id: string }>();
+  const flowIds = (referenced.results ?? []).map((row) => String(row.id));
+  if (flowIds.length === 0) return;
+  const found: string[] = [];
+  // flowCampaignReferencesSql repeats the placeholder list twice (association branch + legacy
+  // branch), so a 99-id chunk would bind 198 parameters — over the D1 cap of 100.
+  const CHUNK = 49;
+  for (let offset = 0; offset < flowIds.length; offset += CHUNK) {
+    const chunk = flowIds.slice(offset, offset + CHUNK);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = await db
+      .prepare(flowCampaignReferencesSql(placeholders))
+      .bind(...chunk, ...chunk)
+      .all<{ campaign_id: string | null }>();
+    found.push(...(rows.results ?? []).map((row) => String(row.campaign_id ?? "")).filter(Boolean));
+  }
   let failed = false;
-  for (const row of references.results) {
+  for (const campaignId of [...new Set(found)]) {
     try {
-      await syncCampaignFlows(kv, db, String(row.campaign_id), environment);
+      await syncCampaignFlows(kv, db, campaignId, environment);
     } catch {
       failed = true;
     }
