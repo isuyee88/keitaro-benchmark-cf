@@ -141,6 +141,28 @@ DROP TABLE IF EXISTS campaign_flows;
 
 第 4 步是**不可逆删除**，按仓库红线须单独取得用户明确批准；回填数据丢失后只能靠 `flows.campaign_id` 重建单归属，多 Campaign 共享关系不可恢复。
 
+**回滚演练结论（本地 SQL 层，2026-11-27，D1 尚未部署）**
+
+第 3 步「数据层保持不动即可」不是推断，而是把两条读路径跑在同一份发布后数据上得到的结论。演练用 `node:sqlite` 内存库：应用 `0001..0062` 并按迁移前形状播种（C1 有 Default+Weighted，C2 有 Default+Regular），记录迁移前答案；应用 `0063` 后执行一次真实发布形态的操作集——把 C1 的 Weighted Flow 共享给 C2、经 attach API 设 per-Campaign 覆盖、编辑 Flow 自身路由并传播到关联、detach C2 唯一的 Regular Flow，再按 `MIRROR_UPDATE_SQL` 重算镜像；然后分别用**共享读路径**和**回滚后的 legacy 读路径**求值：
+
+```text
+DRILL=0
+shared    C1: 10 kind=1 w=60 p=1 …. 11 kind=0 w=40 p=2 ….
+          C2: 11 kind=0 w=25 p=4 …. 20 kind=1 w=100 p=1 ….
+rolledBack C1: 10 kind=1 w=60 p=1 …. 11 kind=0 w=40 p=2 ….
+          C2: 20 kind=1 w=100 p=1 ….
+documented: C2/11 —— Flow 被 ≥2 个 Campaign 共享，回滚后只归属镜像那个（本演练为 C1）
+failures: []
+```
+
+判据是四条：① 任何 Campaign 不得在回滚后**失去全部路由**（真实故障）；② 仍可见的 Flow 不得出现「文档未记载」的路由变化；③ 不得出现回滚后才有的、共享模型下不可见的 Flow；④ 任何**零关联** Flow 的镜像列必须是 `NULL`（否则旧代码会通过陈旧镜像继续服务一个已被 detach 的 Flow——正是 `detachFlow` 的 DELETE+重算同批要防的 P0）。演练结果：C1 的路由在回滚前后完全一致；C2 只少了共享扩展的 Flow 11，属于第 1 节与第 6 节已记载的多归属退化；`failures` 为空。
+
+判据③单独说明：把「共享读路径」与「回滚后读路径」直接对比**看不出**陈旧镜像——两条路径都会返回该 Flow，只是理由不同。因此判据④直接查关联表与镜像列的一致性，而不是靠两条读路径互相印证。这一点有负载性测试覆盖（把某个零关联 Flow 的镜像改成非 NULL，演练必须报 `mirror names a Campaign but the Flow has no association`）。
+
+复跑入口：`node ops/scripts/dev/campaign-flows-rollback-drill.test.mjs`（3 项：结论成立 / fixture 形状 / 陈旧镜像必须被抓到）。测试从 `migrations/` 目录**现场读取**迁移文件，不复制一份 SQL，因此迁移改动后演练口径自动跟随；本段结论与测试任一改动必须同步另一处。
+
+**这次演练证明与不证明什么**：它证明「数据形状无需变动、旧代码仍能对每个 Campaign 选出非空路由」；它**不**证明生产部署本身可回滚——真实回滚仍是部署后执行 `ops/run.mjs deploy prod --yes` 到迁移前版本 + `cloud-health.mjs` 复核，尚未在本机以外验证。
+
 ## 6. 已知边界
 
 - 回滚后共享关系（一个 Flow 被多个 Campaign 引用）会退化为只有 `flows.campaign_id` 那一个归属生效；这是模型回退的固有限制，不是缺陷。
