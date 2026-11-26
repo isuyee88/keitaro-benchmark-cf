@@ -140,3 +140,82 @@ test("C1 attach search filters the picker without touching the panel", async ({ 
   // 搜索只作用于选择器：右栏仍展示已关联的 Flow。
   await expect(page.getByTestId("campaign-flows").getByRole("row", { name: /Alpha Shared/ })).toBeVisible();
 });
+
+// C3：在 Campaign 内新建 Flow——提交体带 campaign_id，服务端 writeFlow 已自动关联（B2a B4），
+// 因此前端不应再多打一次 attach；新 Flow 应直接出现在右栏（回服务端重读后）。
+test("C3 a Flow created inside a Campaign is linked by the create call alone, with no extra attach", async ({
+  page,
+}) => {
+  await mockSettingsApi(page);
+  await mockCampaignClickApiMetadata(page);
+  const created: Row[] = [];
+  const creates: Row[] = [];
+  const attaches: string[] = [];
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const method = request.method();
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (url.pathname.includes("settings") || url.pathname.includes("branding") || url.pathname.includes("archive"))
+      return route.fallback();
+    if (url.pathname === "/api/admin/auth/me") return json({ ok: true, sub: "admin", iat: 1, exp: 9999999999 });
+    if (url.pathname.includes("monitoring-tasks")) return json({ ok: true, tasks: [], events: [], total: 0 });
+    if (url.pathname === "/api/report/group") return json({ ok: true, dims: ["flowId"], rows: [], has_more: false });
+    if (url.pathname === "/api/admin/tracking-links")
+      return json({ ok: true, url: "", token: null, campaignId: "1", offerId: "", issuedAt: "" });
+    if (url.pathname === "/api/admin/campaigns/1")
+      return json({ ok: true, row: { id: "1", name: "Campaign One", state: "active" } });
+    if (/^\/api\/admin\/flows\/\d+\/attach$/.test(url.pathname)) {
+      attaches.push(`${method} ${url.pathname}`);
+      return json({ ok: true, attached: 1, skipped: 0 }, 201);
+    }
+    if (url.pathname === "/api/admin/flows" && method === "POST") {
+      const body = request.postDataJSON() as Row;
+      creates.push(body);
+      const row: Row = {
+        ...body,
+        id: "20",
+        campaign_id: "1",
+        campaign_ids: ["1"],
+        is_default: 0,
+        weight: 100,
+        position: 0,
+        state: "active",
+        collect_clicks: 1,
+        schema_rows: [],
+        landing_pool: [],
+        offer_pool: [],
+      };
+      created.push(row);
+      return json({ ok: true, row, monitoring_tasks: [] }, 201);
+    }
+    if (url.pathname === "/api/admin/flows") {
+      const campaignId = url.searchParams.get("campaign_id");
+      const rows = campaignId
+        ? created.filter((flow) => (flow.campaign_ids as string[]).includes(campaignId))
+        : created;
+      return json({ ok: true, limit: 250, offset: 0, total: rows.length, rows });
+    }
+    return json({ ok: true, rows: [], total: 0, limit: 100, offset: 0, settings: {}, logo: null, favicon: null });
+  });
+
+  await page.goto("/campaigns/1");
+  await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
+  await expect(editor).toBeVisible();
+  await editor.getByLabel("Flow name", { exact: true }).fill("Inline Created");
+  await editor.getByRole("button", { name: "Schema", exact: true }).click();
+  await editor.getByRole("radio", { name: "Direct URL", exact: true }).check();
+  await editor.getByRole("textbox", { name: "Direct URL", exact: true }).fill("https://landing.example.org/go");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+
+  await expect(editor).toBeHidden();
+  await expect.poll(() => creates.length).toBe(1);
+  // 创建时即带上当前 Campaign，服务端据此自动关联。
+  expect(creates[0]).toMatchObject({ name: "Inline Created", campaign_id: "1" });
+  // 不再额外打 attach。
+  expect(attaches).toEqual([]);
+  // 新 Flow 直接出现在右栏。
+  await expect(page.getByTestId("campaign-flows").getByRole("row", { name: /Inline Created/ })).toBeVisible();
+});
