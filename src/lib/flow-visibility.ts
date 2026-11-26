@@ -46,6 +46,78 @@ export function flowVisibleForCampaignSql(alias: string): string {
 }
 
 /**
+ * 「Flow × 可见它的 Campaign」对，与上面两条 SQL 同语义（含未进入共享模型的旧 Flow 走镜像列那一支）。
+ * 列固定：flow_id、campaign_id（TEXT）、linked（1=关联行 / 0=镜像列回退）、
+ * weight、position、is_default、state、collect_clicks（linked=0 时全为 NULL，用 `linkedFlowColumns` 合并）。
+ * **无绑定参数**，可直接作为 FROM 子查询 JOIN。仅用于枚举型读取器（管理端/定时任务）；
+ * 单点读取请用 `flowVisibleForCampaignExprSql` 走索引化的相关子查询。
+ */
+export function flowCampaignLinkSql(): string {
+  return `
+    SELECT f.id AS flow_id, CAST(c.id AS TEXT) AS campaign_id, 1 AS linked,
+      cf.weight AS weight, cf.position AS position, cf.is_default AS is_default,
+      cf.state AS state, cf.collect_clicks AS collect_clicks
+    FROM flows f
+    JOIN campaign_flows cf ON cf.flow_id = f.id
+    JOIN campaigns c ON c.id = cf.campaign_id
+    UNION ALL
+    SELECT f.id, CAST(f.campaign_id AS TEXT), 0, NULL, NULL, NULL, NULL, NULL
+    FROM flows f
+    WHERE f.campaign_id IS NOT NULL AND f.campaign_id <> ''
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = f.id)`;
+}
+
+/**
+ * 对已在外层 FROM 中、别名为 `alias` 的 flows 行判定可见性，Campaign 以 SQL 表达式给出
+ * （外层已 JOIN 到 campaigns 时用 `c.id`），**不占绑定参数**。语义与 `flowVisibleForCampaignSql` 相同。
+ */
+export function flowVisibleForCampaignExprSql(alias: string, campaignExpr: string): string {
+  return `(EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = ${alias}.id AND cf.campaign_id = ${campaignExpr})
+        OR (${alias}.campaign_id = ${campaignExpr}
+            AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = ${alias}.id)))`;
+}
+
+/**
+ * 「本 Campaign 实际生效」的路由字段表达式：关联行存在则用关联值，否则回退 Flow 自身列。
+ * 与 `live-click-config.ts` / `flow-config.ts` 的 AS 列表同语义。
+ *
+ * `link` 可以是 `campaign_flows` 的 LEFT JOIN 别名（此时按 `campaign_id IS NULL` 判定回退），
+ * 也可以是 `flowCampaignLinkSql()` 的子查询别名（此时按 `linked=0` 判定回退）。
+ */
+export function linkedFlowColumns(flow = "f", link = "cf", linkedColumn = "campaign_id") {
+  const fallback = `${link}.${linkedColumn} IS NULL`;
+  return {
+    weight: `COALESCE(${link}.weight,${flow}.weight)`,
+    position: `COALESCE(${link}.position,${flow}.position)`,
+    isDefault: `COALESCE(${link}.is_default,${flow}.is_default)`,
+    collectClicks: `COALESCE(${link}.collect_clicks,${flow}.collect_clicks)`,
+    state: `CASE WHEN ${fallback} THEN ${flow}.state
+      WHEN ${flow}.state='active' AND ${link}.state='active' THEN 'active' ELSE 'inactive' END`,
+  };
+}
+
+/**
+ * 「Campaign 是否有一个生效的 Default(1)/Forced(2) Flow」——用于 Campaign 级 fallback 判定
+ * （如默认 Offer 是否真的会被执行）。Campaign 以表达式给出，**不占绑定参数**。
+ *
+ * `emptyFiltersOnly` 对应旧实现里「Forced Flow 带非空 filters 时不算无条件拦下默认 Offer」的口径。
+ */
+export function campaignLiveFlowSql(campaignExpr: string, kind: 1 | 2, emptyFiltersOnly = false): string {
+  const filters = emptyFiltersOnly ? " AND (f.filters IS NULL OR f.filters IN ('','[]','{}'))" : "";
+  return `EXISTS (
+    SELECT 1 FROM flows f
+    LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ${campaignExpr}
+    WHERE f.state='active' AND f.archived_at IS NULL${filters}
+      AND COALESCE(cf.is_default,f.is_default)=${kind}
+      AND (
+        (cf.flow_id IS NOT NULL AND cf.state='active')
+        OR (cf.flow_id IS NULL AND f.campaign_id = ${campaignExpr}
+          AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = f.id))
+      )
+  )`;
+}
+
+/**
  * 把 Flow id 集合展开为「可见它的 Campaign」集合，与上面两条 SQL 同语义。
  * 用于缓存失效与运行时发布：引用关系可能来自关联，也可能来自尚未进入共享模型的镜像列。
  */

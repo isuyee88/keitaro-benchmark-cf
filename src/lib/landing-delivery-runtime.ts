@@ -22,6 +22,7 @@ import {
   type IndependentTargetBinding,
   type IndependentTargetChoice,
 } from "./independent-runtime";
+import { visibleFlowIdsSql as visibleFlowIds } from "./flow-visibility";
 import { buildLandingRedirectUrl, createLandingRedirectResponse } from "./click-response";
 import type { DeferTask } from "./outbound-subid";
 import { createCt3 } from "./ct3";
@@ -143,11 +144,15 @@ export async function loadDeliverySideEffectControls(database: D1Database, campa
         LEFT JOIN app_settings m ON m.key='main'`),
       db
         .prepare(
-          `SELECT f.id AS flow_id FROM flows f JOIN campaigns c ON c.id=f.campaign_id
-          WHERE c.id=? AND c.state='active' AND c.archived_at IS NULL
-            AND f.state='active' AND f.archived_at IS NULL AND f.collect_clicks=1`,
+          `SELECT f.id AS flow_id FROM flows f
+          LEFT JOIN campaign_flows cf ON cf.flow_id=f.id AND cf.campaign_id=?
+          WHERE f.id IN ${visibleFlowIds}
+            AND EXISTS (SELECT 1 FROM campaigns c WHERE c.id=? AND c.state='active' AND c.archived_at IS NULL)
+            AND f.state='active' AND f.archived_at IS NULL
+            AND (cf.flow_id IS NULL OR cf.state='active')
+            AND COALESCE(cf.collect_clicks,f.collect_clicks)=1`,
         )
-        .bind(campaignId),
+        .bind(campaignId, campaignId, campaignId, campaignId),
     ]),
   );
   const settings = reads[0]?.results?.[0];
@@ -179,20 +184,28 @@ async function prepareDeliveryOfferResponse(
   };
 }
 async function currentFlow(db: D1Database, version: FlowDeliveryVersion): Promise<CurrentFlow | null> {
+  // Membership and the per-Campaign routing state come from the association rule, never from the
+  // `flows.campaign_id` mirror: that column names one arbitrary association, so a shared Flow
+  // would look inactive in every other Campaign it is attached to.
   return storage(() =>
     primary(db)
       .prepare(
         `
-    SELECT f.collect_clicks,c.parameters,c.use_title_as_keyword,
+    SELECT COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,c.parameters,c.use_title_as_keyword,
       p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
-    FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+    FROM flows f JOIN campaigns c ON c.id=?
+    LEFT JOIN campaign_flows cf ON cf.flow_id=f.id AND cf.campaign_id=c.id
     LEFT JOIN app_settings p ON p.key='privacy' LEFT JOIN app_settings m ON m.key='main'
-    WHERE f.id=? AND c.id=? AND f.state='active' AND c.state='active'
-      AND f.archived_at IS NULL AND c.archived_at IS NULL AND f.landing_offer_mode=?
+    WHERE f.id=? AND c.state='active' AND c.archived_at IS NULL AND f.archived_at IS NULL
+      AND f.landing_offer_mode=?
+      AND (CASE WHEN cf.campaign_id IS NULL THEN f.state
+        WHEN f.state='active' AND cf.state='active' THEN 'active' ELSE 'inactive' END)='active'
       AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')=''
+      AND (cf.flow_id IS NOT NULL OR (f.campaign_id=c.id
+        AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id=f.id)))
   `,
       )
-      .bind(version.flowId, version.campaignId, version.mode)
+      .bind(version.campaignId, version.flowId, version.mode)
       .first<CurrentFlow>(),
   );
 }

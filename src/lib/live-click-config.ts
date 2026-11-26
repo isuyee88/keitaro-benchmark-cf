@@ -89,10 +89,12 @@ export async function loadLiveClickConfig(
     db
       .prepare(
         `WITH current_versions AS (SELECT v.*,ROW_NUMBER() OVER (PARTITION BY v.flow_id ORDER BY v.created_at DESC,v.flow_version_id) version_rank
-      FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id WHERE f.id IN ${visibleFlowIds} AND ${currentDeliveryVersionSql()})
+      FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id WHERE f.id IN ${visibleFlowIds} AND ${currentDeliveryVersionSql("f", "v", "?")})
       SELECT flow_id,flow_version_id,payload_json FROM current_versions WHERE version_rank=1`,
       )
-      .bind(campaignId, campaignId),
+      // 5 binds: 2 for ${visibleFlowIds}, then 3 inside currentDeliveryVersionSql — the payload's
+      // `campaignId` plus the two per-Campaign default-Offer fallbacks in its `pairs` CTE.
+      .bind(campaignId, campaignId, campaignId, campaignId, campaignId),
     db
       .prepare(
         `SELECT f.id, EXISTS (SELECT 1 FROM runtime_flow_versions v WHERE v.flow_id=f.id

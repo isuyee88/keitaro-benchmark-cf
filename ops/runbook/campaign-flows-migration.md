@@ -7,7 +7,7 @@
 
 | 对象 | 变更 | 可逆性 |
 |---|---|---|
-| 新表 `campaign_flows` | Campaign ↔ Flow 关联表；路由字段（weight / position / is_default / state / collect_clicks）落在关联上 | `DROP TABLE` 即可回退（无外部 FK） |
+| 新表 `campaign_flows` | Campaign ↔ Flow 关联表；路由字段（weight / position / is_default / state / collect_clicks）落在关联上 | 需**先** `DROP TRIGGER`（`campaign_flows_publication_*` / `flow_shared_*` 仍引用本表）再 `DROP TABLE`；无外部 FK，顺序见第 5 节 |
 | 回填 | 每条 `flows.campaign_id` 非空的 legacy Flow 插一条关联；先全部 Regular，再把每个 Campaign 最新的一条提升为 Default/Forced | 幂等（`ON CONFLICT DO NOTHING`） |
 | 部分唯一索引 | `idx_campaign_flows_default`、`idx_campaign_flows_forced`（`WHERE is_default = 1` / `= 2`） | `DROP INDEX` |
 | 发布扇出触发器 | `campaign_flows_publication_*`（关联写失效该 Campaign 快照）、`flow_shared_*`（Flow 主表/rows/landing_pool/offer_pool 写入扇出到所有引用 Campaign） | 逐个 `DROP TRIGGER` |

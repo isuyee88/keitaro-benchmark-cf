@@ -226,52 +226,81 @@ export async function attachFlows(
  * association's copy of those fields — without this, editing a legacy Flow would keep routing on
  * the values captured when the association was seeded.
  *
- * Only the fields that changed on the Flow row are propagated: a Campaign that tuned its own
- * weight through `PATCH /flows/:id/attach/:campaignId` must not have that override reverted by an
- * unrelated edit to the Flow's `state`.
+ * A shared Flow has one association per Campaign, so the edit reaches **every** Campaign that still
+ * holds the value the Flow had before this edit (`previous`, read before the row was written).
+ * Associations that were tuned through `PATCH /flows/:id/attach/:campaignId` hold a different value
+ * and are left alone: they are per-Campaign overrides, and reverting them on an unrelated edit to
+ * the Flow's `state` is exactly what this predicate exists to prevent. `is_default` additionally
+ * never lands in a Default/Forced slot another Flow already owns in that Campaign.
  */
 export async function mirrorFlowRoutingToAssociation(
   db: D1Database,
   flowId: string,
-  campaignId: string | null | undefined,
+  previous: Partial<CampaignFlowPatch> | null | undefined,
   changed: ReadonlyArray<keyof CampaignFlowPatch>,
 ): Promise<void> {
-  if (!ID.test(flowId) || !campaignId || !ID.test(campaignId) || changed.length === 0) return;
+  if (!ID.test(flowId) || !previous || changed.length === 0) return;
   const seed = await flowRoutingSeed(db, flowId);
   if (!seed) return;
   const assignments: string[] = [];
-  const bindings: unknown[] = [];
+  // SET placeholders and WHERE placeholders are separate runs in the emitted SQL, so their bindings
+  // must be collected separately — interleaving them only happens to line up for one changed field.
+  const setBindings: unknown[] = [];
+  const guard: string[] = [];
+  const guardBindings: unknown[] = [];
+  const value = (field: keyof CampaignFlowPatch, raw: unknown) =>
+    field === "state" ? String(raw ?? "active") : Number(raw ?? 0);
   for (const field of changed) {
-    if (field === "is_default") {
-      const wanted = Number(seed.is_default);
-      // Never take a Default/Forced slot another Flow already owns in this Campaign.
-      const holder = await occupiedKinds(db, [campaignId], flowId);
-      const occupied = wanted !== 0 && (holder.get(campaignId)?.has(wanted) ?? false);
-      assignments.push("is_default = ?");
-      bindings.push(occupied ? 0 : wanted);
-      continue;
+    const prior = value(field, previous[field]);
+    assignments.push(`${field} = CASE WHEN ${field} = ? THEN ? ELSE ${field} END`);
+    setBindings.push(prior, value(field, seed[field]));
+    guard.push(`${field} = ?`);
+    guardBindings.push(prior);
+  }
+  // Taking a Default/Forced slot is only safe where no other Flow already holds it in that
+  // Campaign; demotions to Regular are unconditional.
+  const seedKind = Number(seed.is_default);
+  if (changed.includes("is_default") && seedKind !== 0) {
+    const holders = await db
+      .prepare(
+        `SELECT DISTINCT campaign_id FROM campaign_flows
+         WHERE is_default = ? AND flow_id <> ?
+           AND campaign_id IN (SELECT campaign_id FROM campaign_flows WHERE flow_id = ?)`,
+      )
+      .bind(seedKind, flowId, flowId)
+      .all<{ campaign_id: string }>();
+    for (const row of holders.results ?? []) {
+      guard.push("campaign_id <> ?");
+      guardBindings.push(String(row.campaign_id));
     }
-    assignments.push(`${field} = ?`);
-    bindings.push(field === "state" ? String(seed.state) : Number(seed[field]));
   }
   assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+  guard.push("flow_id = ?");
+  guardBindings.push(flowId);
   await db
-    .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE campaign_id = ? AND flow_id = ?`)
-    .bind(...bindings, campaignId, flowId)
+    .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE ${guard.join(" AND ")}`)
+    .bind(...setBindings, ...guardBindings)
     .run();
 }
 
 export async function detachFlow(db: D1Database, flowId: string, campaignId: string): Promise<boolean> {
   if (!ID.test(flowId) || !ID.test(campaignId)) return false;
-  const result = await db
-    .prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ?")
-    .bind(campaignId, flowId)
-    .run();
-  const removed = Number(result.meta?.changes ?? 0) > 0;
-  // Recompute the mirror immediately: without this the detached Campaign still resolves the Flow
-  // through `flows.campaign_id`, so clicks keep running a Flow the API just reported as detached.
-  if (removed) await refreshFlowCampaignMirror(db, flowId);
-  return removed;
+  // The delete and the mirror recompute are one batch: D1 runs a batch atomically, so no reader
+  // can observe a Flow that is unlinked but still resolving through a stale `flows.campaign_id`.
+  // A crash between the two statements would otherwise leave the detached Campaign serving it.
+  const [deleted] = await db.batch([
+    db.prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ?").bind(campaignId, flowId),
+    // Recompute unconditionally: the statement is keyed by flow_id, so it is already a no-op when
+    // nothing was deleted, and keeping it in the same batch is what makes the ordering a guarantee.
+    db
+      .prepare(
+        `UPDATE flows SET campaign_id = (
+           SELECT campaign_id FROM campaign_flows WHERE flow_id = ? ORDER BY campaign_id LIMIT 1
+         ) WHERE id = ?`,
+      )
+      .bind(flowId, flowId),
+  ]);
+  return Number(deleted.meta?.changes ?? 0) > 0;
 }
 
 export async function updateCampaignFlow(

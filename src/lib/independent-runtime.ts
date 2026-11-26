@@ -82,15 +82,28 @@ export type RuntimeOfferVersion = Pick<
   "campaignId" | "flowId" | "schemaRevision" | "offerSelection"
 >;
 
+/**
+ * Current authority for one (Flow, Campaign) pair. Membership comes from the association rule, not
+ * from `flows.campaign_id` — that column is a derived mirror naming one arbitrary association, so
+ * a shared Flow would look inactive in every other Campaign it is attached to.
+ */
 async function currentFlow(db: D1Database, version: FlowRuntimeVersion): Promise<CurrentFlow | null> {
   return storageRead(() =>
     primary(db)
       .prepare(
-        `SELECT f.collect_clicks,c.parameters,c.use_title_as_keyword FROM flows f JOIN campaigns c ON c.id=f.campaign_id
-    WHERE f.id=? AND c.id=? AND f.state='active' AND c.state='active'
-    AND f.archived_at IS NULL AND c.archived_at IS NULL AND f.landing_offer_mode='independent'`,
+        `SELECT COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,
+          c.parameters,c.use_title_as_keyword
+    FROM flows f
+    JOIN campaigns c ON c.id=?
+    LEFT JOIN campaign_flows cf ON cf.flow_id=f.id AND cf.campaign_id=c.id
+    WHERE f.id=? AND c.state='active' AND c.archived_at IS NULL AND f.archived_at IS NULL
+    AND f.landing_offer_mode='independent'
+    AND (CASE WHEN cf.campaign_id IS NULL THEN f.state
+      WHEN f.state='active' AND cf.state='active' THEN 'active' ELSE 'inactive' END)='active'
+    AND (cf.flow_id IS NOT NULL OR (f.campaign_id=c.id
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id=f.id)))`,
       )
-      .bind(version.flowId, version.campaignId)
+      .bind(version.campaignId, version.flowId)
       .first<CurrentFlow>(),
   );
 }

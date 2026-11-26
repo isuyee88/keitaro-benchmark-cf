@@ -13,7 +13,13 @@ import {
   type EntityQuery,
 } from "./entities";
 import { loadFlowDetail, syncCampaignFlows } from "./flow-config";
-import { attachFlows, detachFlow, listFlowCampaigns, mirrorFlowRoutingToAssociation } from "./campaign-flows";
+import {
+  attachFlows,
+  detachFlow,
+  listFlowCampaigns,
+  mirrorFlowRoutingToAssociation,
+  type CampaignFlowPatch,
+} from "./campaign-flows";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
 import { independentActivationError, independentLandingGuard } from "./independent-activation";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
@@ -538,11 +544,14 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   if (next.campaign_id) await attachFlows(c.env.DB, flowId, [String(next.campaign_id)]);
   // The hot path reads weight/position/is_default/state/collect_clicks from the association, so an
   // edit that only changed the Flow row would otherwise keep routing on the seeded values.
-  // Only the fields that actually changed are pushed, so a Campaign's own override survives.
+  // Only fields that actually changed are pushed, and only into associations still holding the
+  // pre-edit value — a Campaign's own override through the attach API survives untouched.
   await mirrorFlowRoutingToAssociation(
     c.env.DB,
     flowId,
-    next.campaign_id as string | null,
+    before
+      ? (Object.fromEntries(ROUTING_FIELDS.map((field) => [field, before[field]])) as Partial<CampaignFlowPatch>)
+      : null,
     ROUTING_FIELDS.filter((field) => !before || !equal(before[field], next[field])),
   );
   const campaigns = new Set([

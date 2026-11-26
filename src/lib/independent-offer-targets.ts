@@ -1,6 +1,7 @@
 import type { EntityQuery } from "./entities";
 import { MAX_ALTERNATIVE_HOPS } from "./offer-capacity";
 import { loadFlowDetail } from "./flow-config";
+import { flowCampaignLinkSql } from "./flow-visibility";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
 
 type Row = Record<string, unknown>;
@@ -121,11 +122,16 @@ export async function prepareIndependentOfferTargets(
   });
 }
 
-const liveIndependent = `SELECT f.id,f.campaign_id,f.schema_revision,f.runtime_revision,
-  (SELECT generation FROM flow_campaign_publications WHERE campaign_id=f.campaign_id) AS generation
-  FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+// One row per (Flow, Campaign) pair that can actually execute it. The mirror column names only one
+// arbitrary association, so a shared Flow's other Campaigns were unaudited and their publication
+// generation was read from the wrong Campaign.
+const liveIndependent = `SELECT f.id,link.campaign_id AS campaign_id,f.schema_revision,f.runtime_revision,
+  (SELECT generation FROM flow_campaign_publications WHERE campaign_id=link.campaign_id) AS generation
+  FROM flows f
+  JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
+  JOIN campaigns c ON CAST(c.id AS TEXT)=link.campaign_id
   WHERE f.state='active' AND f.archived_at IS NULL AND f.landing_offer_mode='independent'
-  AND c.state='active' AND c.archived_at IS NULL`;
+  AND c.state='active' AND c.archived_at IS NULL AND (link.linked=0 OR link.state='active')`;
 
 /** A reverse dependency includes configured capacity alternatives, even before the cap fills. */
 const offerScope = `${liveIndependent} AND f.id IN (WITH RECURSIVE reachable(flow_id,offer_id,depth) AS (

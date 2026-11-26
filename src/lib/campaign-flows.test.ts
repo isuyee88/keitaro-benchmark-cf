@@ -11,6 +11,7 @@ import {
   updateCampaignFlow,
 } from "./campaign-flows";
 import { loadLiveClickConfig } from "./live-click-config";
+import { loadFlowDeliveryVersion } from "./runtime-delivery-versions";
 import { syncCampaignFlows } from "./flow-config";
 import { createTestD1 } from "./testing/sqlite-d1";
 
@@ -95,10 +96,54 @@ describe("campaign flow associations", () => {
     await attachFlows(db, "10", ["2"]);
     expect(await updateCampaignFlow(db, "10", "2", { weight: 25 })).toEqual({ ok: true });
     await db.prepare("UPDATE flows SET state = 'inactive' WHERE id = 10").run();
-    await mirrorFlowRoutingToAssociation(db, "10", "2", ["state"]);
+    // The pre-edit Flow row is what decides which associations are still un-overridden.
+    await mirrorFlowRoutingToAssociation(db, "10", { state: "active", weight: 100 }, ["state"]);
     expect(
       await db.prepare("SELECT weight, state FROM campaign_flows WHERE campaign_id = '2' AND flow_id = '10'").first(),
     ).toEqual({ weight: 25, state: "inactive" });
+  });
+
+  // SET and WHERE placeholders are separate runs in the emitted SQL. Collecting their bindings
+  // interleaved only lines up for a single changed field, so this pins the multi-field case.
+  it("propagates several changed routing fields in one statement", async () => {
+    await backfillCampaignFlows(db);
+    await attachFlows(db, "10", ["2"]);
+    await db.prepare("UPDATE flows SET state='inactive', weight=40, position=7, collect_clicks=0 WHERE id=10").run();
+    await mirrorFlowRoutingToAssociation(db, "10", { state: "active", weight: 100, position: 0, collect_clicks: 1 }, [
+      "state",
+      "weight",
+      "position",
+      "collect_clicks",
+    ]);
+    const rows = await db
+      .prepare(
+        "SELECT campaign_id, weight, position, state, collect_clicks FROM campaign_flows WHERE flow_id = '10' ORDER BY campaign_id",
+      )
+      .all();
+    expect(rows.results).toEqual([
+      { campaign_id: "1", weight: 40, position: 7, state: "inactive", collect_clicks: 0 },
+      { campaign_id: "2", weight: 40, position: 7, state: "inactive", collect_clicks: 0 },
+    ]);
+  });
+
+  // P2-1: a shared Flow has one association per Campaign, so a Flow-row edit that reaches only the
+  // mirror owner leaves every other Campaign routing on stale values.
+  it("propagates a Flow edit to every Campaign that has not overridden the field", async () => {
+    await backfillCampaignFlows(db);
+    await db.prepare("INSERT INTO campaigns (id, name) VALUES (3, 'Campaign Three')").run();
+    await attachFlows(db, "10", ["2", "3"]);
+    await updateCampaignFlow(db, "10", "2", { weight: 25 });
+    await db.prepare("UPDATE flows SET state = 'inactive' WHERE id = 10").run();
+    await mirrorFlowRoutingToAssociation(db, "10", { state: "active", weight: 100 }, ["state"]);
+    const rows = await db
+      .prepare("SELECT campaign_id, weight, state FROM campaign_flows WHERE flow_id = '10' ORDER BY campaign_id")
+      .all();
+    // Campaign 2 kept its tuned weight but received the state; Campaign 3 had no override at all.
+    expect(rows.results).toEqual([
+      { campaign_id: "1", weight: 100, state: "inactive" },
+      { campaign_id: "2", weight: 25, state: "inactive" },
+      { campaign_id: "3", weight: 100, state: "inactive" },
+    ]);
   });
 
   it("keeps the Flow attached as Regular when the Campaign already holds that Default", async () => {
@@ -236,6 +281,71 @@ describe("campaign flow associations", () => {
 
       const flow = (await loadLiveClickConfig(db, "1"))!.flows.find((entry) => entry.flowId === "14");
       expect(flow?.flowVersionId).toMatch(/^[a-f0-9]{64}$/);
+    });
+
+    // P0 regression guard. The first shared-Flow tests all attached to a single Campaign, so the
+    // mirror column (`flows.campaign_id`, which names one arbitrary association) happened to agree
+    // with the request Campaign and every mirror-keyed reader passed. Attach to two Campaigns and
+    // read the *non-mirror* one: any reader that authorizes a (Flow, Campaign) pair by joining
+    // `campaigns` on `flow.campaign_id` silently drops the Flow here.
+    it("serves immutable runtime versions in the Campaign that is not named by the mirror", async () => {
+      await db
+        .prepare(
+          "INSERT INTO landings (id, name, type, html, url, redirect_type) VALUES (1,'Local','local','<a href=\"{offer}\">L</a>',NULL,'302')",
+        )
+        .run();
+      await db.prepare("INSERT INTO offers (id, name, url) VALUES (1, 'Offer', 'https://offer.example/')").run();
+      // 15: independent local delivery (v1 pool contract). 16: paired after_click (v2 contract).
+      await db
+        .prepare(
+          `INSERT INTO flows (id, campaign_id, name, state, landing_offer_mode, offer_selection, schema_revision, runtime_revision)
+           VALUES (15, NULL, 'Shared Independent', 'active', 'independent', 'before_click', 'edit-15', 'run-15'),
+                  (16, NULL, 'Shared Paired',      'active', 'paired',      'after_click',  'edit-16', 'run-16')`,
+        )
+        .run();
+      await db.prepare("INSERT INTO flow_landing_pool (flow_id, landing_id, weight) VALUES (15, 1, 100)").run();
+      await db.prepare("INSERT INTO flow_offer_pool (flow_id, offer_id, weight) VALUES (15, 1, 100)").run();
+      await db
+        .prepare(
+          "INSERT INTO flow_schema_rows (flow_id, landing_id, offer_id, weight, position) VALUES (16, 1, 1, 100, 0)",
+        )
+        .run();
+
+      await attachFlows(db, "15", ["1", "2"]);
+      await attachFlows(db, "16", ["1", "2"]);
+      // Campaign 1 is deliberately the mirror owner; Campaign 2 is the one that used to break.
+      expect(
+        (await db.prepare("SELECT campaign_id FROM flows WHERE id = 15").first()) as { campaign_id: string },
+      ).toMatchObject({ campaign_id: "1" });
+      expect(
+        (await db.prepare("SELECT campaign_id FROM flows WHERE id = 16").first()) as { campaign_id: string },
+      ).toMatchObject({ campaign_id: "1" });
+
+      const values = new Map<string, string>();
+      const kv = {
+        put: async (key: string, value: string) => void values.set(key, value),
+        delete: async (key: string) => void values.delete(key),
+        get: async (key: string) => values.get(key) ?? null,
+      } as unknown as KVNamespace;
+      // Each Campaign publishes its own immutable versions, keyed by that Campaign.
+      // Publisher 2 is required to mint the v2 (paired after_click) payload.
+      for (const campaignId of ["1", "2"])
+        await syncCampaignFlows(kv, db, campaignId, { LANDING_DELIVERY_PUBLISHER: "2" });
+
+      for (const campaignId of ["1", "2"]) {
+        const live = await loadLiveClickConfig(db, campaignId);
+        const independent = live!.flows.find((entry) => entry.flowId === "15");
+        const paired = live!.flows.find((entry) => entry.flowId === "16");
+        expect(independent?.flowVersionId, `independent Flow in Campaign ${campaignId}`).toMatch(/^[a-f0-9]{64}$/);
+        expect(paired?.flowDeliveryVersion, `paired Flow in Campaign ${campaignId}`).toBe(2);
+        expect(paired?.flowVersionId, `paired Flow in Campaign ${campaignId}`).toMatch(/^[a-f0-9]{64}$/);
+      }
+
+      // The versions are genuinely per-Campaign: the v2 payload names the Campaign it was built
+      // for, so selecting Campaign 1's version while serving Campaign 2 must not happen.
+      const campaignTwo = (await loadLiveClickConfig(db, "2"))!.flows.find((entry) => entry.flowId === "16");
+      const version = await loadFlowDeliveryVersion(db, "16", campaignTwo!.flowVersionId!);
+      expect(version!.campaignId).toBe("2");
     });
   });
 });
