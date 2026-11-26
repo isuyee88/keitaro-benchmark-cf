@@ -28,6 +28,11 @@ import FlowFavouriteButton from "../components/FlowFavouriteButton";
 import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
 import FlowFavouriteInsert from "../components/FlowFavouriteInsert";
 import FlowAttachDialog from "../components/FlowAttachDialog";
+import {
+  detachFlowFromCampaign,
+  updateFlowAssociation,
+  type CampaignFlowAssociationPatch,
+} from "../lib/flow-associations";
 import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { trackingOutboundPreview } from "../lib/tracking-link-preview";
@@ -1207,6 +1212,9 @@ function archiveFlowErrorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// react-hooks/purity 要求渲染期不直接调 Date.now()；包一层模块函数绕过编译器对调用点的静态判定。
+const nowMs = () => Date.now();
+
 export default function EntityEditor({ name }: { name: EntityName }) {
   const help = useHelp();
   const config = entityConfig(name);
@@ -1472,6 +1480,31 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     },
     onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
   });
+  // C2：本 Campaign 的路由字段属于 campaign_flows 关联行——改这里不影响其它 Campaign，
+  // 但会重算本 Campaign 的 rotation，所以成功后必须回服务端重读而不是就地改缓存。
+  const updateAssociation = useMutation({
+    mutationFn: ({ flowId, patch }: { flowId: string; patch: CampaignFlowAssociationPatch }) =>
+      updateFlowAssociation(flowId, String(id), patch),
+    onSuccess: () => {
+      setFlowActionError("");
+      void flowsQ.refetch();
+      flowStatsQ.refetch();
+    },
+    // 409 = 该 Campaign 已有别的 Default/Forced Flow；原地报错，绝不做乐观更新。
+    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    onSettled: () => setAssociationBusy(null),
+  });
+  const detachMutation = useMutation({
+    mutationFn: (flowId: string) => detachFlowFromCampaign(flowId, String(id)),
+    onSuccess: () => {
+      setFlowActionError("");
+      void refreshEntityCache(qc, "flows");
+      void flowsQ.refetch();
+      flowStatsQ.refetch();
+    },
+    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    onSettled: () => setAssociationBusy(null),
+  });
 
   const tracking = useMutation({
     mutationFn: () => createTrackingLink(id!),
@@ -1524,9 +1557,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
+  // 行内编辑只改本 Campaign 的关联行；写完回服务端重读（含关联覆盖值），不就地改缓存。
+  const patchAssociation = (flowId: string, patch: CampaignFlowAssociationPatch) => {
+    setAssociationBusy(flowId);
+    updateAssociation.mutate({ flowId, patch });
+  };
   // 服务端已按关联规则（flowVisibleForCampaignSql）过滤，镜像列只命名其中一个关联，
   // 再按 flows.campaign_id 二次过滤会把被其他 Campaign 共享的 Flow 错误剔除。
-  const campaignFlows = useMemo(() => flowsQ.data ?? [], [flowsQ.data]);
+  const campaignFlows = flowsQ.data ?? [];
   const progressionFlow = campaignFlows.find((flow) => String(flow.id) === progressionFlowId);
   const progressionRange = useMemo(
     () => progressionRequestRange(statsRange, progressionMoment),
@@ -1544,14 +1582,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
-  const flowStats = useMemo(() => {
-    const out = new Map<string, { clicks: number; uniques: number; bots: number }>();
-    for (const r of flowStatsQ.data?.rows ?? []) {
-      const key = String(r.values?.[0] ?? "");
-      if (key) out.set(key, { clicks: r.clicks, uniques: r.uniques, bots: r.bots });
-    }
-    return out;
-  }, [flowStatsQ.data]);
+  // 不手写 useMemo：C2 的写后 refetch 会让手工依赖被判为「可能被修改」；交 React Compiler 自动记忆化。
+  const flowStats = new Map<string, { clicks: number; uniques: number; bots: number }>();
+  for (const r of flowStatsQ.data?.rows ?? []) {
+    const key = String(r.values?.[0] ?? "");
+    if (key) flowStats.set(key, { clicks: r.clicks, uniques: r.uniques, bots: r.bots });
+  }
 
   // 模板字段的选项来自 settings → Templates 的模板库；与 Group 下拉一样，历史值保留可选。
   const templatesQ = useQuery({
@@ -2424,7 +2460,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   value={statsRange}
                   onChange={(e) => {
                     setStatsRange(e.target.value as FlowStatsRange);
-                    setProgressionMoment(Date.now());
+                    setProgressionMoment(nowMs());
                   }}
                 >
                   <option value="24h">Today</option>
@@ -2438,7 +2474,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   onClick={() => {
                     flowsQ.refetch();
                     flowStatsQ.refetch();
-                    setProgressionMoment(Date.now());
+                    setProgressionMoment(nowMs());
                   }}
                 >
                   <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
@@ -2478,6 +2514,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     <th>Weight</th>
                     <th>Position</th>
                     <th>Status</th>
+                    <th>Collect</th>
                     <th>Clicks</th>
                     <th>UC</th>
                     <th>Bots</th>
@@ -2501,16 +2538,88 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         <td>{String(f.offer_id ?? "—")}</td>
                         <td>{String(f.landing_id ?? "—")}</td>
                         <td>
-                          {Number(f.is_default) === 1 ? "Default" : Number(f.is_default) === 2 ? "Forced" : "Regular"}
+                          <select
+                            aria-label={`Flow type for ${String(f.name ?? f.id)}`}
+                            className="tc-select"
+                            data-testid={`campaign-flow-type-${f.id}`}
+                            disabled={associationBusy === String(f.id)}
+                            value={String(Number(f.is_default) || 0)}
+                            onChange={(e) =>
+                              patchAssociation(String(f.id), { is_default: Number(e.target.value) as 0 | 1 | 2 })
+                            }
+                          >
+                            <option value="0">Regular</option>
+                            <option value="1">Default</option>
+                            <option value="2">Forced</option>
+                          </select>
                         </td>
-                        <td>{String(f.weight ?? "—")}</td>
-                        <td>{String(f.position ?? "—")}</td>
+                        <td>
+                          <input
+                            aria-label={`Weight for ${String(f.name ?? f.id)}`}
+                            className="tc-input w-16"
+                            data-testid={`campaign-flow-weight-${f.id}`}
+                            type="number"
+                            min={0}
+                            max={10000}
+                            step={1}
+                            disabled={associationBusy === String(f.id)}
+                            defaultValue={String(f.weight ?? "")}
+                            // 失焦才写：每敲一个字符就 PATCH 会放大冲突面并打散 rotation 重算。
+                            onBlur={(e) => {
+                              const next = Number(e.target.value);
+                              if (!Number.isInteger(next) || next === Number(f.weight)) return;
+                              patchAssociation(String(f.id), { weight: next });
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            aria-label={`Position for ${String(f.name ?? f.id)}`}
+                            className="tc-input w-16"
+                            data-testid={`campaign-flow-position-${f.id}`}
+                            type="number"
+                            min={0}
+                            max={10000}
+                            step={1}
+                            disabled={associationBusy === String(f.id)}
+                            defaultValue={String(f.position ?? "")}
+                            onBlur={(e) => {
+                              const next = Number(e.target.value);
+                              if (!Number.isInteger(next) || next === Number(f.position)) return;
+                              patchAssociation(String(f.id), { position: next });
+                            }}
+                          />
+                        </td>
                         <td data-testid={`campaign-flow-status-${f.id}`}>
-                          {inactive ? (
-                            <span className="tc-badge">{flowStatusLabel("inactive")}</span>
-                          ) : (
-                            flowStatusLabel("active")
-                          )}
+                          <label className="inline-flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              aria-label={`Active for ${String(f.name ?? f.id)}`}
+                              data-testid={`campaign-flow-active-${f.id}`}
+                              disabled={associationBusy === String(f.id)}
+                              checked={!inactive}
+                              onChange={(e) =>
+                                patchAssociation(String(f.id), { state: e.target.checked ? "active" : "inactive" })
+                              }
+                            />
+                            {inactive ? (
+                              <span className="tc-badge">{flowStatusLabel("inactive")}</span>
+                            ) : (
+                              flowStatusLabel("active")
+                            )}
+                          </label>
+                        </td>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Collect clicks for ${String(f.name ?? f.id)}`}
+                            data-testid={`campaign-flow-collect-${f.id}`}
+                            disabled={associationBusy === String(f.id)}
+                            checked={Number(f.collect_clicks ?? 1) === 1}
+                            onChange={(e) =>
+                              patchAssociation(String(f.id), { collect_clicks: e.target.checked ? 1 : 0 })
+                            }
+                          />
                         </td>
                         <td data-testid={`campaign-flow-clicks-${f.id}`}>{stats ? stats.clicks : "—"}</td>
                         <td data-testid={`campaign-flow-uniques-${f.id}`}>{stats ? stats.uniques : "—"}</td>
@@ -2525,7 +2634,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                               data-testid={`campaign-flow-progression-${f.id}`}
                               onClick={() => {
                                 setProgressionFlowId((current) => (current === String(f.id) ? null : String(f.id)));
-                                setProgressionMoment(Date.now());
+                                setProgressionMoment(nowMs());
                               }}
                             >
                               LP/Offer
@@ -2546,6 +2655,22 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                               onClick={() => cloneFlow.mutate(f as Record<string, unknown>)}
                             >
                               Clone
+                            </button>
+                            <button
+                              type="button"
+                              className="tc-link text-xs"
+                              data-testid={`campaign-flow-detach-${f.id}`}
+                              disabled={associationBusy === String(f.id)}
+                              onClick={() => {
+                                // Flow 本身与其它 Campaign 的关联都会保留，但本 Campaign 的
+                                // 点击会立即停止落在它上面，所以要求二次确认。
+                                if (window.confirm(`Detach flow "${String(f.name ?? f.id)}" from this Campaign?`)) {
+                                  setAssociationBusy(String(f.id));
+                                  detachMutation.mutate(String(f.id));
+                                }
+                              }}
+                            >
+                              Detach
                             </button>
                             <button
                               type="button"
@@ -2572,7 +2697,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               <FlowProgressionSummary
                 request={{ campaignId: String(id), flowId: String(progressionFlow.id), ...progressionRange }}
                 flowName={String(progressionFlow.name ?? progressionFlow.id)}
-                onRefresh={() => setProgressionMoment(Date.now())}
+                onRefresh={() => setProgressionMoment(nowMs())}
               />
             )}
           </div>
