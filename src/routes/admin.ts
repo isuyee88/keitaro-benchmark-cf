@@ -27,7 +27,7 @@ import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlow
 import { writeFlow } from "../lib/flow-drafts";
 import { detachFlow, listFlowCampaigns } from "../lib/campaign-flows";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
-import { readDomainCampaignCounts, readFlowCampaignCounts, readLandingOfferCounts } from "../lib/entities";
+import { readDomainCampaignCounts, readFlowCampaignLinks, readLandingOfferCounts } from "../lib/entities";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain, writeDomainCheck } from "../lib/domain-check";
 import {
@@ -242,10 +242,16 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     }
     if (name === "flows" && payloadRows.length > 0) {
       try {
-        const counts = await readFlowCampaignCounts(c.env.DB, rows);
-        for (const row of payloadRows) row["campaign_count"] = counts.get(String(row["id"]).trim()) ?? 0;
+        // `campaign_ids` is the association-derived membership the client renders; `campaign_count`
+        // is its length so the two can never disagree. Both come from one query.
+        const links = await readFlowCampaignLinks(c.env.DB, rows);
+        for (const row of payloadRows) {
+          const campaignIds = links.get(String(row["id"]).trim()) ?? [];
+          row["campaign_ids"] = campaignIds;
+          row["campaign_count"] = campaignIds.length;
+        }
       } catch {
-        /* campaign_count stays 0 when the derived aggregate is unavailable. */
+        /* campaign_ids stays absent and campaign_count 0 when the derived aggregate is unavailable. */
       }
     }
     if (name === "domains" && payloadRows.length > 0) {

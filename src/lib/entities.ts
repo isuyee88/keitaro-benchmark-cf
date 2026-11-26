@@ -12,7 +12,7 @@ import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postbac
 import { parseS2SStatusMapping } from "../../shared/s2s-status-mapping";
 import { validOfferUrl } from "./offer-url";
 import { isLandingRedirectTemplate } from "./click-response";
-import { flowVisibleForCampaignSql } from "./flow-visibility";
+import { flowCampaignLinkSql, flowRowColumns, flowVisibleForCampaignSql, linkedFlowColumns } from "./flow-visibility";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -951,38 +951,42 @@ export async function readDomainCampaignCounts(
   return out;
 }
 
-/** Shared Flow model: `campaign_count` = archived-excluded Campaigns referencing the Flow.
- *  Legacy rows without any association still count their own flows.campaign_id owner. */
-export async function readFlowCampaignCounts(
+/**
+ * Shared Flow model: the Campaigns a Flow is visible under, as ids (archived Campaigns excluded).
+ *
+ * Membership must come from `campaign_flows`, never from the derived mirror `flows.campaign_id`:
+ * a Flow referenced by two Campaigns names only one of them there, so a mirror-based reader hides
+ * it from the other. Both branches — association rows and the legacy mirror fallback — are emitted
+ * by `flowCampaignLinkSql()`, the same text the click hot path and the KV snapshot use.
+ */
+export async function readFlowCampaignLinks(
   db: D1Database,
   rows: ReadonlyArray<Record<string, unknown>>,
-): Promise<Map<string, number>> {
+): Promise<Map<string, string[]>> {
   const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)));
-  const out = new Map<string, number>();
+  const out = new Map<string, string[]>();
   if (ids.length === 0) return out;
   const CHUNK = 99;
   for (let offset = 0; offset < ids.length; offset += CHUNK) {
     const chunk = ids.slice(offset, offset + CHUNK);
-    const sql = `WITH f(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
-      SELECT f.id AS id, (
-        SELECT COUNT(*) FROM (
-          SELECT cf.campaign_id FROM campaign_flows cf
-            JOIN campaigns c ON c.id = cf.campaign_id AND c.archived_at IS NULL
-            WHERE cf.flow_id = f.id
-          UNION
-          SELECT fl.campaign_id FROM flows fl
-            JOIN campaigns c2 ON c2.id = fl.campaign_id AND c2.archived_at IS NULL
-            WHERE fl.id = f.id AND fl.campaign_id IS NOT NULL AND fl.campaign_id <> ''
-              AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = fl.id)
-        )
-      ) AS n
-      FROM f`;
+    const sql = `SELECT CAST(link.flow_id AS TEXT) AS flow_id, CAST(c.id AS TEXT) AS campaign_id
+      FROM (${flowCampaignLinkSql()}) link
+      JOIN campaigns c ON CAST(c.id AS TEXT) = link.campaign_id AND c.archived_at IS NULL
+      WHERE CAST(link.flow_id AS TEXT) IN (${chunk.map(() => "?").join(",")})`;
     const res = await db
       .prepare(sql)
       .bind(...chunk)
-      .all<{ id: string; n: number }>();
-    for (const row of res.results ?? []) out.set(String(row.id).trim(), Number(row.n ?? 0));
+      .all<{ flow_id: unknown; campaign_id: unknown }>();
+    for (const row of res.results ?? []) {
+      const key = String(row.flow_id).trim();
+      const campaignId = String(row.campaign_id).trim();
+      if (!campaignId) continue;
+      const list = out.get(key) ?? [];
+      if (!list.includes(campaignId)) list.push(campaignId);
+      out.set(key, list);
+    }
   }
+  for (const list of out.values()) list.sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
   return out;
 }
 

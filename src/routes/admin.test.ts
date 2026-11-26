@@ -1265,6 +1265,10 @@ describe("共享 Flow：列表按 campaign_id 关联过滤 + campaign_count", ()
     const all = (await (await call("GET", "/api/admin/flows")).json()) as any;
     const counts = Object.fromEntries(all.rows.map((r: any) => [String(r.id), r.campaign_count]));
     expect(counts).toEqual({ "10": 2, "11": 1, "12": 1 });
+    // campaign_ids 是关联派生的成员集合：镜像列只命名其中一个 Campaign，不能用来推断归属。
+    const links = Object.fromEntries(all.rows.map((r: any) => [String(r.id), r.campaign_ids]));
+    expect(links).toEqual({ "10": ["1", "2"], "11": ["1"], "12": ["2"] });
+    expect(all.rows.every((r: any) => r.campaign_count === r.campaign_ids.length)).toBe(true);
     DB.raw.exec("UPDATE campaigns SET archived_at='2026-01-01T00:00:00.000Z' WHERE id IN ('2','3')");
     const archived = (await (await call("GET", "/api/admin/flows")).json()) as any;
     // 归档 Campaign 不再计入：10 只剩 1，12 归 0（11 的 legacy 归属 1 仍在）。
