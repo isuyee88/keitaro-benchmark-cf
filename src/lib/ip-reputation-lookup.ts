@@ -1,5 +1,7 @@
 // ip-reputation-lookup.ts —— 点击热路径的索引读取：KV 分桶 + Cache API + 代际指针。
 // 代际指针在 isolate 内 memo 60s，避免每击多读一次 KV；桶读取走 Cache API（300s），冷读回源 KV。
+// ASN 列表是代际内不变量（随代际切换一次写、7 天 TTL），因此在 isolate 内 memo：每击累计 KV 往返
+// 从 3 次（bucket + hosting + vpn）降到 1 次（bucket 命中 Cache API 后为 0 次）。
 // 任何读取失败都返回 null → 分类器回落 unclassified（fail-open，不阻断点击）。
 import type { Env } from "../types";
 import type { BotSettings } from "./settings";
@@ -11,8 +13,12 @@ import { asnInList, ipMatchesList } from "./runtime-settings";
 const GENERATION_KEY = "ipdb:idx:gen";
 const GENERATION_TTL_MS = 60_000;
 const BUCKET_CACHE_SECONDS = 300;
+/** ASN memo 条目上限：实际只有 `<gen>:hosting` / `<gen>:vpn` 两种 key，上限仅防代际频繁切换时无界增长。 */
+const ASN_MEMO_MAX_ENTRIES = 16;
 
 let generationMemo: { value: string | null; at: number } | null = null;
+/** ASN 列表 isolate 内 memo：key = `<gen>:<kind>`，值含 null（读不到也要缓存，避免每击重试）。 */
+const asnMemo = new Map<string, number[] | null>();
 
 function generationKey(gen: string, base: string): string {
   return base.replace("ipdb:idx:", `ipdb:idx:${gen}:`);
@@ -41,6 +47,11 @@ async function readGeneration(kv: KVNamespace, now: number): Promise<string | nu
 /** 测试/管理端可主动失效 isolate 内代际缓存。 */
 export function resetIpReputationGenerationMemo(): void {
   generationMemo = null;
+}
+
+/** 测试用：清空 ASN memo（代际切换时由 readAsn 的 key 前缀自然隔离，无需在此清理）。 */
+export function resetAsnMemo(): void {
+  asnMemo.clear();
 }
 
 interface CacheLike {
@@ -74,7 +85,7 @@ async function readBucket(
       // 缓存不可用 → 继续走 KV。
     }
   }
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = await env.IP_DB_CACHE.get(key);
   } catch {
@@ -102,16 +113,28 @@ async function readBucket(
 }
 
 async function readAsn(env: Pick<Env, "IP_DB_CACHE">, gen: string, kind: "hosting" | "vpn"): Promise<number[] | null> {
+  // 代际内 ASN 列表是不变量：命中 memo 即零 KV 往返（点击热路径每击省 2 次 KV）。
+  const memoKey = `${gen}:${kind}`;
+  const cached = asnMemo.get(memoKey);
+  if (cached !== undefined) return cached;
+  let value: number[] | null = null;
   try {
-    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:${kind}`);
-    if (raw === null) return null;
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n))
-      : null;
+    const raw: string | null = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:${kind}`);
+    if (raw !== null) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed))
+        value = parsed.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n));
+    }
   } catch {
-    return null;
+    value = null;
   }
+  // 读到 null 也写 memo：队列堵塞时避免每击重试同一次 KV（下次代际切换换 key 自然失效）。
+  asnMemo.set(memoKey, value);
+  if (asnMemo.size > ASN_MEMO_MAX_ENTRIES) {
+    const oldest = asnMemo.keys().next().value;
+    if (oldest !== undefined) asnMemo.delete(oldest);
+  }
+  return value;
 }
 
 function createReader(env: Pick<Env, "IP_DB_CACHE">, cacheBase: string, gen: string): IpIndexReader {
