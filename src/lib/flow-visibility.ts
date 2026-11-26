@@ -97,6 +97,57 @@ export function linkedFlowColumns(flow = "f", link = "cf", linkedColumn = "campa
 }
 
 /**
+ * Every `flows` column listed explicitly, with the five association-aware routing columns
+ * (`weight` / `position` / `is_default` / `state` / `collect_clicks`) emitted from
+ * `linkedFlowColumns`. Both hot-path readers (live-click-config.ts, flow-config.ts) must build
+ * their Flow-row SELECT from this text.
+ *
+ * `SELECT f.*, COALESCE(cf.weight, f.weight) AS weight, …` produces TWO columns named `weight`
+ * (and four more duplicated names), because `f.*` already contains them. SQLite resolves a bare
+ * duplicate name at SQL level to the FIRST occurrence — the mirror value — while node:sqlite's JS
+ * row objects expose the LAST. Which behaviour D1/workerd implements is not pinned by either
+ * engine, so the duplicate shape silently risks serving the Flow-row routing values instead of
+ * the per-Campaign association overrides. One column per name removes the ambiguity entirely.
+ *
+ * `link` must be a `campaign_flows` LEFT JOIN alias (`cf.campaign_id IS NULL` decides fallback).
+ */
+export function flowRowColumns(flow = "f", link = "cf"): string {
+  const passthrough = [
+    "id",
+    "legacy_id",
+    "campaign_id",
+    "name",
+    "offer_id",
+    "landing_id",
+    "filters",
+    "schema_type",
+    "monitoring",
+    "notes",
+    "created_at",
+    "updated_at",
+    "archived_at",
+    "direct_url",
+    "action_type",
+    "action_payload",
+    "offer_selection",
+    "landing_offer_mode",
+    "schema_revision",
+    "is_favourite",
+    "runtime_revision",
+    "custom_bot_ua_patterns",
+  ];
+  const linked = linkedFlowColumns(flow, link);
+  return [
+    ...passthrough.map((column) => `${flow}.${column} AS ${column}`),
+    `${linked.isDefault} AS is_default`,
+    `${linked.state} AS state`,
+    `${linked.weight} AS weight`,
+    `${linked.position} AS position`,
+    `${linked.collectClicks} AS collect_clicks`,
+  ].join(", ");
+}
+
+/**
  * 「Campaign 是否有一个生效的 Default(1)/Forced(2) Flow」——用于 Campaign 级 fallback 判定
  * （如默认 Offer 是否真的会被执行）。Campaign 以表达式给出，**不占绑定参数**。
  *

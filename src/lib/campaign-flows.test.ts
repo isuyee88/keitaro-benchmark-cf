@@ -157,6 +157,33 @@ describe("campaign flow associations", () => {
     ]);
   });
 
+  // The Default/Forced slot exclusion must scope to the is_default CASE, not the whole row: a
+  // combined `campaign_id <> ?` WHERE predicate excluded the entire row, so the Campaign whose
+  // slot was blocked also silently kept its old weight/position/state.
+  it("propagates other routing fields into a Campaign whose Default slot is blocked", async () => {
+    await backfillCampaignFlows(db); // Flow 11 is Campaign 1's Default.
+    await attachFlows(db, "10", ["2"]);
+    // Normalize both associations to the pre-edit state so the previous-value guards match.
+    await db.prepare("UPDATE campaign_flows SET weight=100, position=0, is_default=0 WHERE flow_id = '10'").run();
+    await db.prepare("UPDATE flows SET weight=40, position=7, is_default=1 WHERE id = 10").run();
+    await mirrorFlowRoutingToAssociation(db, "10", { weight: 100, position: 0, is_default: 0 }, [
+      "weight",
+      "position",
+      "is_default",
+    ]);
+    const rows = await db
+      .prepare(
+        "SELECT campaign_id, weight, position, is_default FROM campaign_flows WHERE flow_id = '10' ORDER BY campaign_id",
+      )
+      .all();
+    // Campaign 1 takes the weight/position but keeps Regular (Flow 11 holds its Default slot);
+    // Campaign 2 takes everything including the Default slot.
+    expect(rows.results).toEqual([
+      { campaign_id: "1", weight: 40, position: 7, is_default: 0 },
+      { campaign_id: "2", weight: 40, position: 7, is_default: 1 },
+    ]);
+  });
+
   it("keeps the Flow attached as Regular when the Campaign already holds that Default", async () => {
     await backfillCampaignFlows(db); // Flow 11 is Campaign 1's Default.
     expect(await detachFlow(db, "10", "1")).toBe(true);
@@ -251,6 +278,22 @@ describe("campaign flow associations", () => {
       await db.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (13, '1', 'Legacy')").run();
       expect(await visibleFlowIds("1")).toContain("13");
       expect(await visibleFlowIds("2")).not.toContain("13");
+    });
+
+    // P2-3: the hot-path SELECT must expose exactly one column per name. The old shape
+    // (`SELECT f.*, COALESCE(cf.weight, f.weight) AS weight, …`) emitted the mirror values FIRST
+    // under the same name, so whichever duplicate the SQL engine resolves a bare name to decides
+    // whether a per-Campaign override survives the read. A duplicate-free projection cannot lose.
+    it("serves a per-Campaign association override on the click hot path", async () => {
+      await db.prepare("UPDATE flows SET state='active' WHERE id=10").run();
+      await backfillCampaignFlows(db); // Campaign 1 gets a real association for both 10 and 11.
+      await attachFlows(db, "10", ["2"]);
+      await updateCampaignFlow(db, "10", "2", { weight: 25, is_default: 2 });
+      const live1 = (await loadLiveClickConfig(db, "1"))!.flows.find((entry) => entry.flowId === "10");
+      const live2 = (await loadLiveClickConfig(db, "2"))!.flows.find((entry) => entry.flowId === "10");
+      // Campaign 1's association keeps the seeded values; Campaign 2's override must win the read.
+      expect(live1).toMatchObject({ weight: 100, isDefault: 0 });
+      expect(live2).toMatchObject({ weight: 25, isDefault: 2 });
     });
 
     // An independent Flow created without a Campaign gets no immutable runtime at creation time

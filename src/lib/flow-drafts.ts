@@ -337,9 +337,12 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       // the same Campaign on both sides.
       const replacementCampaignId =
         campaignId === String(before?.campaign_id ?? "") ? (next.campaign_id ?? null) : campaignId;
+      // `before` stays verbatim: the guard's row-level CAS is keyed on the Flow row's own mirror
+      // value, while the Campaign being validated is passed separately. Overwriting the mirror
+      // here made every non-mirror Campaign unsatisfiable and refused shared-Flow edits with 409.
       const routes = await prepareSourceCampaignRoutes(
         c.env.DB,
-        { ...before!, campaign_id: campaignId },
+        before!,
         c.req.url,
         {
           ...data,
@@ -351,6 +354,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         },
         c.env.TRACKER_ORIGIN,
         c.env,
+        campaignId,
       );
       if ("error" in routes) {
         sourceRoutesError = routes.error;
@@ -544,7 +548,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     if (sourceGuards.length > 0)
       return invalid(
         c,
-        `Campaign ${String(before?.campaign_id)} routing changed; reload before removing its Flow, configure a fallback Offer or deactivate the Campaign first`,
+        `A Campaign using this Flow had its routing change; reload the Campaign, configure a fallback Offer or deactivate it first`,
         409,
       );
     const live = await c.env.DB.prepare(

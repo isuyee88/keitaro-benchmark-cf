@@ -163,13 +163,18 @@ async function occupiedKinds(
  * `flows.campaign_id` 已降级为**派生镜像**，仅为回滚读路径与旧工具保留（见 flow-visibility.ts）。
  * 每次关联集变化后重算：有剩余关联取最小的那个，没有则 NULL。
  * 不维护它会让 detach 后的 Campaign 继续通过镜像列吃到该 Flow（P0：DELETE 返回 ok 但点击仍在跑）。
+ *
+ * Campaign id 后端是 INTEGER 但按 TEXT 存储，裸 `ORDER BY campaign_id` 走字典序，会把 `'10'`
+ * 判为小于 `'2'`。镜像只服务回滚读与「全局无关联」兜底，两种排序都能工作，但必须确定且符合
+ * 文档的「最小 id」口径，不能取决于位数。
  */
 export async function refreshFlowCampaignMirror(db: D1Database, flowId: string): Promise<void> {
   if (!ID.test(flowId)) return;
   await db
     .prepare(
       `UPDATE flows SET campaign_id = (
-         SELECT campaign_id FROM campaign_flows WHERE flow_id = ? ORDER BY campaign_id LIMIT 1
+         SELECT campaign_id FROM campaign_flows WHERE flow_id = ?
+         ORDER BY CAST(campaign_id AS INTEGER), campaign_id LIMIT 1
        ) WHERE id = ?`,
     )
     .bind(flowId, flowId)
@@ -260,15 +265,11 @@ export async function mirrorFlowRoutingToAssociation(
   const guardBindings: unknown[] = [];
   const value = (field: keyof CampaignFlowPatch, raw: unknown) =>
     field === "state" ? String(raw ?? "active") : Number(raw ?? 0);
-  for (const field of changed) {
-    const prior = value(field, previous[field]);
-    assignments.push(`${field} = CASE WHEN ${field} = ? THEN ? ELSE ${field} END`);
-    setBindings.push(prior, value(field, seed[field]));
-    guard.push(`${field} = ?`);
-    guardBindings.push(prior);
-  }
   // Taking a Default/Forced slot is only safe where no other Flow already holds it in that
-  // Campaign; demotions to Regular are unconditional.
+  // Campaign; demotions to Regular are unconditional. The exclusion must apply to the
+  // is_default CASE only — folding it into the statement's WHERE as `campaign_id <> ?` excluded
+  // the entire row and silently cancelled weight/position/state propagation for that Campaign.
+  const holderCampaigns: string[] = [];
   const seedKind = Number(seed.is_default);
   if (changed.includes("is_default") && seedKind !== 0) {
     const holders = await db
@@ -279,10 +280,20 @@ export async function mirrorFlowRoutingToAssociation(
       )
       .bind(seedKind, flowId, flowId)
       .all<{ campaign_id: string }>();
-    for (const row of holders.results ?? []) {
-      guard.push("campaign_id <> ?");
-      guardBindings.push(String(row.campaign_id));
-    }
+    for (const row of holders.results ?? []) holderCampaigns.push(String(row.campaign_id));
+  }
+  const holderPlaceholders = holderCampaigns.map(() => "?").join(", ");
+  const holderPredicate = holderCampaigns.length ? `campaign_id NOT IN (${holderPlaceholders})` : "1";
+  for (const field of changed) {
+    const prior = value(field, previous[field]);
+    const slotCondition =
+      field === "is_default" && holderCampaigns.length ? `${holderPredicate} AND ${field} = ?` : `${field} = ?`;
+    assignments.push(`${field} = CASE WHEN ${slotCondition} THEN ? ELSE ${field} END`);
+    if (field === "is_default" && holderCampaigns.length)
+      setBindings.push(...holderCampaigns, prior, value(field, seed[field]));
+    else setBindings.push(prior, value(field, seed[field]));
+    guard.push(`${field} = ?`);
+    guardBindings.push(prior);
   }
   assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
   guard.push("flow_id = ?");

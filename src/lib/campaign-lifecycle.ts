@@ -154,7 +154,17 @@ export async function prepareCampaignActivation(
   };
 }
 
-/** A Flow edit cannot leave its active source Campaign without any complete route. */
+/**
+ * A Flow edit cannot leave its active source Campaign without any complete route.
+ *
+ * `scopeCampaignId` is the Campaign whose routes get re-validated. It is **not** the same thing as
+ * the Flow row's `campaign_id`: that column is the derived mirror naming one arbitrary association,
+ * while a shared Flow is edited once and validated against every Campaign that keeps it. Callers
+ * must pass the scope separately rather than rewriting `before.campaign_id`, because `guardFlow`
+ * binds the Flow row's own columns for the row-level CAS — rewriting the mirror there made the
+ * `preserved.campaign_id IS ?` predicate unsatisfiable for every Campaign except the mirror owner,
+ * so any routing edit on a Flow attached to two or more Campaigns was refused with 409.
+ */
 export async function prepareSourceCampaignRoutes(
   db: D1Database,
   before: Record<string, unknown>,
@@ -162,8 +172,9 @@ export async function prepareSourceCampaignRoutes(
   replacement?: Record<string, unknown>,
   trackerOrigin?: string,
   environment: LandingPublicationEnvironment = {},
+  scopeCampaignId?: string,
 ): Promise<{ error: string; campaignId: string } | { guard: (query: EntityQuery) => EntityQuery }> {
-  const campaignId = String(before.campaign_id || "");
+  const campaignId = scopeCampaignId || String(before.campaign_id || "");
   const guardFlow = (query: EntityQuery): EntityQuery => ({
     sql: `${query.sql} AND EXISTS (SELECT 1 FROM flows preserved WHERE preserved.id=? AND preserved.state IS ? AND preserved.campaign_id IS ? AND preserved.schema_revision IS ? AND preserved.runtime_revision IS ? AND preserved.archived_at IS NULL)`,
     params: [

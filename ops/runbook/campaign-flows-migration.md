@@ -147,4 +147,6 @@ DROP TABLE IF EXISTS campaign_flows;
 - 归档 Flow 的保护只统计**未归档** Campaign（`listFlowCampaigns` 已过滤 `campaigns.archived_at`）。已归档 Campaign 不再服务流量、也无法通过 attach API 解绑，把它们算进 `referencedBy` 会让 Flow 永久无法归档且指引指向操作员无法处理的 Campaign。`campaign_flows` 里指向已归档 Campaign 的关联行会保留，直到该 Flow 被彻底删除（届时 `DELETE FROM campaign_flows WHERE flow_id = ?` 一并清理）。
 - 所有「按 Campaign 枚举 Flow」的读路径必须走 `campaign_flows` 关联（或 `flow-visibility.ts` 的共享规则），**不得用 `flows.campaign_id`**。该列只是派生镜像，SSOT 是关联表；按镜像枚举会让非镜像 Campaign 看到错误的 Flow 集合（激活校验、诊断、发布守卫、目标归档拦截均已按此修正）。
 - 拼 SQL 时**禁止 `SELECT f.*, link.campaign_id AS campaign_id`**：这会产生两个同名 `campaign_id` 列，SQLite 对裸列名解析到**第一个**（即 `f.*` 的镜像列），等于静默退回镜像语义。需要关联列时逐列显式列出。
+- 同一条规则也适用于**路由字段**：`SELECT f.*, COALESCE(cf.weight,f.weight) AS weight, … AS is_default/state/collect_clicks` 同样产生 5 个重名列。两个热路径读取器（`live-click-config.ts`、`flow-config.ts`）现在统一用 `flow-visibility.ts` 的 `flowRowColumns()` 显式列出全部列，`flow-visibility.test.ts` 用 `columns()` 断言「每个列名恰好出现一次」并校验列集合等于 `pragma_table_info('flows')`。**JS 行对象取最后一个（别名），SQL 层裸名取第一个（镜像）**——所以基于 JS 断言的测试看不出这个缺陷，必须直接断言列名不重复。
+- `flows.campaign_id` 的镜像值按 `CAST(campaign_id AS INTEGER), campaign_id` 取最小关联，不按 TEXT 字典序（否则 `'10'` 会排在 `'2'` 前面）。它只服务回滚读与「全局无关联」兜底，两种排序都可用，但必须是确定且与文档一致的那个。
 - 对账脚本只读，不做任何写入；所有修复动作均由人工执行并在 Issue 留痕。

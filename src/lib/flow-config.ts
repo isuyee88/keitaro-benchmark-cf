@@ -4,7 +4,7 @@
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
 import { attachIndependentRuntimeVersions, type LandingPublicationEnvironment } from "./runtime-publication";
-import { visibleFlowIdsSql, flowCampaignReferencesSql } from "./flow-visibility";
+import { flowCampaignReferencesSql, flowRowColumns, visibleFlowIdsSql } from "./flow-visibility";
 export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
@@ -146,16 +146,9 @@ async function writeCampaignFlowSnapshot(
   const results = await db.batch<Record<string, unknown>>([
     db
       .prepare(
-        `SELECT f.*,
-           COALESCE(cf.weight, f.weight) AS weight,
-           COALESCE(cf.position, f.position) AS position,
-           COALESCE(cf.is_default, f.is_default) AS is_default,
-           CASE
-             WHEN cf.campaign_id IS NULL THEN f.state
-             WHEN f.state = 'active' AND cf.state = 'active' THEN 'active'
-             ELSE 'inactive'
-           END AS state,
-           COALESCE(cf.collect_clicks, f.collect_clicks) AS collect_clicks
+        // Same duplicate-column argument as live-click-config.ts: every column explicit, routing
+        // fields from the association, no `f.*` shadowing the COALESCE aliases.
+        `SELECT ${flowRowColumns()}
          FROM flows f
          LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
          WHERE f.id IN ${visibleFlows}

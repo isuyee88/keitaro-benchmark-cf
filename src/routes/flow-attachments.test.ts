@@ -64,4 +64,35 @@ describe("shared Flow attachment API", () => {
     expect((await call("PATCH", "/api/admin/flows/10/attach/1", { weight: -1 })).status).toBe(400);
     expect((await call("PATCH", "/api/admin/flows/10/attach/1", { unknown: 1 })).status).toBe(400);
   });
+
+  // A shared Flow's routing fields are edited through the Flow editor (`PUT /api/admin/flows/:id`),
+  // which mirrors the change onto every association still holding the pre-edit value. The source
+  // guard protecting the Campaigns that keep the Flow re-keyed its Flow-row CAS on the loop
+  // Campaign's id instead of the Flow row's own. For any Campaign other than the mirror owner that
+  // `EXISTS (... preserved.campaign_id IS ? ...)` can never be true, so a shared Flow was refused
+  // with 409 and nothing was written — the central shared-Flow workflow was unusable.
+  it("edits routing fields on a Flow shared by several Campaigns", async () => {
+    DB.raw.exec("INSERT INTO offers(id,name,url) VALUES(1,'O1','https://offer.test')");
+    DB.raw.exec("UPDATE flows SET offer_id='1',state='active' WHERE id=10");
+    await call("POST", "/api/admin/flows/10/attach", { campaign_ids: ["1", "2"] });
+    const before = DB.raw.prepare("SELECT schema_revision FROM flows WHERE id=10").get() as { schema_revision: string };
+
+    const response = await call("PUT", "/api/admin/flows/10", {
+      name: "Shared",
+      campaign_id: "1",
+      state: "active",
+      weight: 50,
+      schema_revision: before.schema_revision,
+    });
+    expect(response.status).toBe(200);
+
+    expect(DB.raw.prepare("SELECT weight FROM flows WHERE id=10").get()).toEqual({ weight: 50 });
+    // Both associations still holding the pre-edit weight follow the Flow row.
+    expect(
+      DB.raw.prepare("SELECT campaign_id,weight FROM campaign_flows WHERE flow_id=10 ORDER BY campaign_id").all(),
+    ).toEqual([
+      { campaign_id: "1", weight: 50 },
+      { campaign_id: "2", weight: 50 },
+    ]);
+  });
 });

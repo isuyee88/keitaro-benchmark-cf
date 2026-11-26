@@ -4,7 +4,7 @@ import { buildRuntimeSettings } from "./runtime-settings";
 import { storedInboundAliases } from "./source-config";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
 import { hotPathSession, type HotPathReadMode } from "./hot-path-session";
-import { visibleFlowIdsSql } from "./flow-visibility";
+import { flowRowColumns, visibleFlowIdsSql } from "./flow-visibility";
 
 type Row = Record<string, unknown>;
 
@@ -38,16 +38,11 @@ export async function loadLiveClickConfig(
     db.prepare("SELECT * FROM campaigns WHERE id=?").bind(campaignId),
     db
       .prepare(
-        `SELECT f.*,
-           COALESCE(cf.weight, f.weight) AS weight,
-           COALESCE(cf.position, f.position) AS position,
-           COALESCE(cf.is_default, f.is_default) AS is_default,
-           CASE
-             WHEN cf.campaign_id IS NULL THEN f.state
-             WHEN f.state = 'active' AND cf.state = 'active' THEN 'active'
-             ELSE 'inactive'
-           END AS state,
-           COALESCE(cf.collect_clicks, f.collect_clicks) AS collect_clicks
+        // flowRowColumns() lists every flows column explicitly and takes the five routing columns
+        // from the association. A `SELECT f.*, COALESCE(...) AS weight …` shape here duplicated
+        // five column names; a bare duplicate name resolves to the FIRST occurrence at SQL level
+        // (the mirror), so per-Campaign overrides could silently lose to the Flow row.
+        `SELECT ${flowRowColumns()}
          FROM flows f
          LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
          WHERE f.id IN ${visibleFlowIds}
