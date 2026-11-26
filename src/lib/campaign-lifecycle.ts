@@ -7,9 +7,20 @@ import { parseFlowFilters } from "../../shared/flow-filters";
 import { prepareIndependentOfferTargets, combineIndependentTargetGuards } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
+import { flowCampaignLinkSql } from "./flow-visibility";
 
-const activeFlows =
-  "SELECT id,schema_revision,runtime_revision FROM flows WHERE campaign_id=? AND state='active' AND archived_at IS NULL ORDER BY id";
+// Membership is the shared association rule, not `flows.campaign_id`: that column is a derived
+// mirror naming one arbitrary link, so enumerating by it made Campaign activation and the Flow-edit
+// guard see a different Flow set than the click path. A Campaign whose only route is a shared
+// unconditional Default Flow was refused activation ("requires an active default Offer or an
+// unconditional active Flow target"), and shared non-default Flows were never validated at all.
+// Bind count stays 1 (the campaign id) so both call sites keep their existing parameter lists.
+const activeFlows = `SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision
+  FROM flows f
+  JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
+  WHERE link.campaign_id=? AND f.state='active' AND f.archived_at IS NULL
+    AND (link.linked=0 OR link.state='active')
+  ORDER BY f.id`;
 
 /** Validate the prepared routing and bind its exact dependencies to the eventual write. */
 export async function prepareCampaignActivation(

@@ -52,6 +52,17 @@ describe("campaign flow associations", () => {
     expect(await countFlowCampaigns(db, "10")).toBe(2);
   });
 
+  // The archive guard refuses a Flow that Campaigns still reference. Archived Campaigns serve no
+  // traffic and cannot be detached from (attach only writes to live Campaigns), so counting them
+  // blocked the Flow permanently while `referencedBy` named a Campaign the operator could not act on.
+  it("does not count an archived Campaign as a live reference", async () => {
+    await backfillCampaignFlows(db);
+    await attachFlows(db, "10", ["2"]);
+    expect(await listFlowCampaigns(db, "10")).toEqual(["1", "2"]);
+    await db.prepare("UPDATE campaigns SET archived_at = '2026-11-10' WHERE id = 2").run();
+    expect(await listFlowCampaigns(db, "10")).toEqual(["1"]);
+  });
+
   it("keeps per-campaign fields independent and rejects a second default/forced", async () => {
     await backfillCampaignFlows(db);
     await attachFlows(db, "10", ["2"]);
@@ -343,6 +354,10 @@ describe("campaign flow associations", () => {
 
       // The versions are genuinely per-Campaign: the v2 payload names the Campaign it was built
       // for, so selecting Campaign 1's version while serving Campaign 2 must not happen.
+      // This paired assertion is what carries the regression: the v1 independent lookup above was
+      // already Campaign-keyed (`json_extract(v.payload_json,'$.campaignId')=?`), so Flow 15's
+      // assertions hold under the old mirror-keyed reader too. Flow 16's v2 version is resolved
+      // through the delivery match, which was the mirror-keyed part.
       const campaignTwo = (await loadLiveClickConfig(db, "2"))!.flows.find((entry) => entry.flowId === "16");
       const version = await loadFlowDeliveryVersion(db, "16", campaignTwo!.flowVersionId!);
       expect(version!.campaignId).toBe("2");

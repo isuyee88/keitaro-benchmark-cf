@@ -122,4 +122,7 @@ DROP TABLE IF EXISTS campaign_flows;
 ## 6. 已知边界
 
 - 回滚后共享关系（一个 Flow 被多个 Campaign 引用）会退化为只有 `flows.campaign_id` 那一个归属生效；这是模型回退的固有限制，不是缺陷。
+- 归档 Flow 的保护只统计**未归档** Campaign（`listFlowCampaigns` 已过滤 `campaigns.archived_at`）。已归档 Campaign 不再服务流量、也无法通过 attach API 解绑，把它们算进 `referencedBy` 会让 Flow 永久无法归档且指引指向操作员无法处理的 Campaign。`campaign_flows` 里指向已归档 Campaign 的关联行会保留，直到该 Flow 被彻底删除（届时 `DELETE FROM campaign_flows WHERE flow_id = ?` 一并清理）。
+- 所有「按 Campaign 枚举 Flow」的读路径必须走 `campaign_flows` 关联（或 `flow-visibility.ts` 的共享规则），**不得用 `flows.campaign_id`**。该列只是派生镜像，SSOT 是关联表；按镜像枚举会让非镜像 Campaign 看到错误的 Flow 集合（激活校验、诊断、发布守卫、目标归档拦截均已按此修正）。
+- 拼 SQL 时**禁止 `SELECT f.*, link.campaign_id AS campaign_id`**：这会产生两个同名 `campaign_id` 列，SQLite 对裸列名解析到**第一个**（即 `f.*` 的镜像列），等于静默退回镜像语义。需要关联列时逐列显式列出。
 - 对账脚本只读，不做任何写入；所有修复动作均由人工执行并在 Issue 留痕。

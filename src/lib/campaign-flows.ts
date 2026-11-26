@@ -76,10 +76,20 @@ export async function listCampaignFlowIds(db: D1Database, campaignId: string): P
   return (result.results ?? []).map((row) => String(row.flow_id));
 }
 
+/**
+ * Campaigns that currently hold a live reference to the Flow. Archived Campaigns are excluded:
+ * they serve no traffic and cannot be detached from (the attach API only writes to live Campaigns),
+ * so counting them would block the Flow's archive permanently with a `referencedBy` list naming a
+ * Campaign the operator can no longer act on. `countFlowCampaigns` is the raw row count instead.
+ */
 export async function listFlowCampaigns(db: D1Database, flowId: string): Promise<string[]> {
   if (!ID.test(flowId)) return [];
   const result = await db
-    .prepare("SELECT campaign_id FROM campaign_flows WHERE flow_id = ? ORDER BY campaign_id ASC")
+    .prepare(
+      `SELECT cf.campaign_id FROM campaign_flows cf
+        JOIN campaigns c ON CAST(c.id AS TEXT) = cf.campaign_id AND c.archived_at IS NULL
+        WHERE cf.flow_id = ? ORDER BY cf.campaign_id ASC`,
+    )
     .bind(flowId)
     .all<{ campaign_id: unknown }>();
   return (result.results ?? []).map((row) => String(row.campaign_id));

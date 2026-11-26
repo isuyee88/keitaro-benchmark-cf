@@ -9,6 +9,8 @@ type TargetSnapshot = { offers: Row[]; campaigns: Row[]; domains: Row[] };
 type Guard = { sql: string; params: unknown[]; snapshot: TargetSnapshot };
 export interface IndependentTargetContext {
   trackerOrigin?: string;
+  /** Campaign whose routing is being validated; wins over `detail.campaign_id`. */
+  campaignId?: string;
   campaign?: Row;
   offer?: Row;
   domain?: Row;
@@ -52,7 +54,10 @@ export async function prepareIndependentOfferTargets(
   requestUrl: string,
   context: IndependentTargetContext = {},
 ): Promise<{ error: string } | Guard> {
-  const campaignId = String(detail.campaign_id || "");
+  // The Campaign whose routing is being validated, not `flows.campaign_id`: that column is a derived
+  // mirror naming one arbitrary association, so validating a shared Independent Flow against it
+  // checked the wrong domain audience and bound the wrong Campaign's domain_id for durability.
+  const campaignId = String(context.campaignId ?? context.campaign?.id ?? detail.campaign_id ?? "");
   const campaign = campaignId
     ? await db.prepare("SELECT id,domain_id FROM campaigns WHERE id=?").bind(campaignId).first<Row>()
     : null;
@@ -159,6 +164,9 @@ export async function prepareIndependentTargetEdit(
       return { error: "dependent independent Flow changed; reload before saving" };
     const result = await prepareIndependentOfferTargets(db, detail, requestUrl, {
       trackerOrigin,
+      // The live pair's Campaign, never the mirror: a shared Flow's per-Campaign domain is what
+      // this dependant actually serves traffic through.
+      campaignId: String(row.campaign_id),
       ...(entity === "offers" ? { offer: { ...next, id, archived_at: null } } : { domain: { ...next, id } }),
     });
     if ("error" in result) return result;

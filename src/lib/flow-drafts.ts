@@ -361,13 +361,23 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   }
   if (sourceRoutesError) return invalid(c, sourceRoutesError, 409);
   const independentActive = next.landing_offer_mode === "independent" && next.state === "active";
-  // Shared flows without a legacy Campaign are prepared per Campaign at attach/publication;
-  // runtime preparation needs a Campaign context (domain/fallback) to build immutable versions.
-  const deliveryActive = next.state === "active" && !next.direct_url && !next.action_type && Boolean(next.campaign_id);
+  // Runtime preparation needs a Campaign context (domain/default-Offer) to build the immutable
+  // version. Preparing only `next.campaign_id` — the derived mirror naming one arbitrary
+  // association — scoped that context to a single Campaign: a shared Flow was saved without any
+  // other Campaign's domain being consulted, so a Landing serving Campaign 2 could Redirect
+  // straight back into Campaign 2's own domain and pass. The KV snapshot path does mint a
+  // per-Campaign payload on its own, so the missing version was not the gap; the missing check was.
+  // Creating a Flow has no association yet, so a new one is prepared for its own Campaign only.
+  const deliveryCampaigns = id
+    ? [...new Set([...linkedCampaigns, ...(next.campaign_id ? [String(next.campaign_id)] : [])])]
+    : next.campaign_id
+      ? [String(next.campaign_id)]
+      : [];
+  const deliveryActive = next.state === "active" && !next.direct_url && !next.action_type;
   // A prepared immutable payload needs its final public Flow ID before activation.
   // The explicit INSERT remains protected by the primary key under concurrent creates.
   const candidate =
-    !id && deliveryActive
+    !id && deliveryActive && deliveryCampaigns.length
       ? await c.env.DB.prepare(
           "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='flows'),0),COALESCE((SELECT MAX(id) FROM flows),0))+1 AS id",
         ).first<{ id: number }>()
@@ -403,22 +413,40 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     guardParams.push(...targetGuard.params);
   }
   if (deliveryActive) {
-    const runtimeGuard = await prepareFlowDeliveryRuntime(
-      c.env.DB,
-      {
-        ...data,
-        id: preparedId,
-        schema_rows: children.rows,
-        landing_pool: children.landing_pool,
-        offer_pool: children.offer_pool,
-      },
-      {
-        requestUrl: c.req.url,
-        trackerOrigin: c.env.TRACKER_ORIGIN,
-        LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
-      },
-    );
-    deliveryGuards.push(runtimeGuard);
+    for (const campaignId of deliveryCampaigns) {
+      const campaign = await c.env.DB.prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
+        .bind(campaignId)
+        .first<Record<string, unknown>>();
+      // An archived Campaign holds no live route; its stale association no longer needs a payload.
+      if (!campaign) continue;
+      let runtimeGuard: LandingPublicationGuard;
+      try {
+        runtimeGuard = await prepareFlowDeliveryRuntime(
+          c.env.DB,
+          {
+            ...data,
+            id: preparedId,
+            campaign_id: campaignId,
+            schema_rows: children.rows,
+            landing_pool: children.landing_pool,
+            offer_pool: children.offer_pool,
+          },
+          {
+            requestUrl: c.req.url,
+            trackerOrigin: c.env.TRACKER_ORIGIN,
+            campaign,
+            LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
+          },
+        );
+      } catch (error) {
+        // The anti-loop boundary is a caller mistake, not a fault: name the Campaign whose domain
+        // the Redirect points back into, exactly as the domain and Landing editors already do.
+        if (/Landing Redirect URL/.test(String(error)))
+          return invalid(c, `Campaign ${campaignId}: this Landing Redirect points back into its own domain`, 409);
+        throw error;
+      }
+      deliveryGuards.push(runtimeGuard);
+    }
   }
   if (next.landing_offer_mode === "independent" && next.state === "active") {
     const contentGuard = await independentLandingGuard(

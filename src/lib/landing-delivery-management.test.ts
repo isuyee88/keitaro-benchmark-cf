@@ -3,6 +3,7 @@ import { adminRequest } from "./testing/admin-request";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { loadLiveClickConfig } from "./live-click-config";
 import { syncCampaignFlows, type FlowConfig } from "./flow-config";
+import { attachFlows } from "./campaign-flows";
 import { loadFlowDeliveryVersion, loadLandingDeliveryVersion } from "./runtime-delivery-versions";
 import { loadFlowRuntimeVersion } from "./runtime-versions";
 import { independentLandingGuard } from "./independent-activation";
@@ -317,6 +318,36 @@ describe("Landing delivery management and immutable publication", () => {
     });
     expect(response.status).toBe(200);
     expect(latest(String(created.id)).flowVersionId ?? null).toBeNull();
+  });
+
+  // Runtime preparation needs a Campaign context to build the immutable version. Preparing only
+  // `next.campaign_id` (the derived mirror) scoped the whole anti-loop boundary to one arbitrary
+  // Campaign: a Flow attached to a second Campaign was saved without that Campaign's own domain
+  // being consulted, so its Landing could Redirect straight back into it.
+  it("validates every Campaign a shared Flow is attached to, not just the mirror", async () => {
+    const created = await create(flow("paired", "after_click"));
+    DB.raw.exec(
+      "INSERT INTO campaigns(id,name,state,default_offer_id) VALUES(2,'Second','active','1');" +
+        "INSERT INTO domains(id,hostname,status) VALUES(1,'landing.example','active');" +
+        "UPDATE campaigns SET domain_id='1' WHERE id=2",
+    );
+    await attachFlows(DB, String(created.id), ["1", "2"]);
+    // Campaign 1 — the mirror owner and the only Campaign the old code prepared — has no domain,
+    // so its own preparation accepts the Redirect destination it shares with Campaign 2.
+    expect(DB.raw.prepare("SELECT campaign_id FROM flows WHERE id=?").get(Number(created.id))).toEqual({
+      campaign_id: "1",
+    });
+    const response = await call("PUT", `/api/admin/flows/${created.id}`, {
+      ...flow("paired", "after_click"),
+      schema_revision: created.schema_revision,
+    });
+    // A caller mistake, not a fault: the response names the Campaign whose own domain is at stake.
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("Campaign 2") });
+    expect(DB.raw.prepare("SELECT schema_revision FROM flows WHERE id=?").get(Number(created.id))).toEqual({
+      schema_revision: created.schema_revision,
+    });
+    expect(DB.raw.prepare("SELECT name FROM landings WHERE id=1").get()).toEqual({ name: "External" });
   });
 
   it("retains the v1 independent local contract while new delivery versions coexist", async () => {

@@ -8,7 +8,7 @@ export function liveTargetReferences(entity: TargetEntity, id: string) {
   const pool = entity === "offers" ? "flow_offer_pool" : "flow_landing_pool";
   // The Campaign's default Offer is a per-Campaign fallback, so it can only be resolved from the
   // association's Campaign — `flows.campaign_id` is a derived mirror naming one arbitrary link.
-  // This is `flow_schema_rows`-scoped in the refs CTE below, so it references `f`, not `link`.
+  // `f.campaign_id` inside `live` is REQUIRED to be the association: see the column list below.
   const fallback =
     entity === "offers"
       ? ",(SELECT NULLIF(default_offer_id,'') FROM campaigns WHERE CAST(id AS TEXT)=f.campaign_id)"
@@ -27,9 +27,19 @@ export function liveTargetReferences(entity: TargetEntity, id: string) {
   // retained visitor bindings and explicit legacy Flow links can still execute
   // an active Regular Flow, so operators must deactivate it before its targets.
   // Membership is the association rule (shared Flow + mirror fallback), never `flows.campaign_id`.
+  //
+  // Every column is listed explicitly: `SELECT f.*, link.campaign_id AS campaign_id` produced TWO
+  // columns named `campaign_id`, and SQLite resolves a duplicate name to the FIRST one — `f.*`'s
+  // mirror. That silently sent both the default-Offer fallback and the reported `campaignId` back
+  // through `flows.campaign_id`, so a shared Flow's per-Campaign default Offer produced no blocker
+  // row and the Offer could be archived out from under live traffic (verified on real SQLite).
   return {
     sql: `WITH target(id) AS (VALUES (?)), live AS (
-      SELECT f.*, link.campaign_id AS campaign_id FROM flows f
+      SELECT f.id AS id, link.campaign_id AS campaign_id, f.state AS state,
+        f.archived_at AS archived_at, f.landing_offer_mode AS landing_offer_mode,
+        f.direct_url AS direct_url, f.action_type AS action_type,
+        f.offer_id AS offer_id, f.landing_id AS landing_id
+      FROM flows f
       JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
       JOIN campaigns c ON CAST(c.id AS TEXT)=link.campaign_id
       WHERE f.state='active' AND f.archived_at IS NULL AND c.state='active' AND c.archived_at IS NULL
