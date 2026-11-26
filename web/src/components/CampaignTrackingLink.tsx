@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import i18n from "../lib/i18n";
 import { createTrackingLink, getEntity } from "../lib/entities";
-import { appendSourceParams, sourceParamRows } from "../lib/source-tracking-params";
+import { appendSourceParams, sourceParamRows, sourceParamMapping } from "../lib/source-tracking-params";
 import { Icon } from "./icons";
 
 const zh = () => i18n.language === "zh-CN";
@@ -14,10 +14,12 @@ export default function CampaignTrackingLink({
   campaignId,
   active,
   sourceId,
+  inboundParameters,
 }: {
   campaignId: string | null;
   active: boolean;
   sourceId: string;
+  inboundParameters?: unknown;
 }) {
   const [copied, setCopied] = useState<"ok" | "error" | null>(null);
   const base = useQuery({
@@ -36,6 +38,7 @@ export default function CampaignTrackingLink({
 
   const rows = sourceParamRows(source.data?.api_config);
   const link = base.data?.url ? appendSourceParams(base.data.url, rows) : "";
+  const mapping = sourceParamMapping(rows, inboundParameters);
 
   let status: string | null = null;
   if (!campaignId) status = zh() ? "保存后生成跟踪链接" : "Save the campaign to get a tracking link";
@@ -90,6 +93,18 @@ export default function CampaignTrackingLink({
       {link && sourceId && rows.length === 0 && source.isSuccess && (
         <span className="shrink-0 text-xs text-[var(--tc-muted)]">
           {zh() ? "所选来源未配置参数" : "Source has no parameters"}
+        </span>
+      )}
+      {link && mapping.length > 0 && (
+        <span
+          data-testid="tracking-param-mapping"
+          className="flex shrink-0 flex-wrap items-center gap-x-2 text-xs text-[var(--tc-muted)]"
+        >
+          {mapping.map((entry) => (
+            <span key={entry.name} data-testid={`tracking-param-${entry.name}`}>
+              {entry.name} → {entry.field ?? (zh() ? "未映射" : "not mapped")}
+            </span>
+          ))}
         </span>
       )}
     </div>

@@ -102,14 +102,13 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "flow_rotation",
       "cost_model",
       "cost",
-      // 0029 对齐 epic（#135 存储面）：tracking cookies / {campaign} token / visitor 绑定 / 自动成本。
+      // 0029 对齐 epic（#135 存储面）：tracking cookies / {campaign} token / visitor 绑定。
       "cookies_ttl",
       "bind_visitors",
-      "cost_auto",
     ],
     Lists: [],
     Tracking: ["default_offer_id", "send_se_referrer", "use_title_as_keyword", "send_query_params"],
-    Parameters: ["inbound_parameters", "parameters"],
+    Parameters: ["inbound_parameters", "parameters", "cost_auto"],
     "S2S postbacks": ["s2s_postbacks"],
     Notes: ["notes"],
   },
@@ -1741,6 +1740,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               key={key}
               value={String(form[key] ?? "")}
               onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+              subIdPreset={name === "campaigns"}
             />
           );
         }
@@ -2126,6 +2126,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             campaignId={isNew ? null : (id ?? null)}
             active={String(q.data?.state ?? "") === "active"}
             sourceId={String(form.default_source_id ?? "")}
+            inboundParameters={form.inbound_parameters}
           />
           <div className="ml-auto flex items-center gap-2">
             <button

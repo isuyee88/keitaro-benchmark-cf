@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/flow-filters";
 import { readInboundAliasText } from "../lib/flow-filter-form";
+import { applySubIdPreset } from "../lib/inbound-parameters-form";
 
 interface Mapping {
   field: string;
@@ -20,9 +21,11 @@ function readDraft(value: string) {
 export default function InboundParametersEditor({
   value,
   onChange,
+  subIdPreset = false,
 }: {
   value: string;
   onChange: (value: string) => void;
+  subIdPreset?: boolean;
 }) {
   const [draft, setDraft] = useState(() => readDraft(value));
   if (draft.source !== value) setDraft(readDraft(value));
@@ -54,6 +57,23 @@ export default function InboundParametersEditor({
         Map incoming query parameter names to canonical click fields. First present alias wins, including an empty
         value. Precedence: Campaign &gt; Source &gt; canonical &gt; global.
       </p>
+      {subIdPreset && (
+        <button
+          type="button"
+          data-testid="sub-id-preset"
+          className="tc-btn"
+          onClick={() => {
+            if (!window.confirm("Map T1…T10 to Sub IDs 1–10? Existing mappings are kept.")) return;
+            const result = applySubIdPreset(draft.source);
+            if (result.ok) {
+              setDraft(readDraft(result.value));
+              onChange(result.value);
+            }
+          }}
+        >
+          Map T1…T10
+        </button>
+      )}
       {draft.valid ? (
         <>
           {draft.rows.map((row, index) => (
@@ -78,7 +98,7 @@ export default function InboundParametersEditor({
                       value={field}
                       disabled={draft.rows.some((other, position) => position !== index && other.field === field)}
                     >
-                      {field}
+                      {field.startsWith("sub_id_") ? `Sub ID ${field.slice(7)}` : field}
                     </option>
                   ))}
                 </select>
