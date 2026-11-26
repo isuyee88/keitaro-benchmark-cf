@@ -167,18 +167,18 @@ async function occupiedKinds(
  * Campaign id 后端是 INTEGER 但按 TEXT 存储，裸 `ORDER BY campaign_id` 走字典序，会把 `'10'`
  * 判为小于 `'2'`。镜像只服务回滚读与「全局无关联」兜底，两种排序都能工作，但必须确定且符合
  * 文档的「最小 id」口径，不能取决于位数。
+ *
+ * 这条 UPDATE 有两个调用点（此处与 `detachFlow` 的同批语句），共用下面这一份文本，避免两处
+ * 各自拼写后悄悄漂移。
  */
+const MIRROR_UPDATE_SQL = `UPDATE flows SET campaign_id = (
+   SELECT campaign_id FROM campaign_flows WHERE flow_id = ?
+   ORDER BY CAST(campaign_id AS INTEGER), campaign_id LIMIT 1
+ ) WHERE id = ?`;
+
 export async function refreshFlowCampaignMirror(db: D1Database, flowId: string): Promise<void> {
   if (!ID.test(flowId)) return;
-  await db
-    .prepare(
-      `UPDATE flows SET campaign_id = (
-         SELECT campaign_id FROM campaign_flows WHERE flow_id = ?
-         ORDER BY CAST(campaign_id AS INTEGER), campaign_id LIMIT 1
-       ) WHERE id = ?`,
-    )
-    .bind(flowId, flowId)
-    .run();
+  await db.prepare(MIRROR_UPDATE_SQL).bind(flowId, flowId).run();
 }
 
 /**
@@ -313,13 +313,7 @@ export async function detachFlow(db: D1Database, flowId: string, campaignId: str
     db.prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ?").bind(campaignId, flowId),
     // Recompute unconditionally: the statement is keyed by flow_id, so it is already a no-op when
     // nothing was deleted, and keeping it in the same batch is what makes the ordering a guarantee.
-    db
-      .prepare(
-        `UPDATE flows SET campaign_id = (
-           SELECT campaign_id FROM campaign_flows WHERE flow_id = ? ORDER BY campaign_id LIMIT 1
-         ) WHERE id = ?`,
-      )
-      .bind(flowId, flowId),
+    db.prepare(MIRROR_UPDATE_SQL).bind(flowId, flowId),
   ]);
   return Number(deleted.meta?.changes ?? 0) > 0;
 }

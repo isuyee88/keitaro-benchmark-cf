@@ -274,6 +274,24 @@ describe("campaign flow associations", () => {
       expect(await visibleFlowIds("1")).toContain("12");
     });
 
+    // The mirror picks the numerically smallest association. Campaign ids are INTEGER-backed but
+    // stored as TEXT, so a bare `ORDER BY campaign_id` would call '10' smaller than '2'. Both
+    // writers (attach and detach) share one statement, so this pins that shared rule — a
+    // hand-written second copy that ordered by TEXT would fail here.
+    it("recomputes the mirror by numeric id, not lexicographic TEXT order", async () => {
+      await db
+        .prepare("INSERT OR IGNORE INTO campaigns (id, name) VALUES ('2','Two'),('10','Ten'),('11','Eleven')")
+        .run();
+      await db.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (12, NULL, 'Shared Flow')").run();
+      await attachFlows(db, "12", ["10", "11", "2"]);
+      const mirrorOf = async () =>
+        ((await db.prepare("SELECT campaign_id FROM flows WHERE id = 12").first()) as { campaign_id: string } | null)
+          ?.campaign_id;
+      expect(await mirrorOf()).toBe("2");
+      expect(await detachFlow(db, "12", "11")).toBe(true);
+      expect(await mirrorOf()).toBe("2");
+    });
+
     it("keeps a legacy Flow with no association visible only to its mirror Campaign", async () => {
       await db.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (13, '1', 'Legacy')").run();
       expect(await visibleFlowIds("1")).toContain("13");
