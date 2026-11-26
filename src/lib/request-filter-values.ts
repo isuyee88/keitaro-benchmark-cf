@@ -11,7 +11,10 @@ const NUMERIC_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   client_quic_rtt: "clientQuicRtt",
   edge_delivery_rate: "edgeDeliveryRate",
   asn_number: "asn",
-  bot_score: "score",
+  // Computed risk score (0–100, high = bot-like), published before filter evaluation.
+  bot_score: "bot_score",
+  // Raw Cloudflare Bot Management score (1–99, low = bot-like).
+  bot_management_score: "score",
   client_trust_score: "clientTrustScore",
 });
 

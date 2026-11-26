@@ -76,6 +76,7 @@ describe("shared Flow filter contract", () => {
       "asn_number",
       "as_organization",
       "bot_score",
+      "bot_management_score",
       "client_trust_score",
       "verified_bot_category",
       "ja3_hash",
@@ -85,14 +86,20 @@ describe("shared Flow filter contract", () => {
       "tls_version",
       "tls_cipher",
       "ip_timezone",
+      "continent_code",
       "postal_code",
       "region_code",
       "is_eu_country",
+      "request_priority",
+      "client_accept_encoding",
       "sec_ch_ua",
+      "sec_ch_ua_platform",
+      "sec_ch_ua_mobile",
     ])
       expect(types.has(type)).toBe(true);
     for (const type of ["flowId", "offerId", "landingId", "revenue", "conversions"])
       expect(types.has(type)).toBe(false);
+    expect(new Set(FLOW_FILTER_CATALOG.map((item) => item.type)).size).toBe(FLOW_FILTER_CATALOG.length);
   });
 
   it("retains unknown legacy filters as observable unavailable rows", () => {
