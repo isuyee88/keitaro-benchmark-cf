@@ -7,6 +7,7 @@ import {
   detachFlow,
   listCampaignFlowIds,
   listFlowCampaigns,
+  mirrorFlowRoutingToAssociation,
   updateCampaignFlow,
 } from "./campaign-flows";
 import { loadLiveClickConfig } from "./live-click-config";
@@ -68,6 +69,50 @@ describe("campaign flow associations", () => {
       .prepare("SELECT weight, state, is_default FROM campaign_flows WHERE campaign_id = '2' AND flow_id = '10'")
       .first();
     expect(row).toMatchObject({ weight: 25, state: "inactive", is_default: 2 });
+  });
+
+  // The hot path prefers the association's routing fields, so a new association seeded with the
+  // column defaults silently demotes a Default Flow to Regular and changes which Flow gets picked.
+  it("seeds a new association with the Flow's own routing fields", async () => {
+    await db
+      .prepare(
+        `INSERT INTO flows (id, campaign_id, name, is_default, weight, position, state, collect_clicks)
+         VALUES (15, NULL, 'Forced Flow', 2, 40, 3, 'inactive', 0)`,
+      )
+      .run();
+    await attachFlows(db, "15", ["2"]);
+    expect(
+      await db
+        .prepare("SELECT weight, position, is_default, state, collect_clicks FROM campaign_flows WHERE flow_id = '15'")
+        .first(),
+    ).toEqual({ weight: 40, position: 3, is_default: 2, state: "inactive", collect_clicks: 0 });
+  });
+
+  // A Campaign can tune its own weight through the association API. Editing the Flow's state must
+  // not revert that tuning, or a per-campaign setting silently disappears on an unrelated save.
+  it("propagates only the routing fields the Flow row changed", async () => {
+    await backfillCampaignFlows(db);
+    await attachFlows(db, "10", ["2"]);
+    expect(await updateCampaignFlow(db, "10", "2", { weight: 25 })).toEqual({ ok: true });
+    await db.prepare("UPDATE flows SET state = 'inactive' WHERE id = 10").run();
+    await mirrorFlowRoutingToAssociation(db, "10", "2", ["state"]);
+    expect(
+      await db.prepare("SELECT weight, state FROM campaign_flows WHERE campaign_id = '2' AND flow_id = '10'").first(),
+    ).toEqual({ weight: 25, state: "inactive" });
+  });
+
+  it("keeps the Flow attached as Regular when the Campaign already holds that Default", async () => {
+    await backfillCampaignFlows(db); // Flow 11 is Campaign 1's Default.
+    expect(await detachFlow(db, "10", "1")).toBe(true);
+    await db.prepare("UPDATE flows SET is_default = 1 WHERE id = 10").run();
+    expect(await attachFlows(db, "10", ["1"])).toEqual({ attached: 1, skipped: 0 });
+    const rows = await db
+      .prepare("SELECT flow_id, is_default FROM campaign_flows WHERE campaign_id = '1' ORDER BY flow_id")
+      .all();
+    expect(rows.results.map((row: any) => [String(row.flow_id), Number(row.is_default)])).toEqual([
+      ["10", 0],
+      ["11", 1],
+    ]);
   });
 
   it("fans flow revisions out to every referencing campaign and association edits to one", async () => {

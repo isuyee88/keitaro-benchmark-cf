@@ -13,7 +13,7 @@ import {
   type EntityQuery,
 } from "./entities";
 import { loadFlowDetail, syncCampaignFlows } from "./flow-config";
-import { attachFlows, detachFlow, listFlowCampaigns } from "./campaign-flows";
+import { attachFlows, detachFlow, listFlowCampaigns, mirrorFlowRoutingToAssociation } from "./campaign-flows";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
 import { independentActivationError, independentLandingGuard } from "./independent-activation";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
@@ -48,6 +48,8 @@ const schemaFields = [
   "action_type",
   "action_payload",
 ];
+/** Fields the B2a editor writes on the Flow row that the association also carries. */
+const ROUTING_FIELDS = ["weight", "position", "is_default", "state", "collect_clicks"] as const;
 const collections = [
   {
     key: "rows",
@@ -534,6 +536,15 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   if (before?.campaign_id && next.campaign_id && String(before.campaign_id) !== String(next.campaign_id))
     await detachFlow(c.env.DB, flowId, String(before.campaign_id));
   if (next.campaign_id) await attachFlows(c.env.DB, flowId, [String(next.campaign_id)]);
+  // The hot path reads weight/position/is_default/state/collect_clicks from the association, so an
+  // edit that only changed the Flow row would otherwise keep routing on the seeded values.
+  // Only the fields that actually changed are pushed, so a Campaign's own override survives.
+  await mirrorFlowRoutingToAssociation(
+    c.env.DB,
+    flowId,
+    next.campaign_id as string | null,
+    ROUTING_FIELDS.filter((field) => !before || !equal(before[field], next[field])),
+  );
   const campaigns = new Set([
     ...linkedCampaigns,
     ...(before?.campaign_id ? [String(before.campaign_id)] : []),

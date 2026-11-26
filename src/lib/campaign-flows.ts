@@ -106,6 +106,49 @@ async function activeIds(db: D1Database, table: "campaigns" | "flows", values: s
   return found;
 }
 
+/** Seed values for a new association: the Flow's own routing fields, exactly as migration 0063 backfills. */
+interface FlowRoutingSeed {
+  weight: number;
+  position: number;
+  is_default: number;
+  state: string;
+  collect_clicks: number;
+}
+async function flowRoutingSeed(db: D1Database, flowId: string): Promise<FlowRoutingSeed | null> {
+  const row = await db
+    .prepare(
+      "SELECT weight, position, is_default, state, collect_clicks FROM flows WHERE id = ? AND archived_at IS NULL",
+    )
+    .bind(flowId)
+    .first<FlowRoutingSeed>();
+  return row ? row : null;
+}
+
+/** The Default/Forced kind occupying each Campaign, ignoring one Flow's own association. */
+async function occupiedKinds(
+  db: D1Database,
+  campaignIds: string[],
+  ignoreFlowId?: string,
+): Promise<Map<string, Set<number>>> {
+  const out = new Map<string, Set<number>>();
+  for (const chunk of chunks(campaignIds)) {
+    const result = await db
+      .prepare(
+        `SELECT campaign_id, is_default FROM campaign_flows
+         WHERE is_default IN (1, 2) AND flow_id <> ? AND campaign_id IN (${chunk.map(() => "?").join(",")})`,
+      )
+      .bind(ignoreFlowId ?? "", ...chunk)
+      .all<{ campaign_id: unknown; is_default: unknown }>();
+    for (const row of result.results ?? []) {
+      const key = String(row.campaign_id);
+      const set = out.get(key) ?? new Set<number>();
+      set.add(Number(row.is_default));
+      out.set(key, set);
+    }
+  }
+  return out;
+}
+
 /**
  * `flows.campaign_id` 已降级为**派生镜像**，仅为回滚读路径与旧工具保留（见 flow-visibility.ts）。
  * 每次关联集变化后重算：有剩余关联取最小的那个，没有则 NULL。
@@ -123,7 +166,13 @@ export async function refreshFlowCampaignMirror(db: D1Database, flowId: string):
     .run();
 }
 
-/** Attach one Flow to many Campaigns with Regular defaults; existing links are kept unchanged. */
+/**
+ * Attach one Flow to many Campaigns. New associations are seeded with the Flow's own routing
+ * fields exactly as migration 0063 backfills them — seeding the column defaults instead would
+ * turn a Default Flow into a Regular one and change which Flow the hot path picks.
+ * Existing links are kept unchanged. A Campaign that already holds another Default/Forced keeps
+ * it: the Flow still attaches, as Regular.
+ */
 export async function attachFlows(
   db: D1Database,
   flowId: string,
@@ -134,22 +183,82 @@ export async function attachFlows(
   if (requested.length === 0) return { attached: 0, skipped: 0 };
   if (!(await activeIds(db, "flows", [flowId])).has(flowId)) return { attached: 0, skipped: requested.length };
   const campaigns = await activeIds(db, "campaigns", requested);
+  const seed = await flowRoutingSeed(db, flowId);
+  if (!seed) return { attached: 0, skipped: requested.length };
+  const occupied = await occupiedKinds(db, [...campaigns], flowId);
+  const insert = (campaignId: string, kind: number) =>
+    db
+      .prepare(
+        `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
+      )
+      .bind(
+        campaignId,
+        flowId,
+        Number(seed.weight),
+        Number(seed.position),
+        kind,
+        String(seed.state),
+        Number(seed.collect_clicks),
+      )
+      .run();
   let attached = 0;
   for (const campaignId of requested) {
     if (!campaigns.has(campaignId)) continue;
-    const result = await db
-      .prepare(
-        `INSERT INTO campaign_flows (campaign_id, flow_id) VALUES (?, ?)
-         ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
-      )
-      .bind(campaignId, flowId)
-      .run();
+    const wanted = Number(seed.is_default);
+    const kind = wanted !== 0 && (occupied.get(campaignId)?.has(wanted) ?? false) ? 0 : wanted;
+    let result = await insert(campaignId, kind);
+    // The slot may be taken between the read above and this write; keep the Flow attached rather
+    // than surfacing a UNIQUE failure from a partial index the caller cannot see.
+    if (Number(result.meta?.changes ?? 0) === 0 && kind !== 0) result = await insert(campaignId, 0);
     attached += Number(result.meta?.changes ?? 0);
   }
   // A brand-new shared Flow keeps a mirror while it has associations, so rollback reads and the
   // runtime-preparation scope can still find it without going through campaign_flows.
   if (attached > 0) await refreshFlowCampaignMirror(db, flowId);
   return { attached, skipped: requested.length - attached };
+}
+
+/**
+ * Write-through for fields the Flow row still edits. The B2a entity editor changes
+ * `flows.weight / position / is_default / state / collect_clicks`, while the hot path prefers the
+ * association's copy of those fields — without this, editing a legacy Flow would keep routing on
+ * the values captured when the association was seeded.
+ *
+ * Only the fields that changed on the Flow row are propagated: a Campaign that tuned its own
+ * weight through `PATCH /flows/:id/attach/:campaignId` must not have that override reverted by an
+ * unrelated edit to the Flow's `state`.
+ */
+export async function mirrorFlowRoutingToAssociation(
+  db: D1Database,
+  flowId: string,
+  campaignId: string | null | undefined,
+  changed: ReadonlyArray<keyof CampaignFlowPatch>,
+): Promise<void> {
+  if (!ID.test(flowId) || !campaignId || !ID.test(campaignId) || changed.length === 0) return;
+  const seed = await flowRoutingSeed(db, flowId);
+  if (!seed) return;
+  const assignments: string[] = [];
+  const bindings: unknown[] = [];
+  for (const field of changed) {
+    if (field === "is_default") {
+      const wanted = Number(seed.is_default);
+      // Never take a Default/Forced slot another Flow already owns in this Campaign.
+      const holder = await occupiedKinds(db, [campaignId], flowId);
+      const occupied = wanted !== 0 && (holder.get(campaignId)?.has(wanted) ?? false);
+      assignments.push("is_default = ?");
+      bindings.push(occupied ? 0 : wanted);
+      continue;
+    }
+    assignments.push(`${field} = ?`);
+    bindings.push(field === "state" ? String(seed.state) : Number(seed[field]));
+  }
+  assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+  await db
+    .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE campaign_id = ? AND flow_id = ?`)
+    .bind(...bindings, campaignId, flowId)
+    .run();
 }
 
 export async function detachFlow(db: D1Database, flowId: string, campaignId: string): Promise<boolean> {
