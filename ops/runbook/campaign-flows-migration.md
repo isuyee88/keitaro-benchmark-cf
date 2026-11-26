@@ -51,6 +51,28 @@ node ops/scripts/dev/campaign-flows-migration-report.mjs
 node ops/scripts/dev/campaign-flows-migration-report.test.mjs
 ```
 
+**迁移前后点击决策 parity（本地已实测，2026-11-26）**
+
+结论：在**合法的迁移前数据**（每个 Campaign 至多 1 个 Default、至多 1 个 Forced）上，迁移前后每个 Campaign 的「可见 Flow 集合 + 路由属性（kind/weight/position/state/mode/offerId）」逐项一致：
+
+```text
+PARITY=0
+campaign "1": beforeFlows 3, afterFlows 3
+campaign "2": beforeFlows 2, afterFlows 2
+failures: []
+```
+
+实测方式：`node:sqlite` 内存库只应用 `0001..0062`，按迁移前形状播种（`flows.campaign_id` 单归属，覆盖 Default / Weighted Regular / Forced / Independent 四种路由形态），记录每个 Campaign 的决策行；再应用 `0063` 用关联语义重新记录并逐行比对。
+
+**唯一会改变的合法输入：同一 Campaign 存在重复 Default/Forced。** 这种数据在迁移前是无效状态，迁移的 `ROW_NUMBER` 步骤会确定性地**保留最新一条**（`ORDER BY updated_at DESC, rowid DESC`）并把其余降级为 Regular：
+
+```text
+campaign 1: before kinds 10:1 11:0 12:2 13:1
+            after  kinds 10:0 11:0 12:2 13:1     # 13 保留 Default，10 降为 Regular
+```
+
+若该 Campaign 的重复 Default 是**无意的**（历史手工写入），降级后默认路径仍由最新一条承担，无需处置；若**有意**（例如两个 Default 各自承担不同 Offer），迁移后需按 §4-C 为被降级的那条重新指派目标。这条差异必须在发布对账时按 §3 的 `dupDefault` 计数确认，不能默认「本库没有重复 Default」。
+
 ## 4. 失败处置
 
 **A. `unlinked > 0`（legacy Flow 没有关联）**
