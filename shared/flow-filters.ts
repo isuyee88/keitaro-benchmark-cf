@@ -15,16 +15,20 @@ export const LIMIT_CLICKS_WINDOWS = ["per_hour", "rolling_24h", "all_time"] as c
 export type LimitClicksWindow = (typeof LIMIT_CLICKS_WINDOWS)[number];
 export type FilterRelation = "AND" | "OR";
 export type FilterMode = "IS" | "IS_NOT";
-export type FilterMatch = "exact" | "contains" | "mask";
+export type FilterMatch = "exact" | "contains" | "mask" | "gt" | "gte" | "lt" | "lte" | "neq";
+export const NUMERIC_FILTER_MATCHES: readonly FilterMatch[] = Object.freeze(["exact", "neq", "gt", "gte", "lt", "lte"]);
+export const TEXT_FILTER_MATCHES: readonly FilterMatch[] = Object.freeze(["exact", "contains", "mask"]);
 
 export interface FlowFilterDefinition {
   readonly type: string;
   readonly label: string;
-  readonly group: "Date and time" | "Other" | "Parameters" | "GEO" | "Device and browser" | "Sub ID";
+  readonly group:
+    "Date and time" | "Other" | "Parameters" | "GEO" | "Network" | "Bot" | "Device and browser" | "Sub ID";
   readonly dependency: "clock" | "request" | "geo" | "ua" | "bot_rules" | "uniqueness" | "click_counts" | "provider";
   readonly availability: "supported" | "provider_required";
   readonly unavailableReason?: string;
-  readonly control: "text" | "boolean" | "country" | "ip" | "date" | "time" | "weekday" | "count" | "parameter";
+  readonly control:
+    "text" | "number" | "boolean" | "country" | "ip" | "date" | "time" | "weekday" | "count" | "parameter";
   readonly defaultMatch: FilterMatch;
 }
 
@@ -83,6 +87,33 @@ export const FLOW_FILTER_CATALOG: readonly FlowFilterDefinition[] = Object.freez
       unavailableReason,
     }),
   ),
+  // Request-time Cloudflare/network evidence. Decision-derived fields (final Flow/Offer/Landing)
+  // are intentionally absent: they do not exist when Flow filters run.
+  definition("client_tcp_rtt", "Client TCP RTT", "Network", "request", "number"),
+  definition("client_quic_rtt", "Client QUIC RTT", "Network", "request", "number"),
+  definition("edge_delivery_rate", "Edge delivery rate", "Network", "request", "number"),
+  definition("asn_number", "ASN (numeric)", "Network", "request", "number"),
+  definition("as_organization", "AS organization", "Network", "request", "text", "contains"),
+  definition("colo", "Cloudflare edge", "Network", "request"),
+  definition("http_protocol", "HTTP protocol", "Network", "request"),
+  definition("tls_version", "TLS version", "Network", "request"),
+  definition("tls_cipher", "TLS cipher", "Network", "request"),
+  definition("ip_timezone", "IP timezone", "Network", "request"),
+  definition("continent_code", "Continent code", "Network", "request"),
+  definition("postal_code", "Postal code", "Network", "request"),
+  definition("region_code", "Region code", "Network", "request"),
+  definition("is_eu_country", "EU country", "Network", "request", "boolean"),
+  definition("request_priority", "Request priority", "Network", "request"),
+  definition("client_accept_encoding", "Client accept-encoding", "Network", "request"),
+  definition("bot_score", "Bot risk score (computed)", "Bot", "request", "number"),
+  definition("bot_management_score", "Bot Management score (raw, low = bot)", "Bot", "request", "number"),
+  definition("client_trust_score", "Client trust score", "Bot", "request", "number"),
+  definition("verified_bot_category", "Verified bot category", "Bot", "request"),
+  definition("ja3_hash", "JA3 hash", "Bot", "request"),
+  definition("ja4", "JA4", "Bot", "request"),
+  definition("sec_ch_ua", "Client hints (sec-ch-ua)", "Device and browser", "request", "text", "contains"),
+  definition("sec_ch_ua_platform", "Client hints platform", "Device and browser", "request"),
+  definition("sec_ch_ua_mobile", "Client hints mobile", "Device and browser", "request"),
   definition("device", "Device type", "Device and browser", "ua"),
   definition("device_model", "Device model", "Device and browser", "ua", "text", "contains"),
   definition("os", "OS", "Device and browser", "ua"),
@@ -195,7 +226,7 @@ const rowSchema = z
     values: z.array(z.string().max(2048)).max(50),
     mode: z.enum(["IS", "IS_NOT"]).default("IS"),
     valueMode: z.enum(["AND", "OR"]).default("OR"),
-    match: z.enum(["exact", "contains", "mask"]).optional(),
+    match: z.enum(["exact", "contains", "mask", "gt", "gte", "lt", "lte", "neq"]).optional(),
     parameter: z
       .string()
       .regex(/^[A-Za-z0-9_.~-]{1,64}$/)
@@ -216,8 +247,15 @@ export function flowFilterRowError(row: FlowFilterRow): string | null {
   if (row.timezone && !validFilterTimezone(row.timezone)) return "invalid IANA timezone";
   if (row.values.some(unsupportedFilterPattern)) return "regular expressions require a compatible bounded engine";
   if (!row.values.length) return null;
-  if (definition.control !== "text" && definition.control !== "parameter" && row.match !== "exact")
+  if (definition.control === "number") {
+    if (!NUMERIC_FILTER_MATCHES.includes(row.match)) return "numeric filters support =, ≠, >, ≥, < and ≤";
+    if (row.values.some((value) => !Number.isFinite(Number(value))))
+      return "numeric filter values must be finite numbers";
+  } else if (definition.control === "text" || definition.control === "parameter") {
+    if (!TEXT_FILTER_MATCHES.includes(row.match)) return "matching method is not supported by this filter";
+  } else if (row.match !== "exact") {
     return "matching method is not supported by this filter";
+  }
   if (definition.control === "boolean" && row.values.some((v) => v !== "true" && v !== "false"))
     return "boolean values must be true or false";
   if (row.type === "country" && row.values.some((v) => v !== "@empty" && !/^[A-Za-z]{2}$/.test(v)))

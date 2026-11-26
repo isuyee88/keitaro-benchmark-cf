@@ -43,6 +43,65 @@ describe("shared Flow filter contract", () => {
     });
   });
 
+  it("parses numeric comparison rows and rejects incompatible matching", () => {
+    const parsed = parseFlowFilters(
+      JSON.stringify({
+        version: 2,
+        mode: "AND",
+        rows: [
+          { type: "edge_delivery_rate", values: ["5000"], match: "lt" },
+          { type: "client_tcp_rtt", values: ["300"], match: "gte" },
+          { type: "as_organization", values: ["Example ISP"], match: "contains" },
+        ],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    expect(parsed.ok && parsed.config.rows.map((row) => row.match)).toEqual(["lt", "gte", "contains"]);
+
+    for (const row of [
+      { type: "edge_delivery_rate", values: ["5000"], match: "contains" },
+      { type: "edge_delivery_rate", values: ["not-a-number"], match: "gt" },
+      { type: "as_organization", values: ["Example"], match: "gt" },
+    ]) {
+      expect(parseFlowFilters(JSON.stringify({ version: 2, mode: "AND", rows: [row] })).ok).toBe(false);
+    }
+  });
+
+  it("lists request-time network fields and excludes decision-derived fields", () => {
+    const types = new Set(FLOW_FILTER_CATALOG.map((item) => item.type));
+    for (const type of [
+      "edge_delivery_rate",
+      "client_tcp_rtt",
+      "client_quic_rtt",
+      "asn_number",
+      "as_organization",
+      "bot_score",
+      "bot_management_score",
+      "client_trust_score",
+      "verified_bot_category",
+      "ja3_hash",
+      "ja4",
+      "colo",
+      "http_protocol",
+      "tls_version",
+      "tls_cipher",
+      "ip_timezone",
+      "continent_code",
+      "postal_code",
+      "region_code",
+      "is_eu_country",
+      "request_priority",
+      "client_accept_encoding",
+      "sec_ch_ua",
+      "sec_ch_ua_platform",
+      "sec_ch_ua_mobile",
+    ])
+      expect(types.has(type)).toBe(true);
+    for (const type of ["flowId", "offerId", "landingId", "revenue", "conversions"])
+      expect(types.has(type)).toBe(false);
+    expect(new Set(FLOW_FILTER_CATALOG.map((item) => item.type)).size).toBe(FLOW_FILTER_CATALOG.length);
+  });
+
   it("retains unknown legacy filters as observable unavailable rows", () => {
     expect(parseFlowFilters('{"custom_unknown":["x"]}')).toMatchObject({
       ok: true,
