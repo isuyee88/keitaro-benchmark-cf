@@ -237,6 +237,8 @@ archive.delete("/:entity/:id", async (c) => {
     .first();
   if (!row) return c.json({ ok: false, status: 404, error: "not found in archive" }, 404);
 
+  if (name === "flows")
+    await c.env.DB.prepare("DELETE FROM campaign_flows WHERE flow_id = ?").bind(c.req.param("id")).run();
   const q = purgeEntity(def, c.req.param("id"));
   const res = await c.env.DB.prepare(q.sql)
     .bind(...q.params)
@@ -262,6 +264,10 @@ archive.delete("/", async (c) => {
         .bind((row as Record<string, unknown>).id)
         .run();
       if (Number(res.meta?.changes ?? 0) !== 1) continue;
+      if (name === "flows")
+        await c.env.DB.prepare("DELETE FROM campaign_flows WHERE flow_id = ?")
+          .bind((row as Record<string, unknown>).id)
+          .run();
       purged[name] += 1;
       // 归档时 KV 删除可能失败；清空前按行兜底，避免旧缓存继续接流量。
       await dropCache(c.env, name, row as Record<string, unknown>);

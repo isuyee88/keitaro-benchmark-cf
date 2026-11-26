@@ -25,6 +25,7 @@ import { removeOfferConfig, syncOfferConfig, syncNetworkOffers } from "../lib/of
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
+import { detachFlow, listFlowCampaigns } from "../lib/campaign-flows";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
 import { readDomainCampaignCounts, readLandingOfferCounts } from "../lib/entities";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
@@ -953,10 +954,24 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     // F7 #7：DELETE = 归档（软删除），永久删除走 /api/admin/archive/*。
     // flow 归档前先取 campaign_id，归档后才能重建快照。
     let flowCampaign: string | null = null;
+    let flowLegacyAssociation: string | null = null;
     let flowBefore: Record<string, unknown> | null = null;
     if (name === "flows") {
       flowBefore = await loadFlowDetail(c.env.DB, id);
       flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
+      const referencedBy = await listFlowCampaigns(c.env.DB, id);
+      const legacyOnly = Boolean(flowCampaign) && referencedBy.length === 1 && referencedBy[0] === String(flowCampaign);
+      if (referencedBy.length > 0 && !legacyOnly)
+        return c.json(
+          {
+            ok: false,
+            status: 409,
+            error: "Flow is referenced by Campaigns; detach it before archiving",
+            referencedBy,
+          },
+          409,
+        );
+      flowLegacyAssociation = legacyOnly ? String(flowCampaign) : null;
     }
     // #147 主动失效：归档域需 hostname（归档后查不到，先读）。
     let domainHostname: string | null = null;
@@ -970,9 +985,10 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         domainHostname = null;
       }
     }
-    const sourceRoutes = flowBefore
-      ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN, c.env)
-      : null;
+    const sourceRoutes =
+      flowBefore && flowCampaign
+        ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN, c.env)
+        : null;
     if (sourceRoutes && "error" in sourceRoutes)
       return c.json({ ok: false, status: 409, error: sourceRoutes.error }, 409);
     const baseQuery = archiveEntity(def, id);
@@ -983,6 +999,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .run();
+    if (Number(res.meta?.changes ?? 0) > 0 && flowLegacyAssociation)
+      await detachFlow(c.env.DB, id, flowLegacyAssociation);
     if (Number(res.meta?.changes ?? 0) === 0) {
       if (sourceRoutes)
         return c.json(
