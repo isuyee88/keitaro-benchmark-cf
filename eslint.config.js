@@ -14,6 +14,7 @@ export default tseslint.config(
       "coverage/",
       "test-results/",
       "tmp/",
+      ".claude/worktrees/",
       ".gstack/",
       "shots/",
       "keitaro-shots/",

@@ -44,7 +44,11 @@ const scripts = readdirSync("ops/scripts", { recursive: true })
   .sort()
   .map((path) => join("ops/scripts", path))
   .filter((path) => !LIVE_SMOKE_TESTS.has(path));
-const r = spawnSync(process.execPath, ["--test", ...scripts], { stdio: "inherit" });
+// 并发上限 4（#562）：默认并发 = CPU 核数（本机 22），多 worktree 会话同时 push 时
+// 子进程总数 oversubscribe CPU，spawn 真实本地服务/探针的测试（Miniflare workerd、latency-probe、
+// ae-timeseries 等）在墙钟超时/计数断言上间歇误报。实测：default×2 并发会话复现超时失败；
+// 每会话 conc4×2 并发×2 轮全绿，且单会话耗时与默认相当（瓶颈是最慢文件，不是并行度）。
+const r = spawnSync(process.execPath, ["--test", "--test-concurrency=4", ...scripts], { stdio: "inherit" });
 if (r.error || r.status !== 0) fail("hermetic ops scripts");
 
 console.log("[pre-push-fast] OK");
