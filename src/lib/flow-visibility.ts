@@ -118,6 +118,38 @@ export function campaignLiveFlowSql(campaignExpr: string, kind: 1 | 2, emptyFilt
 }
 
 /**
+ * 该 Flow 的「归属 Campaign」——用于跨 Campaign 的共享能力（收藏目录、克隆）。
+ * 取最小 id 的未归档关联；仅当 Flow 完全没有关联时才回退镜像列。
+ * **不占绑定参数**。
+ *
+ * 不能用 `f.campaign_id` 直接判定归属：镜像只命名其中一个关联，且它可能恰好已归档，
+ * 而 Flow 在别的 Campaign 仍在跑——那样共享 Flow 会从收藏目录里无故消失、克隆也 404。
+ */
+export function flowOwnerCampaignIdSql(flowAlias = "f"): string {
+  return `COALESCE(
+      (SELECT cf.campaign_id FROM campaign_flows cf
+        JOIN campaigns oc ON CAST(oc.id AS TEXT) = cf.campaign_id AND oc.archived_at IS NULL
+        WHERE cf.flow_id = ${flowAlias}.id ORDER BY cf.campaign_id LIMIT 1),
+      (SELECT CAST(mc.id AS TEXT) FROM campaigns mc WHERE CAST(mc.id AS TEXT) = ${flowAlias}.campaign_id
+        AND mc.archived_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = ${flowAlias}.id)))`;
+}
+
+/**
+ * 「该 Flow 仍对至少一个未归档 Campaign 可见」，与 `visibleFlowIdsSql` 同语义但以 Flow 为主语
+ * （跨 Campaign 的管理能力用它判定活跃性，而不是判定某一个 Campaign 的可见性）。**不占绑定参数**。
+ */
+export function flowLiveForAnyCampaignSql(flowAlias = "f"): string {
+  return `(EXISTS (SELECT 1 FROM campaign_flows cf
+        JOIN campaigns lc ON CAST(lc.id AS TEXT) = cf.campaign_id AND lc.archived_at IS NULL
+        WHERE cf.flow_id = ${flowAlias}.id)
+      OR (${flowAlias}.campaign_id IS NOT NULL AND ${flowAlias}.campaign_id <> ''
+        AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = ${flowAlias}.id)
+        AND EXISTS (SELECT 1 FROM campaigns mc
+          WHERE CAST(mc.id AS TEXT) = ${flowAlias}.campaign_id AND mc.archived_at IS NULL)))`;
+}
+
+/**
  * 把 Flow id 集合展开为「可见它的 Campaign」集合，与上面两条 SQL 同语义。
  * 用于缓存失效与运行时发布：引用关系可能来自关联，也可能来自尚未进入共享模型的镜像列。
  */
