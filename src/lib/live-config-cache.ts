@@ -69,6 +69,11 @@ export const liveConfigCacheKey = (version: string, campaignId: string): string 
   `livecfg:v2:${version}:${campaignId}`;
 export const landingHtmlCacheKey = (version: string, landingId: string): string =>
   `livecfg:v2:${version}:landing:${landingId}`;
+/**
+ * #perf 容量判定缓存键（由 offer-capacity-cache 使用）。放在本模块是因为 `livecfg:v2:` 命名空间
+ * 与失效逻辑都归这里；键类型显式分段，避免和 campaign id / `landing:` 前缀混淆。
+ */
+export const capacityCacheKey = (version: string, offerId: string): string => `livecfg:v2:${version}:cap:${offerId}`;
 // Cache API 的 key URL 必须落在本 zone 内（Workers Cache API 的 put 限制），
 // 因此由调用方传入请求 origin；测试/无 origin 时回退内部占位 host。
 const DEFAULT_CACHE_BASE = "https://livecfg.internal";
@@ -520,6 +525,11 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
 /**
  * #445 定向失效：只清受影响 Campaign 的快照键，避免「改一个 Offer 让全站冷读」。
  * 影响面无法确定、引用过多或开关要求时回退全局 bump（保守，绝不放行陈旧路由）。
+ *
+ * 注意：定向失效**不**覆盖容量判定缓存（`<version>:cap:<offerId>`）。那是有意的——
+ * 容量条目自带回源时间戳，陈旧上限严格等于自身 TTL（默认 2s），不需要跨 PoP purge；
+ * 而在此处 `delete` 单个 cap 键既清不掉别的 PoP 的 Cache API/isolate memo，又会造成
+ * 「改完立即生效」的错觉。要即时生效只能是全局 bump（`CLICK_CACHE_INVALIDATION=global`）。
  */
 export async function invalidateConfigForEntity(env: Env, entity: string, id: string): Promise<void> {
   if (env.CLICK_CACHE_INVALIDATION === "global") return bumpLiveConfigVersion(env);

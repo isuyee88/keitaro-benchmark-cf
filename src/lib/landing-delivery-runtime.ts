@@ -26,7 +26,7 @@ import { visibleFlowIdsSql as visibleFlowIds } from "./flow-visibility";
 import { buildLandingRedirectUrl, createLandingRedirectResponse } from "./click-response";
 import type { DeferTask } from "./outbound-subid";
 import { createCt3 } from "./ct3";
-import { resolveCapacityOffer } from "./offer-capacity";
+import { resolveCapacityOfferCached } from "./offer-capacity-cache";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
 import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
@@ -523,7 +523,11 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
     const landing = await landingFor(env.DB, reference);
     if (!landing) return unavailable();
     const before = version.offerSelection === "before_click";
-    const actual = before ? await storage(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs)) : null;
+    // #perf 与主 302 同一把容量缓存：CTA 交付同样不该逐击付跨区 D1 往返。
+    // cacheBase 传真实请求 origin —— Cache API 只接受本 zone 内 URL，否则 L1 静默失效。
+    const actual = before
+      ? await storage(() => resolveCapacityOfferCached(env, selectedOfferId, env.DB, input.audience, undefined, nowMs))
+      : null;
     if (before && (!actual || !safeIndependentOfferUrl(actual.url, input.audience))) return unavailable();
     const issuedAt = Math.floor(nowMs / 1000);
     const payload: CtaDeliveryTokenPayload = {
