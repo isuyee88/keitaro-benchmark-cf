@@ -33,6 +33,7 @@ import {
 } from "../lib/entities";
 import { defaultVisibleColumns, ENTITY_UI, type ListColumn, type MetricKey } from "../lib/entity-ui";
 import { metricText, totalsText } from "../lib/entity-metrics";
+import { flowCountByCampaign } from "../lib/flow-membership";
 import { fetchDimensionReport, fetchNetworkReport, presetRange, RANGES, type Dim, type ReportRow } from "../lib/report";
 // #120：custom 区间 URL 序列化（YYYY-MM-DD，UTC+8 日界）。
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
@@ -415,20 +416,14 @@ export default function ObjectList({ name }: { name: EntityName }) {
   }, [stats, scopedTotals, totalIdsQ.data]);
 
   // Campaign 列表的 Flows 列来自 flows 表（参考为每 campaign 的 flow 数）。
+  // 归属以服务端派生的 campaign_ids（campaign_flows 关联）为准，不读派生镜像 flows.campaign_id。
   const flowsQ = useQuery({
     queryKey: ["entities", "flows"],
     queryFn: ({ signal }) => listAllEntities("flows", { signal }),
     enabled: name === "campaigns",
     retry: false,
   });
-  const flowCount = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const f of flowsQ.data ?? []) {
-      const cid = String(f.campaign_id ?? "");
-      if (cid) m.set(cid, (m.get(cid) ?? 0) + 1);
-    }
-    return m;
-  }, [flowsQ.data]);
+  const flowCount = useMemo(() => flowCountByCampaign(flowsQ.data ?? []), [flowsQ.data]);
 
   // #22：过滤下拉取真实数据——Groups 名称、Campaign 的 Source ID、Offer 的 Network ID。
   const usesGroupFilter = ui.filters.some((f) => f.key === "group");

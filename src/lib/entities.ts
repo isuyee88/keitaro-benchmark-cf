@@ -1059,7 +1059,11 @@ export interface EntityListFilter {
   favourite?: boolean;
 }
 
-function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; params: unknown[] } {
+function listWhere(
+  def: EntityDef,
+  filter: EntityListFilter,
+  effectiveState?: string,
+): { sql: string; params: unknown[] } {
   const clauses = ["archived_at IS NULL"];
   const params: unknown[] = [];
   if (filter.search) {
@@ -1084,7 +1088,9 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
     }
   }
   if (filter.state && stateColumn(def)) {
-    clauses.push(`${stateColumn(def)} = ?`);
+    // Campaign-scoped Flow lists filter on the *effective* state (association AND Flow row), so a
+    // Flow disabled for this Campaign is excluded exactly as the click path would exclude it.
+    clauses.push(`${effectiveState ?? stateColumn(def)} = ?`);
     params.push(filter.state);
   }
   if (filter.group && def.fields.includes("group_name")) {
@@ -1115,7 +1121,16 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
   return { sql: clauses.join(" AND "), params };
 }
 
-/** #24：服务端分页 + 白名单排序 + 搜索/状态过滤。sort 必须已由路由层校验。 */
+/**
+ * #24：服务端分页 + 白名单排序 + 搜索/状态过滤。sort 必须已由路由层校验。
+ *
+ * Campaign-scoped Flow lists report the routing that actually applies to that Campaign:
+ * `weight/position/is_default/state/collect_clicks` live on the association row and only fall back
+ * to the Flow's own columns when no association exists. Reading the bare `flows` row here would show
+ * the Flow-level defaults and silently ignore a per-Campaign override. The state filter uses the
+ * same expression so a Flow disabled for this Campaign is excluded exactly as the click path does.
+ * Both readers therefore need the association `LEFT JOIN`, hence the two dedicated queries.
+ */
 export function listEntityPaged(
   def: EntityDef,
   limit: number,
@@ -1124,17 +1139,36 @@ export function listEntityPaged(
   sort = "created_at",
   order: "asc" | "desc" = "desc",
 ): EntityQuery {
-  const where = listWhere(def, filter);
   const dir = order === "asc" ? "ASC" : "DESC";
+  const scoped = def.table === "flows" && !!filter.campaignId;
+  const effectiveState = scoped ? linkedFlowColumns("flows", "cf").state : undefined;
+  const where = listWhere(def, filter, effectiveState);
+  if (!scoped) {
+    return {
+      sql: `SELECT * FROM ${def.table} WHERE ${where.sql} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`,
+      params: [...where.params, limit, offset],
+    };
+  }
   return {
-    sql: `SELECT * FROM ${def.table} WHERE ${where.sql} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`,
-    params: [...where.params, limit, offset],
+    sql: `SELECT ${flowRowColumns("flows", "cf")} FROM flows
+      LEFT JOIN campaign_flows cf ON cf.flow_id = flows.id AND cf.campaign_id = ?
+      WHERE ${where.sql}
+      ORDER BY ${sort} ${dir}, flows.id DESC LIMIT ? OFFSET ?`,
+    params: [filter.campaignId, ...where.params, limit, offset],
   };
 }
 
 export function countEntityFiltered(def: EntityDef, filter: EntityListFilter = {}): EntityQuery {
-  const where = listWhere(def, filter);
-  return { sql: `SELECT COUNT(*) AS n FROM ${def.table} WHERE ${where.sql}`, params: where.params };
+  const scoped = def.table === "flows" && !!filter.campaignId;
+  const effectiveState = scoped ? linkedFlowColumns("flows", "cf").state : undefined;
+  const where = listWhere(def, filter, effectiveState);
+  if (!scoped) return { sql: `SELECT COUNT(*) AS n FROM ${def.table} WHERE ${where.sql}`, params: where.params };
+  return {
+    sql: `SELECT COUNT(*) AS n FROM flows
+      LEFT JOIN campaign_flows cf ON cf.flow_id = flows.id AND cf.campaign_id = ?
+      WHERE ${where.sql}`,
+    params: [filter.campaignId, ...where.params],
+  };
 }
 
 export function getEntityById(def: EntityDef, id: string): EntityQuery {

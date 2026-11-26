@@ -1504,10 +1504,9 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
-  const campaignFlows = useMemo(
-    () => (flowsQ.data ?? []).filter((f) => String(f.campaign_id ?? "") === String(id)),
-    [flowsQ.data, id],
-  );
+  // 服务端已按关联规则（flowVisibleForCampaignSql）过滤，镜像列只命名其中一个关联，
+  // 再按 flows.campaign_id 二次过滤会把被其他 Campaign 共享的 Flow 错误剔除。
+  const campaignFlows = useMemo(() => flowsQ.data ?? [], [flowsQ.data]);
   const progressionFlow = campaignFlows.find((flow) => String(flow.id) === progressionFlowId);
   const progressionRange = useMemo(
     () => progressionRequestRange(statsRange, progressionMoment),
