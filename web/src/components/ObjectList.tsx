@@ -561,6 +561,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
       }
       case "is_default":
         return Number(row.is_default) === 1 ? "Yes" : "No";
+      case "campaign_count":
+        // Flow 是共享对象：计数只认服务端派生的 campaign_ids 长度；未关联时显示 0 而不是 “—”。
+        return String(Array.isArray(row.campaign_ids) ? (row.campaign_ids as unknown[]).length : 0);
       case "campaign_id":
       case "offer_id":
       case "landing_id":
@@ -1259,14 +1262,14 @@ export default function ObjectList({ name }: { name: EntityName }) {
                           <button
                             type="button"
                             className="tc-th-sort block max-w-[84px] truncate"
-                            title={L(c.label)}
+                            title={c.hint ? L(c.hint) : L(c.label)}
                             data-sort-key={c.key}
                             onClick={() => toggleSort(c.key)}
                           >
                             {L(c.label)}
                           </button>
                         ) : (
-                          <span className="block max-w-[84px] truncate" title={L(c.label)}>
+                          <span className="block max-w-[84px] truncate" title={c.hint ? L(c.hint) : L(c.label)}>
                             {L(c.label)}
                           </span>
                         )}
@@ -1323,7 +1326,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
                           )}
                           <Link
                             className="tc-link max-w-[130px] truncate"
-                            title={String(cellText(c, row))}
+                            title={
+                              name === "flows"
+                                ? `Used by ${Array.isArray(row.campaign_ids) ? (row.campaign_ids as unknown[]).length : 0} campaigns`
+                                : String(cellText(c, row))
+                            }
                             to={`${config.path}/${row.id}`}
                           >
                             {cellText(c, row)}
