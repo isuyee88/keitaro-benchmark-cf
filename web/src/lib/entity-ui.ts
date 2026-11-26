@@ -292,6 +292,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "campaign_id", label: "Campaign" },
       { key: "offer_id", label: "Offer" },
       { key: "landing_id", label: "Landing page" },
+      { key: "campaign_count", label: "Campaigns", align: "right" },
       { key: "is_default", label: "Default" },
     ],
     tabs: ["Main", "Schema", "Filters", "Monitoring", "Notes"],

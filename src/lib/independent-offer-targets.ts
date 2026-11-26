@@ -1,6 +1,7 @@
 import type { EntityQuery } from "./entities";
 import { MAX_ALTERNATIVE_HOPS } from "./offer-capacity";
 import { loadFlowDetail } from "./flow-config";
+import { flowCampaignLinkSql } from "./flow-visibility";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
 
 type Row = Record<string, unknown>;
@@ -8,6 +9,8 @@ type TargetSnapshot = { offers: Row[]; campaigns: Row[]; domains: Row[] };
 type Guard = { sql: string; params: unknown[]; snapshot: TargetSnapshot };
 export interface IndependentTargetContext {
   trackerOrigin?: string;
+  /** Campaign whose routing is being validated; wins over `detail.campaign_id`. */
+  campaignId?: string;
   campaign?: Row;
   offer?: Row;
   domain?: Row;
@@ -51,7 +54,10 @@ export async function prepareIndependentOfferTargets(
   requestUrl: string,
   context: IndependentTargetContext = {},
 ): Promise<{ error: string } | Guard> {
-  const campaignId = String(detail.campaign_id || "");
+  // The Campaign whose routing is being validated, not `flows.campaign_id`: that column is a derived
+  // mirror naming one arbitrary association, so validating a shared Independent Flow against it
+  // checked the wrong domain audience and bound the wrong Campaign's domain_id for durability.
+  const campaignId = String(context.campaignId ?? context.campaign?.id ?? detail.campaign_id ?? "");
   const campaign = campaignId
     ? await db.prepare("SELECT id,domain_id FROM campaigns WHERE id=?").bind(campaignId).first<Row>()
     : null;
@@ -121,11 +127,16 @@ export async function prepareIndependentOfferTargets(
   });
 }
 
-const liveIndependent = `SELECT f.id,f.campaign_id,f.schema_revision,f.runtime_revision,
-  (SELECT generation FROM flow_campaign_publications WHERE campaign_id=f.campaign_id) AS generation
-  FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+// One row per (Flow, Campaign) pair that can actually execute it. The mirror column names only one
+// arbitrary association, so a shared Flow's other Campaigns were unaudited and their publication
+// generation was read from the wrong Campaign.
+const liveIndependent = `SELECT f.id,link.campaign_id AS campaign_id,f.schema_revision,f.runtime_revision,
+  (SELECT generation FROM flow_campaign_publications WHERE campaign_id=link.campaign_id) AS generation
+  FROM flows f
+  JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
+  JOIN campaigns c ON CAST(c.id AS TEXT)=link.campaign_id
   WHERE f.state='active' AND f.archived_at IS NULL AND f.landing_offer_mode='independent'
-  AND c.state='active' AND c.archived_at IS NULL`;
+  AND c.state='active' AND c.archived_at IS NULL AND (link.linked=0 OR link.state='active')`;
 
 /** A reverse dependency includes configured capacity alternatives, even before the cap fills. */
 const offerScope = `${liveIndependent} AND f.id IN (WITH RECURSIVE reachable(flow_id,offer_id,depth) AS (
@@ -153,6 +164,9 @@ export async function prepareIndependentTargetEdit(
       return { error: "dependent independent Flow changed; reload before saving" };
     const result = await prepareIndependentOfferTargets(db, detail, requestUrl, {
       trackerOrigin,
+      // The live pair's Campaign, never the mirror: a shared Flow's per-Campaign domain is what
+      // this dependant actually serves traffic through.
+      campaignId: String(row.campaign_id),
       ...(entity === "offers" ? { offer: { ...next, id, archived_at: null } } : { domain: { ...next, id } }),
     });
     if ("error" in result) return result;

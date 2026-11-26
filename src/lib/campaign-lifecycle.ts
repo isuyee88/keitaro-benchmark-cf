@@ -7,9 +7,20 @@ import { parseFlowFilters } from "../../shared/flow-filters";
 import { prepareIndependentOfferTargets, combineIndependentTargetGuards } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
+import { flowCampaignLinkSql } from "./flow-visibility";
 
-const activeFlows =
-  "SELECT id,schema_revision,runtime_revision FROM flows WHERE campaign_id=? AND state='active' AND archived_at IS NULL ORDER BY id";
+// Membership is the shared association rule, not `flows.campaign_id`: that column is a derived
+// mirror naming one arbitrary link, so enumerating by it made Campaign activation and the Flow-edit
+// guard see a different Flow set than the click path. A Campaign whose only route is a shared
+// unconditional Default Flow was refused activation ("requires an active default Offer or an
+// unconditional active Flow target"), and shared non-default Flows were never validated at all.
+// Bind count stays 1 (the campaign id) so both call sites keep their existing parameter lists.
+const activeFlows = `SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision
+  FROM flows f
+  JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
+  WHERE link.campaign_id=? AND f.state='active' AND f.archived_at IS NULL
+    AND (link.linked=0 OR link.state='active')
+  ORDER BY f.id`;
 
 /** Validate the prepared routing and bind its exact dependencies to the eventual write. */
 export async function prepareCampaignActivation(
@@ -143,7 +154,17 @@ export async function prepareCampaignActivation(
   };
 }
 
-/** A Flow edit cannot leave its active source Campaign without any complete route. */
+/**
+ * A Flow edit cannot leave its active source Campaign without any complete route.
+ *
+ * `scopeCampaignId` is the Campaign whose routes get re-validated. It is **not** the same thing as
+ * the Flow row's `campaign_id`: that column is the derived mirror naming one arbitrary association,
+ * while a shared Flow is edited once and validated against every Campaign that keeps it. Callers
+ * must pass the scope separately rather than rewriting `before.campaign_id`, because `guardFlow`
+ * binds the Flow row's own columns for the row-level CAS — rewriting the mirror there made the
+ * `preserved.campaign_id IS ?` predicate unsatisfiable for every Campaign except the mirror owner,
+ * so any routing edit on a Flow attached to two or more Campaigns was refused with 409.
+ */
 export async function prepareSourceCampaignRoutes(
   db: D1Database,
   before: Record<string, unknown>,
@@ -151,8 +172,9 @@ export async function prepareSourceCampaignRoutes(
   replacement?: Record<string, unknown>,
   trackerOrigin?: string,
   environment: LandingPublicationEnvironment = {},
+  scopeCampaignId?: string,
 ): Promise<{ error: string; campaignId: string } | { guard: (query: EntityQuery) => EntityQuery }> {
-  const campaignId = String(before.campaign_id || "");
+  const campaignId = scopeCampaignId || String(before.campaign_id || "");
   const guardFlow = (query: EntityQuery): EntityQuery => ({
     sql: `${query.sql} AND EXISTS (SELECT 1 FROM flows preserved WHERE preserved.id=? AND preserved.state IS ? AND preserved.campaign_id IS ? AND preserved.schema_revision IS ? AND preserved.runtime_revision IS ? AND preserved.archived_at IS NULL)`,
     params: [

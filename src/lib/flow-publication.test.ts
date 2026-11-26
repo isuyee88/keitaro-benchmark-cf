@@ -46,6 +46,31 @@ describe("durable publication shared by admin and Monitoring", () => {
     return { parked, release };
   }
 
+  it("publishes per-campaign association overrides for a shared flow", async () => {
+    await DB.prepare("INSERT INTO campaigns (id,name) VALUES (2,'Campaign 2')").run();
+    await DB.prepare(
+      "INSERT INTO flows (id,campaign_id,name,weight,position,is_default,state,runtime_revision) VALUES (2,NULL,'Shared',100,0,0,'active','rev-1')",
+    ).run();
+    await DB.prepare(
+      `INSERT INTO campaign_flows (campaign_id,flow_id,weight,position,is_default,state,collect_clicks)
+       VALUES ('1',2,10,0,0,'active',1),('2',2,90,0,2,'active',0)`,
+    ).run();
+    const written = new Map<string, string>();
+    const sharedKv = {
+      put: async (key: string, value: string) => {
+        written.set(key, value);
+      },
+      delete: async () => undefined,
+    } as unknown as KVNamespace;
+    await syncCampaignFlows(sharedKv, DB, "1");
+    await syncCampaignFlows(sharedKv, DB, "2");
+    const one = JSON.parse(written.get("flows:1")!).find((flow: any) => flow.flowId === "2");
+    const two = JSON.parse(written.get("flows:2")!).find((flow: any) => flow.flowId === "2");
+    expect(one).toMatchObject({ campaignId: "1", weight: 10, isDefault: 0, collectClicks: true });
+    expect(two).toMatchObject({ campaignId: "2", weight: 90, isDefault: 2, collectClicks: false });
+    expect(JSON.parse(written.get("flows:1")!).some((flow: any) => flow.flowId === "1")).toBe(true);
+  });
+
   it("repairs an older admin snapshot arriving after Monitoring disables the Flow", async () => {
     const { parked, release } = holdNextWrite();
     const admin = syncCampaignFlows(kv(), DB, "1");
