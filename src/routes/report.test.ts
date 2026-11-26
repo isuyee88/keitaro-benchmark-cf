@@ -192,6 +192,34 @@ describe("GET /api/report 路由", () => {
     ).toBe(400);
   });
 
+  it("returns entity labels from the matching table for each grouped dimension", async () => {
+    const mockQuery = vi.fn().mockResolvedValue({
+      data: [{ index1: "campaign-1", blob2: "offer-1", clicks: "5", uniques: "1", cost: "0" }],
+    });
+    const tables: Record<string, string> = { campaigns: "Campaign One", offers: "Offer One" };
+    const db = {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          all: async () => {
+            const table = Object.keys(tables).find((name) => sql.includes(`FROM ${name}`));
+            return {
+              results: table ? [{ id: `${table === "campaigns" ? "campaign" : "offer"}-1`, name: tables[table] }] : [],
+            };
+          },
+        }),
+      }),
+    };
+    const r = await adminRequest(
+      "/api/report/group?dims=campaignId,offerId&since_iso=2026-11-01T00:00:00Z",
+      {},
+      { ANALYTICS_SQL: { query: mockQuery }, DB: db },
+    );
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body.labels.campaignId["campaign-1"]).toBe("Campaign One");
+    expect(body.labels.offerId["offer-1"]).toBe("Offer One");
+  });
+
   it("campaign 报表走 KV 缓存：同 since 第二次不查 AE，TTL=120", async () => {
     const mockQuery = vi.fn().mockResolvedValue({ data: [{ offerId: "offer-1", clicks: "5" }] });
     let store: unknown = null;

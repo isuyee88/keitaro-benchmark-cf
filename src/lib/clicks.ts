@@ -11,11 +11,14 @@ import { parseClickRequestContext, type ClickRequestContext } from "./click-requ
 //   OFFSET 为非负整数字面量、不支持 NULLS FIRST/LAST（developers.cloudflare.com/analytics/sql-api）。
 // 一次多取 1 行判断还有没有下一页。
 import { BLOCKED_INDEX_EXCLUSION, CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
+import type { EntityRowLabels } from "./entity-labels";
 
 import type { FilterRule } from "../../shared/table-filters";
 import { clickFilterSql, type NetworkFilterMatch } from "./table-filters";
 
 export interface ClickDetailRow {
+  /** Current entity names, attached by the route after the AE page is mapped. */
+  labels?: EntityRowLabels;
   requestContext: ClickRequestContext;
   context: Record<string, unknown>;
   subIds: string[];

@@ -127,7 +127,7 @@ describe("authorized log details", () => {
         currency: "EUR",
       } satisfies ConversionRow;
       const fields = conversionDetails(row);
-      expect(fields.find((field) => field.key === "campaignId")?.value).toBe("camp-1");
+      expect(fields.find((field) => field.key === "campaignId")?.value).toBe("#camp-1");
       expect(fields.find((field) => field.key === "revenue")?.value).toBe("€0.00");
       for (const key of ["city", "userAgent", "subId1"])
         expect(fields.find((field) => field.key === key)?.value).toBe(

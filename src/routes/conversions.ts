@@ -18,6 +18,7 @@ import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
+import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
 
 export const conversions = new Hono<{ Bindings: Env }>();
 
@@ -204,12 +205,19 @@ conversions.get("/", async (c) => {
     const hasMore = all.length > limit;
     const rows = hasMore ? all.slice(0, limit) : all;
     const tail = rows[rows.length - 1];
+    const labels = await loadEntityLabels(c.env.DB, {
+      campaigns: rows.map((row) => row.campaignId ?? ""),
+      offers: rows.map((row) => row.offerId ?? ""),
+      flows: rows.map((row) => row.flowId ?? ""),
+      landings: rows.map((row) => row.landingId ?? ""),
+      sources: rows.map((row) => row.sourceId ?? ""),
+    });
     return c.json({
       ok: true,
       since,
       until: until ?? null,
       limit,
-      rows,
+      rows: rows.map((row) => ({ ...row, labels: rowEntityLabels(labels, row) })),
       context_snapshot_iso: contextSnapshotISO,
       next_before: hasMore ? (tail?.createdAt ?? null) : null,
       next_before_id: hasMore ? (tail?.id ?? null) : null,

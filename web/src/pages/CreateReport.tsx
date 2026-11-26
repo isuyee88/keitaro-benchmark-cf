@@ -15,6 +15,7 @@ import ReportGrid from "../components/ReportGrid";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
+import { entityLabel } from "../lib/entity-label";
 import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-preferences";
 import { downloadCsvAndRecord } from "../lib/exports";
 import {
@@ -35,6 +36,7 @@ import {
   DIMS,
   DIM_LABEL,
   RANGES,
+  ENTITY_DIMENSION_KEYS,
   fetchGroupedReportPages,
   reportFiltersToRules,
   reportRulesToFilters,
@@ -249,12 +251,16 @@ function toCsv(
   dims: Dim[],
   metrics: Array<Pick<MetricColumn, "key" | "label" | "text">>,
   order: readonly string[],
+  labels: Record<string, Record<string, string>>,
 ): string {
   const catalog = [
     ...dims.map((dim, index) => ({
       key: `dim-${dim}`,
       label: DIM_LABEL[dim],
-      text: (row: GroupedRow) => row.values[index] ?? "",
+      text: (row: GroupedRow) => {
+        const value = row.values[index] ?? "";
+        return ENTITY_DIMENSION_KEYS.has(dim) ? entityLabel(labels[dim]?.[value], value) : value;
+      },
     })),
     ...metrics,
   ];
@@ -454,7 +460,7 @@ export default function CreateReport() {
     if (query.data?.truncated || query.isFetching || query.error) return;
     downloadCsvAndRecord(
       `report-${(applied?.dims ?? []).join("-") || "none"}.csv`,
-      toCsv(rows, applied?.dims ?? [], shown, gridOrder),
+      toCsv(rows, applied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}),
     );
   };
 
@@ -730,7 +736,9 @@ export default function CreateReport() {
                 label: DIM_LABEL[d],
                 render: (r: GroupedRow) => (
                   <span className="block max-w-[260px] truncate">
-                    {dimensionKindForColumn(d) ? (
+                    {ENTITY_DIMENSION_KEYS.has(d) ? (
+                      entityLabel(query.data?.labels?.[d]?.[r.values[i]], r.values[i])
+                    ) : dimensionKindForColumn(d) ? (
                       <DimensionValue
                         kind={dimensionKindForColumn(d)!}
                         value={r.values[i] || i18n.t("report.unknownDimension")}

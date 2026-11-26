@@ -166,6 +166,49 @@ describe("GET /api/admin/clicks", () => {
     expect(sql).toContain(`ORDER BY ${slot} DESC, timestamp DESC, blob1 DESC`);
   });
 
+  it("attaches current entity names to click rows", async () => {
+    const labels: Record<string, string> = {
+      campaigns: "Camp One",
+      offers: "Offer One",
+      flows: "Flow One",
+      landings: "Landing One",
+      sources: "Source One",
+    };
+    const db = {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          all: async () => {
+            const table = Object.keys(labels).find((name) => sql.includes(`FROM ${name}`));
+            return { results: table ? [{ id: "1", name: labels[table] }] : [] };
+          },
+        }),
+      }),
+    };
+    const query = vi.fn().mockResolvedValue({
+      data: [
+        {
+          ts: "2026-11-03T10:00:00Z",
+          clickId: "c1",
+          campaignId: "1",
+          offerId: "1",
+          flowId: "1",
+          landingId: "1",
+          sourceId: "1",
+        },
+      ],
+    });
+    const response = await app.request("/api/admin/clicks", AUTH, env({ ANALYTICS_SQL: { query }, DB: db }));
+    expect(response.status).toBe(200);
+    const body: any = await response.json();
+    expect(body.rows[0].labels).toEqual({
+      campaign: "Camp One",
+      offer: "Offer One",
+      flow: "Flow One",
+      landing: "Landing One",
+      source: "Source One",
+    });
+  });
+
   it("normalizes absent referrer and zero cost without inventing a referrer", () => {
     expect(mapClickRows([{ cost: 0, referrer: null }])[0]).toMatchObject({
       cost: 0,

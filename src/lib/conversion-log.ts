@@ -9,6 +9,7 @@ import type { FilterRule } from "../../shared/table-filters";
 import { conversionFilterSql } from "./table-filters";
 import type { ConversionContextState, ContextValue, ContextProjectionOmission } from "../../shared/click-context";
 import { buildConversionContextView, type ConversionContextAvailability } from "./conversion-context-view";
+import type { EntityRowLabels } from "./entity-labels";
 
 export type ConversionStatus = "approved" | "rejected";
 export type { ConversionType };
@@ -66,6 +67,8 @@ export const CONVERSION_SORT_COLUMNS = {
 export type ConversionSortKey = keyof typeof CONVERSION_SORT_COLUMNS;
 
 export interface ConversionLogRow {
+  /** Current entity names, attached by the route after mapping the D1 page. */
+  labels?: EntityRowLabels;
   contextState: ConversionContextState;
   /** #281 三态（有数据/未采集/不可用）：API 与 UI 一致的服务端语义。 */
   contextAvailability: ConversionContextAvailability;
