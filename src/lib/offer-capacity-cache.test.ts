@@ -237,4 +237,70 @@ describe("#perf 容量判定边缘缓存", () => {
     expect(spy.mock.calls[0]).toEqual([DB, "1", fixed]);
     spy.mockRestore();
   });
+
+  it("命中 Cache API 层报 cache，且不回源（三层里唯一未被覆盖的一层）", async () => {
+    // Cache API 是 L1，生产上最先吃到命中；此前所有用例都把它设为 undefined，等于该分支零覆盖。
+    const store = new Map<string, string>();
+    const cache = {
+      async match(key: string) {
+        const body = store.get(key);
+        return body === undefined ? undefined : new Response(body);
+      },
+      async put(key: string, res: Response) {
+        store.set(key, await res.text());
+      },
+      async delete(key: string) {
+        return store.delete(key);
+      },
+    };
+    (globalThis as any).caches = { default: cache };
+    try {
+      const { env } = makeEnv(DB, { kv: new Map([["livecfg:v1:version", "v1"]]) });
+      // 预热：首次回源后 fill 会写 Cache API（fire-and-forget，须让微任务落地再断言）。
+      await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(store.size).toBe(1);
+      resetCapacityMemo();
+      const calls = countRoundTrips(DB);
+      const src: string[] = [];
+      const hit = await resolveCapacityOfferCached(env, "1", DB, "https://p.example", (s) => src.push(s));
+      expect(src).toEqual(["cache"]);
+      expect(calls.length).toBe(0); // L1 命中不触 D1
+      expect(hit?.offerId).toBe("1");
+    } finally {
+      (globalThis as any).caches = undefined;
+    }
+  });
+
+  it("Cache API 条目过期后不得命中（与 KV 同一 freshness 口径）", async () => {
+    const store = new Map<string, string>();
+    const cache = {
+      async match(key: string) {
+        const body = store.get(key);
+        return body === undefined ? undefined : new Response(body);
+      },
+      async put(key: string, res: Response) {
+        store.set(key, await res.text());
+      },
+      async delete(key: string) {
+        return store.delete(key);
+      },
+    };
+    (globalThis as any).caches = { default: cache };
+    try {
+      const { env } = makeEnv(DB, { noApiCache: false, kv: new Map([["livecfg:v1:version", "v1"]]) });
+      await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const [key] = [...store.keys()];
+      const entry = JSON.parse(store.get(key)!);
+      store.set(key, JSON.stringify({ ...entry, at: entry.at - 10_000 }));
+      resetCapacityMemo();
+      const src: string[] = [];
+      await resolveCapacityOfferCached(env, "1", DB, "https://p.example", (s) => src.push(s));
+      // L1 陈旧 → 删条目；L2（KV，独立副本、仍新鲜）接住。逐层降级而非直接回源。
+      expect(src).toEqual(["kv"]);
+    } finally {
+      (globalThis as any).caches = undefined;
+    }
+  });
 });

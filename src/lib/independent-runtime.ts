@@ -264,8 +264,10 @@ export async function prepareRuntimeOfferResponse(
 ): Promise<IndependentRuntimeResult> {
   // #perf 与主 302 路径同一把容量缓存：v2/independent 交付也要稳态零 D1，否则这些 Campaign
   // 的 302 P95 仍是「2 次跨区往返」。nowMs 仍透传（缓存判定按内嵌回源时刻算新鲜度）。
+  // cacheBase 必须传真实请求 origin：Cache API 只接受本 zone 内的 URL，占位 host 会让 L1 层
+  // 静默失效（且与主 302 路径产生不同的 Cache 键）。`audience` 即请求 origin。
   const actual = await storageRead(() =>
-    resolveCapacityOfferCached(env, selectedOfferId, env.DB, undefined, undefined, nowMs),
+    resolveCapacityOfferCached(env, selectedOfferId, env.DB, context.audience, undefined, nowMs),
   );
   if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
   // HTTP callers pass executionCtx.waitUntil. Direct library/test callers have no isolate to keep
@@ -421,7 +423,9 @@ export async function prepareIndependentEntry(
     if (!landing) return unavailable();
     const actual =
       selectionStage === "before"
-        ? await storageRead(() => resolveCapacityOfferCached(env, selectedOfferId, env.DB, undefined, undefined, nowMs))
+        ? await storageRead(() =>
+            resolveCapacityOfferCached(env, selectedOfferId, env.DB, input.audience, undefined, nowMs),
+          )
         : null;
     if (selectionStage === "before" && (!actual || !safeOfferUrl(actual.url, input.audience))) return unavailable();
     const issuedAt = Math.floor(nowMs / 1000);

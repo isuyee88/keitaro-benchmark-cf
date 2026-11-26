@@ -34,7 +34,8 @@ export interface ClickAnalyticsRow {
   // #65 TTB（schema v5 起占 d7）：time-to-bridge = 点击到达 → 生成首跳响应（302/HTML）前的 worker 耗时，毫秒。
   // 缺失/不可得时回退 0（聚合按 TTB_ABSENT 口径不计入平均，避免伪造）。
   // 2026-11-26 口径收紧：此前只有 flow-v2 分支写 d7，主 302 路径恒 0 → 真实用户耗时无法回读。
-  // 现在所有点击路径都写同一个值，等于 Server-Timing `worker;dur`（测试断言二者同源）。
+  // 现在四条写 AE 的点击路径（主 302 / direct-url / action / v2-independent）都写同一个值，
+  // 等于 Server-Timing `worker;dur`（测试断言二者同源）。show_404 / do_nothing 不写 AE，故无 d7。
   // 注意：与 2026-11-26 之前的行不可直接比均值——旧行只有 v2 分支有值，样本口径不同。
   bridgeTimeMs?: number;
   // B 阶段（schema v6）：IP 信誉分（d9）与被规则拦截标记（d10，1=blocked）。

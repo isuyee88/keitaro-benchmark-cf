@@ -248,16 +248,16 @@ export async function resolveCapacityOfferCached(
 
   const memoKey = `${version}:${offerId}`;
   const ttlMs = capacityCacheTtlMs(env);
-  const now = Date.now();
   const hitMemo = memo.get(memoKey);
-  if (hitMemo && fresh(hitMemo, now, ttlMs)) {
+  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs)) {
     onSource?.("memo");
     return hitMemo.value;
   }
 
-  // 以下每层都按条目内嵌 `at` 判活：晚了几秒才从 Cache/KV 读到，不会凭空延长陈旧窗口。
+  // 以下每层都在**读到之后**取当前时刻判活：用进入本函数时的旧 now 会让条目显得更年轻，
+  // 把一次 Cache/KV 读的耗时漏算进新鲜度窗口。
   const fromApi = await readApi(version, offerId, cacheBase);
-  if (fromApi && fresh(fromApi, now, ttlMs)) {
+  if (fromApi && fresh(fromApi, Date.now(), ttlMs)) {
     memo.set(memoKey, fromApi);
     onSource?.("cache");
     return fromApi.value;
@@ -267,7 +267,7 @@ export async function resolveCapacityOfferCached(
   if (kv && typeof kv.get === "function") {
     try {
       const parsed = parse(await kv.get(capacityCacheKey(version, offerId)));
-      if (parsed.hit && fresh(parsed.entry, now, ttlMs)) {
+      if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs)) {
         memo.set(memoKey, parsed.entry);
         onSource?.("kv");
         return parsed.entry.value;
@@ -277,9 +277,12 @@ export async function resolveCapacityOfferCached(
     }
   }
 
+  const fetchedAt = Date.now();
   const value = await fromD1(db, offerId, nowMs);
   onSource?.("d1");
-  // `at` 取回源完成时刻：三层共用，保证任何一层将来被命中时的剩余新鲜度一致。
-  fill(env, version, offerId, cacheBase, { at: Date.now(), value });
+  // `at` 记录「快照最早可能被读到的时刻」= 发起回源前，而不是回源完成后：
+  // 计数器快照产生于这次往返之内，若用完成时刻，陈旧上限会变成 TTL + 一次 D1 往返（≈160ms）。
+  // 取发起时刻则只会让窗口更保守（提前过期），不会多放过期判定。
+  fill(env, version, offerId, cacheBase, { at: fetchedAt, value });
   return value;
 }

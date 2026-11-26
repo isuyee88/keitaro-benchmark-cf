@@ -1586,6 +1586,8 @@ export async function executeClick(
       directToken,
       defer,
     );
+    // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
+    const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
     if (uniqueStub && selectedFlow.collectClicks !== false) {
       writeClick({
         ...collection,
@@ -1608,10 +1610,13 @@ export async function executeClick(
         globalUnique: globalUniqueBit,
         cost: entryCost,
         revenue: 0,
+        // #perf d7 口径统一：direct-url 也是真实用户响应，同样记「生成响应前的 worker 耗时」。
+        // 缺了它，按 d7 读 P95 会把这类流量静默排除成 TTB_ABSENT。
+        bridgeTimeMs: workerMsDirect,
       });
     }
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-    c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+    c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
     const outboundParams = campaignOutboundParams(
       campaignCfg,
       requestUrl,
@@ -1676,6 +1681,8 @@ export async function executeClick(
     // show_text / show_html：写 AE（offer/landing 维度空、flow 归因保留）+ 200 返回内容。
     //  action 分支无跳转（直接回内容），故不签发 clickToken——下游无 302 目标可携带。
     const tsAction = new Date().toISOString();
+    // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
+    const workerMsAction = Math.max(0, Math.round(performance.now() - t0));
     if (uniqueStub && actionFlow.collectClicks !== false) {
       writeClick({
         ...collection,
@@ -1698,10 +1705,12 @@ export async function executeClick(
         globalUnique: globalUniqueBit,
         cost: entryCost,
         revenue: 0,
+        // #perf d7 口径统一：action 交付同样是一条真实响应，记「生成响应前的 worker 耗时」。
+        bridgeTimeMs: workerMsAction,
       });
     }
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-    c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+    c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
     reportDecision({
       campaignId: payload.campaignId,
       flowId: actionFlow.flowId,

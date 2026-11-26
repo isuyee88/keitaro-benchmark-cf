@@ -524,8 +524,9 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
     if (!landing) return unavailable();
     const before = version.offerSelection === "before_click";
     // #perf 与主 302 同一把容量缓存：CTA 交付同样不该逐击付跨区 D1 往返。
+    // cacheBase 传真实请求 origin —— Cache API 只接受本 zone 内 URL，否则 L1 静默失效。
     const actual = before
-      ? await storage(() => resolveCapacityOfferCached(env, selectedOfferId, env.DB, undefined, undefined, nowMs))
+      ? await storage(() => resolveCapacityOfferCached(env, selectedOfferId, env.DB, input.audience, undefined, nowMs))
       : null;
     if (before && (!actual || !safeIndependentOfferUrl(actual.url, input.audience))) return unavailable();
     const issuedAt = Math.floor(nowMs / 1000);

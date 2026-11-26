@@ -1101,6 +1101,11 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
     expect(dp.blobs[1]).toBe(""); // offerId：Direct URL 无 offer 维度
     expect(dp.blobs[2]).toBe("f-direct"); // flowId 归属保留
     expect(dp.blobs[3]).toBe(""); // landingId
+    // #perf d7 口径统一：direct-url 也是真实用户响应，必须写 d7 且与 Server-Timing 同源。
+    // 缺了它，按 d7 读 P95 会把这类流量静默排除成 TTB_ABSENT。
+    const workerDur = Number(/worker;dur=([\d.]+)/.exec(res.headers.get("server-timing") || "")?.[1]);
+    expect(Number.isFinite(workerDur)).toBe(true);
+    expect(dp.doubles[6]).toBe(Math.round(workerDur));
   });
 
   it("Campaign send_query_params 同样作用于 Flow Direct URL", async () => {
@@ -1190,6 +1195,10 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
     expect(dp.blobs[1]).toBe(""); // offerId：action 无 offer 维度
     expect(dp.blobs[2]).toBe("f-text"); // flowId 归属保留
     expect(dp.blobs[3]).toBe(""); // landingId
+    // #perf d7 口径统一：action 交付也是真实响应，必须写 d7 且与 Server-Timing 同源。
+    const workerDur = Number(/worker;dur=([\d.]+)/.exec(res.headers.get("server-timing") || "")?.[1]);
+    expect(Number.isFinite(workerDur)).toBe(true);
+    expect(dp.doubles[6]).toBe(Math.round(workerDur));
   });
 
   it("actionType=show_html → 200 text/html 返回 payload 且写 AE", async () => {
