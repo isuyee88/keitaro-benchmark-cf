@@ -129,37 +129,72 @@ async function writeCampaignFlowSnapshot(
   campaignId: string,
   environment: LandingPublicationEnvironment = {},
 ): Promise<void> {
+  const key = campaignFlowsKey(campaignId);
+  const suppressed = await db
+    .prepare("SELECT suppressed FROM flow_campaign_publications WHERE campaign_id = ?")
+    .bind(campaignId)
+    .first<{ suppressed: unknown }>();
+  if (Number(suppressed?.suppressed ?? 0) === 1) {
+    await kv.delete(key);
+    return;
+  }
+  // Shared flows come from campaign_flows; legacy rows without an association still resolve
+  // from flows.campaign_id until the backfill/rollout completes.
+  const visibleFlows = `(
+    SELECT f.id FROM flows f
+      JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
+    WHERE f.archived_at IS NULL
+    UNION
+    SELECT f.id FROM flows f
+    WHERE f.campaign_id = ? AND f.archived_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = f.id)
+  )`;
   // One D1 read transaction prevents old parent revisions from being paired with new children.
-  const liveCampaign = `NOT EXISTS (SELECT 1 FROM flow_campaign_publications AS publication
-    WHERE publication.campaign_id = flows.campaign_id AND publication.suppressed = 1)`;
-  const scope = `flow_id IN (SELECT id FROM flows WHERE campaign_id = ? AND archived_at IS NULL AND ${liveCampaign})`;
   const results = await db.batch<Record<string, unknown>>([
     db
       .prepare(
-        `SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL AND ${liveCampaign} ORDER BY created_at ASC, id ASC`,
+        `SELECT f.*,
+           COALESCE(cf.weight, f.weight) AS weight,
+           COALESCE(cf.position, f.position) AS position,
+           COALESCE(cf.is_default, f.is_default) AS is_default,
+           CASE
+             WHEN cf.campaign_id IS NULL THEN f.state
+             WHEN f.state = 'active' AND cf.state = 'active' THEN 'active'
+             ELSE 'inactive'
+           END AS state,
+           COALESCE(cf.collect_clicks, f.collect_clicks) AS collect_clicks
+         FROM flows f
+         LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
+         WHERE f.id IN ${visibleFlows}
+         ORDER BY f.created_at ASC, f.id ASC`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId, campaignId),
     db
       .prepare(
-        `SELECT flow_id, landing_id, offer_id, weight, position FROM flow_schema_rows WHERE ${scope} ORDER BY position, id`,
+        `SELECT flow_id, landing_id, offer_id, weight, position FROM flow_schema_rows
+         WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId),
     db
       .prepare(
-        `SELECT flow_id, landing_id, weight, position FROM flow_landing_pool WHERE ${scope} ORDER BY position, id`,
+        `SELECT flow_id, landing_id, weight, position FROM flow_landing_pool
+         WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId),
     db
-      .prepare(`SELECT flow_id, offer_id, weight, position FROM flow_offer_pool WHERE ${scope} ORDER BY position, id`)
-      .bind(campaignId),
+      .prepare(
+        `SELECT flow_id, offer_id, weight, position FROM flow_offer_pool
+         WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
+      )
+      .bind(campaignId, campaignId),
     db
       .prepare(
         `SELECT id, html,type,url,redirect_type FROM landings WHERE archived_at IS NULL AND state <> 'archived'
-      AND (id IN (SELECT landing_id FROM flow_landing_pool WHERE ${scope})
-        OR id IN (SELECT landing_id FROM flow_schema_rows WHERE ${scope})
-        OR id IN (SELECT landing_id FROM flows WHERE campaign_id=? AND archived_at IS NULL))`,
+      AND (id IN (SELECT landing_id FROM flow_landing_pool WHERE flow_id IN ${visibleFlows})
+        OR id IN (SELECT landing_id FROM flow_schema_rows WHERE flow_id IN ${visibleFlows})
+        OR id IN (SELECT landing_id FROM flows WHERE id IN ${visibleFlows}))`,
       )
-      .bind(campaignId, campaignId, campaignId),
+      .bind(campaignId, campaignId, campaignId, campaignId, campaignId, campaignId),
     db.prepare("SELECT default_offer_id FROM campaigns WHERE id=?").bind(campaignId),
   ]);
   const children = (i: number, id: string) => (results[i].results ?? []).filter((r) => String(r.flow_id) === id);
@@ -173,6 +208,7 @@ async function writeCampaignFlowSnapshot(
     }));
     return {
       ...toFlowConfig(r),
+      campaignId,
       rows: rows.length ? rows : undefined,
       landingPool: children(2, id).map((row) => ({
         landingId: String(row.landing_id),
@@ -186,7 +222,6 @@ async function writeCampaignFlowSnapshot(
       })),
     };
   });
-  const key = campaignFlowsKey(campaignId);
   if (flows.length === 0) {
     await kv.delete(key);
     return;

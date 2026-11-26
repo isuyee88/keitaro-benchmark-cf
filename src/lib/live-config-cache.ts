@@ -433,44 +433,75 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
     }
   };
   if (entity === "campaigns") return [id];
-  if (entity === "flows") return collect("SELECT campaign_id FROM flows WHERE id=?", id);
-  if (entity === "offers") {
-    const sets = await Promise.all([
-      collect("SELECT campaign_id FROM flows WHERE offer_id=?", id),
+  const flowCampaigns = async (flowIds: string[]): Promise<string[]> => {
+    const unique = [...new Set(flowIds.filter(Boolean))];
+    if (unique.length === 0) return [];
+    const placeholders = unique.map(() => "?").join(",");
+    const [shared, legacy] = await Promise.all([
+      collect(`SELECT campaign_id FROM campaign_flows WHERE flow_id IN (${placeholders})`, ...unique),
       collect(
-        "SELECT f.campaign_id AS campaign_id FROM flow_offer_pool p JOIN flows f ON f.id=p.flow_id WHERE p.offer_id=?",
-        id,
+        `SELECT campaign_id FROM flows
+         WHERE id IN (${placeholders}) AND campaign_id IS NOT NULL AND campaign_id <> ''
+           AND NOT EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = flows.id)`,
+        ...unique,
       ),
-      collect("SELECT campaign_id FROM flows WHERE id IN (SELECT flow_id FROM flow_schema_rows WHERE offer_id=?)", id),
+    ]);
+    return [...new Set([...shared, ...legacy])];
+  };
+  const flowIds = async (sql: string, ...params: unknown[]): Promise<string[]> => {
+    try {
+      const res = await db
+        .prepare(sql)
+        .bind(...params)
+        .all<{ id: unknown }>();
+      return (res.results ?? []).map((row) => String(row.id)).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  if (entity === "flows") return flowCampaigns([id]);
+  if (entity === "offers") {
+    const referencing = await flowIds(
+      `SELECT id FROM flows WHERE offer_id = ?
+       UNION SELECT flow_id AS id FROM flow_offer_pool WHERE offer_id = ?
+       UNION SELECT flow_id AS id FROM flow_schema_rows WHERE offer_id = ?`,
+      id,
+      id,
+      id,
+    );
+    const sets = await Promise.all([
+      flowCampaigns(referencing),
       collect("SELECT id AS campaign_id FROM campaigns WHERE default_offer_id=?", id),
     ]);
     return [...new Set(sets.flat())];
   }
   if (entity === "landings") {
-    const sets = await Promise.all([
-      collect("SELECT campaign_id FROM flows WHERE landing_id=?", id),
-      collect(
-        "SELECT f.campaign_id AS campaign_id FROM flow_landing_pool p JOIN flows f ON f.id=p.flow_id WHERE p.landing_id=?",
-        id,
-      ),
-      collect(
-        "SELECT campaign_id FROM flows WHERE id IN (SELECT flow_id FROM flow_schema_rows WHERE landing_id=?)",
-        id,
-      ),
-    ]);
-    return [...new Set(sets.flat())];
+    const referencing = await flowIds(
+      `SELECT id FROM flows WHERE landing_id = ?
+       UNION SELECT flow_id AS id FROM flow_landing_pool WHERE landing_id = ?
+       UNION SELECT flow_id AS id FROM flow_schema_rows WHERE landing_id = ?`,
+      id,
+      id,
+      id,
+    );
+    return flowCampaigns(referencing);
   }
   if (entity === "networks" || entity === "sources") {
     // 网络/来源经 Offer 影响路由：先取该网络下的 Offer，再取其引用 Campaign。
-    const offers = await collect("SELECT id AS campaign_id FROM offers WHERE network_id=?", id);
-    if (entity === "sources") {
-      const direct = await collect("SELECT id AS campaign_id FROM campaigns WHERE default_source_id=?", id);
-      return [...new Set(direct)];
-    }
-    const sets = await Promise.all(
-      offers.slice(0, 50).map((offerId) => collect("SELECT campaign_id FROM flows WHERE offer_id=?", offerId)),
+    if (entity === "sources")
+      return [...new Set(await collect("SELECT id AS campaign_id FROM campaigns WHERE default_source_id=?", id))];
+    const offers = (await flowIds("SELECT id FROM offers WHERE network_id = ? LIMIT 50", id)).filter(Boolean);
+    if (offers.length === 0) return [];
+    const placeholders = offers.map(() => "?").join(",");
+    const referencing = await flowIds(
+      `SELECT id FROM flows WHERE offer_id IN (${placeholders})
+       UNION SELECT flow_id AS id FROM flow_offer_pool WHERE offer_id IN (${placeholders})
+       UNION SELECT flow_id AS id FROM flow_schema_rows WHERE offer_id IN (${placeholders})`,
+      ...offers,
+      ...offers,
+      ...offers,
     );
-    return [...new Set(sets.flat())];
+    return flowCampaigns(referencing);
   }
   return null;
 }
