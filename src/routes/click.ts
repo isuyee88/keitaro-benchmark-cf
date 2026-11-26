@@ -1459,6 +1459,8 @@ export async function executeClick(
         const parentCampaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
         if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
       }
+      // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
+      const workerMsV2 = Math.max(0, Math.round(performance.now() - t0));
       if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
         writeClick({
           ...collection,
@@ -1480,7 +1482,7 @@ export async function executeClick(
           streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
           globalUnique: globalUniqueBit,
           // #65 TTB：请求到达(startedAt)→桥接点击记录 的毫秒（≥0；记录不到时由 AE 层回 0=TTB_ABSENT）。
-          bridgeTimeMs: Math.max(0, Math.round(performance.now() - t0)),
+          bridgeTimeMs: workerMsV2,
           cost: entryCost,
           revenue: 0,
         });
@@ -1489,7 +1491,7 @@ export async function executeClick(
         c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
       if (runtime.main.trackingCookies && uniqueStub && selectedFlow.collectClicks !== false && finalCookies)
         c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-      c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+      c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
       reportDecision({
         campaignId: payload.campaignId,
         flowId: selectedFlow.flowId,
