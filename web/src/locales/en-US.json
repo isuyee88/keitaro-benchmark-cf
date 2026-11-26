@@ -100,6 +100,7 @@
   "login.error.unavailable": "Sign-in is temporarily unavailable. Try again later.",
   "shell.nav.Dashboard": "Dashboard",
   "shell.nav.Campaigns": "Campaigns",
+  "shell.nav.Flows": "Flows",
   "shell.nav.Landing Pages": "Landing Pages",
   "shell.nav.Affiliate Networks": "Affiliate Networks",
   "shell.nav.Offers": "Offers",
