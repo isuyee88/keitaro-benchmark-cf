@@ -5,7 +5,7 @@ import { loadRuntimeSettings } from "../lib/runtime-settings";
 // GET /api/report/over      ?dim=campaignId|offerId|... → 全局某维度聚合
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
-import { ENTITY_DIM_TABLES, safeLoadEntityLabels, type EntityLabelTable } from "../lib/entity-labels";
+import { ENTITY_DIM_TABLES, loadEntityLabels, type EntityLabelTable } from "../lib/entity-labels";
 import type { D1Database } from "@cloudflare/workers-types";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
@@ -417,7 +417,7 @@ report.get("/group", async (c) => {
       if (!table) return;
       refs[table] = page.map((row) => row.values[index] ?? "").filter(Boolean);
     });
-    const entityLabels = await safeLoadEntityLabels(c.env.DB, refs);
+    const entityLabels = await loadEntityLabels(c.env.DB, refs);
     const labels = Object.fromEntries(
       dims.filter((dim) => ENTITY_DIM_TABLES[dim]).map((dim) => [dim, entityLabels[ENTITY_DIM_TABLES[dim]] ?? {}]),
     );

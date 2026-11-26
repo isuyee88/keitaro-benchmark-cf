@@ -30,13 +30,37 @@ describe("entity labels", () => {
     expect(queries).toHaveLength(2);
   });
 
-  it("skips tables without ids and batches at 200", async () => {
+  it("skips tables without ids and stays within D1's bound-parameter limit", async () => {
     const { db, queries } = fakeDb({});
     const ids = Array.from({ length: 201 }, (_, i) => String(i + 1));
     await loadEntityLabels(db, { flows: ids });
-    expect(queries).toHaveLength(2);
-    expect(queries[0].bindings).toHaveLength(200);
-    expect(queries[1].bindings).toHaveLength(1);
+    expect(queries).toHaveLength(3);
+    expect(queries.map((query) => query.bindings.length)).toEqual([99, 99, 3]);
+    for (const query of queries) expect(query.bindings.length).toBeLessThanOrEqual(100);
+  });
+
+  it("keeps other tables when one table query fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const db = {
+        prepare: (sql: string) => {
+          if (sql.includes("FROM offers")) throw new Error("database unavailable");
+          return {
+            bind: () => ({ all: async () => ({ results: [{ id: "1", name: "Camp One" }] }) }),
+          };
+        },
+      };
+      const labels = await loadEntityLabels(db as unknown as D1Database, {
+        campaigns: ["1"],
+        offers: ["2"],
+      });
+      expect(labels).toEqual({ campaigns: { "1": "Camp One" } });
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ event: "entity_labels_unavailable", table: "offers" }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("maps row ids to names", () => {

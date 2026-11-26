@@ -18,7 +18,7 @@ import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
-import { rowEntityLabels, safeLoadEntityLabels } from "../lib/entity-labels";
+import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
 
 export const conversions = new Hono<{ Bindings: Env }>();
 
@@ -205,7 +205,7 @@ conversions.get("/", async (c) => {
     const hasMore = all.length > limit;
     const rows = hasMore ? all.slice(0, limit) : all;
     const tail = rows[rows.length - 1];
-    const labels = await safeLoadEntityLabels(c.env.DB, {
+    const labels = await loadEntityLabels(c.env.DB, {
       campaigns: rows.map((row) => row.campaignId ?? ""),
       offers: rows.map((row) => row.offerId ?? ""),
       flows: rows.map((row) => row.flowId ?? ""),

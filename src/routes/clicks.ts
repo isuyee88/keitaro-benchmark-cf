@@ -13,7 +13,7 @@ import { clickAeDataset } from "../lib/ae-dataset";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 import { FilterExpansionError, resolveClickNetworkFilters } from "../lib/table-filters";
-import { rowEntityLabels, safeLoadEntityLabels } from "../lib/entity-labels";
+import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
 
 export const clicks = new Hono<{ Bindings: Env }>();
 
@@ -100,7 +100,7 @@ clicks.get("/", async (c) => {
     const hasMore = rows.length > limit;
     const page = mapClickRows(hasMore ? rows.slice(0, limit) : rows);
     const tail = page[page.length - 1];
-    const labels = await safeLoadEntityLabels(c.env.DB, {
+    const labels = await loadEntityLabels(c.env.DB, {
       campaigns: page.map((row) => row.campaignId),
       offers: page.map((row) => row.offerId),
       flows: page.map((row) => row.flowId ?? ""),

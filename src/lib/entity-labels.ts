@@ -4,7 +4,7 @@ import type { D1Database } from "@cloudflare/workers-types";
  * Read-time entity names for log/report rows. Names are never stored in AE; they are
  * fetched per page from D1 in bounded batches so renames and archived rows stay truthful.
  */
-export type EntityLabelTable = "campaigns" | "offers" | "flows" | "landings" | "sources" | "networks" | "groups";
+export type EntityLabelTable = "campaigns" | "offers" | "flows" | "landings" | "sources";
 
 export const ENTITY_LABEL_TABLES: readonly EntityLabelTable[] = Object.freeze([
   "campaigns",
@@ -12,12 +12,10 @@ export const ENTITY_LABEL_TABLES: readonly EntityLabelTable[] = Object.freeze([
   "flows",
   "landings",
   "sources",
-  "networks",
-  "groups",
 ]);
 
-const TABLE_SET = new Set<string>(ENTITY_LABEL_TABLES);
-const MAX_IDS_PER_QUERY = 200;
+/** D1 allows at most 100 bound parameters per query; keep one slot of headroom. */
+const MAX_IDS_PER_QUERY = 99;
 
 export type EntityLabelMap = Partial<Record<EntityLabelTable, Record<string, string>>>;
 
@@ -59,49 +57,42 @@ export function rowEntityLabels(
 }
 
 /**
- * Load names for the given ids. One SELECT per table (chunks of 200); empty ids are ignored.
+ * Load names for the given ids. One SELECT per table (chunks of 99); empty ids are ignored.
  * Archived rows are included: their historical log entries should still show the name.
+ * Display labels must never fail a log/report read, so each table is fetched independently;
+ * one failed table only drops that table's names and the UI falls back to `#ID`.
  */
-/**
- * Display labels must never fail a log/report read: on a D1 error return no names and
- * let the UI fall back to `#ID`.
- */
-export async function safeLoadEntityLabels(
-  db: D1Database,
-  refs: Partial<Record<EntityLabelTable, Iterable<string>>>,
-): Promise<EntityLabelMap> {
-  try {
-    return await loadEntityLabels(db, refs);
-  } catch {
-    console.warn({ event: "entity_labels_unavailable" });
-    return {};
-  }
-}
-
 export async function loadEntityLabels(
   db: D1Database,
   refs: Partial<Record<EntityLabelTable, Iterable<string>>>,
 ): Promise<EntityLabelMap> {
   const out: EntityLabelMap = {};
   for (const table of ENTITY_LABEL_TABLES) {
-    if (!TABLE_SET.has(table)) continue;
     const ids = [...new Set([...(refs[table] ?? [])].filter((id) => typeof id === "string" && id.length > 0))];
     if (ids.length === 0) continue;
-    const names: Record<string, string> = {};
-    for (let index = 0; index < ids.length; index += MAX_IDS_PER_QUERY) {
-      const chunk = ids.slice(index, index + MAX_IDS_PER_QUERY);
-      const placeholders = chunk.map(() => "?").join(",");
-      const result = await db
-        .prepare(`SELECT id, name FROM ${table} WHERE id IN (${placeholders})`)
-        .bind(...chunk)
-        .all<{ id: unknown; name: unknown }>();
-      for (const row of result.results ?? []) {
-        if (typeof row.id !== "string" && typeof row.id !== "number") continue;
-        if (typeof row.name !== "string" || row.name === "") continue;
-        names[String(row.id)] = row.name;
+    try {
+      const names: Record<string, string> = {};
+      for (let index = 0; index < ids.length; index += MAX_IDS_PER_QUERY) {
+        const chunk = ids.slice(index, index + MAX_IDS_PER_QUERY);
+        const placeholders = chunk.map(() => "?").join(",");
+        const result = await db
+          .prepare(`SELECT id, name FROM ${table} WHERE id IN (${placeholders})`)
+          .bind(...chunk)
+          .all<{ id: unknown; name: unknown }>();
+        for (const row of result.results ?? []) {
+          if (typeof row.id !== "string" && typeof row.id !== "number") continue;
+          if (typeof row.name !== "string" || row.name === "") continue;
+          names[String(row.id)] = row.name;
+        }
       }
+      if (Object.keys(names).length > 0) out[table] = names;
+    } catch (error) {
+      console.warn({
+        event: "entity_labels_unavailable",
+        table,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
-    if (Object.keys(names).length > 0) out[table] = names;
   }
   return out;
 }
