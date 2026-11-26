@@ -27,7 +27,7 @@ import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlow
 import { writeFlow } from "../lib/flow-drafts";
 import { detachFlow, listFlowCampaigns } from "../lib/campaign-flows";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
-import { readDomainCampaignCounts, readLandingOfferCounts } from "../lib/entities";
+import { readDomainCampaignCounts, readFlowCampaignCounts, readLandingOfferCounts } from "../lib/entities";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain, writeDomainCheck } from "../lib/domain-check";
 import {
@@ -238,6 +238,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         for (const row of payloadRows) row["offer_count"] = counts.get(String(row["id"])) ?? 0;
       } catch {
         /* offer_count stays 0 when the derived aggregate is unavailable. */
+      }
+    }
+    if (name === "flows" && payloadRows.length > 0) {
+      try {
+        const counts = await readFlowCampaignCounts(c.env.DB, rows);
+        for (const row of payloadRows) row["campaign_count"] = counts.get(String(row["id"]).trim()) ?? 0;
+      } catch {
+        /* campaign_count stays 0 when the derived aggregate is unavailable. */
       }
     }
     if (name === "domains" && payloadRows.length > 0) {

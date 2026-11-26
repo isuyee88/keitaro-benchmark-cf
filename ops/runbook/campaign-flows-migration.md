@@ -1,0 +1,123 @@
+# 共享 Flow 迁移对账与回滚（migration 0063）
+
+适用范围：`migrations/0063_campaign_flows.sql`（B2a 共享 Flow 模型）在生产 D1 的落地、对账与回滚。
+相关代码：`src/lib/campaign-flows.ts`、`src/lib/flow-config.ts`、`src/lib/live-config-cache.ts`、`src/lib/flow-drafts.ts`、`src/routes/flow-favourites.ts`。
+
+## 1. 这个迁移改了什么
+
+| 对象 | 变更 | 可逆性 |
+|---|---|---|
+| 新表 `campaign_flows` | Campaign ↔ Flow 关联表；路由字段（weight / position / is_default / state / collect_clicks）落在关联上 | `DROP TABLE` 即可回退（无外部 FK） |
+| 回填 | 每条 `flows.campaign_id` 非空的 legacy Flow 插一条关联；先全部 Regular，再把每个 Campaign 最新的一条提升为 Default/Forced | 幂等（`ON CONFLICT DO NOTHING`） |
+| 部分唯一索引 | `idx_campaign_flows_default`、`idx_campaign_flows_forced`（`WHERE is_default = 1` / `= 2`） | `DROP INDEX` |
+| 发布扇出触发器 | `campaign_flows_publication_*`（关联写失效该 Campaign 快照）、`flow_shared_*`（Flow 主表/rows/landing_pool/offer_pool 写入扇出到所有引用 Campaign） | 逐个 `DROP TRIGGER` |
+| `flows.campaign_id` | **保留并继续维护**，降级为 legacy 读回退，不再是权威归属 | 回滚依赖它 |
+
+回滚前提已核实：`src/lib/flow-drafts.ts` 仍把 `campaign_id` 写在 `flows` 的 INSERT/UPDATE 字段里（`fields` 数组 + `replacementCampaignId` 分支），移动 Flow 时同步 `detachFlow` + `attachFlows`。因此回退到旧版本代码后，旧代码按 `flows.campaign_id` 读到的归属与迁移前一致。
+
+## 2. 部署前检查
+
+```bash
+# ① 迁移文件未命中 expand-only 禁改语句（DROP TABLE / DROP COLUMN / RENAME / ALTER ... DROP）
+node ops/scripts/dev/expand-only-guard.mjs
+
+# ② 远程已应用迁移是本地迁移链的子集（无库外改动）
+node ops/scripts/dev/d1-drift-check.mjs
+```
+
+两条都必须 exit 0 才能继续。需要 `CLOUDFLARE_API_TOKEN`（D1 读）；大陆出口另设 `HTTPS_PROXY`。
+
+## 3. 部署后对账（硬门槛）
+
+```bash
+node ops/scripts/dev/campaign-flows-migration-report.mjs
+```
+
+判据：
+
+| 退出码 | 含义 | 处置 |
+|---|---|---|
+| `0` | 每条 legacy Flow 都有关联，且每个 Campaign 至多 1 个 Default / 1 个 Forced | 放行 |
+| `1` | 有未关联的 legacy Flow，或出现重复 Default/Forced | 按 §4 人工处置，**不得放行** |
+| `2` | wrangler 调用/解析失败 | 基础设施问题，修好后重跑；不得当作通过 |
+
+脚本查询三条互不依赖的计数（一次往返）：`unlinked`（legacy 有归属但零关联）、`dupDefault`、`dupForced`，外加 `total` / `legacyTotal` 用于区分「迁移没跑」与「本来就没有 legacy Flow」。
+
+自测（不碰远程）：
+
+```bash
+node ops/scripts/dev/campaign-flows-migration-report.test.mjs
+```
+
+## 4. 失败处置
+
+**A. `unlinked > 0`（legacy Flow 没有关联）**
+
+回填漏行或关联被手工删除。重跑回填（幂等）：
+
+```bash
+npx wrangler d1 execute keitaro-benchmark-db --remote --command "INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks, created_at, updated_at) SELECT campaign_id, id, weight, position, 0, state, collect_clicks, created_at, updated_at FROM flows WHERE campaign_id IS NOT NULL AND campaign_id <> '' ON CONFLICT(campaign_id, flow_id) DO NOTHING"
+```
+
+`is_default` 一律先写 0，再由 §4-C 的步骤提升——一次 INSERT SELECT 看不到自己新插的行，同批提升会漏。
+
+**B. `dupDefault` / `dupForced` > 0**
+
+部分唯一索引本应阻止，出现即说明索引缺失或被绕过。先查是否缺索引：
+
+```bash
+npx wrangler d1 execute keitaro-benchmark-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='campaign_flows'"
+```
+
+缺则重建（建之前必须先降级重复行，否则索引创建失败）：
+
+```sql
+UPDATE campaign_flows SET is_default = 0
+WHERE is_default IN (1,2) AND rowid NOT IN (
+  SELECT kept.rowid FROM (
+    SELECT rowid, ROW_NUMBER() OVER (PARTITION BY campaign_id, is_default ORDER BY updated_at DESC, rowid DESC) AS rank
+    FROM campaign_flows WHERE is_default IN (1,2)
+  ) AS kept WHERE kept.rank = 1);
+```
+
+**C. 提升 Default/Forced**：只在目标 Campaign 尚无同类时提升，避免再次制造重复。
+
+```sql
+UPDATE campaign_flows SET is_default = 1
+WHERE is_default = 0
+  AND flow_id = (SELECT f.id FROM flows f WHERE f.campaign_id = campaign_flows.campaign_id AND f.is_default = 1
+                 ORDER BY f.updated_at DESC, f.id DESC LIMIT 1)
+  AND NOT EXISTS (SELECT 1 FROM campaign_flows e WHERE e.campaign_id = campaign_flows.campaign_id AND e.is_default = 1);
+```
+
+`is_default = 2`（Forced）同理替换常量。
+
+## 5. 回滚
+
+**触发判据**（任一成立即回滚，不靠"再观察"）：
+
+- 对账脚本持续 exit 1 且 §4 处置后仍不复原；
+- 点击链路出现 Flow 选路错误（同一点击在迁移前后选中不同 Flow），且已排除数据本身变化；
+- 快照发布持续失败导致 Campaign 运行时停在旧快照。
+
+**步骤**（顺序不可颠倒）：
+
+1. 回滚 Worker 代码到迁移前版本（`ops/run.mjs deploy prod --yes` 走正常发布通道，禁止裸 `wrangler deploy`）。
+2. 确认点击与快照恢复正常：`node ops/scripts/dev/cloud-health.mjs`（`/api/health` 200）。
+3. 数据层**保持不动**。旧代码只读 `flows.campaign_id`，该列全程由新代码维护，因此无需删表；`campaign_flows` 留在库里不影响旧代码。
+4. 只有在确认要彻底放弃共享 Flow 模型、且已取得用户书面批准后，才执行：
+
+```sql
+DROP TRIGGER IF EXISTS flow_shared_offer_delete;   -- 以及 0063 中全部 flow_shared_* / campaign_flows_publication_* 触发器
+DROP INDEX IF EXISTS idx_campaign_flows_forced;
+DROP INDEX IF EXISTS idx_campaign_flows_default;
+DROP INDEX IF EXISTS idx_campaign_flows_flow;
+DROP TABLE IF EXISTS campaign_flows;
+```
+
+第 4 步是**不可逆删除**，按仓库红线须单独取得用户明确批准；回填数据丢失后只能靠 `flows.campaign_id` 重建单归属，多 Campaign 共享关系不可恢复。
+
+## 6. 已知边界
+
+- 回滚后共享关系（一个 Flow 被多个 Campaign 引用）会退化为只有 `flows.campaign_id` 那一个归属生效；这是模型回退的固有限制，不是缺陷。
+- 对账脚本只读，不做任何写入；所有修复动作均由人工执行并在 Issue 留痕。

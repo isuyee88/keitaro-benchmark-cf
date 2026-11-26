@@ -950,6 +950,41 @@ export async function readDomainCampaignCounts(
   return out;
 }
 
+/** Shared Flow model: `campaign_count` = archived-excluded Campaigns referencing the Flow.
+ *  Legacy rows without any association still count their own flows.campaign_id owner. */
+export async function readFlowCampaignCounts(
+  db: D1Database,
+  rows: ReadonlyArray<Record<string, unknown>>,
+): Promise<Map<string, number>> {
+  const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)));
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  const CHUNK = 99;
+  for (let offset = 0; offset < ids.length; offset += CHUNK) {
+    const chunk = ids.slice(offset, offset + CHUNK);
+    const sql = `WITH f(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
+      SELECT f.id AS id, (
+        SELECT COUNT(*) FROM (
+          SELECT cf.campaign_id FROM campaign_flows cf
+            JOIN campaigns c ON c.id = cf.campaign_id AND c.archived_at IS NULL
+            WHERE cf.flow_id = f.id
+          UNION
+          SELECT fl.campaign_id FROM flows fl
+            JOIN campaigns c2 ON c2.id = fl.campaign_id AND c2.archived_at IS NULL
+            WHERE fl.id = f.id AND fl.campaign_id IS NOT NULL AND fl.campaign_id <> ''
+              AND NOT EXISTS (SELECT 1 FROM campaign_flows own WHERE own.flow_id = fl.id)
+        )
+      ) AS n
+      FROM f`;
+    const res = await db
+      .prepare(sql)
+      .bind(...chunk)
+      .all<{ id: string; n: number }>();
+    for (const row of res.results ?? []) out.set(String(row.id).trim(), Number(row.n ?? 0));
+  }
+  return out;
+}
+
 export function updateEntity(def: EntityDef, id: string, row: Record<string, unknown>): EntityQuery {
   // Domain observations belong to a hostname. Invalidate them atomically on rename.
   // SQLite evaluates these expressions against the row before this update.
@@ -1059,7 +1094,16 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
     clauses.push("network_id = ?");
     params.push(filter.network);
   }
-  if (filter.campaignId && def.fields.includes("campaign_id")) {
+  if (filter.campaignId && def.table === "flows") {
+    // Shared Flows: the association is authoritative. Legacy campaign-owned rows stay visible
+    // only while they have no association at all (same rule as the runtime snapshot query).
+    clauses.push(
+      `(EXISTS (SELECT 1 FROM campaign_flows cf WHERE cf.flow_id = flows.id AND cf.campaign_id = ?)
+        OR (flows.campaign_id = ?
+            AND NOT EXISTS (SELECT 1 FROM campaign_flows owned WHERE owned.flow_id = flows.id)))`,
+    );
+    params.push(filter.campaignId, filter.campaignId);
+  } else if (filter.campaignId && def.fields.includes("campaign_id")) {
     clauses.push("campaign_id = ?");
     params.push(filter.campaignId);
   }
