@@ -26,6 +26,18 @@ hook 不再使用 `PREFLIGHT_PUBLISH=1` 启动后台发布：后台进程无法�
 
 ## 2. 本地远程联调
 
+### 2.0 自有域名联调（无 TUN）
+
+当候选前端需要验证现役 Worker/D1 数据，而本机不适合启动 TUN 时，可使用固定的只读业务转发入口：
+
+```powershell
+npm run dev:domain
+```
+
+该入口只监听 `127.0.0.1:8816`，本地页面经固定的 `https://p.isuyee.com` API 访问现役 Worker。首版允许健康、品牌、运行时货币、管理员登录、当前 Clicks/Conversions 读请求；登录只接受 JSON 用户名/密码，读请求只转发 Bearer，其他 API 路径、重复/未知查询参数、非本地 Origin、写方法和上游重定向均拒绝。入口不暴露任意 URL 或 SQL，也不创建 Wrangler remote-binding 会话，因此其证据只表示“本地前端 + 现役远端后端”，不能替代候选 `dev:remote` 的原生 D1/KV/AE 绑定 stage。
+
+关闭该 Vite 进程即停止转发。联调时记录线上版本、schema、登录、日志读回和拒绝项；不要把 token、密码、Cookie 或原始请求写入证据。
+
 按 `docs/local-remote-development.md` 准备被 Git 忽略的 `.dev.vars`。D1/KV/AE 采用根 `wrangler.jsonc` 的生产绑定，`.wrangler.dev-remote.jsonc` 由开发入口生成；DO 和限流仍在本地模拟。验收脚本必须验证配置的资源 ID 与 `remote: true`，并核实真实读写结果，不能只填 `remoteBindings: true`。
 
 ```powershell
