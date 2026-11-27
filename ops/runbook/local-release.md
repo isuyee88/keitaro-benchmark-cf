@@ -50,6 +50,18 @@ node ops/run.mjs d1 migrate prod
 
 [Cloudflare D1 迁移文档](https://developers.cloudflare.com/d1/reference/migrations/#features) 列出创建、列出与应用迁移；未找到官方文档化的补登记或修复命令。守卫判「定义不一致」时不要改已发布迁移、重建 `users`、还原整库或绕过守卫；先向 Cloudflare 确认受支持的处置路径。若只能做一次性台账修复，须另有明确授权与独立审查，不作为常规发布能力。审查材料应包含同一目标库的账户与绑定标识、原迁移哈希、完整台账、表结构和约束对照、实际版本以及 [Time Travel 恢复点](https://developers.cloudflare.com/d1/reference/time-travel/)；仅在独占维护窗口内处理，范围限本条，超时后先只读复核、不盲目重试。处置后重新跑两项门禁并比对待应用列表，不自动接续后续迁移或部署。
 
+### 2.2 Shared Flow 验收写入结果不明
+
+Shared Flow 验收的远端单次请求上限为 60 秒，浏览器等待响应上限为 70 秒，业务脚本总上限为 15 分钟。发生错误时，在 Git common directory 的 `shared-flow-stage/<run-id>/` 查阅对应的 `*.failure.json`。诊断记录只包含固定阶段、耗时和可用的 HTTP 数字状态。出现 `pending` 而没有 `done` 时，保留原记录并先做只读对账。
+
+当且仅当断点在 `create-flow-f`，且核实该 Flow 的直接 Offer、Campaign 关联、创建收据和发布代次均已提交，操作者才可封存原始只读响应。证据需对应固定的九项查询，并绑定原 journal 文件哈希、run ID 和 Git 源。将本地证据的 SHA-256 和确认人一起传入封存命令：
+
+```powershell
+node ops/scripts/dev/shared-flow-stage.mjs --reconcile-create-flow <原-run-UUID> --evidence <本地-JSON> --expected-evidence-sha256 <SHA256> --confirmed-by <确认人>
+```
+
+封存命令持有共用 journal 锁，记录操作者的本地确认，保留原始八个文件。原运行仍为失败且 run ID 不可复用。封存后只允许使用新 run UUID 和新样本走完整浏览器验收。缺失或不一致的证据、其他未完成步骤、或原步骤同时出现 `done` 和对账记录，均继续阻断。对账记录仅证明所查到的持久化结果，原浏览器响应状态仍未知。
+
 ## 3. 生成与归档证据
 
 先提交已审查的代码与文档，再认证最终 HEAD：

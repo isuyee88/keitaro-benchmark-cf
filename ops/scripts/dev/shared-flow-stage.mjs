@@ -1,15 +1,29 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import ts from "typescript";
-import { assertNoSymlink, durableJson, digest, readSafeBytes } from "./local-upload-confirmation-evidence.mjs";
+import {
+  assertNoSymlink,
+  durableExclusive,
+  durableJson,
+  digest,
+  readSafeBytes,
+} from "./local-upload-confirmation-evidence.mjs";
 import { JourneyFailure, runSharedFlowJourney } from "./shared-flow-stage-journey.mjs";
 
+import {
+  RUN,
+  SHA,
+  RECONCILIATION,
+  RECONCILIATION_RAW,
+  hasValidObservation,
+  readObservation,
+  verifyObservation,
+} from "./shared-flow-stage-reconciliation.mjs";
+
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const SHA = /^[a-f0-9]{40}$/;
-const RUN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const STEP = /^[a-z][a-z0-9-]{1,60}$/;
 
 const SAFE_PHASES = new Set([
@@ -82,9 +96,7 @@ export function verifyBindings(config, remote) {
   }
 }
 
-// A run ID is consumed once. After an ambiguous write, reconcile the named synthetic objects before another run.
-export function openJournal(root, identity) {
-  requireStage(RUN.test(identity.runId), "journal_identity");
+function lockJournal(root, identity) {
   assertNoSymlink(dirname(root));
   if (!existsSync(root)) mkdirSync(root, { mode: 0o700 });
   assertNoSymlink(root);
@@ -101,6 +113,49 @@ export function openJournal(root, identity) {
     unlinkSync(lock);
     closed = true;
   };
+  return close;
+}
+
+const defaultVerifyTree = (head) => git("rev-parse", `${head}^{tree}`);
+export function reconcileCreateFlow(
+  root,
+  input,
+  { verifyTree = defaultVerifyTree, now = () => new Date().toISOString() } = {},
+) {
+  requireStage(RUN.test(input.runId ?? ""), "reconciliation_inputs");
+  const close = lockJournal(root, { runId: input.runId, action: "reconciliation" });
+  try {
+    const directory = join(root, input.runId);
+    assertNoSymlink(directory);
+    const names = readdirSync(directory);
+    requireStage(!names.includes(RECONCILIATION), "reconciliation_exists");
+    const record = verifyObservation(directory, { ...input, confirmedAt: now(), verifyTree });
+    const rawPath = join(directory, RECONCILIATION_RAW);
+    // A process may have stopped after publishing the raw bytes and before sealing them.
+    if (names.includes(RECONCILIATION_RAW)) {
+      requireStage(digest(readObservation(rawPath)) === record.evidenceSha256, "reconciliation_raw_changed");
+    } else {
+      durableExclusive(rawPath, input.bytes);
+    }
+    durableJson(join(directory, RECONCILIATION), record);
+    return record;
+  } catch (error) {
+    if (error instanceof StageError) throw error;
+    throw new StageError("reconciliation_invalid");
+  } finally {
+    close();
+  }
+}
+
+// A run ID is consumed once. A valid reconciliation only lets a fresh run begin.
+export function openJournal(root, identity, { verifyTree = defaultVerifyTree } = {}) {
+  requireStage(RUN.test(identity.runId), "journal_identity");
+  const releaseLock = lockJournal(root, identity);
+  let closed = false;
+  const close = () => {
+    releaseLock();
+    closed = true;
+  };
   const directory = join(root, identity.runId);
   try {
     for (const name of readdirSync(root)) {
@@ -108,12 +163,24 @@ export function openJournal(root, identity) {
       const prior = join(root, name);
       assertNoSymlink(prior);
       const files = new Set(readdirSync(prior));
-      requireStage(
-        ![...files].some(
-          (file) => file.endsWith(".pending.json") && !files.has(file.replace(/\.pending\.json$/, ".done.json")),
-        ),
-        "journal_unresolved",
+      for (const file of files) {
+        if (/\.(pending|done)\.json$/.test(file)) {
+          requireStage(lstatSync(join(prior, file)).isFile(), "journal_unresolved");
+        }
+      }
+      const pending = [...files].filter(
+        (file) => file.endsWith(".pending.json") && !files.has(file.replace(/\.pending\.json$/, ".done.json")),
       );
+      if (!pending.length && !files.has(RECONCILIATION) && !files.has(RECONCILIATION_RAW)) continue;
+      let reconciled = false;
+      if (pending.length === 1 && pending[0] === "create-flow-f.pending.json") {
+        try {
+          reconciled = hasValidObservation(prior, name, verifyTree);
+        } catch {
+          /* Missing or inconsistent evidence stays blocked. */
+        }
+      }
+      requireStage(reconciled, "journal_unresolved");
     }
     requireStage(!existsSync(directory), "journal_used");
     mkdirSync(directory, { mode: 0o700 });
@@ -285,5 +352,26 @@ export async function runSharedFlowStageCli(run = main) {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  await runSharedFlowStageCli();
+  await runSharedFlowStageCli(async () => {
+    const argv = process.argv.slice(2);
+    if (argv.length === 0) return main();
+    const [mode, runId, evidenceFlag, evidencePath, shaFlag, sha, operatorFlag, confirmedBy] = argv;
+    requireStage(
+      argv.length === 8 &&
+        mode === "--reconcile-create-flow" &&
+        evidenceFlag === "--evidence" &&
+        shaFlag === "--expected-evidence-sha256" &&
+        operatorFlag === "--confirmed-by",
+      "reconciliation_inputs",
+    );
+    let bytes;
+    try {
+      bytes = readObservation(evidencePath);
+    } catch {
+      throw new StageError("reconciliation_file");
+    }
+    const root = join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "shared-flow-stage");
+    reconcileCreateFlow(root, { runId, bytes, expectedEvidenceSha256: sha, confirmedBy });
+    console.log("[shared-flow-stage] reconciled committed Flow for a fresh sample");
+  });
 }
