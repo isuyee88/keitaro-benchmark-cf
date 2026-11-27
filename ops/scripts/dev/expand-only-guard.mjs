@@ -21,41 +21,33 @@ const DB = "keitaro-benchmark-db";
 import { resolve } from "node:path";
 const bin = resolve("node_modules/.bin/" + (process.platform === "win32" ? "wrangler.cmd" : "wrangler"));
 const USERS_MIGRATION = "0057_users_roles.sql";
-const SQL = `SELECT
-  (SELECT json_group_array(name) FROM d1_migrations) AS names_json,
-  EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name = 'users' COLLATE NOCASE AND type IN ('table', 'view', 'index')) AS users_present,
-  (SELECT coalesce(sql, '') FROM main.sqlite_schema WHERE name = 'users' COLLATE NOCASE AND type = 'table') AS users_sql`;
-// Windows cmd requires a single-line, quoted SQL argument.
-const query = SQL.replaceAll("\n", " ");
-const args = [
-  "d1",
-  "execute",
-  DB,
-  "--remote",
-  "--json",
-  "--command",
-  process.platform === "win32" ? `"${query}"` : query,
-];
+// One query returns the ledger plus every schema object named users or attached to table users
+// (0057 reconcile: the live users table was created outside the ledger; see docs/0057-users-reconcile-plan-2026-11-23.md).
+const SQL =
+  "SELECT (SELECT json_group_array(name) FROM (SELECT name FROM d1_migrations ORDER BY id)) AS names_json, " +
+  "(SELECT json_group_array(json_object('type', type, 'name', name, 'tbl_name', tbl_name, 'sql', sql)) " +
+  "FROM main.sqlite_schema WHERE name = 'users' COLLATE NOCASE OR tbl_name = 'users' COLLATE NOCASE) AS users_json";
+// Windows SQL 含空格须整体加引号（d1-drift-check 同型）；POSIX 参数数组免 shell。
+const args = ["d1", "execute", DB, "--remote", "--json", "--command", process.platform === "win32" ? `"${SQL}"` : SQL];
 
 const local = readdirSync("migrations")
   .filter((f) => f.endsWith(".sql"))
   .sort();
 
-let pending;
-let usersObjectPresent;
-let usersSql;
+let applied = null;
+let usersObjects = null;
 try {
-  let applied;
   if (MOCK) {
+    // Fixture: either a bare array of applied names, or { names, usersObjects }.
     const fixture = JSON.parse(readFileSync(MOCK, "utf8"));
     applied = Array.isArray(fixture) ? fixture : fixture?.names;
-    usersObjectPresent = fixture?.usersTablePresent;
-    usersSql = fixture?.usersSql;
+    usersObjects = Array.isArray(fixture) ? [] : fixture?.usersObjects;
   } else {
     const out = execFileSync(bin, args, {
       encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
       shell: process.platform === "win32",
-      timeout: 30_000,
+      timeout: 60_000,
     });
     // Wrangler may prefix its structured output with a log line.
     const start = out.search(/^\s*\[/m);
@@ -69,58 +61,82 @@ try {
       !Array.isArray(rows) ||
       rows.length !== 1 ||
       typeof row?.names_json !== "string" ||
-      typeof row?.users_sql !== "string" ||
-      (row.users_present !== 0 && row.users_present !== 1)
+      typeof row?.users_json !== "string"
     )
       throw new Error("invalid D1 evidence");
     applied = JSON.parse(row.names_json);
-    usersObjectPresent = row.users_present === 1;
-    usersSql = row.users_sql;
+    usersObjects = JSON.parse(row.users_json);
   }
   if (!Array.isArray(applied) || !applied.every((name) => typeof name === "string" && name.length > 0))
     throw new Error("invalid migration names");
-  const appliedSet = new Set(applied);
-  pending = local.filter((file) => !appliedSet.has(file));
-  if (pending.includes(USERS_MIGRATION) && typeof usersObjectPresent !== "boolean")
-    throw new Error("missing users schema evidence");
+  if (!Array.isArray(usersObjects)) throw new Error("missing users schema evidence");
 } catch {
   console.error("[expand-only] 无法取得有效的 D1 迁移台账与结构证据，停止迁移。");
   process.exit(2);
 }
 
-/** 归一化 CREATE TABLE 语句：去注释、IF NOT EXISTS、空白与尾分号差异，
- * 供「0057 未登记但 users 表已存在」场景的同定义比对（docs/0057-users-reconcile-plan-2026-11-23.md 方案 A）。 */
-function normalizeCreateTable(sql) {
-  if (typeof sql !== "string") return null;
-  const noComments = sql.replace(/--[^\n]*/g, " ");
-  const statement = noComments.split(";")[0];
-  const normalized = statement
-    .replace(/\bCREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\b/i, "CREATE TABLE")
-    .replace(/\s+/g, " ")
-    .trim();
-  return normalized || null;
-}
-
-if (pending.includes(USERS_MIGRATION) && usersObjectPresent) {
-  const want = normalizeCreateTable(readFileSync(`migrations/${USERS_MIGRATION}`, "utf8"));
-  const got = normalizeCreateTable(usersSql);
-  if (want && got && want === got) {
-    console.log(
-      `[expand-only] OK：${USERS_MIGRATION} 未登记，但已存在同名 users 表且定义一致` +
-        `（0057 已幂等化，重放将跳过建表）→ 放行自动迁移。`,
-    );
-  } else {
-    console.error(
-      `[expand-only] FAIL：${USERS_MIGRATION} 尚未登记，但已存在名为 users 的数据库对象，且定义不一致或无法取证` +
-        `（迁移侧 ${want ? "可解析" : "不可解析"} / 库内 ${got ? "可解析" : "不可解析"}）；请先对账，未运行迁移。`,
-    );
-    process.exit(1);
-  }
-}
+const appliedSet = new Set(applied);
+const pending = local.filter((file) => !appliedSet.has(file));
 
 if (pending.length === 0) {
   console.log(`[expand-only] OK：无 pending（本地 ${local.length} 条 = 远程已应用），迁移跳过直接部署。`);
   process.exit(0);
+}
+
+/** Compare SQL tokens while preserving quoted literals and identifiers byte-for-byte. */
+function normalizeCreate(sql) {
+  if (typeof sql !== "string") return null;
+  const tokens =
+    sql.match(
+      /--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z_0-9]*|\d+(?:\.\d+)?|[^\t\n\f\r ]/g,
+    ) ?? [];
+  const code = tokens.filter((token) => !token.startsWith("--") && !token.startsWith("/*"));
+  if (code.slice(0, 2).join(" ").toUpperCase() !== "CREATE TABLE") return null;
+  const offset = code.slice(2, 5).join(" ").toUpperCase() === "IF NOT EXISTS" ? 5 : 2;
+  const statement = [...code.slice(0, 2), ...code.slice(offset)];
+  const end = statement.indexOf(";");
+  return JSON.stringify(end < 0 ? statement : statement.slice(0, end));
+}
+
+/** The CREATE TABLE users statement from the 0057 file, with full-line `--` comments removed. */
+function expectedUsersCreate() {
+  return normalizeCreate(readFileSync(`migrations/${USERS_MIGRATION}`, "utf8"));
+}
+
+// 0057 pending while users already exists: allow only when the live object set is exactly the table 0057
+// defines plus its one UNIQUE autoindex, with the same SQL tokens. Anything else stays blocked.
+if (pending.includes(USERS_MIGRATION) && usersObjects.length > 0) {
+  const tables = usersObjects.filter((o) => o?.type === "table" && o?.name === "users");
+  const others = usersObjects.filter(
+    (o) =>
+      !(o?.type === "table" && o?.name === "users") &&
+      !(
+        o?.type === "index" &&
+        o?.tbl_name === "users" &&
+        /^sqlite_autoindex_users_\d+$/.test(o?.name) &&
+        o?.sql == null
+      ),
+  );
+  const expected = expectedUsersCreate();
+  const live = tables.length === 1 && typeof tables[0].sql === "string" ? normalizeCreate(tables[0].sql) : null;
+  const indexes = usersObjects.filter((o) => o?.type === "index");
+  if (
+    expected === null ||
+    tables.length !== 1 ||
+    tables[0]?.tbl_name !== "users" ||
+    others.length > 0 ||
+    indexes.length !== 1 ||
+    indexes[0]?.name !== "sqlite_autoindex_users_1" ||
+    live !== expected
+  ) {
+    console.error(
+      `[expand-only] FAIL：${USERS_MIGRATION} 尚未登记，但 users 已存在且与迁移定义不一致（` +
+        `表 ${tables.length} 个，索引 ${indexes.length} 个，其他对象 ${others.length} 个，` +
+        `定义${live === expected ? "一致" : "不一致"}）；请先对账，未运行迁移。`,
+    );
+    process.exit(1);
+  }
+  console.log(`[expand-only] ${USERS_MIGRATION}：远端 users 定义及关联对象一致，按 IF NOT EXISTS 幂等放行。`);
 }
 
 const BANNED = /\bDROP\s+TABLE\b|\bDROP\s+COLUMN\b|\bRENAME\b|\bALTER\s+TABLE\b[^;]*\bDROP\b/gi;

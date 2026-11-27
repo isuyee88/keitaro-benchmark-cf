@@ -45,10 +45,15 @@ const TOOLING_PATHS = new Set([
     "local-upload-confirmation",
     "local-upload-confirmation-evidence",
     "local-upload-confirmation-adapter",
+    "pre-push-fast",
+    "latency-probe",
+    "latency-probe-evidence",
+    "expand-only-guard",
   ].flatMap((name) => [`ops/scripts/dev/${name}.mjs`, `ops/scripts/dev/${name}.test.mjs`]),
   "ops/scripts/dev/cloudflare-dev.ts",
   "ops/scripts/dev/local-fixture-worker.ts",
   "ops/scripts/dev/local-fixture.d.mts",
+  ".husky/pre-push",
 ]);
 export function toolingPathsOnly(paths) {
   return (

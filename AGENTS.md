@@ -30,7 +30,7 @@ mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆
 
 ## 本地验证、PR 与 Cloudflare 发布（2026-11-14 用户修订）
 
-husky pre-commit 仅运行 lint-staged；pre-push 运行一次本地快速检查：lint（含格式）、typecheck、unit 和 ops 脚本自检。仅对干净工作树的确切 HEAD SHA + tree 写入 Git 内部 receipt，同一 HEAD 再推复用，提交变化自动失效；`--full` 强制重跑。
+husky pre-commit 仅运行 lint-staged。冻结模块后显式运行完整 preflight（lint、typecheck、unit、ops 与 Codex 自检），仅对干净确切 HEAD SHA + tree 写入 Git 内部 receipt。pre-push 校验实际待推送 ref，并在本地收据与 common-dir 归档全部 JSON 内容一致时复用完整结果；其他情况运行 lint/typecheck/hermetic ops 快检，不重复主业务全量 unit。提交变化自动失效，两个入口各自的 `--full` 仅强制重跑对应检查。hook 不后台发布 status，推送成功后显式 `--publish`。
 
 GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview E2E 作为日常交付前提。GitHub 保留代码、Issue、PR、独立审查和 commit status。正常推送后 `node ops/scripts/dev/preflight-push.mjs --publish` 发布 `local/preflight`；Git common directory 按 HEAD 归档真实收据，不能伪造原 Actions 成功状态。
 

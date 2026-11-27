@@ -4,7 +4,13 @@
 
 ## 1. 阶段边界与验证复用
 
-每个阶段先确定 Issue、受影响页面/API、真实业务结果和回滚边界。开发时只跑缺陷的 RED/GREEN 与受影响用例；阶段冻结后在干净的确切 HEAD 上运行一次本地快速门禁。push hook 复用相同 HEAD + tree 的收据，不能借旧提交结果证明新提交。
+每个阶段先确定 Issue、受影响页面/API、真实业务结果和回滚边界。开发时只跑缺陷的 RED/GREEN 与受影响用例；阶段冻结后在干净的确切 HEAD 上运行一次完整 preflight。push hook 只有在工作树干净、待推送提交等于 HEAD、HEAD/tree 一致、本地完整五段收据与 common-dir 归档的全部 JSON 内容相同时才复用（兼容现有写入器的尾部换行差异），不借旧提交结果证明新提交，也不生成或发布新证据。
+
+缺失、失效或不匹配的收据会回到 fast 检查（lint、typecheck、并发上限 4 的 hermetic ops），不自动运行主业务全量 Vitest。`node ops/scripts/dev/pre-push-fast.mjs --full` 只强制这些 fast 检查；需要重做完整认证时使用 `node ops/scripts/dev/preflight-push.mjs --full`。实际 Git hook 还校验 stdin 的每一条 ref 更新，其他提交、无效或空的 ref 输入不能复用当前 HEAD 的检查。普通推送不自动发布 `local/preflight`；仍按第 3 节在推送后显式发布。
+
+hook 不再使用 `PREFLIGHT_PUBLISH=1` 启动后台发布：后台进程无法可靠绑定本次 remote/ref，可能把另一提交当作已推送。请在目标分支正常推送成功后显式执行 `--publish`。
+
+本地 HTTP 集成测试验证测速结果与退出码的一致性，不把繁忙开发机的响应时间当生产性能门槛。测速器的真实严格模式仍要求全部请求成功且客户端 P95 <300ms，阈值边界由确定性测试覆盖；这不降低线上性能验收标准。
 
 | 阶段 | 必须证明 | 不证明什么 |
 | --- | --- | --- |
@@ -40,7 +46,7 @@ node ops/run.mjs d1 migrate prod
 
 当守卫报告 `0057` 待应用而 `users` 已存在时，先对账再放行。文件名对照通过只说明台账引用的文件在本地存在，不证明实际结构与台账一致。2026-11-23 同一生产绑定的只读查询确认：`0057` 台账记录为零；`users` 建表定义经空白归一后与仓库原 SQL 一致，存在一项唯一约束、无关联触发器；`app_meta.schema_version` 为 `1.33.0`。这些证据不证明迁移历史，也不授权手写台账。
 
-处置走 [0057 对账计划](../../docs/0057-users-reconcile-plan-2026-11-23.md) 方案 A（已实现，经独立审查后生效）：`0057` 已改为幂等 `CREATE TABLE IF NOT EXISTS`；expand-only 守卫在同一次只读查询中读取台账与 `users` 对象，`0057` 待应用而同名对象已存在时，把 `sqlite_schema.sql` 与迁移文本归一化（去注释、去 `IF NOT EXISTS`、折叠空白、去尾分号）比对——一致则放行，由标准 `ops/run.mjs deploy prod` 让 wrangler 正式登记台账（不手填记录）；不一致或证据不可得仍退出 1 转人工。
+处置走 [0057 对账计划](../../docs/0057-users-reconcile-plan-2026-11-23.md) 方案 A：`0057` 已改为幂等 `CREATE TABLE IF NOT EXISTS`。守卫在同一次只读查询中读取台账、全部同名对象及关联索引/触发器。`0057` 待应用而对象已存在时，要求恰好一张 `users` 表与其 `sqlite_autoindex_users_1` 唯一索引，无其他关联对象；表定义按 SQL token 比较，忽略注释、引号外空白及 `IF NOT EXISTS`，保留字符串和引号标识符的完整内容。定义及对象一致才由标准 `ops/run.mjs deploy prod` 正式登记台账，不手填记录。结构不一致退出 1；无法获取完整有效证据退出 2，不输出原始远端错误。已登记的 `0057` 不按旧结构约束后续合法迁移。
 
 [Cloudflare D1 迁移文档](https://developers.cloudflare.com/d1/reference/migrations/#features) 列出创建、列出与应用迁移；未找到官方文档化的补登记或修复命令。守卫判「定义不一致」时不要改已发布迁移、重建 `users`、还原整库或绕过守卫；先向 Cloudflare 确认受支持的处置路径。若只能做一次性台账修复，须另有明确授权与独立审查，不作为常规发布能力。审查材料应包含同一目标库的账户与绑定标识、原迁移哈希、完整台账、表结构和约束对照、实际版本以及 [Time Travel 恢复点](https://developers.cloudflare.com/d1/reference/time-travel/)；仅在独占维护窗口内处理，范围限本条，超时后先只读复核、不盲目重试。处置后重新跑两项门禁并比对待应用列表，不自动接续后续迁移或部署。
 
