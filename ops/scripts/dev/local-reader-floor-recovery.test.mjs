@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recoveryFixture, businessFixture, uuid } from "./local-reader-floor-recovery.fixtures.mjs";
+import {
+  recoveryFixture,
+  businessFixture,
+  uuid,
+  bindFixtureStageReport,
+} from "./local-reader-floor-recovery.fixtures.mjs";
 import {
   readFileSync,
   writeFileSync,
@@ -39,6 +44,26 @@ test("original bypass provenance is independently recomputed from Git, artifact 
   recovery.validateRecoveryContext(f.context, f.original, f.gitRead);
   recovery.verifyArtifactBytes(f.original.records["do-lifecycle-artifact.json"], f.artifactDirectory);
   recovery.validateRecoverySnapshot(f.before, f.context, f.original);
+});
+
+test("recovery rejects unrelated stage scripts and stages for another report or artifact", (t) => {
+  const f = recoveryFixture(t);
+  for (const mutate of [
+    (c) => {
+      c.toolProof.stage.check.path = "ops/scripts/dev/other-stage.mjs";
+      c.toolProof.stage.check.sha256 = digest(f.gitRead(["show", `${c.tool.sha}:ops/scripts/dev/other-stage.mjs`]));
+    },
+    (c) => (c.businessSha256 = "9".repeat(64)),
+    (c) => (c.toolProof.stage.business.checks[0].businessSha256 = "9".repeat(64)),
+    (c) => (c.toolProof.stage.business.checks[0].artifactSha256 = "9".repeat(64)),
+    (c) => (c.toolProof.stage.business.checks = [{ name: "unrelated", status: 0 }]),
+  ]) {
+    const c = structuredClone(f.context);
+    mutate(c);
+    c.toolArchive.business = JSON.stringify(c.toolProof.stage.business);
+    c.toolProof.stage.business.evidenceSha256 = digest(c.toolArchive.business);
+    assert.throws(() => recovery.validateRecoveryContext(c, f.original, f.gitRead), /recovery_tool_stage/);
+  }
 });
 
 test("identity, PR tree, source, manifest and configuration substitutions are rejected", (t) => {
@@ -156,6 +181,7 @@ function completeFixture(t) {
     b = businessFixture(f.context, f.gitRead);
   f.businessBytes = b.seal();
   f.context.businessSha256 = digest(f.businessBytes);
+  bindFixtureStageReport(f);
   for (const file of b.report.files) f.write(join(f.businessDirectory, file.path), b.readObservationBytes(file.path));
   f.reader = createAcceptedReaderFloor({
     common: f.common,

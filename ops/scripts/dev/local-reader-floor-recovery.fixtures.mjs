@@ -203,8 +203,8 @@ export function recoveryFixture(t) {
     build: { status: 0, artifactSha256: "a".repeat(64) },
     bundle: { status: 0 },
     check: {
-      path: "ops/scripts/dev/test-tool-stage.mjs",
-      sha256: digest(gitRead(["show", toolSha + ":ops/scripts/dev/test-tool-stage.mjs"])),
+      path: "ops/scripts/dev/reader-floor-stage.mjs",
+      sha256: digest(gitRead(["show", toolSha + ":ops/scripts/dev/reader-floor-stage.mjs"])),
     },
     business: {
       base: "http://127.0.0.1:8809",
@@ -212,7 +212,21 @@ export function recoveryFixture(t) {
       sourceTree: toolTree,
       remoteBindings: true,
       mocked: false,
-      checks: [{ name: "tool-contract", status: 0 }],
+      checks: [
+        {
+          name: "installed-artifact-and-business-evidence",
+          status: 0,
+          artifactSha256: artifact.artifactSha256,
+          businessSha256: "f".repeat(64),
+        },
+        {
+          name: "candidate-loopback-production-bindings",
+          status: 0,
+          configurationSha256: "a".repeat(64),
+          schema: snapshot.health.db,
+        },
+        { name: "installed-click-and-conversion-readback", status: 0, flights: 2, workerVersion: a.versionId },
+      ],
       evidenceSha256: "f".repeat(64),
     },
   };
@@ -279,6 +293,7 @@ export function recoveryFixture(t) {
     authorityFiles: gitInputManifest(gitRead, toolSha, RECOVERY_AUTHORITY_FILES),
     sourceInputs: gitInputManifest(gitRead, a.sha, installedInputPaths(gitRead)),
     artifactSha256: artifact.artifactSha256,
+    businessSha256: "f".repeat(64),
   };
   write(join(common, "local-release-evidence", oldHead, "preflight.json"), JSON.stringify(context.originalPreflight));
   for (const [name, value] of Object.entries({ "preflight.json": toolProof.receipt, "stage.json": stage }))
@@ -296,6 +311,16 @@ export function recoveryFixture(t) {
     write,
     sourceTexts,
   };
+}
+
+export function bindFixtureStageReport(f) {
+  const stage = f.context.toolProof.stage;
+  stage.business.checks[0].businessSha256 = f.context.businessSha256;
+  f.context.toolArchive.business = JSON.stringify(stage.business);
+  stage.business.evidenceSha256 = digest(f.context.toolArchive.business);
+  const directory = join(f.common, "local-release-evidence", stage.head);
+  f.write(join(directory, "stage.json"), JSON.stringify(stage));
+  f.write(join(directory, "business.json"), f.context.toolArchive.business);
 }
 
 export function businessFixture(context, gitRead) {
