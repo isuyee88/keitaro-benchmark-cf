@@ -110,13 +110,23 @@ async function mockConversions(page: Page, opts: MockOpts = {}) {
     for (const filter of filters) {
       if (filter.operator === "EQUALS") rows = rows.filter((r) => String(r[filter.field]) === filter.values[0]);
     }
+    const sort = url.searchParams.get("sort");
+    const order = url.searchParams.get("order") === "asc" ? 1 : -1;
+    const offset = Number(url.searchParams.get("offset") ?? "0");
+    if (sort === "revenue") {
+      rows.sort(
+        (a, b) =>
+          (a.revenue - b.revenue) * order || a.createdAt.localeCompare(b.createdAt) * order || (a.id - b.id) * order,
+      );
+    }
+
     const before = url.searchParams.get("before");
     const beforeId = Number(url.searchParams.get("before_id"));
-    if (before && Number.isFinite(beforeId)) {
+    if (!sort && before && Number.isFinite(beforeId)) {
       rows = rows.filter((r) => r.createdAt < before || (r.createdAt === before && r.id < beforeId));
     }
-    const slice = rows.slice(0, pageSize);
-    const hasMore = rows.length > pageSize;
+    const slice = sort ? rows.slice(offset, offset + pageSize) : rows.slice(0, pageSize);
+    const hasMore = sort ? offset + slice.length < rows.length : rows.length > pageSize;
     const tail = slice[slice.length - 1];
     await route.fulfill({
       status: 200,
@@ -174,6 +184,23 @@ test("renders the 10 default columns with Click UUID and visitor context status"
   expect(errors).toEqual([]);
 });
 
+test("conversion log defaults to a seven-day request window", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { requests });
+
+  await page.goto("/reports/conversions");
+  await expect(page.getByRole("heading", { name: "Conversions log", exact: true })).toBeVisible();
+  await expect(page.getByTestId("conversion-table")).toBeVisible();
+
+  const request = requests[0];
+  expect(request).toBeDefined();
+  const since = Date.parse(request.searchParams.get("since_iso") ?? "");
+  const until = Date.parse(request.searchParams.get("until_iso") ?? "");
+  expect(Number.isFinite(since)).toBe(true);
+  expect(Number.isFinite(until)).toBe(true);
+  expect(until - since).toBe(7 * 24 * 60 * 60 * 1000);
+});
+
 test("cursor pagination moves back and forward without dropping rows", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];
@@ -206,6 +233,110 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
   await expect(page.getByTestId("page-range")).toHaveText("76–100");
 
   expect(errors).toEqual([]);
+});
+
+test("browser back and forward restore conversion cursor pages", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await page.evaluate(() => history.pushState({}, "", location.href));
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
+
+  await page.goBack();
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
+
+  await page.goForward();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
+  expect(requests.at(-1)?.searchParams.get("before_id")).toBe(String(PAGED_ROWS[24].id));
+});
+
+test("changing conversion sort on a later cursor page resets pagination", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { rows: PAGED_ROWS, requests });
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("conversion-table")).toBeVisible();
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
+  await expect.poll(() => requests.at(-1)?.searchParams.has("before")).toBe(true);
+
+  await page.getByRole("button", { name: "按 Revenue 排序" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
+  await expect.poll(() => new URL(page.url()).searchParams.has("cursors")).toBe(false);
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("revenue");
+  expect(requests.at(-1)?.searchParams.get("offset")).toBeNull();
+  expect(requests.at(-1)?.searchParams.has("before")).toBe(false);
+});
+
+test("sorted conversion pages restore after reload and browser history navigation", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { rows: PAGED_ROWS, requests });
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await page.getByRole("button", { name: "按 Revenue 排序" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
+  await page.evaluate(() => history.pushState({}, "", location.href));
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("offset")).toBe("25");
+  await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
+  const sortedRows = [...PAGED_ROWS].sort(
+    (a, b) => a.revenue - b.revenue || a.createdAt.localeCompare(b.createdAt) || a.id - b.id,
+  );
+  const secondSortedId = sortedRows[25].conversionId;
+  const secondPageEventId = page.getByRole("button", {
+    name: `View conversion details ${secondSortedId}`,
+    exact: true,
+  });
+  await expect(secondPageEventId).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  expect(requests.at(-1)?.searchParams.get("offset")).toBe("25");
+  await expect(secondPageEventId).toBeVisible();
+
+  await page.goBack();
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await page.goForward();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect(secondPageEventId).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("sort")).toBe("revenue");
+  expect(new URL(page.url()).searchParams.get("page")).toBe("1");
+});
+
+test("malformed context snapshot cursor resets conversions to the first page", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { requests });
+  const malformedCursor = encodeURIComponent(
+    JSON.stringify([null, { before: "2026-11-03T09:00:00Z", beforeId: 42, contextSnapshotIso: "bad" }]),
+  );
+
+  await page.goto(`/reports/conversions?page=1&cursors=${malformedCursor}`);
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
+  expect(requests.at(-1)?.searchParams.has("before")).toBe(false);
+  expect(requests.at(-1)?.searchParams.get("context_snapshot_iso")).not.toBe("bad");
+});
+
+test("conversion cursors without an ID reset to the first page", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { requests });
+  const malformedCursor = encodeURIComponent(JSON.stringify([null, { before: "2026-11-03T09:00:00Z" }]));
+
+  await page.goto(`/reports/conversions?page=1&cursors=${malformedCursor}`);
+  await expect(page.getByTestId("page-range")).toHaveText("1–5");
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
+  expect(requests.at(-1)?.searchParams.has("before")).toBe(false);
+  expect(requests.at(-1)?.searchParams.has("before_id")).toBe(false);
 });
 
 test("Filters modal sends status and campaign to the API", async ({ page }) => {
@@ -300,7 +431,7 @@ test("CSV header matches visible columns and row count", async ({ page }, testIn
   const headers = await headerLabels(page);
 
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
-  expect(download.suggestedFilename()).toBe("conversions-log-24h.csv"); // #41：默认 range 与 Clicks log 对齐为 24h
+  expect(download.suggestedFilename()).toBe("conversions-log-7d.csv");
 
   await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null, undefined, {
     timeout: 15_000,
