@@ -67,6 +67,7 @@ function setup() {
     fixtureIdentity: () => state.fixture,
     scope: () => state.scope,
     checkHash: () => state.script,
+    checkPath: (check) => check,
     verifyInputs: () => {},
     verifyRemoteScope: () => {},
     cached: () => state.stage,

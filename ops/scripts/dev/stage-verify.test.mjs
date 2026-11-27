@@ -37,6 +37,7 @@ function fixture(options = {}) {
     preflight: () =>
       options.preflight ?? { version: 1, head, tree, checks: LOCAL_CHECKS.map((name) => ({ name, status: 0 })) },
     checkHash: () => options.checkHash ?? script,
+    checkPath: () => args.check,
     cached: () => saved,
     artifactHash: () => {
       hashes++;
@@ -88,6 +89,7 @@ test("stage executes build and one real check before persisting exact source evi
   assert.equal(saved.stage.build.artifactSha256, artifact);
   assert.equal(saved.stage.business.evidenceSha256, hash(saved.businessBytes));
   assert.equal(saved.stage.check.sha256, script);
+  assert.equal(saved.stage.check.path, args.check);
 });
 
 test("valid exact stage is reused without rebuilding or reissuing real business traffic", async () => {
@@ -200,7 +202,18 @@ test("filesystem adapter executes selected Node script with scoped evidence vari
   const invoke = (program, argv, options) => {
     invoked.push({ program, argv, options });
     assert.equal(options.shell, false);
-    if (program === "git") return { status: 0, stdout: argv[0] === "status" ? "" : argv[1] === "HEAD" ? head : tree };
+    if (program === "git")
+      return {
+        status: 0,
+        stdout:
+          argv[0] === "show"
+            ? "// selected real check\n"
+            : argv[0] === "status"
+              ? ""
+              : argv[1] === "HEAD"
+                ? head
+                : tree,
+      };
     assert.equal(program, process.execPath);
     if (argv[0] === check) {
       assert.equal(options.env.LOCAL_STAGE_BASE_URL, base);
@@ -216,6 +229,7 @@ test("filesystem adapter executes selected Node script with scoped evidence vari
   const stage = JSON.parse(readFileSync(join(receipts, head, "stage.json"), "utf8"));
   assert.equal(hash(record), stage.business.evidenceSha256);
   assert.equal(stage.check.sha256, hash(readFileSync(check)));
+  assert.equal(stage.check.path, "live-check.mjs");
   assert.equal((await verify.executeStageVerification({ base, check }, io)).reused, true);
   assert.equal(invoked.filter((call) => call.argv[0] === check).length, 1);
   writeFileSync(check, "// changed check\n");
@@ -227,6 +241,18 @@ test("filesystem adapter executes selected Node script with scoped evidence vari
   });
   await assert.rejects(verify.executeStageVerification({ base, check }, failed), /Stage blocked/);
   assert.equal(existsSync(join(receipts, head, "stage.json")), false);
+});
+
+test("stage script provenance rejects outside paths and bytes absent from the selected Git tree", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "stage-provenance-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "check.mjs"), "// working bytes\n");
+  const io = verify.createStageIo(root, {
+    receiptRoot: join(root, "receipts"),
+    invoke: () => ({ status: 0, stdout: "// different Git bytes\n" }),
+  });
+  assert.throws(() => io.checkPath("../outside.mjs", head), /Stage blocked/);
+  assert.throws(() => io.checkPath("check.mjs", head), /Stage blocked/);
 });
 
 test("CLI rejects malformed arguments without a build or business script execution", () => {

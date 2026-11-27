@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   WORKER,
   assertRecoveryPreconditions,
@@ -8,6 +11,7 @@ import {
   existingEvidenceIsSelfConsistent,
   buildRestorationIndex,
   markRecovered,
+  recoverRollback,
 } from "./recover-rollback.mjs";
 import { canonical, digest } from "./local-upload-confirmation-evidence.mjs";
 
@@ -84,6 +88,84 @@ const fixture = () => ({
     action: "manual",
     reason: "manual recovery",
   },
+});
+
+test("both manual recovery branches reject installed-only authority before modifying archives or indexes", async (t) => {
+  for (const status of ["success", "failure"]) {
+    const common = mkdtempSync(join(tmpdir(), "installed-floor-rollback-"));
+    t.after(() => rmSync(common, { recursive: true, force: true }));
+    const input = fixture();
+    const remote = { ...previous, deploymentId: "55555555-5555-4555-8555-555555555555" };
+    const release =
+      status === "success"
+        ? {
+            ...input.release,
+            status,
+            version_id: remote.versionId,
+            version_tag: remote.versionTag,
+            version_message: remote.versionMessage,
+          }
+        : input.release;
+    const directory = join(common, "local-releases", UUID);
+    mkdirSync(directory, { recursive: true });
+    const originals = {
+      "release.json": release,
+      "do-lifecycle-plan.json": input.plan,
+      "delivery-protocol-plan.json": input.protocol,
+      "do-lifecycle-before.json": input.before,
+      "do-lifecycle-recovery.json": input.recovery,
+    };
+    const originalBytes = Object.fromEntries(
+      Object.entries(originals).map(([name, value]) => [name, JSON.stringify(value)]),
+    );
+    for (const [name, bytes] of Object.entries(originalBytes)) writeFileSync(join(directory, name), bytes);
+    const deployment = { id: remote.deploymentId, versions: [{ version_id: remote.versionId, percentage: 100 }] };
+    const reader = () => input.protocol.floorEvidenceSha256;
+    reader.leaf = () => ({ kind: "verified-installed-floor", successfulFloorSha256: hash("7") });
+    await assert.rejects(
+      () =>
+        recoverRollback({
+          releaseId: UUID,
+          cwd: common,
+          env: { CLOUDFLARE_API_TOKEN: "test-only", CLOUDFLARE_ACCOUNT_ID: accountId },
+          log: () => {},
+          releaseEvidence: () => ({}),
+          readerFactory: () => reader,
+          inspectRemote: async () => remote,
+          fetchImpl: async () => ({
+            status: 200,
+            json: async () => ({
+              status: "ok",
+              environment: "prod",
+              db: "reachable",
+              version: "1.60.0",
+              cloudflareVersion: { id: remote.versionId, tag: remote.versionTag },
+              landingDeliveryProtocol: { reader: 2, publisher: 1 },
+            }),
+          }),
+          invoke: (program, args) => {
+            if (program !== "git") return { status: 0, stdout: JSON.stringify(deployment) };
+            if (args[0] === "status") return { status: 0, stdout: "" };
+            if (args[1] === "--git-common-dir") return { status: 0, stdout: common };
+            if (args[0] === "show")
+              return {
+                status: 0,
+                stdout: readFileSync(
+                  new URL("../../../" + args[1].split(":").slice(1).join(":"), import.meta.url),
+                  "utf8",
+                ),
+              };
+            return { status: 0, stdout: sha("a") };
+          },
+        }),
+      /installed.*floor/i,
+    );
+    for (const [name, bytes] of Object.entries(originalBytes))
+      assert.equal(readFileSync(join(directory, name), "utf8"), bytes);
+    assert.deepEqual(readdirSync(directory).sort(), Object.keys(originalBytes).sort());
+    assert.equal(existsSync(join(common, "local-release-restorations")), false);
+    assert.equal(existsSync(join(common, "local-release.lock")), false);
+  }
 });
 
 test("accepts a failed upload restored to its recorded previous version", () => {

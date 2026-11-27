@@ -62,7 +62,7 @@ export function createReaderFloorRecoveryIo({
   toolEvidence = readLocalReleaseEvidence,
   writeAuthority = durableJson,
 } = {}) {
-  const commandEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
+  const commandEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !/^GIT_/i.test(key)));
   const command = (program, args, cwd = root, trim = true) => {
     const result = invoke(program, args, {
       cwd,

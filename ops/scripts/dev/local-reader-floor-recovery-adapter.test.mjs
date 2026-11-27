@@ -121,6 +121,25 @@ test("real read-only adapter seals and revalidates exact installed authority wit
   assert.equal(existsSync(join(f.common, "local-release.lock")), false);
 });
 
+test("recovery commands discard mixed-case inherited Git selectors", (t) => {
+  const f = realAdapterFixture(t);
+  const invoked = [];
+  const invoke = f.settings.invoke;
+  createReaderFloorRecoveryIo({
+    ...f.settings,
+    env: { ...f.settings.env, Git_DIR: "foreign", git_work_tree: "foreign", KEEP_THIS: "retained" },
+    invoke: (program, args, options) => {
+      invoked.push(options.env);
+      return invoke(program, args, options);
+    },
+  });
+  assert.ok(invoked.length > 0);
+  for (const env of invoked) {
+    assert.ok(Object.keys(env).every((key) => !/^git_/i.test(key)));
+    assert.equal(env.KEEP_THIS, "retained");
+  }
+});
+
 test("real adapter rejects dirty source, wrong main, artifact changes and malformed reads before authority", async (t) => {
   for (const failure of ["dirty", "main", "artifact", "health", "capture", "split"]) {
     const f = realAdapterFixture(t);

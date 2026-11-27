@@ -191,6 +191,8 @@ Cloudflare deployment/version/service 快照只对精确白名单只读请求的
 
 在工具 PR 独立审查、正常合并且 exact-main 的 preflight/stage 收据有效后，从干净 checkout 执行：
 
+独立审查由合并前流程核验：保留独立 agent 的原始最终结论、完整 head SHA/tree 和审查范围，并在该 head 的 PR 记录原件来源与结论。代码更新后须对最终 head 完成增量复审。当前恢复 CLI 校验 merged PR、源码和归档，但不机械验证独立审查身份；同一作者转发的 PR 评论不是另一名 GitHub 用户的审批，也不能取代独立审查原件。
+
 ```powershell
 $env:READER_FLOOR_ARTIFACT_ROOT = '<原 SHA 的干净 checkout，保留原 dist>'
 $env:READER_FLOOR_BUSINESS_FILE = '<固定受审 collector 的完整 business JSON 路径>'
@@ -209,7 +211,7 @@ Landing 只接受 `current-independent-v1`：固定 `reader-floor-landing.mjs` �
 
 新证据在 Git common directory 的 `local-reader-floor-recoveries/<release>/<deployment>/`，封存原产物字节、业务原始观察、工具/原 source 身份及前后只读快照；不修改 `local-releases`。所有文件 fsync、读回重验后才排他创建 `local-reader-floor-verified-deployments/<deployment>.json`。reader 重新计算所有必要哈希和语义，返回独立 `verified-installed-floor` kind/digest。同一输入和部署重复执行为重验后 no-op；损坏、冲突、半成品、残留锁或状态漂移均拒绝，不覆盖、不抢锁。该锁仅覆盖本机所有 worktree，不能声称跨机器原子。
 
-此 kind 只认原 deployment UUID，同版本重部署、secret successor、restoration 不继承。下一发布若失败，不自动回滚到它创建未经证明的新 deployment，保留人工对账；原 strict/confirmed-upload/restoration 语义不变，下一 strict 成功后恢复既有流程。证据未齐时保持 #453 开放，禁止降级、重传或删除现场数据。
+此 kind 只认原 deployment UUID，同版本重部署、secret successor、restoration 不继承。下一发布若失败，不自动回滚到它创建未经证明的新 deployment；recover-rollback 的成功和失败恢复分支同样在写入恢复归档前拒绝此 kind，保留人工对账。原 strict/confirmed-upload/restoration 语义不变，下一 strict 成功后恢复既有流程。证据未齐时保持 #453 开放，禁止降级、重传或删除现场数据。
 
 ## 7. 隔离的 Landing QA 辅助服务
 
