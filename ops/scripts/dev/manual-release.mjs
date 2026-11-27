@@ -89,7 +89,7 @@ export async function manualRelease({
     proof = await evidence(REPO, sha, { api });
     if (!localReleaseGatePasses(proof, sha))
       throw new Error(
-        "Release blocked: merged PR, exact local receipts, real remote business checks and matching tree required.",
+        "Release blocked: merged PR, exact local receipts, declared stage coverage and matching tree required.",
       );
     if (tree !== proof.trees.merge) throw new Error("Release checkout tree differs from the verified merged PR.");
   }

@@ -4,7 +4,8 @@
 
 | 命令 | D1 / KV | AE / Analytics SQL | DO / 限流 |
 | --- | --- | --- | --- |
-| `npm run dev` / `npm run dev:local` | 本地模拟 | AE 本地写入丢弃；SQL 无本地实现 | 本地模拟 |
+| `npm run dev` | 根配置本地模拟 | AE 本地写入丢弃；SQL 无本地实现 | 本地模拟 |
+| `npm run dev:local` | 完整迁移 + 合成关联 fixture，按 worktree/hash 隔离 | 本地 AE，省略远端 SQL；Worker 外发阻断 | 本地模拟 |
 | `npm run dev:remote` | 现有模拟生产资源 | 现有远端 datasets，读写对齐 | 本地模拟 |
 | `npm run build` / `npm run preview` | 原发布配置 | 原发布配置 | 原发布配置 |
 
@@ -52,4 +53,4 @@ npm run test:cloudflare
 
 本任务已执行：24 个 Node 诊断/配置测试通过；5 个 Vite 配置测试通过；经 7897 的在线 doctor 两项均 pass、exit 0。此次在线诊断未迁移、删除、创建业务实体或部署，且不证明 PROGRESSION_AE 端到端采集或 remote binding 传输已连通。
 
-不执行整体 `cf migrate`；它涉及 D1 migrations_dir、DO 迁移与 Preview 转换，需要单独评估。退出联调运行 `npm run dev:local`；无需修改远端资源或回滚数据库。发布继续遵守 [cicd.md](cicd.md) 与 [deploy.md](deploy.md)。
+不执行整体 `cf migrate`；它涉及 D1 migrations_dir、DO 迁移与 Preview 转换，需要单独评估。退出联调运行 `npm run dev:local`；它自动准备隔离的完整本地 fixture，不修改远端资源。分层 stage 见 [本地 fixture 手册](../../docs/local-fixture-development.md)，发布继续遵守 [当前本地发布手册](local-release.md)。
