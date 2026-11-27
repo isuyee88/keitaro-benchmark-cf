@@ -24,6 +24,24 @@ export default defineConfig(({ command, isPreview }) => {
       react(),
       tailwindcss(),
     ],
-    server: { host: "127.0.0.1", port: 8816, strictPort: true, cors: false },
+    server: {
+      host: "127.0.0.1",
+      port: 8816,
+      strictPort: true,
+      cors: false,
+      fs: {
+        deny: [
+          ".env",
+          ".env.*",
+          "*.{crt,pem}",
+          ".dev.vars",
+          ".dev.vars.*",
+          ".gstack",
+          ".gstack/**",
+          ".wrangler",
+          ".wrangler/**",
+        ],
+      },
+    },
   };
 });

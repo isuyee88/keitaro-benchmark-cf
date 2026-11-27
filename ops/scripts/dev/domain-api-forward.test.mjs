@@ -147,6 +147,20 @@ test("serves versioned branding images without forwarding credentials", async (t
   assert.equal(calls.length, 1);
 });
 
+test("keeps SVG branding sandboxed when served by the local origin", async (t) => {
+  const request = await serve(
+    t,
+    async () =>
+      new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+        headers: { "content-type": "image/svg+xml" },
+      }),
+  );
+  const response = await request("/api/branding/logo?v=" + "b".repeat(32));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers["content-security-policy"], "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  assert.equal(response.headers["x-content-type-options"], "nosniff");
+});
+
 test("redirects the local root to the supported log entry point", async (t) => {
   const request = await serve(t, async () => json({}));
   const response = await request("/");

@@ -137,6 +137,9 @@ export function createDomainForwarder(fetchImpl = fetch, { timeoutMs = 20_000 } 
         "content-type": type,
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
+        ...(asset && /^image\/svg\+xml(?:;|$)/i.test(type)
+          ? { "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
+          : {}),
         ...(response.headers.has("retry-after") ? { "retry-after": response.headers.get("retry-after") } : {}),
       });
       res.end(bytes);
