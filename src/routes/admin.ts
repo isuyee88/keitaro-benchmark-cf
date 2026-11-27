@@ -337,7 +337,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   r.get("/:id", async (c) => {
     if (name === "flows") {
       const row = await loadFlowDetail(c.env.DB, c.req.param("id"));
-      return row ? c.json({ ok: true, row }) : c.json({ ok: false, status: 404, error: "not found" }, 404);
+      if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      // D1：Flow 是共享对象，编辑前要能显示「这篇 Flow 被几个 Campaign 用」。
+      // 与列表同一处派生（association 优先、镜像列兜底），单独查失败不影响详情返回。
+      try {
+        const campaignIds = (await readFlowCampaignLinks(c.env.DB, [row])).get(String(row.id)) ?? [];
+        row["campaign_ids"] = campaignIds;
+        row["campaign_count"] = campaignIds.length;
+      } catch {
+        /* campaign_ids 缺失时客户端退化为「影响面未知」，不阻断编辑。 */
+      }
+      return c.json({ ok: true, row });
     }
     const q = getEntityById(def, c.req.param("id"));
     const row = await c.env.DB.prepare(q.sql)

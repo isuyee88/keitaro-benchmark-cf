@@ -3,7 +3,7 @@
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
 import { useEffect, useId, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import CampaignLists from "../components/CampaignLists";
 import CampaignClickApi from "../components/CampaignClickApi";
@@ -1215,12 +1215,37 @@ function archiveFlowErrorText(error: unknown): string {
 // react-hooks/purity 要求渲染期不直接调 Date.now()；包一层模块函数绕过编译器对调用点的静态判定。
 const nowMs = () => Date.now();
 
-export default function EntityEditor({ name }: { name: EntityName }) {
+/**
+ * `recordId` / `returnTo` 只在「从 Campaign 页内打开共享 Flow 编辑器」（D1）时传入：
+ * 同一个组件既渲染 `flows/:id` 深链，也渲染 Campaign 页里的 `?flow=<id>` 覆盖层。
+ * 覆盖层归属的是 Campaign 路由，`useParams()` 拿到的是 campaign id，因此显式传 Flow id。
+ */
+export default function EntityEditor({
+  name,
+  recordId,
+  returnTo,
+}: {
+  name: EntityName;
+  recordId?: string;
+  returnTo?: string;
+}) {
   const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
-  const { id } = useParams();
+  const { id: routeId } = useParams();
+  const id = recordId ?? routeId;
+  const [searchParams, setSearchParams] = useSearchParams();
+  // D1：Campaign 页用 ?flow=<id> 在页内打开共享 Flow 编辑器；退出时丢掉该参数回到 Campaign 本身。
+  const flowOverlayId = name === "campaigns" ? searchParams.get("flow") : null;
+  const openFlowEditor = (flowId: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("flow", flowId);
+    setSearchParams(next);
+  };
   const isNew = !id || id === "new";
+  // D1：Campaign 页可以叠一层 Flow 编辑器，两个 <form> 不能共用 id/`form=` 目标
+  // （HTML 的 form 属性只认文档里第一个同 id 表单，会串到下层 Campaign 表单）。
+  const formId = `entity-form-${useId()}`;
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -1389,15 +1414,18 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     return true;
   };
 
-  const close = () => navigate(config.path);
+  // D1：从 Campaign 页内打开的 Flow 编辑器回到那个 Campaign，而不是 /flows 列表。
+  const leaveTo = returnTo ?? config.path;
+  const close = () => navigate(leaveTo);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") navigate(config.path);
+      // 内嵌的 Flow 编辑器自己处理 Escape；外层 Campaign 不能抢先跳走。
+      if (e.key === "Escape" && !flowOverlayId) navigate(leaveTo);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, config.path]);
+  }, [navigate, leaveTo, flowOverlayId]);
 
   const listsInvalid =
     name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
@@ -1448,7 +1476,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     },
     onSuccess: () => {
       void refreshEntityCache(qc, name, isNew ? [] : [id!]);
-      if (isNew || ui.editor === "modal") navigate(config.path);
+      if (isNew || ui.editor === "modal") navigate(leaveTo);
     },
   });
 
@@ -1456,7 +1484,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     mutationFn: () => deleteEntity(name, id!),
     onSuccess: () => {
       void refreshEntityCache(qc, name, [id!]);
-      navigate(config.path);
+      navigate(leaveTo);
     },
   });
 
@@ -2152,7 +2180,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           detailBlocked ||
           selectorCatalogBlocked
         }
-        form="entity-form"
+        form={formId}
       >
         {save.isPending ? "Saving…" : label}
       </button>
@@ -2219,7 +2247,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               detailError
             ) : (
               <form
-                id="entity-form"
+                id={formId}
                 data-testid="entity-form"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -2643,7 +2671,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                               type="button"
                               className="tc-link text-xs"
                               data-testid={`campaign-flow-edit-${f.id}`}
-                              onClick={() => navigate(`/flows/${f.id}`)}
+                              onClick={() => openFlowEditor(String(f.id))}
                             >
                               Edit
                             </button>
@@ -2931,11 +2959,23 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             }}
           />
         )}
+        {/* D1：?flow=<id> 在 Campaign 页内渲染完整 Flow 编辑器（同一份实现，状态与路由都不分裂）。
+            key 让切换 Flow 时重新挂载，避免沿用上一个 Flow 的表单状态。 */}
+        {flowOverlayId && (
+          <EntityEditor
+            key={flowOverlayId}
+            name="flows"
+            recordId={flowOverlayId}
+            returnTo={`/campaigns/${String(id)}`}
+          />
+        )}
       </section>
     );
   }
 
   // —— 普通对象：居中 800px 弹层 ——
+  // D1：Flow 是共享对象，「保存」会立即对每一个关联的 Campaign 生效；影响面大于 1 时先确认。
+  const flowImpactCount = name === "flows" && !isNew ? Number(q.data?.campaign_count ?? 0) : 0;
   const submit = () => {
     if (name === "flows" && isNew) {
       if (!creation.locked && validateTaskDrafts())
@@ -2944,7 +2984,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
         }));
     } else if (name === "domains" && isNew) void batchSave();
-    else save.mutate();
+    else if (flowImpactCount > 1) {
+      if (window.confirm(`This Flow is used by ${flowImpactCount} Campaigns; changes apply to all of them.`))
+        save.mutate();
+    } else save.mutate();
   };
   return (
     <section>
@@ -3020,7 +3063,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             </>
           ) : (
             <form
-              id="entity-form"
+              id={formId}
               data-testid="entity-form"
               className={name === "landings" ? "flex min-h-0 flex-col" : undefined}
               noValidate={name === "flows" && isNew}
