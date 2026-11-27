@@ -7,7 +7,9 @@ import { parseFlowFilters } from "../../shared/flow-filters";
 import { prepareIndependentOfferTargets, combineIndependentTargetGuards } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
-import { flowCampaignLinkSql } from "./flow-visibility";
+import { flowVisibleForCampaignExprSql, linkedFlowColumns } from "./flow-visibility";
+import type { CampaignFlowPatch } from "./campaign-flows";
+import { campaignTransferTargetId } from "../../shared/flow-schema";
 
 // Membership is the shared association rule, not `flows.campaign_id`: that column is a derived
 // mirror naming one arbitrary link, so enumerating by it made Campaign activation and the Flow-edit
@@ -15,11 +17,14 @@ import { flowCampaignLinkSql } from "./flow-visibility";
 // unconditional Default Flow was refused activation ("requires an active default Offer or an
 // unconditional active Flow target"), and shared non-default Flows were never validated at all.
 // Bind count stays 1 (the campaign id) so both call sites keep their existing parameter lists.
-const activeFlows = `SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision
+const routing = linkedFlowColumns("f", "cf");
+const activeFlows = `SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision,
+    ${routing.weight} AS weight, ${routing.isDefault} AS is_default
   FROM flows f
-  JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
-  WHERE link.campaign_id=? AND f.state='active' AND f.archived_at IS NULL
-    AND (link.linked=0 OR link.state='active')
+  JOIN campaigns c ON c.id=?
+  LEFT JOIN campaign_flows cf ON cf.flow_id=CAST(f.id AS TEXT) AND cf.campaign_id=CAST(c.id AS TEXT)
+  WHERE ${flowVisibleForCampaignExprSql("f", "c.id")} AND f.archived_at IS NULL
+    AND ${routing.state}='active'
   ORDER BY f.id`;
 
 /** Validate the prepared routing and bind its exact dependencies to the eventual write. */
@@ -43,7 +48,7 @@ export async function prepareCampaignActivation(
         await db
           .prepare(activeFlows)
           .bind(campaignId)
-          .all<{ id: number; schema_revision: string; runtime_revision: string }>()
+          .all<{ id: number; schema_revision: string; runtime_revision: string; weight: number; is_default: number }>()
       ).results
     : [];
   const refs: Array<{ type: "offer" | "landing" | "campaign"; id: string }> = [];
@@ -56,7 +61,8 @@ export async function prepareCampaignActivation(
   const details: Array<Record<string, unknown> | null> = [];
   for (const revision of revisions) {
     if (String(revision.id) === edit?.flowId) continue;
-    details.push(await loadFlowDetail(db, String(revision.id)));
+    const detail = await loadFlowDetail(db, String(revision.id));
+    details.push(detail ? { ...detail, weight: revision.weight, is_default: revision.is_default } : null);
   }
   if (edit?.replacement?.state === "active" && String(edit.replacement.campaign_id) === campaignId)
     details.push(edit.replacement);
@@ -226,6 +232,67 @@ export async function prepareSourceCampaignRoutes(
           campaign.bind_visitors,
           campaign.domain_id,
         ],
+      };
+    },
+  };
+}
+
+/** Validate the effective per-Campaign route and bind that snapshot to an association write. */
+export async function prepareCampaignFlowAssociation(
+  db: D1Database,
+  flowId: string,
+  campaignId: string,
+  requestUrl: string,
+  patch: CampaignFlowPatch | undefined,
+  trackerOrigin?: string,
+  environment: LandingPublicationEnvironment = {},
+): Promise<{ ok: false; status: 404 | 409; error: string } | { ok: true; guard: (query: EntityQuery) => EntityQuery }> {
+  const before = await loadFlowDetail(db, flowId);
+  if (!before) return { ok: false, status: 404, error: "Flow is not attached to this Campaign" };
+  const association = await db
+    .prepare(
+      `SELECT
+    COALESCE(cf.weight,f.weight) AS weight, COALESCE(cf.position,f.position) AS position,
+    COALESCE(cf.is_default,f.is_default) AS is_default, COALESCE(cf.state,f.state) AS state,
+    COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,
+    (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) AS generation
+    FROM flows f JOIN campaigns c ON c.id=? AND c.archived_at IS NULL
+    LEFT JOIN campaign_flows cf ON cf.flow_id=CAST(f.id AS TEXT) AND cf.campaign_id=CAST(c.id AS TEXT)
+    WHERE f.id=? AND f.archived_at IS NULL AND ${flowVisibleForCampaignExprSql("f", "c.id")}`,
+    )
+    .bind(campaignId, campaignId, flowId)
+    .first<CampaignFlowPatch & { generation: number | null }>();
+  if (!association) return { ok: false, status: 404, error: "Flow is not attached to this Campaign" };
+  const next = patch
+    ? {
+        ...before,
+        ...association,
+        ...patch,
+        campaign_id: campaignId,
+        state: before.state === "active" && (patch.state ?? association.state) === "active" ? "active" : "inactive",
+      }
+    : undefined;
+  if (next) {
+    if (next.action_type === "send_to_campaign" && campaignTransferTargetId(next.action_payload) === campaignId)
+      return { ok: false, status: 409, error: `Campaign ${campaignId} cannot use a self-referencing Transfer Flow` };
+  }
+  const routes = await prepareSourceCampaignRoutes(
+    db,
+    before,
+    requestUrl,
+    next,
+    trackerOrigin,
+    environment,
+    campaignId,
+  );
+  if ("error" in routes) return { ok: false, status: 409, error: routes.error };
+  return {
+    ok: true,
+    guard(query) {
+      const guarded = routes.guard(query);
+      return {
+        sql: `${guarded.sql} AND (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?`,
+        params: [...guarded.params, campaignId, association.generation],
       };
     },
   };

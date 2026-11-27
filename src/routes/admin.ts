@@ -27,7 +27,8 @@ import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlow
 import { writeFlow } from "../lib/flow-drafts";
 import { listFlowCampaigns } from "../lib/campaign-flows";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
-import { readDomainCampaignCounts, readFlowCampaignLinks, readLandingOfferCounts } from "../lib/entities";
+import { readDomainCampaignCounts, readLandingOfferCounts } from "../lib/entities";
+import { withFlowMembership } from "../lib/flow-visibility";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain, writeDomainCheck } from "../lib/domain-check";
 import {
@@ -214,7 +215,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     ]);
     const res = listResult as { results?: Record<string, unknown>[] };
     const countRow = (countResult as { results?: Array<{ n: number }> }).results?.[0];
-    const rows = serializeEntityRows((res.results ?? []) as Record<string, unknown>[]);
+    const rows = serializeEntityRows((res.results ?? []) as Record<string, unknown>[]).map((row) =>
+      name === "flows" ? withFlowMembership(row) : row,
+    );
     let capacities: Awaited<ReturnType<typeof readOfferCapacities>> | undefined;
     if (includeCapacity === "1") {
       try {
@@ -238,20 +241,6 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         for (const row of payloadRows) row["offer_count"] = counts.get(String(row["id"])) ?? 0;
       } catch {
         /* offer_count stays 0 when the derived aggregate is unavailable. */
-      }
-    }
-    if (name === "flows" && payloadRows.length > 0) {
-      try {
-        // `campaign_ids` is the association-derived membership the client renders; `campaign_count`
-        // is its length so the two can never disagree. Both come from one query.
-        const links = await readFlowCampaignLinks(c.env.DB, rows);
-        for (const row of payloadRows) {
-          const campaignIds = links.get(String(row["id"]).trim()) ?? [];
-          row["campaign_ids"] = campaignIds;
-          row["campaign_count"] = campaignIds.length;
-        }
-      } catch {
-        /* campaign_ids stays absent and campaign_count 0 when the derived aggregate is unavailable. */
       }
     }
     if (name === "domains" && payloadRows.length > 0) {
@@ -338,15 +327,6 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (name === "flows") {
       const row = await loadFlowDetail(c.env.DB, c.req.param("id"));
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-      // D1：Flow 是共享对象，编辑前要能显示「这篇 Flow 被几个 Campaign 用」。
-      // 与列表同一处派生（association 优先、镜像列兜底），单独查失败不影响详情返回。
-      try {
-        const campaignIds = (await readFlowCampaignLinks(c.env.DB, [row])).get(String(row.id)) ?? [];
-        row["campaign_ids"] = campaignIds;
-        row["campaign_count"] = campaignIds.length;
-      } catch {
-        /* campaign_ids 缺失时客户端退化为「影响面未知」，不阻断编辑。 */
-      }
       return c.json({ ok: true, row });
     }
     const q = getEntityById(def, c.req.param("id"));

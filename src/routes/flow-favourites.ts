@@ -6,6 +6,8 @@ import { favouriteFlowCatalog, insertFavouriteFlow } from "../lib/flow-favourite
 import { attachFlows, detachFlow, listFlowCampaigns, updateCampaignFlow } from "../lib/campaign-flows";
 import { syncCampaignFlows } from "../lib/flow-config";
 import { invalidateLiveClickConfig } from "../lib/live-config-cache";
+import { prepareCampaignFlowAssociation } from "../lib/campaign-lifecycle";
+import { campaignTransferTargetId } from "../../shared/flow-schema";
 
 const payload = z.object({ is_favourite: z.boolean() }).strict();
 const objectId = z.string().regex(/^[1-9]\d{0,18}$/);
@@ -95,6 +97,16 @@ flowFavourites.post("/:id/attach", async (c) => {
   if (!parsed.success)
     return c.json({ ok: false, status: 400, error: "campaign_ids must contain 1..100 valid ids" }, 400);
   try {
+    const flow = await c.env.DB.prepare(
+      "SELECT action_type,action_payload FROM flows WHERE id=? AND archived_at IS NULL",
+    )
+      .bind(id)
+      .first<{ action_type: string; action_payload: string }>();
+    if (
+      flow?.action_type === "send_to_campaign" &&
+      parsed.data.campaign_ids.includes(campaignTransferTargetId(flow.action_payload) ?? "")
+    )
+      return c.json({ ok: false, status: 409, error: "Cannot attach a self-referencing Transfer Flow" }, 409);
     const result = await attachFlows(c.env.DB, id, parsed.data.campaign_ids);
     for (const campaignId of parsed.data.campaign_ids) await syncCampaign(c.env, campaignId);
     return c.json({ ok: true, ...result }, 201);
@@ -111,11 +123,24 @@ flowFavourites.patch("/:id/attach/:campaignId", async (c) => {
   const parsed = associationPayload.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ ok: false, status: 400, error: "invalid association fields" }, 400);
   try {
-    const result = await updateCampaignFlow(c.env.DB, id, campaignId, parsed.data);
+    const prepared = await prepareCampaignFlowAssociation(
+      c.env.DB,
+      id,
+      campaignId,
+      c.req.url,
+      parsed.data,
+      c.env.TRACKER_ORIGIN,
+      c.env,
+    );
+    if (!prepared.ok) return c.json(prepared, prepared.status);
+    const result = await updateCampaignFlow(c.env.DB, id, campaignId, parsed.data, prepared.guard);
     if (!result.ok)
       return result.reason === "conflict"
         ? c.json({ ok: false, status: 409, error: `another Flow is already ${result.field}` }, 409)
-        : c.json({ ok: false, status: 404, error: "Flow is not attached to this Campaign" }, 404);
+        : c.json(
+            { ok: false, status: 409, error: `Campaign ${campaignId} routing changed; reload before saving` },
+            409,
+          );
     await syncCampaign(c.env, campaignId);
     return c.json({ ok: true });
   } catch {
@@ -129,8 +154,21 @@ flowFavourites.delete("/:id/attach/:campaignId", async (c) => {
   if (!/^[1-9]\d{0,18}$/.test(id) || !/^[1-9]\d{0,18}$/.test(campaignId))
     return c.json({ ok: false, status: 400, error: "invalid Flow or Campaign id" }, 400);
   try {
-    if (!(await detachFlow(c.env.DB, id, campaignId)))
-      return c.json({ ok: false, status: 404, error: "Flow is not attached to this Campaign" }, 404);
+    const prepared = await prepareCampaignFlowAssociation(
+      c.env.DB,
+      id,
+      campaignId,
+      c.req.url,
+      undefined,
+      c.env.TRACKER_ORIGIN,
+      c.env,
+    );
+    if (!prepared.ok) return c.json(prepared, prepared.status);
+    if (!(await detachFlow(c.env.DB, id, campaignId, prepared.guard)))
+      return c.json(
+        { ok: false, status: 409, error: `Campaign ${campaignId} routing changed; reload before detaching` },
+        409,
+      );
     await syncCampaign(c.env, campaignId);
     return c.json({ ok: true });
   } catch {

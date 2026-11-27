@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import type { EntityQuery } from "./entities";
 
 /** Campaign-scoped routing fields for a shared Flow. */
 export interface CampaignFlowPatch {
@@ -308,23 +309,31 @@ export async function mirrorFlowRoutingToAssociation(
     .run();
 }
 
-export async function detachFlow(db: D1Database, flowId: string, campaignId: string): Promise<boolean> {
+export async function detachFlow(
+  db: D1Database,
+  flowId: string,
+  campaignId: string,
+  guard: (query: EntityQuery) => EntityQuery = (query) => query,
+): Promise<boolean> {
   if (!ID.test(flowId) || !ID.test(campaignId)) return false;
   // Update the compatibility mirror and delete the explicit pair in one atomic batch.
   // A mirror-only Flow is a member only when it has no explicit associations.
-  const [updated, deleted] = await db.batch([
-    db
-      .prepare(
-        `UPDATE flows SET campaign_id = (
+  const query = guard({
+    sql: `UPDATE flows SET campaign_id = (
       SELECT campaign_id FROM campaign_flows WHERE flow_id = flows.id AND campaign_id <> ?
       ORDER BY CAST(campaign_id AS INTEGER), campaign_id LIMIT 1
     ) WHERE id = ? AND (
       EXISTS (SELECT 1 FROM campaign_flows WHERE flow_id = flows.id AND campaign_id = ?)
       OR (campaign_id = ? AND NOT EXISTS (SELECT 1 FROM campaign_flows WHERE flow_id = flows.id))
     )`,
-      )
-      .bind(campaignId, flowId, campaignId, campaignId),
-    db.prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ?").bind(campaignId, flowId),
+    params: [campaignId, flowId, campaignId, campaignId],
+  });
+  const [updated, deleted] = await db.batch([
+    db.prepare(query.sql).bind(...query.params),
+    // changes() refers to the preceding guarded parent UPDATE, excluding trigger writes.
+    db
+      .prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ? AND changes() > 0")
+      .bind(campaignId, flowId),
   ]);
   return Number(updated.meta?.changes ?? 0) > 0 || Number(deleted.meta?.changes ?? 0) > 0;
 }
@@ -334,6 +343,7 @@ export async function updateCampaignFlow(
   flowId: string,
   campaignId: string,
   patch: CampaignFlowPatch,
+  guard: (query: EntityQuery) => EntityQuery = (query) => query,
 ): Promise<CampaignFlowWriteResult> {
   if (!ID.test(flowId) || !ID.test(campaignId)) return { ok: false, reason: "not_found" };
   const fields = PATCH_FIELDS.filter((field) => patch[field] !== undefined);
@@ -341,21 +351,25 @@ export async function updateCampaignFlow(
   const values = PATCH_FIELDS.map((field) => patch[field] ?? null);
   const seed = PATCH_FIELDS.map((field) => `COALESCE(?, cf.${field}, f.${field})`).join(", ");
   const assignments = fields.map((field) => `${field} = excluded.${field}`).join(", ");
+  const query = guard({
+    sql: `INSERT INTO campaign_flows (campaign_id, flow_id, ${PATCH_FIELDS.join(", ")}, created_at, updated_at)
+      SELECT c.id, f.id, ${seed}, f.created_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      FROM flows f
+      JOIN campaigns c ON c.id = ? AND c.archived_at IS NULL
+      LEFT JOIN campaign_flows cf ON cf.campaign_id = ? AND cf.flow_id = f.id
+      WHERE f.id = ? AND f.archived_at IS NULL AND (
+        cf.flow_id IS NOT NULL OR (f.campaign_id = ? AND
+          NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id = f.id))
+      )`,
+    params: [...values, campaignId, campaignId, flowId, campaignId],
+  });
   try {
     const result = await db
       .prepare(
-        `INSERT INTO campaign_flows (campaign_id, flow_id, ${PATCH_FIELDS.join(", ")}, created_at, updated_at)
-         SELECT c.id, f.id, ${seed}, f.created_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         FROM flows f
-         JOIN campaigns c ON c.id = ? AND c.archived_at IS NULL
-         LEFT JOIN campaign_flows cf ON cf.campaign_id = ? AND cf.flow_id = f.id
-         WHERE f.id = ? AND f.archived_at IS NULL AND (
-           cf.flow_id IS NOT NULL OR (f.campaign_id = ? AND
-             NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id = f.id))
-         )
+        `${query.sql}
          ON CONFLICT(campaign_id, flow_id) DO UPDATE SET ${assignments}, updated_at = excluded.updated_at`,
       )
-      .bind(...values, campaignId, campaignId, flowId, campaignId)
+      .bind(...query.params)
       .run();
     return Number(result.meta?.changes ?? 0) > 0 ? { ok: true } : { ok: false, reason: "not_found" };
   } catch (error) {

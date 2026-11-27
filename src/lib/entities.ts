@@ -12,7 +12,7 @@ import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postbac
 import { parseS2SStatusMapping } from "../../shared/s2s-status-mapping";
 import { validOfferUrl } from "./offer-url";
 import { isLandingRedirectTemplate } from "./click-response";
-import { flowCampaignLinkSql, flowRowColumns, flowVisibleForCampaignSql, linkedFlowColumns } from "./flow-visibility";
+import { flowCampaignIdsSql, flowRowColumns, flowVisibleForCampaignSql, linkedFlowColumns } from "./flow-visibility";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -969,21 +969,14 @@ export async function readFlowCampaignLinks(
   const CHUNK = 99;
   for (let offset = 0; offset < ids.length; offset += CHUNK) {
     const chunk = ids.slice(offset, offset + CHUNK);
-    const sql = `SELECT CAST(link.flow_id AS TEXT) AS flow_id, CAST(c.id AS TEXT) AS campaign_id
-      FROM (${flowCampaignLinkSql()}) link
-      JOIN campaigns c ON CAST(c.id AS TEXT) = link.campaign_id AND c.archived_at IS NULL
-      WHERE CAST(link.flow_id AS TEXT) IN (${chunk.map(() => "?").join(",")})`;
+    const sql = `SELECT id, ${flowCampaignIdsSql()} AS campaign_ids FROM flows
+      WHERE id IN (${chunk.map(() => "?").join(",")})`;
     const res = await db
       .prepare(sql)
       .bind(...chunk)
-      .all<{ flow_id: unknown; campaign_id: unknown }>();
+      .all<{ id: unknown; campaign_ids: string }>();
     for (const row of res.results ?? []) {
-      const key = String(row.flow_id).trim();
-      const campaignId = String(row.campaign_id).trim();
-      if (!campaignId) continue;
-      const list = out.get(key) ?? [];
-      if (!list.includes(campaignId)) list.push(campaignId);
-      out.set(key, list);
+      out.set(String(row.id), JSON.parse(row.campaign_ids) as string[]);
     }
   }
   for (const list of out.values()) list.sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
@@ -1145,12 +1138,13 @@ export function listEntityPaged(
   const where = listWhere(def, filter, effectiveState);
   if (!scoped) {
     return {
-      sql: `SELECT * FROM ${def.table} WHERE ${where.sql} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`,
+      sql: `SELECT *${def.table === "flows" ? `, ${flowCampaignIdsSql()} AS campaign_ids` : ""} FROM ${def.table} WHERE ${where.sql} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`,
       params: [...where.params, limit, offset],
     };
   }
   return {
-    sql: `SELECT ${flowRowColumns("flows", "cf")}, COALESCE(cf.state, flows.state) AS association_state FROM flows
+    sql: `SELECT ${flowRowColumns("flows", "cf")}, COALESCE(cf.state, flows.state) AS association_state,
+      ${flowCampaignIdsSql()} AS campaign_ids FROM flows
       LEFT JOIN campaign_flows cf ON cf.flow_id = flows.id AND cf.campaign_id = ?
       WHERE ${where.sql}
       ORDER BY ${sort} ${dir}, flows.id DESC LIMIT ? OFFSET ?`,

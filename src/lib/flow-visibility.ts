@@ -67,6 +67,27 @@ export function flowCampaignLinkSql(): string {
       AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = f.id)`;
 }
 
+/** Indexed membership for the current Flow row, evaluated inside its read snapshot. */
+export function flowCampaignIdsSql(flow = "flows"): string {
+  return `(SELECT json_group_array(campaign_id) FROM (
+    SELECT CAST(c.id AS TEXT) AS campaign_id, c.id AS sort_id FROM campaign_flows membership
+    JOIN campaigns c ON c.id = membership.campaign_id AND c.archived_at IS NULL
+    WHERE membership.flow_id = CAST(${flow}.id AS TEXT)
+    UNION ALL
+    SELECT CAST(c.id AS TEXT), c.id FROM campaigns c
+    WHERE c.id = ${flow}.campaign_id AND c.archived_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = CAST(${flow}.id AS TEXT))
+    ORDER BY sort_id
+  ))`;
+}
+
+/** An absent aggregate remains unknown; never turn a missing result into zero references. */
+export function withFlowMembership(row: Record<string, unknown>): Record<string, unknown> {
+  if (typeof row.campaign_ids !== "string") return row;
+  const campaignIds: string[] = JSON.parse(row.campaign_ids);
+  return { ...row, campaign_ids: campaignIds, campaign_count: campaignIds.length };
+}
+
 /**
  * 对已在外层 FROM 中、别名为 `alias` 的 flows 行判定可见性，Campaign 以 SQL 表达式给出
  * （外层已 JOIN 到 campaigns 时用 `c.id`），**不占绑定参数**。语义与 `flowVisibleForCampaignSql` 相同。
