@@ -1,7 +1,8 @@
+import { digest } from "./local-upload-confirmation-evidence.mjs";
 import { JourneyFailure } from "./shared-flow-stage-journey.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -186,5 +187,164 @@ test("journal archives safe failure phases without overwriting completion record
     assert.equal(failure("failed-completion").phase, "journal_done_write");
   } finally {
     journal.close();
+  }
+});
+
+async function reconciliationFixture(t) {
+  const root = temp(t);
+  const journal = stage.openJournal(root, identity);
+  for (const [suffix, label, id] of [
+    ["offer", "O", "126"],
+    ["campaign-a", "A", "45"],
+    ["campaign-b", "B", "46"],
+  ]) {
+    await journal.effect(`create-${suffix}`, async () => ({ id }), { name: `B2b-stage-${runId} ${label}` });
+  }
+  await assert.rejects(
+    journal.effect(
+      "create-flow-f",
+      async () => {
+        throw Error("unknown reply");
+      },
+      {
+        name: `B2b-stage-${runId} F`,
+        campaignId: "45",
+        offerId: "126",
+      },
+    ),
+  );
+  journal.close();
+  const directory = join(root, runId);
+  const originalFiles = Object.fromEntries(
+    [
+      "run.json",
+      "create-offer.pending.json",
+      "create-offer.done.json",
+      "create-campaign-a.pending.json",
+      "create-campaign-a.done.json",
+      "create-campaign-b.pending.json",
+      "create-campaign-b.done.json",
+      "create-flow-f.pending.json",
+    ].map((file) => [file, digest(readFileSync(join(directory, file)))]),
+  );
+  const pending = JSON.parse(readFileSync(join(directory, "create-flow-f.pending.json"), "utf8"));
+  const created = new Date(Date.parse(pending.startedAt) + 1_000).toISOString();
+  const published = new Date(Date.parse(pending.startedAt) + 2_000).toISOString();
+  const observedAt = new Date(Date.parse(pending.startedAt) + 3_000).toISOString();
+  const row = {
+    id: 64,
+    name: pending.name,
+    campaign_id: "45",
+    offer_id: "126",
+    state: "active",
+    schema_revision: runId,
+    runtime_revision: "c".repeat(32),
+  };
+  const evidence = {
+    version: 1,
+    kind: "read-only-interrupted-stage-observation",
+    runId,
+    sourceHead: head,
+    originalFiles,
+    observedAt,
+    queries: [
+      `SELECT id,name,campaign_id,state,offer_id,schema_revision,runtime_revision FROM flows WHERE name='${pending.name}'`,
+      "SELECT campaign_id,flow_id,weight,position,is_default,state,collect_clicks FROM campaign_flows WHERE flow_id='64'",
+      "SELECT flow_id,landing_id,offer_id,weight,position FROM flow_schema_rows WHERE flow_id=64",
+      "SELECT flow_id,offer_id,weight,position FROM flow_offer_pool WHERE flow_id=64",
+      "SELECT flow_id,landing_id,weight,position FROM flow_landing_pool WHERE flow_id=64",
+      "SELECT request_id,flow_id,created_at,json_extract(response_json,'$.ok') AS response_ok,json_extract(response_json,'$.row.id') AS response_id,json_extract(response_json,'$.row.name') AS response_name,json_extract(response_json,'$.row.offer_id') AS response_offer_id FROM flow_creation_receipts WHERE flow_id=64",
+      "SELECT id,name,state FROM campaigns WHERE id IN (45,46)",
+      "SELECT id,name FROM offers WHERE id=126",
+      "SELECT campaign_id,generation,published_generation,suppressed,published_at FROM flow_campaign_publications WHERE campaign_id IN ('45','46')",
+    ],
+    results: [
+      [row],
+      [
+        {
+          campaign_id: "45",
+          flow_id: "64",
+          weight: 100,
+          position: 0,
+          is_default: 0,
+          state: "active",
+          collect_clicks: 1,
+        },
+      ],
+      [],
+      [],
+      [],
+      [
+        {
+          request_id: runId,
+          flow_id: 64,
+          created_at: created,
+          response_ok: 1,
+          response_id: "64",
+          response_name: pending.name,
+          response_offer_id: "126",
+        },
+      ],
+      [
+        { id: 45, name: `B2b-stage-${runId} A`, state: "inactive" },
+        { id: 46, name: `B2b-stage-${runId} B`, state: "inactive" },
+      ],
+      [{ id: 126, name: `B2b-stage-${runId} O` }],
+      [
+        { campaign_id: "45", generation: 6, published_generation: 6, suppressed: 0, published_at: published },
+        { campaign_id: "46", generation: 1, published_generation: 1, suppressed: 0, published_at: created },
+      ],
+    ].map((results) => ({ results, success: true, meta: { changed_db: false, rows_written: 0 } })),
+  };
+  const verifyTree = (commit) => (commit === head ? tree : "");
+  const options = { verifyTree, now: () => new Date(Date.parse(observedAt) + 1_000).toISOString() };
+  const record = (input = evidence, overrides = {}) => {
+    const bytes = Buffer.from(JSON.stringify(input));
+    return stage.reconcileCreateFlow(
+      root,
+      { runId, bytes, expectedEvidenceSha256: digest(bytes), confirmedBy: "local-operator", ...overrides },
+      options,
+    );
+  };
+  const next = () => stage.openJournal(root, { ...identity, runId: "87654321-1234-4234-8234-123456789abc" }, options);
+  return { root, directory, options, record, next, originalFiles, evidence };
+}
+
+test("only exact confirmation unlocks a fresh sample while prior journal bytes stay unchanged", async (t) => {
+  const { root, directory, options, record, next, originalFiles } = await reconciliationFixture(t);
+  assert.throws(next, /journal_unresolved/);
+  assert.equal(record().disposition, "committed-run-failed");
+  assert.throws(() => stage.openJournal(root, identity, options), /journal_used/);
+  assert.throws(record, /reconciliation_exists/);
+  for (const [file, sha] of Object.entries(originalFiles))
+    assert.equal(digest(readFileSync(join(directory, file))), sha);
+  assert.equal(existsSync(join(directory, "create-flow-f.done.json")), false);
+  next().close();
+});
+
+test("confirmation refuses disordered evidence, cross-run claims, altered hashes and unsafe paths", async (t) => {
+  const { record, next, evidence } = await reconciliationFixture(t);
+  for (const [input, overrides] of [
+    [{ ...evidence, queries: evidence.queries.toReversed() }, {}],
+    [{ ...evidence, runId: "87654321-1234-4234-8234-123456789abc" }, {}],
+    [evidence, { expectedEvidenceSha256: "0".repeat(64) }],
+    [evidence, { runId: "../outside" }],
+    [{ ...evidence, results: evidence.results.map((r, i) => (i === 1 ? { ...r, results: [] } : r)) }, {}],
+  ])
+    assert.throws(() => record(input, overrides), /reconciliation_/);
+  assert.throws(next, /journal_unresolved/);
+});
+
+test("a sealed observation with tampered originals, extra pending or a done marker still blocks", async (t) => {
+  for (const [file, value] of [
+    ["create-flow-f.reconciliation-raw.json", "{}"],
+    ["create-flow-s.pending.json", "{}"],
+    ["create-flow-f.done.json", "{}"],
+    ["create-offer.done.json", "{}"],
+  ]) {
+    const { directory, record, next } = await reconciliationFixture(t);
+    record();
+    writeFileSync(join(directory, file), value);
+    assert.throws(next, /journal_unresolved/);
   }
 });
