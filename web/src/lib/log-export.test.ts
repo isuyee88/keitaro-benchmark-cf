@@ -75,6 +75,22 @@ describe("#494 collectClicksForExport", () => {
 });
 
 describe("#494 collectConversionsForExport", () => {
+  it("uses the displayed observation snapshot for every exported page", async () => {
+    const contextSnapshotIso = "2026-11-01T11:00:00.000Z";
+    mocks.fetchConversions
+      .mockResolvedValueOnce({
+        rows: [conversionRow(2)],
+        nextBefore: "2026-11-01T10:00:00.000Z",
+        nextBeforeId: 2,
+        contextSnapshotIso: "2026-11-01T12:00:00.000Z",
+      })
+      .mockResolvedValueOnce({ rows: [conversionRow(1)], nextBefore: null });
+    await collectConversionsForExport({ ...args, contextSnapshotIso });
+    expect(mocks.fetchConversions.mock.calls.map(([query]) => query.contextSnapshotIso)).toEqual([
+      contextSnapshotIso,
+      contextSnapshotIso,
+    ]);
+  });
   it("keeps the first page snapshot for later pages", async () => {
     mocks.fetchConversions
       .mockResolvedValueOnce({
