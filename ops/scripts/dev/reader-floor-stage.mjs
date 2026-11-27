@@ -371,9 +371,17 @@ async function main() {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url)
-  main().catch((error) => {
+export async function runReaderFloorStageCli(run = main) {
+  try {
+    // Vite closes its server, but the remote binding transport retains process handles.
+    // Exit only after verification, evidence writing and both cleanup paths have settled.
+    await run();
+    process.exit(0);
+  } catch (error) {
     const label = /^(reader_stage_[a-z0-9_]+|recovery_[a-z0-9_]+)\b/.exec(error?.message ?? "")?.[1];
     console.error(`[reader-floor-stage] FAIL: ${label ?? "verification unavailable"}`);
-    process.exitCode = 1;
-  });
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) await runReaderFloorStageCli();

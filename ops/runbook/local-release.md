@@ -223,6 +223,8 @@ Landing 只接受 `current-independent-v1`：固定 `reader-floor-landing.mjs` �
 
 新证据在 Git common directory 的 `local-reader-floor-recoveries/<release>/<deployment>/`，封存原产物字节、业务原始观察、工具/原 source 身份及前后只读快照；不修改 `local-releases`。所有文件 fsync、读回重验后才排他创建 `local-reader-floor-verified-deployments/<deployment>.json`。reader 重新计算所有必要哈希和语义，返回独立 `verified-installed-floor` kind/digest。同一输入和部署重复执行为重验后 no-op；损坏、冲突、半成品、残留锁或状态漂移均拒绝，不覆盖、不抢锁。该锁仅覆盖本机所有 worktree，不能声称跨机器原子。
 
+固定 stage 的 CLI 仅在全部验证、证据写入、Vite 和 HTTP 客户端关闭完成后显式以 0 退出，避免开发工具保留的远程连接句柄让已完成进程一直存活。验证或关闭抛错仍以 1 退出；关闭未完成仍受外层超时阻断，不能用强制成功退出替代关闭或业务验收。
+
 此 kind 只认原 deployment UUID，同版本重部署、secret successor、restoration 不继承。下一发布若失败，不自动回滚到它创建未经证明的新 deployment；recover-rollback 的成功和失败恢复分支同样在写入恢复归档前拒绝此 kind，保留人工对账。原 strict/confirmed-upload/restoration 语义不变，下一 strict 成功后恢复既有流程。证据未齐时保持 #453 开放，禁止降级、重传或删除现场数据。
 
 ## 7. 隔离的 Landing QA 辅助服务
