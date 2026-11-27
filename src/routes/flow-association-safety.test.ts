@@ -155,4 +155,50 @@ describe("shared Flow association route safety", () => {
     expect(injected).toBe(true);
     expect(DB.raw.prepare("SELECT * FROM campaign_flows WHERE flow_id='11'").all()).toEqual([]);
   });
+
+  it("propagates routing inside the parent transaction before a concurrent fallback edit", async () => {
+    DB.raw.exec("UPDATE campaigns SET default_offer_id='1'");
+    const batch = DB.batch;
+    let injected = false;
+    let competingStatus = 0;
+    DB.batch = async (statements: unknown[]) => {
+      const result = await batch(statements);
+      if (!injected && DB.raw.prepare("SELECT weight FROM flows WHERE id=10").get().weight === 0) {
+        injected = true;
+        competingStatus = (
+          await call("PUT", "/api/admin/campaigns/2", { name: "B", state: "active", default_offer_id: null })
+        ).status;
+      }
+      return result;
+    };
+    expect((await call("PUT", "/api/admin/flows/10", { weight: 0 })).status).toBe(200);
+    expect(injected).toBe(true);
+    expect(competingStatus).toBe(400);
+    expect(DB.raw.prepare("SELECT default_offer_id FROM campaigns WHERE id=2").get()).toEqual({
+      default_offer_id: "1",
+    });
+  });
+
+  it("rejects a Transfer save if its destination attaches after membership validation", async () => {
+    DB.raw.exec("DELETE FROM campaign_flows WHERE campaign_id='2'");
+    const prepare = DB.prepare;
+    let injected = false;
+    DB.prepare = (sql: string) => {
+      if (!injected && sql.startsWith("UPDATE flows SET") && sql.includes("schema_revision = ?")) {
+        injected = true;
+        DB.raw.exec("INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('2','10')");
+      }
+      return prepare(sql);
+    };
+    const response = await call("PUT", "/api/admin/flows/10", {
+      direct_url: null,
+      action_type: "send_to_campaign",
+      action_payload: "2",
+    });
+    expect(injected).toBe(true);
+    expect(response.status).toBe(409);
+    expect(DB.raw.prepare("SELECT direct_url FROM flows WHERE id=10").get()).toEqual({
+      direct_url: "https://shared.test",
+    });
+  });
 });

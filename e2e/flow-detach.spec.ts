@@ -5,7 +5,7 @@ import { mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
 
 type Row = Record<string, unknown>;
 
-async function associationApi(page: Page, options: { conflict?: boolean } = {}) {
+async function associationApi(page: Page, options: { conflict?: boolean; rejectWeight?: boolean } = {}) {
   const flows: Row[] = [
     {
       id: "10",
@@ -57,6 +57,9 @@ async function associationApi(page: Page, options: { conflict?: boolean } = {}) 
       const body = method === "PATCH" ? request.postDataJSON() : null;
       writes.push({ method, path: url.pathname, body });
       if (method === "PATCH") {
+        if (options.rejectWeight && (body as Row).weight === 0) {
+          return json({ ok: false, status: 409, error: "Campaign 1 must retain an executable route" }, 409);
+        }
         // 该 Campaign 已存在另一个 Default/Forced Flow 时服务端 409（partial unique index）。
         if (options.conflict && (body as Row).is_default === 1) {
           return json({ ok: false, status: 409, error: "another Flow is already default" }, 409);
@@ -111,6 +114,18 @@ test("C2 editing a row writes only this Campaign's association", async ({ page }
   await expect.poll(() => writes.length).toBe(3);
   expect(writes[2]).toMatchObject({ method: "PATCH", body: { collect_clicks: 1 } });
   await expect(page.getByTestId("campaign-flow-collect-11")).toBeChecked();
+});
+
+test("C2 rejected routing weight restores the saved value before reopening", async ({ page }) => {
+  await associationApi(page, { rejectWeight: true });
+  await page.goto("/campaigns/1");
+  const weight = page.getByTestId("campaign-flow-weight-10");
+  await weight.fill("0");
+  await weight.blur();
+  await expect(page.getByTestId("flow-action-error")).toContainText("retain an executable route");
+  await expect(weight).toHaveValue("100");
+  await page.reload();
+  await expect(page.getByTestId("campaign-flow-weight-10")).toHaveValue("100");
 });
 
 test("C2 a Default conflict is reported in place and the row is not optimistically changed", async ({ page }) => {
