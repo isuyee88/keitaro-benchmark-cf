@@ -30,6 +30,19 @@ describe("campaign flow associations", () => {
       .run();
   });
 
+  it("does not clear a legacy mirror when an unrelated Campaign detaches", async () => {
+    expect(await detachFlow(db, "10", "2")).toBe(false);
+    expect(await db.prepare("SELECT campaign_id FROM flows WHERE id = 10").first()).toMatchObject({ campaign_id: "1" });
+  });
+
+  it("reports a legacy mirror-only detach as a successful mutation", async () => {
+    expect(await detachFlow(db, "10", "1")).toBe(true);
+    expect(await db.prepare("SELECT campaign_id FROM flows WHERE id = 10").first()).toMatchObject({
+      campaign_id: null,
+    });
+    expect(await detachFlow(db, "10", "1")).toBe(false);
+  });
+
   it("backfills legacy flows once and demotes a duplicate default", async () => {
     expect(await backfillCampaignFlows(db)).toBe(2);
     expect(await backfillCampaignFlows(db)).toBe(0);

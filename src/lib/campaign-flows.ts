@@ -306,16 +306,23 @@ export async function mirrorFlowRoutingToAssociation(
 
 export async function detachFlow(db: D1Database, flowId: string, campaignId: string): Promise<boolean> {
   if (!ID.test(flowId) || !ID.test(campaignId)) return false;
-  // The delete and the mirror recompute are one batch: D1 runs a batch atomically, so no reader
-  // can observe a Flow that is unlinked but still resolving through a stale `flows.campaign_id`.
-  // A crash between the two statements would otherwise leave the detached Campaign serving it.
-  const [deleted] = await db.batch([
+  // Update the compatibility mirror and delete the explicit pair in one atomic batch.
+  // A mirror-only Flow is a member only when it has no explicit associations.
+  const [updated, deleted] = await db.batch([
+    db
+      .prepare(
+        `UPDATE flows SET campaign_id = (
+      SELECT campaign_id FROM campaign_flows WHERE flow_id = flows.id AND campaign_id <> ?
+      ORDER BY CAST(campaign_id AS INTEGER), campaign_id LIMIT 1
+    ) WHERE id = ? AND (
+      EXISTS (SELECT 1 FROM campaign_flows WHERE flow_id = flows.id AND campaign_id = ?)
+      OR (campaign_id = ? AND NOT EXISTS (SELECT 1 FROM campaign_flows WHERE flow_id = flows.id))
+    )`,
+      )
+      .bind(campaignId, flowId, campaignId, campaignId),
     db.prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ?").bind(campaignId, flowId),
-    // Recompute unconditionally: the statement is keyed by flow_id, so it is already a no-op when
-    // nothing was deleted, and keeping it in the same batch is what makes the ordering a guarantee.
-    db.prepare(MIRROR_UPDATE_SQL).bind(flowId, flowId),
   ]);
-  return Number(deleted.meta?.changes ?? 0) > 0;
+  return Number(updated.meta?.changes ?? 0) > 0 || Number(deleted.meta?.changes ?? 0) > 0;
 }
 
 export async function updateCampaignFlow(
