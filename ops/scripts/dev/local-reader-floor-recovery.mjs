@@ -378,7 +378,13 @@ export function validateRecoveryContext(context, original, gitRead) {
   assert.equal(previous.id, before.deploymentId, "recovery_previous_deployment");
   assert.equal(previous.versions[0].version_id, before.versionId, "recovery_previous_version");
   assert.equal(smoke.profile, "deployment-smoke", "recovery_original_smoke_profile");
-  same(parseVerificationOutput(original.verificationOutput), smoke, "recovery_original_smoke_output");
+  // Normal deploy archives the raw record before rendering stdout. The parser adds
+  // outputSha256; older confirmation archives may already carry that derived field.
+  const { outputSha256: parsedOutputSha256, ...parsedSmoke } = parseVerificationOutput(original.verificationOutput);
+  const { outputSha256: archivedOutputSha256, ...archivedSmoke } = smoke;
+  same(parsedSmoke, archivedSmoke, "recovery_original_smoke_output");
+  if (archivedOutputSha256 !== undefined)
+    assert.equal(archivedOutputSha256, parsedOutputSha256, "recovery_original_smoke_output_hash");
   assertReleaseVerification(smoke, {
     expected: context.expectedRemote,
     previousVersionId: before.versionId,
