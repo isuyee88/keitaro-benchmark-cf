@@ -30,6 +30,7 @@ test("only scoped browser reads are forwarded", () => {
     request("/reports/conversions", "GET", "document"),
     request("/web/src/main.tsx?t=1", "GET", "script"),
     request("/src/lib/conversion-context-view.ts", "GET", "script"),
+    request("/node_modules/mantine-datatable/dist/styles.layer.css", "GET", "script"),
   ]) {
     assert.equal(allowedBrowserRequest(base, allowed), true);
   }
