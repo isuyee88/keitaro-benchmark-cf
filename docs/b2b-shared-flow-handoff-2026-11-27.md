@@ -152,7 +152,7 @@ node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8816 --check ops/s
 
 隔离 workerd 上的 [浏览器回归](../e2e/flow-shared-stage-fixture.spec.ts) 已通过 27 项检查，journal 的 25 个待确认记录均有对应的完成记录。隔离环境核对真实本地转换归因。正式 stage 另要求 AE 点击查询证实同一笔记录，远程验收待执行。
 
-**对象隔离：** 使用唯一前缀 `B2b-stage-<run-id>`，新建两个 Campaign A/B、一个 Offer O、共享 Flow F、备用 Flow S；脚本记录服务端返回的 id。不得借用或更改父线程保留的 Campaign 43、Flow 60、Offer 125。所有输入凭据经现有受保护环境传入，不写入 fixture/evidence，不打印 token、key 或完整带凭据 URL。
+**对象隔离：** 使用唯一前缀 `B2b-stage-<run-id>`，新建两个 Campaign A/B、一个 Offer O、共享 Flow F、备用 Flow S；脚本记录服务端返回的 id。不得借用或更改 reader-floor 保留的 Campaign 43/44、Flow 62/63、Offer 124/125、Landing 17。所有输入凭据经现有受保护环境传入，不写入 fixture/evidence，不打印 token、key 或完整带凭据 URL。
 
 **保存证据：** 记录 candidate HEAD/tree、base、远端绑定身份、每一步状态及无秘密的对象 id/关键字段。保留创建的数据，不执行 purge 或清理；下表的 detach 是待验收的关联业务操作，归档请求预期被拒绝。
 
@@ -178,5 +178,7 @@ node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8816 --check ops/s
 真实远端资源中不要通过直接 SQL 构造 legacy 或竞态。legacy materialization、并发 CAS、事务中传播、索引计划已有定向 SQLite 测试；云端 D1 session/batch 语义仍需主线程专项审查及受控远端验证。DO、AE、edge/cache 的真实部署行为以及最终全系统线上验收仍未覆盖。
 
 ## 冻结后的责任
+
+父线程复验 `flow-drafts.test.ts` 时复现两项旧归档用例失败：夹具默认关联 Campaign，却预期允许归档。已改用明确无关联的 Flow 验证池的归档、恢复和 purge，并断言归档确实成功，避免 retention 用例绕过前置失败。48/48 通过；现有被引用 Flow 的 409 保护不变。独立后端审查针对 `15df6c0`，后续 stage 与这些测试修订须按最终提交增量复审。
 
 主线程接手独立 reviewer/Cloudflare 数据路径审查、统一 exact-HEAD certification、真实模块 stage、PR 和受控上线。实现者交接后停写，不 push、不创建 PR、不部署、不运行全量 gate，也不对远端数据执行清理。
