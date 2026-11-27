@@ -5,6 +5,50 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
+test("CLI completes cleanup before exiting despite retained runtime handles", () => {
+  const moduleUrl = new URL("./shared-flow-stage.mjs", import.meta.url).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import * as stage from ${JSON.stringify(moduleUrl)};
+    setInterval(() => {}, 1000);
+    await stage.runSharedFlowStageCli(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      process.stdout.write('cleanup-complete');
+    });
+  `,
+    ],
+    { encoding: "utf8", timeout: 5000, windowsHide: true },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "cleanup-complete");
+});
+
+test("CLI fails and redacts cleanup errors despite retained runtime handles", () => {
+  const moduleUrl = new URL("./shared-flow-stage.mjs", import.meta.url).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import * as stage from ${JSON.stringify(moduleUrl)};
+    setInterval(() => {}, 1000);
+    await stage.runSharedFlowStageCli(async () => { throw Error('private-cleanup-token'); });
+  `,
+    ],
+    { encoding: "utf8", timeout: 5000, windowsHide: true },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\[shared-flow-stage\] FAIL stage_unavailable/);
+  assert.doesNotMatch(result.stderr, /private-cleanup-token/);
+});
+
 const stage = await import("./shared-flow-stage.mjs").catch((error) => {
   if (error.code === "ERR_MODULE_NOT_FOUND" && error.url?.endsWith("/shared-flow-stage.mjs")) return {};
   throw error;

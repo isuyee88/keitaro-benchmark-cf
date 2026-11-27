@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { decodeOutboundSubIdToUuid } from "../../../src/lib/crockford-base32.ts";
+import { createJourneyTransport } from "./shared-flow-stage-transport.mjs";
 
 const identifier = (value) => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
 const need = (value) => {
@@ -21,8 +22,9 @@ export async function runSharedFlowJourney({
   localFixture = false,
 }) {
   need(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(base) && new URL(base).origin === base);
+  const transport = createJourneyTransport(base);
   if (localFixture) {
-    const response = await fetch(`${base}/__fixture/identity`, {
+    const response = await transport.request(`${base}/__fixture/identity`, {
       redirect: "error",
       signal: AbortSignal.timeout(5_000),
     });
@@ -42,7 +44,8 @@ export async function runSharedFlowJourney({
   const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block" });
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
-  page.setDefaultNavigationTimeout(12_000);
+  // A newly owned Vite server must compile the SPA on its first navigation.
+  page.setDefaultNavigationTimeout(45_000);
   let allowed;
   let unexpectedWrite = false;
   let token;
@@ -89,7 +92,7 @@ export async function runSharedFlowJourney({
   page.on("dialog", (dialog) => void (allowed && dialog.type() === "confirm" ? dialog.accept() : dialog.dismiss()));
 
   const admin = async (path, { method = "GET", body, status = 200 } = {}) => {
-    const response = await fetch(`${base}/api/admin/${path}`, {
+    const response = await transport.request(`${base}/api/admin/${path}`, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
@@ -104,8 +107,12 @@ export async function runSharedFlowJourney({
     need(json.ok === status < 400);
     return json;
   };
-  const effect = async (name, subject, execute) => {
-    const result = await journal.effect(name, execute, subject);
+  const effect = async (name, subject, execute, permission) => {
+    const result = await journal.effect(
+      name,
+      permission ? () => transport.withWrite(permission, execute) : execute,
+      subject,
+    );
     record(name, result);
     return result;
   };
@@ -127,11 +134,16 @@ export async function runSharedFlowJourney({
     }
   };
   const create = async (name, entity, data) =>
-    effect(name, { name: data.name }, async () => {
-      const { row } = await admin(entity, { method: "POST", body: data, status: 201 });
-      need(identifier(row.id) && row.name === data.name);
-      return { id: row.id };
-    });
+    effect(
+      name,
+      { name: data.name },
+      async () => {
+        const { row } = await admin(entity, { method: "POST", body: data, status: 201 });
+        need(identifier(row.id) && row.name === data.name);
+        return { id: row.id };
+      },
+      { method: "POST", path: `/api/admin/${entity}`, body: JSON.stringify(data) },
+    );
   const flowDetail = async (id) => (await admin(`flows/${id}`)).row;
   const listed = async (campaignId, flowId) => {
     const { rows, total } = await admin(`flows?campaign_id=${campaignId}`);
@@ -231,11 +243,20 @@ export async function runSharedFlowJourney({
       [a, "A"],
       [b, "B"],
     ]) {
-      await effect(`activate-campaign-${label.toLowerCase()}`, { id }, async () => {
-        await admin(`campaigns/${id}`, { method: "PUT", body: { name: `${prefix} ${label}`, state: "active" } });
-        need((await admin(`campaigns/${id}`)).row.state === "active");
-        return { id };
-      });
+      await effect(
+        `activate-campaign-${label.toLowerCase()}`,
+        { id },
+        async () => {
+          await admin(`campaigns/${id}`, { method: "PUT", body: { name: `${prefix} ${label}`, state: "active" } });
+          need((await admin(`campaigns/${id}`)).row.state === "active");
+          return { id };
+        },
+        {
+          method: "PUT",
+          path: `/api/admin/campaigns/${id}`,
+          body: JSON.stringify({ name: `${prefix} ${label}`, state: "active" }),
+        },
+      );
     }
     await page.reload();
     const assocPath = `/api/admin/flows/${flow}/attach/${b}`;
@@ -325,34 +346,48 @@ export async function runSharedFlowJourney({
 
     const since = new Date(Date.now() - 60_000).toISOString();
     let subid;
-    const { clickId } = await effect("tracked-click", { campaignId: b, flowId: flow, offerId: offer }, async () => {
-      const response = await fetch(`${base}/c/${b}`, {
-        redirect: "manual",
-        signal: AbortSignal.timeout(12_000),
-        headers: { "user-agent": "Mozilla/5.0 B2bSharedFlow" },
-      });
-      need(response.status === 302);
-      const url = new URL(response.headers.get("location"));
-      need(url.origin === offerTarget.origin && url.pathname === offerTarget.pathname);
-      subid = url.searchParams.get("subid");
-      const clickId = subid && decodeOutboundSubIdToUuid(subid);
-      need(clickId);
-      return { clickId, httpStatus: 302 };
-    });
+    const { clickId } = await effect(
+      "tracked-click",
+      { campaignId: b, flowId: flow, offerId: offer },
+      async () => {
+        const response = await transport.request(`${base}/c/${b}`, {
+          redirect: "manual",
+          signal: AbortSignal.timeout(12_000),
+          headers: { "user-agent": "Mozilla/5.0 B2bSharedFlow" },
+        });
+        need(response.status === 302);
+        const url = new URL(response.headers.get("location"));
+        need(url.origin === offerTarget.origin && url.pathname === offerTarget.pathname);
+        subid = url.searchParams.get("subid");
+        const clickId = subid && decodeOutboundSubIdToUuid(subid);
+        need(clickId);
+        return { clickId, httpStatus: 302 };
+      },
+      { method: "GET", path: `/c/${b}` },
+    );
     const conversionId = `b2b-${runId}`;
-    await effect("conversion-postback", { clickId, conversionId }, async () => {
-      const response = await fetch(`${base}/api/postback`, {
+    await effect(
+      "conversion-postback",
+      { clickId, conversionId },
+      async () => {
+        const response = await transport.request(`${base}/api/postback`, {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(12_000),
+          headers: { "x-postback-key": postbackKey, "content-type": "application/json" },
+          body: JSON.stringify({ clickId: subid, conversionId, revenue: 3.5, status: "sale" }),
+        });
+        need(response.status === 200);
+        const { meta } = await response.json();
+        need(meta.inserted === true && meta.clickId === clickId && meta.campaignId === b);
+        return { conversionId, clickId };
+      },
+      {
         method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(12_000),
-        headers: { "x-postback-key": postbackKey, "content-type": "application/json" },
+        path: "/api/postback",
         body: JSON.stringify({ clickId: subid, conversionId, revenue: 3.5, status: "sale" }),
-      });
-      need(response.status === 200);
-      const { meta } = await response.json();
-      need(meta.inserted === true && meta.clickId === clickId && meta.campaignId === b);
-      return { conversionId, clickId };
-    });
+      },
+    );
     const match = (row) =>
       row.clickId === clickId && row.campaignId === b && row.flowId === flow && row.offerId === offer;
     const conversions = await admin(`conversions?campaign_id=${b}&conversion_id=${conversionId}`);
@@ -371,21 +406,30 @@ export async function runSharedFlowJourney({
       record("click-conversion-attribution", attribution);
     }
 
-    await effect("reject-transfer-edit", { id: flow, campaignId: b }, async () => {
-      const response = await admin(`flows/${flow}`, {
+    await effect(
+      "reject-transfer-edit",
+      { id: flow, campaignId: b },
+      async () => {
+        const response = await admin(`flows/${flow}`, {
+          method: "PUT",
+          status: 409,
+          body: { offer_id: null, action_type: "send_to_campaign", action_payload: b },
+        });
+        const current = await flowDetail(flow);
+        need(
+          response.error?.includes("self") &&
+            !current.action_type &&
+            members(current, a, b) &&
+            current.offer_id === offer,
+        );
+        return { httpStatus: 409 };
+      },
+      {
         method: "PUT",
-        status: 409,
-        body: { offer_id: null, action_type: "send_to_campaign", action_payload: b },
-      });
-      const current = await flowDetail(flow);
-      need(
-        response.error?.includes("self") &&
-          !current.action_type &&
-          members(current, a, b) &&
-          current.offer_id === offer,
-      );
-      return { httpStatus: 409 };
-    });
+        path: `/api/admin/flows/${flow}`,
+        body: JSON.stringify({ offer_id: null, action_type: "send_to_campaign", action_payload: b }),
+      },
+    );
 
     await attach(spare, `${prefix} S`, "attach-spare-flow");
     await patch("disable-with-fallback", "state", "inactive", 200, () => input("active").click());
@@ -404,27 +448,38 @@ export async function runSharedFlowJourney({
     });
     await expect(page.getByTestId(`campaign-flow-row-${flow}`)).toHaveCount(0);
     need(members(await flowDetail(flow), a) && !(await listed(b, flow)) && (await listed(b, spare)));
-    await effect("reject-archive", { id: flow }, async () => {
-      const response = await admin(`flows/${flow}`, { method: "DELETE", status: 409 });
-      need(response.referencedBy?.map(String).includes(a));
-      return { httpStatus: 409 };
-    });
+    await effect(
+      "reject-archive",
+      { id: flow },
+      async () => {
+        const response = await admin(`flows/${flow}`, { method: "DELETE", status: 409 });
+        need(response.referencedBy?.map(String).includes(a));
+        return { httpStatus: 409 };
+      },
+      { method: "DELETE", path: `/api/admin/flows/${flow}` },
+    );
     const { id: transfer } = await create("create-transfer", "flows", {
       name: `${prefix} T`,
       action_type: "send_to_campaign",
       action_payload: b,
       state: "active",
     });
-    await effect("reject-transfer-attach", { id: transfer, campaignId: b }, async () => {
-      const response = await admin(`flows/${transfer}/attach`, {
-        method: "POST",
-        status: 409,
-        body: { campaign_ids: [b] },
-      });
-      need(response.error?.includes("self") && members(await flowDetail(transfer)));
-      return { httpStatus: 409 };
-    });
+    await effect(
+      "reject-transfer-attach",
+      { id: transfer, campaignId: b },
+      async () => {
+        const response = await admin(`flows/${transfer}/attach`, {
+          method: "POST",
+          status: 409,
+          body: { campaign_ids: [b] },
+        });
+        need(response.error?.includes("self") && members(await flowDetail(transfer)));
+        return { httpStatus: 409 };
+      },
+      { method: "POST", path: `/api/admin/flows/${transfer}/attach`, body: JSON.stringify({ campaign_ids: [b] }) },
+    );
     need(!unexpectedWrite);
+    transport.assertClean();
     return checks;
   } finally {
     await context.close();

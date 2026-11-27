@@ -5,11 +5,16 @@ import { defineConfig, devices } from "@playwright/test";
 // CI-4（#77）：设 PLAYWRIGHT_BASE_URL 环境变量 → e2e 直打 CF Preview URL（A4：route-mock/storageState
 // 跨 origin 可行性），此时不起本地 webServer；storageState 的 localStorage 注入 origin 跟随该 URL
 // （Playwright 对不匹配 storageState origin 的站点会忽略注入——admin.token 注入须与访问 origin 一致）。
-const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || "http://localhost:8787";
-const REMOTE = !!process.env.PLAYWRIGHT_BASE_URL;
+const FLOW_FIXTURE = process.env.FLOW_LOCAL_FIXTURE === "1";
+const FIXTURE_URL = "http://127.0.0.1:8811";
+if (FLOW_FIXTURE && process.env.PLAYWRIGHT_BASE_URL && process.env.PLAYWRIGHT_BASE_URL !== FIXTURE_URL)
+  throw new Error("Shared Flow fixture requires its isolated local server");
+const BASE_URL = FLOW_FIXTURE ? FIXTURE_URL : process.env.PLAYWRIGHT_BASE_URL || "http://localhost:8787";
+const REMOTE = !FLOW_FIXTURE && !!process.env.PLAYWRIGHT_BASE_URL;
 
 export default defineConfig({
   testDir: "./e2e",
+  ...(FLOW_FIXTURE ? { testMatch: "**/flow-shared-stage-fixture.spec.ts" } : {}),
   testIgnore: [
     "**/prod-review.spec.ts",
     "**/_capture-*.spec.ts",
@@ -23,13 +28,13 @@ export default defineConfig({
   // 限到 4 个 worker，并给断言 10s 冷启动余量；全量套件仍 <3min。
   // #447：preview 是单进程，4 worker 并行时接口/chunk 被饿死，出现「首跑红、单文件跑绿」的假红。
   // 降到 2 并给冷启动更多余量；全量套件仍可在合理时间内跑完。
-  workers: 2,
+  workers: FLOW_FIXTURE ? 1 : 2,
   expect: { timeout: 10_000 },
   fullyParallel: true,
   // #122：CI（CF Preview）环境类假红单次重试——两例签名（#113 shell-route-landings、
   // #97 a11y 页标题）均为「页面级 toBeVisible 等不到」，与 Preview 部署切换/冷启动窗口重叠，
   // 非断言细节错。本地不重试（假红不掩盖）；trace: on-first-retry 留重试现场。
-  retries: process.env.PLAYWRIGHT_BASE_URL ? 1 : 0,
+  retries: REMOTE ? 1 : 0,
   use: {
     baseURL: BASE_URL,
     // Existing Chinese UI contracts must not depend on the host browser locale.
@@ -49,19 +54,26 @@ export default defineConfig({
   },
   // 远程模式（CF Preview）：跳过本地 webServer；预发 API 由 dummy secrets 承担，
   // 接口层仍由各 spec 的 route mock 拦截（A4 实测项）。
-  webServer: REMOTE
-    ? undefined
-    : {
-        command: "npm run preview -- --port 8787",
-        url: "http://localhost:8787/api/health",
-        reuseExistingServer: true,
+  webServer: FLOW_FIXTURE
+    ? {
+        command: "npm run dev:local -- --host 127.0.0.1 --port 8811 --strictPort",
+        url: `${FIXTURE_URL}/__fixture/identity`,
+        reuseExistingServer: false,
         timeout: 90_000,
-        // preview 会为 Analytics 绑定建立远端连接（本机大陆直连被拦）；显式给代理，
-        // 否则启动卡在 "Establishing remote connection..." 导致健康检查超时。
-        env: {
-          HTTPS_PROXY: "http://127.0.0.1:7897",
-          HTTP_PROXY: "http://127.0.0.1:7897",
+      }
+    : REMOTE
+      ? undefined
+      : {
+          command: "npm run preview -- --port 8787",
+          url: "http://localhost:8787/api/health",
+          reuseExistingServer: true,
+          timeout: 90_000,
+          // preview 会为 Analytics 绑定建立远端连接（本机大陆直连被拦）；显式给代理，
+          // 否则启动卡在 "Establishing remote connection..." 导致健康检查超时。
+          env: {
+            HTTPS_PROXY: "http://127.0.0.1:7897",
+            HTTP_PROXY: "http://127.0.0.1:7897",
+          },
         },
-      },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

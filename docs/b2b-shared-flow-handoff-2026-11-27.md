@@ -152,6 +152,15 @@ node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8816 --check ops/s
 
 隔离 workerd 上的 [浏览器回归](../e2e/flow-shared-stage-fixture.spec.ts) 已通过 27 项检查，journal 的 25 个待确认记录均有对应的完成记录。隔离环境核对真实本地转换归因。正式 stage 另要求 AE 点击查询证实同一笔记录，远程验收待执行。
 
+标准 Playwright 配置通过 `FLOW_LOCAL_FIXTURE=1` 选择此单项旅程，自行启动 `dev:local` 于 `http://127.0.0.1:8811`，拒绝复用已有服务器或其他 base URL。运行命令：
+
+```powershell
+$env:FLOW_LOCAL_FIXTURE = '1'
+npx playwright test e2e/flow-shared-stage-fixture.spec.ts --reporter=line
+```
+
+浏览器请求和 Node 请求分别受范围检查。Node 写入只有在 journal 已落盘待确认记录后才能消费一次精确 method/path/body 许可，点击 GET 同样视为写入；不同对象、请求体、查询参数、外部 origin、重复请求或自动跟随重定向均拒绝。异常后许可释放，任何越界都会阻断旅程成功。首次页面导航允许 Vite 冷编译，但不重试业务写入。CLI 在浏览器、Vite、journal 关闭并写完证据后显式退出，关闭失败仍返回失败。
+
 **对象隔离：** 使用唯一前缀 `B2b-stage-<run-id>`，新建两个 Campaign A/B、一个 Offer O、共享 Flow F、备用 Flow S；脚本记录服务端返回的 id。不得借用或更改 reader-floor 保留的 Campaign 43/44、Flow 62/63、Offer 124/125、Landing 17。所有输入凭据经现有受保护环境传入，不写入 fixture/evidence，不打印 token、key 或完整带凭据 URL。
 
 **保存证据：** 记录 candidate HEAD/tree、base、远端绑定身份、每一步状态及无秘密的对象 id/关键字段。保留创建的数据，不执行 purge 或清理；下表的 detach 是待验收的关联业务操作，归档请求预期被拒绝。
