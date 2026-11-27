@@ -6,9 +6,11 @@ import { createTestD1 } from "../lib/testing/sqlite-d1";
 describe("shared Flow attachment API", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
   let put: ReturnType<typeof vi.fn>;
+  let remove: ReturnType<typeof vi.fn>;
   beforeEach(async () => {
     DB = await createTestD1();
     put = vi.fn(async () => undefined);
+    remove = vi.fn(async () => undefined);
     DB.raw.exec(
       `INSERT INTO campaigns(id,name) VALUES(1,'One'),(2,'Two');
        INSERT INTO flows(id,campaign_id,name) VALUES(10,NULL,'Shared'),(11,NULL,'Other');`,
@@ -17,7 +19,11 @@ describe("shared Flow attachment API", () => {
 
   const env = () => ({
     DB,
-    DOMAIN_CONFIG_CACHE: { get: vi.fn(), put, delete: vi.fn() } as unknown as KVNamespace,
+    DOMAIN_CONFIG_CACHE: {
+      get: vi.fn(async (key) => (key === "livecfg:v1:version" ? "current" : null)),
+      put,
+      delete: remove,
+    } as unknown as KVNamespace,
   });
   const call = (method: string, path: string, body?: unknown) =>
     adminRequest(
@@ -44,7 +50,9 @@ describe("shared Flow attachment API", () => {
       is_default: 1,
     });
 
+    remove.mockClear();
     expect((await call("DELETE", "/api/admin/flows/10/attach/2")).status).toBe(200);
+    expect(remove.mock.calls).toEqual([["flows:2"], ["livecfg:v2:current:2"]]);
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({ ok: true, campaigns: ["1"] });
     expect((await call("DELETE", "/api/admin/flows/10/attach/2")).status).toBe(404);
   });

@@ -5,6 +5,7 @@ import { setFlowFavourite } from "../lib/flow-favourites";
 import { favouriteFlowCatalog, insertFavouriteFlow } from "../lib/flow-favourite-insert";
 import { attachFlows, detachFlow, listFlowCampaigns, updateCampaignFlow } from "../lib/campaign-flows";
 import { syncCampaignFlows } from "../lib/flow-config";
+import { invalidateLiveClickConfig } from "../lib/live-config-cache";
 
 const payload = z.object({ is_favourite: z.boolean() }).strict();
 const objectId = z.string().regex(/^[1-9]\d{0,18}$/);
@@ -74,6 +75,7 @@ async function syncCampaign(env: Env, campaignId: string): Promise<void> {
   } catch {
     /* The publication queue retries; association writes still succeed. */
   }
+  await invalidateLiveClickConfig(env, campaignId);
 }
 
 flowFavourites.get("/:id/attach", async (c) => {
