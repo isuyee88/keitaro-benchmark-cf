@@ -263,7 +263,7 @@ export async function prepareCampaignFlowAssociation(
     .bind(campaignId, campaignId, flowId)
     .first<CampaignFlowPatch & { generation: number | null }>();
   if (!association) return { ok: false, status: 404, error: "Flow is not attached to this Campaign" };
-  const next = patch
+  const next: Record<string, unknown> | undefined = patch
     ? {
         ...before,
         ...association,

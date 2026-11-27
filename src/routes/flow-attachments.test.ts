@@ -12,7 +12,7 @@ describe("shared Flow attachment API", () => {
     put = vi.fn(async () => undefined);
     remove = vi.fn(async () => undefined);
     DB.raw.exec(
-      `INSERT INTO campaigns(id,name) VALUES(1,'One'),(2,'Two');
+      `INSERT INTO campaigns(id,name,state) VALUES(1,'One','inactive'),(2,'Two','inactive');
        INSERT INTO flows(id,campaign_id,name) VALUES(10,NULL,'Shared'),(11,NULL,'Other');`,
     );
   });

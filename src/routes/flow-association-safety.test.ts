@@ -107,4 +107,52 @@ describe("shared Flow association route safety", () => {
     });
     expect((await call("DELETE", "/api/admin/flows/10")).status).toBe(409);
   });
+
+  it("preserves the original legacy Campaign when first sharing its Flow", async () => {
+    DB.raw.exec("DELETE FROM campaign_flows WHERE flow_id='10'");
+    expect((await call("POST", "/api/admin/flows/10/attach", { campaign_ids: ["2"] })).status).toBe(201);
+    expect((await loadLiveClickConfig(DB, "1"))!.flows.map((f) => f.flowId)).toContain("10");
+    expect(
+      DB.raw.prepare("SELECT campaign_id FROM campaign_flows WHERE flow_id='10' ORDER BY campaign_id").all(),
+    ).toEqual([{ campaign_id: "1" }, { campaign_id: "2" }]);
+  });
+
+  it("cannot introduce a Transfer self-loop through the shared Flow editor", async () => {
+    const response = await call("PUT", "/api/admin/flows/10", {
+      direct_url: null,
+      action_type: "send_to_campaign",
+      action_payload: "2",
+    });
+    expect(response.status).toBe(409);
+    expect(DB.raw.prepare("SELECT direct_url FROM flows WHERE id=10").get()).toEqual({
+      direct_url: "https://shared.test",
+    });
+  });
+
+  it("retains a Campaign override while validating and propagating other global routing fields", async () => {
+    DB.raw.exec(
+      "UPDATE campaign_flows SET weight=42 WHERE campaign_id='2'; UPDATE campaigns SET default_offer_id='1' WHERE id=1",
+    );
+    const response = await call("PUT", "/api/admin/flows/10", { weight: 0, position: 7 });
+    expect(response.status).toBe(200);
+    expect(DB.raw.prepare("SELECT weight,position FROM campaign_flows WHERE campaign_id='2'").get()).toEqual({
+      weight: 42,
+      position: 7,
+    });
+  });
+
+  it("rejects attaching a Flow that became a self-transfer after its preflight", async () => {
+    const prepare = DB.prepare;
+    let injected = false;
+    DB.prepare = (sql: string) => {
+      if (!injected && sql.startsWith("INSERT INTO campaign_flows")) {
+        injected = true;
+        DB.raw.exec("UPDATE flows SET direct_url=NULL,action_type='send_to_campaign',action_payload='2' WHERE id=11");
+      }
+      return prepare(sql);
+    };
+    await call("POST", "/api/admin/flows/11/attach", { campaign_ids: ["2"] });
+    expect(injected).toBe(true);
+    expect(DB.raw.prepare("SELECT * FROM campaign_flows WHERE flow_id='11'").all()).toEqual([]);
+  });
 });
