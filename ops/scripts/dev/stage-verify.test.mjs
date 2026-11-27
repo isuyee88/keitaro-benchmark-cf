@@ -277,3 +277,22 @@ test("CLI rejects malformed arguments without a build or business script executi
   assert.match(result.stderr, /loopback/);
   assert.doesNotMatch(result.stdout, /PASS|REUSED/);
 });
+
+test("only the fixed Shared Flow business check has a longer child process budget", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "stage-budget-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const budgets = [];
+  const io = verify.createStageIo(root, {
+    receiptRoot: join(root, "receipts"),
+    invoke(_program, _argv, options) {
+      budgets.push(options.timeout);
+      if (options.env?.LOCAL_STAGE_EVIDENCE_FILE) writeFileSync(options.env.LOCAL_STAGE_EVIDENCE_FILE, "{}");
+      return { status: 0 };
+    },
+  });
+  io.build();
+  io.bundle();
+  io.runCheck({ base, check: "ops/scripts/dev/shared-flow-stage.mjs", head, tree });
+  io.runCheck({ base, check: "other/shared-flow-stage.mjs", head, tree });
+  assert.deepEqual(budgets, [300_000, 300_000, 900_000, 300_000]);
+});

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { prepareIndependentOfferTargets, prepareIndependentTargetEdit } from "./independent-offer-targets";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
@@ -126,23 +126,23 @@ describe("independent target guard edge conditions", () => {
     db.exec(
       "INSERT INTO flows(id,campaign_id,name,landing_offer_mode) VALUES(1,'1','F','independent'); INSERT INTO flow_offer_pool(flow_id,offer_id) VALUES(1,1)",
     );
-    const prepare = db.prepare;
-    let inject = true;
-    db.prepare = (sql: string) => {
-      if (inject && sql.includes("SELECT * FROM flows")) {
-        inject = false;
-        db.exec("UPDATE flows SET runtime_revision='changed' WHERE id=1");
-      }
-      return prepare(sql);
-    };
-    expect(
-      await prepareIndependentTargetEdit(
+    const editOffer = () =>
+      prepareIndependentTargetEdit(
         db,
         "offers",
         "1",
         { name: "A", url: "https://external.example", status: "active" },
         "https://tracker.example",
-      ),
-    ).toHaveProperty("error");
+      );
+    expect(await editOffer()).toHaveProperty("guard", expect.any(Function));
+
+    // The scope query has finished when loadFlowDetail starts its D1 batch.
+    const batch = db.batch;
+    const detailRead = vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
+      db.exec("UPDATE flows SET runtime_revision='changed' WHERE id=1");
+      return batch(statements);
+    });
+    expect(await editOffer()).toEqual({ error: "dependent independent Flow changed; reload before saving" });
+    expect(detailRead).toHaveBeenCalledTimes(1);
   });
 });

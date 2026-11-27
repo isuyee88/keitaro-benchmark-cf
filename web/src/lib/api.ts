@@ -6,12 +6,22 @@ import { clearToken, getToken } from "./auth";
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  /** 服务端错误信封的原始字段（如 flows 归档 409 的 `referencedBy`）；无信封时为 undefined。 */
+  readonly payload?: Record<string, unknown>;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, payload?: Record<string, unknown>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.payload = payload;
+  }
+
+  /** 409 等场景附带的引用方 ID 列表（flows 归档保护）；字段缺失或类型不符时返回空数组。 */
+  get referencedBy(): string[] {
+    const value = this.payload?.referencedBy;
+    if (!Array.isArray(value)) return [];
+    return value.map((id) => String(id)).filter(Boolean);
   }
 }
 
@@ -101,7 +111,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     const message = body?.error ?? `HTTP ${res.status}`;
     const details = validationDetails(body?.issues);
     const detailText = details.map(({ path, message: detail }) => `${path}: ${detail}`).join("; ");
-    throw new ApiError(detailText ? `${message}: ${detailText}` : message, res.status, body?.code);
+    throw new ApiError(detailText ? `${message}: ${detailText}` : message, res.status, body?.code, body ?? undefined);
   }
 
   const method = (rest.method ?? "GET").toUpperCase();

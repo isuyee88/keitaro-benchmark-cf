@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import type { EntityQuery } from "./entities";
 
 /** Campaign-scoped routing fields for a shared Flow. */
 export interface CampaignFlowPatch {
@@ -118,6 +119,8 @@ async function activeIds(db: D1Database, table: "campaigns" | "flows", values: s
 
 /** Seed values for a new association: the Flow's own routing fields, exactly as migration 0063 backfills. */
 interface FlowRoutingSeed {
+  schema_revision: string;
+  runtime_revision: string;
   weight: number;
   position: number;
   is_default: number;
@@ -127,36 +130,11 @@ interface FlowRoutingSeed {
 async function flowRoutingSeed(db: D1Database, flowId: string): Promise<FlowRoutingSeed | null> {
   const row = await db
     .prepare(
-      "SELECT weight, position, is_default, state, collect_clicks FROM flows WHERE id = ? AND archived_at IS NULL",
+      "SELECT weight, position, is_default, state, collect_clicks, schema_revision, runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL",
     )
     .bind(flowId)
     .first<FlowRoutingSeed>();
   return row ? row : null;
-}
-
-/** The Default/Forced kind occupying each Campaign, ignoring one Flow's own association. */
-async function occupiedKinds(
-  db: D1Database,
-  campaignIds: string[],
-  ignoreFlowId?: string,
-): Promise<Map<string, Set<number>>> {
-  const out = new Map<string, Set<number>>();
-  for (const chunk of chunks(campaignIds)) {
-    const result = await db
-      .prepare(
-        `SELECT campaign_id, is_default FROM campaign_flows
-         WHERE is_default IN (1, 2) AND flow_id <> ? AND campaign_id IN (${chunk.map(() => "?").join(",")})`,
-      )
-      .bind(ignoreFlowId ?? "", ...chunk)
-      .all<{ campaign_id: unknown; is_default: unknown }>();
-    for (const row of result.results ?? []) {
-      const key = String(row.campaign_id);
-      const set = out.get(key) ?? new Set<number>();
-      set.add(Number(row.is_default));
-      out.set(key, set);
-    }
-  }
-  return out;
 }
 
 /**
@@ -192,46 +170,61 @@ export async function attachFlows(
   db: D1Database,
   flowId: string,
   campaignIds: Iterable<string>,
-): Promise<{ attached: number; skipped: number }> {
-  if (!ID.test(flowId)) return { attached: 0, skipped: [...ids(campaignIds)].length };
+): Promise<{ attached: number; skipped: number; conflict?: "legacy_slot" }> {
   const requested = ids(campaignIds);
-  if (requested.length === 0) return { attached: 0, skipped: 0 };
-  if (!(await activeIds(db, "flows", [flowId])).has(flowId)) return { attached: 0, skipped: requested.length };
+  if (!ID.test(flowId) || requested.length === 0) return { attached: 0, skipped: requested.length };
   const campaigns = await activeIds(db, "campaigns", requested);
   const seed = await flowRoutingSeed(db, flowId);
-  if (!seed) return { attached: 0, skipped: requested.length };
-  const occupied = await occupiedKinds(db, [...campaigns], flowId);
-  const insert = (campaignId: string, kind: number) =>
+  if (!seed || !campaigns.size) return { attached: 0, skipped: requested.length };
+  // A live mirror-only route keeps its original kind. Silently making it Regular can
+  // drop a zero-weight Default or change the routing order of a Forced Flow.
+  const legacyConflict = `EXISTS (
+    SELECT 1 FROM campaigns owner JOIN campaign_flows held ON held.campaign_id=CAST(owner.id AS TEXT)
+    WHERE owner.id=f.campaign_id AND owner.archived_at IS NULL AND owner.state='active'
+      AND f.state='active' AND f.is_default IN (1,2) AND held.is_default=f.is_default
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id=CAST(f.id AS TEXT)))`;
+  const matchesSeed = "f.id=? AND f.archived_at IS NULL AND f.schema_revision=? AND f.runtime_revision=?";
+  const kindAt = (campaign: string) => `CASE WHEN f.is_default IN (1,2) AND EXISTS (
+    SELECT 1 FROM campaign_flows held WHERE held.campaign_id=${campaign} AND held.is_default=f.is_default
+  ) THEN 0 ELSE f.is_default END`;
+  const targetIds = JSON.stringify([...campaigns]);
+  const targets = `SELECT CAST(target.id AS TEXT) AS id FROM json_each(?) requested
+    JOIN campaigns target ON target.id=requested.value AND target.archived_at IS NULL
+    WHERE f.action_type IS NOT 'send_to_campaign' OR trim(f.action_payload) <> CAST(target.id AS TEXT)`;
+  const results = await db.batch([
+    db
+      .prepare(`SELECT 1 FROM flows f WHERE ${matchesSeed} AND ${legacyConflict}`)
+      .bind(flowId, seed.schema_revision, seed.runtime_revision),
+    // Materialize the old owner before another association takes authority. If the owner
+    // is explicitly requested, let the second statement insert and count it instead.
     db
       .prepare(
         `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
+      SELECT f.campaign_id, f.id, f.weight, f.position, ${kindAt("f.campaign_id")}, f.state, f.collect_clicks
+      FROM flows f JOIN campaigns owner ON owner.id=f.campaign_id AND owner.archived_at IS NULL
+      WHERE ${matchesSeed}
+        AND EXISTS (${targets}) AND f.campaign_id NOT IN (${targets})
+        AND NOT ${legacyConflict}
+        AND NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id=CAST(f.id AS TEXT))
+      ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
       )
-      .bind(
-        campaignId,
-        flowId,
-        Number(seed.weight),
-        Number(seed.position),
-        kind,
-        String(seed.state),
-        Number(seed.collect_clicks),
+      .bind(flowId, seed.schema_revision, seed.runtime_revision, targetIds, targetIds),
+    db
+      .prepare(
+        `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
+      SELECT CAST(target.id AS TEXT), f.id, f.weight, f.position, ${kindAt("CAST(target.id AS TEXT)")}, f.state, f.collect_clicks
+      FROM flows f JOIN json_each(?) requested
+      JOIN campaigns target ON target.id=requested.value AND target.archived_at IS NULL
+      WHERE ${matchesSeed} AND NOT ${legacyConflict}
+        AND (f.action_type IS NOT 'send_to_campaign' OR trim(f.action_payload) <> CAST(target.id AS TEXT))
+      ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
       )
-      .run();
-  let attached = 0;
-  for (const campaignId of requested) {
-    if (!campaigns.has(campaignId)) continue;
-    const wanted = Number(seed.is_default);
-    const kind = wanted !== 0 && (occupied.get(campaignId)?.has(wanted) ?? false) ? 0 : wanted;
-    let result = await insert(campaignId, kind);
-    // The slot may be taken between the read above and this write; keep the Flow attached rather
-    // than surfacing a UNIQUE failure from a partial index the caller cannot see.
-    if (Number(result.meta?.changes ?? 0) === 0 && kind !== 0) result = await insert(campaignId, 0);
-    attached += Number(result.meta?.changes ?? 0);
-  }
-  // A brand-new shared Flow keeps a mirror while it has associations, so rollback reads and the
-  // runtime-preparation scope can still find it without going through campaign_flows.
-  if (attached > 0) await refreshFlowCampaignMirror(db, flowId);
+      .bind(targetIds, flowId, seed.schema_revision, seed.runtime_revision),
+    db.prepare("SELECT changes() AS attached"),
+    db.prepare(`${MIRROR_UPDATE_SQL} AND changes() > 0`).bind(flowId, flowId),
+  ]);
+  if (results[0].results?.length) return { attached: 0, skipped: requested.length, conflict: "legacy_slot" };
+  const attached = Number((results[3].results?.[0] as { attached?: number } | undefined)?.attached ?? 0);
   return { attached, skipped: requested.length - attached };
 }
 
@@ -257,6 +250,22 @@ export async function mirrorFlowRoutingToAssociation(
   if (!ID.test(flowId) || !previous || changed.length === 0) return;
   const seed = await flowRoutingSeed(db, flowId);
   if (!seed) return;
+  const query = flowRoutingAssociationQuery(flowId, previous, seed, changed);
+  if (query)
+    await db
+      .prepare(query.sql)
+      .bind(...query.params)
+      .run();
+}
+
+/** The Flow writer puts this statement in the parent CAS transaction. */
+export function flowRoutingAssociationQuery(
+  flowId: string,
+  previous: Partial<CampaignFlowPatch>,
+  next: Record<string, unknown> | FlowRoutingSeed,
+  changed: ReadonlyArray<keyof CampaignFlowPatch>,
+): EntityQuery | null {
+  if (!changed.length) return null;
   const assignments: string[] = [];
   // SET placeholders and WHERE placeholders are separate runs in the emitted SQL, so their bindings
   // must be collected separately — interleaving them only happens to line up for one changed field.
@@ -269,53 +278,53 @@ export async function mirrorFlowRoutingToAssociation(
   // Campaign; demotions to Regular are unconditional. The exclusion must apply to the
   // is_default CASE only — folding it into the statement's WHERE as `campaign_id <> ?` excluded
   // the entire row and silently cancelled weight/position/state propagation for that Campaign.
-  const holderCampaigns: string[] = [];
-  const seedKind = Number(seed.is_default);
-  if (changed.includes("is_default") && seedKind !== 0) {
-    const holders = await db
-      .prepare(
-        `SELECT DISTINCT campaign_id FROM campaign_flows
-         WHERE is_default = ? AND flow_id <> ?
-           AND campaign_id IN (SELECT campaign_id FROM campaign_flows WHERE flow_id = ?)`,
-      )
-      .bind(seedKind, flowId, flowId)
-      .all<{ campaign_id: string }>();
-    for (const row of holders.results ?? []) holderCampaigns.push(String(row.campaign_id));
-  }
-  const holderPlaceholders = holderCampaigns.map(() => "?").join(", ");
-  const holderPredicate = holderCampaigns.length ? `campaign_id NOT IN (${holderPlaceholders})` : "1";
   for (const field of changed) {
     const prior = value(field, previous[field]);
-    const slotCondition =
-      field === "is_default" && holderCampaigns.length ? `${holderPredicate} AND ${field} = ?` : `${field} = ?`;
+    const slot = field === "is_default" && Number(next.is_default) !== 0;
+    const slotCondition = slot
+      ? `NOT EXISTS (SELECT 1 FROM campaign_flows held WHERE held.campaign_id=cf.campaign_id AND held.flow_id<>cf.flow_id AND held.is_default=?) AND ${field}=?`
+      : `${field} = ?`;
     assignments.push(`${field} = CASE WHEN ${slotCondition} THEN ? ELSE ${field} END`);
-    if (field === "is_default" && holderCampaigns.length)
-      setBindings.push(...holderCampaigns, prior, value(field, seed[field]));
-    else setBindings.push(prior, value(field, seed[field]));
+    if (slot) setBindings.push(Number(next.is_default));
+    setBindings.push(prior, value(field, next[field]));
     guard.push(`${field} = ?`);
     guardBindings.push(prior);
   }
   assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
-  guard.push("flow_id = ?");
-  guardBindings.push(flowId);
-  await db
-    .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE ${guard.join(" AND ")}`)
-    .bind(...setBindings, ...guardBindings)
-    .run();
+  return {
+    sql: `UPDATE campaign_flows AS cf SET ${assignments.join(", ")} WHERE (${guard.join(" OR ")}) AND flow_id = ?
+      AND EXISTS (SELECT 1 FROM flows WHERE id=cf.flow_id AND runtime_revision=? AND archived_at IS NULL)`,
+    params: [...setBindings, ...guardBindings, flowId, next.runtime_revision],
+  };
 }
 
-export async function detachFlow(db: D1Database, flowId: string, campaignId: string): Promise<boolean> {
+export async function detachFlow(
+  db: D1Database,
+  flowId: string,
+  campaignId: string,
+  guard: (query: EntityQuery) => EntityQuery = (query) => query,
+): Promise<boolean> {
   if (!ID.test(flowId) || !ID.test(campaignId)) return false;
-  // The delete and the mirror recompute are one batch: D1 runs a batch atomically, so no reader
-  // can observe a Flow that is unlinked but still resolving through a stale `flows.campaign_id`.
-  // A crash between the two statements would otherwise leave the detached Campaign serving it.
-  const [deleted] = await db.batch([
-    db.prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ?").bind(campaignId, flowId),
-    // Recompute unconditionally: the statement is keyed by flow_id, so it is already a no-op when
-    // nothing was deleted, and keeping it in the same batch is what makes the ordering a guarantee.
-    db.prepare(MIRROR_UPDATE_SQL).bind(flowId, flowId),
+  // Update the compatibility mirror and delete the explicit pair in one atomic batch.
+  // A mirror-only Flow is a member only when it has no explicit associations.
+  const query = guard({
+    sql: `UPDATE flows SET campaign_id = (
+      SELECT campaign_id FROM campaign_flows WHERE flow_id = flows.id AND campaign_id <> ?
+      ORDER BY CAST(campaign_id AS INTEGER), campaign_id LIMIT 1
+    ) WHERE id = ? AND (
+      EXISTS (SELECT 1 FROM campaign_flows WHERE flow_id = flows.id AND campaign_id = ?)
+      OR (campaign_id = ? AND NOT EXISTS (SELECT 1 FROM campaign_flows WHERE flow_id = flows.id))
+    )`,
+    params: [campaignId, flowId, campaignId, campaignId],
+  });
+  const [updated, deleted] = await db.batch([
+    db.prepare(query.sql).bind(...query.params),
+    // changes() refers to the preceding guarded parent UPDATE, excluding trigger writes.
+    db
+      .prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ? AND changes() > 0")
+      .bind(campaignId, flowId),
   ]);
-  return Number(deleted.meta?.changes ?? 0) > 0;
+  return Number(updated.meta?.changes ?? 0) > 0 || Number(deleted.meta?.changes ?? 0) > 0;
 }
 
 export async function updateCampaignFlow(
@@ -323,22 +332,33 @@ export async function updateCampaignFlow(
   flowId: string,
   campaignId: string,
   patch: CampaignFlowPatch,
+  guard: (query: EntityQuery) => EntityQuery = (query) => query,
 ): Promise<CampaignFlowWriteResult> {
   if (!ID.test(flowId) || !ID.test(campaignId)) return { ok: false, reason: "not_found" };
-  const assignments: string[] = [];
-  const bindings: unknown[] = [];
-  for (const field of PATCH_FIELDS) {
-    const value = patch[field];
-    if (value === undefined) continue;
-    assignments.push(`${field} = ?`);
-    bindings.push(value);
-  }
-  if (assignments.length === 0) return { ok: true };
-  assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+  const fields = PATCH_FIELDS.filter((field) => patch[field] !== undefined);
+  if (!fields.length) return { ok: true };
+  const values = PATCH_FIELDS.map((field) => patch[field] ?? null);
+  const seed = PATCH_FIELDS.map((field) => `COALESCE(?, cf.${field}, f.${field})`).join(", ");
+  const assignments = fields.map((field) => `${field} = excluded.${field}`).join(", ");
+  const query = guard({
+    sql: `INSERT INTO campaign_flows (campaign_id, flow_id, ${PATCH_FIELDS.join(", ")}, created_at, updated_at)
+      SELECT c.id, f.id, ${seed}, f.created_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      FROM flows f
+      JOIN campaigns c ON c.id = ? AND c.archived_at IS NULL
+      LEFT JOIN campaign_flows cf ON cf.campaign_id = ? AND cf.flow_id = f.id
+      WHERE f.id = ? AND f.archived_at IS NULL AND (
+        cf.flow_id IS NOT NULL OR (f.campaign_id = ? AND
+          NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id = f.id))
+      )`,
+    params: [...values, campaignId, campaignId, flowId, campaignId],
+  });
   try {
     const result = await db
-      .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE campaign_id = ? AND flow_id = ?`)
-      .bind(...bindings, campaignId, flowId)
+      .prepare(
+        `${query.sql}
+         ON CONFLICT(campaign_id, flow_id) DO UPDATE SET ${assignments}, updated_at = excluded.updated_at`,
+      )
+      .bind(...query.params)
       .run();
     return Number(result.meta?.changes ?? 0) > 0 ? { ok: true } : { ok: false, reason: "not_found" };
   } catch (error) {

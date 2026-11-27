@@ -32,6 +32,34 @@ describe("active Campaign route preservation", () => {
     });
   });
 
+  it("rejects archiving a Flow with an explicit association even when its legacy mirror matches", async () => {
+    DB.raw.exec(
+      "UPDATE campaigns SET state='inactive' WHERE id=1; INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('1',1)",
+    );
+    const response = await call();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ referencedBy: ["1"] });
+    expect(DB.raw.prepare("SELECT archived_at FROM flows WHERE id=1").get()).toEqual({ archived_at: null });
+    expect(DB.raw.prepare("SELECT count(*) AS n FROM campaign_flows WHERE flow_id=1").get()).toEqual({ n: 1 });
+  });
+
+  it("rejects archiving when a Campaign attaches after the preflight", async () => {
+    DB.raw.exec("UPDATE campaigns SET state='inactive' WHERE id=1");
+    const prepare = DB.prepare;
+    let injected = false;
+    DB.prepare = ((sql: string) => {
+      if (!injected && sql.startsWith("UPDATE flows SET archived_at")) {
+        injected = true;
+        DB.raw.exec("INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('1',1)");
+      }
+      return prepare(sql);
+    }) as typeof DB.prepare;
+    const response = await call();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ referencedBy: ["1"] });
+    expect(DB.raw.prepare("SELECT archived_at FROM flows WHERE id=1").get()).toEqual({ archived_at: null });
+  });
+
   it.each(["pause", "archive", "move", "filter", "weight"])(
     "rejects removing the only executable route through %s",
     async (kind) => {
