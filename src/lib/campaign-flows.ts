@@ -287,6 +287,22 @@ export async function mirrorFlowRoutingToAssociation(
   if (!ID.test(flowId) || !previous || changed.length === 0) return;
   const seed = await flowRoutingSeed(db, flowId);
   if (!seed) return;
+  const query = flowRoutingAssociationQuery(flowId, previous, seed, changed);
+  if (query)
+    await db
+      .prepare(query.sql)
+      .bind(...query.params)
+      .run();
+}
+
+/** The Flow writer puts this statement in the parent CAS transaction. */
+export function flowRoutingAssociationQuery(
+  flowId: string,
+  previous: Partial<CampaignFlowPatch>,
+  next: Record<string, unknown> | FlowRoutingSeed,
+  changed: ReadonlyArray<keyof CampaignFlowPatch>,
+): EntityQuery | null {
+  if (!changed.length) return null;
   const assignments: string[] = [];
   // SET placeholders and WHERE placeholders are separate runs in the emitted SQL, so their bindings
   // must be collected separately — interleaving them only happens to line up for one changed field.
@@ -299,38 +315,24 @@ export async function mirrorFlowRoutingToAssociation(
   // Campaign; demotions to Regular are unconditional. The exclusion must apply to the
   // is_default CASE only — folding it into the statement's WHERE as `campaign_id <> ?` excluded
   // the entire row and silently cancelled weight/position/state propagation for that Campaign.
-  const holderCampaigns: string[] = [];
-  const seedKind = Number(seed.is_default);
-  if (changed.includes("is_default") && seedKind !== 0) {
-    const holders = await db
-      .prepare(
-        `SELECT DISTINCT campaign_id FROM campaign_flows
-         WHERE is_default = ? AND flow_id <> ?
-           AND campaign_id IN (SELECT campaign_id FROM campaign_flows WHERE flow_id = ?)`,
-      )
-      .bind(seedKind, flowId, flowId)
-      .all<{ campaign_id: string }>();
-    for (const row of holders.results ?? []) holderCampaigns.push(String(row.campaign_id));
-  }
-  const holderPlaceholders = holderCampaigns.map(() => "?").join(", ");
-  const holderPredicate = holderCampaigns.length ? `campaign_id NOT IN (${holderPlaceholders})` : "1";
   for (const field of changed) {
     const prior = value(field, previous[field]);
-    const slotCondition =
-      field === "is_default" && holderCampaigns.length ? `${holderPredicate} AND ${field} = ?` : `${field} = ?`;
+    const slot = field === "is_default" && Number(next.is_default) !== 0;
+    const slotCondition = slot
+      ? `NOT EXISTS (SELECT 1 FROM campaign_flows held WHERE held.campaign_id=cf.campaign_id AND held.flow_id<>cf.flow_id AND held.is_default=?) AND ${field}=?`
+      : `${field} = ?`;
     assignments.push(`${field} = CASE WHEN ${slotCondition} THEN ? ELSE ${field} END`);
-    if (field === "is_default" && holderCampaigns.length)
-      setBindings.push(...holderCampaigns, prior, value(field, seed[field]));
-    else setBindings.push(prior, value(field, seed[field]));
+    if (slot) setBindings.push(Number(next.is_default));
+    setBindings.push(prior, value(field, next[field]));
     guard.push(`${field} = ?`);
     guardBindings.push(prior);
   }
   assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
-  guardBindings.push(flowId);
-  await db
-    .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE (${guard.join(" OR ")}) AND flow_id = ?`)
-    .bind(...setBindings, ...guardBindings)
-    .run();
+  return {
+    sql: `UPDATE campaign_flows AS cf SET ${assignments.join(", ")} WHERE (${guard.join(" OR ")}) AND flow_id = ?
+      AND EXISTS (SELECT 1 FROM flows WHERE id=cf.flow_id AND runtime_revision=? AND archived_at IS NULL)`,
+    params: [...setBindings, ...guardBindings, flowId, next.runtime_revision],
+  };
 }
 
 export async function detachFlow(

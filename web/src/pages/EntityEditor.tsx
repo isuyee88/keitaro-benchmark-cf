@@ -1268,6 +1268,7 @@ export default function EntityEditor({
   // Attach 选择器（共享 Flow 关联到当前 Campaign）与逐行关联编辑的进行中标记。
   const [attachOpen, setAttachOpen] = useState(false);
   const [associationBusy, setAssociationBusy] = useState<string | null>(null);
+  const [associationReset, setAssociationReset] = useState(0);
   const [favouriteFlowsOnly, setFavouriteFlowsOnly] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   const [filterDraftCount, setFilterDraftCount] = useState<FlowFilterDraftCount>();
@@ -1517,14 +1518,17 @@ export default function EntityEditor({
   const updateAssociation = useMutation({
     mutationFn: ({ flowId, patch }: { flowId: string; patch: CampaignFlowAssociationPatch }) =>
       updateFlowAssociation(flowId, String(id), patch),
-    onSuccess: () => {
+    onSuccess: async () => {
       setFlowActionError("");
-      void flowsQ.refetch();
+      await flowsQ.refetch();
       flowStatsQ.refetch();
     },
     // 409 = 该 Campaign 已有别的 Default/Forced Flow；原地报错，绝不做乐观更新。
     onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
-    onSettled: () => setAssociationBusy(null),
+    onSettled: () => {
+      setAssociationBusy(null);
+      setAssociationReset((value) => value + 1);
+    },
   });
   const detachMutation = useMutation({
     mutationFn: (flowId: string) => detachFlowFromCampaign(flowId, String(id)),
@@ -2587,6 +2591,7 @@ export default function EntityEditor({
                         </td>
                         <td>
                           <input
+                            key={`weight-${f.weight}-${associationReset}`}
                             aria-label={`Weight for ${String(f.name ?? f.id)}`}
                             className="tc-input w-16"
                             data-testid={`campaign-flow-weight-${f.id}`}
@@ -2599,13 +2604,18 @@ export default function EntityEditor({
                             // 失焦才写：每敲一个字符就 PATCH 会放大冲突面并打散 rotation 重算。
                             onBlur={(e) => {
                               const next = Number(e.target.value);
-                              if (!Number.isInteger(next) || next === Number(f.weight)) return;
+                              if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
+                                e.target.value = String(f.weight ?? 0);
+                                return;
+                              }
+                              if (next === Number(f.weight)) return;
                               patchAssociation(String(f.id), { weight: next });
                             }}
                           />
                         </td>
                         <td>
                           <input
+                            key={`position-${f.position}-${associationReset}`}
                             aria-label={`Position for ${String(f.name ?? f.id)}`}
                             className="tc-input w-16"
                             data-testid={`campaign-flow-position-${f.id}`}
@@ -2617,7 +2627,11 @@ export default function EntityEditor({
                             defaultValue={String(f.position ?? "")}
                             onBlur={(e) => {
                               const next = Number(e.target.value);
-                              if (!Number.isInteger(next) || next === Number(f.position)) return;
+                              if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
+                                e.target.value = String(f.position ?? 0);
+                                return;
+                              }
+                              if (next === Number(f.position)) return;
                               patchAssociation(String(f.id), { position: next });
                             }}
                           />

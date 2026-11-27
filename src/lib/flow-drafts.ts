@@ -17,7 +17,7 @@ import {
   attachFlows,
   detachFlow,
   listFlowCampaigns,
-  mirrorFlowRoutingToAssociation,
+  flowRoutingAssociationQuery,
   type CampaignFlowPatch,
 } from "./campaign-flows";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
@@ -26,6 +26,7 @@ import { validateCampaignTransferTarget } from "./campaign-transfer";
 import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from "./tracking-readiness";
 import { prepareFlowDeliveryRuntime } from "./runtime-publication";
 import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
+import { flowCampaignIdsSql } from "./flow-visibility";
 import { prepareIndependentOfferTargets } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
@@ -349,7 +350,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         .first<Record<string, unknown>>();
       // Project exactly the same field-wise propagation as mirrorFlowRoutingToAssociation.
       // A Campaign override survives even when another inherited field changes in this save.
-      const effective = { ...data };
+      const effective: Record<string, unknown> = { ...data };
       if (association) {
         for (const field of ROUTING_FIELDS)
           if (!equal(association[field], before![field])) effective[field] = association[field];
@@ -415,6 +416,10 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, preparedId, data);
   const guards: string[] = [];
   const guardParams: unknown[] = [];
+  if (id) {
+    guards.push(`${flowCampaignIdsSql()} = ?`);
+    guardParams.push(JSON.stringify(before!.campaign_ids));
+  }
   const deliveryGuards: LandingPublicationGuard[] = [];
   if (checkDelivery && next.landing_offer_mode === "paired" && !next.direct_url && !next.action_type) {
     const references = gatherPreparedFlowTargetReferences(
@@ -529,6 +534,15 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     params: parentParams,
   });
   const statements = [c.env.DB.prepare(parentQuery.sql).bind(...parentQuery.params)];
+  if (id && before) {
+    const propagation = flowRoutingAssociationQuery(
+      id,
+      before as Partial<CampaignFlowPatch>,
+      data,
+      ROUTING_FIELDS.filter((field) => !equal(before[field], next[field])),
+    );
+    if (propagation) statements.push(c.env.DB.prepare(propagation.sql).bind(...propagation.params));
+  }
   for (const collection of collections) {
     if (before && equal(before[collection.result] ?? [], children[collection.key])) continue;
     // New revision is unique to this successful schema CAS. A loser can never alter children.
@@ -599,18 +613,6 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   if (before?.campaign_id && next.campaign_id && String(before.campaign_id) !== String(next.campaign_id))
     await detachFlow(c.env.DB, flowId, String(before.campaign_id));
   if (next.campaign_id) await attachFlows(c.env.DB, flowId, [String(next.campaign_id)]);
-  // The hot path reads weight/position/is_default/state/collect_clicks from the association, so an
-  // edit that only changed the Flow row would otherwise keep routing on the seeded values.
-  // Only fields that actually changed are pushed, and only into associations still holding the
-  // pre-edit value — a Campaign's own override through the attach API survives untouched.
-  await mirrorFlowRoutingToAssociation(
-    c.env.DB,
-    flowId,
-    before
-      ? (Object.fromEntries(ROUTING_FIELDS.map((field) => [field, before[field]])) as Partial<CampaignFlowPatch>)
-      : null,
-    ROUTING_FIELDS.filter((field) => !before || !equal(before[field], next[field])),
-  );
   const campaigns = new Set([
     ...linkedCampaigns,
     ...(before?.campaign_id ? [String(before.campaign_id)] : []),
