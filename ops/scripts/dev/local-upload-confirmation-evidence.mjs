@@ -20,6 +20,7 @@ import {
 } from "../ci/do-lifecycle.mjs";
 import { activeDeployment, releaseFromCloudflare } from "../ci/release-record.mjs";
 import { localReleaseGatePasses } from "./local-release-evidence.mjs";
+import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
 import { assertReleaseVerification, parseVerificationOutput } from "./release-verification-profile.mjs";
 
 export const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -75,6 +76,7 @@ export const CAPTURE_FAIL_FILES = Object.freeze([...ORIGINAL_FILES, ...CAPTURE_F
 export const POST_UPLOAD_FILES = Object.freeze([...ORIGINAL_FILES, "local-source-evidence.json"].sort());
 /** 部署后域对账证据（local-deploy upload 步骤写入 release 目录），属于允许的诊断附件，不计入形状比对。 */
 const ALLOWED_DIAGNOSTIC_EXTRA = "domain-reconcile.json";
+const FIXTURE_ARCHIVE = "fixture-stage-archive.json";
 /** upload 步骤抛错（CLI 非零但工作流可能已切流）的归档形状：缺 upload-result.json，
  *  仍带 prepare 阶段写入的 local-source-evidence.json。2026-11-16 release 9aebbe6e 实测。 */
 export const UPLOAD_THREW_FILES = Object.freeze(
@@ -112,9 +114,17 @@ export const AUTHORITY_MODULES = Object.freeze(
       "ops/scripts/ci/progression-capture-release.mjs",
     ]),
 );
+export const authorityModulesForStages = (...stages) =>
+  stages.some((s) => s?.mode === "local-fixture+remote-contract")
+    ? [...AUTHORITY_MODULES, "ops/scripts/dev/fixture-stage-evidence.mjs", "ops/scripts/dev/local-fixture.mjs"]
+    : AUTHORITY_MODULES;
 export const TRACKER_CONFIRMATION_PATHS = Object.freeze(
   new Set([
     ...AUTHORITY_MODULES,
+    "ops/scripts/dev/fixture-stage-evidence.mjs",
+    "ops/scripts/dev/fixture-stage.test.mjs",
+    "ops/scripts/dev/local-fixture.mjs",
+    "ops/scripts/dev/local-fixture.test.mjs",
     ...AUTHORITY_MODULES.filter((p) => p.endsWith(".mjs")).map((p) => p.replace(/\.mjs$/, ".test.mjs")),
     "ops/scripts/dev/local-deploy.mjs",
     "ops/scripts/dev/local-deploy.test.mjs",
@@ -163,9 +173,11 @@ export function readOriginalArchive(common, releaseId) {
   const directory = join(common, "local-releases", releaseId);
   assertNoSymlink(directory);
   // domain-reconcile.json 是部署后对账写入的诊断附件；任何失败形状都可能带它，比对前剔除（不参与哈希）。
-  const present = readdirSync(directory)
+  const names = readdirSync(directory)
     .filter((name) => name !== ALLOWED_DIAGNOSTIC_EXTRA)
     .sort();
+  const hasFixture = names.includes(FIXTURE_ARCHIVE);
+  const present = names.filter((name) => name !== FIXTURE_ARCHIVE);
   // 三种合法失败形状：upload 阶段失败（八文件）、capture-register 阶段失败（多四件验证产物）、
   // upload 抛错但可能已切流（缺 upload-result.json，仍含 local-source-evidence.json）。
   const isUploadShape = canonical(present) === canonical([...ORIGINAL_FILES].sort());
@@ -180,13 +192,15 @@ export function readOriginalArchive(common, releaseId) {
       : isUploadThrewShape
         ? "upload-threw"
         : "post-upload-failed";
-  const manifestNames = isUploadShape
+  const originalNames = isUploadShape
     ? ORIGINAL_FILES
     : isCaptureShape
       ? CAPTURE_FAIL_FILES
       : isUploadThrewShape
         ? UPLOAD_THREW_FILES
         : POST_UPLOAD_FILES;
+  // Fixture evidence is authority, never a discarded diagnostic attachment.
+  const manifestNames = hasFixture ? [...originalNames, FIXTURE_ARCHIVE].sort() : originalNames;
   const files = manifestNames.map((path) => {
     const bytes = readSafeBytes(join(directory, path));
     return { path, sha256: digest(bytes), bytes: bytes.length };
@@ -200,7 +214,14 @@ export function readOriginalArchive(common, releaseId) {
 }
 
 /** Only the known completed-upload/failed-after-upload boundary is eligible. */
-export function validateOriginalUpload({ original, historicalProof, source, previousSource, floorEvidenceSha256 }) {
+export function validateOriginalUpload({
+  original,
+  historicalProof,
+  source,
+  previousSource,
+  floorEvidenceSha256,
+  gitRead,
+}) {
   const r = original.records,
     release = r["release.json"],
     plan = r["do-lifecycle-plan.json"],
@@ -265,6 +286,12 @@ export function validateOriginalUpload({ original, historicalProof, source, prev
     localReleaseGatePasses({ ...historicalProof, mainSha: historicalProof.mergeSha }, release.sha),
     "original_stage_receipts",
   );
+  if (historicalProof.stage.mode === "local-fixture+remote-contract") {
+    assert.equal(typeof gitRead, "function", "original_fixture_git_reader");
+    verifyFixtureReleaseArchive(historicalProof.stage, r[FIXTURE_ARCHIVE], (args) => gitRead(args, false));
+    if (r["local-source-evidence.json"])
+      same(r["local-source-evidence.json"].stage, historicalProof.stage, "original_fixture_stage");
+  } else assert.ok(!r[FIXTURE_ARCHIVE], "unexpected_fixture_archive");
   same(protocol.source, source, "original_source_protocol");
   same(protocol.previousSource, previousSource, "original_previous_source");
   same(
@@ -532,7 +559,7 @@ function validateConfirmedUpload(
   );
   same(
     context.authorityFiles?.map((f) => f.path),
-    AUTHORITY_MODULES,
+    authorityModulesForStages(historicalProof.stage, toolProof.stage),
     "confirmation_authority_modules",
   );
   for (const module of context.authorityFiles)
@@ -564,6 +591,7 @@ function validateConfirmedUpload(
     source: actualSource,
     previousSource,
     floorEvidenceSha256,
+    gitRead,
   });
   for (const [key, value] of Object.entries(validated)) same(context[key], value, "confirmation_original_" + key);
   same(protocol.candidate, context.source.protocol, "confirmation_protocol");

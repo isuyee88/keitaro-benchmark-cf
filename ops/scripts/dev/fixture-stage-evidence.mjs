@@ -29,6 +29,27 @@ export const FIXTURE_BUSINESS_FIELDS = [
 export const selectFixtureBusiness = (r) => Object.fromEntries(FIXTURE_BUSINESS_FIELDS.map((k) => [k, r?.[k]]));
 export const remoteCoveragePasses = (r, required) =>
   Array.isArray(required) && Array.isArray(r?.coverage) && required.every((c) => r.coverage.includes(c));
+const TOOLING_PATHS = new Set([
+  ...[
+    "cloudflare-dev",
+    "fixture-stage",
+    "fixture-stage-evidence",
+    "local-fixture",
+    "local-fixture-check",
+    "remote-contract",
+    "stage-verify",
+    "local-release-evidence",
+    "local-deploy",
+    "local-reader-floor",
+    "manual-release",
+    "local-upload-confirmation",
+    "local-upload-confirmation-evidence",
+    "local-upload-confirmation-adapter",
+  ].flatMap((name) => [`ops/scripts/dev/${name}.mjs`, `ops/scripts/dev/${name}.test.mjs`]),
+  "ops/scripts/dev/cloudflare-dev.ts",
+  "ops/scripts/dev/local-fixture-worker.ts",
+  "ops/scripts/dev/local-fixture.d.mts",
+]);
 export function toolingPathsOnly(paths) {
   return (
     Array.isArray(paths) &&
@@ -38,11 +59,56 @@ export function toolingPathsOnly(paths) {
       (p) =>
         typeof p === "string" &&
         !p.split("/").includes("..") &&
-        /^(?:AGENTS\.md|vite\.config\.ts|package(?:-lock)?\.json|docs\/.+\.md|\.codex\/\.agents\/skills\/(?:track-delivery|codex-lifecycle)\/SKILL\.md|ops\/runbook\/.+\.md|ops\/fixtures\/local-development\.sql|ops\/scripts\/dev\/[\w.-]+\.(?:mjs|mts|ts))$/.test(
-          p,
-        ),
+        (TOOLING_PATHS.has(p) ||
+          /^(?:AGENTS\.md|vite\.config\.ts|package\.json|docs\/.+\.md|\.codex\/\.agents\/skills\/(?:track-delivery|codex-lifecycle)\/SKILL\.md|ops\/runbook\/.+\.md|ops\/fixtures\/local-development\.sql)$/.test(
+            p,
+          )),
     )
   );
+}
+
+// These exact reviewed bootstrap templates preserve the production Vite branch.
+// Updating them requires an explicit review of the production configuration too.
+const REVIEWED_BUILD_INPUTS = {
+  "vite.config.ts": [
+    "6091df6262a7801e6c2fdb5523b375f2c8ef7b226d6beb6b7398ad21aac229d7",
+    "b304088328062d874876f781ca5cb1b405fb0300f96dfdfb17b7703af9cc66f9",
+  ],
+  "ops/scripts/dev/cloudflare-dev.ts": [
+    "d0cfe02a3efdf70fd250c9eb1eaf83c1e22fe4752ed9a2c504989683d516f299",
+    "7437e49a6b199b4296e884ff7e7429d4c40f654c171efed499da0dcbbf336a7b",
+  ],
+  "ops/scripts/dev/local-fixture.mjs": [null, "6a98b72856c6cb12f58af67fd5d9bc411228f38f1f3632e301cc2415d4ec48eb"],
+};
+const LOCAL_SCRIPTS = {
+  "dev:local": "vite dev --mode offline",
+  "fixture:local": "node ops/scripts/dev/local-fixture.mjs",
+  "contract:remote": "node ops/scripts/dev/remote-contract.mjs",
+};
+export function verifyToolingContent(base, head, paths, git) {
+  if (paths.includes("package-lock.json")) throw Error("Dependency lock must remain unchanged");
+  if (paths.includes("package.json")) {
+    const before = JSON.parse(git(["show", `${base}:package.json`])),
+      after = JSON.parse(git(["show", `${head}:package.json`]));
+    const withoutLocalScripts = (p) => ({
+      ...p,
+      scripts: Object.fromEntries(Object.entries(p.scripts ?? {}).filter(([k]) => !Object.hasOwn(LOCAL_SCRIPTS, k))),
+    });
+    if (!isDeepStrictEqual(withoutLocalScripts(before), withoutLocalScripts(after)))
+      throw Error("Unreviewed package dependencies, metadata or production scripts");
+    for (const [key, command] of Object.entries(LOCAL_SCRIPTS))
+      if (before.scripts?.[key] !== after.scripts?.[key] && after.scripts?.[key] !== command)
+        throw Error("Unreviewed package development script");
+  }
+  for (const [path, [previous, candidate]] of Object.entries(REVIEWED_BUILD_INPUTS)) {
+    if (!paths.includes(path)) continue;
+    const before =
+      previous === null && !String(git(["ls-tree", "--name-only", base, "--", path])).trim()
+        ? null
+        : digest(git(["show", `${base}:${path}`]));
+    if (![previous, candidate].includes(before) || digest(git(["show", `${head}:${path}`])) !== candidate)
+      throw Error("Unreviewed production build input: " + path);
+  }
 }
 export function validFixtureIdentity(f) {
   return (
@@ -159,6 +225,7 @@ export function verifyFixtureGitInputs(s, git) {
     .filter(Boolean);
   if (!toolingPathsOnly(paths) || !isDeepStrictEqual(paths, s.scope.changedPaths))
     throw Error("Fixture scope differs from Git objects");
+  verifyToolingContent(s.scope.baseHead, head, paths, git);
   const names = String(git(["ls-tree", "-r", "--name-only", tree, "--", "migrations/"]))
     .trim()
     .split(/\r?\n/)
@@ -186,6 +253,7 @@ export function verifyRemoteGitScope(remote, head, git) {
     .split(/\r?\n/)
     .filter(Boolean);
   if (!toolingPathsOnly(paths)) throw Error("Deployed scope includes untested production changes");
+  verifyToolingContent(deployed, head, paths, git);
 }
 
 export function verifyFixtureReleaseArchive(stage, archive, git) {

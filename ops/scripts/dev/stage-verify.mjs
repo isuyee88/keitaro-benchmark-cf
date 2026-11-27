@@ -111,6 +111,8 @@ export async function executeStageVerification({ base, check, mode, contract }, 
   if (!HASH.test(scriptHash ?? "")) blocked("business script hash is unavailable");
   const cached = await io.cached(source.head);
   if (
+    cached?.stage?.version === 1 &&
+    cached.stage.mode === "local-remote" &&
     validLocalStage(cached?.stage, source.head, source.tree) &&
     cached.stage.check?.sha256 === scriptHash &&
     cached.stage.business.base === base &&

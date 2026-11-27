@@ -53,7 +53,11 @@ node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8811 --check ops/s
 
 本次 profile 固定为 `development-tooling`。stage 记录基线 `origin/main` 和全部变更路径，重新读取 Git 对象核验；远端已部署 tag 必须是候选的祖先，且从该部署到候选的完整差异也必须符合此 profile。这允许 main 在部署后增加文档，但阻止未实测的生产改动藏在 main 基线中。允许工具、fixture、Vite 配置和文档改动；`src/`、`web/`、`shared/`、迁移及生产 Wrangler 配置改动拒绝进入此 profile。不能通过填写新 capability 字符串扩充授权。其他模块必须先设计、实现并独立审查对应真实能力的检查与验证器，或继续使用 `local-remote`。
 
+范围同时受内容约束：`package-lock.json` 必须不变，package 的依赖、元数据和生产命令保持基线一致，仅允许精确的 `dev:local`、`fixture:local`、`contract:remote` 命令。Vite、`cloudflare-dev.ts` 与新增引导模块使用受审的基线/候选字节 hash 模板；调整这些模板必须重新审查生产构建分支，不能仅因文件属于工具目录而放行。其他脚本限于本模块明确列出的文件，排除无关的构建依赖和 deploy-retry。上述内容约束同时作用于 main 基线与已部署版本两个范围。
+
 归档在 Git common-dir 的 `local-release-evidence/<HEAD>/`。`stage.json` v2 将 `business.json` 与 `remote-contract.json` 的字节 hash 独立绑定到 HEAD/tree、脚本、完整 schema/fixture/tooling 与构建产物。发布读取器重新核对 Git 中的脚本/fixture/迁移和基线差异，拒绝伪造、篡改或缺失的分层记录。远端保留实际 installed version/tag/schema，`executesCandidate=false`；本地 `remoteBindings=false`、`mocked=false` 表示真实本地应用使用合成数据库，不表示真实云端业务。
+
+故障续验保留四类原始失败形状；v2 的 `fixture-stage-archive.json` 必须进入字节 manifest，并依据原始 stage 重新检查业务/远端 hash 与 Git 来源，缺失、改写或来源变化均拒绝。新 v2 确认还绑定 fixture 验证器源码；旧 v1 authority 清单保持原语义。旧 CLI 只能复用 `version=1/mode=local-remote`，不能绕过 v2 的当前远端重新探测。
 
 `fixture-build.json` 与 `fixture-local.json` 是独立缓存，不是发布证书。未变 build 与本地旅程可在远端故障后复用；每次 stage 都重新做两个小范围只读契约请求，确认部署没有漂移。失败首先撤销 `stage.json` 并写脱敏 `stage-failure.json`，旧成功不能继续授权当前候选。fixture/schema/脚本/环境改变重跑本地旅程，源码或 artifact 改变重建。开发中的 exercise 报告永远不能认证。
 

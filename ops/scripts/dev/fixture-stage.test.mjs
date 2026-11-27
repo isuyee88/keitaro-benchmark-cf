@@ -157,6 +157,80 @@ test("unchanged work reuses build and local journey but probes current remote id
   assert.deepEqual(state.calls, ["invalidate", "remote", "persist"]);
 });
 
+test("legacy CLI cannot reuse a v2 certificate without its mandatory remote probe", async () => {
+  const { state, io } = setup();
+  await executeStageVerification(args, io);
+  io.runCheck = () => {
+    throw Error("legacy checker cannot certify fixture mode");
+  };
+  await assert.rejects(executeStageVerification({ base: args.base, check: args.check }, io), /legacy checker/);
+  assert.equal(state.stage, null);
+});
+
+test("tooling scope constrains package contents and reviewed production Vite inputs in both ranges", async () => {
+  const baselinePackage = JSON.parse(readFileSync("package.json", "utf8"));
+  delete baselinePackage.scripts["fixture:local"];
+  delete baselinePackage.scripts["contract:remote"];
+  const candidatePackage = JSON.parse(readFileSync("package.json", "utf8"));
+  const git = (argv) =>
+    argv[0] === "show"
+      ? argv[1].startsWith(baseHead + ":")
+        ? JSON.stringify(baselinePackage)
+        : JSON.stringify(candidatePackage)
+      : argv[0] === "diff"
+        ? "package.json"
+        : "";
+  evidence.verifyToolingContent(baseHead, head, ["package.json"], git);
+  for (const mutate of [
+    (p) => {
+      p.dependencies.hono = "0.0.0";
+    },
+    (p) => {
+      p.scripts.build = "node arbitrary-build.mjs";
+    },
+    (p) => {
+      p.scripts["contract:remote"] = "curl https://example.com";
+    },
+  ]) {
+    const altered = structuredClone(candidatePackage);
+    mutate(altered);
+    const changedGit = (a) => (a[0] === "show" && a[1] === `${head}:package.json` ? JSON.stringify(altered) : git(a));
+    assert.throws(() => evidence.verifyToolingContent(baseHead, head, ["package.json"], changedGit), /package/);
+    assert.throws(
+      () => evidence.verifyRemoteGitScope({ deployed: { tag: `gh-${baseHead}` } }, head, changedGit),
+      /package/,
+    );
+    assert.throws(
+      () =>
+        evidence.verifyFixtureGitInputs({ head, tree, scope: { baseHead, changedPaths: ["package.json"] } }, (a) =>
+          a[0] === "rev-parse" ? tree : changedGit(a),
+        ),
+      /package/,
+    );
+  }
+  assert.equal(evidence.toolingPathsOnly(["package-lock.json"]), false);
+  assert.equal(evidence.toolingPathsOnly(["ops/scripts/dev/analytics-engine-lifecycle.mjs"]), false);
+  assert.equal(evidence.toolingPathsOnly(["ops/scripts/dev/deploy-retry.mjs"]), false);
+  for (const path of ["vite.config.ts", "ops/scripts/dev/cloudflare-dev.ts", "ops/scripts/dev/local-fixture.mjs"]) {
+    const current = readFileSync(path);
+    evidence.verifyToolingContent(baseHead, head, [path], () => current);
+    assert.throws(
+      () =>
+        evidence.verifyToolingContent(baseHead, head, [path], (a) =>
+          a[1].startsWith(head + ":") ? Buffer.from("export default { build: { minify: false } }") : current,
+        ),
+      /reviewed/,
+    );
+    assert.throws(
+      () =>
+        evidence.verifyToolingContent(baseHead, head, [path], (a) =>
+          a[1].startsWith(baseHead + ":") ? Buffer.from("unreviewed production baseline") : current,
+        ),
+      /reviewed/,
+    );
+  }
+});
+
 test("deployed ancestry permits documentation drift but rejects any untested production delta", () => {
   const remote = { deployed: { tag: `gh-${baseHead}` } };
   const commands = [];

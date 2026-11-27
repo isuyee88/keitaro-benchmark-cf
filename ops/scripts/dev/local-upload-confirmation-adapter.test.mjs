@@ -18,6 +18,8 @@ import { deliveryProtocolSource, planDeliveryProtocol } from "../ci/do-lifecycle
 import { createAcceptedReaderFloor } from "./local-reader-floor.mjs";
 import { createLocalDeployIo } from "./local-deploy.mjs";
 import { confirmUploadedRelease, readTrackerUploadAuthority } from "./local-upload-confirmation-adapter.mjs";
+import { fixtureInputs, fixtureIdentity } from "./local-fixture.mjs";
+import { LOCAL_CAPABILITIES, REMOTE_CAPABILITIES } from "./fixture-stage-evidence.mjs";
 import {
   canonical,
   digest,
@@ -155,6 +157,54 @@ function fixture(t, options = {}) {
   });
   const historicalProof = { ...proof(sha, tree, head, 337), kind: "historical-merged", mergeSha: sha };
   delete historicalProof.mainSha;
+  const localInputs = options.layered ? fixtureInputs(process.cwd()) : null;
+  let fixtureArchive;
+  if (localInputs) {
+    const identity = fixtureIdentity(localInputs);
+    const scope = {
+      name: "development-tooling",
+      baseHead: baseSha,
+      changedPaths: ["ops/scripts/dev/local-upload-confirmation.mjs"],
+    };
+    const business = {
+      base: "http://127.0.0.1:8811",
+      environment: "local-fixture",
+      sourceTree: tree,
+      remoteBindings: false,
+      mocked: false,
+      certifiable: true,
+      fixture: identity,
+      scope,
+      coverage: LOCAL_CAPABILITIES,
+      checks: LOCAL_CAPABILITIES.map((name) => ({ name, status: 0 })),
+    };
+    const remote = {
+      version: 1,
+      status: 0,
+      transport: "http-api",
+      origin: "https://p.isuyee.com",
+      readOnly: true,
+      executesCandidate: false,
+      deployed: { id: id(5), tag: `gh-${baseSha}`, schemaVersion: identity.schemaVersion },
+      startedAt: "2026-11-27T00:00:00Z",
+      finishedAt: "2026-11-27T00:00:01Z",
+      coverage: REMOTE_CAPABILITIES,
+      checks: REMOTE_CAPABILITIES.map((name) => ({ name, status: 0 })),
+    };
+    fixtureArchive = { business: JSON.stringify(business), remote: JSON.stringify(remote) };
+    const script = (path) => ({ path, sha256: digest(readFileSync(path)) });
+    historicalProof.stage = {
+      ...historicalProof.stage,
+      version: 2,
+      mode: "local-fixture+remote-contract",
+      scope,
+      fixture: identity,
+      check: script("ops/scripts/dev/local-fixture-check.mjs"),
+      contract: script("ops/scripts/dev/remote-contract.mjs"),
+      business: { ...business, evidenceSha256: digest(fixtureArchive.business) },
+      remote: { ...remote, evidenceSha256: digest(fixtureArchive.remote) },
+    };
+  }
   const toolProof = proof(toolSha, toolTree, toolHead, 338);
   const floorDirectory = join(common, "local-releases", baselineRelease);
   mkdirSync(floorDirectory, { recursive: true });
@@ -231,6 +281,9 @@ function fixture(t, options = {}) {
   };
   const recovery = { mode: "ordinary", rollbackAllowed: true, current: expectedRemote, action: "manual" };
   const originalRecords = {
+    ...(fixtureArchive
+      ? { "fixture-stage-archive.json": fixtureArchive, "local-source-evidence.json": historicalProof }
+      : {}),
     "release.json": {
       mode: "local",
       status: "failure",
@@ -303,7 +356,12 @@ function fixture(t, options = {}) {
     calls.push({ program, args });
     if (program === "git") {
       let stdout = "";
-      if (args[0] === "status") stdout = options.dirty ? " M bad" : "";
+      if (localInputs && args[0] === "ls-tree")
+        stdout = localInputs.migrations.map((m) => "migrations/" + m.name).join("\n");
+      else if (localInputs && args[0] === "rev-parse" && args[1] === `${head}^{tree}`) stdout = tree;
+      else if (localInputs && args[0] === "show" && args[1].startsWith(tree + ":"))
+        stdout = readFileSync(args[1].slice(41), "utf8");
+      else if (args[0] === "status") stdout = options.dirty ? " M bad" : "";
       else if (args[0] === "rev-parse")
         stdout = args[1] === "--git-common-dir" ? common : args[1].includes("tree") ? toolTree : toolSha;
       else if (args[0] === "diff") stdout = options.badPath ?? "ops/scripts/dev/local-upload-confirmation.mjs";
@@ -403,6 +461,46 @@ function fixture(t, options = {}) {
     confirmationDirectory: join(common, "local-upload-confirmations", releaseId),
   };
 }
+
+test("v2 upload confirmation seals fixture bytes and revalidates source on every authority read", async (t) => {
+  const f = fixture(t, { layered: true });
+  const original = readOriginalArchive(f.common, f.releaseId);
+  const input = {
+    original,
+    historicalProof: f.historicalProof,
+    source: f.source,
+    previousSource: f.source,
+    floorEvidenceSha256: f.floorEvidenceSha256,
+    gitRead: f.gitRead,
+  };
+  assert.equal(validateOriginalUpload(input).installed.sha, f.sha);
+  assert.throws(
+    () =>
+      validateOriginalUpload({
+        ...input,
+        gitRead: (a) =>
+          a[0] === "show" && a[1].endsWith("ops/fixtures/local-development.sql") ? "tampered" : f.gitRead(a, false),
+      }),
+    /differs/,
+  );
+  const result = await confirmUploadedRelease({ releaseId: f.releaseId }, f.settings);
+  assert.equal(result.kind, "confirmed-upload");
+  assert.ok(result.context.originalFiles.some((p) => p.path === "fixture-stage-archive.json"));
+  assert.ok(result.context.authorityFiles.some((p) => p.path === "ops/scripts/dev/fixture-stage-evidence.mjs"));
+  assert.equal(f.authority().kind, "confirmed-upload");
+  f.put(f.originalDirectory, "fixture-stage-archive.json", { business: "{}", remote: "{}" });
+  assert.throws(f.authority, /original_archive_bytes/);
+});
+
+test("v2 upload confirmation rejects a missing fixture archive before effects", async (t) => {
+  const f = fixture(t, { layered: true });
+  unlinkSync(join(f.originalDirectory, "fixture-stage-archive.json"));
+  await assert.rejects(confirmUploadedRelease({ releaseId: f.releaseId }, f.settings), /Fixture release archive/);
+  assert.equal(
+    f.calls.some((c) => c.args[0].includes("prod-verify")),
+    false,
+  );
+});
 
 test("real adapter confirms once without rewriting failure or invoking deploy, migration, rollback or revoke", async (t) => {
   const f = fixture(t),

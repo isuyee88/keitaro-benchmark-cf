@@ -31,6 +31,28 @@ const context = {
   expectedRemote: { deploymentId: id, versionId: version, versionTag: "gh-" + sha, versionMessage: message },
   previousRemote: { deploymentId: old },
 };
+
+test("all four failed upload shapes include v2 fixture archive bytes in their manifest", (t) => {
+  const common = mkdtempSync(join(tmpdir(), "confirm-fixture-shapes-"));
+  t.after(() => rmSync(common, { recursive: true, force: true }));
+  for (const [index, names] of [
+    api.ORIGINAL_FILES,
+    api.POST_UPLOAD_FILES,
+    api.CAPTURE_FAIL_FILES,
+    api.UPLOAD_THREW_FILES,
+  ].entries()) {
+    const releaseId = `0000000${index}-1111-4111-8111-111111111111`;
+    const directory = join(common, "local-releases", releaseId);
+    mkdirSync(directory, { recursive: true });
+    for (const name of names) writeFileSync(join(directory, name), JSON.stringify({ releaseId }));
+    const path = join(directory, "fixture-stage-archive.json");
+    writeFileSync(path, JSON.stringify({ business: "{}", remote: "{}" }));
+    const before = api.readOriginalArchive(common, releaseId);
+    assert.ok(before.files.some((f) => f.path === "fixture-stage-archive.json" && f.bytes > 0));
+    writeFileSync(path, JSON.stringify({ business: "tampered", remote: "{}" }));
+    assert.notDeepEqual(api.readOriginalArchive(common, releaseId).files, before.files);
+  }
+});
 const active = {
   id,
   resource_role: "production",
