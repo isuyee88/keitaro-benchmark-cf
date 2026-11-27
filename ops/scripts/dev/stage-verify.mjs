@@ -166,6 +166,8 @@ export function createStageIo(
   root = ROOT,
   { invoke = spawnSync, receiptRoot = localReceiptRoot(root), artifactHash } = {},
 ) {
+  // Hooks export repository selectors; all stage Git reads must resolve against root.
+  const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const command = (program, args, options = {}) => {
     const result = invoke(program, args, {
       cwd: root,
@@ -175,6 +177,7 @@ export function createStageIo(
       timeout: 300_000,
       maxBuffer: 2 * 1024 * 1024,
       ...options,
+      ...(program === "git" ? { env: gitEnv() } : {}),
     });
     if (result.error || result.signal || result.status !== 0)
       blocked("selected verification command failed; no stage was certified");
@@ -200,6 +203,7 @@ export function createStageIo(
   const gitObjects = (args) => {
     const r = invoke("git", args, {
       cwd: root,
+      env: gitEnv(),
       encoding: "utf8",
       shell: false,
       windowsHide: true,

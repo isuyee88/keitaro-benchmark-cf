@@ -167,7 +167,7 @@ test("legacy CLI cannot reuse a v2 certificate without its mandatory remote prob
   assert.equal(state.stage, null);
 });
 
-test("real stage adapter preserves trailing bytes of reviewed Git build inputs", (t) => {
+test("real stage adapter preserves Git blob bytes and ignores the invoking hook repository", (t) => {
   const root = mkdtempSync(join(tmpdir(), "fixture-git-bytes-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
@@ -195,8 +195,21 @@ test("real stage adapter preserves trailing bytes of reviewed Git build inputs",
   git(["add", "."]);
   git(["commit", "-qm", "reviewed offline bootstrap"]);
   const head = git(["rev-parse", "HEAD"]);
+  const hookEnv = {
+    GIT_DIR: execFileSync("git", ["rev-parse", "--absolute-git-dir"], { env, encoding: "utf8" }).trim(),
+    GIT_WORK_TREE: process.cwd(),
+  };
+  const previous = Object.fromEntries(Object.keys(hookEnv).map((key) => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, hookEnv);
   const io = createStageIo(root, { receiptRoot: join(root, ".git/local-release-evidence") });
   io.verifyRemoteScope({ deployed: { tag: `gh-${base}` } }, head);
+  assert.deepEqual(io.inspect(), { head, tree: git(["rev-parse", "HEAD^{tree}"]), clean: true });
 });
 
 test("tooling scope constrains package contents and reviewed production Vite inputs in both ranges", async () => {
