@@ -201,4 +201,96 @@ describe("shared Flow association route safety", () => {
       direct_url: "https://shared.test",
     });
   });
+
+  it("preserves a zero-weight legacy Default when its original slot is occupied", async () => {
+    DB.raw.exec(`
+      DELETE FROM campaign_flows WHERE flow_id='10';
+      UPDATE flows SET weight=0,is_default=1 WHERE id=10;
+      INSERT INTO campaign_flows(campaign_id,flow_id,is_default,state) VALUES('1','11',1,'inactive');
+    `);
+    expect((await loadLiveClickConfig(DB, "1"))!.flows.find((flow) => flow.flowId === "10")?.isDefault).toBe(1);
+    const response = await call("POST", "/api/admin/flows/10/attach", { campaign_ids: ["2", "1"] });
+    expect(response.status).toBe(409);
+    expect(DB.raw.prepare("SELECT campaign_id FROM campaign_flows WHERE flow_id='10'").all()).toEqual([]);
+    expect(DB.raw.prepare("SELECT campaign_id FROM flows WHERE id=10").get()).toEqual({ campaign_id: "1" });
+  });
+
+  it("rejects propagation when an association override changes during global save", async () => {
+    DB.raw.exec(
+      "UPDATE campaign_flows SET weight=42 WHERE campaign_id='2'; UPDATE campaigns SET default_offer_id='1' WHERE id=1",
+    );
+    const prepare = DB.prepare;
+    let injected = false;
+    DB.prepare = (sql: string) => {
+      const statement = prepare(sql);
+      if (sql.startsWith("SELECT * FROM campaign_flows WHERE flow_id=? AND campaign_id=?")) {
+        const bind = statement.bind.bind(statement);
+        statement.bind = (...params: unknown[]) => {
+          const bound = bind(...params);
+          const first = bound.first.bind(bound);
+          bound.first = async () => {
+            const row = await first();
+            if (!injected && params[1] === "2") {
+              injected = true;
+              DB.raw.exec("UPDATE campaign_flows SET weight=100 WHERE campaign_id='2' AND flow_id='10'");
+            }
+            return row;
+          };
+          return bound;
+        };
+      }
+      return statement;
+    };
+    const response = await call("PUT", "/api/admin/flows/10", { weight: 0 });
+    expect(injected).toBe(true);
+    expect(response.status).toBe(409);
+    expect(DB.raw.prepare("SELECT weight FROM flows WHERE id=10").get()).toEqual({ weight: 100 });
+    expect(DB.raw.prepare("SELECT weight FROM campaign_flows WHERE campaign_id='2' AND flow_id='10'").get()).toEqual({
+      weight: 100,
+    });
+  });
+
+  it("propagates a global routing edit to five Campaigns within the D1 parameter limit", async () => {
+    DB.raw.exec(`
+      INSERT INTO campaigns(id,name,state) VALUES(3,'C','active'),(4,'D','active'),(5,'E','active');
+      INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('3','10'),('4','10'),('5','10');
+    `);
+    const prepare = DB.prepare;
+    DB.prepare = (sql: string) => {
+      const statement = prepare(sql);
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...params: unknown[]) => {
+        if (params.length > 100) throw new Error(`D1 parameter limit: ${params.length}`);
+        return bind(...params);
+      };
+      return statement;
+    };
+    expect((await call("PUT", "/api/admin/flows/10", { weight: 80 })).status).toBe(200);
+    expect(DB.raw.prepare("SELECT weight FROM campaign_flows WHERE flow_id='10' ORDER BY campaign_id").all()).toEqual(
+      Array.from({ length: 5 }, () => ({ weight: 80 })),
+    );
+  });
+
+  it.each([1, 2])("attaches a Regular Flow when another request fills slot %s before insert", async (kind) => {
+    DB.raw.prepare("UPDATE flows SET is_default=? WHERE id=11").run(kind);
+    const prepare = DB.prepare;
+    let injected = false;
+    DB.prepare = (sql: string) => {
+      if (!injected && sql.startsWith("INSERT INTO campaign_flows")) {
+        injected = true;
+        DB.raw.prepare("UPDATE campaign_flows SET is_default=? WHERE campaign_id='2' AND flow_id='10'").run(kind);
+      }
+      return prepare(sql);
+    };
+    const response = await call("POST", "/api/admin/flows/11/attach", { campaign_ids: ["2"] });
+    expect(injected).toBe(true);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ attached: 1, skipped: 0 });
+    expect(
+      DB.raw.prepare("SELECT flow_id,is_default FROM campaign_flows WHERE campaign_id='2' ORDER BY flow_id").all(),
+    ).toEqual([
+      { flow_id: "10", is_default: kind },
+      { flow_id: "11", is_default: 0 },
+    ]);
+  });
 });
