@@ -21,7 +21,7 @@
 
 - `ops/scripts/dev/worktree-hygiene.mjs`: existing read-only worktree/local merged-branch inventory.
 - `ops/scripts/dev/worktree-hygiene.test.mjs`: classification/parser tests.
-- `docs/parity-audit-2026-11-26.md` and a dated branch-cleanup evidence record: snapshot and per-ref disposition.
+- `docs/parity-sweep-coverage-2026-11-24.md` and a dated branch-cleanup evidence record: snapshot and per-ref disposition.
 - Git refs and hosting PR state: inspected and updated only after the report has been reviewed.
 
 ### Task 1: Capture a Fresh Read-Only Inventory
