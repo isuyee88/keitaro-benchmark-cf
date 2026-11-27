@@ -25,9 +25,9 @@ import { removeOfferConfig, syncOfferConfig, syncNetworkOffers } from "../lib/of
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
-import { detachFlow, listFlowCampaigns } from "../lib/campaign-flows";
+import { listFlowCampaigns } from "../lib/campaign-flows";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
-import { readDomainCampaignCounts, readFlowCampaignCounts, readLandingOfferCounts } from "../lib/entities";
+import { readDomainCampaignCounts, readFlowCampaignLinks, readLandingOfferCounts } from "../lib/entities";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain, writeDomainCheck } from "../lib/domain-check";
 import {
@@ -242,10 +242,16 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     }
     if (name === "flows" && payloadRows.length > 0) {
       try {
-        const counts = await readFlowCampaignCounts(c.env.DB, rows);
-        for (const row of payloadRows) row["campaign_count"] = counts.get(String(row["id"]).trim()) ?? 0;
+        // `campaign_ids` is the association-derived membership the client renders; `campaign_count`
+        // is its length so the two can never disagree. Both come from one query.
+        const links = await readFlowCampaignLinks(c.env.DB, rows);
+        for (const row of payloadRows) {
+          const campaignIds = links.get(String(row["id"]).trim()) ?? [];
+          row["campaign_ids"] = campaignIds;
+          row["campaign_count"] = campaignIds.length;
+        }
       } catch {
-        /* campaign_count stays 0 when the derived aggregate is unavailable. */
+        /* campaign_ids stays absent and campaign_count 0 when the derived aggregate is unavailable. */
       }
     }
     if (name === "domains" && payloadRows.length > 0) {
@@ -331,7 +337,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   r.get("/:id", async (c) => {
     if (name === "flows") {
       const row = await loadFlowDetail(c.env.DB, c.req.param("id"));
-      return row ? c.json({ ok: true, row }) : c.json({ ok: false, status: 404, error: "not found" }, 404);
+      if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      // D1：Flow 是共享对象，编辑前要能显示「这篇 Flow 被几个 Campaign 用」。
+      // 与列表同一处派生（association 优先、镜像列兜底），单独查失败不影响详情返回。
+      try {
+        const campaignIds = (await readFlowCampaignLinks(c.env.DB, [row])).get(String(row.id)) ?? [];
+        row["campaign_ids"] = campaignIds;
+        row["campaign_count"] = campaignIds.length;
+      } catch {
+        /* campaign_ids 缺失时客户端退化为「影响面未知」，不阻断编辑。 */
+      }
+      return c.json({ ok: true, row });
     }
     const q = getEntityById(def, c.req.param("id"));
     const row = await c.env.DB.prepare(q.sql)
@@ -962,14 +978,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     // F7 #7：DELETE = 归档（软删除），永久删除走 /api/admin/archive/*。
     // flow 归档前先取 campaign_id，归档后才能重建快照。
     let flowCampaign: string | null = null;
-    let flowLegacyAssociation: string | null = null;
     let flowBefore: Record<string, unknown> | null = null;
     if (name === "flows") {
       flowBefore = await loadFlowDetail(c.env.DB, id);
       flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
       const referencedBy = await listFlowCampaigns(c.env.DB, id);
-      const legacyOnly = Boolean(flowCampaign) && referencedBy.length === 1 && referencedBy[0] === String(flowCampaign);
-      if (referencedBy.length > 0 && !legacyOnly)
+      if (referencedBy.length > 0)
         return c.json(
           {
             ok: false,
@@ -979,7 +993,6 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           },
           409,
         );
-      flowLegacyAssociation = legacyOnly ? String(flowCampaign) : null;
     }
     // #147 主动失效：归档域需 hostname（归档后查不到，先读）。
     let domainHostname: string | null = null;
@@ -1003,13 +1016,35 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const guardedTarget = name === "offers" || name === "landings";
     const directTargetQuery = guardedTarget ? guardTargetLifecycle(baseQuery, name, id) : baseQuery;
     const targetQuery = name === "offers" ? guardIndependentOfferLifecycle(directTargetQuery, id) : directTargetQuery;
-    const q = sourceRoutes ? sourceRoutes.guard(targetQuery) : targetQuery;
+    const archiveQuery =
+      name === "flows"
+        ? {
+            sql: `${targetQuery.sql} AND NOT EXISTS (
+              SELECT 1 FROM campaign_flows cf
+              JOIN campaigns c ON CAST(c.id AS TEXT) = cf.campaign_id AND c.archived_at IS NULL
+              WHERE cf.flow_id = ?
+            )`,
+            params: [...targetQuery.params, id],
+          }
+        : targetQuery;
+    const q = sourceRoutes ? sourceRoutes.guard(archiveQuery) : archiveQuery;
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .run();
-    if (Number(res.meta?.changes ?? 0) > 0 && flowLegacyAssociation)
-      await detachFlow(c.env.DB, id, flowLegacyAssociation);
     if (Number(res.meta?.changes ?? 0) === 0) {
+      if (name === "flows") {
+        const referencedBy = await listFlowCampaigns(c.env.DB, id);
+        if (referencedBy.length > 0)
+          return c.json(
+            {
+              ok: false,
+              status: 409,
+              error: "Flow is referenced by Campaigns; detach it before archiving",
+              referencedBy,
+            },
+            409,
+          );
+      }
       if (sourceRoutes)
         return c.json(
           {
@@ -1019,6 +1054,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           },
           409,
         );
+      if (name === "flows" && (await loadFlowDetail(c.env.DB, id)))
+        return c.json({ ok: false, status: 409, error: "Flow associations changed; reload before archiving" }, 409);
       if (guardedTarget) {
         const conflict = await targetLifecycleConflict(c, name, id);
         if (conflict) return conflict;

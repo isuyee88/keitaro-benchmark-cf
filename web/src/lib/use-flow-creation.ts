@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "./api";
+import { attachFlowToCampaigns } from "./flow-associations";
 import {
   clearFlowCreationRecovery,
   readFlowCreationRecovery,
@@ -13,6 +14,23 @@ const definitelyRejected = (error: unknown) =>
   error instanceof ApiError &&
   ([400, 401, 403, 404, 422].includes(error.status) ||
     (error.status === 409 && error.code === "flow_create_not_committed"));
+
+/**
+ * C3：判断创建后是否还需补一次 attach，返回要关联的 Campaign id（或 null）。
+ *
+ * - 只有从 Campaign 内新建（`scope` = `inline:<campaignId>`）才需要。
+ * - 提交体带 `campaign_id` 时，服务端 `writeFlow` 已自动建立关联（B2a Task B4），无需再写。
+ * - 提交体不带 `campaign_id`（`null`/`undefined`）时，新建 Flow 不归属任何 Campaign，
+ *   必须补一次 attach，否则它不会出现在这个 Campaign 的右栏。
+ *
+ * 独立成纯函数是为了在无浏览器的情况下直接单测这条判定；hook 的调用点只是取值 + 发送。
+ */
+export function creationAttachCampaignId(scope: string | null, payloadCampaignId: unknown): string | null {
+  if (!scope || !scope.startsWith("inline:")) return null;
+  if (payloadCampaignId !== null && payloadCampaignId !== undefined) return null;
+  const campaignId = scope.slice("inline:".length);
+  return campaignId || null;
+}
 
 /** One request identity for both creation entries, including unknown-result recovery. */
 export function useFlowCreation(scope: string | null, onSuccess: () => void) {
@@ -81,6 +99,21 @@ export function useFlowCreation(scope: string | null, onSuccess: () => void) {
         new Set(tasks.map((task) => task.id)).size !== tasks.length
       )
         throw new Error("The server returned an incomplete Monitoring creation receipt.");
+      // C3：提交体不带 campaign_id 时服务端不会自动关联；从 Campaign 内新建必须补一次 attach。
+      const attachCampaignId = creationAttachCampaignId(scope, recovery.payload.campaign_id);
+      if (attachCampaignId) {
+        try {
+          await attachFlowToCampaigns(String(response.row.id), [attachCampaignId]);
+        } catch (attachError) {
+          // Flow 已创建成功，不能落回「结果未确认」（重试会撞 create_request_id 冲突）；只补关联失败。
+          clearFlowCreationRecovery(scope, { requestId, submissionId });
+          throw new Error(
+            `The Flow was created but could not be attached to this Campaign (${message(attachError)}). ` +
+              "Use Attach Flow to link it.",
+            { cause: attachError },
+          );
+        }
+      }
       clearFlowCreationRecovery(scope, { requestId, submissionId });
       if (isCurrent()) {
         setState({ scope, recovery: emptyRecovery, pending: false, error: "" });

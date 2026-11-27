@@ -3,7 +3,7 @@ import { flowSchemaFormMode } from "./flow-schema-form";
 import { exportFlowSchema } from "./flow-schema-transfer";
 
 /** Both clone entrypoints need a complete detail; list rows omit rotation children. */
-export async function cloneFlow(id: string) {
+export async function cloneFlow(id: string, targetCampaignId?: string) {
   const detail = await getEntity("flows", id);
   if (!Array.isArray(detail.schema_rows)) throw new Error("Flow schema unavailable");
   if (flowSchemaFormMode(detail, detail.schema_rows) === null) {
@@ -19,6 +19,7 @@ export async function cloneFlow(id: string) {
   // Regular copies cannot replace the source Default or take Forced precedence.
   return createEntity("flows", {
     ...copy,
+    ...(targetCampaignId === undefined ? {} : { campaign_id: targetCampaignId }),
     name: `${base}${suffix}`,
     is_default: 0,
     state: "inactive",

@@ -1265,6 +1265,10 @@ describe("共享 Flow：列表按 campaign_id 关联过滤 + campaign_count", ()
     const all = (await (await call("GET", "/api/admin/flows")).json()) as any;
     const counts = Object.fromEntries(all.rows.map((r: any) => [String(r.id), r.campaign_count]));
     expect(counts).toEqual({ "10": 2, "11": 1, "12": 1 });
+    // campaign_ids 是关联派生的成员集合：镜像列只命名其中一个 Campaign，不能用来推断归属。
+    const links = Object.fromEntries(all.rows.map((r: any) => [String(r.id), r.campaign_ids]));
+    expect(links).toEqual({ "10": ["1", "2"], "11": ["1"], "12": ["2"] });
+    expect(all.rows.every((r: any) => r.campaign_count === r.campaign_ids.length)).toBe(true);
     DB.raw.exec("UPDATE campaigns SET archived_at='2026-01-01T00:00:00.000Z' WHERE id IN ('2','3')");
     const archived = (await (await call("GET", "/api/admin/flows")).json()) as any;
     // 归档 Campaign 不再计入：10 只剩 1，12 归 0（11 的 legacy 归属 1 仍在）。
@@ -1273,6 +1277,44 @@ describe("共享 Flow：列表按 campaign_id 关联过滤 + campaign_count", ()
       "11": 1,
       "12": 0,
     });
+    expect(Object.fromEntries(archived.rows.map((r: any) => [String(r.id), r.campaign_ids]))).toEqual({
+      "10": ["1"],
+      "11": ["1"],
+      "12": [],
+    });
+  });
+
+  it("Campaign 作用域列表返回该 Campaign 的关联路由值，而不是 Flow 自身的默认值", async () => {
+    DB.raw.exec(`
+      INSERT INTO campaigns(id,name) VALUES('1','One'),('2','Two');
+      INSERT INTO flows(id,campaign_id,name,weight,position,is_default,state,collect_clicks)
+        VALUES('20','1','Shared',100,0,2,'active',1);
+      INSERT INTO campaign_flows(campaign_id,flow_id,weight,position,is_default,state,collect_clicks)
+        VALUES('1','20',100,0,2,'active',1),('2','20',30,5,0,'inactive',0);`);
+
+    const two = (await (await call("GET", "/api/admin/flows?campaign_id=2")).json()) as any;
+    expect(two.rows).toHaveLength(1);
+    const [row] = two.rows;
+    // 关联行的 per-Campaign 覆盖优先；只读 flows 行会错误地回显出 100/0/2/active/1。
+    expect([row.weight, row.position, row.is_default, row.state, row.collect_clicks]).toEqual([
+      30,
+      5,
+      0,
+      "inactive",
+      0,
+    ]);
+
+    // 状态过滤同样走生效值：Campaign 2 上该 Flow 已停用。
+    const inactive = (await (await call("GET", "/api/admin/flows?campaign_id=2&state=inactive")).json()) as any;
+    expect(inactive.total).toBe(1);
+    const active = (await (await call("GET", "/api/admin/flows?campaign_id=2&state=active")).json()) as any;
+    expect(active.total).toBe(0);
+    const activeOnOne = (await (await call("GET", "/api/admin/flows?campaign_id=1&state=active")).json()) as any;
+    expect(activeOnOne.total).toBe(1);
+
+    DB.raw.exec("UPDATE flows SET state='inactive' WHERE id=20");
+    const globallyInactive = await (await call("GET", "/api/admin/flows?campaign_id=1&state=inactive")).json();
+    expect(globallyInactive).toMatchObject({ total: 1, rows: [{ state: "inactive", association_state: "active" }] });
   });
 });
 

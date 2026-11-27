@@ -52,6 +52,8 @@ type TopLevel = Leaf | Group;
 const NAV: TopLevel[] = [
   { kind: "link", label: "Dashboard", to: "/", icon: "dashboard" },
   { kind: "link", label: "Campaigns", to: "/campaigns", icon: "campaigns" },
+  // 共享 Flow 是独立对象（可被任意多个 Campaign 引用），需要全局入口；与 Keitaro 的差异来自模型差异。
+  { kind: "link", label: "Flows", to: "/flows", icon: "flows" },
   { kind: "link", label: "Landing Pages", to: "/landings", icon: "landings" },
   { kind: "link", label: "Affiliate Networks", to: "/networks", icon: "networks" },
   { kind: "link", label: "Offers", to: "/offers", icon: "offers" },

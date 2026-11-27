@@ -5,6 +5,7 @@ import type { ReactNode, SVGProps } from "react";
 export type IconName =
   | "dashboard"
   | "campaigns"
+  | "flows"
   | "landings"
   | "networks"
   | "offers"
@@ -71,6 +72,17 @@ const paths: Record<IconName, ReactNode> = {
       <circle cx="12" cy="12" r="8" />
       <circle cx="12" cy="12" r="3" />
       <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    </>
+  ),
+  // 共享 Flow：一条主干分叉成多条路由（与 campaign 的同心圆区分）。
+  flows: (
+    <>
+      <path d="M4 5h4a3 3 0 0 1 3 3v8a3 3 0 0 0 3 3h6" />
+      <path d="M4 19h4a3 3 0 0 0 3-3V8a3 3 0 0 1 3-3h6" />
+      <circle cx="4" cy="5" r="1.8" />
+      <circle cx="4" cy="19" r="1.8" />
+      <circle cx="20" cy="5" r="1.8" />
+      <circle cx="20" cy="19" r="1.8" />
     </>
   ),
   landings: (

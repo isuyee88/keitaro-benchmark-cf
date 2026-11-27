@@ -205,7 +205,9 @@ export async function attachFlows(
     db
       .prepare(
         `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+         SELECT ?, ?, ?, ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL)
+           AND EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND archived_at IS NULL)
          ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
       )
       .bind(
@@ -216,6 +218,8 @@ export async function attachFlows(
         kind,
         String(seed.state),
         Number(seed.collect_clicks),
+        flowId,
+        campaignId,
       )
       .run();
   let attached = 0;
@@ -306,16 +310,23 @@ export async function mirrorFlowRoutingToAssociation(
 
 export async function detachFlow(db: D1Database, flowId: string, campaignId: string): Promise<boolean> {
   if (!ID.test(flowId) || !ID.test(campaignId)) return false;
-  // The delete and the mirror recompute are one batch: D1 runs a batch atomically, so no reader
-  // can observe a Flow that is unlinked but still resolving through a stale `flows.campaign_id`.
-  // A crash between the two statements would otherwise leave the detached Campaign serving it.
-  const [deleted] = await db.batch([
+  // Update the compatibility mirror and delete the explicit pair in one atomic batch.
+  // A mirror-only Flow is a member only when it has no explicit associations.
+  const [updated, deleted] = await db.batch([
+    db
+      .prepare(
+        `UPDATE flows SET campaign_id = (
+      SELECT campaign_id FROM campaign_flows WHERE flow_id = flows.id AND campaign_id <> ?
+      ORDER BY CAST(campaign_id AS INTEGER), campaign_id LIMIT 1
+    ) WHERE id = ? AND (
+      EXISTS (SELECT 1 FROM campaign_flows WHERE flow_id = flows.id AND campaign_id = ?)
+      OR (campaign_id = ? AND NOT EXISTS (SELECT 1 FROM campaign_flows WHERE flow_id = flows.id))
+    )`,
+      )
+      .bind(campaignId, flowId, campaignId, campaignId),
     db.prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ?").bind(campaignId, flowId),
-    // Recompute unconditionally: the statement is keyed by flow_id, so it is already a no-op when
-    // nothing was deleted, and keeping it in the same batch is what makes the ordering a guarantee.
-    db.prepare(MIRROR_UPDATE_SQL).bind(flowId, flowId),
   ]);
-  return Number(deleted.meta?.changes ?? 0) > 0;
+  return Number(updated.meta?.changes ?? 0) > 0 || Number(deleted.meta?.changes ?? 0) > 0;
 }
 
 export async function updateCampaignFlow(
@@ -325,20 +336,26 @@ export async function updateCampaignFlow(
   patch: CampaignFlowPatch,
 ): Promise<CampaignFlowWriteResult> {
   if (!ID.test(flowId) || !ID.test(campaignId)) return { ok: false, reason: "not_found" };
-  const assignments: string[] = [];
-  const bindings: unknown[] = [];
-  for (const field of PATCH_FIELDS) {
-    const value = patch[field];
-    if (value === undefined) continue;
-    assignments.push(`${field} = ?`);
-    bindings.push(value);
-  }
-  if (assignments.length === 0) return { ok: true };
-  assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+  const fields = PATCH_FIELDS.filter((field) => patch[field] !== undefined);
+  if (!fields.length) return { ok: true };
+  const values = PATCH_FIELDS.map((field) => patch[field] ?? null);
+  const seed = PATCH_FIELDS.map((field) => `COALESCE(?, cf.${field}, f.${field})`).join(", ");
+  const assignments = fields.map((field) => `${field} = excluded.${field}`).join(", ");
   try {
     const result = await db
-      .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE campaign_id = ? AND flow_id = ?`)
-      .bind(...bindings, campaignId, flowId)
+      .prepare(
+        `INSERT INTO campaign_flows (campaign_id, flow_id, ${PATCH_FIELDS.join(", ")}, created_at, updated_at)
+         SELECT c.id, f.id, ${seed}, f.created_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         FROM flows f
+         JOIN campaigns c ON c.id = ? AND c.archived_at IS NULL
+         LEFT JOIN campaign_flows cf ON cf.campaign_id = ? AND cf.flow_id = f.id
+         WHERE f.id = ? AND f.archived_at IS NULL AND (
+           cf.flow_id IS NOT NULL OR (f.campaign_id = ? AND
+             NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id = f.id))
+         )
+         ON CONFLICT(campaign_id, flow_id) DO UPDATE SET ${assignments}, updated_at = excluded.updated_at`,
+      )
+      .bind(...values, campaignId, campaignId, flowId, campaignId)
       .run();
     return Number(result.meta?.changes ?? 0) > 0 ? { ok: true } : { ok: false, reason: "not_found" };
   } catch (error) {

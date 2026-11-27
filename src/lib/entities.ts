@@ -12,7 +12,7 @@ import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../shared/postbac
 import { parseS2SStatusMapping } from "../../shared/s2s-status-mapping";
 import { validOfferUrl } from "./offer-url";
 import { isLandingRedirectTemplate } from "./click-response";
-import { flowVisibleForCampaignSql } from "./flow-visibility";
+import { flowCampaignLinkSql, flowRowColumns, flowVisibleForCampaignSql, linkedFlowColumns } from "./flow-visibility";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -951,38 +951,42 @@ export async function readDomainCampaignCounts(
   return out;
 }
 
-/** Shared Flow model: `campaign_count` = archived-excluded Campaigns referencing the Flow.
- *  Legacy rows without any association still count their own flows.campaign_id owner. */
-export async function readFlowCampaignCounts(
+/**
+ * Shared Flow model: the Campaigns a Flow is visible under, as ids (archived Campaigns excluded).
+ *
+ * Membership must come from `campaign_flows`, never from the derived mirror `flows.campaign_id`:
+ * a Flow referenced by two Campaigns names only one of them there, so a mirror-based reader hides
+ * it from the other. Both branches — association rows and the legacy mirror fallback — are emitted
+ * by `flowCampaignLinkSql()`, the same text the click hot path and the KV snapshot use.
+ */
+export async function readFlowCampaignLinks(
   db: D1Database,
   rows: ReadonlyArray<Record<string, unknown>>,
-): Promise<Map<string, number>> {
+): Promise<Map<string, string[]>> {
   const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)));
-  const out = new Map<string, number>();
+  const out = new Map<string, string[]>();
   if (ids.length === 0) return out;
   const CHUNK = 99;
   for (let offset = 0; offset < ids.length; offset += CHUNK) {
     const chunk = ids.slice(offset, offset + CHUNK);
-    const sql = `WITH f(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
-      SELECT f.id AS id, (
-        SELECT COUNT(*) FROM (
-          SELECT cf.campaign_id FROM campaign_flows cf
-            JOIN campaigns c ON c.id = cf.campaign_id AND c.archived_at IS NULL
-            WHERE cf.flow_id = f.id
-          UNION
-          SELECT fl.campaign_id FROM flows fl
-            JOIN campaigns c2 ON c2.id = fl.campaign_id AND c2.archived_at IS NULL
-            WHERE fl.id = f.id AND fl.campaign_id IS NOT NULL AND fl.campaign_id <> ''
-              AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id = fl.id)
-        )
-      ) AS n
-      FROM f`;
+    const sql = `SELECT CAST(link.flow_id AS TEXT) AS flow_id, CAST(c.id AS TEXT) AS campaign_id
+      FROM (${flowCampaignLinkSql()}) link
+      JOIN campaigns c ON CAST(c.id AS TEXT) = link.campaign_id AND c.archived_at IS NULL
+      WHERE CAST(link.flow_id AS TEXT) IN (${chunk.map(() => "?").join(",")})`;
     const res = await db
       .prepare(sql)
       .bind(...chunk)
-      .all<{ id: string; n: number }>();
-    for (const row of res.results ?? []) out.set(String(row.id).trim(), Number(row.n ?? 0));
+      .all<{ flow_id: unknown; campaign_id: unknown }>();
+    for (const row of res.results ?? []) {
+      const key = String(row.flow_id).trim();
+      const campaignId = String(row.campaign_id).trim();
+      if (!campaignId) continue;
+      const list = out.get(key) ?? [];
+      if (!list.includes(campaignId)) list.push(campaignId);
+      out.set(key, list);
+    }
   }
+  for (const list of out.values()) list.sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
   return out;
 }
 
@@ -1055,7 +1059,11 @@ export interface EntityListFilter {
   favourite?: boolean;
 }
 
-function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; params: unknown[] } {
+function listWhere(
+  def: EntityDef,
+  filter: EntityListFilter,
+  effectiveState?: string,
+): { sql: string; params: unknown[] } {
   const clauses = ["archived_at IS NULL"];
   const params: unknown[] = [];
   if (filter.search) {
@@ -1080,7 +1088,9 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
     }
   }
   if (filter.state && stateColumn(def)) {
-    clauses.push(`${stateColumn(def)} = ?`);
+    // Campaign-scoped Flow lists filter on the *effective* state (association AND Flow row), so a
+    // Flow disabled for this Campaign is excluded exactly as the click path would exclude it.
+    clauses.push(`${effectiveState ?? stateColumn(def)} = ?`);
     params.push(filter.state);
   }
   if (filter.group && def.fields.includes("group_name")) {
@@ -1111,7 +1121,16 @@ function listWhere(def: EntityDef, filter: EntityListFilter): { sql: string; par
   return { sql: clauses.join(" AND "), params };
 }
 
-/** #24：服务端分页 + 白名单排序 + 搜索/状态过滤。sort 必须已由路由层校验。 */
+/**
+ * #24：服务端分页 + 白名单排序 + 搜索/状态过滤。sort 必须已由路由层校验。
+ *
+ * Campaign-scoped Flow lists report the routing that actually applies to that Campaign:
+ * `weight/position/is_default/state/collect_clicks` live on the association row and only fall back
+ * to the Flow's own columns when no association exists. Reading the bare `flows` row here would show
+ * the Flow-level defaults and silently ignore a per-Campaign override. The state filter uses the
+ * same expression so a Flow disabled for this Campaign is excluded exactly as the click path does.
+ * Both readers therefore need the association `LEFT JOIN`, hence the two dedicated queries.
+ */
 export function listEntityPaged(
   def: EntityDef,
   limit: number,
@@ -1120,17 +1139,36 @@ export function listEntityPaged(
   sort = "created_at",
   order: "asc" | "desc" = "desc",
 ): EntityQuery {
-  const where = listWhere(def, filter);
   const dir = order === "asc" ? "ASC" : "DESC";
+  const scoped = def.table === "flows" && !!filter.campaignId;
+  const effectiveState = scoped ? linkedFlowColumns("flows", "cf").state : undefined;
+  const where = listWhere(def, filter, effectiveState);
+  if (!scoped) {
+    return {
+      sql: `SELECT * FROM ${def.table} WHERE ${where.sql} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`,
+      params: [...where.params, limit, offset],
+    };
+  }
   return {
-    sql: `SELECT * FROM ${def.table} WHERE ${where.sql} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`,
-    params: [...where.params, limit, offset],
+    sql: `SELECT ${flowRowColumns("flows", "cf")}, COALESCE(cf.state, flows.state) AS association_state FROM flows
+      LEFT JOIN campaign_flows cf ON cf.flow_id = flows.id AND cf.campaign_id = ?
+      WHERE ${where.sql}
+      ORDER BY ${sort} ${dir}, flows.id DESC LIMIT ? OFFSET ?`,
+    params: [filter.campaignId, ...where.params, limit, offset],
   };
 }
 
 export function countEntityFiltered(def: EntityDef, filter: EntityListFilter = {}): EntityQuery {
-  const where = listWhere(def, filter);
-  return { sql: `SELECT COUNT(*) AS n FROM ${def.table} WHERE ${where.sql}`, params: where.params };
+  const scoped = def.table === "flows" && !!filter.campaignId;
+  const effectiveState = scoped ? linkedFlowColumns("flows", "cf").state : undefined;
+  const where = listWhere(def, filter, effectiveState);
+  if (!scoped) return { sql: `SELECT COUNT(*) AS n FROM ${def.table} WHERE ${where.sql}`, params: where.params };
+  return {
+    sql: `SELECT COUNT(*) AS n FROM flows
+      LEFT JOIN campaign_flows cf ON cf.flow_id = flows.id AND cf.campaign_id = ?
+      WHERE ${where.sql}`,
+    params: [filter.campaignId, ...where.params],
+  };
 }
 
 export function getEntityById(def: EntityDef, id: string): EntityQuery {
