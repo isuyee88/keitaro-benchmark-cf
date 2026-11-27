@@ -318,12 +318,19 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const data = { ...next, schema_revision: revision, runtime_revision: runtimeRevision };
   const sourceChanged =
     before &&
-    (before.campaign_id !== next.campaign_id ||
+    (targetChanged ||
+      before.campaign_id !== next.campaign_id ||
       before.state !== next.state ||
       before.filters !== next.filters ||
       before.weight !== next.weight ||
       before.is_default !== next.is_default);
   const linkedCampaigns = id ? await listFlowCampaigns(c.env.DB, id) : [];
+  if (next.action_type === "send_to_campaign" && linkedCampaigns.includes(String(next.action_payload).trim()))
+    return invalid(
+      c,
+      "A Campaign using this Flow would have a self-referencing Transfer; detach it or choose a different target",
+      409,
+    );
   // Source-route guards protect Campaigns that are losing/changing a route. A Fleet-style
   // legacy move only needs the old Campaign; the new one gains the Flow after this save.
   const campaignScope = [
@@ -337,6 +344,24 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       // the same Campaign on both sides.
       const replacementCampaignId =
         campaignId === String(before?.campaign_id ?? "") ? (next.campaign_id ?? null) : campaignId;
+      const association = await c.env.DB.prepare("SELECT * FROM campaign_flows WHERE flow_id=? AND campaign_id=?")
+        .bind(id, campaignId)
+        .first<Record<string, unknown>>();
+      // Project exactly the same field-wise propagation as mirrorFlowRoutingToAssociation.
+      // A Campaign override survives even when another inherited field changes in this save.
+      const effective = { ...data };
+      if (association) {
+        for (const field of ROUTING_FIELDS)
+          if (!equal(association[field], before![field])) effective[field] = association[field];
+        if (
+          Number(effective.is_default) !== 0 &&
+          (await c.env.DB.prepare("SELECT 1 FROM campaign_flows WHERE campaign_id=? AND flow_id<>? AND is_default=?")
+            .bind(campaignId, id, effective.is_default)
+            .first())
+        )
+          effective.is_default = association.is_default;
+        effective.state = next.state === "active" && effective.state === "active" ? "active" : "inactive";
+      }
       // `before` stays verbatim: the guard's row-level CAS is keyed on the Flow row's own mirror
       // value, while the Campaign being validated is passed separately. Overwriting the mirror
       // here made every non-mirror Campaign unsatisfiable and refused shared-Flow edits with 409.
@@ -345,7 +370,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         before!,
         c.req.url,
         {
-          ...data,
+          ...effective,
           id,
           campaign_id: replacementCampaignId,
           schema_rows: children.rows,

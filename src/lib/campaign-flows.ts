@@ -119,6 +119,8 @@ async function activeIds(db: D1Database, table: "campaigns" | "flows", values: s
 
 /** Seed values for a new association: the Flow's own routing fields, exactly as migration 0063 backfills. */
 interface FlowRoutingSeed {
+  schema_revision: string;
+  runtime_revision: string;
   weight: number;
   position: number;
   is_default: number;
@@ -128,7 +130,7 @@ interface FlowRoutingSeed {
 async function flowRoutingSeed(db: D1Database, flowId: string): Promise<FlowRoutingSeed | null> {
   const row = await db
     .prepare(
-      "SELECT weight, position, is_default, state, collect_clicks FROM flows WHERE id = ? AND archived_at IS NULL",
+      "SELECT weight, position, is_default, state, collect_clicks, schema_revision, runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL",
     )
     .bind(flowId)
     .first<FlowRoutingSeed>();
@@ -202,27 +204,50 @@ export async function attachFlows(
   const seed = await flowRoutingSeed(db, flowId);
   if (!seed) return { attached: 0, skipped: requested.length };
   const occupied = await occupiedKinds(db, [...campaigns], flowId);
-  const insert = (campaignId: string, kind: number) =>
-    db
-      .prepare(
-        `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
+  const insert = async (campaignId: string, kind: number) => {
+    const results = await db.batch([
+      // Materialize a live legacy owner before the first new association takes authority.
+      // Otherwise attaching to B would make A's mirror-only route disappear.
+      db
+        .prepare(
+          `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
+        SELECT f.campaign_id, f.id, f.weight, f.position,
+          CASE WHEN EXISTS (SELECT 1 FROM campaign_flows held WHERE held.campaign_id=f.campaign_id AND held.is_default=f.is_default AND f.is_default<>0)
+            THEN 0 ELSE f.is_default END, f.state, f.collect_clicks
+        FROM flows f JOIN campaigns owner ON owner.id=f.campaign_id AND owner.archived_at IS NULL
+        WHERE f.id=? AND f.archived_at IS NULL AND f.campaign_id<>?
+          AND f.schema_revision=? AND f.runtime_revision=?
+          AND NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id=CAST(f.id AS TEXT))
+        ON CONFLICT DO NOTHING`,
+        )
+        .bind(flowId, campaignId, seed.schema_revision, seed.runtime_revision),
+      db
+        .prepare(
+          `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
          SELECT ?, ?, ?, ?, ?, ?, ?
-         WHERE EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL)
+         WHERE EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL
+           AND schema_revision=? AND runtime_revision=?
+           AND (action_type IS NOT 'send_to_campaign' OR trim(action_payload) <> ?))
            AND EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND archived_at IS NULL)
          ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
-      )
-      .bind(
-        campaignId,
-        flowId,
-        Number(seed.weight),
-        Number(seed.position),
-        kind,
-        String(seed.state),
-        Number(seed.collect_clicks),
-        flowId,
-        campaignId,
-      )
-      .run();
+        )
+        .bind(
+          campaignId,
+          flowId,
+          Number(seed.weight),
+          Number(seed.position),
+          kind,
+          String(seed.state),
+          Number(seed.collect_clicks),
+          flowId,
+          seed.schema_revision,
+          seed.runtime_revision,
+          campaignId,
+          campaignId,
+        ),
+    ]);
+    return results[1];
+  };
   let attached = 0;
   for (const campaignId of requested) {
     if (!campaigns.has(campaignId)) continue;
@@ -301,10 +326,9 @@ export async function mirrorFlowRoutingToAssociation(
     guardBindings.push(prior);
   }
   assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
-  guard.push("flow_id = ?");
   guardBindings.push(flowId);
   await db
-    .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE ${guard.join(" AND ")}`)
+    .prepare(`UPDATE campaign_flows SET ${assignments.join(", ")} WHERE (${guard.join(" OR ")}) AND flow_id = ?`)
     .bind(...setBindings, ...guardBindings)
     .run();
 }
