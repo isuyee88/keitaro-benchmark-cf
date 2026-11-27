@@ -2,6 +2,7 @@ import type { Env } from "../types";
 import { drainCampaignFlowPublications, syncCampaignFlows } from "./flow-config";
 import { isAllowedOutboundPostbackUrlTemplate } from "./outbound-url";
 import { validFlowDirectUrl } from "../../shared/flow-schema";
+import { flowCampaignLinkSql } from "./flow-visibility";
 
 type RuntimeEnv = Pick<Env, "DB"> & Partial<Pick<Env, "DOMAIN_CONFIG_CACHE" | "TRACKER_ORIGIN">>;
 export interface MonitoringFlowAction {
@@ -49,8 +50,17 @@ function sameAction(row: Receipt, input: MonitoringFlowAction): boolean {
 
 /** Compare membership and edit generations around the KV write to retain newer edits as pending work. */
 async function campaignGeneration(db: D1Database, campaignId: string): Promise<string> {
+  // Membership is the shared association rule, matching the Flow set the snapshot that `syncCampaignFlows`
+  // just wrote contains. The `flows.campaign_id` mirror names one arbitrary association, so this probe
+  // compared a different set than the write it guards. A Flow edit landing mid-write is caught either
+  // way — `flow_shared_publication_revision` bumps the publication generation — so this alignment is
+  // about not comparing against a set the invariant does not describe, not about closing a live defect.
   const rows = await db
-    .prepare("SELECT id, runtime_revision FROM flows WHERE campaign_id = ? AND archived_at IS NULL ORDER BY id")
+    .prepare(
+      `SELECT f.id AS id, f.runtime_revision AS runtime_revision FROM flows f
+       JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
+       WHERE link.campaign_id=? AND f.archived_at IS NULL ORDER BY f.id`,
+    )
     .bind(campaignId)
     .all<{ id: number; runtime_revision: string }>();
   return JSON.stringify(rows.results);

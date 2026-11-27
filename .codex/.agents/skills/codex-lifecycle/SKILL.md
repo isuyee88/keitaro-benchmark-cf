@@ -42,6 +42,8 @@ Use the narrowest surface that can do the work. Load a skill just in time, deleg
 
 Do not treat a stage as complete because an agent, skill, MCP call, or local test returned successfully; use the stage's repository acceptance evidence.
 
+For development-tooling changes, the v2 local-fixture+remote-contract profile in `docs/local-fixture-development.md` is also an accepted stage surface. Record real local Vite/workerd CRUD/browser coverage separately from deployed HTTP API contracts, retain their script/fixture/schema/source/artifact identities, and reuse unchanged local results after network failures. The restricted profile does not certify new production backend, cloud D1 session/batch, AE, DO or edge behavior; those require the corresponding module's real checks. Existing local-remote receipts remain valid under their original rules.
+
 ## Stage Matrix
 
 | Stage | Preferred surface | Guardrail |

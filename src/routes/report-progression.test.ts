@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
+import { backfillCampaignFlows } from "../lib/campaign-flows";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { progressionSummarySchema } from "../../shared/progression-report-contract";
 
@@ -54,6 +55,8 @@ describe("#250 single Flow reader boundary", () => {
     try {
       DB.raw.prepare("INSERT INTO campaigns (id, name) VALUES (1, 'Reader campaign'), (3, 'Other campaign')").run();
       DB.raw.prepare("INSERT INTO flows (id, campaign_id, name) VALUES (2, '1', 'Reader Flow')").run();
+      // Campaign membership is the shared association rule; a Flow row alone no longer grants it.
+      await backfillCampaignFlows(DB);
       const read = (query = search) =>
         app.request(`${path}?${query}`, { headers: { authorization } }, {
           ...e,
@@ -170,7 +173,9 @@ describe("#250 single Flow reader boundary", () => {
       for (const metric of Object.values((body as { summary: { metrics: Record<string, unknown> } }).summary.metrics))
         expect(metric).toEqual({ value: null, state: "not_enabled", reason: "capture_not_enabled" });
       expect(e.ADMIN_RATE_LIMITER.limit).toHaveBeenCalledWith({ key: "report-progression" });
-      expect(e.bind).toHaveBeenCalledWith("2", "1");
+      // Campaign first: the membership rule joins campaigns on the request Campaign, then matches
+      // the Flow — the mirror column is no longer part of the predicate.
+      expect(e.bind).toHaveBeenCalledWith("1", "2");
       expect(e.DB.prepare.mock.calls[0][0]).toMatch(/SELECT[\s\S]+flows[\s\S]+campaigns[\s\S]+archived_at/i);
       expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
       expect(e.PROGRESSION_AE.writeDataPoint).not.toHaveBeenCalled();

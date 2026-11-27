@@ -1,8 +1,8 @@
 # 本地代码 + 模拟生产远端数据联调
 
-模块业务联调使用 `npm run dev:remote`。在本机通过 TUN 和规则模式连接远程 D1。联调流程不包含 D1 快照导出、导入或混合模式。
+模块远端业务联调使用 `npm run dev:remote`。网络路径按实际环境验证，开发脚本不自动改变 TUN 或代理。日常本地 D1 与本次开发工具模块采用 [本地 fixture 与远端契约分层验证](local-fixture-development.md)，不需要下载或复制远端数据库。
 
-- `npm run dev` / `npm run dev:local` 使用 `wrangler.jsonc` 的本地模拟资源。
+- `npm run dev` 保留根配置的本地模拟入口；`npm run dev:local` 自动准备完整迁移与合成关联 fixture，使用本 worktree 隔离状态、专用测试凭据和外发阻断。
 - `npm run dev:remote` 从根 `wrangler.jsonc` 生成被 Git 忽略的 `.wrangler.dev-remote.jsonc`。Worker 和 Vite HMR 仍在本机运行，D1、三个 KV、CLICK_AE、PROGRESSION_AE 和 Analytics SQL 连接模拟生产远端资源；Durable Object 与限流仍在本机模拟。
 
 远程模式把 `ENVIRONMENT` 固定为项目规范值 `prod`，因此点击报表、明细、归因和小时汇总查询都使用 `keitaro_click_events`，progression 查询使用 `keitaro_progression_events`，各自与写入数据集一致。资源内是用于联调的模拟生产数据，允许本地代码读写；删除、purge 或清理操作仍需单独批准。

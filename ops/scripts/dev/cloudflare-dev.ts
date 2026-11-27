@@ -2,6 +2,9 @@ import type { PluginConfig, WorkerConfig } from "@cloudflare/vite-plugin";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { prepareAnalyticsEngineLifecycle } from "./analytics-engine-lifecycle.mjs";
+import { fixtureInputs, fixtureLocation, prepareLocalFixture } from "./local-fixture.mjs";
+
+export { prepareLocalFixture };
 
 const remoteConfigPath = ".wrangler.dev-remote.jsonc";
 
@@ -45,8 +48,13 @@ export async function prepareRemoteDevConfig(root: string, mode = "remote"): Pro
 
 export function cloudflareDevOptions(env: { command: string; mode: string; isPreview?: boolean }): PluginConfig {
   // Build/preview must retain the deployment configuration, regardless of Vite mode.
-  if (env.command !== "serve" || env.isPreview || env.mode === "offline")
-    return { configPath: "wrangler.jsonc", remoteBindings: false };
+  if (env.command !== "serve" || env.isPreview) return { configPath: "wrangler.jsonc", remoteBindings: false };
+  if (env.mode === "offline")
+    return {
+      configPath: ".wrangler/fixture-config/wrangler.jsonc",
+      remoteBindings: false,
+      persistState: { path: fixtureLocation(process.cwd(), fixtureInputs(process.cwd())) },
+    };
   if (env.mode !== "remote" && process.env.CF_REMOTE_BINDINGS !== "1")
     return { configPath: "wrangler.jsonc", remoteBindings: false };
   return {

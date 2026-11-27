@@ -33,6 +33,7 @@ import {
 import { parseSmokeFixture } from "./prod-smoke.mjs";
 import { guardedMigration } from "./manual-release.mjs";
 import { createAcceptedReaderFloor } from "./local-reader-floor.mjs";
+import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
 import { isSnapshotCommand, readonlyCommand, snapshotCommandError } from "./cloudflare-readonly.mjs";
 import {
   verificationProfile,
@@ -441,6 +442,15 @@ export function createLocalDeployIo({
         parseSmokeFixture(readJson(env.SMOKE_CLICK_FIXTURE_FILE));
       }
       if (!proof?.stage?.build?.artifactSha256) throw new Error("Verified build artifact required");
+      if (proof.stage.mode === "local-fixture+remote-contract") {
+        const receipt = join(common, "local-release-evidence", proof.pr.headRefOid);
+        const archive = {
+          business: readFileSync(join(receipt, "business.json"), "utf8"),
+          remote: readFileSync(join(receipt, "remote-contract.json"), "utf8"),
+        };
+        verifyFixtureReleaseArchive(proof.stage, archive, (args) => git(args, false));
+        writeJson(file("fixture-stage-archive.json"), archive);
+      }
       if (profile === "deployment-smoke") writeJson(file("local-source-evidence.json"), proof);
     },
     assertMain: async () => {

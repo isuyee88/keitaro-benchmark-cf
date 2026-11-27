@@ -133,6 +133,20 @@ describe("Favourite Flow catalog and atomic insertion (#259)", () => {
     expect(await response.json()).toMatchObject({ total: 1, rows: [{ id: "1" }] });
   });
 
+  // Provenance for a shared Flow is the association, not `flows.campaign_id`. That column is a
+  // derived mirror naming one arbitrary link, so keying the catalogue and the clone guard on it
+  // makes a Flow still running in Campaign 3 vanish — and 404 on clone — once Campaign 1, the
+  // mirror's choice, is archived.
+  it("keeps a shared favourite clonable when the mirror Campaign is archived", async () => {
+    DB.raw.exec("UPDATE flows SET campaign_id=NULL WHERE id=1");
+    DB.raw.exec("INSERT INTO campaign_flows (campaign_id,flow_id) VALUES ('1',1),('3',1)");
+    DB.raw.exec("UPDATE campaigns SET archived_at='2026-11-10' WHERE id=1");
+    DB.raw.exec("UPDATE flows SET campaign_id='1' WHERE id=1"); // mirror still names the archived one
+    const catalog = (await (await call("GET", `${base}/catalog`)).json()) as any;
+    expect(catalog).toMatchObject({ total: 1, rows: [{ id: "1", campaign_id: "3", campaign_name: "Third" }] });
+    expect((await insert({ source_flow_id: "1", target_campaign_id: "2" })).status).toBe(201);
+  });
+
   it("searches Unicode and treats underscores and percent signs literally", async () => {
     DB.raw.exec("UPDATE flows SET name='收藏 🧭 _literal%' WHERE id=1");
     for (const q of ["收藏", "🧭", "_literal%"])

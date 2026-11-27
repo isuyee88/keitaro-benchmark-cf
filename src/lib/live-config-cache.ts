@@ -26,6 +26,7 @@
 import { loadLiveClickConfig } from "./live-click-config";
 import { hotPathSession, hotPathReadMode, type HotPathReadMode } from "./hot-path-session";
 import { landingConfigKey } from "./landing-config";
+import { flowCampaignReferencesSql } from "./flow-visibility";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 
@@ -68,6 +69,11 @@ export const liveConfigCacheKey = (version: string, campaignId: string): string 
   `livecfg:v2:${version}:${campaignId}`;
 export const landingHtmlCacheKey = (version: string, landingId: string): string =>
   `livecfg:v2:${version}:landing:${landingId}`;
+/**
+ * #perf 容量判定缓存键（由 offer-capacity-cache 使用）。放在本模块是因为 `livecfg:v2:` 命名空间
+ * 与失效逻辑都归这里；键类型显式分段，避免和 campaign id / `landing:` 前缀混淆。
+ */
+export const capacityCacheKey = (version: string, offerId: string): string => `livecfg:v2:${version}:cap:${offerId}`;
 // Cache API 的 key URL 必须落在本 zone 内（Workers Cache API 的 put 限制），
 // 因此由调用方传入请求 origin；测试/无 origin 时回退内部占位 host。
 const DEFAULT_CACHE_BASE = "https://livecfg.internal";
@@ -432,45 +438,86 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
       return [];
     }
   };
+  // D1 caps bound parameters at 100 per statement. An unbounded `IN (...)` throws once a shared
+  // Flow is referenced widely, and every reader here swallows that error as empty → invalidation
+  // silently misses Campaigns → stale routing. Each statement is chunked by how many times its
+  // placeholder list repeats, so the binds stay under the cap instead of hoping the fan-out is small.
+  // flowCampaignReferencesSql and the offer-reference UNION both repeat their list → 49 and 33.
+  const chunkBy = <T>(values: T[], size: number): T[][] => {
+    const out: T[][] = [];
+    for (let index = 0; index < values.length; index += size) out.push(values.slice(index, index + size));
+    return out;
+  };
   if (entity === "campaigns") return [id];
-  if (entity === "flows") return collect("SELECT campaign_id FROM flows WHERE id=?", id);
+  const flowCampaigns = async (flowIds: string[]): Promise<string[]> => {
+    const unique = [...new Set(flowIds.filter(Boolean))];
+    const found: string[] = [];
+    for (const chunk of chunkBy(unique, 49)) {
+      const placeholders = chunk.map(() => "?").join(",");
+      found.push(...(await collect(flowCampaignReferencesSql(placeholders), ...chunk, ...chunk)));
+    }
+    return [...new Set(found)];
+  };
+  const flowIds = async (sql: string, ...params: unknown[]): Promise<string[]> => {
+    try {
+      const res = await db
+        .prepare(sql)
+        .bind(...params)
+        .all<{ id: unknown }>();
+      return (res.results ?? []).map((row) => String(row.id)).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  if (entity === "flows") return flowCampaigns([id]);
   if (entity === "offers") {
+    const referencing = await flowIds(
+      `SELECT id FROM flows WHERE offer_id = ?
+       UNION SELECT flow_id AS id FROM flow_offer_pool WHERE offer_id = ?
+       UNION SELECT flow_id AS id FROM flow_schema_rows WHERE offer_id = ?`,
+      id,
+      id,
+      id,
+    );
     const sets = await Promise.all([
-      collect("SELECT campaign_id FROM flows WHERE offer_id=?", id),
-      collect(
-        "SELECT f.campaign_id AS campaign_id FROM flow_offer_pool p JOIN flows f ON f.id=p.flow_id WHERE p.offer_id=?",
-        id,
-      ),
-      collect("SELECT campaign_id FROM flows WHERE id IN (SELECT flow_id FROM flow_schema_rows WHERE offer_id=?)", id),
+      flowCampaigns(referencing),
       collect("SELECT id AS campaign_id FROM campaigns WHERE default_offer_id=?", id),
     ]);
     return [...new Set(sets.flat())];
   }
   if (entity === "landings") {
-    const sets = await Promise.all([
-      collect("SELECT campaign_id FROM flows WHERE landing_id=?", id),
-      collect(
-        "SELECT f.campaign_id AS campaign_id FROM flow_landing_pool p JOIN flows f ON f.id=p.flow_id WHERE p.landing_id=?",
-        id,
-      ),
-      collect(
-        "SELECT campaign_id FROM flows WHERE id IN (SELECT flow_id FROM flow_schema_rows WHERE landing_id=?)",
-        id,
-      ),
-    ]);
-    return [...new Set(sets.flat())];
+    const referencing = await flowIds(
+      `SELECT id FROM flows WHERE landing_id = ?
+       UNION SELECT flow_id AS id FROM flow_landing_pool WHERE landing_id = ?
+       UNION SELECT flow_id AS id FROM flow_schema_rows WHERE landing_id = ?`,
+      id,
+      id,
+      id,
+    );
+    return flowCampaigns(referencing);
   }
   if (entity === "networks" || entity === "sources") {
     // 网络/来源经 Offer 影响路由：先取该网络下的 Offer，再取其引用 Campaign。
-    const offers = await collect("SELECT id AS campaign_id FROM offers WHERE network_id=?", id);
-    if (entity === "sources") {
-      const direct = await collect("SELECT id AS campaign_id FROM campaigns WHERE default_source_id=?", id);
-      return [...new Set(direct)];
+    if (entity === "sources")
+      return [...new Set(await collect("SELECT id AS campaign_id FROM campaigns WHERE default_source_id=?", id))];
+    const offers = (await flowIds("SELECT id FROM offers WHERE network_id = ? LIMIT 50", id)).filter(Boolean);
+    if (offers.length === 0) return [];
+    const referencing: string[] = [];
+    // This UNION repeats the placeholder list three times → 33 ids = 99 binds, just under the cap.
+    for (const chunk of chunkBy(offers, 33)) {
+      const placeholders = chunk.map(() => "?").join(",");
+      referencing.push(
+        ...(await flowIds(
+          `SELECT id FROM flows WHERE offer_id IN (${placeholders})
+           UNION SELECT flow_id AS id FROM flow_offer_pool WHERE offer_id IN (${placeholders})
+           UNION SELECT flow_id AS id FROM flow_schema_rows WHERE offer_id IN (${placeholders})`,
+          ...chunk,
+          ...chunk,
+          ...chunk,
+        )),
+      );
     }
-    const sets = await Promise.all(
-      offers.slice(0, 50).map((offerId) => collect("SELECT campaign_id FROM flows WHERE offer_id=?", offerId)),
-    );
-    return [...new Set(sets.flat())];
+    return flowCampaigns(referencing);
   }
   return null;
 }
@@ -478,6 +525,11 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
 /**
  * #445 定向失效：只清受影响 Campaign 的快照键，避免「改一个 Offer 让全站冷读」。
  * 影响面无法确定、引用过多或开关要求时回退全局 bump（保守，绝不放行陈旧路由）。
+ *
+ * 注意：定向失效**不**覆盖容量判定缓存（`<version>:cap:<offerId>`）。那是有意的——
+ * 容量条目自带回源时间戳，陈旧上限严格等于自身 TTL（默认 2s），不需要跨 PoP purge；
+ * 而在此处 `delete` 单个 cap 键既清不掉别的 PoP 的 Cache API/isolate memo，又会造成
+ * 「改完立即生效」的错觉。要即时生效只能是全局 bump（`CLICK_CACHE_INVALIDATION=global`）。
  */
 export async function invalidateConfigForEntity(env: Env, entity: string, id: string): Promise<void> {
   if (env.CLICK_CACHE_INVALIDATION === "global") return bumpLiveConfigVersion(env);

@@ -3,7 +3,7 @@
 - Date: 2026-11-27
 - Status: Approved in conversation; awaiting written-spec review
 - Scope: Consolidate related product gaps into sequential, business-complete modules
-- Related baseline: `docs/module-delivery-plan.md`, `docs/parity-audit-2026-11-26.md`, `docs/parity-todo.md`
+- Related baseline: `docs/module-delivery-plan.md`, `docs/parity-sweep-coverage-2026-11-24.md`, `docs/parity-todo.md`
 
 ## 1. Goals
 

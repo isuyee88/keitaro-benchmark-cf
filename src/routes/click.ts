@@ -19,7 +19,7 @@ import { createOfferResponse } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
 import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
 import { networkOfferOutboundParams, type NetworkOfferParameter } from "../lib/network-offer-parameters";
-import { resolveCapacityOffer } from "../lib/offer-capacity";
+import { resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import type { OfferLandingMetadata } from "../lib/offer-landing-metadata";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
@@ -1459,6 +1459,8 @@ export async function executeClick(
         const parentCampaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
         if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
       }
+      // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
+      const workerMsV2 = Math.max(0, Math.round(performance.now() - t0));
       if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
         writeClick({
           ...collection,
@@ -1480,7 +1482,7 @@ export async function executeClick(
           streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
           globalUnique: globalUniqueBit,
           // #65 TTB：请求到达(startedAt)→桥接点击记录 的毫秒（≥0；记录不到时由 AE 层回 0=TTB_ABSENT）。
-          bridgeTimeMs: Math.max(0, Math.round(performance.now() - t0)),
+          bridgeTimeMs: workerMsV2,
           cost: entryCost,
           revenue: 0,
         });
@@ -1489,7 +1491,7 @@ export async function executeClick(
         c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
       if (runtime.main.trackingCookies && uniqueStub && selectedFlow.collectClicks !== false && finalCookies)
         c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-      c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+      c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
       reportDecision({
         campaignId: payload.campaignId,
         flowId: selectedFlow.flowId,
@@ -1586,6 +1588,8 @@ export async function executeClick(
       directToken,
       defer,
     );
+    // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
+    const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
     if (uniqueStub && selectedFlow.collectClicks !== false) {
       writeClick({
         ...collection,
@@ -1608,10 +1612,13 @@ export async function executeClick(
         globalUnique: globalUniqueBit,
         cost: entryCost,
         revenue: 0,
+        // #perf d7 口径统一：direct-url 也是真实用户响应，同样记「生成响应前的 worker 耗时」。
+        // 缺了它，按 d7 读 P95 会把这类流量静默排除成 TTB_ABSENT。
+        bridgeTimeMs: workerMsDirect,
       });
     }
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-    c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+    c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
     const outboundParams = campaignOutboundParams(
       campaignCfg,
       requestUrl,
@@ -1676,6 +1683,8 @@ export async function executeClick(
     // show_text / show_html：写 AE（offer/landing 维度空、flow 归因保留）+ 200 返回内容。
     //  action 分支无跳转（直接回内容），故不签发 clickToken——下游无 302 目标可携带。
     const tsAction = new Date().toISOString();
+    // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
+    const workerMsAction = Math.max(0, Math.round(performance.now() - t0));
     if (uniqueStub && actionFlow.collectClicks !== false) {
       writeClick({
         ...collection,
@@ -1698,10 +1707,12 @@ export async function executeClick(
         globalUnique: globalUniqueBit,
         cost: entryCost,
         revenue: 0,
+        // #perf d7 口径统一：action 交付同样是一条真实响应，记「生成响应前的 worker 耗时」。
+        bridgeTimeMs: workerMsAction,
       });
     }
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-    c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+    c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
     reportDecision({
       campaignId: payload.campaignId,
       flowId: actionFlow.flowId,
@@ -1718,6 +1729,9 @@ export async function executeClick(
   // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
   const selectedOfferId = rowOfferId || selectedFlow?.offerId || payload.offerId;
   let offerId = selectedOfferId;
+  // #perf 容量判定来源（memo|cache|kv|d1|none）：只有 d1 表示本击付了跨区往返。
+  // 用对象持有：赋值发生在回调里，TS 的控制流分析看不见，直接写 let 会被窄化成字面量。
+  const capState: { src: CapacitySource } = { src: "none" };
   let offer: Pick<
     OfferRecord,
     "url" | "status" | "redirectType" | "networkOfferParameters" | "offerName" | "offerValues"
@@ -1725,7 +1739,11 @@ export async function executeClick(
   if (env.DB) {
     try {
       mark("pre-capacity-offer");
-      const actual = await resolveCapacityOffer(env.DB, selectedOfferId);
+      // #perf 第二杠杆：容量判定走版本化边缘缓存（Cache API → KV → D1 回源），
+      // 稳态点击不再付单次 ≈160ms 的跨区 D1 往返。开关 CLICK_CAP_CACHE=off 立即回退逐击 D1。
+      const actual = await resolveCapacityOfferCached(env, selectedOfferId, env.DB, cacheBase, (source) => {
+        capState.src = source;
+      });
       mark("post-capacity-offer");
       offer = actual;
       offerId = actual?.offerId ?? "";
@@ -1848,7 +1866,21 @@ export async function executeClick(
     );
     response = createOfferResponse(targetUrl, offer.redirectType);
   }
-  c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+  // #perf 真实用户时长回读：302 是在 Server-Timing 打出时定型的，d7 必须记「生成首跳响应前的
+  // worker 耗时」，否则该指标无量可读（此前只有 flow-v2 分支写 d7，主 302 路径恒为 0）。
+  const workerMs302 = Math.max(0, Math.round(performance.now() - t0));
+  c.header("Server-Timing", `worker;dur=${workerMs302.toFixed(1)}`);
+  // #perf D1 落地证据：把本击命中了哪些回源段也记入 AE，才能按「真实用户」区分
+  // 稳态（配置+容量均命中缓存 → 零 D1）与冷击（回源 D1）。否则 d7 一列无法归因。
+  const servedFromD1: string[] = [];
+  for (const span of clickSpans.get(c) ?? []) {
+    // `capacity-offer` 是 mark（ph-*）不是 span，不会出现在这里；只看真正的 cfg 回源 span。
+    if (span.name === "cfg-src:d1") servedFromD1.push(span.name);
+  }
+  // 只有真的回源 D1 才有资格记冷击；none/memo/cache/kv 都不是。
+  if (capState.src === "d1") servedFromD1.push("cap-src:d1");
+  // 容量判定来源始终进 Server-Timing：线上可直接区分稳态（memo/cache/kv）与冷击（d1）。
+  collectClickSpan(c, `cap-src:${capState.src}`, 0);
   if (response.status < 200 || response.status >= 400) {
     await releaseTerminalReservation();
     return c.newResponse(response.body, response);
@@ -1875,6 +1907,10 @@ export async function executeClick(
       isUnique: unique ? 1 : 0,
       streamUnique: streamUniqueFor(payload.campaignId, resolvedFlowId),
       globalUnique: globalUniqueBit,
+      // #65 TTB / #perf：主 302 路径此前不写 d7，导致真实用户 worker 耗时无法回读（AE d7 恒 0）。
+      bridgeTimeMs: workerMs302,
+      // #perf 本击回源 D1 的段名（逗号分隔，""=全部命中缓存）。按 d7 × 此列可分稳态/冷击 P95。
+      ...(servedFromD1.length ? { context: { ...collection.context, d1From: servedFromD1.join(",") } } : {}),
       cost: entryCost,
       revenue: 0,
     };
