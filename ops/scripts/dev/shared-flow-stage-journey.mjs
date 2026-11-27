@@ -10,6 +10,66 @@ export class JourneyFailure extends Error {
   }
 }
 
+// Only a well-formed list missing the target identity can still be converging.
+export async function pollAttributionReadback({
+  kind,
+  attribution,
+  read,
+  localFixture = false,
+  now = () => performance.now(),
+  wait = sleep,
+}) {
+  const identityKey = kind === "click" ? "clickId" : "conversionId";
+  const budgetMs = localFixture ? 12_000 : kind === "click" ? 180_000 : 60_000;
+  const maxAttempts = localFixture ? 1 : budgetMs / 5_000;
+  const started = now();
+  const deadline = started + budgetMs;
+  let attempts = 0;
+  let status;
+  let rowCount;
+  const diagnostics = () => ({ attempts, readbackElapsedMs: Math.round(now() - started), status, rowCount });
+  const failure = (reason) => Object.assign(new JourneyFailure(`${kind}_readback_${reason}`, status), diagnostics());
+
+  while (attempts < maxAttempts && now() < deadline) {
+    attempts++;
+    status = undefined;
+    rowCount = undefined;
+    let response;
+    try {
+      const remaining = Math.max(1, Math.floor(deadline - now()));
+      response = await read(Math.min(60_000, remaining));
+    } catch {
+      throw failure("request");
+    }
+    status = response.status;
+    if (status !== 200) throw failure("http");
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      throw failure("json");
+    }
+    if (
+      body?.ok !== true ||
+      !Array.isArray(body.rows) ||
+      body.rows.some((row) => typeof row?.[identityKey] !== "string")
+    ) {
+      throw failure("schema");
+    }
+    rowCount = body.rows.length;
+    const targets = body.rows.filter((row) => row[identityKey] === attribution[identityKey]);
+    if (targets.length) {
+      const required = ["clickId", "campaignId", "flowId", "offerId"];
+      if (targets.some((row) => required.some((key) => row[key] !== attribution[key]))) throw failure("mismatch");
+      if (now() < deadline) return diagnostics();
+      throw failure("deadline");
+    }
+    const remaining = deadline - now();
+    if (attempts < maxAttempts && remaining > 0) await wait(Math.min(5_000, remaining));
+  }
+  throw failure("not_visible");
+}
+
 const identifier = (value) => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
 const need = (value) => {
   if (!value) throw new Error("journey_assertion");
@@ -151,8 +211,8 @@ export async function runSharedFlowJourney({
   await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
   page.on("dialog", (dialog) => void (allowed && dialog.type() === "confirm" ? dialog.accept() : dialog.dismiss()));
 
-  const admin = async (path, { method = "GET", body, status = 200 } = {}) => {
-    const response = await transport.request(`${base}/api/admin/${path}`, {
+  const adminRequest = (path, { method = "GET", body, timeout = requestTimeout } = {}) =>
+    transport.request(`${base}/api/admin/${path}`, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
@@ -160,8 +220,10 @@ export async function runSharedFlowJourney({
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: "error",
-      signal: AbortSignal.timeout(requestTimeout),
+      signal: AbortSignal.timeout(timeout),
     });
+  const admin = async (path, { status = 200, ...options } = {}) => {
+    const response = await adminRequest(path, options);
     need(response.status === status);
     const json = await response.json();
     need(json.ok === status < 400);
@@ -467,22 +529,23 @@ export async function runSharedFlowJourney({
         body: JSON.stringify({ clickId: subid, conversionId, revenue: 3.5, status: "sale" }),
       },
     );
-    const match = (row) =>
-      row.clickId === clickId && row.campaignId === b && row.flowId === flow && row.offerId === offer;
-    const conversions = await admin(`conversions?campaign_id=${b}&conversion_id=${conversionId}`);
-    need(conversions.rows.some(match));
     const attribution = { clickId, conversionId, campaignId: b, flowId: flow, offerId: offer };
+    const conversionReadback = await pollAttributionReadback({
+      kind: "conversion",
+      attribution,
+      localFixture,
+      read: (timeout) => adminRequest(`conversions?campaign_id=${b}&conversion_id=${conversionId}`, { timeout }),
+    });
     if (localFixture) {
-      record("fixture-conversion-attribution", attribution);
+      record("fixture-conversion-attribution", { ...attribution, conversionReadback });
     } else {
-      let found = false;
-      for (let attempt = 0; attempt < 8 && !found; attempt++) {
-        const clicks = await admin(`clicks?since_iso=${encodeURIComponent(since)}&campaign_id=${b}&limit=200`);
-        found = clicks.rows.some(match);
-        if (!found && attempt < 7) await sleep(4_000);
-      }
-      need(found);
-      record("click-conversion-attribution", attribution);
+      const clickReadback = await pollAttributionReadback({
+        kind: "click",
+        attribution,
+        read: (timeout) =>
+          adminRequest(`clicks?since_iso=${encodeURIComponent(since)}&campaign_id=${b}&limit=200`, { timeout }),
+      });
+      record("click-conversion-attribution", { ...attribution, conversionReadback, clickReadback });
     }
 
     await effect(

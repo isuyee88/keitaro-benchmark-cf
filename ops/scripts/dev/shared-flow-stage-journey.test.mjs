@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runSharedFlowJourney } from "./shared-flow-stage-journey.mjs";
+import * as journey from "./shared-flow-stage-journey.mjs";
+const { runSharedFlowJourney } = journey;
 
 const base = "http://127.0.0.1:8811";
 const brandingVersion = "0123456789abcdef0123456789abcdef";
@@ -127,4 +128,77 @@ test("remote UI uses bounded response waits and forwards a mutation once without
   assert.equal(locatorTimeout, 12_000);
   assert.deepEqual(waitOptions, { timeout: 70_000 });
   assert.deepEqual(fetchOptions, { maxRedirects: 0, maxRetries: 0, timeout: 60_000 });
+});
+
+const attribution = {
+  clickId: "target-click",
+  conversionId: "target-conversion",
+  campaignId: "48",
+  flowId: "65",
+  offerId: "127",
+};
+const readbackResponse = (rows) => new Response(JSON.stringify({ ok: true, rows }));
+
+function simulateReadback(responses, requestMs = 0) {
+  let elapsed = 0;
+  const timeouts = [];
+  return {
+    timeouts,
+    now: () => elapsed,
+    wait: async (ms) => {
+      elapsed += ms;
+    },
+    read: async (timeout) => {
+      elapsed += requestMs;
+      timeouts.push(timeout);
+      const outcome = responses.shift();
+      if (outcome instanceof Error) throw outcome;
+      return outcome ?? readbackResponse([]);
+    },
+  };
+}
+
+test("click readback can find the exact click after the old visibility window", async () => {
+  const attempts = Array.from({ length: 30 }, (_, i) => readbackResponse([{ ...attribution, clickId: `other-${i}` }]));
+  const simulation = simulateReadback([...attempts, readbackResponse([attribution])]);
+  const result = await journey.pollAttributionReadback({ kind: "click", attribution, ...simulation });
+  assert.deepEqual(result, { attempts: 31, readbackElapsedMs: 150_000, status: 200, rowCount: 1 });
+  assert.equal(simulation.timeouts[0], 60_000);
+  assert.equal(simulation.timeouts.at(-1), 30_000);
+});
+
+test("conversion readback requires its own ID and caps its remaining request time", async () => {
+  const other = readbackResponse([{ ...attribution, conversionId: "other-conversion" }]);
+  const simulation = simulateReadback([other], 11_000);
+  await assert.rejects(journey.pollAttributionReadback({ kind: "conversion", attribution, ...simulation }), {
+    message: "conversion_readback_not_visible",
+    attempts: 4,
+    readbackElapsedMs: 60_000,
+    status: 200,
+    rowCount: 0,
+  });
+  assert.deepEqual(simulation.timeouts, [60_000, 44_000, 28_000, 12_000]);
+});
+
+test("readback fails without retry on request, HTTP, body, schema or attribution errors", async () => {
+  for (const [kind, response, suffix, status, rowCount] of [
+    ["click", new Error("private request URL"), "request"],
+    ["click", new Response("private HTTP body", { status: 403 }), "http", 403],
+    ["click", new Response("private invalid JSON"), "json", 200],
+    ["click", readbackResponse([null]), "schema", 200],
+    ["click", readbackResponse([{ ...attribution, flowId: "private other flow" }]), "mismatch", 200, 1],
+    ["conversion", readbackResponse([{ ...attribution, clickId: "private other click" }]), "mismatch", 200, 1],
+  ]) {
+    const simulation = simulateReadback([response, readbackResponse([attribution])], 25);
+    await assert.rejects(journey.pollAttributionReadback({ kind, attribution, ...simulation }), (error) => {
+      assert.equal(error.message, `${kind}_readback_${suffix}`);
+      assert.equal(error.attempts, 1);
+      assert.equal(error.readbackElapsedMs, 25);
+      assert.equal(error.status, status);
+      assert.equal(error.rowCount, rowCount);
+      assert.doesNotMatch(JSON.stringify(error), /private/);
+      return true;
+    });
+    assert.equal(simulation.timeouts.length, 1);
+  }
 });

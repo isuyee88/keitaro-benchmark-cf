@@ -348,3 +348,53 @@ test("a sealed observation with tampered originals, extra pending or a done mark
     assert.throws(next, /journal_unresolved/);
   }
 });
+
+test("run readback failure archives only approved phases and bounded numeric fields", (t) => {
+  const root = temp(t);
+  let sequence = 0;
+  const record = (error) => {
+    const sample = runId.slice(0, -1) + ++sequence;
+    const journal = stage.openJournal(root, { ...identity, runId: sample });
+    try {
+      journal.recordFailure(error, performance.now());
+      const file = join(root, sample, "run.failure.json");
+      const { elapsedMs, ...details } = JSON.parse(readFileSync(file, "utf8"));
+      assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+      return details;
+    } finally {
+      journal.close();
+    }
+  };
+  assert.deepEqual(
+    record(
+      Object.assign(new JourneyFailure("click_readback_not_visible", 200), {
+        attempts: 36,
+        readbackElapsedMs: 179_000,
+        rowCount: 12,
+        responseBody: "private-body",
+        url: "private-url",
+      }),
+    ),
+    { phase: "click_readback_not_visible", status: 200, attempts: 36, readbackElapsedMs: 179_000, rowCount: 12 },
+  );
+  assert.deepEqual(
+    record(
+      Object.assign(new JourneyFailure("conversion_readback_http", 600), {
+        attempts: 37,
+        readbackElapsedMs: -1,
+        rowCount: "private-value",
+      }),
+    ),
+    { phase: "conversion_readback_http" },
+  );
+  assert.deepEqual(
+    record(
+      Object.assign(new JourneyFailure("click_readback_private-url", 200), {
+        attempts: 2,
+        readbackElapsedMs: 5_000,
+        rowCount: 0,
+      }),
+    ),
+    { phase: "stage_unavailable" },
+  );
+});

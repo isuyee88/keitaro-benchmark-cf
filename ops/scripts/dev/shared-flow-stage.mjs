@@ -37,6 +37,7 @@ const SAFE_PHASES = new Set([
   "ui_response_json",
   "ui_response_schema",
 ]);
+const READBACK_PHASE = /^(click|conversion)_readback_(request|http|json|schema|mismatch|deadline|not_visible)$/;
 class StageError extends Error {}
 function requireStage(condition, code) {
   if (!condition) throw new StageError(code);
@@ -190,7 +191,8 @@ export function openJournal(root, identity, { verifyTree = defaultVerifyTree } =
     throw error;
   }
   const archiveFailure = (name, error, started, fallback) => {
-    const approved = error instanceof JourneyFailure && SAFE_PHASES.has(error.message);
+    const readback = error instanceof JourneyFailure && READBACK_PHASE.test(error.message);
+    const approved = readback || (error instanceof JourneyFailure && SAFE_PHASES.has(error.message));
     const status =
       approved && Number.isInteger(error.status) && error.status >= 100 && error.status <= 599
         ? error.status
@@ -200,6 +202,15 @@ export function openJournal(root, identity, { verifyTree = defaultVerifyTree } =
         phase: approved ? error.message : fallback,
         elapsedMs: Math.round(performance.now() - started),
         ...(status === undefined ? {} : { status }),
+        ...(readback && Number.isInteger(error.attempts) && error.attempts >= 0 && error.attempts <= 36
+          ? { attempts: error.attempts }
+          : {}),
+        ...(readback && Number.isSafeInteger(error.readbackElapsedMs) && error.readbackElapsedMs >= 0
+          ? { readbackElapsedMs: error.readbackElapsedMs }
+          : {}),
+        ...(readback && Number.isSafeInteger(error.rowCount) && error.rowCount >= 0
+          ? { rowCount: error.rowCount }
+          : {}),
       });
     } catch {
       throw new StageError("journal_failure_write");

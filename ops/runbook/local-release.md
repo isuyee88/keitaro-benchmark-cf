@@ -52,7 +52,7 @@ node ops/run.mjs d1 migrate prod
 
 ### 2.2 Shared Flow 验收写入结果不明
 
-Shared Flow 验收的远端单次请求上限为 60 秒，浏览器等待响应上限为 70 秒，业务脚本总上限为 15 分钟。发生错误时，在 Git common directory 的 `shared-flow-stage/<run-id>/` 查阅对应的 `*.failure.json`。诊断记录只包含固定阶段、耗时和可用的 HTTP 数字状态。出现 `pending` 而没有 `done` 时，保留原记录并先做只读对账。
+Shared Flow 验收的远端单次请求上限为 60 秒，浏览器等待响应上限为 70 秒，业务脚本总上限为 15 分钟。发生错误时，在 Git common directory 的 `shared-flow-stage/<run-id>/` 查阅对应的 `*.failure.json`。诊断记录包含固定阶段、耗时和可用的 HTTP 数字状态。转化与点击回读分别有 60 秒和 180 秒的总窗口。HTTP 200 且响应结构有效、目标 ID 尚未出现时，每隔 5 秒重读，分别最多 12 次和 36 次。归因不符、响应错误和请求失败立即中止。回读诊断另记尝试次数、回读耗时和可用行数。出现 `pending` 而没有 `done` 时，保留原记录并先做只读对账。
 
 当且仅当断点在 `create-flow-f`，且核实该 Flow 的直接 Offer、Campaign 关联、创建收据和发布代次均已提交，操作者才可封存原始只读响应。证据需对应固定的九项查询，并绑定原 journal 文件哈希、run ID 和 Git 源。将本地证据的 SHA-256 和确认人一起传入封存命令：
 
