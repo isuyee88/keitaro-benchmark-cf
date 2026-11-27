@@ -6,6 +6,7 @@ import test from "node:test";
 import { unstable_getVarsForDev } from "wrangler";
 
 const { cloudflareDevOptions, remoteDevConfig, prepareRemoteDevConfig } = await import("./cloudflare-dev.ts");
+const { fixtureInputs, fixtureLocation } = await import("./local-fixture.mjs");
 
 test("default and explicit local development disable remote bindings", () => {
   for (const mode of ["development", "test"]) {
@@ -61,6 +62,11 @@ test("explicit offline mode overrides an inherited remote opt-in", () => {
   process.env.CF_REMOTE_BINDINGS = "1";
   try {
     assert.deepEqual(cloudflareDevOptions({ command: "serve", mode: "offline" }), {
+      configPath: ".wrangler/fixture-config/wrangler.jsonc",
+      remoteBindings: false,
+      persistState: { path: fixtureLocation(process.cwd(), fixtureInputs(process.cwd())) },
+    });
+    assert.deepEqual(cloudflareDevOptions({ command: "build", mode: "offline" }), {
       configPath: "wrangler.jsonc",
       remoteBindings: false,
     });
@@ -154,7 +160,8 @@ test("checks the actual Vite mode for named-environment overrides in dotenv file
 
 test("Vite actually uses the mode helper", () => {
   const vite = readFileSync(new URL("../../../vite.config.ts", import.meta.url), "utf8");
-  assert.match(vite, /cloudflare\(cloudflareDevOptions\(/);
+  assert.match(vite, /cloudflareDevOptions\(env\)/);
+  assert.match(vite, /cloudflare\(options\)/);
 });
 
 test("remote AE startup requires the reviewed checkout-local lifecycle adapter before writing config", async () => {

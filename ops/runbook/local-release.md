@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | preflight | lint/format、typecheck、unit、ops/Codex 自检 | 远程绑定、真实数据与生产部署 |
 | local-remote stage | build/bundle、真实远程业务、源树与构建产物 hash | 本地模拟 DO/限流等于生产行为 |
+| local-fixture+remote-contract stage | 本工具模块真实本地应用旅程、完整迁移/fixture、独立只读远端 API 契约及实际部署身份，全部 hash 绑定 | 新后端云端业务、真实 D1 session/batch、AE/DO/边缘行为 |
 | PR | 精确 head 的证据、独立审查、正常 main 合并 | GitHub 未运行的 Actions 通过 |
 | production | 真实 version/deployment/tag/message、健康、关键绑定与 DO namespace 连续性的只读核验 | 重新执行模块业务、全站 HTML 对标或点击/转化测试 |
 
@@ -70,6 +71,14 @@ stage 入口运行一次 build/bundle 和指定 Node 业务验收脚本。脚本
 业务脚本是受信任的验收实现，必须独立审查；该格式不是任意生成成功 JSON 的许可。保存脱敏请求结果、对象 ID、检查过程和失败记录，不记录密码、完整签名 URL 或全局密钥，不自动删除远端测试对象。
 
 归档位置为 `git rev-parse --git-common-dir` 下的 `local-release-evidence/<PR-head>/`，包含 `preflight.json`、`stage.json`、`business.json`。stage 绑定真实报告字节 SHA256、验收脚本 SHA256、HEAD/tree 和 dist 文件清单 hash；执行期间变化则拒绝。仅当所有条件一致时复用，否则先撤销旧 stage 再验证。GitHub `local/preflight` 只表示本地快速检查，不是 Actions/业务/生产证据。
+
+### 3.1 本地 fixture + 远端契约（2026-11-27）
+
+开发/发布工具模块可使用 v2 `local-fixture+remote-contract`；运行命令、覆盖与来源详见 [分层验证手册](../../docs/local-fixture-development.md)。`npm run dev:local` 一键准备全迁移与合成关联 fixture，真实应用 CRUD/保存/重开/共享关联及 Chromium UI 检查在本机执行。固定 `p.isuyee.com` GET API 只验证已部署版本的 schema 读取与鉴权边界；记录 `transport=http-api`、installed version/tag/schema，不能声称该响应执行了 candidate 后端。
+
+v2 仅允许 `development-tooling` 范围，基线与变更路径经 Git 对象重验，生产代码/迁移/生产配置变化拒绝认证。本地 `remoteBindings=false` 保持原义；不要改 JSON 冒充远端。stage、业务与远端契约独立归档，失败撤销当前成功证书并分类 environment/contract/business；未变 build 与本地旅程可复用，网络恢复只补只读契约。部署和 reader floor 重新核对封存的 `fixture-stage-archive.json` 与源码。旧 v1 local-remote 收据继续使用原验证路径。
+
+云端独有能力由所属模块真实检查覆盖；不能把健康结果升级为 session/batch、AE、DO、边缘或新业务后端证明。严格发布的 preflight、干净 exact-main、merged PR 同树、D1 drift/expand-only、DO/capture、单次上传门禁均不变。
 
 ## 4. 正常 PR 合并
 
