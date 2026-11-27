@@ -4,7 +4,7 @@
 
 **Goal:** List zones available to the configured Cloudflare account and let an operator register a selected zone/hostname for a platform purpose.
 
-**Architecture:** Extend the existing `createCloudflareClient` boundary with paginated, read-only zone inventory and a separately authenticated admin read endpoint. Reuse the current Worker Secret token and domain editor/list patterns. Platform registration remains a D1 operation; existing Worker Custom Domain attach/detach controls retain their current explicit routes and are not silently invoked by inventory selection.
+**Architecture:** Extend the existing `createCloudflareClient` boundary with paginated, read-only zone inventory and a separately authenticated admin read endpoint. Use a dedicated Worker Secret scoped to Zone Read and reuse the domain editor/list patterns. Platform registration remains a D1 operation; existing Worker Custom Domain attach/detach controls retain their current explicit routes and are not silently invoked by inventory selection.
 
 **Tech Stack:** Cloudflare Workers API, Hono, D1, React, Zod, Vitest, Playwright.
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Use a Cloudflare API Token supplied as a Worker Secret for the first release.
+- Use a dedicated `CF_ZONE_READ_TOKEN` Worker Secret for inventory. Keep the current domain write credential on its existing routes and fail closed when the inventory secret is missing.
 - The first release only reads Cloudflare inventory and changes the platform's own domain-purpose association. It does not create or modify DNS records, WAF rules, or other Cloudflare configuration.
 - Preserve all pre-existing staged, unstaged, and untracked changes. Do not fold unrelated user work into a module commit.
 - Do not bypass PR, migration, release, or evidence gates. Deployment remains through the repository's guarded entry point after an independently reviewed merged PR.
@@ -28,7 +28,7 @@
 
 ### Task 1: Confirm Existing Cloudflare Contract and Permission
 
-- [ ] Read current PR/issue state for #147, #303, #460 and inspect `createCloudflareClient`, existing `CF_API_TOKEN` configuration, and domain attach UI.
+- [ ] Read current PR/issue state for #147, #303, #460 and inspect `createCloudflareClient`, the existing write credential configuration, and domain attach UI.
 - [ ] Verify the official Cloudflare Zones API path, pagination fields, and least-privilege permission in current official documentation.
 - [ ] Record the exact token permission/resource scope required for listing the user's intended zones; do not request or expose the token in source files.
 - [ ] Decide whether the platform should list all account zones or only zones returned by the currently configured account/token; document this response contract.
@@ -51,7 +51,7 @@
 **Interfaces:** Add `GET /api/admin/domains/cloudflare/zones` (or an agreed non-conflicting route) returning a normalized paginated inventory/status response; require the existing admin permission contract.
 
 - [ ] Add tests for authenticated success, no zones, insufficient role, unavailable secret, Cloudflare 403/429/5xx, and timeout.
-- [ ] Implement the route using the injected `CF_CLIENT` seam for deterministic tests and the production client otherwise.
+- [ ] Implement the route using an injected inventory client for deterministic tests and the dedicated read credential in production.
 - [ ] Confirm no token or raw upstream response body is returned to the browser.
 - [ ] Run admin route tests and existing domain attach/detach regression tests.
 
