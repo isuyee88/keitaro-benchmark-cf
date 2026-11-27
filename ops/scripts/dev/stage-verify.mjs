@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { localReceiptRoot, validLocalStage } from "./local-release-evidence.mjs";
 import { validReceipt } from "./preflight-evidence.mjs";
@@ -109,12 +109,23 @@ export async function executeStageVerification({ base, check, mode, contract }, 
     blocked("clean exact HEAD/tree with successful local preflight is required");
   const scriptHash = await io.checkHash(check);
   if (!HASH.test(scriptHash ?? "")) blocked("business script hash is unavailable");
+  let scriptPath;
+  try {
+    scriptPath = await io.checkPath(check, source.head);
+  } catch (error) {
+    await io.invalidate(source.head);
+    throw error;
+  }
   const cached = await io.cached(source.head);
   if (
+    // This recovery check consumes external installed artifacts and a selected report.
+    // Re-run its read-only check so neither external input can hide behind a source-only cache.
+    scriptPath !== "ops/scripts/dev/reader-floor-stage.mjs" &&
     cached?.stage?.version === 1 &&
     cached.stage.mode === "local-remote" &&
     validLocalStage(cached?.stage, source.head, source.tree) &&
     cached.stage.check?.sha256 === scriptHash &&
+    cached.stage.check?.path === scriptPath &&
     cached.stage.business.base === base &&
     recordMatches(cached.stage, cached.businessBytes)
   ) {
@@ -146,7 +157,7 @@ export async function executeStageVerification({ base, check, mode, contract }, 
     tree: source.tree,
     build: { status: 0, artifactSha256 },
     bundle: { status: 0 },
-    check: { sha256: scriptHash },
+    check: { path: scriptPath, sha256: scriptHash },
     business: { ...businessFields(record), evidenceSha256: digest(businessBytes) },
     recordedAt: io.now(),
   };
@@ -167,7 +178,7 @@ export function createStageIo(
   { invoke = spawnSync, receiptRoot = localReceiptRoot(root), artifactHash } = {},
 ) {
   // Hooks export repository selectors; all stage Git reads must resolve against root.
-  const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const command = (program, args, options = {}) => {
     const result = invoke(program, args, {
       cwd: root,
@@ -227,6 +238,19 @@ export function createStageIo(
       }
     },
     checkHash: (check) => digest(readFileSync(resolve(root, check))),
+    checkPath: (check, head) => {
+      const selected = relative(root, resolve(root, check)).replaceAll("\\", "/");
+      if (
+        !selected ||
+        isAbsolute(selected) ||
+        selected.split("/").some((part) => !part || part === ".." || part === ".") ||
+        selected.includes(":")
+      )
+        blocked("business script must be inside the repository");
+      if (digest(gitObjects(["show", `${head}:${selected}`])) !== digest(readFileSync(resolve(root, check))))
+        blocked("business script must match the selected Git tree");
+      return selected;
+    },
     fixtureIdentity: () => fixtureIdentity(fixtureInputs(root)),
     scope: (source) => {
       const baseHead = command("git", ["rev-parse", "origin/main"]);
@@ -283,6 +307,9 @@ export function createStageIo(
       const evidenceFile = join(temp, "business.json");
       try {
         nodeScript(resolve(root, check), [], {
+          ...(resolve(root, check) === resolve(root, "ops/scripts/dev/shared-flow-stage.mjs")
+            ? { timeout: 900_000 }
+            : {}),
           env: {
             ...process.env,
             LOCAL_STAGE_BASE_URL: base,

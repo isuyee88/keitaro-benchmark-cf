@@ -15,7 +15,7 @@ const identity = {
   releaseId: "f7343320-4e60-4b18-9568-473f6e4c1990",
   message: `commit=${sha} source=local pr=https://github.com/isuyee88/keitaro-benchmark-cf/pull/309 release=f7343320-4e60-4b18-9568-473f6e4c1990`,
 };
-function fixture({ fail, action = "rollback", rollbackAllowed = true } = {}) {
+function fixture({ fail, action = "rollback", rollbackAllowed = true, floorKind } = {}) {
   const calls = [];
   const records = [];
   const step =
@@ -34,7 +34,11 @@ function fixture({ fail, action = "rollback", rollbackAllowed = true } = {}) {
     lifecycle: async (name) => {
       calls.push(name);
       if (fail === name) throw new Error(`${name} failed`);
-      return name === "recover" ? { action } : name === "prepare" ? { rollbackAllowed } : undefined;
+      return name === "recover"
+        ? { action }
+        : name === "prepare"
+          ? { rollbackAllowed, ...(floorKind ? { floorKind } : {}) }
+          : undefined;
     },
     drift: step("drift"),
     migrate: step("migrate"),
@@ -55,6 +59,13 @@ function fixture({ fail, action = "rollback", rollbackAllowed = true } = {}) {
   };
   return { calls, io, records };
 }
+test("verified-installed-floor never authorizes a new automatic rollback deployment", async () => {
+  const f = fixture({ fail: "verify", floorKind: "verified-installed-floor" });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: {} }, f.io), /recovery=manual/);
+  assert.ok(!f.calls.includes("rollback") && !f.calls.includes("confirm-rollback"));
+  assert.equal(f.calls.filter((c) => c === "revoke").length, 1);
+  assert.equal(f.records.at(-1).recovery.action, "manual");
+});
 test("local deployment preserves ordered guards and uploads exactly once", async () => {
   const f = fixture();
   assert.equal(typeof local.executeLocalDeploy, "function");

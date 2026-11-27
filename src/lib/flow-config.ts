@@ -4,7 +4,13 @@
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
 import { attachIndependentRuntimeVersions, type LandingPublicationEnvironment } from "./runtime-publication";
-import { flowCampaignReferencesSql, flowRowColumns, visibleFlowIdsSql } from "./flow-visibility";
+import {
+  flowCampaignReferencesSql,
+  flowRowColumns,
+  visibleFlowIdsSql,
+  flowCampaignIdsSql,
+  withFlowMembership,
+} from "./flow-visibility";
 export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
@@ -97,7 +103,9 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
 /** Read the complete schema before publishing a new snapshot; read failures keep the old KV value. */
 export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Record<string, unknown> | null> {
   const results = await db.batch<Record<string, unknown>>([
-    db.prepare("SELECT * FROM flows WHERE id = ? AND archived_at IS NULL").bind(flowId),
+    db
+      .prepare(`SELECT *, ${flowCampaignIdsSql()} AS campaign_ids FROM flows WHERE id = ? AND archived_at IS NULL`)
+      .bind(flowId),
     db
       .prepare(
         "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
@@ -115,7 +123,7 @@ export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Re
   const row = results[0].results?.[0];
   if (!row) return null;
   return {
-    ...row,
+    ...withFlowMembership(row),
     id: String(row.id),
     schema_rows: results[1].results ?? [],
     landing_pool: (results[2].results ?? []).map((r) => ({ ...r, landing_id: String(r.landing_id) })),

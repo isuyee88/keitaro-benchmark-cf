@@ -37,6 +37,7 @@ function fixture(options = {}) {
     preflight: () =>
       options.preflight ?? { version: 1, head, tree, checks: LOCAL_CHECKS.map((name) => ({ name, status: 0 })) },
     checkHash: () => options.checkHash ?? script,
+    checkPath: () => args.check,
     cached: () => saved,
     artifactHash: () => {
       hashes++;
@@ -88,6 +89,7 @@ test("stage executes build and one real check before persisting exact source evi
   assert.equal(saved.stage.build.artifactSha256, artifact);
   assert.equal(saved.stage.business.evidenceSha256, hash(saved.businessBytes));
   assert.equal(saved.stage.check.sha256, script);
+  assert.equal(saved.stage.check.path, args.check);
 });
 
 test("valid exact stage is reused without rebuilding or reissuing real business traffic", async () => {
@@ -98,6 +100,18 @@ test("valid exact stage is reused without rebuilding or reissuing real business 
   const result = await verify.executeStageVerification(args, second.io);
   assert.equal(result.reused, true);
   assert.deepEqual(second.calls, ["inspect", "inspect"]);
+});
+
+test("reader floor stage always rechecks selected report and installed artifact instead of reusing an opaque cache", async () => {
+  const selected = { base, check: "ops/scripts/dev/reader-floor-stage.mjs" };
+  const first = fixture();
+  first.io.checkPath = () => selected.check;
+  await verify.executeStageVerification(selected, first.io);
+  const second = fixture({ cached: first.saved(), checkError: true });
+  second.io.checkPath = () => selected.check;
+  await assert.rejects(verify.executeStageVerification(selected, second.io), /check failed/);
+  assert.equal(second.saved(), null);
+  assert.ok(second.calls.includes("check"));
 });
 
 test("cache invalidates on script, artifact, base, source or business digest changes", async () => {
@@ -200,7 +214,18 @@ test("filesystem adapter executes selected Node script with scoped evidence vari
   const invoke = (program, argv, options) => {
     invoked.push({ program, argv, options });
     assert.equal(options.shell, false);
-    if (program === "git") return { status: 0, stdout: argv[0] === "status" ? "" : argv[1] === "HEAD" ? head : tree };
+    if (program === "git")
+      return {
+        status: 0,
+        stdout:
+          argv[0] === "show"
+            ? "// selected real check\n"
+            : argv[0] === "status"
+              ? ""
+              : argv[1] === "HEAD"
+                ? head
+                : tree,
+      };
     assert.equal(program, process.execPath);
     if (argv[0] === check) {
       assert.equal(options.env.LOCAL_STAGE_BASE_URL, base);
@@ -216,6 +241,7 @@ test("filesystem adapter executes selected Node script with scoped evidence vari
   const stage = JSON.parse(readFileSync(join(receipts, head, "stage.json"), "utf8"));
   assert.equal(hash(record), stage.business.evidenceSha256);
   assert.equal(stage.check.sha256, hash(readFileSync(check)));
+  assert.equal(stage.check.path, "live-check.mjs");
   assert.equal((await verify.executeStageVerification({ base, check }, io)).reused, true);
   assert.equal(invoked.filter((call) => call.argv[0] === check).length, 1);
   writeFileSync(check, "// changed check\n");
@@ -229,6 +255,18 @@ test("filesystem adapter executes selected Node script with scoped evidence vari
   assert.equal(existsSync(join(receipts, head, "stage.json")), false);
 });
 
+test("stage script provenance rejects outside paths and bytes absent from the selected Git tree", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "stage-provenance-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "check.mjs"), "// working bytes\n");
+  const io = verify.createStageIo(root, {
+    receiptRoot: join(root, "receipts"),
+    invoke: () => ({ status: 0, stdout: "// different Git bytes\n" }),
+  });
+  assert.throws(() => io.checkPath("../outside.mjs", head), /Stage blocked/);
+  assert.throws(() => io.checkPath("check.mjs", head), /Stage blocked/);
+});
+
 test("CLI rejects malformed arguments without a build or business script execution", () => {
   const script = fileURLToPath(new URL("./stage-verify.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [script, "--base", "https://example.com", "--check", "probe.mjs"], {
@@ -238,4 +276,23 @@ test("CLI rejects malformed arguments without a build or business script executi
   assert.equal(result.status, 1);
   assert.match(result.stderr, /loopback/);
   assert.doesNotMatch(result.stdout, /PASS|REUSED/);
+});
+
+test("only the fixed Shared Flow business check has a longer child process budget", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "stage-budget-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const budgets = [];
+  const io = verify.createStageIo(root, {
+    receiptRoot: join(root, "receipts"),
+    invoke(_program, _argv, options) {
+      budgets.push(options.timeout);
+      if (options.env?.LOCAL_STAGE_EVIDENCE_FILE) writeFileSync(options.env.LOCAL_STAGE_EVIDENCE_FILE, "{}");
+      return { status: 0 };
+    },
+  });
+  io.build();
+  io.bundle();
+  io.runCheck({ base, check: "ops/scripts/dev/shared-flow-stage.mjs", head, tree });
+  io.runCheck({ base, check: "other/shared-flow-stage.mjs", head, tree });
+  assert.deepEqual(budgets, [300_000, 300_000, 900_000, 300_000]);
 });

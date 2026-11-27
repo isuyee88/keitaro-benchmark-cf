@@ -37,7 +37,7 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/settings/branding", heading: "Branding" },
   { path: "/settings/custom-metrics", heading: "Custom metrics" },
   { path: "/settings/conversion-types", heading: "Conversion types" },
-  { path: "/settings/geo-dbs", heading: "Geo DBs" },
+  { path: "/settings/geo-dbs", heading: "Geo & IP DBs" },
   { path: "/maintenance/geo-profiles", heading: "Geo profiles" },
   { path: "/maintenance/logs", heading: "Logs" },
   { path: "/maintenance/archive", heading: "Archive" },
@@ -217,13 +217,14 @@ test("侧栏信息架构与二级展开顺序", async ({ page }) => {
 
   const sidebar = page.getByLabel("主导航");
   const topLevel = sidebar.locator("nav > ul > li");
-  await expect(topLevel).toHaveCount(13);
+  await expect(topLevel).toHaveCount(14);
   const labels = await topLevel.evaluateAll((els) =>
     els.map((el) => (el.querySelector("a,button")?.textContent ?? "").trim()),
   );
   expect(labels).toEqual([
     "仪表盘",
     "广告活动",
+    "流程",
     "落地页",
     "联盟平台",
     "推广产品",

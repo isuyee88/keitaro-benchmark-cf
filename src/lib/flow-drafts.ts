@@ -17,7 +17,7 @@ import {
   attachFlows,
   detachFlow,
   listFlowCampaigns,
-  mirrorFlowRoutingToAssociation,
+  flowRoutingAssociationQuery,
   type CampaignFlowPatch,
 } from "./campaign-flows";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
@@ -25,7 +25,8 @@ import { independentActivationError, independentLandingGuard } from "./independe
 import { validateCampaignTransferTarget } from "./campaign-transfer";
 import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from "./tracking-readiness";
 import { prepareFlowDeliveryRuntime } from "./runtime-publication";
-import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
+import { guardSharedCampaignRoutes, prepareSourceCampaignRoutes } from "./campaign-lifecycle";
+import { flowCampaignIdsSql } from "./flow-visibility";
 import { prepareIndependentOfferTargets } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
@@ -56,6 +57,7 @@ const schemaFields = [
 ];
 /** Fields the B2a editor writes on the Flow row that the association also carries. */
 const ROUTING_FIELDS = ["weight", "position", "is_default", "state", "collect_clicks"] as const;
+const associationRoutingJson = `json_object(${ROUTING_FIELDS.map((field) => `'${field}',${field}`).join(",")})`;
 const collections = [
   {
     key: "rows",
@@ -318,18 +320,25 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const data = { ...next, schema_revision: revision, runtime_revision: runtimeRevision };
   const sourceChanged =
     before &&
-    (before.campaign_id !== next.campaign_id ||
+    (targetChanged ||
+      before.campaign_id !== next.campaign_id ||
       before.state !== next.state ||
       before.filters !== next.filters ||
       before.weight !== next.weight ||
       before.is_default !== next.is_default);
   const linkedCampaigns = id ? await listFlowCampaigns(c.env.DB, id) : [];
+  if (next.action_type === "send_to_campaign" && linkedCampaigns.includes(String(next.action_payload).trim()))
+    return invalid(
+      c,
+      "A Campaign using this Flow would have a self-referencing Transfer; detach it or choose a different target",
+      409,
+    );
   // Source-route guards protect Campaigns that are losing/changing a route. A Fleet-style
   // legacy move only needs the old Campaign; the new one gains the Flow after this save.
   const campaignScope = [
     ...new Set([...linkedCampaigns, ...(before?.campaign_id ? [String(before.campaign_id)] : [])]),
   ];
-  const sourceGuards: Array<(query: EntityQuery) => EntityQuery> = [];
+  const sourceGuards: EntityQuery[] = [];
   let sourceRoutesError: string | null = null;
   if (sourceChanged) {
     for (const campaignId of campaignScope) {
@@ -337,6 +346,34 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       // the same Campaign on both sides.
       const replacementCampaignId =
         campaignId === String(before?.campaign_id ?? "") ? (next.campaign_id ?? null) : campaignId;
+      const snapshot = await c.env.DB.prepare(
+        `SELECT
+        (SELECT ${associationRoutingJson} FROM campaign_flows WHERE flow_id=? AND campaign_id=?) AS routing,
+        (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) AS generation`,
+      )
+        .bind(id, campaignId, campaignId)
+        .first<{ routing: string | null; generation: number | null }>();
+      const association = snapshot?.routing ? (JSON.parse(snapshot.routing) as Record<string, unknown>) : null;
+      sourceGuards.push({
+        sql: `(SELECT ${associationRoutingJson} FROM campaign_flows WHERE flow_id=flows.id AND campaign_id=?) IS ?
+          AND (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?`,
+        params: [campaignId, snapshot?.routing ?? null, campaignId, snapshot?.generation ?? null],
+      });
+      // Project exactly the same field-wise propagation as mirrorFlowRoutingToAssociation.
+      // A Campaign override survives even when another inherited field changes in this save.
+      const effective: Record<string, unknown> = { ...data };
+      if (association) {
+        for (const field of ROUTING_FIELDS)
+          if (!equal(association[field], before![field])) effective[field] = association[field];
+        if (
+          Number(effective.is_default) !== 0 &&
+          (await c.env.DB.prepare("SELECT 1 FROM campaign_flows WHERE campaign_id=? AND flow_id<>? AND is_default=?")
+            .bind(campaignId, id, effective.is_default)
+            .first())
+        )
+          effective.is_default = association.is_default;
+        effective.state = next.state === "active" && effective.state === "active" ? "active" : "inactive";
+      }
       // `before` stays verbatim: the guard's row-level CAS is keyed on the Flow row's own mirror
       // value, while the Campaign being validated is passed separately. Overwriting the mirror
       // here made every non-mirror Campaign unsatisfiable and refused shared-Flow edits with 409.
@@ -345,7 +382,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         before!,
         c.req.url,
         {
-          ...data,
+          ...effective,
           id,
           campaign_id: replacementCampaignId,
           schema_rows: children.rows,
@@ -360,7 +397,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         sourceRoutesError = routes.error;
         break;
       }
-      sourceGuards.push(routes.guard);
+      sourceGuards.push(...routes.checks);
     }
   }
   if (sourceRoutesError) return invalid(c, sourceRoutesError, 409);
@@ -390,6 +427,10 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, preparedId, data);
   const guards: string[] = [];
   const guardParams: unknown[] = [];
+  if (id) {
+    guards.push(`${flowCampaignIdsSql()} = ?`);
+    guardParams.push(JSON.stringify(before!.campaign_ids));
+  }
   const deliveryGuards: LandingPublicationGuard[] = [];
   if (checkDelivery && next.landing_offer_mode === "paired" && !next.direct_url && !next.action_type) {
     const references = gatherPreparedFlowTargetReferences(
@@ -499,11 +540,17 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const parentParams = id
     ? [...q.params, before!.schema_revision, before!.runtime_revision, ...guardParams]
     : [...q.params, ...guardParams];
-  const parentQuery = sourceGuards.reduce((query, guard) => guard(query), {
-    sql: unguardedParentSql,
-    params: parentParams,
-  });
+  const parentQuery = guardSharedCampaignRoutes({ sql: unguardedParentSql, params: parentParams }, sourceGuards);
   const statements = [c.env.DB.prepare(parentQuery.sql).bind(...parentQuery.params)];
+  if (id && before) {
+    const propagation = flowRoutingAssociationQuery(
+      id,
+      before as Partial<CampaignFlowPatch>,
+      data,
+      ROUTING_FIELDS.filter((field) => !equal(before[field], next[field])),
+    );
+    if (propagation) statements.push(c.env.DB.prepare(propagation.sql).bind(...propagation.params));
+  }
   for (const collection of collections) {
     if (before && equal(before[collection.result] ?? [], children[collection.key])) continue;
     // New revision is unique to this successful schema CAS. A loser can never alter children.
@@ -574,18 +621,6 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   if (before?.campaign_id && next.campaign_id && String(before.campaign_id) !== String(next.campaign_id))
     await detachFlow(c.env.DB, flowId, String(before.campaign_id));
   if (next.campaign_id) await attachFlows(c.env.DB, flowId, [String(next.campaign_id)]);
-  // The hot path reads weight/position/is_default/state/collect_clicks from the association, so an
-  // edit that only changed the Flow row would otherwise keep routing on the seeded values.
-  // Only fields that actually changed are pushed, and only into associations still holding the
-  // pre-edit value — a Campaign's own override through the attach API survives untouched.
-  await mirrorFlowRoutingToAssociation(
-    c.env.DB,
-    flowId,
-    before
-      ? (Object.fromEntries(ROUTING_FIELDS.map((field) => [field, before[field]])) as Partial<CampaignFlowPatch>)
-      : null,
-    ROUTING_FIELDS.filter((field) => !before || !equal(before[field], next[field])),
-  );
   const campaigns = new Set([
     ...linkedCampaigns,
     ...(before?.campaign_id ? [String(before.campaign_id)] : []),

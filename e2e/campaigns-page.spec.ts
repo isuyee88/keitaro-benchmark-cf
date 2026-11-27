@@ -62,9 +62,10 @@ async function mockApi(page: Page) {
         ok: true,
         total: 3,
         rows: [
-          { id: "f1", campaign_id: "1", name: "Flow 1" },
-          { id: "f2", campaign_id: "1", name: "Flow 2" },
-          { id: "f3", campaign_id: "2", name: "Flow 3" },
+          // Membership comes from campaign_ids (associations); campaign_id is only the mirror.
+          { id: "f1", campaign_id: "1", campaign_ids: ["1"], name: "Flow 1" },
+          { id: "f2", campaign_id: "1", campaign_ids: ["1", "2"], name: "Flow 2" },
+          { id: "f3", campaign_id: "2", campaign_ids: ["2"], name: "Flow 3" },
         ],
       },
     }),
@@ -549,11 +550,14 @@ test.describe("campaigns page option catalogs", () => {
   test("flows column counts flows beyond the first 250", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
     await mockApi(page);
+    // Campaign membership comes from the server-derived `campaign_ids` (campaign_flows associations).
+    // `campaign_id` is only a mirror naming one of them, so a shared Flow must still count under both.
     const flows = [
-      { id: "f1", campaign_id: "1", name: "Flow 1" },
+      { id: "f1", campaign_id: "1", campaign_ids: ["1", "2"], name: "Flow 1" },
       ...Array.from({ length: 299 }, (_, index) => ({
         id: `f${index + 2}`,
-        campaign_id: index === 298 ? "1" : "2",
+        campaign_id: "2",
+        campaign_ids: ["2"],
         name: `Flow ${index + 2}`,
       })),
     ];
@@ -566,7 +570,8 @@ test.describe("campaigns page option catalogs", () => {
     await page.goto("/campaigns-mantine");
     await page.getByTestId("campaigns-columns").click();
     await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
-    await expect(page.getByTestId("flows-1")).toHaveText("2");
+    await expect(page.getByTestId("flows-1")).toHaveText("1");
+    await expect(page.getByTestId("flows-2")).toHaveText("300");
   });
 });
 

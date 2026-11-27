@@ -172,16 +172,20 @@ export async function recoverRollback({
   cwd = process.cwd(),
   fetchImpl = fetch,
   log = console.log,
+  invoke = spawnSync,
+  releaseEvidence = readLocalReleaseEvidence,
+  readerFactory = createAcceptedReaderFloor,
+  inspectRemote = inspectRemoteState,
 } = {}) {
   if (!/^[a-f0-9-]{36}$/.test(releaseId ?? ""))
     fail("需要明确的失败发布 UUID：人工恢复后线上已不是候选版本，不能从 active 版本反推");
   const git = (args, trim = true) => {
-    const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, shell: false });
+    const r = invoke("git", args, { cwd, encoding: "utf8", windowsHide: true, shell: false });
     if (r.error || r.status !== 0) fail(`git 失败：${args.join(" ")}：${String(r.stderr).slice(-200)}`);
     return trim ? String(r.stdout).trim() : String(r.stdout);
   };
   const wrangler = (args) => {
-    const r = spawnSync(
+    const r = invoke(
       process.execPath,
       [join(cwd, "node_modules/wrangler/bin/wrangler.js"), ...args, "--config", join(cwd, "wrangler.jsonc")],
       { cwd, encoding: "utf8", windowsHide: true, shell: false, timeout: 180000 },
@@ -213,7 +217,7 @@ export async function recoverRollback({
   if (git(["status", "--porcelain", "--untracked-files=normal"]) !== "")
     fail("工作树不干净：恢复证据必须在干净 checkout 上记录");
   const head = git(["rev-parse", "HEAD"]);
-  readLocalReleaseEvidence(REPO, head);
+  releaseEvidence(REPO, head);
 
   // 2) common-dir 排他锁（不抢占残留锁）
   const lock = join(common, "local-release.lock");
@@ -229,7 +233,7 @@ export async function recoverRollback({
     );
 
     // 3) 线上真实状态；失败发布由操作人显式指定，工具只校验线上等于该归档记录的 previous。
-    const remote = await inspectRemoteState({ run: wrangler, accountId, token, fetchImpl });
+    const remote = await inspectRemote({ run: wrangler, accountId, token, fetchImpl });
     const file = (name) => join(common, "local-releases", releaseId, name);
     const release = readJson(file("release.json"));
     const plan = readJson(file("do-lifecycle-plan.json"));
@@ -268,9 +272,11 @@ export async function recoverRollback({
       if (!healthyRelease(health) || health.cloudflareVersion?.id !== remote.versionId)
         fail("边缘健康未证明恢复后的 exact 版本");
       verifyDeliveryProtocolHealth(health, remote.versionId, remote.versionTag, source.protocol);
-      const reader = createAcceptedReaderFloor({ common, sourceProtocol: () => source, readJson, gitRead: git });
+      const reader = readerFactory({ common, sourceProtocol: () => source, readJson, gitRead: git });
       const leaf = reader.leaf(leafPlan, remote, source);
       if (!leaf) fail("reader floor 缺少叶子证据");
+      if (leaf.kind === "verified-installed-floor")
+        fail("installed reader floor cannot authorize a restored deployment");
       const deployment = wrangler(["deployments", "status", "--name", WORKER, "--json"]);
       const index = buildSuccessRestoreIndex({
         releaseId,
@@ -306,7 +312,7 @@ export async function recoverRollback({
 
     // 4) 用门禁同一套 reader 精确重算 floor 与 leaf
     const source = protocolAt(plan.baseSha);
-    const acceptedReaderFloor = createAcceptedReaderFloor({
+    const acceptedReaderFloor = readerFactory({
       common,
       sourceProtocol: () => source,
       readJson,
@@ -316,6 +322,7 @@ export async function recoverRollback({
     if (floor !== protocol.floorEvidenceSha256) fail("重算的 reader floor 与失败归档记录不一致");
     const leaf = acceptedReaderFloor.leaf(plan, previous, source);
     if (!leaf) fail("reader floor 缺少叶子证据");
+    if (leaf.kind === "verified-installed-floor") fail("installed reader floor cannot authorize a restored deployment");
 
     // 5) 边缘健康必须证明就是恢复后的 exact 版本与协议
     const response = await fetchImpl("https://p.isuyee.com/api/health", {

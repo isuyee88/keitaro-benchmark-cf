@@ -42,6 +42,8 @@ GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview
 
 当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。按可独立回退的完整模块批次发布；仅协议读写兼容、不可逆迁移或实际依赖需要时拆批，并写明原因。发布脚本必须在审查后落实上述核验策略才能使用，不能用手工跳过旧门禁代替改代码。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；旧 Actions runbook仅保留历史调查材料。
 
+2026-11-27 #453 独立 authority 契约：经独立审查合入的 `verify-reader-floor <original-release-UUID> --yes` 只可为 release `e517e6f1-b89e-4125-8595-64067be7d82c`、version `08cf8f61-8845-44d9-a1cc-1bb5e7bb0fbc`、deployment `0f1e3d9e-ec98-4e2e-8fbe-02bf7dab7ecc` 建立 `verified-installed-floor`。原 success+bypass 归档保持原字节、原身份；新的独立证明才是 authority。入口须在干净 exact-main 上持现有 common-dir 锁，只读远端，重验原 PR/source/产物字节、同版本 ETag、协议/DO/资源、迁移与 capture，以及固定受审采集器产生的真实业务原始观察；health、fixture、成功标签均不能补业务缺口。产物 manifest 与 ETag 不能互作 SHA-256。真实业务采集在入口外，未证明则不得发索引。同版本新 deployment、secret successor、restoration 不继承该 authority；首版禁止使用它自动回滚并创建新 deployment，下一发布失败须留人工对账。下一次 strict 成功后仍按既有 strict 路径处理。详细输入、存档和幂等规则见本地发布手册。
+
 隔离的 Landing QA 接收器使用固定辅助入口 `node ops/scripts/dev/landing-qa-release.mjs --yes`，只允许 `keitaro-landing-qa` / `landing-qa.isuyee.com` 和单个 SQLite DO，共用上述发布锁及 PR/preflight 门禁。其独立本地 workerd/浏览器 stage 不代表跟踪平台远程业务验收；不得通过该入口发布跟踪 Worker、绑定其数据资源或执行删除。完整约束见本地发布手册第 7 节。
 
 ## 清理与替代（2026-11-12 起）

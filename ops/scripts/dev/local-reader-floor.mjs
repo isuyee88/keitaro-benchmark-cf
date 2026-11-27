@@ -7,6 +7,7 @@ import { canonical, digest, readConfirmedUpload, assertNoSymlink } from "./local
 import { assertReleaseVerification } from "./release-verification-profile.mjs";
 import { localReleaseGatePasses } from "./local-release-evidence.mjs";
 import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
+import { readVerifiedInstalledFloor } from "./local-reader-floor-recovery.mjs";
 
 /** Existing success/restoration rules, plus separately proven uploaded confirmations. */
 export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: suppliedReadJson, gitRead }) {
@@ -26,6 +27,24 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
     );
     const archive = (name) => readJson(join(common, "local-releases", provenance.releaseId, name));
     const release = archive("release.json");
+    if (release.status === "success" && release.evidenceMode === "bypass") {
+      try {
+        const verified = readVerifiedInstalledFloor({ common, gitRead, remote, source });
+        assert(
+          verified.context.installed.sha === plan.baseSha && verified.context.installed.tree === plan.baseTree,
+          "Landing reader floor recovery source mismatch",
+        );
+        return {
+          kind: verified.kind,
+          successfulFloorSha256: verified.evidenceSha256,
+          originalDeploymentId: verified.originalDeploymentId,
+        };
+      } catch (error) {
+        throw new Error("Landing reader floor lacks verified installed authority for this exact bypass deployment", {
+          cause: error,
+        });
+      }
+    }
     if (release.status !== "success") {
       const confirmed = readConfirmedUpload({
         common,

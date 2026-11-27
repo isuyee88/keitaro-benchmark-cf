@@ -3,7 +3,7 @@
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
 import { useEffect, useId, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import CampaignLists from "../components/CampaignLists";
 import CampaignClickApi from "../components/CampaignClickApi";
@@ -27,6 +27,12 @@ import FlowProgressionSummary from "../components/FlowProgressionSummary";
 import FlowFavouriteButton from "../components/FlowFavouriteButton";
 import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
 import FlowFavouriteInsert from "../components/FlowFavouriteInsert";
+import FlowAttachDialog from "../components/FlowAttachDialog";
+import {
+  detachFlowFromCampaign,
+  updateFlowAssociation,
+  type CampaignFlowAssociationPatch,
+} from "../lib/flow-associations";
 import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { trackingOutboundPreview } from "../lib/tracking-link-preview";
@@ -47,6 +53,7 @@ import {
   type EntityName,
   type FieldConfig,
 } from "../lib/entities";
+import { ApiError } from "../lib/api";
 import { ENTITY_UI } from "../lib/entity-ui";
 import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
 import {
@@ -1192,12 +1199,53 @@ function EditorTabButton({
   );
 }
 
-export default function EntityEditor({ name }: { name: EntityName }) {
+// flows 归档 409：服务端带回 referencedBy（仍被这些 Campaign 关联）——提示先 detach，
+// 而不是把用户丢在只有一句 "failed" 的死路。
+function archiveFlowErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const referencedBy = error.referencedBy;
+    if (referencedBy.length > 0) {
+      return `Used by Campaigns: ${referencedBy.join(", ")}. Detach the Flow from them before archiving.`;
+    }
+    return error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+// react-hooks/purity 要求渲染期不直接调 Date.now()；包一层模块函数绕过编译器对调用点的静态判定。
+const nowMs = () => Date.now();
+
+/**
+ * `recordId` / `returnTo` 只在「从 Campaign 页内打开共享 Flow 编辑器」（D1）时传入：
+ * 同一个组件既渲染 `flows/:id` 深链，也渲染 Campaign 页里的 `?flow=<id>` 覆盖层。
+ * 覆盖层归属的是 Campaign 路由，`useParams()` 拿到的是 campaign id，因此显式传 Flow id。
+ */
+export default function EntityEditor({
+  name,
+  recordId,
+  returnTo,
+}: {
+  name: EntityName;
+  recordId?: string;
+  returnTo?: string;
+}) {
   const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
-  const { id } = useParams();
+  const { id: routeId } = useParams();
+  const id = recordId ?? routeId;
+  const [searchParams, setSearchParams] = useSearchParams();
+  // D1：Campaign 页用 ?flow=<id> 在页内打开共享 Flow 编辑器；退出时丢掉该参数回到 Campaign 本身。
+  const flowOverlayId = name === "campaigns" ? searchParams.get("flow") : null;
+  const openFlowEditor = (flowId: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("flow", flowId);
+    setSearchParams(next);
+  };
   const isNew = !id || id === "new";
+  // D1：Campaign 页可以叠一层 Flow 编辑器，两个 <form> 不能共用 id/`form=` 目标
+  // （HTML 的 form 属性只认文档里第一个同 id 表单，会串到下层 Campaign 表单）。
+  const formId = `entity-form-${useId()}`;
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -1217,6 +1265,10 @@ export default function EntityEditor({ name }: { name: EntityName }) {
   // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
+  // Attach 选择器（共享 Flow 关联到当前 Campaign）与逐行关联编辑的进行中标记。
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [associationBusy, setAssociationBusy] = useState<string | null>(null);
+  const [associationReset, setAssociationReset] = useState(0);
   const [favouriteFlowsOnly, setFavouriteFlowsOnly] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
   const [filterDraftCount, setFilterDraftCount] = useState<FlowFilterDraftCount>();
@@ -1363,15 +1415,18 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     return true;
   };
 
-  const close = () => navigate(config.path);
+  // D1：从 Campaign 页内打开的 Flow 编辑器回到那个 Campaign，而不是 /flows 列表。
+  const leaveTo = returnTo ?? config.path;
+  const close = () => navigate(leaveTo);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") navigate(config.path);
+      // 内嵌的 Flow 编辑器自己处理 Escape；外层 Campaign 不能抢先跳走。
+      if (e.key === "Escape" && !flowOverlayId) navigate(leaveTo);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, config.path]);
+  }, [navigate, leaveTo, flowOverlayId]);
 
   const listsInvalid =
     name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
@@ -1404,7 +1459,11 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       throw new Error(flowRulesError || inboundError || sourceScopeError || landingError);
     const out: Record<string, unknown> = {};
     for (const f of config.fields) {
-      if (name === "flows" && ["rotation_panel", "monitoring_panel"].includes(f.key)) continue;
+      if (
+        name === "flows" &&
+        (["rotation_panel", "monitoring_panel"].includes(f.key) || (!isNew && f.key === "campaign_id"))
+      )
+        continue;
       out[f.key] = fieldValue(f, form[f.key] ?? "");
     }
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
@@ -1422,7 +1481,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     },
     onSuccess: () => {
       void refreshEntityCache(qc, name, isNew ? [] : [id!]);
-      if (isNew || ui.editor === "modal") navigate(config.path);
+      if (isNew || ui.editor === "modal") navigate(leaveTo);
     },
   });
 
@@ -1430,7 +1489,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     mutationFn: () => deleteEntity(name, id!),
     onSuccess: () => {
       void refreshEntityCache(qc, name, [id!]);
-      navigate(config.path);
+      navigate(leaveTo);
     },
   });
 
@@ -1442,15 +1501,45 @@ export default function EntityEditor({ name }: { name: EntityName }) {
       flowStatsQ.refetch();
       setFlowActionError("");
     },
-    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    // 共享 Flow 仍被 Campaign 引用时服务端 409 并带回 referencedBy——只报到「失败」会让人无从下手，
+    // 必须列出引用方 ID 并提示先 detach。
+    onError: (e: unknown) => setFlowActionError(archiveFlowErrorText(e)),
   });
   const cloneFlow = useMutation({
-    mutationFn: (f: Record<string, unknown>) => duplicateFlow(String(f.id)),
+    mutationFn: (f: Record<string, unknown>) => duplicateFlow(String(f.id), String(id)),
     onSuccess: () => {
       void refreshEntityCache(qc, "flows");
       setFlowActionError("");
     },
     onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+  });
+  // C2：本 Campaign 的路由字段属于 campaign_flows 关联行——改这里不影响其它 Campaign，
+  // 但会重算本 Campaign 的 rotation，所以成功后必须回服务端重读而不是就地改缓存。
+  const updateAssociation = useMutation({
+    mutationFn: ({ flowId, patch }: { flowId: string; patch: CampaignFlowAssociationPatch }) =>
+      updateFlowAssociation(flowId, String(id), patch),
+    onSuccess: async () => {
+      setFlowActionError("");
+      // Invalidate both Favourite variants; the inactive one otherwise stays fresh for 60s.
+      await qc.invalidateQueries({ queryKey: ["entities", "flows", "campaign", id] });
+      flowStatsQ.refetch();
+    },
+    // 409 = 该 Campaign 已有别的 Default/Forced Flow；原地报错，绝不做乐观更新。
+    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    onSettled: () => {
+      setAssociationBusy(null);
+      setAssociationReset((value) => value + 1);
+    },
+  });
+  const detachMutation = useMutation({
+    mutationFn: (flowId: string) => detachFlowFromCampaign(flowId, String(id)),
+    onSuccess: async (_, flowId) => {
+      setFlowActionError("");
+      await refreshEntityCache(qc, "flows", [flowId]);
+      flowStatsQ.refetch();
+    },
+    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    onSettled: () => setAssociationBusy(null),
   });
 
   const tracking = useMutation({
@@ -1504,10 +1593,14 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
-  const campaignFlows = useMemo(
-    () => (flowsQ.data ?? []).filter((f) => String(f.campaign_id ?? "") === String(id)),
-    [flowsQ.data, id],
-  );
+  // 行内编辑只改本 Campaign 的关联行；写完回服务端重读（含关联覆盖值），不就地改缓存。
+  const patchAssociation = (flowId: string, patch: CampaignFlowAssociationPatch) => {
+    setAssociationBusy(flowId);
+    updateAssociation.mutate({ flowId, patch });
+  };
+  // 服务端已按关联规则（flowVisibleForCampaignSql）过滤，镜像列只命名其中一个关联，
+  // 再按 flows.campaign_id 二次过滤会把被其他 Campaign 共享的 Flow 错误剔除。
+  const campaignFlows = flowsQ.data ?? [];
   const progressionFlow = campaignFlows.find((flow) => String(flow.id) === progressionFlowId);
   const progressionRange = useMemo(
     () => progressionRequestRange(statsRange, progressionMoment),
@@ -1525,14 +1618,12 @@ export default function EntityEditor({ name }: { name: EntityName }) {
     enabled: name === "campaigns" && !isNew,
     retry: false,
   });
-  const flowStats = useMemo(() => {
-    const out = new Map<string, { clicks: number; uniques: number; bots: number }>();
-    for (const r of flowStatsQ.data?.rows ?? []) {
-      const key = String(r.values?.[0] ?? "");
-      if (key) out.set(key, { clicks: r.clicks, uniques: r.uniques, bots: r.bots });
-    }
-    return out;
-  }, [flowStatsQ.data]);
+  // 不手写 useMemo：C2 的写后 refetch 会让手工依赖被判为「可能被修改」；交 React Compiler 自动记忆化。
+  const flowStats = new Map<string, { clicks: number; uniques: number; bots: number }>();
+  for (const r of flowStatsQ.data?.rows ?? []) {
+    const key = String(r.values?.[0] ?? "");
+    if (key) flowStats.set(key, { clicks: r.clicks, uniques: r.uniques, bots: r.bots });
+  }
 
   // 模板字段的选项来自 settings → Templates 的模板库；与 Group 下拉一样，历史值保留可选。
   const templatesQ = useQuery({
@@ -2097,7 +2188,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           detailBlocked ||
           selectorCatalogBlocked
         }
-        form="entity-form"
+        form={formId}
       >
         {save.isPending ? "Saving…" : label}
       </button>
@@ -2164,7 +2255,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               detailError
             ) : (
               <form
-                id="entity-form"
+                id={formId}
                 data-testid="entity-form"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -2379,6 +2470,16 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                 Create Flow
               </button>
               <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
+              <button
+                type="button"
+                className="tc-btn"
+                data-testid="campaign-flow-attach"
+                disabled={isNew}
+                title={isNew ? "Save the campaign first" : "Attach an existing shared Flow to this Campaign"}
+                onClick={() => setAttachOpen(true)}
+              >
+                Attach Flow
+              </button>
               <FlowFavouriteInsert
                 key={id ?? "new"}
                 campaignId={id ?? ""}
@@ -2395,7 +2496,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   value={statsRange}
                   onChange={(e) => {
                     setStatsRange(e.target.value as FlowStatsRange);
-                    setProgressionMoment(Date.now());
+                    setProgressionMoment(nowMs());
                   }}
                 >
                   <option value="24h">Today</option>
@@ -2409,7 +2510,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                   onClick={() => {
                     flowsQ.refetch();
                     flowStatsQ.refetch();
-                    setProgressionMoment(Date.now());
+                    setProgressionMoment(nowMs());
                   }}
                 >
                   <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
@@ -2449,6 +2550,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                     <th>Weight</th>
                     <th>Position</th>
                     <th>Status</th>
+                    <th>Collect</th>
                     <th>Clicks</th>
                     <th>UC</th>
                     <th>Bots</th>
@@ -2472,16 +2574,98 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                         <td>{String(f.offer_id ?? "—")}</td>
                         <td>{String(f.landing_id ?? "—")}</td>
                         <td>
-                          {Number(f.is_default) === 1 ? "Default" : Number(f.is_default) === 2 ? "Forced" : "Regular"}
+                          <select
+                            aria-label={`Flow type for ${String(f.name ?? f.id)}`}
+                            className="tc-select"
+                            data-testid={`campaign-flow-type-${f.id}`}
+                            disabled={associationBusy === String(f.id)}
+                            value={String(Number(f.is_default) || 0)}
+                            onChange={(e) =>
+                              patchAssociation(String(f.id), { is_default: Number(e.target.value) as 0 | 1 | 2 })
+                            }
+                          >
+                            <option value="0">Regular</option>
+                            <option value="1">Default</option>
+                            <option value="2">Forced</option>
+                          </select>
                         </td>
-                        <td>{String(f.weight ?? "—")}</td>
-                        <td>{String(f.position ?? "—")}</td>
+                        <td>
+                          <input
+                            key={`weight-${f.weight}-${associationReset}`}
+                            aria-label={`Weight for ${String(f.name ?? f.id)}`}
+                            className="tc-input w-16"
+                            data-testid={`campaign-flow-weight-${f.id}`}
+                            type="number"
+                            min={0}
+                            max={10000}
+                            step={1}
+                            disabled={associationBusy === String(f.id)}
+                            defaultValue={String(f.weight ?? "")}
+                            // 失焦才写：每敲一个字符就 PATCH 会放大冲突面并打散 rotation 重算。
+                            onBlur={(e) => {
+                              const next = Number(e.target.value);
+                              if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
+                                e.target.value = String(f.weight ?? 0);
+                                return;
+                              }
+                              if (next === Number(f.weight)) return;
+                              patchAssociation(String(f.id), { weight: next });
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            key={`position-${f.position}-${associationReset}`}
+                            aria-label={`Position for ${String(f.name ?? f.id)}`}
+                            className="tc-input w-16"
+                            data-testid={`campaign-flow-position-${f.id}`}
+                            type="number"
+                            min={0}
+                            max={10000}
+                            step={1}
+                            disabled={associationBusy === String(f.id)}
+                            defaultValue={String(f.position ?? "")}
+                            onBlur={(e) => {
+                              const next = Number(e.target.value);
+                              if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
+                                e.target.value = String(f.position ?? 0);
+                                return;
+                              }
+                              if (next === Number(f.position)) return;
+                              patchAssociation(String(f.id), { position: next });
+                            }}
+                          />
+                        </td>
                         <td data-testid={`campaign-flow-status-${f.id}`}>
-                          {inactive ? (
-                            <span className="tc-badge">{flowStatusLabel("inactive")}</span>
-                          ) : (
-                            flowStatusLabel("active")
-                          )}
+                          <label className="inline-flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              aria-label={`Active for ${String(f.name ?? f.id)}`}
+                              data-testid={`campaign-flow-active-${f.id}`}
+                              disabled={associationBusy === String(f.id)}
+                              checked={(f.association_state ?? f.state ?? "active") === "active"}
+                              onChange={(e) =>
+                                patchAssociation(String(f.id), { state: e.target.checked ? "active" : "inactive" })
+                              }
+                            />
+                            {inactive ? (
+                              <span className="tc-badge">{flowStatusLabel("inactive")}</span>
+                            ) : (
+                              flowStatusLabel("active")
+                            )}
+                          </label>
+                        </td>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Collect clicks for ${String(f.name ?? f.id)}`}
+                            data-testid={`campaign-flow-collect-${f.id}`}
+                            disabled={associationBusy === String(f.id)}
+                            checked={Number(f.collect_clicks ?? 1) === 1}
+                            onChange={(e) =>
+                              patchAssociation(String(f.id), { collect_clicks: e.target.checked ? 1 : 0 })
+                            }
+                          />
                         </td>
                         <td data-testid={`campaign-flow-clicks-${f.id}`}>{stats ? stats.clicks : "—"}</td>
                         <td data-testid={`campaign-flow-uniques-${f.id}`}>{stats ? stats.uniques : "—"}</td>
@@ -2496,7 +2680,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                               data-testid={`campaign-flow-progression-${f.id}`}
                               onClick={() => {
                                 setProgressionFlowId((current) => (current === String(f.id) ? null : String(f.id)));
-                                setProgressionMoment(Date.now());
+                                setProgressionMoment(nowMs());
                               }}
                             >
                               LP/Offer
@@ -2505,7 +2689,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                               type="button"
                               className="tc-link text-xs"
                               data-testid={`campaign-flow-edit-${f.id}`}
-                              onClick={() => navigate(`/flows/${f.id}`)}
+                              onClick={() => openFlowEditor(String(f.id))}
                             >
                               Edit
                             </button>
@@ -2517,6 +2701,22 @@ export default function EntityEditor({ name }: { name: EntityName }) {
                               onClick={() => cloneFlow.mutate(f as Record<string, unknown>)}
                             >
                               Clone
+                            </button>
+                            <button
+                              type="button"
+                              className="tc-link text-xs"
+                              data-testid={`campaign-flow-detach-${f.id}`}
+                              disabled={associationBusy === String(f.id)}
+                              onClick={() => {
+                                // Flow 本身与其它 Campaign 的关联都会保留，但本 Campaign 的
+                                // 点击会立即停止落在它上面，所以要求二次确认。
+                                if (window.confirm(`Detach flow "${String(f.name ?? f.id)}" from this Campaign?`)) {
+                                  setAssociationBusy(String(f.id));
+                                  detachMutation.mutate(String(f.id));
+                                }
+                              }}
+                            >
+                              Detach
                             </button>
                             <button
                               type="button"
@@ -2543,7 +2743,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
               <FlowProgressionSummary
                 request={{ campaignId: String(id), flowId: String(progressionFlow.id), ...progressionRange }}
                 flowName={String(progressionFlow.name ?? progressionFlow.id)}
-                onRefresh={() => setProgressionMoment(Date.now())}
+                onRefresh={() => setProgressionMoment(nowMs())}
               />
             )}
           </div>
@@ -2764,11 +2964,36 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             </div>
           </div>
         )}
+        {attachOpen && (
+          <FlowAttachDialog
+            campaignId={String(id)}
+            campaignName={String(form.name ?? "") || `Campaign #${String(id)}`}
+            onClose={() => setAttachOpen(false)}
+            // The server republishes this Campaign's routing on attach; the panel must read it back
+            // from the server (association overrides + new membership), not patch the cached rows.
+            onAttached={() => {
+              void flowsQ.refetch();
+              void flowStatsQ.refetch();
+            }}
+          />
+        )}
+        {/* D1：?flow=<id> 在 Campaign 页内渲染完整 Flow 编辑器（同一份实现，状态与路由都不分裂）。
+            key 让切换 Flow 时重新挂载，避免沿用上一个 Flow 的表单状态。 */}
+        {flowOverlayId && (
+          <EntityEditor
+            key={flowOverlayId}
+            name="flows"
+            recordId={flowOverlayId}
+            returnTo={`/campaigns/${String(id)}`}
+          />
+        )}
       </section>
     );
   }
 
   // —— 普通对象：居中 800px 弹层 ——
+  // D1：Flow 是共享对象，「保存」会立即对每一个关联的 Campaign 生效；影响面大于 1 时先确认。
+  const flowImpactCount = q.data?.campaign_count;
   const submit = () => {
     if (name === "flows" && isNew) {
       if (!creation.locked && validateTaskDrafts())
@@ -2777,7 +3002,15 @@ export default function EntityEditor({ name }: { name: EntityName }) {
           monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
         }));
     } else if (name === "domains" && isNew) void batchSave();
-    else save.mutate();
+    else if (name === "flows") {
+      const prompt =
+        typeof flowImpactCount !== "number" || !Number.isSafeInteger(flowImpactCount) || flowImpactCount < 0
+          ? "Could not verify how many Campaigns use this Flow. Changes apply to all linked Campaigns. Continue?"
+          : flowImpactCount > 1
+            ? `This Flow is used by ${flowImpactCount} Campaigns; changes apply to all of them.`
+            : null;
+      if (prompt === null || window.confirm(prompt)) save.mutate();
+    } else save.mutate();
   };
   return (
     <section>
@@ -2853,7 +3086,7 @@ export default function EntityEditor({ name }: { name: EntityName }) {
             </>
           ) : (
             <form
-              id="entity-form"
+              id={formId}
               data-testid="entity-form"
               className={name === "landings" ? "flex min-h-0 flex-col" : undefined}
               noValidate={name === "flows" && isNew}

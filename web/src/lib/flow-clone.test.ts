@@ -36,6 +36,19 @@ it("copies fresh writable values and child rows without mutating the source", as
   expect(detail.is_default).toBe(2);
 });
 
+it("targets the Campaign where the clone action was invoked", async () => {
+  vi.mocked(getEntity).mockResolvedValue({
+    id: "10",
+    name: "Shared",
+    campaign_id: "1",
+    created_at: "",
+    updated_at: "",
+    schema_rows: [],
+  });
+  await cloneFlow("10", "2");
+  expect(createEntity).toHaveBeenCalledWith("flows", expect.objectContaining({ campaign_id: "2", state: "inactive" }));
+});
+
 it("preserves direct URL flows with explicitly empty child rows", async () => {
   vi.mocked(getEntity).mockResolvedValue({
     id: "f1",
