@@ -5,13 +5,24 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import ts from "typescript";
 import { assertNoSymlink, durableJson, digest, readSafeBytes } from "./local-upload-confirmation-evidence.mjs";
-import { runSharedFlowJourney } from "./shared-flow-stage-journey.mjs";
+import { JourneyFailure, runSharedFlowJourney } from "./shared-flow-stage-journey.mjs";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const SHA = /^[a-f0-9]{40}$/;
 const RUN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const STEP = /^[a-z][a-z0-9-]{1,60}$/;
 
+const SAFE_PHASES = new Set([
+  "ui_route_fetch",
+  "ui_route_redirect",
+  "ui_route_fulfill",
+  "ui_wait_response",
+  "ui_action",
+  "ui_request_scope",
+  "ui_response_status",
+  "ui_response_json",
+  "ui_response_schema",
+]);
 class StageError extends Error {}
 function requireStage(condition, code) {
   if (!condition) throw new StageError(code);
@@ -111,17 +122,44 @@ export function openJournal(root, identity) {
     close();
     throw error;
   }
+  const archiveFailure = (name, error, started, fallback) => {
+    const approved = error instanceof JourneyFailure && SAFE_PHASES.has(error.message);
+    const status =
+      approved && Number.isInteger(error.status) && error.status >= 100 && error.status <= 599
+        ? error.status
+        : undefined;
+    try {
+      durableJson(join(directory, `${name}.failure.json`), {
+        phase: approved ? error.message : fallback,
+        elapsedMs: Math.round(performance.now() - started),
+        ...(status === undefined ? {} : { status }),
+      });
+    } catch {
+      throw new StageError("journal_failure_write");
+    }
+  };
   return {
+    recordFailure(error, started) {
+      archiveFailure("run", error, started, "stage_unavailable");
+    },
     async effect(name, action, subject = {}) {
       requireStage(!closed && STEP.test(name), "journal_step");
       durableJson(join(directory, `${name}.pending.json`), { ...subject, startedAt: new Date().toISOString() });
+      const started = performance.now();
+      let summary;
       try {
-        const summary = await action();
-        durableJson(join(directory, `${name}.done.json`), summary);
-        return summary;
-      } catch {
+        summary = await action();
+      } catch (error) {
+        archiveFailure(name, error, started, "effect_action");
         throw new StageError(`unresolved_${name}`);
       }
+      try {
+        durableJson(join(directory, `${name}.done.json`), summary);
+      } catch (error) {
+        archiveFailure(name, error, started, "journal_done_write");
+        throw new StageError(`unresolved_${name}`);
+      }
+      return summary;
     },
     close,
   };
@@ -160,6 +198,7 @@ async function main() {
   const { chromium } = await import("playwright");
   const configRemotePath = join(ROOT, ".wrangler.dev-remote.jsonc");
   let server, browser, journal, report;
+  const started = performance.now();
   try {
     server = await createServer({
       root: ROOT,
@@ -216,6 +255,9 @@ async function main() {
         ...result,
       ],
     };
+  } catch (error) {
+    journal?.recordFailure(error, started);
+    throw error;
   } finally {
     try {
       await browser?.close();

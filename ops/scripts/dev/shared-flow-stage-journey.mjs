@@ -3,6 +3,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { decodeOutboundSubIdToUuid } from "../../../src/lib/crockford-base32.ts";
 import { createJourneyTransport } from "./shared-flow-stage-transport.mjs";
 
+export class JourneyFailure extends Error {
+  constructor(phase, status) {
+    super(phase);
+    this.status = status;
+  }
+}
+
 const identifier = (value) => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
 const need = (value) => {
   if (!value) throw new Error("journey_assertion");
@@ -70,6 +77,8 @@ export async function runSharedFlowJourney({
 }) {
   need(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(base) && new URL(base).origin === base);
   const transport = createJourneyTransport(base);
+  const requestTimeout = localFixture ? 12_000 : 60_000;
+  const responseTimeout = localFixture ? 12_000 : 70_000;
   if (localFixture) {
     const response = await transport.request(`${base}/__fixture/identity`, {
       redirect: "error",
@@ -118,13 +127,22 @@ export async function runSharedFlowJourney({
     ) {
       const payload = request.postData() ? request.postDataJSON() : undefined;
       if (allowed.payload(payload)) {
-        allowed.sent = true;
-        const response = await route.fetch({ maxRedirects: 0, timeout: 12_000 });
-        if (response.status() >= 300 && response.status() < 400) {
-          unexpectedRequest = true;
-          return route.abort();
+        const permission = allowed;
+        permission.sent = true;
+        let phase = "ui_route_fetch";
+        try {
+          const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: requestTimeout });
+          if (response.status() >= 300 && response.status() < 400) {
+            unexpectedRequest = true;
+            permission.reject(new JourneyFailure("ui_route_redirect", response.status()));
+            return await route.abort().catch(() => {});
+          }
+          phase = "ui_route_fulfill";
+          return await route.fulfill({ response });
+        } catch {
+          permission.reject(new JourneyFailure(phase));
+          return await route.abort().catch(() => {});
         }
-        return route.fulfill({ response });
       }
     }
     unexpectedRequest = true;
@@ -142,7 +160,7 @@ export async function runSharedFlowJourney({
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: "error",
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(requestTimeout),
     });
     need(response.status === status);
     const json = await response.json();
@@ -159,17 +177,36 @@ export async function runSharedFlowJourney({
     return result;
   };
   const ui = async (method, path, status, payload, action) => {
-    allowed = { method, path, payload, sent: false };
+    const routeFailure = new Promise((_, reject) => {
+      allowed = { method, path, payload, sent: false, reject };
+    });
+    const permission = allowed;
     try {
-      const [response] = await Promise.all([
-        page.waitForResponse(
-          (result) => new URL(result.url()).pathname === path && result.request().method() === method,
-        ),
-        action(),
+      const [response] = await Promise.race([
+        routeFailure,
+        Promise.all([
+          page
+            .waitForResponse(
+              (result) => new URL(result.url()).pathname === path && result.request().method() === method,
+              { timeout: responseTimeout },
+            )
+            .catch(() => {
+              throw new JourneyFailure("ui_wait_response");
+            }),
+          Promise.resolve()
+            .then(action)
+            .catch(() => {
+              throw new JourneyFailure("ui_action");
+            }),
+        ]),
       ]);
-      need(allowed.sent && response.status() === status);
-      const json = await response.json();
-      need(json.ok === status < 400);
+      const received = response.status();
+      if (!permission.sent) throw new JourneyFailure("ui_request_scope", received);
+      if (received !== status) throw new JourneyFailure("ui_response_status", received);
+      const json = await response.json().catch(() => {
+        throw new JourneyFailure("ui_response_json", received);
+      });
+      if (json?.ok !== status < 400) throw new JourneyFailure("ui_response_schema", received);
       return json;
     } finally {
       allowed = undefined;
@@ -246,7 +283,7 @@ export async function runSharedFlowJourney({
               body.state === "active",
             () => editor.getByRole("button", { name: "Apply", exact: true }).click(),
           );
-          need(identifier(row.id));
+          if (!identifier(row?.id)) throw new JourneyFailure("ui_response_schema", 201);
           return { id: row.id };
         },
       );
@@ -394,7 +431,7 @@ export async function runSharedFlowJourney({
       async () => {
         const response = await transport.request(`${base}/c/${b}`, {
           redirect: "manual",
-          signal: AbortSignal.timeout(12_000),
+          signal: AbortSignal.timeout(requestTimeout),
           headers: { "user-agent": "Mozilla/5.0 B2bSharedFlow" },
         });
         need(response.status === 302);
@@ -415,7 +452,7 @@ export async function runSharedFlowJourney({
         const response = await transport.request(`${base}/api/postback`, {
           method: "POST",
           redirect: "error",
-          signal: AbortSignal.timeout(12_000),
+          signal: AbortSignal.timeout(requestTimeout),
           headers: { "x-postback-key": postbackKey, "content-type": "application/json" },
           body: JSON.stringify({ clickId: subid, conversionId, revenue: 3.5, status: "sale" }),
         });

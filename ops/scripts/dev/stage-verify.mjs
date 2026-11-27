@@ -307,6 +307,9 @@ export function createStageIo(
       const evidenceFile = join(temp, "business.json");
       try {
         nodeScript(resolve(root, check), [], {
+          ...(resolve(root, check) === resolve(root, "ops/scripts/dev/shared-flow-stage.mjs")
+            ? { timeout: 900_000 }
+            : {}),
           env: {
             ...process.env,
             LOCAL_STAGE_BASE_URL: base,

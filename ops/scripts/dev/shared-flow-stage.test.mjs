@@ -1,3 +1,4 @@
+import { JourneyFailure } from "./shared-flow-stage-journey.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -168,13 +169,14 @@ test("journal archives safe failure phases without overwriting completion record
   try {
     await assert.rejects(
       journal.effect("failed-action", async () => {
-        throw Error("private-token");
+        throw new JourneyFailure("private-token", 503);
       }),
     );
     const failure = (step) => JSON.parse(readFileSync(join(root, runId, `${step}.failure.json`), "utf8"));
     assert.equal(failure("failed-action").phase, "effect_action");
     assert.equal(typeof failure("failed-action").elapsedMs, "number");
     assert.doesNotMatch(JSON.stringify(failure("failed-action")), /private-token/);
+    assert.equal(failure("failed-action").status, undefined);
     await assert.rejects(
       journal.effect("failed-completion", async () => {
         mkdirSync(join(root, runId, "failed-completion.done.json"));
