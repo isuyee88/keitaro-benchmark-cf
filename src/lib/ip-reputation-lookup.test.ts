@@ -209,4 +209,57 @@ describe("ipdb ASN 读取的 KV 往返", () => {
     expect(recovered.proxy).toBe(true);
     expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
   });
+
+  it("a late KV miss cannot replace a recovered list", async () => {
+    const kv = kvWithIndex();
+    const originalGet = kv.get;
+    const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+    let finish!: (value: null) => void;
+    let signal!: () => void;
+    const slow = new Promise<null>((resolve) => {
+      finish = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      signal = resolve;
+    });
+    let first = true;
+    const get = vi.fn(async (key: string) => {
+      if (key === asnKey && first) {
+        first = false;
+        signal();
+        return slow;
+      }
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+    const beforeRecovery = hit(env, "8.8.8.8", 9009);
+    await started;
+    expect((await hit(env, "8.8.8.8", 9009)).proxy).toBe(true);
+    finish(null);
+    await beforeRecovery;
+    expect((await hit(env, "8.8.8.8", 9009)).proxy).toBe(true);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+  });
+
+  it("backs off after consecutive read errors and recovers when the delay expires", async () => {
+    vi.useFakeTimers();
+    try {
+      const kv = kvWithIndex();
+      const originalGet = kv.get;
+      const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+      let unavailable = true;
+      const get = vi.fn(async (key: string) => {
+        if (key === asnKey && unavailable) throw new Error("KV unavailable");
+        return originalGet(key);
+      });
+      const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+      for (let i = 0; i < 4; i++) expect((await hit(env, "8.8.8.8", 9009)).proxy).toBe(false);
+      expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+      unavailable = false;
+      vi.advanceTimersByTime(5_001);
+      expect((await hit(env, "8.8.8.8", 9009)).proxy).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
