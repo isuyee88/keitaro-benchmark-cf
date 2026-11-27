@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -160,4 +160,29 @@ test("stage CLI rejects missing provenance without emitting credentials or evide
   assert.equal(result.status, 1);
   assert.match(result.stderr, /stage_inputs/);
   assert.doesNotMatch(result.stderr + result.stdout, /(?:untrusted|irrelevant)-secret/);
+});
+
+test("journal archives safe failure phases without overwriting completion records", async (t) => {
+  const root = temp(t);
+  const journal = stage.openJournal(root, identity);
+  try {
+    await assert.rejects(
+      journal.effect("failed-action", async () => {
+        throw Error("private-token");
+      }),
+    );
+    const failure = (step) => JSON.parse(readFileSync(join(root, runId, `${step}.failure.json`), "utf8"));
+    assert.equal(failure("failed-action").phase, "effect_action");
+    assert.equal(typeof failure("failed-action").elapsedMs, "number");
+    assert.doesNotMatch(JSON.stringify(failure("failed-action")), /private-token/);
+    await assert.rejects(
+      journal.effect("failed-completion", async () => {
+        mkdirSync(join(root, runId, "failed-completion.done.json"));
+        return { id: "1" };
+      }),
+    );
+    assert.equal(failure("failed-completion").phase, "journal_done_write");
+  } finally {
+    journal.close();
+  }
 });

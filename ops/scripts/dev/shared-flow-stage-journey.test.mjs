@@ -65,3 +65,66 @@ test("browser denies archive cleanup and unlisted GET and HEAD before forwarding
   ]);
   assert.equal(aborted.length, 11);
 });
+
+test("remote UI uses bounded response waits and forwards a mutation once without retries", async () => {
+  let intercept;
+  let waitOptions;
+  let fetchOptions;
+  let locatorTimeout;
+  let finishResponse;
+  const page = {
+    setDefaultTimeout(value) {
+      locatorTimeout = value;
+    },
+    setDefaultNavigationTimeout() {},
+    async addInitScript() {},
+    on() {},
+    async goto() {},
+    locator: () => ({ async fill() {} }),
+    waitForResponse(_predicate, options) {
+      waitOptions = options;
+      return new Promise((resolve) => {
+        finishResponse = resolve;
+      });
+    },
+    getByRole: () => ({
+      async click() {
+        await intercept({
+          request: () => ({
+            method: () => "POST",
+            url: () => `${base}/api/admin/auth/login`,
+            postData: () => "yes",
+            postDataJSON: () => ({ username: "test-admin", password: "test-password" }),
+          }),
+          fetch: async (options) => {
+            fetchOptions = options;
+            return {
+              status: () => 503,
+              json: async () => {
+                throw new Error("private payload");
+              },
+            };
+          },
+          fulfill: ({ response }) => finishResponse(response),
+        });
+      },
+    }),
+  };
+  page.locator = () => ({ async fill() {}, click: page.getByRole().click });
+  const browser = {
+    newContext: async () => ({
+      newPage: async () => page,
+      async route(_pattern, handler) {
+        intercept = handler;
+      },
+      async close() {},
+    }),
+  };
+  await assert.rejects(runSharedFlowJourney({ base, browser, username: "test-admin", password: "test-password" }), {
+    message: "ui_response_status",
+    status: 503,
+  });
+  assert.equal(locatorTimeout, 12_000);
+  assert.deepEqual(waitOptions, { timeout: 70_000 });
+  assert.deepEqual(fetchOptions, { maxRedirects: 0, maxRetries: 0, timeout: 60_000 });
+});
