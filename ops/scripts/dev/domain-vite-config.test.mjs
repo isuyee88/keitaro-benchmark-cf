@@ -27,4 +27,5 @@ test("domain Vite server actually denies private workspace paths and preserves f
   for (const name of ["index.html", "web/src/main.tsx", "ops/scripts/dev/domain-api-forward.mjs"]) {
     assert.equal(config.fsDenyGlob(path.join(root, name).replaceAll("\\", "/")), false, name);
   }
+  assert.equal(config.fsDenyGlob(path.join(config.cacheDir, "deps/react-dom_client.js").replaceAll("\\", "/")), false);
 });

@@ -6,7 +6,7 @@ import { createDomainForwarder, DOMAIN_ORIGIN } from "./ops/scripts/dev/domain-a
 export default defineConfig(({ command, isPreview }) => {
   if (command !== "serve" || isPreview) throw new Error("Domain development supports serve only");
   return {
-    cacheDir: ".wrangler/vite-domain-cache",
+    cacheDir: "node_modules/.vite-domain-cache",
     plugins: [
       {
         name: "fixed-domain-api",
