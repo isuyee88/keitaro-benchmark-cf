@@ -87,17 +87,86 @@ test("conversions: legacy cursor times reopen the same page and preserve the con
     expect(requests.at(-1)!.searchParams.get("before")).toBe(cutoff.ts);
     expect(requests.at(-1)!.searchParams.get("before_id")).toBe(String(cutoff.id));
     expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(contextSnapshotIso);
-    const restored = new URL(page.url()).searchParams;
-    expect(restored.get("page")).toBe("1");
-    expect(JSON.parse(restored.get("cursors")!)[1]).toEqual({
-      before: cutoff.ts,
-      beforeId: cutoff.id,
-      contextSnapshotIso,
-    });
+    expect(new URL(page.url()).searchParams.get("page")).toBe("1");
   }
 });
 
+test("conversions: legacy context snapshot survives paging, browser history and export", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(INITIAL));
+  const { requests, rows } = await mockLog(page, "conversions");
+  await page.route("**/api/admin/exports**", (route) => route.fulfill({ json: { ok: true } }));
+  const contextSnapshotIso = "2026-11-10T20:30:45.000Z";
+  const params = new URLSearchParams({
+    snapshot: INITIAL,
+    page: "1",
+    cursors: JSON.stringify([null, { before: rows[24].ts, beforeId: rows[24].id, contextSnapshotIso }]),
+  });
+  await page.goto(`/reports/conversions?${params}`);
+  await expect(page.getByTestId("page-range")).toHaveText("26–31");
+  const expectSnapshot = () => {
+    expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(contextSnapshotIso);
+    expect(new URL(page.url()).searchParams.get("snapshot")).toBe(INITIAL);
+  };
+  expectSnapshot();
+  await page.getByRole("button", { name: "上一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  expectSnapshot();
+  await page.goBack();
+  await expect(page.getByTestId("page-range")).toHaveText("26–31");
+  expectSnapshot();
+  await page.goForward();
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  const download = page.waitForEvent("download");
+  const requestCount = requests.length;
+  await page.getByRole("button", { name: "Export matching rows" }).click();
+  await download;
+  expect(requests.length).toBeGreaterThan(requestCount);
+  expectSnapshot();
+  expect(requests.every((request) => request.searchParams.get("context_snapshot_iso") === contextSnapshotIso)).toBe(
+    true,
+  );
+});
+
 for (const kind of ["clicks", "conversions"] as const) {
+  test(`${kind}: deep default cursor link reopens through the document server and preserves navigation`, async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date(INITIAL));
+    const { requests, rows } = await mockLog(page, kind, 25026);
+    const chain = Array.from({ length: 999 }, (_, index) => {
+      const row = rows[(index + 1) * 25 - 1];
+      return { before: row.ts, beforeId: kind === "clicks" ? row.clickId : row.id };
+    });
+    const fragment = new URLSearchParams({ cursors: JSON.stringify([null, ...chain]) });
+    const params = new URLSearchParams({
+      cols: kind === "clicks" ? "clickId" : "conversionId",
+      snapshot: INITIAL,
+      since: "2026-11-10T00:00:00.000Z",
+      until: INITIAL,
+      page: "999",
+    });
+    const document = await page.goto(`/reports/${kind}?${params}#${fragment}`);
+    expect(document?.status()).toBe(200);
+    await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
+    const next = page.getByRole("button", { name: "下一页" });
+    await next.click();
+    await expect(page.getByTestId("page-range")).toHaveText("25001–25025");
+    await expect(next).toBeDisabled();
+    const link = new URL(page.url());
+    expect(link.search.length).toBeLessThan(500);
+    expect(link.hash.length).toBeGreaterThan(65_536);
+    const reopened = await page.reload();
+    expect(reopened?.status()).toBe(200);
+    await expect(page.getByTestId("page-range")).toHaveText("25001–25025");
+    expect(requests.at(-1)?.searchParams.get("before")).toBe(rows[24999].ts);
+    await page.getByRole("button", { name: "上一页" }).click();
+    await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
+    await page.goBack();
+    await expect(page.getByTestId("page-range")).toHaveText("25001–25025");
+    await page.goForward();
+    await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
+  });
+
   test(`${kind}: the last supported page keeps its rows and only allows going back`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(INITIAL));
     const { requests } = await mockLog(page, kind, 25026);
