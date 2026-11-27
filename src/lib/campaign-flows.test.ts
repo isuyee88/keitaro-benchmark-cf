@@ -94,6 +94,17 @@ describe("campaign flow associations", () => {
     expect(await countFlowCampaigns(db, "10")).toBe(2);
   });
 
+  it("counts requested attachments independently of D1 trigger changes", async () => {
+    const batch = db.batch;
+    db.batch = async (statements: unknown[]) =>
+      (await batch(statements)).map((result: any) => ({
+        ...result,
+        meta: { ...result.meta, changes: Number(result.meta?.changes ?? 0) + 2 },
+      }));
+    expect(await attachFlows(db, "10", ["2"])).toEqual({ attached: 1, skipped: 0 });
+    expect(await attachFlows(db, "10", ["2"])).toEqual({ attached: 0, skipped: 1 });
+  });
+
   // The archive guard refuses a Flow that Campaigns still reference. Archived Campaigns serve no
   // traffic and cannot be detached from (attach only writes to live Campaigns), so counting them
   // blocked the Flow permanently while `referencedBy` named a Campaign the operator could not act on.
