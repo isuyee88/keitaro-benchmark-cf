@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router";
 import type { FilterRule, FilterScope } from "../../../shared/table-filters";
 import {
   logRangeBounds,
+  MAX_LOG_PAGE_INDEX,
   readLogPageState,
   readLogQuery,
   readLogSnapshot,
@@ -13,7 +14,7 @@ import {
 /** Views are keyed by query/snapshot; page and column navigation preserve that observation. */
 export function useLogQuery<C>(
   scope: FilterScope,
-  isCursor: (value: unknown) => value is C,
+  parseCursor: (value: unknown) => C | undefined,
   allowEmptyCursor = false,
   columns?: readonly string[],
 ) {
@@ -29,7 +30,8 @@ export function useLogQuery<C>(
   const pageState =
     params.has("snapshot") && restoredSnapshot === undefined
       ? { page: 0, cursors: [undefined] }
-      : readLogPageState(params, isCursor, allowEmptyCursor);
+      : readLogPageState(params, parseCursor, allowEmptyCursor);
+  const canAdvance = pageState.page < MAX_LOG_PAGE_INDEX;
   const canonical = writeLogPageState(params, pageState);
   const snapshotIso = new Date(snapshot).toISOString();
   canonical.set("snapshot", snapshotIso);
@@ -59,6 +61,7 @@ export function useLogQuery<C>(
     ready,
     snapshotIso,
     page: pageState.page,
+    canAdvance,
     cursor: pageState.cursors[pageState.page],
     revision,
     refresh,
@@ -70,6 +73,7 @@ export function useLogQuery<C>(
       setParams(writeLogPageState(params, { page, cursors: pageState.cursors.slice(0, page + 1) }));
     },
     next: (cursor?: C) => {
+      if (!canAdvance) return;
       const page = pageState.page + 1;
       setParams(writeLogPageState(params, { page, cursors: [...pageState.cursors.slice(0, page), cursor] }));
     },

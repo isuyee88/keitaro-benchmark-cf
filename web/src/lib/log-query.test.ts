@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { rangeBounds } from "../components/DateRange";
 import {
-  isClickCursor,
-  isConversionCursor,
+  parseClickCursor,
+  parseConversionCursor,
   logRangeBounds,
   readLogPageState,
   readLogQuery,
@@ -61,65 +61,67 @@ describe("log query URLs", () => {
   });
   it("round-trips the last supported page and never writes an unsupported page", () => {
     const last = writeLogPageState(new URLSearchParams(), { page: 1000, cursors: Array(1001).fill(undefined) });
-    expect(readLogPageState(last, isClickCursor, true).page).toBe(1000);
+    expect(readLogPageState(last, parseClickCursor, true).page).toBe(1000);
     const overflow = writeLogPageState(last, { page: 1001, cursors: Array(1002).fill(undefined) });
     expect(overflow.has("page")).toBe(false);
     expect(overflow.has("cursors")).toBe(false);
   });
   it("requires bounded complete cursor identities and valid UTC timestamps", () => {
     for (const before of ["0", "2026-02-30T00:00:00Z", "2026-11-10"]) {
-      expect(isClickCursor({ before, beforeId: "c1" })).toBe(false);
-      expect(isConversionCursor({ before, beforeId: 1 })).toBe(false);
+      expect(parseClickCursor({ before, beforeId: "c1" })).toBeUndefined();
+      expect(parseConversionCursor({ before, beforeId: 1 })).toBeUndefined();
     }
-    expect(isClickCursor({ before: "2026-11-10 10:00:00", beforeId: "c1" })).toBe(true);
-    expect(isClickCursor({ before: "2026-11-10T10:00:00Z", beforeId: "x".repeat(129) })).toBe(false);
+    expect(parseClickCursor({ before: "2026-11-10 10:00:00", beforeId: "c1" })).toBeDefined();
+    expect(parseClickCursor({ before: "2026-11-10T10:00:00Z", beforeId: "x".repeat(129) })).toBeUndefined();
   });
   it("round-trips cursor page state for reload and rejects malformed cursor history", () => {
     const cursor = { before: "2026-11-03T09:00:00Z", beforeId: "c35" };
-    const hasClickCursorId = (value: unknown): value is typeof cursor =>
-      isClickCursor(value) && value.beforeId !== undefined;
     const params = writeLogPageState(new URLSearchParams("range=24h"), { page: 1, cursors: [undefined, cursor] });
     expect(params.get("page")).toBe("1");
-    expect(readLogPageState(params, hasClickCursorId)).toEqual({ page: 1, cursors: [undefined, cursor] });
-    expect(readLogPageState(new URLSearchParams("page=2&cursors=%5Bnull%2C%7B%7D%2Cnull%5D"), isClickCursor)).toEqual({
+    expect(readLogPageState(params, parseClickCursor)).toEqual({ page: 1, cursors: [undefined, cursor] });
+    expect(
+      readLogPageState(new URLSearchParams("page=2&cursors=%5Bnull%2C%7B%7D%2Cnull%5D"), parseClickCursor),
+    ).toEqual({
       page: 0,
       cursors: [undefined],
     });
     expect(
       readLogPageState(
         new URLSearchParams("page=1&cursors=%5Bnull%2C%7B%22before%22%3A%22bad%22%7D%5D"),
-        isClickCursor,
+        parseClickCursor,
       ),
     ).toEqual({ page: 0, cursors: [undefined] });
-    expect(isClickCursor({ before: "2026-11-03T09:00:00Z", beforeId: "" })).toBe(false);
-    expect(isClickCursor({ before: "2026-11-03T09:00:00Z" })).toBe(false);
-    expect(isConversionCursor({ before: "2026-11-03T09:00:00Z" })).toBe(false);
+    expect(parseClickCursor({ before: "2026-11-03T09:00:00Z", beforeId: "" })).toBeUndefined();
+    expect(parseClickCursor({ before: "2026-11-03T09:00:00Z" })).toBeUndefined();
+    expect(parseConversionCursor({ before: "2026-11-03T09:00:00Z" })).toBeUndefined();
     const missingClickId = new URLSearchParams({
       page: "1",
       cursors: JSON.stringify([null, { before: "2026-11-03T09:00:00Z" }]),
     });
-    expect(readLogPageState(missingClickId, isClickCursor, true)).toEqual({ page: 0, cursors: [undefined] });
-    expect(readLogPageState(new URLSearchParams("page=1&cursors=%5Bnull%2Cnull%5D"), isClickCursor, true)).toEqual({
+    expect(readLogPageState(missingClickId, parseClickCursor, true)).toEqual({ page: 0, cursors: [undefined] });
+    expect(readLogPageState(new URLSearchParams("page=1&cursors=%5Bnull%2Cnull%5D"), parseClickCursor, true)).toEqual({
       page: 1,
       cursors: [undefined, undefined],
     });
-    expect(isConversionCursor({ before: "2026-11-03T09:00:00Z", beforeId: 42 })).toBe(true);
-    expect(isConversionCursor({ before: "2026-11-03T09:00:00Z", beforeId: "42" })).toBe(false);
-    expect(isConversionCursor({ before: "2026-11-03T09:00:00Z", beforeId: 42, contextSnapshotIso: "bad" })).toBe(false);
+    expect(parseConversionCursor({ before: "2026-11-03T09:00:00Z", beforeId: 42 })).toBeDefined();
+    expect(parseConversionCursor({ before: "2026-11-03T09:00:00Z", beforeId: "42" })).toBeUndefined();
     expect(
-      isConversionCursor({
+      parseConversionCursor({ before: "2026-11-03T09:00:00Z", beforeId: 42, contextSnapshotIso: "bad" }),
+    ).toBeUndefined();
+    expect(
+      parseConversionCursor({
         before: "2026-11-03T09:00:00Z",
         beforeId: 42,
         contextSnapshotIso: new Date(Date.now() + 301_000).toISOString(),
       }),
-    ).toBe(false);
+    ).toBeUndefined();
     expect(
-      isConversionCursor({
+      parseConversionCursor({
         before: "2026-11-03T09:00:00Z",
         beforeId: 42,
         contextSnapshotIso: "2026-11-03T09:00:00.000Z",
       }),
-    ).toBe(true);
+    ).toBeDefined();
   });
   it("round-trips date, filter values and page size without dropping other query parameters", () => {
     const value = {

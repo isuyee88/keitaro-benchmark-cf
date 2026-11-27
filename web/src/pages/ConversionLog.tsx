@@ -7,7 +7,7 @@ import LogRecordDetails from "../components/LogRecordDetails";
 import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import { useLogQuery } from "../lib/use-log-query";
-import { isConversionCursor } from "../lib/log-query";
+import { parseConversionCursor } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
@@ -103,7 +103,7 @@ function ConversionLogView({
   const visible = columnState.visible;
   const log = useLogQuery<ConversionCursor & { contextSnapshotIso?: string }>(
     "conversions",
-    isConversionCursor,
+    parseConversionCursor,
     Boolean(sort),
     visible,
   );
@@ -315,7 +315,7 @@ function ConversionLogView({
           from={rows.length === 0 ? 0 : page * pageSize + 1}
           to={page * pageSize + rows.length}
           hasPrev={page > 0}
-          hasNext={!log.error && log.ready && Boolean(query.data?.nextBefore)}
+          hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.nextBefore)}
           onPrev={log.previous}
           onNext={next}
           onExport={exportCsv}

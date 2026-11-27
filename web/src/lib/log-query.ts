@@ -12,6 +12,8 @@ export interface LogQuerySelection {
   error?: string;
 }
 
+export const MAX_LOG_PAGE_INDEX = 1000;
+
 export interface LogPageState<C> {
   page: number;
   cursors: Array<C | undefined>;
@@ -34,49 +36,65 @@ export function readLogSnapshot(params: URLSearchParams, now = Date.now()): numb
   return Number.isFinite(timestamp) && timestamp <= now + 300_000 ? timestamp : undefined;
 }
 
-export function isClickCursor(value: unknown): value is ClickCursor {
-  return (
-    isRecord(value) &&
-    isIsoDate(value.before) &&
-    typeof value.beforeId === "string" &&
-    value.beforeId.length > 0 &&
-    value.beforeId.length <= 128
-  );
+export function parseClickCursor(value: unknown): ClickCursor | undefined {
+  if (
+    !isRecord(value) ||
+    !isIsoDate(value.before) ||
+    typeof value.beforeId !== "string" ||
+    value.beforeId.length === 0 ||
+    value.beforeId.length > 128
+  )
+    return undefined;
+  return { before: value.before, beforeId: value.beforeId };
 }
 
-export function isConversionCursor(value: unknown): value is ConversionCursor {
-  const contextSnapshotIso = isRecord(value) ? value.contextSnapshotIso : undefined;
-  return (
-    isRecord(value) &&
-    isIsoDate(value.before) &&
-    typeof value.beforeId === "number" &&
-    Number.isSafeInteger(value.beforeId) &&
-    value.beforeId > 0 &&
-    (contextSnapshotIso === undefined ||
-      (typeof contextSnapshotIso === "string" &&
-        /^\d{4}-\d{2}-\d{2}T/.test(contextSnapshotIso) &&
-        isIsoDate(contextSnapshotIso) &&
-        Date.parse(contextSnapshotIso) <= Date.now() + 300_000))
-  );
+export function parseConversionCursor(
+  value: unknown,
+): (ConversionCursor & { contextSnapshotIso?: string }) | undefined {
+  if (
+    !isRecord(value) ||
+    typeof value.before !== "string" ||
+    typeof value.beforeId !== "number" ||
+    !Number.isSafeInteger(value.beforeId) ||
+    value.beforeId <= 0
+  )
+    return undefined;
+  // D1 compares created_at as text, so the cutoff must use the same UTC ISO format.
+  const before = logTimestampUtc(value.before);
+  if (!before) return undefined;
+  const { beforeId, contextSnapshotIso } = value;
+  if (contextSnapshotIso === undefined) return { before, beforeId };
+  if (
+    !isIsoDate(contextSnapshotIso) ||
+    !/^\d{4}-\d{2}-\d{2}T/.test(contextSnapshotIso) ||
+    !(Date.parse(contextSnapshotIso) <= Date.now() + 300_000)
+  )
+    return undefined;
+  return { before, beforeId, contextSnapshotIso };
 }
 
 export function readLogPageState<C>(
   params: URLSearchParams,
-  isCursor: (value: unknown) => value is C,
+  parseCursor: (value: unknown) => C | undefined,
   allowEmptyCursor = false,
 ): LogPageState<C> {
   const rawPage = Number(params.get("page"));
-  const page = Number.isInteger(rawPage) && rawPage > 0 && rawPage <= 1000 ? rawPage : 0;
+  const page = Number.isInteger(rawPage) && rawPage > 0 && rawPage <= MAX_LOG_PAGE_INDEX ? rawPage : 0;
   try {
     const parsed: unknown = JSON.parse(params.get("cursors") ?? "[null]");
-    if (
-      !Array.isArray(parsed) ||
-      parsed.length !== page + 1 ||
-      parsed[0] !== null ||
-      parsed.slice(1).some((cursor) => (cursor === null ? !allowEmptyCursor : !isCursor(cursor)))
-    )
+    if (!Array.isArray(parsed) || parsed.length !== page + 1 || parsed[0] !== null)
       return { page: 0, cursors: [undefined] };
-    return { page, cursors: parsed.map((cursor) => (cursor == null ? undefined : (cursor as C))) };
+    const cursors: Array<C | undefined> = [undefined];
+    for (const rawCursor of parsed.slice(1)) {
+      if (rawCursor === null && allowEmptyCursor) {
+        cursors.push(undefined);
+      } else {
+        const cursor = parseCursor(rawCursor);
+        if (cursor === undefined) return { page: 0, cursors: [undefined] };
+        cursors.push(cursor);
+      }
+    }
+    return { page, cursors };
   } catch {
     return { page: 0, cursors: [undefined] };
   }
@@ -86,7 +104,12 @@ export function writeLogPageState<C>(current: URLSearchParams, state: LogPageSta
   const next = new URLSearchParams(current);
   next.delete("page");
   next.delete("cursors");
-  if (state.page > 0 && state.cursors.length === state.page + 1) {
+  if (
+    Number.isInteger(state.page) &&
+    state.page > 0 &&
+    state.page <= MAX_LOG_PAGE_INDEX &&
+    state.cursors.length === state.page + 1
+  ) {
     next.set("page", String(state.page));
     next.set("cursors", JSON.stringify(state.cursors.map((cursor) => cursor ?? null)));
   }

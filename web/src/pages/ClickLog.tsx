@@ -9,7 +9,7 @@ import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { useLogQuery } from "../lib/use-log-query";
-import { isClickCursor, writeLogPageState } from "../lib/log-query";
+import { parseClickCursor, writeLogPageState } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
@@ -102,7 +102,7 @@ function ClickLogView({
     setColumnState({ source: columnSource, visible: urlCols?.length ? (urlCols as ClickColumnKey[]) : savedColumns });
   }
   const visible = columnState.visible;
-  const log = useLogQuery<ClickCursor>("clicks", isClickCursor, Boolean(sort), visible);
+  const log = useLogQuery<ClickCursor>("clicks", parseClickCursor, Boolean(sort), visible);
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const columns = useTableColumnOrder("click-table", ALL_COLUMN_KEYS, visible);
@@ -297,7 +297,7 @@ function ClickLogView({
           from={rows.length === 0 ? 0 : page * pageSize + 1}
           to={page * pageSize + rows.length}
           hasPrev={page > 0}
-          hasNext={!log.error && log.ready && Boolean(query.data?.hasMore)}
+          hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
           onPrev={log.previous}
           onNext={next}
           onExport={exportCsv}
