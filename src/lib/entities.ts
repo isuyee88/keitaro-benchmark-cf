@@ -1150,7 +1150,7 @@ export function listEntityPaged(
     };
   }
   return {
-    sql: `SELECT ${flowRowColumns("flows", "cf")} FROM flows
+    sql: `SELECT ${flowRowColumns("flows", "cf")}, COALESCE(cf.state, flows.state) AS association_state FROM flows
       LEFT JOIN campaign_flows cf ON cf.flow_id = flows.id AND cf.campaign_id = ?
       WHERE ${where.sql}
       ORDER BY ${sort} ${dir}, flows.id DESC LIMIT ? OFFSET ?`,

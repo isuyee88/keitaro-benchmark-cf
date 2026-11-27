@@ -2629,7 +2629,7 @@ export default function EntityEditor({
                               aria-label={`Active for ${String(f.name ?? f.id)}`}
                               data-testid={`campaign-flow-active-${f.id}`}
                               disabled={associationBusy === String(f.id)}
-                              checked={!inactive}
+                              checked={(f.association_state ?? f.state ?? "active") === "active"}
                               onChange={(e) =>
                                 patchAssociation(String(f.id), { state: e.target.checked ? "active" : "inactive" })
                               }

@@ -1311,6 +1311,10 @@ describe("共享 Flow：列表按 campaign_id 关联过滤 + campaign_count", ()
     expect(active.total).toBe(0);
     const activeOnOne = (await (await call("GET", "/api/admin/flows?campaign_id=1&state=active")).json()) as any;
     expect(activeOnOne.total).toBe(1);
+
+    DB.raw.exec("UPDATE flows SET state='inactive' WHERE id=20");
+    const globallyInactive = await (await call("GET", "/api/admin/flows?campaign_id=1&state=inactive")).json();
+    expect(globallyInactive).toMatchObject({ total: 1, rows: [{ state: "inactive", association_state: "active" }] });
   });
 });
 
