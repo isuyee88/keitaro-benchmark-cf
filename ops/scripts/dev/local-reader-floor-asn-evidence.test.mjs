@@ -7,13 +7,27 @@ import { execFileSync } from "node:child_process";
 import { digest } from "./local-upload-confirmation-evidence.mjs";
 import { recoveryFixture, businessFixture } from "./local-reader-floor-recovery.fixtures.mjs";
 import { validateRecoveryBusiness } from "./local-reader-floor-business-evidence.mjs";
+import { APPROVED_FLOOR } from "./local-reader-floor-recovery.mjs";
 const api = await import("./local-reader-floor-asn-evidence.mjs").catch(() => ({}));
-const HISTORICAL_INSTALLED_SHA = "3eaad254fd6957fae919115dfabd561494315144";
-const HISTORICAL_INSTALLED_TREE = "8fb9f0007a3103b5f9aabbb5e5153e89a92bc82b8";
+const installedSources = new Map();
+
+function readInstalledSource(root, path) {
+  if (!installedSources.has(path)) {
+    installedSources.set(
+      path,
+      execFileSync("git", ["show", `${APPROVED_FLOOR.sha}:${path}`], {
+        cwd: root,
+        encoding: "utf8",
+        windowsHide: true,
+      }),
+    );
+  }
+  return installedSources.get(path);
+}
 
 export function asnFixture() {
   const context = {
-    installed: { sha: HISTORICAL_INSTALLED_SHA, tree: HISTORICAL_INSTALLED_TREE },
+    installed: { sha: APPROVED_FLOOR.sha, tree: APPROVED_FLOOR.tree },
     tool: { sha: "c".repeat(40) },
     expectedRemote: { accountId: "d1215a30b84b673ef0367010b0e78c10" },
   };
@@ -21,13 +35,8 @@ export function asnFixture() {
   const gitRead = ([, spec]) => {
     const separator = spec.indexOf(":");
     const path = spec.slice(separator + 1);
-    if (spec.startsWith(`${HISTORICAL_INSTALLED_SHA}:`)) {
-      return execFileSync("git", ["show", `${HISTORICAL_INSTALLED_SHA}:${path}`], {
-        cwd: root,
-        encoding: "utf8",
-        windowsHide: true,
-      });
-    }
+    // The fixed replay closure belongs to the installed commit, never the evolving worktree.
+    if (spec.startsWith(`${APPROVED_FLOOR.sha}:`)) return readInstalledSource(root, path);
     return path === "ops/scripts/dev/reader-floor-asn-contract.mjs"
       ? "collector"
       : readFileSync(resolve(root, path), "utf8");
@@ -110,6 +119,20 @@ export function asnFixture() {
     bytes,
   };
 }
+test("ASN fixture binds source identity and lock to the approved installed Git commit", () => {
+  const f = asnFixture();
+  assert.deepEqual(f.context.installed, { sha: APPROVED_FLOOR.sha, tree: APPROVED_FLOOR.tree });
+  for (const path of ["src/lib/runtime-settings.ts", "package-lock.json"]) {
+    const spec = `${APPROVED_FLOOR.sha}:${path}`;
+    const expected = execFileSync("git", ["show", spec], {
+      cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(f.gitRead(["show", spec]), expected);
+  }
+});
+
 test("ASN proof replays installed classifier with raw real-KV observations and memo reads", () => {
   const f = asnFixture();
   assert.equal(api.validateAsnContract(f.report, f), true);
@@ -136,6 +159,7 @@ test("full business proof binds nested per-run ASN replay and a real installed c
     a = asnFixture();
   const gitRead = (args, trim) =>
     api.ASN_SOURCE_FILES.some((p) => args[1]?.endsWith(":" + p)) ||
+    args[1] === `${APPROVED_FLOOR.sha}:package-lock.json` ||
     args[1]?.endsWith(":ops/scripts/dev/reader-floor-asn-contract.mjs")
       ? a.gitRead(args)
       : f.gitRead(args, trim);
