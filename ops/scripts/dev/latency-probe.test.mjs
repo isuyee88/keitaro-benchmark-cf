@@ -84,7 +84,7 @@ test("strict 302 rejects partial success and separates cache sources", async (t)
   assert.doesNotMatch(stdout + stderr, /private|unexpected/);
 });
 
-test("strict 302 accepts matching fast responses and reports unknown cache source", async (t) => {
+test("strict 302 measures matching responses and reports its threshold decision and unknown cache source", async (t) => {
   let requests = 0;
   const origin = await serve(t, (_req, res) => {
     requests++;
@@ -94,8 +94,14 @@ test("strict 302 accepts matching fast responses and reports unknown cache sourc
   const { code, stdout } = await runProbe(`${origin}/c/fixture`, "3", "2000", `${origin}/fixture`);
   const result = JSON.parse(stdout);
   assert.equal(requests, 3);
-  assert.equal(code, 0);
-  assert.equal(result.acceptance.passed, true);
+  assert.equal(result.successful, 3);
+  assert.equal(result.failed, 0);
+  assert.ok(Number.isFinite(result.p95) && result.p95 >= 0);
+  assert.equal(result.acceptance.p95_below_ms, 300);
+  // This integration exercises real HTTP, not the workstation's performance.
+  // Exact threshold boundaries are covered deterministically in latency-probe-evidence.test.mjs.
+  assert.equal(result.acceptance.passed, result.p95 < 300);
+  assert.equal(code, result.acceptance.passed ? 0 : 1);
   assert.equal(result.by_config_source.unknown.n, 3);
   assert.equal(result.worker_ms.missing, 3);
 });
