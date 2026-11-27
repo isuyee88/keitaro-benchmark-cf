@@ -4,14 +4,14 @@ const INITIAL = "2026-11-10T20:30:51.310Z";
 const REFRESHED = "2026-11-10T20:36:12.345Z";
 type LogKind = "clicks" | "conversions";
 
-async function mockLog(page: Page, kind: LogKind) {
+async function mockLog(page: Page, kind: LogKind, rowCount = 31) {
   const requests: URL[] = [];
-  const rows = Array.from({ length: 31 }, (_, index) => {
+  const rows = Array.from({ length: rowCount }, (_, index) => {
     const timestamp = new Date(Date.parse(INITIAL) - (index + 1) * 1000).toISOString();
     return {
-      id: 31 - index,
-      clickId: `click-${31 - index}`,
-      conversionId: `conversion-${31 - index}`,
+      id: rowCount - index,
+      clickId: `click-${rowCount - index}`,
+      conversionId: `conversion-${rowCount - index}`,
       ts: timestamp,
       createdAt: timestamp,
       campaignId: "campaign-a",
@@ -22,9 +22,9 @@ async function mockLog(page: Page, kind: LogKind) {
       status: "approved",
       conversionType: "sale",
       statusRaw: "sale",
-      revenue: 1 + ((31 - index) % 7),
+      revenue: 1 + ((rowCount - index) % 7),
       payout: 0.5,
-      cost: 1 + ((31 - index) % 7),
+      cost: 1 + ((rowCount - index) % 7),
       currency: "USD",
       isUnique: false,
       attributed: false,
@@ -64,7 +64,65 @@ async function mockLog(page: Page, kind: LogKind) {
   return { requests, rows };
 }
 
+test("conversions: legacy cursor times reopen the same page and preserve the context snapshot", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(INITIAL));
+  const { requests, rows } = await mockLog(page, "conversions");
+  const cutoff = rows[24];
+  const contextSnapshotIso = "2026-11-10T20:30:45.000Z";
+  for (const before of [
+    cutoff.ts.replace("20:", "21:").replace("Z", "+01:00"),
+    cutoff.ts.replace("T", " ").replace("Z", ""),
+  ]) {
+    const params = new URLSearchParams({
+      cols: "conversionId",
+      snapshot: INITIAL,
+      page: "1",
+      cursors: JSON.stringify([null, { before, beforeId: cutoff.id, contextSnapshotIso }]),
+    });
+    await page.goto(`/reports/conversions?${params}`);
+    await expect(page.getByTestId("page-range")).toHaveText("26–31");
+    await expect(
+      page.getByRole("button", { name: `View conversion details ${rows[25].conversionId}`, exact: true }),
+    ).toBeVisible();
+    expect(requests.at(-1)!.searchParams.get("before")).toBe(cutoff.ts);
+    expect(requests.at(-1)!.searchParams.get("before_id")).toBe(String(cutoff.id));
+    expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(contextSnapshotIso);
+    const restored = new URL(page.url()).searchParams;
+    expect(restored.get("page")).toBe("1");
+    expect(JSON.parse(restored.get("cursors")!)[1]).toEqual({
+      before: cutoff.ts,
+      beforeId: cutoff.id,
+      contextSnapshotIso,
+    });
+  }
+});
+
 for (const kind of ["clicks", "conversions"] as const) {
+  test(`${kind}: the last supported page keeps its rows and only allows going back`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(INITIAL));
+    const { requests } = await mockLog(page, kind, 25026);
+    const params = new URLSearchParams({
+      cols: kind === "clicks" ? "clickId" : "conversionId",
+      sort: kind === "clicks" ? "cost" : "revenue",
+      order: "asc",
+      snapshot: INITIAL,
+      since: "2026-11-10T00:00:00.000Z",
+      until: INITIAL,
+      page: "1000",
+      cursors: JSON.stringify(Array(1001).fill(null)),
+    });
+    await page.goto(`/reports/${kind}?${params}`);
+    await expect(page.getByTestId("page-range")).toHaveText("25001–25025");
+    expect(requests.at(-1)!.searchParams.get("offset")).toBe("25000");
+    expect(new URL(page.url()).searchParams.get("page")).toBe("1000");
+    await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
+    const previous = page.getByRole("button", { name: "上一页" });
+    await expect(previous).toBeEnabled();
+    await previous.click();
+    await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
+    await expect(page.getByRole("button", { name: "下一页" })).toBeEnabled();
+  });
+
   for (const invalidSnapshot of [false, true]) {
     test(`${kind}: ${invalidSnapshot ? "invalid snapshot resets" : "legacy URL restores"} a complete cursor page`, async ({
       page,

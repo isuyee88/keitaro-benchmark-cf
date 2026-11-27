@@ -59,6 +59,13 @@ describe("log query URLs", () => {
     expect(next.get("sort")).toBe("cost");
     expect(next.get("cols")).toBe("clickId");
   });
+  it("round-trips the last supported page and never writes an unsupported page", () => {
+    const last = writeLogPageState(new URLSearchParams(), { page: 1000, cursors: Array(1001).fill(undefined) });
+    expect(readLogPageState(last, isClickCursor, true).page).toBe(1000);
+    const overflow = writeLogPageState(last, { page: 1001, cursors: Array(1002).fill(undefined) });
+    expect(overflow.has("page")).toBe(false);
+    expect(overflow.has("cursors")).toBe(false);
+  });
   it("requires bounded complete cursor identities and valid UTC timestamps", () => {
     for (const before of ["0", "2026-02-30T00:00:00Z", "2026-11-10"]) {
       expect(isClickCursor({ before, beforeId: "c1" })).toBe(false);
