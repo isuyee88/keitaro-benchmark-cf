@@ -38,7 +38,10 @@ function fixture(t) {
       cwd,
       env,
       encoding: "utf8",
-      timeout: 20000,
+      // Real Git identity reads have their own 10s bounds. The process budget also
+      // covers the fallback npm startup on a shared Windows development machine.
+      // Elapsed time is not a receipt-validity assertion.
+      timeout: 120000,
       windowsHide: true,
       ...options,
     });
