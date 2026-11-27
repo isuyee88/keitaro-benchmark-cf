@@ -46,6 +46,41 @@ test("original bypass provenance is independently recomputed from Git, artifact 
   recovery.validateRecoverySnapshot(f.before, f.context, f.original);
 });
 
+test("normal deploy smoke archive omits the output digest added by the text parser", (t) => {
+  const f = recoveryFixture(t);
+  const { outputSha256, ...smoke } = f.original.records["verification.json"];
+  assert.match(outputSha256, /^[a-f0-9]{64}$/);
+  f.write(join(f.common, "local-releases", RELEASE, "verification.json"), JSON.stringify(smoke));
+  const original = recovery.readRecoveryOriginal(f.common);
+  const context = { ...f.context, originalFiles: original.files };
+  assert.doesNotThrow(() => recovery.validateRecoveryContext(context, original, f.gitRead));
+  for (const wrongSmoke of [
+    { ...smoke, outputSha256: "0".repeat(64) },
+    { ...smoke, status: "failed" },
+  ]) {
+    assert.throws(() =>
+      recovery.validateRecoveryContext(
+        context,
+        {
+          ...original,
+          records: { ...original.records, "verification.json": wrongSmoke },
+        },
+        f.gitRead,
+      ),
+    );
+  }
+  assert.throws(() =>
+    recovery.validateRecoveryContext(
+      context,
+      {
+        ...original,
+        verificationOutput: original.verificationOutput.replace("passed=4", "passed=3"),
+      },
+      f.gitRead,
+    ),
+  );
+});
+
 test("recovery rejects unrelated stage scripts and stages for another report or artifact", (t) => {
   const f = recoveryFixture(t);
   for (const mutate of [
