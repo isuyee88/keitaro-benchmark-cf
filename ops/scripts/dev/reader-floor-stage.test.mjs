@@ -232,3 +232,45 @@ test("CLI fails closed without the stage runner source identity and produces no 
   assert.match(result.stderr, /\[reader-floor-stage\] FAIL: reader_stage_required_environment/);
   assert.equal(existsSync(evidence), false);
 });
+
+test("CLI exits only after completed verification and cleanup despite retained runtime handles", () => {
+  const moduleUrl = new URL("./reader-floor-stage.mjs", import.meta.url).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import * as stage from ${JSON.stringify(moduleUrl)};
+       setInterval(() => {}, 1000);
+       await stage.runReaderFloorStageCli(async () => {
+         await new Promise(resolve => setTimeout(resolve, 30));
+         process.stdout.write('verification-and-cleanup-complete');
+       });`,
+    ],
+    { encoding: "utf8", timeout: 5000, windowsHide: true },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "verification-and-cleanup-complete");
+});
+
+test("CLI exits unsuccessfully and sanitizes verification or cleanup failure despite retained handles", () => {
+  const moduleUrl = new URL("./reader-floor-stage.mjs", import.meta.url).href;
+  for (const message of ["reader_stage_health", "private-token-in-cleanup-error"]) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import * as stage from ${JSON.stringify(moduleUrl)};
+         setInterval(() => {}, 1000);
+         await stage.runReaderFloorStageCli(async () => { throw Error(${JSON.stringify(message)}); });`,
+      ],
+      { encoding: "utf8", timeout: 5000, windowsHide: true },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /\[reader-floor-stage\] FAIL: (reader_stage_health|verification unavailable)/);
+    assert.doesNotMatch(result.stderr, /private-token/);
+  }
+});
