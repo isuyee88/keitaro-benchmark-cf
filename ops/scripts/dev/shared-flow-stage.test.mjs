@@ -398,3 +398,62 @@ test("run readback failure archives only approved phases and bounded numeric fie
     { phase: "stage_unavailable" },
   );
 });
+
+test("late failure retains safe readback and denied request summaries", (t) => {
+  const root = temp(t);
+  const journal = stage.openJournal(root, identity);
+  try {
+    const metrics = { attempts: 1, readbackElapsedMs: 14, status: 200, rowCount: 1, url: "private-url" };
+    journal.recordReadback("conversion", metrics);
+    journal.recordReadback("click", { ...metrics, attempts: 4 });
+    journal.recordReadback("private-category", metrics);
+    journal.recordBrowserDenial("local_api_read");
+    journal.recordBrowserDenial("local_api_read");
+    journal.recordBrowserDenial("private-url");
+    journal.recordFailure(new JourneyFailure("browser_request_scope"), performance.now());
+    const { elapsedMs, ...details } = JSON.parse(readFileSync(join(root, runId, "run.failure.json"), "utf8"));
+    assert.ok(Number.isInteger(elapsedMs));
+    assert.deepEqual(details, {
+      phase: "browser_request_scope",
+      browserDenied: { local_api_read: 2 },
+      attributionReadback: {
+        conversion: { attempts: 1, readbackElapsedMs: 14, status: 200, rowCount: 1 },
+        click: { attempts: 4, readbackElapsedMs: 14, status: 200, rowCount: 1 },
+      },
+    });
+  } finally {
+    journal.close();
+  }
+});
+
+test("stage records cleanup failures and preserves the journey failure when both fail", async () => {
+  for (const primary of [undefined, new JourneyFailure("stage_bindings_changed")]) {
+    for (const [index, phase] of ["stage_browser_close", "stage_server_close", "stage_journal_close"].entries()) {
+      const attempted = [];
+      const expected = primary?.message ?? phase;
+      const close = () => {
+        attempted.push("close");
+        if (attempted.length === index + 1) throw Error("private cleanup details");
+      };
+      await assert.rejects(
+        stage.finishSharedFlowStage({
+          async run() {
+            if (primary) throw primary;
+          },
+          async publish() {
+            assert.fail("failed stage must not publish evidence");
+          },
+          closeBrowser: close,
+          closeServer: close,
+          closeJournal: close,
+          recordFailure(error) {
+            assert.equal(error.message, expected);
+            attempted.push("record");
+          },
+        }),
+        { message: expected },
+      );
+      assert.deepEqual(attempted, ["close", "close", "close", "record"]);
+    }
+  }
+});

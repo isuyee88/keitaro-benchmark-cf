@@ -10,6 +10,7 @@ test("browser denies archive cleanup and unlisted GET and HEAD before forwarding
   let intercept;
   const reached = [];
   const aborted = [];
+  const denials = [];
   const stop = new Error("scope checks complete");
   const browser = {
     async newContext() {
@@ -23,9 +24,14 @@ test("browser denies archive cleanup and unlisted GET and HEAD before forwarding
             setDefaultNavigationTimeout() {},
             async addInitScript() {},
             on() {},
-            async goto() {
+            async goto(url) {
+              assert.equal(url, `${base}/login?next=%2Fflows%2Fnew`);
               for (const [method, path, type] of [
                 ["GET", "/login", "document"],
+                ["GET", "/login?next=%2Fflows%2Fnew", "document"],
+                ["GET", "/login?next=%2F", "document"],
+                ["GET", "/login?next=%2Fflows%2Fnew&extra=1", "document"],
+                ["GET", "/api/report/over?dims=day", "fetch"],
                 ["GET", "/api/admin/flows?campaign_id=45&fresh=1", "fetch"],
                 ["GET", "/web/src/routes/FlowEditor.tsx", "script"],
                 ["GET", `/api/branding/logo?v=${brandingVersion}`, "image"],
@@ -56,15 +62,20 @@ test("browser denies archive cleanup and unlisted GET and HEAD before forwarding
       };
     },
   };
-  await assert.rejects(runSharedFlowJourney({ base, browser }), (error) => error === stop);
+  await assert.rejects(
+    runSharedFlowJourney({ base, browser, journal: { recordBrowserDenial: (category) => denials.push(category) } }),
+    (error) => error === stop,
+  );
   assert.deepEqual(reached, [
     "GET /login",
+    "GET /login?next=%2Fflows%2Fnew",
     "GET /api/admin/flows?campaign_id=45&fresh=1",
     "GET /web/src/routes/FlowEditor.tsx",
     `GET /api/branding/logo?v=${brandingVersion}`,
     `GET /api/branding/favicon?v=${brandingVersion}`,
   ]);
-  assert.equal(aborted.length, 11);
+  assert.equal(aborted.length, 14);
+  assert.deepEqual(denials.slice(0, 3), ["local_document", "local_document", "local_api_read"]);
 });
 
 test("remote UI uses bounded response waits and forwards a mutation once without retries", async () => {
@@ -200,5 +211,36 @@ test("readback fails without retry on request, HTTP, body, schema or attribution
       return true;
     });
     assert.equal(simulation.timeouts.length, 1);
+  }
+});
+
+test("browser context close failure is classified and setup failure stays primary", async () => {
+  for (const setupFailed of [false, true]) {
+    const failurePhase = setupFailed ? "browser_setup" : "browser_close";
+    if (!setupFailed) {
+      await assert.rejects(
+        journey.closeJourneyContext({
+          close: async () => {
+            throw Error("private close error");
+          },
+        }),
+        { message: failurePhase },
+      );
+      continue;
+    }
+    let closed = false;
+    const browser = {
+      newContext: async () => ({
+        async newPage() {
+          throw Error("private setup error");
+        },
+        async close() {
+          closed = true;
+          throw Error("private close error");
+        },
+      }),
+    };
+    await assert.rejects(runSharedFlowJourney({ base, browser }), { message: failurePhase });
+    assert.equal(closed, true);
   }
 });

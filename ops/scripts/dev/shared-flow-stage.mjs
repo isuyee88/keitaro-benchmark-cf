@@ -36,8 +36,34 @@ const SAFE_PHASES = new Set([
   "ui_response_status",
   "ui_response_json",
   "ui_response_schema",
+  "browser_setup",
+  "browser_login_redirect",
+  "browser_request_scope",
+  "node_request_scope",
+  "browser_close",
+  "stage_source",
+  "stage_bindings_changed",
+  "stage_browser_close",
+  "stage_server_close",
+  "stage_journal_close",
+  "stage_output_write",
 ]);
+const DENIAL_CATEGORIES = new Set([
+  "local_api_read",
+  "local_document",
+  "local_write",
+  "local_resource",
+  "local_redirect",
+]);
+const READBACK_KINDS = new Set(["conversion", "click"]);
 const READBACK_PHASE = /^(click|conversion)_readback_(request|http|json|schema|mismatch|deadline|not_visible)$/;
+const unsigned = (value) => Number.isSafeInteger(value) && value >= 0;
+const safeReadback = ({ status, attempts, readbackElapsedMs, rowCount }) => ({
+  ...(Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}),
+  ...(unsigned(attempts) && attempts <= 36 ? { attempts } : {}),
+  ...(unsigned(readbackElapsedMs) ? { readbackElapsedMs } : {}),
+  ...(unsigned(rowCount) ? { rowCount } : {}),
+});
 class StageError extends Error {}
 function requireStage(condition, code) {
   if (!condition) throw new StageError(code);
@@ -190,6 +216,8 @@ export function openJournal(root, identity, { verifyTree = defaultVerifyTree } =
     close();
     throw error;
   }
+  const browserDenied = new Map();
+  const attributionReadback = new Map();
   const archiveFailure = (name, error, started, fallback) => {
     const readback = error instanceof JourneyFailure && READBACK_PHASE.test(error.message);
     const approved = readback || (error instanceof JourneyFailure && SAFE_PHASES.has(error.message));
@@ -202,14 +230,10 @@ export function openJournal(root, identity, { verifyTree = defaultVerifyTree } =
         phase: approved ? error.message : fallback,
         elapsedMs: Math.round(performance.now() - started),
         ...(status === undefined ? {} : { status }),
-        ...(readback && Number.isInteger(error.attempts) && error.attempts >= 0 && error.attempts <= 36
-          ? { attempts: error.attempts }
-          : {}),
-        ...(readback && Number.isSafeInteger(error.readbackElapsedMs) && error.readbackElapsedMs >= 0
-          ? { readbackElapsedMs: error.readbackElapsedMs }
-          : {}),
-        ...(readback && Number.isSafeInteger(error.rowCount) && error.rowCount >= 0
-          ? { rowCount: error.rowCount }
+        ...(readback ? safeReadback(error) : {}),
+        ...(name === "run" && browserDenied.size ? { browserDenied: Object.fromEntries(browserDenied) } : {}),
+        ...(name === "run" && attributionReadback.size
+          ? { attributionReadback: Object.fromEntries(attributionReadback) }
           : {}),
       });
     } catch {
@@ -217,6 +241,12 @@ export function openJournal(root, identity, { verifyTree = defaultVerifyTree } =
     }
   };
   return {
+    recordBrowserDenial(category) {
+      if (DENIAL_CATEGORIES.has(category)) browserDenied.set(category, (browserDenied.get(category) ?? 0) + 1);
+    },
+    recordReadback(kind, metrics) {
+      if (READBACK_KINDS.has(kind)) attributionReadback.set(kind, safeReadback(metrics));
+    },
     recordFailure(error, started) {
       archiveFailure("run", error, started, "stage_unavailable");
     },
@@ -254,6 +284,37 @@ function git(...args) {
   }).trim();
 }
 
+export async function finishSharedFlowStage({ run, publish, closeBrowser, closeServer, closeJournal, recordFailure }) {
+  let failure;
+  try {
+    await run();
+  } catch (error) {
+    failure = error ?? new JourneyFailure("stage_unavailable");
+  }
+  for (const [phase, close] of [
+    ["stage_browser_close", closeBrowser],
+    ["stage_server_close", closeServer],
+    ["stage_journal_close", closeJournal],
+  ]) {
+    try {
+      await close();
+    } catch {
+      failure ??= new JourneyFailure(phase);
+    }
+  }
+  if (!failure) {
+    try {
+      await publish();
+    } catch {
+      failure = new JourneyFailure("stage_output_write");
+    }
+  }
+  if (failure) {
+    recordFailure(failure);
+    throw failure;
+  }
+}
+
 async function main() {
   const { head, tree, base, runId, evidenceFile, credentialsFile } = stageOptions(process.env);
   const checkSource = () =>
@@ -277,77 +338,78 @@ async function main() {
   const configRemotePath = join(ROOT, ".wrangler.dev-remote.jsonc");
   let server, browser, journal, report;
   const started = performance.now();
-  try {
-    server = await createServer({
-      root: ROOT,
-      configFile: join(ROOT, "vite.config.ts"),
-      mode: "remote",
-      logLevel: "silent",
-      server: { host: "127.0.0.1", port: Number(base.split(":").at(-1)), strictPort: true, ws: false, watch: null },
-      plugins: [
-        {
-          name: "shared-flow-stage-cleanup",
-          enforce: "pre",
-          configureServer: {
-            order: "pre",
-            handler(instance) {
-              server = instance;
+  await finishSharedFlowStage({
+    async run() {
+      server = await createServer({
+        root: ROOT,
+        configFile: join(ROOT, "vite.config.ts"),
+        mode: "remote",
+        logLevel: "silent",
+        server: { host: "127.0.0.1", port: Number(base.split(":").at(-1)), strictPort: true, ws: false, watch: null },
+        plugins: [
+          {
+            name: "shared-flow-stage-cleanup",
+            enforce: "pre",
+            configureServer: {
+              order: "pre",
+              handler(instance) {
+                server = instance;
+              },
             },
           },
-        },
-      ],
-    });
-    await server.listen();
-    const remoteBytes = readSafeBytes(configRemotePath);
-    verifyBindings(config.config, JSON.parse(remoteBytes));
-    const healthResponse = await fetch(`${base}/api/health`, {
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    });
-    const health = await healthResponse.json();
-    requireStage(
-      healthResponse.status === 200 &&
-        health.status === "ok" &&
-        health.environment === "prod" &&
-        /^\d+\.\d+\.\d+$/.test(health.db),
-      "stage_remote_health",
-    );
-    browser = await chromium.launch({ headless: true });
-    journal = openJournal(join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "shared-flow-stage"), {
-      head,
-      tree,
-      base,
-      runId,
-    });
-    const result = await runSharedFlowJourney({ base, runId, username, password, postbackKey, browser, journal });
-    checkSource();
-    requireStage(digest(readSafeBytes(configRemotePath)) === digest(remoteBytes), "stage_bindings_changed");
-    report = {
-      base,
-      environment: "remote",
-      sourceTree: tree,
-      remoteBindings: true,
-      mocked: false,
-      checks: [
-        { name: "candidate-remote-bindings", status: 0, configurationSha256: digest(remoteBytes), schema: health.db },
-        ...result,
-      ],
-    };
-  } catch (error) {
-    journal?.recordFailure(error, started);
-    throw error;
-  } finally {
-    try {
-      await browser?.close();
-    } finally {
+        ],
+      });
+      await server.listen();
+      const remoteBytes = readSafeBytes(configRemotePath);
+      verifyBindings(config.config, JSON.parse(remoteBytes));
+      const healthResponse = await fetch(`${base}/api/health`, {
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
+      });
+      const health = await healthResponse.json();
+      requireStage(
+        healthResponse.status === 200 &&
+          health.status === "ok" &&
+          health.environment === "prod" &&
+          /^\d+\.\d+\.\d+$/.test(health.db),
+        "stage_remote_health",
+      );
+      browser = await chromium.launch({ headless: true });
+      journal = openJournal(join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "shared-flow-stage"), {
+        head,
+        tree,
+        base,
+        runId,
+      });
+      const result = await runSharedFlowJourney({ base, runId, username, password, postbackKey, browser, journal });
       try {
-        await server?.close();
-      } finally {
-        journal?.close();
+        checkSource();
+      } catch {
+        throw new JourneyFailure("stage_source");
       }
-    }
-  }
-  durableJson(evidenceFile, report);
+      try {
+        requireStage(digest(readSafeBytes(configRemotePath)) === digest(remoteBytes), "stage_bindings_changed");
+      } catch {
+        throw new JourneyFailure("stage_bindings_changed");
+      }
+      report = {
+        base,
+        environment: "remote",
+        sourceTree: tree,
+        remoteBindings: true,
+        mocked: false,
+        checks: [
+          { name: "candidate-remote-bindings", status: 0, configurationSha256: digest(remoteBytes), schema: health.db },
+          ...result,
+        ],
+      };
+    },
+    closeBrowser: () => browser?.close(),
+    closeServer: () => server?.close(),
+    closeJournal: () => journal?.close(),
+    recordFailure: (error) => journal?.recordFailure(error, started),
+    publish: () => durableJson(evidenceFile, report),
+  });
   console.log(`[shared-flow-stage] PASS ${head}`);
 }
 
@@ -357,7 +419,10 @@ export async function runSharedFlowStageCli(run = main) {
     process.exit(0);
   } catch (error) {
     // Browser logs, headers, URL paths, and response bodies may carry credentials.
-    console.error(`[shared-flow-stage] FAIL ${error instanceof StageError ? error.message : "stage_unavailable"}`);
+    const approved =
+      error instanceof StageError ||
+      (error instanceof JourneyFailure && (SAFE_PHASES.has(error.message) || READBACK_PHASE.test(error.message)));
+    console.error(`[shared-flow-stage] FAIL ${approved ? error.message : "stage_unavailable"}`);
     process.exit(1);
   }
 }

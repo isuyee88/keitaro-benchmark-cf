@@ -77,6 +77,16 @@ const need = (value) => {
 const members = (row, ...ids) =>
   row.campaign_count === ids.length && JSON.stringify([...row.campaign_ids].sort()) === JSON.stringify(ids.sort());
 
+const LOGIN_QUERY = "?next=%2Fflows%2Fnew";
+
+export async function closeJourneyContext(context) {
+  try {
+    await context.close();
+  } catch {
+    throw new JourneyFailure("browser_close");
+  }
+}
+
 const browserReadQueries = new Map([
   ["/api/admin/flows", ["limit", "offset", "campaign_id", "q", "fresh", "sort", "order"]],
   ["/api/admin/offers", ["limit", "offset", "q", "state", "sort", "order"]],
@@ -95,7 +105,8 @@ function isJourneyBrowserRead(request, { pathname, search, searchParams }) {
   const type = request.resourceType();
   if (type === "document") {
     return (
-      search === "" && (pathname === "/login" || pathname === "/flows/new" || /^\/campaigns\/[1-9]\d*$/.test(pathname))
+      (pathname === "/login" && (search === "" || search === LOGIN_QUERY)) ||
+      (search === "" && (pathname === "/flows/new" || /^\/campaigns\/[1-9]\d*$/.test(pathname)))
     );
   }
   if (type === "fetch" || type === "xhr") {
@@ -158,143 +169,154 @@ export async function runSharedFlowJourney({
   const checks = [];
   const record = (name, details = {}) => checks.push({ name, status: 0, ...details });
   const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block" });
-  const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
-  // A newly owned Vite server must compile the SPA on its first navigation.
-  page.setDefaultNavigationTimeout(45_000);
-  let allowed;
+  let failure;
+  let settingUp = true;
   let unexpectedRequest = false;
-  let token;
-  const fixtureCampaigns = new Set();
-  await context.route("**/*", async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    if (url.origin !== base) return route.abort();
-    if (isJourneyBrowserRead(request, url)) return route.continue();
-    // The Campaign screen requests its stable link with POST. This route only reads
-    // routing state and returns a URL. Allow it for our newly created Campaigns.
-    if (url.pathname === "/api/admin/tracking-links" && url.search === "" && request.method() === "POST") {
-      const payload = request.postDataJSON();
-      if (payload && Object.keys(payload).length === 1 && fixtureCampaigns.has(payload.campaignId))
-        return route.continue();
-    }
-    if (
-      allowed &&
-      !allowed.sent &&
-      url.pathname === allowed.path &&
-      url.search === "" &&
-      request.method() === allowed.method
-    ) {
-      const payload = request.postData() ? request.postDataJSON() : undefined;
-      if (allowed.payload(payload)) {
-        const permission = allowed;
-        permission.sent = true;
-        let phase = "ui_route_fetch";
-        try {
-          const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: requestTimeout });
-          if (response.status() >= 300 && response.status() < 400) {
-            unexpectedRequest = true;
-            permission.reject(new JourneyFailure("ui_route_redirect", response.status()));
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    // A newly owned Vite server must compile the SPA on its first navigation.
+    page.setDefaultNavigationTimeout(45_000);
+    let allowed;
+    const noteDenial = (category) => {
+      unexpectedRequest = true;
+      journal?.recordBrowserDenial?.(category);
+    };
+    let token;
+    const fixtureCampaigns = new Set();
+    await context.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== base) return route.abort();
+      if (isJourneyBrowserRead(request, url)) return route.continue();
+      // The Campaign screen requests its stable link with POST. This route only reads
+      // routing state and returns a URL. Allow it for our newly created Campaigns.
+      if (url.pathname === "/api/admin/tracking-links" && url.search === "" && request.method() === "POST") {
+        const payload = request.postDataJSON();
+        if (payload && Object.keys(payload).length === 1 && fixtureCampaigns.has(payload.campaignId))
+          return route.continue();
+      }
+      if (
+        allowed &&
+        !allowed.sent &&
+        url.pathname === allowed.path &&
+        url.search === "" &&
+        request.method() === allowed.method
+      ) {
+        const payload = request.postData() ? request.postDataJSON() : undefined;
+        if (allowed.payload(payload)) {
+          const permission = allowed;
+          permission.sent = true;
+          let phase = "ui_route_fetch";
+          try {
+            const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: requestTimeout });
+            if (response.status() >= 300 && response.status() < 400) {
+              noteDenial("local_redirect");
+              permission.reject(new JourneyFailure("ui_route_redirect", response.status()));
+              return await route.abort().catch(() => {});
+            }
+            phase = "ui_route_fulfill";
+            return await route.fulfill({ response });
+          } catch {
+            permission.reject(new JourneyFailure(phase));
             return await route.abort().catch(() => {});
           }
-          phase = "ui_route_fulfill";
-          return await route.fulfill({ response });
-        } catch {
-          permission.reject(new JourneyFailure(phase));
-          return await route.abort().catch(() => {});
         }
       }
-    }
-    unexpectedRequest = true;
-    return route.abort();
-  });
-  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
-  page.on("dialog", (dialog) => void (allowed && dialog.type() === "confirm" ? dialog.accept() : dialog.dismiss()));
+      const method = request.method();
+      if (method !== "GET" && method !== "HEAD") noteDenial("local_write");
+      else if (request.resourceType() === "document") noteDenial("local_document");
+      else if (url.pathname.startsWith("/api/")) noteDenial("local_api_read");
+      else noteDenial("local_resource");
+      return route.abort();
+    });
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
+    page.on("dialog", (dialog) => void (allowed && dialog.type() === "confirm" ? dialog.accept() : dialog.dismiss()));
 
-  const adminRequest = (path, { method = "GET", body, timeout = requestTimeout } = {}) =>
-    transport.request(`${base}/api/admin/${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: "error",
-      signal: AbortSignal.timeout(timeout),
-    });
-  const admin = async (path, { status = 200, ...options } = {}) => {
-    const response = await adminRequest(path, options);
-    need(response.status === status);
-    const json = await response.json();
-    need(json.ok === status < 400);
-    return json;
-  };
-  const effect = async (name, subject, execute, permission) => {
-    const result = await journal.effect(
-      name,
-      permission ? () => transport.withWrite(permission, execute) : execute,
-      subject,
-    );
-    record(name, result);
-    return result;
-  };
-  const ui = async (method, path, status, payload, action) => {
-    const routeFailure = new Promise((_, reject) => {
-      allowed = { method, path, payload, sent: false, reject };
-    });
-    const permission = allowed;
-    try {
-      const [response] = await Promise.race([
-        routeFailure,
-        Promise.all([
-          page
-            .waitForResponse(
-              (result) => new URL(result.url()).pathname === path && result.request().method() === method,
-              { timeout: responseTimeout },
-            )
-            .catch(() => {
-              throw new JourneyFailure("ui_wait_response");
-            }),
-          Promise.resolve()
-            .then(action)
-            .catch(() => {
-              throw new JourneyFailure("ui_action");
-            }),
-        ]),
-      ]);
-      const received = response.status();
-      if (!permission.sent) throw new JourneyFailure("ui_request_scope", received);
-      if (received !== status) throw new JourneyFailure("ui_response_status", received);
-      const json = await response.json().catch(() => {
-        throw new JourneyFailure("ui_response_json", received);
+    const adminRequest = (path, { method = "GET", body, timeout = requestTimeout } = {}) =>
+      transport.request(`${base}/api/admin/${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: "error",
+        signal: AbortSignal.timeout(timeout),
       });
-      if (json?.ok !== status < 400) throw new JourneyFailure("ui_response_schema", received);
+    const admin = async (path, { status = 200, ...options } = {}) => {
+      const response = await adminRequest(path, options);
+      need(response.status === status);
+      const json = await response.json();
+      need(json.ok === status < 400);
       return json;
-    } finally {
-      allowed = undefined;
-    }
-  };
-  const create = async (name, entity, data) =>
-    effect(
-      name,
-      { name: data.name },
-      async () => {
-        const { row } = await admin(entity, { method: "POST", body: data, status: 201 });
-        need(identifier(row.id) && row.name === data.name);
-        return { id: row.id };
-      },
-      { method: "POST", path: `/api/admin/${entity}`, body: JSON.stringify(data) },
-    );
-  const flowDetail = async (id) => (await admin(`flows/${id}`)).row;
-  const listed = async (campaignId, flowId) => {
-    const { rows, total } = await admin(`flows?campaign_id=${campaignId}`);
-    need(rows.length === total);
-    return rows.find((row) => row.id === flowId);
-  };
-  const panelInput = (id, field) => page.getByTestId(`campaign-flow-${field}-${id}`);
+    };
+    const effect = async (name, subject, execute, permission) => {
+      const result = await journal.effect(
+        name,
+        permission ? () => transport.withWrite(permission, execute) : execute,
+        subject,
+      );
+      record(name, result);
+      return result;
+    };
+    const ui = async (method, path, status, payload, action) => {
+      const routeFailure = new Promise((_, reject) => {
+        allowed = { method, path, payload, sent: false, reject };
+      });
+      const permission = allowed;
+      try {
+        const [response] = await Promise.race([
+          routeFailure,
+          Promise.all([
+            page
+              .waitForResponse(
+                (result) => new URL(result.url()).pathname === path && result.request().method() === method,
+                { timeout: responseTimeout },
+              )
+              .catch(() => {
+                throw new JourneyFailure("ui_wait_response");
+              }),
+            Promise.resolve()
+              .then(action)
+              .catch(() => {
+                throw new JourneyFailure("ui_action");
+              }),
+          ]),
+        ]);
+        const received = response.status();
+        if (!permission.sent) throw new JourneyFailure("ui_request_scope", received);
+        if (received !== status) throw new JourneyFailure("ui_response_status", received);
+        const json = await response.json().catch(() => {
+          throw new JourneyFailure("ui_response_json", received);
+        });
+        if (json?.ok !== status < 400) throw new JourneyFailure("ui_response_schema", received);
+        return json;
+      } finally {
+        allowed = undefined;
+      }
+    };
+    const create = async (name, entity, data) =>
+      effect(
+        name,
+        { name: data.name },
+        async () => {
+          const { row } = await admin(entity, { method: "POST", body: data, status: 201 });
+          need(identifier(row.id) && row.name === data.name);
+          return { id: row.id };
+        },
+        { method: "POST", path: `/api/admin/${entity}`, body: JSON.stringify(data) },
+      );
+    const flowDetail = async (id) => (await admin(`flows/${id}`)).row;
+    const listed = async (campaignId, flowId) => {
+      const { rows, total } = await admin(`flows?campaign_id=${campaignId}`);
+      need(rows.length === total);
+      return rows.find((row) => row.id === flowId);
+    };
+    const panelInput = (id, field) => page.getByTestId(`campaign-flow-${field}-${id}`);
 
-  try {
-    await page.goto(`${base}/login`);
+    settingUp = false;
+    await page.goto(`${base}/login${LOGIN_QUERY}`);
     await page.locator('input[autocomplete="username"]').fill(username);
     await page.locator('input[autocomplete="current-password"]').fill(password);
     token = (
@@ -307,6 +329,9 @@ export async function runSharedFlowJourney({
       )
     ).token;
     need(typeof token === "string" && token.length > 0);
+    await page.waitForURL(`${base}/flows/new`).catch(() => {
+      throw new JourneyFailure("browser_login_redirect");
+    });
     record("admin-login");
     const { id: offer } = await create("create-offer", "offers", { name: `${prefix} O`, url: offerUrl });
     const { id: a } = await create("create-campaign-a", "campaigns", { name: `${prefix} A`, state: "inactive" });
@@ -536,6 +561,7 @@ export async function runSharedFlowJourney({
       localFixture,
       read: (timeout) => adminRequest(`conversions?campaign_id=${b}&conversion_id=${conversionId}`, { timeout }),
     });
+    journal?.recordReadback?.("conversion", conversionReadback);
     if (localFixture) {
       record("fixture-conversion-attribution", { ...attribution, conversionReadback });
     } else {
@@ -545,6 +571,7 @@ export async function runSharedFlowJourney({
         read: (timeout) =>
           adminRequest(`clicks?since_iso=${encodeURIComponent(since)}&campaign_id=${b}&limit=200`, { timeout }),
       });
+      journal?.recordReadback?.("click", clickReadback);
       record("click-conversion-attribution", { ...attribution, conversionReadback, clickReadback });
     }
 
@@ -620,10 +647,18 @@ export async function runSharedFlowJourney({
       },
       { method: "POST", path: `/api/admin/flows/${transfer}/attach`, body: JSON.stringify({ campaign_ids: [b] }) },
     );
-    need(!unexpectedRequest);
     transport.assertClean();
-    return checks;
-  } finally {
-    await context.close();
+  } catch (error) {
+    if (error?.message === "journey_request_scope") failure = new JourneyFailure("node_request_scope");
+    else if (settingUp) failure = new JourneyFailure("browser_setup");
+    else failure = error ?? new JourneyFailure("stage_unavailable");
   }
+  try {
+    await closeJourneyContext(context);
+  } catch (error) {
+    if (!unexpectedRequest) failure ??= error;
+  }
+  if (failure) throw failure;
+  if (unexpectedRequest) throw new JourneyFailure("browser_request_scope");
+  return checks;
 }
