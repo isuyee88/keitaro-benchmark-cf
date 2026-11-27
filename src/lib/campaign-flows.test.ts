@@ -43,6 +43,35 @@ describe("campaign flow associations", () => {
     expect(await detachFlow(db, "10", "1")).toBe(false);
   });
 
+  it("patches a legacy mirror only within its own Campaign without changing the global Flow", async () => {
+    expect(await updateCampaignFlow(db, "10", "2", { weight: 42 })).toEqual({ ok: false, reason: "not_found" });
+    expect(await updateCampaignFlow(db, "10", "1", { weight: 42, state: "inactive" })).toEqual({ ok: true });
+    expect(await listFlowCampaigns(db, "10")).toEqual(["1"]);
+    expect(await db.prepare("SELECT weight, state, is_default FROM campaign_flows WHERE flow_id=10").first()).toEqual({
+      weight: 42,
+      state: "inactive",
+      is_default: 1,
+    });
+    expect(await db.prepare("SELECT weight, state FROM flows WHERE id=10").first()).toEqual({
+      weight: 100,
+      state: "active",
+    });
+  });
+
+  it("does not attach a Flow archived after the attachment preflight", async () => {
+    const prepare = db.prepare;
+    let injected = false;
+    db.prepare = ((sql: string) => {
+      if (!injected && sql.startsWith("INSERT INTO campaign_flows")) {
+        injected = true;
+        db.raw.exec("UPDATE flows SET archived_at='archived' WHERE id=10");
+      }
+      return prepare(sql);
+    }) as typeof db.prepare;
+    expect(await attachFlows(db, "10", ["2"])).toEqual({ attached: 0, skipped: 1 });
+    expect(await listFlowCampaigns(db, "10")).toEqual([]);
+  });
+
   it("backfills legacy flows once and demotes a duplicate default", async () => {
     expect(await backfillCampaignFlows(db)).toBe(2);
     expect(await backfillCampaignFlows(db)).toBe(0);

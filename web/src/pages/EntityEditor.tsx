@@ -1505,7 +1505,7 @@ export default function EntityEditor({
     onError: (e: unknown) => setFlowActionError(archiveFlowErrorText(e)),
   });
   const cloneFlow = useMutation({
-    mutationFn: (f: Record<string, unknown>) => duplicateFlow(String(f.id)),
+    mutationFn: (f: Record<string, unknown>) => duplicateFlow(String(f.id), String(id)),
     onSuccess: () => {
       void refreshEntityCache(qc, "flows");
       setFlowActionError("");
