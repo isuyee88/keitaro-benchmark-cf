@@ -185,6 +185,32 @@ node ops/run.mjs recover-rollback <成功发布-release-UUID> --yes
 
 Cloudflare deployment/version/service 快照只对精确白名单只读请求的明确 timeout 有限重试，最多三次；401/403/404、身份/JSON/协议错误均立即阻断。上传、D1 写与严格验收没有自动重试。
 
+### #453 现役 bypass 的独立 reader floor 证明
+
+此专项入口仅批准账户 `d1215a30b84b673ef0367010b0e78c10`、Worker `keitaro-benchmark-cf` 的 release `e517e6f1-b89e-4125-8595-64067be7d82c`（源 `3eaad254fd6957fae919115dfabd561494315144`、PR #585）、version `08cf8f61-8845-44d9-a1cc-1bb5e7bb0fbc`、deployment `0f1e3d9e-ec98-4e2e-8fbe-02bf7dab7ecc`。该版本原 `success+bypass` 记录永远不是 strict 成功证据，`confirm-upload` 与 `recover-rollback` 不可代为补足。
+
+在工具 PR 独立审查、正常合并且 exact-main 的 preflight/stage 收据有效后，从干净 checkout 执行：
+
+```powershell
+$env:READER_FLOOR_ARTIFACT_ROOT = '<原 SHA 的干净 checkout，保留原 dist>'
+$env:READER_FLOOR_BUSINESS_FILE = '<固定受审 collector 的完整 business JSON 路径>'
+node ops/run.mjs verify-reader-floor e517e6f1-b89e-4125-8595-64067be7d82c --yes
+```
+
+使用既有 `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` 管理面读取身份；凭据不进入参数或归档。原产物可从原 checkout `dist` 取得（现场曾定位 `asn-582`）；每个文件字节、路径、长度、SHA-256 必须逐项等于原 `do-lifecycle-artifact.json`，不得拿工具 HEAD 的新 build 替代。原归档与当前 GET 同一 version 的 `resources.script.etag` 独立比较，ETag 不是本地产物 SHA-256，也不代表已取得按版本源码下载。缺少任一链路则失败。
+
+入口只有两条固定 D1 SELECT（迁移台账及 production capture 行）、版本/服务 metadata 和 health GET，不含远端 upload、traffic、migrate apply、capture INSERT/revoke 或 rollback。锁内两次取证必须一致：唯一 100% active、完整 deployment/version/tag/message、reader=2/publisher=1、DO namespace 与 migration tag、D1/KV/AE 身份、现役迁移链无漂移、唯一匹配的 active capture 与旧行撤销。原 PR head 的有效历史 preflight 可复用，事后重采不得改写历史 commit status；工具 HEAD 的测试不冒充原 head。
+
+业务由固定 `ops/scripts/dev/reader-floor-business.mjs` 在入口外采集，原始 HTTP 文件按 hash/bytes 引用。reader 自行解析 302 的短 subid 到 UUID、现役 workerVersion、点击与转化查询中的五项归因、回传 meta、两次独立点击的 cache header 与精确 `context.d1From`。缓存不要求首击一定走 D1，至少一次 capacity 非 D1。ASN 可以是真实正命中日志，或固定 `reader-floor-asn-contract.mjs` 的原 installed 源码加真实 IP_DB_CACHE 受控输入证明；后者必须保留源闭包/锁文件、真实 KV GET 和完整分类/读取序列，由无网络重放重算，并另有现役点击的真实分类。不得声称受控 ASN 是自然出口命中，也不制造真实 KV 故障。collector 及 reader 脚本字节必须属于同一受审工具源；半成品报告的 `incomplete` 不为空就拒绝。
+
+Landing 只接受 `current-independent-v1`：固定 `reader-floor-landing.mjs` 的全新 Chromium context 访问真实入口，HTML 发出的 `/cta/cta1.<payload>.<sig>` 与实际点击一致，302 短 ID、installed 点击、回传和五项归因一致。D1 原始 SELECT 必须证明同 scope/generation 的 epoch 覆盖入口至报表时段，且登记仍为现役唯一部署；AE 固定 SELECT 必须读到同 click/scope/generation 的 `landing_view` 和 `offer_visit` 两种真实事件（`lpClicks` 由 `offer_visit + fromLanding` 派生）。四参数 progression report 必须通过原 source 的实际 schema、capture available、coverage complete、query ready、source ae 和正指标校验。无合格历史 Landing authority，不用 health/fixture 或任意 `pass` JSON 顶替，也不打开 v2 publisher。
+
+原 PR 的既有 exact-head preflight 必须仍存在且匹配。工具 PR 的 preflight、stage 和 business 原始字节也由 reader 重读；若使用经明确批准的 fixture 工具 stage，复用 #588 的归档及 Git scope 校验。该工具测试证据与上述 installed 真实业务报告分别校验，任何一层缺失或变动都拒绝。
+
+新证据在 Git common directory 的 `local-reader-floor-recoveries/<release>/<deployment>/`，封存原产物字节、业务原始观察、工具/原 source 身份及前后只读快照；不修改 `local-releases`。所有文件 fsync、读回重验后才排他创建 `local-reader-floor-verified-deployments/<deployment>.json`。reader 重新计算所有必要哈希和语义，返回独立 `verified-installed-floor` kind/digest。同一输入和部署重复执行为重验后 no-op；损坏、冲突、半成品、残留锁或状态漂移均拒绝，不覆盖、不抢锁。该锁仅覆盖本机所有 worktree，不能声称跨机器原子。
+
+此 kind 只认原 deployment UUID，同版本重部署、secret successor、restoration 不继承。下一发布若失败，不自动回滚到它创建未经证明的新 deployment，保留人工对账；原 strict/confirmed-upload/restoration 语义不变，下一 strict 成功后恢复既有流程。证据未齐时保持 #453 开放，禁止降级、重传或删除现场数据。
+
 ## 7. 隔离的 Landing QA 辅助服务
 
 `keitaro-landing-qa` 是固定在 `landing-qa.isuyee.com` 的验收接收器，不是跟踪 Worker 的替代发布路径。其唯一状态资源为一个 SQLite DO；禁止绑定跟踪平台的 D1、AE、KV、Cron 或其他服务。行为及容量边界见 `docs/parity/landing-qa-acceptance.md`。
