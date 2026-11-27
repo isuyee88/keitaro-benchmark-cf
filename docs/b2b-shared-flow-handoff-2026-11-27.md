@@ -140,7 +140,17 @@ git diff --check
 
 ## 供下一次真实远端 stage 使用的 fixture 与端点
 
-以下是可独立审查的真实模块验收输入和断言清单，尚未远端执行。主线程用最终候选代码启动 `dev:remote`，在统一 preflight 完成后将此旅程纳入受审查的 `stage-verify.mjs --check` 脚本。已部署基线的只读 contract 无法证明本次 Flow 修改。
+最终候选完成统一 preflight 后，在该工作树运行 [Shared Flow stage](../ops/scripts/dev/shared-flow-stage.mjs)。脚本自行启动回环 remote Vite，核对 HEAD、tree 和生成的 D1/KV/AE 绑定配置。Chromium 必须已安装，端口 `8816` 须空闲。Vite 按仓库的常规 remote 模式读取本工作树的秘密。
+
+```powershell
+$env:B2B_STAGE_RUN_ID = [guid]::NewGuid().ToString()
+$env:B2B_STAGE_CREDENTIAL_FILE = '受保护凭据文件的绝对路径'
+node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8816 --check ops/scripts/dev/shared-flow-stage.mjs
+```
+
+凭据文件使用 dotenv 格式，含 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 和 `POSTBACK_KEY`。脚本只对本次新建的对象执行写入，每步先在 Git common directory 的 `shared-flow-stage/<run-id>/` 写入待确认记录，收到并校验预期响应才记为完成。若出现 `journal_locked` 或 `journal_unresolved`，先确认上一进程是否仍在运行，再用记录中的唯一名称或 ID 到远端对账。只有在对账和记录结果后处理陈旧锁或未决记录。进程或主机中断时，结合 `B2b-stage-<run-id>` 对象及点击、转化记录核对最后一步。已消费的 run ID 不可再次执行。
+
+隔离 workerd 上的 [浏览器回归](../e2e/flow-shared-stage-fixture.spec.ts) 已通过 27 项检查，journal 的 25 个待确认记录均有对应的完成记录。隔离环境核对真实本地转换归因。正式 stage 另要求 AE 点击查询证实同一笔记录，远程验收待执行。
 
 **对象隔离：** 使用唯一前缀 `B2b-stage-<run-id>`，新建两个 Campaign A/B、一个 Offer O、共享 Flow F、备用 Flow S；脚本记录服务端返回的 id。不得借用或更改父线程保留的 Campaign 43、Flow 60、Offer 125。所有输入凭据经现有受保护环境传入，不写入 fixture/evidence，不打印 token、key 或完整带凭据 URL。
 
@@ -149,7 +159,7 @@ git diff --check
 | 顺序 | 端点或 UI 动作 | 输入与断言 |
 | --- | --- | --- |
 | 1 | `GET /api/health`、管理端登录 | 候选本地服务器连接真实远端资源；记录绑定/环境证据。登录响应 token 只在内存使用。 |
-| 2 | `POST /api/admin/offers` | `{name: prefix + ' O', url: controlledOfferUrl + '?subid={subid}'}`，201。Offer 出站 URL 必须是父线程选择的受控地址；点击检查不跟随到外部站点。 |
+| 2 | `POST /api/admin/offers` | `{name: prefix + ' O', url: controlledOfferUrl + '?subid={subid}'}`，201。Offer 出站 URL 必须是`https://p.isuyee.com/api/health`，点击检查只读 302 目标。 |
 | 3 | `POST /api/admin/campaigns` 两次 | `{name: prefix + ' A/B', state: 'inactive'}`，201。记录新 A/B id。 |
 | 4 | UI `/campaigns/A` 创建 F；全局 `/flows` 创建 S | 选择 O 作为真实可执行目标，F 初始归 A、S 尚无关联；创建后保存重开，API 详情核对 schema 和 membership。若用 API 预建，必须另保留 UI 创建步骤的真实证据。 |
 | 5 | B 页面 Attach Flow；对应 `POST /api/admin/flows/F/attach` | `{campaign_ids:[B]}`，201，`attached=1`。A/B 的 Flow 列表都包含 F；详情 membership 为 A/B、count=2。 |
@@ -160,10 +170,10 @@ git diff --check
 | 10 | B 内 Clone | 新建副本详情 `campaign_ids=[B]`、`state='inactive'`；原 F membership 不变。使用现有 UI `duplicateFlow` / `cloneFlowPayload` 保留完整 schema。 |
 | 11 | `GET /c/B`（禁止自动跟随） | 302，Location 指向 O，取得短 subid。请求不得打印完整 Location 或跟随第三方。 |
 | 12 | `POST /api/postback` | 使用受保护 key，body `{clickId:subid, conversionId:uniqueId, revenue:3.5, status:'sale'}`；200，`meta.inserted=true`、`campaignId=B`。 |
-| 13 | `GET /api/admin/conversions?campaign_id=B&conversion_id=uniqueId`；真实 clicks 查询 | 转化归属 B/F/O；点击按 B 和本次时间窗查询，允许 AE 的有限延迟后断言同一归因。已有 short-subid stage 提供查询模式，但使用本模块新 fixture。 |
+| 13 | `GET /api/admin/conversions?campaign_id=B&conversion_id=uniqueId`；真实 clicks 查询 | 转化归属 B/F/O；点击按 B 和本次时间窗发起有界轮询，AE 读回须匹配同一 clickId 和 B/F/O。 |
 | 14 | B attach S，随后停用 F、刷新、恢复、Detach F | S 保证 B 仍可投放；`PATCH .../attach/B` 与 `DELETE .../attach/B` 200，F 详情只剩 A，B 列表只有其余关联。 |
 | 15 | `DELETE /api/admin/flows/F` | A 仍引用，409 且 `referencedBy` 包含 A，证明仅一条真实 association 不误判 legacy。 |
-| 16 | 新建 Transfer T（目标 B），尝试 attach B | `POST .../T/attach` `{campaign_ids:[B]}` 返回409；再在仍被 A 引用的 F 上尝试全局保存 Transfer→A，也应409。失败前后 schema/membership 保持一致。 |
+| 16 | 新建 Transfer T（目标 B），尝试 attach B | `POST .../T/attach` `{campaign_ids:[B]}` 返回409。在第 14 步 detach 前，也在 F 上尝试全局保存 Transfer→B，预期 409。失败前后 Offer 与关联保持一致。 |
 
 真实远端资源中不要通过直接 SQL 构造 legacy 或竞态。legacy materialization、并发 CAS、事务中传播、索引计划已有定向 SQLite 测试；云端 D1 session/batch 语义仍需主线程专项审查及受控远端验证。DO、AE、edge/cache 的真实部署行为以及最终全系统线上验收仍未覆盖。
 

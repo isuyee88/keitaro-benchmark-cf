@@ -1,0 +1,432 @@
+import { expect } from "@playwright/test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { decodeOutboundSubIdToUuid } from "../../../src/lib/crockford-base32.ts";
+
+const identifier = (value) => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
+const need = (value) => {
+  if (!value) throw new Error("journey_assertion");
+};
+const members = (row, ...ids) =>
+  row.campaign_count === ids.length && JSON.stringify([...row.campaign_ids].sort()) === JSON.stringify(ids.sort());
+
+// No external navigation, and exactly one scoped UI mutation per recorded step.
+export async function runSharedFlowJourney({
+  base,
+  runId,
+  username,
+  password,
+  postbackKey,
+  browser,
+  journal,
+  localFixture = false,
+}) {
+  need(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(base) && new URL(base).origin === base);
+  if (localFixture) {
+    const response = await fetch(`${base}/__fixture/identity`, {
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    const identity = await response.json();
+    need(
+      response.ok &&
+        identity.environment === "local-fixture" &&
+        identity.remoteBindings === false &&
+        identity.outbound === "blocked",
+    );
+  }
+  const prefix = `B2b-stage-${runId}`;
+  const offerTarget = localFixture ? new URL("/__fixture/offer", base) : new URL("https://p.isuyee.com/api/health");
+  const offerUrl = `${offerTarget.href}?subid={subid}`;
+  const checks = [];
+  const record = (name, details = {}) => checks.push({ name, status: 0, ...details });
+  const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12_000);
+  page.setDefaultNavigationTimeout(12_000);
+  let allowed;
+  let unexpectedWrite = false;
+  let token;
+  const fixtureCampaigns = new Set();
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== base) return route.abort();
+    if (
+      ["GET", "HEAD"].includes(request.method()) &&
+      !url.pathname.startsWith("/c/") &&
+      url.pathname !== "/api/postback"
+    )
+      return route.continue();
+    // The Campaign screen requests its stable link with POST. This route only reads
+    // routing state and returns a URL. Allow it for our newly created Campaigns.
+    if (url.pathname === "/api/admin/tracking-links" && url.search === "" && request.method() === "POST") {
+      const payload = request.postDataJSON();
+      if (payload && Object.keys(payload).length === 1 && fixtureCampaigns.has(payload.campaignId))
+        return route.continue();
+    }
+    if (
+      allowed &&
+      !allowed.sent &&
+      url.pathname === allowed.path &&
+      url.search === "" &&
+      request.method() === allowed.method
+    ) {
+      const payload = request.postData() ? request.postDataJSON() : undefined;
+      if (allowed.payload(payload)) {
+        allowed.sent = true;
+        const response = await route.fetch({ maxRedirects: 0, timeout: 12_000 });
+        if (response.status() >= 300 && response.status() < 400) {
+          unexpectedWrite = true;
+          return route.abort();
+        }
+        return route.fulfill({ response });
+      }
+    }
+    unexpectedWrite = true;
+    return route.abort();
+  });
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
+  page.on("dialog", (dialog) => void (allowed && dialog.type() === "confirm" ? dialog.accept() : dialog.dismiss()));
+
+  const admin = async (path, { method = "GET", body, status = 200 } = {}) => {
+    const response = await fetch(`${base}/api/admin/${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: "error",
+      signal: AbortSignal.timeout(12_000),
+    });
+    need(response.status === status);
+    const json = await response.json();
+    need(json.ok === status < 400);
+    return json;
+  };
+  const effect = async (name, subject, execute) => {
+    const result = await journal.effect(name, execute, subject);
+    record(name, result);
+    return result;
+  };
+  const ui = async (method, path, status, payload, action) => {
+    allowed = { method, path, payload, sent: false };
+    try {
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (result) => new URL(result.url()).pathname === path && result.request().method() === method,
+        ),
+        action(),
+      ]);
+      need(allowed.sent && response.status() === status);
+      const json = await response.json();
+      need(json.ok === status < 400);
+      return json;
+    } finally {
+      allowed = undefined;
+    }
+  };
+  const create = async (name, entity, data) =>
+    effect(name, { name: data.name }, async () => {
+      const { row } = await admin(entity, { method: "POST", body: data, status: 201 });
+      need(identifier(row.id) && row.name === data.name);
+      return { id: row.id };
+    });
+  const flowDetail = async (id) => (await admin(`flows/${id}`)).row;
+  const listed = async (campaignId, flowId) => {
+    const { rows, total } = await admin(`flows?campaign_id=${campaignId}`);
+    need(rows.length === total);
+    return rows.find((row) => row.id === flowId);
+  };
+  const panelInput = (id, field) => page.getByTestId(`campaign-flow-${field}-${id}`);
+
+  try {
+    await page.goto(`${base}/login`);
+    await page.locator('input[autocomplete="username"]').fill(username);
+    await page.locator('input[autocomplete="current-password"]').fill(password);
+    token = (
+      await ui(
+        "POST",
+        "/api/admin/auth/login",
+        200,
+        (body) => body?.username === username && body?.password === password,
+        () => page.locator('button[type="submit"]').click(),
+      )
+    ).token;
+    need(typeof token === "string" && token.length > 0);
+    record("admin-login");
+    const { id: offer } = await create("create-offer", "offers", { name: `${prefix} O`, url: offerUrl });
+    const { id: a } = await create("create-campaign-a", "campaigns", { name: `${prefix} A`, state: "inactive" });
+    const { id: b } = await create("create-campaign-b", "campaigns", { name: `${prefix} B`, state: "inactive" });
+
+    fixtureCampaigns.add(a);
+    fixtureCampaigns.add(b);
+
+    const newFlow = async (label, campaign) => {
+      await page.goto(`${base}${campaign ? `/campaigns/${campaign}` : "/flows/new"}`);
+      if (campaign) await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+      const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
+      const name = `${prefix} ${label}`;
+      await editor.getByLabel("Flow name", { exact: true }).fill(name);
+      await editor.getByLabel("Status", { exact: true }).selectOption("active");
+      await editor.getByRole("button", { name: "Schema", exact: true }).click();
+      const input = editor.getByRole("combobox", { name: "Offer", exact: true });
+      await input.click();
+      await input.fill(`${prefix} O`);
+      await editor
+        .getByRole("listbox", { name: "Offer options", exact: true })
+        .getByRole("option", { name: new RegExp(`^${prefix} O(?:\\s+#|$)`) })
+        .click();
+      const { id } = await effect(
+        `create-flow-${label.toLowerCase()}`,
+        { name, campaignId: campaign, offerId: offer },
+        async () => {
+          const { row } = await ui(
+            "POST",
+            "/api/admin/flows",
+            201,
+            (body) =>
+              body?.name === name &&
+              String(body.offer_id) === offer &&
+              (body.campaign_id || null) === campaign &&
+              body.state === "active",
+            () => editor.getByRole("button", { name: "Apply", exact: true }).click(),
+          );
+          need(identifier(row.id));
+          return { id: row.id };
+        },
+      );
+      await expect(editor).toBeHidden();
+      const saved = await flowDetail(id);
+      need(saved.name === name && saved.offer_id === offer && members(saved, ...(campaign ? [campaign] : [])));
+      return id;
+    };
+    const flow = await newFlow("F", a);
+    const spare = await newFlow("S", null);
+    await page.goto(`${base}/campaigns/${b}`);
+    const attach = async (id, name, label) => {
+      await page.getByRole("button", { name: "Attach Flow", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Attach Flow", exact: true });
+      await dialog.getByLabel("Search Flows").fill(name);
+      await dialog.getByRole("button", { name: "Search", exact: true }).click();
+      await dialog.getByTestId(`flow-attach-select-${id}`).check();
+      await effect(label, { id, campaignId: b }, async () => {
+        const body = await ui(
+          "POST",
+          `/api/admin/flows/${id}/attach`,
+          201,
+          (data) => data?.campaign_ids?.length === 1 && data.campaign_ids[0] === b,
+          () => dialog.getByTestId("flow-attach-submit").click(),
+        );
+        need(body.attached === 1 && body.skipped === 0);
+        return { id, campaignId: b };
+      });
+      await expect(dialog.getByTestId("flow-attach-result")).toContainText("Attached 1 Flow");
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(page.getByTestId(`campaign-flow-row-${id}`)).toBeVisible();
+    };
+    await attach(flow, `${prefix} F`, "attach-shared-flow");
+    need(members(await flowDetail(flow), a, b) && (await listed(a, flow)) && (await listed(b, flow)));
+    for (const [id, label] of [
+      [a, "A"],
+      [b, "B"],
+    ]) {
+      await effect(`activate-campaign-${label.toLowerCase()}`, { id }, async () => {
+        await admin(`campaigns/${id}`, { method: "PUT", body: { name: `${prefix} ${label}`, state: "active" } });
+        need((await admin(`campaigns/${id}`)).row.state === "active");
+        return { id };
+      });
+    }
+    await page.reload();
+    const assocPath = `/api/admin/flows/${flow}/attach/${b}`;
+    const input = (field) => panelInput(flow, field);
+    const patch = (label, field, value, status, action) =>
+      effect(label, { id: flow, campaignId: b, [field]: value }, async () => {
+        const response = await ui("PATCH", assocPath, status, (body) => body?.[field] === value, action);
+        if (status === 409) need(response.error?.includes("retain an executable route"));
+        return { httpStatus: status, [field]: value };
+      });
+    const setNumber = async (field, value) => {
+      await input(field).fill(String(value));
+      await input(field).blur();
+    };
+    await patch("edit-weight", "weight", 42, 200, () => setNumber("weight", 42));
+    await patch("edit-position", "position", 7, 200, () => setNumber("position", 7));
+    await page.reload();
+    await expect(input("weight")).toHaveValue("42");
+    await expect(input("position")).toHaveValue("7");
+    const [aRoute, bRoute] = await Promise.all([listed(a, flow), listed(b, flow)]);
+    need(
+      aRoute.weight === 100 &&
+        aRoute.position === 0 &&
+        bRoute.weight === 42 &&
+        bRoute.position === 7 &&
+        members(bRoute, a, b),
+    );
+    await patch("reject-disable", "state", "inactive", 409, () => input("active").click());
+    await expect(input("active")).toBeChecked();
+    await patch("reject-zero-weight", "weight", 0, 409, () => setNumber("weight", 0));
+    await expect(input("weight")).toHaveValue("42");
+    await effect("reject-detach", { id: flow, campaignId: b }, async () => {
+      need(
+        (
+          await ui(
+            "DELETE",
+            assocPath,
+            409,
+            () => true,
+            () => input("detach").click(),
+          )
+        ).error?.includes("retain an executable route"),
+      );
+      return { httpStatus: 409 };
+    });
+    await expect(input("active")).toBeChecked();
+
+    await input("edit").click();
+    const editor = page.getByRole("dialog", { name: `Flow #${flow}`, exact: true });
+    const renamed = `${prefix} saved`;
+    await editor.getByLabel("Flow name", { exact: true }).fill(renamed);
+    await effect("rename-shared-flow", { id: flow, name: renamed }, async () => {
+      await ui(
+        "PUT",
+        `/api/admin/flows/${flow}`,
+        200,
+        (body) => body?.name === renamed,
+        () => editor.getByRole("button", { name: "Save", exact: true }).click(),
+      );
+      return { id: flow };
+    });
+    await expect(editor).toBeHidden();
+    await input("edit").click();
+    await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue(renamed);
+    await editor.getByRole("button", { name: "关闭", exact: true }).click();
+    const renamedRoute = await listed(b, flow);
+    need(
+      renamedRoute.name === renamed &&
+        renamedRoute.weight === 42 &&
+        renamedRoute.position === 7 &&
+        (await listed(a, flow)).name === renamed &&
+        (await flowDetail(flow)).name === renamed,
+    );
+    const { id: clone } = await effect("clone-flow-in-b", { sourceId: flow, campaignId: b }, async () => {
+      const { row } = await ui(
+        "POST",
+        "/api/admin/flows",
+        201,
+        (body) => body?.campaign_id === b && body.state === "inactive" && body.name?.startsWith(prefix),
+        () => input("clone").click(),
+      );
+      need(identifier(row.id) && row.id !== flow);
+      return { id: row.id };
+    });
+    const cloned = await flowDetail(clone);
+    need(members(cloned, b) && cloned.state === "inactive" && members(await flowDetail(flow), a, b));
+
+    const since = new Date(Date.now() - 60_000).toISOString();
+    let subid;
+    const { clickId } = await effect("tracked-click", { campaignId: b, flowId: flow, offerId: offer }, async () => {
+      const response = await fetch(`${base}/c/${b}`, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(12_000),
+        headers: { "user-agent": "Mozilla/5.0 B2bSharedFlow" },
+      });
+      need(response.status === 302);
+      const url = new URL(response.headers.get("location"));
+      need(url.origin === offerTarget.origin && url.pathname === offerTarget.pathname);
+      subid = url.searchParams.get("subid");
+      const clickId = subid && decodeOutboundSubIdToUuid(subid);
+      need(clickId);
+      return { clickId, httpStatus: 302 };
+    });
+    const conversionId = `b2b-${runId}`;
+    await effect("conversion-postback", { clickId, conversionId }, async () => {
+      const response = await fetch(`${base}/api/postback`, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(12_000),
+        headers: { "x-postback-key": postbackKey, "content-type": "application/json" },
+        body: JSON.stringify({ clickId: subid, conversionId, revenue: 3.5, status: "sale" }),
+      });
+      need(response.status === 200);
+      const { meta } = await response.json();
+      need(meta.inserted === true && meta.clickId === clickId && meta.campaignId === b);
+      return { conversionId, clickId };
+    });
+    const match = (row) =>
+      row.clickId === clickId && row.campaignId === b && row.flowId === flow && row.offerId === offer;
+    const conversions = await admin(`conversions?campaign_id=${b}&conversion_id=${conversionId}`);
+    need(conversions.rows.some(match));
+    const attribution = { clickId, conversionId, campaignId: b, flowId: flow, offerId: offer };
+    if (localFixture) {
+      record("fixture-conversion-attribution", attribution);
+    } else {
+      let found = false;
+      for (let attempt = 0; attempt < 8 && !found; attempt++) {
+        const clicks = await admin(`clicks?since_iso=${encodeURIComponent(since)}&campaign_id=${b}&limit=200`);
+        found = clicks.rows.some(match);
+        if (!found && attempt < 7) await sleep(4_000);
+      }
+      need(found);
+      record("click-conversion-attribution", attribution);
+    }
+
+    await effect("reject-transfer-edit", { id: flow, campaignId: b }, async () => {
+      const response = await admin(`flows/${flow}`, {
+        method: "PUT",
+        status: 409,
+        body: { offer_id: null, action_type: "send_to_campaign", action_payload: b },
+      });
+      const current = await flowDetail(flow);
+      need(
+        response.error?.includes("self") &&
+          !current.action_type &&
+          members(current, a, b) &&
+          current.offer_id === offer,
+      );
+      return { httpStatus: 409 };
+    });
+
+    await attach(spare, `${prefix} S`, "attach-spare-flow");
+    await patch("disable-with-fallback", "state", "inactive", 200, () => input("active").click());
+    await page.reload();
+    await expect(input("active")).not.toBeChecked();
+    await patch("restore-with-fallback", "state", "active", 200, () => input("active").click());
+    await effect("detach-with-fallback", { id: flow, campaignId: b }, async () => {
+      await ui(
+        "DELETE",
+        assocPath,
+        200,
+        () => true,
+        () => input("detach").click(),
+      );
+      return { id: flow, campaignId: b };
+    });
+    await expect(page.getByTestId(`campaign-flow-row-${flow}`)).toHaveCount(0);
+    need(members(await flowDetail(flow), a) && !(await listed(b, flow)) && (await listed(b, spare)));
+    await effect("reject-archive", { id: flow }, async () => {
+      const response = await admin(`flows/${flow}`, { method: "DELETE", status: 409 });
+      need(response.referencedBy?.map(String).includes(a));
+      return { httpStatus: 409 };
+    });
+    const { id: transfer } = await create("create-transfer", "flows", {
+      name: `${prefix} T`,
+      action_type: "send_to_campaign",
+      action_payload: b,
+      state: "active",
+    });
+    await effect("reject-transfer-attach", { id: transfer, campaignId: b }, async () => {
+      const response = await admin(`flows/${transfer}/attach`, {
+        method: "POST",
+        status: 409,
+        body: { campaign_ids: [b] },
+      });
+      need(response.error?.includes("self") && members(await flowDetail(transfer)));
+      return { httpStatus: 409 };
+    });
+    need(!unexpectedWrite);
+    return checks;
+  } finally {
+    await context.close();
+  }
+}
