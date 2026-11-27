@@ -43,6 +43,11 @@ function isJourneyBrowserRead(request, { pathname, search, searchParams }) {
         /^\/api\/admin\/offers\/[1-9]\d*$/.test(pathname))
     );
   }
+  if (type === "image") {
+    return (
+      (pathname === "/api/branding/logo" || pathname === "/api/branding/favicon") && /^\?v=[0-9a-f]{32}$/.test(search)
+    );
+  }
   if (type !== "script" && type !== "stylesheet") return false;
   if (viteEntryPaths.has(pathname)) return search === "";
   return (
