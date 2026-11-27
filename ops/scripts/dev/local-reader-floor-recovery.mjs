@@ -73,6 +73,7 @@ export const RECOVERY_AUTHORITY_FILES = Object.freeze([
   "ops/scripts/dev/local-deploy.mjs",
   "ops/scripts/dev/recover-rollback.mjs",
   "ops/scripts/dev/stage-verify.mjs",
+  "ops/scripts/dev/reader-floor-stage.mjs",
   "ops/scripts/dev/local-upload-confirmation-evidence.mjs",
   "ops/scripts/dev/release-verification-profile.mjs",
   "ops/scripts/dev/local-release-evidence.mjs",

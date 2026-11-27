@@ -213,7 +213,9 @@ node ops/run.mjs verify-reader-floor e517e6f1-b89e-4125-8595-64067be7d82c --yes
 
 Landing 只接受 `current-independent-v1`：固定 `reader-floor-landing.mjs` 的全新 Chromium context 访问真实入口，HTML 发出的 `/cta/cta1.<payload>.<sig>` 与实际点击一致，302 短 ID、installed 点击、回传和五项归因一致。D1 原始 SELECT 必须证明同 scope/generation 的 epoch 覆盖入口至报表时段，且登记仍为现役唯一部署；AE 固定 SELECT 必须读到同 click/scope/generation 的 `landing_view` 和 `offer_visit` 两种真实事件（`lpClicks` 由 `offer_visit + fromLanding` 派生）。四参数 progression report 必须通过原 source 的实际 schema、capture available、coverage complete、query ready、source ae 和正指标校验。无合格历史 Landing authority，不用 health/fixture 或任意 `pass` JSON 顶替，也不打开 v2 publisher。
 
-原 PR 的既有 exact-head preflight 必须仍存在且匹配。工具 PR 的 preflight、stage 和 business 原始字节也由 reader 重读；若使用经明确批准的 fixture 工具 stage，复用 #588 的归档及 Git scope 校验。该工具测试证据与上述 installed 真实业务报告分别校验，任何一层缺失或变动都拒绝。
+原 PR 的既有 exact-head preflight 必须仍存在且匹配。工具 PR 的 preflight、stage 和 business 原始字节也由 reader 重读。此批使用标准 local-remote stage，固定验收脚本 `ops/scripts/dev/reader-floor-stage.mjs`；fixture 工具白名单不为恢复入口扩大。
+
+工具提交冻结并通过 preflight 后，设置上述原产物、业务报告路径及 `READER_FLOOR_CREDENTIAL_FILE`（既有 admin 凭据文件），执行 `node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8815 --check ops/scripts/dev/reader-floor-stage.mjs`。端口须空闲，脚本自己从确切工具源码启动 remote-mode Vite，结束时关闭。它重验原安装产物、三个 collector 的 Git 哈希和完整业务原始字节，核对生成配置的 D1/KV/AE 实际远程绑定，再通过 loopback 健康、登录和只读查询重读相同点击与转化及归因。此证据证明工具的校验和真实远程读通路；不冒充工具 HEAD 新增点击、线上 DO 行为或最终全系统验收。脚本不调用恢复入口、发布索引或 merged-PR 判定，避免合并前 stage 与合并后恢复入口形成循环依赖。上述 installed 真实业务报告独立保留，任一层缺失或变动都拒绝。
 
 新证据在 Git common directory 的 `local-reader-floor-recoveries/<release>/<deployment>/`，封存原产物字节、业务原始观察、工具/原 source 身份及前后只读快照；不修改 `local-releases`。所有文件 fsync、读回重验后才排他创建 `local-reader-floor-verified-deployments/<deployment>.json`。reader 重新计算所有必要哈希和语义，返回独立 `verified-installed-floor` kind/digest。同一输入和部署重复执行为重验后 no-op；损坏、冲突、半成品、残留锁或状态漂移均拒绝，不覆盖、不抢锁。该锁仅覆盖本机所有 worktree，不能声称跨机器原子。
 
