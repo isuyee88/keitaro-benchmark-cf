@@ -4,8 +4,19 @@ import {
   type FlowDeliveryVersion,
 } from "./runtime-delivery-versions";
 
-/** Match the complete mutable graph. Hash/schema authentication remains a separate step. */
-export function currentDeliveryVersionSql(flowAlias = "f", versionAlias = "v"): string {
+/**
+ * Match the complete mutable graph. Hash/schema authentication remains a separate step.
+ *
+ * `campaignExpr` is the Campaign the version must have been prepared for — an arbitrary SQL
+ * expression (`?`, `c.id`, …) because the snapshot is keyed per Campaign. It must NOT be
+ * `flows.campaign_id`: that column is a derived mirror naming one arbitrary association, so a
+ * shared Flow's version for any other Campaign would never match.
+ */
+export function currentDeliveryVersionSql(
+  flowAlias = "f",
+  versionAlias = "v",
+  campaignExpr = `CAST(${flowAlias}.campaign_id AS TEXT)`,
+): string {
   if (![flowAlias, versionAlias].every((value) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)))
     throw new Error("Invalid delivery SQL alias");
   const f = flowAlias;
@@ -22,10 +33,10 @@ export function currentDeliveryVersionSql(flowAlias = "f", versionAlias = "v"): 
       FROM flow_schema_rows WHERE flow_id=${f}.id
     ), effective AS (
       SELECT 'row:'||slot AS row_id,COALESCE(NULLIF(landing_id,''),NULLIF(${f}.landing_id,''),'') AS landing_id,
-        COALESCE(NULLIF(offer_id,''),NULLIF(${f}.offer_id,''),(SELECT NULLIF(c.default_offer_id,'') FROM campaigns c WHERE c.id=${f}.campaign_id),'') AS offer_id,
+        COALESCE(NULLIF(offer_id,''),NULLIF(${f}.offer_id,''),(SELECT NULLIF(c.default_offer_id,'') FROM campaigns c WHERE CAST(c.id AS TEXT)=${campaignExpr}),'') AS offer_id,
         weight,position FROM ordered WHERE weight>0
       UNION ALL SELECT 'fallback',COALESCE(NULLIF(${f}.landing_id,''),''),
-        COALESCE(NULLIF(${f}.offer_id,''),(SELECT NULLIF(c.default_offer_id,'') FROM campaigns c WHERE c.id=${f}.campaign_id),''),100,0
+        COALESCE(NULLIF(${f}.offer_id,''),(SELECT NULLIF(c.default_offer_id,'') FROM campaigns c WHERE CAST(c.id AS TEXT)=${campaignExpr}),''),100,0
         WHERE NOT EXISTS (SELECT 1 FROM ordered WHERE weight>0)
     ) SELECT 1 WHERE json_array_length(${v}.payload_json,'$.pairs')=(SELECT COUNT(*) FROM effective)
       AND NOT EXISTS (SELECT 1 FROM json_each(${v}.payload_json,'$.pairs') j WHERE
@@ -39,7 +50,7 @@ export function currentDeliveryVersionSql(flowAlias = "f", versionAlias = "v"): 
     json_type(${v}.payload_json,'$.v')='integer' AND json_extract(${v}.payload_json,'$.v')=2
     AND CAST(${v}.flow_id AS TEXT)=CAST(${f}.id AS TEXT)
     AND json_extract(${v}.payload_json,'$.flowId')=CAST(${f}.id AS TEXT)
-    AND json_extract(${v}.payload_json,'$.campaignId')=CAST(${f}.campaign_id AS TEXT)
+    AND json_extract(${v}.payload_json,'$.campaignId')=${campaignExpr}
     AND ${v}.schema_revision=${f}.schema_revision
     AND json_extract(${v}.payload_json,'$.schemaRevision')=${f}.schema_revision
     AND json_extract(${v}.payload_json,'$.offerSelection')=${f}.offer_selection

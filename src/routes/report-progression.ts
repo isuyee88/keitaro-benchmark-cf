@@ -10,6 +10,7 @@ import {
 } from "../../shared/progression-report-contract";
 import type { ProgressionUnavailableReason } from "../../shared/progression-report-metadata";
 import { requireAdmin } from "../lib/auth";
+import { flowVisibleForCampaignExprSql } from "../lib/flow-visibility";
 import { progressionDataset } from "../lib/progression-query";
 import { readProgressionAggregate } from "../lib/progression-report";
 import { readCapturedProgressionSummary } from "../lib/progression-capture-report";
@@ -84,11 +85,12 @@ reportProgression.get("/", async (c) => {
   try {
     const flow = await boundedMembership(
       c.env.DB.prepare(
-        `SELECT CAST(f.id AS TEXT) AS id, CAST(f.campaign_id AS TEXT) AS campaign_id FROM flows f
-JOIN campaigns c ON c.id = f.campaign_id
-WHERE f.id = ? AND f.campaign_id = ? AND f.archived_at IS NULL AND c.archived_at IS NULL LIMIT 1`,
+        `SELECT CAST(f.id AS TEXT) AS id, CAST(c.id AS TEXT) AS campaign_id FROM flows f
+JOIN campaigns c ON c.id = ?
+WHERE f.id = ? AND f.archived_at IS NULL AND c.archived_at IS NULL
+  AND ${flowVisibleForCampaignExprSql("f", "c.id")} LIMIT 1`,
       )
-        .bind(request.flowId, request.campaignId)
+        .bind(request.campaignId, request.flowId)
         .first<{ id: string; campaign_id: string }>(),
     );
     if (!flow) return c.json({ ok: false, code: "scope_not_found" }, 404);

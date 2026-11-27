@@ -4,12 +4,19 @@
 
 ## 1. 阶段边界与验证复用
 
-每个阶段先确定 Issue、受影响页面/API、真实业务结果和回滚边界。开发时只跑缺陷的 RED/GREEN 与受影响用例；阶段冻结后在干净的确切 HEAD 上运行一次本地快速门禁。push hook 复用相同 HEAD + tree 的收据，不能借旧提交结果证明新提交。
+每个阶段先确定 Issue、受影响页面/API、真实业务结果和回滚边界。开发时只跑缺陷的 RED/GREEN 与受影响用例；阶段冻结后在干净的确切 HEAD 上运行一次完整 preflight。push hook 只有在工作树干净、待推送提交等于 HEAD、HEAD/tree 一致、本地完整五段收据与 common-dir 归档的全部 JSON 内容相同时才复用（兼容现有写入器的尾部换行差异），不借旧提交结果证明新提交，也不生成或发布新证据。
+
+缺失、失效或不匹配的收据会回到 fast 检查（lint、typecheck、并发上限 4 的 hermetic ops），不自动运行主业务全量 Vitest。`node ops/scripts/dev/pre-push-fast.mjs --full` 只强制这些 fast 检查；需要重做完整认证时使用 `node ops/scripts/dev/preflight-push.mjs --full`。实际 Git hook 还校验 stdin 的每一条 ref 更新，其他提交、无效或空的 ref 输入不能复用当前 HEAD 的检查。普通推送不自动发布 `local/preflight`；仍按第 3 节在推送后显式发布。
+
+hook 不再使用 `PREFLIGHT_PUBLISH=1` 启动后台发布：后台进程无法可靠绑定本次 remote/ref，可能把另一提交当作已推送。请在目标分支正常推送成功后显式执行 `--publish`。
+
+本地 HTTP 集成测试验证测速结果与退出码的一致性，不把繁忙开发机的响应时间当生产性能门槛。测速器的真实严格模式仍要求全部请求成功且客户端 P95 <300ms，阈值边界由确定性测试覆盖；这不降低线上性能验收标准。
 
 | 阶段 | 必须证明 | 不证明什么 |
 | --- | --- | --- |
 | preflight | lint/format、typecheck、unit、ops/Codex 自检 | 远程绑定、真实数据与生产部署 |
 | local-remote stage | build/bundle、真实远程业务、源树与构建产物 hash | 本地模拟 DO/限流等于生产行为 |
+| local-fixture+remote-contract stage | 本工具模块真实本地应用旅程、完整迁移/fixture、独立只读远端 API 契约及实际部署身份，全部 hash 绑定 | 新后端云端业务、真实 D1 session/batch、AE/DO/边缘行为 |
 | PR | 精确 head 的证据、独立审查、正常 main 合并 | GitHub 未运行的 Actions 通过 |
 | production | 真实 version/deployment/tag/message、健康、关键绑定与 DO namespace 连续性的只读核验 | 重新执行模块业务、全站 HTML 对标或点击/转化测试 |
 
@@ -39,7 +46,7 @@ node ops/run.mjs d1 migrate prod
 
 当守卫报告 `0057` 待应用而 `users` 已存在时，先对账再放行。文件名对照通过只说明台账引用的文件在本地存在，不证明实际结构与台账一致。2026-11-23 同一生产绑定的只读查询确认：`0057` 台账记录为零；`users` 建表定义经空白归一后与仓库原 SQL 一致，存在一项唯一约束、无关联触发器；`app_meta.schema_version` 为 `1.33.0`。这些证据不证明迁移历史，也不授权手写台账。
 
-处置走 [0057 对账计划](../../docs/0057-users-reconcile-plan-2026-11-23.md) 方案 A（已实现，经独立审查后生效）：`0057` 已改为幂等 `CREATE TABLE IF NOT EXISTS`；expand-only 守卫在同一次只读查询中读取台账与 `users` 对象，`0057` 待应用而同名对象已存在时，把 `sqlite_schema.sql` 与迁移文本归一化（去注释、去 `IF NOT EXISTS`、折叠空白、去尾分号）比对——一致则放行，由标准 `ops/run.mjs deploy prod` 让 wrangler 正式登记台账（不手填记录）；不一致或证据不可得仍退出 1 转人工。
+处置走 [0057 对账计划](../../docs/0057-users-reconcile-plan-2026-11-23.md) 方案 A：`0057` 已改为幂等 `CREATE TABLE IF NOT EXISTS`。守卫在同一次只读查询中读取台账、全部同名对象及关联索引/触发器。`0057` 待应用而对象已存在时，要求恰好一张 `users` 表与其 `sqlite_autoindex_users_1` 唯一索引，无其他关联对象；表定义按 SQL token 比较，忽略注释、引号外空白及 `IF NOT EXISTS`，保留字符串和引号标识符的完整内容。定义及对象一致才由标准 `ops/run.mjs deploy prod` 正式登记台账，不手填记录。结构不一致退出 1；无法获取完整有效证据退出 2，不输出原始远端错误。已登记的 `0057` 不按旧结构约束后续合法迁移。
 
 [Cloudflare D1 迁移文档](https://developers.cloudflare.com/d1/reference/migrations/#features) 列出创建、列出与应用迁移；未找到官方文档化的补登记或修复命令。守卫判「定义不一致」时不要改已发布迁移、重建 `users`、还原整库或绕过守卫；先向 Cloudflare 确认受支持的处置路径。若只能做一次性台账修复，须另有明确授权与独立审查，不作为常规发布能力。审查材料应包含同一目标库的账户与绑定标识、原迁移哈希、完整台账、表结构和约束对照、实际版本以及 [Time Travel 恢复点](https://developers.cloudflare.com/d1/reference/time-travel/)；仅在独占维护窗口内处理，范围限本条，超时后先只读复核、不盲目重试。处置后重新跑两项门禁并比对待应用列表，不自动接续后续迁移或部署。
 
@@ -70,6 +77,14 @@ stage 入口运行一次 build/bundle 和指定 Node 业务验收脚本。脚本
 业务脚本是受信任的验收实现，必须独立审查；该格式不是任意生成成功 JSON 的许可。保存脱敏请求结果、对象 ID、检查过程和失败记录，不记录密码、完整签名 URL 或全局密钥，不自动删除远端测试对象。
 
 归档位置为 `git rev-parse --git-common-dir` 下的 `local-release-evidence/<PR-head>/`，包含 `preflight.json`、`stage.json`、`business.json`。stage 绑定真实报告字节 SHA256、验收脚本 SHA256、HEAD/tree 和 dist 文件清单 hash；执行期间变化则拒绝。仅当所有条件一致时复用，否则先撤销旧 stage 再验证。GitHub `local/preflight` 只表示本地快速检查，不是 Actions/业务/生产证据。
+
+### 3.1 本地 fixture + 远端契约（2026-11-27）
+
+开发/发布工具模块可使用 v2 `local-fixture+remote-contract`；运行命令、覆盖与来源详见 [分层验证手册](../../docs/local-fixture-development.md)。`npm run dev:local` 一键准备全迁移与合成关联 fixture，真实应用 CRUD/保存/重开/共享关联及 Chromium UI 检查在本机执行。固定 `p.isuyee.com` GET API 只验证已部署版本的 schema 读取与鉴权边界；记录 `transport=http-api`、installed version/tag/schema，不能声称该响应执行了 candidate 后端。
+
+v2 仅允许 `development-tooling` 范围，基线与变更路径经 Git 对象重验，生产代码/迁移/生产配置变化拒绝认证。本地 `remoteBindings=false` 保持原义；不要改 JSON 冒充远端。stage、业务与远端契约独立归档，失败撤销当前成功证书并分类 environment/contract/business；未变 build 与本地旅程可复用，网络恢复只补只读契约。部署和 reader floor 重新核对封存的 `fixture-stage-archive.json` 与源码。旧 v1 local-remote 收据继续使用原验证路径。
+
+云端独有能力由所属模块真实检查覆盖；不能把健康结果升级为 session/batch、AE、DO、边缘或新业务后端证明。严格发布的 preflight、干净 exact-main、merged PR 同树、D1 drift/expand-only、DO/capture、单次上传门禁均不变。
 
 ## 4. 正常 PR 合并
 

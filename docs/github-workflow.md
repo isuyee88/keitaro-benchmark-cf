@@ -54,8 +54,8 @@ GitHub 只记录里程碑归属与 open/closed；具体状态由 Issue 的 open/
 3. 一个 PR 对应一个完整业务模块或兼容的模块批次，可以关联多项 Issue；不按字段/页面/节点拆 PR。共享数据契约与跨页衔接一起审查，独立回退或协议兼容需要才拆批；PR 按 `.github/pull_request_template.md` 填联合测试证据与回滚方式。
 4. 合并前：
    - 本地 lint/typecheck/unit/脚本自检通过，正常 push 后用 `node ops/scripts/dev/preflight-push.mjs --publish` 发布该 HEAD 的 `local/preflight` status；
-   - 本地阶段 build/bundle、真实远端联调通过并归档 exact HEAD/tree、业务记录与产物哈希；GitHub Actions 已停用，不要求旧云端 checks；
-   - 功能项打真接口，不用 fixture 冒充；
+   - 本地阶段 build/bundle、模块验收通过并归档 exact HEAD/tree、业务记录与产物哈希；GitHub Actions 已停用，不要求旧云端 checks；
+   - 功能项按已审查的覆盖 profile 验证。开发/发布工具模块可用 [本地 fixture + 远端契约](local-fixture-development.md)，分别记录本地真实应用与已部署 API 的证据；其他模块继续真实远端业务联调。不能把 fixture 或线上旧代码冒充候选后端的云端验收；
    - 独立 reviewer 出 `VERDICT: APPROVED`；
    - 提交信息用 Conventional Commits；仍需部署或验收的 Issue 写 `Refs #N`，避免合并时自动提前关闭。
 5. 合并后切到精确远端 main，运行唯一的受控本地发布入口；验证 PR head 与 merge tree 相同、本地证据有效后执行迁移、单次上传、最小只读版本/健康/资源核验与必要恢复。每次上线不重跑本地远程已通过的业务矩阵；所有模块完成后统一做一次线上全系统对标。回填真实 profile、version/deployment 和未覆盖边界，按下节收口。详见 [本地发布](../ops/runbook/local-release.md)。

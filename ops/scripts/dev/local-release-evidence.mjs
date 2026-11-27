@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { ghApi, readMergedPull } from "../ci/release-evidence.mjs";
 import { localStatusPasses, validReceipt } from "./preflight-evidence.mjs";
+import { validFixtureStage, fixtureArchiveMatches, verifyFixtureGitInputs } from "./fixture-stage-evidence.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const HASH = /^[0-9a-f]{64}$/;
@@ -51,6 +52,7 @@ function validBase(value) {
 
 /** These local records attest executed checks, not a fabricated GitHub workflow. */
 export function validLocalStage(stage, head, tree) {
+  if (stage?.mode === "local-fixture+remote-contract") return validFixtureStage(stage, head, tree);
   const business = stage?.business;
   const checks = business?.checks;
   return Boolean(
@@ -94,7 +96,31 @@ function readArchive(receiptRoot, head, tree) {
   }
   if (!validReceipt(receipt, head, tree)) blocked("local preflight does not match the exact PR head and tree");
   if (!validLocalStage(stage, head, tree))
-    blocked("real local-remote stage verification does not match the PR head tree");
+    blocked("stage verification does not match the PR head tree and declared coverage");
+  if (stage.mode === "local-fixture+remote-contract") {
+    let remoteBytes;
+    try {
+      remoteBytes = readFileSync(join(receiptRoot, head, "remote-contract.json"));
+    } catch {
+      blocked("remote contract archive missing");
+    }
+    if (!fixtureArchiveMatches(stage, businessBytes, remoteBytes))
+      blocked("fixture or remote archive differs from stage");
+    try {
+      verifyFixtureGitInputs(stage, (args) =>
+        execFileSync("git", ["--git-dir", dirname(receiptRoot), ...args], {
+          env: cwdScopedGitEnv(),
+          encoding: "utf8",
+          shell: false,
+          windowsHide: true,
+          maxBuffer: 8 * 1024 * 1024,
+        }),
+      );
+    } catch {
+      blocked("fixture stage source provenance changed");
+    }
+    return { receipt, stage };
+  }
   if (createHash("sha256").update(businessBytes).digest("hex") !== stage.business.evidenceSha256)
     blocked("archived business evidence digest does not match the executed stage record");
   if (

@@ -22,6 +22,16 @@ describe("active Campaign route preservation", () => {
       { DB, DOMAIN_CONFIG_CACHE: { get: vi.fn(), put: vi.fn(), delete: vi.fn() } },
     );
 
+  it("rejects archiving a flow referenced by any campaign", async () => {
+    DB.raw.exec("INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('2',1)");
+    const response = await call();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: expect.stringContaining("referenced by Campaigns"),
+      referencedBy: ["2"],
+    });
+  });
+
   it.each(["pause", "archive", "move", "filter", "weight"])(
     "rejects removing the only executable route through %s",
     async (kind) => {
@@ -59,7 +69,9 @@ describe("active Campaign route preservation", () => {
       "UPDATE flows SET state='active' WHERE id=1; UPDATE campaigns SET default_offer_id=NULL WHERE id=1; INSERT INTO flows(id,campaign_id,name,direct_url) VALUES(2,'1','Other','https://other.test')",
     );
     expect((await call({ campaign_id: "2" })).status).toBe(200);
-    DB.raw.exec("UPDATE flows SET campaign_id='1' WHERE id=1; UPDATE campaigns SET state='inactive' WHERE id=1");
+    DB.raw.exec(
+      "UPDATE flows SET campaign_id='1' WHERE id=1; DELETE FROM campaign_flows WHERE flow_id=1; UPDATE campaigns SET state='inactive' WHERE id=1",
+    );
     expect((await call()).status).toBe(200);
   });
 

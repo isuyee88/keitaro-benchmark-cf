@@ -6,6 +6,7 @@ import { createCt3 } from "../lib/ct3";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { syncCampaignFlows } from "../lib/flow-config";
+import { attachFlows } from "../lib/campaign-flows";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { independentFixture } from "../lib/testing/independent-runtime-fixture";
 import { mutateCampaignClickApiToken } from "../lib/click-api-token";
@@ -255,6 +256,25 @@ describe("POST /api/admin/tracking-links", () => {
     await seedCampaignAndOffer();
     await seedFlow();
     expect((await call("/api/admin/tracking-links", { campaignId: "1", flowId: "1" })).status).toBe(200);
+  });
+
+  // Signing authorizes a (Flow, Campaign) pair. Doing that through `flows.campaign_id` — a derived
+  // mirror that names one arbitrary link — rejects a shared Flow in every Campaign except the one
+  // the mirror happens to name, even though the hot path serves it there.
+  it.each([
+    { label: "explicit Flow", body: { campaignId: "2", flowId: "1" } },
+    { label: "Campaign-default fallback", body: { campaignId: "2" } },
+  ])("signs a shared Flow from a Campaign the mirror does not name: $label", async ({ body }) => {
+    await seedCampaignAndOffer();
+    await DB.prepare("INSERT INTO campaigns (id, name) VALUES (2, 'Campaign 2')").run();
+    await seedFlow({ directUrl: "https://direct.example/shared" });
+    await DB.prepare("UPDATE flows SET campaign_id = NULL WHERE id = 1").run();
+    await attachFlows(DB, "1", ["1", "2"]);
+    // Campaign 1 is deliberately the mirror owner; Campaign 2 is the one that used to 404.
+    expect((await DB.prepare("SELECT campaign_id FROM flows WHERE id = 1").first()) as any).toMatchObject({
+      campaign_id: "1",
+    });
+    expect((await call("/api/admin/tracking-links", body)).status).toBe(200);
   });
 
   it.each([

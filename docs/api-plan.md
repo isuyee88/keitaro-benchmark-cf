@@ -218,7 +218,7 @@ Received另保留context_snapshot_iso；Reload/切tab重建窗口并回首页。
 
 | 方法+路径 | 契约 |
 |---|---|
-| `GET /api/admin/flows/favourites/catalog?q=&page=1&page_size=20` | 返回全局未归档收藏及源 Campaign 名称、`schema_type`、`landing_offer_mode`、`schema_mode`（paired/independent/direct/action）；源 Campaign 也必须未归档。`q` 按 Flow/Campaign 名作字面量子串搜索，最多 200 字符；页大小 1..100，稳定名称/ID 排序。响应 `{ok,rows,total,page,page_size}`。 |
+| `GET /api/admin/flows/favourites/catalog?q=&page=1&page_size=20` | 返回全局未归档收藏及源 Campaign 名称、`schema_type`、`landing_offer_mode`、`schema_mode`（paired/independent/direct/action）；源 Campaign 也必须未归档。共享 Flow 的「源 Campaign」取最小 id 的未归档关联（仅当 Flow 完全没有关联时才回退 `flows.campaign_id` 镜像列），因此镜像命名的 Campaign 被归档不会让仍在别的 Campaign 运行的 Flow 从目录消失。`q` 按 Flow/Campaign 名作字面量子串搜索，最多 200 字符；页大小 1..100，稳定名称/ID 排序。响应 `{ok,rows,total,page,page_size}`。 |
 | `POST /api/admin/flows/favourites/insert` | strict JSON `{source_flow_id,target_campaign_id}`，两个 ID 均为字符串；服务端重读完整源配置。成功 **201** `{ok,row,monitoring_tasks_copied}`；配置非法 **400**、来源/目标不可用 **404**、并发变更 **409**。 |
 
 两端点沿用管理员鉴权及 `no-store`；收藏在现有管理员范围共享，逐对象权限矩阵仍由 #70 跟踪。当前 Campaign 的收藏筛选与全局插入目录是两个入口。

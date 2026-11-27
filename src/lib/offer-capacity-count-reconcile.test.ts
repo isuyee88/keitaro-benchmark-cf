@@ -108,7 +108,7 @@ describe("#379 offer capacity counters", () => {
     expect(await counter("1")).toMatchObject({ total_used: 1, day_used: 1 });
   });
 
-  it("点击读（capped）用物化计数器，只发 offer + counter 两条查询、绝不扫 conversions", async () => {
+  it("点击读（capped）用物化计数器，只发一条查询（offer+counter LEFT JOIN）、绝不扫 conversions", async () => {
     await offer(1, 5); // daily_cap 高于用量 → 未耗尽，resolve 返回该 Offer
     await writePostbackConversion(DB, {
       conversionId: "c1",
@@ -129,9 +129,10 @@ describe("#379 offer capacity counters", () => {
     const prepare = vi.spyOn(DB, "prepare");
     const r = await resolveCapacityOffer(DB, "1", NOW);
     const sqls = prepare.mock.calls.map((call) => String(call[0]));
-    // 热路径只读两条：offer + counter；不出现 conversions JOIN 或 COUNT。
-    expect(sqls).toHaveLength(2);
+    // 热路径只发一条查询：offer 行与物化计数器经 LEFT JOIN 一次取回，cap 开关都只花一次往返。
+    expect(sqls).toHaveLength(1);
     expect(sqls.every((sql) => !/JOIN\s+conversions|\bconversions\b/.test(sql))).toBe(true);
+    expect(sqls[0]).toMatch(/offer_capacity_counters/);
     // 计数器口径驱动 used（未耗尽）。
     expect(r?.capacity).toMatchObject({ offerId: "1", enabled: true, exhausted: false });
     expect(r?.capacity.day.used).toBe(2);

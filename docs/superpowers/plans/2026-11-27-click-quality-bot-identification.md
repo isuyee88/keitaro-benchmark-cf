@@ -25,7 +25,7 @@
 - `src/lib/clicks.ts`, `src/routes/clicks.ts`: bounded read-only click sample/query fields.
 - `ops/scripts/dev/bot-replay.mjs`: existing read-only replay, currently focused on conversion-producing click contexts.
 - `ops/scripts/dev/bot-replay.test.mjs` (create if no existing test): query bounds, redaction, classification aggregation.
-- `docs/parity-audit-2026-11-26.md`, `docs/parity-todo.md`, and a dated evidence report: source coverage, findings, and acceptance.
+- `docs/parity-sweep-coverage-2026-11-24.md`, `docs/parity-todo.md`, and a dated evidence report: source coverage, findings, and acceptance.
 
 ### Task 1: Reconcile PR, Local Work, and Data Sources
 

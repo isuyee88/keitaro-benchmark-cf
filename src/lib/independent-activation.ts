@@ -1,5 +1,6 @@
 import { hasControlledLandingCta } from "./runtime-versions";
 import { isLandingRedirectTemplate } from "./click-response";
+import { flowCampaignLinkSql } from "./flow-visibility";
 import {
   landingPublicationGuard,
   saveLandingPublicationSnapshot,
@@ -27,8 +28,11 @@ export function independentLandingShapeError(
 }
 
 export const independentLandingReferences = `SELECT 1 FROM flow_landing_pool p JOIN flows f ON f.id=p.flow_id
-  JOIN campaigns c ON c.id=f.campaign_id WHERE p.landing_id=? AND p.weight>0 AND f.state='active'
-  AND f.archived_at IS NULL AND f.landing_offer_mode='independent' AND c.state='active' AND c.archived_at IS NULL`;
+  JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=f.id
+  JOIN campaigns c ON CAST(c.id AS TEXT)=link.campaign_id
+  WHERE p.landing_id=? AND p.weight>0 AND f.state='active'
+  AND f.archived_at IS NULL AND f.landing_offer_mode='independent' AND c.state='active' AND c.archived_at IS NULL
+  AND (link.linked=0 OR link.state='active')`;
 
 /** Capture validated content so an activation cannot race a Landing edit. */
 export async function independentLandingGuard(
