@@ -36,6 +36,9 @@ const HEADERS: Record<string, string> = {
   ip: "cf-connecting-ip",
   cfRay: "cf-ray",
   xRequestedWith: "x-requested-with",
+  secFetchMode: "sec-fetch-mode",
+  secFetchDest: "sec-fetch-dest",
+  secFetchSite: "sec-fetch-site",
   acceptLanguage: "accept-language",
   deviceModel: "sec-ch-ua-model",
   // Low-entropy Client Hints (sent by Chromium on HTTPS by default): UA consistency evidence.

@@ -236,6 +236,60 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
   expect(errors).toEqual([]);
 });
 
+test("cursor page is restored after reload", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  const initialSince = requests[0].searchParams.get("since_iso");
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
+  expect(requests.at(-1)?.searchParams.get("since_iso")).toBe(initialSince);
+  await page.reload();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect(
+    page.getByTestId("click-table").getByRole("button", { name: "View click details c35", exact: true }),
+  ).toBeVisible();
+});
+
+test("malformed cursor URL resets the page and removes invalid state", async ({ page }) => {
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS });
+  await page.goto("/reports/clicks?page=1&cursors=%5Bnull%2C%7B%7D%5D");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
+});
+
+test("empty click cursor IDs reset to the first page without sending a partial cursor", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  const query = new URLSearchParams({
+    page: "1",
+    cursors: JSON.stringify([null, { before: "2026-11-03T09:00:00Z", beforeId: "" }]),
+  });
+
+  await page.goto(`/reports/clicks?${query.toString()}`);
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
+  expect(requests.at(-1)?.searchParams.has("before")).toBe(false);
+  expect(requests.at(-1)?.searchParams.has("before_id")).toBe(false);
+});
+
+test("click cursors without an ID reset to the first page", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  const query = new URLSearchParams({
+    page: "1",
+    cursors: JSON.stringify([null, { before: "2026-11-03T09:00:00Z" }]),
+  });
+
+  await page.goto(`/reports/clicks?${query.toString()}`);
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
+  expect(requests.at(-1)?.searchParams.has("before")).toBe(false);
+  expect(requests.at(-1)?.searchParams.has("before_id")).toBe(false);
+});
+
 test("Filters modal sends country and sub id to the API", async ({ page }) => {
   const errors = collectErrors(page);
   const requests: URL[] = [];
@@ -535,6 +589,7 @@ test("refresh rebuilds the sorted snapshot and returns to page one", async ({ pa
   await page.clock.setFixedTime(new Date("2026-11-03T12:10:00Z"));
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
   expect(requests.at(-1)!.searchParams.get("offset")).toBe("0");
   expect(Date.parse(requests.at(-1)!.searchParams.get("until_iso")!)).toBeGreaterThan(Date.parse(previous));
 });

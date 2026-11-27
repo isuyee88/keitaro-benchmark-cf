@@ -103,6 +103,9 @@ it("shows and exports complete IPv6, network metadata and all ten Sub IDs", () =
       asOrganization: "Example network",
       city: "Taipei",
       region: "Taiwan",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+      secFetchSite: "cross-site",
     },
     context: {
       subIds: ["first", "", "", "", "fifth", "", "", "", "", "tenth"],
@@ -117,5 +120,8 @@ it("shows and exports complete IPv6, network metadata and all ten Sub IDs", () =
   expect(col("subId5").value(row)).toBe("fifth");
   expect(col("subId10").value(row)).toBe("tenth");
   expect(col("searchEngine").value(row)).toBe("Google");
+  expect(col("secFetchMode").value(row)).toBe("navigate");
+  expect(col("secFetchDest").value(row)).toBe("document");
+  expect(col("secFetchSite").value(row)).toBe("cross-site");
   expect(clicksToCsv([row], [col("ip"), col("subId10")])).toContain("2001:db8:1234:5678:9abc:def0:1234:5678,tenth");
 });

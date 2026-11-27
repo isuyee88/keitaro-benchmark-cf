@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import LogRecordDetails from "../components/LogRecordDetails";
 import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import { useLogQuery } from "../lib/use-log-query";
+import { parseConversionCursor, resetLogObservation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
@@ -40,6 +41,8 @@ type ConversionLogSort = { key: ConversionColumnKey; dir: "asc" | "desc" } | nul
 
 export default function ConversionLog() {
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
+  const navigate = useNavigate();
   // #141-B：排序入 URL（与 ClickLog 同一契约）——刷新/分享/后退恢复；白名单外回落默认排序。
   const parsed = parseLogSortParams(params, CONVERSION_SORTABLE_KEYS);
   const sort: ConversionLogSort =
@@ -47,12 +50,11 @@ export default function ConversionLog() {
       ? { key: parsed.key as ConversionColumnKey, dir: parsed.dir }
       : null;
   const onSortChange = (next: ConversionLogSort) => {
-    // key={search} 的视图重挂载自动重置分页/游标（与筛选应用同一机制）。
-    setParams(appendLogSortParams(new URLSearchParams(params), next));
+    setParams(appendLogSortParams(resetLogObservation(params), next));
   };
   const urlCols = parseVisibleColsParam(params, ALL_CONVERSION_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
-    setParams(appendVisibleColsParams(new URLSearchParams(params), cols));
+    void navigate({ search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash });
   };
   return (
     <ConversionLogView
@@ -61,6 +63,8 @@ export default function ConversionLog() {
       key={(() => {
         const k = new URLSearchParams(params);
         k.delete("cols");
+        k.delete("page");
+        k.delete("cursors");
         return k.toString();
       })()}
       sort={sort}
@@ -82,13 +86,27 @@ function ConversionLogView({
   urlCols: string[] | null;
   onColsChange: (cols: string[] | null) => void;
 }) {
-  const log = useLogQuery<ConversionCursor & { contextSnapshotIso?: string }>("conversions");
+  const [savedColumns] = useState(loadConversionColumns);
+  const columnSource = urlCols?.join(",") ?? "";
+  const [columnState, setColumnState] = useState(() => ({
+    source: columnSource,
+    visible: urlCols?.length ? (urlCols as ConversionColumnKey[]) : savedColumns,
+  }));
+  if (columnState.source !== columnSource) {
+    setColumnState({
+      source: columnSource,
+      visible: urlCols?.length ? (urlCols as ConversionColumnKey[]) : savedColumns,
+    });
+  }
+  const visible = columnState.visible;
+  const log = useLogQuery<ConversionCursor & { contextSnapshotIso?: string }>(
+    "conversions",
+    parseConversionCursor,
+    Boolean(sort),
+    visible,
+  );
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [visible, setVisible] = useState<ConversionColumnKey[]>(() => {
-    const fromUrl = urlCols;
-    return fromUrl ? (fromUrl as ConversionColumnKey[]) : loadConversionColumns();
-  });
   const columns = useTableColumnOrder("conversion-table", ALL_CONVERSION_COLUMN_KEYS, visible);
   const [widths, setWidths] = useState<Record<string, number>>(() => {
     try {
@@ -104,16 +122,13 @@ function ConversionLogView({
       /* storage may be unavailable */
     }
   }, [widths]);
-  const associationKey = JSON.stringify([since, until, filters, pageSize, sort, log.revision]);
-  const association = useRef<{ key: string; snapshot?: string }>({ key: associationKey });
+  const { contextSnapshotIso } = log;
 
   const query = useQuery({
     // #141-B：sort 属请求契约——变化换缓存键并重置分页（游标只对默认 created_at 排序有效）。
-    queryKey: ["conversions", since, until, filters, pageSize, cursor, page, sort, log.revision],
-    queryFn: async () => {
-      if (association.current.key !== associationKey) association.current = { key: associationKey };
-      const contextSnapshotIso = cursor?.contextSnapshotIso ?? association.current.snapshot;
-      const result = await fetchConversions({
+    queryKey: ["conversions", since, until, filters, pageSize, cursor, page, sort, contextSnapshotIso, log.revision],
+    queryFn: () =>
+      fetchConversions({
         sinceIso: since,
         untilIso: until,
         ...(sort
@@ -122,12 +137,7 @@ function ConversionLogView({
         filters,
         limit: pageSize,
         contextSnapshotIso,
-      });
-      if (association.current.key === associationKey) {
-        association.current = { key: associationKey, snapshot: contextSnapshotIso ?? result.contextSnapshotIso };
-      }
-      return result;
-    },
+      }),
     retry: false,
     enabled: !log.error && log.ready,
   });
@@ -148,7 +158,7 @@ function ConversionLogView({
     const ordered = [...new Set(next)].filter((key) => ALL_CONVERSION_COLUMN_KEYS.includes(key));
     const finalCols: ConversionColumnKey[] = ordered.length > 0 ? ordered : ["createdAt"];
     columns.preserve();
-    setVisible(finalCols);
+    setColumnState({ source: columnSource, visible: finalCols });
     saveConversionColumns(finalCols);
     onColsChange(finalCols);
   };
@@ -165,6 +175,7 @@ function ConversionLogView({
       const result = await collectConversionsForExport({
         sinceIso: since,
         untilIso: until,
+        contextSnapshotIso,
         filters,
         // UI 列键与服务端白名单不同名（unique→isUnique、status→conversionType）；
         // 必须与页面查询走同一映射，否则 unique 导出 400、status 导出顺序与屏幕不一致。
@@ -202,7 +213,6 @@ function ConversionLogView({
     const nextCursor = {
       before: d.nextBefore,
       beforeId: d.nextBeforeId ?? undefined,
-      contextSnapshotIso: d.contextSnapshotIso,
     };
     log.next(nextCursor);
   };
@@ -230,6 +240,8 @@ function ConversionLogView({
       column.missing ? <span title="Not stored for this conversion">—</span> : String(column.value(row)),
   }));
 
+  if (!log.ready) return null;
+
   return (
     <TcMantineProvider>
       <section>
@@ -251,9 +263,9 @@ function ConversionLogView({
               onChange={changeColumns}
               onReorder={columns.reorder}
               onReset={() => {
-                setVisible(DEFAULT_CONVERSION_COLUMNS);
+                setColumnState({ source: columnSource, visible: DEFAULT_CONVERSION_COLUMNS });
                 saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);
-                onColsChange(null);
+                onColsChange(DEFAULT_CONVERSION_COLUMNS);
                 columns.reset(DEFAULT_CONVERSION_COLUMNS);
               }}
             />
@@ -300,7 +312,7 @@ function ConversionLogView({
           from={rows.length === 0 ? 0 : page * pageSize + 1}
           to={page * pageSize + rows.length}
           hasPrev={page > 0}
-          hasNext={!log.error && log.ready && Boolean(query.data?.nextBefore)}
+          hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.nextBefore)}
           onPrev={log.previous}
           onNext={next}
           onExport={exportCsv}
