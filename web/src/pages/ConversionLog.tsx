@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import LogRecordDetails from "../components/LogRecordDetails";
 import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import { useLogQuery } from "../lib/use-log-query";
-import { parseConversionCursor } from "../lib/log-query";
+import { parseConversionCursor, resetLogObservation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
@@ -41,6 +41,8 @@ type ConversionLogSort = { key: ConversionColumnKey; dir: "asc" | "desc" } | nul
 
 export default function ConversionLog() {
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
+  const navigate = useNavigate();
   // #141-B：排序入 URL（与 ClickLog 同一契约）——刷新/分享/后退恢复；白名单外回落默认排序。
   const parsed = parseLogSortParams(params, CONVERSION_SORTABLE_KEYS);
   const sort: ConversionLogSort =
@@ -48,15 +50,11 @@ export default function ConversionLog() {
       ? { key: parsed.key as ConversionColumnKey, dir: parsed.dir }
       : null;
   const onSortChange = (next: ConversionLogSort) => {
-    const nextParams = new URLSearchParams(params);
-    nextParams.delete("page");
-    nextParams.delete("cursors");
-    nextParams.delete("snapshot");
-    setParams(appendLogSortParams(nextParams, next));
+    setParams(appendLogSortParams(resetLogObservation(params), next));
   };
   const urlCols = parseVisibleColsParam(params, ALL_CONVERSION_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
-    setParams(appendVisibleColsParams(new URLSearchParams(params), cols));
+    void navigate({ search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash });
   };
   return (
     <ConversionLogView
@@ -124,7 +122,7 @@ function ConversionLogView({
       /* storage may be unavailable */
     }
   }, [widths]);
-  const contextSnapshotIso = cursor?.contextSnapshotIso ?? log.snapshotIso;
+  const { contextSnapshotIso } = log;
 
   const query = useQuery({
     // #141-B：sort 属请求契约——变化换缓存键并重置分页（游标只对默认 created_at 排序有效）。
@@ -215,7 +213,6 @@ function ConversionLogView({
     const nextCursor = {
       before: d.nextBefore,
       beforeId: d.nextBeforeId ?? undefined,
-      contextSnapshotIso: d.contextSnapshotIso,
     };
     log.next(nextCursor);
   };

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import LogRecordDetails from "../components/LogRecordDetails";
@@ -9,7 +9,7 @@ import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { useLogQuery } from "../lib/use-log-query";
-import { parseClickCursor, writeLogPageState } from "../lib/log-query";
+import { parseClickCursor, resetLogObservation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
@@ -43,6 +43,8 @@ type ClickLogSort = { key: ClickColumnKey; dir: "asc" | "desc" } | null;
 
 export default function ClickLog() {
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
+  const navigate = useNavigate();
   // #141 余项：排序入 URL——刷新/分享/后退恢复；白名单校验失败回落默认排序（表示层状态 fail-open）。
   // parse 返回的 key 是 string，此处用 CLICK_SORTABLE_KEYS 的字面量类型收窄（白名单本身即 ClickColumnKey 子集）。
   const parsed = parseLogSortParams(params, CLICK_SORTABLE_KEYS);
@@ -51,15 +53,12 @@ export default function ClickLog() {
       ? { key: parsed.key as ClickColumnKey, dir: parsed.dir }
       : null;
   const onSortChange = (next: ClickLogSort) => {
-    // key={search} 的视图重挂载自动重置分页/游标（与筛选应用同一机制），无需再手动 resetPage。
-    const withSort = appendLogSortParams(new URLSearchParams(params), next);
-    withSort.delete("snapshot");
-    setParams(writeLogPageState(withSort, { page: 0, cursors: [undefined] }));
+    setParams(appendLogSortParams(resetLogObservation(params), next));
   };
   // #170：可见列随 params 进 URL。key 变化会重挂载视图，故初值读 URL cols，本地存储作后备。
   const urlCols = parseVisibleColsParam(params, ALL_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
-    setParams(appendVisibleColsParams(new URLSearchParams(params), cols));
+    void navigate({ search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash });
   };
   return (
     <ClickLogView

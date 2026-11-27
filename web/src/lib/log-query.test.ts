@@ -4,8 +4,10 @@ import {
   parseClickCursor,
   parseConversionCursor,
   logRangeBounds,
+  readLogLocation,
   readLogPageState,
   readLogQuery,
+  writeLogLocation,
   writeLogPageState,
   writeLogQuery,
   readLogSnapshot,
@@ -48,14 +50,18 @@ describe("log query URLs", () => {
     expect(readLogSnapshot(new URLSearchParams(), now)).toBeUndefined();
   });
   it("drops old page and snapshot state when query membership changes", () => {
-    const next = writeLogQuery(new URLSearchParams("snapshot=old&page=2&cursors=old&sort=cost&cols=clickId"), {
-      dateRange: { kind: "preset", key: "3d" },
-      filters: [],
-      pageSize: 100,
-    });
+    const next = writeLogQuery(
+      new URLSearchParams("snapshot=old&context_snapshot=old&page=2&cursors=old&sort=cost&cols=clickId"),
+      {
+        dateRange: { kind: "preset", key: "3d" },
+        filters: [],
+        pageSize: 100,
+      },
+    );
     expect(next.has("page")).toBe(false);
     expect(next.has("cursors")).toBe(false);
     expect(next.has("snapshot")).toBe(false);
+    expect(next.has("context_snapshot")).toBe(false);
     expect(next.get("sort")).toBe("cost");
     expect(next.get("cols")).toBe("clickId");
   });
@@ -65,6 +71,17 @@ describe("log query URLs", () => {
     const overflow = writeLogPageState(last, { page: 1001, cursors: Array(1002).fill(undefined) });
     expect(overflow.has("page")).toBe(false);
     expect(overflow.has("cursors")).toBe(false);
+  });
+  it("round-trips the largest valid cursor chain without including it in the request query", () => {
+    // Each non-ASCII character occupies three UTF-8 bytes and nine URL characters.
+    const cursor = { before: "2026-11-10T20:30:51.123456789+00:00", beforeId: "界".repeat(128) };
+    const cursors = [undefined, ...Array<typeof cursor>(1000).fill(cursor)];
+    const loc = writeLogLocation(writeLogPageState(new URLSearchParams(), { page: 1000, cursors }));
+    expect(loc.search).toBe("?page=1000");
+    expect(readLogPageState(readLogLocation(loc.search, loc.hash), parseClickCursor)).toEqual({ page: 1000, cursors });
+    expect(readLogPageState(readLogLocation(loc.search, loc.hash + "a".repeat(1_400_000)), parseClickCursor).page).toBe(
+      0,
+    );
   });
   it("requires bounded complete cursor identities and valid UTC timestamps", () => {
     for (const before of ["0", "2026-02-30T00:00:00Z", "2026-11-10"]) {
