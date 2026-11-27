@@ -1458,7 +1458,11 @@ export default function EntityEditor({
       throw new Error(flowRulesError || inboundError || sourceScopeError || landingError);
     const out: Record<string, unknown> = {};
     for (const f of config.fields) {
-      if (name === "flows" && ["rotation_panel", "monitoring_panel"].includes(f.key)) continue;
+      if (
+        name === "flows" &&
+        (["rotation_panel", "monitoring_panel"].includes(f.key) || (!isNew && f.key === "campaign_id"))
+      )
+        continue;
       out[f.key] = fieldValue(f, form[f.key] ?? "");
     }
     // #104-S1：flows 编辑页始终携带 rows 键（空数组 = 清空行）；其余实体不动。
@@ -2975,7 +2979,7 @@ export default function EntityEditor({
 
   // —— 普通对象：居中 800px 弹层 ——
   // D1：Flow 是共享对象，「保存」会立即对每一个关联的 Campaign 生效；影响面大于 1 时先确认。
-  const flowImpactCount = name === "flows" && !isNew ? Number(q.data?.campaign_count ?? 0) : 0;
+  const flowImpactCount = q.data?.campaign_count;
   const submit = () => {
     if (name === "flows" && isNew) {
       if (!creation.locked && validateTaskDrafts())
@@ -2984,9 +2988,14 @@ export default function EntityEditor({
           monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
         }));
     } else if (name === "domains" && isNew) void batchSave();
-    else if (flowImpactCount > 1) {
-      if (window.confirm(`This Flow is used by ${flowImpactCount} Campaigns; changes apply to all of them.`))
-        save.mutate();
+    else if (name === "flows") {
+      const prompt =
+        typeof flowImpactCount !== "number" || !Number.isSafeInteger(flowImpactCount) || flowImpactCount < 0
+          ? "Could not verify how many Campaigns use this Flow. Changes apply to all linked Campaigns. Continue?"
+          : flowImpactCount > 1
+            ? `This Flow is used by ${flowImpactCount} Campaigns; changes apply to all of them.`
+            : null;
+      if (prompt === null || window.confirm(prompt)) save.mutate();
     } else save.mutate();
   };
   return (

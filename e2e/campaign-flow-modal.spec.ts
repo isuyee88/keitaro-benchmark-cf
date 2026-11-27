@@ -5,7 +5,10 @@ import { mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
 
 type Row = Record<string, unknown>;
 
-async function campaignFlowApi(page: Page, options: { campaignIds?: string[] } = {}) {
+async function campaignFlowApi(
+  page: Page,
+  options: { campaignIds?: string[]; omitMembership?: boolean; dismissImpact?: boolean } = {},
+) {
   const writes: Row[] = [];
   const dialogMessages: string[] = [];
   const flow: Row = {
@@ -13,7 +16,7 @@ async function campaignFlowApi(page: Page, options: { campaignIds?: string[] } =
     name: "Alpha Shared",
     campaign_id: "1",
     campaign_ids: options.campaignIds ?? ["1"],
-    campaign_count: (options.campaignIds ?? ["1"]).length,
+    campaign_count: options.omitMembership ? undefined : (options.campaignIds ?? ["1"]).length,
     offer_id: null,
     landing_id: null,
     direct_url: "https://target.example/",
@@ -37,7 +40,7 @@ async function campaignFlowApi(page: Page, options: { campaignIds?: string[] } =
   await mockCampaignClickApiMetadata(page);
   page.on("dialog", (dialog) => {
     dialogMessages.push(dialog.message());
-    void dialog.accept();
+    void (options.dismissImpact ? dialog.dismiss() : dialog.accept());
   });
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -101,5 +104,17 @@ test("D1 saving a Flow shared by several Campaigns confirms the impact first", a
   expect(dialogMessages[0]).toContain("apply to all of them");
   // 确认后才真正写入，并落到同一个共享对象（PUT /flows/10）。
   await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).not.toHaveProperty("campaign_id");
   await expect(page).toHaveURL(/\/campaigns\/1$/);
+});
+
+test("D1 saving with unavailable membership requires confirmation and can be cancelled", async ({ page }) => {
+  const { writes, dialogMessages } = await campaignFlowApi(page, { omitMembership: true, dismissImpact: true });
+  await page.goto("/campaigns/1?flow=10");
+  const dialog = page.getByRole("dialog", { name: "Flow #10" });
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => dialogMessages.length).toBe(1);
+  expect(dialogMessages[0]).toContain("Could not verify");
+  await expect(dialog).toBeVisible();
+  expect(writes).toHaveLength(0);
 });
