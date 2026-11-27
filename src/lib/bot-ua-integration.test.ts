@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { defaultRuntimeSettings, isConfiguredBot, buildRuntimeSettings } from "./runtime-settings";
 import { evaluateBotEvidence } from "./bot-evidence";
 import { parseSettingsValue } from "./settings";
+import { importUaRules, type BotUaRule } from "../../shared/bot-ua";
 
-const uaRules = [
+const uaRules: BotUaRule[] = [
   {
     id: "node",
     pattern: "node",
@@ -55,5 +56,15 @@ describe("Bot UA catalog storage and decision", () => {
   it("rejects invalid rules at the settings boundary", () => {
     expect(() => parseSettingsValue("bots", { uaRules: [{ ...uaRules[0], match: "regex" }] })).toThrow();
     expect(() => parseSettingsValue("bots", { uaRules: [uaRules[0], uaRules[0]] })).toThrow();
+  });
+  it("lets an imported catalog disable a previously duplicated legacy signature after persistence", () => {
+    const imported = importUaRules([], uaRules, "node\nLegacyAutomation");
+    const saved = parseSettingsValue("bots", {
+      uaRules: imported.rules.map((rule) => ({ ...rule, enabled: false })),
+      extraSignatures: imported.extraSignatures,
+    });
+    const runtime = buildRuntimeSettings([{ key: "bots", value: JSON.stringify(saved) }]);
+    expect(isConfiguredBot("node", "", runtime)).toBe(false);
+    expect(isConfiguredBot("LegacyAutomation/1", "", runtime)).toBe(true);
   });
 });

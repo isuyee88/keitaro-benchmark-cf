@@ -12,11 +12,14 @@ import {
   mergeStoredSettings,
   parseSettingsValue,
   type SettingsKey,
+  type BotSettings,
 } from "../lib/settings";
+import { importUaRules } from "../../shared/bot-ua";
 import { refreshRuntimeSettings } from "../lib/runtime-settings";
 import { listSettingsAudit, writeSettingsAudit } from "../lib/settings-audit";
 import { bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
+import { bumpLiveConfigVersion } from "../lib/live-config-cache";
 
 export const settings = new Hono<{ Bindings: Env }>();
 
@@ -89,15 +92,33 @@ settings.put("/:key", async (c) => {
       .bind(key)
       .first<{ value: string }>();
 
-    await c.env.DB.prepare(
+    // Older clients do not know the catalog field. An explicit [] still clears it.
+    const preserveCatalog = key === "bots" && body && typeof body === "object" && !Object.hasOwn(body, "uaRules");
+    if (preserveCatalog && prev) {
+      const stored = mergeStoredSettings([{ key: "bots", value: prev.value }]).bots as BotSettings;
+      const transferred = importUaRules(stored.uaRules, [], String(value.extraSignatures ?? ""));
+      value = parseSettingsValue("bots", {
+        ...value,
+        uaRules: stored.uaRules,
+        extraSignatures: transferred.extraSignatures,
+      });
+    }
+
+    const saved = await c.env.DB.prepare(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE ? = 0 OR app_settings.value = ?`,
     )
-      .bind(key, JSON.stringify(value))
+      .bind(key, JSON.stringify(value), preserveCatalog ? 1 : 0, prev?.value ?? null)
       .run();
+    if (preserveCatalog && saved.meta.changes === 0)
+      return c.json({ ok: false, status: 409, error: "Bot settings changed. Reload before saving again." }, 409);
     // 写穿运行时快照：下次点击立即读到新值；缓存写失败不阻断保存（loadRuntimeSettings 会降级默认值）。
     await refreshRuntimeSettings(c.env);
+    // Global Bot settings are embedded in each routing snapshot. A new generation
+    // retires those snapshots without purging unrelated cached assets.
+    if (key === "bots") await bumpLiveConfigVersion(c.env);
     // 操作者来自 requireAdmin 已验过的同一枚 JWT；解不出 sub 时记 "unknown"（不伪造身份）。
     const claims = await verifyJwt(bearerToken(c.req.header("authorization")) ?? "", c.env.ADMIN_JWT_SECRET);
     await writeSettingsAudit(c.env, key as SettingsKey, claims?.sub || "unknown", prev?.value ?? null, value);

@@ -1,0 +1,101 @@
+{
+  "snapshot": {
+    "rules": 504,
+    "enabled": 249
+  },
+  "tests": {
+    "unitAndApi": {
+      "files": 6,
+      "passed": 89
+    },
+    "generator": {
+      "passed": 2
+    },
+    "ui": {
+      "passed": 1,
+      "mocked": true,
+      "durationSeconds": 10.6
+    },
+    "types": {
+      "exit": 0
+    },
+    "independentReview": {
+      "general": "approved",
+      "cloudflare": "approved"
+    }
+  },
+  "liveImport": {
+    "verifiedAt": "2026-11-27T21:23:17.934551+00:00",
+    "base": "https://p.isuyee.com",
+    "mode": "existing-admin-settings-api",
+    "addedSignatures": [
+      "undici",
+      "node-fetch",
+      "axios",
+      "aiohttp",
+      "httpx",
+      "Scrapy",
+      "Java-http-client/",
+      "GuzzleHttp/",
+      "Acunetix",
+      "Nikto",
+      "Nuclei",
+      "zgrab",
+      "Mozilla/5.0 B2bSharedFlow"
+    ],
+    "addedCount": 13,
+    "readbackMatched": true,
+    "otherSettingsPreserved": true,
+    "structuredCatalogDeployed": false,
+    "nodeExactRuleDeployed": false,
+    "beforeSha256": "e3a6e17736507d6f6a0ba97b9f1c27a22367b26159cde8c1cfbcfd3c59b71c16",
+    "afterSha256": "f59d9c78c1ddb36875cf1db2de6e7d6f42a3dfb28e42c881df8a66a9fd282493"
+  },
+  "historicalReplay": {
+    "rows": 1343,
+    "newMatchesOnPriorFalse": {
+      "node": 55,
+      "undici": 152,
+      "B2bSharedFlow": 3
+    },
+    "rewroteHistory": false
+  },
+  "limits": {
+    "newEditorDeployed": false,
+    "remoteStage": "db unreachable",
+    "remoteHealthObservedAt": "2026-11-27T23:25:13.589Z",
+    "independentReview": "approved",
+    "fullPreflight": "see exact-HEAD Git receipt",
+    "productionP95Measured": false
+  },
+  "priorWorktreeTests": {
+    "unitAndApi": {
+      "files": 7,
+      "passed": 86,
+      "note": "85 passed together; additional snapshot regression passed in 5-test shared suite"
+    },
+    "generator": {
+      "passed": 2
+    },
+    "ui": {
+      "passed": 1,
+      "mocked": true,
+      "durationSeconds": 1.9
+    },
+    "runtimeTypes": {
+      "exit": 0
+    },
+    "webTypes": {
+      "exit": 0
+    },
+    "eslint": {
+      "exit": 0,
+      "warnings": 3
+    }
+  },
+  "runtimeProjection": {
+    "fullBytes": 111013,
+    "runtimeBytes": 32679,
+    "enabledRules": 249
+  }
+}

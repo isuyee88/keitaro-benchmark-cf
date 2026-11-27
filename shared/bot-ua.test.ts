@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { matchUaRule, mergeUaRules, validateUaRules, type BotUaRule } from "./bot-ua";
+import { importUaRules, matchUaRule, mergeUaRules, routingUaRules, validateUaRules, type BotUaRule } from "./bot-ua";
+import seed from "./bot-ua-seed.json";
 
 const rule = (changes: Partial<BotUaRule> = {}): BotUaRule => ({
   id: "custom-node",
@@ -13,6 +14,21 @@ const rule = (changes: Partial<BotUaRule> = {}): BotUaRule => ({
 });
 
 describe("editable Bot UA catalog", () => {
+  it("validates the public snapshot and keeps ordinary browser and app identities out of enabled matches", () => {
+    const rules = seed.rules as BotUaRule[];
+    expect(validateUaRules(rules)).toBeNull();
+    for (const ua of [
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",
+      "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0",
+      "WhatsApp/2.25.1",
+      "Mozilla/5.0 NodeBrowser/1.0",
+    ])
+      expect(matchUaRule(ua, rules)).toBeNull();
+    expect(matchUaRule("node", rules)?.match).toBe("exact");
+    expect(matchUaRule("undici", rules)).not.toBeNull();
+    expect(matchUaRule("Mozilla/5.0 B2bSharedFlow", rules)?.source).toBe("local-confirmed");
+  });
   it("recognizes exact script UAs without matching a browser containing the same word", () => {
     expect(matchUaRule("node", [rule()])?.id).toBe("custom-node");
     expect(matchUaRule("NODE", [rule()])?.id).toBe("custom-node");
@@ -40,5 +56,26 @@ describe("editable Bot UA catalog", () => {
     expect(validateUaRules([rule({ pattern: "a".repeat(257) })])).not.toBeNull();
     expect(validateUaRules([rule({ match: "regex" as never })])).not.toBeNull();
     expect(validateUaRules(Array.from({ length: 1001 }, (_, i) => rule({ id: `r${i}` })))).not.toBeNull();
+  });
+  it("moves identical legacy signatures to catalog control while preserving unrelated manual entries", () => {
+    const imported = importUaRules([], [rule()], " node \nManualAutomation");
+    expect(imported.extraSignatures).toBe("ManualAutomation");
+    expect(imported.rules).toEqual([rule()]);
+    const disabled = imported.rules.map((r) => ({ ...r, enabled: false }));
+    expect(importUaRules(disabled, [rule()], imported.extraSignatures).rules).toEqual(disabled);
+  });
+  it("bounds serialized UTF-8 bytes as well as character counts", () => {
+    const rules = Array.from({ length: 500 }, (_, i) => rule({ id: `r${i}`, comment: "测".repeat(500) }));
+    expect(validateUaRules(rules)).not.toBeNull();
+  });
+  it("keeps only enabled matching data in Campaign snapshots", () => {
+    const input = [
+      rule({ comment: "private editing note", source: "public-source" }),
+      rule({ id: "disabled", enabled: false }),
+    ];
+    const projected = routingUaRules(input);
+    expect(projected).toEqual([rule({ comment: "", source: "", category: "" })]);
+    expect(matchUaRule("node", projected)?.id).toBe(input[0].id);
+    expect(input[0].comment).toBe("private editing note");
   });
 });
