@@ -108,6 +108,11 @@ flowFavourites.post("/:id/attach", async (c) => {
     )
       return c.json({ ok: false, status: 409, error: "Cannot attach a self-referencing Transfer Flow" }, 409);
     const result = await attachFlows(c.env.DB, id, parsed.data.campaign_ids);
+    if (result.conflict)
+      return c.json(
+        { ok: false, status: 409, error: "The original Campaign already holds this Flow's routing slot" },
+        409,
+      );
     for (const campaignId of parsed.data.campaign_ids) await syncCampaign(c.env, campaignId);
     return c.json({ ok: true, ...result }, 201);
   } catch {

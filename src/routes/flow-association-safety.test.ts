@@ -223,7 +223,7 @@ describe("shared Flow association route safety", () => {
     let injected = false;
     DB.prepare = (sql: string) => {
       const statement = prepare(sql);
-      if (sql.startsWith("SELECT * FROM campaign_flows WHERE flow_id=? AND campaign_id=?")) {
+      if (sql.includes("FROM campaign_flows WHERE flow_id=? AND campaign_id=?")) {
         const bind = statement.bind.bind(statement);
         statement.bind = (...params: unknown[]) => {
           const bound = bind(...params);

@@ -25,7 +25,7 @@ import { independentActivationError, independentLandingGuard } from "./independe
 import { validateCampaignTransferTarget } from "./campaign-transfer";
 import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from "./tracking-readiness";
 import { prepareFlowDeliveryRuntime } from "./runtime-publication";
-import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
+import { guardSharedCampaignRoutes, prepareSourceCampaignRoutes } from "./campaign-lifecycle";
 import { flowCampaignIdsSql } from "./flow-visibility";
 import { prepareIndependentOfferTargets } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
@@ -57,6 +57,7 @@ const schemaFields = [
 ];
 /** Fields the B2a editor writes on the Flow row that the association also carries. */
 const ROUTING_FIELDS = ["weight", "position", "is_default", "state", "collect_clicks"] as const;
+const associationRoutingJson = `json_object(${ROUTING_FIELDS.map((field) => `'${field}',${field}`).join(",")})`;
 const collections = [
   {
     key: "rows",
@@ -337,7 +338,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const campaignScope = [
     ...new Set([...linkedCampaigns, ...(before?.campaign_id ? [String(before.campaign_id)] : [])]),
   ];
-  const sourceGuards: Array<(query: EntityQuery) => EntityQuery> = [];
+  const sourceGuards: EntityQuery[] = [];
   let sourceRoutesError: string | null = null;
   if (sourceChanged) {
     for (const campaignId of campaignScope) {
@@ -345,9 +346,19 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       // the same Campaign on both sides.
       const replacementCampaignId =
         campaignId === String(before?.campaign_id ?? "") ? (next.campaign_id ?? null) : campaignId;
-      const association = await c.env.DB.prepare("SELECT * FROM campaign_flows WHERE flow_id=? AND campaign_id=?")
-        .bind(id, campaignId)
-        .first<Record<string, unknown>>();
+      const snapshot = await c.env.DB.prepare(
+        `SELECT
+        (SELECT ${associationRoutingJson} FROM campaign_flows WHERE flow_id=? AND campaign_id=?) AS routing,
+        (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) AS generation`,
+      )
+        .bind(id, campaignId, campaignId)
+        .first<{ routing: string | null; generation: number | null }>();
+      const association = snapshot?.routing ? (JSON.parse(snapshot.routing) as Record<string, unknown>) : null;
+      sourceGuards.push({
+        sql: `(SELECT ${associationRoutingJson} FROM campaign_flows WHERE flow_id=flows.id AND campaign_id=?) IS ?
+          AND (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?`,
+        params: [campaignId, snapshot?.routing ?? null, campaignId, snapshot?.generation ?? null],
+      });
       // Project exactly the same field-wise propagation as mirrorFlowRoutingToAssociation.
       // A Campaign override survives even when another inherited field changes in this save.
       const effective: Record<string, unknown> = { ...data };
@@ -386,7 +397,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         sourceRoutesError = routes.error;
         break;
       }
-      sourceGuards.push(routes.guard);
+      sourceGuards.push(...routes.checks);
     }
   }
   if (sourceRoutesError) return invalid(c, sourceRoutesError, 409);
@@ -529,10 +540,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const parentParams = id
     ? [...q.params, before!.schema_revision, before!.runtime_revision, ...guardParams]
     : [...q.params, ...guardParams];
-  const parentQuery = sourceGuards.reduce((query, guard) => guard(query), {
-    sql: unguardedParentSql,
-    params: parentParams,
-  });
+  const parentQuery = guardSharedCampaignRoutes({ sql: unguardedParentSql, params: parentParams }, sourceGuards);
   const statements = [c.env.DB.prepare(parentQuery.sql).bind(...parentQuery.params)];
   if (id && before) {
     const propagation = flowRoutingAssociationQuery(

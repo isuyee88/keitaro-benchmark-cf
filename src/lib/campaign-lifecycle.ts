@@ -27,6 +27,49 @@ const activeFlows = `SELECT f.id AS id, f.schema_revision AS schema_revision, f.
     AND ${routing.state}='active'
   ORDER BY f.id`;
 
+type RouteCheck = { sql: string; params: unknown[] };
+type PreparedRoutes = { checks: RouteCheck[]; guard: (query: EntityQuery) => EntityQuery };
+
+function routeGuards(checks: RouteCheck[], create = false): PreparedRoutes {
+  return {
+    checks,
+    guard(query) {
+      const conditions = checks.map((check) => check.sql).join(" AND ");
+      return {
+        sql: create
+          ? query.sql.replace(/ VALUES \((.*)\)$/, ` SELECT $1 WHERE ${conditions}`)
+          : `${query.sql} AND ${conditions}`,
+        params: [...query.params, ...checks.flatMap((check) => check.params)],
+      };
+    },
+  };
+}
+
+/** Group internally generated predicates by shape so shared edits use bounded bindings. */
+export function guardSharedCampaignRoutes(query: EntityQuery, checks: RouteCheck[]): EntityQuery {
+  const groups = new Map<string, Map<string, unknown[]>>();
+  for (const check of checks) {
+    const snapshots = groups.get(check.sql) ?? new Map<string, unknown[]>();
+    snapshots.set(JSON.stringify(check.params), check.params);
+    groups.set(check.sql, snapshots);
+  }
+  const conditions: string[] = [];
+  const params = [...query.params];
+  for (const [sql, snapshots] of groups) {
+    if (!snapshots.values().next().value?.length) {
+      conditions.push(sql);
+      continue;
+    }
+    // These predicates use anonymous placeholders and fixed SQL literals. Snapshot values
+    // stay bound as data and are never interpolated in the statement.
+    let index = 0;
+    const predicate = sql.replace(/\?/g, () => `json_extract(checked_route.value,'$[${index++}]')`);
+    conditions.push(`NOT EXISTS (SELECT 1 FROM json_each(?) checked_route WHERE (${predicate}) IS NOT TRUE)`);
+    params.push(JSON.stringify([...snapshots.values()]));
+  }
+  return { sql: query.sql + conditions.map((condition) => ` AND ${condition}`).join(""), params };
+}
+
 /** Validate the prepared routing and bind its exact dependencies to the eventual write. */
 export async function prepareCampaignActivation(
   db: D1Database,
@@ -36,7 +79,7 @@ export async function prepareCampaignActivation(
   edit?: { flowId: string; replacement?: Record<string, unknown> },
   trackerOrigin?: string,
   environment: LandingPublicationEnvironment = {},
-): Promise<{ error: string } | { guard: (query: EntityQuery) => EntityQuery }> {
+): Promise<{ error: string } | PreparedRoutes> {
   const generation = campaignId
     ? await db
         .prepare("SELECT generation FROM flow_campaign_publications WHERE campaign_id=?")
@@ -130,34 +173,24 @@ export async function prepareCampaignActivation(
     manifest.filter((ref) => ref.type === "offer").map((ref) => ref.id),
   );
   if ("error" in originalOffers) return { error: `Offer ${originalOffers.offerId}: ${originalOffers.error}` };
-  return {
-    guard(query) {
-      const predicates = [dependencyGuard, deliveryGuard.sql, offerGuard.sql, originalOffers.sql];
-      const params: unknown[] = [
-        JSON.stringify(manifest),
-        ...deliveryGuard.params,
-        ...offerGuard.params,
-        ...originalOffers.params,
-      ];
-      if (campaignId) {
-        predicates.push("(SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?");
-        params.push(campaignId, generation?.generation ?? null);
-        // Revisions express the exact checked Flow set; publication generation also
-        // covers child-row writes, moves, inserts and deletes during validation.
-        predicates.push(
-          `(SELECT json_group_array(json_array(id,schema_revision,runtime_revision)) FROM (${activeFlows}))=?`,
-        );
-        params.push(
-          campaignId,
-          JSON.stringify(revisions.map((row) => [row.id, row.schema_revision, row.runtime_revision])),
-        );
-      }
-      const sql = campaignId
-        ? `${query.sql} AND ${predicates.join(" AND ")}`
-        : query.sql.replace(/ VALUES \((.*)\)$/, ` SELECT $1 WHERE ${predicates.join(" AND ")}`);
-      return { sql, params: [...query.params, ...params] };
-    },
-  };
+  const checks: RouteCheck[] = [
+    { sql: dependencyGuard, params: [JSON.stringify(manifest)] },
+    deliveryGuard,
+    offerGuard,
+    originalOffers,
+  ];
+  if (campaignId) {
+    checks.push({
+      sql: "(SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?",
+      params: [campaignId, generation?.generation ?? null],
+    });
+    // Generation also covers child-row writes, moves, inserts and deletes during validation.
+    checks.push({
+      sql: `(SELECT json_group_array(json_array(id,schema_revision,runtime_revision)) FROM (${activeFlows}))=?`,
+      params: [campaignId, JSON.stringify(revisions.map((row) => [row.id, row.schema_revision, row.runtime_revision]))],
+    });
+  }
+  return routeGuards(checks, !campaignId);
 }
 
 /**
@@ -179,25 +212,18 @@ export async function prepareSourceCampaignRoutes(
   trackerOrigin?: string,
   environment: LandingPublicationEnvironment = {},
   scopeCampaignId?: string,
-): Promise<{ error: string; campaignId: string } | { guard: (query: EntityQuery) => EntityQuery }> {
+): Promise<{ error: string; campaignId: string } | PreparedRoutes> {
   const campaignId = scopeCampaignId || String(before.campaign_id || "");
-  const guardFlow = (query: EntityQuery): EntityQuery => ({
-    sql: `${query.sql} AND EXISTS (SELECT 1 FROM flows preserved WHERE preserved.id=? AND preserved.state IS ? AND preserved.campaign_id IS ? AND preserved.schema_revision IS ? AND preserved.runtime_revision IS ? AND preserved.archived_at IS NULL)`,
-    params: [
-      ...query.params,
-      before.id,
-      before.state,
-      before.campaign_id,
-      before.schema_revision,
-      before.runtime_revision,
-    ],
-  });
-  if (!campaignId || before.state !== "active") return { guard: guardFlow };
+  const guardFlow: RouteCheck = {
+    sql: `EXISTS (SELECT 1 FROM flows preserved WHERE preserved.id=? AND preserved.state IS ? AND preserved.campaign_id IS ? AND preserved.schema_revision IS ? AND preserved.runtime_revision IS ? AND preserved.archived_at IS NULL)`,
+    params: [before.id, before.state, before.campaign_id, before.schema_revision, before.runtime_revision],
+  };
+  if (!campaignId || before.state !== "active") return routeGuards([guardFlow]);
   const campaign = await db
     .prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
     .bind(campaignId)
     .first<Record<string, unknown>>();
-  if (!campaign) return { guard: guardFlow };
+  if (!campaign) return routeGuards([guardFlow]);
   const remaining =
     campaign.state === "active"
       ? await prepareCampaignActivation(
@@ -212,29 +238,27 @@ export async function prepareSourceCampaignRoutes(
           trackerOrigin,
           environment,
         )
-      : { guard: (query: EntityQuery) => query };
+      : { checks: [] };
   if ("error" in remaining)
     return {
       campaignId,
       error: `Campaign ${campaignId} must retain an executable route; configure an active fallback Offer or deactivate the Campaign first. ${remaining.error}`,
     };
-  return {
-    guard(query) {
-      const guarded = remaining.guard(guardFlow(query));
-      return {
-        sql: `${guarded.sql} AND EXISTS (SELECT 1 FROM campaigns WHERE id=? AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND domain_id IS ? AND archived_at IS NULL)`,
-        params: [
-          ...guarded.params,
-          campaignId,
-          campaign.state,
-          campaign.default_offer_id,
-          campaign.flow_rotation,
-          campaign.bind_visitors,
-          campaign.domain_id,
-        ],
-      };
+  return routeGuards([
+    guardFlow,
+    ...remaining.checks,
+    {
+      sql: "EXISTS (SELECT 1 FROM campaigns WHERE id=? AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND domain_id IS ? AND archived_at IS NULL)",
+      params: [
+        campaignId,
+        campaign.state,
+        campaign.default_offer_id,
+        campaign.flow_rotation,
+        campaign.bind_visitors,
+        campaign.domain_id,
+      ],
     },
-  };
+  ]);
 }
 
 /** Validate the effective per-Campaign route and bind that snapshot to an association write. */

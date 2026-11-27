@@ -137,31 +137,6 @@ async function flowRoutingSeed(db: D1Database, flowId: string): Promise<FlowRout
   return row ? row : null;
 }
 
-/** The Default/Forced kind occupying each Campaign, ignoring one Flow's own association. */
-async function occupiedKinds(
-  db: D1Database,
-  campaignIds: string[],
-  ignoreFlowId?: string,
-): Promise<Map<string, Set<number>>> {
-  const out = new Map<string, Set<number>>();
-  for (const chunk of chunks(campaignIds)) {
-    const result = await db
-      .prepare(
-        `SELECT campaign_id, is_default FROM campaign_flows
-         WHERE is_default IN (1, 2) AND flow_id <> ? AND campaign_id IN (${chunk.map(() => "?").join(",")})`,
-      )
-      .bind(ignoreFlowId ?? "", ...chunk)
-      .all<{ campaign_id: unknown; is_default: unknown }>();
-    for (const row of result.results ?? []) {
-      const key = String(row.campaign_id);
-      const set = out.get(key) ?? new Set<number>();
-      set.add(Number(row.is_default));
-      out.set(key, set);
-    }
-  }
-  return out;
-}
-
 /**
  * `flows.campaign_id` 已降级为**派生镜像**，仅为回滚读路径与旧工具保留（见 flow-visibility.ts）。
  * 每次关联集变化后重算：有剩余关联取最小的那个，没有则 NULL。
@@ -195,74 +170,61 @@ export async function attachFlows(
   db: D1Database,
   flowId: string,
   campaignIds: Iterable<string>,
-): Promise<{ attached: number; skipped: number }> {
-  if (!ID.test(flowId)) return { attached: 0, skipped: [...ids(campaignIds)].length };
+): Promise<{ attached: number; skipped: number; conflict?: "legacy_slot" }> {
   const requested = ids(campaignIds);
-  if (requested.length === 0) return { attached: 0, skipped: 0 };
-  if (!(await activeIds(db, "flows", [flowId])).has(flowId)) return { attached: 0, skipped: requested.length };
+  if (!ID.test(flowId) || requested.length === 0) return { attached: 0, skipped: requested.length };
   const campaigns = await activeIds(db, "campaigns", requested);
   const seed = await flowRoutingSeed(db, flowId);
-  if (!seed) return { attached: 0, skipped: requested.length };
-  const occupied = await occupiedKinds(db, [...campaigns], flowId);
-  const insert = async (campaignId: string, kind: number) => {
-    const results = await db.batch([
-      // Materialize a live legacy owner before the first new association takes authority.
-      // Otherwise attaching to B would make A's mirror-only route disappear.
-      db
-        .prepare(
-          `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
-        SELECT f.campaign_id, f.id, f.weight, f.position,
-          CASE WHEN EXISTS (SELECT 1 FROM campaign_flows held WHERE held.campaign_id=f.campaign_id AND held.is_default=f.is_default AND f.is_default<>0)
-            THEN 0 ELSE f.is_default END, f.state, f.collect_clicks
-        FROM flows f JOIN campaigns owner ON owner.id=f.campaign_id AND owner.archived_at IS NULL
-        WHERE f.id=? AND f.archived_at IS NULL AND f.campaign_id<>?
-          AND f.schema_revision=? AND f.runtime_revision=?
-          AND NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id=CAST(f.id AS TEXT))
-        ON CONFLICT DO NOTHING`,
-        )
-        .bind(flowId, campaignId, seed.schema_revision, seed.runtime_revision),
-      db
-        .prepare(
-          `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
-         SELECT ?, ?, ?, ?, ?, ?, ?
-         WHERE EXISTS (SELECT 1 FROM flows WHERE id = ? AND archived_at IS NULL
-           AND schema_revision=? AND runtime_revision=?
-           AND (action_type IS NOT 'send_to_campaign' OR trim(action_payload) <> ?))
-           AND EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND archived_at IS NULL)
-         ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
-        )
-        .bind(
-          campaignId,
-          flowId,
-          Number(seed.weight),
-          Number(seed.position),
-          kind,
-          String(seed.state),
-          Number(seed.collect_clicks),
-          flowId,
-          seed.schema_revision,
-          seed.runtime_revision,
-          campaignId,
-          campaignId,
-        ),
-      db.prepare("SELECT changes() AS attached"),
-    ]);
-    return Number((results[2].results?.[0] as { attached?: number } | undefined)?.attached ?? 0);
-  };
-  let attached = 0;
-  for (const campaignId of requested) {
-    if (!campaigns.has(campaignId)) continue;
-    const wanted = Number(seed.is_default);
-    const kind = wanted !== 0 && (occupied.get(campaignId)?.has(wanted) ?? false) ? 0 : wanted;
-    let result = await insert(campaignId, kind);
-    // The slot may be taken between the read above and this write; keep the Flow attached rather
-    // than surfacing a UNIQUE failure from a partial index the caller cannot see.
-    if (result === 0 && kind !== 0) result = await insert(campaignId, 0);
-    attached += result;
-  }
-  // A brand-new shared Flow keeps a mirror while it has associations, so rollback reads and the
-  // runtime-preparation scope can still find it without going through campaign_flows.
-  if (attached > 0) await refreshFlowCampaignMirror(db, flowId);
+  if (!seed || !campaigns.size) return { attached: 0, skipped: requested.length };
+  // A live mirror-only route keeps its original kind. Silently making it Regular can
+  // drop a zero-weight Default or change the routing order of a Forced Flow.
+  const legacyConflict = `EXISTS (
+    SELECT 1 FROM campaigns owner JOIN campaign_flows held ON held.campaign_id=CAST(owner.id AS TEXT)
+    WHERE owner.id=f.campaign_id AND owner.archived_at IS NULL AND owner.state='active'
+      AND f.state='active' AND f.is_default IN (1,2) AND held.is_default=f.is_default
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id=CAST(f.id AS TEXT)))`;
+  const matchesSeed = "f.id=? AND f.archived_at IS NULL AND f.schema_revision=? AND f.runtime_revision=?";
+  const kindAt = (campaign: string) => `CASE WHEN f.is_default IN (1,2) AND EXISTS (
+    SELECT 1 FROM campaign_flows held WHERE held.campaign_id=${campaign} AND held.is_default=f.is_default
+  ) THEN 0 ELSE f.is_default END`;
+  const targetIds = JSON.stringify([...campaigns]);
+  const targets = `SELECT CAST(target.id AS TEXT) AS id FROM json_each(?) requested
+    JOIN campaigns target ON target.id=requested.value AND target.archived_at IS NULL
+    WHERE f.action_type IS NOT 'send_to_campaign' OR trim(f.action_payload) <> CAST(target.id AS TEXT)`;
+  const results = await db.batch([
+    db
+      .prepare(`SELECT 1 FROM flows f WHERE ${matchesSeed} AND ${legacyConflict}`)
+      .bind(flowId, seed.schema_revision, seed.runtime_revision),
+    // Materialize the old owner before another association takes authority. If the owner
+    // is explicitly requested, let the second statement insert and count it instead.
+    db
+      .prepare(
+        `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
+      SELECT f.campaign_id, f.id, f.weight, f.position, ${kindAt("f.campaign_id")}, f.state, f.collect_clicks
+      FROM flows f JOIN campaigns owner ON owner.id=f.campaign_id AND owner.archived_at IS NULL
+      WHERE ${matchesSeed}
+        AND EXISTS (${targets}) AND f.campaign_id NOT IN (${targets})
+        AND NOT ${legacyConflict}
+        AND NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id=CAST(f.id AS TEXT))
+      ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
+      )
+      .bind(flowId, seed.schema_revision, seed.runtime_revision, targetIds, targetIds),
+    db
+      .prepare(
+        `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
+      SELECT CAST(target.id AS TEXT), f.id, f.weight, f.position, ${kindAt("CAST(target.id AS TEXT)")}, f.state, f.collect_clicks
+      FROM flows f JOIN json_each(?) requested
+      JOIN campaigns target ON target.id=requested.value AND target.archived_at IS NULL
+      WHERE ${matchesSeed} AND NOT ${legacyConflict}
+        AND (f.action_type IS NOT 'send_to_campaign' OR trim(f.action_payload) <> CAST(target.id AS TEXT))
+      ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
+      )
+      .bind(targetIds, flowId, seed.schema_revision, seed.runtime_revision),
+    db.prepare("SELECT changes() AS attached"),
+    db.prepare(`${MIRROR_UPDATE_SQL} AND changes() > 0`).bind(flowId, flowId),
+  ]);
+  if (results[0].results?.length) return { attached: 0, skipped: requested.length, conflict: "legacy_slot" };
+  const attached = Number((results[3].results?.[0] as { attached?: number } | undefined)?.attached ?? 0);
   return { attached, skipped: requested.length - attached };
 }
 
