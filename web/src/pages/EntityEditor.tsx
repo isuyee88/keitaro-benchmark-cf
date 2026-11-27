@@ -1520,7 +1520,8 @@ export default function EntityEditor({
       updateFlowAssociation(flowId, String(id), patch),
     onSuccess: async () => {
       setFlowActionError("");
-      await flowsQ.refetch();
+      // Invalidate both Favourite variants; the inactive one otherwise stays fresh for 60s.
+      await qc.invalidateQueries({ queryKey: ["entities", "flows", "campaign", id] });
       flowStatsQ.refetch();
     },
     // 409 = 该 Campaign 已有别的 Default/Forced Flow；原地报错，绝不做乐观更新。
@@ -1532,10 +1533,9 @@ export default function EntityEditor({
   });
   const detachMutation = useMutation({
     mutationFn: (flowId: string) => detachFlowFromCampaign(flowId, String(id)),
-    onSuccess: () => {
+    onSuccess: async (_, flowId) => {
       setFlowActionError("");
-      void refreshEntityCache(qc, "flows");
-      void flowsQ.refetch();
+      await refreshEntityCache(qc, "flows", [flowId]);
       flowStatsQ.refetch();
     },
     onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),

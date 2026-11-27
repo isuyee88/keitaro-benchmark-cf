@@ -62,22 +62,35 @@ export default function FlowAttachDialog({
 
   const attach = useMutation({
     mutationFn: async (flows: EntityRow[]) => {
-      let attachedCount = 0;
-      let skipped = 0;
+      let progress = { attached: 0, skipped: 0, flowIds: [] as string[] };
       for (const flow of flows) {
         // One request per Flow: the endpoint links this Flow to a Campaign list, so a multi-select
         // of Flows cannot collapse into a single call without inventing a second API.
-        const outcome = await attachFlowToCampaigns(String(flow.id), [campaignId]);
-        attachedCount += outcome.attached;
-        skipped += outcome.skipped;
+        try {
+          const outcome = await attachFlowToCampaigns(String(flow.id), [campaignId]);
+          progress = {
+            attached: progress.attached + outcome.attached,
+            skipped: progress.skipped + outcome.skipped,
+            flowIds: [...progress.flowIds, String(flow.id)],
+          };
+        } catch (error) {
+          // Earlier requests are already committed. Retain their results and leave the failed
+          // and unattempted selections available instead of reporting the whole batch as failed.
+          return {
+            ...progress,
+            failure: `Could not attach "${String(flow.name ?? flow.id)}": ${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
       }
-      return { attached: attachedCount, skipped };
+      return { ...progress, failure: null };
     },
     onSuccess: async (outcome) => {
-      setFailure(null);
-      setSelected([]);
-      setResult(outcome);
-      await refreshEntityCache(client, "flows");
+      setFailure(outcome.failure);
+      setSelected((current) => current.filter((id) => !outcome.flowIds.includes(id)));
+      setResult(outcome.flowIds.length ? outcome : null);
+      // Membership and revisions are also cached in previously opened Flow details.
+      // Refresh completed writes even when a later Flow failed to attach.
+      await refreshEntityCache(client, "flows", outcome.flowIds);
       onAttached();
     },
     onError: (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
@@ -207,6 +220,7 @@ export default function FlowAttachDialog({
             disabled={chosen.length === 0 || attach.isPending}
             onClick={() => {
               setResult(null);
+              setFailure(null);
               attach.mutate(chosen);
             }}
           >
