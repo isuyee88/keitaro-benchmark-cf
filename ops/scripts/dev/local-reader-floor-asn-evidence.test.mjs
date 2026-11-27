@@ -3,22 +3,35 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { execFileSync } from "node:child_process";
 import { digest } from "./local-upload-confirmation-evidence.mjs";
 import { recoveryFixture, businessFixture } from "./local-reader-floor-recovery.fixtures.mjs";
 import { validateRecoveryBusiness } from "./local-reader-floor-business-evidence.mjs";
 const api = await import("./local-reader-floor-asn-evidence.mjs").catch(() => ({}));
+const HISTORICAL_INSTALLED_SHA = "3eaad254fd6957fae919115dfabd561494315144";
+const HISTORICAL_INSTALLED_TREE = "8fb9f0007a3103b5f9aabbb5e5153e89a92bc82b8";
 
 export function asnFixture() {
   const context = {
-    installed: { sha: "a".repeat(40), tree: "b".repeat(40) },
+    installed: { sha: HISTORICAL_INSTALLED_SHA, tree: HISTORICAL_INSTALLED_TREE },
     tool: { sha: "c".repeat(40) },
     expectedRemote: { accountId: "d1215a30b84b673ef0367010b0e78c10" },
   };
   const root = fileURLToPath(new URL("../../../", import.meta.url));
-  const gitRead = ([, spec]) =>
-    spec.endsWith("reader-floor-asn-contract.mjs")
+  const gitRead = ([, spec]) => {
+    const separator = spec.indexOf(":");
+    const path = spec.slice(separator + 1);
+    if (spec.startsWith(`${HISTORICAL_INSTALLED_SHA}:`)) {
+      return execFileSync("git", ["show", `${HISTORICAL_INSTALLED_SHA}:${path}`], {
+        cwd: root,
+        encoding: "utf8",
+        windowsHide: true,
+      });
+    }
+    return path === "ops/scripts/dev/reader-floor-asn-contract.mjs"
       ? "collector"
-      : readFileSync(resolve(root, spec.slice(spec.indexOf(":") + 1)), "utf8");
+      : readFileSync(resolve(root, path), "utf8");
+  };
   const generation = "reviewed-generation",
     prefix = `ipdb:idx:${generation}:`;
   const rows = [
