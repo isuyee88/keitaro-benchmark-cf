@@ -128,6 +128,61 @@ test("conversions: legacy context snapshot survives paging, browser history and 
 });
 
 for (const kind of ["clicks", "conversions"] as const) {
+  for (const expired of [false, true]) {
+    test(`${kind}: deep bookmark survives ${expired ? "expired session" : "signed out"} login`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date(INITIAL));
+      if (!expired) await page.addInitScript(() => localStorage.removeItem("admin.token"));
+      const { requests, rows } = await mockLog(page, kind, 25026);
+      if (expired) {
+        await page.route(`**/api/admin/${kind}?**`, (route) => route.fulfill({ status: 401, json: { ok: false } }), {
+          times: 1,
+        });
+      }
+      await page.route("**/api/admin/auth/login", (route) =>
+        route.fulfill({ json: { ok: true, token: "e2e-restored" } }),
+      );
+      const documents: string[] = [];
+      page.on("request", (request) => {
+        if (request.resourceType() === "document") documents.push(request.url());
+      });
+      const chain = Array.from({ length: 999 }, (_, index) => {
+        const row = rows[(index + 1) * 25 - 1];
+        return { before: row.ts, beforeId: kind === "clicks" ? row.clickId : row.id };
+      });
+      const fragment = new URLSearchParams({ cursors: JSON.stringify([null, ...chain]) });
+      const params = new URLSearchParams({
+        cols: kind === "clicks" ? "clickId" : "conversionId",
+        snapshot: INITIAL,
+        since: "2026-11-10T00:00:00.000Z",
+        until: INITIAL,
+        page: "999",
+      });
+      await page.goto(`/reports/${kind}?${params}#${fragment}`);
+      await expect(page.getByLabel("用户名")).toBeVisible();
+      const loginUrl = new URL(page.url());
+      expect(loginUrl.pathname).toBe("/login");
+      expect(loginUrl.search.length).toBeLessThan(600);
+      expect(loginUrl.hash.length).toBeGreaterThan(65_536);
+      await page.getByLabel("用户名").fill("admin");
+      await page.getByLabel("密码").fill("e2e-mock-password");
+      await page.getByRole("button", { name: "登录", exact: true }).click();
+      await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
+      const first = rows[24975];
+      await expect(
+        page.getByRole("button", {
+          name: `View ${kind === "clicks" ? "click" : "conversion"} details ${kind === "clicks" ? first.clickId : first.conversionId}`,
+          exact: true,
+        }),
+      ).toBeVisible();
+      expect(requests.at(-1)?.searchParams.get("before")).toBe(rows[24974].ts);
+      expect(
+        documents.every((value) => {
+          const url = new URL(value);
+          return (url.pathname + url.search).length < 600;
+        }),
+      ).toBe(true);
+    });
+  }
   test(`${kind}: deep default cursor link reopens through the document server and preserves navigation`, async ({
     page,
   }) => {

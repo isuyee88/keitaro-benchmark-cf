@@ -1,5 +1,6 @@
 import { markAdminWrite } from "./admin-fresh-read";
 import { clearToken, getToken } from "./auth";
+import { loginRedirect } from "./login-return";
 
 // 统一 API 客户端：解析 api-plan §2.1 的统一信封，抛出带 status/code 的 ApiError。
 // 鉴权：自动附加 Bearer token；401 时清 token 并跳登录（登录端点自身除外）。
@@ -104,8 +105,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     if (res.status === 401 && path !== "/api/admin/auth/login") {
       clearToken();
       if (typeof window !== "undefined" && window.location.pathname !== "/login") {
-        const next = encodeURIComponent(window.location.pathname + window.location.search);
-        window.location.assign(`/login?next=${next}`);
+        window.location.assign(loginRedirect(window.location));
       }
     }
     const message = body?.error ?? `HTTP ${res.status}`;
