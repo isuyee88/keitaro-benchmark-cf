@@ -270,8 +270,9 @@ describe("independent Flow drafts (#242)", () => {
     // Campaign fallback is part of the same routing snapshot as parent and children.
     expect(batch.mock.calls[0][0]).toHaveLength(6);
   });
-  it("keeps pools on archive/restore and removes them on permanent purge", async () => {
-    const row = await create();
+  it("keeps unassigned Flow pools on archive/restore and removes them on permanent purge", async () => {
+    const row = await create({ campaign_id: null });
+    expect((await get(row.id)).campaign_ids).toEqual([]);
     expect((await call("DELETE", `/api/admin/flows/${row.id}`)).status).toBe(200);
     expect(
       (
@@ -284,7 +285,7 @@ describe("independent Flow drafts (#242)", () => {
     ).toBe(404);
     expect((await call("POST", `/api/admin/archive/flows/${row.id}/restore`)).status).toBe(200);
     expect((await get(row.id)).landing_pool).toEqual(draft().landing_pool);
-    await call("DELETE", `/api/admin/flows/${row.id}`);
+    expect((await call("DELETE", `/api/admin/flows/${row.id}`)).status).toBe(200);
     expect((await call("DELETE", `/api/admin/archive/flows/${row.id}`)).status).toBe(200);
     for (const table of ["flow_schema_rows", "flow_landing_pool", "flow_offer_pool"])
       expect(DB.raw.prepare(`SELECT id FROM ${table} WHERE flow_id=?`).all(row.id)).toEqual([]);
@@ -443,9 +444,10 @@ describe("independent Flow drafts (#242)", () => {
   });
 
   it.each(["bulk", "retention"])("removes all Flow children during %s purge", async (kind) => {
-    const row = await create();
+    const row = await create({ campaign_id: null });
+    expect((await get(row.id)).campaign_ids).toEqual([]);
     DB.raw.prepare("INSERT INTO flow_schema_rows (flow_id,landing_id,offer_id) VALUES (?,?,?)").run(row.id, "1", "1");
-    await call("DELETE", `/api/admin/flows/${row.id}`);
+    expect((await call("DELETE", `/api/admin/flows/${row.id}`)).status).toBe(200);
     if (kind === "retention") {
       DB.raw.prepare("UPDATE flows SET archived_at=? WHERE id=?").run("2000-01-01T00:00:00Z", row.id);
       expect((await call("GET", "/api/admin/archive?entity=flows")).status).toBe(200);

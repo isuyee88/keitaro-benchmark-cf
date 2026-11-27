@@ -10,6 +10,14 @@ afterEach(() => {
 });
 
 describe("API validation errors", () => {
+  it("keeps deep bookmark fragments out of the login HTTP query after a 401", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ok: false }, { status: 401 })));
+    const assign = vi.fn();
+    const hash = "#cursors=" + "x".repeat(70_000);
+    vi.stubGlobal("window", { location: { pathname: "/reports/clicks", search: "?page=999", hash, assign } });
+    await expect(apiFetch("/api/admin/clicks")).rejects.toMatchObject({ status: 401 });
+    expect(assign).toHaveBeenCalledWith("/login?next=%2Freports%2Fclicks%3Fpage%3D999" + hash);
+  });
   it("retains the API deadline with a caller signal without aborting that caller", async () => {
     vi.useFakeTimers();
     const fetch = vi.fn().mockImplementation(

@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { flowCampaignLinkSql } from "./flow-visibility";
 import { rollupFlowClickHour } from "./flow-click-ledger";
 import { VALID_RECEIPT } from "./flow-click-ledger-store";
 import {
@@ -68,7 +69,9 @@ export async function runFlowClickLedger(
       const result = await bounded(() =>
         env.DB.prepare(
           `SELECT CAST(c.id AS TEXT) AS campaignId,MIN(f.created_at) AS createdAt
-        FROM campaigns c JOIN flows f ON f.campaign_id=c.id
+        FROM campaigns c
+        JOIN (${flowCampaignLinkSql()}) link ON link.campaign_id=CAST(c.id AS TEXT)
+        JOIN flows f ON f.id=link.flow_id
         WHERE c.archived_at IS NULL AND f.archived_at IS NULL AND c.id>?
         GROUP BY c.id ORDER BY c.id ASC LIMIT ?`,
         )

@@ -5,6 +5,7 @@
 //   node ops/run.mjs deploy staging|prod [--yes] [--bypass] # strict default; bypass skips evidence gates only
 //   node ops/run.mjs confirm-upload <release-uuid> [--observe] [--yes]
 //   node ops/run.mjs recover-rollback <release-uuid> [--yes]  # 只读核实人工恢复；补写 rollback 证据与恢复索引
+//   node ops/run.mjs verify-reader-floor <original-release-uuid> --yes # #453 固定现役部署只读补证
 //   node ops/run.mjs d1 migrate staging|prod   # → expand-only 守卫 → 共享生产 D1 apply
 //   node ops/run.mjs health <base>             # curl /api/health 200
 // 详见 ops/runbook/local-release.md。
@@ -128,6 +129,11 @@ try {
     const { recoverRollback } = await import("./scripts/dev/recover-rollback.mjs");
     const result = await recoverRollback({ releaseId });
     console.log(`[recover-rollback] ${result.kind}`);
+  } else if (cmd === "verify-reader-floor") {
+    const { parseReaderFloorRecoveryArgs } = await import("./scripts/dev/local-reader-floor-recovery.mjs");
+    const { verifyReaderFloor } = await import("./scripts/dev/local-reader-floor-recovery-adapter.mjs");
+    const result = await verifyReaderFloor(parseReaderFloorRecoveryArgs(rest.slice(1)));
+    console.log(`[verify-reader-floor] ${result.outcome}; kind=${result.kind}; evidence=${result.evidenceSha256}`);
   } else if (cmd === "d1") {
     const d1sub = rest[1]; // "migrate"
     const env = rest[2];
@@ -144,6 +150,7 @@ try {
   node ops/run.mjs deploy prod [--yes] [--bypass]
   node ops/run.mjs confirm-upload <original-release-uuid> [--observe] [--yes]
   node ops/run.mjs recover-rollback <release-uuid> [--yes]
+  node ops/run.mjs verify-reader-floor <original-release-uuid> --yes
   node ops/run.mjs d1 migrate staging|prod
   node ops/run.mjs health <base>`);
   }

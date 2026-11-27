@@ -37,6 +37,10 @@ interface CapacityOfferRow {
   network_offer_parameters?: string | null;
   name?: string;
   values_json?: string | null;
+  /** 单次 LEFT JOIN 带出的物化计数器列（缺行时为 null）。 */
+  cap_total_used?: number | null;
+  cap_day_key?: string | null;
+  cap_day_used?: number | null;
 }
 
 /** Civil dates stay ordered across DST; find their actual UTC boundaries without assuming 24-hour days. */
@@ -85,11 +89,14 @@ const USAGE_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters, C
 // #379 点击热路径的 Offer 读取（O(1)）：只读 offer 行 + 它的单个 network 参数，绝不 JOIN conversions。
 // 注意 EXPLAIN QUERY PLAN 守卫不变式：热容量路径不得触碰 conversions 表（那是配额守卫）。
 // 与原来的 USAGE_LITE_SQL 相比去掉 `o.conversion_timezone IS ?` 守卫——单次读取内不存在时区切换竞态。
-const HOT_OFFER_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters
+// #perf 热路径单次往返：早期实现先读 offer 行、若 cap 开启再读计数器（两次串行 D1 往返，
+// Worker 与主库跨区时每次都是数十毫秒）。改为一条 LEFT JOIN 同时取回两者，cap 开关都只花一次往返；
+// 计数器缺行时三列为 NULL，语义与 `counter?.x ?? 0` 等价。
+export const HOT_OFFER_SQL = `SELECT o.*, n.offer_parameters AS network_offer_parameters,
+  c.total_used AS cap_total_used, c.day_key AS cap_day_key, c.day_used AS cap_day_used
 FROM offers o LEFT JOIN networks n ON n.id=o.network_id AND n.status='active' AND n.archived_at IS NULL
+LEFT JOIN offer_capacity_counters c ON c.offer_id = CAST(o.id AS TEXT)
 WHERE o.id = ? AND o.archived_at IS NULL`;
-// #379 物化计数器读取（每 Offer 一行，O(1)）。day_used 只对应当前 day_key 的民事日。
-const COUNTER_READ_SQL = `SELECT total_used, day_key, day_used FROM offer_capacity_counters WHERE offer_id = ?`;
 type UsageRow = CapacityOfferRow & { total_used: number; day_used: number };
 
 function capacityFromUsage(usage: UsageRow, window: ReturnType<typeof offerCapacityDay>): OfferCapacity {
@@ -187,6 +194,7 @@ async function loadCapacity(db: D1Database, offerId: string, nowMs: number, skip
   // 该分支被 resolveCapacityOffer（点击分流）调用；EXPLAIN QUERY PLAN 守卫要求热路径不触碰 conversions 表。
   if (skipCounts) {
     const session = primary(db);
+    // 单次往返：offer 行 + network 参数 + 物化计数器（LEFT JOIN 一次取回，见 HOT_OFFER_SQL 注释）。
     const hot = await session.prepare(HOT_OFFER_SQL).bind(offerId).first<CapacityOfferRow>();
     if (!hot) return null;
     const timezone = hot.conversion_timezone || "UTC";
@@ -195,16 +203,13 @@ async function loadCapacity(db: D1Database, offerId: string, nowMs: number, skip
     if (hot.conversion_cap_enabled !== 1) {
       return { row: hot, capacity: capacityFromUsage({ ...hot, total_used: 0, day_used: 0 }, window) };
     }
-    // 已开 cap：读物化 counter（每 Offer 一行）。day_key 与当前民事日一致时才采用 day_used。
-    const counter = await session
-      .prepare(COUNTER_READ_SQL)
-      .bind(offerId)
-      .first<{ total_used: number; day_key: string | null; day_used: number }>();
+    // 已开 cap：计数器行已随上面的 LEFT JOIN 一并取回（counter 缺行 → 三列 NULL → 按 0 计）。
+    // day_key 与当前民事日一致时才采用 day_used。
     const usage: UsageRow = {
       ...hot,
-      total_used: counter?.total_used ?? 0,
+      total_used: hot.cap_total_used ?? 0,
       // 计数器只留"最近一天"；非当天的一天按 0 计（当天有真实转化会由递增把 day_key 拉回今天）。
-      day_used: counter?.day_key === window.localDate ? (counter?.day_used ?? 0) : 0,
+      day_used: hot.cap_day_key === window.localDate ? (hot.cap_day_used ?? 0) : 0,
     };
     return { row: hot, capacity: capacityFromUsage(usage, window) };
   }

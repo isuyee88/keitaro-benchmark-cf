@@ -30,15 +30,19 @@ mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆
 
 ## 本地验证、PR 与 Cloudflare 发布（2026-11-14 用户修订）
 
-husky pre-commit 仅运行 lint-staged；pre-push 运行一次本地快速检查：lint（含格式）、typecheck、unit 和 ops 脚本自检。仅对干净工作树的确切 HEAD SHA + tree 写入 Git 内部 receipt，同一 HEAD 再推复用，提交变化自动失效；`--full` 强制重跑。
+husky pre-commit 仅运行 lint-staged。冻结模块后显式运行完整 preflight（lint、typecheck、unit、ops 与 Codex 自检），仅对干净确切 HEAD SHA + tree 写入 Git 内部 receipt。pre-push 校验实际待推送 ref，并在本地收据与 common-dir 归档全部 JSON 内容一致时复用完整结果；其他情况运行 lint/typecheck/hermetic ops 快检，不重复主业务全量 unit。提交变化自动失效，两个入口各自的 `--full` 仅强制重跑对应检查。hook 不后台发布 status，推送成功后显式 `--publish`。
 
 GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview E2E 作为日常交付前提。GitHub 保留代码、Issue、PR、独立审查和 commit status。正常推送后 `node ops/scripts/dev/preflight-push.mjs --publish` 发布 `local/preflight`；Git common directory 按 HEAD 归档真实收据，不能伪造原 Actions 成功状态。
 
 剩余差异按完整业务模块归并，同模块的页面、API、存储和运行消费者统一设计、实现及验收，不按单个 Issue、字段或节点逐次发布。使用 `npm run dev:remote` 连接模拟生产资源，集中完成创建/保存/重开、实际投放、回传及查询的模块业务链。`stage-verify.mjs` 记录 build/bundle、真实联调、源树、验收脚本与产物哈希；相同 HEAD/tree、环境、脚本、产物且归档证据匹配时复用，不反复运行全量浏览器。mock 与真实远端、代码测试与发布核验分别记账。模块归属及交接见 [模块交付契约](docs/module-delivery-plan.md)。
 
+2026-11-27 补充：`npm run dev:local` 一键运行完整迁移链、合成关联 fixture 与真实 Vite/workerd，使用本 worktree 下新的哈希隔离持久化目录、专用本地凭据和外发阻断，不重置已有 `.wrangler/state`。严格 stage 增加 `local-fixture+remote-contract`，本次仅用于 `development-tooling` 范围：本地 CRUD/保存/重开/关联/浏览器及本地 D1 batch/session 验证，与固定 `https://p.isuyee.com` 只读 API 契约分别归档。远端记录 `transport=http-api`、实际部署 tag/version/schema；不声称执行了待发布后端。脚本、fixture、迁移链、Git tree、产物变化使对应证据失效；网络失败撤销当前 stage 成功证书，但可复用未变的 build 和本地业务结果。业务 Worker/迁移/云端 AE、DO、边缘及真实 D1 会话一致性不在该工具 profile 的认证范围，相关模块继续使用完整远端业务证据或另经审查落实对应能力的 profile。旧 `local-remote` 收据兼容；不能编辑 JSON 冒充 `remoteBindings=true`。详见 [分层验证](docs/local-fixture-development.md)。
+
 经独立审查的模块 PR 正常合并后，在干净且等于远端 main 的 checkout 运行 `node ops/run.mjs deploy prod --yes`。该唯一入口核验 merged PR、PR head/merge tree、收据和产物，执行真实 D1 drift、expand-only 迁移、DO 生命周期、capture 撤销/注册、单次上传和必要的安全回滚。每次上线只做真实版本/健康/关键绑定的最小只读核验，不重复运行已在本地远程阶段通过的业务矩阵；全部模块完成后，对照原 HTML 和业务任务做一次全系统线上验收。历史 strict 8/0/0 证据保留原样，新的最小核验不得伪称执行了点击、转化或全流程。`--yes` 只免交互，不免门禁；禁止裸 `wrangler deploy`、直推 main、伪造证据和自动删除远端数据。阻塞/事故场景可显式使用 `deploy prod --yes --bypass`（须用户书面授权）：跳过 preflight/stage/reader-floor 证据门禁，但仍要求干净 exact-main、已合并 PR 的 head tree 一致、本地 build/bundle、标准 `gh-<sha>` tag 与可解析 release message，并完整执行 D1、DO、capture、单次上传与健康核验；release.json 记录 `evidenceMode=bypass`，且该发布不得作为后续 strict 模式的 reader floor。
 
 当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。按可独立回退的完整模块批次发布；仅协议读写兼容、不可逆迁移或实际依赖需要时拆批，并写明原因。发布脚本必须在审查后落实上述核验策略才能使用，不能用手工跳过旧门禁代替改代码。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；旧 Actions runbook仅保留历史调查材料。
+
+2026-11-27 #453 独立 authority 契约：经独立审查合入的 `verify-reader-floor <original-release-UUID> --yes` 只可为 release `e517e6f1-b89e-4125-8595-64067be7d82c`、version `08cf8f61-8845-44d9-a1cc-1bb5e7bb0fbc`、deployment `0f1e3d9e-ec98-4e2e-8fbe-02bf7dab7ecc` 建立 `verified-installed-floor`。原 success+bypass 归档保持原字节、原身份；新的独立证明才是 authority。入口须在干净 exact-main 上持现有 common-dir 锁，只读远端，重验原 PR/source/产物字节、同版本 ETag、协议/DO/资源、迁移与 capture，以及固定受审采集器产生的真实业务原始观察；health、fixture、成功标签均不能补业务缺口。产物 manifest 与 ETag 不能互作 SHA-256。真实业务采集在入口外，未证明则不得发索引。同版本新 deployment、secret successor、restoration 不继承该 authority；首版禁止使用它自动回滚并创建新 deployment，下一发布失败须留人工对账。下一次 strict 成功后仍按既有 strict 路径处理。详细输入、存档和幂等规则见本地发布手册。
 
 隔离的 Landing QA 接收器使用固定辅助入口 `node ops/scripts/dev/landing-qa-release.mjs --yes`，只允许 `keitaro-landing-qa` / `landing-qa.isuyee.com` 和单个 SQLite DO，共用上述发布锁及 PR/preflight 门禁。其独立本地 workerd/浏览器 stage 不代表跟踪平台远程业务验收；不得通过该入口发布跟踪 Worker、绑定其数据资源或执行删除。完整约束见本地发布手册第 7 节。
 

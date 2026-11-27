@@ -18,7 +18,14 @@ const click: ClickRow = {
   isBot: false,
   isUnique: false,
   cost: 0,
-  requestContext: { ip: "203.0.113.10", asn: 0, city: "Tokyo" },
+  requestContext: {
+    ip: "203.0.113.10",
+    asn: 0,
+    city: "Tokyo",
+    secFetchMode: "navigate",
+    secFetchDest: "document",
+    secFetchSite: "cross-site",
+  },
   context: { userAgent: "<img src=x onerror=alert(1)>", authorization: "never-render-secret", rawCf: { secret: true } },
   subIds: ["广告组一"],
 };
@@ -107,7 +114,7 @@ for (const kind of ["clicks", "conversions"] as const) {
         element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         return selected;
       });
-    expect(selected).toBe("campaign-a");
+    expect(selected).toBe("#campaign-a");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.evaluate(() => window.getSelection()?.removeAllRanges());
     await page.getByTestId("filters").click();
@@ -147,7 +154,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     const summary = page.getByRole("dialog").locator("summary");
     await expect(summary).toBeFocused();
     await summary.press("Enter");
-    await expect(field(page, "networkId")).toBeVisible();
+    await expect(field(page, "osVersion")).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
@@ -231,12 +238,15 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect(field(page, "ip")).toHaveText("203.0.113.10");
     await expect(field(page, "asn")).toHaveText("0");
     await expect(field(page, "subId1")).toHaveText("广告组一");
+    await expect(field(page, "secFetchMode")).toHaveText("navigate");
+    await expect(field(page, "secFetchDest")).toHaveText("document");
+    await expect(field(page, "secFetchSite")).toHaveText("cross-site");
     await expect(page.getByRole("dialog")).not.toContainText("never-render-secret");
     await expect(page.getByRole("dialog").locator("img[src=x]")).toHaveCount(0);
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-overview.png") });
     await page.getByText("Missing fields", { exact: false }).click();
     await expect(field(page, "landingId")).toHaveText("No value");
-    await expect(field(page, "networkId")).toHaveText("Not collected");
+    await expect(field(page, "osVersion")).toHaveText("Not collected");
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-details.png") });
   });
 
@@ -276,7 +286,7 @@ for (const state of ["pending", "not_linked", "expired", "unavailable", "legacy_
     await page.goto("/reports/conversions");
     await table(page, "conversions").locator("tbody tr").first().click();
     await expect(page.getByRole("dialog")).toBeVisible();
-    await expect(field(page, "campaignId")).toHaveText("campaign-a");
+    await expect(field(page, "campaignId")).toHaveText("#campaign-a");
     await expect(page.getByRole("dialog")).not.toContainText("203.0.113.10");
     await page.getByText("Missing fields", { exact: false }).click();
     await expect(field(page, "ip")).toHaveText("Unavailable");

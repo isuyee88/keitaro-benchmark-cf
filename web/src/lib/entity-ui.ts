@@ -28,6 +28,8 @@ export interface ListColumn {
   metric?: MetricKey;
   align?: "left" | "right";
   defaultVisible?: boolean;
+  /** 表头 tooltip（覆盖默认的 label 提示）；用于说明列口径而非改列名。 */
+  hint?: string;
 }
 
 export interface ToolbarFilter {
@@ -289,9 +291,21 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
     columns: [
       { key: "id", label: "ID", kind: "id" },
       { key: "name", label: "Name", kind: "name" },
-      { key: "campaign_id", label: "Campaign" },
+      // Flow 是共享对象：本列只是派生镜像（flows.campaign_id），真实归属看 campaign_flows 关联。
+      // 「Campaigns」列才是权威计数，两者不一致时以 Campaigns 列为准。
+      {
+        key: "campaign_id",
+        label: "Primary Campaign",
+        hint: "Derived mirror recorded on the Flow itself. Real membership is the Campaigns column (campaign_flows associations).",
+      },
       { key: "offer_id", label: "Offer" },
       { key: "landing_id", label: "Landing page" },
+      {
+        key: "campaign_count",
+        label: "Campaigns",
+        align: "right",
+        hint: "Number of Campaigns currently associated with this Flow.",
+      },
       { key: "is_default", label: "Default" },
     ],
     tabs: ["Main", "Schema", "Filters", "Monitoring", "Notes"],

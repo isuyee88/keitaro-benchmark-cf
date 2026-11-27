@@ -42,6 +42,7 @@ import {
 } from "../lib/mantine-column-state";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
 import { entityConfig, type EntityName } from "../lib/entities";
+import { flowCountByCampaign } from "../lib/flow-membership";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { entityHelpTopic } from "../lib/help";
 import { metricText, totalsText } from "../lib/entity-metrics";
@@ -360,14 +361,8 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     () => new Map((sourcesQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
     [sourcesQ.data],
   );
-  const flowCount = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const flow of flowsQ.data ?? []) {
-      const campaignId = String(flow.campaign_id ?? "");
-      if (campaignId) map.set(campaignId, (map.get(campaignId) ?? 0) + 1);
-    }
-    return map;
-  }, [flowsQ.data]);
+  // 归属以服务端派生的 campaign_ids（campaign_flows 关联）为准；镜像列只命名其中一个 Campaign。
+  const flowCount = useMemo(() => flowCountByCampaign(flowsQ.data ?? []), [flowsQ.data]);
 
   const rows = listQ.data?.rows ?? [];
   const total = listQ.data?.total ?? 0;

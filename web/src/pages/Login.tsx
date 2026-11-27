@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import { login, LoginError, type LoginFailure } from "../lib/auth";
 import { assetSrc, useBranding } from "../lib/branding";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
+import { loginReturnTarget } from "../lib/login-return";
 
 export default function Login() {
   const { t } = useTranslation();
@@ -15,6 +16,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -22,8 +24,7 @@ export default function Login() {
     setError(null);
     try {
       await login(username, password);
-      const next = params.get("next");
-      navigate(next && next.startsWith("/") ? next : "/", { replace: true });
+      navigate(loginReturnTarget(params.get("next"), location.hash), { replace: true });
     } catch (err) {
       setError(err instanceof LoginError ? err.reason : "unavailable");
     } finally {

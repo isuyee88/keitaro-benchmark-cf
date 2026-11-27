@@ -5,7 +5,7 @@ import { signCtaToken, type CtaTokenPayload } from "./cta-token";
 import { createCt3 } from "./ct3";
 import { buildOfferRedirectUrl } from "./click-url";
 import { createOfferResponse } from "./click-response";
-import { resolveCapacityOffer } from "./offer-capacity";
+import { resolveCapacityOfferCached } from "./offer-capacity-cache";
 import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
 import { PROGRESSION_SCHEMA, type ProgressionEvent } from "../../shared/progression-contract";
@@ -82,15 +82,28 @@ export type RuntimeOfferVersion = Pick<
   "campaignId" | "flowId" | "schemaRevision" | "offerSelection"
 >;
 
+/**
+ * Current authority for one (Flow, Campaign) pair. Membership comes from the association rule, not
+ * from `flows.campaign_id` — that column is a derived mirror naming one arbitrary association, so
+ * a shared Flow would look inactive in every other Campaign it is attached to.
+ */
 async function currentFlow(db: D1Database, version: FlowRuntimeVersion): Promise<CurrentFlow | null> {
   return storageRead(() =>
     primary(db)
       .prepare(
-        `SELECT f.collect_clicks,c.parameters,c.use_title_as_keyword FROM flows f JOIN campaigns c ON c.id=f.campaign_id
-    WHERE f.id=? AND c.id=? AND f.state='active' AND c.state='active'
-    AND f.archived_at IS NULL AND c.archived_at IS NULL AND f.landing_offer_mode='independent'`,
+        `SELECT COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,
+          c.parameters,c.use_title_as_keyword
+    FROM flows f
+    JOIN campaigns c ON c.id=?
+    LEFT JOIN campaign_flows cf ON cf.flow_id=f.id AND cf.campaign_id=c.id
+    WHERE f.id=? AND c.state='active' AND c.archived_at IS NULL AND f.archived_at IS NULL
+    AND f.landing_offer_mode='independent'
+    AND (CASE WHEN cf.campaign_id IS NULL THEN f.state
+      WHEN f.state='active' AND cf.state='active' THEN 'active' ELSE 'inactive' END)='active'
+    AND (cf.flow_id IS NOT NULL OR (f.campaign_id=c.id
+      AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id=f.id)))`,
       )
-      .bind(version.flowId, version.campaignId)
+      .bind(version.campaignId, version.flowId)
       .first<CurrentFlow>(),
   );
 }
@@ -249,7 +262,13 @@ export async function prepareRuntimeOfferResponse(
   enabled: boolean,
   nowMs: number,
 ): Promise<IndependentRuntimeResult> {
-  const actual = await storageRead(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs));
+  // #perf 与主 302 路径同一把容量缓存：v2/independent 交付也要稳态零 D1，否则这些 Campaign
+  // 的 302 P95 仍是「2 次跨区往返」。nowMs 仍透传（缓存判定按内嵌回源时刻算新鲜度）。
+  // cacheBase 必须传真实请求 origin：Cache API 只接受本 zone 内的 URL，占位 host 会让 L1 层
+  // 静默失效（且与主 302 路径产生不同的 Cache 键）。`audience` 即请求 origin。
+  const actual = await storageRead(() =>
+    resolveCapacityOfferCached(env, selectedOfferId, env.DB, context.audience, undefined, nowMs),
+  );
   if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
   // HTTP callers pass executionCtx.waitUntil. Direct library/test callers have no isolate to keep
   // alive, so the best-effort write simply continues on its own.
@@ -404,7 +423,9 @@ export async function prepareIndependentEntry(
     if (!landing) return unavailable();
     const actual =
       selectionStage === "before"
-        ? await storageRead(() => resolveCapacityOffer(env.DB, selectedOfferId, nowMs))
+        ? await storageRead(() =>
+            resolveCapacityOfferCached(env, selectedOfferId, env.DB, input.audience, undefined, nowMs),
+          )
         : null;
     if (selectionStage === "before" && (!actual || !safeOfferUrl(actual.url, input.audience))) return unavailable();
     const issuedAt = Math.floor(nowMs / 1000);

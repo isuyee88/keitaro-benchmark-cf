@@ -5,7 +5,7 @@
 // ⑥ 0057 未登记 + users 同定义 → 放行 0 / 定义不一致或无取证 → 拦截 1（docs/0057-users-reconcile-plan 验收 ①）。
 // 运行：node ops/scripts/dev/expand-only-guard.test.mjs（exit 0 = 全绿）。
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,18 +14,33 @@ const GUARD = join(dirname(fileURLToPath(import.meta.url)), "expand-only-guard.m
 let pass = 0;
 let fail = 0;
 
-function run(appliedNames, files) {
+function run(appliedNames, files, remoteExit) {
   const dir = mkdtempSync(join(tmpdir(), "eog-"));
   mkdirSync(join(dir, "migrations"));
   for (const [name, sql] of Object.entries(files)) writeFileSync(join(dir, "migrations", name), sql);
   writeFileSync(join(dir, "applied.json"), JSON.stringify(appliedNames));
+  const env = { ...process.env, EOG_MOCK_APPLIED: join(dir, "applied.json") };
+  if (remoteExit !== undefined) {
+    delete env.EOG_MOCK_APPLIED;
+    const bin = join(dir, "node_modules/.bin");
+    mkdirSync(bin, { recursive: true });
+    const shim = join(bin, process.platform === "win32" ? "wrangler.cmd" : "wrangler");
+    writeFileSync(
+      shim,
+      process.platform === "win32"
+        ? `@echo off\r\necho PRIVATE_DIAGNOSTIC_FIXTURE 1>&2\r\necho []\r\nexit /b ${remoteExit}\r\n`
+        : `#!/bin/sh\necho PRIVATE_DIAGNOSTIC_FIXTURE >&2\necho '[]'\nexit ${remoteExit}\n`,
+    );
+    if (process.platform !== "win32") chmodSync(shim, 0o755);
+  }
   let code;
   let out;
   try {
     out = execFileSync(process.execPath, [GUARD], {
       encoding: "utf8",
       cwd: dir,
-      env: { ...process.env, EOG_MOCK_APPLIED: join(dir, "applied.json") },
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
     });
     code = 0;
   } catch (e) {
@@ -36,53 +51,142 @@ function run(appliedNames, files) {
   return { code, out };
 }
 
-const usersMigration = "0057_users_roles.sql";
-// 迁移文件侧已幂等化（IF NOT EXISTS + 追加 UPDATE 语句），模拟真实文件形状。
-const usersFiles = {
-  [usersMigration]: "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY);\nUPDATE app_meta SET value = '1';",
-};
-// 远端 sqlite_schema.sql 里登记前的原始建表文本（无 IF NOT EXISTS、无尾分号）。
-const usersTableSql = "CREATE TABLE users (id INTEGER PRIMARY KEY)";
-
 const cases = [
   {
-    name: "pending users migration with same-definition table passes (0057 方案A 放行)",
-    applied: { names: [], usersTablePresent: true, usersSql: usersTableSql },
-    files: usersFiles,
+    name: "0057 users 定义一致且仅含 UNIQUE 自动索引 → 0",
+    applied: {
+      names: [],
+      usersObjects: [
+        {
+          type: "table",
+          name: "users",
+          tbl_name: "users",
+          sql: "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n)",
+        },
+        { type: "index", name: "sqlite_autoindex_users_1", tbl_name: "users", sql: null },
+      ],
+    },
+    files: {
+      "0057_users_roles.sql":
+        "-- 0057 header\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n);\nUPDATE app_meta SET value='1.33.0' WHERE key='schema_version';\n",
+    },
     want: 0,
-    output: /定义一致/,
+    output: /远端 users 定义及关联对象一致/,
   },
   {
-    name: "pending users migration with mismatched table definition fails",
-    applied: { names: [], usersTablePresent: true, usersSql: "CREATE TABLE users (id TEXT NOT NULL)" },
-    files: usersFiles,
+    name: "0057 users 不存在 → 0",
+    applied: { names: [], usersObjects: [] },
+    files: {
+      "0057_users_roles.sql":
+        "-- 0057 header\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n);\nUPDATE app_meta SET value='1.33.0' WHERE key='schema_version';\n",
+    },
+    want: 0,
+  },
+  {
+    name: "0057 users 少 DEFAULT → 1",
+    applied: {
+      names: [],
+      usersObjects: [
+        {
+          type: "table",
+          name: "users",
+          tbl_name: "users",
+          sql: "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL CHECK (role IN ('member'))\n)",
+        },
+        { type: "index", name: "sqlite_autoindex_users_1", tbl_name: "users", sql: null },
+      ],
+    },
+    files: {
+      "0057_users_roles.sql":
+        "-- 0057 header\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n);\nUPDATE app_meta SET value='1.33.0' WHERE key='schema_version';\n",
+    },
     want: 1,
-    output: /0057_users_roles\.sql.*users/,
+    output: /定义不一致/,
   },
   {
-    name: "pending users migration conflicts with existing table without schema evidence",
-    applied: { names: [], usersTablePresent: true },
-    files: usersFiles,
+    name: "0057 users 少 CHECK → 1",
+    applied: {
+      names: [],
+      usersObjects: [
+        {
+          type: "table",
+          name: "users",
+          tbl_name: "users",
+          sql: "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member'\n)",
+        },
+        { type: "index", name: "sqlite_autoindex_users_1", tbl_name: "users", sql: null },
+      ],
+    },
+    files: {
+      "0057_users_roles.sql":
+        "-- 0057 header\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n);\nUPDATE app_meta SET value='1.33.0' WHERE key='schema_version';\n",
+    },
     want: 1,
-    output: /0057_users_roles\.sql.*users/,
+    output: /定义不一致/,
   },
   {
-    name: "pending users migration can create absent table",
-    applied: { names: [], usersTablePresent: false },
-    files: usersFiles,
-    want: 0,
+    name: "0057 users 字面量大小写不同 → 1",
+    applied: {
+      names: [],
+      usersObjects: [
+        {
+          type: "table",
+          name: "users",
+          tbl_name: "users",
+          sql: "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'MEMBER' CHECK (role IN ('member'))\n)",
+        },
+        { type: "index", name: "sqlite_autoindex_users_1", tbl_name: "users", sql: null },
+      ],
+    },
+    files: {
+      "0057_users_roles.sql":
+        "-- 0057 header\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n);\nUPDATE app_meta SET value='1.33.0' WHERE key='schema_version';\n",
+    },
+    want: 1,
+    output: /定义不一致/,
   },
   {
-    name: "applied users migration does not conflict",
-    applied: { names: [usersMigration], usersTablePresent: true },
-    files: usersFiles,
-    want: 0,
+    name: "0057 users 是 view → 1",
+    applied: {
+      names: [],
+      usersObjects: [{ type: "view", name: "users", tbl_name: "users", sql: "CREATE VIEW users AS SELECT 1" }],
+    },
+    files: {
+      "0057_users_roles.sql":
+        "-- 0057 header\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n);\nUPDATE app_meta SET value='1.33.0' WHERE key='schema_version';\n",
+    },
+    want: 1,
+    output: /其他对象 1 个/,
   },
-  { name: "missing schema evidence fails closed", applied: { names: [] }, files: usersFiles, want: 2 },
   {
-    name: "invalid schema evidence fails closed",
-    applied: { names: [], usersTablePresent: "false" },
-    files: usersFiles,
+    name: "0057 users 多 trigger → 1",
+    applied: {
+      names: [],
+      usersObjects: [
+        {
+          type: "table",
+          name: "users",
+          tbl_name: "users",
+          sql: "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n)",
+        },
+        { type: "index", name: "sqlite_autoindex_users_1", tbl_name: "users", sql: null },
+        { type: "trigger", name: "t", tbl_name: "users", sql: "CREATE TRIGGER t" },
+      ],
+    },
+    files: {
+      "0057_users_roles.sql":
+        "-- 0057 header\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n);\nUPDATE app_meta SET value='1.33.0' WHERE key='schema_version';\n",
+    },
+    want: 1,
+    output: /其他对象 1 个/,
+  },
+  {
+    name: "0057 缺 users 证据 → 2",
+    applied: { names: [] },
+    files: {
+      "0057_users_roles.sql":
+        "-- 0057 header\nCREATE TABLE IF NOT EXISTS users (\n  id INTEGER PRIMARY KEY,\n  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member'))\n);\nUPDATE app_meta SET value='1.33.0' WHERE key='schema_version';\n",
+    },
     want: 2,
   },
   {
@@ -108,6 +212,7 @@ const cases = [
       "0001_bad.sql": "CREATE TABLE t2(id TEXT);\nDROP TABLE IF EXISTS offers;\nDROP TABLE IF EXISTS campaigns;",
     },
     want: 1,
+    output: /含禁改语句/,
   },
   {
     name: "pending 含 DROP COLUMN / RENAME / ALTER..DROP → 1",
@@ -118,6 +223,7 @@ const cases = [
       "0003_c.sql": "ALTER TABLE t DROP CONSTRAINT k;",
     },
     want: 1,
+    output: /含禁改语句/,
   },
   {
     name: "注释行命中豁免 → 0",
@@ -127,9 +233,98 @@ const cases = [
   },
 ];
 
+const sameUsers = cases[0];
+for (const [name, sql, want] of [
+  [
+    "non-SQLite whitespace changes constraint",
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT\u00a0NOT NULL DEFAULT 'member' CHECK (role IN ('member')))",
+    1,
+  ],
+  [
+    "formatting and comments",
+    "CREATE TABLE users( id INTEGER PRIMARY KEY, /* formatting */ role TEXT NOT NULL DEFAULT 'member' CHECK(role IN('member')) )",
+    0,
+  ],
+  [
+    "literal whitespace remains significant",
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT NOT NULL DEFAULT 'mem  ber' CHECK (role IN ('member')))",
+    1,
+  ],
+  [
+    "quoted semicolon is not a statement boundary",
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT NOT NULL DEFAULT 'member;ignored' CHECK (role IN ('member')))",
+    1,
+  ],
+  [
+    "quoted comment is not removed",
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT NOT NULL DEFAULT 'member--ignored' CHECK (role IN ('member')))",
+    1,
+  ],
+]) {
+  cases.push({
+    ...sameUsers,
+    name: `0057 ${name}`,
+    output: undefined,
+    want,
+    applied: {
+      names: [],
+      usersObjects: sameUsers.applied.usersObjects.map((o) => (o.type === "table" ? { ...o, sql } : o)),
+    },
+  });
+}
+for (const [name, objects] of [
+  ["missing unique index", sameUsers.applied.usersObjects.slice(0, 1)],
+  [
+    "extra unique index",
+    [
+      ...sameUsers.applied.usersObjects,
+      { type: "index", name: "sqlite_autoindex_users_2", tbl_name: "users", sql: null },
+    ],
+  ],
+  [
+    "wrong table owner",
+    sameUsers.applied.usersObjects.map((o) => (o.type === "table" ? { ...o, tbl_name: "elsewhere" } : o)),
+  ],
+  [
+    "custom index",
+    [
+      ...sameUsers.applied.usersObjects,
+      { type: "index", name: "custom", tbl_name: "users", sql: "CREATE INDEX custom ON users(role)" },
+    ],
+  ],
+])
+  cases.push({
+    ...sameUsers,
+    name: `0057 ${name}`,
+    output: undefined,
+    want: 1,
+    applied: { names: [], usersObjects: objects },
+  });
+
+cases.push({
+  name: "applied 0057 does not reconcile a later schema",
+  applied: { names: ["0057_users_roles.sql"], usersObjects: [] },
+  files: sameUsers.files,
+  want: 0,
+});
+
+for (const remoteExit of [0, 1])
+  cases.push({
+    name: `remote stderr redacted (exit ${remoteExit})`,
+    applied: [],
+    files: {},
+    remoteExit,
+    want: 2,
+    redacted: true,
+  });
+
 for (const c of cases) {
-  const { code, out } = run(c.applied, c.files);
-  if (code === c.want && (!c.output || c.output.test(out))) {
+  const { code, out } = run(c.applied, c.files, c.remoteExit);
+  if (
+    code === c.want &&
+    (!c.output || c.output.test(out)) &&
+    (!c.redacted || !out.includes("PRIVATE_DIAGNOSTIC_FIXTURE"))
+  ) {
     pass++;
     console.log(`✅ ${c.name} (exit ${code})`);
   } else {

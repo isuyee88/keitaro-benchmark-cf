@@ -22,6 +22,44 @@ describe("active Campaign route preservation", () => {
       { DB, DOMAIN_CONFIG_CACHE: { get: vi.fn(), put: vi.fn(), delete: vi.fn() } },
     );
 
+  it("rejects archiving a flow referenced by any campaign", async () => {
+    DB.raw.exec("INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('2',1)");
+    const response = await call();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: expect.stringContaining("referenced by Campaigns"),
+      referencedBy: ["2"],
+    });
+  });
+
+  it("rejects archiving a Flow with an explicit association even when its legacy mirror matches", async () => {
+    DB.raw.exec(
+      "UPDATE campaigns SET state='inactive' WHERE id=1; INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('1',1)",
+    );
+    const response = await call();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ referencedBy: ["1"] });
+    expect(DB.raw.prepare("SELECT archived_at FROM flows WHERE id=1").get()).toEqual({ archived_at: null });
+    expect(DB.raw.prepare("SELECT count(*) AS n FROM campaign_flows WHERE flow_id=1").get()).toEqual({ n: 1 });
+  });
+
+  it("rejects archiving when a Campaign attaches after the preflight", async () => {
+    DB.raw.exec("UPDATE campaigns SET state='inactive' WHERE id=1");
+    const prepare = DB.prepare;
+    let injected = false;
+    DB.prepare = ((sql: string) => {
+      if (!injected && sql.startsWith("UPDATE flows SET archived_at")) {
+        injected = true;
+        DB.raw.exec("INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('1',1)");
+      }
+      return prepare(sql);
+    }) as typeof DB.prepare;
+    const response = await call();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ referencedBy: ["1"] });
+    expect(DB.raw.prepare("SELECT archived_at FROM flows WHERE id=1").get()).toEqual({ archived_at: null });
+  });
+
   it.each(["pause", "archive", "move", "filter", "weight"])(
     "rejects removing the only executable route through %s",
     async (kind) => {
@@ -59,7 +97,9 @@ describe("active Campaign route preservation", () => {
       "UPDATE flows SET state='active' WHERE id=1; UPDATE campaigns SET default_offer_id=NULL WHERE id=1; INSERT INTO flows(id,campaign_id,name,direct_url) VALUES(2,'1','Other','https://other.test')",
     );
     expect((await call({ campaign_id: "2" })).status).toBe(200);
-    DB.raw.exec("UPDATE flows SET campaign_id='1' WHERE id=1; UPDATE campaigns SET state='inactive' WHERE id=1");
+    DB.raw.exec(
+      "UPDATE flows SET campaign_id='1' WHERE id=1; DELETE FROM campaign_flows WHERE flow_id=1; UPDATE campaigns SET state='inactive' WHERE id=1",
+    );
     expect((await call()).status).toBe(200);
   });
 

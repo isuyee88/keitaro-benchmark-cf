@@ -59,6 +59,9 @@ function clickLiteralDashes(row: ClickRow): string[] {
     "clientTcpRtt",
     "clientQuicRtt",
     "edgeDeliveryRate",
+    "secFetchMode",
+    "secFetchDest",
+    "secFetchSite",
   ];
   return dashKeys({
     ...row,

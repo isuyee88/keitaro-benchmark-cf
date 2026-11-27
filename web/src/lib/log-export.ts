@@ -20,6 +20,7 @@ export interface LogExportResult<T> {
 export interface LogExportArgs {
   sinceIso: string;
   untilIso?: string;
+  contextSnapshotIso?: string;
   filters?: FilterRule[];
   /** 排序模式（服务端白名单键）：改用 OFFSET 分页，游标只对默认排序有效。 */
   sort?: string;
@@ -54,7 +55,7 @@ export async function collectConversionsForExport(args: LogExportArgs): Promise<
   const rows: ConversionRow[] = [];
   let cursor: ConversionCursor | undefined;
   // 第一页返回的快照时间贯穿后续页，避免导出过程中上下文快照漂移。
-  let snapshot: string | undefined;
+  let snapshot = args.contextSnapshotIso;
   for (;;) {
     const page = await fetchConversions({
       sinceIso: args.sinceIso,

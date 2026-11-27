@@ -244,6 +244,10 @@ archive.delete("/:entity/:id", async (c) => {
   if (Number(res.meta?.changes ?? 0) === 0) {
     return c.json({ ok: false, status: 404, error: "not found in archive" }, 404);
   }
+  // Only after the guarded purge committed: deleting the associations first would strip them from
+  // a Flow that a concurrent restore made active again, leaving it unreachable on every reader.
+  if (name === "flows")
+    await c.env.DB.prepare("DELETE FROM campaign_flows WHERE flow_id = ?").bind(c.req.param("id")).run();
   await dropCache(c.env, name, row as Record<string, unknown>);
   if (ROUTING_ENTITIES.includes(name)) await bumpLiveConfigVersion(c.env);
   return c.json({ ok: true, purged: true });
@@ -262,6 +266,10 @@ archive.delete("/", async (c) => {
         .bind((row as Record<string, unknown>).id)
         .run();
       if (Number(res.meta?.changes ?? 0) !== 1) continue;
+      if (name === "flows")
+        await c.env.DB.prepare("DELETE FROM campaign_flows WHERE flow_id = ?")
+          .bind((row as Record<string, unknown>).id)
+          .run();
       purged[name] += 1;
       // 归档时 KV 删除可能失败；清空前按行兜底，避免旧缓存继续接流量。
       await dropCache(c.env, name, row as Record<string, unknown>);

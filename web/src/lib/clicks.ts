@@ -122,6 +122,9 @@ export type ClickColumnKey =
   | "clientTcpRtt"
   | "clientQuicRtt"
   | "edgeDeliveryRate"
+  | "secFetchMode"
+  | "secFetchDest"
+  | "secFetchSite"
   | "browserLogo"
   | "clickId"
   | "ts"
@@ -234,6 +237,9 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       ["clientTcpRtt", "Client TCP RTT"],
       ["clientQuicRtt", "Client QUIC RTT"],
       ["edgeDeliveryRate", "Edge delivery rate"],
+      ["secFetchMode", "Request mode"],
+      ["secFetchDest", "Request destination"],
+      ["secFetchSite", "Request site"],
     ] as const
   ).map(([key, label]) => ({ key, label, value: (r: ClickRow) => network(r, key) })),
   { key: "browserLogo", label: "Browser logo", value: (r) => r.browser ?? "—" },

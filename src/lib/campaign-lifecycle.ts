@@ -7,9 +7,68 @@ import { parseFlowFilters } from "../../shared/flow-filters";
 import { prepareIndependentOfferTargets, combineIndependentTargetGuards } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
+import { flowVisibleForCampaignExprSql, linkedFlowColumns } from "./flow-visibility";
+import type { CampaignFlowPatch } from "./campaign-flows";
+import { campaignTransferTargetId } from "../../shared/flow-schema";
 
-const activeFlows =
-  "SELECT id,schema_revision,runtime_revision FROM flows WHERE campaign_id=? AND state='active' AND archived_at IS NULL ORDER BY id";
+// Membership is the shared association rule, not `flows.campaign_id`: that column is a derived
+// mirror naming one arbitrary link, so enumerating by it made Campaign activation and the Flow-edit
+// guard see a different Flow set than the click path. A Campaign whose only route is a shared
+// unconditional Default Flow was refused activation ("requires an active default Offer or an
+// unconditional active Flow target"), and shared non-default Flows were never validated at all.
+// Bind count stays 1 (the campaign id) so both call sites keep their existing parameter lists.
+const routing = linkedFlowColumns("f", "cf");
+const activeFlows = `SELECT f.id AS id, f.schema_revision AS schema_revision, f.runtime_revision AS runtime_revision,
+    ${routing.weight} AS weight, ${routing.isDefault} AS is_default
+  FROM flows f
+  JOIN campaigns c ON c.id=?
+  LEFT JOIN campaign_flows cf ON cf.flow_id=CAST(f.id AS TEXT) AND cf.campaign_id=CAST(c.id AS TEXT)
+  WHERE ${flowVisibleForCampaignExprSql("f", "c.id")} AND f.archived_at IS NULL
+    AND ${routing.state}='active'
+  ORDER BY f.id`;
+
+type RouteCheck = { sql: string; params: unknown[] };
+type PreparedRoutes = { checks: RouteCheck[]; guard: (query: EntityQuery) => EntityQuery };
+
+function routeGuards(checks: RouteCheck[], create = false): PreparedRoutes {
+  return {
+    checks,
+    guard(query) {
+      const conditions = checks.map((check) => check.sql).join(" AND ");
+      return {
+        sql: create
+          ? query.sql.replace(/ VALUES \((.*)\)$/, ` SELECT $1 WHERE ${conditions}`)
+          : `${query.sql} AND ${conditions}`,
+        params: [...query.params, ...checks.flatMap((check) => check.params)],
+      };
+    },
+  };
+}
+
+/** Group internally generated predicates by shape so shared edits use bounded bindings. */
+export function guardSharedCampaignRoutes(query: EntityQuery, checks: RouteCheck[]): EntityQuery {
+  const groups = new Map<string, Map<string, unknown[]>>();
+  for (const check of checks) {
+    const snapshots = groups.get(check.sql) ?? new Map<string, unknown[]>();
+    snapshots.set(JSON.stringify(check.params), check.params);
+    groups.set(check.sql, snapshots);
+  }
+  const conditions: string[] = [];
+  const params = [...query.params];
+  for (const [sql, snapshots] of groups) {
+    if (!snapshots.values().next().value?.length) {
+      conditions.push(sql);
+      continue;
+    }
+    // These predicates use anonymous placeholders and fixed SQL literals. Snapshot values
+    // stay bound as data and are never interpolated in the statement.
+    let index = 0;
+    const predicate = sql.replace(/\?/g, () => `json_extract(checked_route.value,'$[${index++}]')`);
+    conditions.push(`NOT EXISTS (SELECT 1 FROM json_each(?) checked_route WHERE (${predicate}) IS NOT TRUE)`);
+    params.push(JSON.stringify([...snapshots.values()]));
+  }
+  return { sql: query.sql + conditions.map((condition) => ` AND ${condition}`).join(""), params };
+}
 
 /** Validate the prepared routing and bind its exact dependencies to the eventual write. */
 export async function prepareCampaignActivation(
@@ -20,7 +79,7 @@ export async function prepareCampaignActivation(
   edit?: { flowId: string; replacement?: Record<string, unknown> },
   trackerOrigin?: string,
   environment: LandingPublicationEnvironment = {},
-): Promise<{ error: string } | { guard: (query: EntityQuery) => EntityQuery }> {
+): Promise<{ error: string } | PreparedRoutes> {
   const generation = campaignId
     ? await db
         .prepare("SELECT generation FROM flow_campaign_publications WHERE campaign_id=?")
@@ -32,7 +91,7 @@ export async function prepareCampaignActivation(
         await db
           .prepare(activeFlows)
           .bind(campaignId)
-          .all<{ id: number; schema_revision: string; runtime_revision: string }>()
+          .all<{ id: number; schema_revision: string; runtime_revision: string; weight: number; is_default: number }>()
       ).results
     : [];
   const refs: Array<{ type: "offer" | "landing" | "campaign"; id: string }> = [];
@@ -45,7 +104,8 @@ export async function prepareCampaignActivation(
   const details: Array<Record<string, unknown> | null> = [];
   for (const revision of revisions) {
     if (String(revision.id) === edit?.flowId) continue;
-    details.push(await loadFlowDetail(db, String(revision.id)));
+    const detail = await loadFlowDetail(db, String(revision.id));
+    details.push(detail ? { ...detail, weight: revision.weight, is_default: revision.is_default } : null);
   }
   if (edit?.replacement?.state === "active" && String(edit.replacement.campaign_id) === campaignId)
     details.push(edit.replacement);
@@ -113,37 +173,37 @@ export async function prepareCampaignActivation(
     manifest.filter((ref) => ref.type === "offer").map((ref) => ref.id),
   );
   if ("error" in originalOffers) return { error: `Offer ${originalOffers.offerId}: ${originalOffers.error}` };
-  return {
-    guard(query) {
-      const predicates = [dependencyGuard, deliveryGuard.sql, offerGuard.sql, originalOffers.sql];
-      const params: unknown[] = [
-        JSON.stringify(manifest),
-        ...deliveryGuard.params,
-        ...offerGuard.params,
-        ...originalOffers.params,
-      ];
-      if (campaignId) {
-        predicates.push("(SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?");
-        params.push(campaignId, generation?.generation ?? null);
-        // Revisions express the exact checked Flow set; publication generation also
-        // covers child-row writes, moves, inserts and deletes during validation.
-        predicates.push(
-          `(SELECT json_group_array(json_array(id,schema_revision,runtime_revision)) FROM (${activeFlows}))=?`,
-        );
-        params.push(
-          campaignId,
-          JSON.stringify(revisions.map((row) => [row.id, row.schema_revision, row.runtime_revision])),
-        );
-      }
-      const sql = campaignId
-        ? `${query.sql} AND ${predicates.join(" AND ")}`
-        : query.sql.replace(/ VALUES \((.*)\)$/, ` SELECT $1 WHERE ${predicates.join(" AND ")}`);
-      return { sql, params: [...query.params, ...params] };
-    },
-  };
+  const checks: RouteCheck[] = [
+    { sql: dependencyGuard, params: [JSON.stringify(manifest)] },
+    deliveryGuard,
+    offerGuard,
+    originalOffers,
+  ];
+  if (campaignId) {
+    checks.push({
+      sql: "(SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?",
+      params: [campaignId, generation?.generation ?? null],
+    });
+    // Generation also covers child-row writes, moves, inserts and deletes during validation.
+    checks.push({
+      sql: `(SELECT json_group_array(json_array(id,schema_revision,runtime_revision)) FROM (${activeFlows}))=?`,
+      params: [campaignId, JSON.stringify(revisions.map((row) => [row.id, row.schema_revision, row.runtime_revision]))],
+    });
+  }
+  return routeGuards(checks, !campaignId);
 }
 
-/** A Flow edit cannot leave its active source Campaign without any complete route. */
+/**
+ * A Flow edit cannot leave its active source Campaign without any complete route.
+ *
+ * `scopeCampaignId` is the Campaign whose routes get re-validated. It is **not** the same thing as
+ * the Flow row's `campaign_id`: that column is the derived mirror naming one arbitrary association,
+ * while a shared Flow is edited once and validated against every Campaign that keeps it. Callers
+ * must pass the scope separately rather than rewriting `before.campaign_id`, because `guardFlow`
+ * binds the Flow row's own columns for the row-level CAS — rewriting the mirror there made the
+ * `preserved.campaign_id IS ?` predicate unsatisfiable for every Campaign except the mirror owner,
+ * so any routing edit on a Flow attached to two or more Campaigns was refused with 409.
+ */
 export async function prepareSourceCampaignRoutes(
   db: D1Database,
   before: Record<string, unknown>,
@@ -151,25 +211,19 @@ export async function prepareSourceCampaignRoutes(
   replacement?: Record<string, unknown>,
   trackerOrigin?: string,
   environment: LandingPublicationEnvironment = {},
-): Promise<{ error: string; campaignId: string } | { guard: (query: EntityQuery) => EntityQuery }> {
-  const campaignId = String(before.campaign_id || "");
-  const guardFlow = (query: EntityQuery): EntityQuery => ({
-    sql: `${query.sql} AND EXISTS (SELECT 1 FROM flows preserved WHERE preserved.id=? AND preserved.state IS ? AND preserved.campaign_id IS ? AND preserved.schema_revision IS ? AND preserved.runtime_revision IS ? AND preserved.archived_at IS NULL)`,
-    params: [
-      ...query.params,
-      before.id,
-      before.state,
-      before.campaign_id,
-      before.schema_revision,
-      before.runtime_revision,
-    ],
-  });
-  if (!campaignId || before.state !== "active") return { guard: guardFlow };
+  scopeCampaignId?: string,
+): Promise<{ error: string; campaignId: string } | PreparedRoutes> {
+  const campaignId = scopeCampaignId || String(before.campaign_id || "");
+  const guardFlow: RouteCheck = {
+    sql: `EXISTS (SELECT 1 FROM flows preserved WHERE preserved.id=? AND preserved.state IS ? AND preserved.campaign_id IS ? AND preserved.schema_revision IS ? AND preserved.runtime_revision IS ? AND preserved.archived_at IS NULL)`,
+    params: [before.id, before.state, before.campaign_id, before.schema_revision, before.runtime_revision],
+  };
+  if (!campaignId || before.state !== "active") return routeGuards([guardFlow]);
   const campaign = await db
     .prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
     .bind(campaignId)
     .first<Record<string, unknown>>();
-  if (!campaign) return { guard: guardFlow };
+  if (!campaign) return routeGuards([guardFlow]);
   const remaining =
     campaign.state === "active"
       ? await prepareCampaignActivation(
@@ -184,26 +238,85 @@ export async function prepareSourceCampaignRoutes(
           trackerOrigin,
           environment,
         )
-      : { guard: (query: EntityQuery) => query };
+      : { checks: [] };
   if ("error" in remaining)
     return {
       campaignId,
       error: `Campaign ${campaignId} must retain an executable route; configure an active fallback Offer or deactivate the Campaign first. ${remaining.error}`,
     };
+  return routeGuards([
+    guardFlow,
+    ...remaining.checks,
+    {
+      sql: "EXISTS (SELECT 1 FROM campaigns WHERE id=? AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND domain_id IS ? AND archived_at IS NULL)",
+      params: [
+        campaignId,
+        campaign.state,
+        campaign.default_offer_id,
+        campaign.flow_rotation,
+        campaign.bind_visitors,
+        campaign.domain_id,
+      ],
+    },
+  ]);
+}
+
+/** Validate the effective per-Campaign route and bind that snapshot to an association write. */
+export async function prepareCampaignFlowAssociation(
+  db: D1Database,
+  flowId: string,
+  campaignId: string,
+  requestUrl: string,
+  patch: CampaignFlowPatch | undefined,
+  trackerOrigin?: string,
+  environment: LandingPublicationEnvironment = {},
+): Promise<{ ok: false; status: 404 | 409; error: string } | { ok: true; guard: (query: EntityQuery) => EntityQuery }> {
+  const before = await loadFlowDetail(db, flowId);
+  if (!before) return { ok: false, status: 404, error: "Flow is not attached to this Campaign" };
+  const association = await db
+    .prepare(
+      `SELECT
+    COALESCE(cf.weight,f.weight) AS weight, COALESCE(cf.position,f.position) AS position,
+    COALESCE(cf.is_default,f.is_default) AS is_default, COALESCE(cf.state,f.state) AS state,
+    COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,
+    (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) AS generation
+    FROM flows f JOIN campaigns c ON c.id=? AND c.archived_at IS NULL
+    LEFT JOIN campaign_flows cf ON cf.flow_id=CAST(f.id AS TEXT) AND cf.campaign_id=CAST(c.id AS TEXT)
+    WHERE f.id=? AND f.archived_at IS NULL AND ${flowVisibleForCampaignExprSql("f", "c.id")}`,
+    )
+    .bind(campaignId, campaignId, flowId)
+    .first<CampaignFlowPatch & { generation: number | null }>();
+  if (!association) return { ok: false, status: 404, error: "Flow is not attached to this Campaign" };
+  const next: Record<string, unknown> | undefined = patch
+    ? {
+        ...before,
+        ...association,
+        ...patch,
+        campaign_id: campaignId,
+        state: before.state === "active" && (patch.state ?? association.state) === "active" ? "active" : "inactive",
+      }
+    : undefined;
+  if (next) {
+    if (next.action_type === "send_to_campaign" && campaignTransferTargetId(next.action_payload) === campaignId)
+      return { ok: false, status: 409, error: `Campaign ${campaignId} cannot use a self-referencing Transfer Flow` };
+  }
+  const routes = await prepareSourceCampaignRoutes(
+    db,
+    before,
+    requestUrl,
+    next,
+    trackerOrigin,
+    environment,
+    campaignId,
+  );
+  if ("error" in routes) return { ok: false, status: 409, error: routes.error };
   return {
+    ok: true,
     guard(query) {
-      const guarded = remaining.guard(guardFlow(query));
+      const guarded = routes.guard(query);
       return {
-        sql: `${guarded.sql} AND EXISTS (SELECT 1 FROM campaigns WHERE id=? AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND domain_id IS ? AND archived_at IS NULL)`,
-        params: [
-          ...guarded.params,
-          campaignId,
-          campaign.state,
-          campaign.default_offer_id,
-          campaign.flow_rotation,
-          campaign.bind_visitors,
-          campaign.domain_id,
-        ],
+        sql: `${guarded.sql} AND (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?`,
+        params: [...guarded.params, campaignId, association.generation],
       };
     },
   };

@@ -1,0 +1,288 @@
+// offer-capacity-cache.ts —— #perf 容量判定的版本化边缘缓存（点击热路径第二杠杆）。
+//
+// 问题（2026-11-26 实测）：一次 D1 往返 ≈160ms（主库 WNAM，副本不活跃时读回落主库）。点击热路径
+// 即便已合并成单次往返仍要付这 160ms，P95 无法稳定压在 300ms 内。
+//
+// 做法：把「Offer 容量判定」的结果（含 exhausted）按 Offer 维度缓存到本 zone 边缘：
+//   读顺序 Cache API(L1, ~0ms) → KV(L2, ~5ms) → D1(回源)；回源命中后 fire-and-forget 回填。
+//   键挂在 livecfg 全局版本下，管理端全局 bump 时旧键整体失效（默认定向失效不 bump，见下）。
+//
+// 一致性代价（显式记录）：容量计数器随转化实时递增，而缓存窗口内用量是旧的。因此**打满后才察觉
+// 的延迟 = TTL**，该窗口内允许多余点击。默认 TTL=2000ms，可由 CLICK_CAP_CACHE_TTL_MS 覆盖。
+//
+// 关键实现约束（2026-11-26 评审修正）：条目**自带回源时间戳** `at`，任何一层命中都按
+// `now - at <= TTL` 判活，而不是按「取到条目的时刻」计时。原因：KV 的 expirationTtl 最小值是
+// 60s（Cloudflare 官方），Cache API 的 max-age 也无法降到 TTL 以下——若用存储层的过期时间当
+// 新鲜度，实际陈旧上限会变成 KV 的 60s / Cache 的 max-age。带内嵌时间戳后，存储层只需「活得比
+// TTL 久」，陈旧上限严格等于 TTL，与被哪一层命中无关。
+//
+// 反向陈旧（同为 TTL 有界，显式记录）：
+// - 跨零点：23:59:59 缓存的 exhausted=true 会在窗口内继续拦截，即便新的一天 day_used 已归零。
+// - 停用/归档：窗口内仍会 302 到已停用 Offer 的 URL（版本 bump 立即生效，定向失效不 bump）。
+// 两个方向都 ≤ TTL，且 `CLICK_CAP_CACHE=off` 可立即消除。
+// 只缓存「服务型判定」，永远不在读失败时伪造 exhausted=true（见 fail-safe 说明）。
+//
+// fail-safe（宁可多花 160ms 也不误杀流量）：
+// - 版本不可用（无 KV/读失败）→ 直接回源 D1，不写缓存（与 live-config-cache 同一降级口径）。
+// - 缓存解析失败/形状不符 → 删条目并回源。
+// - 关闭开关 CLICK_CAP_CACHE=off → 完全退回逐击 D1（保留一键回滚）。
+import type { D1Database } from "@cloudflare/workers-types";
+import { resolveCapacityOffer, type OfferCapacity } from "./offer-capacity";
+import { readLiveConfigVersion, capacityCacheKey } from "./live-config-cache";
+import type { OfferRedirectType } from "./click-response";
+import type { NetworkOfferParameter } from "./network-offer-parameters";
+import type { OfferLandingMetadata } from "./offer-landing-metadata";
+import type { Env } from "../types";
+
+/** resolveCapacityOffer 的返回形状（null = 无可服务 Offer）。 */
+export type CapacityOffer =
+  | (OfferLandingMetadata & {
+      offerId: string;
+      url: string;
+      redirectType: OfferRedirectType;
+      networkOfferParameters?: NetworkOfferParameter[];
+      capacity: OfferCapacity;
+    })
+  | null;
+
+/** 本击容量判定的实际来源。`none` = 无 D1 且未查缓存（无 DB 绑定时），不是缓存命中。 */
+export type CapacitySource = "memo" | "cache" | "kv" | "d1" | "none";
+
+const DEFAULT_TTL_MS = 2_000;
+const MAX_TTL_MS = 60_000;
+/**
+ * Cache API 的 max-age。只承担「别抢在 TTL 前被淘汰」的保鲜职责，不承担新鲜度：
+ * 新鲜度由条目内嵌 `at` + TTL 判定，所以这里取比 TTL 上限更长的 60s 即可（成本是 PoP 内多留
+ * 一条小 JSON 至多 60s，不影响判定正确性）。
+ */
+const CACHE_API_MAX_AGE_SECONDS = 60;
+/**
+ * KV 的 expirationTtl 下限是 60s（Cloudflare 官方文档：The minimum value is 60）。
+ * 低于该值写入会失败或被拒，故一律钳到 60。陈旧上限不因此放大——仍由内嵌 `at` 判定。
+ */
+const KV_MIN_EXPIRATION_SECONDS = 60;
+const MEMO_MAX_ENTRIES = 200;
+
+/** 缓存里的条目：`at` = 回源 D1 的时刻，用于跨层统一的新鲜度判定。 */
+interface Entry {
+  at: number;
+  value: CapacityOffer;
+}
+
+interface CacheLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, opts?: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+interface ApiCache {
+  match(request: string): Promise<Response | undefined>;
+  put(request: string, response: Response): Promise<void>;
+  delete(request: string): Promise<boolean>;
+}
+
+/** 单 isolate 窗口内 memo：同一 offer 的突发点击不再打 KV。 */
+const memo = new Map<string, Entry>();
+
+/** 测试/运维：清空进程内 memo（不影响缓存语义）。 */
+export function resetCapacityMemo(): void {
+  memo.clear();
+}
+
+const kvCache = (env: Env): CacheLike | null => (env.DOMAIN_CONFIG_CACHE as unknown as CacheLike | undefined) ?? null;
+
+function apiCache(): ApiCache | null {
+  const cachesGlobal = (globalThis as { caches?: { default?: ApiCache } }).caches;
+  if (!cachesGlobal || typeof cachesGlobal !== "object") return null;
+  const api = cachesGlobal.default;
+  return api && typeof api === "object" ? api : null;
+}
+
+const DEFAULT_CACHE_BASE = "https://livecfg.internal";
+const apiUrl = (version: string, offerId: string, base: string) => `${base}/__livecfg/v2/${version}/cap/${offerId}`;
+export { capacityCacheKey };
+
+/** 关闭开关：CLICK_CAP_CACHE=off / 0 / false → 逐击 D1（立即回退旧行为）。 */
+export function capacityCacheEnabled(env: Env): boolean {
+  const raw = String((env as { CLICK_CAP_CACHE?: string }).CLICK_CAP_CACHE ?? "")
+    .trim()
+    .toLowerCase();
+  return !(raw === "off" || raw === "0" || raw === "false");
+}
+
+/** TTL：CLICK_CAP_CACHE_TTL_MS 覆盖（0/负/超限回落默认 2000ms）。0 之外的非法值一律回落。 */
+export function capacityCacheTtlMs(env: Env): number {
+  const raw = Number((env as { CLICK_CAP_CACHE_TTL_MS?: string }).CLICK_CAP_CACHE_TTL_MS);
+  if (Number.isFinite(raw) && raw > 0) return Math.min(raw, MAX_TTL_MS);
+  return DEFAULT_TTL_MS;
+}
+
+/** 形状校验：只认完整可服务的判定；半成品/缺 url 视为无效 → 回源 D1（绝不缓存不可服务值）。 */
+function isCapacityOffer(value: unknown): value is CapacityOffer {
+  if (value === null) return true; // 明确「不可服务」也要缓存（否则每击回源）
+  if (!value || typeof value !== "object") return false;
+  const o = value as Record<string, unknown>;
+  return typeof o.offerId === "string" && typeof o.url === "string" && !!o.capacity && typeof o.capacity === "object";
+}
+
+/**
+ * 解析缓存条目。形状不符/无 `at` 一律视为 miss（旧版无时间戳的条目自然作废，不需要清 KV）。
+ * `at` 必须来自回源时刻，缺了就无法判定新鲜度，绝不能按「刚读到就是新」处理。
+ */
+function parse(raw: string | null | undefined): { hit: true; entry: Entry } | { hit: false } {
+  if (raw === null || raw === undefined || raw === "") return { hit: false };
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return { hit: false };
+    const o = parsed as Record<string, unknown>;
+    if (typeof o.at !== "number" || !Number.isFinite(o.at)) return { hit: false };
+    if (!isCapacityOffer(o.value)) return { hit: false };
+    return { hit: true, entry: { at: o.at, value: o.value as CapacityOffer } };
+  } catch {
+    return { hit: false };
+  }
+}
+
+/** 跨层统一的新鲜度：从「回源时刻」起算，而不是从「本次读到」起算。 */
+const fresh = (entry: Entry, now: number, ttlMs: number): boolean => now - entry.at >= 0 && now - entry.at <= ttlMs;
+
+/**
+ * 回源 D1。**必须保持调用方原本的参数个数**：调用方没给 nowMs 时不传第三参，
+ * 不写 `resolveCapacityOffer(db, offerId, undefined)`——多一个实参就改变了可观察的调用契约
+ * （既有测试按 2 参断言回源调用，业务时钟缺省也应继续由被调方自己取 Date.now()）。
+ */
+const fromD1 = (db: D1Database, offerId: string, nowMs?: number): Promise<CapacityOffer> =>
+  nowMs === undefined ? resolveCapacityOffer(db, offerId) : resolveCapacityOffer(db, offerId, nowMs);
+
+async function readApi(version: string, offerId: string, base: string): Promise<Entry | undefined> {
+  const cache = apiCache();
+  if (!cache || typeof cache.match !== "function") return undefined;
+  let res: Response | undefined;
+  try {
+    res = await cache.match(apiUrl(version, offerId, base));
+  } catch {
+    return undefined;
+  }
+  if (!res) return undefined;
+  try {
+    const parsed = parse(await res.text());
+    if (parsed.hit) return parsed.entry;
+  } catch {
+    /* 落到删除 + 回源 */
+  }
+  try {
+    await cache.delete(apiUrl(version, offerId, base));
+  } catch {
+    /* 删除失败不影响回源 */
+  }
+  return undefined;
+}
+
+/**
+ * fire-and-forget 回填：memo 同步落地，Cache API + KV 不 await。
+ * `at` 必须是**本次回源 D1 的时刻**（由调用方传入），三层共用同一个值——回填晚几毫秒不影响判定，
+ * 用各自的写入时刻会让 KV/Cache 的条目凭空变新。
+ */
+function fill(env: Env, version: string, offerId: string, base: string, entry: Entry): void {
+  const memoKey = `${version}:${offerId}`;
+  memo.set(memoKey, entry);
+  if (memo.size > MEMO_MAX_ENTRIES) {
+    const oldest = memo.keys().next().value;
+    if (oldest !== undefined) memo.delete(oldest);
+  }
+  const serialized = JSON.stringify(entry);
+  const ttlMs = capacityCacheTtlMs(env);
+  const cache = apiCache();
+  if (cache && typeof cache.put === "function") {
+    void cache
+      .put(
+        apiUrl(version, offerId, base),
+        // max-age 只负责「别早于 TTL 被淘汰」，可以比 TTL 长；新鲜度由条目内 `at` 判定。
+        new Response(serialized, { headers: { "cache-control": `max-age=${CACHE_API_MAX_AGE_SECONDS}` } }),
+      )
+      .catch(() => {
+        /* 写失败不影响本次响应 */
+      });
+  }
+  const kv = kvCache(env);
+  if (kv && typeof kv.put === "function") {
+    kv.put(capacityCacheKey(version, offerId), serialized, {
+      // KV 下限 60s，钳住以免写入被拒；同样不影响新鲜度（内嵌 `at` 判定）。
+      expirationTtl: Math.max(KV_MIN_EXPIRATION_SECONDS, Math.ceil(ttlMs / 1000)),
+    }).catch(() => {
+      /* 写失败下次回源重填 */
+    });
+  }
+}
+
+/**
+ * 点击热路径的容量判定：Cache API → KV → D1（回源），命中回填。
+ * 版本不可用/开关关闭 → 逐击 D1（旧行为）。任何读故障都退化为回源，不误判 exhausted。
+ * onSource 回报本次来源供线上统计（d1 即发生了一次 160ms 往返）。
+ */
+export async function resolveCapacityOfferCached(
+  env: Env,
+  offerId: string,
+  db: D1Database | undefined = env.DB,
+  cacheBase: string = DEFAULT_CACHE_BASE,
+  onSource?: (source: CapacitySource) => void,
+  /** 业务时钟：「今天」的判定用它（调用方可能带固定时钟）；缓存新鲜度恒用真实墙钟。 */
+  nowMs?: number,
+): Promise<CapacityOffer> {
+  if (!db) {
+    // 无 DB 绑定：既没查缓存也没回源，不能谎报 d1（否则 d1From 归因把「无存储」算成冷击）。
+    onSource?.("none");
+    return null;
+  }
+  if (!offerId || !capacityCacheEnabled(env)) {
+    onSource?.("d1");
+    return fromD1(db, offerId, nowMs);
+  }
+
+  const version = await readLiveConfigVersion(env);
+  if (version === null) {
+    // 降级：无版本 → 不写缓存（绝不用常量版本冒充），直接回源。
+    onSource?.("d1");
+    return fromD1(db, offerId, nowMs);
+  }
+
+  const memoKey = `${version}:${offerId}`;
+  const ttlMs = capacityCacheTtlMs(env);
+  const hitMemo = memo.get(memoKey);
+  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs)) {
+    onSource?.("memo");
+    return hitMemo.value;
+  }
+
+  // 以下每层都在**读到之后**取当前时刻判活：用进入本函数时的旧 now 会让条目显得更年轻，
+  // 把一次 Cache/KV 读的耗时漏算进新鲜度窗口。
+  const fromApi = await readApi(version, offerId, cacheBase);
+  if (fromApi && fresh(fromApi, Date.now(), ttlMs)) {
+    memo.set(memoKey, fromApi);
+    onSource?.("cache");
+    return fromApi.value;
+  }
+
+  const kv = kvCache(env);
+  if (kv && typeof kv.get === "function") {
+    try {
+      const parsed = parse(await kv.get(capacityCacheKey(version, offerId)));
+      if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs)) {
+        memo.set(memoKey, parsed.entry);
+        onSource?.("kv");
+        return parsed.entry.value;
+      }
+    } catch {
+      /* Kv 读故障 → 退化回 D1 */
+    }
+  }
+
+  const fetchedAt = Date.now();
+  const value = await fromD1(db, offerId, nowMs);
+  onSource?.("d1");
+  // `at` 记录「快照最早可能被读到的时刻」= 发起回源前，而不是回源完成后：
+  // 计数器快照产生于这次往返之内，若用完成时刻，陈旧上限会变成 TTL + 一次 D1 往返（≈160ms）。
+  // 取发起时刻则只会让窗口更保守（提前过期），不会多放过期判定。
+  fill(env, version, offerId, cacheBase, { at: fetchedAt, value });
+  return value;
+}

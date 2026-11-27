@@ -56,6 +56,14 @@ const expectedLabels = [
 afterEach(() => vi.unstubAllGlobals());
 
 describe("log selector catalogs", () => {
+  it("shows collected request metadata in both logs without claiming server-side sorting", () => {
+    for (const columns of [CLICK_COLUMNS, CONVERSION_COLUMNS]) {
+      for (const key of ["secFetchMode", "secFetchDest", "secFetchSite"]) {
+        expect(columns.find((column) => column.key === key)).toMatchObject({ key });
+        expect(CLICK_SORTABLE_KEYS).not.toContain(key);
+      }
+    }
+  });
   // 点击日志按用户 2026-11-23 的指定不展示 X-Requested-With（直接点击恒为 No value）。
   const clickExpectedLabels = expectedLabels.filter((label) => label !== "X-Requested-With");
   for (const [name, columns, labels] of [

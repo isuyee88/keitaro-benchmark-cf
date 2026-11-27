@@ -9,6 +9,7 @@ import { createCt3 } from "../lib/ct3";
 import { syncCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows } from "../lib/flow-config";
 import { resetLiveConfigCacheMemos } from "../lib/live-config-cache";
+import { resetCapacityMemo } from "../lib/offer-capacity-cache";
 
 const ua = "Mozilla/5.0";
 // per_hour cap（短窗口，不触发 all_time 的终身账本读取，简化测试数据面）。
@@ -73,6 +74,30 @@ describe("Limit clicks cap refund (#442)", () => {
       { headers: { "user-agent": ua, "cf-connecting-ip": "1.2.3.4" } },
       fixture.env,
     );
+
+  it("records cap-src and d1From so AE d7 can be split into steady-state and cold clicks", async () => {
+    // #perf 归因：稳态（容量判定命中边缘缓存）与冷击（回源 D1）必须在同一响应里可区分，
+    // 否则 d7 的 P95 没法按验收口径分列。flow 2 走主 302（无直接 URL / action）。
+    await fixture.DB.prepare(
+      "UPDATE flows SET landing_offer_mode='paired',offer_id='4',direct_url=NULL,action_type=NULL,action_payload=NULL WHERE id=2",
+    ).run();
+    await publish();
+    values.set("livecfg:v1:version", "cap-src-version-1");
+    resetCapacityMemo();
+
+    const cold = await click();
+    expect(cold.status).toBe(302);
+    expect(cold.headers.get("server-timing") ?? "").toContain("cap-src:d1");
+    expect(fixture.writeClick).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fixture.writeClick.mock.calls[0][0].blobs[19]).d1From).toContain("cap-src:d1");
+
+    fixture.writeClick.mockClear();
+    const warm = await click();
+    expect(warm.status).toBe(302);
+    expect(warm.headers.get("server-timing") ?? "").toMatch(/cap-src:(memo|cache|kv)/);
+    expect(fixture.writeClick).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fixture.writeClick.mock.calls[0][0].blobs[19]).d1From ?? "").not.toContain("cap-src:d1");
+  });
 
   it("refunds the selected Flow's reserved slot when it transfers to another Campaign", async () => {
     // flow 2：命中 limit_clicks 上限过滤器 + send_to_campaign 转走 → 点击不落在 flow 2 上，名额应退还。

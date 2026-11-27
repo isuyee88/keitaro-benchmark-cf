@@ -4,6 +4,7 @@ import { independentActivationError, independentLandingShapeError } from "./inde
 import { isLandingRedirectTemplate } from "./click-response";
 import { prepareIndependentOfferTargets, type IndependentTargetContext } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
+import { flowCampaignLinkSql } from "./flow-visibility";
 
 export interface TrackingReadinessIssue {
   flowId: string;
@@ -26,7 +27,14 @@ export async function trackingReadiness(
     : (
         await db
           .prepare(
-            "SELECT id FROM flows WHERE campaign_id=? AND state='active' AND archived_at IS NULL ORDER BY created_at ASC,id ASC",
+            // Diagnostics must cover the same Flow set the click path resolves, so membership is
+            // the association rule; `flows.campaign_id` is a derived mirror naming one arbitrary
+            // Campaign and would leave every other Campaign's shared Flows unreported.
+            `SELECT f.id AS id FROM flows f
+           JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
+           WHERE link.campaign_id=? AND f.state='active' AND f.archived_at IS NULL
+             AND (link.linked=0 OR link.state='active')
+           ORDER BY f.created_at ASC,f.id ASC`,
           )
           .bind(campaignId)
           .all<{ id: string | number }>()
@@ -41,7 +49,10 @@ export async function trackingReadiness(
     const detail = await loadFlowDetail(db, flowId);
     if (!detail)
       return { flowId, targetType: "flow", targetId: flowId, reason: "missing or archived; choose an active Flow" };
-    const result = await validatePreparedFlowTargets(db, detail, fallbackOfferId, requestUrl, { trackerOrigin });
+    const result = await validatePreparedFlowTargets(db, detail, fallbackOfferId, requestUrl, {
+      trackerOrigin,
+      campaignId,
+    });
     if (result) return result;
   }
   return null;
@@ -56,7 +67,10 @@ export async function validatePreparedFlowTargets(
   context: IndependentTargetContext = {},
 ): Promise<TrackingReadinessIssue | null> {
   const flowId = String(detail.id ?? "new");
-  const campaignId = String(detail.campaign_id ?? "");
+  // The Campaign the route is being validated for wins over `detail.campaign_id`, which is the
+  // derived mirror: for a shared Flow the mirror names one arbitrary Campaign, so the
+  // send_to_campaign self-reference check and the domain audience would both be wrong.
+  const campaignId = String(context.campaignId ?? context.campaign?.id ?? detail.campaign_id ?? "");
   const issue = (
     targetType: TrackingReadinessIssue["targetType"],
     targetId: string,

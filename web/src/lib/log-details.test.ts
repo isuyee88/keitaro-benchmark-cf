@@ -36,12 +36,12 @@ describe("authorized log details", () => {
       ts: "",
       campaignId: "—",
       subIds: ["—"],
-      requestContext: { city: "—" },
+      requestContext: { city: "—", secFetchMode: "—" },
       context: { userAgent: "—" },
       referrer: "—",
     } as unknown as ClickRow;
     const fields = clickDetails(row);
-    for (const key of ["campaignId", "subId1", "city", "userAgent", "referrer"]) {
+    for (const key of ["campaignId", "subId1", "city", "userAgent", "referrer", "secFetchMode"]) {
       expect(fields.find((field) => field.key === key)).toMatchObject({ value: "—", state: "available" });
     }
     expect(fields.find((field) => field.key === "subId2")?.state).toBe("empty");

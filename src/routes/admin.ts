@@ -25,8 +25,10 @@ import { removeOfferConfig, syncOfferConfig, syncNetworkOffers } from "../lib/of
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
+import { listFlowCampaigns } from "../lib/campaign-flows";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
 import { readDomainCampaignCounts, readLandingOfferCounts } from "../lib/entities";
+import { withFlowMembership } from "../lib/flow-visibility";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain, writeDomainCheck } from "../lib/domain-check";
 import {
@@ -213,7 +215,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     ]);
     const res = listResult as { results?: Record<string, unknown>[] };
     const countRow = (countResult as { results?: Array<{ n: number }> }).results?.[0];
-    const rows = serializeEntityRows((res.results ?? []) as Record<string, unknown>[]);
+    const rows = serializeEntityRows((res.results ?? []) as Record<string, unknown>[]).map((row) =>
+      name === "flows" ? withFlowMembership(row) : row,
+    );
     let capacities: Awaited<ReturnType<typeof readOfferCapacities>> | undefined;
     if (includeCapacity === "1") {
       try {
@@ -322,7 +326,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   r.get("/:id", async (c) => {
     if (name === "flows") {
       const row = await loadFlowDetail(c.env.DB, c.req.param("id"));
-      return row ? c.json({ ok: true, row }) : c.json({ ok: false, status: 404, error: "not found" }, 404);
+      if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      return c.json({ ok: true, row });
     }
     const q = getEntityById(def, c.req.param("id"));
     const row = await c.env.DB.prepare(q.sql)
@@ -957,6 +962,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (name === "flows") {
       flowBefore = await loadFlowDetail(c.env.DB, id);
       flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
+      const referencedBy = await listFlowCampaigns(c.env.DB, id);
+      if (referencedBy.length > 0)
+        return c.json(
+          {
+            ok: false,
+            status: 409,
+            error: "Flow is referenced by Campaigns; detach it before archiving",
+            referencedBy,
+          },
+          409,
+        );
     }
     // #147 主动失效：归档域需 hostname（归档后查不到，先读）。
     let domainHostname: string | null = null;
@@ -970,20 +986,45 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         domainHostname = null;
       }
     }
-    const sourceRoutes = flowBefore
-      ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN, c.env)
-      : null;
+    const sourceRoutes =
+      flowBefore && flowCampaign
+        ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN, c.env)
+        : null;
     if (sourceRoutes && "error" in sourceRoutes)
       return c.json({ ok: false, status: 409, error: sourceRoutes.error }, 409);
     const baseQuery = archiveEntity(def, id);
     const guardedTarget = name === "offers" || name === "landings";
     const directTargetQuery = guardedTarget ? guardTargetLifecycle(baseQuery, name, id) : baseQuery;
     const targetQuery = name === "offers" ? guardIndependentOfferLifecycle(directTargetQuery, id) : directTargetQuery;
-    const q = sourceRoutes ? sourceRoutes.guard(targetQuery) : targetQuery;
+    const archiveQuery =
+      name === "flows"
+        ? {
+            sql: `${targetQuery.sql} AND NOT EXISTS (
+              SELECT 1 FROM campaign_flows cf
+              JOIN campaigns c ON CAST(c.id AS TEXT) = cf.campaign_id AND c.archived_at IS NULL
+              WHERE cf.flow_id = ?
+            )`,
+            params: [...targetQuery.params, id],
+          }
+        : targetQuery;
+    const q = sourceRoutes ? sourceRoutes.guard(archiveQuery) : archiveQuery;
     const res = await c.env.DB.prepare(q.sql)
       .bind(...q.params)
       .run();
     if (Number(res.meta?.changes ?? 0) === 0) {
+      if (name === "flows") {
+        const referencedBy = await listFlowCampaigns(c.env.DB, id);
+        if (referencedBy.length > 0)
+          return c.json(
+            {
+              ok: false,
+              status: 409,
+              error: "Flow is referenced by Campaigns; detach it before archiving",
+              referencedBy,
+            },
+            409,
+          );
+      }
       if (sourceRoutes)
         return c.json(
           {
@@ -993,6 +1034,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           },
           409,
         );
+      if (name === "flows" && (await loadFlowDetail(c.env.DB, id)))
+        return c.json({ ok: false, status: 409, error: "Flow associations changed; reload before archiving" }, 409);
       if (guardedTarget) {
         const conflict = await targetLifecycleConflict(c, name, id);
         if (conflict) return conflict;

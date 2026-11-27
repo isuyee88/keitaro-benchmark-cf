@@ -33,6 +33,7 @@ import {
 import { parseSmokeFixture } from "./prod-smoke.mjs";
 import { guardedMigration } from "./manual-release.mjs";
 import { createAcceptedReaderFloor } from "./local-reader-floor.mjs";
+import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
 import { isSnapshotCommand, readonlyCommand, snapshotCommandError } from "./cloudflare-readonly.mjs";
 import {
   verificationProfile,
@@ -138,6 +139,10 @@ export async function executeLocalDeploy({ identity, proof }, io) {
     if (uploadAttempted) {
       try {
         recovery = await io.lifecycle("recover");
+        if (recovery?.action === "rollback" && plan?.floorKind === "verified-installed-floor")
+          recovery = await manualRecovery(
+            "Verified installed floor is valid only for its original deployment; reconcile manually",
+          );
         if (recovery?.action === "rollback" && plan?.rollbackAllowed === true) {
           try {
             await io.lifecycle("before-rollback");
@@ -343,7 +348,12 @@ export function createLocalDeployIo({
     };
     await verifyFloor(plan, protocolPlan, remote);
     writeJson(file("delivery-protocol-plan.json"), protocolPlan);
-    writeJson(file("do-lifecycle-plan.json"), { ...plan, deliveryProtocol: compatibility });
+    const floorKind = !legacy && !bypass ? acceptedReaderFloor.leaf(plan, remote, previousSource).kind : null;
+    writeJson(file("do-lifecycle-plan.json"), {
+      ...plan,
+      deliveryProtocol: compatibility,
+      ...(floorKind === "verified-installed-floor" ? { floorKind } : {}),
+    });
   };
   const loadProtocolPlan = () => {
     const plan = readJson(file("do-lifecycle-plan.json"));
@@ -374,6 +384,18 @@ export function createLocalDeployIo({
         "Landing rollback reader acceptance changed",
       );
     await verifyRemoteProtocol(remote, protocolPlan.candidate);
+  };
+  const assertRollbackAuthority = (plan, protocolPlan) => {
+    if (plan.baseSha === LEGACY_DELIVERY_SHA || bypass) return;
+    const leaf = acceptedReaderFloor.leaf(
+      plan,
+      readJson(file("do-lifecycle-before.json")).remote,
+      protocolPlan.previousSource,
+    );
+    assert(
+      leaf.kind !== "verified-installed-floor",
+      "Verified installed floor cannot authorize a new rollback deployment",
+    );
   };
   let ownsLock = false;
   return {
@@ -441,6 +463,15 @@ export function createLocalDeployIo({
         parseSmokeFixture(readJson(env.SMOKE_CLICK_FIXTURE_FILE));
       }
       if (!proof?.stage?.build?.artifactSha256) throw new Error("Verified build artifact required");
+      if (proof.stage.mode === "local-fixture+remote-contract") {
+        const receipt = join(common, "local-release-evidence", proof.pr.headRefOid);
+        const archive = {
+          business: readFileSync(join(receipt, "business.json"), "utf8"),
+          remote: readFileSync(join(receipt, "remote-contract.json"), "utf8"),
+        };
+        verifyFixtureReleaseArchive(proof.stage, archive, (args) => git(args, false));
+        writeJson(file("fixture-stage-archive.json"), archive);
+      }
       if (profile === "deployment-smoke") writeJson(file("local-source-evidence.json"), proof);
     },
     assertMain: async () => {
@@ -495,13 +526,17 @@ export function createLocalDeployIo({
         await verifyFloor(plan, protocolPlan, readJson(file("do-lifecycle-before.json")).remote);
       if (action === "after-upload")
         await checkCandidateProtocol(readJson(file("do-lifecycle-after.json")), plan, protocolPlan);
-      if (action === "before-rollback")
+      if (action === "before-rollback") {
+        assertRollbackAuthority(plan, protocolPlan);
         await checkCandidateProtocol(readJson(file("do-lifecycle-recovery.json")).current, plan, protocolPlan);
+      }
       if (action === "recover") {
         let recovery = readJson(file("do-lifecycle-recovery.json"));
         try {
-          if (recovery.action === "rollback") await checkCandidateProtocol(recovery.current, plan, protocolPlan);
-          else if (recovery.action === "none") await verifyFloor(plan, protocolPlan, recovery.current);
+          if (recovery.action === "rollback") {
+            assertRollbackAuthority(plan, protocolPlan);
+            await checkCandidateProtocol(recovery.current, plan, protocolPlan);
+          } else if (recovery.action === "none") await verifyFloor(plan, protocolPlan, recovery.current);
         } catch {
           recovery = {
             ...recovery,
@@ -643,6 +678,8 @@ export function createLocalDeployIo({
         },
       ),
     rollback: async (previous) => {
+      const { plan, protocolPlan } = loadProtocolPlan();
+      assertRollbackAuthority(plan, protocolPlan);
       const active = activeDeployment(previous);
       wrangler(
         [
@@ -656,6 +693,8 @@ export function createLocalDeployIo({
       );
     },
     confirmRollback: async (previous) => {
+      const { plan, protocolPlan } = loadProtocolPlan();
+      assertRollbackAuthority(plan, protocolPlan);
       const expected = activeDeployment(previous);
       const current = activeDeployment(await wranglerJson(["deployments", "status", "--name", WORKER, "--json"]));
       if (current.versions[0].version_id !== expected.versions[0].version_id)
@@ -671,7 +710,6 @@ export function createLocalDeployIo({
         health.cloudflareVersion?.id !== expected.versions[0].version_id
       )
         throw new Error("Rollback edge health and restored version could not be confirmed");
-      const { plan, protocolPlan } = loadProtocolPlan();
       const restored = await remoteState();
       await verifyFloor(plan, protocolPlan, restored, true);
       assert(current.id === restored.deploymentId, "Restored Landing deployment changed before recording evidence");

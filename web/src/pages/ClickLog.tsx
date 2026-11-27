@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import LogRecordDetails from "../components/LogRecordDetails";
@@ -9,6 +9,7 @@ import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { useLogQuery } from "../lib/use-log-query";
+import { parseClickCursor, resetLogObservation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
@@ -42,6 +43,8 @@ type ClickLogSort = { key: ClickColumnKey; dir: "asc" | "desc" } | null;
 
 export default function ClickLog() {
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
+  const navigate = useNavigate();
   // #141 余项：排序入 URL——刷新/分享/后退恢复；白名单校验失败回落默认排序（表示层状态 fail-open）。
   // parse 返回的 key 是 string，此处用 CLICK_SORTABLE_KEYS 的字面量类型收窄（白名单本身即 ClickColumnKey 子集）。
   const parsed = parseLogSortParams(params, CLICK_SORTABLE_KEYS);
@@ -50,13 +53,12 @@ export default function ClickLog() {
       ? { key: parsed.key as ClickColumnKey, dir: parsed.dir }
       : null;
   const onSortChange = (next: ClickLogSort) => {
-    // key={search} 的视图重挂载自动重置分页/游标（与筛选应用同一机制），无需再手动 resetPage。
-    setParams(appendLogSortParams(new URLSearchParams(params), next));
+    setParams(appendLogSortParams(resetLogObservation(params), next));
   };
   // #170：可见列随 params 进 URL。key 变化会重挂载视图，故初值读 URL cols，本地存储作后备。
   const urlCols = parseVisibleColsParam(params, ALL_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
-    setParams(appendVisibleColsParams(new URLSearchParams(params), cols));
+    void navigate({ search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash });
   };
   return (
     <ClickLogView
@@ -65,6 +67,8 @@ export default function ClickLog() {
       key={(() => {
         const k = new URLSearchParams(params);
         k.delete("cols");
+        k.delete("page");
+        k.delete("cursors");
         return k.toString();
       })()}
       sort={sort}
@@ -87,13 +91,19 @@ function ClickLogView({
   onColsChange: (cols: string[] | null) => void;
 }) {
   useDisplayCurrency();
-  const log = useLogQuery<ClickCursor>("clicks");
+  const [savedColumns] = useState(loadVisibleColumns);
+  const columnSource = urlCols?.join(",") ?? "";
+  const [columnState, setColumnState] = useState(() => ({
+    source: columnSource,
+    visible: urlCols?.length ? (urlCols as ClickColumnKey[]) : savedColumns,
+  }));
+  if (columnState.source !== columnSource) {
+    setColumnState({ source: columnSource, visible: urlCols?.length ? (urlCols as ClickColumnKey[]) : savedColumns });
+  }
+  const visible = columnState.visible;
+  const log = useLogQuery<ClickCursor>("clicks", parseClickCursor, Boolean(sort), visible);
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [visible, setVisible] = useState<ClickColumnKey[]>(() => {
-    const fromUrl = urlCols;
-    return fromUrl ? (fromUrl as ClickColumnKey[]) : loadVisibleColumns();
-  });
   const columns = useTableColumnOrder("click-table", ALL_COLUMN_KEYS, visible);
   const [widths, setWidths] = useState<Record<string, number>>(() => {
     try {
@@ -141,7 +151,7 @@ function ClickLogView({
     const ordered = [...new Set(next)].filter((key) => ALL_COLUMN_KEYS.includes(key));
     const finalCols: ClickColumnKey[] = ordered.length > 0 ? ordered : ["ts"];
     columns.preserve();
-    setVisible(finalCols);
+    setColumnState({ source: columnSource, visible: finalCols });
     saveVisibleColumns(finalCols);
     onColsChange(finalCols);
   };
@@ -151,7 +161,6 @@ function ClickLogView({
   const toggleSort = (key: ClickColumnKey) => {
     if (!CLICK_SORTABLE_KEYS.includes(key)) return; // missing 列无值，不可排序
     onSortChange(sort?.key === key ? { key, dir: sort.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" });
-    log.resetPage();
   };
 
   // #494：导出覆盖当前检索条件下的全部匹配行（跨页），不再只导出屏幕上的这一页。
@@ -214,6 +223,9 @@ function ClickLogView({
       ),
   }));
 
+  // Do not expose a transient empty table while an old URL is being canonicalized.
+  if (!log.ready) return null;
+
   return (
     <TcMantineProvider>
       <section>
@@ -235,9 +247,9 @@ function ClickLogView({
               onChange={changeColumns}
               onReorder={columns.reorder}
               onReset={() => {
-                setVisible(DEFAULT_CLICK_COLUMNS);
+                setColumnState({ source: columnSource, visible: DEFAULT_CLICK_COLUMNS });
                 saveVisibleColumns(DEFAULT_CLICK_COLUMNS);
-                onColsChange(null);
+                onColsChange(DEFAULT_CLICK_COLUMNS);
                 columns.reset(DEFAULT_CLICK_COLUMNS);
               }}
             />
@@ -284,7 +296,7 @@ function ClickLogView({
           from={rows.length === 0 ? 0 : page * pageSize + 1}
           to={page * pageSize + rows.length}
           hasPrev={page > 0}
-          hasNext={!log.error && log.ready && Boolean(query.data?.hasMore)}
+          hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
           onPrev={log.previous}
           onNext={next}
           onExport={exportCsv}

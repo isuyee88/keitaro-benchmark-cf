@@ -1,17 +1,28 @@
 import { markAdminWrite } from "./admin-fresh-read";
 import { clearToken, getToken } from "./auth";
+import { loginRedirect } from "./login-return";
 
 // 统一 API 客户端：解析 api-plan §2.1 的统一信封，抛出带 status/code 的 ApiError。
 // 鉴权：自动附加 Bearer token；401 时清 token 并跳登录（登录端点自身除外）。
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  /** 服务端错误信封的原始字段（如 flows 归档 409 的 `referencedBy`）；无信封时为 undefined。 */
+  readonly payload?: Record<string, unknown>;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, payload?: Record<string, unknown>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.payload = payload;
+  }
+
+  /** 409 等场景附带的引用方 ID 列表（flows 归档保护）；字段缺失或类型不符时返回空数组。 */
+  get referencedBy(): string[] {
+    const value = this.payload?.referencedBy;
+    if (!Array.isArray(value)) return [];
+    return value.map((id) => String(id)).filter(Boolean);
   }
 }
 
@@ -94,14 +105,13 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     if (res.status === 401 && path !== "/api/admin/auth/login") {
       clearToken();
       if (typeof window !== "undefined" && window.location.pathname !== "/login") {
-        const next = encodeURIComponent(window.location.pathname + window.location.search);
-        window.location.assign(`/login?next=${next}`);
+        window.location.assign(loginRedirect(window.location));
       }
     }
     const message = body?.error ?? `HTTP ${res.status}`;
     const details = validationDetails(body?.issues);
     const detailText = details.map(({ path, message: detail }) => `${path}: ${detail}`).join("; ");
-    throw new ApiError(detailText ? `${message}: ${detailText}` : message, res.status, body?.code);
+    throw new ApiError(detailText ? `${message}: ${detailText}` : message, res.status, body?.code, body ?? undefined);
   }
 
   const method = (rest.method ?? "GET").toUpperCase();

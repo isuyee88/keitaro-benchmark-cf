@@ -6,6 +6,8 @@ import { parseReleaseProvenance, planDeliveryProtocol } from "../ci/do-lifecycle
 import { canonical, digest, readConfirmedUpload, assertNoSymlink } from "./local-upload-confirmation-evidence.mjs";
 import { assertReleaseVerification } from "./release-verification-profile.mjs";
 import { localReleaseGatePasses } from "./local-release-evidence.mjs";
+import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
+import { readVerifiedInstalledFloor } from "./local-reader-floor-recovery.mjs";
 
 /** Existing success/restoration rules, plus separately proven uploaded confirmations. */
 export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: suppliedReadJson, gitRead }) {
@@ -25,6 +27,24 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
     );
     const archive = (name) => readJson(join(common, "local-releases", provenance.releaseId, name));
     const release = archive("release.json");
+    if (release.status === "success" && release.evidenceMode === "bypass") {
+      try {
+        const verified = readVerifiedInstalledFloor({ common, gitRead, remote, source });
+        assert(
+          verified.context.installed.sha === plan.baseSha && verified.context.installed.tree === plan.baseTree,
+          "Landing reader floor recovery source mismatch",
+        );
+        return {
+          kind: verified.kind,
+          successfulFloorSha256: verified.evidenceSha256,
+          originalDeploymentId: verified.originalDeploymentId,
+        };
+      } catch (error) {
+        throw new Error("Landing reader floor lacks verified installed authority for this exact bypass deployment", {
+          cause: error,
+        });
+      }
+    }
     if (release.status !== "success") {
       const confirmed = readConfirmedUpload({
         common,
@@ -54,6 +74,7 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
     const protocolPlan = archive("delivery-protocol-plan.json"),
       artifact = archive("do-lifecycle-artifact.json");
     const cloudflare = archive("cloudflare-release.json");
+    let fixtureStage;
     try {
       if (verification.profile === "deployment-smoke") {
         const proof = archive("local-source-evidence.json"),
@@ -62,6 +83,11 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
           localReleaseGatePasses(proof, plan.baseSha) && proof.trees.merge === plan.baseTree,
           "Landing reader floor lacks exact local stage evidence",
         );
+        if (proof.stage.mode === "local-fixture+remote-contract") {
+          const payload = archive("fixture-stage-archive.json");
+          verifyFixtureReleaseArchive(proof.stage, payload, (args) => gitRead(args, false));
+          fixtureStage = { stage: proof.stage, payload };
+        }
         assertReleaseVerification(verification, {
           previousVersionId: protocolPlan.previousVersionId,
           expected: {
@@ -118,7 +144,16 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
         canonical(release.deliveryProtocol?.protocol) === canonical(source.protocol),
       "Landing reader floor lacks exact successful release, protocol, artifact or strict acceptance evidence",
     );
-    const successfulFloorSha256 = digest(canonical({ release, verification, protocolPlan, artifact, cloudflare }));
+    const successfulFloorSha256 = digest(
+      canonical({
+        release,
+        verification,
+        protocolPlan,
+        artifact,
+        cloudflare,
+        ...(fixtureStage ? { fixtureStage } : {}),
+      }),
+    );
     return { kind: "successful-release", successfulFloorSha256, originalDeploymentId: release.deployment_id };
   };
   const acceptedReaderFloor = (plan, remote, source, seen = new Set()) => {

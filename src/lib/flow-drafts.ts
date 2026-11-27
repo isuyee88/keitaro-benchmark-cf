@@ -10,14 +10,23 @@ import {
   flowOfferPoolSchema,
   insertEntity,
   updateEntity,
+  type EntityQuery,
 } from "./entities";
 import { loadFlowDetail, syncCampaignFlows } from "./flow-config";
+import {
+  attachFlows,
+  detachFlow,
+  listFlowCampaigns,
+  flowRoutingAssociationQuery,
+  type CampaignFlowPatch,
+} from "./campaign-flows";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
 import { independentActivationError, independentLandingGuard } from "./independent-activation";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
 import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from "./tracking-readiness";
 import { prepareFlowDeliveryRuntime } from "./runtime-publication";
-import { prepareSourceCampaignRoutes } from "./campaign-lifecycle";
+import { guardSharedCampaignRoutes, prepareSourceCampaignRoutes } from "./campaign-lifecycle";
+import { flowCampaignIdsSql } from "./flow-visibility";
 import { prepareIndependentOfferTargets } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 import { combineLandingPublicationGuards, type LandingPublicationGuard } from "./landing-publication-guard";
@@ -46,6 +55,9 @@ const schemaFields = [
   "action_type",
   "action_payload",
 ];
+/** Fields the B2a editor writes on the Flow row that the association also carries. */
+const ROUTING_FIELDS = ["weight", "position", "is_default", "state", "collect_clicks"] as const;
+const associationRoutingJson = `json_object(${ROUTING_FIELDS.map((field) => `'${field}',${field}`).join(",")})`;
 const collections = [
   {
     key: "rows",
@@ -299,7 +311,6 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     }
   }
   if (next.landing_offer_mode === "independent" && next.state === "active") {
-    if (!next.campaign_id) return invalid(c, "active independent Flows require a Campaign");
     const error = await independentActivationError(c.env.DB, children.landing_pool, children.offer_pool);
     if (error) return invalid(c, error);
   }
@@ -309,34 +320,105 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const data = { ...next, schema_revision: revision, runtime_revision: runtimeRevision };
   const sourceChanged =
     before &&
-    (before.campaign_id !== next.campaign_id ||
+    (targetChanged ||
+      before.campaign_id !== next.campaign_id ||
       before.state !== next.state ||
       before.filters !== next.filters ||
       before.weight !== next.weight ||
       before.is_default !== next.is_default);
-  const sourceRoutes = sourceChanged
-    ? await prepareSourceCampaignRoutes(
+  const linkedCampaigns = id ? await listFlowCampaigns(c.env.DB, id) : [];
+  if (next.action_type === "send_to_campaign" && linkedCampaigns.includes(String(next.action_payload).trim()))
+    return invalid(
+      c,
+      "A Campaign using this Flow would have a self-referencing Transfer; detach it or choose a different target",
+      409,
+    );
+  // Source-route guards protect Campaigns that are losing/changing a route. A Fleet-style
+  // legacy move only needs the old Campaign; the new one gains the Flow after this save.
+  const campaignScope = [
+    ...new Set([...linkedCampaigns, ...(before?.campaign_id ? [String(before.campaign_id)] : [])]),
+  ];
+  const sourceGuards: EntityQuery[] = [];
+  let sourceRoutesError: string | null = null;
+  if (sourceChanged) {
+    for (const campaignId of campaignScope) {
+      // A legacy move must show the old Campaign the Flow is leaving; a shared flow edit keeps
+      // the same Campaign on both sides.
+      const replacementCampaignId =
+        campaignId === String(before?.campaign_id ?? "") ? (next.campaign_id ?? null) : campaignId;
+      const snapshot = await c.env.DB.prepare(
+        `SELECT
+        (SELECT ${associationRoutingJson} FROM campaign_flows WHERE flow_id=? AND campaign_id=?) AS routing,
+        (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) AS generation`,
+      )
+        .bind(id, campaignId, campaignId)
+        .first<{ routing: string | null; generation: number | null }>();
+      const association = snapshot?.routing ? (JSON.parse(snapshot.routing) as Record<string, unknown>) : null;
+      sourceGuards.push({
+        sql: `(SELECT ${associationRoutingJson} FROM campaign_flows WHERE flow_id=flows.id AND campaign_id=?) IS ?
+          AND (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) IS ?`,
+        params: [campaignId, snapshot?.routing ?? null, campaignId, snapshot?.generation ?? null],
+      });
+      // Project exactly the same field-wise propagation as mirrorFlowRoutingToAssociation.
+      // A Campaign override survives even when another inherited field changes in this save.
+      const effective: Record<string, unknown> = { ...data };
+      if (association) {
+        for (const field of ROUTING_FIELDS)
+          if (!equal(association[field], before![field])) effective[field] = association[field];
+        if (
+          Number(effective.is_default) !== 0 &&
+          (await c.env.DB.prepare("SELECT 1 FROM campaign_flows WHERE campaign_id=? AND flow_id<>? AND is_default=?")
+            .bind(campaignId, id, effective.is_default)
+            .first())
+        )
+          effective.is_default = association.is_default;
+        effective.state = next.state === "active" && effective.state === "active" ? "active" : "inactive";
+      }
+      // `before` stays verbatim: the guard's row-level CAS is keyed on the Flow row's own mirror
+      // value, while the Campaign being validated is passed separately. Overwriting the mirror
+      // here made every non-mirror Campaign unsatisfiable and refused shared-Flow edits with 409.
+      const routes = await prepareSourceCampaignRoutes(
         c.env.DB,
         before!,
         c.req.url,
         {
-          ...data,
+          ...effective,
           id,
+          campaign_id: replacementCampaignId,
           schema_rows: children.rows,
           landing_pool: children.landing_pool,
           offer_pool: children.offer_pool,
         },
         c.env.TRACKER_ORIGIN,
         c.env,
-      )
-    : null;
-  if (sourceRoutes && "error" in sourceRoutes) return invalid(c, sourceRoutes.error, 409);
+        campaignId,
+      );
+      if ("error" in routes) {
+        sourceRoutesError = routes.error;
+        break;
+      }
+      sourceGuards.push(...routes.checks);
+    }
+  }
+  if (sourceRoutesError) return invalid(c, sourceRoutesError, 409);
   const independentActive = next.landing_offer_mode === "independent" && next.state === "active";
+  // Runtime preparation needs a Campaign context (domain/default-Offer) to build the immutable
+  // version. Preparing only `next.campaign_id` — the derived mirror naming one arbitrary
+  // association — scoped that context to a single Campaign: a shared Flow was saved without any
+  // other Campaign's domain being consulted, so a Landing serving Campaign 2 could Redirect
+  // straight back into Campaign 2's own domain and pass. The KV snapshot path does mint a
+  // per-Campaign payload on its own, so the missing version was not the gap; the missing check was.
+  // Creating a Flow has no association yet, so a new one is prepared for its own Campaign only.
+  const deliveryCampaigns = id
+    ? [...new Set([...linkedCampaigns, ...(next.campaign_id ? [String(next.campaign_id)] : [])])]
+    : next.campaign_id
+      ? [String(next.campaign_id)]
+      : [];
   const deliveryActive = next.state === "active" && !next.direct_url && !next.action_type;
   // A prepared immutable payload needs its final public Flow ID before activation.
   // The explicit INSERT remains protected by the primary key under concurrent creates.
   const candidate =
-    !id && deliveryActive
+    !id && deliveryActive && deliveryCampaigns.length
       ? await c.env.DB.prepare(
           "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='flows'),0),COALESCE((SELECT MAX(id) FROM flows),0))+1 AS id",
         ).first<{ id: number }>()
@@ -345,6 +427,10 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, preparedId, data);
   const guards: string[] = [];
   const guardParams: unknown[] = [];
+  if (id) {
+    guards.push(`${flowCampaignIdsSql()} = ?`);
+    guardParams.push(JSON.stringify(before!.campaign_ids));
+  }
   const deliveryGuards: LandingPublicationGuard[] = [];
   if (checkDelivery && next.landing_offer_mode === "paired" && !next.direct_url && !next.action_type) {
     const references = gatherPreparedFlowTargetReferences(
@@ -372,22 +458,40 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     guardParams.push(...targetGuard.params);
   }
   if (deliveryActive) {
-    const runtimeGuard = await prepareFlowDeliveryRuntime(
-      c.env.DB,
-      {
-        ...data,
-        id: preparedId,
-        schema_rows: children.rows,
-        landing_pool: children.landing_pool,
-        offer_pool: children.offer_pool,
-      },
-      {
-        requestUrl: c.req.url,
-        trackerOrigin: c.env.TRACKER_ORIGIN,
-        LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
-      },
-    );
-    deliveryGuards.push(runtimeGuard);
+    for (const campaignId of deliveryCampaigns) {
+      const campaign = await c.env.DB.prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
+        .bind(campaignId)
+        .first<Record<string, unknown>>();
+      // An archived Campaign holds no live route; its stale association no longer needs a payload.
+      if (!campaign) continue;
+      let runtimeGuard: LandingPublicationGuard;
+      try {
+        runtimeGuard = await prepareFlowDeliveryRuntime(
+          c.env.DB,
+          {
+            ...data,
+            id: preparedId,
+            campaign_id: campaignId,
+            schema_rows: children.rows,
+            landing_pool: children.landing_pool,
+            offer_pool: children.offer_pool,
+          },
+          {
+            requestUrl: c.req.url,
+            trackerOrigin: c.env.TRACKER_ORIGIN,
+            campaign,
+            LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
+          },
+        );
+      } catch (error) {
+        // The anti-loop boundary is a caller mistake, not a fault: name the Campaign whose domain
+        // the Redirect points back into, exactly as the domain and Landing editors already do.
+        if (/Landing Redirect URL/.test(String(error)))
+          return invalid(c, `Campaign ${campaignId}: this Landing Redirect points back into its own domain`, 409);
+        throw error;
+      }
+      deliveryGuards.push(runtimeGuard);
+    }
   }
   if (next.landing_offer_mode === "independent" && next.state === "active") {
     const contentGuard = await independentLandingGuard(
@@ -436,10 +540,17 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const parentParams = id
     ? [...q.params, before!.schema_revision, before!.runtime_revision, ...guardParams]
     : [...q.params, ...guardParams];
-  const parentQuery = sourceRoutes
-    ? sourceRoutes.guard({ sql: unguardedParentSql, params: parentParams })
-    : { sql: unguardedParentSql, params: parentParams };
+  const parentQuery = guardSharedCampaignRoutes({ sql: unguardedParentSql, params: parentParams }, sourceGuards);
   const statements = [c.env.DB.prepare(parentQuery.sql).bind(...parentQuery.params)];
+  if (id && before) {
+    const propagation = flowRoutingAssociationQuery(
+      id,
+      before as Partial<CampaignFlowPatch>,
+      data,
+      ROUTING_FIELDS.filter((field) => !equal(before[field], next[field])),
+    );
+    if (propagation) statements.push(c.env.DB.prepare(propagation.sql).bind(...propagation.params));
+  }
   for (const collection of collections) {
     if (before && equal(before[collection.result] ?? [], children[collection.key])) continue;
     // New revision is unique to this successful schema CAS. A loser can never alter children.
@@ -481,10 +592,10 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     return creation ? creationNotCommitted(c, error) : invalid(c, error, 409);
   }
   if (id && Number(results[0].meta.changes) === 0) {
-    if (sourceRoutes)
+    if (sourceGuards.length > 0)
       return invalid(
         c,
-        `Campaign ${String(before?.campaign_id)} routing changed; reload before removing its Flow, configure a fallback Offer or deactivate the Campaign first`,
+        `A Campaign using this Flow had its routing change; reload the Campaign, configure a fallback Offer or deactivate it first`,
         409,
       );
     const live = await c.env.DB.prepare(
@@ -505,11 +616,21 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     ? (JSON.parse(String(results.at(-1)?.results?.[0]?.response_json)) as FlowCreationResponse)
     : null;
   const row = created?.row ?? (await loadFlowDetail(c.env.DB, flowId));
-  const campaigns = new Set([before?.campaign_id, row?.campaign_id]);
+  // Legacy campaign_id keeps working during rollout: moving it moves the legacy association,
+  // while the Flow itself becomes independently addressable.
+  if (before?.campaign_id && next.campaign_id && String(before.campaign_id) !== String(next.campaign_id))
+    await detachFlow(c.env.DB, flowId, String(before.campaign_id));
+  if (next.campaign_id) await attachFlows(c.env.DB, flowId, [String(next.campaign_id)]);
+  const campaigns = new Set([
+    ...linkedCampaigns,
+    ...(before?.campaign_id ? [String(before.campaign_id)] : []),
+    ...(row?.campaign_id ? [String(row.campaign_id)] : []),
+    ...(await listFlowCampaigns(c.env.DB, flowId)),
+  ]);
   for (const campaign of campaigns)
     if (campaign)
       try {
-        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(campaign), c.env);
+        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, campaign, c.env);
       } catch {
         /* Preserve the previous complete snapshot. */
       }

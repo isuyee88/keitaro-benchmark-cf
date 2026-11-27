@@ -14,7 +14,7 @@ import { readonlyCommand, readonlyService, snapshotCommandError } from "./cloudf
 import { executeUploadConfirmation } from "./local-upload-confirmation.mjs";
 import {
   UUID,
-  AUTHORITY_MODULES,
+  authorityModulesForStages,
   TRACKER_CONFIRMATION_PATHS,
   canonical,
   digest,
@@ -224,6 +224,7 @@ export function createUploadConfirmationIo({
       const validated = validateOriginalUpload({
         original,
         historicalProof,
+        gitRead,
         source: sourceProtocol(plan.candidateSha),
         previousSource,
         floorEvidenceSha256: acceptedReaderFloor(
@@ -244,7 +245,7 @@ export function createUploadConfirmationIo({
         originalFiles: original.files,
         originalProofSha256: digest(canonical(historicalProof)),
         tool: { ...tool, prNumber: proof.number, proofSha256: digest(canonical(proof)) },
-        authorityFiles: AUTHORITY_MODULES.map((path) => ({
+        authorityFiles: authorityModulesForStages(historicalProof.stage, proof.stage).map((path) => ({
           path,
           sha256: digest(gitRead(["show", `${tool.sha}:${path}`], false)),
         })),

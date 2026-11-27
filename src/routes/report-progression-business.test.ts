@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
+import { backfillCampaignFlows } from "../lib/campaign-flows";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { progressionSummarySchema } from "../../shared/progression-report-contract";
 
@@ -30,6 +31,8 @@ async function fixture(options: { enabledAt?: string; disabledAt?: string; water
     INSERT INTO flows(id,campaign_id,name,landing_offer_mode,schema_revision)
       VALUES(2,'1','Capture Flow','independent','55555555-5555-4555-8555-555555555555');
     INSERT INTO app_settings(key,value) VALUES('privacy','{"allowCollectingData":true}');`);
+  // Campaign membership is the shared association rule; a Flow row alone no longer grants it.
+  await backfillCampaignFlows(DB);
   // Historical records are trusted test fixtures; no HTTP/control API accepts historical enable timestamps.
   DB.raw
     .prepare(

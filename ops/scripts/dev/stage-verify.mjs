@@ -12,10 +12,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { localReceiptRoot, validLocalStage } from "./local-release-evidence.mjs";
 import { validReceipt } from "./preflight-evidence.mjs";
+import { fixtureInputs, fixtureIdentity } from "./local-fixture.mjs";
+import { executeFixtureStage } from "./fixture-stage.mjs";
+import { verifyFixtureGitInputs, verifyRemoteGitScope } from "./fixture-stage-evidence.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const HASH = /^[0-9a-f]{64}$/;
@@ -45,12 +48,12 @@ function origin(value) {
 }
 
 export function parseStageArguments(argv) {
-  if (!Array.isArray(argv) || argv.length !== 4)
+  if (!Array.isArray(argv) || ![4, 8].includes(argv.length))
     throw new Error("Usage: stage-verify.mjs --base <loopback-origin> --check <script.mjs>");
   const values = {};
   for (let i = 0; i < argv.length; i += 2) {
     if (
-      !["--base", "--check"].includes(argv[i]) ||
+      !["--base", "--check", "--mode", "--contract"].includes(argv[i]) ||
       Object.hasOwn(values, argv[i]) ||
       !argv[i + 1] ||
       argv[i + 1].startsWith("--")
@@ -60,6 +63,17 @@ export function parseStageArguments(argv) {
   }
   if (!/\.(?:mjs|cjs|js)$/i.test(values["--check"] ?? ""))
     throw new Error("An explicit Node check script is required.");
+  if (argv.length === 8) {
+    if (values["--mode"] !== "local-fixture+remote-contract" || !values["--contract"])
+      throw Error("Usage: stage fixture mode requires --contract");
+    return {
+      base: origin(values["--base"]),
+      check: values["--check"],
+      mode: values["--mode"],
+      contract: values["--contract"],
+    };
+  }
+  if (values["--mode"] || values["--contract"]) throw Error("Usage: incomplete fixture arguments");
   return { base: origin(values["--base"]), check: values["--check"] };
 }
 
@@ -85,8 +99,9 @@ function recordMatches(stage, bytes) {
 }
 
 /** Runs only changed-stage work; unchanged receipts never manufacture more business traffic. */
-export async function executeStageVerification({ base, check }, io) {
+export async function executeStageVerification({ base, check, mode, contract }, io) {
   base = origin(base);
+  if (mode === "local-fixture+remote-contract") return executeFixtureStage({ base, check, contract }, io);
   if (typeof check !== "string" || !/\.(?:mjs|cjs|js)$/i.test(check))
     blocked("an explicit Node business check is required");
   const source = await io.inspect();
@@ -94,10 +109,23 @@ export async function executeStageVerification({ base, check }, io) {
     blocked("clean exact HEAD/tree with successful local preflight is required");
   const scriptHash = await io.checkHash(check);
   if (!HASH.test(scriptHash ?? "")) blocked("business script hash is unavailable");
+  let scriptPath;
+  try {
+    scriptPath = await io.checkPath(check, source.head);
+  } catch (error) {
+    await io.invalidate(source.head);
+    throw error;
+  }
   const cached = await io.cached(source.head);
   if (
+    // This recovery check consumes external installed artifacts and a selected report.
+    // Re-run its read-only check so neither external input can hide behind a source-only cache.
+    scriptPath !== "ops/scripts/dev/reader-floor-stage.mjs" &&
+    cached?.stage?.version === 1 &&
+    cached.stage.mode === "local-remote" &&
     validLocalStage(cached?.stage, source.head, source.tree) &&
     cached.stage.check?.sha256 === scriptHash &&
+    cached.stage.check?.path === scriptPath &&
     cached.stage.business.base === base &&
     recordMatches(cached.stage, cached.businessBytes)
   ) {
@@ -129,7 +157,7 @@ export async function executeStageVerification({ base, check }, io) {
     tree: source.tree,
     build: { status: 0, artifactSha256 },
     bundle: { status: 0 },
-    check: { sha256: scriptHash },
+    check: { path: scriptPath, sha256: scriptHash },
     business: { ...businessFields(record), evidenceSha256: digest(businessBytes) },
     recordedAt: io.now(),
   };
@@ -149,6 +177,8 @@ export function createStageIo(
   root = ROOT,
   { invoke = spawnSync, receiptRoot = localReceiptRoot(root), artifactHash } = {},
 ) {
+  // Hooks export repository selectors; all stage Git reads must resolve against root.
+  const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const command = (program, args, options = {}) => {
     const result = invoke(program, args, {
       cwd: root,
@@ -158,6 +188,7 @@ export function createStageIo(
       timeout: 300_000,
       maxBuffer: 2 * 1024 * 1024,
       ...options,
+      ...(program === "git" ? { env: gitEnv() } : {}),
     });
     if (result.error || result.signal || result.status !== 0)
       blocked("selected verification command failed; no stage was certified");
@@ -167,6 +198,32 @@ export function createStageIo(
   const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
   const nodeScript = (script, args = [], options = {}) => command(process.execPath, [script, ...args], options);
   const npmCli = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
+  const atomicJson = (head, name, value) => {
+    mkdirSync(join(receiptRoot, head), { recursive: true });
+    writeFileSync(path(head, name) + ".tmp", JSON.stringify(value, null, 2) + "\n");
+    renameSync(path(head, name) + ".tmp", path(head, name));
+  };
+  const optionalJson = (file) => {
+    try {
+      return readJson(file);
+    } catch {
+      return null;
+    }
+  };
+  // Git blobs are hash inputs. Never use command(), which trims display output.
+  const gitObjects = (args) => {
+    const r = invoke("git", args, {
+      cwd: root,
+      env: gitEnv(),
+      encoding: "utf8",
+      shell: false,
+      windowsHide: true,
+      timeout: 10_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    if (r.error || r.signal || r.status !== 0) blocked("fixture Git provenance unavailable");
+    return r.stdout;
+  };
   return {
     inspect: () => ({
       head: command("git", ["rev-parse", "HEAD"]),
@@ -181,9 +238,55 @@ export function createStageIo(
       }
     },
     checkHash: (check) => digest(readFileSync(resolve(root, check))),
+    checkPath: (check, head) => {
+      const selected = relative(root, resolve(root, check)).replaceAll("\\", "/");
+      if (
+        !selected ||
+        isAbsolute(selected) ||
+        selected.split("/").some((part) => !part || part === ".." || part === ".") ||
+        selected.includes(":")
+      )
+        blocked("business script must be inside the repository");
+      if (digest(gitObjects(["show", `${head}:${selected}`])) !== digest(readFileSync(resolve(root, check))))
+        blocked("business script must match the selected Git tree");
+      return selected;
+    },
+    fixtureIdentity: () => fixtureIdentity(fixtureInputs(root)),
+    scope: (source) => {
+      const baseHead = command("git", ["rev-parse", "origin/main"]);
+      return {
+        name: "development-tooling",
+        baseHead,
+        changedPaths: command("git", ["diff", "--name-only", baseHead, source.head, "--"])
+          .split(/\r?\n/)
+          .filter(Boolean),
+      };
+    },
+    verifyInputs: (input) => verifyFixtureGitInputs(input, gitObjects),
+    verifyRemoteScope: (remote, head) => verifyRemoteGitScope(remote, head, gitObjects),
+    partial: (head) => ({
+      build: optionalJson(path(head, "fixture-build.json")),
+      local: optionalJson(path(head, "fixture-local.json")),
+      businessBytes: existsSync(path(head, "fixture-business.json"))
+        ? readFileSync(path(head, "fixture-business.json"))
+        : null,
+    }),
+    saveBuild: (head, value) => atomicJson(head, "fixture-build.json", value),
+    saveLocal: (head, value, bytes) => {
+      mkdirSync(join(receiptRoot, head), { recursive: true });
+      writeFileSync(path(head, "fixture-business.json"), bytes);
+      atomicJson(head, "fixture-local.json", value);
+    },
+    failure: (head, value) => atomicJson(head, "stage-failure.json", value),
     cached: (head) => {
       try {
-        return { stage: readJson(path(head, "stage.json")), businessBytes: readFileSync(path(head, "business.json")) };
+        return {
+          stage: readJson(path(head, "stage.json")),
+          businessBytes: readFileSync(path(head, "business.json")),
+          remoteBytes: existsSync(path(head, "remote-contract.json"))
+            ? readFileSync(path(head, "remote-contract.json"))
+            : null,
+        };
       } catch {
         return null;
       }
@@ -199,17 +302,23 @@ export function createStageIo(
     },
     build: () => nodeScript(npmCli, ["run", "build"]),
     bundle: () => nodeScript(npmCli, ["run", "check:bundle"]),
-    runCheck: ({ base, check, head, tree }) => {
+    runCheck: ({ base, check, head, tree, fixture, scope }) => {
       const temp = mkdtempSync(join(tmpdir(), "track-stage-check-"));
       const evidenceFile = join(temp, "business.json");
       try {
         nodeScript(resolve(root, check), [], {
+          ...(resolve(root, check) === resolve(root, "ops/scripts/dev/shared-flow-stage.mjs")
+            ? { timeout: 900_000 }
+            : {}),
           env: {
             ...process.env,
             LOCAL_STAGE_BASE_URL: base,
             LOCAL_STAGE_HEAD: head,
             LOCAL_STAGE_TREE: tree,
             LOCAL_STAGE_EVIDENCE_FILE: evidenceFile,
+            ...(fixture
+              ? { LOCAL_STAGE_FIXTURE: JSON.stringify(fixture), LOCAL_STAGE_SCOPE: JSON.stringify(scope) }
+              : {}),
           },
         });
         return readFileSync(evidenceFile);
@@ -217,12 +326,46 @@ export function createStageIo(
         rmSync(temp, { recursive: true, force: true });
       }
     },
-    persist: (head, { stage, businessBytes }) => {
+    runContract: ({ contract, fixture }) => {
+      const temp = mkdtempSync(join(tmpdir(), "track-remote-contract-")),
+        evidenceFile = join(temp, "remote.json");
+      try {
+        const r = invoke(process.execPath, [resolve(root, contract)], {
+          cwd: root,
+          encoding: "utf8",
+          shell: false,
+          windowsHide: true,
+          timeout: 35_000,
+          maxBuffer: 128 * 1024,
+          env: {
+            ...process.env,
+            LOCAL_STAGE_EVIDENCE_FILE: evidenceFile,
+            LOCAL_STAGE_SCHEMA_VERSION: fixture.schemaVersion,
+          },
+        });
+        if (r.error || r.signal || ![0, 1].includes(r.status) || !existsSync(evidenceFile))
+          throw Object.assign(new Error("Stage blocked: remote transport unavailable"), {
+            category: "environment",
+            code: "remote-process-unavailable",
+          });
+        const bytes = readFileSync(evidenceFile),
+          record = JSON.parse(bytes);
+        if (record.status !== r.status) blocked("remote process status disagrees with evidence");
+        return bytes;
+      } finally {
+        rmSync(temp, { recursive: true, force: true });
+      }
+    },
+    persist: (head, { stage, businessBytes, remoteBytes }) => {
       mkdirSync(join(receiptRoot, head), { recursive: true });
       const businessPath = path(head, "business.json"),
         stagePath = path(head, "stage.json");
       writeFileSync(businessPath + ".tmp", businessBytes);
       renameSync(businessPath + ".tmp", businessPath);
+      if (remoteBytes) {
+        writeFileSync(path(head, "remote-contract.json") + ".tmp", remoteBytes);
+        renameSync(path(head, "remote-contract.json") + ".tmp", path(head, "remote-contract.json"));
+      }
       writeFileSync(stagePath + ".tmp", JSON.stringify(stage, null, 2) + "\n");
       renameSync(stagePath + ".tmp", stagePath);
     },
@@ -232,7 +375,7 @@ export function createStageIo(
 
 async function main() {
   const result = await executeStageVerification(parseStageArguments(process.argv.slice(2)), createStageIo());
-  console.log(`[stage] ${result.reused ? "REUSED" : "PASS"} ${result.head}; real local-remote verification recorded`);
+  console.log(`[stage] ${result.reused ? "REUSED" : "PASS"} ${result.head}; selected evidence mode recorded`);
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url)
   main().catch((error) => {
