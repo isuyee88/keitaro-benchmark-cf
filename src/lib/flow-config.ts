@@ -4,6 +4,7 @@
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
 import { attachIndependentRuntimeVersions, type LandingPublicationEnvironment } from "./runtime-publication";
+import { flowCampaignReferencesSql, flowRowColumns, visibleFlowIdsSql } from "./flow-visibility";
 export { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
 
 export interface FlowConfig {
@@ -129,37 +130,57 @@ async function writeCampaignFlowSnapshot(
   campaignId: string,
   environment: LandingPublicationEnvironment = {},
 ): Promise<void> {
+  const key = campaignFlowsKey(campaignId);
+  const suppressed = await db
+    .prepare("SELECT suppressed FROM flow_campaign_publications WHERE campaign_id = ?")
+    .bind(campaignId)
+    .first<{ suppressed: unknown }>();
+  if (Number(suppressed?.suppressed ?? 0) === 1) {
+    await kv.delete(key);
+    return;
+  }
+  // Shared flows come from campaign_flows; the legacy mirror column still resolves only while the
+  // Flow has no association at all (see flow-visibility.ts for the full rule).
+  const visibleFlows = visibleFlowIdsSql;
   // One D1 read transaction prevents old parent revisions from being paired with new children.
-  const liveCampaign = `NOT EXISTS (SELECT 1 FROM flow_campaign_publications AS publication
-    WHERE publication.campaign_id = flows.campaign_id AND publication.suppressed = 1)`;
-  const scope = `flow_id IN (SELECT id FROM flows WHERE campaign_id = ? AND archived_at IS NULL AND ${liveCampaign})`;
   const results = await db.batch<Record<string, unknown>>([
     db
       .prepare(
-        `SELECT * FROM flows WHERE campaign_id = ? AND archived_at IS NULL AND ${liveCampaign} ORDER BY created_at ASC, id ASC`,
+        // Same duplicate-column argument as live-click-config.ts: every column explicit, routing
+        // fields from the association, no `f.*` shadowing the COALESCE aliases.
+        `SELECT ${flowRowColumns()}
+         FROM flows f
+         LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
+         WHERE f.id IN ${visibleFlows}
+         ORDER BY f.created_at ASC, f.id ASC`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId, campaignId),
     db
       .prepare(
-        `SELECT flow_id, landing_id, offer_id, weight, position FROM flow_schema_rows WHERE ${scope} ORDER BY position, id`,
+        `SELECT flow_id, landing_id, offer_id, weight, position FROM flow_schema_rows
+         WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId),
     db
       .prepare(
-        `SELECT flow_id, landing_id, weight, position FROM flow_landing_pool WHERE ${scope} ORDER BY position, id`,
+        `SELECT flow_id, landing_id, weight, position FROM flow_landing_pool
+         WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId),
     db
-      .prepare(`SELECT flow_id, offer_id, weight, position FROM flow_offer_pool WHERE ${scope} ORDER BY position, id`)
-      .bind(campaignId),
+      .prepare(
+        `SELECT flow_id, offer_id, weight, position FROM flow_offer_pool
+         WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
+      )
+      .bind(campaignId, campaignId),
     db
       .prepare(
         `SELECT id, html,type,url,redirect_type FROM landings WHERE archived_at IS NULL AND state <> 'archived'
-      AND (id IN (SELECT landing_id FROM flow_landing_pool WHERE ${scope})
-        OR id IN (SELECT landing_id FROM flow_schema_rows WHERE ${scope})
-        OR id IN (SELECT landing_id FROM flows WHERE campaign_id=? AND archived_at IS NULL))`,
+      AND (id IN (SELECT landing_id FROM flow_landing_pool WHERE flow_id IN ${visibleFlows})
+        OR id IN (SELECT landing_id FROM flow_schema_rows WHERE flow_id IN ${visibleFlows})
+        OR id IN (SELECT landing_id FROM flows WHERE id IN ${visibleFlows}))`,
       )
-      .bind(campaignId, campaignId, campaignId),
+      .bind(campaignId, campaignId, campaignId, campaignId, campaignId, campaignId),
     db.prepare("SELECT default_offer_id FROM campaigns WHERE id=?").bind(campaignId),
   ]);
   const children = (i: number, id: string) => (results[i].results ?? []).filter((r) => String(r.flow_id) === id);
@@ -173,6 +194,7 @@ async function writeCampaignFlowSnapshot(
     }));
     return {
       ...toFlowConfig(r),
+      campaignId,
       rows: rows.length ? rows : undefined,
       landingPool: children(2, id).map((row) => ({
         landingId: String(row.landing_id),
@@ -186,7 +208,6 @@ async function writeCampaignFlowSnapshot(
       })),
     };
   });
-  const key = campaignFlowsKey(campaignId);
   if (flows.length === 0) {
     await kv.delete(key);
     return;
@@ -209,18 +230,37 @@ export async function syncLandingFlowVersions(
   environment: LandingPublicationEnvironment = {},
 ) {
   if (!kv) return;
-  const references = await db
+  // Shared Flows reach a Landing through the association, not the mirror column; a legacy row
+  // still counts while it has no association at all (see flow-visibility.ts).
+  const referenced = await db
     .prepare(
-      `SELECT DISTINCT campaign_id FROM flows
-    WHERE archived_at IS NULL AND (landing_id=? OR id IN (SELECT flow_id FROM flow_landing_pool WHERE landing_id = ?)
-      OR id IN (SELECT flow_id FROM flow_schema_rows WHERE landing_id=?))`,
+      `SELECT f.id FROM flows f
+       WHERE f.archived_at IS NULL
+         AND (f.landing_id = ?
+           OR EXISTS (SELECT 1 FROM flow_landing_pool p WHERE p.flow_id = f.id AND p.landing_id = ?)
+           OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id = f.id AND r.landing_id = ?))`,
     )
     .bind(landingId, landingId, landingId)
-    .all<{ campaign_id: string }>();
+    .all<{ id: string }>();
+  const flowIds = (referenced.results ?? []).map((row) => String(row.id));
+  if (flowIds.length === 0) return;
+  const found: string[] = [];
+  // flowCampaignReferencesSql repeats the placeholder list twice (association branch + legacy
+  // branch), so a 99-id chunk would bind 198 parameters — over the D1 cap of 100.
+  const CHUNK = 49;
+  for (let offset = 0; offset < flowIds.length; offset += CHUNK) {
+    const chunk = flowIds.slice(offset, offset + CHUNK);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = await db
+      .prepare(flowCampaignReferencesSql(placeholders))
+      .bind(...chunk, ...chunk)
+      .all<{ campaign_id: string | null }>();
+    found.push(...(rows.results ?? []).map((row) => String(row.campaign_id ?? "")).filter(Boolean));
+  }
   let failed = false;
-  for (const row of references.results) {
+  for (const campaignId of [...new Set(found)]) {
     try {
-      await syncCampaignFlows(kv, db, String(row.campaign_id), environment);
+      await syncCampaignFlows(kv, db, campaignId, environment);
     } catch {
       failed = true;
     }

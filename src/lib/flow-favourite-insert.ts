@@ -9,6 +9,7 @@ import {
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
 import { syncCampaignFlows } from "./flow-config";
+import { flowLiveForAnyCampaignSql, flowOwnerCampaignIdSql } from "./flow-visibility";
 
 type Row = Record<string, unknown>;
 type Failure = { ok: false; status: 400 | 404 | 409; error: string };
@@ -53,16 +54,20 @@ const taskBytes = `COALESCE(SUM(length(CAST(json_array(${taskColumns.join(",")})
 const project = (row: Row, columns: readonly string[]) => Object.fromEntries(columns.map((key) => [key, row[key]]));
 const manifest = (rows: Row[], columns: readonly string[]) =>
   JSON.stringify(rows.map((row) => columns.map((key) => row[key])));
-const liveFavourite = "f.is_favourite = 1 AND f.archived_at IS NULL AND c.archived_at IS NULL";
+const liveFavourite = `f.is_favourite = 1 AND f.archived_at IS NULL AND ${flowLiveForAnyCampaignSql("f")}`;
 
 /** Catalog scope is the existing administrator guard, shared across Campaigns and administrators. */
 export async function favouriteFlowCatalog(db: D1Database, q: string, page: number, pageSize: number) {
+  const owner = flowOwnerCampaignIdSql("f");
+  // The Campaign name is the provenance of the clone source, but a shared Flow's provenance is the
+  // association, not the mirror: a Flow still running in an active Campaign must stay clonable even
+  // when the mirror happens to name an archived one.
   const where = `${liveFavourite} AND (instr(lower(f.name),lower(?)) > 0 OR instr(lower(c.name),lower(?)) > 0)`;
-  const from = `FROM flows f JOIN campaigns c ON c.id = f.campaign_id WHERE ${where}`;
+  const from = `FROM flows f LEFT JOIN campaigns c ON CAST(c.id AS TEXT) = ${owner} WHERE ${where}`;
   const results = await db.batch<Row>([
     db
       .prepare(
-        `SELECT f.id,f.name,f.campaign_id,c.name AS campaign_name,f.schema_type,f.landing_offer_mode,
+        `SELECT f.id,f.name,${owner} AS campaign_id,c.name AS campaign_name,f.schema_type,f.landing_offer_mode,
       CASE WHEN NULLIF(trim(f.direct_url),'') IS NOT NULL THEN 'direct'
         WHEN NULLIF(trim(f.action_type),'') IS NOT NULL THEN 'action' ELSE f.landing_offer_mode END AS schema_mode
       ${from} ORDER BY f.name COLLATE NOCASE,f.id LIMIT ? OFFSET ?`,
@@ -125,7 +130,7 @@ export async function insertFavouriteFlow(
         `SELECT f.*,
       (SELECT COUNT(*) FROM monitoring_tasks WHERE flow_id=f.id) AS insert_task_count,
       (SELECT ${taskBytes} FROM monitoring_tasks WHERE flow_id=f.id) AS insert_task_bytes
-      FROM flows f JOIN campaigns c ON c.id = f.campaign_id WHERE f.id = ? AND ${liveFavourite}`,
+      FROM flows f WHERE f.id = ? AND ${liveFavourite}`,
       )
       .bind(sourceId),
     db.prepare("SELECT id FROM campaigns WHERE id = ? AND archived_at IS NULL").bind(targetCampaignId),
@@ -232,8 +237,11 @@ export async function insertFavouriteFlow(
     "source.id = ?",
     "source.is_favourite = 1",
     "source.archived_at IS NULL",
-    "EXISTS (SELECT 1 FROM campaigns WHERE id = source.campaign_id AND archived_at IS NULL)",
     "EXISTS (SELECT 1 FROM campaigns WHERE id = ? AND archived_at IS NULL)",
+    // The clone must be able to name a provenance Campaign. For a shared Flow the provenance is the
+    // association (see `flowOwnerCampaignIdSql`), not `source.campaign_id`, which is a derived mirror
+    // that may name a Campaign this Flow has already been detached from or that is now archived.
+    `EXISTS (SELECT 1 FROM campaigns WHERE CAST(id AS TEXT) = ${flowOwnerCampaignIdSql("source")} AND archived_at IS NULL)`,
     ...fields.map((field) => `source.${field} IS ?`),
     ...collections.map(({ table, columns }) => collectionGuard(table, ["id", ...columns])),
     collectionGuard("monitoring_tasks", ["id", "task_revision", ...taskColumns]),

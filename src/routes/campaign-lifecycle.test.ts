@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { adminRequest } from "../lib/testing/admin-request";
+import { attachFlows } from "../lib/campaign-flows";
 
 describe("Campaign activation and routing integrity", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
@@ -44,6 +45,18 @@ describe("Campaign activation and routing integrity", () => {
   it("allows an active Direct Flow without requiring an unused Campaign default", async () => {
     DB.raw.exec("UPDATE flows SET offer_id=NULL,direct_url='https://direct.test' WHERE id=1");
     expect((await call({ name: "Campaign", state: "active" }, "1")).status).toBe(200);
+  });
+
+  // Candidate Flow set is the shared association rule, not `flows.campaign_id`. Enumerating by the
+  // mirror made Campaign 2 — whose only route is a Flow shared in from Campaign 1 — look routeless,
+  // so activation was refused even though the click path resolves that Flow for Campaign 2.
+  it("counts a shared Flow toward a Campaign the mirror column does not name", async () => {
+    DB.raw.exec("INSERT INTO campaigns(id,name,state,default_offer_id) VALUES(2,'Second','inactive',NULL)");
+    DB.raw.exec("UPDATE flows SET is_default=1 WHERE id=1");
+    await attachFlows(DB, "1", ["1", "2"]);
+    // Both Campaigns now hold the Flow; the mirror still names only Campaign 1.
+    expect(DB.raw.prepare("SELECT campaign_id FROM flows WHERE id=1").get()).toEqual({ campaign_id: "1" });
+    expect((await call({ name: "Second", state: "active" }, "2")).status).toBe(200);
   });
 
   it.each(["target", "flow"])("guards concurrent %s changes inside Campaign activation", async (kind) => {

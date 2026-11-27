@@ -4,9 +4,22 @@ import { buildRuntimeSettings } from "./runtime-settings";
 import { storedInboundAliases } from "./source-config";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
 import { hotPathSession, type HotPathReadMode } from "./hot-path-session";
+import { flowRowColumns, visibleFlowIdsSql } from "./flow-visibility";
 
 type Row = Record<string, unknown>;
-/** One primary batch captures the mutable routing graph; no KV reads or history writes. */
+
+/**
+ * Campaign-scoped Flow membership comes from the one shared rule in `flow-visibility.ts`, so the
+ * click hot path, the published KV snapshot (`flow-config.ts`), the admin list (`entities.ts`) and
+ * cache invalidation (`live-config-cache.ts`) cannot drift apart.
+ */
+const visibleFlowIds = visibleFlowIdsSql;
+
+/**
+ * One primary batch captures the mutable routing graph; no KV reads or history writes.
+ * Per-Campaign routing fields come from the association when present, so the same shared Flow
+ * can be Default in one Campaign and Regular (or inactive) in another.
+ */
 export async function loadLiveClickConfig(
   database: D1Database,
   campaignId: string,
@@ -14,7 +27,6 @@ export async function loadLiveClickConfig(
 ) {
   // 点击热路径读允许就近副本（见 hot-path-session.ts）；管理端/一致性敏感路径仍走主库。
   const db = hotPathSession(database, readMode);
-  const scope = "flow_id IN (SELECT id FROM flows WHERE campaign_id=? AND archived_at IS NULL)";
   const poolMatches = (path: string, table: string, column: string) => `
     (SELECT COUNT(*) FROM json_each(v.payload_json,'$.${path}') j WHERE json_extract(j.value,'$.weight')>0)
       =(SELECT COUNT(*) FROM ${table} p WHERE p.flow_id=f.id AND p.weight>0)
@@ -25,20 +37,36 @@ export async function loadLiveClickConfig(
   const results = await db.batch<Row>([
     db.prepare("SELECT * FROM campaigns WHERE id=?").bind(campaignId),
     db
-      .prepare("SELECT * FROM flows WHERE campaign_id=? AND archived_at IS NULL ORDER BY created_at,id")
-      .bind(campaignId),
-    db.prepare(`SELECT * FROM flow_schema_rows WHERE ${scope} ORDER BY position,id`).bind(campaignId),
-    db.prepare(`SELECT * FROM flow_landing_pool WHERE ${scope} ORDER BY position,id`).bind(campaignId),
-    db.prepare(`SELECT * FROM flow_offer_pool WHERE ${scope} ORDER BY position,id`).bind(campaignId),
+      .prepare(
+        // flowRowColumns() lists every flows column explicitly and takes the five routing columns
+        // from the association. A `SELECT f.*, COALESCE(...) AS weight …` shape here duplicated
+        // five column names; a bare duplicate name resolves to the FIRST occurrence at SQL level
+        // (the mirror), so per-Campaign overrides could silently lose to the Flow row.
+        `SELECT ${flowRowColumns()}
+         FROM flows f
+         LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
+         WHERE f.id IN ${visibleFlowIds}
+         ORDER BY f.created_at, f.id`,
+      )
+      .bind(campaignId, campaignId, campaignId),
+    db
+      .prepare(`SELECT * FROM flow_schema_rows WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`)
+      .bind(campaignId, campaignId),
+    db
+      .prepare(`SELECT * FROM flow_landing_pool WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`)
+      .bind(campaignId, campaignId),
+    db
+      .prepare(`SELECT * FROM flow_offer_pool WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`)
+      .bind(campaignId, campaignId),
     db
       .prepare(
         `WITH current_versions AS (SELECT v.*,
       ROW_NUMBER() OVER (PARTITION BY v.flow_id ORDER BY v.created_at DESC,v.flow_version_id) AS version_rank
       FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id
-      WHERE f.campaign_id=? AND f.archived_at IS NULL AND f.landing_offer_mode='independent'
+      WHERE f.id IN ${visibleFlowIds} AND f.landing_offer_mode='independent'
       AND json_type(v.payload_json,'$.v')='integer' AND json_extract(v.payload_json,'$.v')=1
       AND v.schema_revision=f.schema_revision
-      AND json_extract(v.payload_json,'$.campaignId')=CAST(f.campaign_id AS TEXT)
+      AND json_extract(v.payload_json,'$.campaignId')=?
       AND json_extract(v.payload_json,'$.offerSelection')=f.offer_selection
       AND ${poolMatches("landingPool", "flow_landing_pool", "landing_id")}
       AND ${poolMatches("offerPool", "flow_offer_pool", "offer_id")}
@@ -48,7 +76,7 @@ export async function loadLiveClickConfig(
         WHERE lv.html IS NOT l.html OR l.id IS NULL OR l.type<>'local' OR l.url IS NOT NULL OR l.state<>'active' OR l.archived_at IS NOT NULL))
       SELECT flow_id,flow_version_id,schema_revision,payload_json FROM current_versions WHERE version_rank=1`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId, campaignId),
     db.prepare("SELECT key,value FROM app_settings"),
     db
       .prepare("SELECT s.* FROM sources s JOIN campaigns c ON c.default_source_id=CAST(s.id AS TEXT) WHERE c.id=?")
@@ -56,10 +84,12 @@ export async function loadLiveClickConfig(
     db
       .prepare(
         `WITH current_versions AS (SELECT v.*,ROW_NUMBER() OVER (PARTITION BY v.flow_id ORDER BY v.created_at DESC,v.flow_version_id) version_rank
-      FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id WHERE f.campaign_id=? AND f.archived_at IS NULL AND ${currentDeliveryVersionSql()})
+      FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id WHERE f.id IN ${visibleFlowIds} AND ${currentDeliveryVersionSql("f", "v", "?")})
       SELECT flow_id,flow_version_id,payload_json FROM current_versions WHERE version_rank=1`,
       )
-      .bind(campaignId),
+      // 5 binds: 2 for ${visibleFlowIds}, then 3 inside currentDeliveryVersionSql — the payload's
+      // `campaignId` plus the two per-Campaign default-Offer fallbacks in its `pairs` CTE.
+      .bind(campaignId, campaignId, campaignId, campaignId, campaignId),
     db
       .prepare(
         `SELECT f.id, EXISTS (SELECT 1 FROM runtime_flow_versions v WHERE v.flow_id=f.id
@@ -73,13 +103,13 @@ export async function loadLiveClickConfig(
             WHERE r.flow_id=f.id AND r.weight>0
               AND NULLIF(COALESCE(NULLIF(r.landing_id,''),f.landing_id),'') IS NOT NULL
               AND l.id IS NULL)) AS has_nonlegacy_landing
-      FROM flows f WHERE f.campaign_id=? AND f.archived_at IS NULL AND f.landing_offer_mode='paired'
+      FROM flows f WHERE f.id IN ${visibleFlowIds} AND f.landing_offer_mode='paired'
       AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')='' AND (f.offer_selection='after_click'
         OR EXISTS (SELECT 1 FROM landings l WHERE l.type='redirect' AND (
           (NOT EXISTS (SELECT 1 FROM flow_schema_rows WHERE flow_id=f.id AND weight>0) AND l.id=f.landing_id)
           OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0 AND l.id=COALESCE(NULLIF(r.landing_id,''),f.landing_id)))))`,
       )
-      .bind(campaignId),
+      .bind(campaignId, campaignId),
   ]);
   if (results.some((result) => !result.success)) throw new Error("Live routing storage unavailable");
   const campaign = results[0].results?.[0];
@@ -133,6 +163,7 @@ export async function loadLiveClickConfig(
       throw new Error(`Flow ${id} immutable runtime is not ready`);
     return {
       ...base,
+      campaignId,
       rows: children(2, id).map((item) => ({
         landingId: item.landing_id as string | null,
         offerId: item.offer_id as string | null,

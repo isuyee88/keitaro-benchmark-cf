@@ -8,6 +8,7 @@ import {
 } from "../../shared/progression-report-contract";
 import { progressionDataset } from "./progression-query";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
+import { flowVisibleForCampaignExprSql } from "./flow-visibility";
 
 export interface TrustedCapture {
   generation: string;
@@ -69,11 +70,14 @@ function privacyAllowed(value: unknown): boolean {
 }
 const PRIVACY = `CASE WHEN json_valid(p.value) THEN json_type(p.value)='object'
   AND json_type(p.value,'$.allowCollectingData')='true' ELSE 0 END`;
+// Both users of these fragments alias the request Campaign as `c`, so the immutable version is
+// matched against `c.id` — never `flows.campaign_id`, which is a mirror naming one arbitrary
+// association. A shared Flow's version for this Campaign would otherwise never match.
 const PUBLICATION_JOIN = `LEFT JOIN runtime_flow_versions v ON f.landing_offer_mode='paired'
-  AND (${currentDeliveryVersionSql("f", "v")})`;
+  AND (${currentDeliveryVersionSql("f", "v", "CAST(c.id AS TEXT)")})`;
 const PUBLICATION_COLUMNS = `f.landing_offer_mode AS delivery_mode,
   v.flow_version_id AS delivery_version_id,v.payload_json AS delivery_payload_json`;
-const ELIGIBILITY = `f.campaign_id=c.id AND f.state='active' AND c.state='active'
+const ELIGIBILITY = `${flowVisibleForCampaignExprSql("f", "CAST(c.id AS TEXT)")} AND f.state='active' AND c.state='active'
   AND f.archived_at IS NULL AND c.archived_at IS NULL
   AND (f.landing_offer_mode='independent' OR (f.landing_offer_mode='paired' AND v.flow_version_id IS NOT NULL))
   AND f.collect_clicks=1 AND f.schema_revision<>'legacy'
@@ -297,12 +301,12 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
     const candidate = await db
       .prepare(
         `SELECT p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
-      FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+      FROM flows f JOIN campaigns c ON CAST(c.id AS TEXT)=?
       JOIN app_settings p ON p.key='privacy' ${PUBLICATION_JOIN}
-      WHERE CAST(f.id AS TEXT)=? AND CAST(c.id AS TEXT)=? AND (${ELIGIBILITY})
+      WHERE CAST(f.id AS TEXT)=? AND (${ELIGIBILITY})
       ORDER BY v.created_at DESC,v.flow_version_id LIMIT 1`,
       )
-      .bind(scope.flowId, scope.campaignId)
+      .bind(scope.campaignId, scope.flowId)
       .first<Record<string, unknown>>();
     if (
       !candidate ||
@@ -316,10 +320,10 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
     const result = await db
       .prepare(
         `INSERT INTO progression_capture_epochs(generation,resource_role,campaign_id,flow_id,deployment_id)
-      SELECT ?,?,CAST(c.id AS TEXT),CAST(f.id AS TEXT),d.id FROM flows f JOIN campaigns c ON c.id=f.campaign_id
+      SELECT ?,?,CAST(c.id AS TEXT),CAST(f.id AS TEXT),d.id FROM flows f JOIN campaigns c ON CAST(c.id AS TEXT)=?
       JOIN app_settings p ON p.key='privacy' JOIN progression_capture_deployments d ON d.resource_role=? AND d.revoked_at IS NULL
       ${PUBLICATION_JOIN}
-      WHERE CAST(f.id AS TEXT)=? AND CAST(c.id AS TEXT)=? AND d.worker_version_id=? AND d.worker_version_tag=?
+      WHERE CAST(f.id AS TEXT)=? AND d.worker_version_id=? AND d.worker_version_tag=?
       AND d.verified_at<=${NOW} AND (${ELIGIBILITY})
       AND f.schema_revision=? AND f.landing_offer_mode=?
       AND (f.landing_offer_mode='independent' OR (v.flow_version_id=? AND v.payload_json=?))
@@ -328,9 +332,9 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
       .bind(
         generation,
         role,
+        scope.campaignId,
         role,
         scope.flowId,
-        scope.campaignId,
         version.id,
         version.tag,
         candidate.schema_revision,

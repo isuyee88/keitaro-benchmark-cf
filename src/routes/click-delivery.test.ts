@@ -273,6 +273,11 @@ describe("v2 public entry route and accounting", () => {
         expect(f.putContext.mock.calls[0][0]).toMatchObject({ campaignIds: ["1"] });
         expect(entry.headers.getSetCookie().some((cookie) => cookie.startsWith("__Host-cvb="))).toBe(true);
         expect(f.writeClick).toHaveBeenCalledOnce();
+        // #perf d7 口径统一：v2 交付路径也是真实用户响应，d7 必须与 Server-Timing 同源
+        // （同一 workerMsV2 取值）。缺了这条断言，v2 的两次独立 performance.now() 读回会静默漂移。
+        const workerDur = Number(/worker;dur=([\d.]+)/.exec(entry.headers.get("server-timing") || "")?.[1]);
+        expect(Number.isFinite(workerDur)).toBe(true);
+        expect(f.writeClick.mock.calls[0][0].doubles[6]).toBe(Math.round(workerDur));
       });
 
       it.each([

@@ -1245,6 +1245,37 @@ describe("列表参数与鉴权", () => {
   });
 });
 
+describe("共享 Flow：列表按 campaign_id 关联过滤 + campaign_count", () => {
+  it("关联过滤走 campaign_flows；未关联的 legacy 行仍按其 campaign_id 归属", async () => {
+    DB.raw.exec(`
+      INSERT INTO campaigns(id,name) VALUES('1','One'),('2','Two'),('3','Gone');
+      INSERT INTO flows(id,campaign_id,name) VALUES
+        ('10',NULL,'Shared'),
+        ('11','1','LegacyOwned'),
+        ('12',NULL,'BoundElsewhere');
+      INSERT INTO campaign_flows(campaign_id,flow_id) VALUES('1','10'),('2','10'),('2','12');`);
+
+    const one = (await (await call("GET", "/api/admin/flows?campaign_id=1")).json()) as any;
+    expect(one.rows.map((r: any) => String(r.id)).sort()).toEqual(["10", "11"]);
+    const two = (await (await call("GET", "/api/admin/flows?campaign_id=2")).json()) as any;
+    // 10 由关联可见；11 的 legacy campaign_id 是 1，不应被 2 看到。
+    expect(two.rows.map((r: any) => String(r.id)).sort()).toEqual(["10", "12"]);
+
+    // campaign_count = 非归档 Campaign 引用数（legacy 无关联行按自身 campaign_id 计入）。
+    const all = (await (await call("GET", "/api/admin/flows")).json()) as any;
+    const counts = Object.fromEntries(all.rows.map((r: any) => [String(r.id), r.campaign_count]));
+    expect(counts).toEqual({ "10": 2, "11": 1, "12": 1 });
+    DB.raw.exec("UPDATE campaigns SET archived_at='2026-01-01T00:00:00.000Z' WHERE id IN ('2','3')");
+    const archived = (await (await call("GET", "/api/admin/flows")).json()) as any;
+    // 归档 Campaign 不再计入：10 只剩 1，12 归 0（11 的 legacy 归属 1 仍在）。
+    expect(Object.fromEntries(archived.rows.map((r: any) => [String(r.id), r.campaign_count]))).toEqual({
+      "10": 1,
+      "11": 1,
+      "12": 0,
+    });
+  });
+});
+
 describe("#50 Domains 健康监控", () => {
   let fetchMock: MockInstance<typeof fetch>;
 

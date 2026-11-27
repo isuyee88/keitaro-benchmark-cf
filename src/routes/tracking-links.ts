@@ -7,6 +7,7 @@ import type { Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import { trackingReadiness } from "../lib/tracking-readiness";
+import { flowVisibleForCampaignSql } from "../lib/flow-visibility";
 import { renderOutboundTrackingLink, validateOutboundMacros } from "../../shared/outbound-macros";
 
 const ct3 = createCt3();
@@ -95,10 +96,14 @@ trackingLinks.post("/", async (c) => {
     return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
 
   // An explicit Flow must resolve inside this Campaign, rather than silently falling back to its Offer.
+  // Membership is the shared association rule, not `f.campaign_id` (a derived mirror naming one
+  // arbitrary link): a Flow attached to Campaign 1 and 2 must be signable from both.
   const flowId = parsed.data.flowId;
   const boundFlow = flowId
-    ? await c.env.DB.prepare(FLOW_TARGET_SELECT + " WHERE f.id = ? AND f.campaign_id = ? AND f.archived_at IS NULL")
-        .bind(flowId, campaignId)
+    ? await c.env.DB.prepare(
+        FLOW_TARGET_SELECT + ` WHERE f.id = ? AND ${flowVisibleForCampaignSql("f")} AND f.archived_at IS NULL`,
+      )
+        .bind(flowId, campaignId, campaignId)
         .first<FlowTargetRow>()
     : null;
   if (boundFlow && !["paired", "independent"].includes(boundFlow.landing_offer_mode))
@@ -123,9 +128,9 @@ trackingLinks.post("/", async (c) => {
       : (
           await c.env.DB.prepare(
             FLOW_TARGET_SELECT +
-              " WHERE f.campaign_id = ? AND f.landing_offer_mode IN ('paired','independent') AND f.state = 'active' AND f.archived_at IS NULL",
+              ` WHERE ${flowVisibleForCampaignSql("f")} AND f.landing_offer_mode IN ('paired','independent') AND f.state = 'active' AND f.archived_at IS NULL`,
           )
-            .bind(campaignId)
+            .bind(campaignId, campaignId)
             .all<FlowTargetRow>()
         ).results;
     if (

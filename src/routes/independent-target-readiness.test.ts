@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { adminRequest } from "../lib/testing/admin-request";
+import { attachFlows } from "../lib/campaign-flows";
 
 describe("independent Offer delivery readiness", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
@@ -74,6 +75,19 @@ describe("independent Offer delivery readiness", () => {
     expect((await call("campaigns/1", { name: "Campaign", state: "active", domain_id: "1" }, "PUT")).status).toBe(400);
     DB.exec("UPDATE campaigns SET state='active' WHERE id=1");
     expect((await call("tracking-links", { campaignId: "1" })).status).toBe(409);
+  });
+
+  // Both readiness readers must enumerate the same Flow set the click path resolves. Keyed on
+  // `flows.campaign_id` (the derived mirror) they reported nothing for a shared Flow in any Campaign
+  // other than the one the mirror happens to name, so an unrunnable shared route looked healthy.
+  it("reports a shared Flow's invalid target for the Campaign the mirror does not name", async () => {
+    insertLive();
+    DB.exec(
+      "INSERT INTO campaigns(id,name,state,domain_id,default_offer_id) VALUES(2,'Shared','active','1','1'); UPDATE offers SET url='https://tracker.example/health' WHERE id=1",
+    );
+    await attachFlows(DB, "1", ["1", "2"]);
+    expect(DB.raw.prepare("SELECT campaign_id FROM flows WHERE id=1").get()).toEqual({ campaign_id: "1" });
+    expect((await call("tracking-links", { campaignId: "2" })).status).toBe(409);
   });
 
   it("protects a referenced Offer URL while allowing repair after deactivation", async () => {
