@@ -13,7 +13,8 @@ export function loginReturnTarget(next: string | null, fragment: string): string
     return "/";
   try {
     const url = new URL(next, "https://local.invalid");
-    if (url.origin !== "https://local.invalid" || url.pathname === "/login") return "/";
+    if (url.origin !== "https://local.invalid" || url.pathname.startsWith("//") || url.pathname === "/login")
+      return "/";
     return url.pathname + url.search + (fragment.startsWith("#") ? fragment : url.hash);
   } catch {
     return "/";

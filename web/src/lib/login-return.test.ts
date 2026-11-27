@@ -14,12 +14,18 @@ describe("login bookmark round trip", () => {
       loginReturnTarget(redirect.searchParams.get("next"), redirect.hash) === "/reports/conversions?page=999" + hash,
     ).toBe(true);
   });
-  it.each([null, "https://other.invalid", "//other.invalid", "/\\other.invalid", "/\n/other.invalid", "/login"])(
-    "rejects unsafe or recursive destinations: %s",
-    (next) => {
-      expect(loginReturnTarget(next, "#cursors=x")).toBe("/");
-    },
-  );
+  it.each([
+    null,
+    "https://other.invalid",
+    "//other.invalid",
+    "/\\other.invalid",
+    "/\n/other.invalid",
+    "/login",
+    "/a/..//other.invalid",
+    "/%2e//other.invalid",
+  ])("rejects unsafe or recursive destinations: %s", (next) => {
+    expect(loginReturnTarget(next, "#cursors=x")).toBe("/");
+  });
   it("retains existing local next links with their own fragment", () => {
     expect(loginReturnTarget("/offers?group=1#item", "")).toBe("/offers?group=1#item");
   });
