@@ -10,6 +10,48 @@ const need = (value) => {
 const members = (row, ...ids) =>
   row.campaign_count === ids.length && JSON.stringify([...row.campaign_ids].sort()) === JSON.stringify(ids.sort());
 
+const browserReadQueries = new Map([
+  ["/api/admin/flows", ["limit", "offset", "campaign_id", "q", "fresh", "sort", "order"]],
+  ["/api/admin/offers", ["limit", "offset", "q", "state", "sort", "order"]],
+  ["/api/report/group", ["dims", "since_iso", "limit", "filter_campaignId"]],
+]);
+const viteEntryPaths = new Set([
+  "/@vite/client",
+  "/@react-refresh",
+  "/node_modules/vite/dist/client/env.mjs",
+  "/node_modules/@mantine/core/styles.layer.css",
+]);
+
+// HTTP method alone is not a read boundary: GET /api/admin/archive can purge old entries.
+function isJourneyBrowserRead(request, { pathname, search, searchParams }) {
+  if (request.method() !== "GET") return false;
+  const type = request.resourceType();
+  if (type === "document") {
+    return (
+      search === "" && (pathname === "/login" || pathname === "/flows/new" || /^\/campaigns\/[1-9]\d*$/.test(pathname))
+    );
+  }
+  if (type === "fetch" || type === "xhr") {
+    const query = browserReadQueries.get(pathname);
+    if (query) return [...searchParams.keys()].every((key) => query.includes(key));
+    return (
+      search === "" &&
+      (pathname === "/api/branding" ||
+        pathname === "/api/runtime/currency" ||
+        /^\/api\/admin\/campaigns\/[1-9]\d*(?:\/click-api-token)?$/.test(pathname) ||
+        /^\/api\/admin\/flows\/[1-9]\d*(?:\/monitoring-tasks)?$/.test(pathname) ||
+        /^\/api\/admin\/offers\/[1-9]\d*$/.test(pathname))
+    );
+  }
+  if (type !== "script" && type !== "stylesheet") return false;
+  if (viteEntryPaths.has(pathname)) return search === "";
+  return (
+    /^\/(?:web\/src|shared|\.wrangler\/vite-cache\/deps)\/(?:[\w@-]+\/)*[\w@.-]+\.(?:[cm]?js|jsx|tsx?|json|css|svg)$/.test(
+      pathname,
+    ) && [...searchParams.keys()].every((key) => ["import", "t", "v"].includes(key))
+  );
+}
+
 // No external navigation, and exactly one scoped UI mutation per recorded step.
 export async function runSharedFlowJourney({
   base,
@@ -47,19 +89,14 @@ export async function runSharedFlowJourney({
   // A newly owned Vite server must compile the SPA on its first navigation.
   page.setDefaultNavigationTimeout(45_000);
   let allowed;
-  let unexpectedWrite = false;
+  let unexpectedRequest = false;
   let token;
   const fixtureCampaigns = new Set();
   await context.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== base) return route.abort();
-    if (
-      ["GET", "HEAD"].includes(request.method()) &&
-      !url.pathname.startsWith("/c/") &&
-      url.pathname !== "/api/postback"
-    )
-      return route.continue();
+    if (isJourneyBrowserRead(request, url)) return route.continue();
     // The Campaign screen requests its stable link with POST. This route only reads
     // routing state and returns a URL. Allow it for our newly created Campaigns.
     if (url.pathname === "/api/admin/tracking-links" && url.search === "" && request.method() === "POST") {
@@ -79,13 +116,13 @@ export async function runSharedFlowJourney({
         allowed.sent = true;
         const response = await route.fetch({ maxRedirects: 0, timeout: 12_000 });
         if (response.status() >= 300 && response.status() < 400) {
-          unexpectedWrite = true;
+          unexpectedRequest = true;
           return route.abort();
         }
         return route.fulfill({ response });
       }
     }
-    unexpectedWrite = true;
+    unexpectedRequest = true;
     return route.abort();
   });
   await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
@@ -478,7 +515,7 @@ export async function runSharedFlowJourney({
       },
       { method: "POST", path: `/api/admin/flows/${transfer}/attach`, body: JSON.stringify({ campaign_ids: [b] }) },
     );
-    need(!unexpectedWrite);
+    need(!unexpectedRequest);
     transport.assertClean();
     return checks;
   } finally {

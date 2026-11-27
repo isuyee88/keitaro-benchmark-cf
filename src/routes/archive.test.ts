@@ -242,13 +242,27 @@ describe("归档生命周期", () => {
   it("flow 归档后不再进入 campaign 的 KV 快照", async () => {
     const campaign = await create("campaigns", { name: "C" });
     const flow = await create("flows", { campaign_id: campaign.id, name: "F1", state: "inactive", is_default: 1 });
-    await call("POST", `/api/admin/flows`, { campaign_id: campaign.id, name: "F2", state: "inactive" });
-    expect(JSON.parse(KV.__store.get(`flows:${campaign.id}`))).toHaveLength(2);
+    const otherFlow = await create("flows", { campaign_id: campaign.id, name: "F2", state: "inactive" });
+    const key = `flows:${campaign.id}`;
+    const before = KV.__store.get(key);
+    expect(
+      JSON.parse(before)
+        .map((entry: { flowId: string }) => entry.flowId)
+        .sort(),
+    ).toEqual([flow.id, otherFlow.id].sort());
 
-    await call("DELETE", `/api/admin/flows/${flow.id}`);
-    const snap = JSON.parse(KV.__store.get(`flows:${campaign.id}`));
-    expect(snap).toHaveLength(1);
-    expect(snap[0].flowId).not.toBe(flow.id);
+    const blocked = await call("DELETE", `/api/admin/flows/${flow.id}`);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ referencedBy: [campaign.id] });
+    expect(KV.__store.get(key)).toBe(before);
+
+    const detached = await call("DELETE", `/api/admin/flows/${flow.id}/attach/${campaign.id}`);
+    expect(detached.status).toBe(200);
+
+    const archived = await call("DELETE", `/api/admin/flows/${flow.id}`);
+    expect(archived.status).toBe(200);
+    expect(await archived.json()).toMatchObject({ archived: true });
+    expect(JSON.parse(KV.__store.get(key)).map((entry: { flowId: string }) => entry.flowId)).toEqual([otherFlow.id]);
   });
 
   it("campaign 归档写墓碑、恢复为 inactive 并重建 flow 快照、永久删除仍留墓碑", async () => {
