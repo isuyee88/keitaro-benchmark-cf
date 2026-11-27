@@ -61,22 +61,205 @@ describe("ipdb ASN 读取的 KV 往返", () => {
     expect(countAsnReads(kv)).toBe(afterFirst);
   });
 
-  it("memo 区分 hosting 与 vpn 两种 kind 且按代际隔离", async () => {
+  it("memo 区分 hosting 与 vpn 且 generation 切换时自然隔离", async () => {
     const kv = kvWithIndex();
-    const env = { IP_DB_CACHE: kv } as unknown as Pick<Env, "IP_DB_CACHE">;
+    const originalGet = kv.get;
+    const nextGen = "g-test-next";
+    let activeGen = GEN;
+    const get = vi.fn(async (key: string) => {
+      if (key === "ipdb:idx:gen") return activeGen;
+      if (key === `ipdb:idx:${nextGen}:meta`) {
+        return JSON.stringify({ version: 2, generation: nextGen, complete: true });
+      }
+      if (key === `ipdb:idx:${nextGen}:asn:hosting`) return JSON.stringify([16509]);
+      if (key === `ipdb:idx:${nextGen}:asn:vpn`) return JSON.stringify([9009]);
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
 
     await hit(env, "8.8.8.8", 16509);
-    const vpnKeys = kv.get.mock.calls.filter((c) => String(c[0]).endsWith(":asn:vpn"));
-    const hostingKeys = kv.get.mock.calls.filter((c) => String(c[0]).endsWith(":asn:hosting"));
-    // 两种 kind 各读一次，且都带当前代际
-    expect(vpnKeys.length).toBe(1);
-    expect(hostingKeys.length).toBe(1);
-    expect(String(vpnKeys[0][0])).toBe(`ipdb:idx:${GEN}:asn:vpn`);
+    const oldVpnKey = `ipdb:idx:${GEN}:asn:vpn`;
+    const oldHostingKey = `ipdb:idx:${GEN}:asn:hosting`;
+    expect(get.mock.calls.filter(([key]) => key === oldVpnKey)).toHaveLength(1);
+    expect(get.mock.calls.filter(([key]) => key === oldHostingKey)).toHaveLength(1);
 
-    // 代际切换后 key 变化 → 重新读一次（不会串用旧代际数据）
+    // Invalidate only the generation pointer. ASN memo entries remain and must not cross generations.
+    activeGen = nextGen;
     resetIpReputationGenerationMemo();
-    resetAsnMemo();
     await hit(env, "8.8.8.8", 16509);
-    expect(countAsnReads(kv)).toBe(4);
+    expect(get.mock.calls.filter(([key]) => key === `ipdb:idx:${nextGen}:asn:vpn`)).toHaveLength(1);
+    expect(get.mock.calls.filter(([key]) => key === `ipdb:idx:${nextGen}:asn:hosting`)).toHaveLength(1);
+    expect(get.mock.calls.filter(([key]) => key === oldVpnKey)).toHaveLength(1);
+    expect(get.mock.calls.filter(([key]) => key === oldHostingKey)).toHaveLength(1);
+  });
+
+  it("ASN KV 临时失败后重试并缓存恢复后的值", async () => {
+    const kv = kvWithIndex();
+    const originalGet = kv.get;
+    const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+    let failOnce = true;
+    const get = vi.fn(async (key: string) => {
+      if (key === asnKey && failOnce) {
+        failOnce = false;
+        throw new Error("temporary KV failure");
+      }
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+
+    const failed = await hit(env, "8.8.8.8", 9009);
+    expect(failed.proxy).toBe(false);
+
+    const recovered = await hit(env, "8.8.8.8", 9009);
+    expect(recovered.proxy).toBe(true);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+
+    await hit(env, "8.8.8.8", 9009);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+  });
+
+  it("ASN KV 返回无效结构后保持可重试", async () => {
+    const kv = kvWithIndex();
+    const originalGet = kv.get;
+    const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+    let firstRead = true;
+    const get = vi.fn(async (key: string) => {
+      if (key === asnKey && firstRead) {
+        firstRead = false;
+        return "{}";
+      }
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+
+    const invalid = await hit(env, "8.8.8.8", 9009);
+    expect(invalid.proxy).toBe(false);
+
+    const recovered = await hit(env, "8.8.8.8", 9009);
+    expect(recovered.proxy).toBe(true);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+  });
+
+  it("ASN KV 返回无效 JSON 后保持可重试", async () => {
+    const kv = kvWithIndex();
+    const originalGet = kv.get;
+    const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+    let firstRead = true;
+    const get = vi.fn(async (key: string) => {
+      if (key === asnKey && firstRead) {
+        firstRead = false;
+        return "{";
+      }
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+
+    const invalid = await hit(env, "8.8.8.8", 9009);
+    expect(invalid.proxy).toBe(false);
+
+    const recovered = await hit(env, "8.8.8.8", 9009);
+    expect(recovered.proxy).toBe(true);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+  });
+
+  it("ASN KV 暂时缺键后过期重试并缓存恢复后的值", async () => {
+    vi.useFakeTimers();
+    const kv = kvWithIndex();
+    const originalGet = kv.get;
+    const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+    let visible = false;
+    const get = vi.fn(async (key: string) => {
+      if (key === asnKey && !visible) return null;
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+
+    const missing = await hit(env, "8.8.8.8", 9009);
+    expect(missing.proxy).toBe(false);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(1);
+    await hit(env, "8.8.8.8", 9009);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(1);
+
+    visible = true;
+    vi.advanceTimersByTime(15_001);
+    const recovered = await hit(env, "8.8.8.8", 9009);
+    expect(recovered.proxy).toBe(true);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it.each(['[9009,"bad"]', "[0]", "[-1]"])("ASN KV 返回非法数组 %s 后保持可重试", async (invalidValue) => {
+    const kv = kvWithIndex();
+    const originalGet = kv.get;
+    const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+    let firstRead = true;
+    const get = vi.fn(async (key: string) => {
+      if (key === asnKey && firstRead) {
+        firstRead = false;
+        return invalidValue;
+      }
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+
+    const invalid = await hit(env, "8.8.8.8", 9009);
+    expect(invalid.proxy).toBe(false);
+
+    const recovered = await hit(env, "8.8.8.8", 9009);
+    expect(recovered.proxy).toBe(true);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+  });
+
+  it("a late KV miss cannot replace a recovered list", async () => {
+    const kv = kvWithIndex();
+    const originalGet = kv.get;
+    const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+    let finish!: (value: null) => void;
+    let signal!: () => void;
+    const slow = new Promise<null>((resolve) => {
+      finish = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      signal = resolve;
+    });
+    let first = true;
+    const get = vi.fn(async (key: string) => {
+      if (key === asnKey && first) {
+        first = false;
+        signal();
+        return slow;
+      }
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+    const beforeRecovery = hit(env, "8.8.8.8", 9009);
+    await started;
+    expect((await hit(env, "8.8.8.8", 9009)).proxy).toBe(true);
+    finish(null);
+    await beforeRecovery;
+    expect((await hit(env, "8.8.8.8", 9009)).proxy).toBe(true);
+    expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+  });
+
+  it("backs off after consecutive read errors and recovers when the delay expires", async () => {
+    vi.useFakeTimers();
+    try {
+      const kv = kvWithIndex();
+      const originalGet = kv.get;
+      const asnKey = `ipdb:idx:${GEN}:asn:vpn`;
+      let unavailable = true;
+      const get = vi.fn(async (key: string) => {
+        if (key === asnKey && unavailable) throw new Error("KV unavailable");
+        return originalGet(key);
+      });
+      const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+      for (let i = 0; i < 4; i++) expect((await hit(env, "8.8.8.8", 9009)).proxy).toBe(false);
+      expect(get.mock.calls.filter(([key]) => key === asnKey)).toHaveLength(2);
+      unavailable = false;
+      vi.advanceTimersByTime(5_001);
+      expect((await hit(env, "8.8.8.8", 9009)).proxy).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
