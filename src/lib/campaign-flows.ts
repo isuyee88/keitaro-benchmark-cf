@@ -245,8 +245,9 @@ export async function attachFlows(
           campaignId,
           campaignId,
         ),
+      db.prepare("SELECT changes() AS attached"),
     ]);
-    return results[1];
+    return Number((results[2].results?.[0] as { attached?: number } | undefined)?.attached ?? 0);
   };
   let attached = 0;
   for (const campaignId of requested) {
@@ -256,8 +257,8 @@ export async function attachFlows(
     let result = await insert(campaignId, kind);
     // The slot may be taken between the read above and this write; keep the Flow attached rather
     // than surfacing a UNIQUE failure from a partial index the caller cannot see.
-    if (Number(result.meta?.changes ?? 0) === 0 && kind !== 0) result = await insert(campaignId, 0);
-    attached += Number(result.meta?.changes ?? 0);
+    if (result === 0 && kind !== 0) result = await insert(campaignId, 0);
+    attached += result;
   }
   // A brand-new shared Flow keeps a mirror while it has associations, so rollback reads and the
   // runtime-preparation scope can still find it without going through campaign_flows.
