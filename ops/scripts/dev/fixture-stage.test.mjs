@@ -67,6 +67,7 @@ function setup() {
     fixtureIdentity: () => state.fixture,
     scope: () => state.scope,
     checkHash: () => state.script,
+    checkPath: (check) => check,
     verifyInputs: () => {},
     verifyRemoteScope: () => {},
     cached: () => state.stage,
@@ -256,6 +257,15 @@ test("tooling scope constrains package contents and reviewed production Vite inp
   assert.equal(evidence.toolingPathsOnly(["package-lock.json"]), false);
   assert.equal(evidence.toolingPathsOnly(["ops/scripts/dev/analytics-engine-lifecycle.mjs"]), false);
   assert.equal(evidence.toolingPathsOnly(["ops/scripts/dev/deploy-retry.mjs"]), false);
+  assert.equal(
+    evidence.toolingPathsOnly([
+      ".husky/pre-push",
+      "ops/scripts/dev/pre-push-fast.mjs",
+      "ops/scripts/dev/pre-push-fast.test.mjs",
+    ]),
+    true,
+  );
+  assert.equal(evidence.toolingPathsOnly([".husky/pre-commit"]), false);
   for (const path of ["vite.config.ts", "ops/scripts/dev/cloudflare-dev.ts", "ops/scripts/dev/local-fixture.mjs"]) {
     const current = readFileSync(path);
     evidence.verifyToolingContent(baseHead, head, [path], () => current);

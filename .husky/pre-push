@@ -1,8 +1,4 @@
-node ops/scripts/dev/pre-push-fast.mjs || exit 1
-# 完整的 local/preflight（含全量 vitest）与 GitHub status 发布改由 release 时显式触发：
-#   PREFLIGHT_PUBLISH=1 git push ...   # 或 node ops/scripts/dev/preflight-push.mjs --publish
-# 避免每次 push 都在后台再重跑 8 分钟全量 preflight（#331/本机）。
-if [ "$PREFLIGHT_PUBLISH" = "1" ]; then
-  LOG="$(git rev-parse --git-path local-preflight-publish.log)"
-  ( node ops/scripts/dev/preflight-push.mjs --publish-after-push < /dev/null > "$LOG" 2>&1 & )
-fi
+node ops/scripts/dev/pre-push-fast.mjs --hook || exit 1
+# 已有完整 exact-HEAD/tree 收据时上面的入口只读复用；其他情况执行 fast 检查。
+# 正常推送成功后，显式运行 node ops/scripts/dev/preflight-push.mjs --publish。
+# hook 不启动无法绑定本次 remote/ref 的后台 status 发布器。

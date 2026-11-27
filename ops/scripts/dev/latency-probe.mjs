@@ -4,6 +4,8 @@
 // return 302 to the given origin/path and client P95 must be <300 ms.
 // Exit: 0 diagnostic or acceptance pass, 1 failed, 2 invalid arguments.
 
+import { STRICT_P95_MS, strictProbePasses } from "./latency-probe-evidence.mjs";
+
 const rawUrl = process.argv[2];
 const n = Number(process.argv[3] ?? 20);
 const timeoutMs = Number(process.argv[4] ?? 20000);
@@ -101,7 +103,6 @@ const statusCounts = {};
 const failures = { http_status: 0, timeout: 0, network_error: 0 };
 const bySource = { memo: [], cache: [], kv: [], d1: [], unknown: [] };
 let wrongDestination = 0;
-const threshold = 300;
 for (let i = 0; i < n; i++) {
   const signal = AbortSignal.timeout(timeoutMs);
   const start = performance.now();
@@ -134,7 +135,7 @@ for (let i = 0; i < n; i++) {
 }
 
 const client = summarize(ttfbSamples);
-const passed = ttfbSamples.length === n && client.p95 < threshold;
+const passed = strictProbePasses(n, ttfbSamples.length, client.p95);
 console.log(
   JSON.stringify(
     {
@@ -148,7 +149,7 @@ console.log(
       ...client,
       ...(expected
         ? {
-            acceptance: { passed, p95_below_ms: threshold, wrong_destination: wrongDestination },
+            acceptance: { passed, p95_below_ms: STRICT_P95_MS, wrong_destination: wrongDestination },
             by_config_source: Object.fromEntries(
               Object.entries(bySource).map(([source, samples]) => [
                 source,

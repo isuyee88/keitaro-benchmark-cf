@@ -4,7 +4,13 @@
 
 ## 1. 阶段边界与验证复用
 
-每个阶段先确定 Issue、受影响页面/API、真实业务结果和回滚边界。开发时只跑缺陷的 RED/GREEN 与受影响用例；阶段冻结后在干净的确切 HEAD 上运行一次本地快速门禁。push hook 复用相同 HEAD + tree 的收据，不能借旧提交结果证明新提交。
+每个阶段先确定 Issue、受影响页面/API、真实业务结果和回滚边界。开发时只跑缺陷的 RED/GREEN 与受影响用例；阶段冻结后在干净的确切 HEAD 上运行一次完整 preflight。push hook 只有在工作树干净、待推送提交等于 HEAD、HEAD/tree 一致、本地完整五段收据与 common-dir 归档的全部 JSON 内容相同时才复用（兼容现有写入器的尾部换行差异），不借旧提交结果证明新提交，也不生成或发布新证据。
+
+缺失、失效或不匹配的收据会回到 fast 检查（lint、typecheck、并发上限 4 的 hermetic ops），不自动运行主业务全量 Vitest。`node ops/scripts/dev/pre-push-fast.mjs --full` 只强制这些 fast 检查；需要重做完整认证时使用 `node ops/scripts/dev/preflight-push.mjs --full`。实际 Git hook 还校验 stdin 的每一条 ref 更新，其他提交、无效或空的 ref 输入不能复用当前 HEAD 的检查。普通推送不自动发布 `local/preflight`；仍按第 3 节在推送后显式发布。
+
+hook 不再使用 `PREFLIGHT_PUBLISH=1` 启动后台发布：后台进程无法可靠绑定本次 remote/ref，可能把另一提交当作已推送。请在目标分支正常推送成功后显式执行 `--publish`。
+
+本地 HTTP 集成测试验证测速结果与退出码的一致性，不把繁忙开发机的响应时间当生产性能门槛。测速器的真实严格模式仍要求全部请求成功且客户端 P95 <300ms，阈值边界由确定性测试覆盖；这不降低线上性能验收标准。
 
 | 阶段 | 必须证明 | 不证明什么 |
 | --- | --- | --- |
@@ -40,7 +46,7 @@ node ops/run.mjs d1 migrate prod
 
 当守卫报告 `0057` 待应用而 `users` 已存在时，先对账再放行。文件名对照通过只说明台账引用的文件在本地存在，不证明实际结构与台账一致。2026-11-23 同一生产绑定的只读查询确认：`0057` 台账记录为零；`users` 建表定义经空白归一后与仓库原 SQL 一致，存在一项唯一约束、无关联触发器；`app_meta.schema_version` 为 `1.33.0`。这些证据不证明迁移历史，也不授权手写台账。
 
-处置走 [0057 对账计划](../../docs/0057-users-reconcile-plan-2026-11-23.md) 方案 A（已实现，经独立审查后生效）：`0057` 已改为幂等 `CREATE TABLE IF NOT EXISTS`；expand-only 守卫在同一次只读查询中读取台账与 `users` 对象，`0057` 待应用而同名对象已存在时，把 `sqlite_schema.sql` 与迁移文本归一化（去注释、去 `IF NOT EXISTS`、折叠空白、去尾分号）比对——一致则放行，由标准 `ops/run.mjs deploy prod` 让 wrangler 正式登记台账（不手填记录）；不一致或证据不可得仍退出 1 转人工。
+处置走 [0057 对账计划](../../docs/0057-users-reconcile-plan-2026-11-23.md) 方案 A：`0057` 已改为幂等 `CREATE TABLE IF NOT EXISTS`。守卫在同一次只读查询中读取台账、全部同名对象及关联索引/触发器。`0057` 待应用而对象已存在时，要求恰好一张 `users` 表与其 `sqlite_autoindex_users_1` 唯一索引，无其他关联对象；表定义按 SQL token 比较，忽略注释、引号外空白及 `IF NOT EXISTS`，保留字符串和引号标识符的完整内容。定义及对象一致才由标准 `ops/run.mjs deploy prod` 正式登记台账，不手填记录。结构不一致退出 1；无法获取完整有效证据退出 2，不输出原始远端错误。已登记的 `0057` 不按旧结构约束后续合法迁移。
 
 [Cloudflare D1 迁移文档](https://developers.cloudflare.com/d1/reference/migrations/#features) 列出创建、列出与应用迁移；未找到官方文档化的补登记或修复命令。守卫判「定义不一致」时不要改已发布迁移、重建 `users`、还原整库或绕过守卫；先向 Cloudflare 确认受支持的处置路径。若只能做一次性台账修复，须另有明确授权与独立审查，不作为常规发布能力。审查材料应包含同一目标库的账户与绑定标识、原迁移哈希、完整台账、表结构和约束对照、实际版本以及 [Time Travel 恢复点](https://developers.cloudflare.com/d1/reference/time-travel/)；仅在独占维护窗口内处理，范围限本条，超时后先只读复核、不盲目重试。处置后重新跑两项门禁并比对待应用列表，不自动接续后续迁移或部署。
 
@@ -184,6 +190,42 @@ node ops/run.mjs recover-rollback <成功发布-release-UUID> --yes
 注意：该索引只解除 reader floor 死锁，不改变「干净 checkout == 远端 main + 已合并 PR + 收据」等发布前置。
 
 Cloudflare deployment/version/service 快照只对精确白名单只读请求的明确 timeout 有限重试，最多三次；401/403/404、身份/JSON/协议错误均立即阻断。上传、D1 写与严格验收没有自动重试。
+
+### #453 现役 bypass 的独立 reader floor 证明
+
+此专项入口仅批准账户 `d1215a30b84b673ef0367010b0e78c10`、Worker `keitaro-benchmark-cf` 的 release `e517e6f1-b89e-4125-8595-64067be7d82c`（源 `3eaad254fd6957fae919115dfabd561494315144`、PR #585）、version `08cf8f61-8845-44d9-a1cc-1bb5e7bb0fbc`、deployment `0f1e3d9e-ec98-4e2e-8fbe-02bf7dab7ecc`。该版本原 `success+bypass` 记录永远不是 strict 成功证据，`confirm-upload` 与 `recover-rollback` 不可代为补足。
+
+在工具 PR 独立审查、正常合并且 exact-main 的 preflight/stage 收据有效后，从干净 checkout 执行：
+
+独立审查由合并前流程核验：保留独立 agent 的原始最终结论、完整 head SHA/tree 和审查范围，并在该 head 的 PR 记录原件来源与结论。代码更新后须对最终 head 完成增量复审。当前恢复 CLI 校验 merged PR、源码和归档，但不机械验证独立审查身份；同一作者转发的 PR 评论不是另一名 GitHub 用户的审批，也不能取代独立审查原件。
+
+```powershell
+$env:READER_FLOOR_ARTIFACT_ROOT = '<原 SHA 的干净 checkout，保留原 dist>'
+$env:READER_FLOOR_BUSINESS_FILE = '<固定受审 collector 的完整 business JSON 路径>'
+node ops/run.mjs verify-reader-floor e517e6f1-b89e-4125-8595-64067be7d82c --yes
+```
+
+使用既有 `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` 管理面读取身份；凭据不进入参数或归档。原产物可从原 checkout `dist` 取得（现场曾定位 `asn-582`）；每个文件字节、路径、长度、SHA-256 必须逐项等于原 `do-lifecycle-artifact.json`，不得拿工具 HEAD 的新 build 替代。原归档与当前 GET 同一 version 的 `resources.script.etag` 独立比较，ETag 不是本地产物 SHA-256，也不代表已取得按版本源码下载。缺少任一链路则失败。
+
+入口只有两条固定 D1 SELECT（迁移台账及 production capture 行）、版本/服务 metadata 和 health GET，不含远端 upload、traffic、migrate apply、capture INSERT/revoke 或 rollback。锁内两次取证必须一致：唯一 100% active、完整 deployment/version/tag/message、reader=2/publisher=1、DO namespace 与 migration tag、D1/KV/AE 身份、现役迁移链无漂移、唯一匹配的 active capture 与旧行撤销。原 PR head 的有效历史 preflight 可复用，事后重采不得改写历史 commit status；工具 HEAD 的测试不冒充原 head。
+
+业务由固定 `ops/scripts/dev/reader-floor-business.mjs` 在入口外采集，原始 HTTP 文件按 hash/bytes 引用。reader 自行解析 302 的短 subid 到 UUID、现役 workerVersion、点击与转化查询中的五项归因、回传 meta、两次独立点击的 cache header 与精确 `context.d1From`。缓存不要求首击一定走 D1，至少一次 capacity 非 D1。ASN 可以是真实正命中日志，或固定 `reader-floor-asn-contract.mjs` 的原 installed 源码加真实 IP_DB_CACHE 受控输入证明；后者必须保留源闭包/锁文件、真实 KV GET 和完整分类/读取序列，由无网络重放重算，并另有现役点击的真实分类。不得声称受控 ASN 是自然出口命中，也不制造真实 KV 故障。collector 及 reader 脚本字节必须属于同一受审工具源；半成品报告的 `incomplete` 不为空就拒绝。
+
+Landing 只接受 `current-independent-v1`：固定 `reader-floor-landing.mjs` 的全新 Chromium context 访问真实入口，HTML 发出的 `/cta/cta1.<payload>.<sig>` 与实际点击一致，302 短 ID、installed 点击、回传和五项归因一致。D1 原始 SELECT 必须证明同 scope/generation 的 epoch 覆盖入口至报表时段，且登记仍为现役唯一部署；AE 固定 SELECT 必须读到同 click/scope/generation 的 `landing_view` 和 `offer_visit` 两种真实事件（`lpClicks` 由 `offer_visit + fromLanding` 派生）。四参数 progression report 必须通过原 source 的实际 schema、capture available、coverage complete、query ready、source ae 和正指标校验。无合格历史 Landing authority，不用 health/fixture 或任意 `pass` JSON 顶替，也不打开 v2 publisher。
+
+原 PR 的既有 exact-head preflight 必须仍存在且匹配。工具 PR 的 preflight、stage 和 business 原始字节也由 reader 重读。此批使用标准 local-remote stage，固定验收脚本 `ops/scripts/dev/reader-floor-stage.mjs`；fixture 工具白名单不为恢复入口扩大。
+
+恢复 reader 强制核验固定脚本路径、三项检查的完整结构、原安装版本及数据库 schema，并将检查中的业务报告与原产物 SHA-256 绑定到本次恢复输入。这个固定 stage 不复用仅以候选源码和构建产物为键的通用缓存；每次显式运行都会重新执行只读验收，避免更换外部报告或原产物后误用旧成功记录。普通部署的既有 v1 规则不变。
+
+采集 journal 支持进程中断续跑；主机掉电后必须先对账，不承诺 rename 等价于掉电持久化。采集器异常文本可能含浏览器签名 URL，须与原始业务档一样仅保留在受限本地目录，不能粘贴到 PR 或公共日志。异常输出清洗作为后续采集器加固处理，不改写本批已验收的 collector 与原始报告。
+
+工具提交冻结并通过 preflight 后，设置上述原产物、业务报告路径及 `READER_FLOOR_CREDENTIAL_FILE`（既有 admin 凭据文件），执行 `node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8815 --check ops/scripts/dev/reader-floor-stage.mjs`。端口须空闲，脚本自己从确切工具源码启动 remote-mode Vite，结束时关闭。它重验原安装产物、三个 collector 的 Git 哈希和完整业务原始字节，核对生成配置的 D1/KV/AE 实际远程绑定，再通过 loopback 健康、登录和只读查询重读相同点击与转化及归因。此证据证明工具的校验和真实远程读通路；不冒充工具 HEAD 新增点击、线上 DO 行为或最终全系统验收。脚本不调用恢复入口、发布索引或 merged-PR 判定，避免合并前 stage 与合并后恢复入口形成循环依赖。上述 installed 真实业务报告独立保留，任一层缺失或变动都拒绝。
+
+新证据在 Git common directory 的 `local-reader-floor-recoveries/<release>/<deployment>/`，封存原产物字节、业务原始观察、工具/原 source 身份及前后只读快照；不修改 `local-releases`。所有文件 fsync、读回重验后才排他创建 `local-reader-floor-verified-deployments/<deployment>.json`。reader 重新计算所有必要哈希和语义，返回独立 `verified-installed-floor` kind/digest。同一输入和部署重复执行为重验后 no-op；损坏、冲突、半成品、残留锁或状态漂移均拒绝，不覆盖、不抢锁。该锁仅覆盖本机所有 worktree，不能声称跨机器原子。
+
+固定 stage 的 CLI 仅在全部验证、证据写入、Vite 和 HTTP 客户端关闭完成后显式以 0 退出，避免开发工具保留的远程连接句柄让已完成进程一直存活。验证或关闭抛错仍以 1 退出；关闭未完成仍受外层超时阻断，不能用强制成功退出替代关闭或业务验收。
+
+此 kind 只认原 deployment UUID，同版本重部署、secret successor、restoration 不继承。下一发布若失败，不自动回滚到它创建未经证明的新 deployment；recover-rollback 的成功和失败恢复分支同样在写入恢复归档前拒绝此 kind，保留人工对账。原 strict/confirmed-upload/restoration 语义不变，下一 strict 成功后恢复既有流程。证据未齐时保持 #453 开放，禁止降级、重传或删除现场数据。
 
 ## 7. 隔离的 Landing QA 辅助服务
 
