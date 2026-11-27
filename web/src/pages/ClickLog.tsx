@@ -9,6 +9,7 @@ import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { useLogQuery } from "../lib/use-log-query";
+import { isClickCursor, writeLogPageState } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
@@ -51,7 +52,9 @@ export default function ClickLog() {
       : null;
   const onSortChange = (next: ClickLogSort) => {
     // key={search} 的视图重挂载自动重置分页/游标（与筛选应用同一机制），无需再手动 resetPage。
-    setParams(appendLogSortParams(new URLSearchParams(params), next));
+    const withSort = appendLogSortParams(new URLSearchParams(params), next);
+    withSort.delete("snapshot");
+    setParams(writeLogPageState(withSort, { page: 0, cursors: [undefined] }));
   };
   // #170：可见列随 params 进 URL。key 变化会重挂载视图，故初值读 URL cols，本地存储作后备。
   const urlCols = parseVisibleColsParam(params, ALL_COLUMN_KEYS);
@@ -65,6 +68,8 @@ export default function ClickLog() {
       key={(() => {
         const k = new URLSearchParams(params);
         k.delete("cols");
+        k.delete("page");
+        k.delete("cursors");
         return k.toString();
       })()}
       sort={sort}
@@ -87,13 +92,19 @@ function ClickLogView({
   onColsChange: (cols: string[] | null) => void;
 }) {
   useDisplayCurrency();
-  const log = useLogQuery<ClickCursor>("clicks");
+  const [savedColumns] = useState(loadVisibleColumns);
+  const columnSource = urlCols?.join(",") ?? "";
+  const [columnState, setColumnState] = useState(() => ({
+    source: columnSource,
+    visible: urlCols?.length ? (urlCols as ClickColumnKey[]) : savedColumns,
+  }));
+  if (columnState.source !== columnSource) {
+    setColumnState({ source: columnSource, visible: urlCols?.length ? (urlCols as ClickColumnKey[]) : savedColumns });
+  }
+  const visible = columnState.visible;
+  const log = useLogQuery<ClickCursor>("clicks", isClickCursor, Boolean(sort), visible);
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [visible, setVisible] = useState<ClickColumnKey[]>(() => {
-    const fromUrl = urlCols;
-    return fromUrl ? (fromUrl as ClickColumnKey[]) : loadVisibleColumns();
-  });
   const columns = useTableColumnOrder("click-table", ALL_COLUMN_KEYS, visible);
   const [widths, setWidths] = useState<Record<string, number>>(() => {
     try {
@@ -141,7 +152,7 @@ function ClickLogView({
     const ordered = [...new Set(next)].filter((key) => ALL_COLUMN_KEYS.includes(key));
     const finalCols: ClickColumnKey[] = ordered.length > 0 ? ordered : ["ts"];
     columns.preserve();
-    setVisible(finalCols);
+    setColumnState({ source: columnSource, visible: finalCols });
     saveVisibleColumns(finalCols);
     onColsChange(finalCols);
   };
@@ -151,7 +162,6 @@ function ClickLogView({
   const toggleSort = (key: ClickColumnKey) => {
     if (!CLICK_SORTABLE_KEYS.includes(key)) return; // missing 列无值，不可排序
     onSortChange(sort?.key === key ? { key, dir: sort.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" });
-    log.resetPage();
   };
 
   // #494：导出覆盖当前检索条件下的全部匹配行（跨页），不再只导出屏幕上的这一页。
@@ -214,6 +224,9 @@ function ClickLogView({
       ),
   }));
 
+  // Do not expose a transient empty table while an old URL is being canonicalized.
+  if (!log.ready) return null;
+
   return (
     <TcMantineProvider>
       <section>
@@ -235,9 +248,9 @@ function ClickLogView({
               onChange={changeColumns}
               onReorder={columns.reorder}
               onReset={() => {
-                setVisible(DEFAULT_CLICK_COLUMNS);
+                setColumnState({ source: columnSource, visible: DEFAULT_CLICK_COLUMNS });
                 saveVisibleColumns(DEFAULT_CLICK_COLUMNS);
-                onColsChange(null);
+                onColsChange(DEFAULT_CLICK_COLUMNS);
                 columns.reset(DEFAULT_CLICK_COLUMNS);
               }}
             />

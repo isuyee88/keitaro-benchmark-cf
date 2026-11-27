@@ -191,6 +191,7 @@ test("conversion log defaults to a seven-day request window", async ({ page }) =
   await page.goto("/reports/conversions");
   await expect(page.getByRole("heading", { name: "Conversions log", exact: true })).toBeVisible();
   await expect(page.getByTestId("conversion-table")).toBeVisible();
+  await expect(page.getByRole("button", { name: "View conversion details cv5", exact: true })).toBeVisible();
 
   const request = requests[0];
   expect(request).toBeDefined();
@@ -240,7 +241,6 @@ test("browser back and forward restore conversion cursor pages", async ({ page }
   await mockConversions(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/conversions");
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
-  await page.evaluate(() => history.pushState({}, "", location.href));
 
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
@@ -273,6 +273,12 @@ test("changing conversion sort on a later cursor page resets pagination", async 
   await expect.poll(() => new URL(page.url()).searchParams.has("cursors")).toBe(false);
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("revenue");
+  const sortedFirst = [...PAGED_ROWS].sort(
+    (a, b) => a.revenue - b.revenue || a.createdAt.localeCompare(b.createdAt) || a.id - b.id,
+  )[0];
+  await expect(
+    page.getByRole("button", { name: `View conversion details ${sortedFirst.conversionId}`, exact: true }),
+  ).toBeVisible();
   expect(requests.at(-1)?.searchParams.get("offset")).toBeNull();
   expect(requests.at(-1)?.searchParams.has("before")).toBe(false);
 });
@@ -284,7 +290,6 @@ test("sorted conversion pages restore after reload and browser history navigatio
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await page.getByRole("button", { name: "按 Revenue 排序" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
-  await page.evaluate(() => history.pushState({}, "", location.href));
 
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");

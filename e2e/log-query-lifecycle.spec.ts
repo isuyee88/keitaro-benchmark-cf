@@ -22,9 +22,9 @@ async function mockLog(page: Page, kind: LogKind) {
       status: "approved",
       conversionType: "sale",
       statusRaw: "sale",
-      revenue: 1 + (31 - index) % 7,
+      revenue: 1 + ((31 - index) % 7),
       payout: 0.5,
-      cost: 1 + (31 - index) % 7,
+      cost: 1 + ((31 - index) % 7),
       currency: "USD",
       isUnique: false,
       attributed: false,
@@ -65,17 +65,71 @@ async function mockLog(page: Page, kind: LogKind) {
 }
 
 for (const kind of ["clicks", "conversions"] as const) {
+  for (const invalidSnapshot of [false, true]) {
+    test(`${kind}: ${invalidSnapshot ? "invalid snapshot resets" : "legacy URL restores"} a complete cursor page`, async ({
+      page,
+    }) => {
+      await page.clock.setFixedTime(new Date(INITIAL));
+      const { requests, rows } = await mockLog(page, kind);
+      const cursor = { before: rows[24].ts, beforeId: kind === "clicks" ? rows[24].clickId : rows[24].id };
+      const params = new URLSearchParams({
+        since: "2026-11-10T20:00:00.000Z",
+        until: INITIAL,
+        page: "1",
+        cursors: JSON.stringify([null, cursor]),
+      });
+      if (invalidSnapshot) params.set("snapshot", "invalid");
+      await page.goto(`/reports/${kind}?${params}`);
+      await expect(page.getByTestId("page-range")).toHaveText(invalidSnapshot ? "1–25" : "26–31");
+      const expectedRow = rows[invalidSnapshot ? 0 : 25];
+      await expect(
+        page.getByRole("button", {
+          name: `View ${kind === "clicks" ? "click" : "conversion"} details ${kind === "clicks" ? expectedRow.clickId : expectedRow.conversionId}`,
+          exact: true,
+        }),
+      ).toBeVisible();
+      expect(requests.at(-1)!.searchParams.get("before_id")).toBe(invalidSnapshot ? null : String(cursor.beforeId));
+      expect(requests.at(-1)!.searchParams.get("since_iso")).toBe("2026-11-10T20:00:00.000Z");
+    });
+  }
+  test(`${kind}: browser history restores column contents without resetting the cursor page`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(INITIAL));
+    const { requests } = await mockLog(page, kind);
+    const identity = kind === "clicks" ? "clickId" : "conversionId";
+    const table = page.getByTestId(kind === "clicks" ? "click-table" : "conversion-table");
+    await page.goto(`/reports/${kind}?cols=${identity}`);
+    await expect(page.getByTestId("page-range")).toHaveText("1–25");
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(page.getByTestId("page-range")).toHaveText("26–31");
+    const count = requests.length;
+    await page.getByTestId("column-picker").click();
+    await page.getByTestId("column-search").fill("Cost");
+    await page.getByTestId("col-toggle-cost").check();
+    await expect(table.locator('[data-col-key="cost"]')).toBeVisible();
+    await expect(table.locator("tbody tr").first()).toContainText("$7.00");
+    await page.goBack();
+    await expect(table.locator('[data-col-key="cost"]')).toHaveCount(0);
+    await expect(page.getByTestId("page-range")).toHaveText("26–31");
+    await page.goForward();
+    await expect(table.locator("tbody tr").first()).toContainText("$7.00");
+    expect(requests.length).toBe(count);
+  });
   for (const sorted of [false, true]) {
-    test(`${kind}: ${sorted ? "sorted" : "cursor"} page restores its rows and observation window across reload and history`, async ({ page }) => {
+    test(`${kind}: ${sorted ? "sorted" : "cursor"} page restores its rows and observation window across reload and history`, async ({
+      page,
+    }) => {
       await page.clock.setFixedTime(new Date(INITIAL));
       const { requests, rows } = await mockLog(page, kind);
       const sort = kind === "clicks" ? "cost" : "revenue";
       await page.goto(`/reports/${kind}?range=3d${sorted ? `&sort=${sort}&order=asc` : ""}`);
-      const ordered = sorted ? [...rows].sort((a, b) => a.cost - b.cost || a.ts.localeCompare(b.ts) || a.id - b.id) : rows;
-      const record = (index: number) => page.getByRole("button", {
-        name: `View ${kind === "clicks" ? "click" : "conversion"} details ${kind === "clicks" ? ordered[index].clickId : ordered[index].conversionId}`,
-        exact: true,
-      });
+      const ordered = sorted
+        ? [...rows].sort((a, b) => a.cost - b.cost || a.ts.localeCompare(b.ts) || a.id - b.id)
+        : rows;
+      const record = (index: number) =>
+        page.getByRole("button", {
+          name: `View ${kind === "clicks" ? "click" : "conversion"} details ${kind === "clicks" ? ordered[index].clickId : ordered[index].conversionId}`,
+          exact: true,
+        });
       await expect(record(0)).toBeVisible();
       const initialSince = requests.at(-1)!.searchParams.get("since_iso");
       await page.getByRole("button", { name: "下一页" }).click();
@@ -90,7 +144,8 @@ for (const kind of ["clicks", "conversions"] as const) {
       await expect(record(25)).toBeVisible();
       expect(requests.at(-1)!.searchParams.get("since_iso")).toBe(initialSince);
       expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(INITIAL);
-      if (kind === "conversions") expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(contextSnapshot);
+      if (kind === "conversions")
+        expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(contextSnapshot);
 
       await page.goBack();
       await expect(record(0)).toBeVisible();
@@ -145,7 +200,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await expect.poll(() => requests.length).toBeGreaterThan(returned);
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(INITIAL);
-    expect(requests.at(-1)!.searchParams.has("context_snapshot_iso")).toBe(false);
+    if (kind === "conversions") expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(INITIAL);
   });
   test(`${kind}: malformed URL filters fail closed until the user resets the query`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(INITIAL));
@@ -165,7 +220,9 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.goto(`/reports/${kind}`);
     await expect(page.getByTestId("page-range")).toHaveText("1–25");
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(INITIAL);
-    expect(requests.at(-1)!.searchParams.get("since_iso")).toBe("2026-11-10T16:00:00.000Z");
+    expect(requests.at(-1)!.searchParams.get("since_iso")).toBe(
+      kind === "clicks" ? "2026-11-10T16:00:00.000Z" : "2026-11-03T20:30:51.310Z",
+    );
 
     await page.clock.setFixedTime(new Date(REFRESHED));
     rows.unshift({
@@ -179,8 +236,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.getByRole("button", { name: "下一页", exact: true }).click();
     await expect(page.getByTestId("page-range")).toHaveText("26–31");
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(INITIAL);
-    if (kind === "conversions")
-      expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe("2026-11-10T20:31:00.000Z");
+    if (kind === "conversions") expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(INITIAL);
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await expect(page.getByTestId("page-range")).toHaveText("1–25");
     const refreshedId = kind === "clicks" ? "new-click" : "new-conversion";
@@ -194,7 +250,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect(refreshedRecord).toHaveText(refreshedId);
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(REFRESHED);
     expect(requests.at(-1)!.searchParams.has("before")).toBe(false);
-    if (kind === "conversions") expect(requests.at(-1)!.searchParams.has("context_snapshot_iso")).toBe(false);
+    if (kind === "conversions") expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(REFRESHED);
 
     const count = requests.length;
     await page.getByRole("button", { name: "刷新", exact: true }).click();

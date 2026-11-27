@@ -49,7 +49,9 @@ describe("log query URLs", () => {
   });
   it("drops old page and snapshot state when query membership changes", () => {
     const next = writeLogQuery(new URLSearchParams("snapshot=old&page=2&cursors=old&sort=cost&cols=clickId"), {
-      dateRange: { kind: "preset", key: "3d" }, filters: [], pageSize: 100,
+      dateRange: { kind: "preset", key: "3d" },
+      filters: [],
+      pageSize: 100,
     });
     expect(next.has("page")).toBe(false);
     expect(next.has("cursors")).toBe(false);

@@ -23,11 +23,20 @@ function request(cf: Record<string, unknown>, headers: Record<string, string> = 
 
 describe("click request context", () => {
   it("preserves bounded Sec-Fetch headers as optional display context", () => {
-    const context = extractClickRequestContext(request({}, {
-      "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-site": "cross-site",
-    }));
+    const context = extractClickRequestContext(
+      request(
+        {},
+        {
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
+          "sec-fetch-site": "cross-site",
+        },
+      ),
+    );
     expect(parseClickRequestContext(serializeClickRequestContext(context))).toMatchObject({
-      secFetchMode: "navigate", secFetchDest: "document", secFetchSite: "cross-site",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+      secFetchSite: "cross-site",
     });
     expect(extractClickRequestContext(request({})).secFetchMode).toBeUndefined();
   });

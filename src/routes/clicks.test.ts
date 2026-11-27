@@ -134,6 +134,34 @@ describe("clickDetailQuery", () => {
 });
 
 describe("GET /api/admin/clicks", () => {
+  it("returns request metadata with distinct entity IDs and labels", async () => {
+    const query = vi.fn().mockResolvedValue({
+      data: [
+        {
+          ts: "2026-11-03T10:00:00Z",
+          clickId: "c-fetch",
+          campaignId: "camp-id",
+          requestContext: JSON.stringify({
+            secFetchMode: "navigate",
+            secFetchDest: "document",
+            secFetchSite: "same-origin",
+          }),
+        },
+      ],
+    });
+    const response = await app.request("/api/admin/clicks", AUTH, env({ ANALYTICS_SQL: { query } }));
+    expect(response.status).toBe(200);
+    const body: any = await response.json();
+    expect(body.rows[0]).toMatchObject({
+      campaignId: "camp-id",
+      requestContext: {
+        secFetchMode: "navigate",
+        secFetchDest: "document",
+        secFetchSite: "same-origin",
+      },
+    });
+    expect(query.mock.calls[0][0].query).toMatch(/blob19\s+AS requestContext/);
+  });
   it.each([
     ["referrer", "blob11"],
     ["cost", "double2"],
