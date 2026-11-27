@@ -29,6 +29,7 @@ test("only scoped browser reads are forwarded", () => {
     request("/api/admin/clicks?limit=25"),
     request("/reports/conversions", "GET", "document"),
     request("/web/src/main.tsx?t=1", "GET", "script"),
+    request("/src/lib/conversion-context-view.ts", "GET", "script"),
   ]) {
     assert.equal(allowedBrowserRequest(base, allowed), true);
   }
@@ -38,6 +39,8 @@ test("only scoped browser reads are forwarded", () => {
     request("/api/admin/archive"),
     request("/api/admin/%63licks"),
     request("/api/admin/clicks?unknown=1"),
+    request("/src/lib/conversion-context-view.ts", "POST", "script"),
+    request("/src/lib/conversions.ts", "GET", "script"),
     request("/c/signed-click", "GET", "image"),
     request("https://outside.example/api/admin/clicks"),
     request("/reports/conversions", "POST", "document"),

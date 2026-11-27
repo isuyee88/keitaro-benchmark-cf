@@ -41,6 +41,7 @@ const viteEntries = new Set([
   "/@react-refresh",
   "/node_modules/vite/dist/client/env.mjs",
   "/node_modules/@mantine/core/styles.layer.css",
+  "/src/lib/conversion-context-view.ts",
 ]);
 export function allowedBrowserRequest(base, request) {
   const url = new URL(request.url());
