@@ -11,6 +11,7 @@ test("shared Flow local application: attach, route edits, reopen, clone, deliver
   baseURL,
 }) => {
   test.setTimeout(180_000);
+  page.setDefaultTimeout(20_000);
   const base = new URL(baseURL!);
   expect(base.protocol).toBe("http:");
   expect(["localhost", "127.0.0.1"]).toContain(base.hostname);
@@ -108,7 +109,7 @@ test("shared Flow local application: attach, route edits, reopen, clone, deliver
   await expect(editor).toBeHidden();
   await input("edit").click();
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue(renamed);
-  await editor.getByRole("button", { name: "Close", exact: true }).click();
+  await editor.getByRole("button", { name: "关闭", exact: true }).click();
   expect((await api(`flows/${flow.id}`)).row.name).toBe(renamed);
   const cloned = page.waitForResponse((r) => r.url().endsWith("/api/admin/flows") && r.request().method() === "POST");
   await input("clone").click();
@@ -123,6 +124,17 @@ test("shared Flow local application: attach, route edits, reopen, clone, deliver
   expect(destination.origin).toBe(base.origin);
   expect(destination.pathname).toBe("/__fixture/offer");
   expect(destination.searchParams.get("subid")).toBeTruthy();
+  const conversionId = `b2b-local-${suffix}`;
+  const postback = await request.post("/api/postback", {
+    headers: { "x-postback-key": "local-fixture-postback-only" },
+    data: { clickId: destination.searchParams.get("subid"), conversionId, revenue: 3.5, status: "sale" },
+  });
+  expect(postback.status()).toBe(200);
+  expect(await postback.json()).toMatchObject({ ok: true, meta: { campaignId: b.id, conversionId, inserted: true } });
+  const conversions = await api(`conversions?campaign_id=${b.id}&conversion_id=${conversionId}`);
+  expect(conversions.rows).toEqual(
+    expect.arrayContaining([expect.objectContaining({ campaignId: b.id, flowId: flow.id })]),
+  );
 
   await attach(spare);
   await input("active").click();

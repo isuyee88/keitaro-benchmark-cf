@@ -861,19 +861,21 @@ test("#105/#161 Campaign Flows 面板：运营列 + 行级 Edit/Clone/Archive �
   // Clone f2（Default）：副本在面板降级为 Regular（不继承 Default/Forced，防抢流量）。
   const defaultCopy = await cloneThroughPanel("f2");
   expect(cloneBodies[1].is_default).toBe(0);
-  await expect(defaultCopy.getByRole("cell", { name: "Regular", exact: true })).toBeVisible();
+  await expect(defaultCopy.getByRole("combobox", { name: /Flow type for/ })).toHaveValue("0");
 
   // 取证层退出，后续 PUT/GET 走 mockObjects 原桩。
   await page.unroute(detailRe, detailHandler);
   await page.unroute(postRe, postHandler);
 
-  // Edit：跳 /flows/:id 编辑器 → 改名保存 → campaign 列表刷新生效（验收第 1 条）。
+  // Shared editor stays inside its Campaign and refreshes the panel after saving.
   await page.getByTestId("campaign-flow-edit-f1").click();
-  await expect(page).toHaveURL(/\/flows\/f1$/);
-  await expect(page.getByTestId("entity-form")).toBeVisible();
-  await page.getByLabel("Flow name").fill("Flow Renamed");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.goto("/campaigns/c1");
+  await expect(page).toHaveURL(/\/campaigns\/c1\?flow=f1$/);
+  const flowEditor = page.getByRole("dialog", { name: "Flow #f1", exact: true });
+  await expect(flowEditor.getByTestId("entity-form")).toBeVisible();
+  await flowEditor.getByLabel("Flow name").fill("Flow Renamed");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await flowEditor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/campaigns\/c1$/);
   await expect(table).toContainText("Flow Renamed");
 
   // Archive：确认后行从面板与 /flows 列表消失，但详情仍可读（软删除，验收第 1 条后半）。
