@@ -13,12 +13,13 @@ import { asnInList, ipMatchesList } from "./runtime-settings";
 const GENERATION_KEY = "ipdb:idx:gen";
 const GENERATION_TTL_MS = 60_000;
 const BUCKET_CACHE_SECONDS = 300;
+const ASN_MISSING_TTL_MS = 15_000;
 /** ASN memo 条目上限：实际只有 `<gen>:hosting` / `<gen>:vpn` 两种 key，上限仅防代际频繁切换时无界增长。 */
 const ASN_MEMO_MAX_ENTRIES = 16;
 
 let generationMemo: { value: string | null; at: number } | null = null;
-/** ASN 列表 isolate 内 memo：key = `<gen>:<kind>`，值含 null（读不到也要缓存，避免每击重试）。 */
-const asnMemo = new Map<string, number[] | null>();
+/** ASN 列表 isolate 内 memo：key = `<gen>:<kind>`；缺键只短暂缓存以等待 KV 跨键传播。 */
+const asnMemo = new Map<string, { value: number[] | null; expiresAt: number | null }>();
 
 function generationKey(gen: string, base: string): string {
   return base.replace("ipdb:idx:", `ipdb:idx:${gen}:`);
@@ -116,20 +117,32 @@ async function readAsn(env: Pick<Env, "IP_DB_CACHE">, gen: string, kind: "hostin
   // 代际内 ASN 列表是不变量：命中 memo 即零 KV 往返（点击热路径每击省 2 次 KV）。
   const memoKey = `${gen}:${kind}`;
   const cached = asnMemo.get(memoKey);
-  if (cached !== undefined) return cached;
-  let value: number[] | null = null;
-  try {
-    const raw: string | null = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:${kind}`);
-    if (raw !== null) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed))
-        value = parsed.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n));
-    }
-  } catch {
-    value = null;
+  if (cached) {
+    if (cached.expiresAt === null || Date.now() < cached.expiresAt) return cached.value;
+    asnMemo.delete(memoKey);
   }
-  // 读到 null 也写 memo：队列堵塞时避免每击重试同一次 KV（下次代际切换换 key 自然失效）。
-  asnMemo.set(memoKey, value);
+  let raw: string | null;
+  try {
+    raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:${kind}`);
+  } catch {
+    // Transient KV failures must stay retryable within the current generation.
+    return null;
+  }
+  let value: number[] | null = null;
+  if (raw !== null) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // Keep malformed data retryable in case a consistent value becomes visible.
+      return null;
+    }
+    if (!Array.isArray(parsed) || !parsed.every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0))
+      return null;
+    value = parsed;
+  }
+  // A missing key may still be propagating across KV locations; retry it after a short negative-cache window.
+  asnMemo.set(memoKey, { value, expiresAt: raw === null ? Date.now() + ASN_MISSING_TTL_MS : null });
   if (asnMemo.size > ASN_MEMO_MAX_ENTRIES) {
     const oldest = asnMemo.keys().next().value;
     if (oldest !== undefined) asnMemo.delete(oldest);
