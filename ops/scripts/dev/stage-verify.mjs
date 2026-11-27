@@ -196,6 +196,19 @@ export function createStageIo(
       return null;
     }
   };
+  // Git blobs are hash inputs. Never use command(), which trims display output.
+  const gitObjects = (args) => {
+    const r = invoke("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      shell: false,
+      windowsHide: true,
+      timeout: 10_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    if (r.error || r.signal || r.status !== 0) blocked("fixture Git provenance unavailable");
+    return r.stdout;
+  };
   return {
     inspect: () => ({
       head: command("git", ["rev-parse", "HEAD"]),
@@ -221,20 +234,8 @@ export function createStageIo(
           .filter(Boolean),
       };
     },
-    verifyInputs: (input) =>
-      verifyFixtureGitInputs(input, (args) => {
-        const r = invoke("git", args, {
-          cwd: root,
-          encoding: "utf8",
-          shell: false,
-          windowsHide: true,
-          timeout: 10_000,
-          maxBuffer: 8 * 1024 * 1024,
-        });
-        if (r.status !== 0) blocked("fixture Git provenance unavailable");
-        return r.stdout;
-      }),
-    verifyRemoteScope: (remote, head) => verifyRemoteGitScope(remote, head, (args) => command("git", args)),
+    verifyInputs: (input) => verifyFixtureGitInputs(input, gitObjects),
+    verifyRemoteScope: (remote, head) => verifyRemoteGitScope(remote, head, gitObjects),
     partial: (head) => ({
       build: optionalJson(path(head, "fixture-build.json")),
       local: optionalJson(path(head, "fixture-local.json")),

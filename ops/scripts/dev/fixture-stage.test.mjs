@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validLocalStage, readLocalPrEvidence } from "./local-release-evidence.mjs";
-import { executeStageVerification } from "./stage-verify.mjs";
+import { executeStageVerification, createStageIo } from "./stage-verify.mjs";
 import { LOCAL_CHECKS } from "./preflight-evidence.mjs";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -165,6 +165,38 @@ test("legacy CLI cannot reuse a v2 certificate without its mandatory remote prob
   };
   await assert.rejects(executeStageVerification({ base: args.base, check: args.check }, io), /legacy checker/);
   assert.equal(state.stage, null);
+});
+
+test("real stage adapter preserves trailing bytes of reviewed Git build inputs", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "fixture-git-bytes-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  const git = (args) =>
+    execFileSync("git", args, {
+      cwd: root,
+      env,
+      encoding: "utf8",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  git(["init", "-q"]);
+  git(["config", "user.name", "Fixture test"]);
+  git(["config", "user.email", "fixture@example.invalid"]);
+  git(["config", "core.hooksPath", ".no-hooks"]);
+  git(["config", "core.autocrlf", "false"]);
+  writeFileSync(
+    join(root, "vite.config.ts"),
+    execFileSync("git", ["show", "3eaad254fd6957fae919115dfabd561494315144:vite.config.ts"], { env }),
+  );
+  git(["add", "."]);
+  git(["commit", "-qm", "baseline"]);
+  const base = git(["rev-parse", "HEAD"]);
+  writeFileSync(join(root, "vite.config.ts"), readFileSync("vite.config.ts"));
+  git(["add", "."]);
+  git(["commit", "-qm", "reviewed offline bootstrap"]);
+  const head = git(["rev-parse", "HEAD"]);
+  const io = createStageIo(root, { receiptRoot: join(root, ".git/local-release-evidence") });
+  io.verifyRemoteScope({ deployed: { tag: `gh-${base}` } }, head);
 });
 
 test("tooling scope constrains package contents and reviewed production Vite inputs in both ranges", async () => {
