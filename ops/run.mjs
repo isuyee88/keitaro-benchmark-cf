@@ -69,15 +69,13 @@ async function deployShared(target) {
       process.exit(3);
     }
   }
-  let artifactSha256;
-  if (bypass) {
-    npmRun("build");
-    npmRun("check:bundle");
-    artifactSha256 = builtArtifactSha256();
-  }
   const result = await manualRelease({
     bypass,
-    artifactSha256,
+    buildArtifact: () => {
+      npmRun("build");
+      npmRun("check:bundle");
+      return builtArtifactSha256();
+    },
     bypassReasons: bypass ? ["operator explicitly passed --bypass"] : [],
   });
   console.log(

@@ -232,7 +232,7 @@ export function createLocalDeployIo({
   const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", readFileSync(join(root, "wrangler.jsonc"), "utf8"));
   if (parsed.error || !parsed.config) throw new Error("Release configuration invalid");
   const target = captureReleaseTarget(parsed.config);
-  const proxy = env.PROXY_URL === undefined ? "http://127.0.0.1:7897" : env.PROXY_URL;
+  const proxy = env.PROXY_URL;
   let dispatcher, releaseSnapshot, protocolHealth;
   const fetchImpl = (url, options) => {
     if (fetchOverride) return fetchOverride(url, options);

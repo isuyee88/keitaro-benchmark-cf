@@ -120,6 +120,8 @@ PR 描述应列出关联 Issue、环境、命令、退出码、独立审查与�
 
 发布前设置 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`，不在命令行或日志回显值。默认 `deployment-smoke` 复用本次生命周期/version/health 实证，不要求管理认证和 Campaign/Flow/Offer 点击 fixture。
 
+跟踪 Worker 的发布和健康检查默认直接连接 Cloudflare。需要显式 HTTP 代理时设置 `PROXY_URL`。读取 GitHub 发布证据时，仅对已识别的连接中断用 HTTP/1.1 重试同一条只读 GET 一次。
+
 ```powershell
 node ops/run.mjs deploy prod --yes
 ```
@@ -132,7 +134,7 @@ node ops/run.mjs deploy prod --yes
 - **bypass（显式）**：`node ops/run.mjs deploy prod --yes --bypass`。仅限用户书面授权的事故/阻塞场景；跳过 preflight/stage/floor 证据门禁，但仍要求：
   - 干净 checkout 的 HEAD 等于远端 main；
   - 已合并 PR 的 head tree 等于 main tree；
-  - 先本地 `npm run build` + `check:bundle`；
+  - PR 和源树校验通过后执行 `npm run build` 和 `npm run check:bundle`，构建后再次校验工作树和远端 main；
   - 标准 Cloudflare version metadata：`--tag gh-<40 sha>`、可被 `parseReleaseProvenance` 解析的 `--message`；
   - D1 drift/expand-only、DO lifecycle、上传前 capture 撤销、单次上传、健康核验、capture 注册全部保留。
   - `release.json` 写入 `evidenceMode=bypass` 与 `bypassReasons`，不伪装 strict 证据。

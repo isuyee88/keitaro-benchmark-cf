@@ -39,25 +39,37 @@ export async function manualRelease({
   deploy = deployLocalRelease,
   id = randomUUID,
   bypass = false,
-  artifactSha256,
+  buildArtifact,
   bypassReasons = [],
 } = {}) {
-  if (command(invoke, "git", ["status", "--porcelain", "--untracked-files=normal"]))
-    throw new Error("Release blocked: commit or preserve worktree changes first.");
-  const sha = command(invoke, "git", ["rev-parse", "HEAD"]);
-  const main = api(`repos/${REPO}/git/ref/heads/main`);
-  if (!SHA.test(sha) || main?.object?.sha !== sha)
-    throw new Error("Release blocked: the clean local HEAD must equal the current remote main commit.");
-  const tree = command(invoke, "git", ["rev-parse", "HEAD^{tree}"]);
+  const readCheckout = () => {
+    if (command(invoke, "git", ["status", "--porcelain", "--untracked-files=normal"]))
+      throw new Error("Release blocked: commit or preserve worktree changes first.");
+    return {
+      sha: command(invoke, "git", ["rev-parse", "HEAD"]),
+      tree: command(invoke, "git", ["rev-parse", "HEAD^{tree}"]),
+    };
+  };
+  const assertRemoteMain = (sha) => {
+    const main = api(`repos/${REPO}/git/ref/heads/main`);
+    if (!SHA.test(sha) || main?.object?.sha !== sha)
+      throw new Error("Release blocked: the clean local HEAD must equal the current remote main commit.");
+  };
+  const { sha, tree } = readCheckout();
+  assertRemoteMain(sha);
   let proof;
   if (bypass) {
-    if (!HASH.test(artifactSha256 ?? "")) throw new Error("Bypass release requires the built artifact hash.");
     const pull = mergedPullFor(api, sha);
     const head = pull.head.sha;
     const headCommit = api(`repos/${REPO}/git/commits/${head}`);
     const mergeCommit = api(`repos/${REPO}/git/commits/${sha}`);
     if (headCommit?.sha !== head || headCommit.tree?.sha !== tree || mergeCommit?.tree?.sha !== tree)
       throw new Error("Bypass release PR head tree differs from the exact main tree.");
+    const artifactSha256 = await buildArtifact?.();
+    if (!HASH.test(artifactSha256 ?? "")) throw new Error("Bypass release requires the built artifact hash.");
+    const rebuilt = readCheckout();
+    if (rebuilt.sha !== sha || rebuilt.tree !== tree) throw new Error("Release checkout changed during build.");
+    assertRemoteMain(sha);
     const business = {
       base: "http://127.0.0.1:8810",
       environment: "remote",
