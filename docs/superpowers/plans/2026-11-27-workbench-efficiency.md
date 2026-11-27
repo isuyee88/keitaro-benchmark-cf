@@ -24,7 +24,7 @@
 - `web/src/components/ObjectList.tsx`, `MantineEntityList.tsx`, and `web/src/lib/entity-metric-sort.ts`: column sort definitions and UI semantics.
 - `src/routes/admin.ts`, `src/lib/entities.ts`, and `web/src/lib/entities.ts`: sort allowlists, server validation, and entity form metadata.
 - `src/lib/entities.test.ts`, `src/routes/admin.test.ts`, existing web unit tests, `e2e/click-log.spec.ts`, `e2e/conversion-log.spec.ts`, `e2e/reports.spec.ts`, `e2e/mantine-entities.spec.ts`, and `e2e/campaigns-page.spec.ts`: boundary and workflow evidence.
-- `docs/parity-todo.md` and `docs/parity-audit-2026-11-26.md`: canonical issue disposition and evidence update.
+- `docs/parity-todo.md` and `docs/parity-sweep-coverage-2026-11-24.md`: canonical issue disposition and evidence update.
 
 ### Task 1: Reconcile Current Changes and Issue Ownership
 

@@ -39,6 +39,9 @@ export interface ReportRow {
   cpc?: number;
   conversions?: number; // 已确认转化（D1 approved；metrics=1 时返回）
   // #65 TTB：time-to-bridge 平均值（ms；double7>0 采样，0=TTB_ABSENT 不计均）。
+  // 口径变更（2026-11-26）：四条写 AE 的点击路径（主 302/direct/action/v2-independent）都写
+  // d7 = 生成首跳响应前的 worker 耗时（此前只有 flow-v2 分支写，主 302 恒 0）。
+  // show_404/do_nothing 不写 AE 故无样本。跨该日期的均值不可直接对比。
   ttbAvg?: number;
   revenue?: number; // 已确认收入（D1 approved）
   payout?: number; // 已确认 payout（D1 approved）

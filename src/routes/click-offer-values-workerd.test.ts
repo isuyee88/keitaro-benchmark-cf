@@ -83,6 +83,10 @@ describe("paired Landing Offer macros through the production click route in work
     await DB.batch([
       DB.prepare("INSERT INTO campaigns(id,name,state) VALUES(1,'Campaign','active')"),
       DB.prepare("INSERT INTO flows(id,campaign_id,name,state,landing_id) VALUES(10,'1','Paired','active','20')"),
+      // Campaign membership is the shared association rule; the Flow row alone no longer grants it.
+      DB.prepare(
+        "INSERT INTO campaign_flows(campaign_id,flow_id,weight,position,is_default,state,collect_clicks) VALUES('1',10,100,0,0,'active',1)",
+      ),
       DB.prepare("INSERT INTO landings(id,name,html) VALUES(20,'Landing',?)").bind(
         '<h1>{offer_name}</h1><p>{offer_value:brand}</p><a href="{offer}">CTA</a>',
       ),

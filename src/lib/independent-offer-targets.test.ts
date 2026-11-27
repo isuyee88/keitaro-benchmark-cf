@@ -80,6 +80,27 @@ describe("independent target guard edge conditions", () => {
     expect(await prepareIndependentOfferTargets(db, {}, "https://tracker.example")).toHaveProperty("sql");
   });
 
+  // A shared Flow's routing must be validated against the Campaign that will actually serve it.
+  // Reading `detail.campaign_id` (the derived mirror) audited the wrong Campaign's domain audience
+  // and bound the wrong Campaign's domain_id into the durability guard.
+  it("validates against the requested Campaign, not the mirror column", async () => {
+    db.exec(
+      "INSERT INTO campaigns(id,name,state) VALUES(2,'Shared','active'); INSERT INTO domains(id,hostname) VALUES(2,'shared.example'); INSERT INTO campaigns(id,name,state,domain_id) VALUES(3,'Real','active',2)",
+    );
+    db.exec("UPDATE campaigns SET domain_id=2 WHERE id=1");
+    // Offer URL sits on shared.example, which only the requested Campaign's domain allows.
+    db.exec("UPDATE offers SET url='https://shared.example/lp' WHERE id=1");
+    expect(await prepareIndependentOfferTargets(db, detail(), "https://tracker.example/admin")).toHaveProperty(
+      "error",
+      expect.stringContaining("external"),
+    );
+    const guard = await prepareIndependentOfferTargets(db, detail(), "https://tracker.example/admin", {
+      campaignId: "2",
+    });
+    if ("error" in guard) throw Error(guard.error);
+    expect(JSON.parse(guard.params[0] as string).campaigns).toMatchObject([{ id: "2" }]);
+  });
+
   it("requires an existing selected Domain and guards its checked hostname", async () => {
     db.exec("UPDATE campaigns SET domain_id='99' WHERE id=1");
     expect(await check()).toHaveProperty("error", expect.stringContaining("domain to exist"));
