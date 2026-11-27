@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, cpSync } from "node:fs";
 import { join } from "node:path";
-import { recoveryFixture, businessFixture } from "./local-reader-floor-recovery.fixtures.mjs";
+import { recoveryFixture, businessFixture, bindFixtureStageReport } from "./local-reader-floor-recovery.fixtures.mjs";
+import { digest } from "./local-upload-confirmation-evidence.mjs";
 import { APPROVED_FLOOR as a, recoveryPaths } from "./local-reader-floor-recovery.mjs";
 import {
   createReaderFloorRecoveryIo,
@@ -29,6 +30,8 @@ function realAdapterFixture(t) {
     JSON.stringify(f.context.originalPreflight),
   );
   f.write(businessPath, business.seal());
+  f.context.businessSha256 = digest(readFileSync(businessPath));
+  bindFixtureStageReport(f);
   for (const file of business.report.files)
     f.write(join(f.businessDirectory, file.path), business.readObservationBytes(file.path));
   const repo = "isuyee88/keitaro-benchmark-cf",

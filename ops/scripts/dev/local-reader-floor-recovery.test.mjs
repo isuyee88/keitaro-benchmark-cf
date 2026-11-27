@@ -56,6 +56,10 @@ test("recovery rejects unrelated stage scripts and stages for another report or 
     (c) => (c.businessSha256 = "9".repeat(64)),
     (c) => (c.toolProof.stage.business.checks[0].businessSha256 = "9".repeat(64)),
     (c) => (c.toolProof.stage.business.checks[0].artifactSha256 = "9".repeat(64)),
+    (c) => (c.toolProof.stage.business.checks[1].configurationSha256 = "invalid"),
+    (c) => (c.toolProof.stage.business.checks[1].schema = "0.0.0"),
+    (c) => (c.toolProof.stage.business.checks[2].flights = 1),
+    (c) => (c.toolProof.stage.business.checks[2].workerVersion = uuid(99)),
     (c) => (c.toolProof.stage.business.checks = [{ name: "unrelated", status: 0 }]),
   ]) {
     const c = structuredClone(f.context);

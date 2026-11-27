@@ -13,7 +13,6 @@ import {
 } from "./release-verification-profile.mjs";
 import { localReleaseGatePasses } from "./local-release-evidence.mjs";
 import { validReceipt } from "./preflight-evidence.mjs";
-import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
 import {
   canonical,
   digest,
@@ -200,18 +199,42 @@ function validateReceiptArchives(common, context) {
   );
   same(readRecoveryToolArchive(common, context.toolProof), context.toolArchive, "recovery_tool_archive_bytes");
 }
-function validateToolArchive(context, gitRead) {
+function validateToolArchive(context, gitRead, schema) {
   const stage = context.toolProof.stage,
     archive = context.toolArchive;
-  if (stage.mode === "local-fixture+remote-contract") {
-    verifyFixtureReleaseArchive(stage, archive, (args) => gitRead(args, false));
-    return;
-  }
+  assert.ok(stage.version === 1 && stage.mode === "local-remote", "recovery_tool_stage_mode");
+  assert.equal(stage.check?.path, "ops/scripts/dev/reader-floor-stage.mjs", "recovery_tool_stage_path");
   assert.equal(typeof archive?.business, "string", "recovery_tool_business_archive");
   assert.equal(digest(archive.business), stage.business.evidenceSha256, "recovery_tool_business_hash");
   const business = JSON.parse(archive.business);
   for (const key of ["base", "environment", "sourceTree", "remoteBindings", "mocked", "checks"])
     same(business[key], stage.business[key], "recovery_tool_business_fields");
+  assert.ok(HASH.test(context.businessSha256 ?? ""), "recovery_tool_stage_report_hash");
+  assert.ok(HASH.test(business.checks?.[1]?.configurationSha256 ?? ""), "recovery_tool_stage_config_hash");
+  same(
+    business.checks,
+    [
+      {
+        name: "installed-artifact-and-business-evidence",
+        status: 0,
+        artifactSha256: context.artifactSha256,
+        businessSha256: context.businessSha256,
+      },
+      {
+        name: "candidate-loopback-production-bindings",
+        status: 0,
+        configurationSha256: business.checks[1].configurationSha256,
+        schema,
+      },
+      {
+        name: "installed-click-and-conversion-readback",
+        status: 0,
+        flights: 2,
+        workerVersion: APPROVED_FLOOR.versionId,
+      },
+    ],
+    "recovery_tool_stage_checks",
+  );
   assert.equal(
     digest(gitRead(["show", `${context.tool.sha}:${safeRelative(stage.check.path)}`], false)),
     stage.check.sha256,
@@ -278,7 +301,7 @@ export function validateRecoveryContext(context, original, gitRead) {
     "recovery_tool_authority",
   );
   validateMergedIdentity(context.toolProof, tool.sha, tool.tree, gitRead);
-  validateToolArchive(context, gitRead);
+  validateToolArchive(context, gitRead, smoke.evidence?.snapshot?.health?.db);
   same(
     context.authorityFiles,
     gitInputManifest(gitRead, tool.sha, RECOVERY_AUTHORITY_FILES),
