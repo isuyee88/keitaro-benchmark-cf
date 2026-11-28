@@ -362,6 +362,39 @@ for (const name of ["landings", "sources", "networks", "groups"] as const) {
 }
 
 for (const name of ["sources", "networks"] as const) {
+  test(`mantine ${name} refreshes metric sorting and report totals together`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockEntity(page, name);
+    let clicks = [10, 2];
+    await page.route(`**/api/admin/${name}?**`, (route) => {
+      const rows = ROWS[name].filter((row) => !row.archived_at);
+      return route.fulfill({
+        json: { ok: true, total: rows.length, rows: clicks[0] > clicks[1] ? rows : [...rows].reverse() },
+      });
+    });
+    await page.route(name === "sources" ? "**/api/report/over?**" : "**/api/report/networks?**", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          rows: clicks.map((value, index) => ({
+            [name === "sources" ? "sourceId" : "networkId"]: String(index + 1),
+            clicks: value,
+          })),
+        },
+      }),
+    );
+    await page.goto(`/${name}?sort=clicks`);
+    const firstRow = page.getByTestId(`${name}-table`).locator("tbody tr").first();
+    const totals = page.getByTestId(`${name}-totals`);
+    await expect(firstRow.getByTestId("row-export-1")).toBeVisible();
+    await expect(totals).toContainText("Clicks: 12");
+    clicks = [10, 37];
+    await page.getByTestId(`${name}-refresh`).click();
+    await expect(firstRow.getByTestId("row-export-2")).toBeVisible();
+    await expect(totals).toContainText("Clicks: 47");
+    await expect(firstRow.getByRole("cell", { name: "37", exact: true })).toBeVisible();
+  });
+
   test(`mantine ${name} restores date, filters and the second metric-sorted page`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
     await mockEntity(page, name);
