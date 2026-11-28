@@ -4,6 +4,8 @@
 
 ## 来源与现状
 
+2026-11-28 后续发布：#599 已将 Main/System/Branding 手机布局部署至 main `f6a5887…`，version `42e62bbb-0837-4e22-9bc8-0cd5ae998099`、release `9e029e09-82a7-41fe-b231-0282ec052d7e`，最小生产核验 4/0/0，#547 已关闭。下一批承接 #551 的点击/转化详情分组、复制与手机可读性，范围与证据见 [详情查阅交付计划](log-details-delivery-2026-11-28.md)。Bot UA 由独立线程继续，正式 stage 尚未认证，不将业务子进程通过视为完整验收。
+
 2026-11-28 接续：#594 的日志查阅已上线；#597 自有域名日志联调与直连发布优化已合并并部署至 `5465bc76…`，生产冒烟 4/0/0。#598 Sources/Networks 已合并并发布至 `d9f2d857…`，release `6942c94e-5457-478e-9673-045b1fdcf54a`，最小生产核验 4/0/0。发布后实际 API 与浏览器验证 Sources 30 对象/181 点击、Networks 39 对象/160 点击的全集汇总、数值排序、两页与 URL 恢复；该观察不回填为 strict stage，未覆盖的 Issue 范围继续保留，详见 [Sources/Networks 交付计划](sources-networks-delivery-2026-11-28.md) 和 #589。先前盘点的 45 个开放 Issue 中，新 #595 归入批次 7，与 #500/PR #557 核对交集。下一批按 [设置手机布局交付计划](settings-mobile-delivery-2026-11-28.md) 处理 #547 的 Main/System/Branding 三页。此前的版本、数量及性能数字保留其原记录时间。
 
 | 来源 | 已有成果与剩余范围 |
