@@ -1152,6 +1152,45 @@ export function listEntityPaged(
   };
 }
 
+/** Sources and Networks report membership follows the same predicates as the list. */
+export function workbenchEntityIds(
+  name: WorkbenchEntityName,
+  filter: WorkbenchEntityFilter,
+  limit: number,
+): EntityQuery {
+  const def = ENTITIES[name];
+  const where = listWhere(def, filter);
+  return {
+    sql: `SELECT CAST(id AS TEXT) AS id FROM ${def.table} WHERE ${where.sql} LIMIT ?`,
+    params: [...where.params, limit],
+  };
+}
+
+export function workbenchEntityRows(
+  name: WorkbenchEntityName,
+  filter: WorkbenchEntityFilter,
+  ids: string[],
+): EntityQuery {
+  const def = ENTITIES[name];
+  const where = listWhere(def, filter);
+  return {
+    sql: `SELECT * FROM ${def.table} WHERE ${where.sql}
+      AND id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`,
+    params: [...where.params, JSON.stringify(ids)],
+  };
+}
+
+export type WorkbenchEntityName = "sources" | "networks";
+export type WorkbenchEntityFilter = Pick<EntityListFilter, "search" | "state" | "group">;
+
+export function workbenchEntityFilter(query: (key: string) => string | undefined): WorkbenchEntityFilter {
+  return {
+    search: query("q")?.trim().slice(0, 100) || undefined,
+    state: query("state")?.trim().slice(0, 50) || undefined,
+    group: query("group")?.trim().slice(0, 200) || undefined,
+  };
+}
+
 export function countEntityFiltered(def: EntityDef, filter: EntityListFilter = {}): EntityQuery {
   const scoped = def.table === "flows" && !!filter.campaignId;
   const effectiveState = scoped ? linkedFlowColumns("flows", "cf").state : undefined;

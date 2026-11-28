@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { markAdminWrite, resetFreshReadForTest } from "./admin-fresh-read";
 import { apiFetch } from "./api";
 import {
   DIMS,
+  fetchDimensionReport,
+  fetchNetworkReport,
   fetchTimeSeriesReport,
   fetchTimeSeriesReportPage,
   fetchGroupedReport,
@@ -12,6 +15,27 @@ import {
 vi.mock("./api", () => ({ apiFetch: vi.fn() }));
 
 beforeEach(() => vi.mocked(apiFetch).mockReset());
+
+afterEach(resetFreshReadForTest);
+
+it("uses the same write-after-read window for scoped Sources and Networks reports as for lists", async () => {
+  vi.mocked(apiFetch).mockResolvedValue({ rows: [] });
+  const since = "2026-11-01T00:00:00Z";
+  const filter = { state: "paused" };
+  const read = () =>
+    Promise.all([
+      fetchDimensionReport("sourceId", since, { entityScope: "sources", entityFilter: filter }),
+      fetchNetworkReport(since, undefined, filter),
+    ]);
+  await read();
+  markAdminWrite();
+  await read();
+  await fetchDimensionReport("campaignId", since);
+  await fetchNetworkReport(since);
+  const params = vi.mocked(apiFetch).mock.calls.map(([path]) => new URL(path, "https://example.test").searchParams);
+  expect(params.map((query) => query.get("fresh"))).toEqual([null, null, "1", "1", null, null]);
+  expect(params.slice(2, 4).map((query) => query.get("state"))).toEqual(["paused", "paused"]);
+});
 
 describe("report filter UI contract", () => {
   it("retains unavailable capability metadata even when the time series is empty", async () => {

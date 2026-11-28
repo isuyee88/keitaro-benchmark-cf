@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import { isFreshReadWindow } from "./admin-fresh-read";
 import { logTimestampUtc } from "./log-timestamp";
 import { getDisplayCurrency } from "./display-currency";
 // #232 追加：年/全时段预设的纯函数契约在 report-range.ts（单向依赖，避免循环）。
@@ -119,6 +120,17 @@ export interface ReportQueryOptions {
   untilIso?: string;
   /** Exact dimension filters applied to both click and conversion populations. */
   filters?: ReportFilters;
+  /** Restrict a Sources dimension report to the current visible object list. */
+  entityScope?: "sources";
+  entityFilter?: EntityReportFilter;
+}
+
+export interface EntityReportFilter {
+  search?: string;
+  state?: string;
+  group?: string;
+  source?: string;
+  network?: string;
 }
 
 export interface TimeSeriesPoint extends ReportRow {
@@ -181,6 +193,13 @@ export async function fetchDimensionReport(
     campaign_id: opts.campaignId,
     metrics: opts.metrics ? "1" : undefined,
     until_iso: opts.untilIso,
+    entity_scope: opts.entityScope,
+    fresh: opts.entityScope === "sources" && isFreshReadWindow() ? "1" : undefined,
+    q: opts.entityFilter?.search?.trim() || undefined,
+    state: opts.entityFilter?.state,
+    group: opts.entityFilter?.group,
+    source: opts.entityFilter?.source,
+    network: opts.entityFilter?.network,
   });
   const data = await apiFetch<RawReport>(`/api/report/over?${qs}`);
   return (data.rows ?? []).map((r) => normalizeReportRow(r, dim));
@@ -594,8 +613,22 @@ export function fmtDateTime(v: string): string {
 }
 
 /** Networks deliberately report by current D1 offer membership, including archived offers. */
-export async function fetchNetworkReport(sinceIso: string, untilIso?: string): Promise<ReportRow[]> {
-  const qs = buildQs({ since_iso: sinceIso, until_iso: untilIso });
+export async function fetchNetworkReport(
+  sinceIso: string,
+  untilIso?: string,
+  entityFilter?: EntityReportFilter,
+): Promise<ReportRow[]> {
+  const qs = buildQs({
+    since_iso: sinceIso,
+    until_iso: untilIso,
+    entity_scope: entityFilter ? "networks" : undefined,
+    fresh: entityFilter && isFreshReadWindow() ? "1" : undefined,
+    q: entityFilter?.search?.trim() || undefined,
+    state: entityFilter?.state,
+    group: entityFilter?.group,
+    source: entityFilter?.source,
+    network: entityFilter?.network,
+  });
   const data = await apiFetch<RawReport>("/api/report/networks?" + qs);
   return (data.rows ?? []).map((r) => normalizeReportRow(r, "networkId"));
 }

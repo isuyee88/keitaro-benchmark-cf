@@ -282,6 +282,9 @@ test.describe("campaigns page row actions", () => {
   });
 
   test("long campaign names are fully visible and titled", async ({ page }) => {
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+    await page.getByTestId("campaigns-columns").click();
     const name = page.locator(".tc-campaign-name").first();
     const full = await name.innerText();
     expect(full).toBe("landing-compat-prepare-df72f364b921e7526a9f-inactiveCampaign");
@@ -289,6 +292,23 @@ test.describe("campaigns page row actions", () => {
     const cell = page.locator("td[data-pinned=left]").first();
     const box = await cell.boundingBox();
     expect(box!.height).toBeGreaterThan(40);
+    const flowIndex = await page
+      .getByTestId("campaigns-table")
+      .locator("thead th")
+      .evaluateAll((ths) => ths.findIndex((th) => th.textContent?.trim().startsWith("Flows")));
+    expect(flowIndex).toBeGreaterThanOrEqual(0);
+    const flowCell = page.getByTestId("campaigns-table").locator("tbody tr").first().locator("td").nth(flowIndex);
+    const nameBox = await name.boundingBox();
+    const flowBox = await flowCell.boundingBox();
+    expect(nameBox).not.toBeNull();
+    expect(flowBox).not.toBeNull();
+    const textRects = await name.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return Array.from(range.getClientRects(), (rect) => ({ left: rect.left, right: rect.right, top: rect.top }));
+    });
+    expect(textRects.length).toBeGreaterThan(1);
+    expect(textRects.every((rect) => rect.left >= nameBox!.x && rect.right <= flowBox!.x + 1)).toBe(true);
   });
 
   test("copy link copies the tracking URL and is disabled for inactive campaigns", async ({ page }) => {

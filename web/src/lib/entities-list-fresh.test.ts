@@ -20,4 +20,19 @@ describe("listEntitiesPage fresh 参数", () => {
     await listEntitiesPage("offers", { limit: 1, fresh: false });
     expect(String((apiFetch as any).mock.calls.at(-1)[0])).not.toContain("fresh=1");
   });
+
+  it("传递指标排序时间窗给服务端列表", async () => {
+    await listEntitiesPage("sources", {
+      limit: 25,
+      sort: "clicks",
+      order: "desc",
+      sinceIso: "2026-11-01T00:00:00.000Z",
+      untilIso: "2026-11-02T00:00:00.000Z",
+    });
+
+    const url = String((apiFetch as any).mock.calls.at(-1)[0]);
+    expect(url).toContain("sort=clicks");
+    expect(url).toContain("since_iso=2026-11-01T00%3A00%3A00.000Z");
+    expect(url).toContain("until_iso=2026-11-02T00%3A00%3A00.000Z");
+  });
 });

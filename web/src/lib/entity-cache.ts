@@ -17,10 +17,23 @@ export async function refreshEntityCache(client: QueryClient, name?: EntityName,
   else {
     for (const id of ids) discardDetail(["entity", name, id], true);
   }
+  const optionCatalogs = !name
+    ? [["mantine-sources"], ["mantine-groups"], ["mantine-network-options"]]
+    : name === "sources"
+      ? [["mantine-sources"]]
+      : name === "groups"
+        ? [["mantine-groups"]]
+        : name === "networks"
+          ? [["mantine-network-options"]]
+          : [];
+  const statKeys = affectsAll
+    ? [["entity-stats"]]
+    : [["entity-stats", name], ...(name === "offers" ? [["entity-stats", "networks"]] : [])];
   await Promise.all([
     client.invalidateQueries({ queryKey: affectsAll ? ["entities"] : ["entities", name] }),
-    client.invalidateQueries({ queryKey: affectsAll ? ["entity-total-ids"] : ["entity-total-ids", name] }),
+    ...statKeys.map((queryKey) => client.invalidateQueries({ queryKey })),
     client.invalidateQueries({ queryKey: ["archive"] }),
+    ...optionCatalogs.map((queryKey) => client.invalidateQueries({ queryKey })),
     ...(affectsAll || name === "campaigns" ? [client.invalidateQueries({ queryKey: ["dash", "campaigns"] })] : []),
   ]);
 }
