@@ -35,6 +35,12 @@ test("restricts reads to the expected routes, values and resource types", () => 
   assert.equal(allowed("/offers", "document"), true);
   assert.equal(allowed("/api/admin/campaigns?limit=5&offset=0&q=Mobile"), true);
   assert.equal(allowed("/api/admin/campaigns?limit=25&offset=0&q=Campaign+Mobile&sort=created_at&order=desc"), true);
+  for (const entity of ["sources", "groups", "networks"]) {
+    assert.equal(allowed(`/api/admin/${entity}?limit=250&offset=0&sort=id&order=asc`), true);
+    assert.equal(allowed(`/api/admin/${entity}?limit=250&offset=250&sort=id&order=asc`), true);
+    assert.equal(allowed(`/api/admin/${entity}?limit=250&offset=200&sort=id&order=asc`), false);
+    assert.equal(allowed(`/api/admin/${entity}?limit=250&offset=0&sort=name&order=asc`), false);
+  }
   assert.equal(allowed("/api/branding/logo?v=" + "a".repeat(32), "image"), true);
   assert.equal(allowed("/web/src/main.tsx?t=1234", "script"), true);
   for (const [path, type, method] of [

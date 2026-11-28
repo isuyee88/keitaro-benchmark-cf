@@ -45,6 +45,7 @@ test.describe("Mobile global search", () => {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
     await expect(page.getByRole("link", { name: "Camp Mobile", exact: true })).toBeVisible();
+    await expect(page.getByTestId("campaigns-pagination").locator("p").first()).toHaveText("1 - 1 共 1");
     await page.goBack();
     await expect(page).toHaveURL(/\/offers$/);
     await expect(dialog).toHaveCount(0);
