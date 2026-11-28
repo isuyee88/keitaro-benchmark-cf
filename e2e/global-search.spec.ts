@@ -63,6 +63,23 @@ test.describe("Mobile global search", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("browser Back closes search before leaving the current page", async ({ page }) => {
+    await page.getByRole("button", { name: "切换侧栏" }).click();
+    await page.locator('aside a[href="/campaigns"]').click();
+    await expect(page).toHaveURL(/\/campaigns$/);
+    await page.locator('aside a[href="/offers"]').click();
+    await expect(page).toHaveURL(/\/offers$/);
+    const trigger = page.getByRole("button", { name: "打开搜索", exact: true });
+    await trigger.tap();
+    await expect(page.getByRole("dialog", { name: "全局搜索" })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/offers$/);
+    await expect(page.getByRole("dialog", { name: "全局搜索" })).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/campaigns$/);
+  });
+
   test("search closes the sidebar and navigation results work without object matches", async ({ page }) => {
     const sidebar = page.getByRole("button", { name: "切换侧栏" });
     await sidebar.click();
