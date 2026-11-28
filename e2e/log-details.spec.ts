@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import type { ClickRow } from "../web/src/lib/clicks";
 import type { ConversionRow } from "../web/src/lib/conversions";
 
@@ -150,6 +151,12 @@ for (const kind of ["clicks", "conversions"] as const) {
     await trigger.focus();
     await trigger.press("Enter");
     await expect(page.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
+    const copies = page.getByRole("dialog").getByRole("button", { name: /^Copy / });
+    await expect(copies).toHaveCount(3);
+    for (const copy of await copies.all()) {
+      await page.keyboard.press("Tab");
+      await expect(copy).toBeFocused();
+    }
     await page.keyboard.press("Tab");
     const summary = page.getByRole("dialog").locator("summary");
     await expect(summary).toBeFocused();
@@ -164,6 +171,107 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-mobile.png") });
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
+  });
+
+  test(kind + ": grouped details preserve the full catalog and support keyboard copying", async ({ page }) => {
+    await page.addInitScript(() => {
+      const copied: string[] = [];
+      Object.defineProperty(window, "copiedDetailValues", { value: copied });
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (value: string) => {
+            copied.push(value);
+          },
+        },
+      });
+    });
+    const record = kind === "clicks" ? click : conversion;
+    await mock(page, kind, record);
+    await page.goto("/reports/" + kind);
+    const trigger = table(page, kind).getByRole("button", { name: /View .* details/ });
+    await trigger.focus();
+    await trigger.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.locator("h3:visible")).toHaveText([
+      "IDs",
+      "Data",
+      "Device",
+      "GEO",
+      "Connection & IP",
+      "Parameters",
+      "Finance",
+      "Calendar",
+      "Metrics",
+    ]);
+    await expect(dialog.getByRole("region", { name: "IDs", exact: true }).getByTestId("detail-clickId")).toBeVisible();
+    await expect(
+      dialog.getByRole("region", { name: "Connection & IP", exact: true }).getByTestId("detail-ip"),
+    ).toBeVisible();
+    const missing = await dialog.locator('details [data-testid^="detail-"]').count();
+    await expect(dialog.locator("summary")).toHaveText("Missing fields (" + missing + ")");
+    await dialog.locator("summary").click();
+    const fieldIds = await dialog
+      .locator('[data-testid^="detail-"]')
+      .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-testid")));
+    expect(fieldIds.length).toBeGreaterThan(70);
+    expect(new Set(fieldIds).size).toBe(fieldIds.length);
+    const copyId = dialog.getByRole("button", { name: "Copy Click UUID", exact: true });
+    await copyId.focus();
+    await copyId.press("Enter");
+    await expect(dialog.getByRole("status")).toHaveText("Copied Click UUID.");
+    for (const label of ["IP", "User agent"]) {
+      await dialog.getByRole("button", { name: "Copy " + label, exact: true }).focus();
+      await page.keyboard.press("Space");
+      await expect(dialog.getByRole("status")).toHaveText("Copied " + label + ".");
+    }
+    expect(await page.evaluate(() => (window as Window & { copiedDetailValues: string[] }).copiedDetailValues)).toEqual(
+      ["click-1", "203.0.113.10", kind === "clicks" ? click.context!.userAgent : "fixture-agent"],
+    );
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  });
+
+  test(kind + ": clipboard denial keeps the displayed value available for manual copying", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async () => {
+            throw new Error("denied");
+          },
+        },
+      });
+    });
+    await mock(page, kind, kind === "clicks" ? click : conversion);
+    await page.goto("/reports/" + kind);
+    await table(page, kind)
+      .getByRole("button", { name: /View .* details/ })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Copy Click UUID", exact: true }).click();
+    await expect(dialog.getByRole("status")).toHaveText(
+      "Could not copy Click UUID. Select the value and copy it manually.",
+    );
+    await expect(field(page, "clickId")).toHaveText("click-1");
+  });
+
+  test(kind + ": long grouped details fit 390px and have no serious accessibility findings", async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const record = { ...(kind === "clicks" ? click : conversion), context: { userAgent: "a".repeat(1024) } };
+    await mock(page, kind, record);
+    await page.goto("/reports/" + kind);
+    await table(page, kind)
+      .getByRole("button", { name: /View .* details/ })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator("summary").click();
+    expect(await dialog.evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }))).toEqual({
+      client: 358,
+      scroll: 358,
+    });
+    await expect(field(page, "userAgent")).toHaveText("a".repeat(1024));
+    const violations = (await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations;
+    expect(violations.filter((v) => ["critical", "serious"].includes(v.impact ?? ""))).toEqual([]);
   });
 
   test(kind + ": reconnect failure invalidates open details until data is recovered", async ({ page, context }) => {
@@ -288,6 +396,7 @@ for (const state of ["pending", "not_linked", "expired", "unavailable", "legacy_
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(field(page, "campaignId")).toHaveText("#campaign-a");
     await expect(page.getByRole("dialog")).not.toContainText("203.0.113.10");
+    await expect(page.getByRole("dialog").getByRole("button", { name: /Copy (IP|User agent)/ })).toHaveCount(0);
     await page.getByText("Missing fields", { exact: false }).click();
     await expect(field(page, "ip")).toHaveText("Unavailable");
     await expect(field(page, "contextState")).not.toHaveText("Linked to original click");

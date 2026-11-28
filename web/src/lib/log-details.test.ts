@@ -1,9 +1,52 @@
 import { describe, expect, it } from "vitest";
-import { buildLogDetails, clickDetails, conversionDetails } from "./log-details";
+import * as detailsModule from "./log-details";
+import { buildLogDetails, clickDetails, conversionDetails, type LogDetailField } from "./log-details";
+import { CLICK_COLUMNS } from "./clicks";
+import { CONVERSION_COLUMNS } from "./conversions";
 import type { ClickRow } from "./clicks";
 import type { ConversionRow } from "./conversions";
 
 describe("authorized log details", () => {
+  it.each([{ columns: CLICK_COLUMNS }, { columns: CONVERSION_COLUMNS }])(
+    "groups every catalog field exactly once without changing its value or state",
+    ({ columns }) => {
+      const fields: LogDetailField[] = columns.map((column) => ({
+        key: column.key,
+        label: column.label,
+        value: "0",
+        state: "available",
+      }));
+      const group = (
+        detailsModule as unknown as {
+          groupLogDetails?: (
+            fields: readonly LogDetailField[],
+          ) => { key: string; label: string; fields: LogDetailField[] }[];
+        }
+      ).groupLogDetails;
+      expect(group).toBeTypeOf("function");
+      const before = JSON.stringify(fields);
+      const groups = group!(fields);
+      const flattened = groups.flatMap((section) => section.fields);
+      expect(flattened).toHaveLength(fields.length);
+      expect(new Set(flattened.map((field) => field.key)).size).toBe(fields.length);
+      expect(flattened).toEqual(expect.arrayContaining(fields));
+      expect(groups.map((section) => section.label)).toEqual([
+        "IDs",
+        "Data",
+        "Device",
+        "GEO",
+        "Connection & IP",
+        "Parameters",
+        "Finance",
+        "Calendar",
+        "Metrics",
+      ]);
+      expect(JSON.stringify(fields)).toBe(before);
+      const future = { key: "futureField", label: "Future", value: "Unavailable", state: "unavailable" as const };
+      expect(group!([future])).toEqual([{ key: "other", label: "Other details", fields: [future] }]);
+      expect(group!([])).toEqual([]);
+    },
+  );
   it("preserves a literal dash used as a custom conversion type", () => {
     const row: ConversionRow = {
       id: 1,
