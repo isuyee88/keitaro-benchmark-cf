@@ -33,7 +33,14 @@ describe("object metric values", () => {
   it("preserves unavailable report and empty totals handling", () => {
     expect(metricText("payout", undefined)).toBe("0");
     expect(metricText(undefined, row)).toBe("—");
-    expect(totalsText("payout", [])).toBeNull();
+    expect(totalsText("payout", [])).toBe(fmtMoney(0));
+  });
+  it("shows zero aggregate values for an empty filtered population", () => {
+    expect(totalsText("clicks", [])).toBe("0");
+    expect(totalsText("revenue", [])).toBe(fmtMoney(0));
+    expect(totalsText("cr", [])).toBe("—");
+    expect(totalsText("roi", [])).toBe("—");
+    expect(totalsText("ttbAvg", [])).toBeNull();
   });
   it("preserves all existing count, amount and ratio columns", () => {
     for (const key of ["clicks", "conversions", "sales", "leads", "rejected", "offers"] as const) {

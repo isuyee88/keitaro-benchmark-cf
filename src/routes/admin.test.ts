@@ -5,6 +5,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi, type MockIn
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
 import { runDomainChecks } from "../lib/domain-check";
+import { defaultRuntimeSettings, runtimeSettingsKey } from "../lib/runtime-settings";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
@@ -1877,5 +1878,166 @@ describe("列表读取：fresh 参数与批量 total", () => {
     constraints.length = 0;
     expect((await get("/api/admin/offers?limit=1", { ...envWith, ADMIN_READ_MODE: "primary" })).status).toBe(200);
     expect(constraints).toEqual(["first-primary"]);
+  });
+});
+
+const WORKBENCH_SINCE = "2026-11-01T00:00:00.000Z";
+const WORKBENCH_UNTIL = "2026-11-02T00:00:00.000Z";
+
+function workbenchRequest(path: string, analytics: unknown) {
+  return app.request(path, { headers: AUTH.headers }, { ...env(), ANALYTICS_SQL: analytics, AE_STATS_CACHE: KV });
+}
+
+function workbenchParams() {
+  return new URLSearchParams({ since_iso: WORKBENCH_SINCE, until_iso: WORKBENCH_UNTIL });
+}
+
+describe("Sources and Networks workbench metrics", () => {
+  describe.each([
+    {
+      entity: "sources",
+      dimension: "sourceId",
+      aeColumn: "blob5",
+      report: "/over?entity_scope=sources&dim=sourceId&metrics=1",
+    },
+    { entity: "networks", dimension: "networkId", aeColumn: "blob2", report: "/networks?entity_scope=networks" },
+  ])("$entity", ({ entity, dimension, aeColumn, report }) => {
+    function seedWorkbench() {
+      const expectedRows = Array.from({ length: 26 }, (_, index) => ({
+        id: index + 1,
+        name: `Match ${index + 1}`,
+        state: "active",
+        group: "Paid",
+        archive: null,
+        clicks: [2, 0, 2, null, 10][index] ?? (index === 3 ? null : 1),
+      }));
+      const fixture = [
+        ...expectedRows,
+        { id: 27, name: "Other", state: "active", group: "Paid", archive: null, clicks: 200 },
+        { id: 28, name: "Match paused", state: "paused", group: "Paid", archive: null, clicks: 300 },
+        { id: 29, name: "Match organic", state: "active", group: "Organic", archive: null, clicks: 400 },
+        { id: 30, name: "Match archived", state: "active", group: "Paid", archive: WORKBENCH_SINCE, clicks: 500 },
+      ];
+      const insertEntity = DB.raw.prepare(
+        `INSERT INTO ${entity}(id,name,status,group_name,archived_at) VALUES(?,?,?,?,?)`,
+      );
+      const insertOffer = DB.raw.prepare("INSERT INTO offers(id,name,url,network_id) VALUES(?,?,?,?)");
+      for (const { id, name, state, group, archive } of fixture) {
+        insertEntity.run(id, name, state, group, archive);
+        if (entity === "networks") insertOffer.run(id + 100, `Offer ${id}`, "https://workbench.test/", String(id));
+      }
+      const query = vi.fn(async () => ({
+        data: fixture.flatMap(({ id, clicks }) =>
+          clicks === null
+            ? []
+            : [{ [aeColumn]: String(entity === "networks" ? id + 100 : id), clicks: String(clicks) }],
+        ),
+      }));
+      const params = workbenchParams();
+      params.set("q", "  Match  ");
+      params.set("state", "active");
+      params.set("group", "Paid");
+      return { query, params };
+    }
+
+    it("sorts all matching rows numerically with stable ties before slicing into pages", async () => {
+      const { query, params } = seedWorkbench();
+      const ones = Array.from({ length: 21 }, (_, index) => String(index + 6));
+      const getPage = async (order: string, offset: number) => {
+        const pageParams = new URLSearchParams(params);
+        for (const [key, value] of Object.entries({ sort: "clicks", order, limit: "25", offset: String(offset) })) {
+          pageParams.set(key, value);
+        }
+        const response = await workbenchRequest(`/api/admin/${entity}?${pageParams}`, { query });
+        const body = (await response.json()) as { total: number; rows: { id: string }[] };
+        expect(response.status, JSON.stringify(body)).toBe(200);
+        expect(body.total).toBe(26);
+        return body.rows.map((row) => String(row.id));
+      };
+
+      for (const [direction, expected] of [
+        ["asc", ["2", "4", ...ones, "1", "3", "5"]],
+        ["desc", ["5", "1", "3", ...ones, "2", "4"]],
+      ] as const) {
+        expect(await getPage(direction, 0)).toEqual(expected.slice(0, 25));
+        expect(await getPage(direction, 25)).toEqual(expected.slice(25));
+      }
+    });
+
+    it("totals the full filtered result and isolates filter results in the same date window", async () => {
+      const { query, params } = seedWorkbench();
+      const readReport = async () => {
+        const separator = report.endsWith("?") ? "" : "&";
+        const response = await workbenchRequest(`/api/report${report}${separator}${params}`, { query });
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as { rows: Record<string, unknown>[] };
+        return body.rows;
+      };
+      const rows = await readReport();
+      expect(rows.reduce((sum, row) => sum + Number(row.clicks), 0)).toBe(35);
+      expect(rows.every((row) => Number(row[dimension]) >= 1 && Number(row[dimension]) <= 26)).toBe(true);
+      params.set("q", "Other");
+      expect((await readReport()).map((row) => row[dimension])).toEqual(["27"]);
+      params.set("q", "No matching entity");
+      expect(await readReport()).toEqual([]);
+      params.set("q", "Match");
+      expect((await readReport()).reduce((sum, row) => sum + Number(row.clicks), 0)).toBe(35);
+      expect(query).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("uses the same window, conversion status and adjusted source costs for reporting and sorting", async () => {
+    const settings = defaultRuntimeSettings();
+    await KV.put(
+      runtimeSettingsKey(env()),
+      JSON.stringify({
+        ...settings,
+        conversionTypes: settings.conversionTypes.map((type) =>
+          type.id === "rejected" ? { ...type, includeInConversions: false, includeInRevenue: false } : type,
+        ),
+      }),
+    );
+    DB.raw.exec(`
+      INSERT INTO sources(id,name,traffic_loss) VALUES (1,'First',90),(2,'Second',0),(3,'Third',0);
+      INSERT INTO cost_writeback_ledger(
+        basis_fingerprint,entity_id,period_from,period_until,operator,source,basis_model,clicks_count,
+        total_original,total_corrected,excluded_bots_count,explicit_applied_count,
+        corrections_json,aggregated_json,audit_log_fingerprint
+      ) VALUES ('basis','scope','2026-11-01T00:00:00.000Z','2026-11-02T00:00:00.000Z','admin','explicit','cpc',
+        10,10,20,0,10,'[]','[{"key":"1","costCorrected":20}]','audit');
+      INSERT INTO conversions(conversion_id,click_id,source_id,status,conversion_type,revenue,payout,created_at) VALUES
+        ('approved-1','click-a','1','approved','sale',3,1,'2026-11-01T01:00:00.000Z'),
+        ('approved-2','click-b','2','approved','sale',7,2,'2026-11-01T02:00:00.000Z'),
+        ('rejected-1','click-c','1','rejected','rejected',90,60,'2026-11-01T03:00:00.000Z'),
+        ('outside-1','click-d','1','approved','sale',90,60,'2026-11-02T00:00:00.000Z');
+    `);
+    const query = vi.fn(async ({ params }: { params: { from?: string; until?: string } }) => {
+      expect(params).toMatchObject({ from: WORKBENCH_SINCE, until: WORKBENCH_UNTIL });
+      return {
+        data: [
+          { blob5: "1", clicks: 10, cost: 10 },
+          { blob5: "2", clicks: 5, cost: 5 },
+          { blob5: "3", clicks: 1, cost: 1.5 },
+        ],
+      };
+    });
+    const range = workbenchParams();
+    const report = await workbenchRequest(`/api/report/over?dim=sourceId&entity_scope=sources&metrics=1&${range}`, {
+      query,
+    });
+    expect(report.status).toBe(200);
+    const { rows } = (await report.json()) as {
+      rows: { sourceId: string; revenue: number; conversions: number; cost: number }[];
+    };
+    expect(rows).toHaveLength(3);
+    expect(rows.find((row) => row.sourceId === "1")).toMatchObject({ conversions: 1, revenue: 3, cost: 2 });
+    expect(rows.find((row) => row.sourceId === "2")).toMatchObject({ conversions: 1, revenue: 7, cost: 5 });
+
+    for (const sort of ["cost", "revenue"]) {
+      const result = await workbenchRequest(`/api/admin/sources?sort=${sort}&order=desc&${range}`, { query });
+      expect(result.status).toBe(200);
+      const body = (await result.json()) as { rows: { id: string }[] };
+      expect(body.rows.map((row) => String(row.id))).toEqual(["2", "1", "3"]);
+    }
   });
 });

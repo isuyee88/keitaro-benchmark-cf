@@ -101,9 +101,9 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
       return json(route, 201, { ok: true, row, ...(name === "flows" ? { monitoring_tasks: [] } : {}) });
     }
     // #24：桩按服务端语义处理 limit/offset/q/state/sort/order，返回过滤后总数。
-    // 对齐 src/routes/admin.ts 契约：limit 1..250，越界 400（防止前端默认页大小再度越界）。
+    // 对齐 src/routes/admin.ts 契约：limit 1..1000，越界 400。
     const rawLimit = Number(url.searchParams.get("limit") ?? 100);
-    if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 250) {
+    if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 1000) {
       return json(route, 400, { ok: false, status: 400, error: "bad ?limit=" });
     }
     const limit = rawLimit;
@@ -1472,6 +1472,30 @@ test("#25 URL 状态刷新复现；非法参数回退默认", async ({ page }) =
   await expect.poll(() => new URL(page.url()).search).toBe("");
 });
 
+test("#539 legacy fallback exposes all supported page sizes and sends the selected limit", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockObjects(page, { campaigns: Array.from({ length: 30 }, (_, i) => campaign(i + 1)) });
+  await page.addInitScript(() => localStorage.setItem("campaigns.ui", "legacy"));
+  page.on("request", (request) => {
+    if (request.url().includes("/api/admin/campaigns?")) requests.push(new URL(request.url()));
+  });
+
+  await page.goto("/campaigns");
+  const size = page.getByRole("combobox", { name: "每页条数" });
+  await expect(size.locator("option")).toHaveText(["25", "50", "100", "250", "500", "1000"]);
+  await size.selectOption("500");
+  await expect.poll(() => new URL(page.url()).searchParams.get("size")).toBe("500");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("limit")).toBe("500");
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 30 of 30");
+
+  const requestCountBeforeReload = requests.length;
+  await page.reload();
+  await expect.poll(() => requests.length).toBeGreaterThan(requestCountBeforeReload);
+  await expect.poll(() => requests.at(-1)?.searchParams.get("limit")).toBe("500");
+  await expect(page.getByRole("combobox", { name: "每页条数" })).toHaveValue("500");
+  await expect(page.getByTestId("page-range")).toHaveText("1 - 30 of 30");
+});
+
 test("#47 时间区间入 URL：刷新保持、非法值回退", async ({ page }) => {
   await mockObjects(page, {
     offers: [
@@ -1547,9 +1571,24 @@ for (const entity of ["sources", "networks"] as const) {
         offers: 1,
       },
     ];
-    await page.route(entity === "sources" ? "**/api/report/over**" : "**/api/report/networks**", (r) =>
-      json(r, 200, { ok: true, rows }),
-    );
+    const entities: Array<{ id: string; name: string; status: string }> = [
+      { id: "1", name: "Metric Alpha", status: "active" },
+      { id: "2", name: "Metric Beta", status: "active" },
+    ];
+    await page.route(entity === "sources" ? "**/api/report/over**" : "**/api/report/networks**", (route) => {
+      const url = new URL(route.request().url());
+      const visibleIds = new Set(
+        entities
+          .filter(
+            (row) =>
+              (!url.searchParams.get("q") ||
+                row.name.toLowerCase().includes(url.searchParams.get("q")!.toLowerCase())) &&
+              (!url.searchParams.get("state") || row.status === url.searchParams.get("state")),
+          )
+          .map((row) => row.id),
+      );
+      return json(route, 200, { ok: true, rows: rows.filter((row) => visibleIds.has(String(row[dim]))) });
+    });
     await page.goto("/" + entity);
     const table = page.getByTestId("entity-table");
     // 列名随语言切换，索引一律按 data-col-key 解析。
@@ -1583,6 +1622,12 @@ for (const entity of ["sources", "networks"] as const) {
     await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
     await expect(totals.locator("td").nth(await index("clicks"))).toHaveText("10");
     await expect(totals.locator("td").nth(await index("roi"))).toHaveText("300.00%");
+    await page
+      .getByTestId(`object-list-${entity}`)
+      .getByRole("textbox", { name: "搜索", exact: true })
+      .fill("no matching entity");
+    await expect(table.locator("tbody tr:not([data-testid=entity-totals])")).toHaveCount(1);
+    await expect(totals.locator("td").nth(await index("clicks"))).toHaveText("0");
   });
 }
 

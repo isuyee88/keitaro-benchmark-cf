@@ -41,6 +41,44 @@ describe("entity mutation cache contract", () => {
     expect(client.getQueryState(networks)?.isInvalidated).toBe(true);
   });
 
+  it("invalidates only the Mantine option catalogs affected by a mutation", async () => {
+    const catalogs = [["mantine-sources"], ["mantine-groups"], ["mantine-network-options"]] as const;
+
+    for (const key of catalogs) client.setQueryData(key, []);
+    await refreshEntityCache(client, "sources", ["source-1"]);
+    expect(client.getQueryState(catalogs[0])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(catalogs[1])?.isInvalidated).toBe(false);
+    expect(client.getQueryState(catalogs[2])?.isInvalidated).toBe(false);
+
+    for (const key of catalogs) client.setQueryData(key, []);
+    await refreshEntityCache(client, "groups", ["group-1"]);
+    expect(client.getQueryState(catalogs[0])?.isInvalidated).toBe(false);
+    expect(client.getQueryState(catalogs[1])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(catalogs[2])?.isInvalidated).toBe(false);
+
+    for (const key of catalogs) client.setQueryData(key, []);
+    await refreshEntityCache(client, "networks", ["network-1"]);
+    expect(client.getQueryState(catalogs[0])?.isInvalidated).toBe(false);
+    expect(client.getQueryState(catalogs[1])?.isInvalidated).toBe(false);
+    expect(client.getQueryState(catalogs[2])?.isInvalidated).toBe(true);
+
+    for (const key of catalogs) client.setQueryData(key, []);
+    await refreshEntityCache(client);
+    for (const key of catalogs) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  it("invalidates matching aggregate reports after entity writes", async () => {
+    const sources = ["entity-stats", "sources", "sourceId", "today", { state: "active" }];
+    const networks = ["entity-stats", "networks", "today"];
+    client.setQueryData(sources, []);
+    client.setQueryData(networks, []);
+    await refreshEntityCache(client, "sources", ["source-1"]);
+    expect(client.getQueryState(sources)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(networks)?.isInvalidated).toBe(false);
+    await refreshEntityCache(client, "offers", ["offer-1"]);
+    expect(client.getQueryState(networks)?.isInvalidated).toBe(true);
+  });
+
   it("keeps mounted detail data stale without requesting an archived record", async () => {
     const key = ["entity", "offers", "mounted"];
     const detail = { id: "mounted", name: "Offer" };
