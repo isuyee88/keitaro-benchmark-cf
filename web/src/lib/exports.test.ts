@@ -78,6 +78,37 @@ it("reports an oversized header without downloading or attempting history insert
   expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/^Export failed:/));
 });
 
+it("does not download a header-only file when no data row can fit", () => {
+  const { anchor } = mockDownload();
+  const onNotice = vi.fn();
+  downloadRowsCsvAndRecord("report.csv", ["x".repeat(2 * 1024 * 1024)], (rows) => ["id", ...rows].join("\r\n"), {
+    onNotice,
+  });
+  expect(anchor.click).not.toHaveBeenCalled();
+  expect(apiFetch).not.toHaveBeenCalled();
+  expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/^Export failed:/));
+});
+
+it("does not let an earlier history failure replace a newer export's notice", async () => {
+  mockDownload();
+  const onNotice = vi.fn();
+  let rejectFirst!: (error: Error) => void;
+  vi.mocked(apiFetch)
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectFirst = reject;
+        }),
+    )
+    .mockResolvedValue({ ok: true, row: { id: "2" } });
+  const build = (rows: string[]) => ["id", ...rows].join("\r\n");
+  downloadRowsCsvAndRecord("first.csv", ["a"], build, { onNotice });
+  downloadRowsCsvAndRecord("second.csv", ["a", "b"], build, { onNotice });
+  rejectFirst(new Error("late failure"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(onNotice).toHaveBeenLastCalledWith("Exported 2 matching row(s).");
+});
+
 it("does not claim unseen rows exist when collection stops at its row limit", () => {
   mockDownload();
   const onNotice = vi.fn();
