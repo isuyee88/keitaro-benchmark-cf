@@ -5,6 +5,7 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { isHourISO, recentCompleteHours, runRollup } from "../lib/rollup";
+import { parseLogSearch } from "../lib/log-search";
 
 export const adminRollup = new Hono<{ Bindings: Env }>();
 
@@ -57,8 +58,12 @@ adminRollup.get("/status", async (c) => {
   const rawLevel = c.req.query("level");
   const level = rawLevel === "ok" || rawLevel === "error" ? rawLevel : undefined;
   if (rawLevel !== undefined && !level) return c.json({ ok: false, error: "bad level, ok|error required" }, 400);
-  const q = (c.req.query("q") ?? "").trim();
-  if (q.length > 64) return c.json({ ok: false, error: "bad q, max 64 characters" }, 400);
+  let q: string | undefined;
+  try {
+    q = parseLogSearch(c.req.queries("q"));
+  } catch (error) {
+    return c.json({ ok: false, error: (error as Error).message }, 400);
+  }
 
   const where = ["hour_utc < ?"];
   const params: (string | number)[] = [until];

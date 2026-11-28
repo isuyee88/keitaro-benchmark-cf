@@ -19,6 +19,7 @@ import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
+import { parseLogSearch } from "../lib/log-search";
 
 export const conversions = new Hono<{ Bindings: Env }>();
 
@@ -110,6 +111,12 @@ conversions.post("/import", async (c) => {
 });
 
 conversions.get("/", async (c) => {
+  let idSearch: string | undefined;
+  try {
+    idSearch = parseLogSearch(c.req.queries("q"));
+  } catch (error) {
+    return c.json({ ok: false, status: 400, error: (error as Error).message }, 400);
+  }
   const rawSince = c.req.query("since_iso");
   if (!isValidSince(rawSince)) {
     return c.json({ ok: false, status: 400, error: "bad ?since_iso=, ISO timestamp required" }, 400);
@@ -227,6 +234,7 @@ conversions.get("/", async (c) => {
       offerId,
       status,
       conversionId,
+      idSearch,
       filters,
       limit,
       ...(sortActive ? { sortCol, sortDir: sortDir ?? "asc", offset } : {}),

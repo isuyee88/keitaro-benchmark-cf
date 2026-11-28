@@ -86,6 +86,8 @@ export interface ConversionPage {
 }
 
 export interface ConversionQueryArgs {
+  /** Maintenance ID search; independent of saved report filter semantics. */
+  idSearch?: string;
   contextSnapshotIso?: string;
   filters?: FilterRule[];
   sinceIso: string;
@@ -114,6 +116,7 @@ interface RawConversionPage {
 
 export async function fetchConversions(args: ConversionQueryArgs): Promise<ConversionPage> {
   const qs = new URLSearchParams({ since_iso: args.sinceIso });
+  if (args.idSearch) qs.set("q", args.idSearch);
   if (args.contextSnapshotIso) qs.set("context_snapshot_iso", args.contextSnapshotIso);
   if (args.filters?.length) qs.set("filters", JSON.stringify(args.filters));
   if (args.untilIso) qs.set("until_iso", args.untilIso);

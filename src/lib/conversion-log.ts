@@ -16,6 +16,7 @@ export type { ConversionType };
 export type ConversionStatusFilter = ConversionStatus | ConversionType;
 
 export interface ConversionLogFilters {
+  idSearch?: string;
   contextSnapshotISO?: string;
   sinceISO: string;
   untilISO?: string; // #53 可选窗口上界（左闭右开）
@@ -103,6 +104,10 @@ export interface ConversionLogRow {
 export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery {
   const where = ["c.created_at >= ?"];
   const params: Array<string | number> = [f.sinceISO];
+  if (f.idSearch) {
+    where.push("instr(lower(c.conversion_id), lower(?)) > 0");
+    params.push(f.idSearch);
+  }
 
   if (f.campaignId) {
     where.push("c.campaign_id = ?");

@@ -32,7 +32,7 @@ async function fixture(page: Page) {
         : [];
       const needle = (field: "clickId" | "conversionId") =>
         rules.find((r) => r.field === field && r.operator === "CONTAINS")?.values[0];
-      const q = system ? (url.searchParams.get("q") ?? "") : "";
+      const q = url.searchParams.get("q") ?? "";
       const level = url.searchParams.get("level");
       // System 记录数 > 100，保证分页与“跨页命中”都真实可测。
       const records = Array.from({ length: system ? 151 : 103 }, (_, i) => {
@@ -68,11 +68,11 @@ async function fixture(page: Page) {
             return true;
           }
           if (kind === "clicks") {
-            const hit = needle("clickId");
-            return !hit || r.clickId.includes(hit);
+            const hit = q || needle("clickId");
+            return !hit || r.clickId.toLowerCase().includes(hit.toLowerCase());
           }
-          const hit = needle("conversionId");
-          return !hit || r.conversionId.includes(hit);
+          const hit = q || needle("conversionId");
+          return !hit || r.conversionId.toLowerCase().includes(hit.toLowerCase());
         });
       const rows = records.slice(0, limit);
       const hasMore = records.length > limit;
@@ -122,12 +122,11 @@ test("#528 Traffic search runs on the server and finds a click beyond the first 
   await expect(page.getByTestId("logs-table")).not.toContainText("0003");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
   await expect(page.getByRole("button", { name: "Next log page", exact: true })).toBeDisabled();
-  const search = state.requests.filter((r) => r.searchParams.has("filters")).at(-1)!;
-  expect(JSON.parse(search.searchParams.get("filters")!)).toEqual([
-    { field: "clickId", operator: "CONTAINS", values: ["0002"] },
-  ]);
+  const search = state.requests.filter((r) => r.searchParams.has("q")).at(-1)!;
+  expect(search.searchParams.get("q")).toBe("0002");
+  expect(search.searchParams.has("filters")).toBe(false);
   expect(search.searchParams.has("before")).toBe(false);
-  expect(state.requests.at(-1)!.searchParams.has("filters")).toBe(true);
+  expect(state.requests.at(-1)!.searchParams.has("q")).toBe(true);
   // 清空检索回到完整第一页。
   await page.getByLabel("日志搜索").fill("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
@@ -169,10 +168,9 @@ test("#528 Received postbacks search by conversion id on the server", async ({ p
   await page.getByLabel("日志搜索").fill("conversion-0002");
   await expect(page.getByTestId("logs-table")).toContainText("conversion-0002");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
-  const search = state.requests.filter((r) => r.searchParams.has("filters")).at(-1)!;
-  expect(JSON.parse(search.searchParams.get("filters")!)).toEqual([
-    { field: "conversionId", operator: "CONTAINS", values: ["conversion-0002"] },
-  ]);
+  const search = state.requests.filter((r) => r.searchParams.has("q")).at(-1)!;
+  expect(search.searchParams.get("q")).toBe("conversion-0002");
+  expect(search.searchParams.has("filters")).toBe(false);
   expect(state.unexpected).toEqual([]);
 });
 
@@ -228,6 +226,44 @@ test("#528 System search finds an old failure beyond the first page without pagi
   await page.getByRole("button", { name: "Traffic log", exact: true }).click();
   await expect(page.getByLabel("日志搜索")).toHaveValue("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
+  expect(state.unexpected).toEqual([]);
+});
+
+test("#535 switching tabs clears the first request and the System level", async ({ page }) => {
+  const state = await fixture(page);
+  await page.getByTestId("logs-level").selectOption("error");
+  await page.getByLabel("日志搜索").fill("old-system-failure");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
+  const start = state.requests.length;
+  await page.getByRole("button", { name: "Traffic log", exact: true }).click();
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
+  const target = state.requests.slice(start).filter((r) => r.pathname.endsWith("/clicks"));
+  expect(target.length).toBeGreaterThan(0);
+  for (const request of target) {
+    expect(request.searchParams.has("q")).toBe(false);
+    expect(request.searchParams.has("filters")).toBe(false);
+    expect(request.searchParams.has("before")).toBe(false);
+  }
+  await page.getByRole("button", { name: "System", exact: true }).click();
+  await expect(page.getByTestId("logs-level")).toHaveValue("");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
+  expect(state.requests.at(-1)!.searchParams.has("level")).toBe(false);
+  expect(state.unexpected).toEqual([]);
+});
+
+test("#535 a pending search cannot leak into another tab after its debounce expires", async ({ page }) => {
+  const state = await fixture(page);
+  const start = state.requests.length;
+  await page.getByLabel("日志搜索").fill("stale-search");
+  await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
+  await page.waitForTimeout(450);
+  const target = state.requests.slice(start).filter((r) => r.pathname.endsWith("/conversions"));
+  expect(target.length).toBeGreaterThan(0);
+  for (const request of target) {
+    expect(request.searchParams.has("q")).toBe(false);
+    expect(request.searchParams.has("filters")).toBe(false);
+  }
   expect(state.unexpected).toEqual([]);
 });
 

@@ -23,13 +23,15 @@ interface RollupRun {
 }
 
 /** #528：服务端检索输入去抖——连续输入只发一次请求。 */
-function useDebouncedValue<T>(value: T, ms = 300): T {
+function useDebouncedValue(value: string, ms = 300): string {
   const [debounced, setDebounced] = useState(value);
+  if (value === "" && debounced !== "") setDebounced("");
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(value), ms);
     return () => clearTimeout(timer);
   }, [value, ms]);
-  return debounced;
+  // Clearing (including a tab switch) takes effect before any query can run.
+  return value === "" ? value : debounced;
 }
 
 interface HistoryCursor {
@@ -123,7 +125,7 @@ export default function Logs() {
         sinceIso,
         untilIso,
         limit: 100,
-        filters: query ? [{ field: "conversionId", operator: "CONTAINS", values: [query] }] : undefined,
+        idSearch: query || undefined,
         cursor: cursor ? { before: cursor.before, beforeId: Number(cursor.beforeId) || undefined } : undefined,
         contextSnapshotIso: cursor?.contextSnapshotIso,
       }),
@@ -137,7 +139,7 @@ export default function Logs() {
         sinceIso,
         untilIso,
         limit: 100,
-        filters: query ? [{ field: "clickId", operator: "CONTAINS", values: [query] }] : undefined,
+        idSearch: query || undefined,
         cursor: cursor
           ? { before: cursor.before, beforeId: cursor.beforeId === undefined ? undefined : String(cursor.beforeId) }
           : undefined,
@@ -305,6 +307,7 @@ export default function Logs() {
               if (t !== tab) {
                 setTab(t);
                 setSearch("");
+                setLevel("");
                 setWindow(newWindow());
               }
             }}
@@ -351,12 +354,14 @@ export default function Logs() {
 
           {active && (
             <p className="mb-3 text-sm text-[var(--tc-muted)]">
-              {tab === "SSL"
-                ? "Search applies to this entry only."
-                : "Search runs on the server and covers every record in the window, not just this page."}
               {tab === "System"
-                ? " Hourly rollup records, newest first."
-                : ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded).`}
+                ? "Search runs on the server across hourly records before the current snapshot, not just this page."
+                : tab === "SSL"
+                  ? "Search applies to this entry only."
+                  : "Search runs on the server and covers every record in the window, not just this page."}
+              {tab === "System"
+                ? " Hour or error text; newest first. ASCII letters ignore case; special characters match literally."
+                : ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded). ASCII letters ignore case; special characters match literally.`}
             </p>
           )}
 
@@ -366,6 +371,7 @@ export default function Logs() {
               className="tc-input w-[464px]"
               placeholder={tab === "System" ? "Search hour or error" : tab === "SSL" ? "Search" : "Search by ID"}
               value={search}
+              maxLength={64}
               onChange={(e) => setSearch(e.target.value)}
             />
             {tab === "System" && (
