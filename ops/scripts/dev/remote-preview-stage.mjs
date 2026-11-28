@@ -546,7 +546,8 @@ export async function runBotRemotePreview({ root, receiptRoot, git, base, source
       await stopPreview(child, exited);
     }
   } finally {
-    if (dirname(directory) === parent) rmSync(directory, { recursive: true, force: true });
+    if (dirname(directory) === parent)
+      rmSync(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
   if (!isDeepStrictEqual(installed, await installedIdentity(root, receiptRoot)))
     blocked("installed Durable Objects deployment changed during verification");
