@@ -137,6 +137,8 @@
   "shell.sidebar.toggle": "Toggle sidebar",
   "shell.sidebar.close": "Close sidebar",
   "shell.sidebar.label": "Main navigation",
+  "shell.search.open": "Open search",
+  "shell.search.close": "Close search",
   "shell.search.label": "Global search",
   "shell.search.placeholder": "Search",
   "shell.search.results": "Search results",

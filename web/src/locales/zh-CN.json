@@ -137,6 +137,8 @@
   "shell.sidebar.toggle": "切换侧栏",
   "shell.sidebar.close": "关闭侧栏",
   "shell.sidebar.label": "主导航",
+  "shell.search.open": "打开搜索",
+  "shell.search.close": "关闭搜索",
   "shell.search.label": "全局搜索",
   "shell.search.placeholder": "搜索",
   "shell.search.results": "搜索结果",

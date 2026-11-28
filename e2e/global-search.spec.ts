@@ -23,7 +23,7 @@ async function openPage(page: Page) {
 }
 
 test.describe("Mobile global search", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
   test.beforeEach(async ({ page }) => openPage(page));
 
   test("touch opens focused search and selects a Campaign with its list filter", async ({ page }) => {
@@ -32,7 +32,7 @@ test.describe("Mobile global search", () => {
     const box = await trigger.boundingBox();
     expect(box?.width).toBeGreaterThanOrEqual(40);
     expect(box?.height).toBeGreaterThanOrEqual(40);
-    await trigger.click();
+    await trigger.tap();
     const dialog = page.getByRole("dialog", { name: "全局搜索" });
     const input = dialog.getByRole("textbox", { name: "全局搜索" });
     await expect(input).toBeFocused();
@@ -40,11 +40,11 @@ test.describe("Mobile global search", () => {
     await input.fill("camp");
     const hit = dialog.getByTestId("search-object-campaigns").getByRole("option", { name: "Camp Mobile" });
     await expect(hit).toBeVisible();
-    await hit.click();
+    await hit.tap();
     await expect(page).toHaveURL(/\/campaigns\?q=Camp%20Mobile$/);
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
-    await expect(page.getByRole("cell", { name: "Camp Mobile", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Camp Mobile", exact: true })).toBeVisible();
   });
 
   test("keyboard opens, traps focus, Escape closes and restores the trigger", async ({ page }) => {
@@ -100,6 +100,17 @@ test.describe("Mobile global search", () => {
     await expect(page.getByTestId("search-object-campaigns")).toBeVisible();
     const result = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
     expect(result.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+  });
+
+  test("English labels and touch dismissal work on a narrow screen", async ({ page }) => {
+    await page.getByTestId("language-switcher").click();
+    const trigger = page.getByRole("button", { name: "Open search", exact: true });
+    await trigger.tap();
+    await expect(page.getByRole("dialog", { name: "Global search" })).toBeVisible();
+    await page.getByRole("button", { name: "Close search", exact: true }).tap();
+    await expect(trigger).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
 
