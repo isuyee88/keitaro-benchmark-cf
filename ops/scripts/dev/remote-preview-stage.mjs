@@ -405,10 +405,22 @@ async function installedIdentity(root, receiptRoot) {
   return { ...identity, ...readInstalledArchive(identity, receiptRoot), ...resourceProjection(version) };
 }
 
-async function health(url) {
-  const result = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(20_000) });
-  if (!result.ok) blocked("preview health request failed");
-  return result.json();
+export async function readPreviewHealth(url) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await fetch(url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(20_000),
+        ...(attempt ? { headers: { connection: "close" } } : {}),
+      });
+      if (!result.ok) blocked("preview health request failed");
+      return await result.json();
+    } catch (error) {
+      if (attempt || !["ECONNRESET", "UND_ERR_SOCKET"].includes(error.cause?.code)) throw error;
+      // Health is read-only. Reconnect once; response and deployment checks still fail closed.
+      await delay(250);
+    }
+  }
 }
 
 function requireFreePort(port) {
@@ -443,7 +455,7 @@ export async function runBotRemotePreview({ root, receiptRoot, git, base, source
   if (!origin || Number(origin[1]) > 65535) blocked("preview requires an explicit 127.0.0.1 port");
   const port = Number(origin[1]);
   const installed = await installedIdentity(root, receiptRoot);
-  const live = await health(`https://${HOST}/api/health`);
+  const live = await readPreviewHealth(`https://${HOST}/api/health`);
   if (
     !healthyRelease(live, { versionId: installed.versionId, versionTag: installed.versionTag }) ||
     !SCHEMA.test(live.db)
@@ -526,7 +538,7 @@ export async function runBotRemotePreview({ root, receiptRoot, git, base, source
       const deadline = Date.now() + 70_000;
       while (!stopped && Date.now() < deadline) {
         try {
-          ready = previewHealthMatches(await health(`${base}/api/health`), live.db);
+          ready = previewHealthMatches(await readPreviewHealth(`${base}/api/health`), live.db);
         } catch {
           /* the managed preview may still be starting */
         }
@@ -537,7 +549,7 @@ export async function runBotRemotePreview({ root, receiptRoot, git, base, source
       result = await runCheck({ configurationSha256: uploadConfigSha256, schema: live.db });
       if (
         stopped ||
-        !previewHealthMatches(await health(`${base}/api/health`), live.db) ||
+        !previewHealthMatches(await readPreviewHealth(`${base}/api/health`), live.db) ||
         digest(readFileSync(configPath)) !== uploadConfigSha256 ||
         digest(readFileSync(main)) !== moduleSha256
       )

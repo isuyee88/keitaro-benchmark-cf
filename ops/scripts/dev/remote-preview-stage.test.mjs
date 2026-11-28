@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import {
   BOT_PREVIEW_CHECK,
   buildPreviewConfig,
@@ -12,7 +13,46 @@ import {
   previewHealthMatches,
   verifyPreviewReleaseArchive,
   verifyInstalledResources,
+  readPreviewHealth,
 } from "./remote-preview-stage.mjs";
+
+test("preview health reconnects once after a reset and still rejects unavailable or invalid responses", async () => {
+  for (const scenario of ["reset-once", "reset-always", "http-error", "invalid-json", "wrong-schema"]) {
+    let requests = 0;
+    const server = createServer((request, response) => {
+      requests++;
+      if (scenario === "reset-always" || (scenario === "reset-once" && requests === 1)) {
+        request.socket.resetAndDestroy();
+        return;
+      }
+      response.statusCode = scenario === "http-error" ? 503 : 200;
+      response.end(
+        scenario === "invalid-json"
+          ? "{"
+          : JSON.stringify({
+              environment: "prod",
+              status: "ok",
+              db: scenario === "wrong-schema" ? "wrong-schema" : "1.60.0",
+              cloudflareVersion: { id: "", tag: "", timestamp: "0001-01-01T00:00:00Z" },
+            }),
+      );
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/api/health`;
+      if (scenario === "reset-once" || scenario === "wrong-schema") {
+        const body = await readPreviewHealth(url);
+        assert.equal(previewHealthMatches(body, "1.60.0"), scenario === "reset-once");
+      } else {
+        await assert.rejects(readPreviewHealth(url));
+      }
+      assert.equal(requests, scenario.startsWith("reset-") ? 2 : 1, scenario);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+});
 
 const production = {
   name: "keitaro-benchmark-cf",

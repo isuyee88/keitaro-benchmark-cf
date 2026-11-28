@@ -55,4 +55,6 @@ Campaign 路由快照只携带启用规则和 pattern/match 字段，当前公�
 
 原 Bot 功能的普通代码审查与 Cloudflare 专项审查均已复查并通过，独立测试分别为 5 文件 51 项、2 文件 20 项。并发保存增量最初 9 项获独立审查通过；补齐读取后记录消失的竞态后，受影响 3 文件 45 项通过，Bot 专项共 10 项。新增预览运行器与发布归档需独立审查，完整 preflight 和正式 stage 以最终确切 HEAD 的真实收据为准。
 
-当前生产仍未部署新编辑器和结构化目录。现役 `gh-5465bc76…` 的 release 为 `5c504b4a-7162-4557-83c2-d1ee346ed030`，deployment 为 `dcb854da-5082-4bdd-bd6a-221d78835700`，档案标记 `success+bypass`。现行 reader-floor 独立 authority 只批准旧 deployment `0f1e3d9e-ec98-4e2e-8fbe-02bf7dab7ecc`，现有读取器对新部署拒绝继承该证明。模块联调通过不解除该发布条件；正常发布继续遵守现行门禁，不改写历史 authority。
+本次联调时生产尚未部署新编辑器和结构化目录。2026-11-28 的现役观测为 `gh-f6a5887607d2483a3e89794e8acc3768d6159f9d`，release `9e029e09-82a7-41fe-b231-0282ec052d7e`，deployment `ff2670e8-a651-4ea8-b6c6-0f9ec50ab513`，档案标记 `success+bypass`。现行 reader-floor 独立 authority 只批准旧 deployment `0f1e3d9e-ec98-4e2e-8fbe-02bf7dab7ecc`，现有读取器对新部署拒绝继承该证明。模块联调通过不解除该发布条件；正常发布继续遵守现行门禁，不改写历史 authority。
+
+正式 stage 曾在真实业务检查成功后遇到健康连接重置，原失败日志保留且不生成证书。健康读取仅对 `ECONNRESET` 或 `UND_ERR_SOCKET` 允许一次间隔 250ms 的重试，重试时发送 `Connection: close`，要求本次响应后关闭连接；HTTP 错误、非法 JSON、schema 或身份不符仍失败，持续断连也失败。实际本地 HTTP 连接重置回归覆盖这些边界。这项修复不认定断连的网络根因，也不放宽末尾健康、源文件及部署身份检查。
