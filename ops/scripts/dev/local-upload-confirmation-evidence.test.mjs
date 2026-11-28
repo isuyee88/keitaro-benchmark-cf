@@ -53,6 +53,22 @@ test("all four failed upload shapes include v2 fixture archive bytes in their ma
     assert.notDeepEqual(api.readOriginalArchive(common, releaseId).files, before.files);
   }
 });
+test("failed uploads hash the remote preview archive and reject two conflicting stage archives", (t) => {
+  const common = mkdtempSync(join(tmpdir(), "confirm-preview-shapes-"));
+  t.after(() => rmSync(common, { recursive: true, force: true }));
+  const directory = join(common, "local-releases", id);
+  mkdirSync(directory, { recursive: true });
+  for (const name of api.CAPTURE_FAIL_FILES) writeFileSync(join(directory, name), JSON.stringify({ releaseId: id }));
+  const path = join(directory, "remote-preview-stage-archive.json");
+  writeFileSync(path, JSON.stringify({ business: "{}", preview: "{}" }));
+  const before = api.readOriginalArchive(common, id);
+  assert.ok(before.files.some((f) => f.path === "remote-preview-stage-archive.json" && f.bytes > 0));
+  writeFileSync(path, JSON.stringify({ business: "tampered", preview: "{}" }));
+  assert.notDeepEqual(api.readOriginalArchive(common, id).files, before.files);
+  writeFileSync(join(directory, "fixture-stage-archive.json"), "{}");
+  assert.throws(() => api.readOriginalArchive(common, id), /original_archive_ambiguous_stage/);
+});
+
 const active = {
   id,
   resource_role: "production",

@@ -189,6 +189,49 @@ describe("Campaign link to independent runtime and primary capacity", () => {
     }
   });
 
+  it("applies a saved global catalog and its later disable to warm Campaign clicks", async () => {
+    fixture.DB.withSession = () => ({ prepare: fixture.DB.prepare, batch: fixture.DB.batch });
+    const credentials = await mutateCampaignClickApiToken(fixture.env.DB, "1", "rotate");
+    const run = () =>
+      app.request(
+        `${runtimeOrigin}/click_api/v3?info=1&force_redirect_offer=1`,
+        { headers: { authorization: `Bearer ${credentials!.token}`, "user-agent": "node" } },
+        fixture.env,
+      );
+    expect(await (await run()).json()).toMatchObject({ status: "302", info: { is_bot: false } });
+    for (const enabled of [true, false]) {
+      const rules = [
+        {
+          id: "exact-node",
+          pattern: "node",
+          match: "exact",
+          enabled,
+          category: "tool",
+          source: "fixture",
+          comment: "editor-only note",
+        },
+      ];
+      const saved = await adminRequest(
+        "/api/admin/settings/bots",
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ uaRules: rules }),
+        },
+        fixture.env as unknown as Record<string, unknown>,
+      );
+      expect(saved.status).toBe(200);
+      const reloaded = await adminRequest("/api/admin/settings", {}, fixture.env as unknown as Record<string, unknown>);
+      expect(await reloaded.json()).toMatchObject({ settings: { bots: { uaRules: rules } } });
+      fixture.writeClick.mockClear();
+      expect(await (await run()).json()).toMatchObject({ status: "302", info: { is_bot: enabled } });
+      const point = fixture.writeClick.mock.calls[0][0];
+      expect(point.blobs[9]).toBe(enabled ? "1" : "0");
+      const reasons = JSON.parse(point.blobs[18]).bot_reason ?? [];
+      expect(reasons.includes("list:ua")).toBe(enabled);
+    }
+  });
+
   it("ignores an unpublished KV pointer but rejects a missing live immutable version without Offer fallback", async () => {
     const flows = JSON.parse(values.get("flows:1")!);
     delete flows[0].flowVersionId;

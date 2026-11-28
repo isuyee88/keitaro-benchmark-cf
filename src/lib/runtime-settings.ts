@@ -23,6 +23,7 @@ import {
 } from "./settings";
 import type { IpReputationSettings } from "../../shared/ip-reputation";
 import type { z } from "zod";
+import { matchesConfiguredUa } from "../../shared/bot-ua";
 
 export interface PrivacySettings {
   allowCollectingData: boolean;
@@ -265,13 +266,7 @@ export function isConfiguredBot(ua: string, ip: string, settings: RuntimeSetting
   const bots = settings.bots;
   const rawUa = ua || "";
   if (bots.emptyUaAsBot && !rawUa.trim()) return true;
-  if (bots.enableUserAgentList && rawUa) {
-    const haystack = rawUa.toLowerCase();
-    for (const line of bots.extraSignatures.split(/\r?\n/)) {
-      const sig = line.trim().toLowerCase();
-      if (sig && haystack.includes(sig)) return true;
-    }
-  }
+  if (matchesConfiguredUa(rawUa, bots)) return true;
   if (bots.enableIpList && ip) {
     if (ipMatchesList(ip, bots.extraIpList)) return true;
   }

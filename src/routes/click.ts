@@ -80,6 +80,7 @@ function botEvidenceSettingsFrom(bots: BotSettings): BotEvidenceSettings {
     emptyUaAsBot: bots.emptyUaAsBot,
     enableUserAgentList: bots.enableUserAgentList,
     extraSignatures: bots.extraSignatures,
+    uaRules: bots.uaRules,
     enableIpList: bots.enableIpList,
     extraIpList: bots.extraIpList,
     enableDatacenterAsnList: bots.enableDatacenterAsnList,

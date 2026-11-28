@@ -35,6 +35,7 @@ import { guardedMigration } from "./manual-release.mjs";
 import { createAcceptedReaderFloor } from "./local-reader-floor.mjs";
 import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
 import { isSnapshotCommand, readonlyCommand, snapshotCommandError } from "./cloudflare-readonly.mjs";
+import { BOT_PREVIEW_ARCHIVE, BOT_PREVIEW_MODE, verifyPreviewReleaseArchive } from "./remote-preview-stage.mjs";
 import {
   verificationProfile,
   deploymentSmokeVerification,
@@ -126,6 +127,7 @@ export async function executeLocalDeploy({ identity, proof }, io) {
       mode: "local",
       status: "success",
       evidenceMode: io.bypass === true ? "bypass" : "strict",
+      ...(proof?.stage?.mode ? { stageMode: proof.stage.mode } : {}),
       ...(io.bypass === true ? { bypassReasons: identity.bypassReasons ?? [] } : {}),
       sha: identity.sha,
       tree: identity.tree,
@@ -472,7 +474,18 @@ export function createLocalDeployIo({
         verifyFixtureReleaseArchive(proof.stage, archive, (args) => git(args, false));
         writeJson(file("fixture-stage-archive.json"), archive);
       }
-      if (profile === "deployment-smoke") writeJson(file("local-source-evidence.json"), proof);
+      if (proof.stage.mode === BOT_PREVIEW_MODE) {
+        const receiptRoot = join(common, "local-release-evidence");
+        const receipt = join(receiptRoot, proof.pr.headRefOid);
+        const archive = {
+          business: readFileSync(join(receipt, "business.json"), "utf8"),
+          preview: readFileSync(join(receipt, "remote-preview.json"), "utf8"),
+        };
+        verifyPreviewReleaseArchive(proof.stage, archive, receiptRoot, (args) => git(args, false));
+        writeJson(file(BOT_PREVIEW_ARCHIVE), archive);
+      }
+      if (profile === "deployment-smoke" || proof.stage.mode === BOT_PREVIEW_MODE)
+        writeJson(file("local-source-evidence.json"), proof);
     },
     assertMain: async () => {
       if (

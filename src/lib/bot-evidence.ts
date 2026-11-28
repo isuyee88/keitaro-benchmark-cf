@@ -9,6 +9,7 @@
 //  - 阈值一律标 [design-decision-needed]：影子期只观察，正式拦截阈值由 #304 阶段2 用误报分布定。
 import { isLikelyBot } from "./dimensions";
 import { asnInList, ipMatchesList } from "./runtime-settings";
+import { matchesConfiguredUa, type BotUaRule } from "../../shared/bot-ua";
 
 /** 内置数据中心/托管 ASN 起点清单（影子观察用，非拦截）。
  * [design-decision-needed]：生产完整清单应由 Radar `/radar/entities/asns/botnet_threat_feed`
@@ -57,6 +58,7 @@ export interface BotEvidenceSettings {
   emptyUaAsBot: boolean;
   enableUserAgentList: boolean;
   extraSignatures: string;
+  uaRules?: readonly BotUaRule[];
   enableIpList: boolean;
   extraIpList: string;
   enableDatacenterAsnList: boolean;
@@ -204,16 +206,7 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
     // —— UA/名单证据（与 isConfiguredBot 语义对齐）——
     if (isLikelyBot(source.ua)) byName.add("heuristic:ua");
     if (settings.emptyUaAsBot && !source.ua.trim()) byName.add("empty_ua");
-    if (settings.enableUserAgentList && source.ua) {
-      const haystack = source.ua.toLowerCase();
-      for (const line of settings.extraSignatures.split(/\r?\n/)) {
-        const sig = line.trim().toLowerCase();
-        if (sig && haystack.includes(sig)) {
-          byName.add("list:ua");
-          break;
-        }
-      }
-    }
+    if (matchesConfiguredUa(source.ua, settings)) byName.add("list:ua");
     if (settings.enableIpList && source.ip && ipMatchesList(source.ip, settings.extraIpList)) byName.add("list:ip");
     if (
       settings.enableDatacenterAsnList &&

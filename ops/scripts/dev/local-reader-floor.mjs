@@ -7,6 +7,7 @@ import { canonical, digest, readConfirmedUpload, assertNoSymlink } from "./local
 import { assertReleaseVerification } from "./release-verification-profile.mjs";
 import { localReleaseGatePasses } from "./local-release-evidence.mjs";
 import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
+import { BOT_PREVIEW_ARCHIVE, BOT_PREVIEW_MODE, verifyPreviewReleaseArchive } from "./remote-preview-stage.mjs";
 import { readVerifiedInstalledFloor } from "./local-reader-floor-recovery.mjs";
 
 /** Existing success/restoration rules, plus separately proven uploaded confirmations. */
@@ -25,7 +26,8 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
       provenance?.source === "local" && provenance.sha === plan.baseSha,
       "Landing reader floor lacks a guarded local release",
     );
-    const archive = (name) => readJson(join(common, "local-releases", provenance.releaseId, name));
+    const releaseDirectory = join(common, "local-releases", provenance.releaseId);
+    const archive = (name) => readJson(join(releaseDirectory, name));
     const release = archive("release.json");
     if (release.status === "success" && release.evidenceMode === "bypass") {
       try {
@@ -74,7 +76,7 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
     const protocolPlan = archive("delivery-protocol-plan.json"),
       artifact = archive("do-lifecycle-artifact.json");
     const cloudflare = archive("cloudflare-release.json");
-    let fixtureStage;
+    let fixtureStage, previewStage;
     try {
       if (verification.profile === "deployment-smoke") {
         const proof = archive("local-source-evidence.json"),
@@ -87,6 +89,13 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
           const payload = archive("fixture-stage-archive.json");
           verifyFixtureReleaseArchive(proof.stage, payload, (args) => gitRead(args, false));
           fixtureStage = { stage: proof.stage, payload };
+        }
+        if (proof.stage.mode === BOT_PREVIEW_MODE) {
+          const payload = archive(BOT_PREVIEW_ARCHIVE);
+          verifyPreviewReleaseArchive(proof.stage, payload, join(common, "local-release-evidence"), (args) =>
+            gitRead(args, false),
+          );
+          previewStage = { stage: proof.stage, payload };
         }
         assertReleaseVerification(verification, {
           previousVersionId: protocolPlan.previousVersionId,
@@ -109,7 +118,30 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
           },
           protocol: source.protocol,
         });
-      } else assertReleaseVerification(verification);
+      } else {
+        // Older strict-eight archives may predate source evidence. When present, its mode requires the attachment.
+        const proof = existsSync(join(releaseDirectory, "local-source-evidence.json"))
+          ? archive("local-source-evidence.json")
+          : undefined;
+        if (
+          release.stageMode === BOT_PREVIEW_MODE ||
+          proof?.stage?.mode === BOT_PREVIEW_MODE ||
+          existsSync(join(releaseDirectory, BOT_PREVIEW_ARCHIVE))
+        ) {
+          assert(
+            localReleaseGatePasses(proof, plan.baseSha) &&
+              proof.trees.merge === plan.baseTree &&
+              proof.stage.mode === BOT_PREVIEW_MODE,
+            "Landing reader floor lacks exact remote preview stage evidence",
+          );
+          const payload = archive(BOT_PREVIEW_ARCHIVE);
+          verifyPreviewReleaseArchive(proof.stage, payload, join(common, "local-release-evidence"), (args) =>
+            gitRead(args, false),
+          );
+          previewStage = { stage: proof.stage, payload };
+        }
+        assertReleaseVerification(verification);
+      }
     } catch (error) {
       throw new Error("Landing reader floor verification is incomplete", { cause: error });
     }
@@ -152,6 +184,7 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
         artifact,
         cloudflare,
         ...(fixtureStage ? { fixtureStage } : {}),
+        ...(previewStage ? { previewStage } : {}),
       }),
     );
     return { kind: "successful-release", successfulFloorSha256, originalDeploymentId: release.deployment_id };

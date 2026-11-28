@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 
 import type { BotSettings as BotValue } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsShell } from "./SettingsShell";
+import BotUaCatalog from "../../components/BotUaCatalog";
 
 function splitEntries(raw: string): string[] {
   return raw
@@ -170,6 +171,18 @@ export default function BotSettings({
       <p className="text-xs text-[var(--tc-text-muted)]">
         Bot signature is a part of the User-Agent string. One per line.
       </p>
+
+      <BotUaCatalog
+        value={draft.uaRules ?? []}
+        extraSignatures={draft.extraSignatures}
+        onChange={(rules, extraSignatures) =>
+          setDraft((current) => ({
+            ...current,
+            uaRules: rules,
+            ...(extraSignatures === undefined ? {} : { extraSignatures }),
+          }))
+        }
+      />
 
       {/* #446：多信号证据档位。默认 shadow（只观察）；enforce 需先用历史样本回放确认误杀率。 */}
       <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">

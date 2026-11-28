@@ -73,6 +73,44 @@ function setup(
 }
 
 describe("shared click execution", () => {
+  it.each(["node", "Mozilla/5.0 B2bSharedFlow"])(
+    "uses a structured UA rule for %s before Flow filtering and writes the same Bot evidence",
+    async (ua) => {
+      const f = setup(
+        {
+          filters: JSON.stringify({
+            version: 2,
+            mode: "AND",
+            rows: [{ type: "bot", values: ["true"], mode: "IS", valueMode: "OR" }],
+          }),
+        },
+        {
+          privacy: { allowCollectingData: true },
+          bots: {
+            uaRules: [
+              {
+                id: "confirmed",
+                pattern: ua,
+                match: "exact",
+                enabled: true,
+                category: "programmatic",
+                source: "fixture",
+                comment: "",
+              },
+            ],
+          },
+        },
+        { headers: new Headers({ "user-agent": ua, "cf-connecting-ip": "203.0.113.8" }) },
+      );
+      expect((await f.run()).status).toBe(302);
+      expect(f.observe.mock.calls[0][0]).toMatchObject({ isBot: true, flowId: "3" });
+      const point = f.writeDataPoint.mock.calls[0][0];
+      expect(point.blobs[9]).toBe("1");
+      expect(JSON.parse(point.blobs[18])).toMatchObject({ bot_reason: expect.arrayContaining(["list:ua"]) });
+      expect(f.env.DB).toBeNull();
+    },
+  );
+
   it("captures original edge and client fields, complete IPv6 and ten Sub slots once before redirect", async () => {
     const query = new URLSearchParams(Array.from({ length: 10 }, (_, i) => [`sub_id_${i + 1}`, `value-${i + 1}`]));
     const cf = {

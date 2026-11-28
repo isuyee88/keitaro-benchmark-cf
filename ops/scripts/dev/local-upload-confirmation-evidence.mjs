@@ -21,6 +21,7 @@ import {
 import { activeDeployment, releaseFromCloudflare } from "../ci/release-record.mjs";
 import { localReleaseGatePasses } from "./local-release-evidence.mjs";
 import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
+import { BOT_PREVIEW_ARCHIVE, BOT_PREVIEW_MODE, verifyPreviewReleaseArchive } from "./remote-preview-stage.mjs";
 import { assertReleaseVerification, parseVerificationOutput } from "./release-verification-profile.mjs";
 
 export const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -114,10 +115,13 @@ export const AUTHORITY_MODULES = Object.freeze(
       "ops/scripts/ci/progression-capture-release.mjs",
     ]),
 );
-export const authorityModulesForStages = (...stages) =>
-  stages.some((s) => s?.mode === "local-fixture+remote-contract")
-    ? [...AUTHORITY_MODULES, "ops/scripts/dev/fixture-stage-evidence.mjs", "ops/scripts/dev/local-fixture.mjs"]
-    : AUTHORITY_MODULES;
+export const authorityModulesForStages = (...stages) => [
+  ...AUTHORITY_MODULES,
+  ...(stages.some((s) => s?.mode === "local-fixture+remote-contract")
+    ? ["ops/scripts/dev/fixture-stage-evidence.mjs", "ops/scripts/dev/local-fixture.mjs"]
+    : []),
+  ...(stages.some((s) => s?.mode === BOT_PREVIEW_MODE) ? ["ops/scripts/dev/remote-preview-stage.mjs"] : []),
+];
 export const TRACKER_CONFIRMATION_PATHS = Object.freeze(
   new Set([
     ...AUTHORITY_MODULES,
@@ -176,8 +180,9 @@ export function readOriginalArchive(common, releaseId) {
   const names = readdirSync(directory)
     .filter((name) => name !== ALLOWED_DIAGNOSTIC_EXTRA)
     .sort();
-  const hasFixture = names.includes(FIXTURE_ARCHIVE);
-  const present = names.filter((name) => name !== FIXTURE_ARCHIVE);
+  const stageArchives = [FIXTURE_ARCHIVE, BOT_PREVIEW_ARCHIVE].filter((name) => names.includes(name));
+  assert.ok(stageArchives.length <= 1, "original_archive_ambiguous_stage");
+  const present = names.filter((name) => !stageArchives.includes(name));
   // 三种合法失败形状：upload 阶段失败（八文件）、capture-register 阶段失败（多四件验证产物）、
   // upload 抛错但可能已切流（缺 upload-result.json，仍含 local-source-evidence.json）。
   const isUploadShape = canonical(present) === canonical([...ORIGINAL_FILES].sort());
@@ -199,8 +204,8 @@ export function readOriginalArchive(common, releaseId) {
       : isUploadThrewShape
         ? UPLOAD_THREW_FILES
         : POST_UPLOAD_FILES;
-  // Fixture evidence is authority, never a discarded diagnostic attachment.
-  const manifestNames = hasFixture ? [...originalNames, FIXTURE_ARCHIVE].sort() : originalNames;
+  // Stage archives are authority inputs and belong in the byte manifest.
+  const manifestNames = stageArchives.length ? [...originalNames, ...stageArchives].sort() : originalNames;
   const files = manifestNames.map((path) => {
     const bytes = readSafeBytes(join(directory, path));
     return { path, sha256: digest(bytes), bytes: bytes.length };
@@ -215,6 +220,7 @@ export function readOriginalArchive(common, releaseId) {
 
 /** Only the known completed-upload/failed-after-upload boundary is eligible. */
 export function validateOriginalUpload({
+  common,
   original,
   historicalProof,
   source,
@@ -292,6 +298,17 @@ export function validateOriginalUpload({
     if (r["local-source-evidence.json"])
       same(r["local-source-evidence.json"].stage, historicalProof.stage, "original_fixture_stage");
   } else assert.ok(!r[FIXTURE_ARCHIVE], "unexpected_fixture_archive");
+  if (historicalProof.stage.mode === BOT_PREVIEW_MODE) {
+    assert.ok(typeof gitRead === "function" && typeof common === "string", "original_preview_git_reader");
+    verifyPreviewReleaseArchive(
+      historicalProof.stage,
+      r[BOT_PREVIEW_ARCHIVE],
+      join(common, "local-release-evidence"),
+      (args) => gitRead(args, false),
+    );
+    if (r["local-source-evidence.json"])
+      same(r["local-source-evidence.json"].stage, historicalProof.stage, "original_preview_stage");
+  } else assert.ok(!r[BOT_PREVIEW_ARCHIVE], "unexpected_preview_archive");
   same(protocol.source, source, "original_source_protocol");
   same(protocol.previousSource, previousSource, "original_previous_source");
   same(
@@ -586,6 +603,7 @@ function validateConfirmedUpload(
     seen,
   );
   const validated = validateOriginalUpload({
+    common,
     original,
     historicalProof,
     source: actualSource,
