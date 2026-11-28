@@ -1,6 +1,7 @@
 // ExportedReports.tsx —— Reports → Exported reports（F7 #34）。
 // 列出已导出报表（名称/格式/日期/大小），支持重下载与删除；空态有提示。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import QueryErrorNotice from "../../components/QueryErrorNotice";
 import { useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
@@ -183,18 +184,11 @@ export default function ExportedReports() {
           </button>
         </form>
 
+        <QueryErrorNotice scope="report" error={q.error} fetching={q.isFetching} onRetry={() => q.refetch()} />
+
         {q.isLoading ? (
           <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">Loading…</p>
-        ) : q.error ? (
-          <div>
-            <p role="alert" className="text-sm text-[var(--tc-danger)]">
-              {(q.error as Error).message}
-            </p>
-            <button type="button" className="tc-btn mt-2" disabled={q.isFetching} onClick={() => void q.refetch()}>
-              Retry
-            </button>
-          </div>
-        ) : rows.length === 0 ? (
+        ) : q.error ? null : rows.length === 0 ? (
           <div
             data-testid="exports-empty"
             className="rounded-md border border-dashed border-[var(--tc-border)] py-16 text-center"

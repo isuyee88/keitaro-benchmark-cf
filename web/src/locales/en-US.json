@@ -293,5 +293,16 @@
   "ui.State": "State",
   "ui.Refresh": "Refresh",
   "ui.Move left": "Move left",
-  "ui.Move right": "Move right"
+  "ui.Move right": "Move right",
+  "queryError.list": "Unable to load the list",
+  "queryError.metrics": "Unable to load metrics",
+  "queryError.flows": "Unable to load Flow counts",
+  "queryError.report": "Unable to load the report",
+  "queryError.log": "Unable to load the log",
+  "queryError.temporary": "Data is temporarily unavailable. Retry without losing your filters or page.",
+  "queryError.forbidden": "You do not have permission to access this data. Contact an administrator.",
+  "queryError.request": "This query could not be completed. Check the filters and retry.",
+  "queryError.session": "Your session has expired. Sign in again.",
+  "queryError.retry": "Retry",
+  "queryError.retrying": "Retrying…"
 }

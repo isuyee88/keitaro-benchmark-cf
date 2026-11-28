@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import QueryErrorNotice from "../components/QueryErrorNotice";
 import { useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
@@ -160,6 +161,7 @@ export default function Trends() {
   } = useQuery({
     queryKey: ["trends", conf.bucket, since, until, filters],
     queryFn: () => fetchTimeSeriesReportPage(conf.bucket, since, { metrics: true, untilIso: until, filters }),
+    retry: false,
   });
 
   const data = report?.rows ?? [];
@@ -273,11 +275,7 @@ export default function Trends() {
           />
         )}
 
-        {error && (
-          <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-            Trends failed: {(error as Error).message}
-          </p>
-        )}
+        <QueryErrorNotice scope="report" error={error} fetching={isFetching} onRetry={() => refetch()} />
 
         {!conversionsAvailable && (
           <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">

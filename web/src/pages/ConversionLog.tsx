@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
+import QueryErrorNotice from "../components/QueryErrorNotice";
 import LogRecordDetails from "../components/LogRecordDetails";
 import ConversionStatusHistory from "../components/ConversionStatusHistory";
 import { conversionDetails } from "../lib/log-details";
@@ -273,9 +274,17 @@ function ConversionLogView({
           </div>
         </div>
 
-        {(log.error || query.error) && (
+        {!log.error && (
+          <QueryErrorNotice
+            scope="log"
+            error={query.error}
+            fetching={query.isFetching}
+            onRetry={() => query.refetch()}
+          />
+        )}
+        {log.error && (
           <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-            Conversions failed: {log.error ?? (query.error as Error).message}
+            Conversions failed: {log.error}
             {log.error && (
               <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
                 Reset query

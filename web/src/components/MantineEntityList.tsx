@@ -4,6 +4,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
+import QueryErrorNotice from "./QueryErrorNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActionIcon,
@@ -367,6 +368,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     queryFn: () => listAllEntities("flows", {}, { maxRows: 10_000 }),
     enabled: name === "campaigns",
     staleTime: 60_000,
+    retry: false,
   });
   const networksQ = useQuery({
     queryKey: ["mantine-network-options"],
@@ -1218,21 +1220,31 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
             {L("Loading…")}
           </Text>
         )}
-        {listQ.error && (
-          <Alert color="red" title={L("Load failed")}>
-            {(listQ.error as Error).message}
-          </Alert>
+        <QueryErrorNotice
+          scope="list"
+          error={listQ.error}
+          fetching={listQ.isFetching}
+          onRetry={() => listQ.refetch()}
+        />
+        {name === "campaigns" && (
+          <QueryErrorNotice
+            scope="flows"
+            error={flowsQ.error}
+            fetching={flowsQ.isFetching}
+            onRetry={() => flowsQ.refetch()}
+          />
         )}
         {duplicateError && (
           <Alert color="red" title="Duplicate failed" withCloseButton onClose={() => setDuplicateError(null)}>
             {duplicateError}
           </Alert>
         )}
-        {statsQ.error && (
-          <Alert color="yellow" title="Metrics unavailable">
-            {(statsQ.error as Error).message}
-          </Alert>
-        )}
+        <QueryErrorNotice
+          scope="metrics"
+          error={statsQ.error}
+          fetching={statsQ.isFetching}
+          onRetry={() => statsQ.refetch()}
+        />
 
         {selected.length > 0 && (
           <Group gap="xs" wrap="wrap" data-testid={`${name}-bulk-bar`}>

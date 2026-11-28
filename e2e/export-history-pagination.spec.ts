@@ -114,9 +114,10 @@ test("#194 retries the selected failed page without silently returning to the fi
   await expect(page.getByTestId("exports-row-121")).toBeVisible();
   state.setFailOffset(25);
   await page.getByRole("button", { name: "Next page", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("History unavailable");
+  await expect(page.getByRole("alert")).toContainText("报表加载失败");
+  await expect(page.getByRole("alert")).not.toContainText("History unavailable");
   state.setFailOffset(null);
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(page.getByTestId("exports-page-range")).toHaveText("26–50 of 121");
   await expect(page.getByTestId("exports-row-96")).toBeVisible();
   expect(state.unexpected).toEqual([]);

@@ -43,6 +43,7 @@ import { useHelp } from "./HelpPanel";
 import i18n from "../lib/i18n";
 import { L } from "../lib/ui-label";
 import { useTranslation } from "react-i18next";
+import QueryErrorNotice from "./QueryErrorNotice";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 1000];
@@ -1154,21 +1155,21 @@ export default function ObjectList({ name }: { name: EntityName }) {
       )}
 
       {q.isLoading && <p className="mt-3 text-sm text-[var(--tc-muted)]">Loading…</p>}
-      {q.error && (
-        <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
-          Load failed: {(q.error as Error).message}
-        </p>
+      <QueryErrorNotice scope="list" error={q.error} fetching={q.isFetching} onRetry={() => q.refetch()} />
+      {name === "campaigns" && (
+        <QueryErrorNotice
+          scope="flows"
+          error={flowsQ.error}
+          fetching={flowsQ.isFetching}
+          onRetry={() => flowsQ.refetch()}
+        />
       )}
-      {flowsQ.error && name === "campaigns" && (
-        <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
-          Flow counts unavailable: {(flowsQ.error as Error).message}
-        </p>
-      )}
-      {statsQ.error && (
-        <p role="alert" className="mt-2 text-sm text-[var(--tc-warning-text)]">
-          Metrics failed: {(statsQ.error as Error).message}
-        </p>
-      )}
+      <QueryErrorNotice
+        scope="metrics"
+        error={statsQ.error}
+        fetching={statsQ.isFetching}
+        onRetry={() => statsQ.refetch()}
+      />
       {/* #62：行级 Duplicate 失败（含 409 唯一列冲突）提示。 */}
       {dupError && (
         <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]" data-testid="duplicate-error">

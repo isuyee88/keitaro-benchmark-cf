@@ -1646,7 +1646,7 @@ test("#223 tone metrics and row export show unavailable on initial report failur
 
   const table = page.getByTestId("entity-table");
   const alpha = table.locator("tbody tr").filter({ hasText: "Source Alpha" });
-  await expect(page.getByRole("alert")).toContainText("Metrics failed");
+  await expect(page.getByTestId("query-error-metrics")).toContainText("统计加载失败");
   for (const key of ["revenue", "profit", "roi"]) {
     const index = await table
       .locator("thead th")
@@ -1693,7 +1693,7 @@ test("#223 tone metrics clear prior values after a failed report refetch", async
   expect(revenueIndex, "Missing revenue metric column").toBeGreaterThanOrEqual(0);
   await expect(alpha.locator("td").nth(revenueIndex)).toHaveText("▲ $20.00");
   await page.getByRole("button", { name: "刷新" }).click();
-  await expect(page.getByRole("alert")).toContainText("Metrics failed");
+  await expect(page.getByTestId("query-error-metrics")).toContainText("统计加载失败");
   await expect(alpha.locator("td").nth(revenueIndex)).toHaveText("—");
   await expect(page.getByTestId("entity-totals").locator("td").nth(revenueIndex)).toHaveText("—");
 });
