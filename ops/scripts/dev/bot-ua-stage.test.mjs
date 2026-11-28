@@ -97,6 +97,23 @@ test("disabling the fixture invalidates an enable that commits after its client 
   assert.equal(scenario.result().uaRules[1].enabled, false);
 });
 
+test("cleanup disables its rule while preserving a concurrent global UA switch change", async () => {
+  const scenario = setup();
+  const { saveSettings } = scenario.io;
+  scenario.io.saveSettings = (snapshot) => {
+    const result = saveSettings(snapshot);
+    if (result && snapshot.bots.uaRules[1].enabled) {
+      const current = scenario.io.readSettings();
+      saveSettings({ ...current, bots: { ...current.bots, enableUserAgentList: false } });
+    }
+    return result;
+  };
+  await assert.rejects(runBotUaJourney({ fixture, runId }, scenario.io), { message: "bot-settings-unavailable" });
+  assert.equal(scenario.result().enableUserAgentList, false);
+  assert.equal(scenario.result().uaRules[1].enabled, false);
+  assert.deepEqual(scenario.result().uaRules[0], scenario.original);
+});
+
 function successfulResponse(payload, headers = {}) {
   return new Response(JSON.stringify(payload), { status: 200, headers });
 }

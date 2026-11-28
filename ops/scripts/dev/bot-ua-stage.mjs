@@ -52,11 +52,12 @@ export async function runBotUaJourney({ fixture, runId }, io) {
   const activeRule = { ...fixtureRule, pattern: ua, match: "exact", enabled: true };
   const disabledRule = { ...activeRule, enabled: false };
 
-  const read = async () => {
+  const read = async (cleanup = false) => {
     const snapshot = await io.readSettings();
     requireCheck(revisionPattern.test(snapshot?.revision ?? ""), "conditional-settings-unavailable");
     requireCheck(
-      snapshot.bots?.enableUserAgentList === true &&
+      (cleanup || snapshot.bots?.enableUserAgentList === true) &&
+        snapshot.bots &&
         typeof snapshot.bots.extraSignatures === "string" &&
         Array.isArray(snapshot.bots.uaRules),
       "bot-settings-unavailable",
@@ -64,9 +65,9 @@ export async function runBotUaJourney({ fixture, runId }, io) {
     return snapshot;
   };
   const findRule = (bots) => bots.uaRules.find((rule) => rule.id === id);
-  async function change(expectedRules, replacement) {
+  async function change(expectedRules, replacement, cleanup = false) {
     for (let attempt = 0; attempt < 4; attempt++) {
-      const { bots, revision } = await read();
+      const { bots, revision } = await read(cleanup);
       const owned = findRule(bots);
       if (isDeepStrictEqual(owned, replacement)) return;
       requireCheck(
@@ -110,8 +111,8 @@ export async function runBotUaJourney({ fixture, runId }, io) {
 
   try {
     // Advance the initial disabled value too, invalidating any enable still using its revision.
-    await change([fixtureRule, activeRule], disabledRule);
-    requireCheck(isDeepStrictEqual(findRule((await read()).bots), disabledRule), "test-rule-cleanup-mismatch");
+    await change([fixtureRule, activeRule], disabledRule, true);
+    requireCheck(isDeepStrictEqual(findRule((await read(true)).bots), disabledRule), "test-rule-cleanup-mismatch");
   } catch (error) {
     if (!journeyError) throw error;
     throw new StageError(
