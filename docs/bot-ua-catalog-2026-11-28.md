@@ -17,6 +17,10 @@
 
 每条规则包括 `id / pattern / match / enabled / category / source / comment`。`match` 仅为 `exact / prefix / contains`，大小写不敏感；不接受用户正则。上限 1,000 条，每条 pattern 最长 256 字符。来源只显示文本，不把任意输入变为外链。名单兼容旧版客户端：省略 `uaRules` 的保存保留已存库，显式空数组可清空。
 
+管理 GET 还返回 `botSettingsRevision`，调用方可将它作为保存 Bot 配置的 `If-Match`。过期或读取后发生并发修改时返回 412，缓存和审计不写入；未传版本的客户端保持原有兼容行为。远端验收脚本使用条件写入，只合并自己拥有的测试规则。
+
+候选预览在发送登录凭据前核对本次 Wrangler 子进程的就绪 IPC。测试规则清理将初始或已启用规则推进到最终禁用值，再读回确认，使超时后迟到的启用请求失去旧版本条件。归档验收要求四个不同点击的 AE 观测，严格对应普通、Bot、普通、普通及其 Flow；缺少观测或摘要通过不能单独认证。
+
 升级公开快照使用审核后的本地上游文件：
 
 ```powershell
@@ -39,7 +43,9 @@ Campaign 路由快照只携带启用规则和 pattern/match 字段，当前公�
 
 已完成先失败再实现的回归：字段持久化、非法输入拒绝、审计、旧客户端保留、版本切换、node 精确匹配、B2b 测试 UA、禁用规则、老签名兼容与证据一致；随后补齐多字节上限、并发保存和旧表单复活签名的回归。实际点击执行覆盖判定先于 Flow 筛选、AE `isBot/list:ua` 一致；实际本地应用 API 保存与重开后，已预热的 Campaign 点击随启用/禁用更新。
 
-隔离交付树启动 `dev:remote`（8814）成功，健康检查观测时间为 `2026-11-27T23:25:13.589Z`，返回 HTTP 200、`status=degraded / db=unreachable`。这不是远程数据库联调通过。未执行绕过发布门禁的部署，线上尚无新编辑器。
+隔离交付树曾启动 `dev:remote`（8814），健康检查观测时间为 `2026-11-27T23:25:13.589Z`，返回 HTTP 200、`status=degraded / db=unreachable`。这条 Vite 逐绑定路径仍未通过。随后使用 `wrangler dev --remote --host p.isuyee.com` 执行候选产物，保持真实 D1/KV/AE 并将三个 DO 显式绑定到当前已部署类，完成了候选后端的真实诊断。该路径不部署生产版本；详细约束见 [候选远程预览](local-remote-development.md#域名查询与候选远程预览)。
+
+真实诊断 run `5b224aa6-a71d-4a77-b977-7509a90f4bab` 使用专用 Offer `130`、Campaign `53`、Bot Flow `75` 与普通 Flow `76`，D1 schema `1.60.0`。唯一测试规则经过新增、保存重开、编辑、启用、禁用；四次点击均返回 302，AE 回读依次为普通、Bot、字面非命中普通、禁用后普通。只有 Bot 点击进入 Flow `75` 且同时出现 `isBot=true/list:ua`。规则最终禁用，测试对象及历史点击保留。此结果是未冻结开发树上的真实 API/AE 诊断，正式最终 HEAD 的 stage 证书单独保存在 Git 内部，二者不能互代。
 
 隔离交付树的浏览器有状态 mock 回归 `e2e/bot-ua-catalog.spec.ts` 通过 1 项（10.6s），覆盖导入时移交重叠旧签名、node 精确匹配显示、禁用、备注、手动新增、保存及重开；公开转换脚本测试通过 2 项。前后端及 QA TypeScript 检查通过。全量 preflight 以 Git 内部精确 HEAD 收据为准；未测量生产 P95，也不宣称达到 150ms。
 
@@ -47,4 +53,6 @@ Campaign 路由快照只携带启用规则和 pattern/match 字段，当前公�
 
 对已冻结的 1,343 条历史点击用本次默认启用规则做离线匹配：原 isBot=false 且新增命中共 210 条，分别为 node 55、undici 152、B2bSharedFlow 3。该结果是离线规则覆盖回放，不重写历史日志，不构成其他自动化身份的误判率测量。
 
-普通代码审查与 Cloudflare 专项审查均已复查并通过，独立测试分别为 5 文件 51 项、2 文件 20 项。真实 remote stage 及部署仍待远程绑定恢复，后续发布继续走正常门禁。
+原 Bot 功能的普通代码审查与 Cloudflare 专项审查均已复查并通过，独立测试分别为 5 文件 51 项、2 文件 20 项。并发保存增量最初 9 项获独立审查通过；补齐读取后记录消失的竞态后，受影响 3 文件 45 项通过，Bot 专项共 10 项。新增预览运行器与发布归档需独立审查，完整 preflight 和正式 stage 以最终确切 HEAD 的真实收据为准。
+
+当前生产仍未部署新编辑器和结构化目录。现役 `gh-5465bc76…` 的 release 为 `5c504b4a-7162-4557-83c2-d1ee346ed030`，deployment 为 `dcb854da-5082-4bdd-bd6a-221d78835700`，档案标记 `success+bypass`。现行 reader-floor 独立 authority 只批准旧 deployment `0f1e3d9e-ec98-4e2e-8fbe-02bf7dab7ecc`，现有读取器对新部署拒绝继承该证明。模块联调通过不解除该发布条件；正常发布继续遵守现行门禁，不改写历史 authority。

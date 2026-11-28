@@ -62,11 +62,16 @@
   },
   "limits": {
     "newEditorDeployed": false,
-    "remoteStage": "db unreachable",
+    "remoteStage": "candidate API/AE diagnostic passed; final certificate is exact-HEAD Git archive",
     "remoteHealthObservedAt": "2026-11-27T23:25:13.589Z",
     "independentReview": "approved",
     "fullPreflight": "see exact-HEAD Git receipt",
-    "productionP95Measured": false
+    "productionP95Measured": false,
+    "releaseBlocker": {
+      "releaseId": "5c504b4a-7162-4557-83c2-d1ee346ed030",
+      "deploymentId": "dcb854da-5082-4bdd-bd6a-221d78835700",
+      "reason": "bypass deployment lacks authority for its exact identity"
+    }
   },
   "priorWorktreeTests": {
     "unitAndApi": {
@@ -97,5 +102,79 @@
     "fullBytes": 111013,
     "runtimeBytes": 32679,
     "enabledRules": 249
+  },
+  "remotePreviewDiagnostic": {
+    "mode": "diagnostic",
+    "base": "http://127.0.0.1:8814",
+    "runId": "5b224aa6-a71d-4a77-b977-7509a90f4bab",
+    "schema": "1.60.0",
+    "checks": [
+      {
+        "name": "saved-disabled-rule-and-repeat-import",
+        "status": 0
+      },
+      {
+        "name": "edited-and-reopened-literal-rule",
+        "status": 0
+      },
+      {
+        "name": "test-rule-disabled",
+        "status": 0
+      },
+      {
+        "name": "four-click-redirects",
+        "status": 0
+      },
+      {
+        "name": "analytics-engine-bot-and-flow-readback",
+        "status": 0,
+        "campaignId": "53",
+        "observations": [
+          {
+            "clickId": "ef22d153-c7b0-491c-80ef-2f17a4974ae1",
+            "flowId": "76",
+            "isBot": false,
+            "listUa": false
+          },
+          {
+            "clickId": "3fae0a5b-e225-4096-bd13-8da804cb7262",
+            "flowId": "75",
+            "isBot": true,
+            "listUa": true
+          },
+          {
+            "clickId": "f61dabfe-5b1f-4eed-a1d1-d7c29d955d91",
+            "flowId": "76",
+            "isBot": false,
+            "listUa": false
+          },
+          {
+            "clickId": "ccb4afb6-4bc1-4039-8b21-05c1a6592d80",
+            "flowId": "76",
+            "isBot": false,
+            "listUa": false
+          }
+        ]
+      }
+    ],
+    "executesCandidateBackend": true,
+    "formalExactHeadCertificate": false,
+    "testRuleDisabled": true
+  },
+  "conditionalSaveRegression": {
+    "files": 3,
+    "passed": 45,
+    "botSettingsTests": 10,
+    "remoteDeletes": false
+  },
+  "candidateBrowserObservation": {
+    "status": 200,
+    "editor": true,
+    "storedRule": "disabled-exact",
+    "draftImportPreservedRule": true,
+    "reload": true,
+    "exit": 0,
+    "mocked": false,
+    "source": "independent agent tool stdout; no screenshot or trace"
   }
 }

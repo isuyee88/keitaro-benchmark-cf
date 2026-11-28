@@ -933,6 +933,16 @@ test("default deployment smoke skips auth/click and its exact source archive bec
   writeFileSync(releasePath, JSON.stringify({ ...strictRelease, evidenceMode: "bypass" }));
   assert.throws(() => floor(plan, verification.target, sourceProtocol()), /reader floor/);
   writeFileSync(releasePath, JSON.stringify(strictRelease));
+  const verificationPath = join(directory, "verification.json");
+  const sourcePath = join(directory, "local-source-evidence.json");
+  const source = read(sourcePath);
+  writeFileSync(verificationPath, JSON.stringify({ status: "all-passed", passed: 8, failed: 0, skipped: 0 }));
+  assert.match(floor(plan, verification.target, sourceProtocol()), /^[a-f0-9]{64}$/);
+  writeFileSync(sourcePath, JSON.stringify({ ...source, stage: { ...source.stage, mode: "remote-preview" } }));
+  assert.throws(() => floor(plan, verification.target, sourceProtocol()), /reader floor verification is incomplete/);
+  rmSync(sourcePath);
+  assert.match(floor(plan, verification.target, sourceProtocol()), /^[a-f0-9]{64}$/);
+  writeFileSync(sourcePath, JSON.stringify(source));
   const bad = structuredClone(verification);
   bad.source.stageHead = "0".repeat(40);
   writeFileSync(join(directory, "verification.json"), JSON.stringify(bad));

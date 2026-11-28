@@ -222,6 +222,7 @@ export function createUploadConfirmationIo({
       const plan = original.records["do-lifecycle-plan.json"],
         previousSource = sourceProtocol(plan.baseSha);
       const validated = validateOriginalUpload({
+        common,
         original,
         historicalProof,
         gitRead,

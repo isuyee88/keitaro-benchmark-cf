@@ -23,6 +23,12 @@ import { bumpLiveConfigVersion } from "../lib/live-config-cache";
 
 export const settings = new Hono<{ Bindings: Env }>();
 
+async function botSettingsRevision(value: string | null): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return `"${Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("")}"`;
+}
+
 async function readRows(env: Env): Promise<Array<{ key: string; value: string }>> {
   const res = await env.DB.prepare("SELECT key, value FROM app_settings").all<{ key: string; value: string }>();
   return res.results ?? [];
@@ -38,6 +44,7 @@ settings.get("/", async (c) => {
       ok: true,
       keys: SETTINGS_KEYS,
       settings: mergeStoredSettings(rows),
+      botSettingsRevision: await botSettingsRevision(rows.find((row) => row.key === "bots")?.value ?? null),
       // 管理端回传地址由前端用当前 origin 拼接；key 只给已鉴权的管理员。
       postback: { path: "/api/postback", key: c.env.POSTBACK_KEY ?? "", method: "POST" },
     });
@@ -63,6 +70,9 @@ settings.put("/:key", async (c) => {
   if (!isSettingsKey(key)) {
     return c.json({ ok: false, status: 400, error: `unknown settings key: ${key}` }, 400);
   }
+  const revision = key === "bots" ? c.req.header("if-match") : undefined;
+  if (revision !== undefined && !/^"[0-9a-f]{64}"$/.test(revision))
+    return c.json({ ok: false, status: 400, error: "A single Bot settings revision is required." }, 400);
 
   let body: unknown;
   try {
@@ -91,6 +101,8 @@ settings.put("/:key", async (c) => {
     const prev = await c.env.DB.prepare("SELECT value FROM app_settings WHERE key = ?")
       .bind(key)
       .first<{ value: string }>();
+    if (revision !== undefined && revision !== (await botSettingsRevision(prev?.value ?? null)))
+      return c.json({ ok: false, status: 412, error: "Bot settings changed. Reload before saving again." }, 412);
 
     // Older clients do not know the catalog field. An explicit [] still clears it.
     const preserveCatalog = key === "bots" && body && typeof body === "object" && !Object.hasOwn(body, "uaRules");
@@ -105,13 +117,24 @@ settings.put("/:key", async (c) => {
     }
 
     const saved = await c.env.DB.prepare(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
+      `INSERT INTO app_settings (key, value)
+       SELECT ?, ? WHERE ? = 0 OR (SELECT value FROM app_settings WHERE key = ?) IS ?
        ON CONFLICT(key) DO UPDATE SET value = excluded.value,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
        WHERE ? = 0 OR app_settings.value = ?`,
     )
-      .bind(key, JSON.stringify(value), preserveCatalog ? 1 : 0, prev?.value ?? null)
+      .bind(
+        key,
+        JSON.stringify(value),
+        preserveCatalog || revision !== undefined ? 1 : 0,
+        key,
+        prev?.value ?? null,
+        preserveCatalog || revision !== undefined ? 1 : 0,
+        prev?.value ?? null,
+      )
       .run();
+    if (revision !== undefined && saved.meta.changes === 0)
+      return c.json({ ok: false, status: 412, error: "Bot settings changed. Reload before saving again." }, 412);
     if (preserveCatalog && saved.meta.changes === 0)
       return c.json({ ok: false, status: 409, error: "Bot settings changed. Reload before saving again." }, 409);
     // 写穿运行时快照：下次点击立即读到新值；缓存写失败不阻断保存（loadRuntimeSettings 会降级默认值）。

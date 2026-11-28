@@ -6,6 +6,8 @@ import { ghApi, readMergedPull } from "../ci/release-evidence.mjs";
 import { localStatusPasses, validReceipt } from "./preflight-evidence.mjs";
 import { validFixtureStage, fixtureArchiveMatches, verifyFixtureGitInputs } from "./fixture-stage-evidence.mjs";
 
+import { BOT_PREVIEW_CHECK, BOT_PREVIEW_MODE, verifyPreviewReleaseArchive } from "./remote-preview-stage.mjs";
+
 const SHA = /^[0-9a-f]{40}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
@@ -53,13 +55,16 @@ function validBase(value) {
 /** These local records attest executed checks, not a fabricated GitHub workflow. */
 export function validLocalStage(stage, head, tree) {
   if (stage?.mode === "local-fixture+remote-contract") return validFixtureStage(stage, head, tree);
+  const preview = stage?.mode === BOT_PREVIEW_MODE;
   const business = stage?.business;
   const checks = business?.checks;
   return Boolean(
     SHA.test(head ?? "") &&
     SHA.test(tree ?? "") &&
     stage?.version === 1 &&
-    stage.mode === "local-remote" &&
+    (preview
+      ? stage.check?.path === BOT_PREVIEW_CHECK && HASH.test(stage.previewSha256 ?? "")
+      : stage.mode === "local-remote") &&
     stage.head === head &&
     stage.tree === tree &&
     stage.build?.status === 0 &&
@@ -129,6 +134,28 @@ function readArchive(receiptRoot, head, tree) {
     )
   )
     blocked("archived business evidence fields differ from the stage record");
+  if (stage.mode === BOT_PREVIEW_MODE) {
+    try {
+      verifyPreviewReleaseArchive(
+        stage,
+        {
+          business: businessBytes.toString("utf8"),
+          preview: readFileSync(join(receiptRoot, head, "remote-preview.json"), "utf8"),
+        },
+        receiptRoot,
+        (args) =>
+          execFileSync("git", ["--git-dir", dirname(receiptRoot), ...args], {
+            env: cwdScopedGitEnv(),
+            encoding: "utf8",
+            shell: false,
+            windowsHide: true,
+            maxBuffer: 8 * 1024 * 1024,
+          }),
+      );
+    } catch {
+      blocked("remote preview archive or source provenance differs from the executed stage");
+    }
+  }
   return { receipt, stage };
 }
 

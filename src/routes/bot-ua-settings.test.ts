@@ -25,14 +25,18 @@ describe("editable Bot UA catalog API", () => {
     vi.restoreAllMocks();
     DB.close();
   });
-  async function save(value: unknown) {
+  async function save(value: unknown, revision?: string) {
     const writes: string[] = [];
     const { token } = await signJwt("admin", secret);
     const response = await app.request(
       "/api/admin/settings/bots",
       {
         method: "PUT",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          ...(revision === undefined ? {} : { "if-match": revision }),
+        },
         body: JSON.stringify(value),
       },
       {
@@ -47,6 +51,85 @@ describe("editable Bot UA catalog API", () => {
     );
     return { response, writes };
   }
+  async function readRevision() {
+    const { token } = await signJwt("admin", secret);
+    const response = await app.request("/api/admin/settings", { headers: { authorization: `Bearer ${token}` } }, {
+      DB,
+      ADMIN_JWT_SECRET: secret,
+    } as any);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = (await response.json()) as any;
+    expect(body.botSettingsRevision).toMatch(/^"[0-9a-f]{64}"$/);
+    return body.botSettingsRevision as string;
+  }
+  it("saves with a current revision and rejects stale or malformed conditional saves without side effects", async () => {
+    const initial = await readRevision();
+    expect((await save({ uaRules: rules }, initial)).response.status).toBe(200);
+    const current = await readRevision();
+    expect(current).not.toBe(initial);
+    const stale = await save({ uaRules: [] }, initial);
+    expect(stale.response.status).toBe(412);
+    expect(stale.writes).toEqual([]);
+    expect((await save({ uaRules: [] }, "*")).response.status).toBe(400);
+    expect(await readRevision()).toBe(current);
+    expect((await DB.prepare("SELECT COUNT(*) AS n FROM settings_audit").first())!.n).toBe(1);
+  });
+  it("atomically rejects a conditional save when another writer changes the row after comparison", async () => {
+    await save({ uaRules: rules });
+    const revision = await readRevision();
+    const newer = [{ ...rules[0], enabled: false }];
+    const prepare = DB.prepare.bind(DB);
+    let changed = false;
+    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+      if (!changed && sql.includes("INSERT INTO app_settings (key, value)")) {
+        changed = true;
+        DB.raw.prepare("UPDATE app_settings SET value=? WHERE key='bots'").run(JSON.stringify({ uaRules: newer }));
+      }
+      return prepare(sql);
+    });
+    const rejected = await save({ uaRules: [] }, revision);
+    expect(rejected.response.status).toBe(412);
+    expect(rejected.writes).toEqual([]);
+    expect(
+      JSON.parse((await DB.prepare("SELECT value FROM app_settings WHERE key='bots'").first())!.value).uaRules,
+    ).toEqual(newer);
+  });
+  it("does not overwrite a concurrent first insert when the revision represents an absent row", async () => {
+    const revision = await readRevision();
+    const prepare = DB.prepare.bind(DB);
+    let inserted = false;
+    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+      if (!inserted && sql.includes("INSERT INTO app_settings (key, value)")) {
+        inserted = true;
+        DB.raw.prepare("INSERT INTO app_settings(key,value) VALUES('bots',?)").run(JSON.stringify({ uaRules: rules }));
+      }
+      return prepare(sql);
+    });
+    const rejected = await save({ uaRules: [] }, revision);
+    expect(rejected.response.status).toBe(412);
+    expect(rejected.writes).toEqual([]);
+    expect(
+      JSON.parse((await DB.prepare("SELECT value FROM app_settings WHERE key='bots'").first())!.value).uaRules,
+    ).toEqual(rules);
+    expect((await DB.prepare("SELECT COUNT(*) AS n FROM settings_audit").first())!.n).toBe(0);
+  });
+  it("rejects a conditional save if the row disappears after comparison", async () => {
+    await save({ uaRules: rules });
+    const revision = await readRevision();
+    const prepare = DB.prepare.bind(DB);
+    let removed = false;
+    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+      if (!removed && sql.includes("INSERT INTO app_settings (key, value)")) {
+        removed = true;
+        DB.raw.prepare("DELETE FROM app_settings WHERE key='bots'").run();
+      }
+      return prepare(sql);
+    });
+    const rejected = await save({ uaRules: [] }, revision);
+    expect(rejected.response.status).toBe(412);
+    expect(rejected.writes).toEqual([]);
+    expect(await DB.prepare("SELECT value FROM app_settings WHERE key='bots'").first()).toBeNull();
+  });
   it("persists rules, audits the save, and invalidates routing snapshots containing the previous global list", async () => {
     const { response, writes } = await save({ uaRules: rules });
     expect(response.status).toBe(200);
