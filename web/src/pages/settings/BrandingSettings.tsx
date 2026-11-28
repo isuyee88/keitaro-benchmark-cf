@@ -11,7 +11,7 @@ import {
   fileError,
   uploadBranding,
 } from "../../lib/branding-admin";
-import { SettingsShell } from "./SettingsShell";
+import { SettingsRow, SettingsShell } from "./SettingsShell";
 
 const ACCEPT: Record<BrandingKind, string> = {
   logo: ".png,.svg,image/png,image/svg+xml",
@@ -74,8 +74,7 @@ export default function BrandingSettings() {
     const removing = remove.isPending && remove.variables === kind;
     const input = kind === "logo" ? logoInput : faviconInput;
     return (
-      <div className="mb-6 grid grid-cols-[211px_374px] items-start">
-        <span className="pt-[9px] text-sm">{label}</span>
+      <SettingsRow label={label}>
         <div className="space-y-2">
           <input
             ref={input}
@@ -113,14 +112,16 @@ export default function BrandingSettings() {
             )}
           </div>
           {asset ? (
-            <div className="flex items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3 lg:flex-nowrap">
               <img
                 src={assetSrc(asset)}
                 alt={`Current ${kind}`}
                 data-testid={`branding-${kind}-preview`}
-                className={kind === "logo" ? "max-h-12 max-w-[220px] object-contain" : "h-8 w-8 object-contain"}
+                className={
+                  kind === "logo" ? "max-h-12 max-w-[min(100%,220px)] object-contain" : "h-8 w-8 object-contain"
+                }
               />
-              <span className="text-xs text-[var(--tc-muted)]">
+              <span className="min-w-0 break-words text-xs text-[var(--tc-muted)]">
                 {asset.mime} · {(asset.size / 1024).toFixed(1)} KB · {new Date(asset.updatedAt).toLocaleString()}
               </span>
             </div>
@@ -136,7 +137,7 @@ export default function BrandingSettings() {
             </p>
           )}
         </div>
-      </div>
+      </SettingsRow>
     );
   };
 
